@@ -11,6 +11,8 @@ macro_rules! ffi_export {
 
 #[path = "abi_animator.rs"]
 mod abi_animator;
+#[path = "abi_control_tools.rs"]
+mod abi_control_tools;
 #[path = "abi_audio.rs"]
 mod abi_audio;
 #[path = "abi_effectors2d.rs"]
@@ -46,6 +48,7 @@ mod abi_ui;
 
 pub use abi_animator::*;
 pub use abi_audio::*;
+pub use abi_control_tools::*;
 pub use abi_effectors2d::*;
 pub use abi_input::*;
 pub use abi_jobs::*;
@@ -194,6 +197,7 @@ pub struct RuntimeState {
     pub query_buffer: Vec<u8>,
     pub query_buffer_2d: Vec<u8>,
     pub render_buffer: Vec<u8>,
+    pub tool_arguments_buffer: Vec<u8>,
     pub player_loop_buffer: Vec<u8>,
     pub query_records: Vec<QueryRecord>,
     pub query_records_2d: Vec<QueryRecord2D>,
@@ -208,6 +212,7 @@ impl RuntimeState {
             query_buffer: Vec::new(),
             query_buffer_2d: Vec::new(),
             render_buffer: Vec::new(),
+            tool_arguments_buffer: Vec::new(),
             player_loop_buffer: Vec::new(),
             query_records: Vec::new(),
             query_records_2d: Vec::new(),

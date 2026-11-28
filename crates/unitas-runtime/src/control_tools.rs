@@ -23,6 +23,15 @@ pub enum ToolError {
 }
 
 impl ToolError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidArgument(_) => "invalid_argument",
+            Self::UnknownTool(_) => "unknown_tool",
+            Self::Unsupported(_) => "unsupported",
+            Self::Runtime(_) => "runtime",
+        }
+    }
+
     pub fn message(&self) -> String {
         match self {
             Self::InvalidArgument(detail) => format!("invalid argument: {detail}"),

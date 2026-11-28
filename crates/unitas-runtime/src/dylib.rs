@@ -8,6 +8,8 @@ type CountFn = extern "C" fn(u64) -> i32;
 type DestroyFn = extern "C" fn(u64) -> i32;
 type CaptureSceneFn = extern "C" fn(u64, u32, u32) -> i32;
 type RenderBufferWordFn = extern "C" fn(u64, u64) -> u64;
+type PathBufferFn = extern "C" fn(u64, u64) -> u64;
+type ToolInvokeFn = extern "C" fn(u64, u64, u64, u64, u64, i32) -> i32;
 
 #[derive(Debug)]
 pub enum RuntimeDylibError {
@@ -53,6 +55,9 @@ pub struct RuntimeDylib {
     destroy: DestroyFn,
     capture_scene: CaptureSceneFn,
     render_buffer_word: RenderBufferWordFn,
+    path_buffer: PathBufferFn,
+    tool_arguments_buffer: PathBufferFn,
+    tool_invoke: ToolInvokeFn,
 }
 
 impl RuntimeDylib {
@@ -71,6 +76,10 @@ impl RuntimeDylib {
             symbol::<CaptureSceneFn>(&library, path, "unitas_runtime_capture_scene")?;
         let render_buffer_word =
             symbol::<RenderBufferWordFn>(&library, path, "unitas_runtime_render_buffer_word")?;
+        let path_buffer = symbol::<PathBufferFn>(&library, path, "unitas_runtime_path_buffer")?;
+        let tool_arguments_buffer =
+            symbol::<PathBufferFn>(&library, path, "unitas_runtime_tool_arguments_buffer")?;
+        let tool_invoke = symbol::<ToolInvokeFn>(&library, path, "unitas_runtime_tool_invoke")?;
         Ok(Self {
             _library: library,
             new_handle,
@@ -79,6 +88,9 @@ impl RuntimeDylib {
             destroy,
             capture_scene,
             render_buffer_word,
+            path_buffer,
+            tool_arguments_buffer,
+            tool_invoke,
         })
     }
 
@@ -117,6 +129,88 @@ impl RuntimeDylib {
             });
         }
         Ok(())
+    }
+
+    pub fn path_buffer(&self, handle: u64, capacity: usize) -> Result<u64, RuntimeDylibError> {
+        self.buffer_address("unitas_runtime_path_buffer", self.path_buffer, handle, capacity)
+    }
+
+    pub fn tool_arguments_buffer(
+        &self,
+        handle: u64,
+        capacity: usize,
+    ) -> Result<u64, RuntimeDylibError> {
+        self.buffer_address(
+            "unitas_runtime_tool_arguments_buffer",
+            self.tool_arguments_buffer,
+            handle,
+            capacity,
+        )
+    }
+
+    fn buffer_address(
+        &self,
+        operation: &'static str,
+        export: PathBufferFn,
+        handle: u64,
+        capacity: usize,
+    ) -> Result<u64, RuntimeDylibError> {
+        let Ok(cap) = u64::try_from(capacity) else {
+            return Err(RuntimeDylibError::OperationFailed {
+                operation,
+                code: -1,
+            });
+        };
+        let address = export(handle, cap);
+        if address == 0 {
+            return Err(RuntimeDylibError::OperationFailed {
+                operation,
+                code: -1,
+            });
+        }
+        Ok(address)
+    }
+
+    pub fn invoke_tool(
+        &self,
+        handle: u64,
+        name: &str,
+        arguments: &str,
+        frames: u64,
+        delta_seconds: f64,
+        state_code: i32,
+    ) -> Result<String, RuntimeDylibError> {
+        let name_address = self.path_buffer(handle, name.len())?;
+        write_buffer(name_address, name.as_bytes());
+        let arguments_address = self.tool_arguments_buffer(handle, arguments.len())?;
+        write_buffer(arguments_address, arguments.as_bytes());
+        let code = (self.tool_invoke)(
+            handle,
+            name.len() as u64,
+            arguments.len() as u64,
+            frames,
+            delta_seconds.to_bits(),
+            state_code,
+        );
+        if code < 0 {
+            return Err(RuntimeDylibError::OperationFailed {
+                operation: "unitas_runtime_tool_invoke",
+                code,
+            });
+        }
+        let byte_len = code as usize;
+        let mut bytes = Vec::with_capacity(byte_len.div_ceil(8) * 8);
+        let mut offset = 0usize;
+        while offset < byte_len {
+            let word = (self.render_buffer_word)(handle, offset as u64);
+            bytes.extend_from_slice(&word.to_le_bytes());
+            offset += 8;
+        }
+        bytes.truncate(byte_len);
+        String::from_utf8(bytes).map_err(|_| RuntimeDylibError::OperationFailed {
+            operation: "unitas_runtime_tool_invoke",
+            code: -3,
+        })
     }
 
     pub fn capture_scene(
@@ -228,6 +322,17 @@ fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
     let mut raw = [0u8; 4];
     raw.copy_from_slice(&bytes[offset..end]);
     Some(u32::from_le_bytes(raw))
+}
+
+fn write_buffer(address: u64, bytes: &[u8]) {
+    if bytes.is_empty() {
+        return;
+    }
+    // SAFETY: the address comes from the runtime library's own buffer export
+    // for this handle, sized to fit the bytes written.
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), address as *mut u8, bytes.len());
+    }
 }
 
 fn symbol<T: Copy>(library: &Library, path: &Path, name: &str) -> Result<T, RuntimeDylibError> {

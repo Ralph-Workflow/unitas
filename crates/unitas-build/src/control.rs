@@ -333,9 +333,26 @@ impl ControlSession {
             delta_seconds: self.delta_seconds,
         };
         let Some(runtime) = self.fallback_runtime.as_mut() else {
-            return Err(ProtocolError::ToolFailed(String::from(
-                "the session has no live runtime",
-            )));
+            let Some(player) = self.player.as_ref() else {
+                return Err(ProtocolError::ToolFailed(String::from(
+                    "the session has no live runtime",
+                )));
+            };
+            let state_code = match self.state {
+                SessionState::Playing => 0,
+                SessionState::Paused => 1,
+                SessionState::Stopped => 2,
+            };
+            let payload = player
+                .invoke_tool(
+                    name,
+                    arguments,
+                    session.frames,
+                    session.delta_seconds,
+                    state_code,
+                )
+                .map_err(|error| ProtocolError::ToolFailed(error.to_string()))?;
+            return parse_tool_payload(name, &payload);
         };
         let mut context = ToolContext {
             runtime,
@@ -362,6 +379,30 @@ impl ControlSession {
             "random_seed": self.random_seed,
             "script_host": script_host,
         })
+    }
+}
+
+fn parse_tool_payload(name: &str, payload: &str) -> Result<Value, ProtocolError> {
+    let parsed: Value = match serde_json::from_str(payload) {
+        Ok(value) => value,
+        Err(error) => {
+            return Err(ProtocolError::ToolFailed(format!(
+                "tool result is not valid JSON: {error}"
+            )));
+        }
+    };
+    match parsed.get("ok").and_then(Value::as_bool) {
+        Some(true) => Ok(json!({ "ok": true, "result": parsed.get("result") })),
+        _ => match parsed.get("code").and_then(Value::as_str) {
+            Some("unknown_tool") => Err(ProtocolError::UnknownTool(String::from(name))),
+            _ => {
+                let message = parsed
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("tool invocation failed");
+                Err(ProtocolError::ToolFailed(String::from(message)))
+            }
+        },
     }
 }
 

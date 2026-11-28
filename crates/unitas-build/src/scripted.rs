@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use unitas_dotnet::DotnetHost;
-use unitas_runtime::RuntimeDylib;
+use unitas_runtime::{RuntimeDylib, RuntimeDylibError};
 
 use crate::bundle::{
     MANAGED_DIR_NAME, PLAYER_HOST_ASSEMBLY_FILENAME, PLAYER_HOST_RUNTIME_CONFIG_FILENAME,
@@ -240,6 +240,25 @@ impl ScriptedPlayer {
 
     pub fn handle(&self) -> u64 {
         self.handle
+    }
+
+    pub fn invoke_tool(
+        &self,
+        name: &str,
+        arguments: &serde_json::Value,
+        frames: u64,
+        delta_seconds: f64,
+        state_code: i32,
+    ) -> Result<String, RuntimeDylibError> {
+        let arguments = arguments.to_string();
+        self.runtime.invoke_tool(
+            self.handle,
+            name,
+            &arguments,
+            frames,
+            delta_seconds,
+            state_code,
+        )
     }
 
     pub fn loaded_scene_count(&self) -> Result<usize, PlayerStartupError> {
