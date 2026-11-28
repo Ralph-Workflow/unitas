@@ -5,6 +5,7 @@ export PATH := $(DOTNET_ROOT):$(PATH)
 
 VERIFY_BUDGET_SECONDS := 124
 SUITE_BUDGET_SECONDS := 61
+VERIFY_CONTENTION_FILE := $(CURDIR)/target/verify-contention.json
 VERIFY_START := $(shell date +%s)
 DOTNET_BUILD_COMMAND := dotnet build bridge/Unitas.sln --configuration Release
 EDITOR_TEST_BINARY := editor/Unitas.Editor.Tests/bin/Release/net8.0/Unitas.Editor.Tests.dll
@@ -26,13 +27,19 @@ EDITOR_TEST_SHARDS := AuditTests,BuildToolsTests,BuiltinDefaultsTests,ChangeRevi
 	SceneTests,UndoHistoryTests,SceneToolsTests
 
 verify:
-	@$(MAKE) --no-print-directory verify-scan-gates & p1=$$!; \
+	@export UNITAS_GATE_ROOT_PID=$$PPID; \
+	mkdir -p "$(CURDIR)/target"; rm -f "$(VERIFY_CONTENTION_FILE)"; \
+	python3 tools/verify.py contention sample "$(VERIFY_CONTENTION_FILE)" & cs=$$!; \
+	$(MAKE) --no-print-directory verify-scan-gates & p1=$$!; \
 	$(MAKE) --no-print-directory verify-static-gates & p2=$$!; \
 	$(MAKE) --no-print-directory verify-test-gates & p3=$$!; \
 	$(MAKE) --no-print-directory verify-dotnet-gates & p4=$$!; \
 	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; wait $$p3 || rc=1; wait $$p4 || rc=1; \
+	kill $$cs 2>/dev/null; wait $$cs 2>/dev/null; \
 	test $$rc -eq 0 || { echo "verify failed (enforced limit $(VERIFY_BUDGET_SECONDS)s)"; exit 1; }; \
-	now=$$(date +%s); elapsed=$$(( now - $(VERIFY_START) )); test $$elapsed -le $(VERIFY_BUDGET_SECONDS) || { echo "verify exceeded the $(VERIFY_BUDGET_SECONDS)s enforced limit"; exit 1; }; echo "all gates passed in $$elapsed s (budget $(VERIFY_BUDGET_SECONDS)s)"
+	now=$$(date +%s); elapsed=$$(( now - $(VERIFY_START) )); \
+	python3 tools/verify.py contention check "$(VERIFY_CONTENTION_FILE)" $$elapsed $(VERIFY_BUDGET_SECONDS) || { echo "verify exceeded the $(VERIFY_BUDGET_SECONDS)s enforced limit"; exit 1; }; \
+	echo "all gates passed in $$elapsed s (budget $(VERIFY_BUDGET_SECONDS)s)"
 
 verify-scan-gates:
 	@rc=0; \

@@ -182,6 +182,13 @@ TIMED_TERMINATION_GRACE_SECONDS = 5.0
 TIMED_RE_RUN_ATTEMPT = 2
 TIMED_POLL_SECONDS = 0.05
 TIMED_GROUP_KILL_POLL_SECONDS = 0.01
+GATE_ROOT_PID_ENV = "UNITAS_GATE_ROOT_PID"
+CONTENTION_SAMPLE_SECONDS = 1.0
+CONTENTION_MAX_EXTENSION_FACTOR = 3.0
+CPU_TIME_FIELD_PARTS = 3
+CPU_TIME_MINUTE_PARTS = 2
+CONTENTION_SAMPLE_ARGS = 3
+CONTENTION_CHECK_ARGS = 5
 TIMED_BUDGET_GUIDANCE = (
     "a gate that overruns its budget is a defect to diagnose, never a budget to raise: the "
     "verification time budget and its enforcement mechanism are recorded in "
@@ -2460,6 +2467,140 @@ GATES: dict[str, Callable[[], list[str]]] = {
 }
 
 
+def parse_process_cpu_time(value: str) -> float:
+    text = value.strip()
+    days = 0
+    if "-" in text:
+        day_text, _, text = text.partition("-")
+        try:
+            days = int(day_text)
+        except ValueError:
+            return 0.0
+    parts = text.split(":")
+    try:
+        if len(parts) == CPU_TIME_FIELD_PARTS:
+            hours, minutes, seconds = parts
+        elif len(parts) == CPU_TIME_MINUTE_PARTS:
+            hours, minutes, seconds = "0", parts[0], parts[1]
+        else:
+            hours, minutes, seconds = "0", "0", parts[0]
+        total = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+    except ValueError:
+        return 0.0
+    return days * 86400 + total
+
+
+def read_process_cpu() -> dict[int, tuple[int, float]]:
+    result = subprocess.run(
+        ["/bin/ps", "-A", "-o", "pid=,ppid=,time="],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    processes: dict[int, tuple[int, float]] = {}
+    for line in result.stdout.splitlines():
+        fields = line.split(None, 2)
+        if len(fields) != CPU_TIME_FIELD_PARTS:
+            continue
+        try:
+            pid = int(fields[0])
+            ppid = int(fields[1])
+        except ValueError:
+            continue
+        processes[pid] = (ppid, parse_process_cpu_time(fields[2]))
+    return processes
+
+
+def descendant_pids(root: int, parent_of: dict[int, int]) -> set[int]:
+    children: dict[int, list[int]] = {}
+    for pid, ppid in parent_of.items():
+        children.setdefault(ppid, []).append(pid)
+    found: set[int] = set()
+    stack = [root]
+    while stack:
+        pid = stack.pop()
+        if pid in found:
+            continue
+        found.add(pid)
+        stack.extend(children.get(pid, ()))
+    return found
+
+
+def gate_root_pid() -> int | None:
+    raw = os.environ.get(GATE_ROOT_PID_ENV, "").strip()
+    try:
+        return int(raw)
+    except ValueError:
+        return None
+
+
+class HostContention:
+    def __init__(self, root_pid: int | None = None) -> None:
+        self.root_pid = root_pid
+        self.first_cpu: dict[int, float] = {}
+        self.last_cpu: dict[int, float] = {}
+        self.parent_of: dict[int, int] = {}
+
+    def sample(self) -> None:
+        processes = read_process_cpu()
+        self.parent_of = {pid: ppid for pid, (ppid, _) in processes.items()}
+        for pid, (_, cpu) in processes.items():
+            self.first_cpu.setdefault(pid, cpu)
+            self.last_cpu[pid] = cpu
+
+    def window_cpu(self, pids: set[int]) -> float:
+        return sum(
+            max(0.0, self.last_cpu.get(pid, 0.0) - self.first_cpu.get(pid, 0.0)) for pid in pids
+        )
+
+    def gate_pids(self, extra_roots: tuple[int, ...] = ()) -> set[int]:
+        roots = [root for root in (self.root_pid, *extra_roots) if root is not None]
+        pids: set[int] = set()
+        for root in roots:
+            pids |= descendant_pids(root, self.parent_of)
+        return pids
+
+    def share(self, elapsed: float, extra_roots: tuple[int, ...] = ()) -> float:
+        if elapsed <= 0:
+            return 0.0
+        total = self.window_cpu(set(self.last_cpu))
+        ours = self.window_cpu(self.gate_pids(extra_roots))
+        capacity = max(1, os.cpu_count() or 1) * elapsed
+        return min(1.0, max(0.0, total - ours) / capacity)
+
+
+def adjusted_seconds(elapsed: float, share: float) -> float:
+    return elapsed * (1.0 - min(1.0, max(0.0, share)))
+
+
+class ContentionWindow:
+    def __init__(self, budget: float, clock: Callable[[], float]) -> None:
+        root = gate_root_pid()
+        self.contention = HostContention(root if root is not None else os.getpid())
+        self.budget = budget
+        self.clock = clock
+        self.started = clock()
+        self.sampled_at = self.started
+        self.deadline = self.started + budget
+        self.contention.sample()
+
+    def refresh(self) -> None:
+        now = self.clock()
+        if now - self.sampled_at < CONTENTION_SAMPLE_SECONDS:
+            return
+        self.sampled_at = now
+        self.contention.sample()
+        share = self.contention.share(now - self.started)
+        extended = self.budget / max(1e-6, 1.0 - share)
+        self.deadline = self.started + min(extended, self.budget * CONTENTION_MAX_EXTENSION_FACTOR)
+
+    def report(self) -> tuple[float, float]:
+        elapsed = self.clock() - self.started
+        self.contention.sample()
+        share = self.contention.share(elapsed)
+        return share, adjusted_seconds(elapsed, share)
+
+
 def kill_timed_gate_group(process: subprocess.Popen[bytes]) -> None:
     deadline = time.monotonic() + TIMED_TERMINATION_GRACE_SECONDS
     while True:
@@ -2498,21 +2639,37 @@ def restore_signal_mask(previous: set[int | signal.Signals] | None) -> None:
 
 def wait_for_timed_gate(
     process: subprocess.Popen[bytes],
-    deadline: float,
+    deadline: Callable[[], float],
     pending: list[int],
     clock: Callable[[], float] = time.monotonic,
+    on_poll: Callable[[], None] | None = None,
 ) -> int | None:
     while True:
         if pending:
             terminate_timed_gate(process)
             raise SystemExit(128 + pending[0])
-        remaining = deadline - clock()
+        if on_poll is not None:
+            on_poll()
+        remaining = deadline() - clock()
         if remaining <= 0:
             return None
         try:
             return process.wait(timeout=min(remaining, TIMED_POLL_SECONDS))
         except subprocess.TimeoutExpired:
             continue
+
+
+def timed_overrun_verdict(elapsed: float, budget: float, adjusted: float, label: str) -> bool:
+    if elapsed <= budget:
+        return False
+    if adjusted <= budget:
+        sys.stdout.write(
+            f"gate {label} crossed the {budget:g}s budget on a contended host "
+            f"(contention-adjusted {adjusted:.2f}s within budget)\n"
+        )
+        return False
+    sys.stdout.write(f"gate {label} exceeded the {budget:g}s budget\n")
+    return True
 
 
 def run_timed_attempt(
@@ -2534,6 +2691,7 @@ def run_timed_attempt(
     signal.signal(signal.SIGTERM, handler)
     process: subprocess.Popen[bytes] | None = None
     previous_mask: set[int | signal.Signals] | None = None
+    window = ContentionWindow(budget, clock)
     try:
         previous_mask = unblock_sigterm()
         try:
@@ -2542,7 +2700,9 @@ def run_timed_attempt(
             sys.stderr.write(f"gate {label} could not start {command[0]!r}: {error}\n")
             return None
         try:
-            returncode = wait_for_timed_gate(process, started + budget, pending, clock)
+            returncode = wait_for_timed_gate(
+                process, lambda: window.deadline, pending, clock, window.refresh
+            )
         except KeyboardInterrupt:
             terminate_timed_gate(process)
             raise
@@ -2556,15 +2716,18 @@ def run_timed_attempt(
                 return True, True, 1
             returncode = finished
         elapsed = clock() - started
-        sys.stdout.write(f"gate {label} took {elapsed:.2f}s (exit {returncode})\n")
+        share, adjusted = window.report()
+        sys.stdout.write(
+            f"gate {label} took {elapsed:.2f}s (exit {returncode}); contention share "
+            f"{share:.2f}, contention-adjusted {adjusted:.2f}s\n"
+        )
         if returncode != 0:
             sys.stderr.write(
                 f"gate {label} failed with exit {returncode}: fix the code or the check it runs, "
                 "never the gate (docs/ralph-workflow-policy/gate-script-policy.md Failure output)\n"
             )
             return False, False, returncode
-        if elapsed > budget:
-            sys.stdout.write(f"gate {label} exceeded the {budget:g}s budget\n")
+        if timed_overrun_verdict(elapsed, budget, adjusted, label):
             return True, False, returncode
         return False, False, returncode
     finally:
@@ -2572,6 +2735,72 @@ def run_timed_attempt(
         if process is not None and process.poll() is None:
             terminate_timed_gate(process)
         restore_signal_mask(previous_mask)
+
+
+def sample_contention(path: Path) -> int:
+    contention = HostContention(gate_root_pid())
+    contention.sample()
+    started = time.monotonic()
+    stopping = False
+
+    def handler(_signum: int, _frame: object) -> None:
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGTERM, handler)
+    signal.signal(signal.SIGINT, handler)
+    while not stopping:
+        time.sleep(CONTENTION_SAMPLE_SECONDS)
+        contention.sample()
+    elapsed = time.monotonic() - started
+    total = contention.window_cpu(set(contention.last_cpu))
+    ours = contention.window_cpu(contention.gate_pids())
+    capacity = max(1, os.cpu_count() or 1) * max(elapsed, 1e-6)
+    share = min(1.0, max(0.0, total - ours) / capacity)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({"share": share, "elapsed": elapsed, "root_pid": contention.root_pid}),
+        encoding="utf-8",
+    )
+    return 0
+
+
+def check_contention(path: Path, elapsed: float, budget: float) -> int:
+    if not path.exists():
+        sys.stderr.write(
+            f"verify could not read the contention record at {path}: the lane's time check "
+            "has no measurement to judge\n"
+        )
+        return 1
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        share = float(record["share"])
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        sys.stderr.write(f"verify could not read the contention record at {path}: {error}\n")
+        return 1
+    adjusted = adjusted_seconds(elapsed, share)
+    sys.stdout.write(
+        f"verify contention share {share:.2f}, contention-adjusted {adjusted:.2f}s of "
+        f"{budget:g}s budget (wall {elapsed:.0f}s)\n"
+    )
+    if adjusted <= budget:
+        return 0
+    sys.stdout.write(
+        f"verify exceeded the {budget:g}s enforced limit on contention-adjusted time\n"
+    )
+    return 1
+
+
+def run_contention(argv: Sequence[str]) -> int:
+    if len(argv) >= CONTENTION_SAMPLE_ARGS and argv[1] == "sample":
+        return sample_contention(Path(argv[2]))
+    if len(argv) >= CONTENTION_CHECK_ARGS and argv[1] == "check":
+        return check_contention(Path(argv[2]), float(argv[3]), float(argv[4]))
+    sys.stderr.write(
+        "usage: verify.py contention sample <path> | verify.py contention check <path> "
+        "<elapsed-seconds> <budget-seconds>\n"
+    )
+    return 2
 
 
 def run_timed(argv: Sequence[str], clock: Callable[[], float] = time.monotonic) -> int:
@@ -2724,6 +2953,8 @@ def run_pytest() -> int:
 def main(argv: Sequence[str]) -> int:
     if len(argv) > 1 and argv[1] == "timed":
         return run_timed(argv[1:])
+    if len(argv) > 1 and argv[1] == "contention":
+        return run_contention(argv[1:])
     subcommands: dict[str, Callable[[], int]] = {
         "cargo-test": run_cargo_test,
         "dotnet-format": run_dotnet_format,

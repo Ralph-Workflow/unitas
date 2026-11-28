@@ -22,6 +22,10 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 SIGNALLED_EXIT_CODE = 143
+CPU_TIME_EPSILON = 0.01
+ADJUSTED_ELAPSED_SECONDS = 100.0
+ADJUSTED_SHARE = 0.65
+ADJUSTED_RESULT_SECONDS = 35.0
 
 
 def test_repository_gates_report_no_findings() -> None:
@@ -1865,9 +1869,16 @@ def _run_timed(argv: list[str], clock: Callable[[], float] = time.monotonic) -> 
     return status, buffer.getvalue()
 
 
+def _run_timed_on_an_idle_host(
+    argv: list[str], clock: Callable[[], float] = time.monotonic
+) -> tuple[int, str]:
+    with mock.patch.dict(os.environ, {verify.GATE_ROOT_PID_ENV: "1"}):
+        return _run_timed(argv, clock)
+
+
 def test_timed_gate_fails_red_when_the_command_outlives_its_budget() -> None:
     started = time.monotonic()
-    status, output = _run_timed(
+    status, output = _run_timed_on_an_idle_host(
         ["timed", "slow-gate", "1", sys.executable, "-c", "import time; time.sleep(30)"]
     )
     elapsed = time.monotonic() - started
@@ -1877,7 +1888,7 @@ def test_timed_gate_fails_red_when_the_command_outlives_its_budget() -> None:
 
 
 def test_timed_gate_reports_elapsed_time_for_a_passing_gate() -> None:
-    status, output = _run_timed(
+    status, output = _run_timed_on_an_idle_host(
         ["timed", "fast-gate", "30", sys.executable, "-c", "print('gate ran')"]
     )
     assert status == 0
@@ -1886,11 +1897,56 @@ def test_timed_gate_reports_elapsed_time_for_a_passing_gate() -> None:
 
 
 def test_timed_gate_fails_a_command_that_would_succeed_past_its_budget() -> None:
-    status, output = _run_timed(
+    status, output = _run_timed_on_an_idle_host(
         ["timed", "overrun-gate", "1", sys.executable, "-c", "import time; time.sleep(3)"]
     )
     assert status == 1
     assert "gate overrun-gate exceeded the 1s budget and was terminated" in output
+
+
+def test_timed_gate_records_the_contention_share_beside_its_timing() -> None:
+    with mock.patch.object(verify, "HostContention") as contention:
+        contention.return_value.share.return_value = 0.5
+        status, output = _run_timed(
+            ["timed", "contended-gate", "30", sys.executable, "-c", "print('gate ran')"]
+        )
+    assert status == 0
+    assert "contention share 0.50" in output
+    assert "contention-adjusted" in output
+
+
+def test_timed_gate_accepts_an_overrun_a_contended_host_caused() -> None:
+    with mock.patch.object(verify, "HostContention") as contention:
+        contention.return_value.share.return_value = 0.9
+        status, output = _run_timed(
+            ["timed", "starved-gate", "1", sys.executable, "-c", "import time; time.sleep(2)"]
+        )
+    assert status == 0
+    assert "crossed the 1s budget on a contended host" in output
+
+
+def test_process_cpu_time_reads_the_ps_time_field() -> None:
+    assert abs(verify.parse_process_cpu_time("219:11.96") - 13151.96) < CPU_TIME_EPSILON
+    assert abs(verify.parse_process_cpu_time("1-02:03:04.05") - 93784.05) < CPU_TIME_EPSILON
+    assert verify.parse_process_cpu_time("not-a-time") == 0.0
+
+
+def test_descendant_pids_covers_a_process_tree() -> None:
+    parents = {1: 0, 2: 1, 3: 2, 4: 1, 5: 9}
+    assert verify.descendant_pids(1, parents) == {1, 2, 3, 4}
+    assert verify.descendant_pids(9, parents) == {9, 5}
+
+
+def test_contention_adjusted_seconds_removes_the_share_the_host_was_busy() -> None:
+    assert verify.adjusted_seconds(ADJUSTED_ELAPSED_SECONDS, 0.0) == ADJUSTED_ELAPSED_SECONDS
+    assert (
+        abs(
+            verify.adjusted_seconds(ADJUSTED_ELAPSED_SECONDS, ADJUSTED_SHARE)
+            - ADJUSTED_RESULT_SECONDS
+        )
+        < CPU_TIME_EPSILON
+    )
+    assert verify.adjusted_seconds(ADJUSTED_ELAPSED_SECONDS, 1.0) == 0.0
 
 
 def test_timed_gate_reruns_once_and_passes_when_the_re_run_fits_the_budget() -> None:

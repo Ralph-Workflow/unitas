@@ -55,7 +55,7 @@ fn statistics(context: &mut ToolContext<'_>, arguments: &Value) -> Result<Value,
     let world = &context.runtime.particles;
     match object.get("entity") {
         None | Some(Value::Null) => {
-            let entities = scene_particle_entities(&context.runtime);
+            let entities = scene_particle_entities(context.runtime);
             let systems: Vec<Value> = entities
                 .iter()
                 .filter_map(|entity| system_report(world, *entity).ok())
