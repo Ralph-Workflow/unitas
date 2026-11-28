@@ -366,7 +366,7 @@ namespace Unitas.Editor.Mcp
             }
         }
 
-        public IReadOnlyList<PersonRequest> Enumerate(PersonRequestStatus? status = null)
+        public IReadOnlyList<PersonRequest> Find(PersonRequestStatus? status = null)
         {
             lock (gate)
             {

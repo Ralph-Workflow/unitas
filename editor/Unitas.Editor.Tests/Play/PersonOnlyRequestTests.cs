@@ -14,6 +14,7 @@ namespace Unitas.Editor.Tests.Play
             RepeatRequestReturnsCurrentStatus();
             AgentResolveAndStdioListAreRefused();
             PersonListsGrantsAndDeniesOverHttp();
+            PersonRequestStatusReflectsPersonActions();
         }
 
         private static McpHost BuildHost()
@@ -182,7 +183,7 @@ namespace Unitas.Editor.Tests.Play
             Check.Equal(
                 "person_only_request: a repeat while pending records no second request",
                 1,
-                host.PersonRequests.Enumerate().Count);
+                host.PersonRequests.Find().Count);
 
             JsonObject repeatByScope = (JsonObject)RequestGrant(
                 host,
@@ -196,7 +197,7 @@ namespace Unitas.Editor.Tests.Play
             Check.Equal(
                 "person_only_request: a repeat without a request id records no second request",
                 1,
-                host.PersonRequests.Enumerate().Count);
+                host.PersonRequests.Find().Count);
 
             host.CallTool(
                 personSession,
@@ -476,6 +477,50 @@ namespace Unitas.Editor.Tests.Play
             Check.That(
                 "person_only_request: a denied request grants no scope",
                 deniedScopeStillRefused);
+        }
+
+        private static void PersonRequestStatusReflectsPersonActions()
+        {
+            using McpHost host = BuildHost();
+            using PlaySessionManager manager = new PlaySessionManager();
+            PlayTools.Register(host, manager);
+            PermissionRequestTools.Register(host);
+
+            string agentSession = host.CreateSession(new SessionIdentity("agent-requester", "stdio", "stdio-local"));
+            string personSession = host.CreateSession(new SessionIdentity("person-console", "http", "http-local"));
+
+            JsonObject grantRequest = (JsonObject)RequestGrant(
+                host,
+                agentSession,
+                "execute-project-code",
+                "need play mode for testing")["content"]!;
+            string grantRequestId = grantRequest["requestId"]!.GetValue<string>();
+
+            JsonObject denyRequest = (JsonObject)RequestGrant(
+                host,
+                agentSession,
+                "edit-content",
+                "want to rearrange the scene")["content"]!;
+            string denyRequestId = denyRequest["requestId"]!.GetValue<string>();
+
+            host.CallTool(
+                personSession,
+                "permissions.resolve_request",
+                new JsonObject
+                {
+                    ["requestId"] = grantRequestId,
+                    ["decision"] = "grant",
+                    ["personCredential"] = PersonToken,
+                });
+            host.CallTool(
+                personSession,
+                "permissions.resolve_request",
+                new JsonObject
+                {
+                    ["requestId"] = denyRequestId,
+                    ["decision"] = "deny",
+                    ["personCredential"] = PersonToken,
+                });
 
             JsonObject ownStatus = (JsonObject)host.CallTool(
                 agentSession,

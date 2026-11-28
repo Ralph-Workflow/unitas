@@ -106,7 +106,7 @@ fn expect_disconnect(transport: &mut Transport) -> Result<(), String> {
         }
         match transport.poll(remaining).map_err(describe)? {
             Some(TransportEvent::Disconnected) => return Ok(()),
-            Some(TransportEvent::Message(_)) | Some(TransportEvent::Heartbeat) | None => {}
+            Some(TransportEvent::Message(_) | TransportEvent::Heartbeat) | None => {}
         }
     }
 }

@@ -287,37 +287,39 @@ pub extern "C" fn unitas_web_input_state() -> f32 {
 mod tests {
     use super::*;
 
-    const SCENE_YAML: &str = "%YAML 1.1\n\
-%TAG !u! tag:unity3d.com,2011:\n\
---- !u!1 &779000001\n\
-GameObject:\n\
-  m_ObjectHideFlags: 0\n\
-  m_CorrespondingSourceObject: {fileID: 0}\n\
-  m_PrefabInstance: {fileID: 0}\n\
-  m_PrefabAsset: {fileID: 0}\n\
-  serializedVersion: 6\n\
-  m_Component:\n\
-  - component: {fileID: 779000002}\n\
-  m_Layer: 0\n\
-  m_Name: WebObject\n\
-  m_TagString: Untagged\n\
-  m_Icon: {fileID: 0}\n\
-  m_NavMeshLayer: 0\n\
-  m_StaticEditorFlags: 0\n\
-  m_IsActive: 1\n\
---- !u!4 &779000002\n\
-Transform:\n\
-  m_ObjectHideFlags: 0\n\
-  m_CorrespondingSourceObject: {fileID: 0}\n\
-  m_PrefabInstance: {fileID: 0}\n\
-  m_PrefabAsset: {fileID: 0}\n\
-  m_GameObject: {fileID: 779000001}\n\
-  serializedVersion: 2\n\
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}\n\
-  m_LocalPosition: {x: 0, y: 0, z: 0}\n\
-  m_LocalScale: {x: 1, y: 1, z: 1}\n\
-  m_Children: []\n\
-  m_Father: {fileID: 0}\n";
+    const SCENE_YAML: &str = concat!(
+        "%YAML 1.1\n",
+        "%TAG !u! tag:unity3d.com,2011:\n",
+        "--- !u!1 &779000001\n",
+        "GameObject:\n",
+        "  m_ObjectHideFlags: 0\n",
+        "  m_CorrespondingSourceObject: {fileID: 0}\n",
+        "  m_PrefabInstance: {fileID: 0}\n",
+        "  m_PrefabAsset: {fileID: 0}\n",
+        "  serializedVersion: 6\n",
+        "  m_Component:\n",
+        "  - component: {fileID: 779000002}\n",
+        "  m_Layer: 0\n",
+        "  m_Name: WebObject\n",
+        "  m_TagString: Untagged\n",
+        "  m_Icon: {fileID: 0}\n",
+        "  m_NavMeshLayer: 0\n",
+        "  m_StaticEditorFlags: 0\n",
+        "  m_IsActive: 1\n",
+        "--- !u!4 &779000002\n",
+        "Transform:\n",
+        "  m_ObjectHideFlags: 0\n",
+        "  m_CorrespondingSourceObject: {fileID: 0}\n",
+        "  m_PrefabInstance: {fileID: 0}\n",
+        "  m_PrefabAsset: {fileID: 0}\n",
+        "  m_GameObject: {fileID: 779000001}\n",
+        "  serializedVersion: 2\n",
+        "  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}\n",
+        "  m_LocalPosition: {x: 0, y: 0, z: 0}\n",
+        "  m_LocalScale: {x: 1, y: 1, z: 1}\n",
+        "  m_Children: []\n",
+        "  m_Father: {fileID: 0}\n",
+    );
 
     fn reset() {
         SLOT.with(|cell| {
@@ -328,24 +330,19 @@ Transform:\n\
     }
 
     fn stage_scene(bytes: &[u8]) -> i32 {
-        let address = SLOT.with(|cell| {
+        let pointer = SLOT.with(|cell| {
             let Ok(mut slot) = cell.try_borrow_mut() else {
-                return WEB_STATE_UNAVAILABLE;
+                return None;
             };
-            let Some(runtime) = slot.as_mut() else {
-                return WEB_NOT_BOOTED;
-            };
-            let address = runtime.scene_buffer_address(bytes.len());
-            if address <= 0 {
-                return WEB_SCENE_LOAD_FAILED;
-            }
-            runtime.scene_buffer.copy_from_slice(bytes);
-            address
+            let runtime = slot.as_mut()?;
+            runtime.scene_buffer.clear();
+            runtime.scene_buffer.extend_from_slice(bytes);
+            Some(runtime.scene_buffer.as_ptr() as usize)
         });
-        if address <= 0 {
-            return address;
+        match pointer {
+            Some(pointer) => load_scene(std::ptr::without_provenance(pointer), bytes.len()),
+            None => WEB_STATE_UNAVAILABLE,
         }
-        load_scene(std::ptr::without_provenance(address as usize), bytes.len())
     }
 
     #[test]

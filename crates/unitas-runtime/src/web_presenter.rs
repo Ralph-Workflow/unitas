@@ -88,14 +88,14 @@ pub fn attach_canvas(canvas_id_ptr: *const u8, canvas_id_len: usize) -> i32 {
     let Some(canvas_id) = read_canvas_id(canvas_id_ptr, canvas_id_len) else {
         return WEB_ATTACH_INVALID_ID;
     };
+    STATE.with(|cell| {
+        if let Ok(mut state) = cell.try_borrow_mut() {
+            state.canvas_id = Some(canvas_id.clone());
+        }
+    });
     if unitas_render::web::attach_canvas(&canvas_id).is_err() {
         return WEB_ATTACH_FAILED;
     }
-    STATE.with(|cell| {
-        if let Ok(mut state) = cell.try_borrow_mut() {
-            state.canvas_id = Some(canvas_id);
-        }
-    });
     WEB_PRESENT_OK
 }
 
@@ -193,12 +193,15 @@ mod tests {
         assert_eq!(attach_canvas(std::ptr::null(), 4), WEB_ATTACH_INVALID_ID);
         assert_eq!(attach_canvas(std::ptr::null(), 0), WEB_ATTACH_INVALID_ID);
         assert_eq!(
-            attach_canvas(CANVAS_ID_BUFFER.with(|cell| cell.as_ptr().cast_const()), 0),
+            attach_canvas(
+                CANVAS_ID_BUFFER.with(|cell| cell.as_ptr().cast::<u8>().cast_const()),
+                0
+            ),
             WEB_ATTACH_INVALID_ID
         );
         assert_eq!(
             attach_canvas(
-                CANVAS_ID_BUFFER.with(|cell| cell.as_ptr().cast_const()),
+                CANVAS_ID_BUFFER.with(|cell| cell.as_ptr().cast::<u8>().cast_const()),
                 CANVAS_ID_CAPACITY + 1
             ),
             WEB_ATTACH_INVALID_ID
@@ -209,7 +212,7 @@ mod tests {
     fn attach_accepts_the_canvas_id_the_runtime_buffer_carries() {
         let id = b"unitas-canvas";
         write_canvas_id(id);
-        let pointer = CANVAS_ID_BUFFER.with(|cell| cell.as_ptr().cast_const());
+        let pointer = CANVAS_ID_BUFFER.with(|cell| cell.as_ptr().cast::<u8>().cast_const());
         let code = attach_canvas(pointer, id.len());
         assert_ne!(code, WEB_ATTACH_INVALID_ID);
         #[cfg(not(target_arch = "wasm32"))]
