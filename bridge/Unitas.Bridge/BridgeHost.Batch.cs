@@ -56,9 +56,10 @@ namespace Unitas.Bridge
         }
 
         // Mirrors OnFixedUpdate/OnUpdate/OnLateUpdate: input sync once per batch, scripts run in
-        // the order native supplied, per-script faults stay inside InvokeWithOrigin, and the phase
-        // pump runs after the batch. deltas is the per-script wall-clock delta reserved for future
-        // use; managed phase methods take no delta argument today.
+        // effective execution order with the native handle order breaking ties, per-script faults
+        // stay inside InvokeWithOrigin, and the phase pump runs after the batch. deltas is the
+        // per-script wall-clock delta reserved for future use; managed phase methods take no
+        // delta argument today.
         internal void DispatchScriptBatch(uint kind, IntPtr handles, IntPtr deltas, ulong len)
         {
             if (len == 0)

@@ -6,7 +6,7 @@ using Unitas.Bridge;
 
 namespace Unitas.Bridge.Tests
 {
-    public sealed class BatchRecordingScript : MonoBehaviour
+    public class BatchRecordingScript : MonoBehaviour
     {
         public string Label = string.Empty;
 
@@ -39,16 +39,32 @@ namespace Unitas.Bridge.Tests
         }
     }
 
+    public sealed class BatchHighOrderScript : BatchRecordingScript
+    {
+        public override int DefaultExecutionOrderValue => 100;
+    }
+
+    public sealed class BatchMidOrderScript : BatchRecordingScript
+    {
+        public override int DefaultExecutionOrderValue => 0;
+    }
+
+    public sealed class BatchLowOrderScript : BatchRecordingScript
+    {
+        public override int DefaultExecutionOrderValue => -100;
+    }
+
     public static class ScriptBatchDispatchTests
     {
         public static void Run()
         {
-            OrderPreservedAcrossKinds();
+            EqualOrdersKeepStableHandleOrderAcrossKinds();
+            ExplicitExecutionOrderWinsOverHandleOrder();
             FaultIsolatedAndReportedWithScriptOrigin();
             EmptyBatchIsNoOp();
         }
 
-        private static void OrderPreservedAcrossKinds()
+        private static void EqualOrdersKeepStableHandleOrderAcrossKinds()
         {
             LogRecorder.Clear();
             List<string> log = new List<string>();
@@ -56,12 +72,29 @@ namespace Unitas.Bridge.Tests
             using (HostScope scope = new HostScope(host, log))
             {
                 Dispatch(scope, kind: 0, delta: 0.02);
-                Check.Equal("batch fixed-update runs in handle order", "a:FixedUpdate,b:FixedUpdate,c:FixedUpdate", JoinedLog(log));
+                Check.Equal("batch fixed-update keeps stable handle order for equal orders", "a:FixedUpdate,b:FixedUpdate,c:FixedUpdate", JoinedLog(log));
                 Dispatch(scope, kind: 2, delta: 0.016);
-                Check.Equal("batch late-update runs in handle order", "a:FixedUpdate,b:FixedUpdate,c:FixedUpdate,a:LateUpdate,b:LateUpdate,c:LateUpdate", JoinedLog(log));
+                Check.Equal("batch late-update keeps stable handle order for equal orders", "a:FixedUpdate,b:FixedUpdate,c:FixedUpdate,a:LateUpdate,b:LateUpdate,c:LateUpdate", JoinedLog(log));
             }
 
             Check.Equal("no errors recorded for a clean batch", 0, LogRecorder.OfSeverity(LogSeverity.Error).Count);
+        }
+
+        private static void ExplicitExecutionOrderWinsOverHandleOrder()
+        {
+            LogRecorder.Clear();
+            List<string> log = new List<string>();
+            using (BridgeHost host = BridgeHost.CreateManagedOnlyForBatchDispatch())
+            using (HostScope scope = new HostScope(host, log, ordered: true))
+            {
+                Dispatch(scope, kind: 1, delta: 0.016);
+                Check.Equal(
+                    "batch update dispatch honors effective execution order over handle order",
+                    "c:Update,b:Update,a:Update",
+                    JoinedLog(log));
+            }
+
+            Check.Equal("no errors recorded for the ordered batch", 0, LogRecorder.OfSeverity(LogSeverity.Error).Count);
         }
 
         private static void FaultIsolatedAndReportedWithScriptOrigin()
@@ -140,16 +173,32 @@ namespace Unitas.Bridge.Tests
 
         private sealed class HostScope : IDisposable
         {
-            public HostScope(BridgeHost host, List<string> log, bool middleThrows = false)
+            private readonly BridgeHost _host;
+            private readonly List<GameObject> _owners = new List<GameObject>();
+
+            public HostScope(BridgeHost host, List<string> log, bool middleThrows = false, bool ordered = false)
             {
-                First = Attach("a", log);
-                Middle = Attach("b", log);
+                _host = host;
+                if (ordered)
+                {
+                    // Handle order is a, b, c while the effective execution order is c (-100),
+                    // b (0), a (100), so the batch must run them c, b, a.
+                    First = Attach<BatchHighOrderScript>("a", log);
+                    Middle = Attach<BatchMidOrderScript>("b", log);
+                    Last = Attach<BatchLowOrderScript>("c", log);
+                }
+                else
+                {
+                    First = Attach<BatchRecordingScript>("a", log);
+                    Middle = Attach<BatchRecordingScript>("b", log);
+                    Last = Attach<BatchRecordingScript>("c", log);
+                }
+
                 Middle.ThrowInPhase = middleThrows ? "Update" : string.Empty;
-                Last = Attach("c", log);
                 Handles = new ulong[3];
-                Handles[0] = host.RegisterScriptForManagedDispatch(First);
-                Handles[1] = host.RegisterScriptForManagedDispatch(Middle);
-                Handles[2] = host.RegisterScriptForManagedDispatch(Last);
+                Handles[0] = _host.RegisterScriptForManagedDispatch(First);
+                Handles[1] = _host.RegisterScriptForManagedDispatch(Middle);
+                Handles[2] = _host.RegisterScriptForManagedDispatch(Last);
             }
 
             public BatchRecordingScript First { get; }
@@ -162,17 +211,20 @@ namespace Unitas.Bridge.Tests
 
             public void Dispose()
             {
-                UnityEngine.Object.Destroy(First.gameObject);
-                UnityEngine.Object.Destroy(Middle.gameObject);
-                UnityEngine.Object.Destroy(Last.gameObject);
+                for (int i = 0; i < _owners.Count; i++)
+                {
+                    UnityEngine.Object.Destroy(_owners[i]);
+                }
             }
 
-            private static BatchRecordingScript Attach(string label, List<string> log)
+            private T Attach<T>(string label, List<string> log)
+                where T : BatchRecordingScript, new()
             {
                 GameObject owner = new GameObject("batch-" + label);
-                BatchRecordingScript script = owner.AddComponent<BatchRecordingScript>();
+                T script = owner.AddComponent<T>();
                 script.Label = label;
                 script.Log = log;
+                _owners.Add(owner);
                 return script;
             }
         }
