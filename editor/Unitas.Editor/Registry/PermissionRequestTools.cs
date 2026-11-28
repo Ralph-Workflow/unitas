@@ -17,7 +17,7 @@ namespace Unitas.Editor.Mcp
             host.RegisterTool(
                 new ToolDefinition(
                     "permissions.list_requests",
-                    "List the person requests recorded for this project and their decisions (person-only)",
+                    "Enumerate the person requests recorded for this project and their decisions (person-only)",
                     new JsonObject
                     {
                         ["type"] = "object",
@@ -103,7 +103,7 @@ namespace Unitas.Editor.Mcp
             }
 
             JsonArray requests = new JsonArray();
-            foreach (PersonRequest request in host.PersonRequests.List(status))
+            foreach (PersonRequest request in host.PersonRequests.Enumerate(status))
             {
                 requests.Add(RequestValue(request));
             }
@@ -198,7 +198,7 @@ namespace Unitas.Editor.Mcp
             }
             else
             {
-                foreach (PersonRequest request in host.PersonRequests.List())
+                foreach (PersonRequest request in host.PersonRequests.Enumerate())
                 {
                     if (string.Equals(request.SessionId, callerSessionId, StringComparison.Ordinal))
                     {

@@ -224,7 +224,7 @@ mod tests {
     fn describe(result: &Result<Value, ToolError>) -> String {
         match result {
             Ok(value) => format!("ok {value}"),
-            Err(error) => error.message().clone(),
+            Err(error) => error.message(),
         }
     }
 

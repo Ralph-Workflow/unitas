@@ -182,7 +182,7 @@ namespace Unitas.Editor.Tests.Play
             Check.Equal(
                 "person_only_request: a repeat while pending records no second request",
                 1,
-                host.PersonRequests.List().Count);
+                host.PersonRequests.Enumerate().Count);
 
             JsonObject repeatByScope = (JsonObject)RequestGrant(
                 host,
@@ -196,7 +196,7 @@ namespace Unitas.Editor.Tests.Play
             Check.Equal(
                 "person_only_request: a repeat without a request id records no second request",
                 1,
-                host.PersonRequests.List().Count);
+                host.PersonRequests.Enumerate().Count);
 
             host.CallTool(
                 personSession,
@@ -436,6 +436,16 @@ namespace Unitas.Editor.Tests.Play
                 "person_only_request: resolving an already resolved request is an InvalidRequest",
                 duplicateResolveRefused);
 
+            DenyAndStatusFlow(host, agentSession, personSession, grantRequestId, denyRequestId);
+        }
+
+        private static void DenyAndStatusFlow(
+            McpHost host,
+            string agentSession,
+            string personSession,
+            string grantRequestId,
+            string denyRequestId)
+        {
             JsonObject denied = (JsonObject)host.CallTool(
                 personSession,
                 "permissions.resolve_request",

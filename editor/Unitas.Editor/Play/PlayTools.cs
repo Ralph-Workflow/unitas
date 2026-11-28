@@ -393,7 +393,7 @@ namespace Unitas.Editor.Mcp
         // must not record a second request for the same grant.
         private static PersonRequest? FindPendingRequest(McpHost host, string sessionId, string scopeText)
         {
-            foreach (PersonRequest candidate in host.PersonRequests.List(PersonRequestStatus.Pending))
+            foreach (PersonRequest candidate in host.PersonRequests.Enumerate(PersonRequestStatus.Pending))
             {
                 if (candidate.Kind == PersonRequestKind.ScopeGrant
                     && string.Equals(candidate.SessionId, sessionId, StringComparison.Ordinal)
