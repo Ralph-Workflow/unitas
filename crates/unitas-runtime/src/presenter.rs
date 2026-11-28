@@ -842,8 +842,7 @@ impl<'a> GpuFramePresenter<'a> {
         self.meshes = meshes;
     }
 
-    #[cfg(all(test, feature = "device"))]
-    pub(crate) fn set_surface_render_hook(&mut self, hook: SurfaceRender) {
+    pub fn set_surface_render_hook(&mut self, hook: SurfaceRender) {
         self.surface_render = Some(hook);
     }
 

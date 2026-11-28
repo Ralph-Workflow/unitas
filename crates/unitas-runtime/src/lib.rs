@@ -32,6 +32,7 @@ pub mod trails;
 pub mod ui;
 pub mod video;
 pub mod web;
+pub mod web_presenter;
 pub mod window;
 
 pub use abi::*;

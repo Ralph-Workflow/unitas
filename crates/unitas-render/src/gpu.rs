@@ -457,12 +457,18 @@ struct SceneResources {
 impl Renderer {
     pub fn new() -> Result<Self, RenderError> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-                .map_err(|error| RenderError::AdapterUnavailable(error.to_string()))?;
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-                .map_err(|error| RenderError::DeviceRequestFailed(error.to_string()))?;
+        pollster::block_on(Self::create(instance))
+    }
+
+    pub async fn create(instance: wgpu::Instance) -> Result<Self, RenderError> {
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await
+            .map_err(|error| RenderError::AdapterUnavailable(error.to_string()))?;
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor::default())
+            .await
+            .map_err(|error| RenderError::DeviceRequestFailed(error.to_string()))?;
         Self::from_parts(instance, adapter, device, queue)
     }
 

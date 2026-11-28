@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::runtime::Runtime;
 
@@ -98,10 +98,9 @@ pub fn invoke_tool(
 
 fn invoke_session_info(context: &mut ToolContext<'_>) -> Result<Value, ToolError> {
     let frames = context.session.map_or(0, |session| session.frames);
-    let state = context.session.map_or_else(
-        || "unknown".to_string(),
-        |session| session.state.clone(),
-    );
+    let state = context
+        .session
+        .map_or_else(|| "unknown".to_string(), |session| session.state.clone());
     let delta_seconds = context.session.map_or(0.0, |session| session.delta_seconds);
     Ok(json!({
         "frames": frames,

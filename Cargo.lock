@@ -2705,6 +2705,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "unitas-net"
+version = "0.1.0"
+
+[[package]]
 name = "unitas-physics"
 version = "0.1.0"
 dependencies = [
@@ -2721,6 +2725,9 @@ dependencies = [
  "pollster",
  "unitas-asset",
  "unitas-core",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "wgpu",
 ]
 

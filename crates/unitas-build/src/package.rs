@@ -277,15 +277,36 @@ pub fn package_web_app(
     validate_wasm_binary(&packaged.executable_path)?;
 
     let wasm_filename = BuildTarget::WEB_WASM32.executable_name(&manifest.product_name);
+    let scene_url = web_scene_url(manifest);
     let index_html_path = packaged.app_dir.join(WEB_INDEX_HTML_FILENAME);
     write_file(
         &index_html_path,
         web_index_html(manifest, &wasm_filename).as_bytes(),
     )?;
     let loader_js_path = packaged.app_dir.join(WEB_LOADER_JS_FILENAME);
-    write_file(&loader_js_path, web_loader_js(&wasm_filename).as_bytes())?;
+    write_file(
+        &loader_js_path,
+        web_loader_js(&wasm_filename, &scene_url).as_bytes(),
+    )?;
 
     Ok(packaged)
+}
+
+fn web_scene_url(manifest: &BundleManifest) -> String {
+    let staged_path = if manifest.startup_scene_staged_path.is_empty() {
+        manifest
+            .entries
+            .iter()
+            .find(|entry| entry.staged_path.ends_with(".unity"))
+            .map_or_else(String::new, |entry| entry.staged_path.clone())
+    } else {
+        manifest.startup_scene_staged_path.clone()
+    };
+    if staged_path.is_empty() {
+        return String::new();
+    }
+    let data_dir = format!("{}{}", bundle_name(&manifest.product_name), DATA_DIR_SUFFIX);
+    format!("{data_dir}/{staged_path}")
 }
 
 pub fn has_wasm_magic_bytes(bytes: &[u8]) -> bool {
@@ -398,17 +419,131 @@ fn web_index_html(manifest: &BundleManifest, wasm_filename: &str) -> String {
 
 const WEB_LOADER_JS_TEMPLATE: &str = r#"(function () {
   const DEFAULT_WASM_URL = "__WASM_URL__";
+  const SCENE_URL = "__SCENE_URL__";
   const MAX_DELTA_SECONDS = 0.1;
-  const state = { booted: false, frameCount: 0, error: null };
+  const INPUT_EVENT_KEY = 0;
+  const INPUT_EVENT_POINTER_BUTTON = 1;
+  const INPUT_EVENT_POINTER_MOVE = 2;
+  const state = {
+    booted: false,
+    frameCount: 0,
+    error: null,
+    sceneObjectCount: 0,
+    sceneReady: 0,
+    inputState: 0
+  };
 
   function publishState() {
     if (typeof window !== "undefined") {
       window.__unitas = {
         booted: state.booted,
         frameCount: state.frameCount,
-        error: state.error
+        error: state.error,
+        sceneObjectCount: state.sceneObjectCount,
+        sceneReady: state.sceneReady,
+        inputState: state.inputState
       };
     }
+  }
+
+  function readRuntimeState(instance) {
+    const wasmExports = instance.exports;
+    if (typeof wasmExports.unitas_web_scene_object_count === "function") {
+      state.sceneObjectCount = wasmExports.unitas_web_scene_object_count();
+    }
+    if (typeof wasmExports.unitas_web_scene_ready === "function") {
+      state.sceneReady = wasmExports.unitas_web_scene_ready();
+    }
+    if (typeof wasmExports.unitas_web_input_state === "function") {
+      state.inputState = wasmExports.unitas_web_input_state();
+    }
+  }
+
+  function injectInputEvent(instance, kind, code, value) {
+    const wasmExports = instance.exports;
+    if (typeof wasmExports.unitas_web_input_event !== "function") {
+      return false;
+    }
+    return wasmExports.unitas_web_input_event(kind, code, value) === 0;
+  }
+
+  function wireInput(instance) {
+    if (typeof document === "undefined") {
+      return;
+    }
+    document.addEventListener("keydown", function (event) {
+      const code = event.keyCode || event.which || 0;
+      if (code > 0) {
+        injectInputEvent(instance, INPUT_EVENT_KEY, code, 1);
+      }
+    });
+    document.addEventListener("keyup", function (event) {
+      const code = event.keyCode || event.which || 0;
+      if (code > 0) {
+        injectInputEvent(instance, INPUT_EVENT_KEY, code, 0);
+      }
+    });
+    document.addEventListener("mousedown", function (event) {
+      injectInputEvent(instance, INPUT_EVENT_POINTER_BUTTON, event.button || 0, 1);
+    });
+    document.addEventListener("mouseup", function (event) {
+      injectInputEvent(instance, INPUT_EVENT_POINTER_BUTTON, event.button || 0, 0);
+    });
+    document.addEventListener("mousemove", function (event) {
+      injectInputEvent(instance, INPUT_EVENT_POINTER_MOVE, event.clientX | 0, event.clientY || 0);
+    });
+  }
+
+  function reportSceneFacts(instance, inputStateBefore) {
+    readRuntimeState(instance);
+    const facts = {
+      sceneObjectCount: state.sceneObjectCount,
+      sceneReady: state.sceneReady,
+      inputStateBefore: inputStateBefore,
+      inputStateAfter: state.inputState,
+      frameCount: state.frameCount
+    };
+    if (typeof console !== "undefined" && typeof console.log === "function") {
+      console.log("unitas-scene-facts " + JSON.stringify(facts));
+    }
+    publishState();
+  }
+
+  function loadScene(instance) {
+    const wasmExports = instance.exports;
+    if (
+      typeof wasmExports.unitas_web_scene_buffer !== "function" ||
+      typeof wasmExports.unitas_web_load_scene !== "function"
+    ) {
+      return Promise.resolve(false);
+    }
+    if (!SCENE_URL) {
+      return Promise.resolve(false);
+    }
+    return fetch(SCENE_URL)
+      .then(function (response) {
+        if (!response.ok) {
+          throw new Error("Failed to download the scene " + SCENE_URL + " (HTTP " + response.status + ")");
+        }
+        return response.arrayBuffer();
+      })
+      .then(function (buffer) {
+        const bytes = new Uint8Array(buffer);
+        const address = wasmExports.unitas_web_scene_buffer(bytes.length);
+        if (!(address > 0)) {
+          throw new Error("the runtime refused the scene buffer");
+        }
+        const memory = wasmExports.memory;
+        if (!memory || !memory.buffer) {
+          throw new Error("the WebAssembly module exports no memory");
+        }
+        new Uint8Array(memory.buffer, address, bytes.length).set(bytes);
+        const status = wasmExports.unitas_web_load_scene(address, bytes.length);
+        if (status !== 0) {
+          throw new Error("unitas_web_load_scene failed with status " + status);
+        }
+        return true;
+      });
   }
 
   function reportError(target, message) {
@@ -522,29 +657,36 @@ const WEB_LOADER_JS_TEMPLATE: &str = r#"(function () {
         if (bootStatus !== 0) {
           throw new Error("unitas_web_boot failed with status " + bootStatus);
         }
-        state.booted = true;
-        publishState();
-        if (statusElement) {
-          statusElement.textContent = "Running";
-        }
-        const stop = startFrameLoop(instance, errorElement);
-        return {
-          canvas: canvas,
-          module: instantiated.module,
-          instance: instance,
-          SetFullscreen: function (fullscreen) {
-            if (fullscreen && canvas && typeof canvas.requestFullscreen === "function") {
-              canvas.requestFullscreen();
-            } else if (!fullscreen && typeof document !== "undefined" && typeof document.exitFullscreen === "function") {
-              document.exitFullscreen();
-            }
-          },
-          SendMessage: function () {},
-          Quit: function () {
-            stop();
-            return Promise.resolve();
+        return loadScene(instance).then(function () {
+          const inputStateBefore = state.inputState;
+          injectInputEvent(instance, INPUT_EVENT_KEY, 32, 1);
+          injectInputEvent(instance, INPUT_EVENT_KEY, 32, 0);
+          state.booted = true;
+          publishState();
+          reportSceneFacts(instance, inputStateBefore);
+          wireInput(instance);
+          if (statusElement) {
+            statusElement.textContent = "Running";
           }
-        };
+          const stop = startFrameLoop(instance, errorElement);
+          return {
+            canvas: canvas,
+            module: instantiated.module,
+            instance: instance,
+            SetFullscreen: function (fullscreen) {
+              if (fullscreen && canvas && typeof canvas.requestFullscreen === "function") {
+                canvas.requestFullscreen();
+              } else if (!fullscreen && typeof document !== "undefined" && typeof document.exitFullscreen === "function") {
+                document.exitFullscreen();
+              }
+            },
+            SendMessage: function () {},
+            Quit: function () {
+              stop();
+              return Promise.resolve();
+            }
+          };
+        });
       })
       .catch(function (error) {
         const message = error && error.message ? error.message : String(error);
@@ -570,8 +712,10 @@ const WEB_LOADER_JS_TEMPLATE: &str = r#"(function () {
 })();
 "#;
 
-fn web_loader_js(wasm_filename: &str) -> String {
-    WEB_LOADER_JS_TEMPLATE.replace("__WASM_URL__", &js_string_escape(wasm_filename))
+fn web_loader_js(wasm_filename: &str, scene_url: &str) -> String {
+    WEB_LOADER_JS_TEMPLATE
+        .replace("__WASM_URL__", &js_string_escape(wasm_filename))
+        .replace("__SCENE_URL__", &js_string_escape(scene_url))
 }
 
 fn js_string_escape(value: &str) -> String {
@@ -1667,6 +1811,8 @@ mod tests {
         assert!(loader_js.contains("WebAssembly.instantiate"));
         assert!(loader_js.contains("createUnityInstance"));
         assert!(loader_js.contains("PackagedGame.wasm"));
+        assert!(loader_js.contains("PackagedGame_Data/Assets/scene_000_scene_alpha.unity"));
+        assert!(loader_js.contains("unitas_web_load_scene"));
         assert!(loader_js.contains("unitas_web_boot"));
         assert!(loader_js.contains("unitas_web_tick"));
         assert!(loader_js.contains("window.__unitas"));
@@ -1692,7 +1838,10 @@ mod tests {
 
     #[test]
     fn web_loader_js_boots_the_runtime_and_drives_the_frame_loop() {
-        let loader = web_loader_js("PackagedGame.wasm");
+        let loader = web_loader_js(
+            "PackagedGame.wasm",
+            "PackagedGame_Data/Assets/scene_000_scene_alpha.unity",
+        );
         assert!(loader.contains("unitas_web_boot()"));
         assert!(loader.contains("unitas_web_tick(delta)"));
         assert!(loader.contains("unitas_web_frame_count()"));
@@ -1708,9 +1857,32 @@ mod tests {
     }
 
     #[test]
+    fn web_loader_js_fetches_the_scene_and_loads_it_before_the_first_tick() {
+        let loader = web_loader_js(
+            "PackagedGame.wasm",
+            "PackagedGame_Data/Assets/scene_000_scene_alpha.unity",
+        );
+        assert!(loader.contains("PackagedGame_Data/Assets/scene_000_scene_alpha.unity"));
+        assert!(!loader.contains("__SCENE_URL__"));
+        assert!(loader.contains("unitas_web_scene_buffer"));
+        assert!(loader.contains("unitas_web_load_scene"));
+        assert!(loader.contains("unitas_web_scene_object_count"));
+        assert!(loader.contains("unitas_web_scene_ready"));
+        assert!(loader.contains("unitas_web_input_event"));
+        assert!(loader.contains("unitas_web_input_state"));
+        assert!(loader.contains("unitas-scene-facts"));
+        let scene_load = loader.find("unitas_web_load_scene").unwrap_or(0);
+        let first_tick = loader
+            .find("startFrameLoop(instance, errorElement)")
+            .unwrap_or(0);
+        assert!(scene_load < first_tick);
+    }
+
+    #[test]
     fn web_loader_js_escapes_the_wasm_file_name() {
-        let loader = web_loader_js("Odd\"Name.wasm");
+        let loader = web_loader_js("Odd\"Name.wasm", "Data/Assets/scene.unity");
         assert!(loader.contains("Odd\\\"Name.wasm"));
         assert!(!loader.contains("__WASM_URL__"));
+        assert!(!loader.contains("__SCENE_URL__"));
     }
 }

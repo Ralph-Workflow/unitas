@@ -151,9 +151,9 @@ fn explanation(result: &PathQueryResult, waypoint_count: usize) -> String {
         PathQueryStatus::Complete => {
             format!("path complete with {waypoint_count} waypoints")
         }
-        PathQueryStatus::Partial => format!(
-            "no route to goal; returned partial path with {waypoint_count} waypoints"
-        ),
+        PathQueryStatus::Partial => {
+            format!("no route to goal; returned partial path with {waypoint_count} waypoints")
+        }
         PathQueryStatus::Invalid => match result.unreachable_reason {
             Some(UnreachableReason::StartNotOnNavMesh) => {
                 "start position is not on the navmesh".to_string()
@@ -254,7 +254,10 @@ mod tests {
             Err(error) => return Err(error.message()),
         };
 
-        assert_eq!(result.get("status").and_then(Value::as_str), Some("complete"));
+        assert_eq!(
+            result.get("status").and_then(Value::as_str),
+            Some("complete")
+        );
         let waypoints = match result.get("waypoints").and_then(Value::as_array) {
             Some(waypoints) => waypoints,
             None => return Err("missing waypoints".to_string()),
@@ -299,7 +302,10 @@ mod tests {
             Err(error) => return Err(error.message()),
         };
 
-        assert_eq!(result.get("status").and_then(Value::as_str), Some("partial"));
+        assert_eq!(
+            result.get("status").and_then(Value::as_str),
+            Some("partial")
+        );
         let waypoints = match result.get("waypoints").and_then(Value::as_array) {
             Some(waypoints) => waypoints,
             None => return Err("missing waypoints".to_string()),
@@ -309,7 +315,10 @@ mod tests {
             .get("explanation")
             .and_then(Value::as_str)
             .ok_or_else(|| "missing explanation".to_string())?;
-        assert!(explanation.contains("no route"), "explanation {explanation}");
+        assert!(
+            explanation.contains("no route"),
+            "explanation {explanation}"
+        );
         Ok(())
     }
 
@@ -328,7 +337,10 @@ mod tests {
             Err(error) => return Err(error.message()),
         };
 
-        assert_eq!(result.get("status").and_then(Value::as_str), Some("invalid"));
+        assert_eq!(
+            result.get("status").and_then(Value::as_str),
+            Some("invalid")
+        );
         let waypoints = match result.get("waypoints").and_then(Value::as_array) {
             Some(waypoints) => waypoints,
             None => return Err("missing waypoints".to_string()),
@@ -392,7 +404,8 @@ mod tests {
         );
         assert!(
             matches!(missing_goal, Err(ToolError::InvalidArgument(_))),
-            "missing goal: {}", describe(&missing_goal)
+            "missing goal: {}",
+            describe(&missing_goal)
         );
 
         let wrong_length = call(
@@ -402,7 +415,8 @@ mod tests {
         );
         assert!(
             matches!(wrong_length, Err(ToolError::InvalidArgument(_))),
-            "wrong length: {}", describe(&wrong_length)
+            "wrong length: {}",
+            describe(&wrong_length)
         );
 
         let non_number = call(
@@ -412,13 +426,15 @@ mod tests {
         );
         assert!(
             matches!(non_number, Err(ToolError::InvalidArgument(_))),
-            "non number: {}", describe(&non_number)
+            "non number: {}",
+            describe(&non_number)
         );
 
         let not_an_object = call(&mut runtime, FIND_PATH, &json!([]));
         assert!(
             matches!(not_an_object, Err(ToolError::InvalidArgument(_))),
-            "not an object: {}", describe(&not_an_object)
+            "not an object: {}",
+            describe(&not_an_object)
         );
         Ok(())
     }
@@ -464,8 +480,7 @@ mod tests {
     }
 
     #[test]
-    fn agent_state_reports_null_destination_and_rejects_unknown_entities(
-    ) -> Result<(), String> {
+    fn agent_state_reports_null_destination_and_rejects_unknown_entities() -> Result<(), String> {
         let mut runtime = runtime_with_navmesh(&row([0.0, 0.0, 0.0], 2, 1.0, 0))?;
         runtime
             .navigation_mut()
@@ -487,7 +502,8 @@ mod tests {
         let unknown = call(&mut runtime, AGENT_STATE, &json!({ "entity": 9999 }));
         assert!(
             matches!(unknown, Err(ToolError::InvalidArgument(_))),
-            "unknown entity: {}", describe(&unknown)
+            "unknown entity: {}",
+            describe(&unknown)
         );
         Ok(())
     }

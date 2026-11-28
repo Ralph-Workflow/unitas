@@ -12,6 +12,7 @@ pub mod render_graph;
 pub mod shadow;
 pub mod sprite;
 pub mod ui_pass;
+pub mod web;
 
 pub use camera::{look_at, Camera};
 pub use capture::{

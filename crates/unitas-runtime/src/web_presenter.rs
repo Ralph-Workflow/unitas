@@ -1,0 +1,241 @@
+use std::cell::RefCell;
+use std::sync::Arc;
+
+use crate::presenter::{FrameInfo, GpuFramePresenter};
+use crate::runtime::Runtime;
+
+pub const WEB_PRESENT_OK: i32 = 0;
+pub const WEB_PRESENT_NO_RUNTIME: i32 = -1;
+pub const WEB_PRESENT_NOT_READY: i32 = -2;
+pub const WEB_PRESENT_FAILED: i32 = -3;
+pub const WEB_ATTACH_INVALID_ID: i32 = -4;
+pub const WEB_ATTACH_FAILED: i32 = -5;
+
+pub const CANVAS_ID_CAPACITY: usize = 64;
+
+thread_local! {
+    static CANVAS_ID_BUFFER: RefCell<[u8; CANVAS_ID_CAPACITY]> = const {
+        RefCell::new([0; CANVAS_ID_CAPACITY])
+    };
+}
+
+struct WebState {
+    canvas_id: Option<String>,
+    presenter: Option<GpuFramePresenter<'static>>,
+}
+
+thread_local! {
+    static STATE: RefCell<WebState> = const {
+        RefCell::new(WebState {
+            canvas_id: None,
+            presenter: None,
+        })
+    };
+}
+
+type PresentProvider = Box<dyn Fn() -> i32>;
+
+thread_local! {
+    static PROVIDER: RefCell<Option<PresentProvider>> = const { RefCell::new(None) };
+}
+
+pub fn canvas_id_buffer() -> *const u8 {
+    CANVAS_ID_BUFFER.with(|cell| cell.as_ptr().cast::<u8>())
+}
+
+pub fn canvas_id_capacity() -> usize {
+    CANVAS_ID_CAPACITY
+}
+
+pub fn canvas_id() -> Option<String> {
+    STATE.with(|cell| {
+        cell.try_borrow()
+            .ok()
+            .and_then(|state| state.canvas_id.clone())
+    })
+}
+
+pub fn set_present_provider(provider: impl Fn() -> i32 + 'static) {
+    PROVIDER.with(|cell| {
+        if let Ok(mut slot) = cell.try_borrow_mut() {
+            *slot = Some(Box::new(provider));
+        }
+    });
+}
+
+fn read_canvas_id(canvas_id_ptr: *const u8, canvas_id_len: usize) -> Option<String> {
+    if canvas_id_len == 0 || canvas_id_len > CANVAS_ID_CAPACITY {
+        return None;
+    }
+    CANVAS_ID_BUFFER.with(|cell| {
+        let buffer = cell.borrow();
+        let start = buffer.as_ptr() as usize;
+        let address = canvas_id_ptr as usize;
+        let target_end = address.checked_add(canvas_id_len)?;
+        if address < start || target_end > start + CANVAS_ID_CAPACITY {
+            return None;
+        }
+        let offset = address - start;
+        let text = std::str::from_utf8(&buffer[offset..offset + canvas_id_len]).ok()?;
+        if text.is_empty() {
+            return None;
+        }
+        Some(text.to_string())
+    })
+}
+
+pub fn attach_canvas(canvas_id_ptr: *const u8, canvas_id_len: usize) -> i32 {
+    let Some(canvas_id) = read_canvas_id(canvas_id_ptr, canvas_id_len) else {
+        return WEB_ATTACH_INVALID_ID;
+    };
+    if unitas_render::web::attach_canvas(&canvas_id).is_err() {
+        return WEB_ATTACH_FAILED;
+    }
+    STATE.with(|cell| {
+        if let Ok(mut state) = cell.try_borrow_mut() {
+            state.canvas_id = Some(canvas_id);
+        }
+    });
+    WEB_PRESENT_OK
+}
+
+pub fn present(runtime: &Runtime) -> i32 {
+    let Some(renderer) = unitas_render::web::renderer() else {
+        return WEB_PRESENT_NOT_READY;
+    };
+    let (width, height) = unitas_render::web::canvas_size();
+    if width == 0 || height == 0 {
+        return WEB_PRESENT_NOT_READY;
+    }
+    let frame = FrameInfo {
+        frame_index: 0,
+        width,
+        height,
+        delta_seconds: 0.0,
+    };
+    STATE.with(|cell| {
+        let Ok(mut state) = cell.try_borrow_mut() else {
+            return WEB_PRESENT_FAILED;
+        };
+        if state.presenter.is_none() {
+            let mut presenter = GpuFramePresenter::new(Arc::clone(&renderer));
+            presenter.set_surface_render_hook(Box::new(|renderer, frame| {
+                unitas_render::web::present(renderer, frame)
+            }));
+            presenter.bind_scene(runtime);
+            state.presenter = Some(presenter);
+        }
+        let Some(presenter) = state.presenter.as_mut() else {
+            return WEB_PRESENT_FAILED;
+        };
+        presenter.present_window_frame(runtime, &frame);
+        if presenter.take_last_error().is_some() {
+            WEB_PRESENT_FAILED
+        } else {
+            WEB_PRESENT_OK
+        }
+    })
+}
+
+pub fn present_current() -> i32 {
+    PROVIDER.with(|cell| {
+        let Ok(slot) = cell.try_borrow() else {
+            return WEB_PRESENT_NO_RUNTIME;
+        };
+        let Some(provider) = slot.as_ref() else {
+            return WEB_PRESENT_NO_RUNTIME;
+        };
+        provider()
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+ffi_export! {
+pub extern "C" fn unitas_web_attach_canvas(canvas_id_ptr: *const u8, canvas_id_len: usize) -> i32 {
+    attach_canvas(canvas_id_ptr, canvas_id_len)
+}
+}
+
+#[cfg(target_arch = "wasm32")]
+ffi_export! {
+pub extern "C" fn unitas_web_canvas_id_buffer() -> *const u8 {
+    canvas_id_buffer()
+}
+}
+
+#[cfg(target_arch = "wasm32")]
+ffi_export! {
+pub extern "C" fn unitas_web_canvas_id_capacity() -> usize {
+    canvas_id_capacity()
+}
+}
+
+#[cfg(target_arch = "wasm32")]
+ffi_export! {
+pub extern "C" fn unitas_web_present() -> i32 {
+    present_current()
+}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_canvas_id(id: &[u8]) {
+        CANVAS_ID_BUFFER.with(|cell| {
+            let mut buffer = cell.borrow_mut();
+            buffer[..id.len()].copy_from_slice(id);
+        });
+    }
+
+    #[test]
+    fn attach_rejects_a_canvas_id_that_is_not_in_the_runtime_buffer() {
+        assert_eq!(attach_canvas(std::ptr::null(), 4), WEB_ATTACH_INVALID_ID);
+        assert_eq!(attach_canvas(std::ptr::null(), 0), WEB_ATTACH_INVALID_ID);
+        assert_eq!(
+            attach_canvas(CANVAS_ID_BUFFER.with(|cell| cell.as_ptr().cast_const()), 0),
+            WEB_ATTACH_INVALID_ID
+        );
+        assert_eq!(
+            attach_canvas(
+                CANVAS_ID_BUFFER.with(|cell| cell.as_ptr().cast_const()),
+                CANVAS_ID_CAPACITY + 1
+            ),
+            WEB_ATTACH_INVALID_ID
+        );
+    }
+
+    #[test]
+    fn attach_accepts_the_canvas_id_the_runtime_buffer_carries() {
+        let id = b"unitas-canvas";
+        write_canvas_id(id);
+        let pointer = CANVAS_ID_BUFFER.with(|cell| cell.as_ptr().cast_const());
+        let code = attach_canvas(pointer, id.len());
+        assert_ne!(code, WEB_ATTACH_INVALID_ID);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            assert_eq!(code, WEB_ATTACH_FAILED);
+            assert_eq!(canvas_id().as_deref(), Some("unitas-canvas"));
+        }
+    }
+
+    #[test]
+    fn present_without_a_runtime_provider_reports_no_runtime() {
+        assert_eq!(present_current(), WEB_PRESENT_NO_RUNTIME);
+    }
+
+    #[test]
+    fn present_without_a_web_renderer_reports_not_ready() {
+        let Ok(runtime) = Runtime::new() else {
+            return;
+        };
+        assert_eq!(present(&runtime), WEB_PRESENT_NOT_READY);
+    }
+
+    #[test]
+    fn the_canvas_id_buffer_reports_its_own_address() {
+        let pointer = canvas_id_buffer();
+        assert!(!pointer.is_null());
+        assert_eq!(canvas_id_capacity(), CANVAS_ID_CAPACITY);
+    }
+}

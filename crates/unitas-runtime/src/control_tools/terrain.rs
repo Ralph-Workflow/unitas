@@ -76,7 +76,10 @@ fn get_heights(context: &mut ToolContext<'_>, arguments: &Value) -> Result<Value
     let y_base = usize_argument(object, "y_base")?.unwrap_or(0);
     let width = usize_argument(object, "width")?.unwrap_or(resolution - x_base.min(resolution));
     let height = usize_argument(object, "height")?.unwrap_or(resolution - y_base.min(resolution));
-    let Some(samples) = context.runtime.terrain().get_heights(entity, x_base, y_base, width, height)
+    let Some(samples) = context
+        .runtime
+        .terrain()
+        .get_heights(entity, x_base, y_base, width, height)
     else {
         return Err(ToolError::InvalidArgument(format!(
             "region x_base {x_base} y_base {y_base} width {width} height {height} is outside the {} heightmap of entity {}",
@@ -114,14 +117,11 @@ fn set_heights(context: &mut ToolContext<'_>, arguments: &Value) -> Result<Value
         .get("heights")
         .ok_or_else(|| ToolError::InvalidArgument("heights is required".to_string()))?;
     let (width, height, samples) = height_grid(grid)?;
-    if !context.runtime.terrain().set_heights_block(
-        entity,
-        x_base,
-        y_base,
-        width,
-        height,
-        &samples,
-    ) {
+    if !context
+        .runtime
+        .terrain()
+        .set_heights_block(entity, x_base, y_base, width, height, &samples)
+    {
         return Err(ToolError::InvalidArgument(format!(
             "region x_base {x_base} y_base {y_base} width {width} height {height} does not fit the heightmap of entity {}",
             entity.as_u64()
@@ -176,10 +176,7 @@ fn height_grid(value: &Value) -> Result<(usize, usize, Vec<f32>), ToolError> {
         ));
     }
     let height = rows.len();
-    let width = rows
-        .first()
-        .and_then(Value::as_array)
-        .map_or(0, Vec::len);
+    let width = rows.first().and_then(Value::as_array).map_or(0, Vec::len);
     if width == 0 {
         return Err(ToolError::InvalidArgument(
             "heights rows must not be empty".to_string(),
@@ -253,9 +250,8 @@ fn usize_argument(object: &Map<String, Value>, key: &str) -> Result<Option<usize
             let raw = value.as_u64().ok_or_else(|| {
                 ToolError::InvalidArgument(format!("{key} must be an unsigned integer"))
             })?;
-            let narrowed = usize::try_from(raw).map_err(|_| {
-                ToolError::InvalidArgument(format!("{key} is too large"))
-            })?;
+            let narrowed = usize::try_from(raw)
+                .map_err(|_| ToolError::InvalidArgument(format!("{key} is too large")))?;
             Ok(Some(narrowed))
         }
     }
@@ -325,12 +321,22 @@ mod tests {
             Err(error) => return Err(error.message()),
         };
         assert_eq!(report.get("entity").and_then(Value::as_u64), Some(ENTITY));
-        assert_eq!(report.get("size").and_then(Value::as_array).map(Vec::len), Some(3));
-        let size = report.get("size").and_then(Value::as_array).cloned().unwrap_or_default();
+        assert_eq!(
+            report.get("size").and_then(Value::as_array).map(Vec::len),
+            Some(3)
+        );
+        let size = report
+            .get("size")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         assert!((size[0].as_f64().unwrap_or_default() - 30.0).abs() < 1e-9);
         assert!((size[1].as_f64().unwrap_or_default() - 10.0).abs() < 1e-9);
         assert_eq!(
-            report.get("resolution").and_then(Value::as_array).map(Vec::len),
+            report
+                .get("resolution")
+                .and_then(Value::as_array)
+                .map(Vec::len),
             Some(2)
         );
         let layers = report
@@ -340,7 +346,10 @@ mod tests {
             .unwrap_or_default();
         assert_eq!(layers.len(), 1);
         assert_eq!(
-            layers.first().and_then(|layer| layer.get("name")).and_then(Value::as_str),
+            layers
+                .first()
+                .and_then(|layer| layer.get("name"))
+                .and_then(Value::as_str),
             Some("Grass")
         );
         Ok(())
@@ -377,7 +386,10 @@ mod tests {
             Err(error) => return Err(error.message()),
         };
         assert_eq!(
-            report.get("resolution").and_then(Value::as_array).map(Vec::len),
+            report
+                .get("resolution")
+                .and_then(Value::as_array)
+                .map(Vec::len),
             Some(2)
         );
         let main_grid = grid(&report);
@@ -420,7 +432,11 @@ mod tests {
                 "heights": [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6], [0.7, 0.8, 0.9]],
             }),
         );
-        assert!(set.is_ok(), "set failed: {:?}", set.err().map(|e| e.message()));
+        assert!(
+            set.is_ok(),
+            "set failed: {:?}",
+            set.err().map(|e| e.message())
+        );
 
         let report = call(
             &mut runtime,
@@ -449,23 +465,29 @@ mod tests {
     fn set_heights_marks_heightfields_dirty() -> Result<(), String> {
         let (mut runtime, _) = runtime_with_terrain()?;
         let body_entity = EntityId::new(9);
-        runtime.physics_mut().world_3d_mut().add_body(
-            body_entity,
-            unitas_physics::BodyDesc {
-                position: [0.0, 1.0, 0.0],
-                rotation: [0.0, 0.0, 0.0, 1.0],
-                mass: 1.0,
-                velocity: [0.0; 3],
-                use_gravity: false,
-                is_trigger: false,
-                collider_shape: unitas_physics::ColliderShape::Primitive(Shape::Sphere { radius: 0.5 }),
-                layer: 0,
-                role: unitas_physics::BodyRole::Dynamic,
-                friction: 0.6,
-                restitution: 0.0,
-                collision_detection_mode: unitas_physics::CollisionDetectionMode3D::Discrete,
-            },
-        ).map_err(|error| error.to_string())?;
+        runtime
+            .physics_mut()
+            .world_3d_mut()
+            .add_body(
+                body_entity,
+                unitas_physics::BodyDesc {
+                    position: [0.0, 1.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    mass: 1.0,
+                    velocity: [0.0; 3],
+                    use_gravity: false,
+                    is_trigger: false,
+                    collider_shape: unitas_physics::ColliderShape::Primitive(Shape::Sphere {
+                        radius: 0.5,
+                    }),
+                    layer: 0,
+                    role: unitas_physics::BodyRole::Dynamic,
+                    friction: 0.6,
+                    restitution: 0.0,
+                    collision_detection_mode: unitas_physics::CollisionDetectionMode3D::Discrete,
+                },
+            )
+            .map_err(|error| error.to_string())?;
         runtime
             .terrain_mut()
             .register_heightfield(
@@ -492,7 +514,11 @@ mod tests {
                 "heights": [[0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, 0.5]],
             }),
         );
-        assert!(set.is_ok(), "set failed: {:?}", set.err().map(|e| e.message()));
+        assert!(
+            set.is_ok(),
+            "set failed: {:?}",
+            set.err().map(|e| e.message())
+        );
         assert!(
             runtime.terrain().needs_heightfield_apply(),
             "set_heights must mark heightfields dirty"
@@ -504,11 +530,7 @@ mod tests {
     fn invalid_arguments_are_rejected() -> Result<(), String> {
         let (mut runtime, _) = runtime_with_terrain()?;
 
-        let unknown = call(
-            &mut runtime,
-            GET_HEIGHTS,
-            &json!({ "entity": 9999 }),
-        );
+        let unknown = call(&mut runtime, GET_HEIGHTS, &json!({ "entity": 9999 }));
         assert!(
             matches!(unknown, Err(ToolError::InvalidArgument(_))),
             "unknown entity: {:?}",

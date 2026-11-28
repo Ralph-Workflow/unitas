@@ -11,9 +11,11 @@ use unitas_asset::project_settings::{
 };
 use unitas_asset::scene::{
     AssembledScene, AudioSourceComponent, CharacterControllerComponent, ParticleBinding,
-    PhysicsBinding, RenderBinding, ScriptBinding, TrailBinding, assemble_scene_file_bundle,
+    PhysicsBinding, RenderBinding, SceneError, ScriptBinding, TrailBinding, assemble_scene_bundle,
+    assemble_scene_file_bundle,
 };
 use unitas_asset::trail::TrailRendererBinding;
+use unitas_asset::unity_yaml;
 use unitas_asset::urp_pipeline::{
     ImportedRenderPipelineAsset, PipelineAssetKind, UrpPipelineAsset, UrpRenderingMode,
     import_render_pipeline_asset,
@@ -92,6 +94,8 @@ pub enum LoadSceneMode {
     Single,
     Additive,
 }
+
+const BYTES_SCENE_PATH: &str = "unitas-web-scene-bytes/scene.unity";
 
 type DestroyChannel = Arc<Mutex<Vec<EntityId>>>;
 
@@ -508,6 +512,36 @@ impl Runtime {
         let entity_base = self.next_entity_base();
         let loaded = self.build_loaded_scene(
             path,
+            entity_base,
+            assembled,
+            scripts,
+            &descs,
+            collider_diagnostics,
+        )?;
+        self.finish_scene_load(loaded)
+    }
+
+    pub fn load_scene_bytes_with_hook<H>(
+        &mut self,
+        bytes: &[u8],
+        mode: LoadSceneMode,
+        mut hook: H,
+    ) -> Result<usize, RuntimeError>
+    where
+        H: FnMut(&mut Self, &mut dyn FnMut()),
+    {
+        let text = std::str::from_utf8(bytes).map_err(|_| RuntimeError::InvalidUtf8)?;
+        let stream = unity_yaml::parse(text)
+            .map_err(|error| RuntimeError::Scene(SceneError::Yaml { error }))?;
+        let assembled = assemble_scene_bundle(&stream)?;
+        let settings = empty_discovered_project();
+        let scripts = build_script_instances(&assembled.scripts)?;
+        let (descs, collider_diagnostics) = body_descs(&assembled.graph, &assembled.physics);
+        validate_bodies(&descs)?;
+        self.prepare_scene_load(mode, &settings, &mut hook);
+        let entity_base = self.next_entity_base();
+        let loaded = self.build_loaded_scene(
+            Path::new(BYTES_SCENE_PATH),
             entity_base,
             assembled,
             scripts,
@@ -2485,19 +2519,23 @@ impl Runtime {
     }
 }
 
+fn empty_discovered_project() -> DiscoveredProject {
+    DiscoveredProject {
+        fixed_timestep: DEFAULT_FIXED_TIMESTEP,
+        gravity: DEFAULT_GRAVITY,
+        axes: default_axis_configs(),
+        identity: ProjectIdentity::default(),
+        physics: None,
+        physics_2d: None,
+        quality: QualitySettings::default(),
+        graphics: None,
+        pipeline_assets: Vec::new(),
+    }
+}
+
 fn discover_project_settings(scene_path: &Path) -> DiscoveredProject {
     let Some(settings_dir) = find_project_settings_dir(scene_path) else {
-        return DiscoveredProject {
-            fixed_timestep: DEFAULT_FIXED_TIMESTEP,
-            gravity: DEFAULT_GRAVITY,
-            axes: default_axis_configs(),
-            identity: ProjectIdentity::default(),
-            physics: None,
-            physics_2d: None,
-            quality: QualitySettings::default(),
-            graphics: None,
-            pipeline_assets: Vec::new(),
-        };
+        return empty_discovered_project();
     };
     let fixed_timestep = match parse_time_manager(&settings_dir.join("TimeManager.asset")) {
         Ok(Some(settings)) => settings.fixed_timestep,

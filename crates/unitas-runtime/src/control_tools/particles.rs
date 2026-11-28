@@ -149,7 +149,9 @@ mod tests {
 
     fn runtime_with_particles(seed: u64) -> Result<Runtime, String> {
         let mut runtime = Runtime::new().map_err(|error| error.to_string())?;
-        let system = runtime.particles_mut().register_system(EntityId::new(ENTITY), seed);
+        let system = runtime
+            .particles_mut()
+            .register_system(EntityId::new(ENTITY), seed);
         system.set_looping(true);
         system.set_emission_rate(10.0);
         Ok(runtime)
@@ -173,7 +175,10 @@ mod tests {
     }
 
     fn alive_count(value: &Value) -> i64 {
-        value.get("alive_count").and_then(Value::as_i64).unwrap_or(-1)
+        value
+            .get("alive_count")
+            .and_then(Value::as_i64)
+            .unwrap_or(-1)
     }
 
     fn describe(result: &Result<Value, ToolError>) -> String {

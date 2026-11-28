@@ -108,9 +108,10 @@ fn parameter_snapshot(
                 .get_float(entity, &parameter.name)
                 .ok()
                 .map(ParameterValue::Float),
-            ParameterValue::Int(_) => {
-                world.get_int(entity, &parameter.name).ok().map(ParameterValue::Int)
-            }
+            ParameterValue::Int(_) => world
+                .get_int(entity, &parameter.name)
+                .ok()
+                .map(ParameterValue::Int),
             ParameterValue::Bool(_) => world
                 .get_bool(entity, &parameter.name)
                 .ok()
@@ -166,14 +167,11 @@ fn set_parameter(context: &mut ToolContext<'_>, arguments: &Value) -> Result<Val
     let world = &mut context.runtime.animation;
     match parameter_type {
         "float" => {
-            let value = object
-                .get("value")
-                .and_then(Value::as_f64)
-                .ok_or_else(|| {
-                    ToolError::InvalidArgument(
-                        "value must be a number for a float parameter".to_string(),
-                    )
-                })?;
+            let value = object.get("value").and_then(Value::as_f64).ok_or_else(|| {
+                ToolError::InvalidArgument(
+                    "value must be a number for a float parameter".to_string(),
+                )
+            })?;
             world
                 .set_float(entity, name, value as f32)
                 .map_err(ToolError::InvalidArgument)?;
@@ -186,14 +184,11 @@ fn set_parameter(context: &mut ToolContext<'_>, arguments: &Value) -> Result<Val
             }))
         }
         "int" => {
-            let value = object
-                .get("value")
-                .and_then(Value::as_i64)
-                .ok_or_else(|| {
-                    ToolError::InvalidArgument(
-                        "value must be an integer for an int parameter".to_string(),
-                    )
-                })?;
+            let value = object.get("value").and_then(Value::as_i64).ok_or_else(|| {
+                ToolError::InvalidArgument(
+                    "value must be an integer for an int parameter".to_string(),
+                )
+            })?;
             let narrowed = i32::try_from(value).map_err(|_| {
                 ToolError::InvalidArgument(
                     "int parameter value must fit in a 32-bit integer".to_string(),
@@ -274,14 +269,7 @@ mod tests {
     const ENTITY: u64 = 42;
 
     fn controller() -> AnimatorController {
-        let clip = AnimationClip::new(
-            "Idle",
-            1.0,
-            60.0,
-            WrapMode::Loop,
-            Vec::new(),
-            Vec::new(),
-        );
+        let clip = AnimationClip::new("Idle", 1.0, 60.0, WrapMode::Loop, Vec::new(), Vec::new());
         AnimatorController::new(
             "Base Layer",
             vec![

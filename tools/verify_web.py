@@ -68,6 +68,7 @@ REPORT_FIELDS: tuple[str, ...] = (
     "error",
     "console_error_count",
     "console_errors",
+    "console",
     "exception_count",
     "exceptions",
     "requests",
@@ -76,6 +77,8 @@ REPORT_FIELDS: tuple[str, ...] = (
     "duration_seconds",
     "reason",
 )
+
+SCENE_FACTS_PREFIX = "unitas-scene-facts "
 
 LANE_METADATA: tuple[tuple[str, str], ...] = (
     ("owner", "platforms"),
@@ -268,6 +271,7 @@ def build_report(
 ) -> dict[str, object]:
     console_errors = verdict.get("console_errors")
     exceptions = verdict.get("exceptions")
+    console = verdict.get("console")
     return {
         "lane": "verify-web",
         "ok": verdict.get("ok") is True,
@@ -282,6 +286,7 @@ def build_report(
         "error": verdict.get("error"),
         "console_error_count": as_int(verdict.get("console_error_count"), 0),
         "console_errors": list(console_errors) if isinstance(console_errors, list) else [],
+        "console": console_texts(console),
         "exception_count": as_int(verdict.get("exception_count"), 0),
         "exceptions": list(exceptions) if isinstance(exceptions, list) else [],
         "requests": list(requests),
@@ -290,6 +295,62 @@ def build_report(
         "duration_seconds": as_float(verdict.get("duration_seconds"), 0.0),
         "reason": str(verdict.get("reason", "")),
     }
+
+
+def console_texts(console: object) -> list[str]:
+    if not isinstance(console, list):
+        return []
+    texts: list[str] = []
+    for entry in console:
+        if isinstance(entry, dict):
+            texts.append(str(entry.get("text", "")))
+        elif isinstance(entry, str):
+            texts.append(entry)
+    return texts
+
+
+def scene_facts(console: object) -> dict[str, object] | None:
+    if not isinstance(console, list):
+        return None
+    for text in console:
+        if not isinstance(text, str) or not text.startswith(SCENE_FACTS_PREFIX):
+            continue
+        try:
+            payload = json.loads(text[len(SCENE_FACTS_PREFIX) :])
+        except ValueError:
+            continue
+        if isinstance(payload, dict):
+            return payload
+    return None
+
+
+def scene_failure_reason(report: dict[str, object]) -> str | None:
+    facts = scene_facts(report.get("console"))
+    if facts is None:
+        return (
+            "the packaged web player published no scene facts; the shell never loaded a "
+            "scene through unitas_web_load_scene"
+        )
+    object_count = as_int(facts.get("sceneObjectCount"), 0)
+    if object_count <= 0:
+        return f"the loaded scene carries {object_count} objects; at least 1 is required"
+    scene_ready = as_int(facts.get("sceneReady"), 0)
+    if scene_ready != 1:
+        return f"the runtime reports scene_ready={scene_ready}; the lane requires 1"
+    input_before = as_float(facts.get("inputStateBefore"), 0.0)
+    input_after = as_float(facts.get("inputStateAfter"), 0.0)
+    if input_after == input_before:
+        return (
+            "injecting an input event did not change the runtime input state "
+            f"({input_before} before, {input_after} after)"
+        )
+    frame_count = as_int(report.get("frame_count"), 0)
+    if frame_count < as_int(report.get("min_frames"), MIN_FRAMES):
+        return (
+            f"the web player advanced {frame_count} frames after the scene load; "
+            f"at least {as_int(report.get('min_frames'), MIN_FRAMES)} are required"
+        )
+    return None
 
 
 def report_failure_reason(report: dict[str, object]) -> str | None:
@@ -453,6 +514,11 @@ def run_web_lane(budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> int:
     if failure is not None:
         sys.stderr.write(f"FAIL verify-web (web-driver): {failure} ({POLICY_CITATION})\n")
         return 1
+    scene_failure = scene_failure_reason(report)
+    if scene_failure is not None:
+        sys.stderr.write(f"FAIL verify-web (web-driver): {scene_failure} ({POLICY_CITATION})\n")
+        return 1
+    facts = scene_facts(report.get("console")) or {}
     sys.stdout.write(
         f"OK verify-web (web-driver): the packaged web player booted the wasm module in "
         f"headless Chrome and advanced {report['frame_count']} frames "
@@ -460,6 +526,12 @@ def run_web_lane(budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> int:
         f"console error(s); the first frame to the {report['min_frames']}th frame took "
         f"{report['elapsed_seconds']:.3f}s ({report['frames_per_second']:.1f} frames per "
         f"second observed, not a threshold)\n"
+    )
+    sys.stdout.write(
+        f"OK verify-web (web-scene): the packaged player loaded a scene with "
+        f"{facts.get('sceneObjectCount')} objects (scene_ready={facts.get('sceneReady')}) and "
+        f"an injected input event moved the runtime input state from "
+        f"{facts.get('inputStateBefore')} to {facts.get('inputStateAfter')}\n"
     )
     sys.stdout.write("OK verify-web\n")
     return 0

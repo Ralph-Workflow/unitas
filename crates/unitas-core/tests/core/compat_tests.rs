@@ -735,6 +735,21 @@ fn cmp_002_story_19_undemonstrated_package_behaviors_are_reported_with_their_rea
             CompatibilityState::Unsupported,
         ),
         (
+            "com.unity.netcode.gameobjects",
+            "1.7.0",
+            CompatibilityState::Unsupported,
+        ),
+        (
+            "com.unity.xr.management",
+            "4.3.1",
+            CompatibilityState::Unsupported,
+        ),
+        (
+            "com.unity.xr.interaction.toolkit",
+            "2.5.4",
+            CompatibilityState::Unsupported,
+        ),
+        (
             "com.unity.mathematics",
             "1.2.6",
             CompatibilityState::Unknown,
