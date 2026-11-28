@@ -1215,7 +1215,7 @@ pub extern "C" fn unitas_runtime_render_tilemap_get_tile(
             state.set_error("-2 invalid argument: output buffer is out of range");
             return -2;
         };
-        if state.runtime.render_tilemap_handles().contains(&tilemap) == false {
+        if !state.runtime.render_tilemap_handles().contains(&tilemap) {
             state.set_error("-1 unknown handle: tilemap handle is not valid");
             return -1;
         }
@@ -1253,7 +1253,7 @@ pub extern "C" fn unitas_runtime_render_tilemap_set_tile(
             Ok(path) => path,
             Err(code) => return code,
         };
-        if state.runtime.render_tilemap_handles().contains(&tilemap) == false {
+        if !state.runtime.render_tilemap_handles().contains(&tilemap) {
             state.set_error("-1 unknown handle: tilemap handle is not valid");
             return -1;
         }
@@ -1283,7 +1283,7 @@ pub extern "C" fn unitas_runtime_render_tilemap_remove_tile(
     z: i32,
 ) -> i32 {
     match with_runtime_state(handle, |state| {
-        if state.runtime.render_tilemap_handles().contains(&tilemap) == false {
+        if !state.runtime.render_tilemap_handles().contains(&tilemap) {
             state.set_error("-1 unknown handle: tilemap handle is not valid");
             return -1;
         }

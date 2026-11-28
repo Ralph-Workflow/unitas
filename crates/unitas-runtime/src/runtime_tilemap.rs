@@ -144,7 +144,8 @@ impl Runtime {
         );
         for cell in &map.cells {
             let position = [cell.position[0], cell.position[1], cell.position[2]];
-            if let Some(diagnostic) = self.add_tilemap_cell(handle, position, cell.tile_index as usize)
+            if let Some(diagnostic) =
+                self.add_tilemap_cell(handle, position, cell.tile_index as usize)
             {
                 diagnostics.push((entity, diagnostic));
             }
@@ -201,9 +202,7 @@ impl Runtime {
         palette_index: usize,
     ) -> Option<String> {
         let (entity, tile, sorting_layer, sorting_order, mode, anchor, ordinal) = {
-            let Some(tilemap) = self.render.tilemaps.get_mut(&handle) else {
-                return None;
-            };
+            let tilemap = self.render.tilemaps.get_mut(&handle)?;
             let entity = tilemap.entity.unwrap_or(EntityId::new(0));
             let Some(entry) = tilemap.palette.get(palette_index) else {
                 return Some(format!(
@@ -465,11 +464,7 @@ impl Runtime {
             let Some(tilemap) = self.render.tilemaps.get_mut(&handle) else {
                 return false;
             };
-            match tilemap
-                .palette
-                .iter()
-                .position(|entry| entry.id == tile)
-            {
+            match tilemap.palette.iter().position(|entry| entry.id == tile) {
                 Some(index) => index,
                 None => {
                     tilemap.palette.push(TilemapPaletteEntry {
