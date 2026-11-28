@@ -7,17 +7,21 @@ use std::time::Duration;
 use unitas_asset::video_import::{
     COOKED_VIDEO_FORMAT_VERSION, CookedVideo, VideoContainerFormat, load_or_cook_video_with_cache,
 };
+use unitas_audio::AudioSourceState;
 use unitas_core::EntityId;
 use unitas_runtime::{
     Runtime, VIDEO_STATE_BLOB_BYTES, decode_cooked_video, ffmpeg_libraries_available,
-    test_read_path_buffer, test_write_path_buffer, unitas_runtime_destroy, unitas_runtime_new,
+    test_read_path_buffer, test_write_path_buffer, unitas_runtime_audio_mix,
+    unitas_runtime_audio_set_listener, unitas_runtime_destroy, unitas_runtime_new,
     unitas_runtime_path_buffer, unitas_runtime_video_advance, unitas_runtime_video_create,
     unitas_runtime_video_destroy, unitas_runtime_video_get_frame_rgba,
     unitas_runtime_video_get_state, unitas_runtime_video_load_clip, unitas_runtime_video_pause,
-    unitas_runtime_video_play, unitas_runtime_video_prepare, unitas_runtime_video_set_frame,
-    unitas_runtime_video_set_looping, unitas_runtime_video_set_playback_speed,
-    unitas_runtime_video_set_send_frame_ready_events, unitas_runtime_video_set_target_entity,
-    unitas_runtime_video_set_time, unitas_runtime_video_step_forward, unitas_runtime_video_stop,
+    unitas_runtime_video_play, unitas_runtime_video_prepare,
+    unitas_runtime_video_set_audio_output_mode, unitas_runtime_video_set_frame,
+    unitas_runtime_video_set_looping, unitas_runtime_video_set_mute,
+    unitas_runtime_video_set_playback_speed, unitas_runtime_video_set_send_frame_ready_events,
+    unitas_runtime_video_set_target_entity, unitas_runtime_video_set_time,
+    unitas_runtime_video_set_volume, unitas_runtime_video_step_forward, unitas_runtime_video_stop,
     unitas_runtime_video_wait_prepared,
 };
 
@@ -41,6 +45,31 @@ fn generate_two_color_mp4(path: &Path) -> bool {
             "mpeg4",
             "-pix_fmt",
             "yuv420p",
+        ])
+        .arg(path)
+        .output()
+        .is_ok_and(|out| out.status.success())
+}
+
+fn generate_tone_mp4(path: &Path) -> bool {
+    Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=64x48:r=15:d=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1",
+            "-c:v",
+            "mpeg4",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
         ])
         .arg(path)
         .output()
@@ -287,6 +316,248 @@ fn abi_video_roundtrip_controls_playback_events_and_frame_buffer() -> TestResult
     assert_eq!(unitas_runtime_video_destroy(handle, player), 0);
     assert_eq!(unitas_runtime_destroy(handle), 0);
 
+    let _ = fs::remove_dir_all(&temp);
+    Ok(())
+}
+
+#[test]
+fn ffmpeg_decode_extracts_non_silent_audio_track() -> TestResult {
+    if !ffmpeg_libraries_available() {
+        eprintln!(
+            "skipping FFmpeg audio decode test: FFmpeg shared libraries not available on host"
+        );
+        return Ok(());
+    }
+    let temp =
+        std::env::temp_dir().join(format!("unitas_runtime_video_audio_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp);
+    fs::create_dir_all(&temp)?;
+    let video_path = temp.join("tone.mp4");
+    if !generate_tone_mp4(&video_path) {
+        let _ = fs::remove_dir_all(&temp);
+        eprintln!("skipping FFmpeg audio decode test: ffmpeg CLI not available");
+        return Ok(());
+    }
+
+    let cooked = load_or_cook_video_with_cache(&video_path, Some(&temp.join("cache")))
+        .ok_or("failed to cook tone.mp4")?;
+    let decoded = decode_cooked_video(&cooked)?;
+    assert_eq!(decoded.frames_rgba.len(), 15);
+    let audio = decoded
+        .audio
+        .as_ref()
+        .ok_or("expected a decoded audio track")?;
+    assert_eq!(audio.channels, 1);
+    assert_eq!(audio.sample_rate, 44_100);
+    assert!(
+        audio.duration_seconds() > 0.5,
+        "expected ~1s of audio, got {}",
+        audio.duration_seconds()
+    );
+    assert!(
+        !audio.is_silent(),
+        "expected the sine-tone track to decode to non-silent PCM"
+    );
+    let peak = audio.samples.iter().fold(0.0f32, |acc, s| acc.max(s.abs()));
+    assert!(peak > 0.1, "expected audible sine peak, got {peak}");
+
+    let _ = fs::remove_dir_all(&temp);
+    Ok(())
+}
+
+#[test]
+fn video_playback_follows_mixer_clock_when_audio_track_exists() -> TestResult {
+    if !ffmpeg_libraries_available() {
+        eprintln!("skipping mixer-clock test: FFmpeg shared libraries not available on host");
+        return Ok(());
+    }
+    let temp = std::env::temp_dir().join(format!(
+        "unitas_runtime_video_mixer_clock_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&temp);
+    fs::create_dir_all(&temp)?;
+    let video_path = temp.join("tone.mp4");
+    if !generate_tone_mp4(&video_path) {
+        let _ = fs::remove_dir_all(&temp);
+        eprintln!("skipping mixer-clock test: ffmpeg CLI not available");
+        return Ok(());
+    }
+
+    let mut runtime = Runtime::new()?;
+    let entity = EntityId::new(42);
+    let player = runtime.create_video_player(entity);
+    assert!(runtime.load_video_clip(player, &video_path));
+    assert!(runtime.prepare_video_player(player));
+    assert!(runtime.wait_video_player_prepared(player, Duration::from_secs(5)));
+
+    let prepared = runtime
+        .take_video_player_snapshot(player)
+        .ok_or("missing prepared snapshot")?;
+    assert!(prepared.has_audio_track);
+
+    assert!(runtime.play_video_player(player));
+    assert_eq!(
+        runtime.audio().source_state(entity),
+        AudioSourceState::Playing
+    );
+
+    // Wall-clock advance without mixer ticks must not move the position: the
+    // audio clock is the playback master.
+    assert!(runtime.advance_video_player(player, 0.5));
+    let snap = runtime
+        .video_player_snapshot(player)
+        .ok_or("missing snapshot")?;
+    assert!(
+        snap.current_time < 0.05,
+        "expected position to hold at zero while the mixer is silent, got {}",
+        snap.current_time
+    );
+
+    // Advance the mixer clock by 0.5s; frame selection must follow with drift
+    // correction (one 1/15s frame per mixer step, drop/repeat otherwise).
+    // A listener makes the source audible so rendering advances its clock.
+    runtime
+        .audio_mut()
+        .set_listener([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    runtime.audio_mut().mix(22_050);
+    assert!(runtime.advance_video_player(player, 0.0));
+    let snap = runtime
+        .take_video_player_snapshot(player)
+        .ok_or("missing snapshot")?;
+    assert!(
+        snap.current_time > 0.4,
+        "expected position to follow the mixer clock, got {}",
+        snap.current_time
+    );
+    let frame_after_half_second = snap.current_frame;
+    assert!(
+        frame_after_half_second >= 6,
+        "got {frame_after_half_second}"
+    );
+
+    // Repeating: with no further mixer output the frame must hold.
+    assert!(runtime.advance_video_player(player, 0.0));
+    let snap = runtime
+        .video_player_snapshot(player)
+        .ok_or("missing snapshot")?;
+    assert_eq!(snap.current_frame, frame_after_half_second);
+
+    // Volume and mute round-trip through the player into the mixer source.
+    assert!(runtime.set_video_player_volume(player, 0.25));
+    assert!(runtime.set_video_player_mute(player, true));
+    assert_eq!(runtime.audio().volume(entity), 0.25);
+    assert!(runtime.audio().mute(entity));
+
+    // audioOutputMode::None silences the source but keeps video playing.
+    assert!(runtime.set_video_player_audio_output_mode(
+        player,
+        unitas_runtime::video::VideoAudioOutputMode::None
+    ));
+    assert!(runtime.advance_video_player(player, 0.1));
+    assert_ne!(
+        runtime.audio().source_state(entity),
+        AudioSourceState::Playing
+    );
+    assert!(
+        runtime
+            .video_player_snapshot(player)
+            .ok_or("missing snapshot")?
+            .is_playing
+    );
+
+    assert!(runtime.stop_video_player(player));
+    assert!(runtime.destroy_video_player(player));
+    let _ = fs::remove_dir_all(&temp);
+    Ok(())
+}
+
+fn read_state_blob(
+    handle: u64,
+    player: u64,
+) -> Result<[u8; VIDEO_STATE_BLOB_BYTES], Box<dyn Error>> {
+    let state_ptr = unitas_runtime_path_buffer(handle, VIDEO_STATE_BLOB_BYTES as u64);
+    assert_ne!(state_ptr, 0);
+    assert_eq!(unitas_runtime_video_get_state(handle, player, state_ptr), 0);
+    let mut blob = [0u8; VIDEO_STATE_BLOB_BYTES];
+    test_read_path_buffer(handle, &mut blob)?;
+    Ok(blob)
+}
+
+#[test]
+fn abi_video_audio_volume_mute_roundtrip_and_mixer_clock_position() -> TestResult {
+    if !ffmpeg_libraries_available() {
+        eprintln!("skipping ABI audio test: FFmpeg shared libraries not available on host");
+        return Ok(());
+    }
+    let temp = std::env::temp_dir().join(format!(
+        "unitas_runtime_abi_video_audio_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&temp);
+    fs::create_dir_all(&temp)?;
+    let video_path = temp.join("abi_tone.mp4");
+    if !generate_tone_mp4(&video_path) {
+        let _ = fs::remove_dir_all(&temp);
+        eprintln!("skipping ABI audio test: ffmpeg CLI not available");
+        return Ok(());
+    }
+
+    let handle = unitas_runtime_new();
+    assert_ne!(handle, 0);
+    let player = unitas_runtime_video_create(handle, 7);
+    assert_ne!(player, 0);
+
+    configure_and_load_abi_video(handle, player, &video_path)?;
+
+    // Volume/mute/audioOutputMode round-trip through the state blob.
+    assert_eq!(unitas_runtime_video_set_volume(handle, player, 0.5), 0);
+    assert_eq!(unitas_runtime_video_set_mute(handle, player, 1), 0);
+    assert_eq!(
+        unitas_runtime_video_set_audio_output_mode(handle, player, 1),
+        0
+    );
+    assert_eq!(unitas_runtime_video_set_volume(handle, player, -1.0), -2);
+    let blob = read_state_blob(handle, player)?;
+    let volume = f32::from_le_bytes(blob[64..68].try_into()?);
+    assert!((volume - 0.5).abs() < f32::EPSILON, "got {volume}");
+    let audio_flags = u32::from_le_bytes(blob[68..72].try_into()?);
+    assert_ne!(audio_flags & 1, 0, "expected muted flag");
+    assert_ne!(audio_flags & 2, 0, "expected has-audio-track flag");
+    assert_eq!(audio_flags >> 2, 1, "expected AudioSource output mode");
+    // Unmute for playback.
+    assert_eq!(unitas_runtime_video_set_mute(handle, player, 0), 0);
+
+    assert_eq!(unitas_runtime_video_play(handle, player), 0);
+    // Wall-clock advance without mixer ticks: position must hold (audio master).
+    assert_eq!(unitas_runtime_video_advance(handle, player, 0.4), 0);
+    let blob = read_state_blob(handle, player)?;
+    let held_time = f64::from_le_bytes(blob[40..48].try_into()?);
+    assert!(
+        held_time < 0.05,
+        "expected position to hold without mixer output, got {held_time}"
+    );
+
+    // Advance the mixer clock by 0.5s of rendered audio. A listener makes the
+    // source audible so rendering advances its clock.
+    assert_eq!(
+        unitas_runtime_audio_set_listener(handle, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
+        0
+    );
+    assert_eq!(unitas_runtime_audio_mix(handle, 22_050, 0), 22_050);
+    assert_eq!(unitas_runtime_video_advance(handle, player, 0.0), 0);
+    let blob = read_state_blob(handle, player)?;
+    let mixer_time = f64::from_le_bytes(blob[40..48].try_into()?);
+    assert!(
+        mixer_time > 0.35,
+        "expected position to advance with the mixer clock, got {mixer_time}"
+    );
+    let mixer_frame = i64::from_le_bytes(blob[32..40].try_into()?);
+    assert!(mixer_frame >= 5, "got {mixer_frame}");
+
+    assert_eq!(unitas_runtime_video_stop(handle, player), 0);
+    assert_eq!(unitas_runtime_video_destroy(handle, player), 0);
+    assert_eq!(unitas_runtime_destroy(handle), 0);
     let _ = fs::remove_dir_all(&temp);
     Ok(())
 }

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -178,7 +179,7 @@ pub struct RenderSprite {
     pub border: [f32; 4],
     pub local_offset: [f32; 2],
     pub world_size: Option<[f32; 2]>,
-    pub(crate) slices: Option<SpriteSlices>,
+    pub(crate) slices: RefCell<Option<SpriteSlices>>,
 }
 
 #[derive(Clone, Debug)]
@@ -214,6 +215,7 @@ pub struct RenderWorld {
     light_defaults: HashMap<EntityId, RenderLight>,
     effect_mesh: Mesh,
     next_handle: u64,
+    renderer_set_generation: u64,
 }
 
 impl Default for RenderWorld {
@@ -234,6 +236,7 @@ impl Default for RenderWorld {
             light_defaults: HashMap::new(),
             effect_mesh: cube(1.0),
             next_handle: 0,
+            renderer_set_generation: 0,
         }
     }
 }
@@ -242,6 +245,10 @@ impl RenderWorld {
     fn allocate(&mut self) -> u64 {
         self.next_handle = self.next_handle.saturating_add(1);
         self.next_handle
+    }
+
+    fn bump_renderer_set_generation(&mut self) {
+        self.renderer_set_generation = self.renderer_set_generation.wrapping_add(1);
     }
 }
 
@@ -266,6 +273,10 @@ impl Runtime {
             .cameras
             .values()
             .find_map(|camera| camera.viewport)
+    }
+
+    pub(crate) fn renderer_set_generation(&self) -> u64 {
+        self.render.renderer_set_generation
     }
 
     pub(crate) fn create_render_mesh(
@@ -294,11 +305,16 @@ impl Runtime {
         self.render
             .meshes
             .insert(handle, RenderMesh { mesh, attributes });
+        self.render.bump_renderer_set_generation();
         handle
     }
 
     pub(crate) fn destroy_render_mesh(&mut self, handle: u64) -> bool {
-        self.render.meshes.remove(&handle).is_some()
+        let removed = self.render.meshes.remove(&handle).is_some();
+        if removed {
+            self.render.bump_renderer_set_generation();
+        }
+        removed
     }
 
     pub(crate) fn create_render_material(&mut self) -> u64 {
@@ -371,6 +387,7 @@ impl Runtime {
                 enabled: true,
             },
         );
+        self.render.bump_renderer_set_generation();
         handle
     }
 
@@ -378,6 +395,7 @@ impl Runtime {
         match self.render.renderers.get_mut(&handle) {
             Some(renderer) => {
                 renderer.enabled = enabled;
+                self.render.bump_renderer_set_generation();
                 true
             }
             None => false,
@@ -696,7 +714,7 @@ impl Runtime {
                 border: sprite_border_from_meta(sprite.sprite_path.as_deref()),
                 local_offset: [0.0, 0.0],
                 world_size: None,
-                slices: None,
+                slices: RefCell::new(None),
             });
         }
     }
@@ -810,6 +828,7 @@ impl Runtime {
         self.render
             .light_defaults
             .retain(|entity, _| !in_scene(Some(*entity)));
+        self.render.bump_renderer_set_generation();
     }
 
     fn camera_basis(&self, entity: Option<EntityId>) -> Option<CameraBasis> {
@@ -1017,7 +1036,7 @@ impl Runtime {
         })
     }
 
-    pub fn sprite_instances(&mut self) -> Vec<unitas_render::Sprite> {
+    pub fn sprite_instances(&self) -> Vec<unitas_render::Sprite> {
         let mut sprites: Vec<unitas_render::Sprite> = Vec::new();
         for index in 0..self.render.sprites.len() {
             let mut adjusted = self.render.sprites[index].clone();
@@ -1059,7 +1078,7 @@ impl Runtime {
     }
 
     fn append_sliced_sprite_instances(
-        &mut self,
+        &self,
         index: usize,
         texture: &Arc<Image>,
         transform: &Transform,
@@ -1088,13 +1107,13 @@ impl Runtime {
     }
 
     fn sprite_part_textures(
-        &mut self,
+        &self,
         index: usize,
         texture: &Arc<Image>,
         mode: SpriteDrawMode,
         parts: &[unitas_render::sprite::SpritePart],
     ) -> Vec<Arc<Image>> {
-        if let Some(slices) = &self.render.sprites[index].slices
+        if let Some(slices) = self.render.sprites[index].slices.borrow().as_ref()
             && slices.mode == mode
             && slices.parts.len() == parts.len()
             && Arc::ptr_eq(&slices.source, texture)
@@ -1111,7 +1130,7 @@ impl Runtime {
                 }
             })
             .collect();
-        self.render.sprites[index].slices = Some(SpriteSlices {
+        *self.render.sprites[index].slices.borrow_mut() = Some(SpriteSlices {
             source: Arc::clone(texture),
             mode,
             parts: textures.clone(),
@@ -1198,7 +1217,7 @@ impl Runtime {
                 sprite.texture = texture;
                 sprite.size = size;
                 sprite.border = border;
-                sprite.slices = None;
+                *sprite.slices.borrow_mut() = None;
             }
             None => self.render.sprites.push(RenderSprite {
                 entity,
@@ -1214,7 +1233,7 @@ impl Runtime {
                 border,
                 local_offset: [0.0, 0.0],
                 world_size: None,
-                slices: None,
+                slices: RefCell::new(None),
             }),
         }
     }
@@ -1271,7 +1290,7 @@ impl Runtime {
         }
         if let Some(index) = self.runtime_sprite_index(entity) {
             self.render.sprites[index].draw_mode = mode;
-            self.render.sprites[index].slices = None;
+            *self.render.sprites[index].slices.borrow_mut() = None;
         }
         true
     }

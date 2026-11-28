@@ -1,8 +1,8 @@
 use crate::canvas::{
     CanvasScalerOverride, CanvasState, InputFieldEndEditEvent, InputFieldValueChangedEvent,
     SliderValueChangedEvent, TextLayoutConfig, TextOverride, ToggleValueChangedEvent,
-    UiCanvasGroupComponent, UiDrawItem, UiInputFieldComponent, UiSliderComponent,
-    UiToggleComponent,
+    UiCanvasGroupComponent, UiDrawItem, UiInputFieldComponent, UiScrollRectComponent,
+    UiSliderComponent, UiToggleComponent,
 };
 use std::collections::HashMap;
 use unitas_asset::scene::{UiBinding, UiElementComponent};
@@ -80,6 +80,36 @@ impl UiComponents {
     }
     pub fn set_rect_mask(&mut self, entity: EntityId, enabled: bool) {
         self.canvas.set_rect_mask(entity, enabled);
+    }
+    pub fn set_scroll_rect(
+        &mut self,
+        scroll: UiScrollRectComponent,
+        screen_size: [f32; 2],
+    ) -> bool {
+        if scroll.entity.as_u64() == 0 {
+            return false;
+        }
+        self.canvas
+            .ensure_canvas_and_rect(scroll.entity, screen_size);
+        self.canvas.set_scroll_rect(scroll);
+        true
+    }
+    pub fn scroll_rect(&self, entity: EntityId) -> Option<&UiScrollRectComponent> {
+        self.canvas.scroll_rect(entity)
+    }
+    pub fn set_scroll_rect_normalized_position(
+        &mut self,
+        entity: EntityId,
+        position: [f32; 2],
+    ) -> bool {
+        self.canvas
+            .set_scroll_rect_normalized_position(entity, position)
+    }
+    pub fn set_text_rich(&mut self, entity: EntityId, rich_text: bool) -> bool {
+        if !self.texts.contains_key(&entity) {
+            return false;
+        }
+        self.canvas.set_text_rich(entity, rich_text)
     }
     pub fn set_canvas_group(&mut self, group: UiCanvasGroupComponent) -> bool {
         self.canvas.set_canvas_group(group)

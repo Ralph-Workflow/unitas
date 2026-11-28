@@ -88,7 +88,7 @@ impl Runtime {
                 border: [0.0; 4],
                 local_offset: offset,
                 world_size: Some(TILE_CELL_SIZE),
-                slices: None,
+                slices: std::cell::RefCell::new(None),
             });
         }
         diagnostics

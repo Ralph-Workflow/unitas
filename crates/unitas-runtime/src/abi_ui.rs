@@ -5,8 +5,8 @@ use unitas_core::EntityId;
 
 use crate::canvas::{
     CanvasScalerOverride, HorizontalWrapMode, PhysicalUnit, SliderDirection, TextAnchor,
-    TextLayoutConfig, UiCanvasGroupComponent, UiInputFieldComponent, UiSliderComponent,
-    UiToggleComponent, VerticalWrapMode,
+    TextLayoutConfig, UiCanvasGroupComponent, UiInputFieldComponent, UiScrollRectComponent,
+    UiSliderComponent, UiToggleComponent, VerticalWrapMode,
 };
 
 use super::{read_path_buffer, with_runtime_state, write_string_to_path_buffer};
@@ -981,5 +981,161 @@ pub extern "C" fn unitas_runtime_ui_screen_dpi_set(handle: u64, dpi: f32) -> i32
         Ok(code) => code,
         Err(code) => code,
     }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_ui_text_rich_set(
+    handle: u64,
+    object_id: u64,
+    rich_text: u32,
+) -> i32 {
+    if object_id == 0 {
+        return -2;
+    }
+    match with_runtime_state(handle, |state| {
+        let entity = EntityId::new(object_id);
+        if state
+            .runtime
+            .scenes
+            .iter_mut()
+            .any(|scene| scene.ui.set_text_rich(entity, rich_text != 0))
+        {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("no text component for that object");
+            -4
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_ui_scroll_rect_create(
+    handle: u64,
+    object_id: u64,
+    content_id: u64,
+    viewport_id: u64,
+    horizontal: u32,
+    vertical: u32,
+    scroll_sensitivity: f32,
+) -> i32 {
+    if object_id == 0 {
+        return -2;
+    }
+    if !scroll_sensitivity.is_finite() || scroll_sensitivity <= 0.0 {
+        return -2;
+    }
+    match with_runtime_state(handle, |state| {
+        let scroll = UiScrollRectComponent {
+            entity: EntityId::new(object_id),
+            content: (content_id != 0).then_some(EntityId::new(content_id)),
+            viewport: (viewport_id != 0).then_some(EntityId::new(viewport_id)),
+            horizontal: horizontal != 0,
+            vertical: vertical != 0,
+            scroll_sensitivity,
+            normalized_position: [0.0, 1.0],
+            enabled: true,
+        };
+        let screen_size = state.runtime.ui_screen_size();
+        if state
+            .runtime
+            .scenes
+            .iter_mut()
+            .any(|scene| scene.ui.set_scroll_rect(scroll.clone(), screen_size))
+        {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("no ui target for scroll rect");
+            -4
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_ui_scroll_rect_set_normalized(
+    handle: u64,
+    object_id: u64,
+    x: f32,
+    y: f32,
+) -> i32 {
+    if object_id == 0 || !x.is_finite() || !y.is_finite() {
+        return -2;
+    }
+    match with_runtime_state(handle, |state| {
+        let entity = EntityId::new(object_id);
+        if state
+            .runtime
+            .scenes
+            .iter_mut()
+            .any(|scene| scene.ui.set_scroll_rect_normalized_position(entity, [x, y]))
+        {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("no scroll rect for that object");
+            -4
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_ui_scroll_rect_get_horizontal(
+    handle: u64,
+    object_id: u64,
+) -> f32 {
+    with_runtime_state(handle, |state| {
+        let entity = EntityId::new(object_id);
+        let value = state
+            .runtime
+            .scenes
+            .iter()
+            .find_map(|scene| scene.ui.scroll_rect(entity))
+            .map(|scroll| scroll.normalized_position[0]);
+        let Some(value) = value else {
+            state.set_error("no scroll rect for that object");
+            return f32::NAN;
+        };
+        state.clear_error();
+        value
+    })
+    .unwrap_or(f32::NAN)
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_ui_scroll_rect_get_vertical(
+    handle: u64,
+    object_id: u64,
+) -> f32 {
+    with_runtime_state(handle, |state| {
+        let entity = EntityId::new(object_id);
+        let value = state
+            .runtime
+            .scenes
+            .iter()
+            .find_map(|scene| scene.ui.scroll_rect(entity))
+            .map(|scroll| scroll.normalized_position[1]);
+        let Some(value) = value else {
+            state.set_error("no scroll rect for that object");
+            return f32::NAN;
+        };
+        state.clear_error();
+        value
+    })
+    .unwrap_or(f32::NAN)
 }
 }

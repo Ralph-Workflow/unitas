@@ -28,6 +28,16 @@ namespace UnityEngine
 
 namespace UnityEngine.UI
 {
+    /// <summary>
+    /// Optional <see cref="IUiProvider"/> capability for rich text markup
+    /// (`&lt;b&gt;`, `&lt;i&gt;`, `&lt;color=#RRGGBB&gt;`). Bridges that support
+    /// styled spans implement this in addition to <see cref="IUiProvider"/>.
+    /// </summary>
+    public interface IRichTextUiProvider
+    {
+        int SetTextRichText(ulong objectId, bool richText);
+    }
+
     public class Text : MonoBehaviour
     {
         private string _text = string.Empty;
@@ -37,6 +47,7 @@ namespace UnityEngine.UI
         private HorizontalWrapMode _horizontalOverflow = HorizontalWrapMode.Overflow;
         private VerticalWrapMode _verticalOverflow = VerticalWrapMode.Overflow;
         private float _lineSpacing = 1f;
+        private bool _richText;
 
         public string text
         {
@@ -113,6 +124,16 @@ namespace UnityEngine.UI
             }
         }
 
+        public bool richText
+        {
+            get => _richText;
+            set
+            {
+                _richText = value;
+                ApplyRichText();
+            }
+        }
+
         public ulong NativeObjectId
         {
             get
@@ -151,6 +172,16 @@ namespace UnityEngine.UI
                 _horizontalOverflow,
                 _verticalOverflow,
                 _lineSpacing);
+        }
+
+        private void ApplyRichText()
+        {
+            IUiProvider? provider = Ui.Provider;
+            ulong objectId = NativeObjectId;
+            if (provider is IRichTextUiProvider richProvider && objectId != 0UL)
+            {
+                richProvider.SetTextRichText(objectId, _richText);
+            }
         }
     }
 }

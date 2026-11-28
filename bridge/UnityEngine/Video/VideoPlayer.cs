@@ -18,6 +18,12 @@ namespace UnityEngine.Video
         Url = 1,
     }
 
+    public enum VideoAudioOutputMode
+    {
+        None = 0,
+        AudioSource = 1,
+    }
+
     public readonly struct VideoPlayerNativeState
     {
         public VideoPlayerNativeState(
@@ -35,7 +41,11 @@ namespace UnityEngine.Video
             bool isLooping,
             bool sendFrameReadyEvents,
             uint eventBits,
-            string? errorMessage)
+            string? errorMessage,
+            float volume = 1f,
+            bool muted = false,
+            bool hasAudioTrack = false,
+            VideoAudioOutputMode audioOutputMode = VideoAudioOutputMode.AudioSource)
         {
             Width = width;
             Height = height;
@@ -52,6 +62,10 @@ namespace UnityEngine.Video
             SendFrameReadyEvents = sendFrameReadyEvents;
             EventBits = eventBits;
             ErrorMessage = errorMessage;
+            Volume = volume;
+            Muted = muted;
+            HasAudioTrack = hasAudioTrack;
+            AudioOutputMode = audioOutputMode;
         }
 
         public uint Width { get; }
@@ -83,6 +97,14 @@ namespace UnityEngine.Video
         public uint EventBits { get; }
 
         public string? ErrorMessage { get; }
+
+        public float Volume { get; }
+
+        public bool Muted { get; }
+
+        public bool HasAudioTrack { get; }
+
+        public VideoAudioOutputMode AudioOutputMode { get; }
     }
 
     public interface IVideoPlayerProvider
@@ -110,6 +132,12 @@ namespace UnityEngine.Video
         void SetLooping(ulong playerHandle, bool isLooping);
 
         void SetPlaybackSpeed(ulong playerHandle, float speed);
+
+        void SetVolume(ulong playerHandle, float volume);
+
+        void SetMute(ulong playerHandle, bool mute);
+
+        void SetAudioOutputMode(ulong playerHandle, VideoAudioOutputMode mode);
 
         void SetSendFrameReadyEvents(ulong playerHandle, bool enabled);
 
@@ -153,6 +181,9 @@ namespace UnityEngine.Video
         private float _playbackSpeed = 1f;
         private bool _skipOnDrop = true;
         private bool _sendFrameReadyEvents;
+        private VideoAudioOutputMode _audioOutputMode = VideoAudioOutputMode.AudioSource;
+        private float _volume = 1f;
+        private bool _muted;
         private ulong _nativePlayerHandle;
         private ulong _nativeEntityId;
         private string _loadedPath = string.Empty;
@@ -307,6 +338,20 @@ namespace UnityEngine.Video
                 if (handle != 0UL)
                 {
                     Provider?.SetSendFrameReadyEvents(handle, value);
+                }
+            }
+        }
+
+        public VideoAudioOutputMode audioOutputMode
+        {
+            get => _audioOutputMode;
+            set
+            {
+                _audioOutputMode = value;
+                ulong handle = EnsureNativePlayer();
+                if (handle != 0UL)
+                {
+                    Provider?.SetAudioOutputMode(handle, value);
                 }
             }
         }
@@ -528,6 +573,38 @@ namespace UnityEngine.Video
             PollNativeState();
         }
 
+        public void SetDirectAudioVolume(ushort trackIndex, float volume)
+        {
+            _volume = volume < 0f ? 0f : (volume > 1f ? 1f : volume);
+            ulong handle = EnsureNativePlayer();
+            if (handle != 0UL)
+            {
+                Provider?.SetVolume(handle, _volume);
+            }
+        }
+
+        public float GetDirectAudioVolume(ushort trackIndex)
+        {
+            PollNativeState();
+            return _cachedState.Volume;
+        }
+
+        public void SetDirectAudioMute(ushort trackIndex, bool mute)
+        {
+            _muted = mute;
+            ulong handle = EnsureNativePlayer();
+            if (handle != 0UL)
+            {
+                Provider?.SetMute(handle, mute);
+            }
+        }
+
+        public bool GetDirectAudioMute(ushort trackIndex)
+        {
+            PollNativeState();
+            return _cachedState.Muted;
+        }
+
         public void Advance(double deltaSeconds)
         {
             IVideoPlayerProvider? provider = Provider;
@@ -676,6 +753,9 @@ namespace UnityEngine.Video
                 provider.SetLooping(_nativePlayerHandle, _isLooping);
                 provider.SetPlaybackSpeed(_nativePlayerHandle, _playbackSpeed);
                 provider.SetSendFrameReadyEvents(_nativePlayerHandle, _sendFrameReadyEvents);
+                provider.SetAudioOutputMode(_nativePlayerHandle, _audioOutputMode);
+                provider.SetVolume(_nativePlayerHandle, _volume);
+                provider.SetMute(_nativePlayerHandle, _muted);
                 SyncTargetEntity();
             }
 

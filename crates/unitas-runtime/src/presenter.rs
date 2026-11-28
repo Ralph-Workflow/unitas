@@ -789,6 +789,7 @@ pub struct GpuFramePresenter<'a> {
     total_audio_frames_pushed: u64,
     frames_presented: u64,
     surface_render: Option<SurfaceRender>,
+    scene_generation: Option<u64>,
     overlay: Vec<TextOverlayItem>,
     overlay_source: Option<Arc<Mutex<Vec<TextOverlayItem>>>>,
     overlay_drawn: bool,
@@ -819,6 +820,7 @@ impl<'a> GpuFramePresenter<'a> {
             total_audio_frames_pushed: 0,
             frames_presented: 0,
             surface_render: None,
+            scene_generation: None,
             overlay: Vec::new(),
             overlay_source: None,
             overlay_drawn: false,
@@ -840,8 +842,14 @@ impl<'a> GpuFramePresenter<'a> {
         self.meshes = meshes;
     }
 
+    #[cfg(all(test, feature = "device"))]
+    pub(crate) fn set_surface_render_hook(&mut self, hook: SurfaceRender) {
+        self.surface_render = Some(hook);
+    }
+
     pub fn bind_scene(&mut self, runtime: &Runtime) {
         self.set_meshes(scene_gpu_meshes(runtime));
+        self.scene_generation = Some(runtime.renderer_set_generation());
         if let Some(camera) = runtime.scene_camera() {
             let default = GpuCameraBinding::default();
             self.set_camera_binding(GpuCameraBinding {
@@ -1252,6 +1260,12 @@ impl<'a> GpuFramePresenter<'a> {
             return;
         }
         let overlay_items = self.current_overlay();
+        let generation = runtime.renderer_set_generation();
+        if self.scene_generation != Some(generation) {
+            self.set_meshes(scene_gpu_meshes(runtime));
+            self.scene_generation = Some(generation);
+        }
+        self.renderer.set_sprites(runtime.sprite_instances());
         let (camera, view, background) = self.resolved_camera_and_view(runtime, width, height);
         let instances = collect_gpu_material_instances_from(&self.meshes, runtime);
         let light = self.light;

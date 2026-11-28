@@ -12,6 +12,7 @@ use std::time::Duration;
 #[cfg(not(target_arch = "wasm32"))]
 use libloading::Library;
 use unitas_asset::video_import::{CookedVideo, load_or_cook_video};
+use unitas_audio::{AudioClip, AudioSourceState, AudioWorld};
 use unitas_core::EntityId;
 
 use crate::runtime::Runtime;
@@ -19,6 +20,28 @@ use crate::time::Instant;
 
 #[cfg(not(target_arch = "wasm32"))]
 const AVMEDIA_TYPE_VIDEO: c_int = 0;
+#[cfg(not(target_arch = "wasm32"))]
+const AVMEDIA_TYPE_AUDIO: c_int = 1;
+#[cfg(not(target_arch = "wasm32"))]
+const AV_SAMPLE_FMT_U8: c_int = 0;
+#[cfg(not(target_arch = "wasm32"))]
+const AV_SAMPLE_FMT_S16: c_int = 1;
+#[cfg(not(target_arch = "wasm32"))]
+const AV_SAMPLE_FMT_S32: c_int = 2;
+#[cfg(not(target_arch = "wasm32"))]
+const AV_SAMPLE_FMT_FLT: c_int = 3;
+#[cfg(not(target_arch = "wasm32"))]
+const AV_SAMPLE_FMT_DBL: c_int = 4;
+#[cfg(not(target_arch = "wasm32"))]
+const AV_SAMPLE_FMT_U8P: c_int = 5;
+#[cfg(not(target_arch = "wasm32"))]
+const AV_SAMPLE_FMT_S16P: c_int = 6;
+#[cfg(not(target_arch = "wasm32"))]
+const AV_SAMPLE_FMT_S32P: c_int = 7;
+#[cfg(not(target_arch = "wasm32"))]
+const AV_SAMPLE_FMT_FLTP: c_int = 8;
+#[cfg(not(target_arch = "wasm32"))]
+const AV_SAMPLE_FMT_DBLP: c_int = 9;
 #[cfg(not(target_arch = "wasm32"))]
 const AV_PIX_FMT_RGBA: c_int = 26;
 #[cfg(not(target_arch = "wasm32"))]
@@ -57,7 +80,31 @@ impl fmt::Display for VideoDecodeError {
 
 impl std::error::Error for VideoDecodeError {}
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Decoded PCM audio track extracted from a video container.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DecodedAudioTrack {
+    pub channels: u16,
+    pub sample_rate: u32,
+    /// Interleaved `f32` samples.
+    pub samples: Vec<f32>,
+}
+
+impl DecodedAudioTrack {
+    pub fn duration_seconds(&self) -> f64 {
+        if self.sample_rate > 0 {
+            let frames = self.samples.len() as f64 / f64::from(self.channels.max(1));
+            frames / f64::from(self.sample_rate)
+        } else {
+            0.0
+        }
+    }
+
+    pub fn is_silent(&self) -> bool {
+        self.samples.iter().all(|sample| sample.abs() < 1e-6)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct DecodedVideoClip {
     pub width: u32,
     pub height: u32,
@@ -65,6 +112,7 @@ pub struct DecodedVideoClip {
     pub fps_den: u32,
     pub duration_micros: u64,
     pub frames_rgba: Vec<Vec<u8>>,
+    pub audio: Option<DecodedAudioTrack>,
 }
 
 impl DecodedVideoClip {
@@ -140,6 +188,33 @@ impl VideoEvents {
     }
 }
 
+/// Where decoded video audio is routed, mirroring Unity's VideoAudioOutputMode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VideoAudioOutputMode {
+    /// Decode and play the audio track (the default).
+    #[default]
+    AudioSource,
+    /// Keep playback silent.
+    None,
+}
+
+impl VideoAudioOutputMode {
+    pub fn to_bits(self) -> u32 {
+        match self {
+            Self::AudioSource => 1,
+            Self::None => 0,
+        }
+    }
+
+    pub fn from_bits(bits: u32) -> Self {
+        if bits == 0 {
+            Self::None
+        } else {
+            Self::AudioSource
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct VideoPlayerSnapshot {
     pub width: u32,
@@ -155,6 +230,10 @@ pub struct VideoPlayerSnapshot {
     pub is_paused: bool,
     pub is_looping: bool,
     pub send_frame_ready_events: bool,
+    pub volume: f32,
+    pub muted: bool,
+    pub audio_output_mode: VideoAudioOutputMode,
+    pub has_audio_track: bool,
     pub events: VideoEvents,
     pub last_error: Option<String>,
 }
@@ -192,6 +271,11 @@ struct VideoPlayerInternal {
     is_looping: bool,
     play_when_prepared: bool,
     send_frame_ready_events: bool,
+    volume: f32,
+    muted: bool,
+    audio_output_mode: VideoAudioOutputMode,
+    audio_clip_id: Option<u64>,
+    audio_attached: bool,
     pending_events: VideoEvents,
     last_error: Option<String>,
 }
@@ -267,6 +351,15 @@ struct AvStreamPrefix {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[repr(C)]
+struct AvChannelLayoutPrefix {
+    order: c_int,
+    nb_channels: c_int,
+    u_mask: u64,
+    opaque: *mut c_void,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[repr(C)]
 struct AvCodecParametersPrefix {
     codec_type: c_int,
     codec_id: c_int,
@@ -283,6 +376,20 @@ struct AvCodecParametersPrefix {
     level: c_int,
     width: c_int,
     height: c_int,
+    // Audio fields; offsets follow the libavcodec AVCodecParameters layout used by
+    // FFmpeg 6/7/8 (sample_aspect_ratio through block_align).
+    sample_aspect_ratio: AvRational,
+    framerate: AvRational,
+    field_order: c_int,
+    color_range: c_int,
+    color_primaries: c_int,
+    color_trc: c_int,
+    color_space: c_int,
+    chroma_location: c_int,
+    video_delay: c_int,
+    ch_layout: AvChannelLayoutPrefix,
+    sample_rate: c_int,
+    block_align: c_int,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -295,6 +402,35 @@ struct AvPacketPrefix {
     size: c_int,
     stream_index: c_int,
     flags: c_int,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct AudioDecodeContext {
+    codec_ctx: *mut c_void,
+    stream_index: c_int,
+    channels: usize,
+    sample_rate: u32,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_audio_sample(format: c_int, plane: *const u8, index: usize) -> f32 {
+    // SAFETY: plane points to decoded audio data holding at least `index + 1` samples
+    // of the format's sample size, which the caller validated.
+    unsafe {
+        match format {
+            AV_SAMPLE_FMT_U8 | AV_SAMPLE_FMT_U8P => (f32::from(*plane.add(index)) - 128.0) / 128.0,
+            AV_SAMPLE_FMT_S16 | AV_SAMPLE_FMT_S16P => {
+                f32::from(*(plane as *const i16).add(index)) / 32768.0
+            }
+            AV_SAMPLE_FMT_S32 | AV_SAMPLE_FMT_S32P => {
+                (*(plane as *const i32).add(index)) as f32 / 2147483648.0
+            }
+            AV_SAMPLE_FMT_FLT | AV_SAMPLE_FMT_FLTP => *(plane as *const f32).add(index),
+            AV_SAMPLE_FMT_DBL | AV_SAMPLE_FMT_DBLP => (*(plane as *const f64).add(index)) as f32,
+            // Unreachable: the caller rejects formats outside the list above.
+            _ => 0.0,
+        }
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -619,10 +755,83 @@ impl FfmpegApi {
                 "avcodec_alloc_context3 returned null".to_string(),
             ));
         }
-        let result = self.run_codec_decode_loop(fmt_ctx, codec_ctx, codecpar, stream_index, cooked);
+        let audio = self.open_audio_decoder(fmt_ctx, stream_index);
+        let result = self.run_codec_decode_loop(
+            fmt_ctx,
+            codec_ctx,
+            codecpar,
+            stream_index,
+            audio.as_ref(),
+            cooked,
+        );
         // SAFETY: codec_ctx was allocated by avcodec_alloc_context3 and is freed once here.
         unsafe { (self.avcodec_free_context)(std::ptr::from_mut(&mut codec_ctx)) };
+        if let Some(audio) = audio {
+            let mut audio_ctx = audio.codec_ctx;
+            // SAFETY: the audio codec context was allocated by avcodec_alloc_context3 above.
+            unsafe { (self.avcodec_free_context)(std::ptr::from_mut(&mut audio_ctx)) };
+        }
         result
+    }
+
+    /// Opens the container's best audio stream decoder, if one exists. Audio is
+    /// optional: any failure keeps playback on the existing silent path instead
+    /// of failing the whole video decode.
+    fn open_audio_decoder(
+        &self,
+        fmt_ctx: *mut AvFormatContextPrefix,
+        related_stream: c_int,
+    ) -> Option<AudioDecodeContext> {
+        let mut decoder: *const c_void = std::ptr::null();
+        // SAFETY: fmt_ctx is valid and decoder is a valid local out-pointer.
+        let stream_index = unsafe {
+            (self.av_find_best_stream)(
+                fmt_ctx,
+                AVMEDIA_TYPE_AUDIO,
+                -1,
+                related_stream,
+                std::ptr::from_mut(&mut decoder),
+                0,
+            )
+        };
+        if stream_index < 0 {
+            return None;
+        }
+        let codecpar = self.extract_stream_codecpar(fmt_ctx, stream_index).ok()?;
+        // SAFETY: codecpar points to valid AVCodecParameters owned by the stream.
+        let (sample_rate, channels) = unsafe {
+            let params = &*codecpar;
+            (params.sample_rate, params.ch_layout.nb_channels)
+        };
+        if sample_rate <= 0 || channels <= 0 {
+            return None;
+        }
+        if decoder.is_null() {
+            // SAFETY: codecpar points to a valid AVCodecParameters owned by the stream.
+            let codec_id = unsafe { (*codecpar).codec_id };
+            // SAFETY: avcodec_find_decoder is safe to call with any integer codec ID.
+            decoder = unsafe { (self.avcodec_find_decoder)(codec_id) };
+        }
+        if decoder.is_null() {
+            return None;
+        }
+        // SAFETY: decoder is a valid AVCodec pointer returned by libavformat/libavcodec.
+        let codec_ctx = unsafe { (self.avcodec_alloc_context3)(decoder) };
+        if codec_ctx.is_null() {
+            return None;
+        }
+        if self.open_codec_context(codec_ctx, codecpar).is_err() {
+            let mut failed_ctx = codec_ctx;
+            // SAFETY: codec_ctx was allocated by avcodec_alloc_context3.
+            unsafe { (self.avcodec_free_context)(std::ptr::from_mut(&mut failed_ctx)) };
+            return None;
+        }
+        Some(AudioDecodeContext {
+            codec_ctx,
+            stream_index,
+            channels: channels.clamp(1, 8) as usize,
+            sample_rate: sample_rate as u32,
+        })
     }
 
     fn extract_stream_codecpar(
@@ -689,6 +898,7 @@ impl FfmpegApi {
         codec_ctx: *mut c_void,
         codecpar: *const AvCodecParametersPrefix,
         stream_index: c_int,
+        audio: Option<&AudioDecodeContext>,
         cooked: &CookedVideo,
     ) -> Result<DecodedVideoClip, VideoDecodeError> {
         self.open_codec_context(codec_ctx, codecpar)?;
@@ -708,13 +918,19 @@ impl FfmpegApi {
                 "av_frame_alloc returned null".to_string(),
             ));
         }
-        let frames_res =
-            self.read_all_packets_and_frames(fmt_ctx, codec_ctx, packet, frame, stream_index);
+        let frames_res = self.read_all_packets_and_frames(
+            fmt_ctx,
+            codec_ctx,
+            packet,
+            frame,
+            stream_index,
+            audio,
+        );
         // SAFETY: frame was allocated by av_frame_alloc.
         unsafe { (self.av_frame_free)(std::ptr::from_mut(&mut frame)) };
         // SAFETY: packet was allocated by av_packet_alloc.
         unsafe { (self.av_packet_free)(std::ptr::from_mut(&mut packet)) };
-        let (frames_rgba, decoded_w, decoded_h) = frames_res?;
+        let (frames_rgba, decoded_w, decoded_h, audio_track) = frames_res?;
         if frames_rgba.is_empty() {
             return Err(VideoDecodeError::CorruptStream(
                 "video stream produced zero decoded frames".to_string(),
@@ -735,6 +951,7 @@ impl FfmpegApi {
             fps_den: cooked.fps_den.max(1),
             duration_micros: cooked.duration_micros,
             frames_rgba,
+            audio: audio_track,
         })
     }
 
@@ -745,10 +962,13 @@ impl FfmpegApi {
         packet: *mut AvPacketPrefix,
         frame: *mut AvFramePrefix,
         stream_index: c_int,
-    ) -> Result<(Vec<Vec<u8>>, u32, u32), VideoDecodeError> {
+        audio: Option<&AudioDecodeContext>,
+    ) -> Result<(Vec<Vec<u8>>, u32, u32, Option<DecodedAudioTrack>), VideoDecodeError> {
         let mut frames = Vec::new();
         let mut out_w = 0u32;
         let mut out_h = 0u32;
+        let mut audio_samples: Vec<f32> = Vec::new();
+        let mut audio_failed = false;
         loop {
             // SAFETY: fmt_ctx and packet are valid allocated FFmpeg structs.
             let read_rc = unsafe { (self.av_read_frame)(fmt_ctx, packet) };
@@ -768,6 +988,19 @@ impl FfmpegApi {
                     )));
                 }
                 self.drain_decoded_frames(codec_ctx, frame, &mut frames, &mut out_w, &mut out_h)?;
+            } else if !audio_failed && audio.is_some_and(|a| pkt_stream == a.stream_index) {
+                let audio_ctx = audio.expect("checked above");
+                // SAFETY: the audio codec_ctx is open and packet contains a demuxed packet.
+                let send_rc =
+                    unsafe { (self.avcodec_send_packet)(audio_ctx.codec_ctx, packet.cast_const()) };
+                // SAFETY: packet references are released before the next read.
+                unsafe { (self.av_packet_unref)(packet) };
+                if send_rc < 0 {
+                    audio_failed = true;
+                    audio_samples.clear();
+                    continue;
+                }
+                self.drain_audio_frames(audio_ctx, frame, &mut audio_samples, &mut audio_failed);
             } else {
                 // SAFETY: packet was populated by av_read_frame and must be unreferenced.
                 unsafe { (self.av_packet_unref)(packet) };
@@ -776,7 +1009,114 @@ impl FfmpegApi {
         // SAFETY: sending a null packet flushes delayed frames from the decoder.
         let _ = unsafe { (self.avcodec_send_packet)(codec_ctx, std::ptr::null()) };
         self.drain_decoded_frames(codec_ctx, frame, &mut frames, &mut out_w, &mut out_h)?;
-        Ok((frames, out_w, out_h))
+        if let Some(audio_ctx) = audio {
+            // SAFETY: sending a null packet flushes delayed frames from the decoder.
+            let _ = unsafe { (self.avcodec_send_packet)(audio_ctx.codec_ctx, std::ptr::null()) };
+            self.drain_audio_frames(audio_ctx, frame, &mut audio_samples, &mut audio_failed);
+        }
+        let audio_track = if !audio_failed && !audio_samples.is_empty() {
+            audio.map(|audio_ctx| DecodedAudioTrack {
+                channels: audio_ctx.channels as u16,
+                sample_rate: audio_ctx.sample_rate,
+                samples: std::mem::take(&mut audio_samples),
+            })
+        } else {
+            None
+        };
+        Ok((frames, out_w, out_h, audio_track))
+    }
+
+    fn drain_audio_frames(
+        &self,
+        audio: &AudioDecodeContext,
+        frame: *mut AvFramePrefix,
+        samples: &mut Vec<f32>,
+        failed: &mut bool,
+    ) {
+        loop {
+            // SAFETY: the audio codec_ctx is open and frame is an allocated AVFrame.
+            let recv_rc = unsafe { (self.avcodec_receive_frame)(audio.codec_ctx, frame) };
+            if recv_rc < 0 {
+                break;
+            }
+            if !*failed
+                && self
+                    .convert_audio_frame(frame, audio.channels, samples)
+                    .is_err()
+            {
+                *failed = true;
+                samples.clear();
+            }
+            // SAFETY: frame was populated by avcodec_receive_frame and is unreferenced after copy.
+            unsafe { (self.av_frame_unref)(frame) };
+        }
+    }
+
+    fn convert_audio_frame(
+        &self,
+        frame: *mut AvFramePrefix,
+        channels: usize,
+        samples: &mut Vec<f32>,
+    ) -> Result<(), VideoDecodeError> {
+        let _ = self;
+        // SAFETY: frame points to a decoded AVFrame from avcodec_receive_frame.
+        let nb_samples = unsafe { (*frame).nb_samples };
+        // SAFETY: frame points to a decoded AVFrame from avcodec_receive_frame.
+        let format = unsafe { (*frame).format };
+        // SAFETY: frame points to a decoded AVFrame from avcodec_receive_frame.
+        let data = unsafe { (*frame).data };
+        if nb_samples <= 0 {
+            return Ok(());
+        }
+        let supported = matches!(
+            format,
+            AV_SAMPLE_FMT_U8
+                | AV_SAMPLE_FMT_S16
+                | AV_SAMPLE_FMT_S32
+                | AV_SAMPLE_FMT_FLT
+                | AV_SAMPLE_FMT_DBL
+                | AV_SAMPLE_FMT_U8P
+                | AV_SAMPLE_FMT_S16P
+                | AV_SAMPLE_FMT_S32P
+                | AV_SAMPLE_FMT_FLTP
+                | AV_SAMPLE_FMT_DBLP
+        );
+        if !supported {
+            return Err(VideoDecodeError::UnsupportedCodec(format!(
+                "unsupported decoded audio sample format {format}"
+            )));
+        }
+        let planar = matches!(
+            format,
+            AV_SAMPLE_FMT_U8P
+                | AV_SAMPLE_FMT_S16P
+                | AV_SAMPLE_FMT_S32P
+                | AV_SAMPLE_FMT_FLTP
+                | AV_SAMPLE_FMT_DBLP
+        );
+        samples.reserve(
+            usize::try_from(nb_samples)
+                .unwrap_or(0)
+                .saturating_mul(channels),
+        );
+        for index in 0..nb_samples as usize {
+            for channel in 0..channels {
+                let plane = if planar { channel } else { 0 };
+                let base = data[plane];
+                if base.is_null() {
+                    return Err(VideoDecodeError::CorruptStream(
+                        "decoded audio frame has a null data plane".to_string(),
+                    ));
+                }
+                let sample_index = if planar {
+                    index
+                } else {
+                    index.saturating_mul(channels).saturating_add(channel)
+                };
+                samples.push(read_audio_sample(format, base.cast_const(), sample_index));
+            }
+        }
+        Ok(())
     }
 
     fn drain_decoded_frames(
@@ -928,6 +1268,11 @@ impl Runtime {
             is_looping: false,
             play_when_prepared: false,
             send_frame_ready_events: false,
+            volume: 1.0,
+            muted: false,
+            audio_output_mode: VideoAudioOutputMode::AudioSource,
+            audio_clip_id: None,
+            audio_attached: false,
             pending_events: VideoEvents::default(),
             last_error: None,
         };
@@ -938,10 +1283,16 @@ impl Runtime {
     }
 
     pub fn destroy_video_player(&mut self, player_id: u64) -> bool {
+        let owner = get_player_arc(player_id)
+            .and_then(|player_arc| player_arc.lock().ok().map(|player| player.owner_entity));
         let Ok(mut map) = video_players_map().lock() else {
             return false;
         };
-        map.remove(&player_id).is_some()
+        let removed = map.remove(&player_id).is_some();
+        if removed && let Some(owner) = owner {
+            self.audio.stop(owner);
+        }
+        removed
     }
 
     pub fn load_video_clip(&mut self, player_id: u64, path: &Path) -> bool {
@@ -957,6 +1308,9 @@ impl Runtime {
         player.current_time = 0.0;
         player.current_frame = -1;
         player.presented_frame = -1;
+        player.audio_clip_id = None;
+        player.audio_attached = false;
+        self.audio.stop(player.owner_entity);
         if let Some(cooked_clip) = cooked {
             player.cooked = Some(cooked_clip);
             player.state = VideoPlayerState::Idle;
@@ -1058,6 +1412,7 @@ impl Runtime {
         if needs_prepare && !self.prepare_video_player(player_id) {
             return false;
         }
+        self.sync_video_player_audio(player_id);
         self.present_current_video_frame(player_id);
         true
     }
@@ -1066,13 +1421,16 @@ impl Runtime {
         let Some(player_arc) = get_player_arc(player_id) else {
             return false;
         };
-        let Ok(mut player) = player_arc.lock() else {
-            return false;
-        };
-        player.play_when_prepared = false;
-        if player.state == VideoPlayerState::Playing {
-            player.state = VideoPlayerState::Paused;
+        {
+            let Ok(mut player) = player_arc.lock() else {
+                return false;
+            };
+            player.play_when_prepared = false;
+            if player.state == VideoPlayerState::Playing {
+                player.state = VideoPlayerState::Paused;
+            }
         }
+        self.sync_video_player_audio(player_id);
         true
     }
 
@@ -1089,6 +1447,8 @@ impl Runtime {
         player.current_time = 0.0;
         player.current_frame = -1;
         player.presented_frame = -1;
+        player.audio_attached = false;
+        self.audio.stop(player.owner_entity);
         if let Ok(mut ws) = player.worker_state.lock() {
             *ws = WorkerStatus::Idle;
         }
@@ -1122,6 +1482,7 @@ impl Runtime {
                 player.pending_events.frame_ready = true;
             }
         }
+        self.sync_video_player_audio(player_id);
         self.present_current_video_frame(player_id);
         true
     }
@@ -1152,6 +1513,7 @@ impl Runtime {
                 player.pending_events.frame_ready = true;
             }
         }
+        self.sync_video_player_audio(player_id);
         self.present_current_video_frame(player_id);
         true
     }
@@ -1189,6 +1551,7 @@ impl Runtime {
                 player.pending_events.frame_ready = true;
             }
         }
+        self.sync_video_player_audio(player_id);
         self.present_current_video_frame(player_id);
         true
     }
@@ -1197,10 +1560,13 @@ impl Runtime {
         let Some(player_arc) = get_player_arc(player_id) else {
             return false;
         };
-        let Ok(mut player) = player_arc.lock() else {
-            return false;
-        };
-        player.is_looping = looping;
+        {
+            let Ok(mut player) = player_arc.lock() else {
+                return false;
+            };
+            player.is_looping = looping;
+        }
+        self.sync_video_player_audio(player_id);
         true
     }
 
@@ -1215,6 +1581,8 @@ impl Runtime {
             return false;
         };
         player.playback_speed = speed;
+        drop(player);
+        self.sync_video_player_audio(player_id);
         true
     }
 
@@ -1252,25 +1620,29 @@ impl Runtime {
         if !delta_seconds.is_finite() || delta_seconds < 0.0 {
             return false;
         }
+        if get_player_arc(player_id).is_none() {
+            return false;
+        }
+        if let Some((entity, msg)) = self.sync_video_player_audio(player_id) {
+            self.record_video_diagnostic(entity, msg);
+        }
         let Some(player_arc) = get_player_arc(player_id) else {
             return false;
         };
-        let mut diag_to_push: Option<(EntityId, String)> = None;
         {
             let Ok(mut player) = player_arc.lock() else {
                 return false;
             };
-            if let Some(err_msg) = sync_worker_into_player(&mut player) {
-                diag_to_push = Some((player.owner_entity, err_msg));
-            }
             if player.state == VideoPlayerState::Playing
                 && let Some(decoded) = player.decoded.clone()
             {
-                advance_playing_state(&mut player, &decoded, delta_seconds);
+                let clock = audio_master_clock(&player, &decoded).then(|| VideoAudioClock {
+                    time: self.audio.source_time(player.owner_entity),
+                    completed: self.audio.source_state(player.owner_entity)
+                        == AudioSourceState::Completed,
+                });
+                advance_playing_state(&mut player, &decoded, delta_seconds, clock);
             }
-        }
-        if let Some((entity, msg)) = diag_to_push {
-            self.record_video_diagnostic(entity, msg);
         }
         self.present_current_video_frame(player_id);
         true
@@ -1284,14 +1656,74 @@ impl Runtime {
     }
 
     pub fn take_video_player_snapshot(&mut self, player_id: u64) -> Option<VideoPlayerSnapshot> {
+        if get_player_arc(player_id).is_none() {
+            return None;
+        }
+        if let Some((entity, msg)) = self.sync_video_player_audio(player_id) {
+            self.record_video_diagnostic(entity, msg);
+        }
         let player_arc = get_player_arc(player_id)?;
         let mut player = player_arc.lock().ok()?;
-        if let Some(err_msg) = sync_worker_into_player(&mut player) {
-            self.record_video_diagnostic(player.owner_entity, err_msg);
-        }
         let snap = snapshot_from_player(&player);
         player.pending_events = VideoEvents::default();
         Some(snap)
+    }
+
+    /// Sets the direct-audio volume (0..=1) applied to the decoded audio track.
+    pub fn set_video_player_volume(&mut self, player_id: u64, volume: f32) -> bool {
+        if !volume.is_finite() || volume < 0.0 {
+            return false;
+        }
+        let Some(player_arc) = get_player_arc(player_id) else {
+            return false;
+        };
+        let Ok(mut player) = player_arc.lock() else {
+            return false;
+        };
+        player.volume = volume.min(1.0);
+        self.audio.set_volume(player.owner_entity, player.volume);
+        true
+    }
+
+    /// Sets whether the decoded audio track is muted.
+    pub fn set_video_player_mute(&mut self, player_id: u64, mute: bool) -> bool {
+        let Some(player_arc) = get_player_arc(player_id) else {
+            return false;
+        };
+        let Ok(mut player) = player_arc.lock() else {
+            return false;
+        };
+        player.muted = mute;
+        self.audio.set_mute(player.owner_entity, mute);
+        true
+    }
+
+    /// Selects where decoded audio is routed: the entity's audio source, or nowhere.
+    pub fn set_video_player_audio_output_mode(
+        &mut self,
+        player_id: u64,
+        mode: VideoAudioOutputMode,
+    ) -> bool {
+        let Some(player_arc) = get_player_arc(player_id) else {
+            return false;
+        };
+        {
+            let Ok(mut player) = player_arc.lock() else {
+                return false;
+            };
+            player.audio_output_mode = mode;
+        }
+        self.sync_video_player_audio(player_id);
+        true
+    }
+
+    /// Adopts a finished decode worker, registers decoded audio on the player's
+    /// entity, and mirrors playback state into the mixer.
+    fn sync_video_player_audio(&mut self, player_id: u64) -> Option<(EntityId, String)> {
+        let mut sink = WorldAudioSink {
+            world: &mut self.audio,
+        };
+        sync_video_player_audio_with(&mut sink, player_id)
     }
 
     fn record_video_diagnostic(&mut self, entity: EntityId, message: String) {
@@ -1365,6 +1797,433 @@ fn get_player_arc(player_id: u64) -> Option<Arc<Mutex<VideoPlayerInternal>>> {
     map.get(&player_id).cloned()
 }
 
+fn sync_worker_into_player(player: &mut VideoPlayerInternal) -> Option<String> {
+    if player.decoded.is_some() {
+        return None;
+    }
+    let taken = {
+        let Ok(mut ws) = player.worker_state.lock() else {
+            return None;
+        };
+        match &*ws {
+            WorkerStatus::Ready(clip) => Some(Ok(Arc::clone(clip))),
+            WorkerStatus::Failed(msg) => {
+                let cloned = msg.clone();
+                *ws = WorkerStatus::Idle;
+                Some(Err(cloned))
+            }
+            _ => None,
+        }
+    }?;
+    match taken {
+        Ok(clip) => {
+            player.decoded = Some(clip);
+            player.pending_events.prepare_completed = true;
+            if player.current_frame < 0 {
+                player.current_frame = 0;
+                player.current_time = 0.0;
+            }
+            if player.send_frame_ready_events {
+                player.pending_events.frame_ready = true;
+            }
+            if player.play_when_prepared {
+                player.play_when_prepared = false;
+                player.state = VideoPlayerState::Playing;
+                player.pending_events.started = true;
+            } else {
+                player.state = VideoPlayerState::Prepared;
+            }
+            None
+        }
+        Err(err_msg) => {
+            player.state = VideoPlayerState::Failed;
+            player.pending_events.error_received = true;
+            player.last_error = Some(err_msg.clone());
+            Some(err_msg)
+        }
+    }
+}
+
+/// The mixer's idea of where the video's audio source currently is.
+#[derive(Clone, Copy, Debug)]
+struct VideoAudioClock {
+    time: f64,
+    completed: bool,
+}
+
+/// True when an audio track is decoded, routed to the audio source, and
+/// registered — then the mixer clock drives frame selection.
+fn audio_master_clock(player: &VideoPlayerInternal, decoded: &DecodedVideoClip) -> bool {
+    decoded.audio.is_some()
+        && player.audio_output_mode == VideoAudioOutputMode::AudioSource
+        && player.audio_clip_id.is_some()
+}
+
+fn advance_playing_state(
+    player: &mut VideoPlayerInternal,
+    decoded: &DecodedVideoClip,
+    delta_seconds: f64,
+    audio_clock: Option<VideoAudioClock>,
+) {
+    let total_frames = decoded.frames_rgba.len();
+    if total_frames == 0 {
+        return;
+    }
+    let rate = decoded.frame_rate().max(1.0);
+    let duration = (total_frames as f64) / rate;
+    if let Some(clock) = audio_clock {
+        advance_from_audio_clock(player, total_frames, rate, duration, clock);
+        return;
+    }
+    let scaled_delta = delta_seconds * f64::from(player.playback_speed);
+    if scaled_delta <= 0.0 {
+        return;
+    }
+    let prev_frame = player.current_frame;
+    let mut new_time = player.current_time + scaled_delta;
+    if duration > 0.0 && new_time >= duration {
+        player.pending_events.loop_point_reached = true;
+        if player.is_looping {
+            new_time %= duration;
+        } else {
+            new_time = duration;
+            player.state = VideoPlayerState::Paused;
+        }
+    }
+    player.current_time = new_time;
+    let computed_frame = ((new_time * rate).floor() as i64).clamp(0, (total_frames - 1) as i64);
+    player.current_frame = computed_frame;
+    if player.send_frame_ready_events && computed_frame != prev_frame {
+        player.pending_events.frame_ready = true;
+    }
+}
+
+/// Frame selection driven by the mixer clock: the video position follows the audio
+/// source time, dropping frames the audio clock skips and repeating the current
+/// frame while the audio clock catches up.
+fn advance_from_audio_clock(
+    player: &mut VideoPlayerInternal,
+    total_frames: usize,
+    rate: f64,
+    duration: f64,
+    clock: VideoAudioClock,
+) {
+    let prev_frame = player.current_frame;
+    if clock.completed {
+        player.current_time = duration;
+        player.current_frame = (total_frames - 1) as i64;
+        player.state = VideoPlayerState::Paused;
+        player.pending_events.loop_point_reached = true;
+        if player.send_frame_ready_events && player.current_frame != prev_frame {
+            player.pending_events.frame_ready = true;
+        }
+        return;
+    }
+    let audio_time = clock.time;
+    // The audio clock jumped backwards: the mixer looped the track.
+    let wrapped = audio_time + 0.25 < player.current_time;
+    if wrapped {
+        player.pending_events.loop_point_reached = true;
+    }
+    player.current_time = audio_time;
+    let computed_frame = ((audio_time * rate).floor() as i64).clamp(0, (total_frames - 1) as i64);
+    if wrapped || computed_frame > player.current_frame {
+        player.current_frame = computed_frame;
+    }
+    if player.send_frame_ready_events && player.current_frame != prev_frame {
+        player.pending_events.frame_ready = true;
+    }
+}
+
+fn snapshot_from_player(player: &VideoPlayerInternal) -> VideoPlayerSnapshot {
+    let (width, height, frame_count, frame_rate, length_seconds) =
+        if let Some(decoded) = player.decoded.as_ref() {
+            (
+                decoded.width,
+                decoded.height,
+                decoded.frame_count(),
+                decoded.frame_rate(),
+                decoded.duration_seconds(),
+            )
+        } else if let Some(cooked) = player.cooked.as_ref() {
+            (
+                cooked.width,
+                cooked.height,
+                cooked.frame_count,
+                cooked.frame_rate(),
+                cooked.duration_seconds(),
+            )
+        } else {
+            (0, 0, 0, 0.0, 0.0)
+        };
+    VideoPlayerSnapshot {
+        width,
+        height,
+        frame_count,
+        frame_rate,
+        length_seconds,
+        current_frame: player.current_frame,
+        current_time: player.current_time,
+        playback_speed: player.playback_speed,
+        is_prepared: player.decoded.is_some(),
+        is_playing: player.state == VideoPlayerState::Playing,
+        is_paused: player.state == VideoPlayerState::Paused,
+        is_looping: player.is_looping,
+        send_frame_ready_events: player.send_frame_ready_events,
+        volume: player.volume,
+        muted: player.muted,
+        audio_output_mode: player.audio_output_mode,
+        has_audio_track: player
+            .decoded
+            .as_ref()
+            .is_some_and(|clip| clip.audio.is_some()),
+        events: player.pending_events,
+        last_error: player.last_error.clone(),
+    }
+}
+
+/// Operations the video player needs on the mixer, so the sync logic can run both
+/// against the embedded `AudioWorld` (Runtime API) and through the exported audio
+/// FFI (ABI layer, which has no direct runtime access).
+trait VideoAudioSink {
+    fn register_clip(&mut self, track: &DecodedAudioTrack) -> u64;
+    fn attach_clip(&mut self, owner: EntityId, clip_id: u64);
+    fn set_controls(
+        &mut self,
+        owner: EntityId,
+        volume: f32,
+        muted: bool,
+        looping: bool,
+        pitch: f32,
+    );
+    fn source_state(&self, owner: EntityId) -> AudioSourceState;
+    fn source_time(&self, owner: EntityId) -> f64;
+    fn play(&mut self, owner: EntityId);
+    fn pause(&mut self, owner: EntityId);
+    fn stop(&mut self, owner: EntityId);
+    fn seek(&mut self, owner: EntityId, time: f64);
+}
+
+struct WorldAudioSink<'a> {
+    world: &'a mut AudioWorld,
+}
+
+impl VideoAudioSink for WorldAudioSink<'_> {
+    fn register_clip(&mut self, track: &DecodedAudioTrack) -> u64 {
+        self.world.register_clip(AudioClip::new(
+            track.channels,
+            track.sample_rate,
+            track.samples.clone(),
+        ))
+    }
+
+    fn attach_clip(&mut self, owner: EntityId, clip_id: u64) {
+        self.world.ensure_source(owner);
+        self.world.set_source_clip(owner, Some(clip_id));
+    }
+
+    fn set_controls(
+        &mut self,
+        owner: EntityId,
+        volume: f32,
+        muted: bool,
+        looping: bool,
+        pitch: f32,
+    ) {
+        self.world.set_volume(owner, volume);
+        self.world.set_mute(owner, muted);
+        self.world.set_looping(owner, looping);
+        self.world.set_pitch(owner, pitch);
+    }
+
+    fn source_state(&self, owner: EntityId) -> AudioSourceState {
+        self.world.source_state(owner)
+    }
+
+    fn source_time(&self, owner: EntityId) -> f64 {
+        self.world.source_time(owner)
+    }
+
+    fn play(&mut self, owner: EntityId) {
+        self.world.play(owner, false);
+    }
+
+    fn pause(&mut self, owner: EntityId) {
+        self.world.pause(owner);
+    }
+
+    fn stop(&mut self, owner: EntityId) {
+        self.world.stop(owner);
+    }
+
+    fn seek(&mut self, owner: EntityId, time: f64) {
+        self.world.set_source_time(owner, time);
+    }
+}
+
+/// Routes mixer operations through the exported audio FFI so the ABI layer can
+/// reach the runtime that owns the mixer without private registry access.
+struct AbiAudioSink {
+    handle: u64,
+}
+
+impl VideoAudioSink for AbiAudioSink {
+    fn register_clip(&mut self, track: &DecodedAudioTrack) -> u64 {
+        let channels = u32::from(track.channels.max(1));
+        // The register-samples ABI accepts mono and stereo clips.
+        if channels != 1 && channels != 2 {
+            return 0;
+        }
+        let frames = (track.samples.len() as u64) / u64::from(channels);
+        let Some(byte_len) = track.samples.len().checked_mul(4) else {
+            return 0;
+        };
+        let ptr = crate::unitas_runtime_path_buffer(self.handle, byte_len as u64);
+        if ptr == 0 {
+            return 0;
+        }
+        let mut bytes = Vec::with_capacity(byte_len);
+        for sample in &track.samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        if crate::abi::test_write_path_buffer(self.handle, &bytes).is_err() {
+            return 0;
+        }
+        crate::unitas_runtime_audio_register_clip_samples(
+            self.handle,
+            channels,
+            track.sample_rate,
+            frames,
+            ptr,
+        )
+    }
+
+    fn attach_clip(&mut self, owner: EntityId, clip_id: u64) {
+        crate::unitas_runtime_audio_set_clip(self.handle, owner.as_u64(), clip_id);
+    }
+
+    fn set_controls(
+        &mut self,
+        owner: EntityId,
+        volume: f32,
+        muted: bool,
+        looping: bool,
+        pitch: f32,
+    ) {
+        crate::unitas_runtime_audio_set_volume(self.handle, owner.as_u64(), volume);
+        crate::unitas_runtime_audio_set_mute(self.handle, owner.as_u64(), u32::from(muted));
+        crate::unitas_runtime_audio_set_loop(self.handle, owner.as_u64(), u32::from(looping));
+        crate::unitas_runtime_audio_set_pitch(self.handle, owner.as_u64(), pitch);
+    }
+
+    fn source_state(&self, owner: EntityId) -> AudioSourceState {
+        match crate::unitas_runtime_audio_state(self.handle, owner.as_u64()) {
+            0 => AudioSourceState::Scheduled,
+            1 => AudioSourceState::Loading,
+            2 => AudioSourceState::Playing,
+            3 => AudioSourceState::Paused,
+            4 => AudioSourceState::Virtualized,
+            6 => AudioSourceState::Completed,
+            7 => AudioSourceState::Failed,
+            _ => AudioSourceState::Stopped,
+        }
+    }
+
+    fn source_time(&self, owner: EntityId) -> f64 {
+        crate::unitas_runtime_audio_time(self.handle, owner.as_u64())
+    }
+
+    fn play(&mut self, owner: EntityId) {
+        crate::unitas_runtime_audio_play(self.handle, owner.as_u64(), 0);
+    }
+
+    fn pause(&mut self, owner: EntityId) {
+        crate::unitas_runtime_audio_pause(self.handle, owner.as_u64());
+    }
+
+    fn stop(&mut self, owner: EntityId) {
+        crate::unitas_runtime_audio_stop(self.handle, owner.as_u64());
+    }
+
+    fn seek(&mut self, owner: EntityId, time: f64) {
+        crate::unitas_runtime_audio_set_time(self.handle, owner.as_u64(), time);
+    }
+}
+
+/// Adopts a finished decode worker, registers the decoded audio track as a clip on
+/// the player's entity, and mirrors play/pause/volume/mute/loop state into the
+/// mixer. While an audio track is attached and routed, the mixer clock is the
+/// playback master. Returns `(owner, message)` when the decode worker failed.
+fn sync_video_player_audio_with(
+    sink: &mut dyn VideoAudioSink,
+    player_id: u64,
+) -> Option<(EntityId, String)> {
+    let player_arc = get_player_arc(player_id)?;
+    let mut player = player_arc.lock().ok()?;
+    let diag = sync_worker_into_player(&mut player);
+    let owner = player.owner_entity;
+    let track = player.decoded.as_ref().and_then(|clip| clip.audio.as_ref());
+    let route_audio =
+        track.is_some() && player.audio_output_mode == VideoAudioOutputMode::AudioSource;
+    let Some(track) = track.filter(|_| route_audio) else {
+        if player.decoded.is_none() && player.audio_clip_id.is_some() {
+            // The clip was discarded (stop); silence the source but keep the
+            // registration so a replay of the same clip can reuse it.
+            sink.stop(owner);
+        }
+        let audio_playing = matches!(
+            sink.source_state(owner),
+            AudioSourceState::Playing | AudioSourceState::Virtualized
+        );
+        if player.audio_output_mode == VideoAudioOutputMode::None && audio_playing {
+            sink.pause(owner);
+        }
+        return diag.map(|msg| (owner, msg));
+    };
+    if player.audio_clip_id.is_none() {
+        let clip_id = sink.register_clip(track);
+        if clip_id != 0 {
+            player.audio_clip_id = Some(clip_id);
+            player.audio_attached = false;
+        }
+    }
+    if !player.audio_attached
+        && let Some(clip_id) = player.audio_clip_id
+    {
+        // Attaching resets the source time to zero, which matches a fresh prepare.
+        sink.attach_clip(owner, clip_id);
+        player.audio_attached = true;
+    }
+    sink.set_controls(
+        owner,
+        player.volume,
+        player.muted,
+        player.is_looping,
+        player.playback_speed,
+    );
+    let wants_play = player.state == VideoPlayerState::Playing;
+    let audio_playing = matches!(
+        sink.source_state(owner),
+        AudioSourceState::Playing | AudioSourceState::Virtualized
+    );
+    if wants_play && !audio_playing {
+        sink.play(owner);
+    } else if !wants_play {
+        if audio_playing {
+            sink.pause(owner);
+        }
+        // While the video is paused the video position leads; reflect it back into
+        // the mixer so resume and seeks stay in sync.
+        sink.seek(owner, player.current_time);
+    }
+    diag.map(|msg| (owner, msg))
+}
+
+fn sync_video_player_audio_handle(handle: u64, player_id: u64) -> Option<(EntityId, String)> {
+    let mut sink = AbiAudioSink { handle };
+    sync_video_player_audio_with(&mut sink, player_id)
+}
+
 pub(crate) fn create_video_player_by_id(entity: EntityId) -> u64 {
     let player_id = VIDEO_PLAYER_ID_SEQ.fetch_add(1, Ordering::Relaxed);
     let internal = VideoPlayerInternal {
@@ -1382,6 +2241,11 @@ pub(crate) fn create_video_player_by_id(entity: EntityId) -> u64 {
         is_looping: false,
         play_when_prepared: false,
         send_frame_ready_events: false,
+        volume: 1.0,
+        muted: false,
+        audio_output_mode: VideoAudioOutputMode::AudioSource,
+        audio_clip_id: None,
+        audio_attached: false,
         pending_events: VideoEvents::default(),
         last_error: None,
     };
@@ -1391,14 +2255,21 @@ pub(crate) fn create_video_player_by_id(entity: EntityId) -> u64 {
     player_id
 }
 
-pub(crate) fn destroy_video_player_by_id(player_id: u64) -> bool {
+pub(crate) fn destroy_video_player_by_id(handle: u64, player_id: u64) -> bool {
+    let owner = get_player_arc(player_id)
+        .and_then(|player_arc| player_arc.lock().ok().map(|player| player.owner_entity));
     let Ok(mut map) = video_players_map().lock() else {
         return false;
     };
-    map.remove(&player_id).is_some()
+    let removed = map.remove(&player_id).is_some();
+    if removed && let Some(owner) = owner {
+        let mut sink = AbiAudioSink { handle };
+        sink.stop(owner);
+    }
+    removed
 }
 
-pub(crate) fn load_video_clip_by_id(player_id: u64, path: &Path) -> bool {
+pub(crate) fn load_video_clip_by_id(handle: u64, player_id: u64, path: &Path) -> bool {
     let Some(player_arc) = get_player_arc(player_id) else {
         return false;
     };
@@ -1411,6 +2282,10 @@ pub(crate) fn load_video_clip_by_id(player_id: u64, path: &Path) -> bool {
     player.current_time = 0.0;
     player.current_frame = -1;
     player.presented_frame = -1;
+    player.audio_clip_id = None;
+    player.audio_attached = false;
+    let mut sink = AbiAudioSink { handle };
+    sink.stop(player.owner_entity);
     if let Some(cooked_clip) = cooked {
         player.cooked = Some(cooked_clip);
         player.state = VideoPlayerState::Idle;
@@ -1464,10 +2339,14 @@ pub(crate) fn prepare_video_player_by_id(player_id: u64) -> bool {
     true
 }
 
-pub(crate) fn wait_video_player_prepared_by_id(player_id: u64, timeout: Duration) -> bool {
+pub(crate) fn wait_video_player_prepared_by_id(
+    handle: u64,
+    player_id: u64,
+    timeout: Duration,
+) -> bool {
     let deadline = Instant::now() + timeout;
     loop {
-        let _ = advance_video_player_by_id(player_id, 0.0);
+        let _ = advance_video_player_by_id(handle, player_id, 0.0);
         if let Some(player_arc) = get_player_arc(player_id)
             && let Ok(mut player) = player_arc.lock()
         {
@@ -1488,7 +2367,7 @@ pub(crate) fn wait_video_player_prepared_by_id(player_id: u64, timeout: Duration
     }
 }
 
-pub(crate) fn play_video_player_by_id(player_id: u64) -> bool {
+pub(crate) fn play_video_player_by_id(handle: u64, player_id: u64) -> bool {
     let Some(player_arc) = get_player_arc(player_id) else {
         return false;
     };
@@ -1496,7 +2375,7 @@ pub(crate) fn play_video_player_by_id(player_id: u64) -> bool {
         let Ok(mut player) = player_arc.lock() else {
             return false;
         };
-        let _ = sync_worker_into_player(&mut player);
+        sync_worker_into_player(&mut player);
         if player.decoded.is_some() {
             player.state = VideoPlayerState::Playing;
             player.pending_events.started = true;
@@ -1513,24 +2392,28 @@ pub(crate) fn play_video_player_by_id(player_id: u64) -> bool {
     if needs_prepare && !prepare_video_player_by_id(player_id) {
         return false;
     }
+    sync_video_player_audio_handle(handle, player_id);
     true
 }
 
-pub(crate) fn pause_video_player_by_id(player_id: u64) -> bool {
+pub(crate) fn pause_video_player_by_id(handle: u64, player_id: u64) -> bool {
     let Some(player_arc) = get_player_arc(player_id) else {
         return false;
     };
-    let Ok(mut player) = player_arc.lock() else {
-        return false;
-    };
-    player.play_when_prepared = false;
-    if player.state == VideoPlayerState::Playing {
-        player.state = VideoPlayerState::Paused;
+    {
+        let Ok(mut player) = player_arc.lock() else {
+            return false;
+        };
+        player.play_when_prepared = false;
+        if player.state == VideoPlayerState::Playing {
+            player.state = VideoPlayerState::Paused;
+        }
     }
+    sync_video_player_audio_handle(handle, player_id);
     true
 }
 
-pub(crate) fn stop_video_player_by_id(player_id: u64) -> bool {
+pub(crate) fn stop_video_player_by_id(handle: u64, player_id: u64) -> bool {
     let Some(player_arc) = get_player_arc(player_id) else {
         return false;
     };
@@ -1543,20 +2426,23 @@ pub(crate) fn stop_video_player_by_id(player_id: u64) -> bool {
     player.current_time = 0.0;
     player.current_frame = -1;
     player.presented_frame = -1;
+    player.audio_attached = false;
+    let mut sink = AbiAudioSink { handle };
+    sink.stop(player.owner_entity);
     if let Ok(mut ws) = player.worker_state.lock() {
         *ws = WorkerStatus::Idle;
     }
     true
 }
 
-pub(crate) fn step_forward_video_player_by_id(player_id: u64) -> bool {
+pub(crate) fn step_forward_video_player_by_id(handle: u64, player_id: u64) -> bool {
     let Some(player_arc) = get_player_arc(player_id) else {
         return false;
     };
     let Ok(mut player) = player_arc.lock() else {
         return false;
     };
-    let _ = sync_worker_into_player(&mut player);
+    sync_worker_into_player(&mut player);
     let Some(decoded) = player.decoded.as_ref() else {
         return false;
     };
@@ -1574,10 +2460,12 @@ pub(crate) fn step_forward_video_player_by_id(player_id: u64) -> bool {
     if player.send_frame_ready_events {
         player.pending_events.frame_ready = true;
     }
+    drop(player);
+    sync_video_player_audio_handle(handle, player_id);
     true
 }
 
-pub(crate) fn set_video_player_time_by_id(player_id: u64, seconds: f64) -> bool {
+pub(crate) fn set_video_player_time_by_id(handle: u64, player_id: u64, seconds: f64) -> bool {
     if !seconds.is_finite() || seconds < 0.0 {
         return false;
     }
@@ -1587,7 +2475,7 @@ pub(crate) fn set_video_player_time_by_id(player_id: u64, seconds: f64) -> bool 
     let Ok(mut player) = player_arc.lock() else {
         return false;
     };
-    let _ = sync_worker_into_player(&mut player);
+    sync_worker_into_player(&mut player);
     player.current_time = seconds;
     if let Some(decoded) = player.decoded.as_ref() {
         let total = decoded.frames_rgba.len() as i64;
@@ -1601,10 +2489,12 @@ pub(crate) fn set_video_player_time_by_id(player_id: u64, seconds: f64) -> bool 
     if player.send_frame_ready_events {
         player.pending_events.frame_ready = true;
     }
+    drop(player);
+    sync_video_player_audio_handle(handle, player_id);
     true
 }
 
-pub(crate) fn set_video_player_frame_by_id(player_id: u64, frame_index: i64) -> bool {
+pub(crate) fn set_video_player_frame_by_id(handle: u64, player_id: u64, frame_index: i64) -> bool {
     if frame_index < 0 {
         return false;
     }
@@ -1614,7 +2504,7 @@ pub(crate) fn set_video_player_frame_by_id(player_id: u64, frame_index: i64) -> 
     let Ok(mut player) = player_arc.lock() else {
         return false;
     };
-    let _ = sync_worker_into_player(&mut player);
+    sync_worker_into_player(&mut player);
     let frame_info = player.decoded.as_ref().map(|decoded| {
         (
             decoded.frames_rgba.len() as i64,
@@ -1635,10 +2525,12 @@ pub(crate) fn set_video_player_frame_by_id(player_id: u64, frame_index: i64) -> 
     if player.send_frame_ready_events {
         player.pending_events.frame_ready = true;
     }
+    drop(player);
+    sync_video_player_audio_handle(handle, player_id);
     true
 }
 
-pub(crate) fn set_video_player_looping_by_id(player_id: u64, looping: bool) -> bool {
+pub(crate) fn set_video_player_looping_by_id(handle: u64, player_id: u64, looping: bool) -> bool {
     let Some(player_arc) = get_player_arc(player_id) else {
         return false;
     };
@@ -1646,10 +2538,16 @@ pub(crate) fn set_video_player_looping_by_id(player_id: u64, looping: bool) -> b
         return false;
     };
     player.is_looping = looping;
+    drop(player);
+    sync_video_player_audio_handle(handle, player_id);
     true
 }
 
-pub(crate) fn set_video_player_playback_speed_by_id(player_id: u64, speed: f32) -> bool {
+pub(crate) fn set_video_player_playback_speed_by_id(
+    handle: u64,
+    player_id: u64,
+    speed: f32,
+) -> bool {
     if !speed.is_finite() || speed < 0.0 {
         return false;
     }
@@ -1660,6 +2558,58 @@ pub(crate) fn set_video_player_playback_speed_by_id(player_id: u64, speed: f32) 
         return false;
     };
     player.playback_speed = speed;
+    drop(player);
+    sync_video_player_audio_handle(handle, player_id);
+    true
+}
+
+pub(crate) fn set_video_player_volume_by_id(handle: u64, player_id: u64, volume: f32) -> bool {
+    if !volume.is_finite() || volume < 0.0 {
+        return false;
+    }
+    let Some(player_arc) = get_player_arc(player_id) else {
+        return false;
+    };
+    let Ok(mut player) = player_arc.lock() else {
+        return false;
+    };
+    player.volume = volume.min(1.0);
+    let owner = player.owner_entity;
+    let applied = player.volume;
+    drop(player);
+    crate::unitas_runtime_audio_set_volume(handle, owner.as_u64(), applied);
+    true
+}
+
+pub(crate) fn set_video_player_mute_by_id(handle: u64, player_id: u64, mute: bool) -> bool {
+    let Some(player_arc) = get_player_arc(player_id) else {
+        return false;
+    };
+    let Ok(mut player) = player_arc.lock() else {
+        return false;
+    };
+    player.muted = mute;
+    let owner = player.owner_entity;
+    drop(player);
+    crate::unitas_runtime_audio_set_mute(handle, owner.as_u64(), u32::from(mute));
+    true
+}
+
+pub(crate) fn set_video_player_audio_output_mode_by_id(
+    handle: u64,
+    player_id: u64,
+    mode: VideoAudioOutputMode,
+) -> bool {
+    let Some(player_arc) = get_player_arc(player_id) else {
+        return false;
+    };
+    {
+        let Ok(mut player) = player_arc.lock() else {
+            return false;
+        };
+        player.audio_output_mode = mode;
+    }
+    sync_video_player_audio_handle(handle, player_id);
     true
 }
 
@@ -1689,29 +2639,45 @@ pub(crate) fn set_video_player_target_entity_by_id(player_id: u64, target: Entit
     true
 }
 
-pub(crate) fn advance_video_player_by_id(player_id: u64, delta_seconds: f64) -> bool {
+pub(crate) fn advance_video_player_by_id(handle: u64, player_id: u64, delta_seconds: f64) -> bool {
     if !delta_seconds.is_finite() || delta_seconds < 0.0 {
         return false;
     }
+    if get_player_arc(player_id).is_none() {
+        return false;
+    }
+    sync_video_player_audio_handle(handle, player_id);
     let Some(player_arc) = get_player_arc(player_id) else {
         return false;
     };
-    let Ok(mut player) = player_arc.lock() else {
-        return false;
-    };
-    let _ = sync_worker_into_player(&mut player);
-    if player.state == VideoPlayerState::Playing
-        && let Some(decoded) = player.decoded.clone()
     {
-        advance_playing_state(&mut player, &decoded, delta_seconds);
+        let Ok(mut player) = player_arc.lock() else {
+            return false;
+        };
+        if player.state == VideoPlayerState::Playing
+            && let Some(decoded) = player.decoded.clone()
+        {
+            let sink = AbiAudioSink { handle };
+            let clock = audio_master_clock(&player, &decoded).then(|| VideoAudioClock {
+                time: sink.source_time(player.owner_entity),
+                completed: sink.source_state(player.owner_entity) == AudioSourceState::Completed,
+            });
+            advance_playing_state(&mut player, &decoded, delta_seconds, clock);
+        }
     }
     true
 }
 
-pub(crate) fn take_video_player_snapshot_by_id(player_id: u64) -> Option<VideoPlayerSnapshot> {
+pub(crate) fn take_video_player_snapshot_by_id(
+    handle: u64,
+    player_id: u64,
+) -> Option<VideoPlayerSnapshot> {
+    if get_player_arc(player_id).is_none() {
+        return None;
+    }
+    sync_video_player_audio_handle(handle, player_id);
     let player_arc = get_player_arc(player_id)?;
     let mut player = player_arc.lock().ok()?;
-    let _ = sync_worker_into_player(&mut player);
     let snap = snapshot_from_player(&player);
     player.pending_events = VideoEvents::default();
     Some(snap)
@@ -1724,127 +2690,6 @@ pub(crate) fn video_player_current_frame_rgba_by_id(player_id: u64) -> Option<Ve
     let decoded = player.decoded.as_ref()?;
     let idx = usize::try_from(player.current_frame.max(0)).ok()?;
     decoded.frames_rgba.get(idx).cloned()
-}
-
-fn sync_worker_into_player(player: &mut VideoPlayerInternal) -> Option<String> {
-    if player.decoded.is_some() {
-        return None;
-    }
-    let taken = {
-        let Ok(mut ws) = player.worker_state.lock() else {
-            return None;
-        };
-        match &*ws {
-            WorkerStatus::Ready(clip) => Some(Ok(Arc::clone(clip))),
-            WorkerStatus::Failed(msg) => {
-                let cloned = msg.clone();
-                *ws = WorkerStatus::Idle;
-                Some(Err(cloned))
-            }
-            _ => None,
-        }
-    }?;
-    match taken {
-        Ok(clip) => {
-            player.decoded = Some(clip);
-            player.pending_events.prepare_completed = true;
-            if player.current_frame < 0 {
-                player.current_frame = 0;
-                player.current_time = 0.0;
-            }
-            if player.send_frame_ready_events {
-                player.pending_events.frame_ready = true;
-            }
-            if player.play_when_prepared {
-                player.play_when_prepared = false;
-                player.state = VideoPlayerState::Playing;
-                player.pending_events.started = true;
-            } else {
-                player.state = VideoPlayerState::Prepared;
-            }
-            None
-        }
-        Err(err_msg) => {
-            player.state = VideoPlayerState::Failed;
-            player.pending_events.error_received = true;
-            player.last_error = Some(err_msg.clone());
-            Some(err_msg)
-        }
-    }
-}
-
-fn advance_playing_state(
-    player: &mut VideoPlayerInternal,
-    decoded: &DecodedVideoClip,
-    delta_seconds: f64,
-) {
-    let total_frames = decoded.frames_rgba.len();
-    if total_frames == 0 {
-        return;
-    }
-    let rate = decoded.frame_rate().max(1.0);
-    let duration = (total_frames as f64) / rate;
-    let scaled_delta = delta_seconds * f64::from(player.playback_speed);
-    if scaled_delta <= 0.0 {
-        return;
-    }
-    let prev_frame = player.current_frame;
-    let mut new_time = player.current_time + scaled_delta;
-    if duration > 0.0 && new_time >= duration {
-        player.pending_events.loop_point_reached = true;
-        if player.is_looping {
-            new_time %= duration;
-        } else {
-            new_time = duration;
-            player.state = VideoPlayerState::Paused;
-        }
-    }
-    player.current_time = new_time;
-    let computed_frame = ((new_time * rate).floor() as i64).clamp(0, (total_frames - 1) as i64);
-    player.current_frame = computed_frame;
-    if player.send_frame_ready_events && computed_frame != prev_frame {
-        player.pending_events.frame_ready = true;
-    }
-}
-
-fn snapshot_from_player(player: &VideoPlayerInternal) -> VideoPlayerSnapshot {
-    let (width, height, frame_count, frame_rate, length_seconds) =
-        if let Some(decoded) = player.decoded.as_ref() {
-            (
-                decoded.width,
-                decoded.height,
-                decoded.frame_count(),
-                decoded.frame_rate(),
-                decoded.duration_seconds(),
-            )
-        } else if let Some(cooked) = player.cooked.as_ref() {
-            (
-                cooked.width,
-                cooked.height,
-                cooked.frame_count,
-                cooked.frame_rate(),
-                cooked.duration_seconds(),
-            )
-        } else {
-            (0, 0, 0, 0.0, 0.0)
-        };
-    VideoPlayerSnapshot {
-        width,
-        height,
-        frame_count,
-        frame_rate,
-        length_seconds,
-        current_frame: player.current_frame,
-        current_time: player.current_time,
-        playback_speed: player.playback_speed,
-        is_prepared: player.decoded.is_some(),
-        is_playing: player.state == VideoPlayerState::Playing,
-        is_paused: player.state == VideoPlayerState::Paused,
-        is_looping: player.is_looping,
-        send_frame_ready_events: player.send_frame_ready_events,
-        events: player.pending_events,
-        last_error: player.last_error.clone(),
-    }
 }
 
 #[cfg(test)]
@@ -1871,6 +2716,7 @@ mod tests {
                 fps_den: 1,
                 duration_micros: 66_666,
                 frames_rgba: vec![rgba.clone()],
+                audio: None,
             }));
         }
         assert!(runtime.play_video_player(player_id));

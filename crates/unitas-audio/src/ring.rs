@@ -116,6 +116,14 @@ impl SampleRing {
         available
     }
 
+    /// Drops every queued frame and restarts the frame counters. Only safe
+    /// when no concurrent producer or consumer is active; the music stream
+    /// calls it from the mixer thread between renders.
+    pub fn reset(&self) {
+        self.write_frame.store(0, Ordering::Release);
+        self.read_frame.store(0, Ordering::Release);
+    }
+
     pub fn pending_frames(&self) -> usize {
         let write = self.write_frame.load(Ordering::Acquire);
         let read = self.read_frame.load(Ordering::Acquire);

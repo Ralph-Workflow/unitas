@@ -8,7 +8,7 @@ use unitas_asset::scene::{
     UiTextComponent,
 };
 use unitas_core::EntityId;
-use unitas_render::glyphs::{FontLibrary, TextStyle, layout_text};
+use unitas_render::glyphs::{FontLibrary, TextStyle, layout_text, strip_rich_tags};
 use unitas_render::ui_pass::{
     FOCUS_INDICATOR_COLOR, HorizontalAlign, VerticalAlign, focus_border_rects, ui_sprite_size,
 };
@@ -208,6 +208,7 @@ pub struct UiDrawItem {
     pub text_layout: TextLayoutConfig,
     pub text_clip_rect: Option<[f32; 4]>,
     pub clip_rect: Option<[f32; 4]>,
+    pub rich_text: bool,
 }
 
 impl unitas_render::ui_pass::UiElement for UiDrawItem {
@@ -225,6 +226,10 @@ impl unitas_render::ui_pass::UiElement for UiDrawItem {
 
     fn clip_rect(&self) -> Option<[f32; 4]> {
         self.clip_rect
+    }
+
+    fn rich_text(&self) -> bool {
+        self.rich_text
     }
 
     fn text(&self) -> Option<unitas_render::ui_pass::UiText<'_>> {
@@ -540,6 +545,18 @@ pub struct SliderValueChangedEvent {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct UiScrollRectComponent {
+    pub entity: EntityId,
+    pub content: Option<EntityId>,
+    pub viewport: Option<EntityId>,
+    pub horizontal: bool,
+    pub vertical: bool,
+    pub scroll_sensitivity: f32,
+    pub normalized_position: [f32; 2],
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct UiCanvasGroupComponent {
     pub entity: EntityId,
     pub alpha: f32,
@@ -650,6 +667,11 @@ pub struct CanvasState {
     pending_slider_changed: Vec<SliderValueChangedEvent>,
     pressed_slider: Option<EntityId>,
     rect_masks: HashMap<EntityId, bool>,
+    scroll_rects: HashMap<EntityId, UiScrollRectComponent>,
+    scroll_rect_order: Vec<EntityId>,
+    pressed_scroll_rect: Option<EntityId>,
+    scroll_drag_last: [f32; 2],
+    texts_rich: HashMap<EntityId, bool>,
     canvas_groups: HashMap<EntityId, UiCanvasGroupComponent>,
     scaler_overrides: RwLock<HashMap<EntityId, CanvasScalerOverride>>,
     screen_dpi: f32,
@@ -685,6 +707,11 @@ impl CanvasState {
             pending_slider_changed: Vec::new(),
             pressed_slider: None,
             rect_masks: HashMap::new(),
+            scroll_rects: HashMap::new(),
+            scroll_rect_order: Vec::new(),
+            pressed_scroll_rect: None,
+            scroll_drag_last: [0.0; 2],
+            texts_rich: HashMap::new(),
             canvas_groups: HashMap::new(),
             scaler_overrides: RwLock::new(HashMap::new()),
             screen_dpi: 0.0,
@@ -1025,6 +1052,8 @@ impl CanvasState {
     pub fn press_pointer(&mut self, position: (f32, f32), screen_size: [f32; 2]) {
         self.pressed_toggle = self.hit_test_toggle(position, screen_size);
         self.pressed_slider = self.hit_test_slider(position, screen_size);
+        self.pressed_scroll_rect = self.hit_test_scroll_rect(position, screen_size);
+        self.scroll_drag_last = [position.0, position.1];
         if let Some(slider) = self.pressed_slider {
             self.drag_slider_to(slider, position, screen_size);
         }
@@ -1034,11 +1063,17 @@ impl CanvasState {
         if let Some(slider) = self.pressed_slider {
             self.drag_slider_to(slider, position, screen_size);
         }
+        if let Some(scroll) = self.pressed_scroll_rect {
+            self.drag_scroll_rect_to(scroll, position, screen_size);
+        }
     }
 
     pub fn release_pointer(&mut self, position: (f32, f32), screen_size: [f32; 2]) {
         if let Some(slider) = self.pressed_slider.take() {
             self.drag_slider_to(slider, position, screen_size);
+        }
+        if let Some(scroll) = self.pressed_scroll_rect.take() {
+            self.drag_scroll_rect_to(scroll, position, screen_size);
         }
         if let Some(toggle) = self.pressed_toggle.take()
             && self.hit_test_toggle(position, screen_size) == Some(toggle)
@@ -1078,6 +1113,178 @@ impl CanvasState {
 
     pub fn set_rect_mask(&mut self, entity: EntityId, enabled: bool) {
         self.rect_masks.insert(entity, enabled);
+    }
+
+    pub fn set_scroll_rect(&mut self, mut scroll: UiScrollRectComponent) {
+        scroll.normalized_position = [
+            scroll.normalized_position[0].clamp(0.0, 1.0),
+            scroll.normalized_position[1].clamp(0.0, 1.0),
+        ];
+        if !scroll.scroll_sensitivity.is_finite() || scroll.scroll_sensitivity <= 0.0 {
+            scroll.scroll_sensitivity = 1.0;
+        }
+        let entity = scroll.entity;
+        // The viewport clips the scrolled content through the mask machinery.
+        if let Some(viewport) = scroll.viewport {
+            self.rect_masks.insert(viewport, true);
+        }
+        if !self.scroll_rect_order.contains(&entity) {
+            self.scroll_rect_order.push(entity);
+        }
+        self.scroll_rects.insert(entity, scroll);
+    }
+
+    pub fn scroll_rect(&self, entity: EntityId) -> Option<&UiScrollRectComponent> {
+        self.scroll_rects.get(&entity)
+    }
+
+    pub fn set_scroll_rect_normalized_position(
+        &mut self,
+        entity: EntityId,
+        position: [f32; 2],
+    ) -> bool {
+        if !position[0].is_finite() || !position[1].is_finite() {
+            return false;
+        }
+        let Some(scroll) = self.scroll_rects.get_mut(&entity) else {
+            return false;
+        };
+        scroll.normalized_position = [position[0].clamp(0.0, 1.0), position[1].clamp(0.0, 1.0)];
+        true
+    }
+
+    fn scroll_geometry(
+        &self,
+        scroll: &UiScrollRectComponent,
+        resolved: &HashMap<EntityId, ([f32; 4], f32)>,
+        pref_sizes: &HashMap<EntityId, [f32; 2]>,
+    ) -> Option<[f32; 2]> {
+        let content = scroll.content?;
+        let (viewport_rect, _) = resolved.get(&scroll.viewport?).copied()?;
+        let content_size = pref_sizes
+            .get(&content)
+            .copied()
+            .unwrap_or([viewport_rect[2], viewport_rect[3]]);
+        Some([
+            (content_size[0] - viewport_rect[2]).max(0.0),
+            (content_size[1] - viewport_rect[3]).max(0.0),
+        ])
+    }
+
+    /// Resolves the scrollable range per axis for a scroll rect.
+    fn scroll_rect_ranges(
+        &self,
+        scroll: &UiScrollRectComponent,
+        screen_size: [f32; 2],
+    ) -> Option<[f32; 2]> {
+        let resolved = self.resolve_all_element_rects(screen_size, &HashMap::new());
+        let pref_sizes = self.compute_preferred_sizes(&HashMap::new());
+        // shortcut: ranges ignore live text overrides; layout-group content is
+        // measured from rects, which is what ScrollRect content uses in practice.
+        self.scroll_geometry(scroll, &resolved, &pref_sizes)
+    }
+
+    pub fn hit_test_scroll_rect(
+        &self,
+        position: (f32, f32),
+        screen_size: [f32; 2],
+    ) -> Option<EntityId> {
+        let (px, py) = position;
+        let resolved = self.resolve_all_element_rects(screen_size, &HashMap::new());
+        for &entity in self.scroll_rect_order.iter().rev() {
+            let Some(scroll) = self.scroll_rects.get(&entity) else {
+                continue;
+            };
+            let active = scroll.enabled
+                && self.is_hierarchy_visible(entity)
+                && self.group_blocks_raycasts(entity);
+            let Some((rect, _)) = scroll.viewport.and_then(|vp| resolved.get(&vp).copied()) else {
+                continue;
+            };
+            let inside = px >= rect[0]
+                && py >= rect[1]
+                && px <= rect[0] + rect[2]
+                && py <= rect[1] + rect[3];
+            if active && inside {
+                return Some(entity);
+            }
+        }
+        None
+    }
+
+    fn drag_scroll_rect_to(
+        &mut self,
+        entity: EntityId,
+        position: (f32, f32),
+        screen_size: [f32; 2],
+    ) {
+        let delta = [
+            position.0 - self.scroll_drag_last[0],
+            position.1 - self.scroll_drag_last[1],
+        ];
+        self.scroll_drag_last = [position.0, position.1];
+        self.scroll_by_pixels(entity, delta, screen_size);
+    }
+
+    fn scroll_by_pixels(&mut self, entity: EntityId, delta: [f32; 2], screen_size: [f32; 2]) {
+        let Some(scroll) = self.scroll_rects.get(&entity) else {
+            return;
+        };
+        if !scroll.enabled {
+            return;
+        }
+        let (horizontal, vertical) = (scroll.horizontal, scroll.vertical);
+        let mut next = scroll.normalized_position;
+        let Some([range_x, range_y]) = self.scroll_rect_ranges(scroll, screen_size) else {
+            return;
+        };
+        // Content follows the pointer: dragging down moves it down (screen y
+        // grows downward), scrolling toward the bottom of the content.
+        if horizontal && range_x > 0.0 {
+            next[0] = (next[0] + delta[0] / range_x).clamp(0.0, 1.0);
+        }
+        if vertical && range_y > 0.0 {
+            next[1] = (next[1] + delta[1] / range_y).clamp(0.0, 1.0);
+        }
+        let _ = self.set_scroll_rect_normalized_position(entity, next);
+    }
+
+    fn scroll_content_offset(
+        &self,
+        entity: EntityId,
+        ctx: &SubtreeLayoutContext<'_>,
+        resolved: &HashMap<EntityId, ([f32; 4], f32)>,
+    ) -> Option<[f32; 2]> {
+        for scroll in self.scroll_rects.values() {
+            if !scroll.enabled || scroll.content != Some(entity) {
+                continue;
+            }
+            let [range_x, range_y] = self.scroll_geometry(scroll, resolved, ctx.pref_sizes)?;
+            let offset_x = if scroll.horizontal {
+                -scroll.normalized_position[0] * range_x
+            } else {
+                0.0
+            };
+            let offset_y = if scroll.vertical {
+                -scroll.normalized_position[1] * range_y
+            } else {
+                0.0
+            };
+            return Some([offset_x, offset_y]);
+        }
+        None
+    }
+
+    /// Toggles rich-text span parsing (`<b>`, `<i>`, `<color=#RRGGBB>`).
+    pub fn set_text_rich(&mut self, entity: EntityId, rich_text: bool) -> bool {
+        let known = self.binding.elements.iter().any(
+            |element| matches!(element, UiElementComponent::Text(text) if text.entity == entity),
+        );
+        if !known {
+            return false;
+        }
+        self.texts_rich.insert(entity, rich_text);
+        true
     }
 
     fn mask_rect_from(
@@ -1345,6 +1552,21 @@ impl CanvasState {
     }
 
     pub fn handle_focus(&mut self, input: &InputState, screen_size: [f32; 2]) -> Vec<EntityId> {
+        let (scroll_x, scroll_y) = input.scroll();
+        if scroll_x != 0.0 || scroll_y != 0.0 {
+            let pointer = input.pointer_frame().position;
+            if let Some(entity) = self.hit_test_scroll_rect(pointer, screen_size)
+                && let Some(scroll) = self.scroll_rects.get(&entity)
+            {
+                // Wheel up scrolls toward the top, increasing the position.
+                let sensitivity = scroll.scroll_sensitivity;
+                let delta = [
+                    (scroll_x as f32) * sensitivity,
+                    (scroll_y as f32) * sensitivity,
+                ];
+                self.scroll_by_pixels(entity, delta, screen_size);
+            }
+        }
         let focusables = self.focusable_buttons(screen_size);
         let current = self.current_focus_target(&focusables);
         self.focused = current;
@@ -1680,6 +1902,7 @@ impl CanvasState {
                 text_layout: TextLayoutConfig::default(),
                 text_clip_rect: None,
                 clip_rect: clip,
+                rich_text: false,
             });
         }
     }
@@ -1702,6 +1925,7 @@ impl CanvasState {
         color[3] *= modifiers.alpha;
         let font_size = state.map_or(text.font_size, |state| state.font_size);
         let text_layout = state.map_or_else(TextLayoutConfig::default, |s| s.layout);
+        let rich_text = self.texts_rich.get(&text.entity).copied().unwrap_or(false);
         let truncate_clip =
             (text_layout.vertical_overflow == VerticalWrapMode::Truncate).then_some(rect_px);
         let text_clip_rect = intersect_clip(truncate_clip, modifiers.clip);
@@ -1719,6 +1943,7 @@ impl CanvasState {
             text_layout,
             text_clip_rect,
             clip_rect: modifiers.clip,
+            rich_text,
         });
     }
 
@@ -1744,6 +1969,7 @@ impl CanvasState {
                 text_layout: TextLayoutConfig::default(),
                 text_clip_rect: None,
                 clip_rect: None,
+                rich_text: false,
             });
         }
     }
@@ -1777,6 +2003,7 @@ impl CanvasState {
                 text_layout: TextLayoutConfig::default(),
                 text_clip_rect: None,
                 clip_rect: clip,
+                rich_text: false,
             });
         }
         let pad_x = (6.0 * scale).min(rect_px[2] * 0.25);
@@ -1809,6 +2036,7 @@ impl CanvasState {
                 text_layout: TextLayoutConfig::default(),
                 text_clip_rect: Some(rect_px),
                 clip_rect: clip,
+                rich_text: false,
             });
         }
         if is_focused {
@@ -2004,13 +2232,17 @@ impl CanvasState {
     fn resolve_subtree_rects(
         &self,
         entity: EntityId,
-        current_rect: CanvasRect,
+        mut current_rect: CanvasRect,
         ctx: &SubtreeLayoutContext<'_>,
         results: &mut HashMap<EntityId, ([f32; 4], f32)>,
         depth: usize,
     ) {
         if depth >= MAX_HIERARCHY_DEPTH {
             return;
+        }
+        if let Some([offset_x, offset_y]) = self.scroll_content_offset(entity, ctx, results) {
+            current_rect.min[0] += offset_x;
+            current_rect.min[1] += offset_y;
         }
         results.insert(
             entity,
@@ -2117,10 +2349,16 @@ impl CanvasState {
                 continue;
             }
             let state = texts.get(&text.entity);
+            let rich_text = self.texts_rich.get(&entity).copied().unwrap_or(false);
             let content = state.map_or(text.text.as_str(), |s| s.text.as_str());
+            let content = if rich_text {
+                strip_rich_tags(content)
+            } else {
+                content.to_string()
+            };
             let font_size = state.map_or(text.font_size, |s| s.font_size);
             let color = state.map_or(text.color, |s| s.color);
-            return Some(measure_text_preferred(content, font_size, color));
+            return Some(measure_text_preferred(&content, font_size, color));
         }
         None
     }
@@ -2237,6 +2475,7 @@ fn push_input_field_caret_item(
         text_layout: TextLayoutConfig::default(),
         text_clip_rect: Some(rect_px),
         clip_rect: clip,
+        rich_text: false,
     });
 }
 
@@ -2581,4 +2820,179 @@ fn layout_vertical_children(
         cursor_top_y -= h + group.spacing;
     }
     out
+}
+
+#[cfg(test)]
+mod scroll_rect_tests {
+    use super::*;
+
+    const SCREEN: [f32; 2] = [800.0, 600.0];
+    const CANVAS_ID: EntityId = EntityId::new(100);
+    const VIEWPORT_ID: EntityId = EntityId::new(200);
+    const CONTENT_ID: EntityId = EntityId::new(300);
+    const ROW_ID: EntityId = EntityId::new(310);
+    const LABEL_ID: EntityId = EntityId::new(320);
+    const ROW_COLOR: [f32; 4] = [0.9, 0.1, 0.1, 1.0];
+
+    fn centered(
+        entity: EntityId,
+        parent: Option<EntityId>,
+        size: [f32; 2],
+    ) -> RectTransformComponent {
+        RectTransformComponent {
+            entity,
+            parent,
+            anchor_min: [0.5, 0.5],
+            anchor_max: [0.5, 0.5],
+            anchored_position: [0.0, 0.0],
+            size_delta: size,
+            pivot: [0.5, 0.5],
+        }
+    }
+
+    fn image(entity: EntityId, color: [f32; 4]) -> UiElementComponent {
+        UiElementComponent::Image(UiImageComponent {
+            entity,
+            enabled: true,
+            color,
+            sprite_guid: None,
+            draw_mode: SpriteDrawMode::Simple,
+            sprite_border: [0.0; 4],
+        })
+    }
+
+    fn scroll_canvas() -> CanvasState {
+        CanvasState::new(UiBinding {
+            canvases: vec![CanvasComponent {
+                entity: CANVAS_ID,
+                render_mode: CanvasRenderMode::ScreenSpaceOverlay,
+                sorting_order: 0,
+                scaler: None,
+            }],
+            rect_transforms: vec![
+                centered(CANVAS_ID, None, SCREEN),
+                centered(VIEWPORT_ID, Some(CANVAS_ID), [200.0, 100.0]),
+                centered(CONTENT_ID, Some(VIEWPORT_ID), [400.0, 400.0]),
+                centered(ROW_ID, Some(CONTENT_ID), [200.0, 20.0]),
+                centered(LABEL_ID, Some(CANVAS_ID), [100.0, 30.0]),
+            ],
+            elements: vec![
+                image(CONTENT_ID, [0.2, 0.2, 0.2, 1.0]),
+                image(ROW_ID, ROW_COLOR),
+                UiElementComponent::Text(UiTextComponent {
+                    entity: LABEL_ID,
+                    enabled: true,
+                    text: "label".to_string(),
+                    font_size: 14.0,
+                    color: [1.0, 1.0, 1.0, 1.0],
+                }),
+            ],
+            layout_groups: Vec::new(),
+            content_size_fitters: Vec::new(),
+        })
+    }
+
+    fn scroll_at(normalized: [f32; 2]) -> UiScrollRectComponent {
+        UiScrollRectComponent {
+            entity: VIEWPORT_ID,
+            content: Some(CONTENT_ID),
+            viewport: Some(VIEWPORT_ID),
+            horizontal: true,
+            vertical: true,
+            scroll_sensitivity: 1.0,
+            normalized_position: normalized,
+            enabled: true,
+        }
+    }
+
+    fn scroll_frame(input: &mut InputState, pointer: (f64, f64), scroll: (f64, f64)) {
+        input.inject_pointer_move(pointer.0, pointer.1);
+        input.begin_frame(1.0 / 60.0);
+        input.inject_scroll(scroll.0, scroll.1);
+        input.begin_frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn normalized_position_clamps_to_unit_range() {
+        let mut canvas = scroll_canvas();
+        canvas.set_scroll_rect(scroll_at([5.0, -2.0]));
+        let rect = canvas.scroll_rect(VIEWPORT_ID).unwrap();
+        assert_eq!(rect.normalized_position, [1.0, 0.0]);
+        assert!(canvas.set_scroll_rect_normalized_position(VIEWPORT_ID, [0.25, 0.75]));
+        let rect = canvas.scroll_rect(VIEWPORT_ID).unwrap();
+        assert_eq!(rect.normalized_position, [0.25, 0.75]);
+        assert!(!canvas.set_scroll_rect_normalized_position(EntityId::new(999), [0.5, 0.5]));
+    }
+
+    #[test]
+    fn content_rect_offsets_by_normalized_position() {
+        let mut canvas = scroll_canvas();
+        canvas.set_scroll_rect(scroll_at([0.0, 1.0]));
+        let at_origin = canvas.element_rect(CONTENT_ID, SCREEN).unwrap().0;
+        assert!(canvas.set_scroll_rect_normalized_position(VIEWPORT_ID, [1.0, 0.0]));
+        let at_far = canvas.element_rect(CONTENT_ID, SCREEN).unwrap().0;
+        // content is 400x400 in a 200x100 viewport: ranges are 200 and 300.
+        assert!((at_origin[0] - at_far[0] - 200.0).abs() < 1e-3);
+        assert!((at_origin[1] - at_far[1] - 300.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn wheel_updates_only_when_pointer_is_over_viewport() {
+        let mut canvas = scroll_canvas();
+        canvas.set_scroll_rect(scroll_at([0.0, 0.5]));
+        let mut input = InputState::new();
+        scroll_frame(&mut input, (10.0, 10.0), (0.0, 3.0));
+        let _ = canvas.handle_focus(&input, SCREEN);
+        let rect = canvas.scroll_rect(VIEWPORT_ID).unwrap();
+        assert_eq!(rect.normalized_position, [0.0, 0.5]);
+        scroll_frame(&mut input, (400.0, 300.0), (0.0, 1.0));
+        let _ = canvas.handle_focus(&input, SCREEN);
+        let pos = canvas.scroll_rect(VIEWPORT_ID).unwrap().normalized_position;
+        assert!(
+            (pos[1] - (0.5 + 1.0 / 300.0)).abs() < 1e-4,
+            "unexpected wheel scroll {pos:?}"
+        );
+    }
+
+    #[test]
+    fn drag_updates_position_and_clamps() {
+        let mut canvas = scroll_canvas();
+        canvas.set_scroll_rect(scroll_at([0.0, 0.5]));
+        canvas.press_pointer((400.0, 300.0), SCREEN);
+        canvas.move_pointer((400.0, 350.0), SCREEN);
+        let pos = canvas.scroll_rect(VIEWPORT_ID).unwrap().normalized_position;
+        assert!(
+            (pos[1] - (0.5 + 50.0 / 300.0)).abs() < 1e-4,
+            "unexpected drag scroll {pos:?}"
+        );
+        canvas.move_pointer((400.0, 2000.0), SCREEN);
+        canvas.release_pointer((400.0, 2000.0), SCREEN);
+        let rect = canvas.scroll_rect(VIEWPORT_ID).unwrap();
+        assert_eq!(rect.normalized_position[1], 1.0);
+    }
+
+    #[test]
+    fn viewport_mask_clips_content_draw_items() {
+        let mut canvas = scroll_canvas();
+        canvas.set_scroll_rect(scroll_at([0.0, 1.0]));
+        let items = canvas.draw_items(SCREEN);
+        let row = items
+            .iter()
+            .find(|item| item.color == ROW_COLOR)
+            .expect("row image item");
+        assert_eq!(row.clip_rect, Some([300.0, 250.0, 200.0, 100.0]));
+    }
+
+    #[test]
+    fn rich_text_flag_reaches_draw_items() {
+        let mut canvas = scroll_canvas();
+        assert!(canvas.set_text_rich(LABEL_ID, true));
+        assert!(!canvas.set_text_rich(EntityId::new(999), true));
+        let items = canvas.draw_items(SCREEN);
+        let label = items
+            .iter()
+            .find(|item| item.text.is_some())
+            .expect("text item");
+        assert!(label.rich_text);
+    }
 }

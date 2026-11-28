@@ -874,6 +874,191 @@ mod tests {
     }
 
     #[test]
+    fn windowed_present_draws_sprites_and_pushes_them_to_the_renderer()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let renderer = match unitas_render::Renderer::new() {
+            Ok(renderer) => Arc::new(renderer),
+            Err(error) => {
+                eprintln!("skipping GPU windowed-present test, no GPU device available: {error}");
+                return Ok(());
+            }
+        };
+        let mut runtime = Runtime::new()?;
+        let camera_entity = runtime.create_runtime_object("PresentCamera")?;
+        runtime.set_runtime_object_transform(
+            camera_entity,
+            [0.0, 0.0, -5.0],
+            [0.0, 0.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+        )?;
+        let camera = runtime.register_render_camera(Some(camera_entity));
+        assert!(runtime.set_render_camera_params(
+            camera,
+            crate::runtime::RenderCameraParams {
+                orthographic: true,
+                orthographic_size: 2.0,
+                field_of_view: 60.0,
+                near_clip_plane: 0.1,
+                far_clip_plane: 100.0,
+                background_color: [0.0, 0.0, 0.0],
+            },
+        ));
+        let sprite_entity = runtime.create_runtime_object("PresentSprite")?;
+        runtime.set_runtime_object_transform(
+            sprite_entity,
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+        )?;
+        let dir = std::env::temp_dir().join(format!(
+            "unitas_window_present_sprite_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        let texture = dir.join("sprite.tga");
+        write_present_test_tga(&texture, 100, 100, [255, 255, 255])?;
+        assert!(runtime.create_runtime_sprite(sprite_entity, Some(&texture)));
+        assert_eq!(runtime.sprite_instances().len(), 1);
+
+        let mut presenter = GpuFramePresenter::new(renderer);
+        presenter.bind_scene(&runtime);
+        let sprites_at_present = Arc::new(Mutex::new(usize::MAX));
+        {
+            let sprites_at_present = Arc::clone(&sprites_at_present);
+            presenter.set_surface_render_hook(Box::new(move |renderer, _frame| {
+                let mut guard = sprites_at_present
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                *guard = renderer.sprites().len();
+                Ok(())
+            }));
+        }
+        let info = FrameInfo {
+            frame_index: 1,
+            width: 64,
+            height: 64,
+            delta_seconds: 1.0 / 60.0,
+        };
+        presenter.present_window_frame(&runtime, &info);
+        assert!(
+            presenter.take_last_error().is_none(),
+            "the windowed present failed"
+        );
+        let sprites = *sprites_at_present
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(
+            sprites, 1,
+            "the windowed present must push the sprite instances to the renderer"
+        );
+        let pixel = presenter
+            .render_offscreen(&runtime, 64, 64)?
+            .get_pixel(32, 32);
+        assert_ne!(
+            pixel,
+            [0, 0, 0],
+            "the sprite pixels must draw once the windowed present pushes them"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn windowed_present_picks_up_renderer_set_changes() -> Result<(), Box<dyn std::error::Error>> {
+        let renderer = match unitas_render::Renderer::new() {
+            Ok(renderer) => Arc::new(renderer),
+            Err(error) => {
+                eprintln!("skipping GPU windowed-present test, no GPU device available: {error}");
+                return Ok(());
+            }
+        };
+        let mut runtime = Runtime::new()?;
+        let entity = runtime.create_runtime_object("SpawnedRenderer")?;
+        runtime.set_runtime_object_transform(
+            entity,
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+        )?;
+        let mut presenter = GpuFramePresenter::new(renderer);
+        presenter.bind_scene(&runtime);
+        assert!(
+            presenter.meshes().is_empty(),
+            "the fixture must start without any bound renderers"
+        );
+        let instance_counts: Arc<Mutex<Vec<usize>>> = Arc::new(Mutex::new(Vec::new()));
+        {
+            let instance_counts = Arc::clone(&instance_counts);
+            presenter.set_surface_render_hook(Box::new(move |_renderer, frame| {
+                let mut guard = instance_counts
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                guard.push(frame.instances.len());
+                Ok(())
+            }));
+        }
+        let info = FrameInfo {
+            frame_index: 1,
+            width: 64,
+            height: 64,
+            delta_seconds: 1.0 / 60.0,
+        };
+        let present = |runtime: &Runtime, presenter: &mut GpuFramePresenter<'_>| {
+            presenter.present_window_frame(runtime, &info);
+            assert!(
+                presenter.take_last_error().is_none(),
+                "the windowed present failed"
+            );
+        };
+        present(&runtime, &mut presenter);
+        let cube_mesh = cube(1.0);
+        let mesh =
+            runtime.register_render_mesh(cube_mesh.positions, cube_mesh.normals, cube_mesh.indices);
+        let spawned = runtime.register_render_renderer(Some(entity), Some(mesh), None);
+        present(&runtime, &mut presenter);
+        assert!(
+            !presenter.meshes().is_empty(),
+            "a renderer spawned after bind_scene never reached the windowed present"
+        );
+        assert!(runtime.remove_render_mesh(mesh));
+        present(&runtime, &mut presenter);
+        assert!(
+            runtime.update_render_renderer_enabled(spawned, true),
+            "the spawned renderer handle must stay valid after its mesh is removed"
+        );
+        let counts = instance_counts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(
+            counts.as_slice(),
+            &[0, 1, 0],
+            "the windowed present must track renderer-set changes per frame"
+        );
+        Ok(())
+    }
+
+    fn write_present_test_tga(
+        path: &Path,
+        width: u16,
+        height: u16,
+        rgb: [u8; 3],
+    ) -> std::io::Result<()> {
+        let mut bytes = vec![0u8; 18 + (width as usize) * (height as usize) * 3];
+        bytes[2] = 2;
+        bytes[12..14].copy_from_slice(&width.to_le_bytes());
+        bytes[14..16].copy_from_slice(&height.to_le_bytes());
+        bytes[16] = 24;
+        bytes[17] = 0x20;
+        for chunk in bytes[18..].chunks_exact_mut(3) {
+            chunk[0] = rgb[2];
+            chunk[1] = rgb[1];
+            chunk[2] = rgb[0];
+        }
+        std::fs::write(path, bytes)
+    }
+
+    #[test]
     fn key_press_maps_to_key_state() {
         let mut input = input_state();
         apply_key_event(

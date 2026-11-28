@@ -103,6 +103,11 @@ pub trait UiElement {
     fn clip_rect(&self) -> Option<[f32; 4]> {
         None
     }
+    /// Whether `text()` carries rich markup (`<b>`, `<i>`, `<color=#RRGGBB>`)
+    /// the painter should resolve into styled spans.
+    fn rich_text(&self) -> bool {
+        false
+    }
 }
 
 pub trait UiTextPainter {
@@ -119,6 +124,12 @@ pub trait UiTextPainter {
     fn paint_text(&mut self, target: &mut UiTarget<'_>, rect: [f32; 4], text: UiText<'_>) {
         let _ = rect;
         self.paint(target, text.text, text.x, text.y, text.size_px, text.color);
+    }
+
+    /// Paints text whose markup resolves to styled spans; the default treats
+    /// it like plain text, so painters without span support stay unchanged.
+    fn paint_rich_text(&mut self, target: &mut UiTarget<'_>, rect: [f32; 4], text: UiText<'_>) {
+        self.paint_text(target, rect, text);
     }
 }
 
@@ -200,7 +211,11 @@ pub fn composite_ui<T: UiElement>(
         match item.text() {
             Some(text) => {
                 if let Some(painter) = painter.as_deref_mut() {
-                    painter.paint_text(target, item.rect(), text);
+                    if item.rich_text() {
+                        painter.paint_rich_text(target, item.rect(), text);
+                    } else {
+                        painter.paint_text(target, item.rect(), text);
+                    }
                 }
                 write_ids(target, bounds, id);
             }
@@ -304,6 +319,7 @@ pub struct GlyphTextPainter {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct ShapedText {
+    rich_text: bool,
     text: String,
     size_bits: u32,
     color_bits: [u32; 4],
@@ -356,10 +372,26 @@ impl UiTextPainter for GlyphTextPainter {
     }
 
     fn paint_text(&mut self, target: &mut UiTarget<'_>, rect: [f32; 4], text: UiText<'_>) {
+        self.paint_text_internal(target, rect, text, false);
+    }
+
+    fn paint_rich_text(&mut self, target: &mut UiTarget<'_>, rect: [f32; 4], text: UiText<'_>) {
+        self.paint_text_internal(target, rect, text, true);
+    }
+}
+
+impl GlyphTextPainter {
+    fn paint_text_internal(
+        &mut self,
+        target: &mut UiTarget<'_>,
+        rect: [f32; 4],
+        text: UiText<'_>,
+        rich_text: bool,
+    ) {
         if text.text.is_empty() || text.size_px <= 0.0 {
             return;
         }
-        let key = shaped_text_key(rect, &text);
+        let key = shaped_text_key(rect, &text, rich_text);
         if !self.shaped.contains_key(&key) {
             if self.shaped.len() >= SHAPED_TEXT_LIMIT {
                 self.shaped.clear();
@@ -378,8 +410,12 @@ impl UiTextPainter for GlyphTextPainter {
                 max_width: text.max_width,
                 line_spacing: text.line_spacing,
             };
-            let layout =
-                crate::glyphs::layout_text_in_box(&mut self.fonts, text.text, &layout_box, &style);
+            let layout = if rich_text {
+                let spans = crate::glyphs::parse_rich_spans(text.text);
+                crate::glyphs::layout_rich_text_in_box(&mut self.fonts, &spans, &layout_box, &style)
+            } else {
+                crate::glyphs::layout_text_in_box(&mut self.fonts, text.text, &layout_box, &style)
+            };
             let quads = crate::glyphs::shape_glyph_quads(
                 &mut self.fonts,
                 &mut self.cache,
@@ -398,8 +434,9 @@ impl UiTextPainter for GlyphTextPainter {
     }
 }
 
-fn shaped_text_key(rect: [f32; 4], text: &UiText<'_>) -> ShapedText {
+fn shaped_text_key(rect: [f32; 4], text: &UiText<'_>, rich_text: bool) -> ShapedText {
     ShapedText {
+        rich_text,
         text: text.text.to_string(),
         size_bits: text.size_px.to_bits(),
         color_bits: [

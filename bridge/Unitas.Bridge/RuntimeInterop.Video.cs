@@ -7,7 +7,7 @@ namespace Unitas.Bridge
 {
     public static partial class RuntimeInterop
     {
-        private const int VideoStateBlobBytes = 64;
+        private const int VideoStateBlobBytes = 80;
         private const uint DefaultPrepareWaitTimeoutMs = 5000u;
 
         [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_create", CallingConvention = CallingConvention.Cdecl)]
@@ -48,6 +48,15 @@ namespace Unitas.Bridge
 
         [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_set_playback_speed", CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_video_set_playback_speed(ulong handle, ulong player, float speed);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_set_volume", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_video_set_volume(ulong handle, ulong player, float volume);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_set_mute", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_video_set_mute(ulong handle, ulong player, uint mute);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_set_audio_output_mode", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_video_set_audio_output_mode(ulong handle, ulong player, uint mode);
 
         [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_set_send_frame_ready_events", CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_video_set_send_frame_ready_events(ulong handle, ulong player, uint enabled);
@@ -289,6 +298,39 @@ namespace Unitas.Bridge
                 unitas_runtime_video_set_playback_speed(runtime, playerHandle, speed);
             }
 
+            public void SetVolume(ulong playerHandle, float volume)
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL || playerHandle == 0UL)
+                {
+                    return;
+                }
+
+                unitas_runtime_video_set_volume(runtime, playerHandle, volume);
+            }
+
+            public void SetMute(ulong playerHandle, bool mute)
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL || playerHandle == 0UL)
+                {
+                    return;
+                }
+
+                unitas_runtime_video_set_mute(runtime, playerHandle, mute ? 1u : 0u);
+            }
+
+            public void SetAudioOutputMode(ulong playerHandle, VideoAudioOutputMode mode)
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL || playerHandle == 0UL)
+                {
+                    return;
+                }
+
+                unitas_runtime_video_set_audio_output_mode(runtime, playerHandle, (uint)mode);
+            }
+
             public void SetSendFrameReadyEvents(ulong playerHandle, bool enabled)
             {
                 ulong runtime = EffectiveRuntime;
@@ -355,6 +397,8 @@ namespace Unitas.Bridge
                 uint flags = BitConverter.ToUInt32(blob, 52);
                 uint eventBits = BitConverter.ToUInt32(blob, 56);
                 uint hasError = BitConverter.ToUInt32(blob, 60);
+                float volume = BitConverter.ToSingle(blob, 64);
+                uint audioFlags = BitConverter.ToUInt32(blob, 68);
                 string? errorMsg = hasError != 0 ? "VideoPlayer playback failed" : null;
                 state = new VideoPlayerNativeState(
                     width,
@@ -371,7 +415,11 @@ namespace Unitas.Bridge
                     (flags & (1u << 3)) != 0,
                     (flags & (1u << 4)) != 0,
                     eventBits,
-                    errorMsg);
+                    errorMsg,
+                    volume,
+                    (audioFlags & (1u << 0)) != 0,
+                    (audioFlags & (1u << 1)) != 0,
+                    (VideoAudioOutputMode)(audioFlags >> 2));
                 return true;
             }
 

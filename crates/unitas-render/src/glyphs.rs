@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use cosmic_text::fontdb;
 pub use cosmic_text::SwashCache;
-use cosmic_text::{Attrs, Buffer, CacheKey, FontSystem, Metrics, Shaping, Wrap};
+use cosmic_text::{Attrs, Buffer, CacheKey, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
 
 use crate::image::Rgba8;
 
@@ -158,6 +158,246 @@ pub struct TextLayout {
     pub width: f32,
     pub height: f32,
     pub glyphs: Vec<ShapedGlyph>,
+}
+
+/// Style attributes a rich-text span carries (`<b>`, `<i>`, `<color=#RRGGBB[AA]>`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct RichSpanStyle {
+    pub bold: bool,
+    pub italic: bool,
+    pub color: Option<[f32; 4]>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum RichTag {
+    BoldOpen,
+    BoldClose,
+    ItalicOpen,
+    ItalicClose,
+    ColorOpen([f32; 4]),
+    ColorClose,
+}
+
+fn scan_rich_tag(text: &str) -> Option<(usize, RichTag)> {
+    for (pattern, tag) in [
+        ("<b>", RichTag::BoldOpen),
+        ("</b>", RichTag::BoldClose),
+        ("<i>", RichTag::ItalicOpen),
+        ("</i>", RichTag::ItalicClose),
+        ("</color>", RichTag::ColorClose),
+    ] {
+        if let Some(rest) = text.strip_prefix(pattern) {
+            return Some((text.len() - rest.len(), tag));
+        }
+    }
+    let hex = text.strip_prefix("<color=#")?;
+    let hex_len = hex
+        .as_bytes()
+        .iter()
+        .take_while(|byte| byte.is_ascii_hexdigit())
+        .count();
+    if (hex_len != 6 && hex_len != 8) || hex.as_bytes().get(hex_len) != Some(&b'>') {
+        return None;
+    }
+    let value = u32::from_str_radix(&hex[..hex_len], 16).ok()?;
+    let bytes: [u8; 4] = if hex_len == 6 {
+        [(value >> 16) as u8, (value >> 8) as u8, value as u8, 255]
+    } else {
+        [
+            (value >> 24) as u8,
+            (value >> 16) as u8,
+            (value >> 8) as u8,
+            value as u8,
+        ]
+    };
+    let color: [f32; 4] = std::array::from_fn(|index| f32::from(bytes[index]) / 255.0);
+    Some((8 + hex_len + 1, RichTag::ColorOpen(color)))
+}
+
+fn flush_rich_run(
+    spans: &mut Vec<(String, RichSpanStyle)>,
+    run: &mut String,
+    style: RichSpanStyle,
+) {
+    if run.is_empty() {
+        return;
+    }
+    match spans.last_mut() {
+        Some((last, last_style)) if *last_style == style => last.push_str(run),
+        _ => spans.push((std::mem::take(run), style)),
+    }
+    run.clear();
+}
+
+/// Splits `text` into plain runs plus the active rich style, honoring
+/// `<b>`, `<i>` and `<color=#RRGGBB[AA]>` spans. Unknown markup stays literal.
+pub fn parse_rich_spans(text: &str) -> Vec<(String, RichSpanStyle)> {
+    let mut spans = Vec::new();
+    let mut bold = 0usize;
+    let mut italic = 0usize;
+    let mut colors: Vec<[f32; 4]> = Vec::new();
+    let mut run = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('<') {
+        run.push_str(&rest[..open]);
+        let after = &rest[open..];
+        match scan_rich_tag(after) {
+            Some((len, tag)) => {
+                flush_rich_run(
+                    &mut spans,
+                    &mut run,
+                    RichSpanStyle {
+                        bold: bold > 0,
+                        italic: italic > 0,
+                        color: colors.last().copied(),
+                    },
+                );
+                match tag {
+                    RichTag::BoldOpen => bold += 1,
+                    RichTag::BoldClose => bold = bold.saturating_sub(1),
+                    RichTag::ItalicOpen => italic += 1,
+                    RichTag::ItalicClose => italic = italic.saturating_sub(1),
+                    RichTag::ColorOpen(color) => colors.push(color),
+                    RichTag::ColorClose => {
+                        colors.pop();
+                    }
+                }
+                rest = &after[len..];
+            }
+            None => {
+                run.push('<');
+                rest = &after[1..];
+            }
+        }
+    }
+    run.push_str(rest);
+    flush_rich_run(
+        &mut spans,
+        &mut run,
+        RichSpanStyle {
+            bold: bold > 0,
+            italic: italic > 0,
+            color: colors.last().copied(),
+        },
+    );
+    spans
+}
+
+/// Removes rich markup, leaving the visible characters.
+pub fn strip_rich_tags(text: &str) -> String {
+    parse_rich_spans(text)
+        .into_iter()
+        .map(|(run, _)| run)
+        .collect()
+}
+
+fn rich_span_attrs(span: &RichSpanStyle) -> Attrs<'static> {
+    let mut attrs = Attrs::new();
+    if span.bold {
+        attrs = attrs.weight(Weight::BOLD);
+    }
+    if span.italic {
+        attrs = attrs.style(Style::Italic);
+    }
+    if let Some([r, g, b, a]) = span.color {
+        let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+        attrs = attrs.color(cosmic_text::Color::rgba(
+            channel(r),
+            channel(g),
+            channel(b),
+            channel(a),
+        ));
+    }
+    attrs
+}
+
+/// Builds span attrs, degrading bold/italic to the closest faces the font
+/// database actually has — cosmic-text panics when a run matches no font at
+/// all (e.g. bold spans with only the bundled regular font).
+fn span_attrs_for(system: &FontSystem, span: &RichSpanStyle) -> Attrs<'static> {
+    let mut supported = *span;
+    if supported.bold || supported.italic {
+        let available = system.db().faces().any(|face| {
+            (!supported.bold || face.weight >= Weight::BOLD)
+                && (!supported.italic || face.style == Style::Italic)
+        });
+        if !available {
+            supported.bold = false;
+            supported.italic = false;
+        }
+    }
+    rich_span_attrs(&supported)
+}
+
+fn set_rich_spans(buffer: &mut Buffer, system: &mut FontSystem, spans: &[(String, RichSpanStyle)]) {
+    let default_attrs = rich_span_attrs(&RichSpanStyle::default());
+    let span_attrs: Vec<(&str, Attrs<'static>)> = spans
+        .iter()
+        .map(|(text, style)| (text.as_str(), span_attrs_for(system, style)))
+        .collect();
+    buffer.set_rich_text(system, span_attrs, default_attrs, Shaping::Advanced);
+}
+
+pub fn layout_rich_text(
+    fonts: &mut FontLibrary,
+    spans: &[(String, RichSpanStyle)],
+    max_width: Option<f32>,
+    style: &TextStyle,
+) -> TextLayout {
+    let font_size = if style.font_size > 0.0 {
+        style.font_size
+    } else {
+        1.0
+    };
+    let mut buffer = Buffer::new(
+        &mut fonts.system,
+        Metrics::new(font_size, style.line_height),
+    );
+    buffer.set_size(&mut fonts.system, max_width, None);
+    set_rich_spans(&mut buffer, &mut fonts.system, spans);
+    extract_buffer_layout(&buffer, style.color, (0.0, 0.0))
+}
+
+pub fn layout_rich_text_in_box(
+    fonts: &mut FontLibrary,
+    spans: &[(String, RichSpanStyle)],
+    layout_box: &TextLayoutBox,
+    style: &TextStyle,
+) -> TextLayout {
+    let font_size = if style.font_size > 0.0 {
+        style.font_size
+    } else {
+        1.0
+    };
+    let line_spacing = if layout_box.line_spacing > 0.0 {
+        layout_box.line_spacing
+    } else {
+        1.0
+    };
+    let line_height = (style.line_height * line_spacing).max(1.0);
+    let mut buffer = Buffer::new(&mut fonts.system, Metrics::new(font_size, line_height));
+    buffer.set_wrap(
+        &mut fonts.system,
+        if layout_box.wrap {
+            Wrap::WordOrGlyph
+        } else {
+            Wrap::None
+        },
+    );
+    let effective_width = if layout_box.wrap {
+        layout_box
+            .max_width
+            .or_else(|| (layout_box.rect.width > 0.0).then_some(layout_box.rect.width))
+    } else {
+        None
+    };
+    buffer.set_size(&mut fonts.system, effective_width, None);
+    set_rich_spans(&mut buffer, &mut fonts.system, spans);
+    for line in &mut buffer.lines {
+        line.set_align(None);
+    }
+    buffer.shape_until_scroll(&mut fonts.system, false);
+    collect_boxed_runs(&buffer, layout_box, style.color)
 }
 
 pub fn layout_text(
@@ -1584,5 +1824,102 @@ mod tests {
             .map(|g| g.baseline_y)
             .fold(0.0f32, f32::max);
         assert!(max_y_double > max_y_single * 1.4);
+    }
+}
+
+#[cfg(test)]
+mod rich_text_tests {
+    use super::*;
+
+    fn test_fonts() -> FontLibrary {
+        let mut fonts = FontLibrary::new();
+        assert!(fonts.load_bundled_font());
+        fonts
+    }
+
+    #[test]
+    fn parse_splits_bold_italic_and_color_spans() {
+        let spans =
+            parse_rich_spans("plain <b>bold <i>both</i></b> <color=#FF8800>warm</color> end");
+        assert_eq!(spans.len(), 6);
+        assert_eq!(spans[0].0, "plain ");
+        assert_eq!(spans[0].1, RichSpanStyle::default());
+        assert_eq!(spans[1].0, "bold ");
+        assert!(spans[1].1.bold && !spans[1].1.italic);
+        assert_eq!(spans[2].0, "both");
+        assert!(spans[2].1.bold && spans[2].1.italic);
+        assert_eq!(spans[3].0, " ");
+        assert_eq!(spans[3].1, RichSpanStyle::default());
+        assert_eq!(spans[4].0, "warm");
+        let expected = [1.0, 0x88 as f32 / 255.0, 0.0, 1.0];
+        assert_eq!(spans[4].1.color, Some(expected));
+        assert_eq!(spans[5].0, " end");
+        assert_eq!(spans[5].1, RichSpanStyle::default());
+    }
+
+    #[test]
+    fn parse_leaves_unknown_tags_literal() {
+        let spans = parse_rich_spans("a<size=12>b</size><color=red>c");
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].0, "a<size=12>b</size><color=red>c");
+    }
+
+    #[test]
+    fn parse_supports_eight_digit_color_alpha() {
+        let spans = parse_rich_spans("<color=#00FF0080>x</color>");
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].1.color, Some([0.0, 1.0, 0.0, 0x80 as f32 / 255.0]));
+    }
+
+    #[test]
+    fn strip_rich_tags_removes_markup_only() {
+        assert_eq!(
+            strip_rich_tags("<b>bold</b> <color=#FF0000>x</color>"),
+            "bold x"
+        );
+        assert_eq!(strip_rich_tags("plain"), "plain");
+    }
+
+    #[test]
+    fn color_spans_yield_distinct_glyph_colors_in_layout() {
+        let mut fonts = test_fonts();
+        let spans = parse_rich_spans("ab <color=#00FF00>cd</color>");
+        let style = TextStyle::new(18.0, 18.0, [1.0, 1.0, 1.0, 1.0]);
+        let layout = layout_rich_text(&mut fonts, &spans, None, &style);
+        assert!(!layout.glyphs.is_empty());
+        let has_green = layout
+            .glyphs
+            .iter()
+            .any(|glyph| glyph.color == [0.0, 1.0, 0.0, 1.0]);
+        let has_default = layout
+            .glyphs
+            .iter()
+            .any(|glyph| glyph.color == [1.0, 1.0, 1.0, 1.0]);
+        assert!(has_green, "green span color missing");
+        assert!(has_default, "default color missing");
+    }
+
+    #[test]
+    fn bold_and_italic_spans_shape_into_runs() {
+        let mut fonts = test_fonts();
+        let spans = parse_rich_spans("<b>bold</b><i>it</i>plain");
+        assert!(spans[0].1.bold && !spans[0].1.italic);
+        assert!(spans[1].1.italic && !spans[1].1.bold);
+        assert!(!spans[2].1.bold && !spans[2].1.italic);
+        let style = TextStyle::new(18.0, 18.0, [1.0, 1.0, 1.0, 1.0]);
+        let layout = layout_rich_text(&mut fonts, &spans, None, &style);
+        assert_eq!(layout.glyphs.len(), "bolditplain".len());
+        let boxed = layout_rich_text_in_box(
+            &mut fonts,
+            &spans,
+            &TextLayoutBox {
+                wrap: true,
+                max_width: Some(40.0),
+                ..TextLayoutBox::default()
+            },
+            &style,
+        );
+        assert!(!boxed.glyphs.is_empty());
+        assert!(boxed.height > style.line_height);
     }
 }
