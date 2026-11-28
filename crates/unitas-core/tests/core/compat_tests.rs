@@ -1381,6 +1381,88 @@ fn cmp_002_the_texture_import_capability_cites_tests_that_decode_psd_and_hdr() {
 }
 
 #[test]
+fn cmp_002_ren_005_records_grid_and_tilemap_as_demonstrated_and_narrows_the_remaining_2d_gap() {
+    let capability = lookup_owned_feature_capability("REN-005");
+    assert!(
+        capability.is_some(),
+        "CMP-002: REN-005 must own a capability entry"
+    );
+    let parts = capability
+        .map(|capability| capability.parts)
+        .unwrap_or_default();
+
+    let tilemap = parts.iter().find(|part| {
+        part.behavior
+            .contains("Grid and Tilemap/TilemapRenderer render imported tilemaps")
+    });
+    assert!(
+        tilemap.is_some(),
+        "CMP-002: REN-005 must record the Grid and Tilemap/TilemapRenderer part"
+    );
+    if let Some(part) = tilemap {
+        assert!(
+            part.missing.is_none(),
+            "CMP-002: the demonstrated Grid and Tilemap part must not name a gap"
+        );
+        for expected in [
+            "crates/unitas-runtime/tests/tilemap_tests.rs::tilemap_ffi_create_destroy_and_cell_roundtrip",
+            "crates/unitas-runtime/tests/tilemap_tests.rs::tilemap_set_tile_adds_render_sprite_and_remove_restores",
+            "crates/unitas-runtime/tests/tilemap_tests.rs::tilemap_chunk_mode_sorts_as_one_unit_and_individual_mode_does_not",
+            "crates/unitas-runtime/tests/tilemap_tests.rs::tilemap_mutation_is_reflected_in_captured_frame",
+        ] {
+            assert!(
+                part.evidence.contains(&expected),
+                "CMP-002: the Grid and Tilemap part must cite '{expected}'"
+            );
+        }
+        assert!(
+            part.evidence.iter().any(
+                |evidence| evidence.starts_with("bridge/Unitas.Bridge.Tests/TilemapTests.cs::")
+            ),
+            "CMP-002: the Grid and Tilemap part must cite the managed bridge tilemap tests"
+        );
+    }
+
+    let remaining = parts.iter().find(|part| {
+        part.missing
+            .map(|gap| gap.contains("SpriteAtlas"))
+            .unwrap_or(false)
+    });
+    assert!(
+        remaining.is_some(),
+        "CMP-002: REN-005 must still name the undemonstrated 2D extras"
+    );
+    if let Some(part) = remaining {
+        assert!(
+            part.evidence.is_empty(),
+            "CMP-002: the undemonstrated 2D extras part must not cite evidence"
+        );
+        let gap = part.missing.unwrap_or_default();
+        for expected in [
+            "SpriteAtlas packing and runtime atlas binding",
+            "SortingGroup",
+            "SpriteMask",
+            "ShadowCaster2D",
+            "PixelPerfectCamera",
+            "SpriteSkin",
+        ] {
+            assert!(
+                gap.contains(expected),
+                "CMP-002: the remaining 2D gap must still name '{expected}': {gap}"
+            );
+        }
+        assert!(
+            !gap.contains("Tilemap") && !gap.contains("Grid"),
+            "CMP-002: the remaining 2D gap must no longer claim Grid or Tilemap as missing: {gap}"
+        );
+        assert!(
+            !gap.contains("Light2D"),
+            "CMP-002: the remaining 2D gap must not claim Light2D, which REN-005 already records as demonstrated: {gap}"
+        );
+    }
+}
+
+#[test]
 fn cmp_003_runtime_scripting_owned_features_report_honest_partially_supported_state_and_gaps() {
     for feature_id in ["RUN-001", "RUN-003", "RUN-004", "RUN-005", "RUN-009"] {
         let probed = probe_owned_feature(feature_id);

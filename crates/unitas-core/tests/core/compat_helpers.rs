@@ -67,6 +67,8 @@ pub fn declares_test(source: &str, test_name: &str) -> bool {
     source.contains(&format!("fn {test_name}("))
         || source.contains(&format!("void {test_name}("))
         || source.contains(&format!("Task {test_name}("))
+        || source.contains(&format!("Check.That(\"{test_name}\""))
+        || source.contains(&format!("Check.Equal(\"{test_name}\""))
 }
 
 pub fn empty_project() -> ProjectContent {

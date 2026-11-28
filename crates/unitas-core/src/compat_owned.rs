@@ -2112,11 +2112,26 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 missing: None,
             },
             OwnedCapabilityPart {
-                behavior: "SpriteAtlas packing and runtime atlas binding, SortingGroup, SpriteMask, freeform/sprite 2D lights and ShadowCaster2D, Grid and Tilemap/TilemapRenderer, PixelPerfectCamera, and 2D SpriteSkin deformation are rendered",
+                behavior: "Grid and Tilemap/TilemapRenderer render imported tilemaps, sort as one unit in Chunk mode with per-cell sorting in Individual mode, and apply runtime SetTile/RemoveTile from the next frame",
+                location: "crates/unitas-runtime/src/runtime_tilemap.rs",
+                evidence: &[
+                    "crates/unitas-runtime/tests/tilemap_tests.rs::tilemap_ffi_create_destroy_and_cell_roundtrip",
+                    "crates/unitas-runtime/tests/tilemap_tests.rs::tilemap_set_tile_adds_render_sprite_and_remove_restores",
+                    "crates/unitas-runtime/tests/tilemap_tests.rs::tilemap_chunk_mode_sorts_as_one_unit_and_individual_mode_does_not",
+                    "crates/unitas-runtime/tests/tilemap_tests.rs::tilemap_mutation_is_reflected_in_captured_frame",
+                    "bridge/Unitas.Bridge.Tests/TilemapTests.cs::Tilemap creates one native tilemap",
+                    "bridge/Unitas.Bridge.Tests/TilemapTests.cs::GetTile returns the tile that was set",
+                    "bridge/Unitas.Bridge.Tests/TilemapTests.cs::TilemapRenderer sorts in chunk mode by default",
+                    "bridge/Unitas.Bridge.Tests/TilemapTests.cs::TilemapRenderer pushes the individual mode",
+                ],
+                missing: None,
+            },
+            OwnedCapabilityPart {
+                behavior: "SpriteAtlas packing and runtime atlas binding, SortingGroup, SpriteMask, freeform/sprite 2D lights and ShadowCaster2D, PixelPerfectCamera, and 2D SpriteSkin deformation are rendered",
                 location: "crates/unitas-render/src/ui_pass.rs",
                 evidence: &[],
                 missing: Some(
-                    "SpriteAtlas packing and runtime atlas binding, SortingGroup and SpriteMask, freeform/sprite 2D lights and ShadowCaster2D, Grid and Tilemap/TilemapRenderer, PixelPerfectCamera, and 2D SpriteSkin deformation are not implemented",
+                    "SpriteAtlas packing and runtime atlas binding, SortingGroup and SpriteMask, freeform/sprite 2D lights and ShadowCaster2D, PixelPerfectCamera, and 2D SpriteSkin deformation are not implemented",
                 ),
             },
             OwnedCapabilityPart {

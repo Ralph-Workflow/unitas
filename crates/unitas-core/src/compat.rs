@@ -1138,6 +1138,8 @@ mod tests {
         } else if file_rel.ends_with(".cs") {
             text.contains(&format!("void {test_name}("))
                 || text.contains(&format!("Task {test_name}("))
+                || text.contains(&format!("Check.That(\"{test_name}\""))
+                || text.contains(&format!("Check.Equal(\"{test_name}\""))
         } else if file_rel.ends_with(".json") {
             text.contains(&format!("\"{test_name}\""))
         } else {
