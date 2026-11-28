@@ -194,14 +194,14 @@ mod tests {
         assert_eq!(attach_canvas(std::ptr::null(), 0), WEB_ATTACH_INVALID_ID);
         assert_eq!(
             attach_canvas(
-                CANVAS_ID_BUFFER.with(|cell| cell.as_ptr().cast::<u8>().cast_const()),
+                CANVAS_ID_BUFFER.with(|cell| cell.as_ptr().cast_const().cast::<u8>()),
                 0
             ),
             WEB_ATTACH_INVALID_ID
         );
         assert_eq!(
             attach_canvas(
-                CANVAS_ID_BUFFER.with(|cell| cell.as_ptr().cast::<u8>().cast_const()),
+                CANVAS_ID_BUFFER.with(|cell| cell.as_ptr().cast_const().cast::<u8>()),
                 CANVAS_ID_CAPACITY + 1
             ),
             WEB_ATTACH_INVALID_ID
@@ -212,7 +212,7 @@ mod tests {
     fn attach_accepts_the_canvas_id_the_runtime_buffer_carries() {
         let id = b"unitas-canvas";
         write_canvas_id(id);
-        let pointer = CANVAS_ID_BUFFER.with(|cell| cell.as_ptr().cast::<u8>().cast_const());
+        let pointer = CANVAS_ID_BUFFER.with(|cell| cell.as_ptr().cast_const().cast::<u8>());
         let code = attach_canvas(pointer, id.len());
         assert_ne!(code, WEB_ATTACH_INVALID_ID);
         #[cfg(not(target_arch = "wasm32"))]

@@ -183,7 +183,7 @@ namespace Unitas.Editor.Tests.Play
             Check.Equal(
                 "person_only_request: a repeat while pending records no second request",
                 1,
-                host.PersonRequests.Find().Count);
+                host.PersonRequests.Query().Count);
 
             JsonObject repeatByScope = (JsonObject)RequestGrant(
                 host,
@@ -197,7 +197,7 @@ namespace Unitas.Editor.Tests.Play
             Check.Equal(
                 "person_only_request: a repeat without a request id records no second request",
                 1,
-                host.PersonRequests.Find().Count);
+                host.PersonRequests.Query().Count);
 
             host.CallTool(
                 personSession,
@@ -310,6 +310,19 @@ namespace Unitas.Editor.Tests.Play
                 "want to rearrange the scene")["content"]!;
             string denyRequestId = denyRequest["requestId"]!.GetValue<string>();
 
+            AssertListShowsPendingRequests(host, personSession, agentSession, grantRequestId, grantStatement);
+            AssertResolveGrantAppliesScope(host, agentSession, personSession, grantRequestId);
+            AssertDenyAndDuplicateResolve(host, agentSession, personSession, grantRequestId, denyRequestId);
+            AssertRequestStatusVisibility(host, agentSession, personSession, grantRequestId, denyRequestId);
+        }
+
+        private static void AssertListShowsPendingRequests(
+            McpHost host,
+            string personSession,
+            string agentSession,
+            string grantRequestId,
+            string grantStatement)
+        {
             JsonObject listed = (JsonObject)host.CallTool(
                 personSession,
                 "permissions.list_requests",
@@ -344,6 +357,14 @@ namespace Unitas.Editor.Tests.Play
                 "person_only_request: a pending request carries no resolution",
                 listedGrant["resolution"] == null);
 
+        }
+
+        private static void AssertResolveGrantAppliesScope(
+            McpHost host,
+            string agentSession,
+            string personSession,
+            string grantRequestId)
+        {
             JsonObject resolved = (JsonObject)host.CallTool(
                 personSession,
                 "permissions.resolve_request",
@@ -415,6 +436,15 @@ namespace Unitas.Editor.Tests.Play
                     && resolveAudit.Outcome is AuditOutcome.PersonRequestResolved resolvedOutcome
                     && resolvedOutcome.Decision == "grant");
 
+        }
+
+        private static void AssertDenyAndDuplicateResolve(
+            McpHost host,
+            string agentSession,
+            string personSession,
+            string grantRequestId,
+            string denyRequestId)
+        {
             bool duplicateResolveRefused = false;
             try
             {
@@ -522,6 +552,15 @@ namespace Unitas.Editor.Tests.Play
                     ["personCredential"] = PersonToken,
                 });
 
+        }
+
+        private static void AssertRequestStatusVisibility(
+            McpHost host,
+            string agentSession,
+            string personSession,
+            string grantRequestId,
+            string denyRequestId)
+        {
             JsonObject ownStatus = (JsonObject)host.CallTool(
                 agentSession,
                 "permissions.request_status",

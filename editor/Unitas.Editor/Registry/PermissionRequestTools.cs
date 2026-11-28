@@ -103,7 +103,7 @@ namespace Unitas.Editor.Mcp
             }
 
             JsonArray requests = new JsonArray();
-            foreach (PersonRequest request in host.PersonRequests.Find(status))
+            foreach (PersonRequest request in host.PersonRequests.Query(status))
             {
                 requests.Add(RequestValue(request));
             }
@@ -198,7 +198,7 @@ namespace Unitas.Editor.Mcp
             }
             else
             {
-                foreach (PersonRequest request in host.PersonRequests.Find())
+                foreach (PersonRequest request in host.PersonRequests.Query())
                 {
                     if (string.Equals(request.SessionId, callerSessionId, StringComparison.Ordinal))
                     {

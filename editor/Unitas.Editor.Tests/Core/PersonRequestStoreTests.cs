@@ -172,7 +172,7 @@ namespace Unitas.Editor.Tests.Core
             Check.Equal(
                 "person_request_store: a repeated pending add adds no second entry",
                 1,
-                store.Find().Count);
+                store.Query().Count);
             Check.That(
                 "person_request_store: a repeated pending add keeps the original timestamp",
                 again.CreatedAtMs == 3_000L);
@@ -212,7 +212,7 @@ namespace Unitas.Editor.Tests.Core
             Check.Equal(
                 "person_request_store: the store holds one request per key",
                 3,
-                store.Find().Count);
+                store.Query().Count);
         }
 
         private static void ResolveGrantsAndDenies()
@@ -385,27 +385,27 @@ namespace Unitas.Editor.Tests.Core
             Check.Equal(
                 "person_request_store: list returns every request",
                 3,
-                store.Find().Count);
+                store.Query().Count);
             Check.Equal(
                 "person_request_store: list filters by pending status",
                 2,
-                store.Find(PersonRequestStatus.Pending).Count);
+                store.Query(PersonRequestStatus.Pending).Count);
             Check.Equal(
                 "person_request_store: list filters by granted status",
                 1,
-                store.Find(PersonRequestStatus.Granted).Count);
+                store.Query(PersonRequestStatus.Granted).Count);
             Check.Equal(
                 "person_request_store: list filters by denied status",
                 0,
-                store.Find(PersonRequestStatus.Denied).Count);
+                store.Query(PersonRequestStatus.Denied).Count);
             Check.That(
                 "person_request_store: the pending list holds the pending requests",
-                Holds(store.Find(PersonRequestStatus.Pending), first.RequestId)
-                    && Holds(store.Find(PersonRequestStatus.Pending), second.RequestId)
-                    && !Holds(store.Find(PersonRequestStatus.Pending), third.RequestId));
+                Holds(store.Query(PersonRequestStatus.Pending), first.RequestId)
+                    && Holds(store.Query(PersonRequestStatus.Pending), second.RequestId)
+                    && !Holds(store.Query(PersonRequestStatus.Pending), third.RequestId));
             Check.That(
                 "person_request_store: the granted list holds the granted request",
-                Holds(store.Find(PersonRequestStatus.Granted), third.RequestId));
+                Holds(store.Query(PersonRequestStatus.Granted), third.RequestId));
         }
 
         private static void UnknownRequestIdIsNull()
@@ -439,7 +439,7 @@ namespace Unitas.Editor.Tests.Core
             Check.Equal(
                 "person_request_store: an in-memory store lists the request",
                 1,
-                store.Find().Count);
+                store.Query().Count);
         }
 
         private static void AuditTaxonomyKnowsThePersonRequestKind()
