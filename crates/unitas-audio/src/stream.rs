@@ -4,9 +4,7 @@
 //! the device callback, which only drains the output handoff ring. The read
 //! path performs no allocation and takes no locks.
 
-use unitas_asset::audio_import::{
-    CookedAudio, COOKED_AUDIO_FORMAT_VERSION, COOKED_AUDIO_MAGIC,
-};
+use unitas_asset::audio_import::{CookedAudio, COOKED_AUDIO_FORMAT_VERSION, COOKED_AUDIO_MAGIC};
 
 use crate::ring::SampleRing;
 use crate::{AudioError, OUTPUT_CHANNELS};
@@ -282,7 +280,9 @@ fn encode_cooked(channels: u16, sample_rate: u32, samples: &[f32]) -> Vec<u8> {
     out.extend_from_slice(&sample_rate.to_le_bytes());
     out.extend_from_slice(&sample_count.to_le_bytes());
     for sample in samples {
-        let quantized = (*sample * COOKED_SAMPLE_SCALE).round().clamp(-32768.0, 32767.0);
+        let quantized = (*sample * COOKED_SAMPLE_SCALE)
+            .round()
+            .clamp(-32768.0, 32767.0);
         out.extend_from_slice(&(quantized as i16).to_le_bytes());
     }
     out

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using UnityEngine;
 using Unitas.Bridge;
 
@@ -51,7 +52,8 @@ namespace Unitas.Bridge.Tests
         {
             LogRecorder.Clear();
             List<string> log = new List<string>();
-            using (HostScope scope = new HostScope(log))
+            using (BridgeHost host = BridgeHost.CreateManagedOnlyForBatchDispatch())
+            using (HostScope scope = new HostScope(host, log))
             {
                 Dispatch(scope, kind: 0, delta: 0.02);
                 Check.Equal("batch fixed-update runs in handle order", "a:FixedUpdate,b:FixedUpdate,c:FixedUpdate", JoinedLog(log));
@@ -67,7 +69,8 @@ namespace Unitas.Bridge.Tests
             LogRecorder.Clear();
             List<string> log = new List<string>();
             BatchRecordingScript middle;
-            using (HostScope scope = new HostScope(log, middleThrows: true))
+            using (BridgeHost host = BridgeHost.CreateManagedOnlyForBatchDispatch())
+            using (HostScope scope = new HostScope(host, log, middleThrows: true))
             {
                 middle = scope.Middle;
                 Dispatch(scope, kind: 1, delta: 0.016);
@@ -86,7 +89,8 @@ namespace Unitas.Bridge.Tests
         {
             LogRecorder.Clear();
             List<string> log = new List<string>();
-            using (HostScope scope = new HostScope(log))
+            using (BridgeHost host = BridgeHost.CreateManagedOnlyForBatchDispatch())
+            using (HostScope scope = new HostScope(host, log))
             {
                 Dispatch(scope, kind: 1, delta: 0.016, count: 0);
             }
@@ -95,20 +99,38 @@ namespace Unitas.Bridge.Tests
             Check.Equal("empty batch records no errors", 0, LogRecorder.OfSeverity(LogSeverity.Error).Count);
         }
 
-        // Invoke through a function pointer: UnmanagedCallersOnly entries cannot be called
-        // directly from managed code, and this is exactly how the native runtime will call it.
-        private static unsafe void Dispatch(HostScope scope, uint kind, double delta, int count = 3)
+        // Invoke through a function pointer: the native runtime reaches the batch entry the same
+        // way, so the test exercises the marshalled boundary instead of a direct method call.
+        private static void Dispatch(HostScope scope, uint kind, double delta, int count = 3)
         {
-            ulong* handles = stackalloc ulong[3];
-            double* deltas = stackalloc double[3];
-            for (int i = 0; i < count; i++)
+            ulong[] handles = scope.Handles;
+            double[] deltas = new double[count];
+            for (int index = 0; index < count; index++)
             {
-                handles[i] = scope.Handles[i];
-                deltas[i] = delta;
+                deltas[index] = delta;
             }
 
-            delegate* unmanaged[Cdecl]<uint, ulong*, double*, ulong, void> dispatch = &BridgeHost.ScriptBatchDispatch;
-            dispatch(kind, handles, deltas, (ulong)count);
+            RuntimeInterop.ScriptBatchDispatchCallback dispatch =
+                Marshal.GetDelegateForFunctionPointer<RuntimeInterop.ScriptBatchDispatchCallback>(
+                    BridgeHost.ScriptBatchDispatchFunctionPointer);
+
+            GCHandle handlesPin = GCHandle.Alloc(handles, GCHandleType.Pinned);
+            try
+            {
+                GCHandle deltasPin = GCHandle.Alloc(deltas, GCHandleType.Pinned);
+                try
+                {
+                    dispatch(kind, handlesPin.AddrOfPinnedObject(), deltasPin.AddrOfPinnedObject(), (ulong)count);
+                }
+                finally
+                {
+                    deltasPin.Free();
+                }
+            }
+            finally
+            {
+                handlesPin.Free();
+            }
         }
 
         private static string JoinedLog(List<string> log)
@@ -118,13 +140,8 @@ namespace Unitas.Bridge.Tests
 
         private sealed class HostScope : IDisposable
         {
-            public HostScope(List<string> log, bool middleThrows = false)
+            public HostScope(BridgeHost host, List<string> log, bool middleThrows = false)
             {
-#pragma warning disable CA2000
-                // Disposing would run Shutdown against a zero native handle; the managed-only
-                // host is abandoned once the scope ends and holds no native resources.
-                BridgeHost host = BridgeHost.CreateManagedOnlyForBatchDispatch();
-#pragma warning restore CA2000
                 First = Attach("a", log);
                 Middle = Attach("b", log);
                 Middle.ThrowInPhase = middleThrows ? "Update" : string.Empty;

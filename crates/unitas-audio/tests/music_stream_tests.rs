@@ -44,10 +44,7 @@ fn play_track(
     Ok((stream_id, entity))
 }
 
-fn buffered_frames(
-    world: &AudioWorld,
-    stream_id: u64,
-) -> Result<usize, unitas_audio::AudioError> {
+fn buffered_frames(world: &AudioWorld, stream_id: u64) -> Result<usize, unitas_audio::AudioError> {
     world
         .music_stream(stream_id)
         .map(|stream| stream.buffered_frames())
@@ -69,8 +66,18 @@ fn a_long_track_plays_to_completion_with_the_buffered_frames_under_the_ring_cap(
         for frame in 0..chunk {
             let expected_l = expected_f32(sample_at(absolute + frame, 0));
             let expected_r = expected_f32(sample_at(absolute + frame, 1));
-            assert_eq!(mixed[frame * 2], expected_l, "left at frame {}", absolute + frame);
-            assert_eq!(mixed[frame * 2 + 1], expected_r, "right at frame {}", absolute + frame);
+            assert_eq!(
+                mixed[frame * 2],
+                expected_l,
+                "left at frame {}",
+                absolute + frame
+            );
+            assert_eq!(
+                mixed[frame * 2 + 1],
+                expected_r,
+                "right at frame {}",
+                absolute + frame
+            );
         }
         absolute += chunk;
         let buffered = buffered_frames(&world, stream_id)?;
@@ -103,8 +110,18 @@ fn a_long_looping_track_wraps_seamlessly_with_the_buffered_frames_under_the_ring
             let track_frame = (absolute + frame) % frames;
             let expected_l = expected_f32(sample_at(track_frame, 0));
             let expected_r = expected_f32(sample_at(track_frame, 1));
-            assert_eq!(mixed[frame * 2], expected_l, "left at frame {}", absolute + frame);
-            assert_eq!(mixed[frame * 2 + 1], expected_r, "right at frame {}", absolute + frame);
+            assert_eq!(
+                mixed[frame * 2],
+                expected_l,
+                "left at frame {}",
+                absolute + frame
+            );
+            assert_eq!(
+                mixed[frame * 2 + 1],
+                expected_r,
+                "right at frame {}",
+                absolute + frame
+            );
         }
         absolute += chunk;
         let buffered = buffered_frames(&world, stream_id)?;

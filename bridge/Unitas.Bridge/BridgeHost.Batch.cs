@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using UnityEngine;
@@ -20,8 +21,12 @@ namespace Unitas.Bridge
 
         private static BridgeHost? _scriptBatchDispatchHost;
 
-        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-        internal static unsafe void ScriptBatchDispatch(uint kind, ulong* handles, double* deltas, ulong len)
+        // Roots the delegate so the native function pointer stays callable for the process lifetime.
+        private static readonly RuntimeInterop.ScriptBatchDispatchCallback BatchDispatchCallback = ScriptBatchDispatch;
+
+        internal static IntPtr ScriptBatchDispatchFunctionPointer => Marshal.GetFunctionPointerForDelegate(BatchDispatchCallback);
+
+        internal static void ScriptBatchDispatch(uint kind, IntPtr handles, IntPtr deltas, ulong len)
         {
             try
             {
@@ -33,14 +38,14 @@ namespace Unitas.Bridge
             }
         }
 
-        private unsafe void RegisterScriptBatchDispatch()
+        private void RegisterScriptBatchDispatch()
         {
             _scriptBatchDispatchHost = this;
             try
             {
                 RuntimeInterop.unitas_runtime_set_script_batch_dispatch(
                     _runtimeHandle,
-                    (IntPtr)(delegate* unmanaged[Cdecl]<uint, ulong*, double*, ulong, void>)&ScriptBatchDispatch);
+                    Marshal.GetFunctionPointerForDelegate(BatchDispatchCallback));
             }
             catch (EntryPointNotFoundException)
             {
@@ -54,7 +59,7 @@ namespace Unitas.Bridge
         // the order native supplied, per-script faults stay inside InvokeWithOrigin, and the phase
         // pump runs after the batch. deltas is the per-script wall-clock delta reserved for future
         // use; managed phase methods take no delta argument today.
-        internal unsafe void DispatchScriptBatch(uint kind, ulong* handles, double* deltas, ulong len)
+        internal void DispatchScriptBatch(uint kind, IntPtr handles, IntPtr deltas, ulong len)
         {
             if (len == 0)
             {
@@ -63,49 +68,67 @@ namespace Unitas.Bridge
 
             EnsureInputSystemUpdatedForTick();
             SyncSimulatedTransforms();
-            for (ulong index = 0; index < len; index++)
+            int count = len > (ulong)int.MaxValue ? int.MaxValue : (int)len;
+            List<ulong> phaseHandles = new List<ulong>(count);
+            for (int index = 0; index < count; index++)
             {
-                if (!_scripts.TryGetValue(handles[index], out MonoBehaviour? script) || !IsEligible(script))
+                ulong handle = (ulong)Marshal.ReadInt64(handles, index * sizeof(ulong));
+                if (_scripts.TryGetValue(handle, out MonoBehaviour? script) && IsEligible(script))
                 {
-                    continue;
-                }
-
-                MonoBehaviour target = script!;
-                switch (kind)
-                {
-                    case ScriptBatchKindFixedUpdate:
-                        InvokeWithOrigin(target, target.FixedUpdate);
-                        break;
-                    case ScriptBatchKindUpdate:
-                        InvokeWithOrigin(target, target.Update);
-                        break;
-                    case ScriptBatchKindLateUpdate:
-                        InvokeWithOrigin(target, target.LateUpdate);
-                        break;
-                    default:
-                        return;
+                    phaseHandles.Add(handle);
                 }
             }
 
-            if (kind == ScriptBatchKindFixedUpdate)
+            switch (kind)
             {
-                PumpFixedSafely();
-            }
-            else if (kind == ScriptBatchKindLateUpdate)
-            {
-                PumpFrameSafely();
+                case ScriptBatchKindFixedUpdate:
+                    DispatchPhaseInExecutionOrder(phaseHandles, script => script.FixedUpdate());
+                    PumpFixedSafely();
+                    break;
+                case ScriptBatchKindUpdate:
+                    DispatchPhaseInExecutionOrder(phaseHandles, script => script.Update());
+                    break;
+                case ScriptBatchKindLateUpdate:
+                    DispatchPhaseInExecutionOrder(phaseHandles, script => script.LateUpdate());
+                    PumpFrameSafely();
+                    break;
+                default:
+                    return;
             }
         }
 
         // Managed-only construction for batch-dispatch unit tests; never boots the native
-        // runtime, so the native-wired readonly fields stay unset and unused on this path.
-#pragma warning disable CS8618
+        // runtime, so the native-wired fields stay unset and unused on this path.
         private BridgeHost(bool managedOnly)
         {
             _ = managedOnly;
             _scriptBatchDispatchHost = this;
+            _runtimeHandle = 0;
+            _defaultSceneProvider = default!;
+            _defaultSceneBackend = default!;
+            _animationProvider = default!;
+            _renderProvider = default!;
+            _uiProvider = default!;
+            _trailProvider = default!;
+            _particleSystemProvider = default!;
+            _spriteProvider = default!;
+            _scriptableObjectProvider = default!;
+            _cinemachineProvider = default!;
+            _sceneProvider = default!;
+            _sceneBackend = default!;
+            _isDomainReloadDisabled = false;
+            _createScriptCallback = OnCreateScript;
+            _awakeCallback = OnAwake;
+            _onEnableCallback = OnOnEnable;
+            _startCallback = OnStart;
+            _fixedUpdateCallback = OnFixedUpdate;
+            _updateCallback = OnUpdate;
+            _lateUpdateCallback = OnLateUpdate;
+            _onDisableCallback = OnOnDisable;
+            _destroyCallback = OnDestroy;
+            _collisionCallback = OnCollision;
+            _triggerCallback = OnTrigger;
         }
-#pragma warning restore CS8618
 
         internal static BridgeHost CreateManagedOnlyForBatchDispatch()
         {

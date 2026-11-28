@@ -41,10 +41,13 @@ fn set_transform(
     rotation: [f32; 4],
     scale: [f32; 3],
 ) {
-    let transform = graph.transform_mut(id).expect("entity must exist");
-    transform.translation = translation;
-    transform.rotation = rotation;
-    transform.scale = scale;
+    let transform = graph.transform_mut(id);
+    assert!(transform.is_some(), "entity must exist");
+    if let Some(transform) = transform {
+        transform.translation = translation;
+        transform.rotation = rotation;
+        transform.scale = scale;
+    }
 }
 
 // A quarter turn about Z: unit quaternion.
@@ -58,21 +61,22 @@ fn assert_worlds_match(graph: &SceneGraph, ids: &[EntityId]) {
             assert!(graph.world_transform(id).is_none());
             continue;
         }
-        let expected = brute_force_world(graph, id).expect("brute force must resolve live ids");
-        let actual = graph.world_transform(id).expect("cache read must resolve live ids");
-        assert_eq!(
-            actual.translation, expected.translation,
-            "translation mismatch for {id:?}"
-        );
-        assert_eq!(
-            actual.rotation, expected.rotation,
-            "rotation mismatch for {id:?}"
-        );
-        assert_eq!(
-            actual.scale, expected.scale,
-            "scale mismatch for {id:?}"
-        );
-        assert!(actual.parent.is_none() && actual.children.is_empty());
+        let expected = brute_force_world(graph, id);
+        assert!(expected.is_some(), "brute force must resolve live ids");
+        let actual = graph.world_transform(id);
+        assert!(actual.is_some(), "cache read must resolve live ids");
+        if let (Some(expected), Some(actual)) = (expected, actual) {
+            assert_eq!(
+                actual.translation, expected.translation,
+                "translation mismatch for {id:?}"
+            );
+            assert_eq!(
+                actual.rotation, expected.rotation,
+                "rotation mismatch for {id:?}"
+            );
+            assert_eq!(actual.scale, expected.scale, "scale mismatch for {id:?}");
+            assert!(actual.parent.is_none() && actual.children.is_empty());
+        }
     }
 }
 
@@ -84,14 +88,32 @@ fn cache_matches_brute_force_after_every_mutation_kind() {
     let b = graph.add_entity("b");
     let c = graph.add_entity("c");
     let other = graph.add_entity("other");
-    graph.attach(a, root).unwrap();
-    graph.attach(b, a).unwrap();
-    graph.attach(c, root).unwrap();
-    set_transform(&mut graph, root, [1.0, 2.0, 3.0], QUARTER_TURN_Z, [1.5, 1.0, 1.0]);
+    assert!(graph.attach(a, root).is_ok());
+    assert!(graph.attach(b, a).is_ok());
+    assert!(graph.attach(c, root).is_ok());
+    set_transform(
+        &mut graph,
+        root,
+        [1.0, 2.0, 3.0],
+        QUARTER_TURN_Z,
+        [1.5, 1.0, 1.0],
+    );
     set_transform(&mut graph, a, [0.5, -1.0, 2.0], IDENTITY, [1.0, 2.0, 1.0]);
-    set_transform(&mut graph, b, [2.0, 0.0, -1.0], QUARTER_TURN_Z, [1.0, 1.0, 1.0]);
+    set_transform(
+        &mut graph,
+        b,
+        [2.0, 0.0, -1.0],
+        QUARTER_TURN_Z,
+        [1.0, 1.0, 1.0],
+    );
     set_transform(&mut graph, c, [-3.0, 1.0, 0.0], IDENTITY, [2.0, 1.0, 1.0]);
-    set_transform(&mut graph, other, [10.0, 0.0, 0.0], IDENTITY, [1.0, 1.0, 1.0]);
+    set_transform(
+        &mut graph,
+        other,
+        [10.0, 0.0, 0.0],
+        IDENTITY,
+        [1.0, 1.0, 1.0],
+    );
     let mut live = vec![root, a, b, c, other];
 
     // Initial state: every node starts dirty.
@@ -107,20 +129,20 @@ fn cache_matches_brute_force_after_every_mutation_kind() {
     // attach (new node under a dirty-checked parent).
     let d = graph.add_entity("d");
     set_transform(&mut graph, d, [1.0, 1.0, 1.0], IDENTITY, [1.0, 1.0, 1.0]);
-    graph.attach(d, b).unwrap();
+    assert!(graph.attach(d, b).is_ok());
     live.push(d);
     assert_worlds_match(&graph, &live);
     assert_eq!(graph.recompute_dirty_transforms(), 1);
     assert_worlds_match(&graph, &live);
 
     // detach.
-    graph.detach(c).unwrap();
+    assert!(graph.detach(c).is_ok());
     assert_worlds_match(&graph, &live);
     assert_eq!(graph.recompute_dirty_transforms(), 1);
     assert_worlds_match(&graph, &live);
 
     // reparent (move the subtree rooted at a under other).
-    graph.attach(a, other).unwrap();
+    assert!(graph.attach(a, other).is_ok());
     assert_worlds_match(&graph, &live);
     assert_eq!(graph.recompute_dirty_transforms(), 3); // a, b, d
     assert_worlds_match(&graph, &live);
@@ -133,7 +155,7 @@ fn cache_matches_brute_force_after_every_mutation_kind() {
     assert_eq!(graph.recompute_dirty_transforms(), 1); // e only
 
     // destroy + sweep (subtree rooted at a goes away).
-    graph.mark_destroyed(a).unwrap();
+    assert!(graph.mark_destroyed(a).is_ok());
     let swept = graph.sweep_destroyed();
     assert_eq!(swept.len(), 3); // a, b, d
     assert_worlds_match(&graph, &live);
@@ -155,13 +177,17 @@ fn cache_matches_brute_force_on_a_deep_chain() {
     for level in 0..DEPTH {
         let id = graph.add_entity(format!("node_{level}"));
         if let Some(parent) = parent {
-            graph.attach(id, parent).unwrap();
+            assert!(graph.attach(id, parent).is_ok());
         }
         set_transform(
             &mut graph,
             id,
             [level as f32, (level as f32) * 0.5, -(level as f32)],
-            if level % 3 == 0 { QUARTER_TURN_Z } else { IDENTITY },
+            if level % 3 == 0 {
+                QUARTER_TURN_Z
+            } else {
+                IDENTITY
+            },
             [1.0 + level as f32 * 0.1, 1.0, 1.0],
         );
         ids.push(id);
@@ -173,7 +199,13 @@ fn cache_matches_brute_force_on_a_deep_chain() {
 
     // Mutate a node mid-chain without recomputing: every read must self-heal.
     let mid = ids[DEPTH / 2];
-    set_transform(&mut graph, mid, [100.0, -50.0, 25.0], QUARTER_TURN_Z, [2.0, 2.0, 2.0]);
+    set_transform(
+        &mut graph,
+        mid,
+        [100.0, -50.0, 25.0],
+        QUARTER_TURN_Z,
+        [2.0, 2.0, 2.0],
+    );
     assert_worlds_match(&graph, &ids);
     assert_eq!(graph.recompute_dirty_transforms(), DEPTH - DEPTH / 2);
     assert_worlds_match(&graph, &ids);
@@ -187,10 +219,10 @@ fn recompute_touches_only_the_dirty_subtree() {
     let right = graph.add_entity("right");
     let left_child = graph.add_entity("left_child");
     let right_child = graph.add_entity("right_child");
-    graph.attach(left, root).unwrap();
-    graph.attach(right, root).unwrap();
-    graph.attach(left_child, left).unwrap();
-    graph.attach(right_child, right).unwrap();
+    assert!(graph.attach(left, root).is_ok());
+    assert!(graph.attach(right, root).is_ok());
+    assert!(graph.attach(left_child, left).is_ok());
+    assert!(graph.attach(right_child, right).is_ok());
     let all = [root, left, right, left_child, right_child];
 
     // First bulk pass recomputes every dirty node.
@@ -214,7 +246,7 @@ fn recompute_touches_only_the_dirty_subtree() {
     let orphan = graph.add_entity("orphan");
     set_transform(&mut graph, orphan, [3.0, 2.0, 1.0], IDENTITY, [1.0; 3]);
     assert_eq!(graph.recompute_dirty_transforms(), 1); // orphan only
-    graph.attach(orphan, left_child).unwrap();
+    assert!(graph.attach(orphan, left_child).is_ok());
     assert_eq!(graph.recompute_dirty_transforms(), 1); // orphan only, again
     let all = [root, left, right, left_child, right_child, orphan];
     assert_worlds_match(&graph, &all);
@@ -225,21 +257,30 @@ fn read_after_transform_mut_without_recompute_returns_the_new_value() {
     let mut graph = SceneGraph::new();
     let parent = graph.add_entity("parent");
     let child = graph.add_entity("child");
-    graph.attach(child, parent).unwrap();
+    assert!(graph.attach(child, parent).is_ok());
     set_transform(&mut graph, parent, [1.0, 0.0, 0.0], IDENTITY, [1.0; 3]);
     set_transform(&mut graph, child, [0.0, 2.0, 0.0], IDENTITY, [1.0; 3]);
     assert_eq!(graph.recompute_dirty_transforms(), 2);
-    assert_eq!(
-        graph.world_transform(child).unwrap().translation,
-        [1.0, 2.0, 0.0]
-    );
+    let child_world = graph.world_transform(child);
+    assert!(child_world.is_some());
+    if let Some(child_world) = child_world {
+        assert_eq!(child_world.translation, [1.0, 2.0, 0.0]);
+    }
 
     // Write through the checkout and read back immediately, no recompute call.
-    graph.transform_mut(parent).unwrap().translation = [5.0, 6.0, 7.0];
-    let world = graph.world_transform(child).expect("child world must be fresh");
-    assert_eq!(world.translation, [5.0, 8.0, 7.0]);
-    assert_eq!(
-        graph.world_transform(parent).unwrap().translation,
-        [5.0, 6.0, 7.0]
-    );
+    let parent_transform = graph.transform_mut(parent);
+    assert!(parent_transform.is_some());
+    if let Some(parent_transform) = parent_transform {
+        parent_transform.translation = [5.0, 6.0, 7.0];
+    }
+    let world = graph.world_transform(child);
+    assert!(world.is_some(), "child world must be fresh");
+    if let Some(world) = world {
+        assert_eq!(world.translation, [5.0, 8.0, 7.0]);
+    }
+    let parent_world = graph.world_transform(parent);
+    assert!(parent_world.is_some());
+    if let Some(parent_world) = parent_world {
+        assert_eq!(parent_world.translation, [5.0, 6.0, 7.0]);
+    }
 }

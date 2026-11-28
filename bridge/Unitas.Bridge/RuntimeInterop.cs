@@ -43,6 +43,11 @@ namespace Unitas.Bridge
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate void TriggerCallback(ulong entityA, ulong entityB, uint phase);
 
+        // Contract C2 batch entry: one call dispatches a whole script phase. The handle and delta
+        // arrays are native-owned buffers; IntPtr keeps the managed side free of pointer types.
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate void ScriptBatchDispatchCallback(uint kind, IntPtr handles, IntPtr deltas, ulong len);
+
         static RuntimeInterop()
         {
             InstallPlayerLoopHost();

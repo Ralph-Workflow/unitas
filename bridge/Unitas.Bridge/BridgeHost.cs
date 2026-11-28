@@ -483,8 +483,12 @@ namespace Unitas.Bridge
                 Application.RaiseQuitting();
                 DispatchApplicationCallback(script => script.OnApplicationQuit());
                 _isDisposed = true;
-                RuntimeInterop.DetachPlayerLoopHost(_runtimeHandle);
-                int result = RuntimeInterop.unitas_runtime_destroy(_runtimeHandle);
+                int result = 0;
+                if (_runtimeHandle != 0)
+                {
+                    RuntimeInterop.DetachPlayerLoopHost(_runtimeHandle);
+                    result = RuntimeInterop.unitas_runtime_destroy(_runtimeHandle);
+                }
                 _fixedUpdatePhaseHandles.Clear();
                 _updatePhaseHandles.Clear();
                 _lateUpdatePhaseHandles.Clear();

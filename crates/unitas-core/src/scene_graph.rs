@@ -486,7 +486,10 @@ impl SceneGraph {
             .parent
             .and_then(|parent| self.index.get(&parent).copied())
         {
-            Some(parent_index) => compose_world(&self.nodes[parent_index].world, &self.nodes[index].transform),
+            Some(parent_index) => compose_world(
+                &self.nodes[parent_index].world,
+                &self.nodes[index].transform,
+            ),
             None => local_world(&self.nodes[index].transform),
         }
     }

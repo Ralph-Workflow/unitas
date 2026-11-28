@@ -80,6 +80,9 @@ impl fmt::Display for VideoDecodeError {
 
 impl std::error::Error for VideoDecodeError {}
 
+/// Decoded video frames with their dimensions and the optional decoded audio track.
+type DecodedVideoFrames = (Vec<Vec<u8>>, u32, u32, Option<DecodedAudioTrack>);
+
 /// Decoded PCM audio track extracted from a video container.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DecodedAudioTrack {
@@ -414,22 +417,41 @@ struct AudioDecodeContext {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn read_audio_sample(format: c_int, plane: *const u8, index: usize) -> f32 {
-    // SAFETY: plane points to decoded audio data holding at least `index + 1` samples
-    // of the format's sample size, which the caller validated.
-    unsafe {
-        match format {
-            AV_SAMPLE_FMT_U8 | AV_SAMPLE_FMT_U8P => (f32::from(*plane.add(index)) - 128.0) / 128.0,
-            AV_SAMPLE_FMT_S16 | AV_SAMPLE_FMT_S16P => {
-                f32::from(*(plane as *const i16).add(index)) / 32768.0
-            }
-            AV_SAMPLE_FMT_S32 | AV_SAMPLE_FMT_S32P => {
-                (*(plane as *const i32).add(index)) as f32 / 2147483648.0
-            }
-            AV_SAMPLE_FMT_FLT | AV_SAMPLE_FMT_FLTP => *(plane as *const f32).add(index),
-            AV_SAMPLE_FMT_DBL | AV_SAMPLE_FMT_DBLP => (*(plane as *const f64).add(index)) as f32,
-            // Unreachable: the caller rejects formats outside the list above.
-            _ => 0.0,
+    match format {
+        AV_SAMPLE_FMT_U8 | AV_SAMPLE_FMT_U8P => {
+            // SAFETY: plane points to decoded audio data holding at least `index + 1` samples
+            // of the format's sample size, which the caller validated.
+            let sample = unsafe { *plane.wrapping_add(index) };
+            (f32::from(sample) - 128.0) / 128.0
         }
+        AV_SAMPLE_FMT_S16 | AV_SAMPLE_FMT_S16P => {
+            // SAFETY: plane points to decoded audio data holding at least `index + 1` samples
+            // of the format's sample size, which the caller validated.
+            let sample =
+                unsafe { std::ptr::read_unaligned(plane.wrapping_add(index).cast::<i16>()) };
+            f32::from(sample) / 32768.0
+        }
+        AV_SAMPLE_FMT_S32 | AV_SAMPLE_FMT_S32P => {
+            // SAFETY: plane points to decoded audio data holding at least `index + 1` samples
+            // of the format's sample size, which the caller validated.
+            let sample =
+                unsafe { std::ptr::read_unaligned(plane.wrapping_add(index).cast::<i32>()) };
+            sample as f32 / 2147483648.0
+        }
+        AV_SAMPLE_FMT_FLT | AV_SAMPLE_FMT_FLTP => {
+            // SAFETY: plane points to decoded audio data holding at least `index + 1` samples
+            // of the format's sample size, which the caller validated.
+            unsafe { std::ptr::read_unaligned(plane.wrapping_add(index).cast::<f32>()) }
+        }
+        AV_SAMPLE_FMT_DBL | AV_SAMPLE_FMT_DBLP => {
+            // SAFETY: plane points to decoded audio data holding at least `index + 1` samples
+            // of the format's sample size, which the caller validated.
+            let sample =
+                unsafe { std::ptr::read_unaligned(plane.wrapping_add(index).cast::<f64>()) };
+            sample as f32
+        }
+        // Unreachable: the caller rejects formats outside the list above.
+        _ => 0.0,
     }
 }
 
@@ -963,7 +985,7 @@ impl FfmpegApi {
         frame: *mut AvFramePrefix,
         stream_index: c_int,
         audio: Option<&AudioDecodeContext>,
-    ) -> Result<(Vec<Vec<u8>>, u32, u32, Option<DecodedAudioTrack>), VideoDecodeError> {
+    ) -> Result<DecodedVideoFrames, VideoDecodeError> {
         let mut frames = Vec::new();
         let mut out_w = 0u32;
         let mut out_h = 0u32;
@@ -989,7 +1011,9 @@ impl FfmpegApi {
                 }
                 self.drain_decoded_frames(codec_ctx, frame, &mut frames, &mut out_w, &mut out_h)?;
             } else if !audio_failed && audio.is_some_and(|a| pkt_stream == a.stream_index) {
-                let audio_ctx = audio.expect("checked above");
+                let Some(audio_ctx) = audio else {
+                    continue;
+                };
                 // SAFETY: the audio codec_ctx is open and packet contains a demuxed packet.
                 let send_rc =
                     unsafe { (self.avcodec_send_packet)(audio_ctx.codec_ctx, packet.cast_const()) };
@@ -1656,13 +1680,10 @@ impl Runtime {
     }
 
     pub fn take_video_player_snapshot(&mut self, player_id: u64) -> Option<VideoPlayerSnapshot> {
-        if get_player_arc(player_id).is_none() {
-            return None;
-        }
+        let player_arc = get_player_arc(player_id)?;
         if let Some((entity, msg)) = self.sync_video_player_audio(player_id) {
             self.record_video_diagnostic(entity, msg);
         }
-        let player_arc = get_player_arc(player_id)?;
         let mut player = player_arc.lock().ok()?;
         let snap = snapshot_from_player(&player);
         player.pending_events = VideoEvents::default();
@@ -2672,11 +2693,8 @@ pub(crate) fn take_video_player_snapshot_by_id(
     handle: u64,
     player_id: u64,
 ) -> Option<VideoPlayerSnapshot> {
-    if get_player_arc(player_id).is_none() {
-        return None;
-    }
-    sync_video_player_audio_handle(handle, player_id);
     let player_arc = get_player_arc(player_id)?;
+    sync_video_player_audio_handle(handle, player_id);
     let mut player = player_arc.lock().ok()?;
     let snap = snapshot_from_player(&player);
     player.pending_events = VideoEvents::default();
