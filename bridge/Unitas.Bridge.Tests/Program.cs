@@ -107,6 +107,7 @@ namespace Unitas.Bridge.Tests
                 () => CoroutineAcceptanceTests.Run(),
                 () => PlayerPrefsPersistenceTests.Run(),
                 () => JsonUtilityTests.Run(),
+                () => AudioMixerTests.Run(),
                 () => JsonUtilityRoundTripTests.Run(),
                 () => SerializerMatrixTests.Run(),
                 () => IdeGenerationTests.RunPart1(),

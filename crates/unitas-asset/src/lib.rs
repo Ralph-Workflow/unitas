@@ -11,6 +11,7 @@ pub mod json;
 pub mod material;
 pub mod merge;
 pub mod meta;
+pub mod mixer_import;
 pub mod model;
 pub mod packages;
 pub mod particle;
@@ -38,6 +39,10 @@ pub use material::{
     parse_material_with_guids, Material, MaterialError,
 };
 pub use meta::{GuidIndex, MetaError, MetaIndex};
+pub use mixer_import::{
+    parse_mixer, MixerAsset, MixerExposedParamAsset, MixerExposedParameterAsset, MixerGroupAsset,
+    MixerImportError, MixerSnapshotAsset, MixerSnapshotEntryAsset,
+};
 pub use model::{
     build_mesh_candidate, cook_mesh_candidates, cook_project_meshes, cooked_mesh_relative_path,
     decode_cooked_mesh, default_mesh_cache_dir, default_mesh_cache_dir_for_path,

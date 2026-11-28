@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import math
 import struct
 import wave
 from typing import TYPE_CHECKING
+from unittest import mock
 
 from tools import verify_device
 
@@ -21,6 +23,8 @@ DEVICE_LINE = (
 )
 GAME_SCORE = 2
 BAD_CLI_EXIT_CODE = 2
+SUSTAINED_FPS = 34.2
+BUILD_GATE_EXIT_CODE = 101
 CONTROL_FRAMES = 30
 CHIME_SAMPLE_RATE = 48_000
 CHIME_LEAD_IN_SECONDS = 0.5
@@ -28,6 +32,27 @@ CHIME_TONE_SECONDS = 0.25
 CHIME_TEST_SECONDS = 1.0
 CHIME_TONE_AMPLITUDE = 0.5
 PICKUP_FRAME = 30
+DEVICE_LANE_CHECKS = (
+    "build-gates",
+    "capture-gpu-frame",
+    "reference-compare",
+    "device-verify",
+    "device-contract",
+    "game-progress",
+    "sustained-fps",
+    "device-audio",
+    "control-stdio",
+    "package-device-gates",
+)
+DEVICE_LANE_OUTPUT = "\n".join(
+    (
+        DEVICE_LINE,
+        f"Pickup collected score {GAME_SCORE}",
+        f"collect chime played pickup_frame={PICKUP_FRAME}",
+        "sustained_fps=34.2",
+    )
+)
+REFERENCE_SUMMARY = "mean channel error 0.0000 within tolerance 4.0000"
 
 
 def write_capture(
@@ -218,3 +243,82 @@ def test_verify_device_main_passes_metadata_and_compare_and_fails_on_mismatch(
     with contextlib.redirect_stderr(stderr):
         assert verify_device.main(["verify_device.py", "--unknown-flag"]) == BAD_CLI_EXIT_CODE
     assert "usage: verify_device.py" in stderr.getvalue()
+
+
+def run_fake_device_lane(
+    tmp_path: Path,
+    output: str = DEVICE_LANE_OUTPUT,
+    *,
+    reference_ok: bool = True,
+) -> tuple[int, Path]:
+    report_path = tmp_path / "device-lane" / "report.json"
+    audio_path = tmp_path / "device_audio.wav"
+    write_capture(audio_path, verify_device.CHIME_FREQUENCY_HZ)
+    reference = (reference_ok, 0.0, 0, REFERENCE_SUMMARY)
+    with (
+        mock.patch.object(verify_device, "REPORT_PATH", report_path),
+        mock.patch.object(verify_device, "DEVICE_AUDIO_WAV", audio_path),
+        mock.patch.object(verify_device, "run_build_gates", return_value=0),
+        mock.patch.object(
+            verify_device,
+            "prepare_actual_capture",
+            return_value=(0, tmp_path / "actual_gpu_frame.bmp"),
+        ),
+        mock.patch.object(verify_device, "compare_bmp_files", return_value=reference),
+        mock.patch.object(verify_device, "run_step", return_value=(0, output)),
+        mock.patch.object(verify_device, "control_stdio_check", return_value=None),
+        mock.patch.object(verify_device, "run_package_device_gates", return_value=0),
+        contextlib.redirect_stdout(io.StringIO()),
+    ):
+        exit_code = verify_device.run_device_lane()
+    return exit_code, report_path
+
+
+def test_the_device_lane_writes_a_report_with_a_line_for_every_check(tmp_path: Path) -> None:
+    exit_code, report_path = run_fake_device_lane(tmp_path)
+    assert exit_code == 0
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert list(report) == list(verify_device.REPORT_FIELDS)
+    assert report["lane"] == "verify-device"
+    assert report["ok"] is True
+    assert report["reason"] == ""
+    checks = report["checks"]
+    assert [check["name"] for check in checks] == list(DEVICE_LANE_CHECKS)
+    for check in checks:
+        assert list(check) == list(verify_device.CHECK_FIELDS)
+        assert check["ok"] is True
+
+
+def test_the_device_lane_report_carries_the_measured_values(tmp_path: Path) -> None:
+    _exit_code, report_path = run_fake_device_lane(tmp_path)
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    measured = {check["name"]: check for check in report["checks"]}
+    assert measured["reference-compare"]["value"] == 0.0
+    assert measured["reference-compare"]["threshold"] == verify_device.DEFAULT_TOLERANCE
+    assert measured["sustained-fps"]["value"] == SUSTAINED_FPS
+    assert measured["sustained-fps"]["threshold"] == verify_device.MIN_SUSTAINED_FPS
+    assert measured["game-progress"]["value"] == GAME_SCORE
+
+
+def test_a_failing_device_lane_leaves_a_report_listing_the_failing_check(tmp_path: Path) -> None:
+    exit_code, report_path = run_fake_device_lane(tmp_path, reference_ok=False)
+    assert exit_code == 1
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["ok"] is False
+    assert report["reason"]
+    failing = [check["name"] for check in report["checks"] if check["ok"] is False]
+    assert failing == ["reference-compare"]
+
+
+def test_a_device_lane_that_stops_at_a_build_failure_still_leaves_a_report(tmp_path: Path) -> None:
+    report_path = tmp_path / "device-lane" / "report.json"
+    with (
+        mock.patch.object(verify_device, "REPORT_PATH", report_path),
+        mock.patch.object(verify_device, "run_build_gates", return_value=101),
+        contextlib.redirect_stdout(io.StringIO()),
+    ):
+        assert verify_device.run_device_lane() == BUILD_GATE_EXIT_CODE
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["ok"] is False
+    assert [check["name"] for check in report["checks"]] == ["build-gates"]
+    assert report["checks"][0]["ok"] is False

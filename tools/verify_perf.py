@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import re
 import shutil
@@ -18,6 +19,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 RUNTIME_LIBRARY = REPO_ROOT / "target" / "debug" / "libunitas_runtime.dylib"
 PLAYER_BINARY = REPO_ROOT / "target" / "debug" / "unitas-player"
 DEVICE_PLAYER_BINARY = REPO_ROOT / "target" / "perf-lane" / "unitas-player-device"
+REPORT_PATH = REPO_ROOT / "target" / "perf-lane" / "report.json"
+REPORT_FIELDS: tuple[str, ...] = ("lane", "ok", "checks", "reason")
+CHECK_FIELDS: tuple[str, ...] = ("name", "ok", "value", "threshold", "detail")
 NON_DEVICE_PLAYER_MARKER = b"the windowed player requires the device feature"
 POLICY_CITATION = "docs/ralph-workflow-policy/verification-policy.md § Gate lanes"
 STEP_BUDGET_SECONDS = 300.0
@@ -307,6 +311,42 @@ def metadata_text() -> str:
     return "\n".join(f"{key}: {value}" for key, value in LANE_METADATA)
 
 
+def check_line(
+    name: str,
+    *,
+    ok: bool,
+    value: float | str | None = None,
+    threshold: float | None = None,
+    detail: str = "",
+) -> dict[str, object]:
+    return {
+        "name": name,
+        "ok": ok,
+        "value": value,
+        "threshold": threshold,
+        "detail": detail,
+    }
+
+
+def build_report(
+    checks: list[dict[str, object]],
+    reason: str,
+    *,
+    ok: bool,
+) -> dict[str, object]:
+    return {
+        "lane": "verify-perf",
+        "ok": ok,
+        "checks": checks,
+        "reason": reason,
+    }
+
+
+def write_report(report: dict[str, object]) -> None:
+    REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    REPORT_PATH.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
 def parse_editor_measurement(name: str, output: str) -> tuple[float, float] | None:
     for match in EDITOR_MEASUREMENT_LINE.finditer(output):
         if match.group("name") == name:
@@ -385,7 +425,7 @@ def run_measurement(
     command: Sequence[str],
     budget_seconds: float,
     env: dict[str, str],
-) -> tuple[float, float] | None:
+) -> tuple[tuple[float, float] | None, str]:
     started = time.monotonic()
     try:
         completed = subprocess.run(
@@ -400,27 +440,24 @@ def run_measurement(
         )
     except subprocess.TimeoutExpired:
         elapsed = time.monotonic() - started
-        sys.stderr.write(
-            f"FAIL verify-perf ({name}): timed out after {elapsed:.2f}s "
-            f"(budget {budget_seconds:.0f}s); a slow measurement is a defect to "
-            f"diagnose, never a budget to raise ({POLICY_CITATION})\n"
+        reason = (
+            f"timed out after {elapsed:.2f}s (budget {budget_seconds:.0f}s); a slow "
+            "measurement is a defect to diagnose, never a budget to raise"
         )
-        return None
+        sys.stderr.write(f"FAIL verify-perf ({name}): {reason} ({POLICY_CITATION})\n")
+        return (None, reason)
     output = completed.stdout + completed.stderr
     if completed.returncode != 0:
-        sys.stderr.write(
-            f"FAIL verify-perf ({name}): the measurement test exited "
-            f"{completed.returncode} ({POLICY_CITATION})\n"
-        )
+        reason = f"the measurement test exited {completed.returncode}"
+        sys.stderr.write(f"FAIL verify-perf ({name}): {reason} ({POLICY_CITATION})\n")
         sys.stderr.write(output if output.endswith("\n") else output + "\n")
-        return None
+        return (None, reason)
     measurement = parse_measurement(name, output)
     if measurement is None:
-        sys.stderr.write(
-            f"FAIL verify-perf ({name}): the test printed no parseable "
-            f"measurement line ({POLICY_CITATION})\n"
-        )
-    return measurement
+        reason = "the test printed no parseable measurement line"
+        sys.stderr.write(f"FAIL verify-perf ({name}): {reason} ({POLICY_CITATION})\n")
+        return (None, reason)
+    return (measurement, "")
 
 
 def resolve_dotnet_root() -> Path | None:
@@ -639,38 +676,77 @@ def run_perf_lane() -> int:
     if dotnet_root is not None:
         env["DOTNET_ROOT"] = str(dotnet_root)
     lane_started = time.monotonic()
+    checks: list[dict[str, object]] = []
     for name, command in BUILD_STEPS:
-        if run_step(name, command, STEP_BUDGET_SECONDS, env) != 0:
+        rc = run_step(name, command, STEP_BUDGET_SECONDS, env)
+        checks.append(
+            check_line(
+                name,
+                ok=rc == 0,
+                detail="" if rc == 0 else f"the {name} step exited {rc}",
+            )
+        )
+        if rc != 0:
             sys.stderr.write(
                 f"FAIL verify-perf: the {name} step failed; a broken build is a lane "
                 f"failure ({POLICY_CITATION})\n"
             )
+            write_report(build_report(checks, f"the {name} step exited {rc}", ok=False))
             return 1
-    if not stage_device_player(env):
+    staged = stage_device_player(env)
+    checks.append(
+        check_line(
+            "player-stage",
+            ok=staged,
+            detail="" if staged else "the player build carries no device feature",
+        )
+    )
+    if not staged:
         sys.stderr.write(
             "FAIL verify-perf: the player build carries no device feature; the "
             f"windowed startup measurement cannot run ({POLICY_CITATION})\n"
         )
+        write_report(build_report(checks, "the player build carries no device feature", ok=False))
         return 1
     failures = 0
     for name, command in MEASUREMENTS:
-        measurement = run_measurement(name, command, STEP_BUDGET_SECONDS, env)
-        if measurement is None:
-            failures += 1
-            continue
-        value, ceiling = measurement
+        measurement, reason = run_measurement(name, command, STEP_BUDGET_SECONDS, env)
         unit = "bytes" if name in BYTES_MEASUREMENTS else "ms"
         precision = MEASUREMENT_PRECISION.get(name, 3)
+        if measurement is None:
+            failures += 1
+            checks.append(check_line(name, ok=False, detail=reason))
+            continue
+        value, ceiling = measurement
         if value > ceiling:
             sys.stderr.write(
                 f"FAIL verify-perf ({name}): value_{unit}={value:.{precision}f} breaches "
                 f"ceiling_{unit}={ceiling:.{precision}f} ({POLICY_CITATION})\n"
             )
             failures += 1
+            checks.append(
+                check_line(
+                    name,
+                    ok=False,
+                    value=value,
+                    threshold=ceiling,
+                    detail=f"value_{unit}={value:.{precision}f} breaches "
+                    f"ceiling_{unit}={ceiling:.{precision}f}",
+                )
+            )
             continue
         sys.stdout.write(
             f"OK verify-perf ({name}): value_{unit}={value:.{precision}f} "
             f"ceiling_{unit}={ceiling:.{precision}f}\n"
+        )
+        checks.append(
+            check_line(
+                name,
+                ok=True,
+                value=value,
+                threshold=ceiling,
+                detail=f"value_{unit}={value:.{precision}f} ceiling_{unit}={ceiling:.{precision}f}",
+            )
         )
     elapsed = time.monotonic() - lane_started
     if failures:
@@ -678,14 +754,36 @@ def run_perf_lane() -> int:
             f"FAIL verify-perf: {failures} measurement(s) failed in "
             f"{elapsed:.2f}s ({POLICY_CITATION})\n"
         )
+        write_report(build_report(checks, f"{failures} measurement(s) failed", ok=False))
         return 1
     if elapsed > LANE_BUDGET_SECONDS:
         sys.stderr.write(
             f"FAIL verify-perf: took {elapsed:.2f}s over the "
             f"{LANE_BUDGET_SECONDS:.0f}s lane budget ({POLICY_CITATION})\n"
         )
+        checks.append(
+            check_line(
+                "lane-budget",
+                ok=False,
+                value=elapsed,
+                threshold=LANE_BUDGET_SECONDS,
+                detail=f"the lane took {elapsed:.2f}s over the "
+                f"{LANE_BUDGET_SECONDS:.0f}s lane budget",
+            )
+        )
+        write_report(build_report(checks, "the lane took over its budget", ok=False))
         return 1
+    checks.append(
+        check_line(
+            "lane-budget",
+            ok=True,
+            value=elapsed,
+            threshold=LANE_BUDGET_SECONDS,
+            detail=f"the lane took {elapsed:.2f}s",
+        )
+    )
     sys.stdout.write(f"OK verify-perf: all measurements within their ceilings in {elapsed:.2f}s\n")
+    write_report(build_report(checks, "", ok=True))
     return 0
 
 

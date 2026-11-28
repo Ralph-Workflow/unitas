@@ -1,0 +1,88 @@
+{
+  "name": "pause_snapshot",
+  "steps": [
+    {
+      "load_scene": {
+        "path": "samples/2d-platformer/Assets/Scenes/Rootway.unity"
+      }
+    },
+    {
+      "tick": {
+        "frames": 5,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "Escape",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 30,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "Escape",
+        "pressed": false
+      }
+    },
+    {
+      "inject_key": {
+        "key": "Escape",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 30,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "Escape",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 5,
+        "delta_seconds": 0.02
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "pause_moves_the_music_group_to_the_lowpass_snapshot",
+      "after_step": 3,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[audio-mixer] snapshot=Paused transition=0.3s group=Music lowpass=800"
+    },
+    {
+      "id": "pause_holds_the_game",
+      "after_step": 3,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[platformer] paused snapshot=Paused transition=0.3s timeScale=0.0"
+    },
+    {
+      "id": "resume_transitions_back_to_the_play_snapshot",
+      "after_step": 6,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[audio-mixer] snapshot=Play transition=0.3s"
+    },
+    {
+      "id": "resume_restores_the_play_snapshot",
+      "after_step": 6,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[platformer] resumed snapshot=Play transition=0.3s timeScale=1.0"
+    }
+  ]
+}

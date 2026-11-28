@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use unitas_asset::meta::GuidIndex;
+use unitas_asset::mixer_import::{MixerAsset, MixerExposedParameterAsset, parse_mixer};
 use unitas_asset::particle::ParticleSystemBinding;
 use unitas_asset::project_settings::{
     GraphicsSettings, Physics2DProjectSettings, PhysicsProjectSettings, QualityLevel,
@@ -23,6 +24,10 @@ use unitas_asset::urp_pipeline::{
 use unitas_asset::{
     DEFAULT_FIXED_TIMESTEP, DEFAULT_GRAVITY, InputAxis, ProjectIdentity, parse_dynamics_manager,
     parse_input_manager, parse_player_settings, parse_time_manager,
+};
+use unitas_audio::mixer::{
+    MixExposedParamDesc, MixGraph, MixGraphDesc, MixGroupDesc, MixParameter, MixSnapshotDesc,
+    MixSnapshotEntryDesc,
 };
 use unitas_audio::{AudioSourceState, AudioWorld};
 use unitas_core::{
@@ -410,6 +415,8 @@ pub struct Runtime {
     pub(crate) pending_physics_messages: Option<PhysicsMessages>,
     pub(crate) job_system: Arc<JobSystem>,
     pub(crate) extra_diagnostics: Vec<(EntityId, String)>,
+    pub(crate) mixer_asset: Option<MixerAsset>,
+    pub(crate) mixer_log: Vec<String>,
 }
 
 impl Runtime {
@@ -470,6 +477,8 @@ impl Runtime {
             pending_physics_messages: None,
             job_system,
             extra_diagnostics: Vec::new(),
+            mixer_asset: None,
+            mixer_log: Vec::new(),
         })
     }
 
@@ -1281,6 +1290,68 @@ impl Runtime {
 
     pub fn audio_mut(&mut self) -> &mut AudioWorld {
         &mut self.audio
+    }
+
+    pub fn mixer_diagnostics(&self) -> &[String] {
+        &self.mixer_log
+    }
+
+    pub fn record_mixer_event(&mut self, line: String) {
+        self.mixer_log.push(line);
+    }
+
+    pub fn load_mixer_asset(&mut self, path: &Path) -> Result<(), String> {
+        let text = std::fs::read_to_string(path).map_err(|error| {
+            format!("mixer asset '{}' could not be read: {error}", path.display())
+        })?;
+        let asset = parse_mixer(&text).map_err(|error| {
+            format!("mixer asset '{}' could not be parsed: {error}", path.display())
+        })?;
+        let graph = MixGraph::from_desc(mixer_desc_from_asset(&asset))
+            .map_err(|error| format!("mixer graph could not be built: {error}"))?;
+        let groups = graph.group_names().len();
+        let snapshots = graph.snapshot_names().len();
+        let parameters = graph.exposed_names().len();
+        self.audio.set_mixer(graph);
+        self.mixer_asset = Some(asset);
+        self.mixer_log.push(format!(
+            "[audio-mixer] loaded={} groups={groups} snapshots={snapshots} parameters={parameters}",
+            path.display()
+        ));
+        Ok(())
+    }
+
+    pub fn transition_mixer_snapshot(
+        &mut self,
+        name: &str,
+        seconds: f32,
+    ) -> Result<(), String> {
+        self.audio
+            .mixer_mut()
+            .transition_to_snapshot(name, seconds)
+            .map_err(|error| error.to_string())?;
+        let entries = self
+            .mixer_asset
+            .as_ref()
+            .and_then(|asset| asset.snapshots.iter().find(|item| item.name == name))
+            .map(|snapshot| snapshot.entries.clone())
+            .unwrap_or_default();
+        for entry in entries {
+            let lowpass = match entry.lowpass_cutoff_hz {
+                Some(cutoff) => format!("{cutoff}"),
+                None => "none".to_string(),
+            };
+            self.mixer_log.push(format!(
+                "[audio-mixer] snapshot={name} transition={seconds}s group={} lowpass={lowpass}",
+                entry.group
+            ));
+        }
+        if entries.is_empty() {
+            self.mixer_log.push(format!(
+                "[audio-mixer] snapshot={name} transition={seconds}s group=none lowpass=none"
+            ));
+        }
+        Ok(())
     }
 
     pub fn physics_mut(&mut self) -> &mut PhysicsRuntimeWorld {
@@ -2768,6 +2839,53 @@ pub(crate) fn world_to_local_translation(
             unrotated[2]
         },
     ]
+}
+
+pub fn mixer_desc_from_asset(asset: &MixerAsset) -> MixGraphDesc {
+    MixGraphDesc {
+        groups: asset
+            .groups
+            .iter()
+            .map(|group| MixGroupDesc {
+                name: group.name.clone(),
+                parent: group.parent.clone(),
+                volume: group.volume,
+                pitch: group.pitch,
+                lowpass_cutoff_hz: group.lowpass_cutoff_hz,
+            })
+            .collect(),
+        snapshots: asset
+            .snapshots
+            .iter()
+            .map(|snapshot| MixSnapshotDesc {
+                name: snapshot.name.clone(),
+                transition_seconds: snapshot.transition_seconds,
+                entries: snapshot
+                    .entries
+                    .iter()
+                    .map(|entry| MixSnapshotEntryDesc {
+                        group: entry.group.clone(),
+                        volume: entry.volume,
+                        pitch: entry.pitch,
+                        lowpass_cutoff_hz: entry.lowpass_cutoff_hz,
+                    })
+                    .collect(),
+            })
+            .collect(),
+        exposed: asset
+            .exposed
+            .iter()
+            .map(|parameter| MixExposedParamDesc {
+                name: parameter.name.clone(),
+                group: parameter.group.clone(),
+                parameter: match parameter.parameter {
+                    MixerExposedParameterAsset::Volume => MixParameter::Volume,
+                    MixerExposedParameterAsset::Pitch => MixParameter::Pitch,
+                    MixerExposedParameterAsset::LowpassCutoff => MixParameter::LowpassCutoff,
+                },
+            })
+            .collect(),
+    }
 }
 
 #[cfg(test)]

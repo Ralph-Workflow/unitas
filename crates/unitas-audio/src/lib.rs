@@ -5,8 +5,10 @@ use unitas_asset::audio_import::{load_or_cook_audio, CookedAudio};
 use unitas_core::EntityId;
 
 use crate::fx::{FilterChain, Reverb};
+use crate::mixer::{GroupFilters, MixGraph, MixerError};
 
 pub mod fx;
+pub mod mixer;
 #[cfg(feature = "device")]
 pub mod output;
 pub mod ring;
@@ -24,26 +26,9 @@ const MAX_EFFECTIVE_PITCH: f32 = 4.0;
 const MIN_AXIS_DISTANCE: f32 = 1e-6;
 const DEFAULT_SAMPLE_RATE: u32 = 44100;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum AudioMixerGroup {
-    #[default]
-    Sfx,
-    Music,
-    Menu,
-}
-
-impl AudioMixerGroup {
-    const fn index(self) -> usize {
-        match self {
-            Self::Sfx => 0,
-            Self::Music => 1,
-            Self::Menu => 2,
-        }
-    }
-}
-
 pub mod stream;
 
+pub use mixer::AudioMixerGroup;
 pub use stream::MusicStream;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -534,6 +519,17 @@ impl Default for AudioSource {
     }
 }
 
+struct SourceRender<'a> {
+    output: &'a mut [f32],
+    start_sample: u64,
+    n_frames: usize,
+    render_offset: usize,
+    group: usize,
+    apply_bus: bool,
+    gains: (f32, f32),
+    pitch_base: f32,
+}
+
 pub struct AudioWorld {
     clips: BTreeMap<AudioClipId, AudioClip>,
     failed_clips: BTreeMap<AudioClipId, String>,
@@ -544,7 +540,8 @@ pub struct AudioWorld {
     max_real_voices: usize,
     application_paused: bool,
     master_volume: f32,
-    group_volumes: [f32; 3],
+    mixer: MixGraph,
+    group_filters: GroupFilters,
     gameplay_paused: bool,
     music_streams: BTreeMap<MusicStreamId, MusicStream>,
     next_music_stream_id: MusicStreamId,
@@ -579,7 +576,8 @@ impl AudioWorld {
             max_real_voices: 32,
             application_paused: false,
             master_volume: 1.0,
-            group_volumes: [1.0; 3],
+            mixer: MixGraph::default_graph(),
+            group_filters: GroupFilters::new(),
             gameplay_paused: false,
             music_streams: BTreeMap::new(),
             next_music_stream_id: 1,
@@ -660,6 +658,7 @@ impl AudioWorld {
     pub fn remove_source(&mut self, entity: EntityId) -> bool {
         let removed = self.sources.remove(&entity).is_some();
         self.filters.remove(&entity);
+        self.mixer.clear_route(entity.as_u64());
         if removed {
             self.source_order.retain(|candidate| *candidate != entity);
             self.recompute_virtualization();
@@ -765,15 +764,21 @@ impl AudioWorld {
     }
 
     pub fn set_group_volume(&mut self, group: AudioMixerGroup, volume: f32) {
-        self.group_volumes[group.index()] = if volume.is_finite() {
+        let volume = if volume.is_finite() {
             volume.clamp(0.0, 1.0)
         } else {
             0.0
         };
+        if let Some(index) = self.mixer.group_index(group.name()) {
+            self.mixer.set_group_volume(index, volume);
+        }
     }
 
     pub fn group_volume(&self, group: AudioMixerGroup) -> f32 {
-        self.group_volumes[group.index()]
+        self.mixer
+            .group(group.name())
+            .map(|group| group.volume())
+            .unwrap_or(1.0)
     }
 
     pub fn set_gameplay_paused(&mut self, paused: bool) {
@@ -787,6 +792,9 @@ impl AudioWorld {
     pub fn set_source_group(&mut self, entity: EntityId, group: AudioMixerGroup) {
         let source = self.ensure_source(entity);
         source.group = group;
+        if let Some(index) = self.mixer.group_index(group.name()) {
+            self.mixer.route_index(entity.as_u64(), index);
+        }
     }
 
     pub fn source_group(&self, entity: EntityId) -> AudioMixerGroup {
@@ -796,15 +804,45 @@ impl AudioWorld {
             .unwrap_or_default()
     }
 
-    fn bus_gain(&self, group: AudioMixerGroup) -> f32 {
-        if self.gameplay_paused && group != AudioMixerGroup::Menu {
-            return 0.0;
-        }
-        self.master_volume * self.group_volumes[group.index()]
+    pub fn mixer(&self) -> &MixGraph {
+        &self.mixer
     }
 
-    fn bus_is_muted(&self, group: AudioMixerGroup) -> bool {
-        self.master_volume <= 0.0 || self.group_volumes[group.index()] <= 0.0
+    pub fn mixer_mut(&mut self) -> &mut MixGraph {
+        &mut self.mixer
+    }
+
+    pub fn set_mixer(&mut self, mixer: MixGraph) {
+        self.mixer = mixer;
+        self.mixer.set_sample_rate(self.effective_sample_rate());
+        self.group_filters.clear();
+    }
+
+    pub fn route_source(&mut self, entity: EntityId, group: &str) -> Result<(), MixerError> {
+        self.mixer.route(entity.as_u64(), group)
+    }
+
+    pub fn transition_to_snapshot(&mut self, name: &str, seconds: f32) -> Result<(), MixerError> {
+        self.mixer.transition_to_snapshot(name, seconds)
+    }
+
+    pub fn set_float(&mut self, name: &str, value: f32) -> Result<(), MixerError> {
+        self.mixer.set_float(name, value)
+    }
+
+    pub fn get_float(&self, name: &str) -> Option<f32> {
+        self.mixer.get_float(name)
+    }
+
+    fn resolved_group(&self, entity: EntityId) -> usize {
+        self.mixer
+            .route_index_of(entity.as_u64())
+            .unwrap_or_else(|| self.mixer.default_group_index())
+    }
+
+    fn bus_is_muted(&self, group: usize) -> bool {
+        self.master_volume <= 0.0
+            || self.mixer.effective_volume_at(group, self.mixer.sample()) <= 0.0
     }
 
     pub fn load_music_cooked(&mut self, cooked: &CookedAudio) -> Result<MusicStreamId, AudioError> {
@@ -907,6 +945,7 @@ impl AudioWorld {
         for chain in self.filters.values_mut() {
             chain.set_sample_rate(sample_rate);
         }
+        self.mixer.set_sample_rate(sample_rate);
         if let Some(reverb) = self.reverb.as_mut() {
             reverb.set_sample_rate(sample_rate);
         }
@@ -1261,7 +1300,9 @@ impl AudioWorld {
             return 1.0;
         };
         let base = source.pitch.max(0.0);
-        (base * self.doppler_multiplier(entity)).clamp(0.0, MAX_EFFECTIVE_PITCH)
+        let group = self.resolved_group(entity);
+        let group_pitch = self.mixer.effective_pitch_at(group, self.mixer.sample());
+        (base * self.doppler_multiplier(entity) * group_pitch).clamp(0.0, MAX_EFFECTIVE_PITCH)
     }
 
     pub fn set_mute(&mut self, entity: EntityId, mute: bool) {
@@ -1457,10 +1498,10 @@ impl AudioWorld {
         if source.volume <= 0.0 {
             return Some(SilenceReason::ZeroVolume);
         }
-        if self.gameplay_paused && source.group != AudioMixerGroup::Menu {
+        if self.gameplay_paused && !self.mixer.is_pause_exempt(self.resolved_group(entity)) {
             return Some(SilenceReason::GameplayPaused);
         }
-        if self.bus_is_muted(source.group) {
+        if self.bus_is_muted(self.resolved_group(entity)) {
             return Some(SilenceReason::Muted);
         }
         if source.spatial_blend > 0.0 {
@@ -1515,6 +1556,8 @@ impl AudioWorld {
         let duration = self.effective_duration(entity);
         let sample_rate = self.source_sample_rate(entity);
         let pitch = f64::from(self.effective_pitch(entity)).max(0.0);
+        let group = self.resolved_group(entity);
+        let unscaled_group = self.mixer.is_pause_exempt(group);
         let Some(source) = self.sources.get_mut(&entity) else {
             return false;
         };
@@ -1523,10 +1566,10 @@ impl AudioWorld {
         {
             return false;
         }
-        if self.gameplay_paused && source.group != AudioMixerGroup::Menu {
+        if self.gameplay_paused && !unscaled_group {
             return false;
         }
-        let dt = if source.ignore_time_scale || source.group == AudioMixerGroup::Menu {
+        let dt = if source.ignore_time_scale || unscaled_group {
             scaled_dt
         } else {
             scaled_dt * scale
@@ -1579,10 +1622,39 @@ impl AudioWorld {
             self.reverb_send.resize(n_frames * OUTPUT_CHANNELS, 0.0);
         }
 
-        for index in 0..self.source_order.len() {
-            let entity = self.source_order[index];
-            if self.render_source(entity, output, start_sample, n_frames) {
-                any_completed = true;
+        let filtered = self.mixer.groups_with_lowpass(start_sample, end_sample);
+        if filtered.is_empty() {
+            for index in 0..self.source_order.len() {
+                let entity = self.source_order[index];
+                if self.render_source(entity, output, start_sample, n_frames, true) {
+                    any_completed = true;
+                }
+            }
+        } else {
+            let mut buses: Vec<Vec<f32>> = filtered
+                .iter()
+                .map(|_| vec![0.0; n_frames * OUTPUT_CHANNELS])
+                .collect();
+            for index in 0..self.source_order.len() {
+                let entity = self.source_order[index];
+                let group = self.resolved_group(entity);
+                match filtered.iter().position(|candidate| *candidate == group) {
+                    Some(slot) => {
+                        let bus = &mut buses[slot];
+                        if self.render_source(entity, bus, start_sample, n_frames, false) {
+                            any_completed = true;
+                        }
+                    }
+                    None => {
+                        if self.render_source(entity, output, start_sample, n_frames, true) {
+                            any_completed = true;
+                        }
+                    }
+                }
+            }
+            for (slot, group) in filtered.iter().enumerate() {
+                let bus = &mut buses[slot];
+                self.apply_group_bus(*group, bus, output, start_sample, n_frames);
             }
         }
 
@@ -1591,6 +1663,7 @@ impl AudioWorld {
         }
 
         self.mixer_sample = end_sample;
+        self.mixer.advance_to(end_sample);
         if any_completed {
             self.recompute_virtualization();
         }
@@ -1602,12 +1675,12 @@ impl AudioWorld {
         output: &mut [f32],
         start_sample: u64,
         n_frames: usize,
+        apply_bus: bool,
     ) -> bool {
         let Some(source_summary) = self.sources.get(&entity) else {
             return false;
         };
         let scheduled_sample = source_summary.scheduled_sample;
-        let group = source_summary.group;
         let music = source_summary.music;
         let clip_id = source_summary.clip;
         let render_offset = match scheduled_sample {
@@ -1620,65 +1693,80 @@ impl AudioWorld {
         if self.inaudible_reason(entity).is_some() {
             return false;
         }
-        let Some((gain_l, gain_r)) = self.render_gains(entity, group) else {
+        let Some(gains) = self.source_gains(entity) else {
             return false;
         };
+        let group = self.resolved_group(entity);
+        let pitch_base = self
+            .source(entity)
+            .map(|source| source.pitch.max(0.0))
+            .unwrap_or(1.0)
+            * self.doppler_multiplier(entity);
+        let render = SourceRender {
+            output,
+            start_sample,
+            n_frames,
+            render_offset,
+            group,
+            apply_bus,
+            gains,
+            pitch_base,
+        };
         if let Some(stream_id) = music {
-            return self.render_music_source(
-                entity,
-                stream_id,
-                output,
-                render_offset,
-                n_frames,
-                (gain_l, gain_r),
-            );
+            return self.render_music_source(entity, stream_id, render);
         }
         let Some(clip_id) = clip_id else {
             return false;
         };
-        self.render_clip_source(
-            entity,
-            clip_id,
-            output,
-            render_offset,
-            n_frames,
-            (gain_l, gain_r),
-        )
-    }
-
-    fn render_gains(&self, entity: EntityId, group: AudioMixerGroup) -> Option<(f32, f32)> {
-        let (gain_l, gain_r) = self.source_gains(entity)?;
-        let bus = self.bus_gain(group);
-        if bus <= 0.0 {
-            return None;
-        }
-        Some((gain_l * bus, gain_r * bus))
+        self.render_clip_source(entity, clip_id, render)
     }
 
     fn render_music_source(
         &mut self,
         entity: EntityId,
         stream_id: MusicStreamId,
-        output: &mut [f32],
-        render_offset: usize,
-        n_frames: usize,
-        gains: (f32, f32),
+        render: SourceRender<'_>,
     ) -> bool {
-        let (gain_l, gain_r) = gains;
-        let Some(stream) = self.music_streams.get_mut(&stream_id) else {
+        let SourceRender {
+            output,
+            start_sample,
+            n_frames,
+            render_offset,
+            group,
+            apply_bus,
+            gains,
+            ..
+        } = render;
+        let AudioWorld {
+            sources,
+            filters,
+            mixer,
+            master_volume,
+            music_streams,
+            reverb,
+            reverb_send,
+            ..
+        } = self;
+        let Some(stream) = music_streams.get_mut(&stream_id) else {
             return false;
         };
-        let Some(source) = self.sources.get_mut(&entity) else {
+        let Some(source) = sources.get_mut(&entity) else {
             return false;
         };
-        let mut chain = self.filters.get_mut(&entity);
-        let reverb_mix = if self.reverb.is_some() {
+        let mut chain = filters.get_mut(&entity);
+        let reverb_mix = if reverb.is_some() {
             source.reverb_mix
         } else {
             0.0
         };
         let looping = source.looping && !source.one_shot_active;
         for frame_out in render_offset..n_frames {
+            let sample_index = start_sample + frame_out as u64;
+            let bus = *master_volume * mixer.effective_volume_at(group, sample_index);
+            let out_l = if apply_bus { gains.0 * bus } else { gains.0 };
+            let out_r = if apply_bus { gains.1 * bus } else { gains.1 };
+            let send_l = gains.0 * bus;
+            let send_r = gains.1 * bus;
             let Some((sample_l, sample_r)) = stream.next_frame(looping) else {
                 source.wants_play = false;
                 source.one_shot_active = false;
@@ -1686,11 +1774,11 @@ impl AudioWorld {
                 return true;
             };
             let (sample_l, sample_r) = apply_filter_chain(chain.as_deref_mut(), sample_l, sample_r);
-            output[frame_out * OUTPUT_CHANNELS] += sample_l * gain_l;
-            output[frame_out * OUTPUT_CHANNELS + 1] += sample_r * gain_r;
+            output[frame_out * OUTPUT_CHANNELS] += sample_l * out_l;
+            output[frame_out * OUTPUT_CHANNELS + 1] += sample_r * out_r;
             if reverb_mix > 0.0 {
-                self.reverb_send[frame_out * OUTPUT_CHANNELS] += sample_l * gain_l * reverb_mix;
-                self.reverb_send[frame_out * OUTPUT_CHANNELS + 1] += sample_r * gain_r * reverb_mix;
+                reverb_send[frame_out * OUTPUT_CHANNELS] += sample_l * send_l * reverb_mix;
+                reverb_send[frame_out * OUTPUT_CHANNELS + 1] += sample_r * send_r * reverb_mix;
             }
             source.sample_cursor += 1.0;
             source.time = source.sample_cursor / f64::from(stream.sample_rate());
@@ -1698,18 +1786,63 @@ impl AudioWorld {
         false
     }
 
+    fn apply_group_bus(
+        &mut self,
+        group: usize,
+        bus: &mut [f32],
+        output: &mut [f32],
+        start_sample: u64,
+        n_frames: usize,
+    ) {
+        let AudioWorld {
+            mixer,
+            group_filters,
+            master_volume,
+            ..
+        } = self;
+        for frame in 0..n_frames {
+            let sample_index = start_sample + frame as u64;
+            let cutoff = mixer.effective_lowpass_at(group, sample_index);
+            let gain = *master_volume * mixer.effective_volume_at(group, sample_index);
+            let (left, right) = group_filters.process(
+                group,
+                mixer.sample_rate(),
+                cutoff,
+                bus[frame * OUTPUT_CHANNELS],
+                bus[frame * OUTPUT_CHANNELS + 1],
+            );
+            output[frame * OUTPUT_CHANNELS] += left * gain;
+            output[frame * OUTPUT_CHANNELS + 1] += right * gain;
+        }
+    }
+
     fn render_clip_source(
         &mut self,
         entity: EntityId,
         clip_id: AudioClipId,
-        output: &mut [f32],
-        render_offset: usize,
-        n_frames: usize,
-        gains: (f32, f32),
+        render: SourceRender<'_>,
     ) -> bool {
-        let (gain_l, gain_r) = gains;
-        let step = f64::from(self.effective_pitch(entity)).max(0.0);
-        let Some(clip) = self.clips.get(&clip_id) else {
+        let SourceRender {
+            output,
+            start_sample,
+            n_frames,
+            render_offset,
+            group,
+            apply_bus,
+            gains,
+            pitch_base,
+        } = render;
+        let AudioWorld {
+            clips,
+            sources,
+            filters,
+            mixer,
+            master_volume,
+            reverb,
+            reverb_send,
+            ..
+        } = self;
+        let Some(clip) = clips.get(&clip_id) else {
             return false;
         };
         let total_frames = clip.frame_count();
@@ -1718,28 +1851,39 @@ impl AudioWorld {
         }
         let clip_duration = clip.duration;
         let clip_channels = clip.channels;
-        let Some(source) = self.sources.get_mut(&entity) else {
+        let Some(source) = sources.get_mut(&entity) else {
             return false;
         };
-        let mut chain = self.filters.get_mut(&entity);
-        let reverb_mix = if self.reverb.is_some() {
+        let mut chain = filters.get_mut(&entity);
+        let reverb_mix = if reverb.is_some() {
             source.reverb_mix
         } else {
             0.0
         };
 
         for frame_out in render_offset..n_frames {
+            let sample_index = start_sample + frame_out as u64;
+            let bus = *master_volume * mixer.effective_volume_at(group, sample_index);
+            let out_l = if apply_bus { gains.0 * bus } else { gains.0 };
+            let out_r = if apply_bus { gains.1 * bus } else { gains.1 };
+            let send_l = gains.0 * bus;
+            let send_r = gains.1 * bus;
+            let step = f64::from(
+                (pitch_base * mixer.effective_pitch_at(group, sample_index))
+                    .clamp(0.0, MAX_EFFECTIVE_PITCH),
+            )
+            .max(0.0);
             let Some(frame_idx) = clip_frame_index(source, total_frames, clip_duration) else {
                 return true;
             };
             let (sample_l, sample_r) = clip_frame_samples(clip, frame_idx, clip_channels);
             let (sample_l, sample_r) = apply_filter_chain(chain.as_deref_mut(), sample_l, sample_r);
 
-            output[frame_out * OUTPUT_CHANNELS] += sample_l * gain_l;
-            output[frame_out * OUTPUT_CHANNELS + 1] += sample_r * gain_r;
+            output[frame_out * OUTPUT_CHANNELS] += sample_l * out_l;
+            output[frame_out * OUTPUT_CHANNELS + 1] += sample_r * out_r;
             if reverb_mix > 0.0 {
-                self.reverb_send[frame_out * OUTPUT_CHANNELS] += sample_l * gain_l * reverb_mix;
-                self.reverb_send[frame_out * OUTPUT_CHANNELS + 1] += sample_r * gain_r * reverb_mix;
+                reverb_send[frame_out * OUTPUT_CHANNELS] += sample_l * send_l * reverb_mix;
+                reverb_send[frame_out * OUTPUT_CHANNELS + 1] += sample_r * send_r * reverb_mix;
             }
 
             source.sample_cursor += step;

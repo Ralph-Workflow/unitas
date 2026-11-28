@@ -1,4 +1,5 @@
 using System;
+using UnityEngine.Audio;
 
 namespace UnityEngine
 {
@@ -161,6 +162,8 @@ namespace UnityEngine
         private float _time;
         private ulong _nativeEntityId;
         private AudioSourceState _localState = AudioSourceState.Stopped;
+        private AudioMixerGroup? _outputAudioMixerGroup;
+        private string _outputGroupPath = string.Empty;
 
         public static IAudioProvider? Provider { get; set; }
 
@@ -373,6 +376,28 @@ namespace UnityEngine
         }
 
         public AudioSourceState state => Provider != null && TryGetEntityId(out ulong id) ? Provider.GetState(id) : _localState;
+
+        /// <summary>Mixer group this source is routed through; null routes it to the default graph.</summary>
+        public AudioMixerGroup? outputAudioMixerGroup
+        {
+            get => _outputAudioMixerGroup;
+            set
+            {
+                _outputAudioMixerGroup = value;
+                _outputGroupPath = value?.path ?? string.Empty;
+                IAudioMixerProvider? mixerProvider = AudioMixer.Provider;
+                if (mixerProvider == null)
+                {
+                    return;
+                }
+
+                ulong entityId = EnsureNativeEntityId();
+                if (entityId != 0UL)
+                {
+                    mixerProvider.SetOutputGroup(entityId, _outputGroupPath);
+                }
+            }
+        }
 
         public AudioSilenceReason silenceReason => Provider != null && TryGetEntityId(out ulong id)
             ? Provider.GetSilenceReason(id)
@@ -626,6 +651,10 @@ namespace UnityEngine
                     provider.SetPosition(_nativeEntityId, owner.transform.position);
                 }
                 ApplySiblingFilters(_nativeEntityId);
+                if (_outputGroupPath.Length > 0)
+                {
+                    AudioMixer.Provider?.SetOutputGroup(_nativeEntityId, _outputGroupPath);
+                }
             }
 
             return _nativeEntityId;

@@ -1,0 +1,15 @@
+fileFormatVersion: 2
+guid: 2d000000000000000000000000000026
+AudioImporter:
+  externalObjects: {}
+  serializedVersion: 2
+  defaultSettings:
+    serializedVersion: 2
+    loadType: 0
+    sampleRateSetting: 0
+    compressionFormat: 1
+    quality: 1
+    preloadAudioData: 1
+  userData:
+  assetBundleName:
+  assetBundleVariant:

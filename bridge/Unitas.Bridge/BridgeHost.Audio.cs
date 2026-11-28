@@ -1,12 +1,14 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using UnityEngine;
+using UnityEngine.Audio;
 using UnityEngine.SceneManagement;
 
 namespace Unitas.Bridge
 {
-    public sealed partial class BridgeHost : IDisposable, IPhysicsProvider, IPhysics2DProvider, ICharacterControllerProvider, IInputProvider, ISceneHost, IApplicationHost, IAudioProvider, IRuntimeObjectProvider
+    public sealed partial class BridgeHost : IDisposable, IPhysicsProvider, IPhysics2DProvider, ICharacterControllerProvider, IInputProvider, ISceneHost, IApplicationHost, IAudioProvider, IAudioMixerProvider, IRuntimeObjectProvider
     {
         public ulong CreateSource(ulong entityId)
         {
@@ -253,6 +255,192 @@ namespace Unitas.Bridge
                 return -1;
             }
             return RuntimeInterop.unitas_runtime_audio_group(_runtimeHandle, entityId);
+        }
+
+        public bool LoadMixer(string path)
+        {
+            if (_isDisposed || _runtimeHandle == 0 || string.IsNullOrEmpty(path))
+            {
+                return false;
+            }
+            if (!TryWriteStringToPathBuffer(path, out IntPtr buffer, out ulong length))
+            {
+                return false;
+            }
+            return RuntimeInterop.unitas_runtime_audio_mixer_load(_runtimeHandle, (ulong)buffer.ToInt64(), length) == 0;
+        }
+
+        public bool TransitionToSnapshot(string name, float seconds)
+        {
+            if (_isDisposed || _runtimeHandle == 0 || string.IsNullOrEmpty(name))
+            {
+                return false;
+            }
+            if (!TryWriteStringToPathBuffer(name, out IntPtr buffer, out ulong length))
+            {
+                return false;
+            }
+            return RuntimeInterop.unitas_runtime_audio_mixer_transition_to_snapshot(
+                _runtimeHandle,
+                (ulong)buffer.ToInt64(),
+                length,
+                seconds) == 0;
+        }
+
+        public bool SetMixerFloat(string name, float value)
+        {
+            if (_isDisposed || _runtimeHandle == 0 || string.IsNullOrEmpty(name))
+            {
+                return false;
+            }
+            if (!TryWriteStringToPathBuffer(name, out IntPtr buffer, out ulong length))
+            {
+                return false;
+            }
+            return RuntimeInterop.unitas_runtime_audio_mixer_set_float(
+                _runtimeHandle,
+                (ulong)buffer.ToInt64(),
+                length,
+                value) == 0;
+        }
+
+        public bool GetMixerFloat(string name, out float value)
+        {
+            value = 0f;
+            if (_isDisposed || _runtimeHandle == 0 || string.IsNullOrEmpty(name))
+            {
+                return false;
+            }
+            if (!TryWriteStringToPathBuffer(name, out IntPtr buffer, out ulong length))
+            {
+                return false;
+            }
+
+            // The name and the result need two live buffers, so the result
+            // gets its own allocation instead of the shared runtime scratch.
+            IntPtr outValue = Marshal.AllocHGlobal(4);
+            try
+            {
+                if (RuntimeInterop.unitas_runtime_audio_mixer_get_float(
+                        _runtimeHandle,
+                        (ulong)buffer.ToInt64(),
+                        length,
+                        (ulong)outValue.ToInt64()) != 0)
+                {
+                    return false;
+                }
+
+                byte[] bytes = new byte[4];
+                Marshal.Copy(outValue, bytes, 0, 4);
+                value = BitConverter.ToSingle(bytes, 0);
+                return true;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(outValue);
+            }
+        }
+
+        public bool SetOutputGroup(ulong entityId, string groupPath)
+        {
+            if (_isDisposed || _runtimeHandle == 0 || entityId == 0)
+            {
+                return false;
+            }
+            if (string.IsNullOrEmpty(groupPath))
+            {
+                // An empty path routes the source back into the default graph.
+                return RuntimeInterop.unitas_runtime_audio_set_group(_runtimeHandle, entityId, 0U) == 0;
+            }
+            if (!TryWriteStringToPathBuffer(groupPath, out IntPtr buffer, out ulong length))
+            {
+                return false;
+            }
+            return RuntimeInterop.unitas_runtime_audio_set_output_group(
+                _runtimeHandle,
+                entityId,
+                (ulong)buffer.ToInt64(),
+                length) == 0;
+        }
+
+        public string[] GetMixerGroups(string path)
+        {
+            return ReadMixerDocumentNames(path, "AudioMixerGroupController");
+        }
+
+        public string[] GetMixerSnapshots(string path)
+        {
+            return ReadMixerDocumentNames(path, "AudioMixerSnapshotController");
+        }
+
+        /// <summary>
+        /// Collects the m_Name of every document of the given type in a mixer
+        /// asset. The runtime graph stays authoritative for values; this only
+        /// tells the C# surface which names exist.
+        /// </summary>
+        private static string[] ReadMixerDocumentNames(string path, string documentType)
+        {
+            List<string> names = new List<string>();
+            if (string.IsNullOrEmpty(path))
+            {
+                return names.ToArray();
+            }
+
+            try
+            {
+                if (!File.Exists(path))
+                {
+                    return names.ToArray();
+                }
+
+                bool inDocument = false;
+                foreach (string line in File.ReadLines(path))
+                {
+                    if (line.StartsWith("---", StringComparison.Ordinal))
+                    {
+                        inDocument = false;
+                        continue;
+                    }
+
+                    int separator = line.IndexOf(':', StringComparison.Ordinal);
+                    if (separator <= 0)
+                    {
+                        continue;
+                    }
+
+                    string key = line.Substring(0, separator).Trim();
+                    if (key.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    bool isField = line.Length > separator + 1 && line[separator + 1] == ' ';
+                    if (isField)
+                    {
+                        if (inDocument && key == "m_Name")
+                        {
+                            string value = line.Substring(separator + 1).Trim();
+                            if (value.Length > 0)
+                            {
+                                names.Add(value);
+                            }
+                        }
+                        continue;
+                    }
+
+                    inDocument = string.Equals(key, documentType, StringComparison.Ordinal);
+                }
+            }
+            catch (IOException)
+            {
+                return names.ToArray();
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return names.ToArray();
+            }
+
+            return names.ToArray();
         }
 
         public AudioSourceState GetState(ulong entityId)
@@ -669,5 +857,20 @@ namespace Unitas.Bridge
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int unitas_runtime_audio_set_device_sample_rate(ulong handle, uint sampleRate);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int unitas_runtime_audio_mixer_load(ulong handle, ulong pathPtr, ulong pathLen);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int unitas_runtime_audio_mixer_transition_to_snapshot(ulong handle, ulong namePtr, ulong nameLen, float seconds);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int unitas_runtime_audio_mixer_set_float(ulong handle, ulong namePtr, ulong nameLen, float value);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int unitas_runtime_audio_mixer_get_float(ulong handle, ulong namePtr, ulong nameLen, ulong outValue);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int unitas_runtime_audio_set_output_group(ulong handle, ulong entity, ulong groupPathPtr, ulong groupPathLen);
     }
 }

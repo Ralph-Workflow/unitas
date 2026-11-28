@@ -27,6 +27,7 @@ namespace Unitas.Samples.MarbleRush
         private AudioSource? _gameplayAudioSource;
         private AudioSource? _menuAudioSource;
         private AudioClip? _menuChimeClip;
+        private MarbleRushMixer? _mixer;
         private bool _resultsShown;
         private bool _pauseOverlayShown;
         private bool _gameplayWasPlayingOnPause;
@@ -81,6 +82,12 @@ namespace Unitas.Samples.MarbleRush
             if (_menuAudioSource != null && _menuChimeClip != null)
             {
                 _menuAudioSource.clip = _menuChimeClip;
+            }
+            _mixer = MarbleRushMixer.Load();
+            if (_menuAudioSource != null)
+            {
+                bool routed = _mixer.RouteToMenuGroup(_menuAudioSource);
+                Debug.Log($"Mixer menu group routed={routed}");
             }
         }
 
@@ -219,6 +226,7 @@ namespace Unitas.Samples.MarbleRush
         private void SilenceGameplayAudioAndPlayMenuChime()
         {
             _gameplayWasPlayingOnPause = false;
+            _mixer?.Pause();
             if (_gameplayAudioSource != null)
             {
                 _gameplayWasPlayingOnPause = _gameplayAudioSource.state == AudioSourceState.Playing;
@@ -230,6 +238,7 @@ namespace Unitas.Samples.MarbleRush
 
         private void RestoreGameplayAudio()
         {
+            _mixer?.Resume();
             if (_gameplayAudioSource == null)
             {
                 return;

@@ -44,8 +44,12 @@ CONTROL_STATE_FIELDS = ("frames", "script_host")
 CANVAS_TEXT_SEPARATOR = " | "
 GAME_SCORE_PATTERN = re.compile(r"Pickup collected score (\d+)")
 GAME_CHIME_PATTERN = re.compile(r"collect chime played pickup_frame=(\d+)")
-ACTUAL_CAPTURE_PATH = REPO_ROOT / "target" / "device-lane" / "actual_gpu_frame.bmp"
-DEVICE_AUDIO_WAV = REPO_ROOT / "target" / "device-lane" / "device_audio.wav"
+LANE_DIR = REPO_ROOT / "target" / "device-lane"
+REPORT_PATH = LANE_DIR / "report.json"
+REPORT_FIELDS: tuple[str, ...] = ("lane", "ok", "checks", "reason")
+CHECK_FIELDS: tuple[str, ...] = ("name", "ok", "value", "threshold", "detail")
+ACTUAL_CAPTURE_PATH = LANE_DIR / "actual_gpu_frame.bmp"
+DEVICE_AUDIO_WAV = LANE_DIR / "device_audio.wav"
 PCM_SAMPLE_WIDTH_BYTES = 2
 GAME_FRAME_RATE = 60
 CHIME_FREQUENCY_HZ = 875.0
@@ -103,6 +107,42 @@ def help_text() -> str:
 
 def metadata_text() -> str:
     return "\n".join(f"{key}: {value}" for key, value in LANE_METADATA)
+
+
+def check_line(
+    name: str,
+    *,
+    ok: bool,
+    value: float | str | None = None,
+    threshold: float | None = None,
+    detail: str = "",
+) -> dict[str, object]:
+    return {
+        "name": name,
+        "ok": ok,
+        "value": value,
+        "threshold": threshold,
+        "detail": detail,
+    }
+
+
+def build_report(
+    checks: list[dict[str, object]],
+    reason: str,
+    *,
+    ok: bool,
+) -> dict[str, object]:
+    return {
+        "lane": "verify-device",
+        "ok": ok,
+        "checks": checks,
+        "reason": reason,
+    }
+
+
+def write_report(report: dict[str, object]) -> None:
+    REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    REPORT_PATH.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 
 def parse_bmp_rgb(data: bytes) -> tuple[int, int, list[tuple[int, int, int]]]:
@@ -646,24 +686,88 @@ def device_lane_failure(
     output: str,
     fps_reason: str | None,
     budget_seconds: float,
-) -> tuple[str, str | None, str]:
+) -> tuple[str, str | None, str, list[dict[str, object]]]:
     lines = output.splitlines()
-    reason = device_failure_reason(report) or game_progress_reason(lines)
+    checks: list[dict[str, object]] = []
+    contract_reason = device_failure_reason(report)
+    progress_reason = game_progress_reason(lines)
+    frames = device_frames(report)
+    contract_detail = contract_reason or ""
+    if not contract_detail and frames is not None:
+        contract_detail = f"the window presented {frames} frames"
+    checks.append(
+        check_line(
+            "device-contract",
+            ok=contract_reason is None,
+            value=frames,
+            detail=contract_detail,
+        )
+    )
+    score = game_score(lines)
+    progress_detail = progress_reason or ""
+    if not progress_detail and score is not None:
+        progress_detail = f"the sample game reports a score of {score}"
+    checks.append(
+        check_line(
+            "game-progress",
+            ok=progress_reason is None,
+            value=score,
+            threshold=1,
+            detail=progress_detail,
+        )
+    )
+    reason = contract_reason or progress_reason
     stage = "device-verify"
     if reason is None:
         reason = fps_reason
+    fps = parse_sustained_fps(output)
+    fps_detail = fps_reason or ""
+    if not fps_detail and fps is not None:
+        fps_detail = (
+            f"sustained {fps:.1f} FPS against the interactive floor {MIN_SUSTAINED_FPS:.1f}"
+        )
+    checks.append(
+        check_line(
+            "sustained-fps",
+            ok=fps_reason is None,
+            value=fps,
+            threshold=MIN_SUSTAINED_FPS,
+            detail=fps_detail,
+        )
+    )
     chime_reason: str | None = "the player's log output carries no collected pickup chime frame"
     chime_summary = ""
     chime_frames = pickup_frames(lines)
     if chime_frames:
         chime_reason, chime_summary = chime_capture_reason(DEVICE_AUDIO_WAV, chime_frames[0])
+    checks.append(
+        check_line(
+            "device-audio",
+            ok=chime_reason is None,
+            value=chime_summary or None,
+            detail=chime_reason or "",
+        )
+    )
     if reason is None:
         stage = "device-audio"
         reason = chime_reason
     if reason is None:
+        control_reason = control_stdio_check(budget_seconds)
+        checks.append(
+            check_line("control-stdio", ok=control_reason is None, detail=control_reason or "")
+        )
         stage = "control-stdio"
-        reason = control_stdio_check(budget_seconds)
-    return stage, reason, chime_summary
+        reason = control_reason
+    return stage, reason, chime_summary, checks
+
+
+def device_frames(report: dict[str, str] | None) -> int | None:
+    if report is None:
+        return None
+    frames = report.get("frames_presented")
+    if frames is None:
+        return None
+    return int(frames)
 
 
 def web_target_installed(rustup: str) -> bool:
@@ -741,21 +845,48 @@ def run_device_lane(
     budget_seconds: float = DEFAULT_BUDGET_SECONDS,
 ) -> int:
     sys.stdout.write(metadata_text() + "\n")
+    checks: list[dict[str, object]] = []
     rc = run_build_gates()
+    checks.append(
+        check_line(
+            "build-gates",
+            ok=rc == 0,
+            detail="" if rc == 0 else f"the build gates exited {rc}",
+        )
+    )
     if rc != 0:
+        write_report(build_report(checks, f"the build gates exited {rc}", ok=False))
         return rc
 
     rc, actual = prepare_actual_capture(actual_capture, budget_seconds)
+    checks.append(
+        check_line(
+            "capture-gpu-frame",
+            ok=rc == 0,
+            detail="" if rc == 0 else f"the GPU frame capture exited {rc}",
+        )
+    )
     if rc != 0:
+        write_report(build_report(checks, f"the GPU frame capture exited {rc}", ok=False))
         return rc
 
-    ok, _mean, _max, summary = compare_bmp_files(
+    ok, mean, _max, summary = compare_bmp_files(
         actual,
         DEFAULT_REFERENCE_BMP,
         DEFAULT_TOLERANCE,
     )
+    checks.append(
+        check_line(
+            "reference-compare",
+            ok=ok,
+            value=mean,
+            threshold=DEFAULT_TOLERANCE,
+            detail=summary,
+        )
+    )
     if not ok:
         sys.stderr.write(f"FAIL verify-device (reference-compare): {summary} ({POLICY_CITATION})\n")
+        write_report(build_report(checks, summary, ok=False))
         return 1
     sys.stdout.write(f"OK verify-device reference-compare: {summary}\n")
 
@@ -770,13 +901,25 @@ def run_device_lane(
         ),
         budget_seconds,
     )
+    checks.append(
+        check_line(
+            "device-verify",
+            ok=rc == 0,
+            detail="" if rc == 0 else f"the device verification step exited {rc}",
+        )
+    )
     if rc != 0:
+        write_report(build_report(checks, f"the device verification step exited {rc}", ok=False))
         return rc
     report = parse_device_report(output)
     sustained_fps_text, fps_reason = sustained_fps_measurement(output)
-    stage, reason, chime_summary = device_lane_failure(report, output, fps_reason, budget_seconds)
+    stage, reason, chime_summary, stage_checks = device_lane_failure(
+        report, output, fps_reason, budget_seconds
+    )
+    checks.extend(stage_checks)
     if reason is not None:
         sys.stderr.write(f"FAIL verify-device ({stage}): {reason} ({POLICY_CITATION})\n")
+        write_report(build_report(checks, reason, ok=False))
         return 1
     canvas_summary = ""
     if report is not None:
@@ -797,8 +940,16 @@ def run_device_lane(
     )
 
     rc = run_package_device_gates(budget_seconds)
+    checks.append(
+        check_line(
+            "package-device-gates",
+            ok=rc == 0,
+            detail="" if rc == 0 else f"the device package gates exited {rc}",
+        )
+    )
     if rc == 0:
         sys.stdout.write("OK verify-device\n")
+    write_report(build_report(checks, "", ok=rc == 0))
     return rc
 
 

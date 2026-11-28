@@ -1171,6 +1171,231 @@ pub extern "C" fn unitas_runtime_audio_source_config(
 }
 }
 
+fn read_utf8_argument(state: &RuntimeState, ptr: *const u8, len: usize) -> Option<String> {
+    if len == 0 {
+        return Some(String::new());
+    }
+    if ptr.is_null() {
+        return None;
+    }
+    let address = ptr as usize;
+    let buffer_start = state.path_buffer.as_ptr() as usize;
+    let buffer_end = buffer_start + state.path_buffer.len();
+    if address >= buffer_start
+        && address
+            .checked_add(len)
+            .is_some_and(|limit| limit <= buffer_end)
+    {
+        let offset = address - buffer_start;
+        let text = std::str::from_utf8(&state.path_buffer[offset..offset + len]).ok()?;
+        return Some(text.trim_end_matches('\0').to_string());
+    }
+    // SAFETY: the export contract makes the caller pass a pointer to `len` readable bytes
+    // it owns for the duration of the call; the bytes are copied into an owned string and
+    // the pointer is not retained.
+    let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+    let text = std::str::from_utf8(bytes).ok()?;
+    Some(text.trim_end_matches('\0').to_string())
+}
+
+fn write_float_output(out: *mut f32, value: f32) -> bool {
+    if out.is_null() {
+        return false;
+    }
+    // SAFETY: the export contract makes the caller pass a pointer to a writable f32 it
+    // owns; the value is written once and the pointer is not retained.
+    unsafe { out.write(value) };
+    true
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_audio_mixer_load(
+    handle: u64,
+    path_ptr: *const u8,
+    path_len: usize,
+) -> i32 {
+    match with_runtime_state(handle, |state| {
+        let Some(path_text) = read_utf8_argument(state, path_ptr, path_len) else {
+            state.set_error("invalid mixer asset path");
+            return -2;
+        };
+        if path_text.is_empty() {
+            state.set_error("mixer asset path is empty");
+            return -2;
+        }
+        match state.runtime.load_mixer_asset(Path::new(&path_text)) {
+            Ok(()) => {
+                state.clear_error();
+                0
+            }
+            Err(message) => {
+                state.set_error(&message);
+                -4
+            }
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+ffi_export! {
+pub extern "C" fn unitas_runtime_audio_mixer_transition_to_snapshot(
+    handle: u64,
+    name_ptr: *const u8,
+    name_len: usize,
+    seconds: f32,
+) -> i32 {
+    if !seconds.is_finite() {
+        return -2;
+    }
+    match with_runtime_state(handle, |state| {
+        let Some(name) = read_utf8_argument(state, name_ptr, name_len) else {
+            state.set_error("invalid mixer snapshot name");
+            return -2;
+        };
+        if name.is_empty() {
+            state.set_error("mixer snapshot name is empty");
+            return -2;
+        }
+        match state.runtime.transition_mixer_snapshot(&name, seconds) {
+            Ok(()) => {
+                state.clear_error();
+                0
+            }
+            Err(message) => {
+                state.set_error(&message);
+                -4
+            }
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+ffi_export! {
+pub extern "C" fn unitas_runtime_audio_mixer_set_float(
+    handle: u64,
+    name_ptr: *const u8,
+    name_len: usize,
+    value: f32,
+) -> i32 {
+    if !value.is_finite() {
+        return -2;
+    }
+    match with_runtime_state(handle, |state| {
+        let Some(name) = read_utf8_argument(state, name_ptr, name_len) else {
+            state.set_error("invalid mixer parameter name");
+            return -2;
+        };
+        if name.is_empty() {
+            state.set_error("mixer parameter name is empty");
+            return -2;
+        }
+        match state.runtime.audio_mut().mixer_mut().set_float(&name, value) {
+            Ok(()) => {
+                state.runtime.record_mixer_event(format!(
+                    "[audio-mixer] parameter={name} value={value}"
+                ));
+                state.clear_error();
+                0
+            }
+            Err(error) => {
+                state.set_error(&error.to_string());
+                -4
+            }
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+ffi_export! {
+pub extern "C" fn unitas_runtime_audio_mixer_get_float(
+    handle: u64,
+    name_ptr: *const u8,
+    name_len: usize,
+    out_value: *mut f32,
+) -> i32 {
+    match with_runtime_state(handle, |state| {
+        let Some(name) = read_utf8_argument(state, name_ptr, name_len) else {
+            state.set_error("invalid mixer parameter name");
+            return -2;
+        };
+        if name.is_empty() {
+            state.set_error("mixer parameter name is empty");
+            return -2;
+        }
+        let Some(value) = state.runtime.audio().mixer().get_float(&name) else {
+            state.set_error("mixer parameter not found");
+            return -4;
+        };
+        if !write_float_output(out_value, value) {
+            state.set_error("mixer parameter output pointer is null");
+            return -2;
+        }
+        state.clear_error();
+        0
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+ffi_export! {
+pub extern "C" fn unitas_runtime_audio_set_output_group(
+    handle: u64,
+    entity: u64,
+    group_path_ptr: *const u8,
+    group_path_len: usize,
+) -> i32 {
+    if entity == 0 {
+        return -2;
+    }
+    match with_runtime_state(handle, |state| {
+        let Some(group_path) = read_utf8_argument(state, group_path_ptr, group_path_len) else {
+            state.set_error("invalid mixer group path");
+            return -2;
+        };
+        if group_path.is_empty() {
+            state.set_error("mixer group path is empty");
+            return -2;
+        }
+        let group = mixer_group_name(&group_path);
+        match state
+            .runtime
+            .audio_mut()
+            .mixer_mut()
+            .route(entity, &group)
+        {
+            Ok(()) => {
+                state.runtime.record_mixer_event(format!(
+                    "[audio-mixer] entity={entity} group={group}"
+                ));
+                state.clear_error();
+                0
+            }
+            Err(error) => {
+                state.set_error(&error.to_string());
+                -4
+            }
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+fn mixer_group_name(group_path: &str) -> String {
+    group_path
+        .rsplit('/')
+        .find(|segment| !segment.is_empty())
+        .unwrap_or(group_path)
+        .to_string()
+}
+
 fn apply_scene_filters(state: &mut RuntimeState, entity: EntityId) {
     let filters: Vec<AudioFilterComponent> = state
         .runtime
@@ -1256,5 +1481,121 @@ mod tests {
         assert_eq!(unitas_runtime_audio_reverb_room_size(handle), -1.0);
         assert_eq!(unitas_runtime_audio_destroy(handle, entity), 0);
         assert_eq!(unitas_runtime_destroy(handle), 0);
+    }
+    #[test]
+    fn mixer_asset_loads_and_a_snapshot_transition_lowers_the_mix_level() -> Result<(), Box<dyn std::error::Error>> {
+        let handle = unitas_runtime_new();
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../unitas-asset/tests/fixtures/Main.mixer");
+        let bytes = std::fs::read(&fixture)?;
+        assert_eq!(
+            unitas_runtime_audio_mixer_load(handle, bytes.as_ptr(), bytes.len()),
+            0
+        );
+        let snapshot = b"Paused";
+        assert_eq!(
+            unitas_runtime_audio_mixer_transition_to_snapshot(
+                handle,
+                snapshot.as_ptr(),
+                snapshot.len(),
+                0.3
+            ),
+            0
+        );
+        let entity = unitas_runtime_audio_create(handle, 1);
+        let clip = unitas_runtime_audio_register_clip_samples(handle, 1, 44100, 1024, 0);
+        assert_eq!(unitas_runtime_audio_set_clip(handle, entity, clip), 0);
+        assert_eq!(unitas_runtime_audio_set_loop(handle, entity, 1), 0);
+        let group = b"Music";
+        assert_eq!(
+            unitas_runtime_audio_set_output_group(handle, entity, group.as_ptr(), group.len()),
+            0
+        );
+        assert_eq!(unitas_runtime_audio_play(handle, entity, 0), 0);
+        let before = mix_peak(handle)?;
+        let during = mix_peak(handle)?;
+        let after = with_runtime_state(handle, |state| {
+            state.runtime.audio_mut().mix(44100);
+            state.runtime.audio_mut().mix(256)
+        })
+        .map_err(runtime_error)?
+        .iter()
+        .fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+        let routed = with_runtime_state(handle, |state| {
+            state.runtime.audio().mixer().route_of(entity)
+        })
+        .map_err(runtime_error)?;
+        assert_eq!(routed, Some("Music"));
+        assert!(
+            after < before * 0.9,
+            "snapshot transition must lower the captured mix level: before {before} after {after}"
+        );
+        assert!(during <= before + f32::EPSILON);
+        let diagnostics = with_runtime_state(handle, |state| {
+            state.runtime.mixer_diagnostics().to_vec()
+        })
+        .map_err(runtime_error)?;
+        assert!(
+            diagnostics.iter().any(|line| {
+                line.contains("snapshot=Paused")
+                    && line.contains("transition=0.3s")
+                    && line.contains("group=Music")
+                    && line.contains("lowpass=800")
+            }),
+            "mixer diagnostics must record the transition: {diagnostics:?}"
+        );
+        assert_eq!(unitas_runtime_destroy(handle), 0);
+        Ok(())
+    }
+    #[test]
+    fn mixer_abi_reports_invalid_arguments_and_unknown_names() -> Result<(), Box<dyn std::error::Error>> {
+        let handle = unitas_runtime_new();
+        assert_eq!(unitas_runtime_audio_mixer_load(handle, std::ptr::null(), 0), -2);
+        let empty = b"";
+        assert_eq!(
+            unitas_runtime_audio_mixer_transition_to_snapshot(
+                handle,
+                empty.as_ptr(),
+                empty.len(),
+                f32::NAN
+            ),
+            -2
+        );
+        let unknown = b"Missing";
+        assert_eq!(
+            unitas_runtime_audio_mixer_transition_to_snapshot(
+                handle,
+                unknown.as_ptr(),
+                unknown.len(),
+                0.1
+            ),
+            -4
+        );
+        assert_eq!(
+            unitas_runtime_audio_mixer_set_float(handle, unknown.as_ptr(), unknown.len(), 0.5),
+            -4
+        );
+        let mut value = 0.0f32;
+        assert_eq!(
+            unitas_runtime_audio_mixer_get_float(
+                handle,
+                unknown.as_ptr(),
+                unknown.len(),
+                &mut value as *mut f32
+            ),
+            -4
+        );
+        assert_eq!(unitas_runtime_destroy(handle), 0);
+        Ok(())
+    }
+    fn runtime_error(code: i32) -> Box<dyn std::error::Error> {
+        Box::new(std::io::Error::other(format!("runtime state error {code}")))
+    }
+    fn mix_peak(handle: u64) -> Result<f32, Box<dyn std::error::Error>> {
+        let samples = with_runtime_state(handle, |state| state.runtime.audio_mut().mix(256))
+            .map_err(runtime_error)?;
+        Ok(samples
+            .iter()
+            .fold(0.0f32, |peak, sample| peak.max(sample.abs())))
     }
 }

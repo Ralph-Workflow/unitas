@@ -25,8 +25,13 @@ namespace Unitas.Samples.Platformer2D
         [SerializeField]
         private float jumpVelocity = JumpVelocity;
 
+        private const string FootstepObjectName = "Footstep";
+        private const string EmberChimeObjectName = "EmberChime";
+
         private Rigidbody2D? _body;
         private Animator? _animator;
+        private AudioSource? _footstepSource;
+        private AudioSource? _emberChimeSource;
         private Vector2 _respawnPosition;
         private float _coyoteTimer;
         private float _jumpBufferTimer;
@@ -44,6 +49,8 @@ namespace Unitas.Samples.Platformer2D
         {
             _body = GetComponent<Rigidbody2D>();
             _animator = GetComponent<Animator>();
+            _footstepSource = GameObject.Find(FootstepObjectName)?.GetComponent<AudioSource>();
+            _emberChimeSource = GameObject.Find(EmberChimeObjectName)?.GetComponent<AudioSource>();
             Vector3 initial = transform.position;
             _respawnPosition = new Vector2(initial.x, initial.y);
             Debug.Log("Wick lantern ready");
@@ -152,6 +159,17 @@ namespace Unitas.Samples.Platformer2D
         private void OnFootstep()
         {
             Debug.Log("Wick footstep");
+            PlayOneShot(_footstepSource);
+        }
+
+        private static void PlayOneShot(AudioSource? source)
+        {
+            AudioClip? clip = source?.clip;
+            if (source == null || clip == null)
+            {
+                return;
+            }
+            source.PlayOneShot(clip);
         }
 
         private float ComputeVerticalVelocity(float currentVy)
@@ -256,6 +274,7 @@ namespace Unitas.Samples.Platformer2D
                 : 1;
             _chainTimer = ChainWindowSeconds;
             _glowScore += BaseEmberPoints * _chainMultiplier;
+            PlayOneShot(_emberChimeSource);
             Debug.Log($"Ember collected: {_embersCollected} glow {_glowScore} chain x{_chainMultiplier}");
         }
 

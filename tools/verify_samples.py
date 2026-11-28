@@ -39,6 +39,8 @@ EDITOR_SCENARIOS = (
     "../../2d-platformer/Scenarios/animator_smoke.json",
     "../../2d-platformer/Scenarios/movement_smoke.json",
     "../../2d-platformer/Scenarios/one_way_platform.json",
+    "../../2d-platformer/Scenarios/pause_snapshot.json",
+    "audio_mixer_pause.json",
     "physics_queries.scenario.json",
     "../../2d-platformer/Scenarios/sim_queries.scenario.json",
     "../../roll-a-ball-urp/Scenarios/s1_open_and_inspect.scenario.json",
@@ -150,6 +152,18 @@ SCENARIOS: tuple[tuple[str, str, tuple[str, ...], bool], ...] = (
     (
         "rootway_render",
         "../../2d-platformer/Scenarios/rootway_render.json",
+        ("--repeat", "2"),
+        False,
+    ),
+    (
+        "pause_snapshot",
+        "../../2d-platformer/Scenarios/pause_snapshot.json",
+        ("--repeat", "2"),
+        False,
+    ),
+    (
+        "audio_mixer_pause",
+        "audio_mixer_pause.json",
         ("--repeat", "2"),
         False,
     ),

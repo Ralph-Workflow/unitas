@@ -26,6 +26,9 @@ CPU_TIME_EPSILON = 0.01
 ADJUSTED_ELAPSED_SECONDS = 100.0
 ADJUSTED_SHARE = 0.65
 ADJUSTED_RESULT_SECONDS = 35.0
+SERIALIZED_EARLIEST_END_INDEX = 2
+MEASURED_VALUE = 1.0
+MEASURED_CEILING = 8.4
 
 
 def test_repository_gates_report_no_findings() -> None:
@@ -89,7 +92,7 @@ def test_rust_test_binaries_of_one_package_are_not_serialized(tmp_path: Path) ->
     script.write_text(
         "#!/bin/sh\n"
         f"printf 'S' >> '{order}'\n"
-        f"touch '{active}/$$'\n"
+        f'touch "{active}/$$"\n'
         "attempt=0\n"
         "while [ $attempt -lt 10 ]; do\n"
         f"  set -- '{active}'/*\n"
@@ -97,8 +100,7 @@ def test_rust_test_binaries_of_one_package_are_not_serialized(tmp_path: Path) ->
         "  sleep 1\n"
         "  attempt=$((attempt+1))\n"
         "done\n"
-        f"printf 'E' >> '{order}'\n"
-        f"rm -f '{active}/$$'\n",
+        f"printf 'E' >> '{order}'\n",
         encoding="utf-8",
     )
     script.chmod(0o755)
@@ -108,7 +110,7 @@ def test_rust_test_binaries_of_one_package_are_not_serialized(tmp_path: Path) ->
     observed = order.read_text(encoding="utf-8")
     assert observed.count("S") == count
     assert observed.count("E") == count
-    assert "SS" in observed
+    assert observed.index("E") >= SERIALIZED_EARLIEST_END_INDEX
 
 
 def test_placeholder_tokens_are_detected() -> None:
@@ -1776,6 +1778,69 @@ def test_verify_perf_entry_point_passes_and_fails(tmp_path: Path) -> None:
     stderr = io.StringIO()
     with contextlib.redirect_stderr(stderr):
         assert verify_perf.main(["verify_perf.py", "--bad"]) == _BAD_CLI_EXIT_CODE
+
+
+def run_fake_perf_lane(
+    tmp_path: Path,
+    measurement: tuple[tuple[float, float] | None, str],
+) -> tuple[int, Path]:
+    report_path = tmp_path / "perf-lane" / "report.json"
+    with (
+        mock.patch.object(verify_perf, "REPORT_PATH", report_path),
+        mock.patch.object(verify_perf, "run_step", return_value=0),
+        mock.patch.object(verify_perf, "stage_device_player", return_value=True),
+        mock.patch.object(verify_perf, "run_measurement", return_value=measurement),
+        contextlib.redirect_stdout(io.StringIO()),
+    ):
+        exit_code = verify_perf.main(["verify_perf.py"])
+    return exit_code, report_path
+
+
+def test_the_perf_lane_writes_a_report_with_a_line_for_every_measurement(tmp_path: Path) -> None:
+    exit_code, report_path = run_fake_perf_lane(tmp_path, ((MEASURED_VALUE, MEASURED_CEILING), ""))
+    assert exit_code == 0
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert list(report) == list(verify_perf.REPORT_FIELDS)
+    assert report["lane"] == "verify-perf"
+    assert report["ok"] is True
+    assert report["reason"] == ""
+    checks = report["checks"]
+    for check in checks:
+        assert list(check) == list(verify_perf.CHECK_FIELDS)
+        assert check["ok"] is True
+    names = [check["name"] for check in checks]
+    for name, _command in verify_perf.MEASUREMENTS:
+        assert name in names
+    measured = {check["name"]: check for check in checks}
+    assert measured["import_throughput"]["value"] == MEASURED_VALUE
+    assert measured["import_throughput"]["threshold"] == MEASURED_CEILING
+
+
+def test_a_failing_perf_measurement_leaves_a_report_listing_the_failing_check(
+    tmp_path: Path,
+) -> None:
+    reason = "the test printed no parseable measurement line"
+    exit_code, report_path = run_fake_perf_lane(tmp_path, (None, reason))
+    assert exit_code == 1
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["ok"] is False
+    assert report["reason"]
+    failing = [check["name"] for check in report["checks"] if check["ok"] is False]
+    assert failing == [name for name, _command in verify_perf.MEASUREMENTS]
+
+
+def test_a_perf_lane_that_stops_at_a_build_failure_still_leaves_a_report(tmp_path: Path) -> None:
+    report_path = tmp_path / "perf-lane" / "report.json"
+    with (
+        mock.patch.object(verify_perf, "REPORT_PATH", report_path),
+        mock.patch.object(verify_perf, "run_step", return_value=1),
+        contextlib.redirect_stdout(io.StringIO()),
+    ):
+        assert verify_perf.main(["verify_perf.py"]) == 1
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["ok"] is False
+    assert [check["name"] for check in report["checks"]] == ["runtime-build"]
+    assert report["checks"][0]["ok"] is False
 
 
 def test_verify_samples_entry_point_passes_and_fails(tmp_path: Path) -> None:

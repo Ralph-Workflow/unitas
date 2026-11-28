@@ -1,0 +1,75 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!241 &24100000
+AudioMixerController:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: Main
+  m_OutputGroup: {fileID: 24300000}
+  m_MasterGroup: {fileID: 24300000}
+  m_Snapshots:
+  - {fileID: 24400000}
+  - {fileID: 24400001}
+  m_ExposedParameters:
+  - name: MusicVolume
+    group: Music
+    parameter: Volume
+    value: 0.8
+  - name: MusicPitch
+    group: Music
+    parameter: Pitch
+    value: 1
+  - name: MusicLowpass
+    group: Music
+    parameter: LowpassCutoff
+    value: {float: 22000}
+--- !u!243 &24300000
+AudioMixerGroupController:
+  m_Name: Master
+  m_ParentGroup: {fileID: 0}
+  m_Volume: 1
+  m_Pitch: 1
+--- !u!243 &24300001
+AudioMixerGroupController:
+  m_Name: Music
+  m_ParentGroup: {fileID: 24300000}
+  m_Volume: 0.8
+  m_Pitch: 1
+  m_Lowpass: 22000
+--- !u!243 &24300002
+AudioMixerGroupController:
+  m_Name: Effects
+  m_ParentGroup: {fileID: 24300000}
+  m_Volume: 1
+  m_Pitch: 1
+--- !u!243 &24300003
+AudioMixerGroupController:
+  m_Name: UI
+  m_ParentGroup: {fileID: 24300000}
+  m_Volume: 1
+  m_Pitch: 1
+--- !u!244 &24400000
+AudioMixerSnapshotController:
+  m_Name: Play
+  m_TransitionSeconds: 0.3
+  m_GroupOverrides:
+  - m_Group: Music
+    m_Volume: 0.8
+  - m_Group: Effects
+    m_Volume: 1
+  - m_Group: UI
+    m_Volume: 1
+--- !u!244 &24400001
+AudioMixerSnapshotController:
+  m_Name: Paused
+  m_TransitionSeconds: 0.3
+  m_GroupOverrides:
+  - m_Group: Music
+    m_Volume: 0.35
+    m_Lowpass: 800
+  - m_Group: Effects
+    m_Volume: 1
+  - m_Group: UI
+    m_Volume: 1
