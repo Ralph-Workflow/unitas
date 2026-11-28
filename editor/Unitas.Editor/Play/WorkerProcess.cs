@@ -41,8 +41,11 @@ namespace Unitas.Editor.Mcp
 
         // A worker command that does not answer in this window means the
         // worker is wedged; the session ends with a report instead of the
-        // editor waiting on a line that never comes.
-        public static readonly TimeSpan DefaultCommandTimeout = TimeSpan.FromSeconds(30);
+        // editor waiting on a line that never comes. The window must clear a
+        // healthy worker on a saturated host: the verify gate runs every test
+        // shard at once, so a starved worker can need far longer than a quiet
+        // machine's answer time before its first line arrives.
+        public static readonly TimeSpan DefaultCommandTimeout = TimeSpan.FromSeconds(120);
 
         private readonly Process process;
         private readonly TimeSpan commandTimeout;

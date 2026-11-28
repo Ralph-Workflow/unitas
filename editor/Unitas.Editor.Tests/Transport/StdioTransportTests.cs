@@ -27,7 +27,9 @@ namespace Unitas.Editor.Tests
         // requests travel over. Starting the live play worker loads the whole
         // sample bundle, so the request window has to cover a worker start on a
         // machine that also runs the other verification gates.
-        private const int RequestWindowSeconds = 60;
+        // Longer than the worker's own command timeout so the worker's report,
+        // not an anonymous cancellation, names a worker that stops answering.
+        private const int RequestWindowSeconds = 150;
 
         private static CancellationToken RequestWindow(CancellationTokenSource session)
         {

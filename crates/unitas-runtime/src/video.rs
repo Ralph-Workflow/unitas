@@ -81,6 +81,7 @@ impl fmt::Display for VideoDecodeError {
 impl std::error::Error for VideoDecodeError {}
 
 /// Decoded video frames with their dimensions and the optional decoded audio track.
+#[cfg(not(target_arch = "wasm32"))]
 type DecodedVideoFrames = (Vec<Vec<u8>>, u32, u32, Option<DecodedAudioTrack>);
 
 /// Decoded PCM audio track extracted from a video container.
