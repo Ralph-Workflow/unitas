@@ -1,0 +1,14 @@
+# Governed by docs/ralph-workflow-policy/linting-policy.md and docs/ralph-workflow-policy/typechecking-policy.md
+[package]
+name = "unitas-web-module"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["staticlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+unitas-runtime = { path = "../unitas-runtime", default-features = false }

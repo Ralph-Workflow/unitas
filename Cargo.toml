@@ -14,6 +14,7 @@ members = [
     "crates/unitas-physics",
     "crates/unitas-render",
     "crates/unitas-runtime",
+    "crates/unitas-web-module",
 ]
 
 [workspace.lints.rust]

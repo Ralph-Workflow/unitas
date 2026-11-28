@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <AssemblyName>Unitas.PlayerHost.Web.Tests</AssemblyName>
+    <RootNamespace>Unitas.PlayerHost.Web.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Unitas.PlayerHost.Web\SceneFacts.cs" Link="SceneFacts.cs" />
+  </ItemGroup>
+
+</Project>

@@ -2749,6 +2749,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "unitas-web-module"
+version = "0.1.0"
+dependencies = [
+ "unitas-runtime",
+]
+
+[[package]]
 name = "uuid"
 version = "1.29.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

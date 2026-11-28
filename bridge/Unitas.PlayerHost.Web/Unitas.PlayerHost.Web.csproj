@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Unitas.PlayerHost.Web</AssemblyName>
+    <RootNamespace>Unitas.PlayerHost.Web</RootNamespace>
+    <WasmBuildNative>true</WasmBuildNative>
+    <PublishTrimmed>false</PublishTrimmed>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <WasmMainJSPath>main.js</WasmMainJSPath>
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+    <UnitasRuntimeArchivePath Condition="'$(UnitasRuntimeArchivePath)' == ''">$(MSBuildThisFileDirectory)../../target/wasm32-unknown-unknown/debug/libunitas_web_module.a</UnitasRuntimeArchivePath>
+    <StagedRuntimeArchivePath>$(IntermediateOutputPath)unitas_runtime.a</StagedRuntimeArchivePath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <NativeFileReference Include="$(StagedRuntimeArchivePath)" />
+    <WasmExtraFilesToDeploy Include="main.js" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Unitas.Bridge\Unitas.Bridge.csproj" />
+    <ProjectReference Include="..\Unitas.PlayerHost\Unitas.PlayerHost.csproj" />
+  </ItemGroup>
+
+  <Target Name="StageUnitasRuntimeArchive" BeforeTargets="_PrepareForWasmBuildNative">
+    <Copy SourceFiles="$(UnitasRuntimeArchivePath)" DestinationFiles="$(StagedRuntimeArchivePath)" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

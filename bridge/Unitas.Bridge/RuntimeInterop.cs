@@ -7,6 +7,8 @@ namespace Unitas.Bridge
     {
         public const string LibraryName = "unitas_runtime";
 
+        public const string BrowserLibraryName = "unitas_runtime";
+
         public const int QueryRecordSize = 64;
         public const int QueryRecord2DSize = 32;
 
@@ -57,6 +59,13 @@ namespace Unitas.Bridge
                 {
                     if (libraryName == LibraryName)
                     {
+                        if (OperatingSystem.IsBrowser())
+                        {
+                            return NativeLibrary.TryLoad(BrowserLibraryName, out IntPtr browserHandle)
+                                ? browserHandle
+                                : IntPtr.Zero;
+                        }
+
                         string? envPath = Environment.GetEnvironmentVariable("UNITAS_RUNTIME_LIBRARY");
                         if (!string.IsNullOrEmpty(envPath) && NativeLibrary.TryLoad(envPath, out IntPtr handle))
                         {
