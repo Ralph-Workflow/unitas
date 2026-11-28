@@ -21,6 +21,7 @@ use unitas_render::{
     look_at,
 };
 
+use super::runtime_tilemap::RenderTilemap;
 use super::{LoadedScene, Runtime};
 use crate::animation::is_sprite_renderer_sprite_binding;
 use crate::canvas::UiDrawItem;
@@ -207,6 +208,7 @@ pub struct RenderWorld {
     renderers: HashMap<u64, RenderRenderer>,
     lights: HashMap<u64, RenderLight>,
     lights_2d: HashMap<u64, RenderLight2D>,
+    pub(crate) tilemaps: HashMap<u64, RenderTilemap>,
     ambient: [f32; 3],
     pub(crate) sprites: Vec<RenderSprite>,
     pub(crate) sprite_asset_paths: HashMap<String, PathBuf>,
@@ -228,6 +230,7 @@ impl Default for RenderWorld {
             renderers: HashMap::new(),
             lights: HashMap::new(),
             lights_2d: HashMap::new(),
+            tilemaps: HashMap::new(),
             ambient: [0.0; 3],
             sprites: Vec::new(),
             sprite_asset_paths: HashMap::new(),
@@ -242,7 +245,7 @@ impl Default for RenderWorld {
 }
 
 impl RenderWorld {
-    fn allocate(&mut self) -> u64 {
+    pub(crate) fn allocate(&mut self) -> u64 {
         self.next_handle = self.next_handle.saturating_add(1);
         self.next_handle
     }
@@ -1856,7 +1859,7 @@ fn sprite_border_from_meta(path: Option<&Path>) -> [f32; 4] {
     ]
 }
 
-fn load_texture_image(path: Option<&Path>) -> Option<Image> {
+pub(crate) fn load_texture_image(path: Option<&Path>) -> Option<Image> {
     let path = path?;
     let cooked = unitas_asset::texture::load_or_cook_texture(path)?;
     let mut image = image_from_cooked(&cooked);

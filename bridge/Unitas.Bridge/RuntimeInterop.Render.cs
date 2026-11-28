@@ -241,5 +241,251 @@ namespace Unitas.Bridge
                 unitas_runtime_render_light2d_set_enabled(runtime, lightHandle, enabled ? (byte)1 : (byte)0);
             }
         }
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_tilemap_create", CallingConvention = CallingConvention.Cdecl)]
+        public static extern ulong unitas_runtime_render_tilemap_create(ulong handle, ulong entity);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_tilemap_destroy", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_render_tilemap_destroy(ulong handle, ulong tilemap);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_tilemap_set_mode", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_render_tilemap_set_mode(ulong handle, ulong tilemap, uint mode);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_tilemap_set_sorting_layer", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_render_tilemap_set_sorting_layer(ulong handle, ulong tilemap, int sortingLayer);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_tilemap_set_sorting_order", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_render_tilemap_set_sorting_order(ulong handle, ulong tilemap, int sortingOrder);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_tilemap_get_tile", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_render_tilemap_get_tile(ulong handle, ulong tilemap, int x, int y, int z, IntPtr outTile);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_tilemap_set_tile", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_render_tilemap_set_tile(ulong handle, ulong tilemap, int x, int y, int z, ulong tile, ulong pathAddress, ulong pathLength);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_tilemap_remove_tile", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_render_tilemap_remove_tile(ulong handle, ulong tilemap, int x, int y, int z);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_tilemap_clear_tiles", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_render_tilemap_clear_tiles(ulong handle, ulong tilemap);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_tilemap_get_cell_bounds", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_render_tilemap_get_cell_bounds(ulong handle, ulong tilemap, IntPtr outBounds);
+
+        private static readonly RuntimeTilemapHost TilemapHostInstance = CreateTilemapHost();
+
+        private static RuntimeTilemapHost CreateTilemapHost()
+        {
+            RuntimeTilemapHost host = new RuntimeTilemapHost();
+            UnityEngine.Tilemaps.Tilemap.RegisterDefaultProviderFactory(
+                () => host.HasActiveRuntime ? host : null);
+            return host;
+        }
+
+        public static void AttachTilemapHost(ulong runtime)
+        {
+            TilemapHostInstance.Attach(runtime);
+        }
+
+        public static void DetachTilemapHost(ulong runtime)
+        {
+            TilemapHostInstance.Detach(runtime);
+        }
+
+        public static ulong ActiveTilemapRuntime => TilemapHostInstance.CurrentRuntime;
+
+        private sealed class RuntimeTilemapHost : UnityEngine.Tilemaps.ITilemapProvider
+        {
+            private const int CellBoundsInts = 6;
+
+            private readonly System.Collections.Generic.Dictionary<ulong, UnityEngine.Tilemaps.TileBase> _tiles =
+                new System.Collections.Generic.Dictionary<ulong, UnityEngine.Tilemaps.TileBase>();
+
+            private ulong _liveRuntime;
+
+            private ulong EffectiveRuntime => _liveRuntime != 0UL ? _liveRuntime : PlayerLoopRuntime;
+
+            internal ulong CurrentRuntime => EffectiveRuntime;
+
+            internal bool HasActiveRuntime => EffectiveRuntime != 0UL;
+
+            public void Attach(ulong runtime)
+            {
+                _liveRuntime = runtime;
+            }
+
+            public void Detach(ulong runtime)
+            {
+                if (_liveRuntime == runtime)
+                {
+                    _liveRuntime = 0UL;
+                }
+            }
+
+            public ulong CreateTilemap(ulong entityId)
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL)
+                {
+                    return 0UL;
+                }
+
+                return unitas_runtime_render_tilemap_create(runtime, entityId);
+            }
+
+            public void DestroyTilemap(ulong tilemapHandle)
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL || tilemapHandle == 0UL)
+                {
+                    return;
+                }
+
+                unitas_runtime_render_tilemap_destroy(runtime, tilemapHandle);
+            }
+
+            public void SetTilemapMode(ulong tilemapHandle, UnityEngine.Tilemaps.TilemapRenderer.Mode mode)
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL || tilemapHandle == 0UL)
+                {
+                    return;
+                }
+
+                unitas_runtime_render_tilemap_set_mode(runtime, tilemapHandle, (uint)mode);
+            }
+
+            public void SetTilemapSortingLayer(ulong tilemapHandle, int sortingLayerId)
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL || tilemapHandle == 0UL)
+                {
+                    return;
+                }
+
+                unitas_runtime_render_tilemap_set_sorting_layer(runtime, tilemapHandle, sortingLayerId);
+            }
+
+            public void SetTilemapSortingOrder(ulong tilemapHandle, int sortingOrder)
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL || tilemapHandle == 0UL)
+                {
+                    return;
+                }
+
+                unitas_runtime_render_tilemap_set_sorting_order(runtime, tilemapHandle, sortingOrder);
+            }
+
+            public UnityEngine.BoundsInt GetTilemapCellBounds(ulong tilemapHandle)
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL || tilemapHandle == 0UL)
+                {
+                    return default;
+                }
+
+                int[] values = new int[CellBoundsInts];
+                IntPtr buffer = AcquireBuffer(runtime, CellBoundsInts * sizeof(int));
+                if (unitas_runtime_render_tilemap_get_cell_bounds(runtime, tilemapHandle, buffer) != 0)
+                {
+                    return default;
+                }
+
+                Marshal.Copy(buffer, values, 0, CellBoundsInts);
+                return new UnityEngine.BoundsInt(
+                    new UnityEngine.Vector3Int(values[0], values[1], values[2]),
+                    new UnityEngine.Vector3Int(
+                        values[3] - values[0],
+                        values[4] - values[1],
+                        values[5] - values[2]));
+            }
+
+            public UnityEngine.Tilemaps.TileBase? GetTilemapTile(ulong tilemapHandle, UnityEngine.Vector3Int position)
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL || tilemapHandle == 0UL)
+                {
+                    return null;
+                }
+
+                IntPtr buffer = AcquireBuffer(runtime, sizeof(long));
+                if (unitas_runtime_render_tilemap_get_tile(runtime, tilemapHandle, position.x, position.y, position.z, buffer) != 0)
+                {
+                    return null;
+                }
+
+                long raw = Marshal.ReadInt64(buffer);
+                if (raw <= 0L)
+                {
+                    return null;
+                }
+
+                return _tiles.TryGetValue((ulong)raw, out UnityEngine.Tilemaps.TileBase? tile) ? tile : null;
+            }
+
+            public void SetTilemapTile(ulong tilemapHandle, UnityEngine.Vector3Int position, UnityEngine.Tilemaps.TileBase tile)
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL || tilemapHandle == 0UL)
+                {
+                    return;
+                }
+
+                ulong tileId = tile.TileId;
+                _tiles[tileId] = tile;
+                byte[] path = System.Text.Encoding.UTF8.GetBytes(ResolveSpritePath(tile));
+                IntPtr buffer = AcquireBuffer(runtime, path.Length);
+                Marshal.Copy(path, 0, buffer, path.Length);
+                unitas_runtime_render_tilemap_set_tile(
+                    runtime,
+                    tilemapHandle,
+                    position.x,
+                    position.y,
+                    position.z,
+                    tileId,
+                    (ulong)buffer,
+                    (ulong)path.Length);
+            }
+
+            public void RemoveTilemapTile(ulong tilemapHandle, UnityEngine.Vector3Int position)
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL || tilemapHandle == 0UL)
+                {
+                    return;
+                }
+
+                unitas_runtime_render_tilemap_remove_tile(runtime, tilemapHandle, position.x, position.y, position.z);
+            }
+
+            public void ClearTilemapTiles(ulong tilemapHandle)
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL || tilemapHandle == 0UL)
+                {
+                    return;
+                }
+
+                unitas_runtime_render_tilemap_clear_tiles(runtime, tilemapHandle);
+            }
+
+            private static string ResolveSpritePath(UnityEngine.Tilemaps.TileBase tile)
+            {
+                UnityEngine.Tilemaps.Tile? typed = tile as UnityEngine.Tilemaps.Tile;
+                return typed != null ? typed.sprite : string.Empty;
+            }
+
+            private static IntPtr AcquireBuffer(ulong runtime, int size)
+            {
+                IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(runtime, (ulong)Math.Max(size, 1));
+                if (buffer == IntPtr.Zero)
+                {
+                    throw new InvalidOperationException("Failed to allocate path buffer in native runtime.");
+                }
+
+                return buffer;
+            }
+        }
     }
 }

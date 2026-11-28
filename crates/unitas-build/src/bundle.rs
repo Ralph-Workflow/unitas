@@ -3,6 +3,8 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use crate::config::{BuildConfiguration, BuildMode, BuildValidationError};
 use crate::licensing;
@@ -38,6 +40,26 @@ pub const RUNTIME_LIBRARY_FILENAME: &str = "libunitas_runtime.dylib";
 pub const RUNTIME_LIBRARY_FILENAME: &str = "libunitas_runtime.so";
 
 pub use crate::sha256::content_hash_hex;
+
+const SCRIPT_COMPILE_LOCK_FILENAME: &str = ".compile.lock";
+const SCRIPT_COMPILE_LOCK_POLL: Duration = Duration::from_millis(20);
+const SCRIPT_COMPILE_LOCK_DEADLINE: Duration = Duration::from_secs(180);
+const SCRIPT_COMPILE_LOCK_STALE_AFTER: Duration = Duration::from_secs(180);
+
+static SCRIPT_COMPILE_COUNT: AtomicU64 = AtomicU64::new(0);
+
+/// The number of script compiles this process has started. A project that
+/// compiles its scripts once and reuses the published assemblies keeps the
+/// count at one per project.
+pub fn script_compile_count() -> u64 {
+    SCRIPT_COMPILE_COUNT.load(Ordering::Relaxed)
+}
+
+/// The cache entry the scripts of a project compile into.
+pub fn script_compile_cache_dir(project_root: &Path) -> Option<PathBuf> {
+    let workspace_root = licensing::workspace_root()?;
+    Some(script_cache_dir(&workspace_root, project_root, false))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BundleManifestEntry {
@@ -1017,7 +1039,7 @@ fn script_compile_cache_key(
 ) -> String {
     let mut parts: Vec<(String, Vec<u8>)> = Vec::new();
     collect_script_sources(&project_root.join("Assets"), "", &mut parts, 8);
-    collect_bridge_assemblies(&workspace_root.join("bridge"), &mut parts, 8);
+    collect_compile_inputs(&scripting_publish_dir(workspace_root), &mut parts);
     parts.push((
         String::from("script-debugging"),
         vec![u8::from(script_debugging)],
@@ -1065,36 +1087,10 @@ fn collect_script_sources(
     }
 }
 
-/// Collects the published bridge assemblies the compile reads. Only the
-/// `Release/net8.0` output folders carry them, and their identity (name, size
-/// and modification time) is enough to invalidate a stale cache.
-fn collect_bridge_assemblies(directory: &Path, out: &mut Vec<(String, Vec<u8>)>, depth: usize) {
-    if depth == 0 {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(directory) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-        let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-        if file_name == "net8.0" {
-            collect_published_assemblies(&path, out);
-            continue;
-        }
-        if file_name == "obj" || file_name == "ref" || file_name == "runtimes" {
-            continue;
-        }
-        collect_bridge_assemblies(&path, out, depth - 1);
-    }
-}
-
-fn collect_published_assemblies(directory: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+/// Collects the published bridge assemblies the compile reads. Their content
+/// hashes identify the compile, so a rebuild that produces the same assemblies
+/// keeps the cache and only changed assemblies invalidate it.
+fn collect_compile_inputs(directory: &Path, out: &mut Vec<(String, Vec<u8>)>) {
     let Ok(entries) = fs::read_dir(directory) else {
         return;
     };
@@ -1103,24 +1099,27 @@ fn collect_published_assemblies(directory: &Path, out: &mut Vec<(String, Vec<u8>
         if !path.is_file() || path.extension().is_none_or(|extension| extension != "dll") {
             continue;
         }
-        let Ok(metadata) = entry.metadata() else {
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        let modified = metadata
-            .modified()
-            .ok()
-            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|duration| duration.as_nanos())
-            .unwrap_or_default();
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default()
-            .to_string();
-        let mut identity = metadata.len().to_le_bytes().to_vec();
-        identity.extend_from_slice(&modified.to_le_bytes());
-        out.push((format!("bridge:{name}"), identity));
+        let Ok(content) = fs::read(&path) else {
+            continue;
+        };
+        out.push((
+            format!("compile-input:{name}"),
+            content_hash_hex(&content).into_bytes(),
+        ));
     }
+}
+
+/// The publish folder of the scripting assembly the compile runs from.
+fn scripting_publish_dir(workspace_root: &Path) -> PathBuf {
+    workspace_root
+        .join("bridge")
+        .join("Unitas.Scripting")
+        .join("bin")
+        .join("Release")
+        .join("net8.0")
 }
 
 /// The compile command line for a project's scripts. Script debugging adds
@@ -1153,19 +1152,18 @@ fn compile_project_scripts(
     let Some(workspace_root) = licensing::workspace_root() else {
         return Ok(false);
     };
-    let scripting_assembly = workspace_root
-        .join("bridge")
-        .join("Unitas.Scripting")
-        .join("bin")
-        .join("Release")
-        .join("net8.0")
-        .join("Unitas.Scripting.dll");
+    let scripting_assembly = scripting_publish_dir(&workspace_root).join("Unitas.Scripting.dll");
     if !scripting_assembly.is_file() {
         return Ok(false);
     }
     fs::create_dir_all(output_dir).map_err(|error| error.to_string())?;
     let cache_dir = script_cache_dir(&workspace_root, project_root, script_debugging);
     if publish_cached_assemblies(&cache_dir, output_dir)? {
+        return Ok(true);
+    }
+    let lock = ScriptCompileLock::acquire(&cache_dir)?;
+    if publish_cached_assemblies(&cache_dir, output_dir)? {
+        drop(lock);
         return Ok(true);
     }
     let staging_dir = std::env::temp_dir().join(format!(
@@ -1189,6 +1187,68 @@ fn compile_project_scripts(
     Ok(true)
 }
 
+/// Holds the script compile of a cache entry. The first process takes the
+/// lock and compiles; the concurrent ones wait for it and take the published
+/// assemblies instead of compiling the same scripts again.
+struct ScriptCompileLock {
+    path: Option<PathBuf>,
+}
+
+impl ScriptCompileLock {
+    fn acquire(cache_dir: &Path) -> Result<Self, String> {
+        let _ = fs::create_dir_all(cache_dir);
+        let lock_path = cache_dir.join(SCRIPT_COMPILE_LOCK_FILENAME);
+        let deadline = Instant::now() + SCRIPT_COMPILE_LOCK_DEADLINE;
+        loop {
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&lock_path)
+            {
+                Ok(_) => {
+                    return Ok(Self {
+                        path: Some(lock_path),
+                    })
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error.to_string()),
+            }
+            if cache_dir.join(".complete").is_file() {
+                return Ok(Self { path: None });
+            }
+            if script_compile_lock_is_stale(&lock_path) {
+                let _ = fs::remove_file(&lock_path);
+                continue;
+            }
+            if Instant::now() >= deadline {
+                return Ok(Self { path: None });
+            }
+            std::thread::sleep(SCRIPT_COMPILE_LOCK_POLL);
+        }
+    }
+}
+
+impl Drop for ScriptCompileLock {
+    fn drop(&mut self) {
+        if let Some(path) = self.path.take() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+fn script_compile_lock_is_stale(lock_path: &Path) -> bool {
+    let Ok(metadata) = fs::metadata(lock_path) else {
+        return false;
+    };
+    let Ok(modified) = metadata.modified() else {
+        return false;
+    };
+    let Ok(elapsed) = modified.elapsed() else {
+        return false;
+    };
+    elapsed > SCRIPT_COMPILE_LOCK_STALE_AFTER
+}
+
 fn script_cache_dir(workspace_root: &Path, project_root: &Path, script_debugging: bool) -> PathBuf {
     workspace_root
         .join("target")
@@ -1206,6 +1266,7 @@ fn run_script_compile(
     staging_dir: &Path,
     script_debugging: bool,
 ) -> Result<(), String> {
+    SCRIPT_COMPILE_COUNT.fetch_add(1, Ordering::Relaxed);
     let output = script_compile_command(
         scripting_assembly,
         project_root,

@@ -417,14 +417,17 @@ fn execute_shell_frames(
     let mut presenter =
         GpuFramePresenter::from_new_renderer().map_err(|err| ("render-init", err.to_string()))?;
     presenter.bind_scene(runtime);
-    let frames_rendered = if options.headless {
+    let (frames_rendered, last_frame) = if options.headless {
         run_headless_loop(runtime, &presenter, options, state)?
     } else {
-        run_windowed_loop(runtime, options, state)?
+        (run_windowed_loop(runtime, options, state)?, None)
     };
-    let final_image = presenter
-        .render_offscreen(runtime, options.width, options.height)
-        .map_err(|err| ("render-frame", err.to_string()))?;
+    let final_image = match last_frame {
+        Some(image) => image,
+        None => presenter
+            .render_offscreen(runtime, options.width, options.height)
+            .map_err(|err| ("render-frame", err.to_string()))?,
+    };
     let capture_path = write_capture_if_requested(&final_image, options.capture_out.as_deref())?;
     let non_bg = count_non_background_pixels(&final_image);
     let texts = collect_canvas_texts(runtime);
@@ -444,22 +447,25 @@ fn run_headless_loop(
     presenter: &GpuFramePresenter<'_>,
     options: &ShellOptions,
     state: &mut ShellLoopState,
-) -> Result<u64, (&'static str, String)> {
+) -> Result<(u64, Option<Image>), (&'static str, String)> {
     let total_frames = options
         .max_frames
         .unwrap_or(DEFAULT_HEADLESS_FRAMES)
         .max(state.pending_events.len() as u64)
         .max(1);
+    let mut last_frame: Option<Image> = None;
     for frame in 1..=total_frames {
         runtime
             .tick(1.0 / 60.0)
             .map_err(|err| ("runtime-tick", err.to_string()))?;
         dispatch_pending_events_for_frame(runtime, state, frame);
-        let _ = presenter
-            .render_offscreen(runtime, options.width, options.height)
-            .map_err(|err| ("render-frame", err.to_string()))?;
+        last_frame = Some(
+            presenter
+                .render_offscreen(runtime, options.width, options.height)
+                .map_err(|err| ("render-frame", err.to_string()))?,
+        );
     }
-    Ok(total_frames)
+    Ok((total_frames, last_frame))
 }
 
 fn run_windowed_loop(

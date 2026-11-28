@@ -152,6 +152,7 @@ namespace Unitas.Bridge.Tests
                 () => JointTests.Run(),
                 () => ScriptDomainReloadTests.Run(),
                 () => ProfilerTests.Run(),
+                () => TilemapTests.Run(),
             };
 
             int shard = 1;

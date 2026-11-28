@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use unitas_asset::scene::SpriteDrawMode;
 use unitas_render::Light2DKind;
@@ -1074,6 +1074,275 @@ pub extern "C" fn unitas_runtime_render_light2d_get_state(
             entry.inner_angle_deg,
             entry.outer_angle_deg,
             f32::from(u8::from(entry.enabled)),
+        ];
+        for (index, value) in values.iter().enumerate() {
+            let start = offset + index * 4;
+            state.path_buffer[start..start + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        state.clear_error();
+        0
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+const TILEMAP_BOUNDS_INTS: usize = 6;
+const TILEMAP_BOUNDS_BYTES: usize = TILEMAP_BOUNDS_INTS * 4;
+const TILEMAP_TILE_BYTES: usize = 8;
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_render_tilemap_create(handle: u64, entity: u64) -> u64 {
+    with_runtime_state(handle, |state| {
+        let entity_id = (entity != 0).then(|| EntityId::new(entity));
+        state.clear_error();
+        state.runtime.create_render_tilemap(entity_id)
+    })
+    .unwrap_or_default()
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_render_tilemap_destroy(handle: u64, tilemap: u64) -> i32 {
+    match with_runtime_state(handle, |state| {
+        if state.runtime.destroy_render_tilemap(tilemap) {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("-1 unknown handle: tilemap handle is not valid");
+            -1
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_render_tilemap_set_mode(
+    handle: u64,
+    tilemap: u64,
+    mode: u32,
+) -> i32 {
+    if mode > 1 {
+        return match with_runtime_state(handle, |state| {
+            state.set_error("-2 invalid argument: tilemap mode is out of range");
+            -2
+        }) {
+            Ok(code) => code,
+            Err(code) => code,
+        };
+    }
+    match with_runtime_state(handle, |state| {
+        if state.runtime.set_render_tilemap_mode(tilemap, mode) {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("-1 unknown handle: tilemap handle is not valid");
+            -1
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_render_tilemap_set_sorting_layer(
+    handle: u64,
+    tilemap: u64,
+    sorting_layer: i32,
+) -> i32 {
+    match with_runtime_state(handle, |state| {
+        if state
+            .runtime
+            .set_render_tilemap_sorting_layer(tilemap, sorting_layer)
+        {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("-1 unknown handle: tilemap handle is not valid");
+            -1
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_render_tilemap_set_sorting_order(
+    handle: u64,
+    tilemap: u64,
+    sorting_order: i32,
+) -> i32 {
+    match with_runtime_state(handle, |state| {
+        if state
+            .runtime
+            .set_render_tilemap_sorting_order(tilemap, sorting_order)
+        {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("-1 unknown handle: tilemap handle is not valid");
+            -1
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_render_tilemap_get_tile(
+    handle: u64,
+    tilemap: u64,
+    x: i32,
+    y: i32,
+    z: i32,
+    blob: *mut u64,
+) -> i32 {
+    if blob.is_null() {
+        return -2;
+    }
+    match with_runtime_state(handle, |state| {
+        let Some(offset) = path_buffer_offset(state, blob as usize, TILEMAP_TILE_BYTES) else {
+            state.set_error("-2 invalid argument: output buffer is out of range");
+            return -2;
+        };
+        if state.runtime.render_tilemap_handles().contains(&tilemap) == false {
+            state.set_error("-1 unknown handle: tilemap handle is not valid");
+            return -1;
+        }
+        let tile = state
+            .runtime
+            .render_tilemap_tile(tilemap, [x, y, z])
+            .unwrap_or(0);
+        state.path_buffer[offset..offset + TILEMAP_TILE_BYTES].copy_from_slice(&tile.to_le_bytes());
+        state.clear_error();
+        0
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_render_tilemap_set_tile(
+    handle: u64,
+    tilemap: u64,
+    x: i32,
+    y: i32,
+    z: i32,
+    tile: u64,
+    path_address: u64,
+    path_length: u64,
+) -> i32 {
+    match with_runtime_state(handle, |state| {
+        let Ok(length) = usize::try_from(path_length) else {
+            state.set_error("-2 invalid argument: sprite path length is out of range");
+            return -2;
+        };
+        let path = match super::read_path_buffer(state, path_address, length) {
+            Ok(path) => path,
+            Err(code) => return code,
+        };
+        if state.runtime.render_tilemap_handles().contains(&tilemap) == false {
+            state.set_error("-1 unknown handle: tilemap handle is not valid");
+            return -1;
+        }
+        if state
+            .runtime
+            .set_render_tilemap_tile(tilemap, [x, y, z], tile, Path::new(&path))
+        {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("-3 not found: the tile sprite could not be imported");
+            -3
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_render_tilemap_remove_tile(
+    handle: u64,
+    tilemap: u64,
+    x: i32,
+    y: i32,
+    z: i32,
+) -> i32 {
+    match with_runtime_state(handle, |state| {
+        if state.runtime.render_tilemap_handles().contains(&tilemap) == false {
+            state.set_error("-1 unknown handle: tilemap handle is not valid");
+            return -1;
+        }
+        if state.runtime.remove_render_tilemap_tile(tilemap, [x, y, z]) {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("-1 unknown handle: tilemap handle is not valid");
+            -1
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_render_tilemap_clear_tiles(handle: u64, tilemap: u64) -> i32 {
+    match with_runtime_state(handle, |state| {
+        if state.runtime.clear_render_tilemap_tiles(tilemap) {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("-1 unknown handle: tilemap handle is not valid");
+            -1
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_render_tilemap_get_cell_bounds(
+    handle: u64,
+    tilemap: u64,
+    blob: *mut i32,
+) -> i32 {
+    if blob.is_null() {
+        return -2;
+    }
+    match with_runtime_state(handle, |state| {
+        let Some(offset) = path_buffer_offset(state, blob as usize, TILEMAP_BOUNDS_BYTES) else {
+            state.set_error("-2 invalid argument: output buffer is out of range");
+            return -2;
+        };
+        let Some(bounds) = state.runtime.render_tilemap_bounds(tilemap) else {
+            state.set_error("-1 unknown handle: tilemap handle is not valid");
+            return -1;
+        };
+        let values = [
+            bounds.0[0],
+            bounds.0[1],
+            bounds.0[2],
+            bounds.1[0],
+            bounds.1[1],
+            bounds.1[2],
         ];
         for (index, value) in values.iter().enumerate() {
             let start = offset + index * 4;
