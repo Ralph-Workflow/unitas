@@ -16,6 +16,12 @@ MIN_FRAMES = 60
 COERCED_FRAME_COUNT = 60
 COERCED_ELAPSED_SECONDS = 1.5
 HTTP_OK = 200
+MANAGED_BOOT = 1
+NATIVE_SCENE_OBJECT_COUNT = 3
+MANAGED_SCENE_OBJECT_COUNT = 3
+MODULE_BYTES = 4096
+BOOT_MILLISECONDS = 1234.5
+WASM_FILE_BYTES = 104
 
 
 def ok_verdict(frame_count: int = MIN_FRAMES) -> dict[str, object]:
@@ -40,6 +46,29 @@ def ok_verdict(frame_count: int = MIN_FRAMES) -> dict[str, object]:
         "screenshot_error": "",
         "console_log": "target/web-lane/console.log",
         "duration_seconds": 2.0,
+    }
+
+
+def facts_report(facts: dict[str, object]) -> dict[str, object]:
+    verdict = ok_verdict()
+    verdict["console"] = [f"unitas-scene-facts {json.dumps(facts)}"]
+    return verify_web.build_report(
+        verdict,
+        "http://127.0.0.1:8000/index.html",
+        [],
+        module_bytes=MODULE_BYTES,
+        boot_milliseconds=BOOT_MILLISECONDS,
+    )
+
+
+def managed_scene_facts() -> dict[str, object]:
+    return {
+        "sceneObjectCount": NATIVE_SCENE_OBJECT_COUNT,
+        "sceneReady": 1,
+        "inputStateBefore": 0.0,
+        "inputStateAfter": 1.0,
+        "managedBoot": MANAGED_BOOT,
+        "managedSceneObjectCount": MANAGED_SCENE_OBJECT_COUNT,
     }
 
 
@@ -244,3 +273,98 @@ def test_the_verdict_command_passes_a_sound_verdict_and_fails_a_broken_one(
     with contextlib.redirect_stderr(stderr):
         assert verify_web.main(["verify_web.py", "--verdict", str(tmp_path / "absent.json")]) == 1
     assert "unreadable" in stderr.getvalue()
+
+
+def test_the_lane_report_records_the_packaged_module_size_and_the_boot_time() -> None:
+    report = verify_web.build_report(
+        ok_verdict(),
+        "http://127.0.0.1:8000/index.html",
+        [],
+        module_bytes=MODULE_BYTES,
+        boot_milliseconds=BOOT_MILLISECONDS,
+    )
+    assert report["module_bytes"] == MODULE_BYTES
+    assert report["boot_milliseconds"] == BOOT_MILLISECONDS
+    assert "module_bytes" in verify_web.REPORT_FIELDS
+    assert "boot_milliseconds" in verify_web.REPORT_FIELDS
+
+
+def test_the_packaged_module_size_is_measured_from_the_staged_wasm(tmp_path: Path) -> None:
+    root = tmp_path / "app"
+    root.mkdir()
+    (root / "dotnet.native.wasm").write_bytes(b"\0asm" + b"\0" * 100)
+    assert verify_web.packaged_module_bytes(root) == WASM_FILE_BYTES
+    assert verify_web.packaged_module_bytes(tmp_path / "absent") == 0
+
+
+def test_scene_facts_with_a_managed_boot_and_a_matching_object_count_pass_the_contract() -> None:
+    report = facts_report(managed_scene_facts())
+    assert verify_web.managed_failure_reason(report) is None
+
+
+def test_a_lane_report_without_scene_facts_fails_the_managed_contract() -> None:
+    report = verify_web.build_report(ok_verdict(), "u", [])
+    reason = verify_web.managed_failure_reason(report)
+    assert reason is not None
+    assert "unitas-scene-facts" in reason
+
+
+def test_scene_facts_without_a_managed_boot_fail_the_managed_contract() -> None:
+    facts = managed_scene_facts()
+    del facts["managedBoot"]
+    report = facts_report(facts)
+    reason = verify_web.managed_failure_reason(report)
+    assert reason is not None
+    assert "managedBoot" in reason
+    assert "unitas-scene-facts" in reason
+
+
+def test_scene_facts_with_a_zero_managed_boot_fail_the_managed_contract() -> None:
+    report = facts_report({**managed_scene_facts(), "managedBoot": 0})
+    reason = verify_web.managed_failure_reason(report)
+    assert reason is not None
+    assert "managedBoot=0" in reason
+
+
+def test_scene_facts_without_a_managed_object_count_fail_the_managed_contract() -> None:
+    facts = managed_scene_facts()
+    del facts["managedSceneObjectCount"]
+    report = facts_report(facts)
+    reason = verify_web.managed_failure_reason(report)
+    assert reason is not None
+    assert "managedSceneObjectCount" in reason
+    assert "unitas-scene-facts" in reason
+
+
+def test_scene_facts_with_a_zero_managed_object_count_fail_the_managed_contract() -> None:
+    report = facts_report({**managed_scene_facts(), "managedSceneObjectCount": 0})
+    reason = verify_web.managed_failure_reason(report)
+    assert reason is not None
+    assert "managedSceneObjectCount=0" in reason
+
+
+def test_a_managed_object_count_that_disagrees_with_the_native_count_fails_the_contract() -> None:
+    report = facts_report({**managed_scene_facts(), "managedSceneObjectCount": 2})
+    reason = verify_web.managed_failure_reason(report)
+    assert reason is not None
+    assert "counted 2 scene objects" in reason
+    assert "reports 3" in reason
+
+
+def test_a_lane_report_without_a_packaged_module_size_fails_the_packaged_contract() -> None:
+    report = verify_web.build_report(ok_verdict(), "u", [])
+    reason = verify_web.packaged_failure_reason(report)
+    assert reason is not None
+    assert "module_bytes" in reason
+
+
+def test_a_lane_report_without_a_boot_time_fails_the_packaged_contract() -> None:
+    report = verify_web.build_report(ok_verdict(), "u", [], module_bytes=MODULE_BYTES)
+    reason = verify_web.packaged_failure_reason(report)
+    assert reason is not None
+    assert "boot_milliseconds" in reason
+
+
+def test_a_managed_lane_report_passes_the_packaged_contract() -> None:
+    report = facts_report(managed_scene_facts())
+    assert verify_web.packaged_failure_reason(report) is None

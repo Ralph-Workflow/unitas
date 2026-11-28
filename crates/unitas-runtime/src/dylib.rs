@@ -132,7 +132,12 @@ impl RuntimeDylib {
     }
 
     pub fn path_buffer(&self, handle: u64, capacity: usize) -> Result<u64, RuntimeDylibError> {
-        self.buffer_address("unitas_runtime_path_buffer", self.path_buffer, handle, capacity)
+        self.buffer_address(
+            "unitas_runtime_path_buffer",
+            self.path_buffer,
+            handle,
+            capacity,
+        )
     }
 
     pub fn tool_arguments_buffer(

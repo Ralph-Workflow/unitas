@@ -75,6 +75,8 @@ REPORT_FIELDS: tuple[str, ...] = (
     "screenshot",
     "console_log",
     "duration_seconds",
+    "module_bytes",
+    "boot_milliseconds",
     "reason",
 )
 
@@ -227,6 +229,10 @@ def web_root_failure_reason(root: Path) -> str | None:
     return None
 
 
+def packaged_module_bytes(root: Path) -> int:
+    return sum(path.stat().st_size for path in root.rglob("*.wasm"))
+
+
 def driver_command(
     url: str,
     screenshot: Path,
@@ -268,6 +274,8 @@ def build_report(
     verdict: dict[str, object],
     url: str,
     requests: Sequence[str],
+    module_bytes: int = 0,
+    boot_milliseconds: float = 0.0,
 ) -> dict[str, object]:
     console_errors = verdict.get("console_errors")
     exceptions = verdict.get("exceptions")
@@ -293,6 +301,8 @@ def build_report(
         "screenshot": str(verdict.get("screenshot", "")),
         "console_log": str(verdict.get("console_log", "")),
         "duration_seconds": as_float(verdict.get("duration_seconds"), 0.0),
+        "module_bytes": as_int(module_bytes, 0),
+        "boot_milliseconds": as_float(boot_milliseconds, 0.0),
         "reason": str(verdict.get("reason", "")),
     }
 
@@ -349,6 +359,56 @@ def scene_failure_reason(report: dict[str, object]) -> str | None:
         return (
             f"the web player advanced {frame_count} frames after the scene load; "
             f"at least {as_int(report.get('min_frames'), MIN_FRAMES)} are required"
+        )
+    return None
+
+
+def managed_failure_reason(report: dict[str, object]) -> str | None:
+    facts = scene_facts(report.get("console"))
+    if facts is None:
+        return (
+            "the packaged web player published no unitas-scene-facts console line; the "
+            "lane cannot see managedBoot or managedSceneObjectCount without it"
+        )
+    managed_boot = as_int(facts.get("managedBoot"), 0)
+    if managed_boot != 1:
+        carried = "no managedBoot" if "managedBoot" not in facts else f"managedBoot={managed_boot}"
+        return (
+            f"the unitas-scene-facts console line carries {carried}; the lane requires "
+            "managedBoot=1 from the managed host that booted the scene"
+        )
+    managed_objects = as_int(facts.get("managedSceneObjectCount"), 0)
+    if managed_objects <= 0:
+        carried = (
+            "no managedSceneObjectCount"
+            if "managedSceneObjectCount" not in facts
+            else f"managedSceneObjectCount={managed_objects}"
+        )
+        return (
+            f"the unitas-scene-facts console line carries {carried}; the lane requires at "
+            "least 1 scene object counted by managed code through the bindings"
+        )
+    native_objects = as_int(facts.get("sceneObjectCount"), 0)
+    if managed_objects != native_objects:
+        return (
+            f"managed code counted {managed_objects} scene objects; the native runtime "
+            f"reports {native_objects}; the lane requires the two counts to agree"
+        )
+    return None
+
+
+def packaged_failure_reason(report: dict[str, object]) -> str | None:
+    module_size = as_int(report.get("module_bytes"), 0)
+    if module_size <= 0:
+        return (
+            "the lane recorded no packaged module size (module_bytes=0); the packaged "
+            "web app carries no wasm module to measure"
+        )
+    boot_milliseconds = as_float(report.get("boot_milliseconds"), 0.0)
+    if boot_milliseconds <= 0.0:
+        return (
+            "the lane recorded no boot time (boot_milliseconds=0); the browser driver "
+            "never confirmed the packaged app booting"
         )
     return None
 
@@ -495,8 +555,12 @@ def run_web_lane(budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> int:
         return 1
     server, port, request_log = start_server(root)
     url = f"http://{SERVER_HOST}:{port}/{WEB_INDEX_HTML}"
+    module_size = packaged_module_bytes(root)
+    boot_milliseconds = 0.0
     try:
+        started = time.monotonic()
         _rc, output = run_driver(url, SCREENSHOT_PATH, CONSOLE_LOG_PATH)
+        boot_milliseconds = (time.monotonic() - started) * 1000.0
     finally:
         server.shutdown()
         server.server_close()
@@ -506,18 +570,34 @@ def run_web_lane(budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> int:
             "FAIL verify-web (web-driver): the browser driver reported no verdict; "
             f"a driver that cannot report is a broken driver ({GATE_SCRIPT_CITATION})\n"
         )
-        write_report(build_report({}, url, request_log))
+        write_report(
+            build_report(
+                {},
+                url,
+                request_log,
+                module_bytes=module_size,
+                boot_milliseconds=boot_milliseconds,
+            )
+        )
         return 1
-    report = build_report(verdict, url, request_log)
+    report = build_report(
+        verdict,
+        url,
+        request_log,
+        module_bytes=module_size,
+        boot_milliseconds=boot_milliseconds,
+    )
     write_report(report)
-    failure = report_failure_reason(report)
-    if failure is not None:
-        sys.stderr.write(f"FAIL verify-web (web-driver): {failure} ({POLICY_CITATION})\n")
-        return 1
-    scene_failure = scene_failure_reason(report)
-    if scene_failure is not None:
-        sys.stderr.write(f"FAIL verify-web (web-driver): {scene_failure} ({POLICY_CITATION})\n")
-        return 1
+    failures = (
+        ("web-driver", report_failure_reason(report)),
+        ("web-driver", scene_failure_reason(report)),
+        ("web-managed", managed_failure_reason(report)),
+        ("web-packaged", packaged_failure_reason(report)),
+    )
+    for label, reason in failures:
+        if reason is not None:
+            sys.stderr.write(f"FAIL verify-web ({label}): {reason} ({POLICY_CITATION})\n")
+            return 1
     facts = scene_facts(report.get("console")) or {}
     sys.stdout.write(
         f"OK verify-web (web-driver): the packaged web player booted the wasm module in "
@@ -532,6 +612,14 @@ def run_web_lane(budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> int:
         f"{facts.get('sceneObjectCount')} objects (scene_ready={facts.get('sceneReady')}) and "
         f"an injected input event moved the runtime input state from "
         f"{facts.get('inputStateBefore')} to {facts.get('inputStateAfter')}\n"
+    )
+    sys.stdout.write(
+        f"OK verify-web (web-managed): the managed host booted and drove the scene load "
+        f"(managedBoot={facts.get('managedBoot')}), counting "
+        f"{facts.get('managedSceneObjectCount')} scene object(s) through the bindings, the "
+        f"same count the native runtime reports; the packaged app ships "
+        f"{report['module_bytes']} bytes of wasm and reached the {report['min_frames']}-frame "
+        f"floor {report['boot_milliseconds']:.0f}ms after the browser launch\n"
     )
     sys.stdout.write("OK verify-web\n")
     return 0

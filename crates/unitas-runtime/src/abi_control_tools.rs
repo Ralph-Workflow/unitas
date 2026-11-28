@@ -1,9 +1,9 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::control_tools::{invoke_tool, SessionInfo, ToolContext};
+use crate::control_tools::{SessionInfo, ToolContext, invoke_tool};
 
 use super::{
-    restore_to_registry, take_from_registry, with_active_state, with_runtime_state, RuntimeState,
+    RuntimeState, restore_to_registry, take_from_registry, with_active_state, with_runtime_state,
 };
 
 ffi_export! {
@@ -153,8 +153,9 @@ mod tests {
         }
     }
 
-    fn read_render_buffer(handle: u64, len: i32) -> String {
-        let byte_len = usize::try_from(len).expect("positive length");
+    fn read_render_buffer(handle: u64, len: i32) -> Result<String, String> {
+        let byte_len =
+            usize::try_from(len).map_err(|_| "render buffer length is negative".to_string())?;
         let mut bytes = Vec::with_capacity(byte_len.div_ceil(8) * 8);
         let mut offset = 0usize;
         while offset < byte_len {
@@ -163,11 +164,15 @@ mod tests {
             offset += 8;
         }
         bytes.truncate(byte_len);
-        String::from_utf8(bytes).expect("render buffer holds UTF-8 JSON")
+        String::from_utf8(bytes).map_err(|error| error.to_string())
+    }
+
+    fn parse_payload(text: &str) -> Result<Value, String> {
+        serde_json::from_str(text).map_err(|error| error.to_string())
     }
 
     #[test]
-    fn tool_invoke_serves_session_info_and_unknown_tools() {
+    fn tool_invoke_serves_session_info_and_unknown_tools() -> Result<(), String> {
         let handle = unitas_runtime_new();
         assert_ne!(handle, 0);
         let args = b"{}";
@@ -186,8 +191,7 @@ mod tests {
             0,
         );
         assert!(len > 0);
-        let payload: Value =
-            serde_json::from_str(&read_render_buffer(handle, len)).expect("payload is JSON");
+        let payload: Value = parse_payload(&read_render_buffer(handle, len)?)?;
         assert_eq!(payload["ok"].as_bool(), Some(true));
         assert_eq!(payload["result"]["frames"].as_u64(), Some(7));
         assert_eq!(payload["result"]["state"].as_str(), Some("playing"));
@@ -195,20 +199,14 @@ mod tests {
         let unknown = b"no.such.tool";
         let name_address = unitas_runtime_path_buffer(handle, unknown.len() as u64);
         write_bytes(name_address, unknown);
-        let len = unitas_runtime_tool_invoke(
-            handle,
-            unknown.len() as u64,
-            args.len() as u64,
-            0,
-            0,
-            2,
-        );
+        let len =
+            unitas_runtime_tool_invoke(handle, unknown.len() as u64, args.len() as u64, 0, 0, 2);
         assert!(len > 0);
-        let payload: Value =
-            serde_json::from_str(&read_render_buffer(handle, len)).expect("payload is JSON");
+        let payload: Value = parse_payload(&read_render_buffer(handle, len)?)?;
         assert_eq!(payload["ok"].as_bool(), Some(false));
         assert_eq!(payload["code"].as_str(), Some("unknown_tool"));
 
         assert_eq!(unitas_runtime_destroy(handle), 0);
+        Ok(())
     }
 }

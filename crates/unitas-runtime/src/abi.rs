@@ -11,10 +11,10 @@ macro_rules! ffi_export {
 
 #[path = "abi_animator.rs"]
 mod abi_animator;
-#[path = "abi_control_tools.rs"]
-mod abi_control_tools;
 #[path = "abi_audio.rs"]
 mod abi_audio;
+#[path = "abi_control_tools.rs"]
+mod abi_control_tools;
 #[path = "abi_effectors2d.rs"]
 pub mod abi_effectors2d;
 #[path = "abi_input.rs"]
