@@ -20,6 +20,7 @@ use self::scene_navigation::{collect_navigation, is_nav_mesh_surface, Navigation
 use self::scene_physics::{
     collect_physics, collect_physics_2d, is_character_controller, AssembledScenePhysics,
 };
+pub use self::scene_physics::{ArticulationBodyComponent, WheelColliderComponent};
 use self::scene_ui::collect_ui;
 
 pub use crate::particle::PARTICLE_SYSTEM_CLASS;
@@ -417,6 +418,8 @@ pub struct PhysicsBinding {
     pub rigidbody: Option<RigidbodyComponent>,
     pub colliders: Vec<ColliderComponent>,
     pub character_controller: Option<CharacterControllerComponent>,
+    pub wheels: Vec<WheelColliderComponent>,
+    pub articulation: Option<ArticulationBodyComponent>,
     pub layer: u32,
 }
 
@@ -915,7 +918,7 @@ fn assemble_documents(
                 return Err(SceneError::MissingGameObject {
                     transform_file_id: document.file_id,
                     game_object_file_id: ROOT_FILE_ID,
-                })
+                });
             }
         };
         let entity = match set.game_objects.get(&game_object_file_id) {
@@ -1002,7 +1005,7 @@ fn build_transforms(
                 return Err(SceneError::MissingGameObject {
                     transform_file_id: document.file_id,
                     game_object_file_id: ROOT_FILE_ID,
-                })
+                });
             }
         };
         if instance_roots.contains(&game_object_file_id) {
@@ -1014,7 +1017,7 @@ fn build_transforms(
                 return Err(SceneError::MissingGameObject {
                     transform_file_id: document.file_id,
                     game_object_file_id,
-                })
+                });
             }
         };
         if owners.contains_key(&game_object_file_id) {
@@ -1045,7 +1048,7 @@ fn build_transforms(
                     return Err(SceneError::MissingFather {
                         transform_file_id: record.file_id,
                         father_file_id,
-                    })
+                    });
                 }
             };
             graph.attach(record.entity, parent)?;
@@ -1093,7 +1096,7 @@ fn expand_prefab_instances(
             None => {
                 return Err(SceneError::MissingPrefabSource {
                     file_id: document.file_id,
-                })
+                });
             }
         };
         let expanded_root =
@@ -1122,7 +1125,7 @@ fn expand_instance(
             return Err(SceneError::UnresolvedExternalReference {
                 guid: instance.source.guid.clone(),
                 file_id: instance.source.file_id,
-            })
+            });
         }
     };
     if context.stack.contains(&instance.source.guid) {
@@ -1220,7 +1223,7 @@ fn expand_instance(
         None => {
             return Err(SceneError::PrefabWithoutRoot {
                 guid: instance.source.guid.clone(),
-            })
+            });
         }
     };
     let mut prefab_set = prefab_set;
@@ -1249,7 +1252,7 @@ fn expand_instance(
                 return Err(SceneError::MissingFather {
                     transform_file_id: file_id,
                     father_file_id: instance.transform_parent,
-                })
+                });
             }
         };
         graph.attach(root, parent)?;
@@ -1592,7 +1595,7 @@ fn collect_render(
                 return Err(SceneError::MissingGameObject {
                     transform_file_id: document.file_id,
                     game_object_file_id: ROOT_FILE_ID,
-                })
+                });
             }
         };
         let record = match game_objects.get(&game_object_file_id) {
@@ -1986,7 +1989,7 @@ fn resolve_mesh_reference_for(
                 None,
                 None,
                 Some(format!("{owner} has no m_Mesh reference")),
-            )
+            );
         }
     };
     let file_id = mesh_node.get("fileID").and_then(Node::as_i64);
@@ -2003,7 +2006,7 @@ fn resolve_mesh_reference_for(
                 file_id,
                 None,
                 Some(format!("{owner} references m_Mesh without a guid")),
-            )
+            );
         }
     };
     let path = index

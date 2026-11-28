@@ -409,6 +409,97 @@ fn normalize_quat(q: [f64; 4]) -> [f64; 4] {
     }
 }
 
+pub fn euler_zxy_to_quaternion(degrees: [f64; 3]) -> [f64; 4] {
+    let half = |angle: f64| angle.to_radians() * 0.5;
+    let (sx, cx) = (half(degrees[0]).sin(), half(degrees[0]).cos());
+    let (sy, cy) = (half(degrees[1]).sin(), half(degrees[1]).cos());
+    let (sz, cz) = (half(degrees[2]).sin(), half(degrees[2]).cos());
+    [
+        cy * sx * cz + sy * cx * sz,
+        sy * cx * cz - cy * sx * sz,
+        cy * cx * sz - sy * sx * cz,
+        cy * cx * cz + sy * sx * sz,
+    ]
+}
+
+fn euler_jacobian(degrees: [f64; 3]) -> [[f64; 4]; 3] {
+    const STEP_DEGREES: f64 = 1e-3;
+    let mut jacobian = [[0.0f64; 4]; 3];
+    for axis in 0..3 {
+        let mut plus = degrees;
+        plus[axis] += STEP_DEGREES;
+        let mut minus = degrees;
+        minus[axis] -= STEP_DEGREES;
+        let q_plus = euler_zxy_to_quaternion(plus);
+        let q_minus = euler_zxy_to_quaternion(minus);
+        let scale = 1.0 / (2.0 * STEP_DEGREES.to_radians());
+        for component in 0..4 {
+            jacobian[axis][component] = (q_plus[component] - q_minus[component]) * scale;
+        }
+    }
+    jacobian
+}
+
+fn euler_slope_to_quaternion_slope(jacobian: &[[f64; 4]; 3], euler_slope: [f64; 3]) -> [f64; 4] {
+    let mut slope = [0.0f64; 4];
+    for axis in 0..3 {
+        let rate = euler_slope[axis].to_radians();
+        for component in 0..4 {
+            slope[component] += jacobian[axis][component] * rate;
+        }
+    }
+    slope
+}
+
+fn euler_weight_to_quaternion_weight(euler_weight: [f64; 3]) -> [f64; 4] {
+    [
+        euler_weight[0],
+        euler_weight[1],
+        euler_weight[2],
+        (euler_weight[0] + euler_weight[1] + euler_weight[2]) / 3.0,
+    ]
+}
+
+pub fn euler_curve_to_quaternion_curve(curve: &AnimVector3Curve) -> AnimQuaternionCurve {
+    let mut keyframes = Vec::with_capacity(curve.keyframes.len());
+    for kf in &curve.keyframes {
+        let jacobian = euler_jacobian(kf.value);
+        let in_weight = euler_weight_to_quaternion_weight(kf.in_weight);
+        let out_weight = euler_weight_to_quaternion_weight(kf.out_weight);
+        keyframes.push(AnimKeyframeQuat {
+            time: kf.time,
+            value: euler_zxy_to_quaternion(kf.value),
+            in_slope: euler_slope_to_quaternion_slope(&jacobian, kf.in_slope),
+            out_slope: euler_slope_to_quaternion_slope(&jacobian, kf.out_slope),
+            weighted_mode: kf.weighted_mode,
+            in_weight,
+            out_weight,
+        });
+    }
+    AnimQuaternionCurve {
+        path: curve.path.clone(),
+        keyframes,
+        pre_infinity: curve.pre_infinity,
+        post_infinity: curve.post_infinity,
+        rotation_order: curve.rotation_order,
+    }
+}
+
+pub fn euler_rotation_conflicts(clip: &ImportedAnimationClip) -> Vec<String> {
+    let mut conflicts = Vec::new();
+    for euler in &clip.euler_curves {
+        if clip
+            .rotation_curves
+            .iter()
+            .any(|rotation| rotation.path == euler.path)
+            && !conflicts.contains(&euler.path)
+        {
+            conflicts.push(euler.path.clone());
+        }
+    }
+    conflicts
+}
+
 pub fn import_animation_clip(
     bytes: &[u8],
     file_name: &str,
@@ -498,7 +589,24 @@ pub fn anim_import_outcome(
     result: Result<&ImportedAnimationClip, &AnimImportError>,
 ) -> ImportOutcome {
     match result {
-        Ok(_) => ImportOutcome::ready(),
+        Ok(clip) => {
+            let conflicts = euler_rotation_conflicts(clip);
+            if conflicts.is_empty() {
+                ImportOutcome::ready()
+            } else {
+                ImportOutcome::limited(
+                    ImportDiagnostic::new(
+                        asset_label,
+                        format!(
+                            "the clip authors euler and quaternion rotation curves for the same path: {}",
+                            conflicts.join(", ")
+                        ),
+                        "the quaternion rotation curve is used for those paths and the euler curve is dropped",
+                    )
+                    .partially_usable(),
+                )
+            }
+        }
         Err(error) => ImportOutcome::failed(ImportDiagnostic::new(
             asset_label,
             error.to_string(),

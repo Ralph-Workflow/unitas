@@ -3,12 +3,14 @@ use std::collections::BTreeMap;
 use unitas_core::EntityId;
 use unitas_physics::World;
 use unitas_physics::terrain::{
-    LargeWorldImpact, Terrain, TerrainBody, TerrainContact, TerrainData, TerrainInstancedDrawData,
-    TerrainRayHit, TerrainWindReport, WindZone,
+    LargeWorldImpact, Terrain, TerrainBody, TerrainData, TerrainInstancedDrawData, TerrainRayHit,
+    TerrainWindReport, WindZone, heightfield_collider,
 };
+use unitas_physics::{BodyDesc, BodyRole, CollisionDetectionMode3D};
 
 pub const DEFAULT_TERRAIN_RESOLUTION: usize = 33;
 pub const DEFAULT_TERRAIN_SIZE: [f64; 3] = [1000.0, 600.0, 1000.0];
+const TERRAIN_COLLIDER_ENTITY_BIT: u64 = 0x8000_0000_0000_0000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TerrainRuntimeError {
@@ -34,7 +36,8 @@ impl std::error::Error for TerrainRuntimeError {}
 #[derive(Clone, Debug, Default)]
 pub struct TerrainWorld {
     terrains: BTreeMap<EntityId, Terrain>,
-    heightfields: Vec<(EntityId, TerrainBody)>,
+    colliders: BTreeMap<EntityId, EntityId>,
+    applied_revisions: BTreeMap<EntityId, u64>,
     wind_zones: BTreeMap<EntityId, WindZone>,
     heightfield_apply_pending: bool,
     heightfield_apply_count: u64,
@@ -56,7 +59,14 @@ impl TerrainWorld {
         }
         self.terrains
             .insert(entity, Terrain::new(data.clone()).with_position(position));
+        self.track_collider(entity);
         Ok(())
+    }
+
+    fn track_collider(&mut self, entity: EntityId) {
+        self.colliders
+            .insert(entity, terrain_collider_entity(entity));
+        self.heightfield_apply_pending = true;
     }
 
     pub fn ensure_terrain(&mut self, entity: EntityId, resolution: usize) -> bool {
@@ -75,6 +85,7 @@ impl TerrainWorld {
             return false;
         };
         self.terrains.insert(entity, Terrain::new(data));
+        self.track_collider(entity);
         true
     }
 
@@ -90,6 +101,7 @@ impl TerrainWorld {
         };
         self.terrains
             .insert(entity, Terrain::new(data).with_position(position));
+        self.track_collider(entity);
         true
     }
 
@@ -110,6 +122,7 @@ impl TerrainWorld {
         };
         let updated = existing.clone().with_position(position);
         self.terrains.insert(entity, updated);
+        self.heightfield_apply_pending = true;
         true
     }
 
@@ -169,6 +182,7 @@ impl TerrainWorld {
         new_data.set_heights(&updates);
         self.terrains
             .insert(entity, Terrain::new(new_data).with_position(pos));
+        self.track_collider(entity);
         true
     }
 
@@ -259,7 +273,8 @@ impl TerrainWorld {
     }
 
     pub fn remove_terrain(&mut self, entity: EntityId) -> Option<Terrain> {
-        self.heightfields.retain(|(terrain, _)| *terrain != entity);
+        self.colliders.remove(&entity);
+        self.applied_revisions.remove(&entity);
         self.terrains.remove(&entity)
     }
 
@@ -348,19 +363,28 @@ impl TerrainWorld {
     pub fn register_heightfield(
         &mut self,
         terrain_entity: EntityId,
-        body: TerrainBody,
+        _body: TerrainBody,
     ) -> Result<(), TerrainRuntimeError> {
         if !self.terrains.contains_key(&terrain_entity) {
             return Err(TerrainRuntimeError::UnknownTerrain(terrain_entity));
         }
-        self.heightfields.push((terrain_entity, body));
-        self.heightfield_apply_pending = true;
+        self.track_collider(terrain_entity);
         Ok(())
     }
 
     pub fn needs_heightfield_apply(&self) -> bool {
-        !self.heightfields.is_empty()
-            && (self.heightfield_apply_pending || self.heightfield_apply_count == 0)
+        if self.colliders.is_empty() {
+            return false;
+        }
+        if self.heightfield_apply_pending || self.heightfield_apply_count == 0 {
+            return true;
+        }
+        self.colliders.keys().any(|entity| {
+            let Some(terrain) = self.terrains.get(entity) else {
+                return false;
+            };
+            self.applied_revisions.get(entity) != Some(&terrain.data().revision())
+        })
     }
 
     pub fn mark_heightfields_dirty(&mut self) {
@@ -371,20 +395,54 @@ impl TerrainWorld {
         self.heightfield_apply_count
     }
 
-    pub fn apply_heightfields(&mut self, world: &mut World) -> Vec<TerrainContact> {
+    pub fn apply_heightfields(&mut self, world: &mut World) {
         self.heightfield_apply_count += 1;
         self.heightfield_apply_pending = false;
-        let mut contacts = Vec::new();
-        for (terrain_entity, body) in &self.heightfields {
-            let Some(terrain) = self.terrains.get(terrain_entity) else {
+        let entities: Vec<EntityId> = self.colliders.keys().copied().collect();
+        for entity in entities {
+            let Some(terrain) = self.terrains.get(&entity) else {
                 continue;
             };
-            if let Some(contact) = terrain.support_body(world, body) {
-                contacts.push(contact);
+            let revision = terrain.data().revision();
+            let collider_entity = self.colliders[&entity];
+            if !terrain.collider_enabled() {
+                world.remove_body(collider_entity);
+                self.applied_revisions.insert(entity, revision);
+                continue;
             }
+            if self.applied_revisions.get(&entity) == Some(&revision)
+                && world.position(collider_entity).is_some()
+            {
+                continue;
+            }
+            let Some(shape) = heightfield_collider(terrain) else {
+                continue;
+            };
+            world.remove_body(collider_entity);
+            let desc = BodyDesc {
+                position: terrain.position(),
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                mass: 0.0,
+                velocity: [0.0; 3],
+                use_gravity: false,
+                is_trigger: false,
+                collider_shape: shape,
+                layer: 1,
+                role: BodyRole::Static,
+                friction: 0.6,
+                restitution: 0.0,
+                collision_detection_mode: CollisionDetectionMode3D::Discrete,
+            };
+            if world.add_body(collider_entity, desc).is_err() {
+                continue;
+            }
+            self.applied_revisions.insert(entity, revision);
         }
-        contacts
     }
+}
+
+fn terrain_collider_entity(terrain_entity: EntityId) -> EntityId {
+    EntityId::new(terrain_entity.as_u64() | TERRAIN_COLLIDER_ENTITY_BIT)
 }
 
 pub fn far_position_impact(position: [f64; 3]) -> LargeWorldImpact {

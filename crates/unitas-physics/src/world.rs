@@ -16,6 +16,9 @@ use crate::query::{
     cast_ray_against, cast_shape_against, normalize, overlaps_at, pose_of, probe_shape, CastShape,
     Dispatcher, QueryHit,
 };
+use rapier3d::geometry::RayCast;
+use rapier3d::parry::query::ShapeCastOptions;
+use rapier3d::parry::shape::{HeightField, TypedShape};
 
 #[path = "world_joints.rs"]
 mod world_joints;
@@ -364,6 +367,7 @@ impl Body {
         let bounding_radius = match &desc.collider_shape {
             ColliderShape::Primitive(shape) => shape.bounding_radius(),
             ColliderShape::Mesh { .. } => f64::INFINITY,
+            ColliderShape::Heightfield { .. } => f64::INFINITY,
         };
         Self {
             entity,
@@ -420,6 +424,7 @@ impl Body {
         match &self.collider_shape {
             ColliderShape::Primitive(shape) => Some(*shape),
             ColliderShape::Mesh { .. } => None,
+            ColliderShape::Heightfield { .. } => None,
         }
     }
 }
@@ -1976,6 +1981,18 @@ impl World {
                 continue;
             }
             let Some(shape) = body.query_shape() else {
+                if let Some(field) = heightfield_of(&self.backend, body) {
+                    if heightfield_overlaps(
+                        dispatcher,
+                        probe,
+                        probe_pose,
+                        body.query_position,
+                        body.query_rotation,
+                        field,
+                    ) {
+                        hits.push(body.entity);
+                    }
+                }
                 continue;
             };
             if shape_overlaps_target(
@@ -2126,6 +2143,19 @@ impl World {
                 continue;
             }
             let Some(shape) = body.query_shape() else {
+                let Some(field) = heightfield_of(&self.backend, body) else {
+                    continue;
+                };
+                if heightfield_overlaps(
+                    dispatcher,
+                    probe_as_dyn(&probe),
+                    &pose_of(center, IDENTITY_ROTATION),
+                    body.query_position,
+                    body.query_rotation,
+                    field,
+                ) {
+                    hits.push((body.entity, body.is_trigger));
+                }
                 continue;
             };
             if !overlaps_at(
@@ -2185,6 +2215,7 @@ impl World {
         for body in &self.bodies {
             if let Some(hit) = Self::cast_against_body(
                 dispatcher,
+                &self.backend,
                 body,
                 cast_shape,
                 (origin, direction, max_distance),
@@ -2204,6 +2235,7 @@ impl World {
 
     fn cast_against_body(
         dispatcher: Dispatcher<'_>,
+        backend: &Backend,
         body: &Body,
         cast_shape: CastShape,
         ray: ([f64; 3], [f64; 3], f64),
@@ -2222,7 +2254,23 @@ impl World {
         if !layer_ok || (body.is_trigger && !include_triggers) {
             return None;
         }
-        let shape = body.query_shape()?;
+        let Some(shape) = body.query_shape() else {
+            let field = heightfield_of(backend, body)?;
+            return match cast_shape {
+                CastShape::Point => {
+                    heightfield_ray_hit(body, field, origin, direction, max_distance)
+                }
+                CastShape::Sphere { .. } | CastShape::Box { .. } => heightfield_shape_cast(
+                    dispatcher,
+                    body,
+                    field,
+                    cast_shape,
+                    origin,
+                    direction,
+                    max_distance,
+                ),
+            };
+        };
         let hit = match cast_shape {
             CastShape::Point => cast_ray_against(
                 origin,
@@ -2702,6 +2750,117 @@ fn cast_custom_shape_against(
             f64::from(normal.y),
             f64::from(normal.z),
         ],
+    })
+}
+
+fn probe_as_dyn(probe: &crate::query::ProbeShape) -> &dyn rapier3d::parry::shape::Shape {
+    match probe {
+        crate::query::ProbeShape::Ball(ball) => ball,
+        crate::query::ProbeShape::Cuboid(cuboid) => cuboid,
+        crate::query::ProbeShape::Capsule(capsule) => capsule,
+    }
+}
+
+fn heightfield_of<'a>(backend: &'a Backend, body: &Body) -> Option<&'a HeightField> {
+    if !matches!(body.collider_shape, ColliderShape::Heightfield { .. }) {
+        return None;
+    }
+    let shape = backend.collider_shape(body.handles)?;
+    match shape.as_typed_shape() {
+        TypedShape::HeightField(field) => Some(field),
+        _ => None,
+    }
+}
+
+fn heightfield_overlaps(
+    dispatcher: crate::query::Dispatcher<'_>,
+    probe: &dyn rapier3d::parry::shape::Shape,
+    probe_pose: &rapier3d::math::Pose,
+    position: [f64; 3],
+    rotation: [f64; 4],
+    field: &HeightField,
+) -> bool {
+    let target_pose = pose_of(position, rotation);
+    let pos12 = probe_pose.inv_mul(&target_pose);
+    dispatcher
+        .intersection_test(&pos12, probe, field)
+        .is_ok_and(|intersection| intersection.intersecting)
+}
+
+fn heightfield_ray_hit(
+    body: &Body,
+    field: &HeightField,
+    origin: [f64; 3],
+    direction: [f64; 3],
+    max_distance: f64,
+) -> Option<QueryHit> {
+    let ray = rapier3d::geometry::Ray::new(
+        rapier3d::math::Vector::new(origin[0] as f32, origin[1] as f32, origin[2] as f32),
+        rapier3d::math::Vector::new(
+            direction[0] as f32,
+            direction[1] as f32,
+            direction[2] as f32,
+        ),
+    );
+    let pose = pose_of(body.query_position, body.query_rotation);
+    let intersection = field.cast_ray_and_get_normal(&pose, &ray, max_distance as f32, false)?;
+    let point = ray.point_at(intersection.time_of_impact);
+    Some(QueryHit {
+        entity: body.entity,
+        point: [f64::from(point.x), f64::from(point.y), f64::from(point.z)],
+        normal: [
+            f64::from(intersection.normal.x),
+            f64::from(intersection.normal.y),
+            f64::from(intersection.normal.z),
+        ],
+        distance: f64::from(intersection.time_of_impact),
+    })
+}
+
+fn heightfield_shape_cast(
+    dispatcher: crate::query::Dispatcher<'_>,
+    body: &Body,
+    field: &HeightField,
+    cast_shape: CastShape,
+    origin: [f64; 3],
+    direction: [f64; 3],
+    max_distance: f64,
+) -> Option<QueryHit> {
+    let probe = crate::query::cast_probe_shape(cast_shape)?;
+    let target_pose = pose_of(body.query_position, body.query_rotation);
+    let cast_pose = pose_of(origin, IDENTITY_ROTATION);
+    let pos12 = target_pose.inv_mul(&cast_pose);
+    let velocity = target_pose.rotation.inverse()
+        * rapier3d::math::Vector::new(
+            direction[0] as f32,
+            direction[1] as f32,
+            direction[2] as f32,
+        );
+    let hit = dispatcher
+        .cast_shapes(
+            &pos12,
+            velocity,
+            field,
+            probe_as_dyn(&probe),
+            ShapeCastOptions {
+                max_time_of_impact: max_distance as f32,
+                target_distance: 0.0,
+                stop_at_penetration: true,
+                compute_impact_geometry_on_penetration: true,
+            },
+        )
+        .ok()??;
+    let point = target_pose.transform_point(hit.witness1);
+    let normal = target_pose.rotation * hit.normal1;
+    Some(QueryHit {
+        entity: body.entity,
+        point: [f64::from(point.x), f64::from(point.y), f64::from(point.z)],
+        normal: [
+            f64::from(normal.x),
+            f64::from(normal.y),
+            f64::from(normal.z),
+        ],
+        distance: f64::from(hit.time_of_impact),
     })
 }
 

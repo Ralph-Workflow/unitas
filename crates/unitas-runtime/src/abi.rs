@@ -11,6 +11,8 @@ macro_rules! ffi_export {
 
 #[path = "abi_animator.rs"]
 mod abi_animator;
+#[path = "abi_articulation.rs"]
+mod abi_articulation;
 #[path = "abi_audio.rs"]
 mod abi_audio;
 #[path = "abi_control_tools.rs"]
@@ -45,8 +47,11 @@ mod abi_terrain;
 mod abi_trails;
 #[path = "abi_ui.rs"]
 mod abi_ui;
+#[path = "abi_wheel.rs"]
+mod abi_wheel;
 
 pub use abi_animator::*;
+pub use abi_articulation::*;
 pub use abi_audio::*;
 pub use abi_control_tools::*;
 pub use abi_effectors2d::*;
@@ -64,6 +69,7 @@ pub use abi_simulation::*;
 pub use abi_terrain::*;
 pub use abi_trails::*;
 pub use abi_ui::*;
+pub use abi_wheel::*;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;

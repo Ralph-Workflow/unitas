@@ -43,6 +43,13 @@ fn sphere_desc(position: [f64; 3], radius: f64) -> BodyDesc {
     }
 }
 
+fn falling_sphere_desc(position: [f64; 3], radius: f64) -> BodyDesc {
+    BodyDesc {
+        use_gravity: true,
+        ..sphere_desc(position, radius)
+    }
+}
+
 fn body_position(world: &World, entity: EntityId) -> Result<[f64; 3], PhysicsError> {
     match world.position(entity) {
         Some(position) => Ok(position),
@@ -103,12 +110,14 @@ fn terrain_height_and_normal_agree_with_the_registered_heightfield_collider() ->
         TerrainBody::new(body_entity, Shape::Sphere { radius }),
     )?;
 
-    runtime.tick(0.0)?;
-    runtime.tick(0.0)?;
+    for _ in 0..120 {
+        runtime.tick(1.0 / 60.0)?;
+    }
 
-    assert_eq!(
-        body_position(runtime.physics_mut().world_3d(), body_entity)?[1],
-        FLAT_HEIGHT + radius
+    let resting = body_position(runtime.physics_mut().world_3d(), body_entity)?[1];
+    assert!(
+        (resting - (FLAT_HEIGHT + radius)).abs() < 0.05,
+        "the body did not rest on the terrain collider: {resting}"
     );
     assert_eq!(
         runtime.terrain().height_at(terrain_entity, [0.0, 0.0, 0.0]),
@@ -139,11 +148,11 @@ fn terrain_hole_cell_is_reported_and_blocks_the_heightfield_collider() -> TestRe
     runtime
         .physics_mut()
         .world_3d_mut()
-        .add_body(body_entity, sphere_desc(resting, radius))?;
+        .add_body(body_entity, falling_sphere_desc(resting, radius))?;
     runtime
         .physics_mut()
         .world_3d_mut()
-        .add_body(solid_entity, sphere_desc(solid, radius))?;
+        .add_body(solid_entity, falling_sphere_desc(solid, radius))?;
     runtime.terrain_mut().register_heightfield(
         terrain_entity,
         TerrainBody::new(body_entity, Shape::Sphere { radius }),
@@ -153,17 +162,61 @@ fn terrain_hole_cell_is_reported_and_blocks_the_heightfield_collider() -> TestRe
         TerrainBody::new(solid_entity, Shape::Sphere { radius }),
     )?;
 
-    runtime.tick(0.0)?;
-    runtime.tick(0.0)?;
+    for _ in 0..120 {
+        runtime.tick(1.0 / 60.0)?;
+    }
 
     assert!(runtime.terrain().is_hole(terrain_entity, HOLE_CELL_CENTRE));
-    assert_eq!(
-        body_position(runtime.physics_mut().world_3d(), body_entity)?,
-        resting
+    let hole_position = body_position(runtime.physics_mut().world_3d(), body_entity)?;
+    assert!(
+        hole_position[1] < FLAT_HEIGHT,
+        "the body did not fall through the holed cell: {hole_position:?}"
     );
-    assert_eq!(
-        body_position(runtime.physics_mut().world_3d(), solid_entity)?[1],
-        FLAT_HEIGHT + radius
+    let solid_position = body_position(runtime.physics_mut().world_3d(), solid_entity)?;
+    assert!(
+        (solid_position[1] - (FLAT_HEIGHT + radius)).abs() < 0.05,
+        "the body over solid ground is not supported: {solid_position:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn set_heights_raises_the_terrain_and_lifts_the_resting_body() -> TestResult {
+    let data = flat_data(RESOLUTION, TERRAIN_SIZE, FLAT_HEIGHT)?;
+    let mut runtime = Runtime::new()?;
+    let terrain_entity = EntityId::new(21);
+    runtime
+        .terrain_mut()
+        .register_terrain(terrain_entity, &data, [0.0, 0.0, 0.0])?;
+    let body_entity = EntityId::new(22);
+    let radius = 0.5;
+    runtime.physics_mut().world_3d_mut().add_body(
+        body_entity,
+        falling_sphere_desc([0.0, FLAT_HEIGHT + 0.25, 0.0], radius),
+    )?;
+    for _ in 0..120 {
+        runtime.tick(1.0 / 60.0)?;
+    }
+    let resting = body_position(runtime.physics_mut().world_3d(), body_entity)?[1];
+    assert!(
+        (resting - (FLAT_HEIGHT + radius)).abs() < 0.05,
+        "the body did not rest on the terrain collider: {resting}"
+    );
+    assert!(runtime.terrain().set_heights_block(
+        terrain_entity,
+        0,
+        0,
+        RESOLUTION,
+        RESOLUTION,
+        &[0.505; RESOLUTION * RESOLUTION]
+    ));
+    for _ in 0..120 {
+        runtime.tick(1.0 / 60.0)?;
+    }
+    let raised = body_position(runtime.physics_mut().world_3d(), body_entity)?[1];
+    assert!(
+        raised > resting,
+        "the raised terrain did not lift the resting body: {raised}"
     );
     Ok(())
 }

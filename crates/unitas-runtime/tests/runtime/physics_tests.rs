@@ -920,3 +920,322 @@ fn load_temp_scene(name: &str, yaml: &str) -> Result<Runtime, Box<dyn Error>> {
     load_res?;
     Ok(runtime)
 }
+
+const WHEEL_ARTICULATION_SCENE: &str = r"%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &100
+GameObject:
+  m_Component:
+  - component: {fileID: 101}
+  - component: {fileID: 102}
+  m_Layer: 0
+  m_Name: Ground
+--- !u!4 &101
+Transform:
+  m_GameObject: {fileID: 100}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: -0.5, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!65 &102
+BoxCollider:
+  m_GameObject: {fileID: 100}
+  m_Size: {x: 20, y: 1, z: 20}
+  m_Center: {x: 0, y: 0, z: 0}
+--- !u!1 &200
+GameObject:
+  m_Component:
+  - component: {fileID: 201}
+  - component: {fileID: 202}
+  - component: {fileID: 203}
+  m_Layer: 0
+  m_Name: Vehicle
+--- !u!4 &201
+Transform:
+  m_GameObject: {fileID: 200}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0.7, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children:
+  - {fileID: 301}
+  m_Father: {fileID: 0}
+--- !u!54 &202
+Rigidbody:
+  m_GameObject: {fileID: 200}
+  m_Mass: 100
+  m_UseGravity: 1
+--- !u!65 &203
+BoxCollider:
+  m_GameObject: {fileID: 200}
+  m_Size: {x: 1, y: 0.4, z: 2}
+  m_Center: {x: 0, y: 0, z: 0}
+--- !u!1 &300
+GameObject:
+  m_Component:
+  - component: {fileID: 301}
+  - component: {fileID: 302}
+  m_Layer: 0
+  m_Name: Wheel
+--- !u!4 &301
+Transform:
+  m_GameObject: {fileID: 300}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: -0.35, z: 0.75}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 201}
+--- !u!140 &302
+WheelCollider:
+  m_GameObject: {fileID: 300}
+  m_Mass: 20
+  m_Radius: 0.35
+  m_Damping: 0.25
+  m_SuspensionDistance: 0.3
+  m_SuspensionSpring: {m_Spring: 35000, m_Damper: 4500, m_TargetPosition: 0.5}
+  m_ForwardFriction: {m_ExtremumSlip: 0.4, m_ExtremumValue: 1, m_AsymptoteSlip: 0.8, m_AsymptoteValue: 0.5, m_Stiffness: 1}
+  m_SidewaysFriction: {m_ExtremumSlip: 0.4, m_ExtremumValue: 1, m_AsymptoteSlip: 0.8, m_AsymptoteValue: 0.5, m_Stiffness: 1}
+  m_MotorTorque: 0
+  m_BrakeTorque: 0
+  m_SteerAngle: 0
+  m_Center: {x: 0, y: 0, z: 0}
+--- !u!1 &400
+GameObject:
+  m_Component:
+  - component: {fileID: 401}
+  - component: {fileID: 402}
+  - component: {fileID: 403}
+  m_Layer: 0
+  m_Name: ArmBase
+--- !u!4 &401
+Transform:
+  m_GameObject: {fileID: 400}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 4, y: 2, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children:
+  - {fileID: 501}
+  m_Father: {fileID: 0}
+--- !u!147 &402
+ArticulationBody:
+  m_GameObject: {fileID: 400}
+  m_JointType: 0
+  m_AnchorPosition: {x: 0, y: 0, z: 0}
+  m_Mass: 1
+  m_UseGravity: 1
+  m_Immovable: 0
+--- !u!65 &403
+BoxCollider:
+  m_GameObject: {fileID: 400}
+  m_Size: {x: 0.4, y: 0.4, z: 0.4}
+  m_Center: {x: 0, y: 0, z: 0}
+--- !u!1 &500
+GameObject:
+  m_Component:
+  - component: {fileID: 501}
+  - component: {fileID: 502}
+  - component: {fileID: 503}
+  m_Layer: 0
+  m_Name: ArmLink
+--- !u!4 &501
+Transform:
+  m_GameObject: {fileID: 500}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0.5, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 401}
+--- !u!147 &502
+ArticulationBody:
+  m_GameObject: {fileID: 500}
+  m_JointType: 1
+  m_AnchorPosition: {x: 0, y: 0, z: 0}
+  m_AngularXLimit: {m_Lower: -1.5, m_Upper: 1.5}
+  m_AngularXDrive: {m_Spring: 100, m_Damper: 20, m_TargetPosition: 0.5}
+  m_Mass: 1
+  m_UseGravity: 1
+  m_Immovable: 0
+--- !u!65 &503
+BoxCollider:
+  m_GameObject: {fileID: 500}
+  m_Size: {x: 0.4, y: 0.4, z: 0.4}
+  m_Center: {x: 0, y: 0, z: 0}
+";
+
+fn entity_by_name(runtime: &Runtime, name: &str) -> Result<EntityId, Box<dyn Error>> {
+    let graph = match runtime.scene_graph() {
+        Some(graph) => graph,
+        None => return Err(String::from("no scene graph found").into()),
+    };
+    for id in graph.breadth_first_order() {
+        if let Some(entity) = graph.entity(id)
+            && entity.name == name
+        {
+            return Ok(id);
+        }
+    }
+    Err(format!("no entity named {name}").into())
+}
+
+#[test]
+fn wheel_and_articulation_scene_components_cook_into_runtime_bodies_and_step()
+-> Result<(), Box<dyn Error>> {
+    let mut runtime = load_temp_scene("wheel_articulation", WHEEL_ARTICULATION_SCENE)?;
+    let vehicle = entity_by_name(&runtime, "Vehicle")?;
+    let wheel = entity_by_name(&runtime, "Wheel")?;
+    let link = entity_by_name(&runtime, "ArmLink")?;
+
+    let runtime_physics = runtime.physics_mut();
+    let vehicle_runtime = match runtime_physics.vehicle(vehicle) {
+        Some(vehicle) => vehicle,
+        None => return Err(String::from("the wheel vehicle was not cooked").into()),
+    };
+    assert_eq!(vehicle_runtime.wheels().len(), 1);
+    let articulation = match runtime_physics.articulation(link) {
+        Some(articulation) => articulation,
+        None => return Err(String::from("the articulation was not cooked").into()),
+    };
+    assert_eq!(articulation.joints().len(), 1);
+
+    for _ in 0..40 {
+        runtime.physics_mut().step_3d(0.02)?;
+    }
+
+    let vehicle_runtime = runtime
+        .physics_mut()
+        .vehicle(vehicle)
+        .ok_or("the wheel vehicle was dropped")?;
+    let wheel_state = vehicle_runtime
+        .wheel(0)
+        .ok_or("the wheel collider was dropped")?;
+    assert!(
+        wheel_state.is_grounded(),
+        "the wheel never reached the ground below the vehicle"
+    );
+    assert!(
+        wheel_state.compression() > 0.0,
+        "the wheel never compressed against the ground"
+    );
+
+    let articulation = runtime
+        .physics_mut()
+        .articulation(link)
+        .ok_or("the articulation was dropped")?;
+    let joint = articulation
+        .joint_state(0)
+        .ok_or("the articulation joint reported no state")?;
+    assert!(
+        joint.value > 0.1,
+        "the revolute joint never reached its drive target, value = {}",
+        joint.value
+    );
+    let link_position = runtime
+        .physics_mut()
+        .world_3d()
+        .position(link)
+        .ok_or("the articulated link has no body")?;
+    assert!(
+        link_position[1].abs() > 0.05 || link_position[0].abs() > 0.05,
+        "the articulated link never moved away from its rest pose: {link_position:?}"
+    );
+    let _ = wheel;
+    Ok(())
+}
+
+fn f64_bytes(values: &[f64]) -> Vec<u8> {
+    values
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect::<Vec<u8>>()
+}
+
+#[test]
+fn wheel_and_articulation_abi_create_configure_and_report_state() -> Result<(), Box<dyn Error>> {
+    use unitas_runtime::{
+        test_read_path_buffer, test_write_path_buffer, unitas_runtime_articulation_configure,
+        unitas_runtime_articulation_create, unitas_runtime_articulation_state, unitas_runtime_new,
+        unitas_runtime_path_buffer, unitas_runtime_wheel_configure, unitas_runtime_wheel_create,
+        unitas_runtime_wheel_state,
+    };
+
+    let handle = unitas_runtime_new();
+    if handle == 0 {
+        return Err(String::from("runtime handle creation failed").into());
+    }
+
+    let wheel_params = [
+        100.0, 0.35, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 0.0, -0.35, 0.75,
+    ];
+    let wheel_address = unitas_runtime_path_buffer(handle, (wheel_params.len() * 8) as u64);
+    if wheel_address == 0 {
+        return Err(String::from("path buffer allocation failed").into());
+    }
+    test_write_path_buffer(handle, &f64_bytes(&wheel_params))?;
+    assert_eq!(unitas_runtime_wheel_create(handle, 42, wheel_address), 0);
+
+    let wheel_config = [120.0, 0.0, 15.0];
+    let config_address = unitas_runtime_path_buffer(handle, (wheel_config.len() * 8) as u64);
+    test_write_path_buffer(handle, &f64_bytes(&wheel_config))?;
+    assert_eq!(
+        unitas_runtime_wheel_configure(handle, 42, config_address),
+        0
+    );
+
+    let state_address = unitas_runtime_path_buffer(handle, 32);
+    assert_eq!(unitas_runtime_wheel_state(handle, 42, state_address), 0);
+    let mut state_bytes = [0u8; 32];
+    test_read_path_buffer(handle, &mut state_bytes)?;
+    let wheel_state = [
+        f64::from_le_bytes(state_bytes[0..8].try_into()?),
+        f64::from_le_bytes(state_bytes[8..16].try_into()?),
+        f64::from_le_bytes(state_bytes[16..24].try_into()?),
+        f64::from_le_bytes(state_bytes[24..32].try_into()?),
+    ];
+    assert_eq!(wheel_state[3], 1.0, "the created vehicle has no wheel");
+    assert_eq!(
+        wheel_state[0], 0.0,
+        "the created wheel reported ground contact"
+    );
+
+    let articulation_params = [
+        7.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -1.5, 1.5, 0.5, 100.0, 20.0,
+    ];
+    let articulation_address =
+        unitas_runtime_path_buffer(handle, (articulation_params.len() * 8) as u64);
+    test_write_path_buffer(handle, &f64_bytes(&articulation_params))?;
+    assert_eq!(
+        unitas_runtime_articulation_create(handle, 43, articulation_address),
+        0
+    );
+
+    let articulation_config = [0.4, 120.0, 30.0, -1.0, 1.0];
+    let articulation_config_address =
+        unitas_runtime_path_buffer(handle, (articulation_config.len() * 8) as u64);
+    test_write_path_buffer(handle, &f64_bytes(&articulation_config))?;
+    assert_eq!(
+        unitas_runtime_articulation_configure(handle, 43, articulation_config_address),
+        0
+    );
+
+    let articulation_state_address = unitas_runtime_path_buffer(handle, 24);
+    assert_eq!(
+        unitas_runtime_articulation_state(handle, 43, articulation_state_address),
+        0
+    );
+    let mut articulation_bytes = [0u8; 24];
+    test_read_path_buffer(handle, &mut articulation_bytes)?;
+    let articulation_state = [
+        f64::from_le_bytes(articulation_bytes[0..8].try_into()?),
+        f64::from_le_bytes(articulation_bytes[8..16].try_into()?),
+        f64::from_le_bytes(articulation_bytes[16..24].try_into()?),
+    ];
+    assert_eq!(
+        articulation_state[2], 1.0,
+        "the created articulation has no joint"
+    );
+    assert_eq!(
+        articulation_state[0], 0.0,
+        "the joint started away from rest"
+    );
+    Ok(())
+}

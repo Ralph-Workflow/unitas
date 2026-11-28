@@ -471,7 +471,21 @@ impl Vehicle {
         self.wheels.iter().filter(|wheel| wheel.is_grounded).count()
     }
 
-    pub fn step(&mut self, world: &World, delta_seconds: f64) -> Result<(), WheelError> {
+    pub fn set_pose(&mut self, position: [f64; 3], rotation: [f64; 4]) {
+        self.position = position;
+        self.rotation = normalize_rotation(rotation);
+    }
+
+    pub fn set_motion(&mut self, velocity: [f64; 3], angular_velocity: [f64; 3]) {
+        self.velocity = velocity;
+        self.angular_velocity = angular_velocity;
+    }
+
+    pub fn suspension_forces(
+        &mut self,
+        world: &World,
+        delta_seconds: f64,
+    ) -> Result<([f64; 3], [f64; 3]), WheelError> {
         if !delta_seconds.is_finite() || delta_seconds <= 0.0 {
             return Err(WheelError::InvalidDeltaTime(delta_seconds));
         }
@@ -496,6 +510,11 @@ impl Vehicle {
             force = add(force, wheel_force);
             torque = add(torque, wheel_torque);
         }
+        Ok((force, torque))
+    }
+
+    pub fn step(&mut self, world: &World, delta_seconds: f64) -> Result<(), WheelError> {
+        let (force, torque) = self.suspension_forces(world, delta_seconds)?;
         self.integrate(force, torque, delta_seconds);
         Ok(())
     }

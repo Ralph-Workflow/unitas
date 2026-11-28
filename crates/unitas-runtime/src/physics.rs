@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use unitas_core::EntityId;
+use unitas_physics::articulation::ArticulationBody;
 use unitas_physics::matrix::{
     CollisionMatrix, CollisionMessage, MessageDelivery, PhysicsObject, message_is_eligible,
     route_message,
@@ -14,9 +15,10 @@ use unitas_physics::two_d::{
     ContactFilter2D, ContactPoint2D, Effector2D, PlatformEffector2D, PointEffector2D, RaycastHit2D,
     RoutedMessage2D, Shape2D, SurfaceEffector2D, World2D,
 };
+use unitas_physics::wheel::Vehicle;
 use unitas_physics::{
-    BodyDesc, BodyRole, CollisionDetectionMode3D, CollisionEvent, Joint3D, JointId3D, Phase,
-    PhysicsError, QueryHit, SolverSettings, TriggerEvent, World,
+    BodyDesc, BodyRole, CollisionDetectionMode3D, CollisionEvent, ForceMode, Joint3D, JointId3D,
+    Phase, PhysicsError, QueryHit, SolverSettings, TriggerEvent, World,
 };
 
 const FREEZE_ROTATION_CONSTRAINT_2D: u32 = 4;
@@ -110,6 +112,8 @@ pub struct PhysicsRuntimeWorld {
     joints_3d: HashMap<(EntityId, u32), JointId3D>,
     joints_2d: HashMap<(EntityId, u32), JointId2D>,
     world_anchor_2d: Option<BodyId2D>,
+    vehicles: Vec<(EntityId, Vehicle)>,
+    articulations: Vec<(EntityId, ArticulationBody)>,
 }
 
 impl PhysicsRuntimeWorld {
@@ -123,6 +127,8 @@ impl PhysicsRuntimeWorld {
             joints_3d: HashMap::new(),
             joints_2d: HashMap::new(),
             world_anchor_2d: None,
+            vehicles: Vec::new(),
+            articulations: Vec::new(),
         }
     }
 
@@ -235,11 +241,81 @@ impl PhysicsRuntimeWorld {
         &mut self,
         delta_seconds: f64,
     ) -> Result<(Vec<CollisionEvent>, Vec<TriggerEvent>), PhysicsError> {
+        self.step_vehicles_3d(delta_seconds);
         self.world_3d.step(delta_seconds)?;
+        self.step_articulations_3d(delta_seconds);
         Ok((
             self.world_3d.drain_events(),
             self.world_3d.drain_trigger_events(),
         ))
+    }
+
+    fn step_vehicles_3d(&mut self, delta_seconds: f64) {
+        let world = &mut self.world_3d;
+        for (entity, vehicle) in &mut self.vehicles {
+            let Some(position) = world.position(*entity) else {
+                continue;
+            };
+            let Some(rotation) = world.rotation(*entity) else {
+                continue;
+            };
+            vehicle.set_pose(position, rotation);
+            vehicle.set_motion(
+                world.velocity(*entity).unwrap_or([0.0; 3]),
+                world.angular_velocity(*entity).unwrap_or([0.0; 3]),
+            );
+            let Ok((force, torque)) = vehicle.suspension_forces(world, delta_seconds) else {
+                continue;
+            };
+            let _ = world.add_force(*entity, force, ForceMode::Force);
+            let _ = world.add_torque(*entity, torque, ForceMode::Force);
+        }
+    }
+
+    fn step_articulations_3d(&mut self, delta_seconds: f64) {
+        let world = &mut self.world_3d;
+        for (_, articulation) in &mut self.articulations {
+            let _ = articulation.step(world, delta_seconds);
+        }
+    }
+
+    pub fn set_vehicle(&mut self, entity: EntityId, vehicle: Vehicle) {
+        self.vehicles.retain(|(existing, _)| *existing != entity);
+        self.vehicles.push((entity, vehicle));
+    }
+
+    pub fn vehicle_mut(&mut self, entity: EntityId) -> Option<&mut Vehicle> {
+        self.vehicles
+            .iter_mut()
+            .find(|(existing, _)| *existing == entity)
+            .map(|(_, vehicle)| vehicle)
+    }
+
+    pub fn vehicle(&self, entity: EntityId) -> Option<&Vehicle> {
+        self.vehicles
+            .iter()
+            .find(|(existing, _)| *existing == entity)
+            .map(|(_, vehicle)| vehicle)
+    }
+
+    pub fn set_articulation(&mut self, entity: EntityId, articulation: ArticulationBody) {
+        self.articulations
+            .retain(|(existing, _)| *existing != entity);
+        self.articulations.push((entity, articulation));
+    }
+
+    pub fn articulation_mut(&mut self, entity: EntityId) -> Option<&mut ArticulationBody> {
+        self.articulations
+            .iter_mut()
+            .find(|(existing, _)| *existing == entity)
+            .map(|(_, articulation)| articulation)
+    }
+
+    pub fn articulation(&self, entity: EntityId) -> Option<&ArticulationBody> {
+        self.articulations
+            .iter()
+            .find(|(existing, _)| *existing == entity)
+            .map(|(_, articulation)| articulation)
     }
 
     pub fn interpolation_alpha_3d(&self) -> f64 {

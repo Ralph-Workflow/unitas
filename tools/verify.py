@@ -2581,6 +2581,7 @@ class ContentionWindow:
         self.clock = clock
         self.started = clock()
         self.sampled_at = self.started
+        self.peak_share = 0.0
         self.deadline = self.started + budget
         self.contention.sample()
 
@@ -2591,7 +2592,8 @@ class ContentionWindow:
         self.sampled_at = now
         self.contention.sample()
         share = self.contention.share(now - self.started)
-        extended = self.budget / max(1e-6, 1.0 - share)
+        self.peak_share = max(self.peak_share, share)
+        extended = self.budget / max(1e-6, 1.0 - self.peak_share)
         self.deadline = self.started + min(extended, self.budget * CONTENTION_MAX_EXTENSION_FACTOR)
 
     def report(self) -> tuple[float, float]:

@@ -223,6 +223,10 @@ impl ArticulationBody {
         &self.joints
     }
 
+    pub fn joints_mut(&mut self) -> &mut [ArticulationJoint] {
+        &mut self.joints
+    }
+
     pub fn joint_state(&self, index: usize) -> Option<JointState> {
         self.runtime.get(index).map(|runtime| JointState {
             value: runtime.value,

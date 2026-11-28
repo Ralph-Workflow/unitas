@@ -78,23 +78,37 @@ def test_rust_test_binaries_of_one_package_are_not_serialized(tmp_path: Path) ->
     package = tmp_path / "pkg"
     package.mkdir()
     order = tmp_path / "order.txt"
-    script = tmp_path / "fake_test.sh"
-    script.write_text(
-        f"#!/bin/sh\nprintf 's' >> '{order}'\nsleep 0.5\nprintf 'e' >> '{order}'\n",
-        encoding="utf-8",
-    )
-    script.chmod(0o755)
+    active = tmp_path / "active"
+    active.mkdir()
     count = min(
         verify.RUST_TEST_CONCURRENCY,
         verify.RUST_TEST_PACKAGE_CONCURRENCY,
         verify.RUST_TEST_HEAVIEST_PACKAGE_BINARIES,
     )
+    script = tmp_path / "fake_test.sh"
+    script.write_text(
+        "#!/bin/sh\n"
+        f"printf 'S' >> '{order}'\n"
+        f"touch '{active}/$$'\n"
+        "attempt=0\n"
+        "while [ $attempt -lt 10 ]; do\n"
+        f"  set -- '{active}'/*\n"
+        "  [ $# -gt 1 ] && break\n"
+        "  sleep 1\n"
+        "  attempt=$((attempt+1))\n"
+        "done\n"
+        f"printf 'E' >> '{order}'\n"
+        f"rm -f '{active}/$$'\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
     binaries = [(f"fake{index}", str(script), str(package)) for index in range(count)]
     results = verify.run_test_binaries(binaries)
     assert [code for _name, code, _elapsed, _output in results] == [0] * count
-    written = order.read_text(encoding="utf-8")
-    assert written.count("s") == count
-    assert written.index("e") >= count
+    observed = order.read_text(encoding="utf-8")
+    assert observed.count("S") == count
+    assert observed.count("E") == count
+    assert "SS" in observed
 
 
 def test_placeholder_tokens_are_detected() -> None:

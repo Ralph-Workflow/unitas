@@ -35,6 +35,69 @@ enum PhysicsComponent {
     CapsuleCollider(CapsuleColliderComponent),
     MeshCollider(MeshColliderComponent),
     CharacterController(CharacterControllerComponent),
+    WheelCollider(WheelColliderComponent),
+    ArticulationBody(ArticulationBodyComponent),
+}
+
+pub const WHEEL_COLLIDER_CLASS: u32 = 140;
+pub const ARTICULATION_BODY_CLASS: u32 = 147;
+pub const DEFAULT_WHEEL_MASS: f64 = 20.0;
+pub const DEFAULT_WHEEL_RADIUS: f64 = 0.5;
+pub const DEFAULT_WHEEL_DAMPING: f64 = 0.25;
+pub const DEFAULT_WHEEL_SUSPENSION_DISTANCE: f64 = 0.3;
+pub const DEFAULT_WHEEL_SPRING: f64 = 35_000.0;
+pub const DEFAULT_WHEEL_DAMPER: f64 = 4_500.0;
+pub const DEFAULT_WHEEL_TARGET_POSITION: f64 = 0.5;
+pub const DEFAULT_WHEEL_FRICTION_EXTREMUM_SLIP: f64 = 0.4;
+pub const DEFAULT_WHEEL_FRICTION_EXTREMUM_VALUE: f64 = 1.0;
+pub const DEFAULT_WHEEL_FRICTION_ASYMPTOTE_SLIP: f64 = 0.8;
+pub const DEFAULT_WHEEL_FRICTION_ASYMPTOTE_VALUE: f64 = 0.5;
+pub const DEFAULT_WHEEL_FRICTION_STIFFNESS: f64 = 1.0;
+pub const DEFAULT_ARTICULATION_MASS: f64 = 1.0;
+pub const DEFAULT_ARTICULATION_STIFFNESS: f64 = 100.0;
+pub const DEFAULT_ARTICULATION_DAMPING: f64 = 20.0;
+pub const ARTICULATION_JOINT_REVOLUTE: u32 = 1;
+pub const ARTICULATION_JOINT_PRISMATIC: u32 = 2;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct WheelFrictionComponent {
+    pub extremum_slip: f64,
+    pub extremum_value: f64,
+    pub asymptote_slip: f64,
+    pub asymptote_value: f64,
+    pub stiffness: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct WheelColliderComponent {
+    pub center: [f64; 3],
+    pub radius: f64,
+    pub mass: f64,
+    pub damping: f64,
+    pub suspension_distance: f64,
+    pub spring: f64,
+    pub damper: f64,
+    pub target_position: f64,
+    pub motor_torque: f64,
+    pub brake_torque: f64,
+    pub steer_angle: f64,
+    pub forward_friction: WheelFrictionComponent,
+    pub sideways_friction: WheelFrictionComponent,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArticulationBodyComponent {
+    pub joint_type: u32,
+    pub anchor: [f64; 3],
+    pub axis: [f64; 3],
+    pub lower_limit: f64,
+    pub upper_limit: f64,
+    pub drive_target: f64,
+    pub drive_stiffness: f64,
+    pub drive_damping: f64,
+    pub mass: f64,
+    pub use_gravity: bool,
+    pub immovable: bool,
 }
 
 pub(super) fn collect_physics(
@@ -79,6 +142,14 @@ pub(super) fn collect_physics(
                 Some(body) => body,
                 None => continue,
             },
+            WHEEL_COLLIDER_CLASS => match document.root.get("WheelCollider") {
+                Some(body) => body,
+                None => continue,
+            },
+            ARTICULATION_BODY_CLASS => match document.root.get("ArticulationBody") {
+                Some(body) => body,
+                None => continue,
+            },
             MONO_BEHAVIOUR_CLASS => match document.root.get("MonoBehaviour") {
                 Some(body) if is_character_controller(body) => body,
                 _ => continue,
@@ -91,7 +162,7 @@ pub(super) fn collect_physics(
                 return Err(SceneError::MissingGameObject {
                     transform_file_id: document.file_id,
                     game_object_file_id: ROOT_FILE_ID,
-                })
+                });
             }
         };
         let record = match game_objects.get(&game_object_file_id) {
@@ -106,29 +177,34 @@ pub(super) fn collect_physics(
                 });
             }
         };
-        let component =
-            match document.class_id {
-                RIGIDBODY_CLASS => PhysicsComponent::Rigidbody(rigidbody_component(body)),
-                BOX_COLLIDER_CLASS => {
-                    PhysicsComponent::BoxCollider(box_collider_component(body, &record.name, index))
-                }
-                SPHERE_COLLIDER_CLASS => PhysicsComponent::SphereCollider(
-                    sphere_collider_component(body, &record.name, index),
-                ),
-                CAPSULE_COLLIDER_CLASS => PhysicsComponent::CapsuleCollider(
-                    capsule_collider_component(body, &record.name, index),
-                ),
-                MESH_COLLIDER_CLASS => PhysicsComponent::MeshCollider(mesh_collider_component(
-                    body,
-                    &record.name,
-                    record.entity,
-                    index,
-                )),
-                CHARACTER_CONTROLLER_CLASS | MONO_BEHAVIOUR_CLASS => {
-                    PhysicsComponent::CharacterController(character_controller_component(body))
-                }
-                _ => continue,
-            };
+        let component = match document.class_id {
+            RIGIDBODY_CLASS => PhysicsComponent::Rigidbody(rigidbody_component(body)),
+            BOX_COLLIDER_CLASS => {
+                PhysicsComponent::BoxCollider(box_collider_component(body, &record.name, index))
+            }
+            SPHERE_COLLIDER_CLASS => PhysicsComponent::SphereCollider(sphere_collider_component(
+                body,
+                &record.name,
+                index,
+            )),
+            CAPSULE_COLLIDER_CLASS => PhysicsComponent::CapsuleCollider(
+                capsule_collider_component(body, &record.name, index),
+            ),
+            MESH_COLLIDER_CLASS => PhysicsComponent::MeshCollider(mesh_collider_component(
+                body,
+                &record.name,
+                record.entity,
+                index,
+            )),
+            CHARACTER_CONTROLLER_CLASS | MONO_BEHAVIOUR_CLASS => {
+                PhysicsComponent::CharacterController(character_controller_component(body))
+            }
+            WHEEL_COLLIDER_CLASS => PhysicsComponent::WheelCollider(wheel_collider_component(body)),
+            ARTICULATION_BODY_CLASS => {
+                PhysicsComponent::ArticulationBody(articulation_body_component(body))
+            }
+            _ => continue,
+        };
         let entity = record.entity;
         let layer = record.layer;
         let position = match positions.get(&entity) {
@@ -139,6 +215,8 @@ pub(super) fn collect_physics(
                     rigidbody: None,
                     colliders: Vec::new(),
                     character_controller: None,
+                    wheels: Vec::new(),
+                    articulation: None,
                     layer,
                 });
                 let position = bindings.len() - 1;
@@ -163,6 +241,12 @@ pub(super) fn collect_physics(
             }
             PhysicsComponent::CharacterController(value) => {
                 binding.character_controller = Some(value);
+            }
+            PhysicsComponent::WheelCollider(value) => {
+                binding.wheels.push(value);
+            }
+            PhysicsComponent::ArticulationBody(value) => {
+                binding.articulation = Some(value);
             }
         }
     }
@@ -430,6 +514,115 @@ fn script_name(body: &Node) -> Option<&str> {
         .map(|value| value.rsplit("::").next().unwrap_or(value))
 }
 
+fn wheel_friction_component(node: Option<&Node>) -> WheelFrictionComponent {
+    WheelFrictionComponent {
+        extremum_slip: yaml_f64(
+            node.and_then(|node| node.get("m_ExtremumSlip")),
+            DEFAULT_WHEEL_FRICTION_EXTREMUM_SLIP,
+            |value| value >= 0.0,
+        ),
+        extremum_value: yaml_f64(
+            node.and_then(|node| node.get("m_ExtremumValue")),
+            DEFAULT_WHEEL_FRICTION_EXTREMUM_VALUE,
+            |value| value >= 0.0,
+        ),
+        asymptote_slip: yaml_f64(
+            node.and_then(|node| node.get("m_AsymptoteSlip")),
+            DEFAULT_WHEEL_FRICTION_ASYMPTOTE_SLIP,
+            |value| value >= 0.0,
+        ),
+        asymptote_value: yaml_f64(
+            node.and_then(|node| node.get("m_AsymptoteValue")),
+            DEFAULT_WHEEL_FRICTION_ASYMPTOTE_VALUE,
+            |value| value >= 0.0,
+        ),
+        stiffness: yaml_f64(
+            node.and_then(|node| node.get("m_Stiffness")),
+            DEFAULT_WHEEL_FRICTION_STIFFNESS,
+            |value| value >= 0.0,
+        ),
+    }
+}
+
+fn wheel_collider_component(body: &Node) -> WheelColliderComponent {
+    let spring = body.get("m_SuspensionSpring");
+    WheelColliderComponent {
+        center: vector3_or(body.get("m_Center"), [0.0, 0.0, 0.0]),
+        radius: yaml_f64(body.get("m_Radius"), DEFAULT_WHEEL_RADIUS, |value| {
+            value > 0.0
+        }),
+        mass: yaml_f64(body.get("m_Mass"), DEFAULT_WHEEL_MASS, |value| value > 0.0),
+        damping: yaml_f64(body.get("m_Damping"), DEFAULT_WHEEL_DAMPING, |value| {
+            value >= 0.0
+        }),
+        suspension_distance: yaml_f64(
+            body.get("m_SuspensionDistance"),
+            DEFAULT_WHEEL_SUSPENSION_DISTANCE,
+            |value| value > 0.0,
+        ),
+        spring: yaml_f64(
+            spring.and_then(|node| node.get("m_Spring")),
+            DEFAULT_WHEEL_SPRING,
+            |value| value >= 0.0,
+        ),
+        damper: yaml_f64(
+            spring.and_then(|node| node.get("m_Damper")),
+            DEFAULT_WHEEL_DAMPER,
+            |value| value >= 0.0,
+        ),
+        target_position: yaml_f64(
+            spring.and_then(|node| node.get("m_TargetPosition")),
+            DEFAULT_WHEEL_TARGET_POSITION,
+            |value| (0.0..=1.0).contains(&value),
+        ),
+        motor_torque: yaml_f64(body.get("m_MotorTorque"), 0.0, |value| value.is_finite()),
+        brake_torque: yaml_f64(body.get("m_BrakeTorque"), 0.0, |value| value >= 0.0),
+        steer_angle: yaml_f64(body.get("m_SteerAngle"), 0.0, |value| value.is_finite()),
+        forward_friction: wheel_friction_component(body.get("m_ForwardFriction")),
+        sideways_friction: wheel_friction_component(body.get("m_SidewaysFriction")),
+    }
+}
+
+fn articulation_body_component(body: &Node) -> ArticulationBodyComponent {
+    let limit = body.get("m_AngularXLimit");
+    let drive = body.get("m_AngularXDrive");
+    ArticulationBodyComponent {
+        joint_type: yaml_u32(body.get("m_JointType"), 0),
+        anchor: vector3_or(body.get("m_AnchorPosition"), [0.0, 0.0, 0.0]),
+        axis: vector3_or(body.get("m_Axis"), [1.0, 0.0, 0.0]),
+        lower_limit: yaml_f64(
+            limit.and_then(|node| node.get("m_Lower")),
+            -std::f64::consts::PI,
+            |value| value.is_finite(),
+        ),
+        upper_limit: yaml_f64(
+            limit.and_then(|node| node.get("m_Upper")),
+            std::f64::consts::PI,
+            |value| value.is_finite(),
+        ),
+        drive_target: yaml_f64(
+            drive.and_then(|node| node.get("m_TargetPosition")),
+            0.0,
+            |value| value.is_finite(),
+        ),
+        drive_stiffness: yaml_f64(
+            drive.and_then(|node| node.get("m_Spring")),
+            DEFAULT_ARTICULATION_STIFFNESS,
+            |value| value >= 0.0,
+        ),
+        drive_damping: yaml_f64(
+            drive.and_then(|node| node.get("m_Damper")),
+            DEFAULT_ARTICULATION_DAMPING,
+            |value| value >= 0.0,
+        ),
+        mass: yaml_f64(body.get("m_Mass"), DEFAULT_ARTICULATION_MASS, |value| {
+            value > 0.0
+        }),
+        use_gravity: yaml_bool(body.get("m_UseGravity"), true),
+        immovable: yaml_bool(body.get("m_Immovable"), false),
+    }
+}
+
 fn character_controller_component(body: &Node) -> CharacterControllerComponent {
     CharacterControllerComponent {
         enabled: yaml_bool(body.get("m_Enabled"), DEFAULT_CHARACTER_CONTROLLER_ENABLED),
@@ -492,7 +685,7 @@ fn resolve_collider_material(
                 Some(format!(
                     "{collider_kind} on '{game_object_name}' references m_Material fileID {id} without a guid"
                 )),
-            )
+            );
         }
         (None | Some(_), Some(guid)) => guid,
     };
@@ -505,7 +698,7 @@ fn resolve_collider_material(
                 Some(format!(
                     "{collider_kind} on '{game_object_name}' references unresolved PhysicMaterial guid {guid}"
                 )),
-            )
+            );
         }
     };
 

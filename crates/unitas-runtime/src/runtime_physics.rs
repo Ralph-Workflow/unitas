@@ -3,13 +3,15 @@ use std::path::Path;
 
 use unitas_asset::collision::{CollisionMesh, cook_builtin_collision_mesh, cook_collision_mesh};
 use unitas_asset::scene::{
-    CharacterControllerComponent, ColliderComponent, MeshColliderComponent, PhysicsBinding,
-    RigidbodyComponent,
+    ArticulationBodyComponent, CharacterControllerComponent, ColliderComponent,
+    MeshColliderComponent, PhysicsBinding, RigidbodyComponent, WheelColliderComponent,
 };
 use unitas_core::{EntityId, IDENTITY_ROTATION, SceneGraph, normalize_rotation, rotate_vector};
 use unitas_physics::{
     BodyDesc, BodyRole, CharacterController, ColliderDesc, ColliderShape, CollisionDetectionMode3D,
     Phase, PhysicsMaterial3D, Shape, World,
+    articulation::{ArticulationBody, ArticulationJoint, JointKind},
+    wheel::{SuspensionSpring, Vehicle, WheelCollider, WheelDesc, WheelFrictionCurve},
 };
 
 use super::Runtime;
@@ -22,6 +24,26 @@ pub(super) struct BodySpec {
     colliders: Vec<ColliderDesc>,
     offset: [f32; 3],
     material: Option<PhysicsMaterial3D>,
+    wheels: Vec<WheelSpec>,
+    articulation: Option<ArticulationSpec>,
+}
+
+pub(super) struct WheelSpec {
+    desc: WheelDesc,
+    local_position: [f64; 3],
+}
+
+pub(super) struct ArticulationSpec {
+    parent_index: usize,
+    kind: JointKind,
+    anchor: [f64; 3],
+    child_anchor: [f64; 3],
+    axis: [f64; 3],
+    lower: f64,
+    upper: f64,
+    drive_target: f64,
+    drive_stiffness: f64,
+    drive_damping: f64,
 }
 
 pub(super) type BodySpecs = Vec<(EntityId, BodySpec)>;
@@ -75,7 +97,260 @@ pub(super) fn body_descs(
         };
         descs.push((binding.entity, spec));
     }
+    attach_scene_wheels_and_articulations(graph, bindings, &rigid_entities, &mut descs);
     (descs, diagnostics)
+}
+
+fn attach_scene_wheels_and_articulations(
+    graph: &SceneGraph,
+    bindings: &[PhysicsBinding],
+    rigid_entities: &std::collections::BTreeSet<EntityId>,
+    descs: &mut [(EntityId, BodySpec)],
+) {
+    let articulation_entities: std::collections::HashSet<EntityId> = bindings
+        .iter()
+        .filter(|binding| binding.articulation.is_some())
+        .map(|binding| binding.entity)
+        .collect();
+    for binding in bindings {
+        if let Some(component) = &binding.articulation {
+            let Some(parent) = graph.parent(binding.entity) else {
+                continue;
+            };
+            if !articulation_entities.contains(&parent) {
+                continue;
+            }
+            let Some(parent_index) = descs.iter().position(|(entity, _)| *entity == parent) else {
+                continue;
+            };
+            let Some(spec) = articulation_spec(graph, binding.entity, parent, component) else {
+                continue;
+            };
+            if let Some((_, body_spec)) = descs
+                .iter_mut()
+                .find(|(entity, _)| *entity == binding.entity)
+            {
+                body_spec.articulation = Some(ArticulationSpec {
+                    parent_index,
+                    ..spec
+                });
+            }
+        }
+        if binding.wheels.is_empty() {
+            continue;
+        }
+        let Some(root) = vehicle_root(graph, binding.entity, rigid_entities) else {
+            continue;
+        };
+        let wheels: Vec<WheelSpec> = binding
+            .wheels
+            .iter()
+            .filter_map(|wheel| {
+                let desc = wheel_desc(wheel)?;
+                let local_position =
+                    wheel_local_position(graph, binding.entity, root, wheel.center);
+                Some(WheelSpec {
+                    desc,
+                    local_position,
+                })
+            })
+            .collect();
+        if wheels.is_empty() {
+            continue;
+        }
+        if let Some((_, body_spec)) = descs.iter_mut().find(|(entity, _)| *entity == root) {
+            body_spec.wheels.extend(wheels);
+        }
+    }
+}
+
+fn vehicle_root(
+    graph: &SceneGraph,
+    entity: EntityId,
+    rigid_entities: &std::collections::BTreeSet<EntityId>,
+) -> Option<EntityId> {
+    let mut current = Some(entity);
+    while let Some(candidate) = current {
+        if rigid_entities.contains(&candidate) {
+            return Some(candidate);
+        }
+        current = graph.parent(candidate);
+    }
+    None
+}
+
+fn wheel_desc(component: &WheelColliderComponent) -> Option<WheelDesc> {
+    let base = WheelDesc::new(component.radius, component.suspension_distance).ok()?;
+    let mut desc = base
+        .with_mass(component.mass)
+        .with_suspension_spring(SuspensionSpring::new(
+            component.spring,
+            component.damper,
+            component.target_position,
+        ))
+        .with_forward_friction(WheelFrictionCurve::new(
+            component.forward_friction.extremum_slip,
+            component.forward_friction.extremum_value,
+            component.forward_friction.asymptote_slip,
+            component.forward_friction.asymptote_value,
+            component.forward_friction.stiffness,
+        ))
+        .with_sideways_friction(WheelFrictionCurve::new(
+            component.sideways_friction.extremum_slip,
+            component.sideways_friction.extremum_value,
+            component.sideways_friction.asymptote_slip,
+            component.sideways_friction.asymptote_value,
+            component.sideways_friction.stiffness,
+        ));
+    if component.motor_torque != 0.0 {
+        desc = desc.with_motor_torque(component.motor_torque);
+    }
+    if component.brake_torque != 0.0 {
+        desc = desc.with_brake_torque(component.brake_torque);
+    }
+    if component.steer_angle != 0.0 {
+        desc = desc.with_steer_angle(component.steer_angle);
+    }
+    if desc.validate().is_err() {
+        return None;
+    }
+    Some(desc)
+}
+
+fn wheel_local_position(
+    graph: &SceneGraph,
+    wheel_entity: EntityId,
+    root_entity: EntityId,
+    center: [f64; 3],
+) -> [f64; 3] {
+    let Some(wheel) = graph.world_transform(wheel_entity) else {
+        return center;
+    };
+    let Some(root) = graph.world_transform(root_entity) else {
+        return center;
+    };
+    let offset = [
+        f64::from(wheel.translation[0]) - f64::from(root.translation[0]),
+        f64::from(wheel.translation[1]) - f64::from(root.translation[1]),
+        f64::from(wheel.translation[2]) - f64::from(root.translation[2]),
+    ];
+    let root_rotation = [
+        f64::from(root.rotation[0]),
+        f64::from(root.rotation[1]),
+        f64::from(root.rotation[2]),
+        f64::from(root.rotation[3]),
+    ];
+    let wheel_rotation = [
+        f64::from(wheel.rotation[0]),
+        f64::from(wheel.rotation[1]),
+        f64::from(wheel.rotation[2]),
+        f64::from(wheel.rotation[3]),
+    ];
+    let local = rotate_vector_f64(conjugate_rotation(root_rotation), offset);
+    let center = rotate_vector_f64(wheel_rotation, center);
+    [
+        local[0] + center[0],
+        local[1] + center[1],
+        local[2] + center[2],
+    ]
+}
+
+fn conjugate_rotation(rotation: [f64; 4]) -> [f64; 4] {
+    [-rotation[0], -rotation[1], -rotation[2], rotation[3]]
+}
+
+fn rotate_vector_f64(rotation: [f64; 4], vector: [f64; 3]) -> [f64; 3] {
+    let result = rotate_vector(
+        [
+            rotation[0] as f32,
+            rotation[1] as f32,
+            rotation[2] as f32,
+            rotation[3] as f32,
+        ],
+        [vector[0] as f32, vector[1] as f32, vector[2] as f32],
+    );
+    [
+        f64::from(result[0]),
+        f64::from(result[1]),
+        f64::from(result[2]),
+    ]
+}
+
+fn articulation_spec(
+    graph: &SceneGraph,
+    entity: EntityId,
+    parent: EntityId,
+    component: &ArticulationBodyComponent,
+) -> Option<ArticulationSpec> {
+    let kind = match component.joint_type {
+        1 => JointKind::Revolute,
+        2 => JointKind::Prismatic,
+        _ => return None,
+    };
+    let child_world = graph.world_transform(entity)?;
+    let parent_world = graph.world_transform(parent)?;
+    let child_rotation = [
+        f64::from(child_world.rotation[0]),
+        f64::from(child_world.rotation[1]),
+        f64::from(child_world.rotation[2]),
+        f64::from(child_world.rotation[3]),
+    ];
+    let parent_rotation = [
+        f64::from(parent_world.rotation[0]),
+        f64::from(parent_world.rotation[1]),
+        f64::from(parent_world.rotation[2]),
+        f64::from(parent_world.rotation[3]),
+    ];
+    let child_position = [
+        f64::from(child_world.translation[0]),
+        f64::from(child_world.translation[1]),
+        f64::from(child_world.translation[2]),
+    ];
+    let parent_position = [
+        f64::from(parent_world.translation[0]),
+        f64::from(parent_world.translation[1]),
+        f64::from(parent_world.translation[2]),
+    ];
+    let joint_point = add3(
+        child_position,
+        rotate_vector_f64(child_rotation, component.anchor),
+    );
+    let anchor = rotate_vector_f64(
+        conjugate_rotation(parent_rotation),
+        subtract3(joint_point, parent_position),
+    );
+    let axis = match kind {
+        JointKind::Revolute => [1.0, 0.0, 0.0],
+        JointKind::Prismatic => [0.0, 0.0, 1.0],
+    };
+    Some(ArticulationSpec {
+        parent_index: 0,
+        kind,
+        anchor,
+        child_anchor: component.anchor,
+        axis,
+        lower: component.lower_limit,
+        upper: component.upper_limit,
+        drive_target: component.drive_target,
+        drive_stiffness: component.drive_stiffness,
+        drive_damping: component.drive_damping,
+    })
+}
+
+fn add3(first: [f64; 3], second: [f64; 3]) -> [f64; 3] {
+    [
+        first[0] + second[0],
+        first[1] + second[1],
+        first[2] + second[2],
+    ]
+}
+
+fn subtract3(first: [f64; 3], second: [f64; 3]) -> [f64; 3] {
+    [
+        first[0] - second[0],
+        first[1] - second[1],
+        first[2] - second[2],
+    ]
 }
 
 pub(super) fn validate_bodies(descs: &[(EntityId, BodySpec)]) -> Result<(), RuntimeError> {
@@ -488,6 +763,8 @@ fn body_spec(
         colliders,
         offset,
         material,
+        wheels: Vec::new(),
+        articulation: None,
     })
 }
 
@@ -568,7 +845,66 @@ impl Runtime {
                     rigidbody.layer_override_priority,
                 );
             }
+            self.cook_scene_vehicle(*body, spec);
+            self.cook_scene_articulation(*body, spec, bodies);
         }
         Ok(())
     }
+
+    fn cook_scene_vehicle(&mut self, entity: EntityId, spec: &BodySpec) {
+        if spec.wheels.is_empty() {
+            return;
+        }
+        let Some(vehicle) = cook_vehicle(spec) else {
+            return;
+        };
+        self.physics.set_vehicle(entity, vehicle);
+    }
+
+    fn cook_scene_articulation(&mut self, entity: EntityId, spec: &BodySpec, bodies: &[EntityId]) {
+        let Some(articulation) = &spec.articulation else {
+            return;
+        };
+        let Some(parent) = bodies.get(articulation.parent_index) else {
+            return;
+        };
+        let Some(body) = cook_articulation(entity, *parent, articulation) else {
+            return;
+        };
+        self.physics.set_articulation(entity, body);
+    }
+}
+
+fn cook_vehicle(spec: &BodySpec) -> Option<Vehicle> {
+    let mass = spec.desc.mass;
+    if !mass.is_finite() || mass <= 0.0 {
+        return None;
+    }
+    let mut wheels = Vec::with_capacity(spec.wheels.len());
+    for wheel in &spec.wheels {
+        let collider = WheelCollider::new(wheel.desc, wheel.local_position).ok()?;
+        wheels.push(collider);
+    }
+    if wheels.is_empty() {
+        return None;
+    }
+    Vehicle::new(mass, wheels).ok()
+}
+
+fn cook_articulation(
+    entity: EntityId,
+    parent: EntityId,
+    spec: &ArticulationSpec,
+) -> Option<ArticulationBody> {
+    let joint = match spec.kind {
+        JointKind::Revolute => ArticulationJoint::revolute(parent, entity),
+        JointKind::Prismatic => ArticulationJoint::prismatic(parent, entity),
+    }
+    .with_anchor(spec.anchor)
+    .with_child_anchor(spec.child_anchor)
+    .with_axis(spec.axis)
+    .with_limits(spec.lower, spec.upper)
+    .with_target(spec.drive_target)
+    .with_drive(spec.drive_stiffness, spec.drive_damping);
+    ArticulationBody::new(vec![joint]).ok()
 }

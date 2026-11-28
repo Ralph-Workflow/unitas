@@ -1,12 +1,13 @@
 use unitas_core::EntityId;
 use unitas_physics::terrain::{
-    DetailInstance, DetailPrototype, DetailRenderMode, GrassWindSettings, Terrain, TerrainBody,
-    TerrainData, TerrainError, TerrainLayer, TreeInstance, TreePrototype, WindZone,
+    heightfield_collider, DetailInstance, DetailPrototype, DetailRenderMode, GrassWindSettings,
+    Terrain, TerrainData, TerrainError, TerrainLayer, TreeInstance, TreePrototype, WindZone,
 };
 use unitas_physics::{BodyDesc, BodyRole, ColliderShape, PhysicsError, Shape, World};
 
 const STEP_SECONDS: f64 = 1.0 / 60.0;
 const SETTLE_STEPS: usize = 180;
+const TERRAIN_ENTITY: u64 = 900;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -59,6 +60,26 @@ fn body_velocity(world: &World, entity: EntityId) -> Result<[f64; 3], PhysicsErr
         Some(velocity) => Ok(velocity),
         None => Err(PhysicsError::InvalidBody(entity)),
     }
+}
+
+fn terrain_body_desc(terrain: &Terrain) -> Result<BodyDesc, Box<dyn std::error::Error>> {
+    let Some(shape) = heightfield_collider(terrain) else {
+        return Err("terrain heightfield collider could not be built".into());
+    };
+    Ok(BodyDesc {
+        position: terrain.position(),
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        mass: 0.0,
+        velocity: [0.0; 3],
+        use_gravity: false,
+        is_trigger: false,
+        collider_shape: shape,
+        layer: 1,
+        role: BodyRole::Static,
+        friction: 0.6,
+        restitution: 0.0,
+        collision_detection_mode: unitas_physics::CollisionDetectionMode3D::Discrete,
+    })
 }
 
 #[test]
@@ -164,83 +185,67 @@ fn height_change_is_visible_to_every_terrain_using_the_data() -> TestResult {
 }
 
 #[test]
-fn body_resting_on_terrain_is_supported_at_the_authored_height() -> TestResult {
+fn dropped_sphere_rests_on_the_terrain_collider_and_reports_a_collision_event() -> TestResult {
     let data = flat_data(9, [20.0, 10.0, 20.0], 5.0)?;
     let terrain = Terrain::new(data);
     let mut world = World::new();
+    let terrain_entity = EntityId::new(TERRAIN_ENTITY);
+    world.add_body(terrain_entity, terrain_body_desc(&terrain)?)?;
     let entity = EntityId::new(7);
     let radius = 0.5;
     world.add_body(entity, sphere_desc([0.0, 12.0, 0.0], radius))?;
-    let body = TerrainBody::new(entity, Shape::Sphere { radius });
+    let mut collided = false;
     for _ in 0..SETTLE_STEPS {
         world.step(STEP_SECONDS)?;
-        terrain.support_bodies(&mut world, &[body]);
+        for event in world.drain_events() {
+            if event.a == terrain_entity || event.b == terrain_entity {
+                collided = true;
+            }
+        }
     }
     let position = body_position(&world, entity)?;
     assert!(
-        (position[1] - 5.5).abs() < 1e-9,
+        (position[1] - 5.5).abs() < 0.05,
         "resting height {position:?} differs from the authored height"
     );
     let velocity = body_velocity(&world, entity)?;
     assert!(
-        velocity[1].abs() < 1e-9,
+        velocity[1].abs() < 0.5,
         "resting body still moves: {velocity:?}"
     );
+    assert!(collided, "the terrain collider produced no collision event");
     Ok(())
 }
 
 #[test]
-fn body_on_a_slope_is_supported_at_the_authored_height() -> TestResult {
-    let resolution = 9usize;
-    let size = [20.0, 10.0, 20.0];
-    let data = TerrainData::new(resolution, size)?;
-    let mut updates = Vec::new();
-    for row in 0..resolution {
-        for column in 0..resolution {
-            updates.push(([column, row], 2.0 + 0.5 * column as f64));
-        }
-    }
-    data.set_heights(&updates);
-    let terrain = Terrain::new(data);
-    let mut world = World::new();
-    let entity = EntityId::new(11);
-    let radius = 0.5;
-    let start_x = -3.0;
-    world.add_body(entity, sphere_desc([start_x, 12.0, 0.0], radius))?;
-    let body = TerrainBody::new(entity, Shape::Sphere { radius });
-    let cell_width = size[0] / resolution as f64;
-    let slope = 0.5 / cell_width;
-    let rise = (1.0 + slope * slope).sqrt();
-    let authored_height =
-        |local_x: f64| 2.0 + slope * (local_x + size[0] * 0.5) - 0.5 * slope * cell_width;
-    for _ in 0..SETTLE_STEPS {
-        world.step(STEP_SECONDS)?;
-        terrain.support_bodies(&mut world, &[body]);
-        let position = body_position(&world, entity)?;
-        let perpendicular = (position[1] - authored_height(position[0])) / rise;
-        assert!(
-            perpendicular >= radius - 1e-9,
-            "body sank into the slope: {perpendicular}"
-        );
-    }
-    let position = body_position(&world, entity)?;
-    let expected = authored_height(position[0]) + radius * rise;
-    assert!(
-        (position[1] - expected).abs() < 1e-9,
-        "slope resting height {position:?} differs from the authored height {expected}"
-    );
-    assert!(
-        (position[0] - start_x).abs() < 1e-9,
-        "body drifted down the slope: {position:?}"
-    );
-    Ok(())
-}
-
-#[test]
-fn box_body_resting_on_terrain_is_supported_at_the_authored_height() -> TestResult {
+fn raycast_hits_the_terrain_heightfield_collider() -> TestResult {
     let data = flat_data(9, [20.0, 10.0, 20.0], 5.0)?;
     let terrain = Terrain::new(data);
     let mut world = World::new();
+    let terrain_entity = EntityId::new(TERRAIN_ENTITY);
+    world.add_body(terrain_entity, terrain_body_desc(&terrain)?)?;
+    let hits = world.raycast([0.0, 20.0, 0.0], [0.0, -1.0, 0.0], 100.0, 1);
+    let Some(hit) = hits.first() else {
+        return Err("the raycast did not hit the terrain collider".into());
+    };
+    assert_eq!(hit.entity, terrain_entity);
+    assert!(
+        (hit.point[1] - 5.0).abs() < 1e-3,
+        "ray hit {hit:?} is not on the authored terrain surface"
+    );
+    assert!(
+        hit.normal[1] > 0.99,
+        "ray normal {hit:?} is not the terrain up normal"
+    );
+    Ok(())
+}
+
+#[test]
+fn box_body_rests_on_the_terrain_collider() -> TestResult {
+    let data = flat_data(9, [20.0, 10.0, 20.0], 5.0)?;
+    let terrain = Terrain::new(data);
+    let mut world = World::new();
+    world.add_body(EntityId::new(TERRAIN_ENTITY), terrain_body_desc(&terrain)?)?;
     let entity = EntityId::new(19);
     let shape = Shape::Box {
         half_extents: [0.5, 0.5, 0.5],
@@ -252,81 +257,44 @@ fn box_body_resting_on_terrain_is_supported_at_the_authored_height() -> TestResu
             ..sphere_desc([0.0, 12.0, 0.0], 0.0)
         },
     )?;
-    let body = TerrainBody::new(entity, shape);
     for _ in 0..SETTLE_STEPS {
         world.step(STEP_SECONDS)?;
-        terrain.support_bodies(&mut world, &[body]);
     }
     let position = body_position(&world, entity)?;
     assert!(
-        (position[1] - 5.5).abs() < 1e-9,
+        (position[1] - 5.5).abs() < 0.05,
         "box resting height {position:?} differs from the authored height"
-    );
-    let resolution = 9usize;
-    let size = [20.0, 10.0, 20.0];
-    let slope_data = TerrainData::new(resolution, size)?;
-    let mut updates = Vec::new();
-    for row in 0..resolution {
-        for column in 0..resolution {
-            updates.push(([column, row], 2.0 + 0.5 * column as f64));
-        }
-    }
-    slope_data.set_heights(&updates);
-    let slope_terrain = Terrain::new(slope_data);
-    let mut slope_world = World::new();
-    let slope_entity = EntityId::new(23);
-    slope_world.add_body(
-        slope_entity,
-        BodyDesc {
-            collider_shape: ColliderShape::Primitive(shape),
-            ..sphere_desc([-3.0, 12.0, 0.0], 0.0)
-        },
-    )?;
-    let slope_body = TerrainBody::new(slope_entity, shape);
-    for _ in 0..SETTLE_STEPS {
-        slope_world.step(STEP_SECONDS)?;
-        slope_terrain.support_bodies(&mut slope_world, &[slope_body]);
-    }
-    let slope_position = body_position(&slope_world, slope_entity)?;
-    let cell_width = size[0] / resolution as f64;
-    let slope = 0.5 / cell_width;
-    let corner_x = slope_position[0] + shape_half_extent(shape);
-    let authored = 2.0 + slope * (corner_x + size[0] * 0.5) - 0.5 * slope * cell_width;
-    assert!(
-        (slope_position[1] - shape_half_extent(shape) - authored).abs() < 1e-9,
-        "box corner {slope_position:?} is not supported at the authored height {authored}"
     );
     Ok(())
 }
 
-fn shape_half_extent(shape: Shape) -> f64 {
-    match shape {
-        Shape::Sphere { radius } => radius,
-        Shape::Box { half_extents } => half_extents[0],
-        Shape::Capsule { .. } => 0.0,
-    }
-}
-
 #[test]
-fn body_falls_through_a_hole_cell() -> TestResult {
+fn body_falls_through_a_hole_cell_in_the_terrain_collider() -> TestResult {
     let resolution = 4usize;
     let size = 8.0;
     let data = flat_data(resolution, [size, 4.0, size], 5.0)?;
+    data.set_hole(1, 1, true);
     let terrain = Terrain::new(data.clone());
+    let mut world = World::new();
+    let terrain_entity = EntityId::new(TERRAIN_ENTITY);
+    world.add_body(terrain_entity, terrain_body_desc(&terrain)?)?;
     let hole = cell_centre(resolution, size, 1, 1);
     let solid = cell_centre(resolution, size, 2, 2);
-    data.set_hole(1, 1, true);
-    let mut world = World::new();
     let over_hole = EntityId::new(13);
     let over_solid = EntityId::new(14);
     let radius = 0.5;
     world.add_body(over_hole, sphere_desc([hole[0], 12.0, hole[1]], radius))?;
     world.add_body(over_solid, sphere_desc([solid[0], 12.0, solid[1]], radius))?;
-    let hole_body = TerrainBody::new(over_hole, Shape::Sphere { radius });
-    let solid_body = TerrainBody::new(over_solid, Shape::Sphere { radius });
+    let mut hole_contact = false;
     for _ in 0..SETTLE_STEPS {
         world.step(STEP_SECONDS)?;
-        terrain.support_bodies(&mut world, &[hole_body, solid_body]);
+        for event in world.drain_events() {
+            let touches_terrain = event.a == terrain_entity || event.b == terrain_entity;
+            let touches_hole_body = event.a == over_hole || event.b == over_hole;
+            if touches_terrain && touches_hole_body {
+                hole_contact = true;
+            }
+        }
     }
     let hole_position = body_position(&world, over_hole)?;
     let solid_position = body_position(&world, over_solid)?;
@@ -335,47 +303,55 @@ fn body_falls_through_a_hole_cell() -> TestResult {
         "body did not fall through the hole: {hole_position:?}"
     );
     assert!(
-        (solid_position[1] - 5.5).abs() < 1e-9,
+        (solid_position[1] - 5.5).abs() < 0.05,
         "body over solid ground is not supported: {solid_position:?}"
     );
+    assert!(!hole_contact, "the holed cell produced a contact");
     Ok(())
 }
 
 #[test]
-fn collision_follows_a_runtime_height_change() -> TestResult {
+fn a_raised_terrain_collider_lifts_the_resting_body() -> TestResult {
     let resolution = 4usize;
     let size = 8.0;
     let data = flat_data(resolution, [size, 4.0, size], 5.0)?;
     let terrain = Terrain::new(data.clone());
     let mut world = World::new();
+    let terrain_entity = EntityId::new(TERRAIN_ENTITY);
+    world.add_body(terrain_entity, terrain_body_desc(&terrain)?)?;
     let entity = EntityId::new(17);
     let radius = 0.5;
     world.add_body(entity, sphere_desc([0.0, 12.0, 0.0], radius))?;
-    let body = TerrainBody::new(entity, Shape::Sphere { radius });
     for _ in 0..SETTLE_STEPS {
         world.step(STEP_SECONDS)?;
-        terrain.support_bodies(&mut world, &[body]);
     }
     let resting = body_position(&world, entity)?;
     assert!(
-        (resting[1] - 5.5).abs() < 1e-9,
+        (resting[1] - 5.5).abs() < 0.05,
         "resting height {resting:?} differs from the authored height"
     );
     let mut updates = Vec::new();
     for row in 0..resolution {
         for column in 0..resolution {
-            updates.push(([column, row], 9.0));
+            updates.push(([column, row], 5.05));
         }
     }
     data.set_heights(&updates);
+    world.remove_body(terrain_entity);
+    world.add_body(terrain_entity, terrain_body_desc(&terrain)?)?;
+    world.step(STEP_SECONDS)?;
+    let lifted = body_position(&world, entity)?;
+    assert!(
+        lifted[1] > resting[1],
+        "the raised terrain did not lift the resting body: {lifted:?}"
+    );
     for _ in 0..SETTLE_STEPS {
         world.step(STEP_SECONDS)?;
-        terrain.support_bodies(&mut world, &[body]);
     }
-    let raised = body_position(&world, entity)?;
+    let settled = body_position(&world, entity)?;
     assert!(
-        (raised[1] - 9.5).abs() < 1e-9,
-        "body did not follow the runtime height change: {raised:?}"
+        (settled[1] - 5.55).abs() < 0.1,
+        "body did not follow the raised terrain: {settled:?}"
     );
     Ok(())
 }

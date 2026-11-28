@@ -72,7 +72,7 @@ pub fn collect_audio_filters(
                 return Err(SceneError::MissingGameObject {
                     transform_file_id: document.file_id,
                     game_object_file_id: ROOT_FILE_ID,
-                })
+                });
             }
         };
         let record = match game_objects.get(&game_object_file_id) {
@@ -195,7 +195,7 @@ pub(super) fn collect_audio(
                 return Err(SceneError::MissingGameObject {
                     transform_file_id: document.file_id,
                     game_object_file_id: ROOT_FILE_ID,
-                })
+                });
             }
         };
         let record = match game_objects.get(&game_object_file_id) {
@@ -314,7 +314,7 @@ fn resolve_audio_clip(
                 Some(format!(
                     "AudioSource on '{game_object_name}' references m_audioClip fileID {id} without a guid"
                 )),
-            )
+            );
         }
         (None | Some(_), Some(guid)) => guid.to_string(),
     };
@@ -326,9 +326,9 @@ fn resolve_audio_clip(
                 Some(guid.clone()),
                 None,
                 Some(format!(
-                "AudioSource on '{game_object_name}' references unresolved AudioClip guid {guid}"
-            )),
-            )
+                    "AudioSource on '{game_object_name}' references unresolved AudioClip guid {guid}"
+                )),
+            );
         }
     };
 

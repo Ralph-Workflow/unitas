@@ -9,6 +9,8 @@ use rapier3d::geometry::{
     SharedShape, SolverFlags,
 };
 use rapier3d::math::{Pose, Real, Rotation, Vector};
+use rapier3d::parry::shape::{HeightField, HeightFieldCellStatus};
+use rapier3d::parry::utils::Array2;
 use rapier3d::pipeline::{
     ActiveHooks, CollisionPipeline, PairFilterContext, PhysicsHooks, PhysicsPipeline,
 };
@@ -156,7 +158,41 @@ fn shape_of(shape: &ColliderShape) -> Option<SharedShape> {
             indices,
             convex,
         } => mesh_shape(vertices, indices, *convex),
+        ColliderShape::Heightfield { .. } => heightfield_of(shape).map(SharedShape::new),
     }
+}
+
+pub(crate) fn heightfield_of(shape: &ColliderShape) -> Option<HeightField> {
+    let ColliderShape::Heightfield {
+        heights,
+        rows,
+        columns,
+        scale,
+        holes,
+    } = shape
+    else {
+        return None;
+    };
+    let sample_rows = rows + 1;
+    let sample_columns = columns + 1;
+    if heights.len() != sample_rows * sample_columns {
+        return None;
+    }
+    let samples: Vec<Real> = heights.iter().map(|value| *value as Real).collect();
+    let array = Array2::new(sample_rows, sample_columns, samples);
+    let mut field = HeightField::new(
+        array,
+        Vector::new(scale[0] as Real, scale[1] as Real, scale[2] as Real),
+    );
+    for row in 0..*rows {
+        for column in 0..*columns {
+            let index = row * columns + column;
+            if holes.get(index).copied().unwrap_or(false) {
+                field.set_cell_status(row, column, HeightFieldCellStatus::CELL_REMOVED);
+            }
+        }
+    }
+    Some(field)
 }
 
 fn rotation_of(quaternion: &Rotation) -> [f64; 4] {
@@ -306,6 +342,15 @@ impl Backend {
             .or_default()
             .push(collider);
         Some(collider)
+    }
+
+    pub(crate) fn collider_shape(
+        &self,
+        handles: BackendHandles,
+    ) -> Option<&dyn rapier3d::parry::shape::Shape> {
+        self.colliders
+            .get(handles.collider)
+            .map(|collider| collider.shape())
     }
 
     pub(crate) fn remove_body(&mut self, handles: BackendHandles) {

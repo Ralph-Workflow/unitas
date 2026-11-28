@@ -2,16 +2,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use unitas_core::EntityId;
 
-use crate::body::{
-    capsule_half_segment, capsule_local_axis, distance, dot, rotate_vector, subtract,
-    vector_length, Shape,
-};
-use crate::world::World;
+use crate::body::{distance, subtract, vector_length, Shape};
+
+mod collider;
+
+pub use collider::heightfield_collider;
 
 pub const LARGE_WORLD_PRECISION_THRESHOLD: f64 = 100_000.0;
 
-const DEFAULT_FRICTION: f64 = 0.6;
-const MIN_NORMAL_Y: f64 = 1e-6;
 const RAYCAST_STEPS: usize = 64;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -388,6 +386,7 @@ struct TerrainHeightData {
     heights: Vec<f64>,
     delayed_heights: Option<Vec<f64>>,
     holes: Vec<bool>,
+    revision: u64,
     layers: Vec<TerrainLayer>,
     alphamaps: Vec<Vec<f64>>,
     tree_prototypes: Vec<TreePrototype>,
@@ -434,6 +433,7 @@ impl TerrainData {
                 heights: vec![0.0; cells],
                 delayed_heights: None,
                 holes: vec![false; cells],
+                revision: 0,
                 layers: Vec::new(),
                 alphamaps: Vec::new(),
                 tree_prototypes: Vec::new(),
@@ -468,6 +468,7 @@ impl TerrainData {
         let (column, row) = inner.clamp_indices(column, row);
         let index = inner.index(column, row);
         inner.heights[index] = height;
+        inner.revision += 1;
     }
 
     pub fn set_heights(&self, updates: &[([usize; 2], f64)]) {
@@ -478,6 +479,7 @@ impl TerrainData {
             inner.heights[index] = *height;
         }
         inner.delayed_heights = None;
+        inner.revision += 1;
     }
 
     pub fn set_heights_delay_lod(&self, updates: &[([usize; 2], f64)]) {
@@ -498,11 +500,20 @@ impl TerrainData {
         let mut inner = self.lock();
         if let Some(delayed) = inner.delayed_heights.take() {
             inner.heights = delayed;
+            inner.revision += 1;
         }
     }
 
     pub fn heights(&self) -> Vec<f64> {
         self.lock().heights.clone()
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.lock().revision
+    }
+
+    pub fn holes(&self) -> Vec<bool> {
+        self.lock().holes.clone()
     }
 
     pub fn hole_at(&self, column: usize, row: usize) -> bool {
@@ -1054,58 +1065,6 @@ impl Terrain {
         detail_batches
     }
 
-    pub fn contact(
-        &self,
-        shape: &Shape,
-        position: [f64; 3],
-        rotation: [f64; 4],
-    ) -> Option<TerrainContact> {
-        if !self.collider_enabled {
-            return None;
-        }
-        match shape {
-            Shape::Sphere { radius } => self.sphere_contact(*radius, position),
-            Shape::Box { half_extents } => self.box_contact(*half_extents, position, rotation),
-            Shape::Capsule {
-                radius,
-                height,
-                direction,
-            } => self.capsule_contact(*radius, *height, *direction, position, rotation),
-        }
-    }
-
-    pub fn support_body(&self, world: &mut World, body: &TerrainBody) -> Option<TerrainContact> {
-        let position = world.position(body.entity)?;
-        let rotation = world.rotation(body.entity)?;
-        let velocity = world.velocity(body.entity)?;
-        let contact = self.contact(&body.shape, position, rotation)?;
-        let resolved_position = self.resolved_position(position, &contact);
-        let normal = contact.normal;
-        let normal_velocity = dot(velocity, normal);
-        if normal_velocity < 0.0 {
-            let friction = world
-                .body_material(body.entity)
-                .map_or(DEFAULT_FRICTION, |material| material.friction);
-            let resolved_velocity =
-                resolve_terrain_support_velocity(velocity, normal, normal_velocity, friction);
-            world.set_velocity(body.entity, resolved_velocity).ok()?;
-        }
-        world
-            .teleport_position(body.entity, resolved_position)
-            .ok()?;
-        Some(contact)
-    }
-
-    pub fn support_bodies(&self, world: &mut World, bodies: &[TerrainBody]) -> Vec<TerrainContact> {
-        let mut contacts = Vec::new();
-        for body in bodies {
-            if let Some(contact) = self.support_body(world, body) {
-                contacts.push(contact);
-            }
-        }
-        contacts
-    }
-
     pub fn large_world_impact(&self) -> LargeWorldImpact {
         LargeWorldImpact::for_position(self.position)
     }
@@ -1128,99 +1087,6 @@ impl Terrain {
             );
         }
         positions
-    }
-
-    fn resolved_position(&self, position: [f64; 3], contact: &TerrainContact) -> [f64; 3] {
-        let normal = contact.normal;
-        if normal[1] > MIN_NORMAL_Y {
-            let lift = contact.depth / normal[1];
-            [position[0], position[1] + lift, position[2]]
-        } else {
-            [
-                position[0] + normal[0] * contact.depth,
-                position[1] + normal[1] * contact.depth,
-                position[2] + normal[2] * contact.depth,
-            ]
-        }
-    }
-
-    fn sphere_contact(&self, radius: f64, position: [f64; 3]) -> Option<TerrainContact> {
-        let (surface, normal) = self.sample_surface(position)?;
-        if self.is_hole(position) {
-            return None;
-        }
-        let offset = subtract(position, surface);
-        let distance = dot(offset, normal);
-        if distance >= radius {
-            return None;
-        }
-        Some(TerrainContact {
-            point: surface,
-            normal,
-            depth: radius - distance,
-        })
-    }
-
-    fn box_contact(
-        &self,
-        half_extents: [f64; 3],
-        position: [f64; 3],
-        rotation: [f64; 4],
-    ) -> Option<TerrainContact> {
-        let offsets = [
-            [-half_extents[0], -half_extents[1], -half_extents[2]],
-            [half_extents[0], -half_extents[1], -half_extents[2]],
-            [-half_extents[0], -half_extents[1], half_extents[2]],
-            [half_extents[0], -half_extents[1], half_extents[2]],
-            [0.0, -half_extents[1], 0.0],
-        ];
-        let mut deepest: Option<TerrainContact> = None;
-        for offset in offsets {
-            let rotated = rotate_vector(rotation, offset);
-            let sample = [
-                position[0] + rotated[0],
-                position[1] + rotated[1],
-                position[2] + rotated[2],
-            ];
-            if self.is_hole(sample) {
-                continue;
-            }
-            let Some((surface, normal)) = self.sample_surface(sample) else {
-                continue;
-            };
-            let penetration = surface[1] - sample[1];
-            if penetration <= 0.0 {
-                continue;
-            }
-            let candidate = TerrainContact {
-                point: surface,
-                normal,
-                depth: penetration * normal[1],
-            };
-            deepest = match deepest {
-                Some(current) if current.depth >= candidate.depth => Some(current),
-                _ => Some(candidate),
-            };
-        }
-        deepest
-    }
-
-    fn capsule_contact(
-        &self,
-        radius: f64,
-        height: f64,
-        direction: u8,
-        position: [f64; 3],
-        rotation: [f64; 4],
-    ) -> Option<TerrainContact> {
-        let half = capsule_half_segment(radius, height);
-        let axis = rotate_vector(rotation, capsule_local_axis(direction));
-        let bottom = [
-            position[0] - axis[0] * half,
-            position[1] - axis[1] * half,
-            position[2] - axis[2] * half,
-        ];
-        self.sphere_contact(radius, bottom)
     }
 
     fn cell_index(&self, world_x: f64, world_z: f64) -> Option<(usize, usize)> {
@@ -1321,46 +1187,4 @@ impl Terrain {
         };
         [world_x, height + height_offset, world_z]
     }
-}
-
-fn resolve_terrain_support_velocity(
-    velocity: [f64; 3],
-    normal: [f64; 3],
-    normal_velocity: f64,
-    friction: f64,
-) -> [f64; 3] {
-    let without_normal = subtract(
-        velocity,
-        [
-            normal[0] * normal_velocity,
-            normal[1] * normal_velocity,
-            normal[2] * normal_velocity,
-        ],
-    );
-    let along_normal = dot(without_normal, normal);
-    let tangential = subtract(
-        without_normal,
-        [
-            normal[0] * along_normal,
-            normal[1] * along_normal,
-            normal[2] * along_normal,
-        ],
-    );
-    let tangential_speed = dot(tangential, tangential).sqrt();
-    let limit = friction * -normal_velocity;
-    let friction_velocity = if tangential_speed > limit {
-        let remaining = 1.0 - limit / tangential_speed;
-        [
-            tangential[0] * remaining,
-            tangential[1] * remaining,
-            tangential[2] * remaining,
-        ]
-    } else {
-        [0.0; 3]
-    };
-    [
-        normal[0] * along_normal + friction_velocity[0],
-        normal[1] * along_normal + friction_velocity[1],
-        normal[2] * along_normal + friction_velocity[2],
-    ]
 }

@@ -68,6 +68,13 @@ pub enum ColliderShape {
         indices: Vec<u32>,
         convex: bool,
     },
+    Heightfield {
+        heights: Vec<f64>,
+        rows: usize,
+        columns: usize,
+        scale: [f64; 3],
+        holes: Vec<bool>,
+    },
 }
 
 impl ColliderShape {
@@ -86,6 +93,20 @@ impl ColliderShape {
                     && indices.iter().all(|index| {
                         usize::try_from(*index).is_ok_and(|index| index < vertices.len())
                     })
+            }
+            Self::Heightfield {
+                heights,
+                rows,
+                columns,
+                scale,
+                holes,
+            } => {
+                *rows > 0
+                    && *columns > 0
+                    && heights.len() == (rows + 1) * (columns + 1)
+                    && holes.len() == rows * columns
+                    && heights.iter().all(|value| value.is_finite())
+                    && scale.iter().all(|value| value.is_finite() && *value > 0.0)
             }
         }
     }

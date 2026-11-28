@@ -6,14 +6,15 @@ use unitas_animation::avatar_mask::AvatarMask;
 use unitas_animation::curve::{AssetReference, ObjectReferenceCurve, ObjectReferenceKey};
 use unitas_animation::{
     AnimationClip, AnimationEvent, AnimatorController, AnimatorControllerLayer, AnimatorState,
-    ConditionOp, CurveBinding, CurveBindingTarget, FloatCurve, InterruptionSource, Keyframe,
-    LayerBlendingMode, ParameterDef, PropertyCurve, StateMotion, StateTransition,
+    BlendTree2DMode, ConditionOp, CurveBinding, CurveBindingTarget, FloatCurve, InterruptionSource,
+    Keyframe, LayerBlendingMode, ParameterDef, PropertyCurve, StateMotion, StateTransition,
     TransitionCondition, TransitionTarget, WrapMode,
 };
 
 use super::{
-    import_animation_clip, node_bool, node_f64, node_i32, node_sequence,
-    normalize_multiline_flow_braces, AnimImportError, ImportedAnimationClip,
+    euler_curve_to_quaternion_curve, euler_rotation_conflicts, import_animation_clip, node_bool,
+    node_f64, node_i32, node_sequence, normalize_multiline_flow_braces, AnimImportError,
+    ImportedAnimationClip,
 };
 use crate::meta::GuidIndex;
 use crate::unity_yaml::{parse, Document, YamlNode};
@@ -871,27 +872,34 @@ fn parse_blend_tree(
         .filter(|s| !s.is_empty())
         .unwrap_or(state_name);
     let blend_type = node_i32(tree_node, "m_BlendType", 0);
-    if blend_type == 4 {
-        return parse_direct_blend_tree(
-            tree_name,
-            tree_node,
-            state_loop_override,
-            guids,
-            asset_label,
-        );
-    }
-    if blend_type != 0 {
-        let kind = match blend_type {
-            1 => "2D Simple Directional",
-            2 => "2D Freeform Directional",
-            3 => "2D Freeform Cartesian",
-            _ => "non-1D",
-        };
-        return Err(AnimImportError::UnsupportedConstruct {
-            asset: asset_label.to_string(),
-            member: format!("BlendTree({tree_name}, fileID {tree_id}).m_BlendType"),
-            reason: format!("{kind} blend tree (m_BlendType: {blend_type}) is not supported"),
-        });
+    match blend_type {
+        1..=3 => {
+            return parse_blend_tree_2d(
+                tree_name,
+                tree_node,
+                blend_type_2d_mode(blend_type),
+                state_loop_override,
+                guids,
+                asset_label,
+            );
+        }
+        4 => {
+            return parse_direct_blend_tree(
+                tree_name,
+                tree_node,
+                state_loop_override,
+                guids,
+                asset_label,
+            );
+        }
+        0 => {}
+        _ => {
+            return Err(AnimImportError::UnsupportedConstruct {
+                asset: asset_label.to_string(),
+                member: format!("BlendTree({tree_name}, fileID {tree_id}).m_BlendType"),
+                reason: format!("blend tree type {blend_type} is not supported"),
+            });
+        }
     }
 
     let parameter = tree_node
@@ -967,6 +975,113 @@ fn parse_blend_tree(
     Ok(StateMotion::BlendTree1D {
         parameter,
         thresholds,
+    })
+}
+
+fn blend_type_2d_mode(blend_type: i32) -> BlendTree2DMode {
+    match blend_type {
+        2 => BlendTree2DMode::FreeformDirectional,
+        3 => BlendTree2DMode::FreeformCartesian,
+        _ => BlendTree2DMode::SimpleDirectional,
+    }
+}
+
+fn blend_parameter_name(
+    tree_node: &YamlNode,
+    key: &str,
+    tree_name: &str,
+    asset_label: &str,
+) -> Result<String, AnimImportError> {
+    tree_node
+        .get(key)
+        .and_then(YamlNode::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| AnimImportError::MalformedController {
+            asset: asset_label.to_string(),
+            member: format!("BlendTree({tree_name}).{key}"),
+            reason: "2D BlendTree has an empty blend parameter".to_string(),
+        })
+}
+
+fn blend_child_position(
+    child: &YamlNode,
+    member: &str,
+    asset_label: &str,
+) -> Result<[f32; 2], AnimImportError> {
+    let Some(position) = child.get("m_Position") else {
+        return Err(AnimImportError::MalformedController {
+            asset: asset_label.to_string(),
+            member: format!("{member}.m_Position"),
+            reason: "2D BlendTree child is missing m_Position".to_string(),
+        });
+    };
+    Ok([
+        node_f64(position, "x", 0.0) as f32,
+        node_f64(position, "y", 0.0) as f32,
+    ])
+}
+
+fn parse_blend_tree_2d(
+    tree_name: &str,
+    tree_node: &YamlNode,
+    mode: BlendTree2DMode,
+    state_loop_override: Option<bool>,
+    guids: &GuidIndex,
+    asset_label: &str,
+) -> Result<StateMotion, AnimImportError> {
+    let parameter_x = blend_parameter_name(tree_node, "m_BlendParameter", tree_name, asset_label)?;
+    let parameter_y = blend_parameter_name(tree_node, "m_BlendParameterY", tree_name, asset_label)?;
+    let Some(children) = node_sequence(tree_node.get("m_Childs"))? else {
+        return Err(AnimImportError::MalformedController {
+            asset: asset_label.to_string(),
+            member: format!("BlendTree({tree_name}).m_Childs"),
+            reason: "2D BlendTree has no children".to_string(),
+        });
+    };
+    if children.is_empty() {
+        return Err(AnimImportError::MalformedController {
+            asset: asset_label.to_string(),
+            member: format!("BlendTree({tree_name}).m_Childs"),
+            reason: "2D BlendTree has empty m_Childs".to_string(),
+        });
+    }
+    let mut parsed = Vec::with_capacity(children.len());
+    for (idx, child) in children.iter().enumerate() {
+        let member = format!("BlendTree({tree_name}).m_Childs[{idx}]");
+        let Some(motion_node) = child.get("m_Motion") else {
+            return Err(AnimImportError::MalformedController {
+                asset: asset_label.to_string(),
+                member,
+                reason: "ChildMotion is missing m_Motion".to_string(),
+            });
+        };
+        let Some(guid_str) = extract_guid(motion_node) else {
+            let child_file_id = extract_file_id(motion_node);
+            return Err(AnimImportError::UnsupportedConstruct {
+                asset: asset_label.to_string(),
+                member: format!("{member}.m_Motion"),
+                reason: format!(
+                    "BlendTree child motion must reference an AnimationClip GUID (found fileID {child_file_id})"
+                ),
+            });
+        };
+        let clip = load_clip_by_guid(
+            &guid_str,
+            state_loop_override,
+            guids,
+            asset_label,
+            &format!("{member}.m_Motion"),
+        )?;
+        let position = blend_child_position(child, &member, asset_label)?;
+        parsed.push((position, clip));
+    }
+    Ok(StateMotion::BlendTree2D {
+        mode,
+        parameter_x,
+        parameter_y,
+        children: parsed,
     })
 }
 
@@ -1256,6 +1371,17 @@ fn convert_imported_clip(
             PropertyCurve::Quaternion(quat_keyframes_to_curves(&rot.keyframes)),
         ));
     }
+    let conflicts = euler_rotation_conflicts(&imported);
+    for euler in &imported.euler_curves {
+        if conflicts.contains(&euler.path) {
+            continue;
+        }
+        let quaternion = euler_curve_to_quaternion_curve(euler);
+        bindings.push(CurveBinding::new(
+            CurveBindingTarget::transform(euler.path.clone(), "localRotation"),
+            PropertyCurve::Quaternion(quat_keyframes_to_curves(&quaternion.keyframes)),
+        ));
+    }
     for scale in &imported.scale_curves {
         bindings.push(CurveBinding::new(
             CurveBindingTarget::transform(scale.path.clone(), "localScale"),
@@ -1518,28 +1644,29 @@ mod tests {
     }
 
     #[test]
-    fn diagnoses_2d_blend_tree_and_unresolved_sub_machine_and_unresolved_guid(
+    fn diagnoses_incomplete_2d_blend_tree_and_unresolved_sub_machine_and_unresolved_guid(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let dir = unique_temp_dir("diagnostics")?;
         let guids = GuidIndex::default();
 
-        let blend_2d_yaml = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!91 &9100000\nAnimatorController:\n  m_Name: TwoD\n  m_AnimatorParameters:\n  - m_Name: MoveX\n    m_Type: 1\n    m_DefaultFloat: 0\n  m_AnimatorLayers:\n  - m_Name: Base Layer\n    m_StateMachine: {fileID: 110700000}\n--- !u!1107 &110700000\nAnimatorStateMachine:\n  m_Name: Base Layer\n  m_ChildStates:\n  - m_State: {fileID: 110200000}\n  m_DefaultState: {fileID: 110200000}\n  m_ChildStateMachines: []\n--- !u!1102 &110200000\nAnimatorState:\n  m_Name: Move\n  m_Speed: 1\n  m_Motion: {fileID: 206000000}\n--- !u!206 &206000000\nBlendTree:\n  m_Name: Move2D\n  m_BlendType: 1\n  m_BlendParameter: MoveX\n  m_Childs: []\n";
+        let blend_2d_yaml = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!91 &9100000\nAnimatorController:\n  m_Name: TwoD\n  m_AnimatorParameters:\n  - m_Name: MoveX\n    m_Type: 1\n    m_DefaultFloat: 0\n  - m_Name: MoveY\n    m_Type: 1\n    m_DefaultFloat: 0\n  m_AnimatorLayers:\n  - m_Name: Base Layer\n    m_StateMachine: {fileID: 110700000}\n--- !u!1107 &110700000\nAnimatorStateMachine:\n  m_Name: Base Layer\n  m_ChildStates:\n  - m_State: {fileID: 110200000}\n  m_DefaultState: {fileID: 110200000}\n  m_ChildStateMachines: []\n--- !u!1102 &110200000\nAnimatorState:\n  m_Name: Move\n  m_Speed: 1\n  m_Motion: {fileID: 206000000}\n--- !u!206 &206000000\nBlendTree:\n  m_Name: Move2D\n  m_BlendType: 1\n  m_BlendParameter: MoveX\n  m_BlendParameterY: MoveY\n  m_Childs:\n  - m_Motion: {fileID: 7400000, guid: 70000000000000000000000000000098, type: 2}\n    m_Threshold: 0\n    m_Position: {x: 0, y: 0}\n    m_TimeScale: 1\n    m_CycleOffset: 0\n    m_Mirror: 0\n  - m_Motion: {fileID: 7400000, guid: 70000000000000000000000000000099, type: 2}\n    m_Threshold: 0\n    m_Position: {x: 1, y: 0}\n    m_TimeScale: 1\n    m_CycleOffset: 0\n    m_Mirror: 0\n";
         let blend_2d_path = dir.join("TwoD.controller");
         std::fs::write(&blend_2d_path, blend_2d_yaml)?;
         let err = import_animator_controller(&blend_2d_path, &guids);
         match err {
-            Err(AnimImportError::UnsupportedConstruct {
+            Err(AnimImportError::UnresolvedReference {
                 asset,
                 member,
-                reason,
+                reference,
             }) => {
                 assert_eq!(asset, "TwoD.controller");
-                assert!(member.contains("Move2D"));
-                assert!(reason.contains("2D"));
+                assert!(member.contains("Move2D"), "{member}");
+                assert!(member.contains("m_Childs[0].m_Motion"), "{member}");
+                assert!(reference.contains("70000000000000000000000000000098"));
             }
             other => {
                 return Err(format!(
-                    "expected UnsupportedConstruct for 2D blend tree, got {other:?}"
+                    "expected UnresolvedReference for the 2D blend tree child motion, got {other:?}"
                 )
                 .into())
             }
