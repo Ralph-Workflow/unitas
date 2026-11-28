@@ -1,4 +1,3 @@
-using System;
 using UnityEngine;
 using UnityEngine.Audio;
 
@@ -67,8 +66,9 @@ namespace Unitas.Samples.Platformer2D
             mixer.TransitionToSnapshot(snapshot, SnapshotTransitionSeconds);
         }
 
-        // The mixer that owns a group is reached through the group's owner, the
-        // way Unity's AudioMixerGroup.audioMixer does.
+        // The music group names the mixer that owns it, so the mixer is read
+        // straight from the group the way Unity's AudioMixerGroup.audioMixer
+        // does; a missing source or group resolves to no mixer at all.
         private static AudioMixer? ResolveMixer()
         {
             AudioSource? source = GameObject.Find(MusicObjectName)?.GetComponent<AudioSource>();

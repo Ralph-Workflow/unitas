@@ -1,0 +1,897 @@
+use super::*;
+use unitas_core::EntityId;
+
+fn build_wav(
+    audio_format: u16,
+    channels: u16,
+    sample_rate: u32,
+    bits_per_sample: u16,
+    pcm_samples: &[i16],
+    extra_chunk: Option<(&[u8; 4], &[u8])>,
+) -> Vec<u8> {
+    let byte_rate = sample_rate * u32::from(channels) * (u32::from(bits_per_sample) / 8);
+    let block_align = channels * (bits_per_sample / 8);
+    let data_size = (pcm_samples.len() * 2) as u32;
+    let extra_len = extra_chunk
+        .map(|(_, data)| 8 + data.len() as u32 + (data.len() as u32 % 2))
+        .unwrap_or(0);
+    let riff_size = 4 + (8 + 16) + extra_len + (8 + data_size);
+
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&riff_size.to_le_bytes());
+    bytes.extend_from_slice(b"WAVE");
+
+    bytes.extend_from_slice(b"fmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&audio_format.to_le_bytes());
+    bytes.extend_from_slice(&channels.to_le_bytes());
+    bytes.extend_from_slice(&sample_rate.to_le_bytes());
+    bytes.extend_from_slice(&byte_rate.to_le_bytes());
+    bytes.extend_from_slice(&block_align.to_le_bytes());
+    bytes.extend_from_slice(&bits_per_sample.to_le_bytes());
+
+    if let Some((tag, chunk_data)) = extra_chunk {
+        bytes.extend_from_slice(tag);
+        bytes.extend_from_slice(&(chunk_data.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(chunk_data);
+        if chunk_data.len() % 2 == 1 {
+            bytes.push(0);
+        }
+    }
+
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_size.to_le_bytes());
+    for sample in pcm_samples {
+        bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    bytes
+}
+
+#[test]
+fn parse_wav_parses_16bit_mono_and_stereo_with_extra_chunks() -> Result<(), AudioError> {
+    let mono_bytes = build_wav(
+        1,
+        1,
+        44100,
+        16,
+        &[0, 16384, -16384, -32768],
+        Some((b"JUNK", &[1, 2, 3])),
+    );
+    let mono = parse_wav(&mono_bytes)?;
+    assert_eq!(mono.channels, 1);
+    assert_eq!(mono.sample_rate, 44100);
+    assert_eq!(mono.frame_count(), 4);
+    assert!((mono.duration - (4.0 / 44100.0)).abs() < 1e-9);
+    assert!((mono.samples[0] - 0.0).abs() < 1e-6);
+    assert!((mono.samples[1] - 0.5).abs() < 1e-6);
+    assert!((mono.samples[2] - (-0.5)).abs() < 1e-6);
+    assert!((mono.samples[3] - (-1.0)).abs() < 1e-6);
+
+    let stereo_bytes = build_wav(1, 2, 48000, 16, &[16384, -16384, 8192, -8192], None);
+    let stereo = parse_wav(&stereo_bytes)?;
+    assert_eq!(stereo.channels, 2);
+    assert_eq!(stereo.sample_rate, 48000);
+    assert_eq!(stereo.frame_count(), 2);
+    assert!((stereo.duration - (2.0 / 48000.0)).abs() < 1e-9);
+    assert_eq!(stereo.samples.len(), 4);
+    Ok(())
+}
+
+#[test]
+fn parse_wav_rejects_ogg_mp3_and_non_pcm_wav_with_named_unsupported_format() {
+    let ogg_res = parse_wav(b"OggS\x00\x02\x00\x00\x00\x00\x00\x00");
+    assert!(matches!(ogg_res, Err(AudioError::UnsupportedFormat(ref msg)) if msg.contains("OGG")));
+
+    let mp3_id3_res = parse_wav(b"ID3\x04\x00\x00\x00\x00\x00\x00");
+    assert!(
+        matches!(mp3_id3_res, Err(AudioError::UnsupportedFormat(ref msg)) if msg.contains("MP3"))
+    );
+
+    let mp3_sync_res = parse_wav(&[0xFF, 0xFB, 0x90, 0x64, 0x00]);
+    assert!(
+        matches!(mp3_sync_res, Err(AudioError::UnsupportedFormat(ref msg)) if msg.contains("MP3"))
+    );
+
+    let float_wav = build_wav(3, 1, 44100, 16, &[0, 0], None);
+    let float_res = parse_wav(&float_wav);
+    assert!(matches!(float_res, Err(AudioError::UnsupportedFormat(ref msg)) if msg.contains('3')));
+
+    let bit24_wav = build_wav(1, 1, 44100, 24, &[0, 0, 0], None);
+    let bit24_res = parse_wav(&bit24_wav);
+    assert!(matches!(bit24_res, Err(AudioError::UnsupportedFormat(_))));
+
+    let ch4_wav = build_wav(1, 4, 44100, 16, &[0, 0, 0, 0], None);
+    let ch4_res = parse_wav(&ch4_wav);
+    assert!(matches!(ch4_res, Err(AudioError::UnsupportedFormat(_))));
+}
+
+#[test]
+fn loop_wraps_with_no_sample_loss_and_pause_resume_and_pitch_work() {
+    let mut world = AudioWorld::new();
+    let clip = AudioClip {
+        channels: 1,
+        sample_rate: 4,
+        samples: vec![0.25, 0.5, 0.75, 1.0],
+        duration: 1.0,
+    };
+    let clip_id = world.register_clip(clip);
+    let entity = EntityId::new(1);
+    world.ensure_source(entity);
+    world.set_source_clip(entity, Some(clip_id));
+    world.set_looping(entity, true);
+    world.play(entity, false);
+
+    let mixed = world.mix(8);
+    assert_eq!(mixed.len(), 16);
+    let expected_frames = [0.25, 0.5, 0.75, 1.0, 0.25, 0.5, 0.75, 1.0];
+    for (frame_idx, expected) in expected_frames.iter().enumerate() {
+        let left = mixed[frame_idx * 2];
+        let right = mixed[frame_idx * 2 + 1];
+        assert!((left - expected).abs() < 1e-6);
+        assert!((right - expected).abs() < 1e-6);
+    }
+
+    world.stop(entity);
+    assert_eq!(world.source_state(entity), AudioSourceState::Stopped);
+    world.set_looping(entity, false);
+    world.play(entity, false);
+    world.tick(0.25, 1.0);
+    assert!((world.source_time(entity) - 0.25).abs() < 1e-9);
+
+    world.pause(entity);
+    assert_eq!(world.source_state(entity), AudioSourceState::Paused);
+    world.tick(0.5, 1.0);
+    assert!((world.source_time(entity) - 0.25).abs() < 1e-9);
+
+    world.unpause(entity);
+    assert_eq!(world.source_state(entity), AudioSourceState::Playing);
+    world.set_pitch(entity, 2.0);
+    world.tick(0.25, 1.0);
+    assert!((world.source_time(entity) - 0.75).abs() < 1e-9);
+
+    world.tick(0.25, 1.0);
+    assert_eq!(world.source_state(entity), AudioSourceState::Completed);
+    assert!((world.source_time(entity) - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn time_scale_zero_freezes_scaled_source_while_unscaled_advances() {
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 100,
+        samples: vec![0.5; 200],
+        duration: 2.0,
+    });
+
+    let scaled = EntityId::new(10);
+    let unscaled = EntityId::new(11);
+    world.ensure_source(scaled);
+    world.set_source_clip(scaled, Some(clip_id));
+    world.play(scaled, false);
+
+    world.ensure_source(unscaled);
+    world.set_source_clip(unscaled, Some(clip_id));
+    world.set_ignore_time_scale(unscaled, true);
+    world.play(unscaled, false);
+
+    world.tick(0.5, 0.0);
+    assert!((world.source_time(scaled) - 0.0).abs() < 1e-9);
+    assert!((world.source_time(unscaled) - 0.5).abs() < 1e-9);
+
+    world.set_application_paused(true);
+    world.tick(0.5, 1.0);
+    assert!((world.source_time(scaled) - 0.0).abs() < 1e-9);
+    assert!((world.source_time(unscaled) - 0.5).abs() < 1e-9);
+}
+
+#[test]
+fn spatial_gain_and_pan_move_monotonically_and_2d_ignores_distance() {
+    let mut world = AudioWorld::new();
+    world.set_listener([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+
+    let src_3d = EntityId::new(20);
+    world.ensure_source(src_3d);
+    world.set_spatial_blend(src_3d, 1.0);
+    world.set_min_distance(src_3d, 1.0);
+    world.set_max_distance(src_3d, 11.0);
+    world.play(src_3d, false);
+
+    assert_gain_falls_with_distance(&mut world, src_3d);
+    assert_pan_follows_azimuth(&mut world, src_3d);
+    assert_2d_source_ignores_distance(&mut world);
+}
+
+fn assert_gain_falls_with_distance(world: &mut AudioWorld, entity: EntityId) {
+    let distances = [0.0f32, 1.0, 3.5, 6.0, 8.5, 11.0];
+    let mut prev_total = f32::MAX;
+    for d in distances {
+        world.set_source_position(entity, [0.0, 0.0, d]);
+        let (left, right) = world.source_gains(entity).unwrap_or((0.0, 0.0));
+        let total = left + right;
+        assert!(total <= prev_total + 1e-6);
+        prev_total = total;
+    }
+    assert!(prev_total.abs() < 1e-6);
+    assert_eq!(
+        world.inaudible_reason(entity),
+        Some(SilenceReason::OutOfRange)
+    );
+}
+
+fn assert_pan_follows_azimuth(world: &mut AudioWorld, entity: EntityId) {
+    let azimuth_x = [-5.0f32, -2.0, 0.0, 2.0, 5.0];
+    let mut prev_pan_ratio = -1.0f32;
+    for x in azimuth_x {
+        world.set_source_position(entity, [x, 0.0, 5.0]);
+        let (left, right) = world.source_gains(entity).unwrap_or((0.0, 0.0));
+        let total = left + right;
+        assert!(total > 0.0);
+        let pan_ratio = right / total;
+        assert!(pan_ratio > prev_pan_ratio);
+        prev_pan_ratio = pan_ratio;
+    }
+    world.set_source_position(entity, [-5.0, 0.0, 0.0]);
+    let (full_l_left, full_l_right) = world.source_gains(entity).unwrap_or((0.0, 0.0));
+    assert!(full_l_left > 0.0);
+    assert!(full_l_right.abs() < 1e-6);
+    world.set_source_position(entity, [5.0, 0.0, 0.0]);
+    let (full_r_left, full_r_right) = world.source_gains(entity).unwrap_or((0.0, 0.0));
+    assert!(full_r_left.abs() < 1e-6);
+    assert!(full_r_right > 0.0);
+}
+
+fn assert_2d_source_ignores_distance(world: &mut AudioWorld) {
+    let src_2d = EntityId::new(21);
+    world.ensure_source(src_2d);
+    world.set_spatial_blend(src_2d, 0.0);
+    world.set_min_distance(src_2d, 1.0);
+    world.set_max_distance(src_2d, 10.0);
+    world.set_source_position(src_2d, [1000.0, 0.0, 1000.0]);
+    world.play(src_2d, false);
+    let (l2d, r2d) = world.source_gains(src_2d).unwrap_or((0.0, 0.0));
+    assert!((l2d - 1.0).abs() < 1e-6);
+    assert!((r2d - 1.0).abs() < 1e-6);
+    assert_eq!(world.inaudible_reason(src_2d), None);
+}
+
+#[test]
+fn voice_limit_virtualizes_lowest_priority_and_promotes_when_freed() {
+    let mut world = AudioWorld::new();
+    world.set_max_real_voices(2);
+
+    let high = EntityId::new(1);
+    let mid = EntityId::new(2);
+    let low = EntityId::new(3);
+
+    for (entity, prio) in [(high, 10u8), (mid, 128u8), (low, 200u8)] {
+        world.ensure_source(entity);
+        world.set_priority(entity, prio);
+        world.play(entity, false);
+    }
+
+    assert_eq!(world.source_state(high), AudioSourceState::Playing);
+    assert_eq!(world.source_state(mid), AudioSourceState::Playing);
+    assert_eq!(world.source_state(low), AudioSourceState::Virtualized);
+    assert_eq!(
+        world.inaudible_reason(low),
+        Some(SilenceReason::Virtualized)
+    );
+
+    world.stop(high);
+    assert_eq!(world.source_state(mid), AudioSourceState::Playing);
+    assert_eq!(world.source_state(low), AudioSourceState::Playing);
+    assert_eq!(world.inaudible_reason(low), None);
+}
+
+#[test]
+fn silence_reasons_cover_all_distinct_variants() {
+    let mut world = AudioWorld::new();
+    let e = EntityId::new(100);
+    world.ensure_source(e);
+
+    assert_eq!(world.inaudible_reason(e), Some(SilenceReason::Stopped));
+
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 10,
+        samples: vec![1.0; 10],
+        duration: 1.0,
+    });
+    world.set_source_clip(e, Some(clip_id));
+    world.play(e, false);
+    assert_eq!(world.inaudible_reason(e), None);
+
+    world.pause(e);
+    assert_eq!(world.inaudible_reason(e), Some(SilenceReason::Paused));
+    world.unpause(e);
+
+    world.set_mute(e, true);
+    assert_eq!(world.inaudible_reason(e), Some(SilenceReason::Muted));
+    world.set_mute(e, false);
+
+    world.set_volume(e, 0.0);
+    assert_eq!(world.inaudible_reason(e), Some(SilenceReason::ZeroVolume));
+    world.set_volume(e, 1.0);
+
+    world.set_spatial_blend(e, 1.0);
+    world.set_max_distance(e, 5.0);
+    world.set_source_position(e, [0.0, 0.0, 10.0]);
+    assert_eq!(world.inaudible_reason(e), Some(SilenceReason::OutOfRange));
+    world.set_source_position(e, [0.0, 0.0, 0.0]);
+
+    world.clear_listener();
+    assert_eq!(world.inaudible_reason(e), Some(SilenceReason::NoListener));
+    world.set_listener([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+
+    world.tick(1.5, 1.0);
+    assert_eq!(world.inaudible_reason(e), Some(SilenceReason::Completed));
+
+    world.mark_source_unsupported_clip(e);
+    assert_eq!(world.source_state(e), AudioSourceState::Failed);
+    assert_eq!(
+        world.inaudible_reason(e),
+        Some(SilenceReason::UnsupportedClip)
+    );
+}
+
+const OGG_FIXTURE: &[u8] = include_bytes!("../tests/fixtures/sine_mono.ogg");
+
+fn reference_ogg_samples() -> Result<(u16, Vec<i16>), AudioError> {
+    let clip = unitas_asset::audio_import::decode_ogg_vorbis(OGG_FIXTURE)
+        .map_err(|err| AudioError::UnsupportedFormat(err.to_string()))?;
+    Ok((clip.channels, clip.samples))
+}
+
+#[test]
+fn streamed_ogg_loop_repeats_with_no_gap_or_overrun_at_the_seam() -> Result<(), AudioError> {
+    let (channels, reference) = reference_ogg_samples()?;
+    assert_eq!(channels, 1);
+    let total_frames = reference.len();
+    assert!(total_frames > 0);
+
+    let mut world = AudioWorld::new();
+    let stream_id = world.load_music_bytes(OGG_FIXTURE)?;
+    let entity = EntityId::new(1);
+    world.ensure_source(entity);
+    world.set_source_music(entity, Some(stream_id));
+    world.set_source_group(entity, AudioMixerGroup::Music);
+    world.set_looping(entity, true);
+    world.play(entity, false);
+
+    let mixed = world.mix(total_frames * 2);
+    assert_eq!(mixed.len(), total_frames * 4);
+    for frame in 0..total_frames * 2 {
+        let expected = (f32::from(reference[frame % total_frames]) / 32768.0).clamp(-1.0, 1.0);
+        assert_eq!(mixed[frame * 2], expected, "left sample at frame {frame}");
+        assert_eq!(
+            mixed[frame * 2 + 1],
+            expected,
+            "right sample at frame {frame}"
+        );
+    }
+    assert_eq!(world.source_state(entity), AudioSourceState::Playing);
+
+    world.set_gameplay_paused(true);
+    let silenced = world.mix(total_frames);
+    assert!(silenced.iter().all(|sample| *sample == 0.0));
+    world.set_gameplay_paused(false);
+    Ok(())
+}
+
+#[test]
+fn streamed_ogg_without_loop_completes_pads_silence_and_replays_from_start(
+) -> Result<(), AudioError> {
+    let (channels, reference) = reference_ogg_samples()?;
+    let total_frames = reference.len() / usize::from(channels);
+
+    let mut world = AudioWorld::new();
+    let stream_id = world.load_music_bytes(OGG_FIXTURE)?;
+    let entity = EntityId::new(2);
+    world.ensure_source(entity);
+    world.set_source_music(entity, Some(stream_id));
+    world.set_source_group(entity, AudioMixerGroup::Music);
+    world.play(entity, false);
+
+    let mixed = world.mix(total_frames + 8);
+    assert_eq!(mixed.len(), (total_frames + 8) * 2);
+    for tail in 0..8 {
+        let index = (total_frames + tail) * 2;
+        assert_eq!(mixed[index], 0.0);
+        assert_eq!(mixed[index + 1], 0.0);
+    }
+    assert_eq!(world.source_state(entity), AudioSourceState::Completed);
+
+    world.play(entity, false);
+    assert_eq!(world.source_state(entity), AudioSourceState::Playing);
+    let remixed = world.mix(4);
+    for frame in 0..4.min(total_frames) {
+        let expected = f32::from(reference[frame]) / 32768.0;
+        assert_eq!(remixed[frame * 2], expected);
+    }
+    Ok(())
+}
+
+fn setup_group_gains_world() -> (AudioWorld, EntityId, EntityId) {
+    let mut world = AudioWorld::new();
+    assert_eq!(world.master_volume(), 1.0);
+    assert_eq!(world.group_volume(AudioMixerGroup::Sfx), 1.0);
+
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 100,
+        samples: vec![0.5; 400],
+        duration: 4.0,
+    });
+    let sfx = EntityId::new(10);
+    let menu = EntityId::new(11);
+    for entity in [sfx, menu] {
+        world.ensure_source(entity);
+        world.set_source_clip(entity, Some(clip_id));
+        world.play(entity, false);
+    }
+    world.set_source_group(menu, AudioMixerGroup::Menu);
+    assert_eq!(world.source_group(menu), AudioMixerGroup::Menu);
+    assert_eq!(world.source_group(sfx), AudioMixerGroup::Sfx);
+    (world, sfx, menu)
+}
+
+#[test]
+fn group_gains_apply_only_to_their_own_bus() {
+    let (mut world, _sfx, _menu) = setup_group_gains_world();
+    let baseline = world.mix(4);
+
+    world.set_group_volume(AudioMixerGroup::Music, 0.1);
+    world.set_group_volume(AudioMixerGroup::Menu, 0.5);
+    let after_menu = world.mix(4);
+    for frame in 0..4 {
+        assert!((after_menu[frame * 2] - 0.75).abs() < 1e-6);
+        assert!((after_menu[frame * 2 + 1] - 0.75).abs() < 1e-6);
+    }
+
+    world.set_group_volume(AudioMixerGroup::Sfx, 0.25);
+    let after_sfx = world.mix(4);
+    for frame in 0..4 {
+        assert!((after_sfx[frame * 2] - (0.125 + 0.25)).abs() < 1e-6);
+    }
+
+    world.set_master_volume(0.5);
+    let after_master = world.mix(4);
+    for frame in 0..4 {
+        assert!((after_master[frame * 2] - (0.0625 + 0.125)).abs() < 1e-6);
+    }
+
+    world.set_group_volume(AudioMixerGroup::Sfx, 1.0);
+    world.set_group_volume(AudioMixerGroup::Menu, 1.0);
+    world.set_master_volume(1.0);
+    let restored = world.mix(4);
+    for frame in 0..4 {
+        assert!((restored[frame * 2] - baseline[frame * 2]).abs() < 1e-6);
+    }
+}
+
+fn setup_gameplay_pause_world() -> (AudioWorld, EntityId, EntityId, EntityId) {
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 100,
+        samples: vec![0.1, 0.2, 0.3, 0.4, 0.0, 0.0, 0.0, 0.0],
+        duration: 0.08,
+    });
+    let music_entity = EntityId::new(20);
+    let sfx_entity = EntityId::new(21);
+    let menu_entity = EntityId::new(22);
+    for entity in [music_entity, sfx_entity, menu_entity] {
+        world.ensure_source(entity);
+        world.set_source_clip(entity, Some(clip_id));
+    }
+    world.set_source_group(music_entity, AudioMixerGroup::Music);
+    world.set_source_group(menu_entity, AudioMixerGroup::Menu);
+    for entity in [music_entity, sfx_entity, menu_entity] {
+        world.play(entity, false);
+    }
+    (world, music_entity, sfx_entity, menu_entity)
+}
+
+#[test]
+fn gameplay_pause_silences_music_and_sfx_keeps_menu_and_freezes_gameplay() {
+    let (mut world, music_entity, sfx_entity, menu_entity) = setup_gameplay_pause_world();
+
+    let active = world.mix(2);
+    for frame in 0..2 {
+        let expected = 3.0 * [0.1f32, 0.2][frame];
+        assert!((active[frame * 2] - expected).abs() < 1e-6);
+    }
+
+    world.set_gameplay_paused(true);
+    assert!(world.is_gameplay_paused());
+    assert_eq!(
+        world.inaudible_reason(music_entity),
+        Some(SilenceReason::GameplayPaused)
+    );
+    assert_eq!(
+        world.inaudible_reason(sfx_entity),
+        Some(SilenceReason::GameplayPaused)
+    );
+    assert_eq!(world.inaudible_reason(menu_entity), None);
+    let paused = world.mix(2);
+    for frame in 0..2 {
+        let menu_expected = [0.3f32, 0.4][frame];
+        assert!((paused[frame * 2] - menu_expected).abs() < 1e-6);
+        assert!((paused[frame * 2 + 1] - menu_expected).abs() < 1e-6);
+    }
+
+    world.set_gameplay_paused(false);
+    assert!(!world.is_gameplay_paused());
+    assert_eq!(world.inaudible_reason(music_entity), None);
+    assert_eq!(world.inaudible_reason(sfx_entity), None);
+    let resumed = world.mix(2);
+    for frame in 0..2 {
+        let expected = 2.0 * [0.3f32, 0.4][frame];
+        assert!((resumed[frame * 2] - expected).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn gameplay_pause_tick_freezes_sfx_and_music_while_advancing_menu() {
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 100,
+        samples: vec![0.25; 10],
+        duration: 0.10,
+    });
+    let sfx_entity = EntityId::new(30);
+    let music_entity = EntityId::new(31);
+    let menu_entity = EntityId::new(32);
+    for entity in [sfx_entity, music_entity, menu_entity] {
+        world.ensure_source(entity);
+        world.set_source_clip(entity, Some(clip_id));
+    }
+    world.set_source_group(music_entity, AudioMixerGroup::Music);
+    world.set_source_group(menu_entity, AudioMixerGroup::Menu);
+    for entity in [sfx_entity, music_entity, menu_entity] {
+        world.play(entity, false);
+    }
+
+    world.set_gameplay_paused(true);
+    world.tick(0.05, 0.0);
+    assert_eq!(world.source(sfx_entity).map(|s| s.time), Some(0.0));
+    assert_eq!(world.source(music_entity).map(|s| s.time), Some(0.0));
+    assert_eq!(world.source(menu_entity).map(|s| s.time), Some(0.05));
+
+    world.tick(0.05, 1.0);
+    assert_eq!(world.source(sfx_entity).map(|s| s.time), Some(0.0));
+    assert_eq!(world.source(music_entity).map(|s| s.time), Some(0.0));
+    assert_eq!(
+        world.source(menu_entity).map(|s| s.state),
+        Some(AudioSourceState::Completed)
+    );
+}
+
+#[test]
+fn doppler_raises_pitch_for_an_approaching_source_and_lowers_it_for_a_receding_one() {
+    let mut world = AudioWorld::new();
+    world.set_listener([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let entity = EntityId::new(50);
+    world.ensure_source(entity);
+    world.set_source_position(entity, [0.0, 0.0, -20.0]);
+
+    world.set_source_velocity(entity, [0.0, 0.0, 100.0]);
+    let approaching = world.doppler_multiplier(entity);
+    assert!(approaching > 1.0);
+    assert!((world.effective_pitch(entity) - approaching).abs() < 1e-6);
+    assert!((world.effective_pitch(entity) - world.pitch(entity) * approaching).abs() < 1e-6);
+
+    world.set_source_velocity(entity, [0.0, 0.0, -100.0]);
+    let receding = world.doppler_multiplier(entity);
+    assert!(receding < 1.0);
+    assert!(receding > 0.0);
+    assert!((world.effective_pitch(entity) - receding).abs() < 1e-6);
+
+    world.set_source_velocity(entity, [0.0, 0.0, 0.0]);
+    assert!((world.doppler_multiplier(entity) - 1.0).abs() < 1e-6);
+
+    world.set_listener_with_velocity([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 100.0]);
+    let listener_receding = world.doppler_multiplier(entity);
+    assert!(listener_receding < 1.0);
+    assert!((listener_receding - receding).abs() < 1e-6);
+}
+
+#[test]
+fn doppler_pitch_shift_changes_the_mixed_playback_rate() {
+    let mut world = AudioWorld::new();
+    world.set_listener([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 100,
+        samples: vec![0.5; 1000],
+        duration: 10.0,
+    });
+    let entity = EntityId::new(51);
+    world.ensure_source(entity);
+    world.set_source_clip(entity, Some(clip_id));
+    world.set_source_position(entity, [0.0, 0.0, -20.0]);
+    world.set_source_velocity(entity, [0.0, 0.0, 343.0]);
+    world.play(entity, false);
+
+    let multiplier = world.doppler_multiplier(entity);
+    assert!((multiplier - 2.0).abs() < 1e-6);
+
+    world.mix(10);
+    let expected_time = 10.0 * f64::from(multiplier) / 100.0;
+    assert!((world.source_time(entity) - expected_time).abs() < 1e-6);
+}
+
+#[test]
+fn scheduled_playback_starts_at_the_scheduled_mixer_sample() {
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 8,
+        samples: vec![1.0; 8],
+        duration: 1.0,
+    });
+    let entity = EntityId::new(52);
+    world.ensure_source(entity);
+    world.set_source_clip(entity, Some(clip_id));
+
+    world.mix(2);
+    assert_eq!(world.mixer_sample(), 2);
+    let scheduled_at = world.mixer_sample() + 3;
+    world.play_scheduled(entity, false, scheduled_at);
+    assert_eq!(world.source_state(entity), AudioSourceState::Scheduled);
+    assert_eq!(world.inaudible_reason(entity), Some(SilenceReason::Stopped));
+
+    let mixed = world.mix(6);
+    assert_eq!(mixed.len(), 12);
+    for frame in 0..3 {
+        assert_eq!(mixed[frame * 2], 0.0);
+        assert_eq!(mixed[frame * 2 + 1], 0.0);
+    }
+    for frame in 3..6 {
+        assert_eq!(mixed[frame * 2], 1.0);
+        assert_eq!(mixed[frame * 2 + 1], 1.0);
+    }
+    assert_eq!(world.source_state(entity), AudioSourceState::Playing);
+    assert_eq!(world.mixer_sample(), 8);
+}
+
+#[test]
+fn sources_scheduled_at_adjacent_samples_render_without_gap_or_overlap() {
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 8,
+        samples: vec![0.25; 8],
+        duration: 1.0,
+    });
+    let first = EntityId::new(53);
+    let second = EntityId::new(54);
+    for entity in [first, second] {
+        world.ensure_source(entity);
+        world.set_source_clip(entity, Some(clip_id));
+    }
+
+    world.play_scheduled(first, false, world.mixer_sample());
+    world.play_scheduled(second, false, world.mixer_sample() + 1);
+
+    let mixed = world.mix(4);
+    assert_eq!(mixed[0], 0.25);
+    assert!((mixed[2] - 0.5).abs() < 1e-6);
+    assert!((mixed[4] - 0.5).abs() < 1e-6);
+    assert!((mixed[6] - 0.5).abs() < 1e-6);
+}
+
+#[test]
+fn muted_mixer_group_reports_the_muted_inaudible_reason() {
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 10,
+        samples: vec![0.5; 10],
+        duration: 1.0,
+    });
+    let entity = EntityId::new(55);
+    world.ensure_source(entity);
+    world.set_source_clip(entity, Some(clip_id));
+    world.set_source_group(entity, AudioMixerGroup::Music);
+    world.play(entity, false);
+    assert_eq!(world.inaudible_reason(entity), None);
+
+    world.set_group_volume(AudioMixerGroup::Music, 0.0);
+    assert_eq!(world.inaudible_reason(entity), Some(SilenceReason::Muted));
+    assert!(world.mix(4).iter().all(|sample| *sample == 0.0));
+
+    world.set_group_volume(AudioMixerGroup::Music, 1.0);
+    assert_eq!(world.inaudible_reason(entity), None);
+    world.set_master_volume(0.0);
+    assert_eq!(world.inaudible_reason(entity), Some(SilenceReason::Muted));
+}
+
+fn chime_bus_world() -> (AudioWorld, EntityId, EntityId) {
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 8,
+        samples: vec![0.5, 0.25, 0.125, 0.0625],
+        duration: 0.5,
+    });
+    let sfx = EntityId::new(60);
+    let menu = EntityId::new(61);
+    for entity in [sfx, menu] {
+        world.ensure_source(entity);
+        world.set_source_clip(entity, Some(clip_id));
+        world.play(entity, true);
+    }
+    world.set_source_group(sfx, AudioMixerGroup::Sfx);
+    world.set_source_group(menu, AudioMixerGroup::Menu);
+    (world, sfx, menu)
+}
+
+#[test]
+fn chime_mixes_through_the_sfx_bus_with_group_volume_and_gameplay_pause() {
+    let (mut world, _sfx, _menu) = chime_bus_world();
+    let mixed = world.mix(4);
+    assert!((mixed[0] - 1.0).abs() < 1e-6);
+    assert!((mixed[2] - 0.5).abs() < 1e-6);
+
+    let (mut world, _sfx, _menu) = chime_bus_world();
+    world.set_group_volume(AudioMixerGroup::Sfx, 0.25);
+    let mixed = world.mix(4);
+    assert!((mixed[0] - 0.625).abs() < 1e-6);
+    assert!((mixed[2] - 0.3125).abs() < 1e-6);
+
+    let (mut world, sfx, _menu) = chime_bus_world();
+    world.set_group_volume(AudioMixerGroup::Sfx, 0.0);
+    assert_eq!(world.inaudible_reason(sfx), Some(SilenceReason::Muted));
+    let mixed = world.mix(4);
+    assert!((mixed[0] - 0.5).abs() < 1e-6);
+    assert!((mixed[2] - 0.25).abs() < 1e-6);
+
+    let (mut world, sfx, menu) = chime_bus_world();
+    world.set_gameplay_paused(true);
+    assert_eq!(
+        world.inaudible_reason(sfx),
+        Some(SilenceReason::GameplayPaused)
+    );
+    assert_eq!(world.inaudible_reason(menu), None);
+    let mixed = world.mix(4);
+    assert!((mixed[0] - 0.5).abs() < 1e-6);
+    assert!((mixed[2] - 0.25).abs() < 1e-6);
+}
+
+#[test]
+fn shipped_collect_chime_asset_decodes_and_mixes_audible_samples() -> Result<(), AudioError> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../samples/marble-rush/Assets/Audio/PickupChime.wav");
+    let bytes = std::fs::read(&path).map_err(|err| AudioError::Io(err.to_string()))?;
+    let clip = parse_wav(&bytes)?;
+    assert!(clip.frame_count() > 0);
+    assert!(clip.samples.iter().any(|sample| sample.abs() > 0.1));
+
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(clip);
+    let entity = EntityId::new(70);
+    world.ensure_source(entity);
+    world.set_source_clip(entity, Some(clip_id));
+    world.play(entity, true);
+    assert_eq!(world.inaudible_reason(entity), None);
+
+    let mixed = world.mix(1024);
+    assert!(mixed.iter().any(|sample| sample.abs() > 0.01));
+    Ok(())
+}
+
+#[test]
+fn shipped_music_loop_decodes_seamless_and_loops_sample_accurately_across_mix_buffer_sizes(
+) -> Result<(), AudioError> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../samples/marble-rush/Assets/Audio/MusicLoop.wav");
+    let bytes = std::fs::read(&path).map_err(|err| AudioError::Io(err.to_string()))?;
+    let clip = parse_wav(&bytes)?;
+    assert_eq!(clip.channels, 2);
+    assert_eq!(clip.sample_rate, 44100);
+    assert_eq!(clip.frame_count(), 88200);
+    let frame_count = clip.frame_count();
+    let expected = clip.samples.clone();
+    let seam = (expected[(frame_count - 1) * 2] - expected[0])
+        .abs()
+        .max((expected[(frame_count - 1) * 2 + 1] - expected[1]).abs());
+    assert!(seam < 1e-3, "shipped loop seam discontinuity {seam}");
+    assert!(expected.iter().any(|sample| sample.abs() > 0.1));
+
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(clip);
+    let entity = EntityId::new(71);
+    world.ensure_source(entity);
+    world.set_source_clip(entity, Some(clip_id));
+    world.set_source_group(entity, AudioMixerGroup::Music);
+    world.set_looping(entity, true);
+    world.play(entity, false);
+
+    let mut bus = 1.0f32;
+    let mut absolute = 0usize;
+    let chunk_sizes = [7usize, 512, 44100, 333, 1024, 88200];
+    for (index, chunk) in chunk_sizes.iter().enumerate() {
+        if index == chunk_sizes.len() - 1 {
+            world.set_group_volume(AudioMixerGroup::Music, 0.25);
+            bus = 0.25;
+        }
+        let mixed = world.mix(*chunk);
+        for frame in 0..*chunk {
+            let expected_frame = (absolute + frame) % frame_count;
+            for channel in 0..2 {
+                let actual = mixed[frame * OUTPUT_CHANNELS + channel];
+                let wanted = expected[expected_frame * 2 + channel] * bus;
+                assert!(
+                    (actual - wanted).abs() < 1e-6,
+                    "frame {} channel {channel}: actual {actual} wanted {wanted}",
+                    absolute + frame
+                );
+            }
+        }
+        absolute += *chunk;
+    }
+    assert!(absolute > frame_count, "the mix must span the loop seam");
+    assert_eq!(world.source_state(entity), AudioSourceState::Playing);
+    let duration = frame_count as f64 / 44100.0;
+    assert!(world.source_time(entity) < duration);
+    Ok(())
+}
+
+#[cfg(feature = "device")]
+#[test]
+fn looping_music_reaches_the_device_capture_without_a_seam_gap() -> Result<(), AudioError> {
+    use crate::output::{arm_capture, FrameHandoff};
+    // Serializes with the DeviceOutput-start test: both touch the global
+    // ARMED_CAPTURE slot, which races under parallel test threads.
+    let _capture_guard = crate::output::CAPTURE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../samples/marble-rush/Assets/Audio/MusicLoop.wav");
+    let bytes = std::fs::read(&path).map_err(|err| AudioError::Io(err.to_string()))?;
+    let clip = parse_wav(&bytes)?;
+    let frame_count = clip.frame_count();
+    let expected = clip.samples.clone();
+
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(clip);
+    let entity = EntityId::new(72);
+    world.ensure_source(entity);
+    world.set_source_clip(entity, Some(clip_id));
+    world.set_source_group(entity, AudioMixerGroup::Music);
+    world.set_looping(entity, true);
+    world.play(entity, false);
+
+    let handoff = FrameHandoff::new(1 << 20);
+    let capture = arm_capture(3);
+    handoff.enable_capture(capture.clone(), 44100);
+    let mut total = 0usize;
+    for chunk in [44100usize, 512, 44100] {
+        let mut mixed = vec![0.0f32; chunk * OUTPUT_CHANNELS];
+        world.mix_into(&mut mixed);
+        let report = handoff.push(&mixed);
+        assert_eq!(report.dropped_frames, 0);
+        total += chunk;
+    }
+    assert!(total > frame_count && total < frame_count * 2);
+    assert_eq!(capture.sample_rate(), 44100);
+
+    let captured = capture.mono_samples();
+    assert_eq!(captured.len(), total);
+    for (frame, actual) in captured.iter().enumerate() {
+        let expected_frame = frame % frame_count;
+        let wanted = (expected[expected_frame * 2] + expected[expected_frame * 2 + 1]) * 0.5;
+        assert!(
+            (actual - wanted).abs() < 1e-6,
+            "captured frame {frame}: actual {actual} wanted {wanted}"
+        );
+    }
+    assert!(captured.iter().any(|sample| sample.abs() > 0.1));
+    assert_eq!(world.source_state(entity), AudioSourceState::Playing);
+    Ok(())
+}

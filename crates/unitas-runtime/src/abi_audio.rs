@@ -1488,9 +1488,9 @@ mod tests {
         let handle = unitas_runtime_new();
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../unitas-asset/tests/fixtures/Main.mixer");
-        let path = fixture.to_string_lossy();
+        let path_text = fixture.to_string_lossy().into_owned();
         assert_eq!(
-            unitas_runtime_audio_mixer_load(handle, path.as_ptr(), path.len()),
+            unitas_runtime_audio_mixer_load(handle, path_text.as_ptr(), path_text.len()),
             0
         );
         let snapshot = b"Paused";

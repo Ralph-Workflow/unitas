@@ -54,6 +54,9 @@ namespace Unitas.Samples.MarbleRush
             _mixer?.TransitionToSnapshot(PlaySnapshot, TransitionSeconds);
         }
 
+        // The mixer is loaded straight from the pinned mixer asset; when no
+        // provider can load it, the sample falls back to the mixer the scene
+        // already binds through OutputAudioMixerGroup.
         private static AudioMixer? ResolveMixer()
         {
             AudioMixer? loaded = AudioMixer.Load(MixerPath);
@@ -62,7 +65,8 @@ namespace Unitas.Samples.MarbleRush
                 return loaded;
             }
 
-            return FindBoundGroup()?.audioMixer;
+            AudioMixerGroup? bound = FindBoundGroup();
+            return bound?.audioMixer;
         }
 
         private static AudioMixerGroup? FindBoundGroup()

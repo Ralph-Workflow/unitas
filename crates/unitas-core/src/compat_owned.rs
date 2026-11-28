@@ -2375,9 +2375,9 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 location: "crates/unitas-audio/src/lib.rs",
                 evidence: &[
                     "crates/unitas-audio/tests/audio_decode_tests.rs::decoded_clip_mixes_through_audio_world",
-                    "crates/unitas-audio/src/lib.rs::group_gains_apply_only_to_their_own_bus",
-                    "crates/unitas-audio/src/lib.rs::doppler_raises_pitch_for_an_approaching_source_and_lowers_it_for_a_receding_one",
-                    "crates/unitas-audio/src/lib.rs::sources_scheduled_at_adjacent_samples_render_without_gap_or_overlap",
+                    "crates/unitas-audio/src/tests.rs::group_gains_apply_only_to_their_own_bus",
+                    "crates/unitas-audio/src/tests.rs::doppler_raises_pitch_for_an_approaching_source_and_lowers_it_for_a_receding_one",
+                    "crates/unitas-audio/src/tests.rs::sources_scheduled_at_adjacent_samples_render_without_gap_or_overlap",
                     "crates/unitas-audio/src/output.rs::handoff_drains_the_exact_frames_that_were_pushed",
                 ],
                 missing: None,
