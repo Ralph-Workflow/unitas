@@ -114,6 +114,11 @@ namespace Unitas.Editor.Mcp
             });
         }
 
+        public JsonObject InvokeTool(string toolName, JsonNode? arguments, out string? error)
+        {
+            return WorkerToolInvoker.Invoke(this, toolName, arguments, out error);
+        }
+
         public JsonObject QueryState()
         {
             lock (sessionLock)

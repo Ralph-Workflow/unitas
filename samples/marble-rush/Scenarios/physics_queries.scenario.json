@@ -1,0 +1,126 @@
+{
+  "name": "physics-queries",
+  "scene": "samples/marble-rush/Assets/Scenes/PhysicsLab.unity",
+  "steps": [
+    {
+      "editor_tool": {
+        "tool": "scene.open",
+        "arguments": {
+          "path": "Assets/Scenes/PhysicsLab.unity"
+        }
+      }
+    },
+    {
+      "editor_tool": {
+        "tool": "play.enter",
+        "arguments": {}
+      }
+    },
+    {
+      "editor_tool": {
+        "tool": "play.step",
+        "arguments": {
+          "frames": 2
+        }
+      }
+    },
+    {
+      "editor_tool": {
+        "tool": "physics.raycast",
+        "arguments": {
+          "origin": [0, 5, 10],
+          "direction": [0, -1, 0],
+          "max_distance": 50
+        }
+      }
+    },
+    {
+      "editor_tool": {
+        "tool": "physics.world_state",
+        "arguments": {}
+      }
+    },
+    {
+      "editor_tool": {
+        "tool": "physics.simulate",
+        "arguments": {
+          "steps": 4
+        }
+      }
+    },
+    {
+      "editor_tool": {
+        "tool": "physics.world_state",
+        "arguments": {}
+      }
+    },
+    {
+      "editor_tool": {
+        "tool": "play.exit",
+        "arguments": {}
+      }
+    },
+    {
+      "editor_tool": {
+        "tool": "scene.open",
+        "arguments": {
+          "path": "Assets/Scenes/MarbleRush.unity"
+        }
+      }
+    },
+    {
+      "editor_tool": {
+        "tool": "play.enter",
+        "arguments": {}
+      }
+    },
+    {
+      "editor_tool": {
+        "tool": "play.step",
+        "arguments": {
+          "frames": 5
+        }
+      }
+    },
+    {
+      "editor_tool": {
+        "tool": "particles.statistics",
+        "arguments": {}
+      }
+    },
+    {
+      "editor_tool": {
+        "tool": "play.exit",
+        "arguments": {}
+      }
+    },
+    {
+      "load_scene": {
+        "path": "samples/marble-rush/Assets/Scenes/PhysicsLab.unity",
+        "mode": "single"
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "physics-lab-scene-loads-and-steps",
+      "after_step": 2,
+      "kind": "frame_count",
+      "expected": 2
+    },
+    {
+      "id": "positional-chime-static",
+      "after_step": 2,
+      "kind": "transform_position",
+      "object": "PositionalChime",
+      "expected": [4, 0, 2],
+      "tolerance": 0.05
+    }
+  ]
+}

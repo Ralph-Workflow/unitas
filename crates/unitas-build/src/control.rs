@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Map, Value};
 use unitas_render::{CaptureFrame, CaptureObject};
 use unitas_runtime::{
+    control_tools::{describe_tools, invoke_tool, SessionInfo, ToolContext, ToolError},
     set_runtime_quality_level, unitas_runtime_display_set_quality_level, Runtime,
 };
 
@@ -95,6 +96,7 @@ pub enum ProtocolError {
     LogsFailed(String),
     InvalidQualityLevel,
     UnknownTool(String),
+    ToolFailed(String),
     NotPlaying,
     CaptureWithoutIdMap,
     CaptureFailed(String),
@@ -114,6 +116,7 @@ impl ProtocolError {
             ProtocolError::LogsFailed(message) => format!("logs failed: {message}"),
             ProtocolError::InvalidQualityLevel => String::from("invalid quality level"),
             ProtocolError::UnknownTool(name) => format!("unknown tool: {name}"),
+            ProtocolError::ToolFailed(message) => format!("tool failed: {message}"),
             ProtocolError::NotPlaying => String::from("not playing"),
             ProtocolError::CaptureWithoutIdMap => String::from("capture requires an id map"),
             ProtocolError::CaptureFailed(message) => format!("capture failed: {message}"),
@@ -194,8 +197,8 @@ impl ControlSession {
                 self.set_quality(*level)?;
                 Ok(json!({ "ok": true, "quality_level": *level }))
             }
-            Request::ToolsDescribe => Ok(json!({ "ok": true, "tools": [] })),
-            Request::ToolInvoke { name, .. } => Err(ProtocolError::UnknownTool(name.clone())),
+            Request::ToolsDescribe => Ok(json!({ "ok": true, "tools": described_tools() })),
+            Request::ToolInvoke { name, arguments } => self.run_tool(name, arguments),
         }
     }
 
@@ -320,6 +323,31 @@ impl ControlSession {
         Ok(())
     }
 
+    fn run_tool(&mut self, name: &str, arguments: &Value) -> Result<Value, ProtocolError> {
+        if self.state == SessionState::Stopped {
+            return Err(ProtocolError::NotPlaying);
+        }
+        let session = SessionInfo {
+            frames: self.frames,
+            state: String::from(self.state.as_str()),
+            delta_seconds: self.delta_seconds,
+        };
+        let Some(runtime) = self.fallback_runtime.as_mut() else {
+            return Err(ProtocolError::ToolFailed(String::from(
+                "the session has no live runtime",
+            )));
+        };
+        let mut context = ToolContext {
+            runtime,
+            session: Some(&session),
+        };
+        match invoke_tool(name, &mut context, arguments) {
+            Ok(result) => Ok(json!({ "ok": true, "result": result })),
+            Err(ToolError::UnknownTool(tool)) => Err(ProtocolError::UnknownTool(tool)),
+            Err(error) => Err(ProtocolError::ToolFailed(error.message())),
+        }
+    }
+
     fn state_payload(&self) -> Value {
         let script_host = if self.player.is_some() {
             ScriptHost::CoreClr.as_str()
@@ -335,6 +363,19 @@ impl ControlSession {
             "script_host": script_host,
         })
     }
+}
+
+fn described_tools() -> Vec<Value> {
+    describe_tools()
+        .into_iter()
+        .map(|spec| {
+            json!({
+                "name": spec.name,
+                "description": spec.description,
+                "input_schema": spec.input_schema,
+            })
+        })
+        .collect()
 }
 
 fn boot_session_hosts(
@@ -750,19 +791,65 @@ mod tests {
     }
 
     #[test]
-    fn tools_describe_returns_an_empty_tool_list() -> Result<(), String> {
+    fn tools_describe_lists_the_session_info_tool() -> Result<(), String> {
         let mut session = session(31)?;
         let payload = session
             .dispatch(&Request::ToolsDescribe)
             .map_err(|error| error.outcome())?;
         assert_eq!(payload["ok"], json!(true));
-        assert_eq!(payload["tools"], json!([]));
+        let tools = payload["tools"]
+            .as_array()
+            .ok_or("tools_describe returned no tool list")?;
+        assert!(
+            tools
+                .iter()
+                .any(|tool| tool["name"] == json!("session.info")),
+            "tools_describe did not list session.info: {payload}"
+        );
         assert_eq!(
             session.dispatch(&Request::ToolInvoke {
                 name: String::from("spawn"),
                 arguments: json!({})
             }),
             Err(ProtocolError::UnknownTool(String::from("spawn")))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn tool_invoke_reports_the_running_session() -> Result<(), String> {
+        let mut session = session(43)?;
+        session
+            .dispatch(&Request::Play)
+            .map_err(|error| error.outcome())?;
+        session
+            .dispatch(&Request::Step { frames: 2 })
+            .map_err(|error| error.outcome())?;
+        let payload = session
+            .dispatch(&Request::ToolInvoke {
+                name: String::from("session.info"),
+                arguments: json!({}),
+            })
+            .map_err(|error| error.outcome())?;
+        assert_eq!(payload["ok"], json!(true));
+        assert_eq!(payload["result"]["frames"], json!(2));
+        assert_eq!(payload["result"]["state"], json!("playing"));
+        assert_eq!(payload["result"]["delta_seconds"], json!(1.0 / 60.0));
+        Ok(())
+    }
+
+    #[test]
+    fn a_stopped_session_refuses_tool_invocations() -> Result<(), String> {
+        let mut session = session(45)?;
+        session
+            .dispatch(&Request::Stop)
+            .map_err(|error| error.outcome())?;
+        assert_eq!(
+            session.dispatch(&Request::ToolInvoke {
+                name: String::from("session.info"),
+                arguments: json!({}),
+            }),
+            Err(ProtocolError::NotPlaying)
         );
         Ok(())
     }

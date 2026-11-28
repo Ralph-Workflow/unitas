@@ -2823,5 +2823,5 @@ fn layout_vertical_children(
 }
 
 #[cfg(test)]
-#[path = "canvas_scroll_rect_tests.rs"]
-mod scroll_rect_tests;
+#[path = "canvas_tests.rs"]
+mod canvas_tests;

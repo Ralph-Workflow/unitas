@@ -342,6 +342,13 @@ namespace Unitas.Editor.Mcp
             Register(host);
             AuditTools.Register(host);
             PlayTools.Register(host, playSessions);
+            ControlTools.Register(host, playSessions);
+            PhysicsTools.Register(host, playSessions);
+            Physics2DTools.Register(host, playSessions);
+            AnimationTools.Register(host, playSessions);
+            NavigationTools.Register(host, playSessions);
+            TerrainTools.Register(host, playSessions);
+            ParticleTools.Register(host, playSessions);
             DebugTools.Register(host, playSessions);
             CaptureTool.Register(host, playSessions);
             LogsTools.Register(host, playSessions);

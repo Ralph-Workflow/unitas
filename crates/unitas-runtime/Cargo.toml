@@ -85,6 +85,7 @@ unitas-core = { path = "../unitas-core" }
 unitas-jobs = { path = "../unitas-jobs" }
 unitas-physics = { path = "../unitas-physics" }
 gilrs = { version = "0.11.2", optional = true }
+serde_json = "1"
 unitas-render = { path = "../unitas-render" }
 winit = { version = "0.30.13", optional = true }
 

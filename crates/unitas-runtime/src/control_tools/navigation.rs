@@ -1,0 +1,494 @@
+use serde_json::{Map, Value, json};
+use unitas_core::EntityId;
+use unitas_physics::navigation::{PathQueryResult, PathQueryStatus, UnreachableReason};
+
+use super::{ToolContext, ToolError, ToolSpec};
+
+const FIND_PATH: &str = "navigation.find_path";
+const AGENT_STATE: &str = "navigation.agent_state";
+
+pub(crate) fn specs() -> Vec<ToolSpec> {
+    vec![
+        ToolSpec {
+            name: FIND_PATH,
+            description: "Find a navmesh path between two points, reporting complete, partial, or invalid status with waypoints",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "start": {
+                        "type": "array",
+                        "items": { "type": "number" },
+                        "minItems": 3,
+                        "maxItems": 3,
+                        "description": "Start position [x, y, z]",
+                    },
+                    "goal": {
+                        "type": "array",
+                        "items": { "type": "number" },
+                        "minItems": 3,
+                        "maxItems": 3,
+                        "description": "Goal position [x, y, z]",
+                    },
+                },
+                "required": ["start", "goal"],
+            }),
+        },
+        ToolSpec {
+            name: AGENT_STATE,
+            description: "Report a navmesh agent's position, on-navmesh state, destination, and next position",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "entity": { "type": "integer", "minimum": 0 },
+                },
+                "required": ["entity"],
+            }),
+        },
+    ]
+}
+
+pub(crate) fn invoke(
+    name: &str,
+    context: &mut ToolContext<'_>,
+    arguments: &Value,
+) -> Option<Result<Value, ToolError>> {
+    match name {
+        FIND_PATH => Some(find_path(context, arguments)),
+        AGENT_STATE => Some(agent_state(context, arguments)),
+        _ => None,
+    }
+}
+
+fn find_path(context: &mut ToolContext<'_>, arguments: &Value) -> Result<Value, ToolError> {
+    let object = arguments_object(arguments)?;
+    let start = vec3_argument(object, "start")?;
+    let goal = vec3_argument(object, "goal")?;
+    let result = context.runtime.navigation.navmesh().find_path(start, goal);
+    let waypoints: Vec<Value> = result.corners.iter().copied().map(vec3_json).collect();
+    let status = status_name(result.status);
+    let explanation = explanation(&result, waypoints.len());
+    Ok(json!({
+        "status": status,
+        "waypoints": waypoints,
+        "explanation": explanation,
+    }))
+}
+
+fn agent_state(context: &mut ToolContext<'_>, arguments: &Value) -> Result<Value, ToolError> {
+    let object = arguments_object(arguments)?;
+    let entity = entity_argument(
+        object
+            .get("entity")
+            .ok_or_else(|| ToolError::InvalidArgument("entity is required".to_string()))?,
+    )?;
+    let world = &context.runtime.navigation;
+    let Some(agent) = world.agent(entity) else {
+        return Err(ToolError::InvalidArgument(format!(
+            "entity {} has no navmesh agent",
+            entity.as_u64()
+        )));
+    };
+    Ok(json!({
+        "position": vec3_json(agent.position()),
+        "is_on_nav_mesh": world.is_on_navmesh(entity),
+        "destination": agent.destination().map_or(Value::Null, vec3_json),
+        "next_position": vec3_json(agent.next_position()),
+    }))
+}
+
+fn arguments_object(arguments: &Value) -> Result<&Map<String, Value>, ToolError> {
+    arguments
+        .as_object()
+        .ok_or_else(|| ToolError::InvalidArgument("arguments must be an object".to_string()))
+}
+
+fn entity_argument(value: &Value) -> Result<EntityId, ToolError> {
+    let raw = value.as_u64().ok_or_else(|| {
+        ToolError::InvalidArgument("entity must be an unsigned 64-bit integer".to_string())
+    })?;
+    Ok(EntityId::new(raw))
+}
+
+fn vec3_argument(object: &Map<String, Value>, name: &str) -> Result<[f64; 3], ToolError> {
+    let value = object
+        .get(name)
+        .ok_or_else(|| ToolError::InvalidArgument(format!("{name} is required")))?;
+    let components = value.as_array().ok_or_else(|| {
+        ToolError::InvalidArgument(format!("{name} must be an array of three numbers"))
+    })?;
+    if components.len() != 3 {
+        return Err(ToolError::InvalidArgument(format!(
+            "{name} must be an array of three numbers"
+        )));
+    }
+    let mut parsed = [0.0_f64; 3];
+    for (index, component) in components.iter().enumerate() {
+        let number = component
+            .as_f64()
+            .filter(|number| number.is_finite())
+            .ok_or_else(|| {
+                ToolError::InvalidArgument(format!("{name} must be an array of three numbers"))
+            })?;
+        parsed[index] = number;
+    }
+    Ok(parsed)
+}
+
+fn vec3_json(position: [f64; 3]) -> Value {
+    json!([position[0], position[1], position[2]])
+}
+
+fn status_name(status: PathQueryStatus) -> &'static str {
+    match status {
+        PathQueryStatus::Complete => "complete",
+        PathQueryStatus::Partial => "partial",
+        PathQueryStatus::Invalid => "invalid",
+    }
+}
+
+fn explanation(result: &PathQueryResult, waypoint_count: usize) -> String {
+    match result.status {
+        PathQueryStatus::Complete => {
+            format!("path complete with {waypoint_count} waypoints")
+        }
+        PathQueryStatus::Partial => format!(
+            "no route to goal; returned partial path with {waypoint_count} waypoints"
+        ),
+        PathQueryStatus::Invalid => match result.unreachable_reason {
+            Some(UnreachableReason::StartNotOnNavMesh) => {
+                "start position is not on the navmesh".to_string()
+            }
+            Some(UnreachableReason::GoalNotOnNavMesh) => {
+                "goal position is not on the navmesh".to_string()
+            }
+            Some(UnreachableReason::NoRouteToGoal) => "no route to goal".to_string(),
+            None => "path query failed".to_string(),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Runtime;
+    use unitas_physics::navigation::{NavMesh, NavMeshObstacle, NavMeshTriangle};
+
+    const ENTITY: u64 = 7;
+
+    fn cell(origin: [f64; 3], size: f64, area: u32) -> Vec<NavMeshTriangle> {
+        let (x, y, z) = (origin[0], origin[1], origin[2]);
+        vec![
+            NavMeshTriangle::new([[x, y, z], [x, y, z + size], [x + size, y, z]], area),
+            NavMeshTriangle::new(
+                [[x + size, y, z], [x, y, z + size], [x + size, y, z + size]],
+                area,
+            ),
+        ]
+    }
+
+    fn row(origin: [f64; 3], cells: usize, size: f64, area: u32) -> Vec<NavMeshTriangle> {
+        let mut triangles = Vec::new();
+        for index in 0..cells {
+            let x = origin[0] + index as f64 * size;
+            triangles.extend(cell([x, origin[1], origin[2]], size, area));
+        }
+        triangles
+    }
+
+    fn two_strip_layout() -> Vec<NavMeshTriangle> {
+        let mut triangles = row([0.0, 0.0, 0.0], 4, 1.0, 1);
+        triangles.extend(row([0.0, 0.0, 2.0], 4, 1.0, 0));
+        triangles.extend(cell([0.0, 0.0, 1.0], 1.0, 0));
+        triangles.extend(cell([3.0, 0.0, 1.0], 1.0, 0));
+        triangles
+    }
+
+    fn runtime_with_navmesh(triangles: &[NavMeshTriangle]) -> Result<Runtime, String> {
+        let mut runtime = Runtime::new().map_err(|error| error.to_string())?;
+        let navmesh = NavMesh::build(triangles, &[]).map_err(|error| error.to_string())?;
+        runtime.navigation_mut().set_navmesh(navmesh);
+        Ok(runtime)
+    }
+
+    fn call(runtime: &mut Runtime, name: &str, arguments: &Value) -> Result<Value, ToolError> {
+        let mut context = ToolContext {
+            runtime,
+            session: None,
+        };
+        match super::invoke(name, &mut context, arguments) {
+            Some(result) => result,
+            None => Err(ToolError::UnknownTool(name.to_string())),
+        }
+    }
+
+    fn describe(result: &Result<Value, ToolError>) -> String {
+        match result {
+            Ok(value) => format!("ok {value}"),
+            Err(error) => format!("{}", error.message()),
+        }
+    }
+
+    fn status_of(result: Result<Value, ToolError>) -> Result<String, String> {
+        match result {
+            Ok(value) => value
+                .get("status")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .ok_or_else(|| "missing status".to_string()),
+            Err(error) => Err(error.message()),
+        }
+    }
+
+    #[test]
+    fn find_path_reports_complete_status_with_waypoints() -> Result<(), String> {
+        let mut runtime = runtime_with_navmesh(&row([0.0, 0.0, 0.0], 4, 1.0, 0))?;
+
+        let result = call(
+            &mut runtime,
+            FIND_PATH,
+            &json!({ "start": [0.5, 0.0, 0.5], "goal": [3.5, 0.0, 0.5] }),
+        );
+        assert!(result.is_ok(), "find_path failed: {}", describe(&result));
+        let result = match result {
+            Ok(value) => value,
+            Err(error) => return Err(error.message()),
+        };
+
+        assert_eq!(result.get("status").and_then(Value::as_str), Some("complete"));
+        let waypoints = match result.get("waypoints").and_then(Value::as_array) {
+            Some(waypoints) => waypoints,
+            None => return Err("missing waypoints".to_string()),
+        };
+        assert!(waypoints.len() >= 2, "waypoints {waypoints:?}");
+        let first = waypoints
+            .first()
+            .and_then(Value::as_array)
+            .and_then(|components| components.first())
+            .and_then(Value::as_f64);
+        assert_eq!(first, Some(0.5));
+        let last = waypoints
+            .last()
+            .and_then(Value::as_array)
+            .and_then(|components| components.first())
+            .and_then(Value::as_f64);
+        assert_eq!(last, Some(3.5));
+        let explanation = result.get("explanation").and_then(Value::as_str);
+        assert!(explanation.is_some_and(|text| !text.is_empty()));
+        Ok(())
+    }
+
+    #[test]
+    fn find_path_reports_partial_status_when_route_is_blocked() -> Result<(), String> {
+        let mut runtime = runtime_with_navmesh(&two_strip_layout())?;
+        runtime
+            .navigation_mut()
+            .add_obstacle(NavMeshObstacle::carving_box(
+                [2.0, 0.0, 1.5],
+                [2.0, 1.0, 0.6],
+            ))
+            .map_err(|error| error.to_string())?;
+
+        let result = call(
+            &mut runtime,
+            FIND_PATH,
+            &json!({ "start": [0.5, 0.0, 0.5], "goal": [0.5, 0.0, 2.5] }),
+        );
+        assert!(result.is_ok(), "find_path failed: {}", describe(&result));
+        let result = match result {
+            Ok(value) => value,
+            Err(error) => return Err(error.message()),
+        };
+
+        assert_eq!(result.get("status").and_then(Value::as_str), Some("partial"));
+        let waypoints = match result.get("waypoints").and_then(Value::as_array) {
+            Some(waypoints) => waypoints,
+            None => return Err("missing waypoints".to_string()),
+        };
+        assert!(!waypoints.is_empty(), "partial path has no waypoints");
+        let explanation = result
+            .get("explanation")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "missing explanation".to_string())?;
+        assert!(explanation.contains("no route"), "explanation {explanation}");
+        Ok(())
+    }
+
+    #[test]
+    fn find_path_reports_invalid_status_when_start_is_off_navmesh() -> Result<(), String> {
+        let mut runtime = runtime_with_navmesh(&row([0.0, 0.0, 0.0], 4, 1.0, 0))?;
+
+        let result = call(
+            &mut runtime,
+            FIND_PATH,
+            &json!({ "start": [0.5, 5.0, 0.5], "goal": [3.5, 0.0, 0.5] }),
+        );
+        assert!(result.is_ok(), "find_path failed: {}", describe(&result));
+        let result = match result {
+            Ok(value) => value,
+            Err(error) => return Err(error.message()),
+        };
+
+        assert_eq!(result.get("status").and_then(Value::as_str), Some("invalid"));
+        let waypoints = match result.get("waypoints").and_then(Value::as_array) {
+            Some(waypoints) => waypoints,
+            None => return Err("missing waypoints".to_string()),
+        };
+        assert!(waypoints.is_empty(), "waypoints {waypoints:?}");
+        let explanation = result
+            .get("explanation")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "missing explanation".to_string())?;
+        assert!(explanation.contains("start"), "explanation {explanation}");
+        Ok(())
+    }
+
+    #[test]
+    fn find_path_statuses_are_pairwise_distinct() -> Result<(), String> {
+        let mut runtime = runtime_with_navmesh(&two_strip_layout())?;
+        runtime
+            .navigation_mut()
+            .add_obstacle(NavMeshObstacle::carving_box(
+                [2.0, 0.0, 1.5],
+                [2.0, 1.0, 0.6],
+            ))
+            .map_err(|error| error.to_string())?;
+
+        let complete_call = call(
+            &mut runtime,
+            FIND_PATH,
+            &json!({ "start": [0.5, 0.0, 0.5], "goal": [3.5, 0.0, 0.5] }),
+        );
+        let complete = status_of(complete_call)?;
+        let partial_call = call(
+            &mut runtime,
+            FIND_PATH,
+            &json!({ "start": [0.5, 0.0, 0.5], "goal": [0.5, 0.0, 2.5] }),
+        );
+        let partial = status_of(partial_call)?;
+        let invalid_call = call(
+            &mut runtime,
+            FIND_PATH,
+            &json!({ "start": [0.5, 5.0, 0.5], "goal": [0.5, 0.0, 0.5] }),
+        );
+        let invalid = status_of(invalid_call)?;
+
+        assert_eq!(complete, "complete");
+        assert_eq!(partial, "partial");
+        assert_eq!(invalid, "invalid");
+        assert_ne!(complete, partial);
+        assert_ne!(complete, invalid);
+        assert_ne!(partial, invalid);
+        Ok(())
+    }
+
+    #[test]
+    fn find_path_rejects_malformed_arguments() -> Result<(), String> {
+        let mut runtime = runtime_with_navmesh(&row([0.0, 0.0, 0.0], 2, 1.0, 0))?;
+
+        let missing_goal = call(
+            &mut runtime,
+            FIND_PATH,
+            &json!({ "start": [0.5, 0.0, 0.5] }),
+        );
+        assert!(
+            matches!(missing_goal, Err(ToolError::InvalidArgument(_))),
+            "missing goal: {}", describe(&missing_goal)
+        );
+
+        let wrong_length = call(
+            &mut runtime,
+            FIND_PATH,
+            &json!({ "start": [0.5, 0.0], "goal": [1.5, 0.0, 0.5] }),
+        );
+        assert!(
+            matches!(wrong_length, Err(ToolError::InvalidArgument(_))),
+            "wrong length: {}", describe(&wrong_length)
+        );
+
+        let non_number = call(
+            &mut runtime,
+            FIND_PATH,
+            &json!({ "start": [0.5, "0", 0.5], "goal": [1.5, 0.0, 0.5] }),
+        );
+        assert!(
+            matches!(non_number, Err(ToolError::InvalidArgument(_))),
+            "non number: {}", describe(&non_number)
+        );
+
+        let not_an_object = call(&mut runtime, FIND_PATH, &json!([]));
+        assert!(
+            matches!(not_an_object, Err(ToolError::InvalidArgument(_))),
+            "not an object: {}", describe(&not_an_object)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn agent_state_reports_position_destination_and_next_position() -> Result<(), String> {
+        let mut runtime = runtime_with_navmesh(&row([0.0, 0.0, 0.0], 4, 1.0, 0))?;
+        let entity = EntityId::new(ENTITY);
+        runtime
+            .navigation_mut()
+            .add_agent(entity, "Agent", [0.5, 0.0, 0.5])
+            .map_err(|error| error.to_string())?;
+        runtime
+            .navigation_mut()
+            .set_destination(entity, [3.5, 0.0, 0.5])
+            .map_err(|error| error.to_string())?;
+
+        let report = call(&mut runtime, AGENT_STATE, &json!({ "entity": ENTITY }));
+        assert!(report.is_ok(), "agent_state failed: {}", describe(&report));
+        let report = match report {
+            Ok(value) => value,
+            Err(error) => return Err(error.message()),
+        };
+
+        assert_eq!(
+            report.get("position").cloned(),
+            Some(json!([0.5, 0.0, 0.5]))
+        );
+        assert_eq!(
+            report.get("is_on_nav_mesh").and_then(Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            report.get("destination").cloned(),
+            Some(json!([3.5, 0.0, 0.5]))
+        );
+        let next_position = report
+            .get("next_position")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "missing next_position".to_string())?;
+        assert_eq!(next_position.len(), 3, "next_position {next_position:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn agent_state_reports_null_destination_and_rejects_unknown_entities(
+    ) -> Result<(), String> {
+        let mut runtime = runtime_with_navmesh(&row([0.0, 0.0, 0.0], 2, 1.0, 0))?;
+        runtime
+            .navigation_mut()
+            .add_agent(EntityId::new(ENTITY), "Agent", [0.5, 0.0, 0.5])
+            .map_err(|error| error.to_string())?;
+
+        let report = call(&mut runtime, AGENT_STATE, &json!({ "entity": ENTITY }));
+        assert!(report.is_ok(), "agent_state failed: {}", describe(&report));
+        let report = match report {
+            Ok(value) => value,
+            Err(error) => return Err(error.message()),
+        };
+        assert_eq!(report.get("destination"), Some(&Value::Null));
+        assert_eq!(
+            report.get("is_on_nav_mesh").and_then(Value::as_bool),
+            Some(true)
+        );
+
+        let unknown = call(&mut runtime, AGENT_STATE, &json!({ "entity": 9999 }));
+        assert!(
+            matches!(unknown, Err(ToolError::InvalidArgument(_))),
+            "unknown entity: {}", describe(&unknown)
+        );
+        Ok(())
+    }
+}

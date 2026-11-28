@@ -1,6 +1,7 @@
 using System;
 using Unitas.Editor.Tests.Core;
 using Unitas.Editor.Tests.Play;
+using Unitas.Editor.Tests.Registry;
 
 namespace Unitas.Editor.Tests
 {
@@ -36,6 +37,10 @@ namespace Unitas.Editor.Tests
                 ("LogsReadTests", LogsReadTests.Run),
                 ("PlayRuntimeDisposalTests", PlayAndCaptureTests.RuntimeDisposalStopsThePlayWorker),
                 ("RegistryTests", RegistryTests.Run),
+                ("ControlToolSeamTests", ControlToolSeamTests.ControlToolsReachTheRunningSessionThroughTheEditorHost),
+                ("NavigationToolsTests", NavigationToolsTests.Run),
+                ("TerrainToolsTests", TerrainToolsTests.Run),
+                ("ParticleToolsTests", ParticleToolsTests.Run),
                 ("ReviewPolicyToolsTests", ReviewPolicyToolsTests.Run),
                 ("ScenarioToolsTests", ScenarioToolsTests.Run),
                 ("ScopeTests", ScopeTests.Run),

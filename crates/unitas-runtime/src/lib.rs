@@ -5,6 +5,7 @@ pub mod animation;
 pub mod canvas;
 pub mod capture;
 pub mod cinemachine;
+pub mod control_tools;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dylib;
 mod error;

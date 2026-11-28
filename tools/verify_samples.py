@@ -39,6 +39,8 @@ EDITOR_SCENARIOS = (
     "../../2d-platformer/Scenarios/animator_smoke.json",
     "../../2d-platformer/Scenarios/movement_smoke.json",
     "../../2d-platformer/Scenarios/one_way_platform.json",
+    "physics_queries.scenario.json",
+    "../../2d-platformer/Scenarios/sim_queries.scenario.json",
 )
 SCRIPTING_PROJECT = REPO_ROOT / "bridge" / "Unitas.Scripting"
 RUNTIME_LIBRARY = REPO_ROOT / "target" / "debug" / "libunitas_runtime.dylib"
