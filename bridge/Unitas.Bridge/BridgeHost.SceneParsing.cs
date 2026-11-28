@@ -121,6 +121,8 @@ namespace Unitas.Bridge
                 state.AudioSources.Add(new ParsedAudioSourceRecord(
                     state.CurrentAudioGameObjectFileId,
                     state.CurrentAudioClipGuid,
+                    state.CurrentAudioMixerGroupFileId,
+                    state.CurrentAudioMixerGroupGuid,
                     state.CurrentAudioVolume,
                     state.CurrentAudioPitch,
                     state.CurrentAudioSpatialBlend,
@@ -226,6 +228,8 @@ namespace Unitas.Bridge
             state.CurrentCameraOrthographicSize = 5f;
             state.CurrentAudioGameObjectFileId = string.Empty;
             state.CurrentAudioClipGuid = string.Empty;
+            state.CurrentAudioMixerGroupFileId = string.Empty;
+            state.CurrentAudioMixerGroupGuid = string.Empty;
             state.CurrentAudioEnabled = true;
             state.CurrentAudioVolume = 1f;
             state.CurrentAudioPitch = 1f;
@@ -752,6 +756,11 @@ namespace Unitas.Bridge
             else if (line.StartsWith("m_audioClip:", StringComparison.Ordinal) || line.StartsWith("m_AudioClip:", StringComparison.Ordinal))
             {
                 state.CurrentAudioClipGuid = ExtractGuidValue(line);
+            }
+            else if (line.StartsWith("OutputAudioMixerGroup:", StringComparison.Ordinal))
+            {
+                state.CurrentAudioMixerGroupFileId = ExtractFileId(line);
+                state.CurrentAudioMixerGroupGuid = ExtractGuidValue(line);
             }
             else if (line.StartsWith("m_Enabled:", StringComparison.Ordinal))
             {
@@ -1417,6 +1426,9 @@ namespace Unitas.Bridge
                     string clipPath = !string.IsNullOrEmpty(record.ClipGuid)
                         ? (guidIndex.Resolve(record.ClipGuid) ?? string.Empty)
                         : string.Empty;
+                    string mixerPath = !string.IsNullOrEmpty(record.MixerGroupGuid)
+                        ? (guidIndex.Resolve(record.MixerGroupGuid) ?? string.Empty)
+                        : string.Empty;
                     string clipName = !string.IsNullOrEmpty(clipPath)
                         ? Path.GetFileNameWithoutExtension(clipPath)
                         : "SceneAudioClip";
@@ -1425,6 +1437,8 @@ namespace Unitas.Bridge
                         record.ClipGuid,
                         clipPath,
                         clipName,
+                        mixerPath,
+                        record.MixerGroupFileId,
                         record.Volume,
                         record.Pitch,
                         record.SpatialBlend,
@@ -2429,6 +2443,8 @@ namespace Unitas.Bridge
             public ParsedAudioSourceRecord(
                 string gameObjectFileId,
                 string clipGuid,
+                string mixerGroupFileId,
+                string mixerGroupGuid,
                 float volume,
                 float pitch,
                 float spatialBlend,
@@ -2442,6 +2458,8 @@ namespace Unitas.Bridge
             {
                 GameObjectFileId = gameObjectFileId;
                 ClipGuid = clipGuid;
+                MixerGroupFileId = mixerGroupFileId;
+                MixerGroupGuid = mixerGroupGuid;
                 Volume = volume;
                 Pitch = pitch;
                 SpatialBlend = spatialBlend;
@@ -2457,6 +2475,10 @@ namespace Unitas.Bridge
             public string GameObjectFileId { get; }
 
             public string ClipGuid { get; }
+
+            public string MixerGroupFileId { get; }
+
+            public string MixerGroupGuid { get; }
 
             public float Volume { get; }
 
@@ -2526,6 +2548,8 @@ namespace Unitas.Bridge
             public List<ParsedAudioSourceRecord> AudioSources = new List<ParsedAudioSourceRecord>();
             public string CurrentAudioGameObjectFileId = string.Empty;
             public string CurrentAudioClipGuid = string.Empty;
+            public string CurrentAudioMixerGroupFileId = string.Empty;
+            public string CurrentAudioMixerGroupGuid = string.Empty;
             public bool CurrentAudioEnabled = true;
             public float CurrentAudioVolume = 1f;
             public float CurrentAudioPitch = 1f;

@@ -56,7 +56,28 @@ namespace Unitas.Samples.MarbleRush
 
         private static AudioMixer? ResolveMixer()
         {
-            return AudioMixer.Load(MixerPath);
+            AudioMixer? loaded = AudioMixer.Load(MixerPath);
+            if (loaded != null)
+            {
+                return loaded;
+            }
+
+            return FindBoundGroup()?.audioMixer;
+        }
+
+        private static AudioMixerGroup? FindBoundGroup()
+        {
+            AudioSource[] sources = UnityEngine.Object.FindObjectsOfType<AudioSource>();
+            foreach (AudioSource source in sources)
+            {
+                AudioMixerGroup? group = source.outputAudioMixerGroup;
+                if (group != null)
+                {
+                    return group;
+                }
+            }
+
+            return null;
         }
     }
 }

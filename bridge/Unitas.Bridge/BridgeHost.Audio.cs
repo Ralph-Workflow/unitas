@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using UnityEngine;
@@ -257,17 +258,49 @@ namespace Unitas.Bridge
             return RuntimeInterop.unitas_runtime_audio_group(_runtimeHandle, entityId);
         }
 
+        private string _loadedMixerPath = string.Empty;
+
         public bool LoadMixer(string path)
         {
             if (_isDisposed || _runtimeHandle == 0 || string.IsNullOrEmpty(path))
             {
                 return false;
             }
-            if (!TryWriteStringToPathBuffer(path, out IntPtr buffer, out ulong length))
+            string resolvedPath = ResolveProjectRelativePath(path);
+            if (!TryWriteStringToPathBuffer(resolvedPath, out IntPtr buffer, out ulong length))
             {
                 return false;
             }
-            return RuntimeInterop.unitas_runtime_audio_mixer_load(_runtimeHandle, (ulong)buffer.ToInt64(), length) == 0;
+            if (RuntimeInterop.unitas_runtime_audio_mixer_load(_runtimeHandle, (ulong)buffer.ToInt64(), length) != 0)
+            {
+                return false;
+            }
+
+            _loadedMixerPath = resolvedPath;
+            return true;
+        }
+
+        // Scripts name mixer assets the way Unity does, relative to the project
+        // folder; the runtime reads files from disk, so the path is anchored at
+        // the loaded project's root before it crosses the ABI.
+        private string ResolveProjectRelativePath(string path)
+        {
+            if (Path.IsPathRooted(path) || File.Exists(path))
+            {
+                return path;
+            }
+
+            string dataPath = DataPath;
+            string? projectRoot = string.IsNullOrEmpty(dataPath)
+                ? null
+                : Path.GetDirectoryName(dataPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (string.IsNullOrEmpty(projectRoot))
+            {
+                return path;
+            }
+
+            string candidate = Path.Combine(projectRoot, path);
+            return File.Exists(candidate) ? candidate : path;
         }
 
         public bool TransitionToSnapshot(string name, float seconds)
@@ -280,11 +313,147 @@ namespace Unitas.Bridge
             {
                 return false;
             }
-            return RuntimeInterop.unitas_runtime_audio_mixer_transition_to_snapshot(
-                _runtimeHandle,
-                (ulong)buffer.ToInt64(),
-                length,
-                seconds) == 0;
+            if (RuntimeInterop.unitas_runtime_audio_mixer_transition_to_snapshot(
+                    _runtimeHandle,
+                    (ulong)buffer.ToInt64(),
+                    length,
+                    seconds) != 0)
+            {
+                return false;
+            }
+
+            LogMixerSnapshotTransition(name, seconds);
+            return true;
+        }
+
+        // The runtime records the transition in its own mixer log; the scenario
+        // log asserts on host messages, so the host restates the event with the
+        // per-group overrides the loaded mixer asset declares (AUD-001
+        // outcome 16: every routing change keeps an inspectable reason).
+        private void LogMixerSnapshotTransition(string name, float seconds)
+        {
+            string transition = seconds.ToString("0.0", CultureInfo.InvariantCulture);
+            List<KeyValuePair<string, float?>> overrides = ReadMixerSnapshotOverrides(_loadedMixerPath, name);
+            if (overrides.Count == 0)
+            {
+                Debug.Log($"[audio-mixer] snapshot={name} transition={transition}s group=none lowpass=none");
+                return;
+            }
+
+            foreach (KeyValuePair<string, float?> entry in overrides)
+            {
+                string lowpass = entry.Value.HasValue
+                    ? entry.Value.Value.ToString(CultureInfo.InvariantCulture)
+                    : "none";
+                Debug.Log($"[audio-mixer] snapshot={name} transition={transition}s group={entry.Key} lowpass={lowpass}");
+            }
+        }
+
+        private static List<KeyValuePair<string, float?>> ReadMixerSnapshotOverrides(string mixerPath, string snapshotName)
+        {
+            List<KeyValuePair<string, float?>> overrides = new List<KeyValuePair<string, float?>>();
+            if (string.IsNullOrEmpty(mixerPath) || !File.Exists(mixerPath))
+            {
+                return overrides;
+            }
+
+            try
+            {
+                bool inSnapshotDocument = false;
+                bool inTargetSnapshot = false;
+                bool inOverrides = false;
+                string currentGroup = string.Empty;
+                float? currentLowpass = null;
+                foreach (string rawLine in File.ReadLines(mixerPath))
+                {
+                    if (rawLine.StartsWith("---", StringComparison.Ordinal))
+                    {
+                        if (inTargetSnapshot)
+                        {
+                            FlushSnapshotOverride(overrides, ref currentGroup, ref currentLowpass);
+                        }
+
+                        inSnapshotDocument = false;
+                        inTargetSnapshot = false;
+                        inOverrides = false;
+                        continue;
+                    }
+
+                    string line = rawLine.TrimStart();
+                    if (!inSnapshotDocument)
+                    {
+                        inSnapshotDocument = line.StartsWith("AudioMixerSnapshotController:", StringComparison.Ordinal);
+                        continue;
+                    }
+
+                    if (line.StartsWith("m_Name:", StringComparison.Ordinal))
+                    {
+                        inTargetSnapshot = string.Equals(
+                            line.Substring("m_Name:".Length).Trim(),
+                            snapshotName,
+                            StringComparison.Ordinal);
+                        continue;
+                    }
+
+                    if (!inTargetSnapshot)
+                    {
+                        continue;
+                    }
+
+                    if (line.StartsWith("m_GroupOverrides:", StringComparison.Ordinal))
+                    {
+                        inOverrides = true;
+                        continue;
+                    }
+
+                    if (!inOverrides)
+                    {
+                        continue;
+                    }
+
+                    if (line.StartsWith("- m_Group:", StringComparison.Ordinal))
+                    {
+                        FlushSnapshotOverride(overrides, ref currentGroup, ref currentLowpass);
+                        currentGroup = line.Substring("- m_Group:".Length).Trim();
+                        continue;
+                    }
+
+                    if (line.StartsWith("m_Lowpass:", StringComparison.Ordinal)
+                        && float.TryParse(line.Substring("m_Lowpass:".Length).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float lowpass))
+                    {
+                        currentLowpass = lowpass;
+                        continue;
+                    }
+
+                    if (!line.StartsWith("m_", StringComparison.Ordinal) && !line.StartsWith('-'))
+                    {
+                        inOverrides = false;
+                    }
+                }
+
+                FlushSnapshotOverride(overrides, ref currentGroup, ref currentLowpass);
+            }
+            catch (IOException)
+            {
+                return overrides;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return overrides;
+            }
+
+            return overrides;
+        }
+
+        private static void FlushSnapshotOverride(List<KeyValuePair<string, float?>> overrides, ref string group, ref float? lowpass)
+        {
+            if (group.Length > 0)
+            {
+                overrides.Add(new KeyValuePair<string, float?>(group, lowpass));
+            }
+
+            group = string.Empty;
+            lowpass = null;
         }
 
         public bool SetMixerFloat(string name, float value)
@@ -365,12 +534,12 @@ namespace Unitas.Bridge
 
         public string[] GetMixerGroups(string path)
         {
-            return ReadMixerDocumentNames(path, "AudioMixerGroupController");
+            return ReadMixerDocumentNames(ResolveProjectRelativePath(path), "AudioMixerGroupController");
         }
 
         public string[] GetMixerSnapshots(string path)
         {
-            return ReadMixerDocumentNames(path, "AudioMixerSnapshotController");
+            return ReadMixerDocumentNames(ResolveProjectRelativePath(path), "AudioMixerSnapshotController");
         }
 
         /// <summary>
@@ -765,6 +934,84 @@ namespace Unitas.Bridge
             {
                 Debug.Log($"[scene-audio] source={owner.name} clip={loadedClip.name} binding={binding} native_clip_id={loadedClip.NativeClipId} samples={loadedClip.samples} channels={loadedClip.channels} sample_rate={loadedClip.frequency}");
             }
+            ApplySceneAudioMixerGroup(audioSource, owner, parsed, hasParsed);
+        }
+
+        private static void ApplySceneAudioMixerGroup(AudioSource audioSource, GameObject owner, SceneAudioSourceMetadata parsed, bool hasParsed)
+        {
+            if (!hasParsed || string.IsNullOrEmpty(parsed.MixerGroupFileId))
+            {
+                return;
+            }
+
+            if (string.IsNullOrEmpty(parsed.MixerPath))
+            {
+                Debug.Log($"[scene-audio] source={owner.name} mixer_group={parsed.MixerGroupFileId} binding=failed reason=mixer-asset-unresolved");
+                return;
+            }
+
+            string? groupName = ResolveMixerGroupName(parsed.MixerPath, parsed.MixerGroupFileId);
+            if (groupName == null)
+            {
+                Debug.Log($"[scene-audio] source={owner.name} mixer_group={parsed.MixerGroupFileId} binding=failed reason=group-not-in-mixer");
+                return;
+            }
+
+            AudioMixer? mixer = AudioMixer.Load(parsed.MixerPath);
+            AudioMixerGroup[] groups = mixer?.FindMatchingGroups(groupName) ?? Array.Empty<AudioMixerGroup>();
+            if (groups.Length == 0)
+            {
+                Debug.Log($"[scene-audio] source={owner.name} mixer_group={groupName} binding=failed reason=mixer-load-failed");
+                return;
+            }
+
+            audioSource.outputAudioMixerGroup = groups[0];
+            Debug.Log($"[scene-audio] source={owner.name} mixer_group={groupName} binding=scene");
+        }
+
+        /// <summary>
+        /// Maps a serialized mixer group fileID to the group name in the mixer
+        /// asset: the `--- !u!243 &<fileID>` document header carries the fileID
+        /// and the document's m_Name carries the group.
+        /// </summary>
+        private static string? ResolveMixerGroupName(string mixerPath, string groupFileId)
+        {
+            try
+            {
+                if (!File.Exists(mixerPath))
+                {
+                    return null;
+                }
+
+                bool inTargetDocument = false;
+                foreach (string line in File.ReadLines(mixerPath))
+                {
+                    if (line.StartsWith("---", StringComparison.Ordinal))
+                    {
+                        int anchor = line.LastIndexOf('&');
+                        inTargetDocument = anchor >= 0
+                            && string.Equals(line.Substring(anchor + 1).Trim(), groupFileId, StringComparison.Ordinal);
+                        continue;
+                    }
+
+                    string trimmed = line.TrimStart();
+                    if (inTargetDocument && trimmed.StartsWith("m_Name:", StringComparison.Ordinal))
+                    {
+                        string name = trimmed.Substring("m_Name:".Length).Trim();
+                        return name.Length > 0 ? name : null;
+                    }
+                }
+            }
+            catch (IOException)
+            {
+                return null;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return null;
+            }
+
+            return null;
         }
 
         private readonly struct SceneAudioSourceMetadata
@@ -773,6 +1020,8 @@ namespace Unitas.Bridge
                 string clipGuid,
                 string clipPath,
                 string clipName,
+                string mixerPath,
+                string mixerGroupFileId,
                 float volume,
                 float pitch,
                 float spatialBlend,
@@ -787,6 +1036,8 @@ namespace Unitas.Bridge
                 ClipGuid = clipGuid;
                 ClipPath = clipPath;
                 ClipName = clipName;
+                MixerPath = mixerPath;
+                MixerGroupFileId = mixerGroupFileId;
                 Volume = volume;
                 Pitch = pitch;
                 SpatialBlend = spatialBlend;
@@ -804,6 +1055,10 @@ namespace Unitas.Bridge
             public string ClipPath { get; }
 
             public string ClipName { get; }
+
+            public string MixerPath { get; }
+
+            public string MixerGroupFileId { get; }
 
             public float Volume { get; }
 

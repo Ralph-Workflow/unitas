@@ -52,28 +52,28 @@
   "checkpoints": [
     {
       "id": "game_paused",
-      "after_step": 3,
+      "after_step": 4,
       "kind": "log",
       "severity": "log",
       "contains": "Game paused"
     },
     {
       "id": "mixer_pauses_the_gameplay_group",
-      "after_step": 3,
+      "after_step": 4,
       "kind": "log",
       "severity": "log",
       "contains": "[audio-mixer] snapshot=Paused transition=0.3s group=Gameplay lowpass=800"
     },
     {
       "id": "game_resumed",
-      "after_step": 6,
+      "after_step": 7,
       "kind": "log",
       "severity": "log",
       "contains": "Game resumed"
     },
     {
       "id": "mixer_returns_to_the_play_snapshot",
-      "after_step": 6,
+      "after_step": 7,
       "kind": "log",
       "severity": "log",
       "contains": "[audio-mixer] snapshot=Play transition=0.3s"

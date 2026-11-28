@@ -126,7 +126,7 @@ pub const FAMILIAR_BEHAVIOR_DIFFERENCES: &[FamiliarBehaviorDifferenceEntry] = &[
         owning_spec: "ui-audio-input.md",
         differences: &[
             "AudioWorld mixes decoded WAV, AIFF, Ogg Vorbis, and MP3 clips in deterministic 32-bit float stereo frames with linear/logarithmic/custom 3D distance attenuation, equal-power stereo panning, Doppler pitch ratio clamping, and Sfx/Music/Menu bus gains rather than FMOD Studio's internal DSP graph.",
-            "AudioMixer asset snapshots, exposed parameters, built-in mixer DSP effects, filter components, AudioReverbZone, ambisonic decoding, spectrum analysis, and Microphone capture are not implemented.",
+            "AudioMixer assets import their group tree, snapshots with per-group volume/pitch/lowpass overrides, and exposed parameters, and snapshot transitions interpolate per rendered sample over the declared time; built-in mixer DSP effects beyond the group lowpass, sends/returns, filter components, AudioReverbZone, ambisonic decoding, spectrum analysis, and Microphone capture are not implemented.",
         ],
     },
     FamiliarBehaviorDifferenceEntry {

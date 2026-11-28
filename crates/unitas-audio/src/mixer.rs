@@ -835,6 +835,39 @@ impl GroupFilters {
 /// Mixer-facing operations of the audio world. They live beside the mix graph
 /// they drive so the graph and its only owner stay in one place.
 impl AudioWorld {
+    pub fn set_group_volume(&mut self, group: AudioMixerGroup, volume: f32) {
+        let volume = if volume.is_finite() {
+            volume.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if let Some(index) = self.mixer.group_index(group.name()) {
+            self.mixer.set_group_volume(index, volume);
+        }
+    }
+
+    pub fn group_volume(&self, group: AudioMixerGroup) -> f32 {
+        self.mixer
+            .group(group.name())
+            .map(|group| group.volume())
+            .unwrap_or(1.0)
+    }
+
+    pub fn set_source_group(&mut self, entity: EntityId, group: AudioMixerGroup) {
+        let source = self.ensure_source(entity);
+        source.group = group;
+        if let Some(index) = self.mixer.group_index(group.name()) {
+            self.mixer.route_index(entity.as_u64(), index);
+        }
+    }
+
+    pub fn source_group(&self, entity: EntityId) -> AudioMixerGroup {
+        self.sources
+            .get(&entity)
+            .map(|s| s.group)
+            .unwrap_or_default()
+    }
+
     pub fn mixer(&self) -> &MixGraph {
         &self.mixer
     }
