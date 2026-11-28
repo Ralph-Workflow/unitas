@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text.Json.Nodes;
 using Unitas.Editor.Mcp;
 
@@ -28,6 +29,10 @@ namespace Unitas.Editor.Tests
             SetActiveTogglesTheObject();
             DuplicateObjectCopiesTheObject();
             SnapshotAndRestoreBringTheEditTimeSceneBack();
+            SceneReadReportsTheCurrentRevision();
+            StaleExpectedRevisionReturnsAConflictAndChangesNothing();
+            MatchingExpectedRevisionAppliesTheEditAndReportsTheNewRevision();
+            UndoBumpsTheRevisionAndRecordsTheActingSession();
             SceneMutationUnderTheDefaultPolicyIsStagedUntilApproval();
             HoldAgentWritesRefusesSceneMutationsAndNamesThePolicyTool();
         }
@@ -672,6 +677,244 @@ namespace Unitas.Editor.Tests
             }
         }
 
+        private static void SceneReadReportsTheCurrentRevision()
+        {
+            string project = CreateProjectWithSampleScene("revision-read");
+            try
+            {
+                using McpHost host = NewHost();
+                ChangeSetStore store = new ChangeSetStore(host);
+                SceneTools.Register(host, store);
+                string session = NewEditingSession(host, store);
+
+                JsonNode opened = host.CallTool(
+                    session,
+                    "scene.open",
+                    new JsonObject
+                    {
+                        ["projectPath"] = project,
+                        ["path"] = ScenePath,
+                    });
+                Check.Equal(
+                    "scene: the open reports the revision of the scene",
+                    1,
+                    RevisionOf(opened));
+
+                JsonNode hierarchy = host.CallTool(session, "scene.hierarchy", new JsonObject());
+                Check.Equal(
+                    "scene: the hierarchy reports the revision of the scene",
+                    1,
+                    RevisionOf(hierarchy));
+
+                host.CallTool(
+                    session,
+                    "scene.set_property",
+                    new JsonObject
+                    {
+                        ["fileId"] = PickupFileId,
+                        ["path"] = "m_Name",
+                        ["value"] = "Pickup_1 Revised",
+                    });
+
+                JsonNode afterEdit = host.CallTool(session, "scene.hierarchy", new JsonObject());
+                Check.Equal(
+                    "scene: the hierarchy reports the revision after the edit",
+                    2,
+                    RevisionOf(afterEdit));
+            }
+            finally
+            {
+                DeleteDirectory(project);
+            }
+        }
+
+        private static void StaleExpectedRevisionReturnsAConflictAndChangesNothing()
+        {
+            string project = CreateProjectWithSampleScene("revision-conflict");
+            try
+            {
+                using McpHost host = NewHost();
+                ChangeSetStore store = new ChangeSetStore(host);
+                SceneTools.Register(host, store);
+                string first = NewEditingSession(host, store);
+                string second = NewSession(host, "agent-2");
+                OpenSampleScene(host, first, project);
+
+                JsonNode observed = host.CallTool(second, "scene.hierarchy", new JsonObject());
+                Check.Equal(
+                    "scene: the second session observes the first revision",
+                    1,
+                    RevisionOf(observed));
+
+                host.CallTool(
+                    first,
+                    "scene.set_property",
+                    new JsonObject
+                    {
+                        ["fileId"] = PickupFileId,
+                        ["path"] = "m_Name",
+                        ["value"] = "Pickup_1 Newer",
+                    });
+
+                string sceneFile = Path.Combine(project, "Assets", "Scenes", "MarbleRush.unity");
+                host.CallTool(first, "scene.save", new JsonObject());
+                byte[] before = File.ReadAllBytes(sceneFile);
+
+                JsonNode conflict = host.CallTool(
+                    second,
+                    "scene.set_property",
+                    new JsonObject
+                    {
+                        ["fileId"] = PickupFileId,
+                        ["path"] = "m_Name",
+                        ["value"] = "Pickup_1 Stale",
+                        ["expected_revision"] = 1,
+                    });
+                Check.Equal(
+                    "scene: a stale write reports a conflict",
+                    "conflict",
+                    conflict["content"]?["status"]?.GetValue<string>() ?? string.Empty);
+                Check.Equal(
+                    "scene: the conflict names the expected revision",
+                    1,
+                    (int)(conflict["content"]?["expectedRevision"]?.GetValue<long>() ?? 0));
+                Check.Equal(
+                    "scene: the conflict names the current revision",
+                    2,
+                    (int)(conflict["content"]?["currentRevision"]?.GetValue<long>() ?? 0));
+                Check.Equal(
+                    "scene: the conflict names the actor of the newer change",
+                    "agent-1",
+                    conflict["content"]?["newerChange"]?["actor"]?.GetValue<string>() ?? string.Empty);
+                Check.Equal(
+                    "scene: the conflict names the session of the newer change",
+                    first,
+                    conflict["content"]?["newerChange"]?["sessionId"]?.GetValue<string>() ?? string.Empty);
+
+                host.CallTool(first, "scene.save", new JsonObject());
+                byte[] after = File.ReadAllBytes(sceneFile);
+                Check.That(
+                    "scene: the stale write leaves the serialized scene byte-identical",
+                    before.SequenceEqual(after));
+                Check.Equal(
+                    "scene: the stale write stages no change set",
+                    1,
+                    store.All.Count);
+
+                JsonNode afterConflict = host.CallTool(second, "scene.hierarchy", new JsonObject());
+                Check.Equal(
+                    "scene: the stale write leaves the revision alone",
+                    2,
+                    RevisionOf(afterConflict));
+            }
+            finally
+            {
+                DeleteDirectory(project);
+            }
+        }
+
+        private static void MatchingExpectedRevisionAppliesTheEditAndReportsTheNewRevision()
+        {
+            string project = CreateProjectWithSampleScene("revision-match");
+            try
+            {
+                using McpHost host = NewHost();
+                ChangeSetStore store = new ChangeSetStore(host);
+                SceneTools.Register(host, store);
+                string session = NewEditingSession(host, store);
+                OpenSampleScene(host, session, project);
+
+                JsonNode applied = host.CallTool(
+                    session,
+                    "scene.set_property",
+                    new JsonObject
+                    {
+                        ["fileId"] = PickupFileId,
+                        ["path"] = "m_Name",
+                        ["value"] = "Pickup_1 Matching",
+                        ["expected_revision"] = 1,
+                    });
+                Check.Equal(
+                    "scene: a write on the current revision is applied",
+                    "applied",
+                    applied["content"]?["status"]?.GetValue<string>() ?? string.Empty);
+                Check.Equal(
+                    "scene: the applied write reports the new revision",
+                    2,
+                    RevisionOf(applied));
+
+                JsonNode hierarchy = host.CallTool(session, "scene.hierarchy", new JsonObject());
+                Check.Equal(
+                    "scene: the applied write changed the scene",
+                    "Pickup_1 Matching",
+                    NameOf(hierarchy, PickupFileId));
+            }
+            finally
+            {
+                DeleteDirectory(project);
+            }
+        }
+
+        private static void UndoBumpsTheRevisionAndRecordsTheActingSession()
+        {
+            string project = CreateProjectWithSampleScene("revision-undo");
+            try
+            {
+                using McpHost host = NewHost();
+                ChangeSetStore store = new ChangeSetStore(host);
+                SceneTools.Register(host, store);
+                string first = NewEditingSession(host, store);
+                string second = NewSession(host, "agent-2");
+                OpenSampleScene(host, first, project);
+
+                host.CallTool(
+                    first,
+                    "scene.set_property",
+                    new JsonObject
+                    {
+                        ["fileId"] = PickupFileId,
+                        ["path"] = "m_Name",
+                        ["value"] = "Pickup_1 Undone",
+                    });
+
+                JsonNode undone = host.CallTool(second, "editor.undo", new JsonObject());
+                Check.That(
+                    "scene: the undo reports success",
+                    undone["content"]?["ok"]?.GetValue<bool>() ?? false);
+                Check.Equal(
+                    "scene: the undo bumps the revision",
+                    3,
+                    RevisionOf(undone));
+                Check.Equal(
+                    "scene: the undo records the acting session",
+                    second,
+                    undone["content"]?["sessionId"]?.GetValue<string>() ?? string.Empty);
+
+                JsonNode conflict = host.CallTool(
+                    first,
+                    "scene.set_property",
+                    new JsonObject
+                    {
+                        ["fileId"] = PickupFileId,
+                        ["path"] = "m_Name",
+                        ["value"] = "Pickup_1 Stale",
+                        ["expected_revision"] = 2,
+                    });
+                Check.Equal(
+                    "scene: a write on the revision before the undo is a conflict",
+                    "conflict",
+                    conflict["content"]?["status"]?.GetValue<string>() ?? string.Empty);
+                Check.Equal(
+                    "scene: the conflict names the undo as the actor",
+                    "agent-2",
+                    conflict["content"]?["newerChange"]?["actor"]?.GetValue<string>() ?? string.Empty);
+            }
+            finally
+            {
+                DeleteDirectory(project);
+            }
+        }
+
         private static void SceneMutationUnderTheDefaultPolicyIsStagedUntilApproval()
         {
             string project = CreateProjectWithSampleScene("staged");
@@ -845,10 +1088,20 @@ namespace Unitas.Editor.Tests
         private static string NewEditingSession(McpHost host, ChangeSetStore store)
         {
             UseAutoApplyPolicyForEagerSceneExpectations(store);
-            string session = host.CreateSession(new SessionIdentity("agent-1", "stdio", "stdio-local"));
+            return NewSession(host, "agent-1");
+        }
+
+        private static string NewSession(McpHost host, string agent)
+        {
+            string session = host.CreateSession(new SessionIdentity(agent, "stdio", "stdio-local"));
             host.GrantScope(session, Scope.ReadProject, GrantAuthority.Person);
             host.GrantScope(session, Scope.EditContent, GrantAuthority.Person);
             return session;
+        }
+
+        private static int RevisionOf(JsonNode envelope)
+        {
+            return (int)(envelope["content"]?["revision"]?.GetValue<long>() ?? 0);
         }
 
         private static void UseAutoApplyPolicyForEagerSceneExpectations(ChangeSetStore store)

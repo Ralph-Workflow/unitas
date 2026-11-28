@@ -90,7 +90,7 @@ namespace Unitas.Editor.Mcp
             host.RegisterTool(
                 new ToolDefinition(
                     "scene.set_property",
-                    "Set one property of one object of the open scene and record the edit in the agent change set",
+                    "Set one property of one object of the open scene and record the edit in the agent change set. A stale expected_revision returns a conflict and changes nothing.",
                     new JsonObject
                     {
                         ["type"] = "object",
@@ -108,6 +108,7 @@ namespace Unitas.Editor.Mcp
                             {
                                 ["type"] = "string",
                             },
+                            ["expected_revision"] = ExpectedRevisionSchema(),
                         },
                         ["required"] = new JsonArray("fileId", "path", "value"),
                     },
@@ -117,7 +118,7 @@ namespace Unitas.Editor.Mcp
             host.RegisterTool(
                 new ToolDefinition(
                     "scene.create_object",
-                    "Create a GameObject in the open scene and record the edit in the agent change set",
+                    "Create a GameObject in the open scene and record the edit in the agent change set. A stale expected_revision returns a conflict and changes nothing.",
                     new JsonObject
                     {
                         ["type"] = "object",
@@ -131,6 +132,7 @@ namespace Unitas.Editor.Mcp
                             {
                                 ["type"] = "integer",
                             },
+                            ["expected_revision"] = ExpectedRevisionSchema(),
                         },
                         ["required"] = new JsonArray("name"),
                     },
@@ -140,7 +142,7 @@ namespace Unitas.Editor.Mcp
             host.RegisterTool(
                 new ToolDefinition(
                     "scene.destroy_object",
-                    "Destroy one GameObject of the open scene and record the edit in the agent change set",
+                    "Destroy one GameObject of the open scene and record the edit in the agent change set. A stale expected_revision returns a conflict and changes nothing.",
                     new JsonObject
                     {
                         ["type"] = "object",
@@ -150,6 +152,7 @@ namespace Unitas.Editor.Mcp
                             {
                                 ["type"] = "integer",
                             },
+                            ["expected_revision"] = ExpectedRevisionSchema(),
                         },
                         ["required"] = new JsonArray("fileId"),
                     },
@@ -188,7 +191,7 @@ namespace Unitas.Editor.Mcp
                 _ =>
                 {
                     store.EnsureAgentWritesAllowed("editor.undo");
-                    return HandleUndo();
+                    return HandleUndo(host);
                 });
 
             host.RegisterTool(
@@ -204,7 +207,7 @@ namespace Unitas.Editor.Mcp
                 _ =>
                 {
                     store.EnsureAgentWritesAllowed("editor.redo");
-                    return HandleRedo();
+                    return HandleRedo(host);
                 });
         }
 
@@ -232,7 +235,7 @@ namespace Unitas.Editor.Mcp
             host.RegisterTool(
                 new ToolDefinition(
                     "scene.reparent_object",
-                    "Move one GameObject of the open scene under a new parent and record the edit in the agent change set",
+                    "Move one GameObject of the open scene under a new parent and record the edit in the agent change set. A stale expected_revision returns a conflict and changes nothing.",
                     new JsonObject
                     {
                         ["type"] = "object",
@@ -246,6 +249,7 @@ namespace Unitas.Editor.Mcp
                             {
                                 ["type"] = "integer",
                             },
+                            ["expected_revision"] = ExpectedRevisionSchema(),
                         },
                         ["required"] = new JsonArray("fileId"),
                     },
@@ -255,7 +259,7 @@ namespace Unitas.Editor.Mcp
             host.RegisterTool(
                 new ToolDefinition(
                     "scene.set_active",
-                    "Activate or deactivate one GameObject of the open scene and record the edit in the agent change set",
+                    "Activate or deactivate one GameObject of the open scene and record the edit in the agent change set. A stale expected_revision returns a conflict and changes nothing.",
                     new JsonObject
                     {
                         ["type"] = "object",
@@ -269,6 +273,7 @@ namespace Unitas.Editor.Mcp
                             {
                                 ["type"] = "boolean",
                             },
+                            ["expected_revision"] = ExpectedRevisionSchema(),
                         },
                         ["required"] = new JsonArray("fileId", "active"),
                     },
@@ -278,7 +283,7 @@ namespace Unitas.Editor.Mcp
             host.RegisterTool(
                 new ToolDefinition(
                     "scene.duplicate_object",
-                    "Copy one GameObject of the open scene with its transform and activation state and record the edit in the agent change set",
+                    "Copy one GameObject of the open scene with its transform and activation state and record the edit in the agent change set. A stale expected_revision returns a conflict and changes nothing.",
                     new JsonObject
                     {
                         ["type"] = "object",
@@ -296,6 +301,7 @@ namespace Unitas.Editor.Mcp
                             {
                                 ["type"] = "integer",
                             },
+                            ["expected_revision"] = ExpectedRevisionSchema(),
                         },
                         ["required"] = new JsonArray("fileId"),
                     },
@@ -317,14 +323,17 @@ namespace Unitas.Editor.Mcp
             host.RegisterTool(
                 new ToolDefinition(
                     "scene.restore_edit_state",
-                    "Restore the captured edit-time state of the open scene and discard the changes made since the capture",
+                    "Restore the captured edit-time state of the open scene and discard the changes made since the capture. A stale expected_revision returns a conflict and changes nothing.",
                     new JsonObject
                     {
                         ["type"] = "object",
-                        ["properties"] = new JsonObject(),
+                        ["properties"] = new JsonObject
+                        {
+                            ["expected_revision"] = ExpectedRevisionSchema(),
+                        },
                     },
                     Scope.EditContent),
-                _ => HandleRestoreEditState());
+                arguments => HandleRestoreEditState(host, arguments));
         }
 
         private static ToolOutput HandleOpen(McpHost host, JsonNode arguments)
@@ -364,6 +373,12 @@ namespace Unitas.Editor.Mcp
         private static ToolOutput HandleSetProperty(McpHost host, ChangeSetStore store, JsonNode arguments)
         {
             OpenScene scene = CurrentScene("scene.set_property");
+            ToolOutput? refusal = RefusalFor(store, scene, arguments, "scene.set_property");
+            if (refusal != null)
+            {
+                return refusal;
+            }
+
             long fileId = RequireLong(arguments, "fileId", "scene.set_property");
             string propertyPath = RequireText(arguments, "path", "scene.set_property");
             string value = RequireValue(arguments, "value", "scene.set_property");
@@ -398,6 +413,7 @@ namespace Unitas.Editor.Mcp
                 ["after"] = value,
                 ["changeId"] = set.Id,
                 ["changeSet"] = set.ToValue(),
+                ["revision"] = scene.Revision.Number,
             };
             return ToolOutput.Untrusted(EditOrigin, payload).WithAffectedIdentities(set.Id);
         }
@@ -405,6 +421,12 @@ namespace Unitas.Editor.Mcp
         private static ToolOutput HandleCreateObject(McpHost host, ChangeSetStore store, JsonNode arguments)
         {
             OpenScene scene = CurrentScene("scene.create_object");
+            ToolOutput? refusal = RefusalFor(store, scene, arguments, "scene.create_object");
+            if (refusal != null)
+            {
+                return refusal;
+            }
+
             string name = RequireText(arguments, "name", "scene.create_object");
             long parentFileId = OptionalLong(arguments, "parentFileId");
 
@@ -437,6 +459,7 @@ namespace Unitas.Editor.Mcp
                 ["parentFileId"] = parentFileId,
                 ["changeId"] = set.Id,
                 ["changeSet"] = set.ToValue(),
+                ["revision"] = scene.Revision.Number,
             };
             return ToolOutput.Untrusted(EditOrigin, payload).WithAffectedIdentities(set.Id);
         }
@@ -444,6 +467,12 @@ namespace Unitas.Editor.Mcp
         private static ToolOutput HandleDestroyObject(McpHost host, ChangeSetStore store, JsonNode arguments)
         {
             OpenScene scene = CurrentScene("scene.destroy_object");
+            ToolOutput? refusal = RefusalFor(store, scene, arguments, "scene.destroy_object");
+            if (refusal != null)
+            {
+                return refusal;
+            }
+
             long fileId = RequireLong(arguments, "fileId", "scene.destroy_object");
 
             string name = NameOf(scene, fileId, "scene.destroy_object");
@@ -474,6 +503,7 @@ namespace Unitas.Editor.Mcp
                 ["name"] = name,
                 ["changeId"] = set.Id,
                 ["changeSet"] = set.ToValue(),
+                ["revision"] = scene.Revision.Number,
             };
             return ToolOutput.Untrusted(EditOrigin, payload).WithAffectedIdentities(set.Id);
         }
@@ -537,6 +567,7 @@ namespace Unitas.Editor.Mcp
                 ["scale"] = inspection.Scale,
                 ["childFileIds"] = childFileIds,
                 ["components"] = components,
+                ["revision"] = scene.Revision.Number,
             };
             return ToolOutput.Untrusted(HierarchyOrigin, payload);
         }
@@ -544,6 +575,12 @@ namespace Unitas.Editor.Mcp
         private static ToolOutput HandleReparentObject(McpHost host, ChangeSetStore store, JsonNode arguments)
         {
             OpenScene scene = CurrentScene("scene.reparent_object");
+            ToolOutput? refusal = RefusalFor(store, scene, arguments, "scene.reparent_object");
+            if (refusal != null)
+            {
+                return refusal;
+            }
+
             long fileId = RequireLong(arguments, "fileId", "scene.reparent_object");
             long parentFileId = OptionalLong(arguments, "parentFileId");
 
@@ -580,6 +617,7 @@ namespace Unitas.Editor.Mcp
                 ["after"] = parentFileId.ToString(CultureInfo.InvariantCulture),
                 ["changeId"] = set.Id,
                 ["changeSet"] = set.ToValue(),
+                ["revision"] = scene.Revision.Number,
             };
             return ToolOutput.Untrusted(EditOrigin, payload).WithAffectedIdentities(set.Id);
         }
@@ -587,6 +625,12 @@ namespace Unitas.Editor.Mcp
         private static ToolOutput HandleSetActive(McpHost host, ChangeSetStore store, JsonNode arguments)
         {
             OpenScene scene = CurrentScene("scene.set_active");
+            ToolOutput? refusal = RefusalFor(store, scene, arguments, "scene.set_active");
+            if (refusal != null)
+            {
+                return refusal;
+            }
+
             long fileId = RequireLong(arguments, "fileId", "scene.set_active");
             bool active = RequireBool(arguments, "active", "scene.set_active");
 
@@ -623,6 +667,7 @@ namespace Unitas.Editor.Mcp
                 ["after"] = active ? "1" : "0",
                 ["changeId"] = set.Id,
                 ["changeSet"] = set.ToValue(),
+                ["revision"] = scene.Revision.Number,
             };
             return ToolOutput.Untrusted(EditOrigin, payload).WithAffectedIdentities(set.Id);
         }
@@ -630,6 +675,12 @@ namespace Unitas.Editor.Mcp
         private static ToolOutput HandleDuplicateObject(McpHost host, ChangeSetStore store, JsonNode arguments)
         {
             OpenScene scene = CurrentScene("scene.duplicate_object");
+            ToolOutput? refusal = RefusalFor(store, scene, arguments, "scene.duplicate_object");
+            if (refusal != null)
+            {
+                return refusal;
+            }
+
             long fileId = RequireLong(arguments, "fileId", "scene.duplicate_object");
             string? name = ProjectAccess.OptionalString(arguments, "name");
             long requestedParentFileId = OptionalLongOrDefault(arguments, "parentFileId", KeepParentFileId);
@@ -674,6 +725,7 @@ namespace Unitas.Editor.Mcp
                 ["parentFileId"] = parentFileId,
                 ["changeId"] = set.Id,
                 ["changeSet"] = set.ToValue(),
+                ["revision"] = scene.Revision.Number,
             };
             return ToolOutput.Untrusted(EditOrigin, payload).WithAffectedIdentities(set.Id);
         }
@@ -689,14 +741,24 @@ namespace Unitas.Editor.Mcp
             return ToolOutput.Untrusted(EditOrigin, captured);
         }
 
-        private static ToolOutput HandleRestoreEditState()
+        private static ToolOutput HandleRestoreEditState(McpHost host, JsonNode arguments)
         {
+            OpenScene scene = CurrentScene("scene.restore_edit_state");
+            ToolOutput? conflict = ConflictFor(scene, arguments, "scene.restore_edit_state");
+            if (conflict != null)
+            {
+                return conflict;
+            }
+
             JsonObject? restored = TryRestoreEditState();
             if (restored == null)
             {
                 throw new McpError.InvalidRequest("scene.restore_edit_state requires a captured edit-time state: call scene.snapshot_edit_state first");
             }
 
+            string sessionId = ActingSession(host, "scene.restore_edit_state");
+            scene.Revision.Advance(ActingActor(host, "scene.restore_edit_state"), sessionId, "scene.restore_edit_state");
+            restored["revision"] = scene.Revision.Number;
             return ToolOutput.Untrusted(EditOrigin, restored);
         }
 
@@ -864,11 +926,12 @@ namespace Unitas.Editor.Mcp
                 ["status"] = "saved",
                 ["scene"] = scene.RelativePath,
                 ["path"] = scene.FullPath,
+                ["revision"] = scene.Revision.Number,
             };
             return ToolOutput.Untrusted(EditOrigin, payload);
         }
 
-        private static ToolOutput HandleUndo()
+        private static ToolOutput HandleUndo(McpHost host)
         {
             OpenScene scene = CurrentScene("editor.undo");
             UndoResult<SceneOp> result;
@@ -877,10 +940,10 @@ namespace Unitas.Editor.Mcp
                 result = scene.History.Undo();
             }
 
-            return ToolOutput.Untrusted(EditOrigin, HistoryPayload(scene, result, "editor.undo"));
+            return ToolOutput.Untrusted(EditOrigin, HistoryPayload(host, scene, result, "editor.undo"));
         }
 
-        private static ToolOutput HandleRedo()
+        private static ToolOutput HandleRedo(McpHost host)
         {
             OpenScene scene = CurrentScene("editor.redo");
             UndoResult<SceneOp> result;
@@ -889,7 +952,7 @@ namespace Unitas.Editor.Mcp
                 result = scene.History.Redo();
             }
 
-            return ToolOutput.Untrusted(EditOrigin, HistoryPayload(scene, result, "editor.redo"));
+            return ToolOutput.Untrusted(EditOrigin, HistoryPayload(host, scene, result, "editor.redo"));
         }
 
         private static JsonObject HierarchyPayload(OpenScene scene)
@@ -930,10 +993,13 @@ namespace Unitas.Editor.Mcp
                 ["objectCount"] = objects.Count,
                 ["canUndo"] = scene.History.CanUndo,
                 ["canRedo"] = scene.History.CanRedo,
+                ["revision"] = scene.Revision.Number,
             };
         }
 
-        private static JsonObject HistoryPayload(OpenScene scene, UndoResult<SceneOp> result, string toolName)
+        // An undo or a redo changes the scene, so it advances the revision and
+        // records the session that asked for it.
+        private static JsonObject HistoryPayload(McpHost host, OpenScene scene, UndoResult<SceneOp> result, string toolName)
         {
             JsonObject payload = new JsonObject
             {
@@ -946,8 +1012,12 @@ namespace Unitas.Editor.Mcp
 
             if (result.Ok)
             {
+                string sessionId = ActingSession(host, toolName);
+                scene.Revision.Advance(ActingActor(host, toolName), sessionId, toolName);
                 payload["status"] = "applied";
                 payload["applied"] = DescribeOp(result.Applied);
+                payload["actor"] = scene.Revision.Actor;
+                payload["sessionId"] = scene.Revision.SessionId;
             }
             else
             {
@@ -955,6 +1025,7 @@ namespace Unitas.Editor.Mcp
                 payload["error"] = result.Error;
             }
 
+            payload["revision"] = scene.Revision.Number;
             return payload;
         }
 
@@ -1068,7 +1139,12 @@ namespace Unitas.Editor.Mcp
 
             string sessionId = host.CurrentSessionId
                 ?? throw new McpError.InvalidRequest(toolName + " requires an active MCP session");
-            return store.Hold(host.GetSessionIdentity(sessionId).Agent, operation);
+            SessionIdentity identity = host.GetSessionIdentity(sessionId);
+            // The actor of the edit travels with the recorded operation, so the
+            // scene can name it when the change lands.
+            operation["actor"] = identity.Agent;
+            operation["sessionId"] = sessionId;
+            return store.Hold(identity.Agent, operation);
         }
 
         private static void RegisterSceneAppliers(ChangeSetStore store)
@@ -1092,6 +1168,10 @@ namespace Unitas.Editor.Mcp
             {
                 SceneOp inverse = ApplyOp(scene, op, toolName);
                 scene.History.Push(op, inverse);
+                scene.Revision.Advance(
+                    RecordedOptionalText(operation, "actor"),
+                    RecordedOptionalText(operation, "sessionId"),
+                    toolName);
                 if (toolName == "scene.set_property")
                 {
                     operation["before"] = inverse.Value;
@@ -1162,6 +1242,18 @@ namespace Unitas.Editor.Mcp
                 toolName + " holds a recorded operation without a numeric '" + propertyName + "'");
         }
 
+        private static string RecordedOptionalText(JsonObject operation, string propertyName)
+        {
+            if (operation[propertyName] is JsonValue value
+                && value.TryGetValue(out string? text)
+                && text != null)
+            {
+                return text;
+            }
+
+            return string.Empty;
+        }
+
         private static bool RecordedFlag(JsonObject operation, string toolName)
         {
             if (operation["active"] is JsonValue value && value.TryGetValue(out bool active))
@@ -1179,7 +1271,86 @@ namespace Unitas.Editor.Mcp
             payload["scene"] = scene.RelativePath;
             payload["changeId"] = set.Id;
             payload["changeSet"] = set.ToValue();
+            payload["revision"] = scene.Revision.Number;
             return payload;
+        }
+
+        private static JsonObject ExpectedRevisionSchema()
+        {
+            return new JsonObject
+            {
+                ["type"] = "integer",
+                ["description"] = "The revision the edit was based on. A stale revision returns a conflict and changes nothing.",
+            };
+        }
+
+        // A write is refused by the project policy or by a stale revision before it
+        // changes anything.
+        private static ToolOutput? RefusalFor(ChangeSetStore store, OpenScene scene, JsonNode arguments, string toolName)
+        {
+            store.EnsureAgentWritesAllowed(toolName, arguments);
+            return ConflictFor(scene, arguments, toolName);
+        }
+
+        // A write that names a revision the scene no longer has is a conflict: it
+        // names the newer change and its actor and changes nothing.
+        private static ToolOutput? ConflictFor(OpenScene scene, JsonNode arguments, string toolName)
+        {
+            long? expected = OptionalRevision(arguments, toolName);
+            if (expected == null || expected.Value == scene.Revision.Number)
+            {
+                return null;
+            }
+
+            JsonObject payload = new JsonObject
+            {
+                ["status"] = "conflict",
+                ["scene"] = scene.RelativePath,
+                ["tool"] = toolName,
+                ["expectedRevision"] = expected.Value,
+                ["currentRevision"] = scene.Revision.Number,
+                ["newerChange"] = new JsonObject
+                {
+                    ["revision"] = scene.Revision.Number,
+                    ["actor"] = scene.Revision.Actor,
+                    ["sessionId"] = scene.Revision.SessionId,
+                    ["tool"] = scene.Revision.Tool,
+                },
+                ["message"] = "the scene changed since revision " + expected.Value
+                    + "; read the scene again and retry",
+            };
+
+            return ToolOutput.Untrusted(EditOrigin, payload);
+        }
+
+        private static long? OptionalRevision(JsonNode arguments, string toolName)
+        {
+            if (arguments is JsonObject obj
+                && obj.TryGetPropertyValue("expected_revision", out JsonNode? node)
+                && node != null)
+            {
+                if (node is JsonValue value && TryReadLong(value, out long revision))
+                {
+                    return revision;
+                }
+
+                throw new McpError.InvalidRequest(toolName + " requires an integer 'expected_revision'");
+            }
+
+            return null;
+        }
+
+        // The acting session of the current tool call. Undo and redo record it so
+        // a later conflict can name who changed the scene.
+        private static string ActingSession(McpHost host, string toolName)
+        {
+            return host.CurrentSessionId
+                ?? throw new McpError.InvalidRequest(toolName + " requires an active MCP session");
+        }
+
+        private static string ActingActor(McpHost host, string toolName)
+        {
+            return host.GetSessionIdentity(ActingSession(host, toolName)).Agent;
         }
 
         private static string RequireText(JsonNode arguments, string propertyName, string toolName)
@@ -1308,6 +1479,7 @@ namespace Unitas.Editor.Mcp
                 FullPath = fullPath;
                 Document = document;
                 History = new UndoHistory<SceneOp>(document.Apply);
+                Revision = new SceneRevision();
             }
 
             public string RelativePath { get; }
@@ -1317,6 +1489,8 @@ namespace Unitas.Editor.Mcp
             public SceneDocument Document { get; }
 
             public UndoHistory<SceneOp> History { get; }
+
+            public SceneRevision Revision { get; }
         }
     }
 }

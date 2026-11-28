@@ -41,6 +41,7 @@ EDITOR_SCENARIOS = (
     "../../2d-platformer/Scenarios/one_way_platform.json",
     "physics_queries.scenario.json",
     "../../2d-platformer/Scenarios/sim_queries.scenario.json",
+    "../../roll-a-ball-urp/Scenarios/s1_open_and_inspect.scenario.json",
 )
 SCRIPTING_PROJECT = REPO_ROOT / "bridge" / "Unitas.Scripting"
 RUNTIME_LIBRARY = REPO_ROOT / "target" / "debug" / "libunitas_runtime.dylib"
@@ -152,6 +153,18 @@ SCENARIOS: tuple[tuple[str, str, tuple[str, ...], bool], ...] = (
         ("--repeat", "2"),
         False,
     ),
+    (
+        "urp_s1_open_and_inspect",
+        "../../roll-a-ball-urp/Scenarios/s1_open_and_inspect.scenario.json",
+        ("--repeat", "2"),
+        False,
+    ),
+    (
+        "urp_s8_quality_sweep",
+        "../../roll-a-ball-urp/Scenarios/s8_quality_sweep.scenario.json",
+        (),
+        False,
+    ),
 )
 
 LANE_METADATA: tuple[tuple[str, str], ...] = (
@@ -260,6 +273,30 @@ def report_messages(report: dict[str, object]) -> list[str]:
     return texts
 
 
+def scenario_scene_paths(scenario_path: Path) -> tuple[str, ...]:
+    document = json.loads(scenario_path.read_text(encoding="utf-8"))
+    paths: list[str] = []
+    scene = document.get("scene")
+    if isinstance(scene, str):
+        paths.append(scene)
+    steps = document.get("steps", [])
+    if isinstance(steps, list):
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
+            load_scene = step.get("load_scene")
+            if isinstance(load_scene, dict) and isinstance(load_scene.get("path"), str):
+                paths.append(load_scene["path"])
+    return tuple(paths)
+
+
+def scenario_working_directory(scenario_path: Path, sample_root: Path) -> Path:
+    scene_paths = scenario_scene_paths(scenario_path)
+    if scene_paths and all((sample_root / path).is_file() for path in scene_paths):
+        return sample_root
+    return REPO_ROOT
+
+
 def scenario_absent_logs(scenario_path: Path) -> tuple[str, ...]:
     document = json.loads(scenario_path.read_text(encoding="utf-8"))
     absent = document.get("absent_logs", [])
@@ -309,7 +346,7 @@ def run_scenario(
 ) -> int:
     scenario_path = (SCENARIO_DIR / scenario_file).resolve()
     sample_root = scenario_path.parent.parent
-    cwd = sample_root if sample_root == SAMPLE_ROOT else REPO_ROOT
+    cwd = scenario_working_directory(scenario_path, sample_root)
     report_path = REPORT_DIR / f"{name}_report.json"
     command = [
         "dotnet",

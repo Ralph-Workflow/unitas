@@ -1657,6 +1657,73 @@ def test_samples_lane_lists_s8_visual_scenarios() -> None:
     assert not set(s8) & set(verify_samples.EDITOR_SCENARIOS)
 
 
+def test_samples_lane_lists_urp_scenarios_with_their_references() -> None:
+    urp_scenarios = {
+        "../../roll-a-ball-urp/Scenarios/s1_open_and_inspect.scenario.json": (
+            "--repeat",
+            "2",
+        ),
+        "../../roll-a-ball-urp/Scenarios/s8_quality_sweep.scenario.json": (),
+    }
+    expected_references = {
+        "../../roll-a-ball-urp/Scenarios/s1_open_and_inspect.scenario.json": (),
+        "../../roll-a-ball-urp/Scenarios/s8_quality_sweep.scenario.json": (
+            "s8_quality_low.bmp",
+            "s8_quality_medium.bmp",
+            "s8_quality_high.bmp",
+        ),
+    }
+    entries = {
+        scenario: (extra_args, needs_persist)
+        for _, scenario, extra_args, needs_persist in verify_samples.SCENARIOS
+    }
+    for scenario, extra_args in urp_scenarios.items():
+        assert entries[scenario] == (extra_args, False)
+        scenario_path = (verify_samples.SCENARIO_DIR / scenario).resolve()
+        assert scenario_path.is_file()
+        document = json.loads(scenario_path.read_text(encoding="utf-8"))
+        references = [
+            checkpoint["reference"]
+            for checkpoint in document["checkpoints"]
+            if "reference" in checkpoint
+        ]
+        assert (
+            tuple(reference.rsplit("/", 1)[-1] for reference in references)
+            == (expected_references[scenario])
+        )
+        for reference in references:
+            assert (scenario_path.parent / reference).resolve().is_file()
+    quality_sweep = "../../roll-a-ball-urp/Scenarios/s8_quality_sweep.scenario.json"
+    open_and_inspect = "../../roll-a-ball-urp/Scenarios/s1_open_and_inspect.scenario.json"
+    assert quality_sweep not in verify_samples.EDITOR_SCENARIOS
+    assert open_and_inspect in verify_samples.EDITOR_SCENARIOS
+
+
+def test_scenario_working_directory_follows_the_scenario_scene_paths() -> None:
+    urp_scenario = (
+        verify_samples.SCENARIO_DIR
+        / "../../roll-a-ball-urp/Scenarios/s8_quality_sweep.scenario.json"
+    ).resolve()
+    assert (
+        verify_samples.scenario_working_directory(urp_scenario, urp_scenario.parent.parent)
+        == urp_scenario.parent.parent
+    )
+    platformer_scenario = (
+        verify_samples.SCENARIO_DIR / "../../2d-platformer/Scenarios/movement_smoke.json"
+    ).resolve()
+    assert (
+        verify_samples.scenario_working_directory(
+            platformer_scenario, platformer_scenario.parent.parent
+        )
+        == verify_samples.REPO_ROOT
+    )
+    marble_scenario = (verify_samples.SCENARIO_DIR / "collect_all.json").resolve()
+    assert (
+        verify_samples.scenario_working_directory(marble_scenario, verify_samples.SAMPLE_ROOT)
+        == verify_samples.SAMPLE_ROOT
+    )
+
+
 _BAD_CLI_EXIT_CODE = 2
 
 
