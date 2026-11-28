@@ -19,12 +19,17 @@ namespace Unitas.Bridge
         private const uint ScriptBatchKindUpdate = 1;
         private const uint ScriptBatchKindLateUpdate = 2;
 
+        // Providers reject handle 0 and the managed-only path never reaches the native runtime.
+        private const ulong ManagedOnlyRuntimeHandle = 1;
+
         private static BridgeHost? _scriptBatchDispatchHost;
 
-        // Roots the delegate so the native function pointer stays callable for the process lifetime.
-        private static readonly RuntimeInterop.ScriptBatchDispatchCallback BatchDispatchCallback = ScriptBatchDispatch;
+        // Rooted for the lifetime of the process: the native runtime keeps the function pointer.
+        internal static readonly RuntimeInterop.ScriptBatchDispatchCallback ScriptBatchDispatchCallback =
+            ScriptBatchDispatch;
 
-        internal static IntPtr ScriptBatchDispatchFunctionPointer => Marshal.GetFunctionPointerForDelegate(BatchDispatchCallback);
+        // Reused across batches so the dispatch path does not allocate per call.
+        private long[] _scriptBatchHandles = Array.Empty<long>();
 
         internal static void ScriptBatchDispatch(uint kind, IntPtr handles, IntPtr deltas, ulong len)
         {
@@ -43,9 +48,7 @@ namespace Unitas.Bridge
             _scriptBatchDispatchHost = this;
             try
             {
-                RuntimeInterop.unitas_runtime_set_script_batch_dispatch(
-                    _runtimeHandle,
-                    Marshal.GetFunctionPointerForDelegate(BatchDispatchCallback));
+                RuntimeInterop.unitas_runtime_set_script_batch_dispatch(_runtimeHandle, ScriptBatchDispatchCallback);
             }
             catch (EntryPointNotFoundException)
             {
@@ -55,10 +58,10 @@ namespace Unitas.Bridge
             }
         }
 
-        // Mirrors OnFixedUpdate/OnUpdate/OnLateUpdate: input sync once per batch, scripts run in
-        // effective execution order with the native handle order breaking ties, per-script faults
-        // stay inside InvokeWithOrigin, and the phase pump runs after the batch. deltas is the
-        // per-script wall-clock delta reserved for future use; managed phase methods take no
+        // Mirrors OnFixedUpdate/OnUpdate/OnLateUpdate: input sync once per batch, scripts run
+        // sorted by effective execution order exactly like the per-script phase path, per-script
+        // faults stay inside InvokeWithOrigin, and the phase pump runs after the batch. deltas is
+        // the per-script wall-clock delta reserved for future use; managed phase methods take no
         // delta argument today.
         internal void DispatchScriptBatch(uint kind, IntPtr handles, IntPtr deltas, ulong len)
         {
@@ -69,55 +72,63 @@ namespace Unitas.Bridge
 
             EnsureInputSystemUpdatedForTick();
             SyncSimulatedTransforms();
-            int count = len > (ulong)int.MaxValue ? int.MaxValue : (int)len;
-            List<ulong> phaseHandles = new List<ulong>(count);
+
+            int count = checked((int)len);
+            EnsureScriptBatchHandleCapacity(count);
+            Marshal.Copy(handles, _scriptBatchHandles, 0, count);
+
+            List<ulong> batch = new List<ulong>(count);
             for (int index = 0; index < count; index++)
             {
-                ulong handle = (ulong)Marshal.ReadInt64(handles, index * sizeof(ulong));
-                if (_scripts.TryGetValue(handle, out MonoBehaviour? script) && IsEligible(script))
-                {
-                    phaseHandles.Add(handle);
-                }
+                batch.Add((ulong)_scriptBatchHandles[index]);
             }
 
             switch (kind)
             {
                 case ScriptBatchKindFixedUpdate:
-                    DispatchPhaseInExecutionOrder(phaseHandles, script => script.FixedUpdate());
+                    DispatchPhaseInExecutionOrder(batch, script => script.FixedUpdate());
                     PumpFixedSafely();
                     break;
                 case ScriptBatchKindUpdate:
-                    DispatchPhaseInExecutionOrder(phaseHandles, script => script.Update());
+                    DispatchPhaseInExecutionOrder(batch, script => script.Update());
                     break;
                 case ScriptBatchKindLateUpdate:
-                    DispatchPhaseInExecutionOrder(phaseHandles, script => script.LateUpdate());
+                    DispatchPhaseInExecutionOrder(batch, script => script.LateUpdate());
                     PumpFrameSafely();
                     break;
-                default:
-                    return;
             }
         }
 
+        private void EnsureScriptBatchHandleCapacity(int count)
+        {
+            if (count <= _scriptBatchHandles.Length)
+            {
+                return;
+            }
+
+            _scriptBatchHandles = new long[Math.Max(count, _scriptBatchHandles.Length * 2)];
+        }
+
         // Managed-only construction for batch-dispatch unit tests; never boots the native
-        // runtime, so the native-wired fields stay unset and unused on this path.
+        // runtime, so the native-wired fields stay unused on this path.
         private BridgeHost(bool managedOnly)
         {
             _ = managedOnly;
             _scriptBatchDispatchHost = this;
-            _runtimeHandle = 0;
-            _defaultSceneProvider = default!;
-            _defaultSceneBackend = default!;
-            _animationProvider = default!;
-            _renderProvider = default!;
-            _uiProvider = default!;
-            _trailProvider = default!;
-            _particleSystemProvider = default!;
-            _spriteProvider = default!;
-            _scriptableObjectProvider = default!;
-            _cinemachineProvider = default!;
-            _sceneProvider = default!;
-            _sceneBackend = default!;
-            _isDomainReloadDisabled = false;
+
+            _defaultSceneProvider = new LoadedSceneFileProvider();
+            _defaultSceneBackend = new NativeSceneBackend(ManagedOnlyRuntimeHandle);
+            _animationProvider = new RuntimeAnimationProvider(ManagedOnlyRuntimeHandle);
+            _renderProvider = new RuntimeRenderProvider(ManagedOnlyRuntimeHandle);
+            _uiProvider = new RuntimeUiProvider(ManagedOnlyRuntimeHandle);
+            _trailProvider = new RuntimeTrailProvider(ManagedOnlyRuntimeHandle);
+            _particleSystemProvider = new RuntimeParticleSystemProvider(ManagedOnlyRuntimeHandle);
+            _spriteProvider = new RuntimeSpriteProvider(ManagedOnlyRuntimeHandle, () => DataPath);
+            _scriptableObjectProvider = new ScriptableObjectProvider(ManagedOnlyRuntimeHandle);
+            _cinemachineProvider = new RuntimeCinemachineProvider();
+            _sceneProvider = _defaultSceneProvider;
+            _sceneBackend = _defaultSceneBackend;
+
             _createScriptCallback = OnCreateScript;
             _awakeCallback = OnAwake;
             _onEnableCallback = OnOnEnable;

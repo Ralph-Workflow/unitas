@@ -43,8 +43,8 @@ namespace Unitas.Bridge
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate void TriggerCallback(ulong entityA, ulong entityB, uint phase);
 
-        // Contract C2 batch entry: one call dispatches a whole script phase. The handle and delta
-        // arrays are native-owned buffers; IntPtr keeps the managed side free of pointer types.
+        // Contract C2 batch entry: the native side passes the script handle array and the
+        // reserved per-script delta array as plain pointers.
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate void ScriptBatchDispatchCallback(uint kind, IntPtr handles, IntPtr deltas, ulong len);
 
@@ -203,7 +203,7 @@ namespace Unitas.Bridge
 
         // Contract C2 batch entry; registered separately so the callbacks table ABI stays stable.
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        public static extern int unitas_runtime_set_script_batch_dispatch(ulong runtime, IntPtr scriptBatchDispatch);
+        public static extern int unitas_runtime_set_script_batch_dispatch(ulong runtime, ScriptBatchDispatchCallback scriptBatchDispatch);
 
         // deltaSeconds is the unscaled wall delta; the runtime applies its own time scale.
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]

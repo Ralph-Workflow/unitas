@@ -132,37 +132,26 @@ namespace Unitas.Bridge.Tests
             Check.Equal("empty batch records no errors", 0, LogRecorder.OfSeverity(LogSeverity.Error).Count);
         }
 
-        // Invoke through a function pointer: the native runtime reaches the batch entry the same
-        // way, so the test exercises the marshalled boundary instead of a direct method call.
+        // Invoke through the registered managed delegate: this is the exact callback the native
+        // runtime calls, with the handle array laid out in unmanaged memory.
         private static void Dispatch(HostScope scope, uint kind, double delta, int count = 3)
         {
-            ulong[] handles = scope.Handles;
-            double[] deltas = new double[count];
-            for (int index = 0; index < count; index++)
-            {
-                deltas[index] = delta;
-            }
-
-            RuntimeInterop.ScriptBatchDispatchCallback dispatch =
-                Marshal.GetDelegateForFunctionPointer<RuntimeInterop.ScriptBatchDispatchCallback>(
-                    BridgeHost.ScriptBatchDispatchFunctionPointer);
-
-            GCHandle handlesPin = GCHandle.Alloc(handles, GCHandleType.Pinned);
+            IntPtr handles = Marshal.AllocHGlobal(count * sizeof(ulong));
+            IntPtr deltas = Marshal.AllocHGlobal(count * sizeof(double));
             try
             {
-                GCHandle deltasPin = GCHandle.Alloc(deltas, GCHandleType.Pinned);
-                try
+                for (int i = 0; i < count; i++)
                 {
-                    dispatch(kind, handlesPin.AddrOfPinnedObject(), deltasPin.AddrOfPinnedObject(), (ulong)count);
+                    Marshal.WriteInt64(handles, i * sizeof(ulong), (long)scope.Handles[i]);
+                    Marshal.WriteInt64(deltas, i * sizeof(double), BitConverter.DoubleToInt64Bits(delta));
                 }
-                finally
-                {
-                    deltasPin.Free();
-                }
+
+                BridgeHost.ScriptBatchDispatchCallback(kind, handles, deltas, (ulong)count);
             }
             finally
             {
-                handlesPin.Free();
+                Marshal.FreeHGlobal(handles);
+                Marshal.FreeHGlobal(deltas);
             }
         }
 
