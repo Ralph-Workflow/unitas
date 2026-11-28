@@ -377,8 +377,8 @@ namespace Unitas.Editor.Mcp
                 ["path"] = propertyPath,
                 ["after"] = value,
             };
-            ChangeSet set = HoldChange(host, store, operation, "scene.set_property");
-            if (store.Policy.RequireApproval)
+            ChangeSet set = HoldChange(host, store, operation, "scene.set_property", arguments);
+            if (store.PolicyForArguments(arguments).RequireApproval)
             {
                 return ToolOutput.Untrusted(EditOrigin, PendingEditPayload(scene, set, new JsonObject
                 {
@@ -418,8 +418,8 @@ namespace Unitas.Editor.Mcp
                 ["before"] = string.Empty,
                 ["after"] = name,
             };
-            ChangeSet set = HoldChange(host, store, operation, "scene.create_object");
-            if (store.Policy.RequireApproval)
+            ChangeSet set = HoldChange(host, store, operation, "scene.create_object", arguments);
+            if (store.PolicyForArguments(arguments).RequireApproval)
             {
                 return ToolOutput.Untrusted(EditOrigin, PendingEditPayload(scene, set, new JsonObject
                 {
@@ -456,8 +456,8 @@ namespace Unitas.Editor.Mcp
                 ["before"] = name,
                 ["after"] = string.Empty,
             };
-            ChangeSet set = HoldChange(host, store, operation, "scene.destroy_object");
-            if (store.Policy.RequireApproval)
+            ChangeSet set = HoldChange(host, store, operation, "scene.destroy_object", arguments);
+            if (store.PolicyForArguments(arguments).RequireApproval)
             {
                 return ToolOutput.Untrusted(EditOrigin, PendingEditPayload(scene, set, new JsonObject
                 {
@@ -558,8 +558,8 @@ namespace Unitas.Editor.Mcp
                 ["before"] = previousParent,
                 ["after"] = parentFileId.ToString(CultureInfo.InvariantCulture),
             };
-            ChangeSet set = HoldChange(host, store, operation, "scene.reparent_object");
-            if (store.Policy.RequireApproval)
+            ChangeSet set = HoldChange(host, store, operation, "scene.reparent_object", arguments);
+            if (store.PolicyForArguments(arguments).RequireApproval)
             {
                 return ToolOutput.Untrusted(EditOrigin, PendingEditPayload(scene, set, new JsonObject
                 {
@@ -601,8 +601,8 @@ namespace Unitas.Editor.Mcp
                 ["before"] = previous,
                 ["after"] = active ? "1" : "0",
             };
-            ChangeSet set = HoldChange(host, store, operation, "scene.set_active");
-            if (store.Policy.RequireApproval)
+            ChangeSet set = HoldChange(host, store, operation, "scene.set_active", arguments);
+            if (store.PolicyForArguments(arguments).RequireApproval)
             {
                 return ToolOutput.Untrusted(EditOrigin, PendingEditPayload(scene, set, new JsonObject
                 {
@@ -653,8 +653,8 @@ namespace Unitas.Editor.Mcp
                 ["before"] = string.Empty,
                 ["after"] = copyName,
             };
-            ChangeSet set = HoldChange(host, store, operation, "scene.duplicate_object");
-            if (store.Policy.RequireApproval)
+            ChangeSet set = HoldChange(host, store, operation, "scene.duplicate_object", arguments);
+            if (store.PolicyForArguments(arguments).RequireApproval)
             {
                 return ToolOutput.Untrusted(EditOrigin, PendingEditPayload(scene, set, new JsonObject
                 {
@@ -1049,9 +1049,23 @@ namespace Unitas.Editor.Mcp
             throw new McpError.InvalidRequest(toolName + " requires an open scene: call scene.open first");
         }
 
-        private static ChangeSet HoldChange(McpHost host, ChangeSetStore store, JsonObject operation, string toolName)
+        // The held operation names the project that owns the edit, so the
+        // review policy of that project decides whether the edit lands now
+        // or waits for a person.
+        private static ChangeSet HoldChange(
+            McpHost host,
+            ChangeSetStore store,
+            JsonObject operation,
+            string toolName,
+            JsonNode arguments)
         {
-            store.EnsureAgentWritesAllowed(toolName);
+            store.EnsureAgentWritesAllowed(toolName, arguments);
+            string? requestedProject = ProjectAccess.OptionalString(arguments, "projectPath");
+            if (requestedProject != null)
+            {
+                operation["projectPath"] = requestedProject;
+            }
+
             string sessionId = host.CurrentSessionId
                 ?? throw new McpError.InvalidRequest(toolName + " requires an active MCP session");
             return store.Hold(host.GetSessionIdentity(sessionId).Agent, operation);
