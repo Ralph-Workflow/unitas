@@ -401,6 +401,7 @@ namespace Unitas.Editor.Tests
                     "stdio_production: tools/list exposes engine.abi_status",
                     HasTool(tools, "engine.abi_status"));
                 VerifyProductionToolsCarryReversibilityMeta(tools);
+                VerifyPersonOnlyToolsAreMarkedInToolsList(tools);
 
                 string sessionId = transportHost.ActiveSessionId ?? string.Empty;
                 Check.That(
@@ -559,6 +560,41 @@ namespace Unitas.Editor.Tests
                 "stdio: scene.inspect meta reversibility is read-only",
                 "read-only",
                 tools[2].ProtocolTool.Meta?["reversibility"]?.GetValue<string>() ?? string.Empty);
+        }
+
+        // AUT-007 discovery: tools/list must mark the person-only actions so an
+        // agent can find them without being able to perform them.
+        private static void VerifyPersonOnlyToolsAreMarkedInToolsList(IList<McpClientTool> tools)
+        {
+            string[] personOnlyTools =
+            {
+                "changes.approve",
+                "changes.reject",
+                "changes.accept_item",
+                "changes.reject_item",
+                "changes.revert",
+                "changes.policy.set",
+                "permissions.person_grant",
+            };
+            foreach (string name in personOnlyTools)
+            {
+                McpClientTool? match = null;
+                foreach (McpClientTool tool in tools)
+                {
+                    if (string.Equals(tool.Name, name, StringComparison.Ordinal))
+                    {
+                        match = tool;
+                        break;
+                    }
+                }
+
+                Check.That(
+                    "stdio_production: tools/list exposes " + name,
+                    match != null);
+                Check.That(
+                    "stdio_production: tools/list marks " + name + " personOnly true",
+                    match != null && match.ProtocolTool.Meta?["personOnly"]?.GetValue<bool>() == true);
+            }
         }
 
         private static bool HasTool(IList<McpClientTool> tools, string name)

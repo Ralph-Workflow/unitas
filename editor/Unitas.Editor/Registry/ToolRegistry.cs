@@ -11,7 +11,8 @@ namespace Unitas.Editor.Mcp
         string Description,
         JsonNode InputSchema,
         Scope RequiredScope,
-        string? Reversibility = null)
+        string? Reversibility = null,
+        bool PersonOnly = false)
     {
         public string EffectiveReversibility => Reversibility ?? ClassifyReversibility(Name, RequiredScope);
 
@@ -27,6 +28,7 @@ namespace Unitas.Editor.Mcp
                 ["requiredScope"] = Scopes.AsString(RequiredScope),
                 ["reversibility"] = EffectiveReversibility,
                 ["reversible"] = IsReversible,
+                ["personOnly"] = PersonOnly,
             };
         }
 
@@ -65,6 +67,7 @@ namespace Unitas.Editor.Mcp
                 case "debug.evaluate":
                 case "permissions.request_grant":
                 case "permissions.person_grant":
+                case "permissions.resolve_request":
                 case "audit.delete":
                 case "audit.clear":
                 case "audit.alter":

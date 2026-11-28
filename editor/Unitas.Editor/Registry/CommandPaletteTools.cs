@@ -96,6 +96,7 @@ namespace Unitas.Editor.Mcp
                     ["displayName"] = definition.Name,
                     ["description"] = definition.Description,
                     ["requiredScope"] = Scopes.AsString(definition.RequiredScope),
+                    ["personOnly"] = definition.PersonOnly,
                     ["reversibility"] = definition.EffectiveReversibility,
                     ["reversible"] = definition.IsReversible,
                     ["available"] = available,

@@ -30,6 +30,8 @@ namespace Unitas.Editor.Tests
                 ("NativeToolBridgeTests", NativeToolBridgeTests.Run),
                 ("OperationStoreTests", OperationStoreTests.Run),
                 ("OperationToolsTests", OperationToolsTests.Run),
+                ("PersonOnlyRequestTests", PersonOnlyRequestTests.Run),
+                ("PersonRequestStoreTests", PersonRequestStoreTests.Run),
                 ("PlaySessionLifecycleTests", PlayAndCaptureTests.PlaySessionLifecycleAndIsolationWithWorker),
                 ("PlayWorkerCrashTests", PlayAndCaptureTests.WorkerCrashEndsOnlyThatPlaySessionAndHostContinues),
                 ("PlayPersonOnlyGrantTests", PlayAndCaptureTests.PersonOnlyGrantRefusedWithoutCredentialOrOverStdioAndAllowedWithCredential),

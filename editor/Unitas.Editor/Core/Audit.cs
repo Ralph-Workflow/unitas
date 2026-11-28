@@ -10,6 +10,7 @@ namespace Unitas.Editor.Mcp
         Resource,
         Grant,
         Operation,
+        PersonRequest,
     }
 
     public static class AuditTargetKinds
@@ -22,6 +23,7 @@ namespace Unitas.Editor.Mcp
                 case AuditTargetKind.Resource: return "resource";
                 case AuditTargetKind.Grant: return "grant";
                 case AuditTargetKind.Operation: return "operation";
+                case AuditTargetKind.PersonRequest: return "person-request";
                 default: return kind.ToString();
             }
         }
@@ -41,6 +43,9 @@ namespace Unitas.Editor.Mcp
                     return true;
                 case "operation":
                     kind = AuditTargetKind.Operation;
+                    return true;
+                case "person-request":
+                    kind = AuditTargetKind.PersonRequest;
                     return true;
                 default:
                     kind = default;
@@ -75,6 +80,11 @@ namespace Unitas.Editor.Mcp
                         ? detail.Substring(failedPrefix.Length)
                         : detail;
                     return new Failed(reason);
+                case "requested-person-action":
+                    return new RequestedPersonAction(StripDetailPrefix(detail, "requested person action: "));
+                case "person-request-resolved":
+                    (string resolvedRequestId, string resolvedDecision) = ParseResolvedRequestFromDetail(detail);
+                    return new PersonRequestResolved(resolvedRequestId, resolvedDecision);
                 default:
                     throw new McpError.ParseError("unknown audit outcome " + status);
             }
@@ -91,6 +101,27 @@ namespace Unitas.Editor.Mcp
             }
 
             return Scope.ReadProject;
+        }
+
+        private static string StripDetailPrefix(string detail, string prefix)
+        {
+            return detail.StartsWith(prefix, StringComparison.Ordinal)
+                ? detail.Substring(prefix.Length)
+                : detail;
+        }
+
+        // shortcut: the request id must not contain " resolved: ", upgrade to a structured detail when ids can.
+        private static (string RequestId, string Decision) ParseResolvedRequestFromDetail(string detail)
+        {
+            string body = StripDetailPrefix(detail, "person request ");
+            const string separator = " resolved: ";
+            int separatorIndex = body.IndexOf(separator, StringComparison.Ordinal);
+            if (separatorIndex < 0)
+            {
+                return (body, string.Empty);
+            }
+
+            return (body.Substring(0, separatorIndex), body.Substring(separatorIndex + separator.Length));
         }
 
         public sealed record Allowed : AuditOutcome
@@ -119,6 +150,20 @@ namespace Unitas.Editor.Mcp
             public override string StatusString => "failed";
 
             public override string ToString() => "failed: " + Reason;
+        }
+
+        public sealed record RequestedPersonAction(string RequestId) : AuditOutcome
+        {
+            public override string StatusString => "requested-person-action";
+
+            public override string ToString() => "requested person action: " + RequestId;
+        }
+
+        public sealed record PersonRequestResolved(string RequestId, string Decision) : AuditOutcome
+        {
+            public override string StatusString => "person-request-resolved";
+
+            public override string ToString() => "person request " + RequestId + " resolved: " + Decision;
         }
     }
 

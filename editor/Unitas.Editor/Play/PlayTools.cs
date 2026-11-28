@@ -134,7 +134,7 @@ namespace Unitas.Editor.Mcp
             host.RegisterTool(
                 new ToolDefinition(
                     "permissions.request_grant",
-                    "Discover and request a person-only permission scope grant without performing it",
+                    "Record a pending request for a person-only permission scope grant; a person resolves it with permissions.resolve_request",
                     new JsonObject
                     {
                         ["type"] = "object",
@@ -145,6 +145,10 @@ namespace Unitas.Editor.Mcp
                                 ["type"] = "string",
                             },
                             ["reason"] = new JsonObject
+                            {
+                                ["type"] = "string",
+                            },
+                            ["requestId"] = new JsonObject
                             {
                                 ["type"] = "string",
                             },
@@ -178,7 +182,8 @@ namespace Unitas.Editor.Mcp
                         },
                         ["required"] = new JsonArray("scope", "personCredential"),
                     },
-                    Scope.ReadProject),
+                    Scope.ReadProject,
+                    PersonOnly: true),
                 arguments => HandlePersonGrant(host, arguments));
         }
 
@@ -315,21 +320,90 @@ namespace Unitas.Editor.Mcp
         private static ToolOutput HandleRequestGrant(McpHost host, JsonNode arguments)
         {
             string callerSessionId = RequireCallerSession(host);
+            SessionIdentity identity = host.GetSessionIdentity(callerSessionId);
             Scope requestedScope = RequireScopeArgument(arguments);
             string? reason = ExtractOptionalString(arguments, "reason");
+            string scopeText = Scopes.AsString(requestedScope);
+            string agentClient = identity.Agent + "/" + identity.Client;
+            long now = host.Clock.NowMs();
+
+            PersonRequest request;
+            bool created;
+            string? requestId = ExtractOptionalString(arguments, "requestId");
+            if (requestId != null)
+            {
+                // A re-request after a lost connection reports the request the
+                // agent already owns instead of recording a second one.
+                request = host.PersonRequests.Get(requestId)
+                    ?? throw new McpError.InvalidRequest("unknown person request " + requestId);
+                if (!string.Equals(request.SessionId, callerSessionId, StringComparison.Ordinal))
+                {
+                    throw new McpError.InvalidRequest("person request " + requestId + " belongs to another session");
+                }
+
+                created = false;
+            }
+            else
+            {
+                PersonRequest? pending = FindPendingRequest(host, callerSessionId, scopeText);
+                string reasonText = string.IsNullOrWhiteSpace(reason) ? "no reason given" : reason!;
+                string statement = "Session " + callerSessionId + " (" + agentClient + ") requests the "
+                    + scopeText + " scope. Reason: " + reasonText;
+                request = pending ?? host.PersonRequests.AddOrGetPending(
+                    PersonRequestKind.ScopeGrant,
+                    callerSessionId,
+                    agentClient,
+                    scopeText,
+                    statement,
+                    now);
+                created = pending == null;
+            }
+
+            if (created)
+            {
+                host.Audit.Record(new AuditEntry(
+                    now,
+                    callerSessionId,
+                    identity,
+                    AuditTargetKind.PersonRequest,
+                    request.RequestId,
+                    requestedScope,
+                    new AuditOutcome.RequestedPersonAction(request.RequestId),
+                    Array.Empty<string>()));
+            }
 
             JsonObject payload = new JsonObject
             {
                 ["sessionId"] = callerSessionId,
-                ["requestedScope"] = Scopes.AsString(requestedScope),
+                ["requestedScope"] = request.RequestedScope,
                 ["status"] = "requested-person-action",
                 ["personOnly"] = true,
-                ["granted"] = false,
+                ["granted"] = request.Status == PersonRequestStatus.Granted,
                 ["reason"] = reason ?? "agent requested person-only scope grant",
+                ["requestId"] = request.RequestId,
+                ["statement"] = request.Statement,
+                ["requestStatus"] = PersonRequestStatuses.AsString(request.Status),
             };
 
             return ToolOutput.Untrusted(PermissionGrantOrigin, payload)
                 .WithAffectedIdentities(callerSessionId);
+        }
+
+        // The store keys a pending request on session, kind and scope; the agent
+        // must not record a second request for the same grant.
+        private static PersonRequest? FindPendingRequest(McpHost host, string sessionId, string scopeText)
+        {
+            foreach (PersonRequest candidate in host.PersonRequests.List(PersonRequestStatus.Pending))
+            {
+                if (candidate.Kind == PersonRequestKind.ScopeGrant
+                    && string.Equals(candidate.SessionId, sessionId, StringComparison.Ordinal)
+                    && string.Equals(candidate.RequestedScope, scopeText, StringComparison.Ordinal))
+                {
+                    return candidate;
+                }
+            }
+
+            return null;
         }
 
         private static ToolOutput HandlePersonGrant(McpHost host, JsonNode arguments)

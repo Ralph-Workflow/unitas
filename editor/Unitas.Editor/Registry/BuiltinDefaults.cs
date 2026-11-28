@@ -135,11 +135,15 @@ namespace Unitas.Editor.Mcp
                     "The MCP permission model constrains only what agents do through MCP; an agent that also has shell or file access as the same operating-system account can act outside it."),
                 ["personOnlyActions"] = new JsonArray(
                     "permissions.person_grant",
-                    "audit.delete",
-                    "audit.clear",
-                    "audit.alter",
-                    "trust.approve",
-                    "credentials.write"),
+                    "permissions.list_requests",
+                    "permissions.resolve_request",
+                    "audit.export",
+                    "changes.approve",
+                    "changes.reject",
+                    "changes.accept_item",
+                    "changes.reject_item",
+                    "changes.revert",
+                    "changes.policy.set"),
                 ["defaults"] = new JsonObject
                 {
                     ["reviewPolicy"] = "require-approval",
@@ -204,8 +208,8 @@ namespace Unitas.Editor.Mcp
             {
                 ["CS0103"] = DiagEntry("The name does not exist in the current context", "Compilation fails and the project continues running the last valid compilation", "Declare the missing symbol or add the required using directive and re-run scripts.compile"),
                 ["CS0029"] = DiagEntry("Cannot implicitly convert type", "Compilation fails and no new assembly is loaded", "Match the target type or add an explicit conversion and re-run scripts.compile"),
-                ["permission-denied"] = DiagEntry("The session lacks the required permission scope for the tool or resource", "The request is refused with -32001 and changes nothing", "Call permissions.request_grant or have a person grant the missing scope via permissions.person_grant"),
-                ["person-only-action"] = DiagEntry("The requested action requires an interactive person credential", "The request is refused and recorded in the audit log", "Present the request to a person to execute with a valid personCredential over a non-stdio transport"),
+                ["permission-denied"] = DiagEntry("The session lacks the required permission scope for the tool or resource", "The request is refused with -32001 and changes nothing", "Call permissions.request_grant to record a pending request that a person resolves with permissions.resolve_request, or have a person grant the missing scope directly with permissions.person_grant"),
+                ["person-only-action"] = DiagEntry("The requested action requires an interactive person credential", "The request is refused and recorded in the audit log; the action can instead be recorded as a pending person request", "Present the request to a person to execute with a valid personCredential over a non-stdio transport, or record it with permissions.request_grant and resolve it with permissions.resolve_request"),
                 ["untrusted-project"] = DiagEntry("The project has not been trusted by a person (PRJ-008)", "Execution of project code is blocked while read-only inspection remains available", "Ask a person to grant project trust in the visual editor or interactive terminal"),
             };
         }
@@ -355,6 +359,7 @@ namespace Unitas.Editor.Mcp
             ScenarioTools.Register(host);
             ChangeSetStore changeSets = new ChangeSetStore(host);
             ChangeReviewTools.Register(host, changeSets);
+            PermissionRequestTools.Register(host);
             ProjectTools.Register(host, changeSets);
             AssetTools.Register(host, changeSets);
             SceneTools.Register(host, changeSets);
@@ -389,7 +394,8 @@ namespace Unitas.Editor.Mcp
             McpHost host = new McpHost(
                 new SystemClock(),
                 PersonCredential.FromStartup(args),
-                CreateStartupAuditLog(args));
+                CreateStartupAuditLog(args),
+                CreateStartupPersonRequests(args));
             PlaySessionManager playSessions = new PlaySessionManager();
             RegisterAll(host, playSessions);
             GrantCliTestExecution(host, args);
@@ -401,7 +407,8 @@ namespace Unitas.Editor.Mcp
             McpHost host = new McpHost(
                 new SystemClock(),
                 PersonCredential.FromStartup(args),
-                CreateStartupAuditLog(args));
+                CreateStartupAuditLog(args),
+                CreateStartupPersonRequests(args));
             PlaySessionManager playSessions = new PlaySessionManager();
             host.OwnResource(playSessions);
             RegisterAll(host, playSessions);
@@ -440,6 +447,24 @@ namespace Unitas.Editor.Mcp
                 string reason = "audit store unavailable for project " + projectPath + ": " + error.Message;
                 Console.Error.WriteLine("[unitas] " + reason);
                 return new AuditLog(null, reason);
+            }
+        }
+
+        private static PersonRequestStore CreateStartupPersonRequests(string[]? args)
+        {
+            string projectPath = ResolveStartupProjectPath(args);
+            try
+            {
+                return PersonRequestStore.ForProject(projectPath);
+            }
+            catch (Exception error) when (error is McpError
+                || error is IOException
+                || error is UnauthorizedAccessException
+                || error is ArgumentException)
+            {
+                string reason = "person request store unavailable for project " + projectPath + ": " + error.Message;
+                Console.Error.WriteLine("[unitas] " + reason);
+                return PersonRequestStore.InMemory();
             }
         }
 

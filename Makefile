@@ -13,14 +13,14 @@ EDITOR_TEST_SHARD_FANOUT := 12
 BRIDGE_TEST_SHARD_COUNT := 12
 BRIDGE_TEST_SHARDS := 1 2 3 4 5 6 7 8 9 10 11 12
 CLIPPY_TARGET_DIR := $(CURDIR)/target/clippy
-EDITOR_TEST_SHARDS := AuditTests,BuildToolsTests,BuiltinDefaultsTests,ChangeReviewTests,ChangeReviewToolSurfaceTests,ReviewPolicyToolsTests,ClockTests,HeadlessCliTests,KnowledgeResourceTests,NativeToolBridgeTests,OperationStoreTests,OperationToolsTests,RegistryTests,ScopeTests,SessionTests,ShellWorkspaceTests,ShellPlayTests,UntrustedContentTests \
+EDITOR_TEST_SHARDS := AuditTests,BuildToolsTests,BuiltinDefaultsTests,ChangeReviewTests,ChangeReviewToolSurfaceTests,ReviewPolicyToolsTests,ClockTests,HeadlessCliTests,KnowledgeResourceTests,NativeToolBridgeTests,OperationStoreTests,OperationToolsTests,PersonRequestStoreTests,RegistryTests,ScopeTests,SessionTests,ShellWorkspaceTests,ShellPlayTests,UntrustedContentTests \
 	ExecuteMethodToolsTests,ScenarioGlueDiscoveryTests \
 	HttpTransportTests,LogsReadTests \
 	ScenarioToolsTests \
 	StdioTransportTests \
 	PlaySessionLifecycleTests \
 	PlayWorkerCrashTests \
-	PlayLiveCaptureTests,PlayPersonOnlyGrantTests,PlayRuntimeDisposalTests \
+	PlayLiveCaptureTests,PlayPersonOnlyGrantTests,PlayRuntimeDisposalTests,PersonOnlyRequestTests \
 	AuthoringToolsTests,AssetToolsTests \
 	DebugToolsTests \
 	SceneTests,UndoHistoryTests,SceneToolsTests

@@ -14,6 +14,7 @@ namespace Unitas.Editor.Mcp
         private readonly OperationStore operations;
         private readonly AuditLog auditLog;
         private readonly IPersonCredential personCredential;
+        private readonly PersonRequestStore personRequests;
 
         // shortcut: the Contract's Authorizer exposes no session lookup, so the host
         // mirrors each session's identity at creation time for audit records; revisit
@@ -39,7 +40,7 @@ namespace Unitas.Editor.Mcp
         {
         }
 
-        public McpHost(IClock clock, IPersonCredential personCredential, AuditLog auditLog)
+        public McpHost(IClock clock, IPersonCredential personCredential, AuditLog auditLog, PersonRequestStore? personRequests = null)
         {
             ArgumentNullException.ThrowIfNull(clock);
             ArgumentNullException.ThrowIfNull(personCredential);
@@ -47,6 +48,7 @@ namespace Unitas.Editor.Mcp
             this.clock = clock;
             this.personCredential = personCredential;
             this.auditLog = auditLog;
+            this.personRequests = personRequests ?? PersonRequestStore.InMemory();
             authorizer = new Authorizer();
             tools = new ToolRegistry();
             resources = new ResourceRegistry();
@@ -60,6 +62,8 @@ namespace Unitas.Editor.Mcp
         public AuditLog Audit => auditLog;
 
         public IPersonCredential PersonCredential => personCredential;
+
+        public PersonRequestStore PersonRequests => personRequests;
 
         public string? CurrentSessionId => currentSessionId;
 

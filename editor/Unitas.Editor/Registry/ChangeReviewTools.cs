@@ -78,7 +78,8 @@ namespace Unitas.Editor.Mcp
                         },
                         ["required"] = new JsonArray("id"),
                     },
-                    Scope.ReadProject),
+                    Scope.ReadProject,
+                    PersonOnly: true),
                 arguments => HandleApprove(host, store, arguments));
 
             host.RegisterTool(
@@ -105,7 +106,8 @@ namespace Unitas.Editor.Mcp
                         },
                         ["required"] = new JsonArray("id", "reason"),
                     },
-                    Scope.ReadProject),
+                    Scope.ReadProject,
+                    PersonOnly: true),
                 arguments => HandleReject(host, store, arguments));
         }
 
@@ -135,7 +137,8 @@ namespace Unitas.Editor.Mcp
                         },
                         ["required"] = new JsonArray("id", "itemId"),
                     },
-                    Scope.ReadProject),
+                    Scope.ReadProject,
+                    PersonOnly: true),
                 arguments => HandleAcceptItem(host, store, arguments));
 
             host.RegisterTool(
@@ -162,7 +165,8 @@ namespace Unitas.Editor.Mcp
                         },
                         ["required"] = new JsonArray("id", "itemId"),
                     },
-                    Scope.ReadProject),
+                    Scope.ReadProject,
+                    PersonOnly: true),
                 arguments => HandleRejectItem(host, store, arguments));
         }
 
@@ -188,7 +192,8 @@ namespace Unitas.Editor.Mcp
                         },
                         ["required"] = new JsonArray("id"),
                     },
-                    Scope.ReadProject),
+                    Scope.ReadProject,
+                    PersonOnly: true),
                 arguments => HandleRevert(host, store, arguments));
         }
 
@@ -229,7 +234,8 @@ namespace Unitas.Editor.Mcp
                             },
                         },
                     },
-                    Scope.ReadProject),
+                    Scope.ReadProject,
+                    PersonOnly: true),
                 arguments => HandlePolicySet(host, store, arguments));
 
             host.RegisterResource(

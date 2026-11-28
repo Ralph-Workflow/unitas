@@ -368,6 +368,7 @@ namespace Unitas.Editor.Mcp
                         ["requiredScope"] = Scopes.AsString(definition.RequiredScope),
                         ["reversibility"] = definition.EffectiveReversibility,
                         ["reversible"] = definition.IsReversible,
+                        ["personOnly"] = definition.PersonOnly,
                     },
                 });
             }
