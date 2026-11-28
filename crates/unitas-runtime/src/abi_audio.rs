@@ -1483,13 +1483,14 @@ mod tests {
         assert_eq!(unitas_runtime_destroy(handle), 0);
     }
     #[test]
-    fn mixer_asset_loads_and_a_snapshot_transition_lowers_the_mix_level() -> Result<(), Box<dyn std::error::Error>> {
+    fn mixer_asset_loads_and_a_snapshot_transition_lowers_the_mix_level()
+    -> Result<(), Box<dyn std::error::Error>> {
         let handle = unitas_runtime_new();
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../unitas-asset/tests/fixtures/Main.mixer");
-        let bytes = std::fs::read(&fixture)?;
+        let path = fixture.to_string_lossy();
         assert_eq!(
-            unitas_runtime_audio_mixer_load(handle, bytes.as_ptr(), bytes.len()),
+            unitas_runtime_audio_mixer_load(handle, path.as_ptr(), path.len()),
             0
         );
         let snapshot = b"Paused";
@@ -1522,19 +1523,23 @@ mod tests {
         .iter()
         .fold(0.0f32, |peak, sample| peak.max(sample.abs()));
         let routed = with_runtime_state(handle, |state| {
-            state.runtime.audio().mixer().route_of(entity)
+            state
+                .runtime
+                .audio()
+                .mixer()
+                .route_of(entity)
+                .map(str::to_owned)
         })
         .map_err(runtime_error)?;
-        assert_eq!(routed, Some("Music"));
+        assert_eq!(routed.as_deref(), Some("Music"));
         assert!(
             after < before * 0.9,
             "snapshot transition must lower the captured mix level: before {before} after {after}"
         );
         assert!(during <= before + f32::EPSILON);
-        let diagnostics = with_runtime_state(handle, |state| {
-            state.runtime.mixer_diagnostics().to_vec()
-        })
-        .map_err(runtime_error)?;
+        let diagnostics =
+            with_runtime_state(handle, |state| state.runtime.mixer_diagnostics().to_vec())
+                .map_err(runtime_error)?;
         assert!(
             diagnostics.iter().any(|line| {
                 line.contains("snapshot=Paused")
@@ -1548,9 +1553,13 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn mixer_abi_reports_invalid_arguments_and_unknown_names() -> Result<(), Box<dyn std::error::Error>> {
+    fn mixer_abi_reports_invalid_arguments_and_unknown_names()
+    -> Result<(), Box<dyn std::error::Error>> {
         let handle = unitas_runtime_new();
-        assert_eq!(unitas_runtime_audio_mixer_load(handle, std::ptr::null(), 0), -2);
+        assert_eq!(
+            unitas_runtime_audio_mixer_load(handle, std::ptr::null(), 0),
+            -2
+        );
         let empty = b"";
         assert_eq!(
             unitas_runtime_audio_mixer_transition_to_snapshot(
@@ -1581,7 +1590,7 @@ mod tests {
                 handle,
                 unknown.as_ptr(),
                 unknown.len(),
-                &mut value as *mut f32
+                &raw mut value
             ),
             -4
         );

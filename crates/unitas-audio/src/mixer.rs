@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
 
+use unitas_core::EntityId;
+
 use crate::fx::Biquad;
+use crate::AudioWorld;
 
 const OPEN_CUTOFF_HZ: f32 = 22000.0;
 const GROUP_RESONANCE_Q: f32 = 1.0;
@@ -326,9 +329,11 @@ impl MixGraph {
                 }
             }
             let parent = match &group.parent {
-                Some(parent) => Some(*index.get(parent).ok_or_else(|| {
-                    MixerError::UnknownGroup(parent.clone())
-                })?),
+                Some(parent) => Some(
+                    *index
+                        .get(parent)
+                        .ok_or_else(|| MixerError::UnknownGroup(parent.clone()))?,
+                ),
                 None => None,
             };
             groups.push(MixGroup {
@@ -418,7 +423,9 @@ impl MixGraph {
     }
 
     pub fn group(&self, name: &str) -> Option<&MixGroup> {
-        self.index.get(name).and_then(|index| self.groups.get(*index))
+        self.index
+            .get(name)
+            .and_then(|index| self.groups.get(*index))
     }
 
     pub fn group_names(&self) -> Vec<&str> {
@@ -562,7 +569,8 @@ impl MixGraph {
             MixParameter::Volume => Some(self.own_state_at(param.group, self.sample).volume),
             MixParameter::Pitch => Some(self.own_state_at(param.group, self.sample).pitch),
             MixParameter::LowpassCutoff => {
-                self.effective_state_at(param.group, self.sample).lowpass_cutoff_hz
+                self.effective_state_at(param.group, self.sample)
+                    .lowpass_cutoff_hz
             }
         }
     }
@@ -656,7 +664,11 @@ impl MixGraph {
     }
 
     fn apply_parameter(&mut self, group: usize, parameter: MixParameter, value: f32) {
-        let value = if value.is_finite() { value.max(0.0) } else { 0.0 };
+        let value = if value.is_finite() {
+            value.max(0.0)
+        } else {
+            0.0
+        };
         let state = &mut self.groups[group];
         match parameter {
             MixParameter::Volume => state.base_volume = value,
@@ -820,6 +832,40 @@ impl GroupFilters {
     }
 }
 
+/// Mixer-facing operations of the audio world. They live beside the mix graph
+/// they drive so the graph and its only owner stay in one place.
+impl AudioWorld {
+    pub fn mixer(&self) -> &MixGraph {
+        &self.mixer
+    }
+
+    pub fn mixer_mut(&mut self) -> &mut MixGraph {
+        &mut self.mixer
+    }
+
+    pub fn set_mixer(&mut self, mixer: MixGraph) {
+        self.mixer = mixer;
+        self.mixer.set_sample_rate(self.effective_sample_rate());
+        self.group_filters.clear();
+    }
+
+    pub fn route_source(&mut self, entity: EntityId, group: &str) -> Result<(), MixerError> {
+        self.mixer.route(entity.as_u64(), group)
+    }
+
+    pub fn transition_to_snapshot(&mut self, name: &str, seconds: f32) -> Result<(), MixerError> {
+        self.mixer.transition_to_snapshot(name, seconds)
+    }
+
+    pub fn set_float(&mut self, name: &str, value: f32) -> Result<(), MixerError> {
+        self.mixer.set_float(name, value)
+    }
+
+    pub fn get_float(&self, name: &str) -> Option<f32> {
+        self.mixer.get_float(name)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use unitas_core::EntityId;
@@ -911,8 +957,8 @@ mod tests {
     }
 
     #[test]
-    fn a_snapshot_transition_reaches_the_music_group_target_within_one_frame()
-    -> Result<(), MixerError> {
+    fn a_snapshot_transition_reaches_the_music_group_target_within_one_frame(
+    ) -> Result<(), MixerError> {
         let (mut world, entity) = tone_world()?;
         world.route_source(entity, "Music")?;
         world.transition_to_snapshot("Paused", 0.3)?;
@@ -945,8 +991,7 @@ mod tests {
     }
 
     #[test]
-    fn an_exposed_parameter_round_trips_and_changes_the_rendered_level()
-    -> Result<(), MixerError> {
+    fn an_exposed_parameter_round_trips_and_changes_the_rendered_level() -> Result<(), MixerError> {
         let (mut world, entity) = tone_world()?;
         world.route_source(entity, "Music")?;
         let before = world.mix(64);

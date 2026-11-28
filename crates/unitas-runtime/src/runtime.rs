@@ -1302,10 +1302,16 @@ impl Runtime {
 
     pub fn load_mixer_asset(&mut self, path: &Path) -> Result<(), String> {
         let text = std::fs::read_to_string(path).map_err(|error| {
-            format!("mixer asset '{}' could not be read: {error}", path.display())
+            format!(
+                "mixer asset '{}' could not be read: {error}",
+                path.display()
+            )
         })?;
         let asset = parse_mixer(&text).map_err(|error| {
-            format!("mixer asset '{}' could not be parsed: {error}", path.display())
+            format!(
+                "mixer asset '{}' could not be parsed: {error}",
+                path.display()
+            )
         })?;
         let graph = MixGraph::from_desc(mixer_desc_from_asset(&asset))
             .map_err(|error| format!("mixer graph could not be built: {error}"))?;
@@ -1321,11 +1327,7 @@ impl Runtime {
         Ok(())
     }
 
-    pub fn transition_mixer_snapshot(
-        &mut self,
-        name: &str,
-        seconds: f32,
-    ) -> Result<(), String> {
+    pub fn transition_mixer_snapshot(&mut self, name: &str, seconds: f32) -> Result<(), String> {
         self.audio
             .mixer_mut()
             .transition_to_snapshot(name, seconds)
@@ -1336,7 +1338,7 @@ impl Runtime {
             .and_then(|asset| asset.snapshots.iter().find(|item| item.name == name))
             .map(|snapshot| snapshot.entries.clone())
             .unwrap_or_default();
-        for entry in entries {
+        for entry in &entries {
             let lowpass = match entry.lowpass_cutoff_hz {
                 Some(cutoff) => format!("{cutoff}"),
                 None => "none".to_string(),

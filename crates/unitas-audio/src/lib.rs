@@ -5,7 +5,7 @@ use unitas_asset::audio_import::{load_or_cook_audio, CookedAudio};
 use unitas_core::EntityId;
 
 use crate::fx::{FilterChain, Reverb};
-use crate::mixer::{GroupFilters, MixGraph, MixerError};
+use crate::mixer::{GroupFilters, MixGraph};
 
 pub mod fx;
 pub mod mixer;
@@ -802,36 +802,6 @@ impl AudioWorld {
             .get(&entity)
             .map(|s| s.group)
             .unwrap_or_default()
-    }
-
-    pub fn mixer(&self) -> &MixGraph {
-        &self.mixer
-    }
-
-    pub fn mixer_mut(&mut self) -> &mut MixGraph {
-        &mut self.mixer
-    }
-
-    pub fn set_mixer(&mut self, mixer: MixGraph) {
-        self.mixer = mixer;
-        self.mixer.set_sample_rate(self.effective_sample_rate());
-        self.group_filters.clear();
-    }
-
-    pub fn route_source(&mut self, entity: EntityId, group: &str) -> Result<(), MixerError> {
-        self.mixer.route(entity.as_u64(), group)
-    }
-
-    pub fn transition_to_snapshot(&mut self, name: &str, seconds: f32) -> Result<(), MixerError> {
-        self.mixer.transition_to_snapshot(name, seconds)
-    }
-
-    pub fn set_float(&mut self, name: &str, value: f32) -> Result<(), MixerError> {
-        self.mixer.set_float(name, value)
-    }
-
-    pub fn get_float(&self, name: &str) -> Option<f32> {
-        self.mixer.get_float(name)
     }
 
     fn resolved_group(&self, entity: EntityId) -> usize {

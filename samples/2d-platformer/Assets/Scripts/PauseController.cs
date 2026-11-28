@@ -68,31 +68,12 @@ namespace Unitas.Samples.Platformer2D
         }
 
         // The mixer that owns a group is reached through the group's owner, the
-        // way Unity's AudioMixerGroup.audioMixer does; the lookup is reflective
-        // so the sample keeps compiling when the group does not expose it.
+        // way Unity's AudioMixerGroup.audioMixer does.
         private static AudioMixer? ResolveMixer()
         {
             AudioSource? source = GameObject.Find(MusicObjectName)?.GetComponent<AudioSource>();
-            object? group = source?.outputAudioMixerGroup;
-            if (group == null)
-            {
-                return null;
-            }
-            foreach (System.Reflection.PropertyInfo property in group.GetType().GetProperties())
-            {
-                if (property.PropertyType == typeof(AudioMixer) && property.GetValue(group) is AudioMixer mixer)
-                {
-                    return mixer;
-                }
-            }
-            foreach (System.Reflection.FieldInfo field in group.GetType().GetFields())
-            {
-                if (field.FieldType == typeof(AudioMixer) && field.GetValue(group) is AudioMixer mixer)
-                {
-                    return mixer;
-                }
-            }
-            return null;
+            AudioMixerGroup? group = source?.outputAudioMixerGroup;
+            return group?.audioMixer;
         }
     }
 }
