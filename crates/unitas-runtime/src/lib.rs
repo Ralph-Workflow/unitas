@@ -2,6 +2,7 @@
 mod abi;
 pub mod abi_video;
 pub mod animation;
+mod animation_ik;
 mod animation_math;
 pub mod canvas;
 pub mod capture;

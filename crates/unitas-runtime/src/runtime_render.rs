@@ -191,6 +191,26 @@ pub(crate) struct RenderSortingGroup {
     pub(crate) enabled: bool,
 }
 
+/// The sorting a sprite draws with.
+struct EffectiveSorting {
+    /// The layer the sprite draws in.
+    layer: i32,
+    /// The order the sprite draws at inside the layer.
+    order: i32,
+    /// The nearest enabled sorting group the sprite draws under.
+    group: Option<EntityId>,
+}
+
+/// The place a sprite takes in the draw order.
+#[derive(Clone, Copy, Debug)]
+struct SpritePlacement {
+    /// The identity of the nearest ancestor sorting group. Zero means the
+    /// sprite draws outside every group.
+    group: u64,
+    /// The place of the sprite among the children of its group.
+    child: u32,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct SpriteSlices {
     source: Arc<Image>,
@@ -1152,12 +1172,13 @@ impl Runtime {
 
     pub fn sprite_instances(&self) -> Vec<unitas_render::Sprite> {
         self.render.sprite_rebuilds.fetch_add(1, Ordering::Relaxed);
-        let mut sprites: Vec<unitas_render::Sprite> = Vec::new();
+        let mut draws: Vec<unitas_render::sprite::SpriteDraw> = Vec::new();
+        let mut group_children: HashMap<u64, u32> = HashMap::new();
         for index in 0..self.render.sprites.len() {
-            sprites.extend(self.sprite_instances_of(index));
+            draws.extend(self.sprite_draws_of(index, &mut group_children));
         }
-        unitas_render::sort_sprites(&mut sprites);
-        sprites
+        unitas_render::sort_sprites(&mut draws);
+        draws.into_iter().map(|draw| draw.sprite).collect()
     }
 
     /// The entities the sprite renderers draw, in the order the sprite
@@ -1171,22 +1192,40 @@ impl Runtime {
     }
 
     /// The instances one source sprite draws.
-    fn sprite_instances_of(&self, index: usize) -> Vec<unitas_render::Sprite> {
-        let mut sprites: Vec<unitas_render::Sprite> = Vec::new();
+    fn sprite_draws_of(
+        &self,
+        index: usize,
+        group_children: &mut HashMap<u64, u32>,
+    ) -> Vec<unitas_render::sprite::SpriteDraw> {
+        let mut draws = Vec::new();
         let mut adjusted = self.render.sprites[index].clone();
         if !adjusted.enabled {
-            return sprites;
+            return draws;
         }
-        (adjusted.sorting_layer, adjusted.sorting_order) = self.effective_sprite_sorting(
+        let sorting = self.effective_sprite_sorting(
             adjusted.entity,
             adjusted.sorting_layer,
             adjusted.sorting_order,
         );
+        adjusted.sorting_layer = sorting.layer;
+        adjusted.sorting_order = sorting.order;
+        let placement = match sorting.group {
+            Some(entity) => {
+                let count = group_children.entry(entity.as_u64()).or_insert(0);
+                let child = *count;
+                *count += 1;
+                SpritePlacement {
+                    group: entity.as_u64(),
+                    child,
+                }
+            }
+            None => SpritePlacement { group: 0, child: 0 },
+        };
         let Some(texture) = self.effective_sprite_texture(&adjusted) else {
-            return sprites;
+            return draws;
         };
         let Some(transform) = self.presentation_transform(adjusted.entity) else {
-            return sprites;
+            return draws;
         };
         if adjusted.world_size.is_none() {
             adjusted.size = [
@@ -1195,17 +1234,23 @@ impl Runtime {
             ];
         }
         if adjusted.draw_mode == SpriteDrawMode::Simple {
-            sprites.push(unitas_render::Sprite {
-                texture,
-                model: sprite_model(&transform, &adjusted),
-                color: adjusted.color,
-                sorting_layer: adjusted.sorting_layer,
-                sorting_order: adjusted.sorting_order,
+            draws.push(unitas_render::sprite::SpriteDraw {
+                sprite: unitas_render::Sprite {
+                    texture,
+                    model: sprite_model(&transform, &adjusted),
+                    color: adjusted.color,
+                    sorting_layer: adjusted.sorting_layer,
+                    sorting_order: adjusted.sorting_order,
+                },
+                group: placement.group,
+                child: placement.child,
             });
-            return sprites;
+            return draws;
         }
-        self.append_sliced_sprite_instances(index, &texture, &transform, &adjusted, &mut sprites);
-        sprites
+        self.append_sliced_sprite_instances(
+            index, &texture, &transform, &adjusted, placement, &mut draws,
+        );
+        draws
     }
 
     fn append_sliced_sprite_instances(
@@ -1214,7 +1259,8 @@ impl Runtime {
         texture: &Arc<Image>,
         transform: &Transform,
         adjusted: &RenderSprite,
-        sprites: &mut Vec<unitas_render::Sprite>,
+        placement: SpritePlacement,
+        draws: &mut Vec<unitas_render::sprite::SpriteDraw>,
     ) {
         let source_size = [texture.width as f32, texture.height as f32];
         let target_size = [
@@ -1227,12 +1273,16 @@ impl Runtime {
         };
         let textures = self.sprite_part_textures(index, texture, adjusted.draw_mode, &parts);
         for (part, part_texture) in parts.iter().zip(textures.iter()) {
-            sprites.push(unitas_render::Sprite {
-                texture: Arc::clone(part_texture),
-                model: sprite_part_model(transform, adjusted, target_size, part),
-                color: adjusted.color,
-                sorting_layer: adjusted.sorting_layer,
-                sorting_order: adjusted.sorting_order,
+            draws.push(unitas_render::sprite::SpriteDraw {
+                sprite: unitas_render::Sprite {
+                    texture: Arc::clone(part_texture),
+                    model: sprite_part_model(transform, adjusted, target_size, part),
+                    color: adjusted.color,
+                    sorting_layer: adjusted.sorting_layer,
+                    sorting_order: adjusted.sorting_order,
+                },
+                group: placement.group,
+                child: placement.child,
             });
         }
     }
@@ -1423,12 +1473,12 @@ impl Runtime {
         true
     }
 
-    pub fn runtime_sorting_group_state(&self, entity: EntityId) -> Option<[f32; 3]> {
+    pub fn runtime_sorting_group_state(&self, entity: EntityId) -> Option<[i32; 3]> {
         let group = self.render.sorting_groups.get(&entity)?;
         Some([
-            group.sorting_layer as f32,
-            group.sorting_order as f32,
-            f32::from(u8::from(group.enabled)),
+            group.sorting_layer,
+            group.sorting_order,
+            i32::from(u8::from(group.enabled)),
         ])
     }
 
@@ -1470,20 +1520,43 @@ impl Runtime {
     /// The sorting key a sprite draws with: the nearest enabled sorting group
     /// on the sprite's own entity or an ancestor overrides the sprite's own
     /// layer and order.
-    fn effective_sprite_sorting(&self, entity: EntityId, layer: i32, order: i32) -> (i32, i32) {
+    fn effective_sprite_sorting(
+        &self,
+        entity: EntityId,
+        layer: i32,
+        order: i32,
+    ) -> EffectiveSorting {
+        let Some(group) = self.nearest_sorting_group(entity) else {
+            return EffectiveSorting {
+                layer,
+                order,
+                group: None,
+            };
+        };
+        let state = &self.render.sorting_groups[&group];
+        EffectiveSorting {
+            layer: state.sorting_layer,
+            order: state.sorting_order,
+            group: Some(group),
+        }
+    }
+
+    /// The nearest enabled sorting group on the sprite's own entity or on one
+    /// of its ancestors.
+    fn nearest_sorting_group(&self, entity: EntityId) -> Option<EntityId> {
         if self.render.sorting_groups.is_empty() {
-            return (layer, order);
+            return None;
         }
         let mut current = Some(entity);
         while let Some(id) = current {
             if let Some(group) = self.render.sorting_groups.get(&id)
                 && group.enabled
             {
-                return (group.sorting_layer, group.sorting_order);
+                return Some(id);
             }
             current = self.scenes.iter().find_map(|scene| scene.graph.parent(id));
         }
-        (layer, order)
+        None
     }
 
     pub fn set_runtime_sprite_draw_mode(&mut self, entity: EntityId, mode: SpriteDrawMode) -> bool {

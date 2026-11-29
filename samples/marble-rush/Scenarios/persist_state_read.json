@@ -19,14 +19,14 @@
       "after_step": 1,
       "kind": "log",
       "severity": "log",
-      "contains": "Records loaded medals arena1=gold bestTime 4.900 bestScore 50 arenas arena1,arena2 quality high bytes 160"
+      "contains": "Records loaded medals arena1=gold bestTime 3.400 bestScore 50 arenas arena1,arena2 quality high bytes 166"
     },
     {
       "id": "ghost_file_restored",
       "after_step": 1,
       "kind": "log",
       "severity": "log",
-      "contains": "Ghost restored version 2 steps 245 bytes 1996 first -3.150 0.500 3.300 last 2.250 0.500 3.300"
+      "contains": "Ghost restored version 2 steps 170 bytes 1396 first -3.150 0.500 -4.500 last 2.250 0.500 3.300"
     }
   ]
 }

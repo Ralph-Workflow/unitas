@@ -90,6 +90,51 @@ fn physics2d_raycast_answers_the_running_world() -> TestResult {
 }
 
 #[test]
+fn physics2d_raycast_accepts_the_editor_sentinel_layer_mask() -> TestResult {
+    // The editor's physics2d.raycast forwards Unity's DefaultRaycastLayers
+    // sentinel (-1, all layers) when the caller omits layer_mask; the tool
+    // must treat it as "no filter", not reject it.
+    let mut session = session()?;
+    dispatch(&mut session, r#"{"cmd":"play"}"#)?;
+    dispatch(&mut session, r#"{"cmd":"step","frames":2}"#)?;
+    let payload = dispatch(
+        &mut session,
+        r#"{"cmd":"tool_invoke","name":"physics2d.raycast","arguments":{"origin":[0.0,3.0],"direction":[0.0,-1.0],"max_distance":20.0,"layer_mask":-1}}"#,
+    )?;
+    assert_eq!(
+        payload["ok"],
+        Value::Bool(true),
+        "sentinel layer_mask rejected: {payload}"
+    );
+    assert!(
+        payload["result"]["hits"].is_array(),
+        "sentinel layer_mask returned no hits array: {payload}"
+    );
+    Ok(())
+}
+
+#[test]
+fn physics_raycast_accepts_the_editor_sentinel_layer_mask() -> TestResult {
+    let mut session = session()?;
+    dispatch(&mut session, r#"{"cmd":"play"}"#)?;
+    dispatch(&mut session, r#"{"cmd":"step","frames":2}"#)?;
+    let payload = dispatch(
+        &mut session,
+        r#"{"cmd":"tool_invoke","name":"physics.raycast","arguments":{"origin":[0.0,10.0,0.0],"direction":[0.0,-1.0,0.0],"max_distance":100.0,"layer_mask":-1}}"#,
+    )?;
+    assert_eq!(
+        payload["ok"],
+        Value::Bool(true),
+        "sentinel layer_mask rejected: {payload}"
+    );
+    assert!(
+        payload["result"]["hits"].is_array(),
+        "sentinel layer_mask returned no hits array: {payload}"
+    );
+    Ok(())
+}
+
+#[test]
 fn physics2d_world_state_reports_the_2d_world() -> TestResult {
     let mut session = session()?;
     dispatch(&mut session, r#"{"cmd":"play"}"#)?;

@@ -125,8 +125,8 @@ fn physics_lab_positional_source_pans_and_attenuates_through_the_mix_abi()
         for frame in 0..FRAMES {
             let l = f32::from_le_bytes(bytes[frame * 8..frame * 8 + 4].try_into()?);
             let r = f32::from_le_bytes(bytes[frame * 8 + 4..frame * 8 + 8].try_into()?);
-            left += (l as f64) * (l as f64);
-            right += (r as f64) * (r as f64);
+            left += l as f64 * l as f64;
+            right += r as f64 * r as f64;
         }
         Ok((left, right))
     };

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace UnityEngine.Rendering
 {
@@ -39,6 +40,21 @@ namespace UnityEngine.Rendering
         private static ISortingGroupProvider? s_provider;
         private static Func<ISortingGroupProvider?>? s_defaultProviderFactory;
 
+        // The project's sorting layer table, name to unique id. The runtime
+        // exposes no project-settings table, so the bridge publishes it here;
+        // the built-in table holds the default layer only.
+        private static readonly Dictionary<string, int> s_sortingLayerIds =
+            new Dictionary<string, int>(StringComparer.Ordinal);
+
+        private string _sortingLayerName = "Default";
+        private int _sortingLayerId;
+        private int _sortingOrder;
+
+        static SortingGroup()
+        {
+            s_sortingLayerIds["Default"] = 0;
+        }
+
         /// <summary>The native sorting group the managed component reads and writes. Assigning takes precedence over the registered factory.</summary>
         public static ISortingGroupProvider? Provider
         {
@@ -55,18 +71,52 @@ namespace UnityEngine.Rendering
             s_defaultProviderFactory = factory;
         }
 
-        private string _sortingLayerName = "Default";
-        private int _sortingLayerId;
-        private int _sortingOrder;
+        /// <summary>
+        /// Publishes a sorting layer name and its id into the bridge's layer
+        /// table. The table starts with the default layer, "Default" -> 0.
+        /// </summary>
+        public static void RegisterSortingLayer(string name, int id)
+        {
+            if (string.IsNullOrEmpty(name))
+            {
+                return;
+            }
+
+            lock (s_sortingLayerIds)
+            {
+                s_sortingLayerIds[name] = id;
+            }
+        }
+
+        /// <summary>Resolves a sorting layer name to its id. False when the name is not in the table.</summary>
+        public static bool TryResolveSortingLayerId(string name, out int id)
+        {
+            lock (s_sortingLayerIds)
+            {
+                return s_sortingLayerIds.TryGetValue(name, out id);
+            }
+        }
 
         /// <summary>
-        /// The name of the sorting layer the group draws in. The name is kept
-        /// for script compatibility; the sort itself keys off sortingLayerID.
+        /// The name of the sorting layer the group draws in. Setting the name
+        /// resolves it through the bridge's layer table and pushes the
+        /// resolved id; a name the table does not hold keeps the current id.
         /// </summary>
         public string sortingLayerName
         {
             get => _sortingLayerName;
-            set => _sortingLayerName = value ?? string.Empty;
+            set
+            {
+                string name = value ?? string.Empty;
+                _sortingLayerName = name;
+                if (!TryResolveSortingLayerId(name, out int id))
+                {
+                    return;
+                }
+
+                _sortingLayerId = id;
+                Push();
+            }
         }
 
         /// <summary>The sorting layer the group draws the renderers under it in.</summary>
@@ -99,6 +149,7 @@ namespace UnityEngine.Rendering
         public override void OnEnable()
         {
             base.OnEnable();
+
             Push();
         }
 
@@ -111,16 +162,22 @@ namespace UnityEngine.Rendering
 
         public override void OnDestroy()
         {
-            // Destruction marks the owner destroyed before this runs, so the
-            // entity is read through the component before any teardown, and
-            // the native group is cleared before the script message dispatch.
+            // Destruction marks the owner destroyed before this runs, and Unity's
+            // null comparison reports a destroyed object as null, so the owner is
+            // tested by reference to keep its entity id reachable for the clear.
             GameObject? owner = OwnerOrNull;
-            System.Console.WriteLine("SGDIAG OnDestroy id=" + GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) + " owner=" + (owner != null ? owner.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) : "null") + " destroyedFlag=" + IsDestroyed + " unassigned=" + IsUnassignedReference + " stack=" + new System.Diagnostics.StackTrace(1, true).ToString().Replace("\n", " | ", System.StringComparison.Ordinal));
-            ulong entity = owner != null && Provider != null ? owner.NativeEntityId : 0;
-            if (entity != 0)
+            ISortingGroupProvider? provider = Provider;
+            ulong entity = 0UL;
+            if (!ReferenceEquals(owner, null) && provider != null)
             {
-                Provider?.TryClearSortingGroup(entity);
+                entity = owner!.NativeEntityId;
             }
+
+            if (entity != 0UL)
+            {
+                provider?.TryClearSortingGroup(entity);
+            }
+
             base.OnDestroy();
         }
 
@@ -128,8 +185,9 @@ namespace UnityEngine.Rendering
         {
             if (TryNativeEntity(out ulong entity))
             {
-                System.Console.WriteLine("SGDIAG Push id=" + GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) + " owner=" + gameObject.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture));
-                Provider?.TrySetSortingGroup(entity, _sortingLayerId, _sortingOrder, enabled);
+                // The native group follows the effective active state, so a
+                // disabled component or an inactive GameObject clears it.
+                Provider?.TrySetSortingGroup(entity, _sortingLayerId, _sortingOrder, isActiveAndEnabled);
             }
         }
 

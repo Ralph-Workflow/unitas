@@ -186,9 +186,12 @@ namespace Unitas.Bridge
                     return false;
                 }
 
-                float[] values = new float[3];
-                System.Runtime.InteropServices.Marshal.Copy(buffer, values, 0, 3);
-                state = new UnityEngine.Rendering.SortingGroupState((int)values[0], (int)values[1], values[2] != 0.0f);
+                // The native state is three little-endian int32 values:
+                // sorting layer id, sorting order, enabled.
+                state = new UnityEngine.Rendering.SortingGroupState(
+                    Marshal.ReadInt32(buffer, 0),
+                    Marshal.ReadInt32(buffer, 4),
+                    Marshal.ReadInt32(buffer, 8) != 0);
                 return true;
             }
         }

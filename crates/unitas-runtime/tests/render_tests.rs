@@ -539,7 +539,7 @@ fn camera_blob_bytes() -> Vec<u8> {
 
 fn bmp_pixel(bytes: &[u8], x: u32, y_top_down: u32) -> [u8; 3] {
     let row = FRAME_SIZE - 1 - y_top_down;
-    let offset = 54 + (row as usize) * (FRAME_SIZE as usize * 3) + (x as usize) * 3;
+    let offset = 54 + row as usize * (FRAME_SIZE as usize * 3) + x as usize * 3;
     [bytes[offset + 2], bytes[offset + 1], bytes[offset]]
 }
 

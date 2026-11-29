@@ -117,9 +117,13 @@ fn optional_integer(
 ) -> Result<u32, ToolError> {
     match object.get(key) {
         None | Some(Value::Null) => Ok(default),
-        Some(value) => value.as_u64().map(|number| number as u32).ok_or_else(|| {
-            ToolError::InvalidArgument(format!("{key} must be a non-negative integer"))
-        }),
+        // A layer mask is Unity's 32-bit bitmask: -1 (all layers) must parse
+        // to u32::MAX, matching the editor tool's forwarded sentinel.
+        Some(value) => i32::try_from(value.as_i64().ok_or_else(|| {
+            ToolError::InvalidArgument(format!("{key} must be an integer layer mask"))
+        })?)
+        .map(|mask| mask as u32)
+        .map_err(|_| ToolError::InvalidArgument(format!("{key} must be an integer layer mask"))),
     }
 }
 

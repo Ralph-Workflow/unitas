@@ -7,7 +7,7 @@ use unitas_render::image::Image;
 use unitas_render::math::{Mat4, Vec3, Vec4};
 use unitas_render::mesh::{cube, uv_sphere, Mesh, MeshAttributes};
 use unitas_render::model::{DirectionalLight, Material, MeshInstance};
-use unitas_render::sprite::{sort_sprites, Sprite};
+use unitas_render::sprite::{sort_sprites, Sprite, SpriteDraw};
 
 pub(crate) fn shared_renderer() -> Result<MutexGuard<'static, Renderer>, String> {
     static RENDERER: OnceLock<Result<Mutex<Renderer>, String>> = OnceLock::new();
@@ -666,23 +666,31 @@ fn overlapping_sprites() -> Vec<Sprite> {
     front_tex.set_pixel(1, 0, [0, 255, 0]);
 
     let mut sprites = vec![
-        Sprite {
-            texture: Arc::new(front_tex),
-            model: scaled_translated_model(2.0, Vec3::new(0.0, 0.0, 0.0)),
-            color: [1.0, 1.0, 1.0, 1.0],
-            sorting_layer: 1,
-            sorting_order: 5,
+        SpriteDraw {
+            sprite: Sprite {
+                texture: Arc::new(front_tex),
+                model: scaled_translated_model(2.0, Vec3::new(0.0, 0.0, 0.0)),
+                color: [1.0, 1.0, 1.0, 1.0],
+                sorting_layer: 1,
+                sorting_order: 5,
+            },
+            group: 0,
+            child: 0,
         },
-        Sprite {
-            texture: Arc::new(back_tex),
-            model: scaled_translated_model(3.5, Vec3::new(0.0, 0.0, 0.0)),
-            color: [1.0, 1.0, 1.0, 1.0],
-            sorting_layer: 0,
-            sorting_order: 10,
+        SpriteDraw {
+            sprite: Sprite {
+                texture: Arc::new(back_tex),
+                model: scaled_translated_model(3.5, Vec3::new(0.0, 0.0, 0.0)),
+                color: [1.0, 1.0, 1.0, 1.0],
+                sorting_layer: 0,
+                sorting_order: 10,
+            },
+            group: 0,
+            child: 0,
         },
     ];
     sort_sprites(&mut sprites);
-    sprites
+    sprites.into_iter().map(|draw| draw.sprite).collect()
 }
 
 #[test]

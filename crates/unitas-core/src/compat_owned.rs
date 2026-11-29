@@ -2094,7 +2094,7 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                     "crates/unitas-asset/tests/asset_import/database_tests.rs::prj002_prj004_outcome17_json_and_bytes_import_as_text_asset_and_avatar_mask_audio_mixer_and_sprite_atlas_v2_are_identified_by_family",
                     "crates/unitas-animation/tests/animation/clip_tests.rs::clip_object_reference_curve_steps_like_a_float_curve_across_the_loop_boundary",
                     "crates/unitas-animation/tests/animation/clip_tests.rs::clip_object_reference_curve_is_sampled_for_every_binding_in_the_clip",
-                    "crates/unitas-animation/tests/animation/wire_tests.rs::wire_v2_round_trips_an_object_reference_curve",
+                    "crates/unitas-animation/tests/animation/wire_tests.rs::wire_v3_round_trips_an_object_reference_curve",
                 ],
                 missing: None,
             },

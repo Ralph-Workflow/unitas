@@ -109,7 +109,7 @@ MonoBehaviour:
 ";
 
 fn write_test_tga(path: &Path, width: u16, height: u16, rgb: [u8; 3]) -> std::io::Result<()> {
-    let mut bytes = vec![0u8; 18 + (width as usize) * (height as usize) * 3];
+    let mut bytes = vec![0u8; 18 + width as usize * height as usize * 3];
     bytes[2] = 2;
     bytes[12..14].copy_from_slice(&width.to_le_bytes());
     bytes[14..16].copy_from_slice(&height.to_le_bytes());

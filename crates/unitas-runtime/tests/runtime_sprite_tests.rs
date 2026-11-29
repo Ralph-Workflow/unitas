@@ -108,7 +108,7 @@ SpriteRenderer:
 ";
 
 fn write_test_tga(path: &Path, width: u16, height: u16, rgb: [u8; 3]) -> std::io::Result<()> {
-    let mut bytes = vec![0u8; 18 + (width as usize) * (height as usize) * 3];
+    let mut bytes = vec![0u8; 18 + width as usize * height as usize * 3];
     bytes[2] = 2;
     bytes[12..14].copy_from_slice(&width.to_le_bytes());
     bytes[14..16].copy_from_slice(&height.to_le_bytes());
@@ -144,7 +144,7 @@ fn write_sliced_scene(dir: &Path, texture: &Path, border: [f32; 4]) -> std::io::
 }
 
 fn write_regioned_tga(path: &Path, size: u16, border: u16) -> std::io::Result<()> {
-    let mut bytes = vec![0u8; 18 + (size as usize) * (size as usize) * 3];
+    let mut bytes = vec![0u8; 18 + size as usize * size as usize * 3];
     bytes[2] = 2;
     bytes[12..14].copy_from_slice(&size.to_le_bytes());
     bytes[14..16].copy_from_slice(&size.to_le_bytes());
@@ -159,7 +159,7 @@ fn write_regioned_tga(path: &Path, size: u16, border: u16) -> std::io::Result<()
                 (true, false) | (false, true) => [0, 255, 0],
                 (false, false) => [0, 0, 255],
             };
-            let offset = 18 + ((row as usize) * (size as usize) + (column as usize)) * 3;
+            let offset = 18 + (row as usize * size as usize + column as usize) * 3;
             bytes[offset] = rgb[2];
             bytes[offset + 1] = rgb[1];
             bytes[offset + 2] = rgb[0];

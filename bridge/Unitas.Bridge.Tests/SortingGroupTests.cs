@@ -6,9 +6,9 @@ namespace Unitas.Bridge.Tests
 {
     /// <summary>
     /// Managed-side SortingGroup behavior: factory-based provider resolution,
-    /// field round trips with and without a provider, and lifecycle clearing.
-    /// The native sort behavior itself is proven by the runtime's
-    /// runtime_sorting_group_tests.
+    /// field round trips with and without a provider, layer name resolution,
+    /// and lifecycle clearing. The native sort behavior itself is proven by the
+    /// runtime's runtime_sorting_group_tests.
     /// </summary>
     public static class SortingGroupTests
     {
@@ -17,6 +17,7 @@ namespace Unitas.Bridge.Tests
             TestProviderResolutionOrder();
             TestFieldRoundTripWithoutProvider();
             TestLifecycleWithRecordingProvider();
+            TestNativeSortingGroupState();
         }
 
         private static void TestProviderResolutionOrder()
@@ -126,6 +127,77 @@ namespace Unitas.Bridge.Tests
             {
                 SortingGroup.Provider = savedProvider;
             }
+        }
+
+        /// <summary>
+        /// Drives the bridge's native sorting group provider: the layer name
+        /// resolves to the published id, the id survives the round trip as an
+        /// integer, the group follows the GameObject's active state, and the
+        /// destroy path clears the native group.
+        /// </summary>
+        private static void TestNativeSortingGroupState()
+        {
+            ISortingGroupProvider? savedProvider = SortingGroup.Provider;
+            SortingGroup.Provider = null;
+            try
+            {
+                using (BridgeHost host = new BridgeHost())
+                {
+                    GameObject owner = new GameObject("SortingGroupNative");
+                    SortingGroup group = owner.AddComponent<SortingGroup>();
+                    ulong entity = owner.NativeEntityId;
+                    Check.That("SortingGroup native test owns a native entity", entity != 0UL);
+
+                    SortingGroup.RegisterSortingLayer("BridgeCharacters", 7);
+                    group.sortingLayerName = "BridgeCharacters";
+                    Check.Equal(
+                        "SortingGroup resolves a named sorting layer to its published id",
+                        7,
+                        group.sortingLayerID);
+                    Check.That(
+                        "SortingGroup pushes the resolved sorting layer id to the native group",
+                        TryReadNativeState(entity, out SortingGroupState named)
+                            && named.SortingLayerId == 7);
+
+                    group.sortingLayerID = 100000000;
+                    Check.Equal(
+                        "SortingGroup round-trips a large sorting layer id exactly",
+                        100000000,
+                        group.sortingLayerID);
+                    Check.That(
+                        "SortingGroup round-trips a large sorting layer id natively",
+                        TryReadNativeState(entity, out SortingGroupState large)
+                            && large.SortingLayerId == 100000000);
+
+                    owner.SetActive(false);
+                    Check.That(
+                        "Disabling the GameObject clears the sorting group's active state natively",
+                        TryReadNativeState(entity, out SortingGroupState disabled)
+                            && !disabled.Enabled);
+
+                    UnityEngine.Object.Destroy(owner);
+                    host.Tick(0.02);
+                    Check.That(
+                        "Destroying the GameObject clears the native sorting group",
+                        !TryReadNativeState(entity, out _));
+                }
+            }
+            finally
+            {
+                SortingGroup.Provider = savedProvider;
+            }
+        }
+
+        private static bool TryReadNativeState(ulong entity, out SortingGroupState state)
+        {
+            ISortingGroupProvider? provider = SortingGroup.Provider;
+            if (provider == null)
+            {
+                state = new SortingGroupState(0, 0, false);
+                return false;
+            }
+
+            return provider.TryGetSortingGroupState(entity, out state);
         }
 
         private sealed class RecordingProvider : ISortingGroupProvider

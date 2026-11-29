@@ -14,9 +14,46 @@ pub struct Sprite {
     pub sorting_order: i32,
 }
 
-impl Sprite {
-    pub fn sort_key(&self) -> (i32, i32) {
-        (self.sorting_layer, self.sorting_order)
+/// The order a sprite draws in.
+///
+/// The sorting layer and the sorting order come first. The identity of the
+/// nearest ancestor sorting group and the place of the sprite among the
+/// children of that group follow, so the sprites under one group draw as
+/// one contiguous block and keep their scene order among themselves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SpriteSortKey {
+    /// The sorting layer the sprite draws in.
+    pub sorting_layer: i32,
+    /// The sorting order inside the layer.
+    pub sorting_order: i32,
+    /// The identity of the nearest ancestor sorting group. Zero means the
+    /// sprite draws outside every group.
+    pub group: u64,
+    /// The place of the sprite among the children of its group.
+    pub child: u32,
+}
+
+/// A sprite queued for drawing with the sorting group it draws under.
+#[derive(Debug, Clone)]
+pub struct SpriteDraw {
+    /// The sprite to draw.
+    pub sprite: Sprite,
+    /// The identity of the nearest ancestor sorting group. Zero means the
+    /// sprite draws outside every group.
+    pub group: u64,
+    /// The place of the sprite among the children of its group.
+    pub child: u32,
+}
+
+impl SpriteDraw {
+    /// The order the sprite draws in.
+    pub fn sort_key(&self) -> SpriteSortKey {
+        SpriteSortKey {
+            sorting_layer: self.sprite.sorting_layer,
+            sorting_order: self.sprite.sorting_order,
+            group: self.group,
+            child: self.child,
+        }
     }
 }
 
@@ -35,8 +72,14 @@ pub fn sprite_quad() -> (Mesh, MeshAttributes) {
     (mesh, attributes)
 }
 
-pub fn sort_sprites(sprites: &mut [Sprite]) {
-    sprites.sort_by_key(Sprite::sort_key);
+/// Sorts the queued sprites into the order they render in.
+///
+/// The sprites under one sorting group draw as one contiguous block, and the
+/// children of a group keep the order they were queued in. Sprites outside
+/// every group keep the order they were queued in and draw before the
+/// grouped sprites that share their layer and order.
+pub fn sort_sprites(draws: &mut [SpriteDraw]) {
+    draws.sort_by_key(SpriteDraw::sort_key);
 }
 
 pub fn texture_runs(sprites: &[Sprite]) -> Vec<Range<usize>> {
@@ -208,12 +251,16 @@ mod tests {
     #[test]
     fn sort_sprites_orders_by_layer_then_order_and_preserves_tie_order() {
         let texture = Arc::new(Image::new(1, 1));
-        let make = |layer: i32, order: i32, tag: f32| Sprite {
-            texture: Arc::clone(&texture),
-            model: Mat4::identity(),
-            color: [tag, 0.0, 0.0, 1.0],
-            sorting_layer: layer,
-            sorting_order: order,
+        let make = |layer: i32, order: i32, tag: f32| SpriteDraw {
+            sprite: Sprite {
+                texture: Arc::clone(&texture),
+                model: Mat4::identity(),
+                color: [tag, 0.0, 0.0, 1.0],
+                sorting_layer: layer,
+                sorting_order: order,
+            },
+            group: 0,
+            child: 0,
         };
         let mut sprites = vec![
             make(2, 0, 1.0),
@@ -225,7 +272,13 @@ mod tests {
         sort_sprites(&mut sprites);
         let ordered: Vec<(i32, i32, f32)> = sprites
             .iter()
-            .map(|sprite| (sprite.sorting_layer, sprite.sorting_order, sprite.color[0]))
+            .map(|draw| {
+                (
+                    draw.sprite.sorting_layer,
+                    draw.sprite.sorting_order,
+                    draw.sprite.color[0],
+                )
+            })
             .collect();
         assert_eq!(
             ordered,
@@ -236,6 +289,36 @@ mod tests {
                 (1, 5, 4.0),
                 (2, 0, 1.0),
             ]
+        );
+    }
+
+    #[test]
+    fn sort_sprites_keeps_the_sprites_of_a_group_in_one_block() {
+        let texture = Arc::new(Image::new(1, 1));
+        let make = |group: u64, child: u32, tag: f32| SpriteDraw {
+            sprite: Sprite {
+                texture: Arc::clone(&texture),
+                model: Mat4::identity(),
+                color: [tag, 0.0, 0.0, 1.0],
+                sorting_layer: 5,
+                sorting_order: 10,
+            },
+            group,
+            child,
+        };
+        let mut sprites = vec![
+            make(1, 0, 1.0),
+            make(0, 0, 2.0),
+            make(1, 1, 3.0),
+            make(2, 0, 4.0),
+            make(0, 0, 5.0),
+        ];
+        sort_sprites(&mut sprites);
+        let ordered: Vec<f32> = sprites.iter().map(|draw| draw.sprite.color[0]).collect();
+        assert_eq!(
+            ordered,
+            vec![2.0, 5.0, 1.0, 3.0, 4.0],
+            "the grouped sprites draw as one block and the loose sprites keep their order"
         );
     }
 

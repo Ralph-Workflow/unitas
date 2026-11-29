@@ -375,12 +375,7 @@ fn transition_emits_exit_then_enter_state_events_in_order() -> Result<(), Box<dy
     let go = b"go";
     let address = write_bytes(handle, go)?;
     assert_eq!(
-        unitas_runtime_animator_set_trigger(
-            handle,
-            entity,
-            address as u64 as usize,
-            go.len() as u64
-        ),
+        unitas_runtime_animator_set_trigger(handle, entity, address as usize, go.len() as u64),
         0
     );
     tick(handle, 0.4)?;
