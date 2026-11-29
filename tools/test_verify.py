@@ -123,6 +123,21 @@ def test_rust_test_binaries_of_one_package_are_not_serialized(tmp_path: Path) ->
     assert observed.index("E") >= SERIALIZED_EARLIEST_END_INDEX
 
 
+def test_hung_rust_test_binary_is_terminated_and_fails_the_gate(tmp_path: Path) -> None:
+    package = tmp_path / "package"
+    package.mkdir()
+    script = tmp_path / "hung_test.sh"
+    script.write_text("#!/bin/sh\nsleep 600\n", encoding="utf-8")
+    script.chmod(0o755)
+    with mock.patch.object(verify, "RUST_TEST_BINARY_TIMEOUT_SECONDS", 1):
+        results = verify.run_test_binaries([("hung", str(script), str(package))])
+    name, code, _elapsed, output = results[0]
+    assert name == "hung"
+    assert code == verify.RUST_TEST_BINARY_TIMEOUT_EXIT_CODE
+    assert "runner limit" in output
+    assert "testing-policy.md rule 8" in output
+
+
 def test_placeholder_tokens_are_detected() -> None:
     corpus = {"testing-policy.md": "RALPH-FACT: test_command: REPLACE-ME"}
     findings = verify.check_placeholders(corpus)

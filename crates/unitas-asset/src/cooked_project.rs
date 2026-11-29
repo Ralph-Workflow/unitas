@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::project_settings::{
     parse_dynamics_manager, parse_graphics_settings, parse_input_manager, parse_physics2d_settings,
     parse_physics_manager, parse_player_settings, parse_quality_settings, parse_time_manager,
-    GraphicsSettings, Physics2DProjectSettings, PhysicsProjectSettings,
-    ProjectIdentity, QualityLevel, QualitySettings,
+    GraphicsSettings, Physics2DProjectSettings, PhysicsProjectSettings, ProjectIdentity,
+    QualityLevel, QualitySettings,
 };
 use crate::urp_pipeline::{import_render_pipeline_asset, PipelineAssetKind};
 
@@ -95,8 +95,7 @@ pub struct CookedQualityLevel {
     pub custom_render_pipeline_guid: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[derive(Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct CookedQualitySettings {
     pub current_quality: usize,
     pub levels: Vec<CookedQualityLevel>,
@@ -153,7 +152,11 @@ fn settings_dir_of(scene_path: &Path) -> Option<std::path::PathBuf> {
 fn assets_index_root(project_root: Option<&Path>) -> Option<std::path::PathBuf> {
     let root = project_root?;
     let assets = root.join("Assets");
-    Some(if assets.is_dir() { assets } else { root.to_path_buf() })
+    Some(if assets.is_dir() {
+        assets
+    } else {
+        root.to_path_buf()
+    })
 }
 
 fn project_root_of(scene_path: &Path) -> Option<std::path::PathBuf> {
@@ -292,10 +295,15 @@ fn resolve_pipeline_assets(
     let mut imported = Vec::new();
     while let Some(guid) = queue.pop() {
         let trimmed = guid.trim().to_string();
-        if imported.iter().any(|asset: &CookedPipelineAsset| asset.guid == trimmed) {
+        if imported
+            .iter()
+            .any(|asset: &CookedPipelineAsset| asset.guid == trimmed)
+        {
             continue;
         }
-        let Some(path) = index.get(&trimmed).or_else(|| index.get(&trimmed.to_ascii_lowercase()))
+        let Some(path) = index
+            .get(&trimmed)
+            .or_else(|| index.get(&trimmed.to_ascii_lowercase()))
         else {
             continue;
         };
@@ -387,7 +395,9 @@ fn cook_graphics(settings: GraphicsSettings) -> CookedGraphicsSettings {
     }
 }
 
-fn cook_pipeline_asset(asset: &crate::urp_pipeline::ImportedRenderPipelineAsset) -> CookedPipelineAsset {
+fn cook_pipeline_asset(
+    asset: &crate::urp_pipeline::ImportedRenderPipelineAsset,
+) -> CookedPipelineAsset {
     let kind = match &asset.kind {
         PipelineAssetKind::UrpPipelineAsset(pipeline) => CookedPipelineAssetKind::UrpPipeline {
             script_guid: pipeline.script_guid.clone(),

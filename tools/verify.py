@@ -429,6 +429,8 @@ MONOLITHIC_RUST_TEST_PATTERN = re.compile(r"cargo test --workspace")
 CARGO_TEST_TARGETS = ("--workspace", "--lib", "--tests", "--bins")
 RUST_TEST_CONCURRENCY = max(4, min(12, os.cpu_count() or 4))
 RUST_TEST_PACKAGE_CONCURRENCY = 8
+RUST_TEST_BINARY_TIMEOUT_SECONDS = 300
+RUST_TEST_BINARY_TIMEOUT_EXIT_CODE = 124
 RUST_TEST_HEAVIEST_PACKAGE_BINARIES = 5
 RUST_TEST_HEAVY_PACKAGES = ("unitas-build", "unitas-editor-abi", "unitas-runtime", "unitas-render")
 LANE_LIMIT_FACTS = (
@@ -2867,12 +2869,28 @@ def run_one_test_binary(
     name, executable, package_dir, package_slot = item
     with package_slot:
         started = time.monotonic()
-        completed = subprocess.run(
-            [executable], cwd=package_dir, check=False, capture_output=True, text=True
+        process = subprocess.Popen(
+            [executable],
+            cwd=package_dir,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
         )
+        try:
+            raw = process.communicate(timeout=RUST_TEST_BINARY_TIMEOUT_SECONDS)[0]
+            code = process.returncode or 0
+            output = (raw or b"").decode("utf-8", errors="replace")
+        except subprocess.TimeoutExpired as expired:
+            kill_timed_gate_group(process)
+            raw = expired.output
+            code = RUST_TEST_BINARY_TIMEOUT_EXIT_CODE
+            output = (raw or b"").decode("utf-8", errors="replace") + (
+                f"rust test binary {name} exceeded the {RUST_TEST_BINARY_TIMEOUT_SECONDS:g}s "
+                "runner limit; a hung or crash-looping test is a defect to repair, never a "
+                "budget to raise (docs/ralph-workflow-policy/testing-policy.md rule 8)\n"
+            )
     elapsed = time.monotonic() - started
-    output = (completed.stdout or "") + (completed.stderr or "")
-    return name, completed.returncode, elapsed, output
+    return name, code, elapsed, output
 
 
 def order_test_binaries(

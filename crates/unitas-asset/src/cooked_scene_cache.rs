@@ -146,11 +146,9 @@ impl CookedSceneCache {
             format_version: CACHE_FORMAT_VERSION,
             entries: self.entries.clone(),
         };
-        let text = serde_json::to_string_pretty(&file).map_err(|error| {
-            CookedSceneCacheError {
-                path: self.file_path(),
-                message: error.to_string(),
-            }
+        let text = serde_json::to_string_pretty(&file).map_err(|error| CookedSceneCacheError {
+            path: self.file_path(),
+            message: error.to_string(),
         })?;
         write_atomic(&self.file_path(), text.as_bytes())
     }
@@ -182,10 +180,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), CookedSceneCacheError> 
             });
         }
     }
-    let temp = path.with_extension(format!(
-        "{TEMP_SUFFIX}-{}",
-        std::process::id()
-    ));
+    let temp = path.with_extension(format!("{TEMP_SUFFIX}-{}", std::process::id()));
     fs::write(&temp, bytes).map_err(|error| CookedSceneCacheError {
         path: path.to_path_buf(),
         message: error.to_string(),
@@ -244,12 +239,9 @@ mod tests {
     }
 
     #[test]
-    fn cache_round_trips_a_payload_and_detects_change()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let directory = std::env::temp_dir().join(format!(
-            "unitas_cooked_scene_cache_{}",
-            std::process::id()
-        ));
+    fn cache_round_trips_a_payload_and_detects_change() -> Result<(), Box<dyn std::error::Error>> {
+        let directory =
+            std::env::temp_dir().join(format!("unitas_cooked_scene_cache_{}", std::process::id()));
         let _ = fs::remove_dir_all(&directory);
         let mut cache = CookedSceneCache::open(&directory);
         assert!(cache.is_empty());

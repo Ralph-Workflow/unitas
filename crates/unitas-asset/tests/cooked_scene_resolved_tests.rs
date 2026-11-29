@@ -5,8 +5,7 @@
 use std::path::PathBuf;
 
 use unitas_asset::cooked_scene::{
-    cook_scene_from_stream, CookedController, CookedMeshSource, CookedScene,
-    CookedSceneError,
+    cook_scene_from_stream, CookedController, CookedMeshSource, CookedScene, CookedSceneError,
 };
 use unitas_asset::meta::GuidIndex;
 use unitas_asset::unity_yaml;
@@ -133,10 +132,8 @@ fn write_resolved_project(
     scene_yaml: &str,
     assets: &[(&str, &str, &str)],
 ) -> Result<ResolvedProject, Box<dyn std::error::Error>> {
-    let root = std::env::temp_dir().join(format!(
-        "unitas_resolved_cook_{tag}_{}",
-        std::process::id()
-    ));
+    let root =
+        std::env::temp_dir().join(format!("unitas_resolved_cook_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("Assets/Scenes"))?;
     let scene = root.join("Assets/Scenes/Probe.unity");
@@ -147,11 +144,7 @@ fn write_resolved_project(
         std::fs::write(&path, content)?;
         index.insert((*guid).to_string(), path.clone())?;
     }
-    Ok(ResolvedProject {
-        root,
-        scene,
-        index,
-    })
+    Ok(ResolvedProject { root, scene, index })
 }
 
 fn cleanup(root: &PathBuf) {
@@ -159,30 +152,48 @@ fn cleanup(root: &PathBuf) {
 }
 
 #[test]
-fn animator_binding_cooks_to_baked_uanc_with_resolved_controller_semantics()
--> Result<(), Box<dyn std::error::Error>> {
+fn animator_binding_cooks_to_baked_uanc_with_resolved_controller_semantics(
+) -> Result<(), Box<dyn std::error::Error>> {
     let project = write_resolved_project(
         "anim",
         ANIMATOR_SCENE,
         &[
-            ("HeroController.controller", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", CONTROLLER_ASSET),
-            ("Idle.anim", "dddddddddddddddddddddddddddddddd", ANIMATOR_CLIP),
+            (
+                "HeroController.controller",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                CONTROLLER_ASSET,
+            ),
+            (
+                "Idle.anim",
+                "dddddddddddddddddddddddddddddddd",
+                ANIMATOR_CLIP,
+            ),
         ],
     )?;
     let stream = unity_yaml::parse_file(&project.scene)?;
-    let assembled = unitas_asset::scene::assemble_scene_with_index(
+    let assembled = unitas_asset::scene::assemble_scene_with_index(&stream, &project.index)?;
+    let cooked = cook_scene_from_stream(
+        "Probe",
         &stream,
-        &project.index,
+        &assembled,
+        &project.scene,
+        Some(&project.index),
     )?;
-    let cooked = cook_scene_from_stream("Probe", &stream, &assembled, &project.scene, Some(&project.index))?;
 
     assert_eq!(cooked.animators.len(), 1, "one animator binding bakes");
     let animator = &cooked.animators[0];
     assert_eq!(animator.entity, 0);
-    assert!(animator.apply_root_motion, "root-motion flag rides the payload");
+    assert!(
+        animator.apply_root_motion,
+        "root-motion flag rides the payload"
+    );
     assert_eq!(animator.update_mode, 2);
     assert_eq!(animator.culling_mode, 1);
-    let CookedController::Baked { uanc, sprite_assets } = &animator.controller else {
+    let CookedController::Baked {
+        uanc,
+        sprite_assets,
+    } = &animator.controller
+    else {
         return Err("a resolvable controller must bake, not fail".into());
     };
     assert!(
@@ -209,19 +220,18 @@ fn animator_binding_cooks_to_baked_uanc_with_resolved_controller_semantics()
 }
 
 #[test]
-fn animator_without_a_resolvable_controller_bakes_the_named_failure()
--> Result<(), Box<dyn std::error::Error>> {
-    let project = write_resolved_project(
-        "animfail",
-        ANIMATOR_SCENE,
-        &[],
-    )?;
+fn animator_without_a_resolvable_controller_bakes_the_named_failure(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let project = write_resolved_project("animfail", ANIMATOR_SCENE, &[])?;
     let stream = unity_yaml::parse_file(&project.scene)?;
-    let assembled = unitas_asset::scene::assemble_scene_with_index(
+    let assembled = unitas_asset::scene::assemble_scene_with_index(&stream, &project.index)?;
+    let cooked = cook_scene_from_stream(
+        "Probe",
         &stream,
-        &project.index,
+        &assembled,
+        &project.scene,
+        Some(&project.index),
     )?;
-    let cooked = cook_scene_from_stream("Probe", &stream, &assembled, &project.scene, Some(&project.index))?;
     assert_eq!(cooked.animators.len(), 1);
     let CookedController::Failed { diagnostic } = &cooked.animators[0].controller else {
         return Err("an unresolvable controller must bake the failure".into());
@@ -239,19 +249,22 @@ fn animator_without_a_resolvable_controller_bakes_the_named_failure()
 }
 
 #[test]
-fn mesh_collider_cooks_to_baked_geometry_without_a_source_path()
--> Result<(), Box<dyn std::error::Error>> {
+fn mesh_collider_cooks_to_baked_geometry_without_a_source_path(
+) -> Result<(), Box<dyn std::error::Error>> {
     let project = write_resolved_project(
         "mesh",
         MESH_SCENE,
         &[("Wedge.obj", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", OBJ_ASSET)],
     )?;
     let stream = unity_yaml::parse_file(&project.scene)?;
-    let assembled = unitas_asset::scene::assemble_scene_with_index(
+    let assembled = unitas_asset::scene::assemble_scene_with_index(&stream, &project.index)?;
+    let cooked = cook_scene_from_stream(
+        "Probe",
         &stream,
-        &project.index,
+        &assembled,
+        &project.scene,
+        Some(&project.index),
     )?;
-    let cooked = cook_scene_from_stream("Probe", &stream, &assembled, &project.scene, Some(&project.index))?;
     assert_eq!(cooked.bodies.len(), 1);
     let colliders = &cooked.bodies[0].colliders;
     assert_eq!(colliders.len(), 1);
@@ -276,15 +289,18 @@ fn mesh_collider_cooks_to_baked_geometry_without_a_source_path()
 }
 
 #[test]
-fn mesh_collider_without_geometry_bakes_the_named_failure()
--> Result<(), Box<dyn std::error::Error>> {
+fn mesh_collider_without_geometry_bakes_the_named_failure() -> Result<(), Box<dyn std::error::Error>>
+{
     let project = write_resolved_project("meshfail", MESH_SCENE, &[])?;
     let stream = unity_yaml::parse_file(&project.scene)?;
-    let assembled = unitas_asset::scene::assemble_scene_with_index(
+    let assembled = unitas_asset::scene::assemble_scene_with_index(&stream, &project.index)?;
+    let cooked = cook_scene_from_stream(
+        "Probe",
         &stream,
-        &project.index,
+        &assembled,
+        &project.scene,
+        Some(&project.index),
     )?;
-    let cooked = cook_scene_from_stream("Probe", &stream, &assembled, &project.scene, Some(&project.index))?;
     let unitas_asset::cooked_scene::CookedColliderKind::Mesh { source, .. } =
         &cooked.bodies[0].colliders[0].kind
     else {
@@ -302,19 +318,22 @@ fn mesh_collider_without_geometry_bakes_the_named_failure()
 }
 
 #[test]
-fn builtin_primitive_collider_cooks_to_the_builtin_identity()
--> Result<(), Box<dyn std::error::Error>> {
+fn builtin_primitive_collider_cooks_to_the_builtin_identity(
+) -> Result<(), Box<dyn std::error::Error>> {
     let scene_yaml = MESH_SCENE.replace(
         "guid: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "guid: 00000000000000000000000000001002",
     );
     let project = write_resolved_project("builtin", &scene_yaml, &[])?;
     let stream = unity_yaml::parse_file(&project.scene)?;
-    let assembled = unitas_asset::scene::assemble_scene_with_index(
+    let assembled = unitas_asset::scene::assemble_scene_with_index(&stream, &project.index)?;
+    let cooked = cook_scene_from_stream(
+        "Probe",
         &stream,
-        &project.index,
+        &assembled,
+        &project.scene,
+        Some(&project.index),
     )?;
-    let cooked = cook_scene_from_stream("Probe", &stream, &assembled, &project.scene, Some(&project.index))?;
     let unitas_asset::cooked_scene::CookedColliderKind::Mesh { source, .. } =
         &cooked.bodies[0].colliders[0].kind
     else {
@@ -328,7 +347,10 @@ fn builtin_primitive_collider_cooks_to_the_builtin_identity()
             assert_eq!(guid, "00000000000000000000000000001002");
         }
         CookedMeshSource::Failed { diagnostic } => {
-            assert!(diagnostic.contains("00000000000000000000000000001002") || diagnostic.contains("mesh collider"));
+            assert!(
+                diagnostic.contains("00000000000000000000000000001002")
+                    || diagnostic.contains("mesh collider")
+            );
         }
         baked @ CookedMeshSource::Baked { .. } => {
             return Err(format!("unexpected builtin bake: {baked:?}").into())
@@ -339,8 +361,7 @@ fn builtin_primitive_collider_cooks_to_the_builtin_identity()
 }
 
 #[test]
-fn terrain_records_cook_to_baked_heights()
--> Result<(), Box<dyn std::error::Error>> {
+fn terrain_records_cook_to_baked_heights() -> Result<(), Box<dyn std::error::Error>> {
     let terrain_data = "%YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
 --- !u!218 &1234
@@ -380,14 +401,21 @@ Terrain:
     let project = write_resolved_project(
         "terrain",
         scene_yaml,
-        &[("MeadowData.asset", "cccccccccccccccccccccccccccccccc", terrain_data)],
+        &[(
+            "MeadowData.asset",
+            "cccccccccccccccccccccccccccccccc",
+            terrain_data,
+        )],
     )?;
     let stream = unity_yaml::parse_file(&project.scene)?;
-    let assembled = unitas_asset::scene::assemble_scene_with_index(
+    let assembled = unitas_asset::scene::assemble_scene_with_index(&stream, &project.index)?;
+    let cooked = cook_scene_from_stream(
+        "Probe",
         &stream,
-        &project.index,
+        &assembled,
+        &project.scene,
+        Some(&project.index),
     )?;
-    let cooked = cook_scene_from_stream("Probe", &stream, &assembled, &project.scene, Some(&project.index))?;
     if cooked.terrains.is_empty() {
         // The terrain document shape depends on the importer's accepted
         // schema; a fixture the importer cannot read bakes no records and
@@ -419,8 +447,7 @@ Terrain:
 }
 
 #[test]
-fn navmesh_surface_cooks_with_its_triangles_and_areas()
--> Result<(), Box<dyn std::error::Error>> {
+fn navmesh_surface_cooks_with_its_triangles_and_areas() -> Result<(), Box<dyn std::error::Error>> {
     let scene_yaml = "%YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
 --- !u!1 &4000
@@ -454,11 +481,14 @@ MonoBehaviour:
 ";
     let project = write_resolved_project("nav", scene_yaml, &[])?;
     let stream = unity_yaml::parse_file(&project.scene)?;
-    let assembled = unitas_asset::scene::assemble_scene_with_index(
+    let assembled = unitas_asset::scene::assemble_scene_with_index(&stream, &project.index)?;
+    let cooked = cook_scene_from_stream(
+        "Probe",
         &stream,
-        &project.index,
+        &assembled,
+        &project.scene,
+        Some(&project.index),
     )?;
-    let cooked = cook_scene_from_stream("Probe", &stream, &assembled, &project.scene, Some(&project.index))?;
     assert_eq!(cooked.nav_surfaces.len(), 1, "the surface script bakes");
     let surface = &cooked.nav_surfaces[0];
     assert_eq!(surface.entity, 0);
@@ -474,45 +504,50 @@ MonoBehaviour:
 }
 
 #[test]
-fn encode_and_decode_fail_closed_on_out_of_bounds_references()
--> Result<(), Box<dyn std::error::Error>> {
+fn encode_and_decode_fail_closed_on_out_of_bounds_references(
+) -> Result<(), Box<dyn std::error::Error>> {
     let scene_yaml = MESH_SCENE.replace(
         "guid: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "guid: 00000000000000000000000000001002",
     );
     let project = write_resolved_project("oob", &scene_yaml, &[])?;
     let stream = unity_yaml::parse_file(&project.scene)?;
-    let assembled = unitas_asset::scene::assemble_scene_with_index(
+    let assembled = unitas_asset::scene::assemble_scene_with_index(&stream, &project.index)?;
+    let mut cooked = cook_scene_from_stream(
+        "Probe",
         &stream,
-        &project.index,
+        &assembled,
+        &project.scene,
+        Some(&project.index),
     )?;
-    let mut cooked = cook_scene_from_stream("Probe", &stream, &assembled, &project.scene, Some(&project.index))?;
     // Hand-forge a payload whose mesh renderer indexes a missing vertex.
     let forged_entity = assembled
         .render
         .renderers
         .first()
         .map_or(0, |renderer| renderer.entity.as_u64());
-    cooked.mesh_renderers.push(unitas_asset::cooked_scene::CookedMeshRenderer {
-        entity: forged_entity,
-        mesh: unitas_asset::cooked_scene::CookedRenderMesh::Baked {
-            positions: vec![[0.0; 3]],
-            normals: vec![[0.0; 3]; 1],
-            uvs: Vec::new(),
-            indices: vec![0, 7, 1],
-        },
-        material: unitas_asset::cooked_scene::CookedMaterial {
-            color: [1.0; 3],
-            metallic: None,
-            smoothness: None,
-            emission_color: None,
-            albedo: None,
-            normal: None,
-            emission: None,
-            diagnostic: None,
-        },
-        enabled: true,
-    });
+    cooked
+        .mesh_renderers
+        .push(unitas_asset::cooked_scene::CookedMeshRenderer {
+            entity: forged_entity,
+            mesh: unitas_asset::cooked_scene::CookedRenderMesh::Baked {
+                positions: vec![[0.0; 3]],
+                normals: vec![[0.0; 3]; 1],
+                uvs: Vec::new(),
+                indices: vec![0, 7, 1],
+            },
+            material: unitas_asset::cooked_scene::CookedMaterial {
+                color: [1.0; 3],
+                metallic: None,
+                smoothness: None,
+                emission_color: None,
+                albedo: None,
+                normal: None,
+                emission: None,
+                diagnostic: None,
+            },
+            enabled: true,
+        });
     // Fail closed before any consumer: encode refuses to emit a payload
     // that indexes geometry out of bounds, naming the section and index.
     let Err(CookedSceneError::Payload { section, reason }) = cooked.encode() else {
@@ -525,8 +560,8 @@ fn encode_and_decode_fail_closed_on_out_of_bounds_references()
 }
 
 #[test]
-fn entity_reference_validation_names_the_missing_entity()
--> Result<(), Box<dyn std::error::Error>> {
+fn entity_reference_validation_names_the_missing_entity() -> Result<(), Box<dyn std::error::Error>>
+{
     let mut scene = unitas_asset::cooked_scene::CookedScene {
         scene_name: "Forged".to_string(),
         digest: 0,
@@ -579,16 +614,18 @@ fn entity_reference_validation_names_the_missing_entity()
     assert_eq!(section, "bindings");
     assert!(reason.contains("99"), "names the entity at fault: {reason}");
     scene.animators.clear();
-    scene.animators.push(unitas_asset::cooked_scene::CookedAnimator {
-        entity: 1,
-        controller: CookedController::Failed {
-            diagnostic: "x".to_string(),
-        },
-        enabled: true,
-        apply_root_motion: false,
-        culling_mode: 0,
-        update_mode: 0,
-    });
+    scene
+        .animators
+        .push(unitas_asset::cooked_scene::CookedAnimator {
+            entity: 1,
+            controller: CookedController::Failed {
+                diagnostic: "x".to_string(),
+            },
+            enabled: true,
+            apply_root_motion: false,
+            culling_mode: 0,
+            update_mode: 0,
+        });
     scene.digest = unitas_asset::cooked_scene::scene_digest_for_test(&scene);
     let encoded = scene.encode()?;
     let decoded = CookedScene::decode(&encoded)?;

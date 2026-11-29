@@ -22,8 +22,8 @@ fn fixture_index() -> Option<GuidIndex> {
 }
 
 #[test]
-fn cooks_the_authored_fixture_and_round_trips_through_encode_decode()
--> Result<(), Box<dyn std::error::Error>> {
+fn cooks_the_authored_fixture_and_round_trips_through_encode_decode(
+) -> Result<(), Box<dyn std::error::Error>> {
     let scene_path = fixture_scene_path();
     let index = fixture_index();
     let cooked = cook_scene_file(&scene_path, index.as_ref())?;
@@ -52,8 +52,8 @@ fn cooks_the_authored_fixture_and_round_trips_through_encode_decode()
 }
 
 #[test]
-fn decoded_payload_names_no_runtime_required_source_path()
--> Result<(), Box<dyn std::error::Error>> {
+fn decoded_payload_names_no_runtime_required_source_path() -> Result<(), Box<dyn std::error::Error>>
+{
     let scene_path = fixture_scene_path();
     let index = fixture_index();
     let cooked = cook_scene_file(&scene_path, index.as_ref())?;
@@ -62,10 +62,8 @@ fn decoded_payload_names_no_runtime_required_source_path()
     // The decoded payload must be loadable without the source tree: every
     // runtime-required dependency is baked. Copy the authored project, cook
     // the copy, delete it, and prove the payload still decodes.
-    let moved_root = std::env::temp_dir().join(format!(
-        "unitas_cooked_scene_move_{}",
-        std::process::id()
-    ));
+    let moved_root =
+        std::env::temp_dir().join(format!("unitas_cooked_scene_move_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&moved_root);
     let source_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(FIXTURE_ROOT);
     let moved_scene = moved_root.join("Assets/Scenes/Main.unity");
@@ -86,8 +84,8 @@ fn decoded_payload_names_no_runtime_required_source_path()
 }
 
 #[test]
-fn decode_rejects_corrupt_truncated_and_unknown_version_payloads()
--> Result<(), Box<dyn std::error::Error>> {
+fn decode_rejects_corrupt_truncated_and_unknown_version_payloads(
+) -> Result<(), Box<dyn std::error::Error>> {
     let scene_path = fixture_scene_path();
     let index = fixture_index();
     let cooked = cook_scene_file(&scene_path, index.as_ref())?;
@@ -104,13 +102,15 @@ fn decode_rejects_corrupt_truncated_and_unknown_version_payloads()
 
     // Truncated body: the length guard names needed vs available.
     let truncated = &encoded[..encoded.len() / 2];
-    assert!(matches!(
-        CookedScene::decode(truncated),
-        Err(CookedSceneError::Truncated { .. })
-    ) || matches!(
-        CookedScene::decode(truncated),
-        Err(CookedSceneError::ChecksumMismatch { .. })
-    ));
+    assert!(
+        matches!(
+            CookedScene::decode(truncated),
+            Err(CookedSceneError::Truncated { .. })
+        ) || matches!(
+            CookedScene::decode(truncated),
+            Err(CookedSceneError::ChecksumMismatch { .. })
+        )
+    );
 
     // Unknown version fails closed.
     let mut wrong_version = encoded.clone();

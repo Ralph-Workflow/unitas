@@ -14,17 +14,15 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::collision::cook_collision_mesh;
+use crate::cooked_project::CookedProjectSettings;
 use crate::meta::GuidIndex;
 use crate::model::artifact::{load_or_cook_mesh, CookedMesh};
 use crate::primitive::builtin_primitive_by_identity;
-use crate::scene::AssembledScene;
 use crate::scene::AnimatorBinding;
-use crate::cooked_project::CookedProjectSettings;
+use crate::scene::AssembledScene;
 use crate::scene_terrain::TerrainBinding;
 use crate::texture::artifact::{load_or_cook_texture, CookedTexture};
-use unitas_animation::{
-    AnimationClip, AnimatorController, PropertyCurve, StateMotion,
-};
+use unitas_animation::{AnimationClip, AnimatorController, PropertyCurve, StateMotion};
 
 pub const COOKED_SCENE_MAGIC: [u8; 4] = *b"UCSN";
 pub const COOKED_SCENE_VERSION: u32 = 1;
@@ -37,12 +35,29 @@ const MAX_BLOB_BYTES: usize = 256 * 1024 * 1024;
 pub enum CookedSceneError {
     BadMagic,
     UnsupportedVersion(u32),
-    Truncated { needed: usize, available: usize },
-    TooLarge { size: usize },
-    RecordCount { section: &'static str, count: usize },
-    Payload { section: &'static str, reason: String },
-    ChecksumMismatch { expected: u64, actual: u64 },
-    Io { path: PathBuf, reason: String },
+    Truncated {
+        needed: usize,
+        available: usize,
+    },
+    TooLarge {
+        size: usize,
+    },
+    RecordCount {
+        section: &'static str,
+        count: usize,
+    },
+    Payload {
+        section: &'static str,
+        reason: String,
+    },
+    ChecksumMismatch {
+        expected: u64,
+        actual: u64,
+    },
+    Io {
+        path: PathBuf,
+        reason: String,
+    },
 }
 
 impl fmt::Display for CookedSceneError {
@@ -266,9 +281,17 @@ pub enum CookedColliderKind {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum CookedMeshSource {
-    Builtin { file_id: i64, guid: String },
-    Baked { vertices: Vec<[f64; 3]>, indices: Vec<u32> },
-    Failed { diagnostic: String },
+    Builtin {
+        file_id: i64,
+        guid: String,
+    },
+    Baked {
+        vertices: Vec<[f64; 3]>,
+        indices: Vec<u32>,
+    },
+    Failed {
+        diagnostic: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -338,12 +361,26 @@ pub struct CookedCollider2D {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum CookedColliderShape2D {
-    Box { size: [f32; 2] },
-    Circle { radius: f32 },
-    Capsule { size: [f32; 2], direction: u32 },
-    Polygon { vertices: Vec<[f32; 2]> },
-    Edge { points: Vec<[f32; 2]> },
-    Composite { geometry_type: u32, generation_type: u32 },
+    Box {
+        size: [f32; 2],
+    },
+    Circle {
+        radius: f32,
+    },
+    Capsule {
+        size: [f32; 2],
+        direction: u32,
+    },
+    Polygon {
+        vertices: Vec<[f32; 2]>,
+    },
+    Edge {
+        points: Vec<[f32; 2]>,
+    },
+    Composite {
+        geometry_type: u32,
+        generation_type: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -467,14 +504,18 @@ pub struct CookedMeshRenderer {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum CookedRenderMesh {
-    Builtin { primitive: u8 },
+    Builtin {
+        primitive: u8,
+    },
     Baked {
         positions: Vec<[f32; 3]>,
         normals: Vec<[f32; 3]>,
         uvs: Vec<[f32; 2]>,
         indices: Vec<u32>,
     },
-    Failed { diagnostic: String },
+    Failed {
+        diagnostic: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -590,7 +631,9 @@ pub enum CookedController {
         /// object-reference curves may switch to mid-play.
         sprite_assets: Vec<CookedSpriteAsset>,
     },
-    Failed { diagnostic: String },
+    Failed {
+        diagnostic: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -870,61 +913,59 @@ impl CookedScene {
                 available: bytes.len(),
             });
         }
-        let mut reader = Reader {
-            bytes,
-            cursor: 0,
-        };
-        let magic: [u8; 4] = reader.take(4)?.try_into().map_err(|_| CookedSceneError::BadMagic)?;
+        let mut reader = Reader { bytes, cursor: 0 };
+        let magic: [u8; 4] = reader
+            .take(4)?
+            .try_into()
+            .map_err(|_| CookedSceneError::BadMagic)?;
         if magic != COOKED_SCENE_MAGIC {
             return Err(CookedSceneError::BadMagic);
         }
         let version = u32::from_le_bytes(
-            reader.take(4)?
+            reader
+                .take(4)?
                 .try_into()
                 .map_err(|_| CookedSceneError::UnsupportedVersion(0))?,
         );
         if version != COOKED_SCENE_VERSION {
             return Err(CookedSceneError::UnsupportedVersion(version));
         }
-        let payload_len = u64::from_le_bytes(
-            reader.take(8)?
-                .try_into()
-                .map_err(|_| CookedSceneError::Truncated {
-                    needed: 8,
-                    available: 0,
-                })?,
-        ) as usize;
+        let payload_len = u64::from_le_bytes(reader.take(8)?.try_into().map_err(|_| {
+            CookedSceneError::Truncated {
+                needed: 8,
+                available: 0,
+            }
+        })?) as usize;
         if payload_len > bytes.len() - reader.cursor - 32 {
             return Err(CookedSceneError::Truncated {
                 needed: payload_len,
                 available: bytes.len().saturating_sub(reader.cursor + 32),
             });
         }
-        let digest_block: [u8; 32] = reader.take(32)?
-            .try_into()
-            .map_err(|_| CookedSceneError::Truncated {
-                needed: 32,
-                available: 0,
-            })?;
-        let expected = u64::from_le_bytes(
-            digest_block[..8]
+        let digest_block: [u8; 32] =
+            reader
+                .take(32)?
                 .try_into()
                 .map_err(|_| CookedSceneError::Truncated {
-                    needed: 8,
+                    needed: 32,
                     available: 0,
-                })?,
-        );
+                })?;
+        let expected = u64::from_le_bytes(digest_block[..8].try_into().map_err(|_| {
+            CookedSceneError::Truncated {
+                needed: 8,
+                available: 0,
+            }
+        })?);
         let payload = &bytes[reader.cursor..reader.cursor + payload_len];
         let actual = checksum64(payload);
         if actual != expected {
             return Err(CookedSceneError::ChecksumMismatch { expected, actual });
         }
-        let scene: CookedScene = serde_json::from_slice(payload).map_err(|error| {
-            CookedSceneError::Payload {
+        let scene: CookedScene =
+            serde_json::from_slice(payload).map_err(|error| CookedSceneError::Payload {
                 section: "body",
                 reason: error.to_string(),
-            }
-        })?;
+            })?;
         scene.validate()?;
         Ok(scene)
     }
@@ -1006,9 +1047,7 @@ impl CookedScene {
                 });
             }
             if let CookedRenderMesh::Baked {
-                positions,
-                indices,
-                ..
+                positions, indices, ..
             } = &record.mesh
             {
                 if !indices.is_empty() {
@@ -1053,9 +1092,7 @@ impl CookedScene {
         record_count("ui_elements", self.ui_elements.len())?;
         for tilemap in &self.tilemaps {
             for cell in &tilemap.cells {
-                if cell.tile_index >= 0
-                    && (cell.tile_index as usize) >= tilemap.tiles.len()
-                {
+                if cell.tile_index >= 0 && (cell.tile_index as usize) >= tilemap.tiles.len() {
                     return Err(CookedSceneError::Payload {
                         section: "tilemaps",
                         reason: format!(
@@ -1164,17 +1201,17 @@ pub fn cook_scene_file(
     scene_path: &Path,
     index: Option<&GuidIndex>,
 ) -> Result<CookedScene, CookedSceneError> {
-    let stream = crate::unity_yaml::parse_file(scene_path).map_err(|error| {
-        CookedSceneError::Payload {
-            section: "scene",
-            reason: error.to_string(),
-        }
-    })?;
-    let assembled = crate::scene::assemble_scene_with_index(&stream, index.unwrap_or(&GuidIndex::default()))
-        .map_err(|error| CookedSceneError::Payload {
+    let stream =
+        crate::unity_yaml::parse_file(scene_path).map_err(|error| CookedSceneError::Payload {
             section: "scene",
             reason: error.to_string(),
         })?;
+    let assembled =
+        crate::scene::assemble_scene_with_index(&stream, index.unwrap_or(&GuidIndex::default()))
+            .map_err(|error| CookedSceneError::Payload {
+                section: "scene",
+                reason: error.to_string(),
+            })?;
     let terrains = crate::scene_terrain::collect_scene_terrains(&stream, index);
     let scene_name = scene_path
         .file_stem()
@@ -1208,13 +1245,7 @@ fn cook_scene(
         cook_navigation(&assembled.navigation);
     let terrains = cook_terrains(terrains)?;
     let ui_records = cook_ui(&assembled.ui)?;
-    let (
-        canvases,
-        rect_transforms,
-        ui_elements,
-        layout_groups,
-        content_size_fitters,
-    ) = (
+    let (canvases, rect_transforms, ui_elements, layout_groups, content_size_fitters) = (
         ui_records.canvases,
         ui_records.rect_transforms,
         ui_records.ui_elements,
@@ -1270,7 +1301,12 @@ fn scene_digest(
         for value in &node.rotation {
             hasher.mix(&value.to_le_bytes());
         }
-        hasher.mix(&node.parent.map_or(u64::MAX, std::convert::identity).to_le_bytes());
+        hasher.mix(
+            &node
+                .parent
+                .map_or(u64::MAX, std::convert::identity)
+                .to_le_bytes(),
+        );
     }
     for script in scripts {
         hasher.mix(&script.entity.to_le_bytes());
@@ -1325,7 +1361,9 @@ fn cook_scripts(scripts: &[crate::scene::ScriptBinding]) -> Vec<CookedScript> {
         .collect()
 }
 
-fn cook_bodies(bindings: &[crate::scene::PhysicsBinding]) -> Result<Vec<CookedPhysicsBody>, CookedSceneError> {
+fn cook_bodies(
+    bindings: &[crate::scene::PhysicsBinding],
+) -> Result<Vec<CookedPhysicsBody>, CookedSceneError> {
     let mut bodies = Vec::new();
     for binding in bindings {
         let mut colliders = Vec::new();
@@ -1355,10 +1393,8 @@ fn cook_bodies(bindings: &[crate::scene::PhysicsBinding]) -> Result<Vec<CookedPh
                 layer_override_priority: rigid.layer_override_priority,
             }),
             colliders,
-            character_controller: binding
-                .character_controller
-                .as_ref()
-                .map(|controller| CookedCharacterController {
+            character_controller: binding.character_controller.as_ref().map(|controller| {
+                CookedCharacterController {
                     enabled: controller.enabled,
                     radius: controller.radius,
                     height: controller.height,
@@ -1367,7 +1403,8 @@ fn cook_bodies(bindings: &[crate::scene::PhysicsBinding]) -> Result<Vec<CookedPh
                     step_offset: controller.step_offset,
                     skin_width: controller.skin_width,
                     min_move_distance: controller.min_move_distance,
-                }),
+                }
+            }),
             wheels: binding
                 .wheels
                 .iter()
@@ -1408,7 +1445,9 @@ fn cook_bodies(bindings: &[crate::scene::PhysicsBinding]) -> Result<Vec<CookedPh
     Ok(bodies)
 }
 
-fn cook_collider(collider: &crate::scene::ColliderComponent) -> Result<CookedCollider, CookedSceneError> {
+fn cook_collider(
+    collider: &crate::scene::ColliderComponent,
+) -> Result<CookedCollider, CookedSceneError> {
     let kind = match collider {
         crate::scene::ColliderComponent::Box(component) => CookedColliderKind::Box {
             size: component.size,
@@ -1465,16 +1504,24 @@ fn cook_mesh_source(
             .and_then(|name| name.to_str())
             .unwrap_or("")
             .to_string();
-        let mesh = cook_collision_mesh(&bytes, &file_name, component.mesh_file_id)
-            .map_err(|error| CookedSceneError::Payload {
-                section: "bodies",
-                reason: error.to_string(),
+        let mesh =
+            cook_collision_mesh(&bytes, &file_name, component.mesh_file_id).map_err(|error| {
+                CookedSceneError::Payload {
+                    section: "bodies",
+                    reason: error.to_string(),
+                }
             })?;
         return Ok(CookedMeshSource::Baked {
             vertices: mesh
                 .vertices
                 .iter()
-                .map(|vertex| [f64::from(vertex[0]), f64::from(vertex[1]), f64::from(vertex[2])])
+                .map(|vertex| {
+                    [
+                        f64::from(vertex[0]),
+                        f64::from(vertex[1]),
+                        f64::from(vertex[2]),
+                    ]
+                })
                 .collect(),
             indices: mesh.indices,
         });
@@ -1685,7 +1732,9 @@ fn cook_mesh_renderers(
     Ok(cooked)
 }
 
-fn cook_optional_texture(path: Option<&Path>) -> Result<Option<CookedTextureBlob>, CookedSceneError> {
+fn cook_optional_texture(
+    path: Option<&Path>,
+) -> Result<Option<CookedTextureBlob>, CookedSceneError> {
     let Some(path) = path else {
         return Ok(None);
     };
@@ -1979,7 +2028,11 @@ fn cook_navigation(
                 .iter()
                 .map(|triangle| triangle.vertices)
                 .collect(),
-            areas: surface.triangles.iter().map(|triangle| triangle.area).collect(),
+            areas: surface
+                .triangles
+                .iter()
+                .map(|triangle| triangle.area)
+                .collect(),
         })
         .collect();
     (agents, obstacles, links, surfaces)
@@ -2102,10 +2155,12 @@ fn cook_tilemaps(
     let Ok(text) = std::fs::read_to_string(scene_path) else {
         return Ok(Vec::new());
     };
-    let maps = crate::database::tilemap::scene::parse_scene_tilemaps(&text, index)
-        .map_err(|error| CookedSceneError::Payload {
-            section: "tilemaps",
-            reason: error.to_string(),
+    let maps =
+        crate::database::tilemap::scene::parse_scene_tilemaps(&text, index).map_err(|error| {
+            CookedSceneError::Payload {
+                section: "tilemaps",
+                reason: error.to_string(),
+            }
         })?;
     let mut cooked = Vec::new();
     for map in maps {
@@ -2186,8 +2241,7 @@ fn sprite_border(path: Option<&Path>) -> [f32; 4] {
     let Ok(text) = std::fs::read_to_string(PathBuf::from(meta)) else {
         return [0.0; 4];
     };
-    let Ok(settings) = crate::texture::import::TextureImportSettings::from_meta_text(&text)
-    else {
+    let Ok(settings) = crate::texture::import::TextureImportSettings::from_meta_text(&text) else {
         return [0.0; 4];
     };
     let Some(slice) = settings.sprite_slices.first() else {
@@ -2213,7 +2267,9 @@ fn cook_wheel_friction(
     }
 }
 
-fn cook_effector_kind(kind: &crate::scene::scene_physics::SceneEffectorKind2D) -> CookedEffectorKind2D {
+fn cook_effector_kind(
+    kind: &crate::scene::scene_physics::SceneEffectorKind2D,
+) -> CookedEffectorKind2D {
     use crate::scene::scene_physics::SceneEffectorKind2D as From;
     match kind {
         From::Platform(platform) => CookedEffectorKind2D::Platform {
