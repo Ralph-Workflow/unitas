@@ -45,11 +45,7 @@ fn physics3d_tools_are_described_by_the_session() -> TestResult {
     let mut session = session()?;
     describe_lists(
         &mut session,
-        &[
-            "physics.raycast",
-            "physics.world_state",
-            "physics.simulate",
-        ],
+        &["physics.raycast", "physics.world_state", "physics.simulate"],
     )
 }
 
@@ -75,7 +71,11 @@ fn physics2d_raycast_answers_the_running_world() -> TestResult {
         &mut session,
         r#"{"cmd":"tool_invoke","name":"physics2d.raycast","arguments":{"origin":[0.0,3.0],"direction":[0.0,-1.0],"max_distance":20.0}}"#,
     )?;
-    assert_eq!(payload["ok"], Value::Bool(true), "raycast failed: {payload}");
+    assert_eq!(
+        payload["ok"],
+        Value::Bool(true),
+        "raycast failed: {payload}"
+    );
     let hits = payload["result"]["hits"]
         .as_array()
         .ok_or("physics2d.raycast returned no hits array")?;
@@ -98,10 +98,19 @@ fn physics2d_world_state_reports_the_2d_world() -> TestResult {
         &mut session,
         r#"{"cmd":"tool_invoke","name":"physics2d.world_state","arguments":{}}"#,
     )?;
-    assert_eq!(payload["ok"], Value::Bool(true), "world_state failed: {payload}");
+    assert_eq!(
+        payload["ok"],
+        Value::Bool(true),
+        "world_state failed: {payload}"
+    );
     let state = &payload["result"];
     assert!(
-        state["gravity"].is_array() && state["gravity"].as_array().unwrap().len() == 2,
+        state["gravity"].is_array()
+            && state["gravity"]
+                .as_array()
+                .ok_or("physics2d.world_state returned no gravity array")?
+                .len()
+                == 2,
         "physics2d.world_state reported no 2D gravity: {state}"
     );
     assert!(
@@ -120,7 +129,11 @@ fn physics2d_simulate_advances_the_world() -> TestResult {
         &mut session,
         r#"{"cmd":"tool_invoke","name":"physics2d.simulate","arguments":{"steps":3,"delta_seconds":0.02}}"#,
     )?;
-    assert_eq!(payload["ok"], Value::Bool(true), "simulate failed: {payload}");
+    assert_eq!(
+        payload["ok"],
+        Value::Bool(true),
+        "simulate failed: {payload}"
+    );
     assert_eq!(payload["result"]["steps"], Value::from(3u64));
     Ok(())
 }
@@ -135,7 +148,11 @@ fn physics3d_raycast_world_state_and_simulate_answer_the_running_world() -> Test
         &mut session,
         r#"{"cmd":"tool_invoke","name":"physics.raycast","arguments":{"origin":[0.0,10.0,0.0],"direction":[0.0,-1.0,0.0],"max_distance":100.0}}"#,
     )?;
-    assert_eq!(raycast["ok"], Value::Bool(true), "3D raycast failed: {raycast}");
+    assert_eq!(
+        raycast["ok"],
+        Value::Bool(true),
+        "3D raycast failed: {raycast}"
+    );
     assert!(
         raycast["result"]["hits"].is_array(),
         "physics.raycast returned no hits array: {raycast}"
@@ -145,11 +162,14 @@ fn physics3d_raycast_world_state_and_simulate_answer_the_running_world() -> Test
         &mut session,
         r#"{"cmd":"tool_invoke","name":"physics.world_state","arguments":{}}"#,
     )?;
-    assert_eq!(world["ok"], Value::Bool(true), "3D world_state failed: {world}");
+    assert_eq!(
+        world["ok"],
+        Value::Bool(true),
+        "3D world_state failed: {world}"
+    );
     let state = &world["result"];
     assert!(
-        state["gravity"].as_array().map(|g| g.len()) == Some(3)
-            && state["body_count"].is_u64(),
+        state["gravity"].as_array().map(|g| g.len()) == Some(3) && state["body_count"].is_u64(),
         "physics.world_state reported no 3D world summary: {state}"
     );
 
@@ -157,7 +177,11 @@ fn physics3d_raycast_world_state_and_simulate_answer_the_running_world() -> Test
         &mut session,
         r#"{"cmd":"tool_invoke","name":"physics.simulate","arguments":{"steps":2}}"#,
     )?;
-    assert_eq!(simulate["ok"], Value::Bool(true), "3D simulate failed: {simulate}");
+    assert_eq!(
+        simulate["ok"],
+        Value::Bool(true),
+        "3D simulate failed: {simulate}"
+    );
     assert_eq!(simulate["result"]["steps"], Value::from(2u64));
     Ok(())
 }

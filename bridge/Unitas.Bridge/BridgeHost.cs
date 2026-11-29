@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using Unitas.Bridge.Scripting;
@@ -130,9 +129,6 @@ namespace Unitas.Bridge
 
         internal static readonly RuntimeInterop.AnimatorMoveCallback AnimatorMoveCallbackBridge =
             DispatchAnimatorMove;
-
-        private static readonly Dictionary<Type, AnimatorScriptMethods> AnimatorScriptMethodCache =
-            new Dictionary<Type, AnimatorScriptMethods>();
 
         public BridgeHost() : this(CreateRuntimeHandle())
         {
@@ -1526,7 +1522,7 @@ namespace Unitas.Bridge
             string machineName = DecodeUtf8(machineNamePointer, machineNameLength);
             foreach (MonoBehaviour script in EnumerateEntityScripts(entity))
             {
-                AnimatorScriptMethods methods = ResolveAnimatorScriptMethods(script);
+                AnimatorScriptMethodSet methods = ResolveAnimatorScriptMethods(script);
                 Animator? animator = script.GetComponent<Animator>();
                 if (animator == null)
                 {
@@ -1536,29 +1532,19 @@ namespace Unitas.Bridge
                 switch (kind)
                 {
                     case AnimatorStateEventKindEnter:
-                        InvokeAnimatorMethod(script, methods.OnStateEnter, animator, stateName, stateIndex);
+                        InvokeWithOrigin(script, () => methods.OnStateEnter(animator, StateInfoOf(stateName, stateIndex), 0));
                         break;
                     case AnimatorStateEventKindUpdate:
-                        InvokeAnimatorMethod(script, methods.OnStateUpdate, animator, stateName, stateIndex);
+                        InvokeWithOrigin(script, () => methods.OnStateUpdate(animator, StateInfoOf(stateName, stateIndex), 0));
                         break;
                     case AnimatorStateEventKindExit:
-                        InvokeAnimatorMethod(script, methods.OnStateExit, animator, stateName, stateIndex);
+                        InvokeWithOrigin(script, () => methods.OnStateExit(animator, StateInfoOf(stateName, stateIndex), 0));
                         break;
                     case AnimatorStateEventKindMachineEnter:
-                        if (methods.OnStateMachineEnter != null)
-                        {
-                            string captured = machineName;
-                            InvokeWithOrigin(script, () => methods.OnStateMachineEnter.Invoke(script, new object[] { captured, 0 }));
-                        }
-
+                        InvokeWithOrigin(script, () => methods.OnStateMachineEnter(machineName, 0));
                         break;
                     case AnimatorStateEventKindMachineExit:
-                        if (methods.OnStateMachineExit != null)
-                        {
-                            string captured = machineName;
-                            InvokeWithOrigin(script, () => methods.OnStateMachineExit.Invoke(script, new object[] { captured, 0 }));
-                        }
-
+                        InvokeWithOrigin(script, () => methods.OnStateMachineExit(machineName, 0));
                         break;
                 }
             }
@@ -1568,20 +1554,17 @@ namespace Unitas.Bridge
         {
             foreach (MonoBehaviour script in EnumerateEntityScripts(entity))
             {
-                AnimatorScriptMethods methods = ResolveAnimatorScriptMethods(script);
-                if (methods.OnAnimatorIK == null || script.GetComponent<Animator>() == null)
+                AnimatorScriptMethodSet methods = ResolveAnimatorScriptMethods(script);
+                if (script.GetComponent<Animator>() == null)
                 {
                     continue;
                 }
 
                 int capturedLayer = checked((int)layerIndex);
-                InvokeWithOrigin(script, () => methods.OnAnimatorIK.Invoke(script, new object[] { capturedLayer }));
+                InvokeWithOrigin(script, () => methods.OnAnimatorIK(capturedLayer));
             }
         }
 
-        // Unity semantics: the script receives animator.deltaPosition/deltaRotation and the
-        // native root-motion application is skipped (return 1) when the script implements
-        // OnAnimatorMove; otherwise the motion falls through to the native application.
         private uint HandleAnimatorMove(ulong entity, IntPtr deltaPositionPointer, IntPtr deltaRotationPointer)
         {
             float[] values = new float[7];
@@ -1594,36 +1577,21 @@ namespace Unitas.Bridge
             uint consumed = 0;
             foreach (MonoBehaviour script in EnumerateEntityScripts(entity))
             {
-                AnimatorScriptMethods methods = ResolveAnimatorScriptMethods(script);
-                if (methods.OnAnimatorMove == null || script.GetComponent<Animator>() == null)
+                AnimatorScriptMethodSet methods = ResolveAnimatorScriptMethods(script);
+                if (script.GetComponent<Animator>() == null)
                 {
                     continue;
                 }
 
-                consumed = 1;
-                InvokeWithOrigin(script, () => methods.OnAnimatorMove.Invoke(script, Array.Empty<object>()));
+                bool handled = false;
+                InvokeWithOrigin(script, () => handled = methods.OnAnimatorMove());
+                if (handled)
+                {
+                    consumed = 1;
+                }
             }
 
             return consumed;
-        }
-
-        private static void InvokeAnimatorMethod(MonoBehaviour script, MethodInfo? method, Animator animator, string stateName, uint stateIndex)
-        {
-            if (method == null)
-            {
-                return;
-            }
-
-            AnimatorStateInfo stateInfo = new AnimatorStateInfo(
-                stateName,
-                checked((int)stateIndex),
-                0f,
-                0f,
-                1f,
-                1f,
-                false,
-                Vector3.zero);
-            InvokeWithOrigin(script, () => method.Invoke(script, new object[] { animator, stateInfo, 0 }));
         }
 
         private IEnumerable<MonoBehaviour> EnumerateEntityScripts(ulong entity)
@@ -1659,93 +1627,27 @@ namespace Unitas.Bridge
             return Marshal.PtrToStringUTF8(pointer, checked((int)length)) ?? string.Empty;
         }
 
-        // Reflection is used because the MonoBehaviour shim has no virtuals for these Unity
-        // messages; each type is inspected once and cached. Missing methods are cached as null.
-        private static AnimatorScriptMethods ResolveAnimatorScriptMethods(MonoBehaviour script)
+        private static AnimatorScriptMethodSet ResolveAnimatorScriptMethods(MonoBehaviour script)
         {
-            Type type = script.GetType();
-            lock (AnimatorScriptMethodCache)
+            if (AnimatorMessages.TryGetHandler(script, out IUnitasAnimatorMessages? handler) && handler != null)
             {
-                if (AnimatorScriptMethodCache.TryGetValue(type, out AnimatorScriptMethods? cached))
-                {
-                    return cached;
-                }
-
-                AnimatorScriptMethods resolved = AnimatorScriptMethods.Resolve(type);
-                AnimatorScriptMethodCache[type] = resolved;
-                return resolved;
+                return new AnimatorScriptMethodSet(handler);
             }
+
+            return AnimatorScriptMethodSet.Missing;
         }
 
-        internal sealed class AnimatorScriptMethods
+        private static AnimatorStateInfo StateInfoOf(string stateName, uint stateIndex)
         {
-            private static readonly Type[] StateSignature = { typeof(Animator), typeof(AnimatorStateInfo), typeof(int) };
-            private static readonly Type[] MachineSignature = { typeof(string), typeof(int) };
-            private static readonly Type[] IKSignature = { typeof(int) };
-            private static readonly Type[] MoveSignature = Array.Empty<Type>();
-
-            private AnimatorScriptMethods(
-                MethodInfo? onStateEnter,
-                MethodInfo? onStateUpdate,
-                MethodInfo? onStateExit,
-                MethodInfo? onStateMachineEnter,
-                MethodInfo? onStateMachineExit,
-                MethodInfo? onAnimatorIK,
-                MethodInfo? onAnimatorMove)
-            {
-                OnStateEnter = onStateEnter;
-                OnStateUpdate = onStateUpdate;
-                OnStateExit = onStateExit;
-                OnStateMachineEnter = onStateMachineEnter;
-                OnStateMachineExit = onStateMachineExit;
-                OnAnimatorIK = onAnimatorIK;
-                OnAnimatorMove = onAnimatorMove;
-            }
-
-            public MethodInfo? OnStateEnter { get; }
-
-            public MethodInfo? OnStateUpdate { get; }
-
-            public MethodInfo? OnStateExit { get; }
-
-            public MethodInfo? OnStateMachineEnter { get; }
-
-            public MethodInfo? OnStateMachineExit { get; }
-
-            public MethodInfo? OnAnimatorIK { get; }
-
-            public MethodInfo? OnAnimatorMove { get; }
-
-            public static AnimatorScriptMethods Resolve(Type type)
-            {
-                const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-                return new AnimatorScriptMethods(
-                    Find(type, Flags, "OnStateEnter", StateSignature),
-                    Find(type, Flags, "OnStateUpdate", StateSignature),
-                    Find(type, Flags, "OnStateExit", StateSignature),
-                    Find(type, Flags, "OnStateMachineEnter", MachineSignature),
-                    Find(type, Flags, "OnStateMachineExit", MachineSignature),
-                    Find(type, Flags, "OnAnimatorIK", IKSignature),
-                    Find(type, Flags, "OnAnimatorMove", MoveSignature));
-            }
-
-            private static MethodInfo? Find(Type type, BindingFlags flags, string name, Type[] signature)
-            {
-                try
-                {
-                    return type.GetMethod(name, flags, binder: null, types: signature, modifiers: null);
-                }
-                catch (AmbiguousMatchException)
-                {
-                    return null;
-                }
-            }
-        }
-
-        // Managed-dispatch helpers for unit tests; mirrors RegisterScriptForManagedDispatch.
-        internal void BindAnimatorScriptEventHostForManagedDispatch()
-        {
-            _animatorScriptEventHost = this;
+            return new AnimatorStateInfo(
+                stateName,
+                checked((int)stateIndex),
+                0f,
+                0f,
+                1f,
+                1f,
+                false,
+                Vector3.zero);
         }
 
         internal ulong RegisterEntityScriptForManagedDispatch(ulong entity, MonoBehaviour script)
@@ -1760,12 +1662,6 @@ namespace Unitas.Bridge
             }
 
             handleList.Add(handle);
-            GameObject? owner = script.gameObject;
-            if (owner != null && !_entityGameObjects.ContainsKey(entity))
-            {
-                _entityGameObjects[entity] = owner;
-            }
-
             return handle;
         }
 

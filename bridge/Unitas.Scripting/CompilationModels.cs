@@ -375,14 +375,12 @@ namespace Unitas.Scripting
         public ScriptMethodSignature(
             string name,
             bool isPublic,
-            int parameterCount,
-            string? parameterType,
+            IReadOnlyList<string> parameterTypes,
             bool returnsVoidOrEnumerator)
         {
             Name = name;
             IsPublic = isPublic;
-            ParameterCount = parameterCount;
-            ParameterType = parameterType;
+            ParameterTypes = parameterTypes;
             ReturnsVoidOrEnumerator = returnsVoidOrEnumerator;
         }
 
@@ -390,9 +388,11 @@ namespace Unitas.Scripting
 
         public bool IsPublic { get; }
 
-        public int ParameterCount { get; }
+        public IReadOnlyList<string> ParameterTypes { get; }
 
-        public string? ParameterType { get; }
+        public int ParameterCount => ParameterTypes.Count;
+
+        public string? ParameterType => ParameterTypes.Count == 1 ? ParameterTypes[0] : null;
 
         public bool ReturnsVoidOrEnumerator { get; }
     }

@@ -1,10 +1,3 @@
-"""Gate: C# P/Invoke declarations must match Rust export widths.
-
-Regression check for the wasm32 boot trap: C# ``IntPtr`` against Rust
-``u64`` is invisible on 64-bit hosts and traps on wasm32 with a
-``call_indirect`` signature mismatch. See ``tools/runtime_abi_widths.py``.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path

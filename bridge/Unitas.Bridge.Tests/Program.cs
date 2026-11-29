@@ -134,6 +134,7 @@ namespace Unitas.Bridge.Tests
                 () => ScriptBatchDispatchTests.Run(),
                 () => TransformPositionSetterTests.Run(),
                 () => PlayerLoopTests.Run(),
+                () => AnimatorScriptingTests.Run(),
                 () => ExecutionOrderSettingsTests.Run(),
                 () => UnityStyleMessagingTests.Run(),
                 () => JobSystemTests.Run(),

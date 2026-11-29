@@ -416,6 +416,7 @@ namespace Unitas.Scripting
             sb.AppendLine("{");
 
             AppendGeneratedMessageHandlers(sb, bindings);
+            AppendGeneratedAnimatorMessageAdapters(sb, bindings);
             AppendGeneratedJsonSerializers(sb, allJsonTypes);
             AppendGlueInitializer(sb, bindings, allJsonTypes, runtimeInitializeMethods, editorCallableMethods);
 
@@ -543,6 +544,207 @@ namespace Unitas.Scripting
             }
         }
 
+        private static readonly (string Name, string[] Declarations)[] AnimatorMessages =
+        {
+            ("OnStateEnter", new[] { "Animator animator", "AnimatorStateInfo stateInfo", "int layerIndex" }),
+            ("OnStateUpdate", new[] { "Animator animator", "AnimatorStateInfo stateInfo", "int layerIndex" }),
+            ("OnStateExit", new[] { "Animator animator", "AnimatorStateInfo stateInfo", "int layerIndex" }),
+            ("OnStateMachineEnter", new[] { "string machineName", "int layerIndex" }),
+            ("OnStateMachineExit", new[] { "string machineName", "int layerIndex" }),
+            ("OnAnimatorIK", new[] { "int layerIndex" }),
+            ("OnAnimatorMove", Array.Empty<string>()),
+        };
+
+        private static void AppendGeneratedAnimatorMessageAdapters(
+            StringBuilder sb,
+            IReadOnlyList<ScriptGuidBinding> bindings)
+        {
+            for (int i = 0; i < bindings.Count; i++)
+            {
+                ScriptGuidBinding b = bindings[i];
+                if (!DefinesAnimatorMessage(b))
+                {
+                    continue;
+                }
+
+                string adapterName = "GeneratedAnimatorMessages_" + i.ToString(CultureInfo.InvariantCulture) + "_" + b.ClassName;
+                string fullType = "global::" + b.FullTypeName;
+
+                sb.AppendLine("    public sealed class " + adapterName + " : IUnitasAnimatorMessages");
+                sb.AppendLine("    {");
+                sb.AppendLine("        private readonly " + fullType + " _target;");
+                sb.AppendLine();
+                sb.AppendLine("        public " + adapterName + "(" + fullType + " target)");
+                sb.AppendLine("        {");
+                sb.AppendLine("            _target = target;");
+                sb.AppendLine("        }");
+                sb.AppendLine();
+
+                for (int m = 0; m < AnimatorMessages.Length; m++)
+                {
+                    (string name, string[] declarations) = AnimatorMessages[m];
+                    ScriptMethodSignature? method = FindAnimatorMethod(b.Methods, name, declarations);
+                    if (method == null || method.IsPublic)
+                    {
+                        continue;
+                    }
+
+                    sb.AppendLine("        [UnsafeAccessor(UnsafeAccessorKind.Method, Name = \"" + name + "\")]");
+                    sb.AppendLine("        private static extern void Call_" + name + "(" + fullType + " target" + JoinAccessorParameters(declarations) + ");");
+                    sb.AppendLine();
+                }
+
+                for (int m = 0; m < AnimatorMessages.Length; m++)
+                {
+                    (string name, string[] declarations) = AnimatorMessages[m];
+                    ScriptMethodSignature? method = FindAnimatorMethod(b.Methods, name, declarations);
+                    sb.AppendLine("        public bool " + name + "(" + JoinDeclarations(declarations) + ")");
+                    sb.AppendLine("        {");
+                    if (method == null)
+                    {
+                        sb.AppendLine("            return false;");
+                    }
+                    else if (method.IsPublic)
+                    {
+                        sb.AppendLine("            _target." + name + "(" + JoinArgumentNames(declarations) + ");");
+                        sb.AppendLine("            return true;");
+                    }
+                    else
+                    {
+                        sb.AppendLine("            Call_" + name + "(_target" + JoinAccessorArguments(declarations) + ");");
+                        sb.AppendLine("            return true;");
+                    }
+
+                    sb.AppendLine("        }");
+                    sb.AppendLine();
+                }
+
+                sb.AppendLine("    }");
+                sb.AppendLine();
+            }
+        }
+
+        private static ScriptMethodSignature? FindAnimatorMethod(
+            IReadOnlyList<ScriptMethodSignature> methods,
+            string name,
+            string[] declarations)
+        {
+            for (int index = 0; index < methods.Count; index++)
+            {
+                ScriptMethodSignature candidate = methods[index];
+                if (!string.Equals(candidate.Name, name, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (MatchesAnimatorSignature(candidate, declarations))
+                {
+                    return candidate;
+                }
+            }
+
+            return null;
+        }
+
+        private static bool MatchesAnimatorSignature(ScriptMethodSignature method, string[] declarations)
+        {
+            if (method.ParameterCount != declarations.Length)
+            {
+                return false;
+            }
+
+            for (int index = 0; index < declarations.Length; index++)
+            {
+                if (!string.Equals(
+                        NormalizeTypeName(method.ParameterTypes[index]),
+                        NormalizeTypeName(DeclarationType(declarations[index])),
+                        StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static string NormalizeTypeName(string typeName)
+        {
+            string simple = typeName;
+            int dot = simple.LastIndexOf('.');
+            if (dot >= 0)
+            {
+                simple = simple.Substring(dot + 1);
+            }
+
+            simple = simple.ToLowerInvariant();
+            return simple == "int32" ? "int" : simple;
+        }
+
+        private static string DeclarationType(string declaration)
+        {
+            int space = declaration.IndexOf(' ');
+            return space < 0 ? declaration : declaration.Substring(0, space);
+        }
+
+        private static string DeclarationName(string declaration)
+        {
+            int space = declaration.IndexOf(' ');
+            return space < 0 ? declaration : declaration.Substring(space + 1);
+        }
+
+        private static string JoinDeclarations(string[] declarations)
+        {
+            return string.Join(", ", declarations);
+        }
+
+        private static string JoinArgumentNames(string[] declarations)
+        {
+            string[] names = new string[declarations.Length];
+            for (int index = 0; index < declarations.Length; index++)
+            {
+                names[index] = DeclarationName(declarations[index]);
+            }
+
+            return string.Join(", ", names);
+        }
+
+        private static string JoinAccessorParameters(string[] declarations)
+        {
+            return declarations.Length == 0 ? string.Empty : ", " + JoinDeclarations(declarations);
+        }
+
+        private static string JoinAccessorArguments(string[] declarations)
+        {
+            return declarations.Length == 0 ? string.Empty : ", " + JoinArgumentNames(declarations);
+        }
+
+        private static bool DefinesAnimatorMessage(ScriptGuidBinding binding)
+        {
+            for (int index = 0; index < AnimatorMessages.Length; index++)
+            {
+                (string name, string[] declarations) = AnimatorMessages[index];
+                if (FindAnimatorMethod(binding.Methods, name, declarations) != null)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsAnimatorMessageName(string methodName)
+        {
+            for (int index = 0; index < AnimatorMessages.Length; index++)
+            {
+                if (string.Equals(AnimatorMessages[index].Name, methodName, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private static void AppendGeneratedJsonSerializers(
             StringBuilder sb,
             List<SerializableTypeBinding> allJsonTypes)
@@ -663,6 +865,12 @@ namespace Unitas.Scripting
                 sb.AppendLine("                    return inst;");
                 sb.AppendLine("                },");
                 sb.AppendLine("                inst => new " + handlerName + "(inst));");
+
+                if (DefinesAnimatorMessage(b))
+                {
+                    string adapterName = "GeneratedAnimatorMessages_" + i.ToString(CultureInfo.InvariantCulture) + "_" + b.ClassName;
+                    sb.AppendLine("            AnimatorMessages.RegisterHandlerFactory<" + fullType + ">(inst => new " + adapterName + "(inst));");
+                }
             }
 
             for (int i = 0; i < allJsonTypes.Count; i++)
@@ -1586,23 +1794,38 @@ namespace Unitas.Scripting
                 SeparatedSyntaxList<ParameterSyntax> parameters = method.ParameterList.Parameters;
                 if (parameters.Count == 0)
                 {
-                    type.MessageMethods.Add(new ScriptMethodSignature(methodName, isPublic, 0, null, true));
+                    type.MessageMethods.Add(new ScriptMethodSignature(methodName, isPublic, Array.Empty<string>(), true));
                     continue;
                 }
 
-                if (parameters.Count != 1)
+                if (parameters.Count > 3 || (parameters.Count > 1 && !IsAnimatorMessageName(methodName)))
                 {
                     continue;
                 }
 
-                ParameterSyntax parameter = parameters[0];
+                List<string>? parameterTypes = ReadParameterTypes(parameters);
+                if (parameterTypes == null)
+                {
+                    continue;
+                }
+
+                type.MessageMethods.Add(new ScriptMethodSignature(methodName, isPublic, parameterTypes, true));
+            }
+        }
+
+        private static List<string>? ReadParameterTypes(SeparatedSyntaxList<ParameterSyntax> parameters)
+        {
+            List<string> parameterTypes = new List<string>();
+            for (int index = 0; index < parameters.Count; index++)
+            {
+                ParameterSyntax parameter = parameters[index];
                 if (parameter.Type == null
                     || parameter.Modifiers.Any(SyntaxKind.RefKeyword)
                     || parameter.Modifiers.Any(SyntaxKind.OutKeyword)
                     || parameter.Modifiers.Any(SyntaxKind.InKeyword)
                     || parameter.Modifiers.Any(SyntaxKind.ParamsKeyword))
                 {
-                    continue;
+                    return null;
                 }
 
                 string parameterType = parameter.Type.ToString();
@@ -1613,11 +1836,13 @@ namespace Unitas.Scripting
 
                 if (parameterType.Length == 0)
                 {
-                    continue;
+                    return null;
                 }
 
-                type.MessageMethods.Add(new ScriptMethodSignature(methodName, isPublic, 1, parameterType, true));
+                parameterTypes.Add(parameterType);
             }
+
+            return parameterTypes;
         }
 
         private static void CollectFields(SourceTypeModel type, TypeDeclarationSyntax declaration)

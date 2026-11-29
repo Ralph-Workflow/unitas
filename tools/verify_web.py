@@ -28,9 +28,6 @@ PLAYER_BINARY = REPO_ROOT / "target" / "debug" / "unitas-player"
 WEB_MODULE_PACKAGE = "unitas-web-module"
 BUILD_PACKAGE = "unitas-build"
 WEB_TARGET = "wasm32-unknown-emscripten"
-# The emscripten staticlib routes Rust allocations through emscripten's
-# growth-aware malloc, which refreshes the runtime's JS heap views on memory
-# growth; wasm32-unknown-unknown's raw dlmalloc detaches them and traps boot.
 EMSDK_TOOLS = (
     Path.home() / ".dotnet" / "packs" / "Microsoft.NET.Runtime.Emscripten.3.1.34.Sdk.osx-arm64" / "8.0.34" / "tools"
 )

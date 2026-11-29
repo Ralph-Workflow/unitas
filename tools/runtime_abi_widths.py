@@ -1,17 +1,3 @@
-"""Check that C# P/Invoke declarations and Rust exports agree on ABI widths.
-
-The managed bridge declares ``unitas_runtime_*`` entry points with
-``[DllImport]``; the native side exports them from ``crates/unitas-runtime``.
-A width disagreement (for example C# ``IntPtr`` against Rust ``u64``) is
-invisible on 64-bit hosts but traps on wasm32 with a ``call_indirect``
-signature mismatch. This module parses both sides and reports every
-position whose width class disagrees so the mismatch fails at gate time
-instead of in the browser.
-
-Limitation: delegate/fn-pointer parameters are compared only by position,
-not by their inner signatures; the lane's boot exercises those.
-"""
-
 from __future__ import annotations
 
 import re
@@ -23,9 +9,6 @@ if TYPE_CHECKING:
 
 _TWO = 2
 
-# Width classes: "PTR" is pointer-width (usize on the Rust side, IntPtr on
-# the C# side); integers are byte widths. Types outside this map are skipped
-# per position (delegates, raw buffers with unknown marshalling, bool).
 CS_WIDTHS = {
     "IntPtr": "PTR",
     "UIntPtr": "PTR",
@@ -69,7 +52,6 @@ RUST_FN_RE = re.compile(r'pub\s+extern\s+"C"\s+fn\s+(?P<name>\w+)\s*\(')
 
 @dataclass(frozen=True)
 class Signature:
-    """Width classes for one entry point: return plus each parameter."""
 
     ret: str | None
     params: tuple[str | None, ...]
@@ -129,7 +111,6 @@ def parse_csharp_sources(paths: list[Path]) -> dict[str, Signature]:
 
 
 def _balanced_params(text: str, open_index: int) -> tuple[str, int]:
-    """Return the parameter list starting at ``open_index`` and the index after its close."""
     depth = 0
     for index in range(open_index, len(text)):
         char = text[index]
@@ -168,7 +149,6 @@ def parse_rust_sources(paths: list[Path]) -> dict[str, Signature]:
 
 
 def collect_mismatches(csharp_paths: list[Path], rust_paths: list[Path]) -> list[str]:
-    """Return one line per disagreeing position; empty means agreement."""
     csharp = parse_csharp_sources(csharp_paths)
     rust = parse_rust_sources(rust_paths)
     mismatches: list[str] = []

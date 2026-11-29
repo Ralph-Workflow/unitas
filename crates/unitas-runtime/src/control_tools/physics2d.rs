@@ -1,4 +1,4 @@
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::{ToolContext, ToolError, ToolSpec};
 use unitas_physics::two_d::ContactFilter2D;
@@ -71,18 +71,19 @@ pub(crate) fn invoke(
 }
 
 fn arguments_object(arguments: &Value) -> Result<Map<String, Value>, ToolError> {
-    arguments.as_object().cloned().ok_or_else(|| {
-        ToolError::InvalidArgument(String::from("arguments must be a JSON object"))
-    })
+    arguments
+        .as_object()
+        .cloned()
+        .ok_or_else(|| ToolError::InvalidArgument(String::from("arguments must be a JSON object")))
 }
 
 fn vector2(object: &Map<String, Value>, key: &str) -> Result<[f32; 2], ToolError> {
     let values = object.get(key).ok_or_else(|| {
         ToolError::InvalidArgument(format!("{key} is required as a numeric array of 2"))
     })?;
-    let items = values.as_array().ok_or_else(|| {
-        ToolError::InvalidArgument(format!("{key} must be a numeric array of 2"))
-    })?;
+    let items = values
+        .as_array()
+        .ok_or_else(|| ToolError::InvalidArgument(format!("{key} must be a numeric array of 2")))?;
     if items.len() != 2 {
         return Err(ToolError::InvalidArgument(format!(
             "{key} must hold exactly 2 numbers, got {}",
@@ -109,15 +110,16 @@ fn optional_number(object: &Map<String, Value>, key: &str, default: f32) -> Resu
     }
 }
 
-fn optional_integer(object: &Map<String, Value>, key: &str, default: u32) -> Result<u32, ToolError> {
+fn optional_integer(
+    object: &Map<String, Value>,
+    key: &str,
+    default: u32,
+) -> Result<u32, ToolError> {
     match object.get(key) {
         None | Some(Value::Null) => Ok(default),
-        Some(value) => value
-            .as_u64()
-            .map(|number| number as u32)
-            .ok_or_else(|| {
-                ToolError::InvalidArgument(format!("{key} must be a non-negative integer"))
-            }),
+        Some(value) => value.as_u64().map(|number| number as u32).ok_or_else(|| {
+            ToolError::InvalidArgument(format!("{key} must be a non-negative integer"))
+        }),
     }
 }
 
@@ -187,24 +189,16 @@ fn simulate(context: &mut ToolContext<'_>, arguments: &Value) -> Result<Value, T
     let object = arguments_object(arguments)?;
     let steps = match object.get("steps") {
         None | Some(Value::Null) => 1u64,
-        Some(value) => value
-            .as_u64()
-            .filter(|steps| *steps >= 1)
-            .ok_or_else(|| {
-                ToolError::InvalidArgument(String::from("steps must be a positive integer"))
-            })?,
+        Some(value) => value.as_u64().filter(|steps| *steps >= 1).ok_or_else(|| {
+            ToolError::InvalidArgument(String::from("steps must be a positive integer"))
+        })?,
     };
     let delta_seconds = match object.get("delta_seconds") {
         None | Some(Value::Null) => None,
         Some(value) => {
-            let delta = value
-                .as_f64()
-                .filter(|delta| *delta > 0.0)
-                .ok_or_else(|| {
-                    ToolError::InvalidArgument(String::from(
-                        "delta_seconds must be a positive number",
-                    ))
-                })?;
+            let delta = value.as_f64().filter(|delta| *delta > 0.0).ok_or_else(|| {
+                ToolError::InvalidArgument(String::from("delta_seconds must be a positive number"))
+            })?;
             Some(delta as f32)
         }
     };

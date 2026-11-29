@@ -744,6 +744,7 @@ namespace Unitas.Bridge.Scripting
             ExecutionOrderSettings.Clear();
             EditorMethodRegistry.Clear();
             Unitas.Bridge.Messaging.MessageDispatcher.Clear();
+            AnimatorMessages.Clear();
             Clear();
         }
 

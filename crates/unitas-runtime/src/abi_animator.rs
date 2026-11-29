@@ -1470,6 +1470,15 @@ pub extern "C" fn unitas_runtime_set_skeleton_ik_chain(
     let Ok(tip_length) = usize::try_from(tip_length) else {
         return -2;
     };
+    let Ok(root_address) = usize::try_from(root_address) else {
+        return -2;
+    };
+    let Ok(mid_address) = usize::try_from(mid_address) else {
+        return -2;
+    };
+    let Ok(tip_address) = usize::try_from(tip_address) else {
+        return -2;
+    };
     match with_runtime_state(runtime, |state| {
         if entity == 0 {
             state.set_error("invalid entity id");

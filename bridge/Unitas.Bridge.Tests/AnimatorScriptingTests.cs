@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 
 namespace Unitas.Bridge.Tests
@@ -12,6 +14,8 @@ namespace Unitas.Bridge.Tests
             TestPlayPlayQueuedCrossFade();
             TestRootMotionAndDeltas();
             TestIkGoalsHintsAndLookAt();
+            TestAnimatorMessagesAdapterWithoutReflection();
+            TestAnimatorScriptEventsReachRegisteredScripts();
         }
 
         private static void TestStringToHashAndStateInfoHashes()
@@ -114,6 +118,179 @@ namespace Unitas.Bridge.Tests
             finally
             {
                 Time.timeScale = savedScale;
+            }
+        }
+
+        private static void TestAnimatorMessagesAdapterWithoutReflection()
+        {
+            List<string> log = new List<string>();
+            AnimatorMessages.RegisterHandlerFactory<AnimatorRecordingScript>(script => new AnimatorRecordingScript.Adapter(script, log));
+            try
+            {
+                GameObject go = new GameObject("AnimatorMessagesActor");
+                AnimatorRecordingScript script = go.AddComponent<AnimatorRecordingScript>();
+
+                Check.That("a registered factory resolves an adapter for its script type", AnimatorMessages.TryGetHandler(script, out IUnitasAnimatorMessages? resolved) && resolved != null);
+                Check.That("an unregistered script resolves no adapter", !AnimatorMessages.TryGetHandler(new GameObject("PlainActor").AddComponent<PlainRecordingScript>(), out IUnitasAnimatorMessages? _));
+
+                AnimatorStateInfo info = new AnimatorStateInfo("Idle", 0, 0.5f, 1f, 1f, 1f, false, Vector3.zero);
+                Animator? animator = go.GetComponent<Animator>();
+                resolved!.OnStateEnter(animator!, info, 2);
+                resolved.OnStateMachineEnter("Base Layer", 0);
+                resolved.OnAnimatorIK(3);
+                resolved.OnAnimatorMove();
+                resolved.OnStateMachineExit("Exit Machine", 1);
+
+                Check.Equal("adapter forwards OnStateEnter", "enter:Idle:2", log[0]);
+                Check.Equal("adapter forwards OnStateMachineEnter", "machineEnter:Base Layer:0", log[1]);
+                Check.Equal("adapter forwards OnAnimatorIK", "ik:3", log[2]);
+                Check.Equal("adapter forwards OnAnimatorMove", "move", log[3]);
+                Check.Equal("adapter forwards OnStateMachineExit", "machineExit:Exit Machine:1", log[4]);
+            }
+            finally
+            {
+                AnimatorMessages.Clear();
+            }
+        }
+
+        private static void TestAnimatorScriptEventsReachRegisteredScripts()
+        {
+            List<string> log = new List<string>();
+            AnimatorMessages.RegisterHandlerFactory<AnimatorRecordingScript>(script => new AnimatorRecordingScript.Adapter(script, log));
+            try
+            {
+                using (BridgeHost host = new BridgeHost())
+                {
+                    GameObject go = new GameObject("ScriptEventActor");
+                    Animator animator = go.AddComponent<Animator>();
+                    animator.runtimeAnimatorController = BuildTwoStateController();
+                    go.AddComponent<AnimatorRecordingScript>();
+
+                    animator.SetTrigger("Go");
+                    host.Tick(0.1);
+
+                    Check.That("OnStateEnter reached the script through the glue adapter", log.Contains("enter:Run:0"));
+                    Check.That("OnStateUpdate reached the script through the glue adapter", log.Exists(entry => entry.StartsWith("update:Run", StringComparison.Ordinal)));
+                }
+            }
+            finally
+            {
+                AnimatorMessages.Clear();
+            }
+        }
+
+        private sealed class PlainRecordingScript : MonoBehaviour
+        {
+        }
+
+        private sealed class AnimatorRecordingScript : MonoBehaviour
+        {
+            private void OnStateEnter(Animator animator, AnimatorStateInfo stateInfo, int layerIndex)
+            {
+                Log?.Add("enter:" + stateInfo.name + ":" + layerIndex);
+            }
+
+            private void OnStateUpdate(Animator animator, AnimatorStateInfo stateInfo, int layerIndex)
+            {
+                Log?.Add("update:" + stateInfo.name + ":" + layerIndex);
+            }
+
+            private void OnStateMachineEnter(string machineName, int layerIndex)
+            {
+                Log?.Add("machineEnter:" + machineName + ":" + layerIndex);
+            }
+
+            private void OnStateMachineExit(string machineName, int layerIndex)
+            {
+                Log?.Add("machineExit:" + machineName + ":" + layerIndex);
+            }
+
+            private void OnAnimatorIK(int layerIndex)
+            {
+                Log?.Add("ik:" + layerIndex);
+            }
+
+            private void OnAnimatorMove()
+            {
+                Log?.Add("move");
+            }
+
+            public static List<string>? Log { get; set; }
+
+            internal sealed class Adapter : IUnitasAnimatorMessages
+            {
+                private readonly AnimatorRecordingScript _target;
+                private readonly List<string> _log;
+
+                public Adapter(AnimatorRecordingScript target, List<string> log)
+                {
+                    _target = target;
+                    _log = log;
+                    AnimatorRecordingScript.Log = log;
+                }
+
+                [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "OnStateEnter")]
+                private static extern void CallOnStateEnter(AnimatorRecordingScript target, Animator animator, AnimatorStateInfo stateInfo, int layerIndex);
+
+                [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "OnStateUpdate")]
+                private static extern void CallOnStateUpdate(AnimatorRecordingScript target, Animator animator, AnimatorStateInfo stateInfo, int layerIndex);
+
+                [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "OnStateExit")]
+                private static extern void CallOnStateExit(AnimatorRecordingScript target, Animator animator, AnimatorStateInfo stateInfo, int layerIndex);
+
+                [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "OnStateMachineEnter")]
+                private static extern void CallOnStateMachineEnter(AnimatorRecordingScript target, string machineName, int layerIndex);
+
+                [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "OnStateMachineExit")]
+                private static extern void CallOnStateMachineExit(AnimatorRecordingScript target, string machineName, int layerIndex);
+
+                [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "OnAnimatorIK")]
+                private static extern void CallOnAnimatorIK(AnimatorRecordingScript target, int layerIndex);
+
+                [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "OnAnimatorMove")]
+                private static extern void CallOnAnimatorMove(AnimatorRecordingScript target);
+
+                public bool OnStateEnter(Animator animator, AnimatorStateInfo stateInfo, int layerIndex)
+                {
+                    CallOnStateEnter(_target, animator, stateInfo, layerIndex);
+                    return true;
+                }
+
+                public bool OnStateUpdate(Animator animator, AnimatorStateInfo stateInfo, int layerIndex)
+                {
+                    CallOnStateUpdate(_target, animator, stateInfo, layerIndex);
+                    return true;
+                }
+
+                public bool OnStateExit(Animator animator, AnimatorStateInfo stateInfo, int layerIndex)
+                {
+                    CallOnStateExit(_target, animator, stateInfo, layerIndex);
+                    return true;
+                }
+
+                public bool OnStateMachineEnter(string machineName, int layerIndex)
+                {
+                    CallOnStateMachineEnter(_target, machineName, layerIndex);
+                    return true;
+                }
+
+                public bool OnStateMachineExit(string machineName, int layerIndex)
+                {
+                    CallOnStateMachineExit(_target, machineName, layerIndex);
+                    return true;
+                }
+
+                public bool OnAnimatorIK(int layerIndex)
+                {
+                    CallOnAnimatorIK(_target, layerIndex);
+                    return true;
+                }
+
+                public bool OnAnimatorMove()
+                {
+                    CallOnAnimatorMove(_target);
+                    return true;
+                }
             }
         }
 

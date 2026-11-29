@@ -76,7 +76,10 @@ fn import_controller(
 ) -> Result<unitas_animation::AnimatorController, Box<dyn Error>> {
     let dir = unique_temp_dir(label)?;
     let controller_path = dir.join("IkPass.controller");
-    fs::write(&controller_path, controller_yaml(base_ik_pass, upper_ik_pass))?;
+    fs::write(
+        &controller_path,
+        controller_yaml(base_ik_pass, upper_ik_pass),
+    )?;
     let guids = GuidIndex::default();
     let controller = import_animator_controller(&controller_path, &guids)?;
     let _ = fs::remove_dir_all(&dir);
