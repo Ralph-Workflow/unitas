@@ -139,6 +139,49 @@ def test_hung_rust_test_binary_is_terminated_and_fails_the_gate(tmp_path: Path) 
     assert "testing-policy.md rule 8" in output
 
 
+def test_hung_dotnet_suite_is_terminated_named_and_fails_the_gate() -> None:
+    stderr = io.StringIO()
+    with contextlib.redirect_stderr(stderr):
+        exit_code = verify.run_once_attempt(
+            "dotnet-test-bridge-shard7",
+            1,
+            [sys.executable, "-c", "import time; time.sleep(600)"],
+        )
+    assert exit_code == verify.DOTNET_SUITE_TIMEOUT_EXIT_CODE
+    output = stderr.getvalue()
+    assert "dotnet-test-bridge-shard7" in output
+    assert "runner limit" in output
+    assert "testing-policy.md rule 8" in output
+    assert "gate-script-policy.md" in output
+
+
+def test_passing_dotnet_suite_reports_duration_and_exits_zero() -> None:
+    stdout = io.StringIO()
+    with contextlib.redirect_stdout(stdout):
+        exit_code = verify.run_once_attempt(
+            "dotnet-test-editor-RegistryTests",
+            30,
+            [sys.executable, "-c", "print('suite-ok')"],
+        )
+    assert exit_code == 0
+    output = stdout.getvalue()
+    assert "dotnet-test-editor-RegistryTests" in output
+    assert "exit 0" in output
+
+
+def test_failing_dotnet_suite_cites_the_gate_script_policy() -> None:
+    stderr = io.StringIO()
+    with contextlib.redirect_stderr(stderr):
+        exit_code = verify.run_once_attempt(
+            "dotnet-test-editor-ShellPlayTests",
+            30,
+            [sys.executable, "-c", "raise SystemExit(3)"],
+        )
+    failure_exit = 3
+    assert exit_code == failure_exit
+    assert "gate-script-policy.md" in stderr.getvalue()
+
+
 def test_placeholder_tokens_are_detected() -> None:
     corpus = {"testing-policy.md": "RALPH-FACT: test_command: REPLACE-ME"}
     findings = verify.check_placeholders(corpus)

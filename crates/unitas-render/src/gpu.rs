@@ -27,6 +27,8 @@ use gpu_pipelines::{
     create_pipelines, create_scene_pipeline_layout, create_scene_shader, create_shadow_layout,
     create_shadow_pipeline_layout, create_shadow_resources, create_shadow_sampler,
 };
+use retained::{object_constants, RetainedSlots, SLOT_FLOATS};
+pub use retained::{RetainedObjectUpdate, RetainedUploadStats};
 
 #[path = "gpu_capture.rs"]
 mod gpu_capture;
@@ -38,6 +40,8 @@ mod gpu_shader;
 mod gpu_surface;
 #[path = "post.rs"]
 pub mod post;
+#[path = "retained.rs"]
+mod retained;
 
 pub use crate::model::{GpuLight, GpuLightKind, MAX_GPU_LIGHTS};
 pub use gpu_capture::CaptureUiOverlay;
@@ -50,7 +54,7 @@ const UNIFORM_SLOT: u64 = 256;
 const GLOBAL_SLOT: u64 = 1024;
 const GLOBAL_FLOATS: usize = 180;
 const INSTANCE_FLOATS: usize = 24;
-const SLOT_FLOATS: usize = (UNIFORM_SLOT / 4) as usize;
+const _: () = assert!(SLOT_FLOATS * 4 == UNIFORM_SLOT as usize);
 const COPY_ROW_ALIGNMENT: u64 = 256;
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const ID_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Uint;
@@ -116,6 +120,13 @@ pub struct GpuMaterialInstance<'a> {
     pub model: Mat4,
     pub color: [f32; 3],
     pub material: &'a Material,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RetainedDraw<'a> {
+    pub slot: u32,
+    pub object_id: u32,
+    pub instance: GpuMaterialInstance<'a>,
 }
 
 impl<'a> From<MaterialInstance<'a>> for GpuMaterialInstance<'a> {
@@ -250,6 +261,7 @@ struct UniformState {
     global_bind_group: wgpu::BindGroup,
     instance_bind_group: wgpu::BindGroup,
     lights_2d_buffer: wgpu::Buffer,
+    retained: RetainedSlots,
 }
 
 struct SurfaceState {
@@ -324,6 +336,8 @@ pub struct Renderer {
     lighting: Mutex<SceneLightingState>,
     sprite_quad: (Mesh, MeshAttributes),
     v_sync_count: AtomicU32,
+    object_uploads: AtomicU32,
+    object_upload_slots: AtomicU32,
     post: Mutex<post::PostState>,
 }
 
@@ -585,7 +599,13 @@ impl Renderer {
             &scene.material_layout,
             &material_sampler,
         );
-        let uniforms = create_uniforms(&device, &scene.global_layout, &scene.instance_layout, 1);
+        let uniforms = create_uniforms(
+            &device,
+            &scene.global_layout,
+            &scene.instance_layout,
+            1,
+            RetainedSlots::new(1),
+        );
         let post = post::PostState::new(&device);
         let text = Self::create_text_state();
         Ok(Renderer {
@@ -618,6 +638,8 @@ impl Renderer {
             lighting: Mutex::new(Self::default_lighting_state()),
             sprite_quad: sprite_quad(),
             v_sync_count: AtomicU32::new(1),
+            object_uploads: AtomicU32::new(0),
+            object_upload_slots: AtomicU32::new(0),
             post: Mutex::new(post),
         })
     }
@@ -699,6 +721,14 @@ impl Renderer {
 
     pub fn sprite_run_upload_count(&self) -> u32 {
         lock(&self.cache).sprite_run_uploads
+    }
+
+    pub fn object_upload_count(&self) -> u32 {
+        self.object_uploads.load(Ordering::Relaxed)
+    }
+
+    pub fn object_upload_slot_count(&self) -> u32 {
+        self.object_upload_slots.load(Ordering::Relaxed)
     }
 
     fn prepare_shadow_map(&self, pixel_size: u32) -> bool {
@@ -1172,12 +1202,50 @@ impl Renderer {
         overlay: &[TextOverlayItem],
         canvas: &[CanvasUiItem],
     ) -> Result<Rgba8, RenderError> {
+        self.render_offscreen_items_with_sprites(
+            items,
+            &self.sprites(),
+            scene,
+            size,
+            overlay,
+            canvas,
+        )
+    }
+
+    pub fn render_retained_offscreen_with(
+        &self,
+        draws: &[RetainedDraw<'_>],
+        camera: &Camera,
+        view: Mat4,
+        light: &DirectionalLight,
+        background: [f32; 3],
+        size: (u32, u32),
+    ) -> Result<Image, RenderError> {
+        let scene = RenderScene {
+            camera,
+            view,
+            light,
+            background,
+        };
+        let items = retained_draw_items(draws);
+        self.render_offscreen_items_with_sprites(items, &[], scene, size, &[], &[])
+            .map(Image::from_rgba8)
+    }
+
+    fn render_offscreen_items_with_sprites(
+        &self,
+        items: Vec<DrawItem<'_>>,
+        sprites: &[Sprite],
+        scene: RenderScene<'_>,
+        size: (u32, u32),
+        overlay: &[TextOverlayItem],
+        canvas: &[CanvasUiItem],
+    ) -> Result<Rgba8, RenderError> {
         let (width, height) = size;
         if width == 0 || height == 0 {
             return Ok(Rgba8::new(width, height));
         }
         let shadows_enabled = self.prepare_shadow_map(width.max(height));
-        let sprites = self.sprites();
         let post_enabled = self.post_settings().enabled;
         let has_ui = !overlay.is_empty() || !canvas.is_empty();
         let graph = RenderGraph::offscreen(has_ui, shadows_enabled)
@@ -1189,7 +1257,7 @@ impl Renderer {
             });
         let target = self.create_offscreen_target(width, height, scene.background)?;
         let (prepared, prepared_sprites) =
-            self.prepare_draw_items(&items, &sprites, scene.camera, scene.view, scene.light)?;
+            self.prepare_draw_items(&items, sprites, scene.camera, scene.view, scene.light)?;
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1526,6 +1594,7 @@ impl Renderer {
                 mesh,
                 material_bind,
                 visible: true,
+                slot: item.slot,
             });
         }
         Ok(prepared)
@@ -1659,6 +1728,69 @@ impl Renderer {
         );
     }
 
+    fn ensure_uniform_capacity(&self, state: &mut UniformState, needed: usize) {
+        if state.capacity >= needed {
+            return;
+        }
+        let capacity = needed.max(state.capacity * 2).max(1);
+        let mut retained = std::mem::take(&mut state.retained);
+        retained.ensure_capacity(capacity);
+        *state = create_uniforms(
+            &self.device,
+            &self.global_layout,
+            &self.instance_layout,
+            capacity,
+            retained,
+        );
+        state.retained.invalidate_gpu();
+    }
+
+    fn flush_retained(&self, state: &mut UniformState) -> RetainedUploadStats {
+        let mut stats = RetainedUploadStats::default();
+        for range in state.retained.pending_ranges() {
+            let start = range.first as usize * SLOT_FLOATS;
+            let end = start + range.count as usize * SLOT_FLOATS;
+            let offset = GLOBAL_SLOT + UNIFORM_SLOT * u64::from(range.first);
+            self.queue.write_buffer(
+                &state.buffer,
+                offset,
+                bytemuck::cast_slice::<f32, u8>(&state.retained.staging()[start..end]),
+            );
+            state.retained.clear_pending(range);
+            self.object_uploads.fetch_add(1, Ordering::Relaxed);
+            self.object_upload_slots
+                .fetch_add(range.count, Ordering::Relaxed);
+            stats.ranges += 1;
+            stats.slots += range.count as usize;
+        }
+        stats
+    }
+
+    pub fn update_retained_objects(
+        &self,
+        updates: &[RetainedObjectUpdate],
+        removed: &[u32],
+    ) -> Result<RetainedUploadStats, RenderError> {
+        let mut state = lock(&self.uniforms);
+        let needed = updates
+            .iter()
+            .map(|update| update.slot as usize + 1)
+            .max()
+            .unwrap_or(0);
+        self.ensure_uniform_capacity(&mut state, needed);
+        for slot in removed {
+            state.retained.remove_slot(*slot as usize);
+        }
+        for update in updates {
+            let constants =
+                object_constants(update.model, update.color, update.alpha, update.object_id);
+            state
+                .retained
+                .set_constants(update.slot as usize, &constants);
+        }
+        Ok(self.flush_retained(&mut state))
+    }
+
     fn prepare_draw_items(
         &self,
         items: &[DrawItem<'_>],
@@ -1678,43 +1810,36 @@ impl Renderer {
                 &frustum,
             );
         }
-        let total = items.len() + sprites.len();
+        let sprite_slot = items.len();
         let mut state = lock(&self.uniforms);
-        if state.capacity < total {
-            let capacity = total.max(state.capacity * 2).max(1);
-            *state = create_uniforms(
-                &self.device,
-                &self.global_layout,
-                &self.instance_layout,
-                capacity,
-            );
-        }
+        let needed = items
+            .iter()
+            .map(|item| item.slot + 1)
+            .max()
+            .unwrap_or(0)
+            .max(if sprites.is_empty() {
+                0
+            } else {
+                sprite_slot + 1
+            });
+        self.ensure_uniform_capacity(&mut state, needed);
         self.write_globals(&state, view_proj, view, light);
-
-        let mut instance_data: Vec<f32> = vec![0.0; SLOT_FLOATS * total];
-        for (index, item) in items.iter().enumerate() {
-            let start = index * SLOT_FLOATS;
-            instance_data[start..start + 16].copy_from_slice(item.instance.model.as_array());
-            instance_data[start + 16..start + 20].copy_from_slice(&[
-                item.instance.color[0],
-                item.instance.color[1],
-                item.instance.color[2],
+        for item in items {
+            let constants = object_constants(
+                item.instance.model,
+                item.instance.color,
                 item.alpha,
-            ]);
-            instance_data[start + 20] = item.object_id as f32;
+                item.object_id,
+            );
+            state.retained.set_constants(item.slot, &constants);
         }
         if !sprites.is_empty() {
-            let start = items.len() * SLOT_FLOATS;
-            instance_data[start..start + 16].copy_from_slice(Mat4::identity().as_array());
-            instance_data[start + 16..start + 20].copy_from_slice(&[1.0, 1.0, 1.0, 1.0]);
-        }
-        if !instance_data.is_empty() {
-            self.queue.write_buffer(
-                &state.buffer,
-                GLOBAL_SLOT,
-                bytemuck::cast_slice::<f32, u8>(&instance_data),
+            state.retained.set_constants(
+                sprite_slot,
+                &object_constants(Mat4::identity(), [1.0, 1.0, 1.0], 1.0, 0),
             );
         }
+        self.flush_retained(&mut state);
         Ok((prepared, prepared_sprites))
     }
 
@@ -1751,7 +1876,7 @@ impl Renderer {
             pass.set_bind_group(
                 1,
                 &state.instance_bind_group,
-                &[((GLOBAL_SLOT + UNIFORM_SLOT * index as u64) as u32)],
+                &[((GLOBAL_SLOT + UNIFORM_SLOT * prepared[index].slot as u64) as u32)],
             );
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
             pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -1783,7 +1908,7 @@ impl Renderer {
             pass.set_bind_group(
                 1,
                 &state.instance_bind_group,
-                &[((GLOBAL_SLOT + UNIFORM_SLOT * index as u64) as u32)],
+                &[((GLOBAL_SLOT + UNIFORM_SLOT * prepared[index].slot as u64) as u32)],
             );
             let material_bind = prepared[index]
                 .material_bind
@@ -1922,6 +2047,7 @@ struct PreparedDraw {
     mesh: Option<MeshBuffers>,
     material_bind: Option<wgpu::BindGroup>,
     visible: bool,
+    slot: usize,
 }
 
 struct PreparedSprite {
@@ -2025,17 +2151,20 @@ struct DrawItem<'a> {
     material: Option<&'a Material>,
     alpha: f32,
     object_id: u32,
+    slot: usize,
 }
 
 fn plain_draw_items<'a>(instances: &[GpuInstance<'a>]) -> Vec<DrawItem<'a>> {
     instances
         .iter()
-        .map(|instance| DrawItem {
+        .enumerate()
+        .map(|(slot, instance)| DrawItem {
             instance: *instance,
             attributes: None,
             material: None,
             alpha: 1.0,
             object_id: 0,
+            slot,
         })
         .collect()
 }
@@ -2043,7 +2172,8 @@ fn plain_draw_items<'a>(instances: &[GpuInstance<'a>]) -> Vec<DrawItem<'a>> {
 fn material_draw_items<'a>(instances: &[GpuMaterialInstance<'a>]) -> Vec<DrawItem<'a>> {
     instances
         .iter()
-        .map(|instance| DrawItem {
+        .enumerate()
+        .map(|(slot, instance)| DrawItem {
             instance: GpuInstance {
                 mesh: instance.mesh,
                 model: instance.model,
@@ -2054,6 +2184,7 @@ fn material_draw_items<'a>(instances: &[GpuMaterialInstance<'a>]) -> Vec<DrawIte
             material: Some(instance.material),
             alpha: effective_alpha(instance.material),
             object_id: 0,
+            slot,
         })
         .collect()
 }
@@ -2062,7 +2193,7 @@ fn capture_draw_items<'a>(instances: &[CaptureInstance<'a>]) -> Vec<DrawItem<'a>
     instances
         .iter()
         .enumerate()
-        .map(|(index, instance)| DrawItem {
+        .map(|(slot, instance)| DrawItem {
             instance: GpuInstance {
                 mesh: instance.mesh,
                 model: instance.model,
@@ -2072,7 +2203,27 @@ fn capture_draw_items<'a>(instances: &[CaptureInstance<'a>]) -> Vec<DrawItem<'a>
             attributes: None,
             material: None,
             alpha: 1.0,
-            object_id: (index + 1) as u32,
+            object_id: (slot + 1) as u32,
+            slot,
+        })
+        .collect()
+}
+
+fn retained_draw_items<'a>(draws: &[RetainedDraw<'a>]) -> Vec<DrawItem<'a>> {
+    draws
+        .iter()
+        .map(|draw| DrawItem {
+            instance: GpuInstance {
+                mesh: draw.instance.mesh,
+                model: draw.instance.model,
+                color: draw.instance.color,
+                lit: true,
+            },
+            attributes: draw.instance.attributes,
+            material: Some(draw.instance.material),
+            alpha: effective_alpha(draw.instance.material),
+            object_id: draw.object_id,
+            slot: draw.slot as usize,
         })
         .collect()
 }
@@ -2188,6 +2339,7 @@ fn create_uniforms(
     global_layout: &wgpu::BindGroupLayout,
     instance_layout: &wgpu::BindGroupLayout,
     capacity: usize,
+    retained: RetainedSlots,
 ) -> UniformState {
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("scene-uniforms"),
@@ -2236,6 +2388,7 @@ fn create_uniforms(
         global_bind_group,
         instance_bind_group,
         lights_2d_buffer,
+        retained,
     }
 }
 

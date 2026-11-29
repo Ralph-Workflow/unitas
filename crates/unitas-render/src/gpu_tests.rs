@@ -1328,3 +1328,216 @@ fn invalidating_the_resource_cache_uploads_retained_runs_again(
     assert_eq!(retained, 1, "runs of destroyed sprites are dropped");
     Ok(())
 }
+
+fn retained_model(translation: f32) -> Mat4 {
+    Mat4::from_cols_array([
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        translation,
+        0.0,
+        0.0,
+        1.0,
+    ])
+}
+
+fn retained_constants(slot: u32, translation: f32) -> [f32; retained::CONSTANT_FLOATS] {
+    retained::object_constants(retained_model(translation), [1.0, 1.0, 1.0], 1.0, slot + 1)
+}
+
+fn flush_pending(slots: &mut retained::RetainedSlots) {
+    for range in slots.pending_ranges() {
+        slots.clear_pending(range);
+    }
+}
+
+#[test]
+fn retained_slots_upload_every_object_range_for_the_initial_scene() {
+    let mut slots = retained::RetainedSlots::new(4);
+    for slot in 0..3u32 {
+        assert!(slots.set_constants(slot as usize, &retained_constants(slot, slot as f32)));
+    }
+    let ranges = slots.pending_ranges();
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0].first, 0);
+    assert_eq!(ranges[0].count, 3);
+}
+
+#[test]
+fn retained_slots_upload_no_ranges_for_an_unchanged_scene() {
+    let mut slots = retained::RetainedSlots::new(4);
+    for slot in 0..3u32 {
+        slots.set_constants(slot as usize, &retained_constants(slot, slot as f32));
+    }
+    flush_pending(&mut slots);
+    for slot in 0..3u32 {
+        assert!(!slots.set_constants(slot as usize, &retained_constants(slot, slot as f32)));
+    }
+    assert!(slots.pending_ranges().is_empty());
+}
+
+#[test]
+fn retained_slots_upload_one_aligned_range_for_a_single_change() {
+    let mut slots = retained::RetainedSlots::new(4);
+    for slot in 0..3u32 {
+        slots.set_constants(slot as usize, &retained_constants(slot, slot as f32));
+    }
+    flush_pending(&mut slots);
+    assert!(slots.set_constants(1, &retained_constants(1, 9.0)));
+    let ranges = slots.pending_ranges();
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0].first, 1);
+    assert_eq!(ranges[0].count, 1);
+    let byte_offset = GLOBAL_SLOT + UNIFORM_SLOT * u64::from(ranges[0].first);
+    assert_eq!(byte_offset % UNIFORM_SLOT, 0);
+    assert_eq!(UNIFORM_SLOT * u64::from(ranges[0].count) % UNIFORM_SLOT, 0);
+}
+
+#[test]
+fn retained_slots_clear_removed_slots_and_rewrite_reused_slots() {
+    let mut slots = retained::RetainedSlots::new(4);
+    for slot in 0..3u32 {
+        slots.set_constants(slot as usize, &retained_constants(slot, slot as f32));
+    }
+    flush_pending(&mut slots);
+    assert!(slots.remove_slot(1));
+    let start = retained::SLOT_FLOATS;
+    let staged = slots.staging();
+    assert!(staged[start..start + retained::CONSTANT_FLOATS]
+        .iter()
+        .all(|value| *value == 0.0));
+    let ranges = slots.pending_ranges();
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0].first, 1);
+    assert_eq!(ranges[0].count, 1);
+    flush_pending(&mut slots);
+    assert!(slots.set_constants(1, &retained_constants(1, 42.0)));
+    let staged = slots.staging();
+    assert_eq!(staged[start + 12], 42.0);
+    assert_eq!(staged[start + 20], 2.0);
+}
+
+#[test]
+fn retained_slots_repopulate_once_after_a_gpu_reset() {
+    let mut slots = retained::RetainedSlots::new(4);
+    for slot in 0..3u32 {
+        slots.set_constants(slot as usize, &retained_constants(slot, slot as f32));
+    }
+    flush_pending(&mut slots);
+    assert!(slots.pending_ranges().is_empty());
+    slots.invalidate_gpu();
+    let ranges = slots.pending_ranges();
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0].first, 0);
+    assert_eq!(ranges[0].count, 3);
+    flush_pending(&mut slots);
+    assert!(slots.pending_ranges().is_empty());
+}
+
+#[test]
+fn renderer_retained_updates_report_queue_facing_upload_counts(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(renderer) = renderer_or_skip() else {
+        return Ok(());
+    };
+    let updates = vec![
+        RetainedObjectUpdate {
+            slot: 0,
+            object_id: 1,
+            model: retained_model(0.0),
+            color: [1.0, 1.0, 1.0],
+            alpha: 1.0,
+        },
+        RetainedObjectUpdate {
+            slot: 1,
+            object_id: 2,
+            model: retained_model(1.0),
+            color: [1.0, 1.0, 1.0],
+            alpha: 1.0,
+        },
+        RetainedObjectUpdate {
+            slot: 2,
+            object_id: 3,
+            model: retained_model(2.0),
+            color: [1.0, 1.0, 1.0],
+            alpha: 1.0,
+        },
+    ];
+    let first = renderer.update_retained_objects(&updates, &[])?;
+    assert_eq!(first.ranges, 1);
+    assert_eq!(first.slots, 3);
+    let second = renderer.update_retained_objects(&updates, &[])?;
+    assert_eq!(second.ranges, 0);
+    assert_eq!(second.slots, 0);
+    let mut changed = updates.clone();
+    changed[1].model = retained_model(5.0);
+    let third = renderer.update_retained_objects(&changed, &[])?;
+    assert_eq!(third.ranges, 1);
+    assert_eq!(third.slots, 1);
+    let removed = renderer.update_retained_objects(&[], &[1])?;
+    assert_eq!(removed.ranges, 1);
+    assert_eq!(removed.slots, 1);
+    Ok(())
+}
+
+#[test]
+fn renderer_legacy_frames_upload_only_dirty_object_ranges() -> Result<(), Box<dyn std::error::Error>>
+{
+    let Some(renderer) = renderer_or_skip() else {
+        return Ok(());
+    };
+    let mesh = cube(0.5);
+    let instances = [
+        GpuInstance {
+            mesh: &mesh,
+            model: retained_model(0.0),
+            color: [1.0, 1.0, 1.0],
+            lit: false,
+        },
+        GpuInstance {
+            mesh: &mesh,
+            model: retained_model(2.0),
+            color: [1.0, 1.0, 1.0],
+            lit: false,
+        },
+    ];
+    let baseline = renderer.object_upload_count();
+    let baseline_slots = renderer.object_upload_slot_count();
+    renderer.render_offscreen_with(
+        &instances,
+        &camera(),
+        view(),
+        &light(),
+        BACKGROUND,
+        (64, 64),
+    )?;
+    assert_eq!(renderer.object_upload_count() - baseline, 1);
+    assert_eq!(renderer.object_upload_slot_count() - baseline_slots, 2);
+    let baseline = renderer.object_upload_count();
+    renderer.render_offscreen_with(
+        &instances,
+        &camera(),
+        view(),
+        &light(),
+        BACKGROUND,
+        (64, 64),
+    )?;
+    assert_eq!(renderer.object_upload_count() - baseline, 0);
+    let mut moved = instances.to_vec();
+    moved[1].model = retained_model(3.0);
+    let baseline = renderer.object_upload_count();
+    let baseline_slots = renderer.object_upload_slot_count();
+    renderer.render_offscreen_with(&moved, &camera(), view(), &light(), BACKGROUND, (64, 64))?;
+    assert_eq!(renderer.object_upload_count() - baseline, 1);
+    assert_eq!(renderer.object_upload_slot_count() - baseline_slots, 1);
+    Ok(())
+}

@@ -431,6 +431,8 @@ RUST_TEST_CONCURRENCY = max(4, min(12, os.cpu_count() or 4))
 RUST_TEST_PACKAGE_CONCURRENCY = 8
 RUST_TEST_BINARY_TIMEOUT_SECONDS = 60
 RUST_TEST_BINARY_TIMEOUT_EXIT_CODE = 124
+DOTNET_SUITE_TIMEOUT_EXIT_CODE = 124
+RUN_ONCE_COMMAND_MIN_ARGS = 4
 RUST_TEST_HEAVIEST_PACKAGE_BINARIES = 5
 RUST_TEST_HEAVY_PACKAGES = ("unitas-build", "unitas-editor-abi", "unitas-runtime", "unitas-render")
 LANE_LIMIT_FACTS = (
@@ -2807,6 +2809,44 @@ def run_contention(argv: Sequence[str]) -> int:
     return 2
 
 
+def run_once_attempt(label: str, budget: float, command: Sequence[str]) -> int:
+    started = time.monotonic()
+    process = subprocess.Popen(command, cwd=REPO_ROOT, start_new_session=True)
+    try:
+        try:
+            process.wait(timeout=budget)
+        except subprocess.TimeoutExpired:
+            kill_timed_gate_group(process)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(timeout=TIMED_TERMINATION_GRACE_SECONDS)
+            sys.stderr.write(
+                f"gate {label} exceeded the {budget:g}s runner limit and was terminated; a hung "
+                "or crash-looping step is a defect to repair, never a budget to raise "
+                "(docs/ralph-workflow-policy/testing-policy.md rule 8; "
+                "docs/ralph-workflow-policy/gate-script-policy.md Failure output)\n"
+            )
+            return DOTNET_SUITE_TIMEOUT_EXIT_CODE
+        returncode = process.returncode or 0
+        elapsed = time.monotonic() - started
+        sys.stdout.write(f"gate {label} took {elapsed:.2f}s (exit {returncode})\n")
+        if returncode != 0:
+            sys.stderr.write(
+                f"gate {label} failed with exit {returncode}: fix the code or the check it runs, "
+                "never the gate (docs/ralph-workflow-policy/gate-script-policy.md Failure output)\n"
+            )
+        return returncode
+    finally:
+        if process.poll() is None:
+            kill_timed_gate_group(process)
+
+
+def run_once(argv: Sequence[str]) -> int:
+    if len(argv) < RUN_ONCE_COMMAND_MIN_ARGS:
+        sys.stderr.write("usage: verify.py run-once <label> <budget-seconds> <command...>\n")
+        return 2
+    return run_once_attempt(argv[1], float(argv[2]), argv[3:])
+
+
 def run_timed(argv: Sequence[str], clock: Callable[[], float] = time.monotonic) -> int:
     if len(argv) < TIMED_COMMAND_MIN_ARGS:
         sys.stderr.write("usage: verify.py timed <label> <budget-seconds> <command...>\n")
@@ -2814,7 +2854,6 @@ def run_timed(argv: Sequence[str], clock: Callable[[], float] = time.monotonic) 
     label = argv[1]
     budget = float(argv[2])
     command = list(argv[3:])
-    status = 1
     for attempt in (1, TIMED_RE_RUN_ATTEMPT):
         outcome = run_timed_attempt(label, budget, command, clock)
         if outcome is None:
@@ -2825,15 +2864,14 @@ def run_timed(argv: Sequence[str], clock: Callable[[], float] = time.monotonic) 
                 return returncode
             if attempt == TIMED_RE_RUN_ATTEMPT:
                 sys.stdout.write(f"gate {label} passed on the re-run\n")
-            status = 0
-            break
+            return 0
         if attempt == 1:
             sys.stdout.write(f"gate {label} is re-run once with the same {budget:g}s budget\n")
             continue
         if killed:
             sys.stderr.write(TIMED_BUDGET_GUIDANCE)
-        break
-    return status
+        return 1
+    return 1
 
 
 def cargo_test_binaries() -> tuple[int, list[tuple[str, str, str]]]:
@@ -2973,6 +3011,8 @@ def run_pytest() -> int:
 def main(argv: Sequence[str]) -> int:
     if len(argv) > 1 and argv[1] == "timed":
         return run_timed(argv[1:])
+    if len(argv) > 1 and argv[1] == "run-once":
+        return run_once(argv[1:])
     if len(argv) > 1 and argv[1] == "contention":
         return run_contention(argv[1:])
     subcommands: dict[str, Callable[[], int]] = {
