@@ -2,12 +2,12 @@ use unitas_asset::scene::{
     CollectObjects, NavMeshAgentComponent, NavMeshObstacleComponent, NavMeshSurfaceComponent,
     NavigationBinding, OffMeshLinkComponent,
 };
-use unitas_core::{rotate_vector, EntityId, SceneGraph};
-use unitas_physics::navigation::{NavMeshLink, NavMeshTriangle};
+use unitas_core::{EntityId, SceneGraph, rotate_vector};
 use unitas_physics::ColliderShape;
+use unitas_physics::navigation::{NavMeshLink, NavMeshTriangle};
 
 use super::{LoadedScene, Runtime};
-use crate::navigation::{AgentExtraProps, RuntimeObstacleEntry, RuntimeNavMeshSurface};
+use crate::navigation::{AgentExtraProps, RuntimeNavMeshSurface, RuntimeObstacleEntry};
 
 impl Runtime {
     pub(crate) fn register_scene_navigation(
@@ -270,9 +270,7 @@ fn collect_scene_navmesh_source(
         let mut triangles = Vec::new();
         for collider in colliders {
             let ColliderShape::Mesh {
-                vertices,
-                indices,
-                ..
+                vertices, indices, ..
             } = &collider.shape
             else {
                 continue;
@@ -301,9 +299,15 @@ fn collect_scene_navmesh_source(
                         [local[0] as f32, local[1] as f32, local[2] as f32],
                     );
                     [
-                        f64::from(world.translation[0]) + f64::from(offset[0]) + f64::from(rotated[0]),
-                        f64::from(world.translation[1]) + f64::from(offset[1]) + f64::from(rotated[1]),
-                        f64::from(world.translation[2]) + f64::from(offset[2]) + f64::from(rotated[2]),
+                        f64::from(world.translation[0])
+                            + f64::from(offset[0])
+                            + f64::from(rotated[0]),
+                        f64::from(world.translation[1])
+                            + f64::from(offset[1])
+                            + f64::from(rotated[1]),
+                        f64::from(world.translation[2])
+                            + f64::from(offset[2])
+                            + f64::from(rotated[2]),
                     ]
                 });
                 triangles.push(corners);

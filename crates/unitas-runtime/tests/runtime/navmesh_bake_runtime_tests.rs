@@ -16,8 +16,8 @@ use unitas_runtime::navigation::{
 };
 use unitas_runtime::{
     test_read_path_buffer, test_write_path_buffer, unitas_runtime_destroy,
-    unitas_runtime_navmesh_bake_surface, unitas_runtime_navmesh_calculate_path,
-    unitas_runtime_new, unitas_runtime_path_buffer,
+    unitas_runtime_navmesh_bake_surface, unitas_runtime_navmesh_calculate_path, unitas_runtime_new,
+    unitas_runtime_path_buffer,
 };
 
 const ROOM: f64 = 4.0;
@@ -171,10 +171,7 @@ fn navmesh_bake_runtime_excludes_ground_steeper_than_the_max_slope()
         [ROOM + 1.0, 1.732, 0.0],
         [0.0, ROOM],
     ));
-    source.extend(floor_quad(
-        [ROOM + 1.0, 1.732, 0.0],
-        [ROOM, ROOM],
-    ));
+    source.extend(floor_quad([ROOM + 1.0, 1.732, 0.0], [ROOM, ROOM]));
     let mut runtime = world();
     runtime.build_surface_from_geometry(&source, &settings())?;
 

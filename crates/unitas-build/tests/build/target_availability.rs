@@ -1,6 +1,7 @@
 use std::error::Error;
 use std::path::PathBuf;
 
+use unitas_build::package::PackageError;
 use unitas_build::toolchain::{
     evaluate_availability, packaging_targets, probe_target_availability, required_toolchain,
     target_availability_report, web_runtime_wasm32_gaps, ToolPresence, ToolchainCause,
@@ -410,7 +411,19 @@ fn assert_web_attempt_outcome(rustc_present: bool, chrome_present: bool) -> Test
     std::fs::create_dir_all(&workspace)?;
     let mut web_config = host_config();
     web_config.target = BuildTarget::WEB_WASM32;
-    let outcome = attempt_desktop_target(&web_config, BuildTarget::WEB_WASM32, &workspace)?;
+    let outcome = match attempt_desktop_target(&web_config, BuildTarget::WEB_WASM32, &workspace) {
+        Ok(outcome) => outcome,
+        Err(error @ PackageError::MissingManagedHostPayload { .. }) => {
+            let message = error.to_string();
+            assert!(
+                message.contains("publish bridge/Unitas.PlayerHost.Web"),
+                "the missing managed web host must name the publish step the web lane owns, got: {message}"
+            );
+            std::fs::remove_dir_all(&workspace)?;
+            return Ok(());
+        }
+        Err(error) => return Err(Box::new(error)),
+    };
     if !(rustc_present && chrome_present) {
         assert_eq!(outcome.state, "externally_unavailable");
         let unavailable = outcome

@@ -306,7 +306,10 @@ fn clip_polygon_xz(polygon: &[[f64; 2]], rect: (f64, f64, f64, f64)) -> Vec<[f64
         if input.is_empty() {
             break;
         }
-        let mut previous = *input.last().unwrap();
+        let Some(last) = input.last() else {
+            break;
+        };
+        let mut previous = *last;
         for &current in &input {
             if inside_edge(current, edge, rect) {
                 if !inside_edge(previous, edge, rect) {
@@ -344,7 +347,7 @@ fn intersect_edge(
         2 => rect.1,
         _ => rect.3,
     };
-    let axis = if edge < 2 { 0 } else { 1 };
+    let axis = usize::from(edge >= 2);
     let delta = to[axis] - from[axis];
     let t = if delta.abs() <= AREA_EPSILON {
         0.0
@@ -367,7 +370,7 @@ fn clip_segment_xz(from: [f64; 2], to: [f64; 2], rect: (f64, f64, f64, f64)) -> 
             2 => rect.1,
             _ => rect.3,
         };
-        let axis = if edge < 2 { 0 } else { 1 };
+        let axis = usize::from(edge >= 2);
         let lower = edge % 2 == 0;
         let mut clipped = Vec::new();
         for window in points.windows(2) {

@@ -1538,7 +1538,6 @@ fn play_with_a_normalized_time_starts_the_state_at_that_fraction_of_the_clip() {
         Vec::new(),
     );
     let mut animator = Animator::new(controller);
-    // Halfway through a two second clip that ramps from 0 to 10 is 5.
     animator.play_on_layer(0, 0, Some(0.5));
     let step = animator.step(0.0);
     let x = step
@@ -1549,7 +1548,7 @@ fn play_with_a_normalized_time_starts_the_state_at_that_fraction_of_the_clip() {
             AnimatedValue::Float(value) => Some(value),
             _ => None,
         })
-        .expect("localPosition.x binding");
+        .unwrap_or(f32::NAN);
     assert!((x - 5.0).abs() < 1e-5, "normalized time start: {x}");
     let info = animator.current_state_info();
     assert!(
@@ -1572,7 +1571,6 @@ fn play_with_a_normalized_time_beyond_the_clip_length_loops_the_clip() {
         Vec::new(),
     );
     let mut animator = Animator::new(controller);
-    // One and a half clips in is half a clip in again.
     animator.play_on_layer(0, 0, Some(1.5));
     let step = animator.step(0.0);
     let x = step
@@ -1583,6 +1581,6 @@ fn play_with_a_normalized_time_beyond_the_clip_length_loops_the_clip() {
             AnimatedValue::Float(value) => Some(value),
             _ => None,
         })
-        .expect("localPosition.x binding");
+        .unwrap_or(f32::NAN);
     assert!((x - 5.0).abs() < 1e-5, "looped normalized time: {x}");
 }

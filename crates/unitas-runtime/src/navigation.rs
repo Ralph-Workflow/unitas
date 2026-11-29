@@ -4,8 +4,8 @@ use std::fmt;
 use unitas_asset::scene::{CollectObjects, NavMeshObstacleShape};
 use unitas_core::{EntityId, SceneChange};
 use unitas_physics::navigation::{
-    bake, NavMesh, NavMeshAgent, NavMeshBuildSettings, NavMeshHit, NavMeshLink, NavMeshObstacle,
-    NavMeshQueryFilter, NavMeshSurface, NavMeshTriangle, NavigationError, PathQueryResult,
+    NavMesh, NavMeshAgent, NavMeshBuildSettings, NavMeshHit, NavMeshLink, NavMeshObstacle,
+    NavMeshQueryFilter, NavMeshSurface, NavMeshTriangle, NavigationError, PathQueryResult, bake,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -292,8 +292,8 @@ impl NavigationRuntimeWorld {
             if surface.source.is_empty() {
                 continue;
             }
-            let baked =
-                bake(&surface.source, &surface.settings).map_err(NavigationRuntimeError::Navigation)?;
+            let baked = bake(&surface.source, &surface.settings)
+                .map_err(NavigationRuntimeError::Navigation)?;
             union.extend(baked);
         }
         if union.is_empty() {
@@ -309,8 +309,8 @@ impl NavigationRuntimeWorld {
         let mut affected = 0;
         for change in changes {
             for surface in &mut self.navmesh_surfaces {
-                let touched =
-                    surface.contributors.is_empty() || surface.contributors.contains(&change.entity);
+                let touched = surface.contributors.is_empty()
+                    || surface.contributors.contains(&change.entity);
                 if touched && !surface.stale {
                     surface.stale = true;
                     affected += 1;
