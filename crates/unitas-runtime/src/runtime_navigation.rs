@@ -1,12 +1,13 @@
 use unitas_asset::scene::{
-    NavMeshAgentComponent, NavMeshObstacleComponent, NavMeshSurfaceComponent, NavigationBinding,
-    OffMeshLinkComponent,
+    CollectObjects, NavMeshAgentComponent, NavMeshObstacleComponent, NavMeshSurfaceComponent,
+    NavigationBinding, OffMeshLinkComponent,
 };
-use unitas_core::{EntityId, SceneGraph};
+use unitas_core::{rotate_vector, EntityId, SceneGraph};
 use unitas_physics::navigation::{NavMeshLink, NavMeshTriangle};
+use unitas_physics::ColliderShape;
 
-use super::Runtime;
-use crate::navigation::{AgentExtraProps, RuntimeObstacleEntry};
+use super::{LoadedScene, Runtime};
+use crate::navigation::{AgentExtraProps, RuntimeObstacleEntry, RuntimeNavMeshSurface};
 
 impl Runtime {
     pub(crate) fn register_scene_navigation(
@@ -34,6 +35,43 @@ impl Runtime {
         if !triangles.is_empty() {
             let _ = self.navigation.append_surface_triangles(&triangles);
         }
+    }
+    /// Rebuild the navmesh surfaces whose source geometry changed.
+    ///
+    /// The cost follows the change: a scene that stands still is never baked
+    /// again.
+    pub fn refresh_navmesh_surfaces(&mut self) -> usize {
+        let Some(index) = self.active_scene else {
+            return 0;
+        };
+        let changes = self.scenes[index].graph.take_changes();
+        self.scenes[index].graph.recompute_dirty_transforms();
+        if changes.is_empty() {
+            return 0;
+        }
+        let affected = self.navigation.apply_scene_changes(&changes);
+        if affected == 0 {
+            return 0;
+        }
+        let collected = {
+            let scene = &self.scenes[index];
+            collect_scene_navmesh_source(scene, &scene.graph)
+        };
+        let stale = self.navigation.stale_navmesh_surfaces();
+        for entity in stale {
+            let Some(surface) = self.navigation.navmesh_surface_mut(entity) else {
+                continue;
+            };
+            let (source, contributors) =
+                collect_surface_source(surface, &collected, &self.scenes[index].graph);
+            if source.is_empty() {
+                continue;
+            }
+            self.navigation
+                .set_navmesh_surface_source(entity, source, contributors);
+        }
+        let _ = self.navigation.bake_navmesh_surfaces();
+        affected
     }
 
     fn register_scene_navmesh_obstacles(
@@ -209,4 +247,134 @@ impl Runtime {
         self.write_back_entity_transform(entity, resolved);
         true
     }
+}
+
+/// The source geometry of the loaded scene, in world space, per entity.
+///
+/// The geometry is the collider mesh the runtime already cooked for the
+/// physics world; the world transform of the entity places it in the world.
+fn collect_scene_navmesh_source(
+    scene: &LoadedScene,
+    graph: &SceneGraph,
+) -> Vec<(EntityId, Vec<[[f64; 3]; 3]>)> {
+    let mut collected = Vec::new();
+    for (entity, colliders) in &scene.body_colliders {
+        let Some(world) = graph.world_transform(*entity) else {
+            continue;
+        };
+        let offset = scene
+            .body_offsets
+            .iter()
+            .find(|(id, _)| *id == *entity)
+            .map_or([0.0; 3], |(_, offset)| *offset);
+        let mut triangles = Vec::new();
+        for collider in colliders {
+            let ColliderShape::Mesh {
+                vertices,
+                indices,
+                ..
+            } = &collider.shape
+            else {
+                continue;
+            };
+            for chunk in indices.chunks_exact(3) {
+                let (Some(&first), Some(&second), Some(&third)) =
+                    (chunk.first(), chunk.get(1), chunk.get(2))
+                else {
+                    continue;
+                };
+                let (Some(v0), Some(v1), Some(v2)) = (
+                    vertices.get(first as usize),
+                    vertices.get(second as usize),
+                    vertices.get(third as usize),
+                ) else {
+                    continue;
+                };
+                let corners = [v0, v1, v2].map(|vertex| {
+                    let local = [
+                        vertex[0] + collider.offset[0],
+                        vertex[1] + collider.offset[1],
+                        vertex[2] + collider.offset[2],
+                    ];
+                    let rotated = rotate_vector(
+                        world.rotation,
+                        [local[0] as f32, local[1] as f32, local[2] as f32],
+                    );
+                    [
+                        f64::from(world.translation[0]) + f64::from(offset[0]) + f64::from(rotated[0]),
+                        f64::from(world.translation[1]) + f64::from(offset[1]) + f64::from(rotated[1]),
+                        f64::from(world.translation[2]) + f64::from(offset[2]) + f64::from(rotated[2]),
+                    ]
+                });
+                triangles.push(corners);
+            }
+        }
+        if !triangles.is_empty() {
+            collected.push((*entity, triangles));
+        }
+    }
+    collected
+}
+
+/// The source geometry a surface collects, in world space, and the entities
+/// it came from.
+fn collect_surface_source(
+    surface: &RuntimeNavMeshSurface,
+    collected: &[(EntityId, Vec<[[f64; 3]; 3]>)],
+    graph: &SceneGraph,
+) -> (Vec<[[f64; 3]; 3]>, Vec<EntityId>) {
+    let mut source = Vec::new();
+    let mut contributors = Vec::new();
+    for (entity, triangles) in collected {
+        if !surface_collects(surface, *entity, graph) {
+            continue;
+        }
+        source.extend_from_slice(triangles);
+        contributors.push(*entity);
+    }
+    (source, contributors)
+}
+
+/// Whether an entity contributes geometry to the surface.
+fn surface_collects(
+    surface: &RuntimeNavMeshSurface,
+    candidate: EntityId,
+    graph: &SceneGraph,
+) -> bool {
+    match surface.collect_objects {
+        CollectObjects::All => true,
+        CollectObjects::Children => is_self_or_descendant(graph, candidate, surface.entity),
+        CollectObjects::Volume => {
+            let Some(surface_world) = graph.world_transform(surface.entity) else {
+                return false;
+            };
+            let Some(candidate_world) = graph.world_transform(candidate) else {
+                return false;
+            };
+            let center = [
+                f64::from(surface_world.translation[0]) + surface.center[0],
+                f64::from(surface_world.translation[1]) + surface.center[1],
+                f64::from(surface_world.translation[2]) + surface.center[2],
+            ];
+            let position = [
+                f64::from(candidate_world.translation[0]),
+                f64::from(candidate_world.translation[1]),
+                f64::from(candidate_world.translation[2]),
+            ];
+            (position[0] - center[0]).abs() <= surface.size[0] * 0.5
+                && (position[1] - center[1]).abs() <= surface.size[1] * 0.5
+                && (position[2] - center[2]).abs() <= surface.size[2] * 0.5
+        }
+    }
+}
+
+fn is_self_or_descendant(graph: &SceneGraph, candidate: EntityId, ancestor: EntityId) -> bool {
+    let mut current = Some(candidate);
+    while let Some(entity) = current {
+        if entity == ancestor {
+            return true;
+        }
+        current = graph.parent(entity);
+    }
+    false
 }

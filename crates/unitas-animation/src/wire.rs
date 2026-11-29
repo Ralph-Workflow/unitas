@@ -258,7 +258,7 @@ fn read_parameters(cursor: &mut Cursor<'_>) -> Result<Vec<ParameterDef>, Animati
                 return Err(AnimationError::InvalidTag {
                     section: "ParameterValue",
                     tag: other,
-                })
+                });
             }
         };
         parameters.push(ParameterDef::new(param_name, default_value));
@@ -457,7 +457,7 @@ fn read_layers_extension(
                 return Err(AnimationError::InvalidTag {
                     section: "LayerBlendingMode",
                     tag: other,
-                })
+                });
             }
         };
         let mask = match cursor.read_u8()? {
@@ -475,7 +475,7 @@ fn read_layers_extension(
                 return Err(AnimationError::InvalidTag {
                     section: "LayerMask",
                     tag: other,
-                })
+                });
             }
         };
         let states = read_states(cursor)?;
@@ -701,7 +701,7 @@ fn read_float_curve(cursor: &mut Cursor<'_>) -> Result<FloatCurve, AnimationErro
                 return Err(AnimationError::InvalidTag {
                     section: "InterpolationMode",
                     tag: other,
-                })
+                });
             }
         };
         keys.push(Keyframe::with_mode(

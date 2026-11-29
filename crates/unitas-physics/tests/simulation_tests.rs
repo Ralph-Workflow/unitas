@@ -49,6 +49,8 @@ mod collision_tests;
 mod kinematic_rotation_tests;
 #[path = "physics/navigation_tests.rs"]
 mod navigation_tests;
+#[path = "physics/navmesh_bake_tests.rs"]
+mod navmesh_bake_tests;
 #[path = "physics/query_tests.rs"]
 mod query_tests;
 #[path = "physics/terrain_tests.rs"]

@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use unitas_animation::curve::PropertyCurve;
 use unitas_animation::{
-    AnimationClip, AnimatorController, AnimatorCullingMode, AnimatorUpdateMode, SampledBinding,
-    StateMotion,
+    AnimationClip, Animator, AnimatorController, AnimatorCullingMode, AnimatorUpdateMode,
+    SampledBinding, StateMotion,
 };
 use unitas_asset::anim_import::import_animator_controller;
 use unitas_asset::meta::GuidIndex;
@@ -11,7 +11,10 @@ use unitas_asset::scene::AnimatorBinding;
 use unitas_core::{EntityId, SceneGraph, Transform};
 
 use super::Runtime;
-use crate::animation::{AnimationRuntimeDiagnostic, AnimationWorld, apply_transform_property};
+use crate::animation::{
+    AnimationRuntimeDiagnostic, AnimationWorld, EntityAnimatorEntry, apply_bindings_to_transform,
+    apply_transform_property,
+};
 
 impl Runtime {
     fn bind_scene_animator_controller(
@@ -353,4 +356,170 @@ fn resolve_child_path_in_graph(
         current = next?;
     }
     if current == root { None } else { Some(current) }
+}
+
+pub(crate) fn apply_immediate_play(
+    entity: EntityId,
+    entry: &mut EntityAnimatorEntry,
+    index: usize,
+) {
+    entry.queued_states.clear();
+    let bindings = if let Some(animator) = &mut entry.animator {
+        animator.play(index);
+        animator.step(0.0).bindings
+    } else {
+        Vec::new()
+    };
+    if !bindings.is_empty() {
+        let mut transform = entry.transform.clone();
+        let _ = apply_bindings_to_transform(entity, entry, &mut transform, &bindings);
+        if entry.apply_root_motion {
+            entry.transform = transform;
+        }
+    }
+}
+
+fn apply_immediate_play_on_layer(
+    entity: EntityId,
+    entry: &mut EntityAnimatorEntry,
+    index: usize,
+    layer: usize,
+    normalized_time: f32,
+) {
+    entry.queued_states.clear();
+    let bindings = if let Some(animator) = &mut entry.animator {
+        animator.play_on_layer(index, layer, normalized_time_offset(normalized_time));
+        animator.step(0.0).bindings
+    } else {
+        Vec::new()
+    };
+    if !bindings.is_empty() {
+        let mut transform = entry.transform.clone();
+        let _ = apply_bindings_to_transform(entity, entry, &mut transform, &bindings);
+        if entry.apply_root_motion {
+            entry.transform = transform;
+        }
+    }
+}
+
+// Resolves a state name to a controller layer (Unity layer index, 0 = base
+// layer) and a state index inside that layer. A negative layer resolves
+// the layer from the "<layer>.<state>" name prefix.
+fn resolve_layer_state(
+    animator: &Animator,
+    name: &str,
+    layer: i32,
+) -> Result<(usize, usize), String> {
+    let controller = animator.controller();
+    let (layer_index, candidate) = if layer >= 0 {
+        (layer as usize, name.to_string())
+    } else {
+        match name.split_once('.') {
+            Some((prefix, rest)) => match controller.layers.iter().position(|l| l.name == prefix) {
+                Some(index) => (index + 1, rest.to_string()),
+                None => (0, name.to_string()),
+            },
+            None => (0, name.to_string()),
+        }
+    };
+    let states = if layer_index == 0 {
+        &controller.states
+    } else {
+        let layer = controller
+            .layers
+            .get(layer_index - 1)
+            .ok_or_else(|| format!("animator layer {layer_index} not found"))?;
+        let prefix = format!("{}.", layer.name);
+        let candidate = candidate.strip_prefix(&prefix).unwrap_or(&candidate);
+        let index = layer
+            .states
+            .iter()
+            .position(|state| state.name == candidate)
+            .ok_or_else(|| format!("state '{name}' not found"))?;
+        return Ok((layer_index, index));
+    };
+    let candidate = candidate
+        .strip_prefix("Base Layer.")
+        .unwrap_or(&candidate)
+        .to_string();
+    let index = states
+        .iter()
+        .position(|state| state.name == candidate)
+        .ok_or_else(|| format!("state '{name}' not found"))?;
+    Ok((layer_index, index))
+}
+
+impl AnimationWorld {
+    /// Plays a state on `layer` (Unity layer index, 0 = base layer) starting
+    /// at `normalized_time`, a fraction of the state length. A negative layer
+    /// resolves the layer from the state name and a negative normalized time
+    /// starts the state at its beginning.
+    pub fn play_state_on_layer(
+        &mut self,
+        entity: EntityId,
+        name: &str,
+        layer: i32,
+        normalized_time: f32,
+    ) -> Result<(), String> {
+        let Some(entry) = self.entries.get_mut(&entity) else {
+            return Err(format!("animator not found for entity {}", entity.as_u64()));
+        };
+        let (layer_index, index) = {
+            let Some(animator) = &entry.animator else {
+                return Err(format!(
+                    "animator on entity {} has no controller attached",
+                    entity.as_u64()
+                ));
+            };
+            resolve_layer_state(animator, name, layer)?
+        };
+        apply_immediate_play_on_layer(entity, entry, index, layer_index, normalized_time);
+        self.pending_transform_writes.insert(entity);
+        Ok(())
+    }
+
+    /// Cross-fades to a state on `layer` (Unity layer index, 0 = base layer)
+    /// starting the destination at `normalized_time`, a fraction of the state
+    /// length.
+    pub fn cross_fade_state_on_layer(
+        &mut self,
+        entity: EntityId,
+        name: &str,
+        duration: f32,
+        layer: i32,
+        normalized_time: f32,
+    ) -> Result<(), String> {
+        let Some(entry) = self.entries.get_mut(&entity) else {
+            return Err(format!("animator not found for entity {}", entity.as_u64()));
+        };
+        let (layer_index, index) = {
+            let Some(animator) = &entry.animator else {
+                return Err(format!(
+                    "animator on entity {} has no controller attached",
+                    entity.as_u64()
+                ));
+            };
+            resolve_layer_state(animator, name, layer)?
+        };
+        entry.queued_states.clear();
+        if let Some(animator) = &mut entry.animator {
+            animator.cross_fade_on_layer(
+                index,
+                layer_index,
+                duration,
+                normalized_time_offset(normalized_time),
+            );
+        }
+        Ok(())
+    }
+}
+
+// A normalized time the caller did not ask for is negative; a state then
+// starts at its beginning.
+fn normalized_time_offset(normalized_time: f32) -> Option<f32> {
+    if normalized_time.is_finite() && normalized_time >= 0.0 {
+        Some(normalized_time)
+    } else {
+        None
+    }
 }

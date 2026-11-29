@@ -1,4 +1,5 @@
 mod agent;
+pub mod bake;
 mod mesh;
 mod path;
 
@@ -7,6 +8,7 @@ use std::fmt;
 use unitas_core::EntityId;
 
 pub use agent::{NavMeshAgent, NavMeshQueryFilter};
+pub use bake::{bake, NavMeshBuildSettings};
 pub use mesh::{
     NavMesh, NavMeshArea, NavMeshLink, NavMeshNeighbor, NavMeshObstacle, NavMeshPolygon,
     NavMeshSurface, NavMeshTriangle,
@@ -15,6 +17,10 @@ pub use path::{NavMeshHit, PathQueryResult, PathQueryStatus, UnreachableReason};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum NavigationError {
+    InvalidBuildSettings {
+        field: &'static str,
+        value: f64,
+    },
     DegenerateTriangle {
         index: usize,
     },
@@ -44,6 +50,12 @@ pub enum NavigationError {
 impl fmt::Display for NavigationError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidBuildSettings { field, value } => {
+                write!(
+                    formatter,
+                    "navmesh build settings field {field} has invalid value {value}"
+                )
+            }
             Self::DegenerateTriangle { index } => {
                 write!(formatter, "navmesh triangle {index} has no area")
             }

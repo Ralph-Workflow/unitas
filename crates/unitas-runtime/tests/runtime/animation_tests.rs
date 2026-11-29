@@ -3,10 +3,10 @@ use std::path::Path;
 
 use unitas_animation::curve::{AssetReference, ObjectReferenceCurve, ObjectReferenceKey};
 use unitas_animation::{
-    AnimationClip, AnimatorController, AnimatorState, ConditionOp, CurveBinding,
-    CurveBindingTarget, FloatCurve, Keyframe, ParameterDef, PropertyCurve, StateMotion,
-    StateTransition, TransitionCondition, TransitionTarget, WrapMode, decode_controller_binary,
-    encode_controller_binary,
+    AnimationClip, AnimatorController, AnimatorControllerLayer, AnimatorState, ConditionOp,
+    CurveBinding, CurveBindingTarget, FloatCurve, Keyframe, LayerBlendingMode, ParameterDef,
+    PropertyCurve, StateMotion, StateTransition, TransitionCondition, TransitionTarget, WrapMode,
+    decode_controller_binary, encode_controller_binary,
 };
 use unitas_core::EntityId;
 use unitas_runtime::{
@@ -15,13 +15,13 @@ use unitas_runtime::{
     unitas_runtime_animator_controller_create, unitas_runtime_animator_controller_destroy,
     unitas_runtime_animator_get_bool, unitas_runtime_animator_get_float,
     unitas_runtime_animator_get_int, unitas_runtime_animator_get_speed,
-    unitas_runtime_animator_reset_trigger, unitas_runtime_animator_set_bool,
-    unitas_runtime_animator_set_controller, unitas_runtime_animator_set_float,
-    unitas_runtime_animator_set_int, unitas_runtime_animator_set_speed,
-    unitas_runtime_animator_set_trigger, unitas_runtime_animator_state_info,
-    unitas_runtime_animator_state_name, unitas_runtime_destroy, unitas_runtime_error_message,
-    unitas_runtime_new, unitas_runtime_path_buffer, unitas_runtime_set_time_scale,
-    unitas_runtime_tick,
+    unitas_runtime_animator_play_layered, unitas_runtime_animator_reset_trigger,
+    unitas_runtime_animator_set_bool, unitas_runtime_animator_set_controller,
+    unitas_runtime_animator_set_float, unitas_runtime_animator_set_int,
+    unitas_runtime_animator_set_speed, unitas_runtime_animator_set_trigger,
+    unitas_runtime_animator_state_info, unitas_runtime_animator_state_name, unitas_runtime_destroy,
+    unitas_runtime_error_message, unitas_runtime_new, unitas_runtime_path_buffer,
+    unitas_runtime_set_time_scale, unitas_runtime_tick,
 };
 
 const STATE_INFO_SIZE: usize = 80;
@@ -1866,5 +1866,109 @@ fn scene_load_reports_diagnostic_for_unresolved_animator_controller_guid()
     runtime.tick(0.0)?;
     runtime.tick(0.02)?;
     let _ = std::fs::remove_dir_all(&temp_root);
+    Ok(())
+}
+
+#[test]
+fn animator_abi_play_applies_the_requested_layer_and_normalized_time() -> Result<(), Box<dyn Error>>
+{
+    // The base layer holds a still pose, the additional layer ramps from 0 to
+    // 10 over two seconds and blends in with weight 0.5.
+    let still = AnimationClip::new(
+        "Still",
+        1.0,
+        60.0,
+        WrapMode::Loop,
+        vec![CurveBinding::float(
+            CurveBindingTarget::new("", "Transform", "localPosition.x"),
+            FloatCurve::new(vec![Keyframe::linear(0.0, 0.0), Keyframe::linear(1.0, 0.0)]),
+        )],
+        Vec::new(),
+    );
+    let stepped = AnimationClip::new(
+        "Stepped",
+        1.0,
+        60.0,
+        WrapMode::Loop,
+        vec![CurveBinding::float(
+            CurveBindingTarget::new("", "Transform", "localPosition.x"),
+            FloatCurve::new(vec![Keyframe::linear(0.0, 1.0), Keyframe::linear(1.0, 1.0)]),
+        )],
+        Vec::new(),
+    );
+    let ramp = AnimationClip::new(
+        "Ramp",
+        2.0,
+        60.0,
+        WrapMode::Loop,
+        vec![CurveBinding::float(
+            CurveBindingTarget::new("", "Transform", "localPosition.x"),
+            FloatCurve::new(vec![
+                Keyframe::linear(0.0, 0.0),
+                Keyframe::linear(2.0, 10.0),
+            ]),
+        )],
+        Vec::new(),
+    );
+    let mut controller = AnimatorController::new(
+        "Locomotion",
+        Vec::new(),
+        vec![
+            AnimatorState::new("Still", StateMotion::Clip(still)),
+            AnimatorState::new("Stepped", StateMotion::Clip(stepped)),
+        ],
+        0,
+        Vec::new(),
+    );
+    controller.layers = vec![AnimatorControllerLayer {
+        name: "Upper".to_string(),
+        weight: 0.5,
+        mask: None,
+        blending_mode: LayerBlendingMode::Override,
+        states: vec![
+            AnimatorState::new(
+                "Rest",
+                StateMotion::Clip(AnimationClip::new(
+                    "Rest",
+                    1.0,
+                    60.0,
+                    WrapMode::Loop,
+                    vec![CurveBinding::float(
+                        CurveBindingTarget::new("", "Transform", "localPosition.x"),
+                        FloatCurve::new(vec![
+                            Keyframe::linear(0.0, 0.0),
+                            Keyframe::linear(1.0, 0.0),
+                        ]),
+                    )],
+                    Vec::new(),
+                )),
+            ),
+            AnimatorState::new("Ramp", StateMotion::Clip(ramp)),
+        ],
+        entry_state: 0,
+        transitions: Vec::new(),
+    }];
+
+    let (handle, entity) = animator_runtime(&controller)?;
+    let name = b"Ramp";
+    let address = write_bytes(handle, name)?;
+    assert_eq!(
+        unitas_runtime_animator_play_layered(handle, entity, address, name.len() as u64, 1, 0.5),
+        0
+    );
+
+    // The layer samples its clip halfway, which is 5.0, and blends that over
+    // the base layer's 0.0 with weight 0.5.
+    let info = state_info(handle, entity)?;
+    assert!(
+        (info.position[0] - 2.5).abs() < 1e-4,
+        "layer pose: {:?}",
+        info.position
+    );
+    // The play did not touch the base layer.
+    assert_eq!(info.state_index, 0);
+    assert_eq!(state_name(handle, entity)?, "Still");
+
+    assert_eq!(unitas_runtime_destroy(handle), 0);
     Ok(())
 }

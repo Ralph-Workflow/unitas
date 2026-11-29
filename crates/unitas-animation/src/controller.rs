@@ -4,6 +4,7 @@ use crate::avatar_mask::AvatarMask;
 use crate::clip::{AnimationClip, AnimationEvent, ClipSample, SampledBinding};
 use crate::curve::AnimatedValue;
 use crate::error::AnimationError;
+use crate::layer_blend::blend_additive_layer_bindings;
 use crate::wire::{decode_controller_binary, encode_controller_binary};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -388,8 +389,9 @@ impl std::fmt::Display for AnimationDiagnostic {
 pub enum LayerBlendingMode {
     #[default]
     Override,
-    // shortcut: additive layers currently blend like override layers (no
-    // reference-pose delta); upgrade when additive reference pose import lands
+    /// Additive layers contribute the delta between their sampled pose and
+    /// their reference pose (the current state's clip at normalized time 0),
+    /// scaled by the layer weight and added to the layers below.
     Additive,
 }
 
@@ -759,6 +761,15 @@ fn sanitize_delta(delta: f32) -> f32 {
     }
 }
 
+// The start time of a state, in seconds, for a requested normalized time
+// (a fraction of the state length).
+fn normalized_time_offset(normalized_time: Option<f32>, duration: f32) -> f32 {
+    match normalized_time {
+        Some(value) if value.is_finite() => value.max(0.0) * duration,
+        _ => 0.0,
+    }
+}
+
 fn state_clips(state: &AnimatorState) -> Vec<&AnimationClip> {
     match &state.motion {
         StateMotion::None => Vec::new(),
@@ -910,10 +921,30 @@ struct LayerPlayer {
     machine_entered: bool,
 }
 
+/// A queued `Play`/`CrossFade` request. `layer` is the Unity layer index
+/// (0 = base layer); `normalized_time` is the fraction of the state length the
+/// state starts at, or `None` for the state's beginning.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum AnimatorRequest {
-    Play(usize),
-    CrossFade(usize, f32),
+    Play {
+        state: usize,
+        layer: usize,
+        normalized_time: Option<f32>,
+    },
+    CrossFade {
+        state: usize,
+        layer: usize,
+        duration: f32,
+        normalized_time: Option<f32>,
+    },
+}
+
+impl AnimatorRequest {
+    fn layer(&self) -> usize {
+        match self {
+            Self::Play { layer, .. } | Self::CrossFade { layer, .. } => *layer,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1249,7 +1280,7 @@ impl Animator {
         }
         let mut entered: Option<usize> = None;
 
-        if let Some(request) = self.pending_request.take() {
+        if let Some(request) = self.pending_request.take_if(|request| request.layer() == 0) {
             if let Some(result) = self.handle_request(request, &mut callbacks, &mut entered) {
                 return result;
             }
@@ -1272,13 +1303,17 @@ impl Animator {
         entered: &mut Option<usize>,
     ) -> Option<AnimatorStepResult> {
         match request {
-            AnimatorRequest::Play(target) => {
-                if target < self.controller.states.len() {
+            AnimatorRequest::Play {
+                state,
+                normalized_time,
+                ..
+            } => {
+                if state < self.controller.states.len() {
                     let exited = self.current_state;
-                    let (bindings, fired_events) = self.jump_to_state(target);
+                    let (bindings, fired_events) = self.jump_to_state(state, normalized_time);
                     return Some(self.finish(
                         std::mem::take(callbacks),
-                        Some(target),
+                        Some(state),
                         Some(exited),
                         bindings,
                         fired_events,
@@ -1286,41 +1321,52 @@ impl Animator {
                     ));
                 }
             }
-            AnimatorRequest::CrossFade(target, duration) => {
-                if target < self.controller.states.len() {
+            AnimatorRequest::CrossFade {
+                state,
+                duration,
+                normalized_time,
+                ..
+            } => {
+                if state < self.controller.states.len() {
                     if duration <= 1e-6 {
                         let exited = self.current_state;
-                        let (bindings, fired_events) = self.jump_to_state(target);
+                        let (bindings, fired_events) = self.jump_to_state(state, normalized_time);
                         return Some(self.finish(
                             std::mem::take(callbacks),
-                            Some(target),
+                            Some(state),
                             Some(exited),
                             bindings,
                             fired_events,
                             None,
                         ));
                     }
+                    let target_time =
+                        normalized_time_offset(normalized_time, self.state_duration(state));
                     self.active_transition = Some(ActiveTransition {
-                        target_state: target,
+                        target_state: state,
                         elapsed: 0.0,
                         duration: sanitize_delta(duration),
-                        target_time: 0.0,
+                        target_time,
                         interruption_source: InterruptionSource::None,
                         target_frames: 0,
                     });
-                    *entered = Some(target);
+                    *entered = Some(state);
                 }
             }
         }
         None
     }
 
-    fn jump_to_state(&mut self, target: usize) -> (Vec<SampledBinding>, Vec<AnimationEvent>) {
+    fn jump_to_state(
+        &mut self,
+        target: usize,
+        normalized_time: Option<f32>,
+    ) -> (Vec<SampledBinding>, Vec<AnimationEvent>) {
         self.current_state = target;
-        self.state_time = 0.0;
+        self.state_time = normalized_time_offset(normalized_time, self.state_duration(target));
         self.active_transition = None;
         self.state_frames = 0;
-        let sample = self.sample_state(self.current_state, 0.0, 0.0);
+        let sample = self.sample_state(self.current_state, self.state_time, self.state_time);
         let bindings = self.apply_write_defaults(self.current_state, sample.bindings);
         (bindings, sample.fired_events)
     }
@@ -1722,14 +1768,47 @@ impl Animator {
             .position(|state| state.name == name)
     }
 
-    /// Jumps to a state. Applies to the base layer only; additional layers
-    /// follow their own state machines.
+    /// Jumps to a state on the base layer. `play_on_layer` targets an
+    /// additional layer; additional layers follow their own state machines.
     pub fn play(&mut self, state_index: usize) {
-        self.pending_request = Some(AnimatorRequest::Play(state_index));
+        self.play_on_layer(state_index, 0, None);
+    }
+
+    /// Jumps to a state on `layer` (Unity layer index, 0 = base layer) and
+    /// starts it at `normalized_time`, a fraction of the state length.
+    pub fn play_on_layer(
+        &mut self,
+        state_index: usize,
+        layer: usize,
+        normalized_time: Option<f32>,
+    ) {
+        self.pending_request = Some(AnimatorRequest::Play {
+            state: state_index,
+            layer,
+            normalized_time,
+        });
     }
 
     pub fn cross_fade(&mut self, state_index: usize, duration: f32) {
-        self.pending_request = Some(AnimatorRequest::CrossFade(state_index, duration));
+        self.cross_fade_on_layer(state_index, 0, duration, None);
+    }
+
+    /// Cross-fades to a state on `layer` (Unity layer index, 0 = base layer),
+    /// starting the destination at `normalized_time`, a fraction of the state
+    /// length.
+    pub fn cross_fade_on_layer(
+        &mut self,
+        state_index: usize,
+        layer: usize,
+        duration: f32,
+        normalized_time: Option<f32>,
+    ) {
+        self.pending_request = Some(AnimatorRequest::CrossFade {
+            state: state_index,
+            layer,
+            duration,
+            normalized_time,
+        });
     }
 
     pub fn reset(&mut self) {
@@ -2062,19 +2141,23 @@ impl Animator {
     // into `result` by layer weight, restricted to the layer's avatar mask.
     // Bindings no lower layer animates lerp from their default value, so a
     // partial-weight layer only partially applies its unique targets.
-    // Additive layers use the same weighted blend as override layers (see
-    // LayerBlendingMode).
+    // Additive layers add the delta between their sampled pose and their
+    // reference pose (see LayerBlendingMode).
     fn advance_layers(&mut self, dt: f32, result: &mut AnimatorStepResult) {
-        if self.controller.layers.is_empty() {
-            return;
-        }
-        for layer_index in 0..self.controller.layers.len() {
+        let layer_count = self.controller.layers.len();
+        for layer_index in 0..layer_count {
             let weight = match self.controller.layers[layer_index].weight {
                 w if w.is_finite() => w.clamp(0.0, 1.0),
                 _ => 0.0,
             };
             let mut callbacks = Vec::new();
             let mut fired_events = Vec::new();
+            if let Some(request) = self
+                .pending_request
+                .take_if(|request| request.layer() == layer_index + 1)
+            {
+                self.handle_layer_request(layer_index, request, &mut callbacks);
+            }
             let bindings = self.advance_layer(layer_index, dt, &mut callbacks, &mut fired_events);
             result.callbacks.extend(callbacks);
             result.fired_events.extend(fired_events);
@@ -2088,15 +2171,139 @@ impl Animator {
             if layer_bindings.is_empty() {
                 continue;
             }
-            result.bindings = blend_layer_bindings(&result.bindings, &layer_bindings, weight);
+            match self.controller.layers[layer_index].blending_mode {
+                LayerBlendingMode::Override => {
+                    result.bindings =
+                        blend_layer_bindings(&result.bindings, &layer_bindings, weight);
+                }
+                LayerBlendingMode::Additive => {
+                    let Some(reference) = self.layer_reference_pose(layer_index) else {
+                        continue;
+                    };
+                    result.bindings = blend_additive_layer_bindings(
+                        &result.bindings,
+                        &layer_bindings,
+                        &reference,
+                        weight,
+                    );
+                }
+            }
         }
+        if self
+            .pending_request
+            .is_some_and(|request| request.layer() > layer_count)
+        {
+            self.pending_request = None;
+        }
+    }
+
+    // Applies a queued play or cross-fade to an additional layer. A play
+    // replaces a transition that is running on that layer; the base layer and
+    // the other layers are untouched.
+    fn handle_layer_request(
+        &mut self,
+        layer_index: usize,
+        request: AnimatorRequest,
+        callbacks: &mut Vec<StateMachineCallback>,
+    ) {
+        match request {
+            AnimatorRequest::Play {
+                state,
+                normalized_time,
+                ..
+            } => {
+                let (valid, duration) = {
+                    let layer = &self.controller.layers[layer_index];
+                    (
+                        state < layer.states.len(),
+                        self.state_duration_in(&layer.states, state),
+                    )
+                };
+                if !valid {
+                    return;
+                }
+                let start_time = normalized_time_offset(normalized_time, duration);
+                let player = &mut self.layer_players[layer_index];
+                let previous = player.current_state;
+                player.current_state = state;
+                player.state_time = start_time;
+                player.active = None;
+                player.frames = 0;
+                if previous != state {
+                    self.push_layer_state_callback(
+                        callbacks,
+                        StateMachineCallbackKind::OnStateExit,
+                        layer_index,
+                        previous,
+                    );
+                }
+                self.push_layer_state_callback(
+                    callbacks,
+                    StateMachineCallbackKind::OnStateEnter,
+                    layer_index,
+                    state,
+                );
+            }
+            AnimatorRequest::CrossFade {
+                state,
+                duration,
+                normalized_time,
+                ..
+            } => {
+                let (valid, target_time) = {
+                    let layer = &self.controller.layers[layer_index];
+                    (
+                        state < layer.states.len(),
+                        normalized_time_offset(
+                            normalized_time,
+                            self.state_duration_in(&layer.states, state),
+                        ),
+                    )
+                };
+                if !valid {
+                    return;
+                }
+                let player = &mut self.layer_players[layer_index];
+                player.active = Some(ActiveTransition {
+                    target_state: state,
+                    elapsed: 0.0,
+                    duration: sanitize_delta(duration),
+                    target_time,
+                    interruption_source: InterruptionSource::None,
+                    target_frames: 0,
+                });
+                self.push_layer_state_callback(
+                    callbacks,
+                    StateMachineCallbackKind::OnStateEnter,
+                    layer_index,
+                    state,
+                );
+            }
+        }
+    }
+
+    // The reference pose of an additive layer: the layer's current state
+    // sampled at normalized time 0. A state without a sampled motion has no
+    // reference pose and contributes no delta at all.
+    fn layer_reference_pose(&self, layer_index: usize) -> Option<Vec<SampledBinding>> {
+        let state_index = self.layer_players[layer_index].current_state;
+        let layer = &self.controller.layers[layer_index];
+        let sample = self.sample_state_in(&layer.states, state_index, 0.0, 0.0);
+        if sample.bindings.is_empty() {
+            return None;
+        }
+        Some(self.apply_write_defaults_in(
+            layer.states.get(state_index),
+            &self.layer_defaults[layer_index],
+            sample.bindings,
+        ))
     }
 
     // Runs one layer's state machine for a step and returns its sampled
     // bindings. Supports entry/default states, any-state and state
     // transitions with conditions or exit time, and duration cross-fades.
-    // shortcut: no transition interruption in additional layers; upgrade if
-    // layered interruption is ever observed in real controllers
+    // A transition running on the layer is replaced when another transition
+    // interrupts it.
     fn advance_layer(
         &mut self,
         layer_index: usize,
@@ -2143,64 +2350,60 @@ impl Animator {
             }
         };
 
-        if player.active.is_none() {
-            let found = {
-                let layer = &self.controller.layers[layer_index];
-                layer
-                    .transitions
-                    .iter()
-                    .position(|tr| {
-                        tr.source() == TransitionSource::AnyState
-                            && self.layer_transition_ready(tr, player.current_state, current_norm)
-                    })
-                    .or_else(|| {
-                        layer.transitions.iter().position(|tr| {
-                            tr.source() == TransitionSource::State(player.current_state)
-                                && self.layer_transition_ready(
-                                    tr,
-                                    player.current_state,
-                                    current_norm,
-                                )
-                        })
-                    })
-            };
-            if let Some(tr_idx) = found {
-                let transition = self.controller.layers[layer_index].transitions[tr_idx].clone();
-                self.consume_transition_triggers(&transition);
-                let target = match transition.target {
-                    TransitionTarget::State(index)
-                        if index < self.controller.layers[layer_index].states.len() =>
-                    {
-                        index
-                    }
-                    TransitionTarget::State(_) | TransitionTarget::Exit => entry,
-                };
-                if transition.duration <= 1e-6 {
-                    player.current_state = target;
-                    player.state_time = 0.0;
-                    player.frames = 0;
-                    self.push_layer_state_callback(
-                        callbacks,
-                        StateMachineCallbackKind::OnStateEnter,
-                        layer_index,
-                        target,
-                    );
+        let found = match player.active {
+            Some(active) => {
+                let dst_len = self.state_duration_in(
+                    &self.controller.layers[layer_index].states,
+                    active.target_state,
+                );
+                let dst_norm = if dst_len > 1e-6 {
+                    active.target_time / dst_len
                 } else {
-                    player.active = Some(ActiveTransition {
-                        target_state: target,
-                        elapsed: 0.0,
-                        duration: transition.duration,
-                        target_time: 0.0,
-                        interruption_source: InterruptionSource::None,
-                        target_frames: 0,
-                    });
-                    self.push_layer_state_callback(
-                        callbacks,
-                        StateMachineCallbackKind::OnStateEnter,
-                        layer_index,
-                        target,
-                    );
+                    0.0
+                };
+                self.find_layer_interrupt_transition(layer_index, &active, current_norm, dst_norm)
+            }
+            None => {
+                self.find_layer_matching_transition(layer_index, player.current_state, current_norm)
+            }
+        };
+        if let Some(tr_idx) = found {
+            let transition = self.controller.layers[layer_index].transitions[tr_idx].clone();
+            self.consume_transition_triggers(&transition);
+            let target = match transition.target {
+                TransitionTarget::State(index)
+                    if index < self.controller.layers[layer_index].states.len() =>
+                {
+                    index
                 }
+                TransitionTarget::State(_) | TransitionTarget::Exit => entry,
+            };
+            if transition.duration <= 1e-6 {
+                player.current_state = target;
+                player.state_time = 0.0;
+                player.frames = 0;
+                player.active = None;
+                self.push_layer_state_callback(
+                    callbacks,
+                    StateMachineCallbackKind::OnStateEnter,
+                    layer_index,
+                    target,
+                );
+            } else {
+                player.active = Some(ActiveTransition {
+                    target_state: target,
+                    elapsed: 0.0,
+                    duration: transition.duration,
+                    target_time: 0.0,
+                    interruption_source: transition.interruption_source,
+                    target_frames: 0,
+                });
+                self.push_layer_state_callback(
+                    callbacks,
+                    StateMachineCallbackKind::OnStateEnter,
+                    layer_index,
+                    target,
+                );
             }
         }
 
@@ -2300,6 +2503,85 @@ impl Animator {
             .conditions
             .iter()
             .all(|c| self.evaluate_condition(c))
+    }
+
+    fn find_layer_matching_transition(
+        &self,
+        layer_index: usize,
+        current_state: usize,
+        normalized_time: f32,
+    ) -> Option<usize> {
+        let layer = &self.controller.layers[layer_index];
+        layer
+            .transitions
+            .iter()
+            .position(|tr| {
+                tr.source() == TransitionSource::AnyState
+                    && self.layer_transition_ready(tr, current_state, normalized_time)
+            })
+            .or_else(|| {
+                layer.transitions.iter().position(|tr| {
+                    tr.source() == TransitionSource::State(current_state)
+                        && self.layer_transition_ready(tr, current_state, normalized_time)
+                })
+            })
+    }
+
+    // A transition running on a layer is interrupted by a transition whose
+    // source the running transition allows, mirroring the base layer.
+    fn find_layer_interrupt_transition(
+        &self,
+        layer_index: usize,
+        active: &ActiveTransition,
+        current_norm: f32,
+        dst_norm: f32,
+    ) -> Option<usize> {
+        let source = self.layer_players[layer_index].current_state;
+        let target = active.target_state;
+        match active.interruption_source {
+            InterruptionSource::None => None,
+            InterruptionSource::Source => {
+                self.find_layer_interrupting_transition(layer_index, source, current_norm, target)
+            }
+            InterruptionSource::Destination => {
+                self.find_layer_interrupting_transition(layer_index, target, dst_norm, target)
+            }
+            InterruptionSource::SourceThenDestination => self
+                .find_layer_interrupting_transition(layer_index, source, current_norm, target)
+                .or_else(|| {
+                    self.find_layer_interrupting_transition(layer_index, target, dst_norm, target)
+                }),
+            InterruptionSource::DestinationThenSource => self
+                .find_layer_interrupting_transition(layer_index, target, dst_norm, target)
+                .or_else(|| {
+                    self.find_layer_interrupting_transition(
+                        layer_index,
+                        source,
+                        current_norm,
+                        target,
+                    )
+                }),
+        }
+    }
+
+    fn find_layer_interrupting_transition(
+        &self,
+        layer_index: usize,
+        source_state: usize,
+        normalized_time: f32,
+        exclude_target: usize,
+    ) -> Option<usize> {
+        let layer = &self.controller.layers[layer_index];
+        let current_state = self.layer_players[layer_index].current_state;
+        layer.transitions.iter().position(|tr| {
+            let source_matches = match tr.source() {
+                TransitionSource::AnyState => true,
+                TransitionSource::State(index) => index == source_state,
+            };
+            source_matches
+                && tr.target != TransitionTarget::State(exclude_target)
+                && self.layer_transition_ready(tr, current_state, normalized_time)
+        })
     }
 
     fn push_layer_state_callback(

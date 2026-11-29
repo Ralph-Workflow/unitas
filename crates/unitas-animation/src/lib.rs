@@ -4,6 +4,7 @@ pub mod controller;
 pub mod curve;
 pub mod error;
 pub mod humanoid;
+pub mod layer_blend;
 pub mod playable;
 pub mod wire;
 

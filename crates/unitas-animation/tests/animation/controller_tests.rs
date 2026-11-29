@@ -1524,3 +1524,65 @@ fn ani_001_keep_animator_state_on_disable_preserves_state_and_time() {
         "ANI-001: without keepAnimatorStateOnDisable a reset restores the default parameter values"
     );
 }
+
+#[test]
+fn play_with_a_normalized_time_starts_the_state_at_that_fraction_of_the_clip() {
+    let controller = AnimatorController::new(
+        "Run",
+        Vec::new(),
+        vec![AnimatorState::new(
+            "Run",
+            StateMotion::Clip(simple_clip("Run", 2.0, 0.0, 10.0)),
+        )],
+        0,
+        Vec::new(),
+    );
+    let mut animator = Animator::new(controller);
+    // Halfway through a two second clip that ramps from 0 to 10 is 5.
+    animator.play_on_layer(0, 0, Some(0.5));
+    let step = animator.step(0.0);
+    let x = step
+        .bindings
+        .iter()
+        .find(|binding| binding.target.property == "localPosition.x")
+        .and_then(|binding| match binding.value {
+            AnimatedValue::Float(value) => Some(value),
+            _ => None,
+        })
+        .expect("localPosition.x binding");
+    assert!((x - 5.0).abs() < 1e-5, "normalized time start: {x}");
+    let info = animator.current_state_info();
+    assert!(
+        (info.normalized_time - 0.5).abs() < 1e-5,
+        "normalized time: {}",
+        info.normalized_time
+    );
+}
+
+#[test]
+fn play_with_a_normalized_time_beyond_the_clip_length_loops_the_clip() {
+    let controller = AnimatorController::new(
+        "Run",
+        Vec::new(),
+        vec![AnimatorState::new(
+            "Run",
+            StateMotion::Clip(simple_clip("Run", 2.0, 0.0, 10.0)),
+        )],
+        0,
+        Vec::new(),
+    );
+    let mut animator = Animator::new(controller);
+    // One and a half clips in is half a clip in again.
+    animator.play_on_layer(0, 0, Some(1.5));
+    let step = animator.step(0.0);
+    let x = step
+        .bindings
+        .iter()
+        .find(|binding| binding.target.property == "localPosition.x")
+        .and_then(|binding| match binding.value {
+            AnimatedValue::Float(value) => Some(value),
+            _ => None,
+        })
+        .expect("localPosition.x binding");
+    assert!((x - 5.0).abs() < 1e-5, "looped normalized time: {x}");
+}

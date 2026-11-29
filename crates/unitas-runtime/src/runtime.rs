@@ -75,7 +75,7 @@ use unitas_jobs::JobSystem;
 pub(crate) mod ui_components;
 
 #[path = "runtime_animation.rs"]
-mod runtime_animation;
+pub(crate) mod runtime_animation;
 #[path = "runtime_input.rs"]
 mod runtime_input;
 #[path = "runtime_navigation.rs"]

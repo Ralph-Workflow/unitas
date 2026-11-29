@@ -8,6 +8,8 @@ mod cinemachine_tests;
 mod input_tests;
 #[path = "runtime/jobs_tests.rs"]
 mod jobs_tests;
+#[path = "runtime/navmesh_bake_runtime_tests.rs"]
+mod navmesh_bake_runtime_tests;
 #[path = "runtime/navigation_tests.rs"]
 mod navigation_tests;
 #[path = "runtime/navigation_writeback_tests.rs"]

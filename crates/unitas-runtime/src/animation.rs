@@ -159,10 +159,10 @@ impl EntityAnimatorEntry {
 pub struct AnimationWorld {
     controllers: BTreeMap<u64, AnimatorController>,
     next_controller_handle: u64,
-    entries: BTreeMap<EntityId, EntityAnimatorEntry>,
+    pub(crate) entries: BTreeMap<EntityId, EntityAnimatorEntry>,
     legacy: BTreeMap<EntityId, LegacyAnimationComponent>,
     animated: BTreeSet<EntityId>,
-    pending_transform_writes: BTreeSet<EntityId>,
+    pub(crate) pending_transform_writes: BTreeSet<EntityId>,
     sprite_assets: BTreeMap<String, PathBuf>,
     sprite_textures: BTreeMap<PathBuf, Arc<Image>>,
     resolved_sprites: BTreeMap<(EntityId, CurveBindingTarget), Option<Arc<Image>>>,
@@ -818,23 +818,6 @@ impl AnimationWorld {
         wrote
     }
 
-    fn apply_immediate_play(entity: EntityId, entry: &mut EntityAnimatorEntry, index: usize) {
-        entry.queued_states.clear();
-        let bindings = if let Some(animator) = &mut entry.animator {
-            animator.play(index);
-            animator.step(0.0).bindings
-        } else {
-            Vec::new()
-        };
-        if !bindings.is_empty() {
-            let mut transform = entry.transform.clone();
-            let _ = apply_bindings_to_transform(entity, entry, &mut transform, &bindings);
-            if entry.apply_root_motion {
-                entry.transform = transform;
-            }
-        }
-    }
-
     fn tick_legacy(
         &mut self,
         frame: &AnimatorFrame,
@@ -1049,7 +1032,7 @@ impl AnimationWorld {
             ));
         };
         let index = Self::resolve_state_index(animator, name)?;
-        Self::apply_immediate_play(entity, entry, index);
+        crate::runtime::runtime_animation::apply_immediate_play(entity, entry, index);
         self.pending_transform_writes.insert(entity);
         Ok(())
     }
@@ -1065,7 +1048,7 @@ impl AnimationWorld {
             ));
         };
         let index = Self::resolve_state_index_by_hash(animator, hash)?;
-        Self::apply_immediate_play(entity, entry, index);
+        crate::runtime::runtime_animation::apply_immediate_play(entity, entry, index);
         self.pending_transform_writes.insert(entity);
         Ok(())
     }
@@ -1385,7 +1368,7 @@ fn current_state_index(entry: &EntityAnimatorEntry) -> usize {
         .unwrap_or(0)
 }
 
-fn apply_bindings_to_transform(
+pub(crate) fn apply_bindings_to_transform(
     entity: EntityId,
     entry: &mut EntityAnimatorEntry,
     transform: &mut Transform,

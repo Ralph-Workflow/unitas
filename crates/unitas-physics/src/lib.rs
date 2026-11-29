@@ -26,6 +26,7 @@ pub use joint::{
     FixedJoint3D, HingeJoint3D, Joint3D, JointDrive3D, JointId3D, JointLimits3D, JointMotor3D,
     JointSpring3D, SpringJoint3D,
 };
+pub use navigation::bake;
 pub use query::QueryHit;
 pub use world::{
     combine_materials, BodyInterpolation, BounceCombine, Capsule, ColliderDesc, CollisionContact,

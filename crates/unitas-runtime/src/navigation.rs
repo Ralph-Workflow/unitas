@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use unitas_asset::scene::NavMeshObstacleShape;
-use unitas_core::EntityId;
+use unitas_asset::scene::{CollectObjects, NavMeshObstacleShape};
+use unitas_core::{EntityId, SceneChange};
 use unitas_physics::navigation::{
-    NavMesh, NavMeshAgent, NavMeshHit, NavMeshLink, NavMeshObstacle, NavMeshQueryFilter,
-    NavMeshSurface, NavMeshTriangle, NavigationError, PathQueryResult,
+    bake, NavMesh, NavMeshAgent, NavMeshBuildSettings, NavMeshHit, NavMeshLink, NavMeshObstacle,
+    NavMeshQueryFilter, NavMeshSurface, NavMeshTriangle, NavigationError, PathQueryResult,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -120,6 +120,29 @@ pub struct NavigationRuntimeWorld {
     agent_props: BTreeMap<EntityId, AgentExtraProps>,
     obstacles: BTreeMap<EntityId, RuntimeObstacleEntry>,
     surface_triangles: Vec<NavMeshTriangle>,
+    surface: NavMeshSurface,
+    navmesh_surfaces: Vec<RuntimeNavMeshSurface>,
+}
+
+/// A scene navmesh surface the runtime bakes from world geometry.
+pub struct RuntimeNavMeshSurface {
+    /// The scene entity that owns the surface.
+    pub entity: EntityId,
+    /// The build settings the surface bakes with.
+    pub settings: NavMeshBuildSettings,
+    /// The source geometry of the surface, in world space, ready to bake.
+    pub source: Vec<[[f64; 3]; 3]>,
+    /// The entities the source geometry was collected from. An empty list
+    /// means the provenance is unknown, so any scene change affects the
+    /// surface.
+    pub contributors: Vec<EntityId>,
+    /// Which objects the surface collects.
+    pub collect_objects: CollectObjects,
+    /// The volume the surface collects, in the surface's local space.
+    pub center: [f64; 3],
+    /// The size of that volume.
+    pub size: [f64; 3],
+    stale: bool,
 }
 
 impl NavigationRuntimeWorld {
@@ -130,6 +153,8 @@ impl NavigationRuntimeWorld {
             agent_props: BTreeMap::new(),
             obstacles: BTreeMap::new(),
             surface_triangles: Vec::new(),
+            surface: NavMeshSurface::new(),
+            navmesh_surfaces: Vec::new(),
         }
     }
 
@@ -139,6 +164,8 @@ impl NavigationRuntimeWorld {
         self.agent_props.clear();
         self.obstacles.clear();
         self.surface_triangles.clear();
+        self.surface = NavMeshSurface::new();
+        self.navmesh_surfaces.clear();
     }
 
     pub fn navmesh(&self) -> &NavMesh {
@@ -161,9 +188,8 @@ impl NavigationRuntimeWorld {
         &mut self,
         triangles: Vec<NavMeshTriangle>,
     ) -> Result<(), NavigationRuntimeError> {
-        let mut surface = NavMeshSurface::new();
         self.surface_triangles.clone_from(&triangles);
-        self.rebuild_surface(&mut surface, triangles)
+        self.rebuild_own_surface(triangles)
     }
 
     pub fn append_surface_triangles(
@@ -175,8 +201,145 @@ impl NavigationRuntimeWorld {
         }
         self.surface_triangles.extend_from_slice(triangles);
         let all = self.surface_triangles.clone();
-        let mut surface = NavMeshSurface::new();
-        self.rebuild_surface(&mut surface, all)
+        self.rebuild_own_surface(all)
+    }
+
+    /// Bake world-space source geometry into the world's navmesh.
+    pub fn build_surface_from_geometry(
+        &mut self,
+        triangles: &[[[f64; 3]; 3]],
+        settings: &NavMeshBuildSettings,
+    ) -> Result<usize, NavigationRuntimeError> {
+        let baked = bake(triangles, settings).map_err(NavigationRuntimeError::Navigation)?;
+        let count = baked.len();
+        self.set_surface_triangles(baked)?;
+        Ok(count)
+    }
+
+    /// Register a scene navmesh surface and the source geometry it bakes from.
+    pub fn register_navmesh_surface(
+        &mut self,
+        entity: EntityId,
+        source: Vec<[[f64; 3]; 3]>,
+        settings: NavMeshBuildSettings,
+    ) {
+        self.navmesh_surfaces.push(RuntimeNavMeshSurface {
+            entity,
+            settings,
+            source,
+            contributors: Vec::new(),
+            collect_objects: CollectObjects::All,
+            center: [0.0; 3],
+            size: [0.0; 3],
+            stale: false,
+        });
+    }
+
+    /// Set which objects a surface collects.
+    pub fn set_navmesh_surface_collect(
+        &mut self,
+        entity: EntityId,
+        collect_objects: CollectObjects,
+        center: [f64; 3],
+        size: [f64; 3],
+    ) -> bool {
+        let Some(surface) = self
+            .navmesh_surfaces
+            .iter_mut()
+            .find(|surface| surface.entity == entity)
+        else {
+            return false;
+        };
+        surface.collect_objects = collect_objects;
+        surface.center = center;
+        surface.size = size;
+        true
+    }
+
+    pub fn navmesh_surfaces(&self) -> &[RuntimeNavMeshSurface] {
+        &self.navmesh_surfaces
+    }
+
+    pub fn navmesh_surface_mut(&mut self, entity: EntityId) -> Option<&mut RuntimeNavMeshSurface> {
+        self.navmesh_surfaces
+            .iter_mut()
+            .find(|surface| surface.entity == entity)
+    }
+
+    /// Replace the source geometry of a surface and the entities it came from.
+    pub fn set_navmesh_surface_source(
+        &mut self,
+        entity: EntityId,
+        source: Vec<[[f64; 3]; 3]>,
+        contributors: Vec<EntityId>,
+    ) -> bool {
+        let Some(surface) = self
+            .navmesh_surfaces
+            .iter_mut()
+            .find(|surface| surface.entity == entity)
+        else {
+            return false;
+        };
+        surface.source = source;
+        surface.contributors = contributors;
+        true
+    }
+
+    /// Bake every registered surface and install the union as the navmesh.
+    pub fn bake_navmesh_surfaces(&mut self) -> Result<usize, NavigationRuntimeError> {
+        let mut union: Vec<NavMeshTriangle> = Vec::new();
+        for surface in &self.navmesh_surfaces {
+            if surface.source.is_empty() {
+                continue;
+            }
+            let baked =
+                bake(&surface.source, &surface.settings).map_err(NavigationRuntimeError::Navigation)?;
+            union.extend(baked);
+        }
+        if union.is_empty() {
+            return Ok(0);
+        }
+        let count = union.len();
+        self.set_surface_triangles(union)?;
+        Ok(count)
+    }
+
+    /// Mark the surfaces a scene change touches as stale.
+    pub fn apply_scene_changes(&mut self, changes: &[SceneChange]) -> usize {
+        let mut affected = 0;
+        for change in changes {
+            for surface in &mut self.navmesh_surfaces {
+                let touched =
+                    surface.contributors.is_empty() || surface.contributors.contains(&change.entity);
+                if touched && !surface.stale {
+                    surface.stale = true;
+                    affected += 1;
+                }
+            }
+        }
+        if affected > 0 {
+            // The navmesh surface carries the staleness the rebuild path reads.
+            self.surface.set_geometry(self.surface_triangles.clone());
+        }
+        affected
+    }
+
+    /// The surfaces a scene change left stale.
+    pub fn stale_navmesh_surfaces(&self) -> Vec<EntityId> {
+        self.navmesh_surfaces
+            .iter()
+            .filter(|surface| surface.stale)
+            .map(|surface| surface.entity)
+            .collect()
+    }
+
+    /// The navmesh surface the runtime rebuilds through.
+    pub fn surface(&self) -> &NavMeshSurface {
+        &self.surface
+    }
+
+    pub fn surface_mut(&mut self) -> &mut NavMeshSurface {
+        &mut self.surface
     }
 
     pub fn rebuild_surface(
@@ -190,6 +353,21 @@ impl NavigationRuntimeWorld {
         self.navmesh = built.clone();
         self.reapply_entity_obstacles();
         Ok(())
+    }
+
+    /// Rebuild through the world's own surface so its staleness and build
+    /// count survive the rebuild.
+    fn rebuild_own_surface(
+        &mut self,
+        triangles: Vec<NavMeshTriangle>,
+    ) -> Result<(), NavigationRuntimeError> {
+        let mut surface = std::mem::take(&mut self.surface);
+        let result = self.rebuild_surface(&mut surface, triangles);
+        self.surface = surface;
+        for surface in &mut self.navmesh_surfaces {
+            surface.stale = false;
+        }
+        result
     }
 
     fn reapply_entity_obstacles(&mut self) {

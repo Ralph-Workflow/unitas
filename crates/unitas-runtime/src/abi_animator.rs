@@ -714,6 +714,39 @@ pub extern "C" fn unitas_runtime_animator_play(
 }
 
 ffi_export! {
+pub extern "C" fn unitas_runtime_animator_play_layered(
+    handle: u64,
+    entity: u64,
+    name_address: u64,
+    name_length: u64,
+    layer: i32,
+    normalized_time: f32,
+) -> i32 {
+    let Ok(length) = usize::try_from(name_length) else {
+        return -2;
+    };
+    match with_runtime_state(handle, |state| {
+        if entity == 0 {
+            state.set_error("invalid entity id");
+            return -2;
+        }
+        let name = match read_animator_name(state, name_address, length) {
+            Ok(name) => name,
+            Err(code) => return code,
+        };
+        let result = state
+            .runtime
+            .animation_mut()
+            .play_state_on_layer(EntityId::new(entity), &name, layer, normalized_time);
+        animator_result_to_code(state, result)
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
 pub extern "C" fn unitas_runtime_animator_play_hash(handle: u64, entity: u64, hash: i32) -> i32 {
     match with_runtime_state(handle, |state| {
         if entity == 0 {
@@ -787,6 +820,43 @@ pub extern "C" fn unitas_runtime_animator_cross_fade(
             .runtime
             .animation_mut()
             .cross_fade_state(EntityId::new(entity), &name, duration);
+        animator_result_to_code(state, result)
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_animator_cross_fade_layered(
+    handle: u64,
+    entity: u64,
+    name_address: u64,
+    name_length: u64,
+    duration: f32,
+    layer: i32,
+    normalized_time: f32,
+) -> i32 {
+    let Ok(length) = usize::try_from(name_length) else {
+        return -2;
+    };
+    match with_runtime_state(handle, |state| {
+        if entity == 0 {
+            state.set_error("invalid entity id");
+            return -2;
+        }
+        let name = match read_animator_name(state, name_address, length) {
+            Ok(name) => name,
+            Err(code) => return code,
+        };
+        let result = state.runtime.animation_mut().cross_fade_state_on_layer(
+            EntityId::new(entity),
+            &name,
+            duration,
+            layer,
+            normalized_time,
+        );
         animator_result_to_code(state, result)
     }) {
         Ok(code) => code,

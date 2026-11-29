@@ -1,5 +1,7 @@
 use unitas_asset::scene::NavMeshObstacleShape;
-use unitas_physics::navigation::{NavMeshQueryFilter, NavMeshTriangle, PathQueryStatus};
+use unitas_physics::navigation::{
+    NavMeshBuildSettings, NavMeshQueryFilter, NavMeshTriangle, PathQueryStatus,
+};
 
 use super::{EntityId, RuntimeState, path_buffer_offset, with_runtime_state};
 use crate::navigation::RuntimeObstacleEntry;
@@ -1019,6 +1021,98 @@ pub extern "C" fn unitas_runtime_navmesh_set_surface_triangles(
                 -4
             }
         }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_navmesh_bake_surface(
+    handle: u64,
+    in_buffer: u64,
+    triangle_count: u32,
+    agent_radius: f64,
+    agent_height: f64,
+    max_slope: f64,
+    cell_size: f64,
+    min_region_area: f64,
+    walkable_area: u32,
+    out_buffer: u64,
+) -> i32 {
+    // Bake world-space source geometry into the runtime navmesh, the
+    // scripting equivalent of Unity's NavMeshSurface.BuildNavMesh.
+    if in_buffer == 0 || out_buffer == 0 {
+        return -2;
+    }
+    match with_runtime_state(handle, |state| {
+        let count = triangle_count as usize;
+        let bytes_needed = count * 72;
+        let Some(offset) = path_buffer_offset(state, in_buffer as usize, bytes_needed) else {
+            return -2;
+        };
+        let mut source: Vec<[[f64; 3]; 3]> = Vec::with_capacity(count);
+        for index in 0..count {
+            let base = offset + index * 72;
+            let v0 = [
+                read_f64_le(&state.path_buffer, base),
+                read_f64_le(&state.path_buffer, base + 8),
+                read_f64_le(&state.path_buffer, base + 16),
+            ];
+            let v1 = [
+                read_f64_le(&state.path_buffer, base + 24),
+                read_f64_le(&state.path_buffer, base + 32),
+                read_f64_le(&state.path_buffer, base + 40),
+            ];
+            let v2 = [
+                read_f64_le(&state.path_buffer, base + 48),
+                read_f64_le(&state.path_buffer, base + 56),
+                read_f64_le(&state.path_buffer, base + 64),
+            ];
+            source.push([v0, v1, v2]);
+        }
+        let settings = NavMeshBuildSettings {
+            agent_radius,
+            agent_height,
+            max_slope,
+            cell_size,
+            min_region_area,
+            walkable_area,
+        };
+        match state
+            .runtime
+            .navigation_mut()
+            .build_surface_from_geometry(&source, &settings)
+        {
+            Ok(baked) => {
+                let Some(out) = path_buffer_offset(state, out_buffer as usize, 8) else {
+                    return -2;
+                };
+                write_f64_slice(state, out, &[baked as f64]);
+                state.clear_error();
+                0
+            }
+            Err(err) => {
+                state.set_error(&err.to_string());
+                -4
+            }
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_navmesh_refresh_surfaces(handle: u64) -> i32 {
+    // Rebuild the navmesh surfaces whose source geometry changed. The count
+    // of rebuilt surfaces is the result.
+    match with_runtime_state(handle, |state| {
+        let rebuilt = state.runtime.refresh_navmesh_surfaces();
+        state.clear_error();
+        rebuilt as i32
     }) {
         Ok(code) => code,
         Err(code) => code,
