@@ -12,6 +12,7 @@ import signal
 import struct
 import subprocess
 import sys
+import threading
 import time
 import wave
 from itertools import product
@@ -38,6 +39,9 @@ ADJUSTED_ELAPSED_SECONDS = 100.0
 ADJUSTED_SHARE = 0.65
 ADJUSTED_RESULT_SECONDS = 35.0
 SERIALIZED_EARLIEST_END_INDEX = 2
+BARRIER_DEADLINE_SECONDS = 15.0
+SERIALIZED_BARRIER_DEADLINE_SECONDS = 2.0
+BARRIER_FAILURE_EXIT_CODE = 3
 MEASURED_VALUE = 1.0
 _SCORE_FROM_ASSERTION = 7
 MEASURED_CEILING = 8.4
@@ -89,6 +93,42 @@ def test_cargo_test_orders_heaviest_packages_first(tmp_path: Path) -> None:
     ]
 
 
+def write_start_barrier_fake(
+    script: Path,
+    order: Path,
+    count: int,
+    deadline_seconds: float,
+) -> None:
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import os\n"
+        "import sys\n"
+        "import time\n"
+        f"order = {str(order)!r}\n"
+        f"count = {count}\n"
+        f"deadline = time.monotonic() + {deadline_seconds!r}\n"
+        "handle = os.open(order, os.O_WRONLY | os.O_APPEND | os.O_CREAT)\n"
+        "os.write(handle, b'S')\n"
+        "os.fsync(handle)\n"
+        "os.close(handle)\n"
+        "while True:\n"
+        "    with open(order, 'rb') as reader:\n"
+        "        started = reader.read().count(b'S')\n"
+        "    if started >= count:\n"
+        "        break\n"
+        "    if time.monotonic() >= deadline:\n"
+        "        sys.stderr.write(f'start barrier missed: {started}/{count} started\\n')\n"
+        f"        raise SystemExit({BARRIER_FAILURE_EXIT_CODE})\n"
+        "    time.sleep(0.05)\n"
+        "handle = os.open(order, os.O_WRONLY | os.O_APPEND)\n"
+        "os.write(handle, b'E')\n"
+        "os.fsync(handle)\n"
+        "os.close(handle)\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+
+
 def test_rust_test_binaries_of_one_package_are_not_serialized(tmp_path: Path) -> None:
     package = tmp_path / "pkg"
     package.mkdir()
@@ -99,20 +139,8 @@ def test_rust_test_binaries_of_one_package_are_not_serialized(tmp_path: Path) ->
         verify.RUST_TEST_PACKAGE_CONCURRENCY,
         verify.RUST_TEST_HEAVIEST_PACKAGE_BINARIES,
     )
-    script = tmp_path / "fake_test.sh"
-    script.write_text(
-        "#!/bin/sh\n"
-        f"printf 'S' >> '{order}'\n"
-        "while :; do\n"
-        f"  started=$(wc -c < '{order}')\n"
-        "  if [ $started -ge 2 ]; then break; fi\n"
-        "  sleep 0.25\n"
-        "done\n"
-        f"printf 'E' >> '{order}'\n"
-        "exit 0\n",
-        encoding="utf-8",
-    )
-    script.chmod(0o755)
+    script = tmp_path / "fake_test.py"
+    write_start_barrier_fake(script, order, count, BARRIER_DEADLINE_SECONDS)
     binaries = [(f"fake{index}", str(script), str(package)) for index in range(count)]
     results = verify.run_test_binaries(binaries)
     codes = [code for _name, code, _elapsed, _output in results]
@@ -123,6 +151,29 @@ def test_rust_test_binaries_of_one_package_are_not_serialized(tmp_path: Path) ->
     assert observed.count("S") == count
     assert observed.count("E") == count
     assert observed.index("E") >= SERIALIZED_EARLIEST_END_INDEX
+
+
+def test_rust_test_binaries_of_one_package_fail_when_the_harness_serializes(
+    tmp_path: Path,
+) -> None:
+    package = tmp_path / "pkg"
+    package.mkdir()
+    order = tmp_path / "order.txt"
+    order.touch()
+    count = 2
+    script = tmp_path / "fake_test.py"
+    write_start_barrier_fake(script, order, count, SERIALIZED_BARRIER_DEADLINE_SECONDS)
+    slot = threading.Semaphore(1)
+    results = [
+        verify.run_one_test_binary((f"fake{index}", str(script), str(package), slot))
+        for index in range(count)
+    ]
+    codes = [code for _name, code, _elapsed, _output in results]
+    outputs = [output for _name, _code, _elapsed, output in results]
+    assert codes != [0] * count, "a serialized harness must fail the concurrency test"
+    assert codes[0] == BARRIER_FAILURE_EXIT_CODE
+    assert all(code != verify.RUST_TEST_BINARY_TIMEOUT_EXIT_CODE for code in codes)
+    assert "start barrier missed" in outputs[0]
 
 
 def test_hung_rust_test_binary_is_terminated_and_fails_the_gate(tmp_path: Path) -> None:
@@ -138,6 +189,33 @@ def test_hung_rust_test_binary_is_terminated_and_fails_the_gate(tmp_path: Path) 
     assert code == verify.RUST_TEST_BINARY_TIMEOUT_EXIT_CODE
     assert "runner limit" in output
     assert "testing-policy.md rule 8" in output
+
+
+def test_rust_test_binary_timeout_scales_with_host_contention() -> None:
+    verify.rust_test_timeout_scale.cache_clear()
+    with mock.patch.object(verify, "host_contention_share", return_value=0.0):
+        assert verify.rust_test_binary_timeout() == verify.RUST_TEST_BINARY_TIMEOUT_SECONDS
+    verify.rust_test_timeout_scale.cache_clear()
+    with mock.patch.object(verify, "host_contention_share", return_value=0.5):
+        assert verify.rust_test_binary_timeout() == verify.RUST_TEST_BINARY_TIMEOUT_SECONDS * 2.0
+    verify.rust_test_timeout_scale.cache_clear()
+    with mock.patch.object(verify, "host_contention_share", return_value=0.9):
+        assert verify.rust_test_binary_timeout() == verify.RUST_TEST_BINARY_TIMEOUT_SECONDS * 3.0
+    verify.rust_test_timeout_scale.cache_clear()
+
+
+def test_run_once_reports_the_host_contention_behind_its_shard_limit() -> None:
+    stdout = io.StringIO()
+    with contextlib.redirect_stdout(stdout):
+        code = verify_timed.run_once_attempt(
+            "dotnet-test-bridge-shard1",
+            30,
+            [sys.executable, "-c", "pass"],
+        )
+    assert code == 0
+    reported = stdout.getvalue()
+    assert "contention share" in reported
+    assert "contention-adjusted" in reported
 
 
 def test_hung_dotnet_suite_is_terminated_named_and_fails_the_gate() -> None:

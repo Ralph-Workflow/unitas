@@ -363,6 +363,15 @@ def check_contention(path: Path, elapsed: float, budget: float) -> int:
     return 1
 
 
+def host_contention_share(window_seconds: float = CONTENTION_SAMPLE_SECONDS) -> float:
+    root = gate_root_pid()
+    contention = HostContention(root if root is not None else os.getpid())
+    contention.sample()
+    time.sleep(window_seconds)
+    contention.sample()
+    return contention.share(window_seconds)
+
+
 def run_contention(argv: Sequence[str]) -> int:
     if len(argv) >= CONTENTION_SAMPLE_ARGS and argv[1] == "sample":
         return sample_contention(Path(argv[2]))
@@ -377,24 +386,34 @@ def run_contention(argv: Sequence[str]) -> int:
 
 def run_once_attempt(label: str, budget: float, command: Sequence[str]) -> int:
     started = time.monotonic()
+    window = ContentionWindow(budget, time.monotonic)
     process = subprocess.Popen(command, cwd=REPO_ROOT, start_new_session=True)
     try:
-        try:
-            process.wait(timeout=budget)
-        except subprocess.TimeoutExpired:
-            kill_timed_gate_group(process)
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                process.wait(timeout=TIMED_TERMINATION_GRACE_SECONDS)
-            sys.stderr.write(
-                f"gate {label} exceeded the {budget:g}s runner limit and was terminated; a hung "
-                "or crash-looping step is a defect to repair, never a budget to raise "
-                "(docs/ralph-workflow-policy/testing-policy.md rule 8; "
-                "docs/ralph-workflow-policy/gate-script-policy.md Failure output)\n"
-            )
-            return DOTNET_SUITE_TIMEOUT_EXIT_CODE
-        returncode = process.returncode or 0
+        returncode = wait_for_timed_gate(
+            process, lambda: window.deadline, [], time.monotonic, window.refresh
+        )
+        if returncode is None:
+            finished = process.poll()
+            if finished is None:
+                effective = window.deadline - window.started
+                kill_timed_gate_group(process)
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.wait(timeout=TIMED_TERMINATION_GRACE_SECONDS)
+                sys.stderr.write(
+                    f"gate {label} exceeded its {effective:.0f}s contention-adjusted runner "
+                    f"limit (nominal {budget:g}s, host share {window.peak_share:.2f}) and was "
+                    "terminated; a hung or crash-looping step is a defect to repair, never a "
+                    "budget to raise (docs/ralph-workflow-policy/testing-policy.md rule 8; "
+                    "docs/ralph-workflow-policy/gate-script-policy.md Failure output)\n"
+                )
+                return DOTNET_SUITE_TIMEOUT_EXIT_CODE
+            returncode = finished
         elapsed = time.monotonic() - started
-        sys.stdout.write(f"gate {label} took {elapsed:.2f}s (exit {returncode})\n")
+        share, adjusted = window.report()
+        sys.stdout.write(
+            f"gate {label} took {elapsed:.2f}s (exit {returncode}); contention share "
+            f"{share:.2f}, contention-adjusted {adjusted:.2f}s\n"
+        )
         if returncode != 0:
             sys.stderr.write(
                 f"gate {label} failed with exit {returncode}: fix the code or the check it runs, "

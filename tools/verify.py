@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import functools
 import hashlib
 import importlib.util
 import json
@@ -25,7 +26,14 @@ if TYPE_CHECKING:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tools.verify_timed import kill_timed_gate_group, run_contention, run_once, run_timed
+from tools.verify_timed import (
+    CONTENTION_MAX_EXTENSION_FACTOR,
+    host_contention_share,
+    kill_timed_gate_group,
+    run_contention,
+    run_once,
+    run_timed,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 POLICY_DIR = REPO_ROOT / "docs" / "ralph-workflow-policy"
@@ -412,8 +420,8 @@ SUITE_BUDGET_RE = re.compile(r"(?m)^SUITE_BUDGET_SECONDS\s*:?=\s*(\d+)")
 RUST_TEST_GATE_RUNNER = "verify.py cargo-test"
 MONOLITHIC_RUST_TEST_PATTERN = re.compile(r"cargo test --workspace")
 CARGO_TEST_TARGETS = ("--workspace", "--lib", "--tests", "--bins")
-RUST_TEST_CONCURRENCY = max(4, min(12, os.cpu_count() or 4))
-RUST_TEST_PACKAGE_CONCURRENCY = 8
+RUST_TEST_CONCURRENCY = max(2, (os.cpu_count() or 4) // 2)
+RUST_TEST_PACKAGE_CONCURRENCY = 6
 RUST_TEST_BINARY_TIMEOUT_SECONDS = 60
 RUST_TEST_BINARY_TIMEOUT_EXIT_CODE = 124
 RUST_TEST_HEAVIEST_PACKAGE_BINARIES = 5
@@ -2507,12 +2515,25 @@ def cargo_test_binaries() -> tuple[int, list[tuple[str, str, str]]]:
     )
 
 
+@functools.lru_cache(maxsize=1)
+def rust_test_timeout_scale() -> tuple[float, float]:
+    share = host_contention_share()
+    scale = min(CONTENTION_MAX_EXTENSION_FACTOR, 1.0 / max(1e-6, 1.0 - share))
+    return scale, share
+
+
+def rust_test_binary_timeout() -> float:
+    scale, _share = rust_test_timeout_scale()
+    return RUST_TEST_BINARY_TIMEOUT_SECONDS * scale
+
+
 def run_one_test_binary(
     item: tuple[str, str, str, threading.Semaphore],
 ) -> tuple[str, int, float, str]:
     name, executable, package_dir, package_slot = item
     with package_slot:
         started = time.monotonic()
+        timeout = rust_test_binary_timeout()
         process = subprocess.Popen(
             [executable],
             cwd=package_dir,
@@ -2521,16 +2542,18 @@ def run_one_test_binary(
             start_new_session=True,
         )
         try:
-            raw = process.communicate(timeout=RUST_TEST_BINARY_TIMEOUT_SECONDS)[0]
+            raw = process.communicate(timeout=timeout)[0]
             code = process.returncode or 0
             output = (raw or b"").decode("utf-8", errors="replace")
         except subprocess.TimeoutExpired as expired:
             kill_timed_gate_group(process)
             raw = expired.output
             code = RUST_TEST_BINARY_TIMEOUT_EXIT_CODE
+            _scale, share = rust_test_timeout_scale()
             output = (raw or b"").decode("utf-8", errors="replace") + (
-                f"rust test binary {name} exceeded the {RUST_TEST_BINARY_TIMEOUT_SECONDS:g}s "
-                "runner limit; a hung or crash-looping test is a defect to repair, never a "
+                f"rust test binary {name} exceeded its {timeout:.0f}s contention-adjusted "
+                f"runner limit (nominal {RUST_TEST_BINARY_TIMEOUT_SECONDS:g}s, host share "
+                f"{share:.2f}); a hung or crash-looping test is a defect to repair, never a "
                 "budget to raise (docs/ralph-workflow-policy/testing-policy.md rule 8)\n"
             )
     elapsed = time.monotonic() - started
