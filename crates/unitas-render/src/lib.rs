@@ -38,7 +38,4 @@ pub use render_graph::{
 };
 pub use shadow::{light_view_projection, next_power_of_two, shadow_map_size, ShadowSettings};
 pub use sprite::{sort_sprites, sprite_quad, Sprite};
-pub use ui_pass::{
-    composite_ui, GlyphTextPainter, SpriteRef, UiCoverage, UiElement, UiTarget, UiText,
-    UiTextPainter,
-};
+pub use ui_pass::SpriteRef;

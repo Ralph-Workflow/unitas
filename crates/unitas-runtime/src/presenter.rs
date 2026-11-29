@@ -17,7 +17,7 @@ use unitas_asset::project_settings::QualityLevel;
 use unitas_asset::urp_pipeline::{PipelineAssetKind, UrpPipelineAsset};
 #[cfg(feature = "device")]
 use unitas_audio::output::DeviceOutput;
-use unitas_core::{EntityId, Transform, rotate_vector};
+use unitas_core::{ChangeKind, EntityId, Transform, rotate_vector};
 use unitas_render::{
     BlendMode, Camera, DEFAULT_MATERIAL, DirectionalLight, GpuMaterialInstance, Image, Light2D,
     Mat4, Material, Mesh, MeshAttributes, PostSettings, RenderError, RenderScene, Renderer,
@@ -654,15 +654,6 @@ impl TrackedTransform {
         }
     }
 
-    /// True when the scene graph reports that the entity's world transform
-    /// changed since the last read.
-    fn changed(&self, runtime: &Runtime) -> bool {
-        match self.entity {
-            Some(entity) => self.version != Some(runtime.world_transform_version(entity)),
-            None => false,
-        }
-    }
-
     /// The world transform, read again only when it changed.
     fn read(&mut self, runtime: &Runtime) -> Option<Transform> {
         let entity = self.entity?;
@@ -672,6 +663,12 @@ impl TrackedTransform {
             self.transform = runtime.presentation_transform(entity);
         }
         self.transform.clone()
+    }
+
+    /// Drops the cached version so the next read refreshes the transform; the
+    /// journal named this entity as changed.
+    fn invalidate(&mut self) {
+        self.version = None;
     }
 }
 
@@ -813,6 +810,25 @@ pub fn scene_gpu_meshes(runtime: &Runtime) -> Vec<GpuMeshBinding> {
         .collect()
 }
 
+/// The entities below `entity` in the scene's hierarchy, read-only: the
+/// journal names only the reparented child, but the whole subtree's world
+/// transforms move with it.
+fn descendants_of(runtime: &Runtime, entity: EntityId) -> Vec<EntityId> {
+    let mut found = Vec::new();
+    let mut stack = vec![entity];
+    while let Some(current) = stack.pop() {
+        for scene in &runtime.scenes {
+            if scene.graph.contains(current) {
+                let children = scene.graph.children(current).to_vec();
+                found.extend(children.iter().copied());
+                stack.extend(children);
+                break;
+            }
+        }
+    }
+    found
+}
+
 pub fn is_transient_surface_error(error: &RenderError) -> bool {
     match error {
         RenderError::SurfaceUnavailable(message) => {
@@ -946,8 +962,31 @@ impl<'a> GpuFramePresenter<'a> {
 
     /// Reads the parts of the scene the runtime reports as changed and keeps
     /// the rest, so the cost of a frame follows the change and not the size
-    /// of the world.
+    /// of the world. Transform staleness comes from the scene graph's change
+    /// journal (staged by the tick), so a settled frame reads no transform
+    /// version at all; generations still drive the set rebuilds.
     fn refresh_scene(&mut self, runtime: &Runtime) {
+        let changes = runtime.take_presentation_changes();
+        let mut moved: Vec<EntityId> = Vec::new();
+        let mut structural = false;
+        for change in &changes {
+            match change.kind {
+                ChangeKind::TransformChanged => moved.push(change.entity),
+                ChangeKind::Created | ChangeKind::Destroyed | ChangeKind::Reparented => {
+                    structural = true;
+                }
+            }
+        }
+        // A reparent moves the whole subtree below the moved child, and the
+        // journal names only the child, so the descendants must invalidate too.
+        if structural {
+            for change in &changes {
+                if change.kind == ChangeKind::Reparented {
+                    moved.extend(descendants_of(runtime, change.entity));
+                }
+            }
+        }
+
         let generation = runtime.renderer_set_generation();
         if self.scene_generation != Some(generation) {
             self.set_meshes(scene_gpu_meshes(runtime));
@@ -959,23 +998,30 @@ impl<'a> GpuFramePresenter<'a> {
             if track.entity != entity {
                 *track = TrackedTransform::unread(entity);
             }
-            let model = if entity.is_some() {
+            let named = moved.iter().any(|changed| Some(*changed) == track.entity);
+            if named || (structural && track.entity.is_some()) {
+                track.invalidate();
+            }
+            let model = if entity.is_some() && track.version.is_none() {
                 track
                     .read(runtime)
                     .map(|transform| transform_to_mat4(&transform))
             } else {
-                None
+                // Settled frame: the cached model matrix stands, no version
+                // query touches the scene graph.
+                self.state.models.get(index).copied().flatten()
             };
             self.state.models[index] = model;
         }
 
         let sprite_generation = runtime.sprite_generation();
         let sprites_changed = self.state.sprite_generation != Some(sprite_generation)
+            || structural
             || self
                 .state
                 .sprite_tracks
                 .iter()
-                .any(|track| track.changed(runtime));
+                .any(|track| moved.iter().any(|changed| Some(*changed) == track.entity));
         if sprites_changed {
             self.state.sprites = runtime.sprite_instances();
             self.state.sprite_tracks = runtime
@@ -989,16 +1035,17 @@ impl<'a> GpuFramePresenter<'a> {
 
         let light_generation = runtime.light_generation();
         let lights_changed = self.state.light_generation != Some(light_generation)
+            || structural
             || self
                 .state
                 .light_tracks
                 .iter()
-                .any(|track| track.changed(runtime))
+                .any(|track| moved.iter().any(|changed| Some(*changed) == track.entity))
             || self
                 .state
                 .light_2d_tracks
                 .iter()
-                .any(|track| track.changed(runtime));
+                .any(|track| moved.iter().any(|changed| Some(*changed) == track.entity));
         if lights_changed {
             self.state.light_generation = Some(light_generation);
             if !self.lights_overridden {
@@ -1716,13 +1763,20 @@ mod tests {
         captured
     }
 
+    /// The Marble Rush scene, anchored to the crate dir so the test binary
+    /// runs from any cwd (testing-policy rules 17/18: no ambient cwd).
+    fn sample_marble_rush_scene() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../samples/marble-rush/Assets/Scenes/MarbleRush.unity")
+    }
+
     #[test]
     fn an_unchanged_scene_rebuilds_no_sprites_and_reads_no_transform() {
         let Ok(mut runtime) = Runtime::new() else {
             return;
         };
-        let scene_path = Path::new("../../samples/marble-rush/Assets/Scenes/MarbleRush.unity");
-        let Ok(_) = runtime.load_scene(scene_path) else {
+        let scene_path = sample_marble_rush_scene();
+        let Ok(_) = runtime.load_scene(&scene_path) else {
             return;
         };
         let Ok(renderer) = Renderer::new() else {
@@ -1738,6 +1792,7 @@ mod tests {
         };
         presenter.present_window_frame(&runtime, &info);
         let first = runtime.presentation_stats();
+        let _ = runtime.tick(1.0 / 60.0);
         presenter.present_window_frame(
             &runtime,
             &FrameInfo {
@@ -1757,12 +1812,86 @@ mod tests {
     }
 
     #[test]
+    fn a_moved_entity_updates_its_proxy_and_a_settled_frame_reads_nothing() {
+        let Ok(mut runtime) = Runtime::new() else {
+            return;
+        };
+        let scene_path = sample_marble_rush_scene();
+        let Ok(_) = runtime.load_scene(&scene_path) else {
+            return;
+        };
+        let Ok(renderer) = Renderer::new() else {
+            return;
+        };
+        let mut presenter = GpuFramePresenter::new(Arc::new(renderer));
+        presenter.bind_scene(&runtime);
+        let info = FrameInfo {
+            frame_index: 1,
+            width: 800,
+            height: 600,
+            delta_seconds: 1.0 / 60.0,
+        };
+        presenter.present_window_frame(&runtime, &info);
+        let _ = runtime.tick(1.0 / 60.0);
+
+        // Move one entity the presenter tracks; the journal must name it.
+        let Some(entity) = presenter.meshes().iter().find_map(|binding| binding.entity) else {
+            return;
+        };
+        if let Some(transform) = runtime
+            .scene_graph_mut()
+            .and_then(|graph| graph.transform_mut(entity))
+        {
+            transform.translation = [25.0, 3.0, -7.0];
+        }
+        let _ = runtime.tick(1.0 / 60.0);
+        let before_move = runtime.presentation_stats();
+        presenter.present_window_frame(
+            &runtime,
+            &FrameInfo {
+                frame_index: 2,
+                ..info
+            },
+        );
+        let after_move = runtime.presentation_stats();
+        assert_eq!(
+            after_move.sprite_rebuilds, before_move.sprite_rebuilds,
+            "a transform change must not rebuild the sprite set"
+        );
+        let moved = after_move.transform_queries - before_move.transform_queries;
+        assert!(
+            moved <= 2,
+            "the moved entity's frame read {moved} transforms; expected the one proxy"
+        );
+
+        // A settled frame after the move reads no transform at all.
+        let _ = runtime.tick(1.0 / 60.0);
+        let settled_before = runtime.presentation_stats();
+        presenter.present_window_frame(
+            &runtime,
+            &FrameInfo {
+                frame_index: 3,
+                ..info
+            },
+        );
+        let settled_after = runtime.presentation_stats();
+        assert_eq!(
+            settled_after.transform_queries, settled_before.transform_queries,
+            "a settled frame must read no transform"
+        );
+        assert_eq!(
+            settled_after.sprite_rebuilds, settled_before.sprite_rebuilds,
+            "a settled frame must not rebuild the sprites"
+        );
+    }
+
+    #[test]
     fn windowed_present_carries_the_canvas_the_capture_path_composes() {
         let Ok(mut runtime) = Runtime::new() else {
             return;
         };
-        let scene_path = Path::new("../../samples/marble-rush/Assets/Scenes/MarbleRush.unity");
-        let Ok(_) = runtime.load_scene(scene_path) else {
+        let scene_path = sample_marble_rush_scene();
+        let Ok(_) = runtime.load_scene(&scene_path) else {
             return;
         };
         let (width, height) = (800u32, 600u32);
@@ -1904,8 +2033,8 @@ mod tests {
         let Ok(mut runtime) = Runtime::new() else {
             return;
         };
-        let scene_path = Path::new("../../samples/marble-rush/Assets/Scenes/MarbleRush.unity");
-        let load_result = runtime.load_scene(scene_path);
+        let scene_path = sample_marble_rush_scene();
+        let load_result = runtime.load_scene(&scene_path);
         assert!(load_result.is_ok());
         assert_eq!(runtime.quality_settings().levels.len(), 3);
         assert_eq!(runtime.quality_settings().current_quality, 2);
@@ -2096,7 +2225,10 @@ mod tests {
         assert_eq!(super::unitas_runtime_display_quit_requested(), 0);
     }
 
-    fn write_hud_canvas_scene(dir: &Path, sprite_guid: &str) -> Option<std::path::PathBuf> {
+    pub(crate) fn write_hud_canvas_scene(
+        dir: &Path,
+        sprite_guid: &str,
+    ) -> Option<std::path::PathBuf> {
         use std::fs;
         let _ = fs::remove_dir_all(dir);
         let scenes_dir = dir.join("Assets").join("Scenes");

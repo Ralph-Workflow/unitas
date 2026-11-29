@@ -214,47 +214,6 @@ pub struct UiDrawItem {
     pub rich_text: bool,
 }
 
-impl unitas_render::ui_pass::UiElement for UiDrawItem {
-    fn rect(&self) -> [f32; 4] {
-        self.rect_px
-    }
-
-    fn color(&self) -> [f32; 4] {
-        self.color
-    }
-
-    fn sprite(&self) -> Option<&SpriteRef> {
-        self.sprite.as_ref()
-    }
-
-    fn clip_rect(&self) -> Option<[f32; 4]> {
-        self.clip_rect
-    }
-
-    fn rich_text(&self) -> bool {
-        self.rich_text
-    }
-
-    fn text(&self) -> Option<unitas_render::ui_pass::UiText<'_>> {
-        self.text.as_ref().map(|item| {
-            let wrap = self.text_layout.horizontal_overflow == HorizontalWrapMode::Wrap;
-            unitas_render::ui_pass::UiText {
-                text: &item.text,
-                x: item.x,
-                y: item.y,
-                size_px: item.size_px,
-                color: item.color,
-                horizontal_align: self.text_layout.alignment.horizontal(),
-                vertical_align: self.text_layout.alignment.vertical(),
-                wrap,
-                max_width: wrap.then_some(self.rect_px[2]),
-                line_spacing: self.text_layout.line_spacing,
-                clip_rect: self.text_clip_rect,
-            }
-        })
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CanvasRect {
     pub min: [f32; 2],

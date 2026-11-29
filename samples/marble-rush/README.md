@@ -186,14 +186,15 @@ cannot show).
   frame, so a managed `Text.text` write reaches the canvas and a native click
   reaches `Button.onClick`. The HUD therefore shows the text `HudController`
   writes, and the pointer scenario's click assertion passes.
-- The windowed player **now shows the canvas**: the windowed path builds the
-  frame with the scene and the text overlay, composites the canvas with the
-  same `Runtime::composite_canvas_image` the capture path uses (now one
-  `composite_canvas_into` implementation behind both), and presents that
-  composed image on the window surface
+- The windowed player **now shows the canvas**: the windowed and capture
+  paths feed one ordered canvas sequence into the same `wgpu` render graph,
+  which composites the canvas on the GPU across offscreen, surface,
+  postprocessed, and identity-capture routes, so draw order also determines
+  UI IDs, bounds, and capture-object records
   (`GpuFramePresenter::render_window_frame` and `present_window_frame` in
-  `crates/unitas-runtime/src/presenter.rs`, with
-  `Renderer::present_image_to_surface` in `crates/unitas-render/src/gpu.rs`).
+  `crates/unitas-runtime/src/presenter.rs`, with the ordered GPU canvas
+  conversion in `crates/unitas-runtime/src/canvas_gpu.rs` and the renderer's
+  canvas passes in `crates/unitas-render/src/gpu.rs`).
   There is still no second canvas renderer: the capture and the window share
   one composition.
 - The sample now carries three arenas — Courtyard (`Assets/Scenes/MarbleRush.unity`),

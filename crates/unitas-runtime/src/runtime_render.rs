@@ -12,7 +12,7 @@ use unitas_asset::scene::{
     SpriteRendererComponent,
 };
 use unitas_asset::texture::import::TextureImportSettings;
-use unitas_core::{EntityId, IDENTITY_ROTATION, SceneGraph, Transform, rotate_vector};
+use unitas_core::{EntityId, IDENTITY_ROTATION, SceneChange, SceneGraph, Transform, rotate_vector};
 use unitas_render::image::{Image, Rgba8};
 use unitas_render::{
     Camera, DirectionalLight, Light2D, Light2DKind, MAX_LIGHTS_2D, Mat4, Mesh, MeshAttributes,
@@ -363,6 +363,43 @@ impl Runtime {
             sprite_rebuilds: self.render.sprite_rebuilds.load(Ordering::Relaxed),
             transform_queries: self.render.transform_queries.load(Ordering::Relaxed),
         }
+    }
+
+    /// Stages the scene changes since the last staging for the presenter, so
+    /// the presenter's read-only frame path can consume them without a mutable
+    /// borrow. Called on the tick path the runtime already owns; re-registers
+    /// the presenter's cursors whenever the scene set changed, and resets the
+    /// buffer once per staging so one frame never reads stale records.
+    pub(crate) fn stage_presentation_changes(&mut self) {
+        let epoch = self
+            .scenes
+            .iter()
+            .fold(0x9e3779b97f4a7c15_u64, |hash, scene| {
+                (hash ^ scene.entity_base)
+                    .rotate_left(7)
+                    .wrapping_add(scene.graph.len() as u64)
+            });
+        let mut readers = self.presentation_readers.borrow_mut();
+        if readers.0 != epoch || readers.1.len() != self.scenes.len() {
+            readers.0 = epoch;
+            readers.1 = self
+                .scenes
+                .iter_mut()
+                .map(|scene| scene.graph.register_change_reader_from_journal_start())
+                .collect();
+        }
+        let mut staged = Vec::new();
+        for (scene, reader) in self.scenes.iter_mut().zip(readers.1.iter()) {
+            staged.extend(scene.graph.read_changes(*reader));
+        }
+        drop(readers);
+        *self.presentation_changes.borrow_mut() = staged;
+    }
+
+    /// The staged scene changes, drained once per frame by the presenter; an
+    /// empty vec when nothing changed or nothing was staged this frame.
+    pub(crate) fn take_presentation_changes(&self) -> Vec<SceneChange> {
+        std::mem::take(&mut *self.presentation_changes.borrow_mut())
     }
 
     pub(crate) fn create_render_mesh(

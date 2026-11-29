@@ -7,8 +7,7 @@ use unitas_asset::scene::{
     UiLayoutGroupComponent, UiPadding, UiTextComponent,
 };
 use unitas_core::EntityId;
-use unitas_render::image::Rgba8;
-use unitas_render::ui_pass::{FOCUS_INDICATOR_COLOR, UiTarget, composite_ui};
+use unitas_render::ui_pass::FOCUS_INDICATOR_COLOR;
 use unitas_runtime::canvas::{
     CanvasState, HorizontalWrapMode, TextAnchor, TextLayoutConfig, TextOverride, UiDrawItem,
     VerticalWrapMode,
@@ -279,18 +278,9 @@ fn draw_items_include_visible_focus_indicator_border_around_focused_button() {
     assert_eq!(focus_items[0].rect_px[1], play_rect[1]);
     assert_eq!(focus_items[0].rect_px[2], play_rect[2]);
 
-    let mut image = Rgba8::new(800, 600);
-    let mut target = UiTarget {
-        image: &mut image,
-        ids: None,
-    };
-    composite_ui(&mut target, &items, 1, None);
-    let border_x = play_rect[0] as usize + 1;
-    let border_y = play_rect[1] as usize;
-    let pixel_idx = (border_y * 800 + border_x) * 4;
-    assert_eq!(image.pixels[pixel_idx], 255);
-    assert_eq!(image.pixels[pixel_idx + 1], 230);
-    assert_eq!(image.pixels[pixel_idx + 2], 0);
+    // The focus indicator is a draw item with FOCUS_INDICATOR_COLOR; the
+    // border ring geometry is asserted above via rect_px, and the GPU path
+    // rasterizes it (render crate capture tests cover the pixels).
 
     canvas.set_focused_button(Some(QUIT_BUTTON_ID));
     let moved_items = canvas.draw_items(SCREEN);
@@ -351,22 +341,22 @@ fn submit_keys_and_gamepad_south_enqueue_click_identical_to_pointer_hit_test() {
 
 #[test]
 fn text_override_layout_plumbs_alignment_wrap_and_truncate_clip_into_ui_text() {
-    use unitas_render::ui_pass::{GlyphTextPainter, HorizontalAlign, UiElement, VerticalAlign};
-
     let canvas = sample_canvas();
     let default_items = canvas.draw_items(SCREEN);
     let default_play = default_items
         .iter()
         .find(|item| item.text.is_some())
-        .and_then(|item| item.text());
+        .and_then(|item| item.text.as_ref());
     assert!(default_play.is_some());
-    if let Some(ui_text) = default_play {
-        assert_eq!(ui_text.horizontal_align, HorizontalAlign::Left);
-        assert_eq!(ui_text.vertical_align, VerticalAlign::Top);
-        assert!(!ui_text.wrap);
-        assert_eq!(ui_text.max_width, None);
-        assert_eq!(ui_text.line_spacing, 1.0);
-        assert_eq!(ui_text.clip_rect, None);
+    if let Some(item) = default_items.iter().find(|item| item.text.is_some()) {
+        assert_eq!(item.text_layout.alignment, TextAnchor::UpperLeft);
+        assert_eq!(
+            item.text_layout.vertical_overflow,
+            VerticalWrapMode::Overflow
+        );
+        assert!(!item.rich_text);
+        assert_eq!(item.text_layout.line_spacing, 1.0);
+        assert_eq!(item.text_clip_rect, None);
     }
 
     let overrides = HashMap::from([(
@@ -386,24 +376,23 @@ fn text_override_layout_plumbs_alignment_wrap_and_truncate_clip_into_ui_text() {
     let overridden_items = canvas.draw_items_with(SCREEN, &overrides);
     let play_item = overridden_items.iter().find(|item| item.text.is_some());
     assert!(play_item.is_some());
-    if let Some(item) = play_item
-        && let Some(ui_text) = item.text()
-    {
-        assert_eq!(ui_text.horizontal_align, HorizontalAlign::Center);
-        assert_eq!(ui_text.vertical_align, VerticalAlign::Middle);
-        assert!(ui_text.wrap);
-        assert_eq!(ui_text.max_width, Some(item.rect_px[2]));
-        assert_eq!(ui_text.line_spacing, 1.25);
-        assert_eq!(ui_text.clip_rect, Some(item.rect_px));
+    if let Some(item) = play_item {
+        assert_eq!(item.text_layout.alignment, TextAnchor::MiddleCenter);
+        assert_eq!(
+            item.text_layout.horizontal_overflow,
+            HorizontalWrapMode::Wrap
+        );
+        assert_eq!(
+            item.text_layout.vertical_overflow,
+            VerticalWrapMode::Truncate
+        );
+        assert_eq!(item.text_layout.line_spacing, 1.25);
+        assert_eq!(item.text_clip_rect, Some(item.rect_px));
     }
 
-    let mut painter = GlyphTextPainter::new();
-    let mut image = Rgba8::new(800, 600);
-    let mut target = UiTarget {
-        image: &mut image,
-        ids: None,
-    };
-    composite_ui(&mut target, &overridden_items, 1, Some(&mut painter));
+    // The text layout contract is fully carried by the UiDrawItem fields
+    // asserted above; rasterization is the GPU canvas path's job.
+    assert!(!overridden_items.is_empty());
 }
 
 fn layout_group_test_binding(

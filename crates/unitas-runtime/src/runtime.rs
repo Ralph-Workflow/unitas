@@ -31,7 +31,7 @@ use unitas_audio::mixer::{
 };
 use unitas_audio::{AudioSourceState, AudioWorld};
 use unitas_core::{
-    ChangeReaderId, EntityId, SceneGraph, Transform,
+    ChangeReaderId, EntityId, SceneChange, SceneGraph, Transform,
     compat::URP_ADDITIONAL_CAMERA_DATA_SCRIPT_GUID, multiply_rotation, normalize_rotation,
     rotate_vector,
 };
@@ -489,6 +489,11 @@ pub struct Runtime {
     pub(crate) extra_diagnostics: Vec<(EntityId, String)>,
     pub(crate) mixer_asset: Option<MixerAsset>,
     pub(crate) mixer_log: Vec<String>,
+    // Staged scene-change records for the presenter; see stage_presentation_changes.
+    presentation_changes: RefCell<Vec<SceneChange>>,
+    // The presenter's per-graph journal cursors, revived whenever a scene set
+    // changes (epoch, next id); released implicitly when the graph drops.
+    presentation_readers: RefCell<(u64, Vec<ChangeReaderId>)>,
 }
 
 impl Runtime {
@@ -553,6 +558,8 @@ impl Runtime {
             extra_diagnostics: Vec::new(),
             mixer_asset: None,
             mixer_log: Vec::new(),
+            presentation_changes: RefCell::new(Vec::new()),
+            presentation_readers: RefCell::new((0, Vec::new())),
         })
     }
 
@@ -1264,6 +1271,8 @@ impl Runtime {
         for scene in &mut scenes {
             scene.change_readers.release(&mut scene.graph);
         }
+        self.presentation_readers.borrow_mut().1.clear();
+        self.presentation_changes.borrow_mut().clear();
         for scene in &scenes {
             self.remove_scene_render_handles(scene);
         }
@@ -1632,6 +1641,7 @@ impl Runtime {
         self.sweep_destroyed_entities();
         let result = self.tick_frame(delta_seconds, hook);
         self.drain_scene_changes();
+        self.stage_presentation_changes();
         result
     }
 

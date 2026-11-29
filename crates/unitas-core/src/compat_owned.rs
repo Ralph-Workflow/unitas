@@ -2234,7 +2234,7 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                     "crates/unitas-runtime/tests/canvas_tests.rs::canvas_anchor_math_matches_unity_layout",
                     "crates/unitas-runtime/tests/canvas_tests.rs::canvas_scale_factor_follows_the_unity_match_rule",
                     "crates/unitas-runtime/tests/canvas_tests.rs::canvas_draw_items_follow_the_scaler_and_the_anchors",
-                    "crates/unitas-runtime/tests/canvas_tests.rs::canvas_fixture_composites_ui_pixels_and_object_ids",
+                    "crates/unitas-runtime/tests/canvas_tests.rs::canvas_fixture_draws_ui_items_with_draw_order_ids",
                 ],
                 missing: None,
             },

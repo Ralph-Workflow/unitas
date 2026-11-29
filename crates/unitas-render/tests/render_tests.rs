@@ -10,5 +10,3 @@ mod render_tests;
 mod shadow_tests;
 #[path = "render/surface_parity_tests.rs"]
 mod surface_parity_tests;
-#[path = "render/ui_pass_tests.rs"]
-mod ui_pass_tests;

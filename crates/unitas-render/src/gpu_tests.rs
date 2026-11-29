@@ -1094,3 +1094,237 @@ fn batched_sprites_render_expected_pixels() -> Result<(), Box<dyn std::error::Er
     assert_eq!(image.get_pixel(0, 0), [0, 0, 0]);
     Ok(())
 }
+
+#[test]
+fn identical_sprite_frames_reuse_retained_run_buffers() -> Result<(), Box<dyn std::error::Error>> {
+    let renderer = match renderer_or_skip() {
+        Some(renderer) => renderer,
+        None => return Ok(()),
+    };
+    let texture = Arc::new(Image::new(2, 2));
+    let make = |x: f32| Sprite {
+        texture: Arc::clone(&texture),
+        model: model(Vec3::new(x, 0.0, 0.0), 1.0),
+        color: [1.0, 1.0, 1.0, 1.0],
+        sorting_layer: 0,
+        sorting_order: 0,
+    };
+    let sprites = vec![make(0.0), make(1.0), make(2.0)];
+    renderer.set_sprites(sprites.clone());
+    let first = renderer.render_offscreen(
+        &[],
+        &Camera::orthographic(4.0, 4.0, 0.1, 100.0),
+        view(),
+        &light(),
+        BACKGROUND,
+        (64, 64),
+    )?;
+    let after_first = renderer.sprite_run_upload_count();
+    assert_eq!(after_first, 1, "one run uploaded on the first frame");
+    for _ in 0..2 {
+        renderer.set_sprites(sprites.clone());
+        let again = renderer.render_offscreen(
+            &[],
+            &Camera::orthographic(4.0, 4.0, 0.1, 100.0),
+            view(),
+            &light(),
+            BACKGROUND,
+            (64, 64),
+        )?;
+        assert_eq!(first, again, "identical frames must render identically");
+    }
+    assert_eq!(
+        renderer.sprite_run_upload_count(),
+        after_first,
+        "unchanged frames must upload no new run geometry"
+    );
+    Ok(())
+}
+
+#[test]
+fn changed_sprite_reuploads_only_its_own_run() -> Result<(), Box<dyn std::error::Error>> {
+    let renderer = match renderer_or_skip() {
+        Some(renderer) => renderer,
+        None => return Ok(()),
+    };
+    let texture = Arc::new(Image::new(2, 2));
+    let make = |x: f32, color: [f32; 4]| Sprite {
+        texture: Arc::clone(&texture),
+        model: model(Vec3::new(x, 0.0, 0.0), 1.0),
+        color,
+        sorting_layer: 0,
+        sorting_order: 0,
+    };
+    let red = [1.0, 0.0, 0.0, 1.0];
+    let base = vec![make(0.0, red), make(1.0, red), make(2.0, red)];
+    renderer.set_sprites(base.clone());
+    renderer.render_offscreen(
+        &[],
+        &Camera::orthographic(4.0, 4.0, 0.1, 100.0),
+        view(),
+        &light(),
+        BACKGROUND,
+        (64, 64),
+    )?;
+    assert_eq!(renderer.sprite_run_upload_count(), 1);
+
+    // One color change inside the single run: the run key changes, so that
+    // run alone re-uploads (delta 1).
+    let mut changed = base.clone();
+    changed[1].color = [0.0, 1.0, 0.0, 1.0];
+    renderer.set_sprites(changed);
+    renderer.render_offscreen(
+        &[],
+        &Camera::orthographic(4.0, 4.0, 0.1, 100.0),
+        view(),
+        &light(),
+        BACKGROUND,
+        (64, 64),
+    )?;
+    assert_eq!(
+        renderer.sprite_run_upload_count(),
+        2,
+        "the changed run re-uploads exactly once"
+    );
+
+    // Two separate runs (textures split), one sprite moves: only that run
+    // re-uploads; the sibling run keeps its buffers.
+    let a = Arc::new(Image::new(2, 2));
+    let b = Arc::new(Image::new(2, 2));
+    let split = vec![
+        Sprite {
+            texture: Arc::clone(&a),
+            ..make(0.0, red)
+        },
+        Sprite {
+            texture: Arc::clone(&a),
+            ..make(1.0, red)
+        },
+        Sprite {
+            texture: Arc::clone(&b),
+            ..make(2.0, red)
+        },
+    ];
+    renderer.set_sprites(split.clone());
+    renderer.render_offscreen(
+        &[],
+        &Camera::orthographic(4.0, 4.0, 0.1, 100.0),
+        view(),
+        &light(),
+        BACKGROUND,
+        (64, 64),
+    )?;
+    assert_eq!(
+        renderer.sprite_run_upload_count(),
+        4,
+        "both split runs upload once"
+    );
+    let untouched = {
+        let cache = lock(&renderer.cache);
+        cache.sprite_runs.get(&sprite_run_key(&split[2..])).cloned()
+    };
+    let mut moved = split.clone();
+    moved[1].model = model(Vec3::new(1.5, 0.0, 0.0), 1.0);
+    renderer.set_sprites(moved);
+    renderer.render_offscreen(
+        &[],
+        &Camera::orthographic(4.0, 4.0, 0.1, 100.0),
+        view(),
+        &light(),
+        BACKGROUND,
+        (64, 64),
+    )?;
+    assert_eq!(
+        renderer.sprite_run_upload_count(),
+        5,
+        "only the run containing the moved sprite re-uploads"
+    );
+    let retained = {
+        let cache = lock(&renderer.cache);
+        cache.sprite_runs.get(&sprite_run_key(&split[2..])).cloned()
+    };
+    assert_eq!(
+        untouched.as_ref().map(|b| b.index_count),
+        retained.as_ref().map(|b| b.index_count),
+        "untouched run keeps its geometry"
+    );
+    assert!(
+        untouched
+            .zip(retained)
+            .is_some_and(|(a, b)| a.vertices == b.vertices),
+        "untouched run keeps the same GPU buffer"
+    );
+    Ok(())
+}
+
+#[test]
+fn invalidating_the_resource_cache_uploads_retained_runs_again(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let renderer = match renderer_or_skip() {
+        Some(renderer) => renderer,
+        None => return Ok(()),
+    };
+    let texture = Arc::new(Image::new(2, 2));
+    let make = |x: f32| Sprite {
+        texture: Arc::clone(&texture),
+        model: model(Vec3::new(x, 0.0, 0.0), 1.0),
+        color: [1.0, 1.0, 1.0, 1.0],
+        sorting_layer: 0,
+        sorting_order: 0,
+    };
+    let sprites = vec![make(0.0), make(1.0)];
+    renderer.set_sprites(sprites.clone());
+    renderer.render_offscreen(
+        &[],
+        &Camera::orthographic(4.0, 4.0, 0.1, 100.0),
+        view(),
+        &light(),
+        BACKGROUND,
+        (64, 64),
+    )?;
+    assert_eq!(renderer.sprite_run_upload_count(), 1);
+    renderer.render_offscreen(
+        &[],
+        &Camera::orthographic(4.0, 4.0, 0.1, 100.0),
+        view(),
+        &light(),
+        BACKGROUND,
+        (64, 64),
+    )?;
+    assert_eq!(
+        renderer.sprite_run_upload_count(),
+        1,
+        "second frame reuses the retained run"
+    );
+    renderer.invalidate_resource_cache();
+    renderer.render_offscreen(
+        &[],
+        &Camera::orthographic(4.0, 4.0, 0.1, 100.0),
+        view(),
+        &light(),
+        BACKGROUND,
+        (64, 64),
+    )?;
+    assert_eq!(
+        renderer.sprite_run_upload_count(),
+        2,
+        "invalidate clears retained runs so the next frame re-uploads"
+    );
+    assert!(
+        !lock(&renderer.cache).sprite_runs.is_empty(),
+        "the rendering frame re-inserts its runs after invalidation"
+    );
+    // A destroyed sprite frees its retained buffers on the next prepare.
+    renderer.set_sprites(vec![make(0.0)]);
+    renderer.render_offscreen(
+        &[],
+        &Camera::orthographic(4.0, 4.0, 0.1, 100.0),
+        view(),
+        &light(),
+        BACKGROUND,
+        (64, 64),
+    )?;
+    let retained = lock(&renderer.cache).sprite_runs.len();
+    assert_eq!(retained, 1, "runs of destroyed sprites are dropped");
+    Ok(())
+}

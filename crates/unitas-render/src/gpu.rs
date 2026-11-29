@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::camera::Camera;
 use crate::capture::CaptureInstance;
@@ -656,6 +656,7 @@ impl Renderer {
         cache.meshes.clear();
         cache.materials.clear();
         cache.sprite_textures.clear();
+        cache.sprite_runs.clear();
     }
 
     pub fn set_sprites(&self, sprites: Vec<Sprite>) {
@@ -694,6 +695,10 @@ impl Renderer {
 
     pub fn material_bind_group_count(&self) -> u32 {
         lock(&self.cache).material_uploads
+    }
+
+    pub fn sprite_run_upload_count(&self) -> u32 {
+        lock(&self.cache).sprite_run_uploads
     }
 
     fn prepare_shadow_map(&self, pixel_size: u32) -> bool {
@@ -1528,12 +1533,39 @@ impl Renderer {
 
     fn prepare_sprite_runs(&self, sprites: &[Sprite]) -> Result<Vec<PreparedSprite>, RenderError> {
         let mut runs = Vec::with_capacity(sprites.len());
+        let mut keys = HashSet::with_capacity(sprites.len());
         for range in texture_runs(sprites) {
-            let mesh = self.upload_sprite_run(&sprites[range.clone()])?;
-            let bind = self.cached_sprite_bind_group(&sprites[range.start].texture);
+            let run = &sprites[range.clone()];
+            let key = sprite_run_key(run);
+            let mesh = self.retained_sprite_run(key, run)?;
+            let bind = self.cached_sprite_bind_group(&run[0].texture);
             runs.push(PreparedSprite { mesh, bind });
+            keys.insert(key);
         }
+        // Retaining only this frame's run keys bounds the map to the queued
+        // sprites, so destroyed sprites free their buffers every prepare.
+        lock(&self.cache)
+            .sprite_runs
+            .retain(|key, _| keys.contains(key));
         Ok(runs)
+    }
+
+    fn retained_sprite_run(
+        &self,
+        key: SpriteRunKey,
+        run: &[Sprite],
+    ) -> Result<MeshBuffers, RenderError> {
+        let mut cache = lock(&self.cache);
+        if let Some(cached) = cache.sprite_runs.get(&key) {
+            return Ok(cached.clone());
+        }
+        if cache.sprite_runs.len() >= MAX_CACHED_RESOURCES {
+            cache.sprite_runs.clear();
+        }
+        let buffers = self.upload_sprite_run(run)?;
+        cache.sprite_runs.insert(key, buffers.clone());
+        cache.sprite_run_uploads += 1;
+        Ok(buffers)
     }
 
     fn upload_sprite_run(&self, run: &[Sprite]) -> Result<MeshBuffers, RenderError> {
@@ -1897,13 +1929,38 @@ struct PreparedSprite {
     bind: wgpu::BindGroup,
 }
 
+/// Identifies one retained sprite-run: the texture the run batches under,
+/// its length, and the ordered model+color content of every sprite in it.
+/// Sorting fields are excluded because they never reach run geometry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct SpriteRunKey {
+    texture: usize,
+    length: usize,
+    probe: u64,
+}
+
+fn sprite_run_key(run: &[Sprite]) -> SpriteRunKey {
+    let mut probe = 0xcbf2_9ce4_8422_2325u64;
+    for sprite in run {
+        probe = hash_probe(probe, &sprite.model.data);
+        probe = hash_probe(probe, &sprite.color);
+    }
+    SpriteRunKey {
+        texture: Arc::as_ptr(&run[0].texture) as usize,
+        length: run.len(),
+        probe,
+    }
+}
+
 #[derive(Default)]
 struct ResourceCache {
     meshes: HashMap<MeshKey, MeshBuffers>,
     materials: HashMap<MaterialKey, wgpu::BindGroup>,
     sprite_textures: HashMap<ImageKey, wgpu::BindGroup>,
+    sprite_runs: HashMap<SpriteRunKey, MeshBuffers>,
     mesh_uploads: u32,
     material_uploads: u32,
+    sprite_run_uploads: u32,
 }
 
 fn image_key(image: &Image) -> ImageKey {

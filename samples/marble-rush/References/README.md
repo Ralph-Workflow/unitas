@@ -37,9 +37,12 @@ byte-identical BMPs.
 
 The four references were re-approved on 2026-11-26 when headless capture moved
 to the `wgpu` render graph (`RenderGraph` in `crates/unitas-render`, executed
-offscreen through `GpuFramePresenter::render_offscreen` and composited with the
-loaded scene's uGUI canvas via `Runtime::composite_canvas_image` in
-`crates/unitas-runtime/src/runtime.rs`): the capture shows the sample's HUD and
+offscreen through `GpuFramePresenter::render_offscreen`); the loaded scene's
+uGUI canvas is composited on the GPU by that same graph — the renderer
+consumes one ordered canvas sequence (`crates/unitas-runtime/src/canvas_gpu.rs`)
+across offscreen, surface, postprocessed, and identity-capture routes, and the
+obsolete CPU canvas compositor in the runtime was removed in that migration:
+the capture shows the sample's HUD and
 its title panel rendered through the product's single `wgpu` render graph.
 Against the prior CPU-rasterizer references, the four render-graph captures
 differed by 3328/65536 pixels (5.08 %) for `s8_title_checkpoint` and
