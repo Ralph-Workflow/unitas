@@ -1,5 +1,9 @@
-use std::collections::HashMap;
-
+use super::{
+    align_up, background_color, capture_draw_items, lock, opaque_order, resolve_ui_clip_rect,
+    transparent_order, ui_rect_bounds, CanvasRect, DrawItem, PreparedDraw, PreparedSprite,
+    RenderError, RenderScene, Renderer, TextOverlayItem, TextState, COPY_ROW_ALIGNMENT, ID_FORMAT,
+    OFFSCREEN_FORMAT,
+};
 use crate::camera::Camera;
 use crate::capture::{CaptureFrame, CaptureInstance, CaptureObject, ScreenBounds};
 use crate::glyphs::{layout_text_in_box, shape_glyph_quads, Rect, TextLayoutBox, TextStyle};
@@ -7,12 +11,6 @@ use crate::image::Rgba8;
 use crate::math::Mat4;
 use crate::model::DirectionalLight;
 use crate::render_graph::{RenderGraph, RenderPassKind};
-use super::{
-    align_up, background_color, capture_draw_items, lock, opaque_order, resolve_ui_clip_rect,
-    transparent_order, ui_rect_bounds, CanvasRect, DrawItem, PreparedDraw, PreparedSprite,
-    RenderError, RenderScene, Renderer, TextOverlayItem, TextState, COPY_ROW_ALIGNMENT, ID_FORMAT,
-    OFFSCREEN_FORMAT,
-};
 
 #[derive(Debug, Clone)]
 pub struct CaptureUiOverlay<'a> {
@@ -91,22 +89,12 @@ fn ui_element_pixel_bounds(
     Some((x0, y0, x1, y1))
 }
 
+#[derive(Default)]
 pub(super) struct CaptureUiState {
     layout: Option<wgpu::BindGroupLayout>,
-    pipelines: HashMap<(wgpu::TextureFormat, wgpu::TextureFormat), wgpu::RenderPipeline>,
+    pipeline: Option<wgpu::RenderPipeline>,
     white: Option<UiIdResources>,
     atlas: Option<(usize, UiIdResources)>,
-}
-
-impl Default for CaptureUiState {
-    fn default() -> Self {
-        Self {
-            layout: None,
-            pipelines: HashMap::new(),
-            white: None,
-            atlas: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -216,8 +204,12 @@ impl Renderer {
         let (prepared, prepared_sprites) =
             self.prepare_draw_items(&items, &sprites, scene.camera, scene.view, scene.light)?;
         let bytes_per_row = align_up(u64::from(width) * 4, COPY_ROW_ALIGNMENT);
-        let color_readback =
-            create_readback_buffer(&self.device, "capture-color-readback", bytes_per_row, height);
+        let color_readback = create_readback_buffer(
+            &self.device,
+            "capture-color-readback",
+            bytes_per_row,
+            height,
+        );
         let id_readback =
             create_readback_buffer(&self.device, "capture-id-readback", bytes_per_row, height);
         Ok(CaptureTargets {
@@ -251,10 +243,12 @@ impl Renderer {
     ) -> Result<CaptureFrame, RenderError> {
         self.render_offscreen_with_ids_and_ui(
             instances,
-            camera,
-            view,
-            light,
-            background,
+            RenderScene {
+                camera,
+                view,
+                light,
+                background,
+            },
             size,
             CaptureUiOverlay::empty(),
         )
@@ -263,10 +257,7 @@ impl Renderer {
     pub fn render_offscreen_with_ids_and_ui(
         &self,
         instances: &[CaptureInstance<'_>],
-        camera: &Camera,
-        view: Mat4,
-        light: &DirectionalLight,
-        background: [f32; 3],
+        scene: RenderScene<'_>,
         size: (u32, u32),
         ui: CaptureUiOverlay<'_>,
     ) -> Result<CaptureFrame, RenderError> {
@@ -278,12 +269,6 @@ impl Renderer {
                 objects: Vec::new(),
             });
         }
-        let scene = RenderScene {
-            camera,
-            view,
-            light,
-            background,
-        };
         let targets = self.prepare_capture_targets(instances, scene, width, height, ui)?;
         let mut encoder = self
             .device
@@ -374,20 +359,12 @@ impl Renderer {
             let clip = resolve_ui_clip_rect(size.0, size.1, rect.clip_rect);
             let quad = ui_capture_quad(rect, bounds, id);
             let resources = match rect.sprite.as_ref() {
-                Some(sprite) if sprite.width > 0 && sprite.height > 0 => self.ui_id_resources(sprite),
+                Some(sprite) if sprite.width > 0 && sprite.height > 0 => {
+                    self.ui_id_resources(sprite)
+                }
                 _ => self.ui_id_white_resources(),
             };
-            self.draw_ui_id_quads(
-                encoder,
-                &targets.color_view,
-                &targets.id_view,
-                OFFSCREEN_FORMAT,
-                ID_FORMAT,
-                size,
-                clip,
-                &resources,
-                &[quad],
-            );
+            self.draw_ui_id_quads(encoder, targets, clip, &resources, &[quad]);
         }
         let text_ids = ui.text_ids();
         for (index, item) in ui.texts.iter().enumerate() {
@@ -398,17 +375,7 @@ impl Renderer {
                 continue;
             }
             let resources = self.ui_id_atlas_resources();
-            self.draw_ui_id_quads(
-                encoder,
-                &targets.color_view,
-                &targets.id_view,
-                OFFSCREEN_FORMAT,
-                ID_FORMAT,
-                size,
-                clip,
-                &resources,
-                &quads,
-            );
+            self.draw_ui_id_quads(encoder, targets, clip, &resources, &quads);
         }
     }
 
@@ -452,23 +419,17 @@ impl Renderer {
             .collect()
     }
 
-    fn ui_id_pipeline(
-        &self,
-        color_format: wgpu::TextureFormat,
-        id_format: wgpu::TextureFormat,
-    ) -> wgpu::RenderPipeline {
+    fn ui_id_pipeline(&self) -> wgpu::RenderPipeline {
         let mut state = lock(&self.capture_ui_state);
-        if let Some(pipeline) = state.pipelines.get(&(color_format, id_format)) {
-            return pipeline.clone();
+        if let Some(pipeline) = state.pipeline.clone() {
+            return pipeline;
         }
         let layout = state
             .layout
             .get_or_insert_with(|| create_ui_id_bind_group_layout(&self.device))
             .clone();
-        let pipeline = create_ui_id_pipeline(&self.device, &layout, color_format, id_format);
-        state
-            .pipelines
-            .insert((color_format, id_format), pipeline.clone());
+        let pipeline = create_ui_id_pipeline(&self.device, &layout, OFFSCREEN_FORMAT, ID_FORMAT);
+        state.pipeline = Some(pipeline.clone());
         pipeline
     }
 
@@ -584,15 +545,12 @@ impl Renderer {
     fn draw_ui_id_quads(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        color_view: &wgpu::TextureView,
-        id_view: &wgpu::TextureView,
-        color_format: wgpu::TextureFormat,
-        id_format: wgpu::TextureFormat,
-        size: (u32, u32),
+        targets: &CaptureTargets<'_>,
         clip: Rect,
         resources: &UiIdResources,
         quads: &[UiIdQuad],
     ) {
+        let size = (targets.width, targets.height);
         if quads.is_empty() || size.0 == 0 || size.1 == 0 {
             return;
         }
@@ -629,12 +587,12 @@ impl Renderer {
         else {
             return;
         };
-        let pipeline = self.ui_id_pipeline(color_format, id_format);
+        let pipeline = self.ui_id_pipeline();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("capture-ui-overlay"),
             color_attachments: &[
                 Some(wgpu::RenderPassColorAttachment {
-                    view: color_view,
+                    view: &targets.color_view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -643,7 +601,7 @@ impl Renderer {
                     },
                 }),
                 Some(wgpu::RenderPassColorAttachment {
-                    view: id_view,
+                    view: &targets.id_view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -858,12 +816,11 @@ fn create_ui_id_pipeline(
         label: Some("capture-ui-id"),
         source: wgpu::ShaderSource::Wgsl(UI_ID_SHADER_SOURCE.into()),
     });
-    let pipeline_layout =
-        device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("capture-ui-id"),
-            bind_group_layouts: &[Some(bind_group_layout)],
-            immediate_size: 0,
-        });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("capture-ui-id"),
+        bind_group_layouts: &[Some(bind_group_layout)],
+        immediate_size: 0,
+    });
     let vertex_layout = wgpu::VertexBufferLayout {
         array_stride: (UI_ID_VERTEX_FLOATS * 4) as u64,
         step_mode: wgpu::VertexStepMode::Vertex,

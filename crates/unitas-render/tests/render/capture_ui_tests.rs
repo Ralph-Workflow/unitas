@@ -1,5 +1,6 @@
 use std::sync::mpsc;
 
+use crate::render_tests::shared_renderer;
 use unitas_render::camera::{look_at, Camera};
 use unitas_render::capture::CaptureFrame;
 use unitas_render::glyphs::HorizontalAlign;
@@ -11,7 +12,6 @@ use unitas_render::math::{Mat4, Vec3};
 use unitas_render::mesh::{cube, Mesh};
 use unitas_render::model::DirectionalLight;
 use unitas_render::Rgba8;
-use crate::render_tests::shared_renderer;
 
 const SIZE: (u32, u32) = (96, 96);
 const BACKGROUND: [f32; 3] = [0.02, 0.02, 0.03];
@@ -95,12 +95,7 @@ fn id_at(frame: &CaptureFrame, x: u32, y: u32) -> u32 {
     frame.id_map[(y as usize) * (frame.image.width as usize) + (x as usize)]
 }
 
-fn read_view(
-    renderer: &Renderer,
-    texture: &wgpu::Texture,
-    width: u32,
-    height: u32,
-) -> Vec<u8> {
+fn read_view(renderer: &Renderer, texture: &wgpu::Texture, width: u32, height: u32) -> Vec<u8> {
     let row_bytes = u64::from(width) * 4;
     let aligned = row_bytes.div_ceil(256) * 256;
     let buffer = renderer.device().create_buffer(&wgpu::BufferDescriptor {
@@ -197,10 +192,7 @@ fn capture_ui_pixels(
     let pixels = read_view(renderer, &texture, SIZE.0, SIZE.1);
     let frame = renderer.render_offscreen_with_ids_and_ui(
         &capture_instances(instances)[..],
-        scene.camera,
-        scene.view,
-        scene.light,
-        scene.background,
+        scene,
         SIZE,
         CaptureUiOverlay::new(rects, texts, 100),
     )?;
@@ -225,8 +217,8 @@ fn capture_instances<'a>(
 }
 
 #[test]
-fn capture_draws_ui_rect_pixels_at_bounds_and_clips_on_gpu() -> Result<(), Box<dyn std::error::Error>>
-{
+fn capture_draws_ui_rect_pixels_at_bounds_and_clips_on_gpu(
+) -> Result<(), Box<dyn std::error::Error>> {
     let renderer = match shared_renderer() {
         Ok(renderer) => renderer,
         Err(message) => {
@@ -250,7 +242,8 @@ fn capture_draws_ui_rect_pixels_at_bounds_and_clips_on_gpu() -> Result<(), Box<d
         [255, 0, 0, 255],
         "canvas rect interior must be pure red at its bounds"
     );
-    let view_texel = &view_pixels[((20 * SIZE.0 + 20) * 4) as usize..((20 * SIZE.0 + 20) * 4 + 4) as usize];
+    let view_texel =
+        &view_pixels[((20 * SIZE.0 + 20) * 4) as usize..((20 * SIZE.0 + 20) * 4 + 4) as usize];
     assert_eq!(view_texel, &[255, 0, 0, 255]);
     let below_clip = pixel(&frame.image, 20, 85);
     assert_ne!(
@@ -264,7 +257,11 @@ fn capture_draws_ui_rect_pixels_at_bounds_and_clips_on_gpu() -> Result<(), Box<d
     assert_eq!(ui_id_inside, 100, "rect 0 id must be first_ui_id");
     let ui_id_clipped = id_at(&frame, 20, 65);
     assert_eq!(ui_id_clipped, 101, "rect 1 id must be first_ui_id + 1");
-    assert_eq!(id_at(&frame, 20, 85), 0, "clipped-away pixels must stay id 0");
+    assert_eq!(
+        id_at(&frame, 20, 85),
+        0,
+        "clipped-away pixels must stay id 0"
+    );
     let rect_objects: Vec<_> = frame
         .objects
         .iter()
@@ -275,14 +272,17 @@ fn capture_draws_ui_rect_pixels_at_bounds_and_clips_on_gpu() -> Result<(), Box<d
     assert_eq!(rect_objects[0].bounds.y, 10);
     assert_eq!(rect_objects[0].bounds.width, 40);
     assert_eq!(rect_objects[0].bounds.height, 40);
-    assert_eq!(rect_objects[1].bounds.height, 20, "clip bounds shrink the element");
+    assert_eq!(
+        rect_objects[1].bounds.height, 20,
+        "clip bounds shrink the element"
+    );
     assert!(rect_objects[1].bounds.y >= 60);
     Ok(())
 }
 
 #[test]
-fn capture_draws_text_pixels_and_reports_object_to_id_map_agreement()
--> Result<(), Box<dyn std::error::Error>> {
+fn capture_draws_text_pixels_and_reports_object_to_id_map_agreement(
+) -> Result<(), Box<dyn std::error::Error>> {
     let Ok(renderer) = shared_renderer() else {
         return Ok(());
     };
@@ -290,8 +290,15 @@ fn capture_draws_text_pixels_and_reports_object_to_id_map_agreement()
     let camera = Camera::perspective(60.0, 1.0, 0.1, 100.0);
     let light = light();
     let (instances, scene) = scene(&mesh, &camera, &light);
-    let rects = [solid_rect([8.0, 8.0, 30.0, 16.0], [0.2, 0.8, 0.4, 1.0], None)];
-    let texts = [text_item([8.0, 36.0, 80.0, 24.0], Some([8.0, 36.0, 80.0, 16.0]))];
+    let rects = [solid_rect(
+        [8.0, 8.0, 30.0, 16.0],
+        [0.2, 0.8, 0.4, 1.0],
+        None,
+    )];
+    let texts = [text_item(
+        [8.0, 36.0, 80.0, 24.0],
+        Some([8.0, 36.0, 80.0, 16.0]),
+    )];
     let (frame, _) = capture_ui_pixels(&renderer, &instances, scene, &rects, &texts)?;
     let text_ink: Vec<usize> = frame
         .image
@@ -333,19 +340,15 @@ fn capture_draws_text_pixels_and_reports_object_to_id_map_agreement()
     assert_eq!(present, listed, "ui id map and object table must agree");
     for object in frame.objects.iter().filter(|object| object.id >= 100) {
         assert!(object.bounds.width > 0 && object.bounds.height > 0);
-        let covered = frame
-            .id_map
-            .iter()
-            .filter(|id| **id == object.id)
-            .count();
+        let covered = frame.id_map.iter().filter(|id| **id == object.id).count();
         assert!(covered > 0, "object {} has no covered pixels", object.id);
     }
     Ok(())
 }
 
 #[test]
-fn capture_ids_and_scene_objects_agree_across_id_map_and_object_table()
--> Result<(), Box<dyn std::error::Error>> {
+fn capture_ids_and_scene_objects_agree_across_id_map_and_object_table(
+) -> Result<(), Box<dyn std::error::Error>> {
     let Ok(renderer) = shared_renderer() else {
         return Ok(());
     };
@@ -353,13 +356,14 @@ fn capture_ids_and_scene_objects_agree_across_id_map_and_object_table()
     let camera = Camera::perspective(60.0, 1.0, 0.1, 100.0);
     let light = light();
     let (instances, scene) = scene(&mesh, &camera, &light);
-    let rects = [solid_rect([50.0, 50.0, 30.0, 30.0], [1.0, 0.0, 0.0, 1.0], None)];
+    let rects = [solid_rect(
+        [50.0, 50.0, 30.0, 30.0],
+        [1.0, 0.0, 0.0, 1.0],
+        None,
+    )];
     let frame = renderer.render_offscreen_with_ids_and_ui(
         &capture_instances(&instances)[..],
-        scene.camera,
-        scene.view,
-        scene.light,
-        scene.background,
+        scene,
         SIZE,
         CaptureUiOverlay::new(&rects, &[], 2),
     )?;
@@ -385,7 +389,11 @@ fn capture_frame_to_view_matches_offscreen_capture_colors() -> Result<(), Box<dy
     let camera = Camera::perspective(60.0, 1.0, 0.1, 100.0);
     let light = light();
     let (instances, scene) = scene(&mesh, &camera, &light);
-    let rects = [solid_rect([10.0, 10.0, 40.0, 40.0], [1.0, 0.0, 0.0, 1.0], None)];
+    let rects = [solid_rect(
+        [10.0, 10.0, 40.0, 40.0],
+        [1.0, 0.0, 0.0, 1.0],
+        None,
+    )];
     let texts = [text_item([8.0, 60.0, 80.0, 24.0], None)];
     let (frame, view_pixels) = capture_ui_pixels(&renderer, &instances, scene, &rects, &texts)?;
     assert_eq!(view_pixels.len(), frame.image.pixels.len());

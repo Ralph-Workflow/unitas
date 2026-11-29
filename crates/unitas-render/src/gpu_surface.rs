@@ -783,7 +783,11 @@ impl Renderer {
     }
 }
 
-pub(super) fn ui_rect_bounds(rect: [f32; 4], width: u32, height: u32) -> Option<(u32, u32, u32, u32)> {
+pub(super) fn ui_rect_bounds(
+    rect: [f32; 4],
+    width: u32,
+    height: u32,
+) -> Option<(u32, u32, u32, u32)> {
     let x0 = rect[0].floor().max(0.0);
     let y0 = rect[1].floor().max(0.0);
     let x1 = (rect[0] + rect[2]).ceil().max(0.0).min(width as f32);

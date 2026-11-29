@@ -1,7 +1,7 @@
-#[path = "render/integration_tests.rs"]
-mod integration_tests;
 #[path = "render/capture_ui_tests.rs"]
 mod capture_ui_tests;
+#[path = "render/integration_tests.rs"]
+mod integration_tests;
 #[path = "render/post_tests.rs"]
 mod post_tests;
 #[path = "render/render_tests.rs"]

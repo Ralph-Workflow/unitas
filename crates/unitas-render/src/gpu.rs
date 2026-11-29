@@ -902,7 +902,14 @@ impl Renderer {
         size: (u32, u32),
         overlay: &[TextOverlayItem],
     ) -> Result<Rgba8, RenderError> {
-        self.render_offscreen_items(material_draw_items(instances), scene, size, overlay, &[], &[])
+        self.render_offscreen_items(
+            material_draw_items(instances),
+            scene,
+            size,
+            overlay,
+            &[],
+            &[],
+        )
     }
 
     fn create_offscreen_target(
