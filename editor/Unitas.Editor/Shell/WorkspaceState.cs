@@ -95,9 +95,25 @@ namespace Unitas.Editor.Shell
             }
             else
             {
-                RefreshFromOpenScene(host, sessionId);
+                // scene.hierarchy without a path reports the process-global current scene,
+                // which may belong to another project; an empty project shows an empty workspace.
+                ClearWorkspace();
             }
 
+            RebuildFormattedTexts();
+        }
+
+        private void ClearWorkspace()
+        {
+            ActiveScenePath = string.Empty;
+            hierarchyEntries.Clear();
+            SelectedObjectId = string.Empty;
+            SelectedObjectName = string.Empty;
+            SelectedObjectActive = true;
+            SelectedPropertyIndex = -1;
+            inspectorComponents.Clear();
+            inspectorRows.Clear();
+            InspectorSummary = "No objects in scene";
             RebuildFormattedTexts();
         }
 

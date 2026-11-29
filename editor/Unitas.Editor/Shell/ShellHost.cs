@@ -67,6 +67,8 @@ namespace Unitas.Editor.Shell
         public const string ShellClientName = "shell-ui";
         public const string ShellAuthorizedBy = "person-local";
 
+        public const string EventsEnvironmentVariable = "UNITAS_SHELL_EVENTS";
+
         private readonly McpHost host;
         private readonly string sessionId;
         private readonly WorkspaceState workspaceState;
@@ -216,6 +218,12 @@ namespace Unitas.Editor.Shell
                     "failed to load unitas-editor-abi native library for shell: " + failure.Reason);
             }
 
+            // The CLI front end has no event arguments, so scripted runs pass them here.
+            foreach (ShellEvent environmentEvent in ReadEnvironmentEvents())
+            {
+                options.Events.Add(environmentEvent);
+            }
+
             string optionsJson = options.ToNativeOptionsJson().ToJsonString();
             string rawResponse = loader.RunShellJson(
                 resolvedShellProject,
@@ -247,6 +255,39 @@ namespace Unitas.Editor.Shell
             {
                 ["ok"] = false,
             };
+        }
+
+        public static IReadOnlyList<ShellEvent> ReadEnvironmentEvents()
+        {
+            List<ShellEvent> events = new List<ShellEvent>();
+            string? raw = Environment.GetEnvironmentVariable(EventsEnvironmentVariable);
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return events;
+            }
+
+            JsonNode? parsed;
+            try
+            {
+                parsed = JsonNode.Parse(raw);
+            }
+            catch (JsonException)
+            {
+                return events;
+            }
+
+            if (parsed is JsonArray array)
+            {
+                foreach (JsonNode? node in array)
+                {
+                    if (node != null)
+                    {
+                        events.Add(ShellEvent.Parse(node.ToJsonString()));
+                    }
+                }
+            }
+
+            return events;
         }
 
         public static string ResolveShellProjectPath(string? explicitShellProjectPath = null)

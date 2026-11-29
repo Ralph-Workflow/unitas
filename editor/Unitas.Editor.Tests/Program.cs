@@ -58,6 +58,7 @@ namespace Unitas.Editor.Tests
                 ("SceneToolsTests", SceneToolsTests.Run),
                 ("ShellWorkspaceTests", WorkspaceStateTests.Run),
                 ("ShellPlayTests", ShellPlayTests.Run),
+                ("ShellSceneBindingTests", ShellSceneBindingTests.Run),
             };
 
             if (args.Length == 0)
