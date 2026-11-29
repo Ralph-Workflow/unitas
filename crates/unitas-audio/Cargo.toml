@@ -15,3 +15,20 @@ device = ["dep:cpal"]
 cpal = { version = "0.18.2", optional = true }
 unitas-asset = { path = "../unitas-asset" }
 unitas-core = { path = "../unitas-core" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3.107"
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
+web-sys = { version = "0.3.107", features = [
+  "AudioBuffer",
+  "AudioContext",
+  "AudioContextState",
+  "AudioDestinationNode",
+  "AudioNode",
+  "AudioProcessingEvent",
+  "Event",
+  "EventTarget",
+  "ScriptProcessorNode",
+  "Window",
+] }

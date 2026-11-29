@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use unitas_animation::CurveBindingTarget;
 use unitas_animation::curve::AssetReference;
@@ -26,7 +27,7 @@ use super::{LoadedScene, Runtime};
 use crate::animation::is_sprite_renderer_sprite_binding;
 use crate::canvas::UiDrawItem;
 use crate::error::RenderError;
-use crate::presenter::{GpuCameraBinding, scene_gpu_meshes};
+use crate::presenter::{GpuCameraBinding, PresentationStats, scene_gpu_meshes};
 
 pub const DEFAULT_MATERIAL_COLOR: [f32; 4] = [0.5, 0.5, 0.5, 1.0];
 const SPRITE_PIXELS_PER_UNIT: f32 = 100.0;
@@ -218,6 +219,10 @@ pub struct RenderWorld {
     effect_mesh: Mesh,
     next_handle: u64,
     renderer_set_generation: u64,
+    sprite_generation: u64,
+    light_generation: u64,
+    sprite_rebuilds: AtomicU64,
+    transform_queries: AtomicU64,
 }
 
 impl Default for RenderWorld {
@@ -240,6 +245,10 @@ impl Default for RenderWorld {
             effect_mesh: cube(1.0),
             next_handle: 0,
             renderer_set_generation: 0,
+            sprite_generation: 0,
+            light_generation: 0,
+            sprite_rebuilds: AtomicU64::new(0),
+            transform_queries: AtomicU64::new(0),
         }
     }
 }
@@ -252,6 +261,14 @@ impl RenderWorld {
 
     fn bump_renderer_set_generation(&mut self) {
         self.renderer_set_generation = self.renderer_set_generation.wrapping_add(1);
+    }
+
+    fn bump_sprite_generation(&mut self) {
+        self.sprite_generation = self.sprite_generation.wrapping_add(1);
+    }
+
+    fn bump_light_generation(&mut self) {
+        self.light_generation = self.light_generation.wrapping_add(1);
     }
 }
 
@@ -280,6 +297,45 @@ impl Runtime {
 
     pub(crate) fn renderer_set_generation(&self) -> u64 {
         self.render.renderer_set_generation
+    }
+
+    /// The generation that changes when the sprite set changes.
+    pub(crate) fn sprite_generation(&self) -> u64 {
+        self.render.sprite_generation
+    }
+
+    /// The generation that changes when the light set changes.
+    pub(crate) fn light_generation(&self) -> u64 {
+        self.render.light_generation
+    }
+
+    /// The version of the entity's world transform. The version changes
+    /// whenever the transform is invalidated, so a reader that kept the
+    /// transform can tell that it went stale.
+    pub(crate) fn world_transform_version(&self, entity: EntityId) -> u64 {
+        for scene in &self.scenes {
+            if let Some(version) = scene.graph.world_version(entity) {
+                return version;
+            }
+        }
+        0
+    }
+
+    /// Reads the world transform of an entity for the presentation and counts
+    /// the read, so a caller can measure the cost of a frame.
+    pub(crate) fn presentation_transform(&self, entity: EntityId) -> Option<Transform> {
+        self.render
+            .transform_queries
+            .fetch_add(1, Ordering::Relaxed);
+        self.entity_transform(entity)
+    }
+
+    /// The presentation work the runtime did.
+    pub fn presentation_stats(&self) -> PresentationStats {
+        PresentationStats {
+            sprite_rebuilds: self.render.sprite_rebuilds.load(Ordering::Relaxed),
+            transform_queries: self.render.transform_queries.load(Ordering::Relaxed),
+        }
     }
 
     pub(crate) fn create_render_mesh(
@@ -422,6 +478,7 @@ impl Runtime {
             });
         light.entity = entity;
         self.render.lights.insert(handle, light);
+        self.render.bump_light_generation();
         handle
     }
 
@@ -437,6 +494,7 @@ impl Runtime {
                 light.direction = direction;
                 light.color = color;
                 light.intensity = intensity;
+                self.render.bump_light_generation();
                 true
             }
             None => false,
@@ -449,6 +507,7 @@ impl Runtime {
                 let entity = light.entity;
                 *light = updated;
                 light.entity = entity;
+                self.render.bump_light_generation();
                 true
             }
             None => false,
@@ -460,11 +519,16 @@ impl Runtime {
         self.render
             .lights_2d
             .insert(handle, RenderLight2D::new(entity));
+        self.render.bump_light_generation();
         handle
     }
 
     pub fn destroy_render_light_2d(&mut self, handle: u64) -> bool {
-        self.render.lights_2d.remove(&handle).is_some()
+        let removed = self.render.lights_2d.remove(&handle).is_some();
+        if removed {
+            self.render.bump_light_generation();
+        }
+        removed
     }
 
     pub fn render_light_2d(&self, handle: u64) -> Option<RenderLight2D> {
@@ -475,6 +539,7 @@ impl Runtime {
         match self.render.lights_2d.get_mut(&handle) {
             Some(light) => {
                 light.kind = kind;
+                self.render.bump_light_generation();
                 true
             }
             None => false,
@@ -485,6 +550,7 @@ impl Runtime {
         match self.render.lights_2d.get_mut(&handle) {
             Some(light) => {
                 light.color = color;
+                self.render.bump_light_generation();
                 true
             }
             None => false,
@@ -495,6 +561,7 @@ impl Runtime {
         match self.render.lights_2d.get_mut(&handle) {
             Some(light) => {
                 light.intensity = intensity;
+                self.render.bump_light_generation();
                 true
             }
             None => false,
@@ -506,6 +573,7 @@ impl Runtime {
             Some(light) => {
                 light.inner_radius = inner;
                 light.outer_radius = outer;
+                self.render.bump_light_generation();
                 true
             }
             None => false,
@@ -522,6 +590,7 @@ impl Runtime {
             Some(light) => {
                 light.inner_angle_deg = inner_deg;
                 light.outer_angle_deg = outer_deg;
+                self.render.bump_light_generation();
                 true
             }
             None => false,
@@ -533,6 +602,7 @@ impl Runtime {
             Some(light) => {
                 light.position = position;
                 light.position_override = true;
+                self.render.bump_light_generation();
                 true
             }
             None => false,
@@ -544,6 +614,7 @@ impl Runtime {
             Some(light) => {
                 light.direction = direction;
                 light.direction_override = true;
+                self.render.bump_light_generation();
                 true
             }
             None => false,
@@ -554,6 +625,7 @@ impl Runtime {
         match self.render.lights_2d.get_mut(&handle) {
             Some(light) => {
                 light.enabled = enabled;
+                self.render.bump_light_generation();
                 true
             }
             None => false,
@@ -566,6 +638,7 @@ impl Runtime {
                 let entity = light.entity;
                 *light = updated;
                 light.entity = entity;
+                self.render.bump_light_generation();
                 true
             }
             None => false,
@@ -720,6 +793,7 @@ impl Runtime {
                 slices: RefCell::new(None),
             });
         }
+        self.render.bump_sprite_generation();
     }
 
     fn populate_scene_lights(
@@ -832,6 +906,8 @@ impl Runtime {
             .light_defaults
             .retain(|entity, _| !in_scene(Some(*entity)));
         self.render.bump_renderer_set_generation();
+        self.render.bump_sprite_generation();
+        self.render.bump_light_generation();
     }
 
     fn camera_basis(&self, entity: Option<EntityId>) -> Option<CameraBasis> {
@@ -902,6 +978,14 @@ impl Runtime {
     }
 
     pub fn lights(&self) -> Vec<GpuLight> {
+        self.lights_with_entities()
+            .into_iter()
+            .map(|(_, light)| light)
+            .collect()
+    }
+
+    /// The lights and the entities they follow, in draw order.
+    pub(crate) fn lights_with_entities(&self) -> Vec<(Option<EntityId>, GpuLight)> {
         let primary_handle = self.primary_directional_handle().map(|(handle, _)| handle);
         let mut handles: Vec<u64> = self.render.lights.keys().copied().collect();
         handles.sort_unstable();
@@ -913,7 +997,9 @@ impl Runtime {
             let Some(light) = self.render.lights.get(&handle) else {
                 continue;
             };
-            let (position, direction) = match light.entity.and_then(|e| self.world_transform_of(e))
+            let (position, direction) = match light
+                .entity
+                .and_then(|entity| self.presentation_transform(entity))
             {
                 Some(transform) => {
                     let pos = Vec3::new(
@@ -929,16 +1015,19 @@ impl Runtime {
                     Vec3::new(light.direction[0], light.direction[1], light.direction[2]),
                 ),
             };
-            collected.push(GpuLight {
-                kind: light.kind,
-                position,
-                direction,
-                color: light.color,
-                intensity: light.intensity,
-                range: light.range,
-                inner_spot_angle_deg: light.inner_spot_angle_deg,
-                spot_angle_deg: light.spot_angle_deg,
-            });
+            collected.push((
+                light.entity,
+                GpuLight {
+                    kind: light.kind,
+                    position,
+                    direction,
+                    color: light.color,
+                    intensity: light.intensity,
+                    range: light.range,
+                    inner_spot_angle_deg: light.inner_spot_angle_deg,
+                    spot_angle_deg: light.spot_angle_deg,
+                },
+            ));
             if collected.len() >= MAX_GPU_LIGHTS {
                 break;
             }
@@ -947,6 +1036,14 @@ impl Runtime {
     }
 
     pub fn lights_2d(&self) -> Vec<Light2D> {
+        self.lights_2d_with_entities()
+            .into_iter()
+            .map(|(_, light)| light)
+            .collect()
+    }
+
+    /// The two-dimensional lights and the entities they follow, in draw order.
+    pub(crate) fn lights_2d_with_entities(&self) -> Vec<(Option<EntityId>, Light2D)> {
         let mut handles: Vec<u64> = self.render.lights_2d.keys().copied().collect();
         handles.sort_unstable();
         let mut collected = Vec::new();
@@ -957,7 +1054,9 @@ impl Runtime {
             if !light.enabled {
                 continue;
             }
-            let transform = light.entity.and_then(|e| self.world_transform_of(e));
+            let transform = light
+                .entity
+                .and_then(|entity| self.presentation_transform(entity));
             let position = match (light.position_override, transform.as_ref()) {
                 (false, Some(tf)) => [tf.translation[0], tf.translation[1]],
                 _ => light.position,
@@ -974,17 +1073,20 @@ impl Runtime {
                 }
                 _ => light.direction,
             };
-            collected.push(Light2D {
-                kind: light.kind,
-                color: light.color,
-                intensity: light.intensity,
-                position,
-                direction,
-                inner_radius: light.inner_radius,
-                outer_radius: light.outer_radius,
-                inner_angle_deg: light.inner_angle_deg,
-                outer_angle_deg: light.outer_angle_deg,
-            });
+            collected.push((
+                light.entity,
+                Light2D {
+                    kind: light.kind,
+                    color: light.color,
+                    intensity: light.intensity,
+                    position,
+                    direction,
+                    inner_radius: light.inner_radius,
+                    outer_radius: light.outer_radius,
+                    inner_angle_deg: light.inner_angle_deg,
+                    outer_angle_deg: light.outer_angle_deg,
+                },
+            ));
             if collected.len() >= MAX_LIGHTS_2D {
                 break;
             }
@@ -1040,43 +1142,55 @@ impl Runtime {
     }
 
     pub fn sprite_instances(&self) -> Vec<unitas_render::Sprite> {
+        self.render.sprite_rebuilds.fetch_add(1, Ordering::Relaxed);
         let mut sprites: Vec<unitas_render::Sprite> = Vec::new();
         for index in 0..self.render.sprites.len() {
-            let mut adjusted = self.render.sprites[index].clone();
-            if !adjusted.enabled {
-                continue;
-            }
-            let Some(texture) = self.effective_sprite_texture(&adjusted) else {
-                continue;
-            };
-            let Some(transform) = self.entity_transform(adjusted.entity) else {
-                continue;
-            };
-            if adjusted.world_size.is_none() {
-                adjusted.size = [
-                    texture.width as f32 / SPRITE_PIXELS_PER_UNIT,
-                    texture.height as f32 / SPRITE_PIXELS_PER_UNIT,
-                ];
-            }
-            if adjusted.draw_mode == SpriteDrawMode::Simple {
-                sprites.push(unitas_render::Sprite {
-                    texture,
-                    model: sprite_model(&transform, &adjusted),
-                    color: adjusted.color,
-                    sorting_layer: adjusted.sorting_layer,
-                    sorting_order: adjusted.sorting_order,
-                });
-                continue;
-            }
-            self.append_sliced_sprite_instances(
-                index,
-                &texture,
-                &transform,
-                &adjusted,
-                &mut sprites,
-            );
+            sprites.extend(self.sprite_instances_of(index));
         }
         unitas_render::sort_sprites(&mut sprites);
+        sprites
+    }
+
+    /// The entities the sprite renderers draw, in the order the sprite
+    /// instances are built.
+    pub(crate) fn sprite_entities(&self) -> Vec<EntityId> {
+        self.render
+            .sprites
+            .iter()
+            .map(|sprite| sprite.entity)
+            .collect()
+    }
+
+    /// The instances one source sprite draws.
+    fn sprite_instances_of(&self, index: usize) -> Vec<unitas_render::Sprite> {
+        let mut sprites: Vec<unitas_render::Sprite> = Vec::new();
+        let mut adjusted = self.render.sprites[index].clone();
+        if !adjusted.enabled {
+            return sprites;
+        }
+        let Some(texture) = self.effective_sprite_texture(&adjusted) else {
+            return sprites;
+        };
+        let Some(transform) = self.presentation_transform(adjusted.entity) else {
+            return sprites;
+        };
+        if adjusted.world_size.is_none() {
+            adjusted.size = [
+                texture.width as f32 / SPRITE_PIXELS_PER_UNIT,
+                texture.height as f32 / SPRITE_PIXELS_PER_UNIT,
+            ];
+        }
+        if adjusted.draw_mode == SpriteDrawMode::Simple {
+            sprites.push(unitas_render::Sprite {
+                texture,
+                model: sprite_model(&transform, &adjusted),
+                color: adjusted.color,
+                sorting_layer: adjusted.sorting_layer,
+                sorting_order: adjusted.sorting_order,
+            });
+            return sprites;
+        }
+        self.append_sliced_sprite_instances(index, &texture, &transform, &adjusted, &mut sprites);
         sprites
     }
 
@@ -1221,23 +1335,27 @@ impl Runtime {
                 sprite.size = size;
                 sprite.border = border;
                 *sprite.slices.borrow_mut() = None;
+                self.render.bump_sprite_generation();
             }
-            None => self.render.sprites.push(RenderSprite {
-                entity,
-                texture,
-                color: [1.0, 1.0, 1.0, 1.0],
-                sorting_layer: 0,
-                sorting_order: 0,
-                size,
-                flip_x: false,
-                flip_y: false,
-                enabled: true,
-                draw_mode: SpriteDrawMode::Simple,
-                border,
-                local_offset: [0.0, 0.0],
-                world_size: None,
-                slices: RefCell::new(None),
-            }),
+            None => {
+                self.render.sprites.push(RenderSprite {
+                    entity,
+                    texture,
+                    color: [1.0, 1.0, 1.0, 1.0],
+                    sorting_layer: 0,
+                    sorting_order: 0,
+                    size,
+                    flip_x: false,
+                    flip_y: false,
+                    enabled: true,
+                    draw_mode: SpriteDrawMode::Simple,
+                    border,
+                    local_offset: [0.0, 0.0],
+                    world_size: None,
+                    slices: RefCell::new(None),
+                });
+                self.render.bump_sprite_generation();
+            }
         }
     }
 
@@ -1246,6 +1364,7 @@ impl Runtime {
             return false;
         };
         self.render.sprites[index].color = color;
+        self.render.bump_sprite_generation();
         true
     }
 
@@ -1261,6 +1380,7 @@ impl Runtime {
         let sprite = &mut self.render.sprites[index];
         sprite.sorting_layer = sorting_layer;
         sprite.sorting_order = sorting_order;
+        self.render.bump_sprite_generation();
         true
     }
 
@@ -1276,6 +1396,7 @@ impl Runtime {
         let sprite = &mut self.render.sprites[index];
         sprite.flip_x = flip_x;
         sprite.flip_y = flip_y;
+        self.render.bump_sprite_generation();
         true
     }
 
@@ -1284,6 +1405,7 @@ impl Runtime {
             return false;
         };
         self.render.sprites[index].enabled = enabled;
+        self.render.bump_sprite_generation();
         true
     }
 
@@ -1294,6 +1416,7 @@ impl Runtime {
         if let Some(index) = self.runtime_sprite_index(entity) {
             self.render.sprites[index].draw_mode = mode;
             *self.render.sprites[index].slices.borrow_mut() = None;
+            self.render.bump_sprite_generation();
         }
         true
     }

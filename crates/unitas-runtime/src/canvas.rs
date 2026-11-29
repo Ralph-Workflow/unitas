@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock, RwLock};
+use std::sync::RwLock;
 
 use unitas_asset::scene::{
     CanvasComponent, CanvasMatchMode, CanvasRenderMode, CanvasScaleMode, ContentSizeFitMode,
@@ -8,7 +8,7 @@ use unitas_asset::scene::{
     UiTextComponent,
 };
 use unitas_core::EntityId;
-use unitas_render::glyphs::{FontLibrary, TextStyle, layout_text, strip_rich_tags};
+use unitas_render::glyphs::{TextStyle, layout_text, strip_rich_tags};
 use unitas_render::ui_pass::{
     FOCUS_INDICATOR_COLOR, HorizontalAlign, VerticalAlign, focus_border_rects, ui_sprite_size,
 };
@@ -20,6 +20,9 @@ use crate::input::{
     KEY_RETURN, KEY_RIGHT_ARROW, KEY_RIGHT_SHIFT, KEY_SPACE, KEY_TAB, KEY_UP_ARROW, STATE_PRESSED,
 };
 use crate::ui::UiTextItem;
+
+#[path = "runtime_fonts.rs"]
+pub(crate) mod runtime_fonts;
 
 pub use unitas_render::ui_pass::SpriteRef;
 
@@ -672,6 +675,7 @@ pub struct CanvasState {
     pressed_scroll_rect: Option<EntityId>,
     scroll_drag_last: [f32; 2],
     texts_rich: HashMap<EntityId, bool>,
+    text_fonts: HashMap<EntityId, String>,
     canvas_groups: HashMap<EntityId, UiCanvasGroupComponent>,
     scaler_overrides: RwLock<HashMap<EntityId, CanvasScalerOverride>>,
     screen_dpi: f32,
@@ -712,6 +716,7 @@ impl CanvasState {
             pressed_scroll_rect: None,
             scroll_drag_last: [0.0; 2],
             texts_rich: HashMap::new(),
+            text_fonts: HashMap::new(),
             canvas_groups: HashMap::new(),
             scaler_overrides: RwLock::new(HashMap::new()),
             screen_dpi: 0.0,
@@ -1285,6 +1290,27 @@ impl CanvasState {
         }
         self.texts_rich.insert(entity, rich_text);
         true
+    }
+
+    pub fn set_text_font(&mut self, entity: EntityId, family: &str) -> bool {
+        let known = self.binding.elements.iter().any(
+            |element| matches!(element, UiElementComponent::Text(text) if text.entity == entity),
+        );
+        if !known {
+            return false;
+        }
+        // The draw path hands this name to fontdb, which only knows the
+        // families the font bytes declare, so an alias is resolved to the
+        // effective family before it is stored.
+        let resolved = runtime_fonts::resolve_font_family(family)
+            .map(|resolution| resolution.family)
+            .unwrap_or_else(|| family.to_string());
+        self.text_fonts.insert(entity, resolved);
+        true
+    }
+
+    pub fn text_font(&self, entity: EntityId) -> Option<&str> {
+        self.text_fonts.get(&entity).map(String::as_str)
     }
 
     fn mask_rect_from(
@@ -2358,7 +2384,8 @@ impl CanvasState {
             };
             let font_size = state.map_or(text.font_size, |s| s.font_size);
             let color = state.map_or(text.color, |s| s.color);
-            return Some(measure_text_preferred(&content, font_size, color));
+            let family = self.text_fonts.get(&entity).map(String::as_str);
+            return Some(measure_text_preferred(&content, font_size, color, family));
         }
         None
     }
@@ -2461,7 +2488,7 @@ fn push_input_field_caret_item(
 ) {
     let caret_idx = UiInputFieldComponent::clamp_caret(&field.text, field.caret_position);
     let prefix = &field.text[..caret_idx];
-    let prefix_width = measure_text_preferred(prefix, font_px, field.color)[0];
+    let prefix_width = measure_text_preferred(prefix, font_px, field.color, None)[0];
     let caret_w = (2.0 * scale).round().max(2.0);
     let caret_h = font_px.min(text_rect[3]).max(4.0);
     let max_x = (text_rect[0] + text_rect[2] - caret_w).max(text_rect[0]);
@@ -2578,19 +2605,19 @@ struct DrawModifiers {
     alpha: f32,
 }
 
-fn measure_text_preferred(content: &str, font_size: f32, color: [f32; 4]) -> [f32; 2] {
-    static FONTS: OnceLock<Mutex<FontLibrary>> = OnceLock::new();
+fn measure_text_preferred(
+    content: &str,
+    font_size: f32,
+    color: [f32; 4],
+    family: Option<&str>,
+) -> [f32; 2] {
     if content.is_empty() || font_size <= 0.0 {
         return [0.0, 0.0];
     }
-    let mutex = FONTS.get_or_init(|| {
-        let mut lib = FontLibrary::new();
-        lib.load_bundled_font();
-        Mutex::new(lib)
-    });
-    let Ok(mut fonts) = mutex.lock() else {
+    let Ok(mut fonts) = runtime_fonts::ui_fonts().lock() else {
         return [content.len() as f32 * font_size * 0.6, font_size];
     };
+    fonts.set_family(family);
     let style = TextStyle::new(font_size, font_size, color);
     let layout = layout_text(&mut fonts, content, None, &style);
     [layout.width, layout.height.max(font_size)]

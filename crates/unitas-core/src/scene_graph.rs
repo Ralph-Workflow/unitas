@@ -20,6 +20,9 @@ struct Node {
     // Cached world transform; valid only while `world_dirty` is false.
     world: Transform,
     world_dirty: bool,
+    // Bumped whenever the world transform is invalidated, so a reader that
+    // kept the transform can tell that it went stale.
+    world_version: u64,
     version: u64,
     state: NodeState,
 }
@@ -32,6 +35,7 @@ pub struct SceneGraph {
     pending: Vec<usize>,
     vacant: Vec<usize>,
     changes: Vec<SceneChange>,
+    world_version_counter: u64,
 }
 
 pub struct BreadthFirstIter<'a> {
@@ -77,6 +81,7 @@ impl SceneGraph {
             pending: Vec::new(),
             vacant: Vec::new(),
             changes: Vec::new(),
+            world_version_counter: 0,
         }
     }
 
@@ -284,6 +289,14 @@ impl SceneGraph {
         Some(self.nodes[index].version)
     }
 
+    /// The version of the entity's world transform. The version changes
+    /// whenever the transform is invalidated, so a reader that kept the
+    /// transform can tell that it went stale.
+    pub fn world_version(&self, id: impl Borrow<EntityId>) -> Option<u64> {
+        let index = *self.index.get(id.borrow())?;
+        Some(self.nodes[index].world_version)
+    }
+
     pub fn take_changes(&mut self) -> Vec<SceneChange> {
         std::mem::take(&mut self.changes)
     }
@@ -368,6 +381,7 @@ impl SceneGraph {
                 transform: Transform::default(),
                 world: Transform::default(),
                 world_dirty: true,
+                world_version: 0,
                 version: 0,
                 state: NodeState::Vacant,
             };
@@ -426,6 +440,7 @@ impl SceneGraph {
             transform: Transform::default(),
             world: Transform::default(),
             world_dirty: true,
+            world_version: self.next_world_version(),
             version: 0,
             state: NodeState::Live,
         };
@@ -469,9 +484,11 @@ impl SceneGraph {
     }
 
     fn mark_subtree_dirty(&mut self, root: usize) {
+        let version = self.next_world_version();
         let mut stack = vec![root];
         while let Some(index) = stack.pop() {
             self.nodes[index].world_dirty = true;
+            self.nodes[index].world_version = version;
             for &child in &self.nodes[index].transform.children {
                 if let Some(&child_index) = self.index.get(&child) {
                     stack.push(child_index);
@@ -492,6 +509,11 @@ impl SceneGraph {
             ),
             None => local_world(&self.nodes[index].transform),
         }
+    }
+
+    fn next_world_version(&mut self) -> u64 {
+        self.world_version_counter = self.world_version_counter.wrapping_add(1);
+        self.world_version_counter
     }
 
     fn record(&mut self, index: usize, kind: ChangeKind, parent: Option<EntityId>) {

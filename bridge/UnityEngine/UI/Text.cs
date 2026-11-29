@@ -1,3 +1,5 @@
+using System;
+
 namespace UnityEngine
 {
     public enum TextAnchor
@@ -48,6 +50,7 @@ namespace UnityEngine.UI
         private VerticalWrapMode _verticalOverflow = VerticalWrapMode.Overflow;
         private float _lineSpacing = 1f;
         private bool _richText;
+        private Font? _font;
 
         public string text
         {
@@ -134,6 +137,16 @@ namespace UnityEngine.UI
             }
         }
 
+        public Font? font
+        {
+            get => _font;
+            set
+            {
+                _font = value;
+                ApplyFont();
+            }
+        }
+
         public ulong NativeObjectId
         {
             get
@@ -182,6 +195,24 @@ namespace UnityEngine.UI
             {
                 richProvider.SetTextRichText(objectId, _richText);
             }
+        }
+
+        private void ApplyFont()
+        {
+            IUiProvider? provider = Ui.Provider;
+            ulong objectId = NativeObjectId;
+            if (provider == null || objectId == 0UL)
+            {
+                return;
+            }
+
+            byte[] data = _font?.data ?? Array.Empty<byte>();
+            if (data.Length > 0)
+            {
+                provider.RegisterFont(_font?.family ?? string.Empty, data);
+            }
+
+            provider.SetTextFont(objectId, _font?.family ?? string.Empty);
         }
     }
 }

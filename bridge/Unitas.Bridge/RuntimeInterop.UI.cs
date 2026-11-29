@@ -21,6 +21,21 @@ namespace Unitas.Bridge
             uint verticalOverflow,
             float lineSpacing);
 
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_set_text_font")]
+        public static extern int unitas_runtime_ui_set_text_font(
+            ulong runtime,
+            ulong objectId,
+            ulong familyPointer,
+            ulong familyLength);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_register_font")]
+        public static extern int unitas_runtime_ui_register_font(
+            ulong runtime,
+            ulong familyPointer,
+            ulong familyLength,
+            ulong dataPointer,
+            ulong dataLength);
+
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_pointer_over")]
         public static extern int unitas_runtime_ui_pointer_over(ulong runtime);
 
@@ -98,6 +113,44 @@ namespace Unitas.Bridge
                 (uint)horizontalOverflow,
                 (uint)verticalOverflow,
                 lineSpacing);
+        }
+
+        public int SetTextFont(ulong objectId, string family)
+        {
+            byte[] utf8 = Encoding.UTF8.GetBytes(family ?? string.Empty);
+            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, (ulong)Math.Max(utf8.Length, 1));
+            if (buffer == IntPtr.Zero)
+            {
+                return -1;
+            }
+
+            Marshal.Copy(utf8, 0, buffer, utf8.Length);
+            return RuntimeInterop.unitas_runtime_ui_set_text_font(
+                _runtimeHandle,
+                objectId,
+                (ulong)buffer.ToInt64(),
+                (ulong)utf8.Length);
+        }
+
+        public int RegisterFont(string family, byte[] data)
+        {
+            byte[] utf8 = Encoding.UTF8.GetBytes(family ?? string.Empty);
+            byte[] bytes = data ?? Array.Empty<byte>();
+            ulong size = (ulong)utf8.Length + 1UL + (ulong)bytes.Length;
+            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, size);
+            if (buffer == IntPtr.Zero)
+            {
+                return -1;
+            }
+
+            Marshal.Copy(utf8, 0, buffer, utf8.Length);
+            Marshal.Copy(bytes, 0, buffer + utf8.Length + 1, bytes.Length);
+            return RuntimeInterop.unitas_runtime_ui_register_font(
+                _runtimeHandle,
+                (ulong)buffer.ToInt64(),
+                (ulong)utf8.Length,
+                (ulong)(buffer.ToInt64() + utf8.Length + 1),
+                (ulong)bytes.Length);
         }
 
         public int SetLayoutGroup(

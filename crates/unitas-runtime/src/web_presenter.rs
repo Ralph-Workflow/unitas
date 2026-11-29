@@ -10,8 +10,15 @@ pub const WEB_PRESENT_NOT_READY: i32 = -2;
 pub const WEB_PRESENT_FAILED: i32 = -3;
 pub const WEB_ATTACH_INVALID_ID: i32 = -4;
 pub const WEB_ATTACH_FAILED: i32 = -5;
+pub const WEB_AUDIO_OK: i32 = 0;
+pub const WEB_AUDIO_UNSUPPORTED: i32 = -6;
+pub const WEB_AUDIO_FAILED: i32 = -7;
 
 pub const CANVAS_ID_CAPACITY: usize = 64;
+
+/// The frames the web mixer renders for one frame before the ring drops them.
+#[cfg(target_arch = "wasm32")]
+const MAX_AUDIO_FRAMES: usize = 4096;
 
 thread_local! {
     static CANVAS_ID_BUFFER: RefCell<[u8; CANVAS_ID_CAPACITY]> = const {
@@ -22,6 +29,8 @@ thread_local! {
 struct WebState {
     canvas_id: Option<String>,
     presenter: Option<GpuFramePresenter<'static>>,
+    #[cfg(target_arch = "wasm32")]
+    audio: Option<unitas_audio::web_output::WebAudioOutput>,
 }
 
 thread_local! {
@@ -29,6 +38,8 @@ thread_local! {
         RefCell::new(WebState {
             canvas_id: None,
             presenter: None,
+            #[cfg(target_arch = "wasm32")]
+            audio: None,
         })
     };
 }
@@ -96,7 +107,100 @@ pub fn attach_canvas(canvas_id_ptr: *const u8, canvas_id_len: usize) -> i32 {
     if unitas_render::web::attach_canvas(&canvas_id).is_err() {
         return WEB_ATTACH_FAILED;
     }
+    let _ = attach_audio();
     WEB_PRESENT_OK
+}
+
+/// Starts the browser audio output. The output is started once and kept for
+/// the session.
+pub fn attach_audio() -> i32 {
+    attach_audio_output()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn attach_audio_output() -> i32 {
+    STATE.with(|cell| {
+        let Ok(mut state) = cell.try_borrow_mut() else {
+            return WEB_AUDIO_FAILED;
+        };
+        if state.audio.is_none() {
+            match unitas_audio::web_output::WebAudioOutput::start() {
+                Ok(output) => state.audio = Some(output),
+                Err(_) => return WEB_AUDIO_FAILED,
+            }
+        }
+        WEB_AUDIO_OK
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn attach_audio_output() -> i32 {
+    WEB_AUDIO_UNSUPPORTED
+}
+
+/// Starts the browser audio output and points the mixer at the rate the
+/// browser context runs.
+pub fn start_audio_output(runtime: &mut Runtime) -> i32 {
+    let status = attach_audio();
+    if status != WEB_AUDIO_OK {
+        return status;
+    }
+    if let Some(sample_rate) = audio_sample_rate() {
+        runtime.audio_mut().set_device_sample_rate(sample_rate);
+    }
+    WEB_AUDIO_OK
+}
+
+#[cfg(target_arch = "wasm32")]
+fn audio_sample_rate() -> Option<u32> {
+    STATE.with(|cell| {
+        cell.try_borrow()
+            .ok()
+            .and_then(|state| state.audio.as_ref().map(|output| output.sample_rate()))
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn audio_sample_rate() -> Option<u32> {
+    None
+}
+
+/// Mixes the runtime audio for the frame and hands it to the browser output.
+pub fn mix_and_push_audio(runtime: &mut Runtime, delta_seconds: f64) -> i32 {
+    mix_and_push_audio_output(runtime, delta_seconds)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn mix_and_push_audio_output(runtime: &mut Runtime, delta_seconds: f64) -> i32 {
+    let delta = if delta_seconds.is_finite() && delta_seconds > 0.0 {
+        delta_seconds
+    } else {
+        1.0 / 60.0
+    };
+    STATE.with(|cell| {
+        let Ok(state) = cell.try_borrow() else {
+            return WEB_AUDIO_FAILED;
+        };
+        let Some(output) = state.audio.as_ref() else {
+            return WEB_AUDIO_UNSUPPORTED;
+        };
+        // A context the autoplay policy suspended does not drain the ring, so
+        // the mixer holds its frames back instead of filling the ring and
+        // stalling the frame loop.
+        if !output.is_running() {
+            return WEB_AUDIO_OK;
+        }
+        let frames =
+            ((delta * f64::from(output.sample_rate())).round() as usize).clamp(1, MAX_AUDIO_FRAMES);
+        let samples = runtime.audio_mut().mix(frames);
+        output.push_mixed(&samples);
+        WEB_AUDIO_OK
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn mix_and_push_audio_output(_runtime: &mut Runtime, _delta_seconds: f64) -> i32 {
+    WEB_AUDIO_UNSUPPORTED
 }
 
 pub fn present(runtime: &Runtime) -> i32 {
@@ -177,6 +281,13 @@ pub extern "C" fn unitas_web_present() -> i32 {
 }
 }
 
+#[cfg(target_arch = "wasm32")]
+ffi_export! {
+pub extern "C" fn unitas_web_attach_audio() -> i32 {
+    attach_audio()
+}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,6 +344,26 @@ mod tests {
             return;
         };
         assert_eq!(present(&runtime), WEB_PRESENT_NOT_READY);
+    }
+
+    #[test]
+    fn the_web_audio_surface_reports_the_platform_capability() {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            assert_eq!(attach_audio(), WEB_AUDIO_UNSUPPORTED);
+            let Ok(mut runtime) = Runtime::new() else {
+                return;
+            };
+            assert_eq!(start_audio_output(&mut runtime), WEB_AUDIO_UNSUPPORTED);
+            assert_eq!(
+                mix_and_push_audio(&mut runtime, 0.016),
+                WEB_AUDIO_UNSUPPORTED
+            );
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            assert_ne!(attach_audio(), WEB_AUDIO_UNSUPPORTED);
+        }
     }
 
     #[test]

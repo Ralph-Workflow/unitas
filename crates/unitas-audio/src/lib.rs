@@ -12,6 +12,8 @@ pub mod mixer;
 #[cfg(feature = "device")]
 pub mod output;
 pub mod ring;
+#[cfg(target_arch = "wasm32")]
+pub mod web_output;
 
 pub type AudioClipId = u64;
 pub type MusicStreamId = u64;

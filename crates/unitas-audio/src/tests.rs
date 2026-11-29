@@ -336,14 +336,19 @@ fn silence_reasons_cover_all_distinct_variants() {
     );
 }
 
+// The ogg decoder does not exist on the wasm target, so the tests that
+// compare against decoded ogg samples cannot run there.
+#[cfg(not(target_arch = "wasm32"))]
 const OGG_FIXTURE: &[u8] = include_bytes!("../tests/fixtures/sine_mono.ogg");
 
+#[cfg(not(target_arch = "wasm32"))]
 fn reference_ogg_samples() -> Result<(u16, Vec<i16>), AudioError> {
     let clip = unitas_asset::audio_import::decode_ogg_vorbis(OGG_FIXTURE)
         .map_err(|err| AudioError::UnsupportedFormat(err.to_string()))?;
     Ok((clip.channels, clip.samples))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn streamed_ogg_loop_repeats_with_no_gap_or_overrun_at_the_seam() -> Result<(), AudioError> {
     let (channels, reference) = reference_ogg_samples()?;
@@ -380,6 +385,7 @@ fn streamed_ogg_loop_repeats_with_no_gap_or_overrun_at_the_seam() -> Result<(), 
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn streamed_ogg_without_loop_completes_pads_silence_and_replays_from_start(
 ) -> Result<(), AudioError> {

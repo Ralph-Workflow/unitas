@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 use cosmic_text::fontdb;
 pub use cosmic_text::SwashCache;
@@ -10,21 +11,109 @@ const ATLAS_PADDING: u32 = 1;
 
 pub const BUNDLED_FONT: &[u8] = include_bytes!("../assets/NotoSans-Regular.ttf");
 
-const BUNDLED_FONT_FAMILY: &str = "Noto Sans";
+pub const BUNDLED_FONT_FAMILY: &str = "Noto Sans";
+
+static PROJECT_FONTS: OnceLock<Mutex<Vec<ProjectFont>>> = OnceLock::new();
+static ACTIVE_FONT_FAMILY: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+struct ProjectFont {
+    families: Vec<String>,
+    bytes: Vec<u8>,
+}
+
+fn project_fonts() -> &'static Mutex<Vec<ProjectFont>> {
+    PROJECT_FONTS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn active_family_slot() -> &'static Mutex<Option<String>> {
+    ACTIVE_FONT_FAMILY.get_or_init(|| Mutex::new(None))
+}
+
+/// Registers the raw font bytes of a project font under its family name. The
+/// font is also reachable under the family names the font itself declares.
+pub fn register_project_font(family: &str, bytes: Vec<u8>) -> bool {
+    if family.trim().is_empty() || bytes.is_empty() {
+        return false;
+    }
+    let mut scratch = fontdb::Database::new();
+    scratch.load_font_data(bytes.clone());
+    let mut families: Vec<String> = scratch
+        .faces()
+        .flat_map(|face| face.families.iter().map(|(name, _)| name.clone()))
+        .collect();
+    families.sort();
+    families.dedup();
+    if families.is_empty() {
+        return false;
+    }
+    if !families.iter().any(|name| name == family) {
+        families.push(family.to_string());
+    }
+    let Ok(mut fonts) = project_fonts().lock() else {
+        return false;
+    };
+    fonts.retain(|font| !font.families.iter().any(|name| name == family));
+    fonts.push(ProjectFont { families, bytes });
+    true
+}
+
+/// The family names the project fonts registered so far answer to.
+pub fn project_font_families() -> Vec<String> {
+    let Ok(fonts) = project_fonts().lock() else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = fonts
+        .iter()
+        .flat_map(|font| font.families.iter().cloned())
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The family the text pipeline shapes with when no family is requested.
+pub fn set_active_font_family(family: &str) {
+    let Ok(mut slot) = active_family_slot().lock() else {
+        return;
+    };
+    *slot = if family.trim().is_empty() {
+        None
+    } else {
+        Some(family.to_string())
+    };
+}
+
+/// The family the text pipeline shapes with when no family is requested.
+pub fn active_font_family() -> Option<String> {
+    let Ok(slot) = active_family_slot().lock() else {
+        return None;
+    };
+    slot.clone()
+}
 
 #[derive(Debug)]
 pub struct FontLibrary {
     system: FontSystem,
+    family: Option<String>,
+    loaded: Vec<String>,
+    diagnostic: Option<String>,
 }
 
 impl FontLibrary {
     pub fn new() -> Self {
-        Self {
+        let mut library = Self {
             system: FontSystem::new_with_locale_and_db(
                 "en-US".to_string(),
                 fontdb::Database::new(),
             ),
+            family: active_font_family(),
+            loaded: Vec::new(),
+            diagnostic: None,
+        };
+        if let Some(family) = library.family.clone() {
+            library.ingest_project_font(&family);
         }
+        library
     }
 
     pub fn add_font(&mut self, bytes: Vec<u8>) -> bool {
@@ -48,6 +137,99 @@ impl FontLibrary {
 
     pub fn has_fonts(&self) -> bool {
         !self.system.db().is_empty()
+    }
+
+    /// The family the library shapes with, `None` while the database default holds.
+    pub fn family(&self) -> Option<&str> {
+        self.family.as_deref()
+    }
+
+    /// Sets the family the library shapes with.
+    pub fn set_family(&mut self, family: Option<&str>) {
+        self.family = family.map(str::to_string);
+    }
+
+    /// The diagnostic of the last family that the database did not hold.
+    pub fn diagnostic(&self) -> Option<&str> {
+        self.diagnostic.as_deref()
+    }
+
+    /// Whether the database holds a face of that family.
+    pub fn has_family(&self, family: &str) -> bool {
+        self.system.db().faces().any(|face| {
+            face.families
+                .iter()
+                .any(|(name, _)| name.as_str() == family)
+        })
+    }
+
+    /// Resolves a family name against the database, falling back to the bundled
+    /// font and naming the missing family in a diagnostic when it is absent.
+    pub fn resolve_family(&mut self, family: &str) -> bool {
+        if !self.has_family(family) {
+            self.ingest_project_font(family);
+        }
+        if let Some(effective) = self.effective_family(family) {
+            self.family = Some(effective);
+            self.diagnostic = None;
+            return true;
+        }
+        if !self.has_family(BUNDLED_FONT_FAMILY) {
+            self.load_bundled_font();
+        }
+        let message = format!(
+            "font family \"{family}\" is not registered; the text falls back to \"{BUNDLED_FONT_FAMILY}\""
+        );
+        eprintln!("{message}");
+        self.diagnostic = Some(message);
+        self.family = Some(BUNDLED_FONT_FAMILY.to_string());
+        false
+    }
+
+    fn effective_family(&self, family: &str) -> Option<String> {
+        if self.has_family(family) {
+            return Some(family.to_string());
+        }
+        let Ok(fonts) = project_fonts().lock() else {
+            return None;
+        };
+        let entry = fonts
+            .iter()
+            .find(|font| font.families.iter().any(|name| name == family))?;
+        entry
+            .families
+            .iter()
+            .find(|name| self.has_family(name))
+            .cloned()
+    }
+
+    fn ingest_project_font(&mut self, family: &str) -> bool {
+        if self.loaded.iter().any(|name| name == family) {
+            return true;
+        }
+        let entry = {
+            let Ok(fonts) = project_fonts().lock() else {
+                return false;
+            };
+            let mut found = None;
+            for font in fonts.iter() {
+                if font.families.iter().any(|name| name == family) {
+                    found = Some((font.families.clone(), font.bytes.clone()));
+                    break;
+                }
+            }
+            found
+        };
+        let Some((families, bytes)) = entry else {
+            return false;
+        };
+        self.add_font(bytes);
+        for name in families {
+            if !self.loaded.iter().any(|loaded| loaded == &name) {
+                self.loaded.push(name);
+            }
+        }
+        true
     }
 }
 
@@ -291,8 +473,8 @@ pub fn strip_rich_tags(text: &str) -> String {
         .collect()
 }
 
-fn rich_span_attrs(span: &RichSpanStyle) -> Attrs<'static> {
-    let mut attrs = Attrs::new();
+fn rich_span_attrs<'a>(span: &RichSpanStyle, family: Option<&'a str>) -> Attrs<'a> {
+    let mut attrs = family_attrs(family);
     if span.bold {
         attrs = attrs.weight(Weight::BOLD);
     }
@@ -311,10 +493,21 @@ fn rich_span_attrs(span: &RichSpanStyle) -> Attrs<'static> {
     attrs
 }
 
+fn family_attrs(family: Option<&str>) -> Attrs<'_> {
+    match family {
+        Some(name) => Attrs::new().family(fontdb::Family::Name(name)),
+        None => Attrs::new(),
+    }
+}
+
 /// Builds span attrs, degrading bold/italic to the closest faces the font
 /// database actually has — cosmic-text panics when a run matches no font at
 /// all (e.g. bold spans with only the bundled regular font).
-fn span_attrs_for(system: &FontSystem, span: &RichSpanStyle) -> Attrs<'static> {
+fn span_attrs_for<'a>(
+    system: &FontSystem,
+    span: &RichSpanStyle,
+    family: Option<&'a str>,
+) -> Attrs<'a> {
     let mut supported = *span;
     if supported.bold || supported.italic {
         let available = system.db().faces().any(|face| {
@@ -326,14 +519,19 @@ fn span_attrs_for(system: &FontSystem, span: &RichSpanStyle) -> Attrs<'static> {
             supported.italic = false;
         }
     }
-    rich_span_attrs(&supported)
+    rich_span_attrs(&supported, family)
 }
 
-fn set_rich_spans(buffer: &mut Buffer, system: &mut FontSystem, spans: &[(String, RichSpanStyle)]) {
-    let default_attrs = rich_span_attrs(&RichSpanStyle::default());
-    let span_attrs: Vec<(&str, Attrs<'static>)> = spans
+fn set_rich_spans<'a>(
+    buffer: &mut Buffer,
+    system: &mut FontSystem,
+    spans: &[(String, RichSpanStyle)],
+    family: Option<&'a str>,
+) {
+    let default_attrs = rich_span_attrs(&RichSpanStyle::default(), family);
+    let span_attrs: Vec<(&str, Attrs<'a>)> = spans
         .iter()
-        .map(|(text, style)| (text.as_str(), span_attrs_for(system, style)))
+        .map(|(text, style)| (text.as_str(), span_attrs_for(system, style, family)))
         .collect();
     buffer.set_rich_text(system, span_attrs, default_attrs, Shaping::Advanced);
 }
@@ -354,7 +552,8 @@ pub fn layout_rich_text(
         Metrics::new(font_size, style.line_height),
     );
     buffer.set_size(&mut fonts.system, max_width, None);
-    set_rich_spans(&mut buffer, &mut fonts.system, spans);
+    let family = fonts.family.clone();
+    set_rich_spans(&mut buffer, &mut fonts.system, spans, family.as_deref());
     extract_buffer_layout(&buffer, style.color, (0.0, 0.0))
 }
 
@@ -392,7 +591,8 @@ pub fn layout_rich_text_in_box(
         None
     };
     buffer.set_size(&mut fonts.system, effective_width, None);
-    set_rich_spans(&mut buffer, &mut fonts.system, spans);
+    let family = fonts.family.clone();
+    set_rich_spans(&mut buffer, &mut fonts.system, spans, family.as_deref());
     for line in &mut buffer.lines {
         line.set_align(None);
     }
@@ -416,7 +616,13 @@ pub fn layout_text(
         Metrics::new(font_size, style.line_height),
     );
     buffer.set_size(&mut fonts.system, max_width, None);
-    buffer.set_text(&mut fonts.system, text, Attrs::new(), Shaping::Advanced);
+    let family = fonts.family.clone();
+    buffer.set_text(
+        &mut fonts.system,
+        text,
+        family_attrs(family.as_deref()),
+        Shaping::Advanced,
+    );
     extract_buffer_layout(&buffer, style.color, (0.0, 0.0))
 }
 
@@ -452,7 +658,13 @@ pub fn layout_text_in_box(
         None
     };
     buffer.set_size(&mut fonts.system, effective_width, None);
-    buffer.set_text(&mut fonts.system, text, Attrs::new(), Shaping::Advanced);
+    let family = fonts.family.clone();
+    buffer.set_text(
+        &mut fonts.system,
+        text,
+        family_attrs(family.as_deref()),
+        Shaping::Advanced,
+    );
     for line in &mut buffer.lines {
         line.set_align(None);
     }
@@ -1921,5 +2133,58 @@ mod rich_text_tests {
         );
         assert!(!boxed.glyphs.is_empty());
         assert!(boxed.height > style.line_height);
+    }
+}
+
+#[cfg(test)]
+mod font_family_tests {
+    use super::*;
+
+    #[test]
+    fn named_font_family_resolves_and_shapes_with_that_family() {
+        let mut fonts = FontLibrary::new();
+        fonts.load_bundled_font();
+        assert!(fonts.resolve_family(BUNDLED_FONT_FAMILY));
+        assert_eq!(fonts.family(), Some(BUNDLED_FONT_FAMILY));
+        assert!(fonts.diagnostic().is_none());
+        let style = TextStyle::new(18.0, 18.0, [1.0, 1.0, 1.0, 1.0]);
+        let layout = layout_text(&mut fonts, "Hello", None, &style);
+        assert!(!layout.glyphs.is_empty());
+        let face = fonts.system.db().face(layout.glyphs[0].cache_key.font_id);
+        assert!(
+            face.is_some_and(|face| face
+                .families
+                .iter()
+                .any(|(name, _)| name == BUNDLED_FONT_FAMILY)),
+            "the glyphs were not shaped with the resolved family"
+        );
+    }
+
+    #[test]
+    fn missing_font_family_falls_back_to_the_bundled_font_with_a_diagnostic() {
+        let mut fonts = FontLibrary::new();
+        fonts.load_bundled_font();
+        assert!(!fonts.resolve_family("No Such Project Font"));
+        assert_eq!(fonts.family(), Some(BUNDLED_FONT_FAMILY));
+        let diagnostic = fonts.diagnostic().unwrap_or_default();
+        assert!(
+            diagnostic.contains("No Such Project Font"),
+            "the diagnostic must name the missing font: {diagnostic}"
+        );
+        let style = TextStyle::new(18.0, 18.0, [1.0, 1.0, 1.0, 1.0]);
+        let layout = layout_text(&mut fonts, "Hello", None, &style);
+        assert!(!layout.glyphs.is_empty());
+    }
+
+    #[test]
+    fn registered_project_font_resolves_under_its_declared_family() {
+        assert!(register_project_font("Project Sans", BUNDLED_FONT.to_vec()));
+        let mut fonts = FontLibrary::new();
+        assert!(fonts.resolve_family("Project Sans"));
+        assert_eq!(fonts.family(), Some(BUNDLED_FONT_FAMILY));
+        assert!(fonts.has_family(BUNDLED_FONT_FAMILY));
+        let style = TextStyle::new(18.0, 18.0, [1.0, 1.0, 1.0, 1.0]);
+        let layout = layout_text(&mut fonts, "Hello", None, &style);
+        assert!(!layout.glyphs.is_empty());
     }
 }

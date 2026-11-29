@@ -45,6 +45,10 @@ namespace UnityEngine.UI
             VerticalWrapMode verticalOverflow,
             float lineSpacing);
 
+        int SetTextFont(ulong objectId, string family) => 0;
+
+        int RegisterFont(string family, byte[] data) => 0;
+
         int SetLayoutGroup(
             ulong objectId,
             uint axis,

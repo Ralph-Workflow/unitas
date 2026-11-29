@@ -418,7 +418,7 @@ fn execute_shell_frames(
         GpuFramePresenter::from_new_renderer().map_err(|err| ("render-init", err.to_string()))?;
     presenter.bind_scene(runtime);
     let (frames_rendered, last_frame) = if options.headless {
-        run_headless_loop(runtime, &presenter, options, state)?
+        run_headless_loop(runtime, &mut presenter, options, state)?
     } else {
         (run_windowed_loop(runtime, options, state)?, None)
     };
@@ -444,7 +444,7 @@ fn execute_shell_frames(
 
 fn run_headless_loop(
     runtime: &mut Runtime,
-    presenter: &GpuFramePresenter<'_>,
+    presenter: &mut GpuFramePresenter<'_>,
     options: &ShellOptions,
     state: &mut ShellLoopState,
 ) -> Result<(u64, Option<Image>), (&'static str, String)> {

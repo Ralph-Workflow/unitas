@@ -9,7 +9,10 @@ use crate::canvas::{
     UiSliderComponent, UiToggleComponent, VerticalWrapMode,
 };
 
-use super::{read_path_buffer, with_runtime_state, write_string_to_path_buffer};
+use super::{
+    RuntimeState, path_buffer_offset, read_path_buffer, with_runtime_state,
+    write_string_to_path_buffer,
+};
 
 ffi_export! {
 pub extern "C" fn unitas_runtime_ui_text_set(
@@ -1138,4 +1141,89 @@ pub extern "C" fn unitas_runtime_ui_scroll_rect_get_vertical(
     })
     .unwrap_or(f32::NAN)
 }
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_ui_register_font(
+    handle: u64,
+    family_pointer: u64,
+    family_length: u64,
+    data_pointer: u64,
+    data_length: u64,
+) -> i32 {
+    let Ok(family_length) = usize::try_from(family_length) else {
+        return -2;
+    };
+    let Ok(data_length) = usize::try_from(data_length) else {
+        return -2;
+    };
+    match with_runtime_state(handle, |state| {
+        let family = match read_path_buffer(state, family_pointer, family_length) {
+            Ok(family) => family,
+            Err(code) => return code,
+        };
+        let Some(data) = read_font_bytes(state, data_pointer, data_length) else {
+            state.set_error("the font data address is outside the path buffer");
+            return -2;
+        };
+        if state.runtime.register_ui_font(&family, &data) {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("the font data is not a font the runtime can register");
+            -4
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_ui_set_text_font(
+    handle: u64,
+    object_id: u64,
+    family_pointer: u64,
+    family_length: u64,
+) -> i32 {
+    let Ok(family_length) = usize::try_from(family_length) else {
+        return -2;
+    };
+    match with_runtime_state(handle, |state| {
+        let family = match read_path_buffer(state, family_pointer, family_length) {
+            Ok(family) => family,
+            Err(code) => return code,
+        };
+        match state.runtime.set_ui_text_font(object_id, &family) {
+            Some(resolution) => {
+                if let Some(diagnostic) = resolution.diagnostic {
+                    state.set_error(&diagnostic);
+                } else {
+                    state.clear_error();
+                }
+                0
+            }
+            None => {
+                state.set_error("no text component for that object");
+                -4
+            }
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+fn read_font_bytes(state: &RuntimeState, address: u64, length: usize) -> Option<Vec<u8>> {
+    if address == 0 {
+        return None;
+    }
+    let start = usize::try_from(address).ok()?;
+    let offset = path_buffer_offset(state, start, length)?;
+    state
+        .path_buffer
+        .get(offset..offset + length)
+        .map(<[u8]>::to_vec)
 }

@@ -611,41 +611,98 @@ pub type FrameUpdateCallback<'a> =
 pub type SurfaceRender =
     Box<dyn for<'a> FnMut(&Renderer, &SurfaceFrame<'a>) -> Result<(), RenderError>>;
 
-pub fn resolve_camera_and_view(
-    binding: &GpuCameraBinding,
-    runtime: &Runtime,
-    width: u32,
-    height: u32,
-) -> (Camera, Mat4, [f32; 3]) {
-    let aspect = if height > 0 {
-        width.max(1) as f32 / height as f32
-    } else {
-        1.0
-    };
-    let mut camera = binding.camera;
-    camera.aspect = aspect;
-    let view = match binding
-        .entity
-        .and_then(|entity| runtime.world_transform_of(entity))
-    {
-        Some(transform) => view_matrix_from_transform(&transform),
-        None => binding.view,
-    };
-    (camera, view, binding.background)
+/// The presentation work the runtime did, so a caller can measure whether the
+/// cost of a frame follows the change or the size of the world.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PresentationStats {
+    /// The times the sprite instance list was rebuilt from the scene.
+    pub sprite_rebuilds: u64,
+    /// The world transforms the presentation read for a mesh, a light or the
+    /// camera.
+    pub transform_queries: u64,
+}
+
+/// A world transform read from the scene graph and kept until the scene graph
+/// reports that the entity moved.
+#[derive(Debug, Default)]
+struct TrackedTransform {
+    entity: Option<EntityId>,
+    version: Option<u64>,
+    transform: Option<Transform>,
+}
+
+impl TrackedTransform {
+    /// A transform the presenter reads itself.
+    fn unread(entity: Option<EntityId>) -> Self {
+        Self {
+            entity,
+            version: None,
+            transform: None,
+        }
+    }
+
+    /// A transform the runtime already read while it built the scene data.
+    fn read_by_runtime(entity: Option<EntityId>, runtime: &Runtime) -> Self {
+        match entity {
+            Some(entity) => Self {
+                entity: Some(entity),
+                version: Some(runtime.world_transform_version(entity)),
+                transform: None,
+            },
+            None => Self::unread(None),
+        }
+    }
+
+    /// True when the scene graph reports that the entity's world transform
+    /// changed since the last read.
+    fn changed(&self, runtime: &Runtime) -> bool {
+        match self.entity {
+            Some(entity) => self.version != Some(runtime.world_transform_version(entity)),
+            None => false,
+        }
+    }
+
+    /// The world transform, read again only when it changed.
+    fn read(&mut self, runtime: &Runtime) -> Option<Transform> {
+        let entity = self.entity?;
+        let version = runtime.world_transform_version(entity);
+        if self.version != Some(version) {
+            self.version = Some(version);
+            self.transform = runtime.presentation_transform(entity);
+        }
+        self.transform.clone()
+    }
+}
+
+/// The presenter's persistent view of the scene: the runtime reports what
+/// changed, and only the changed part is read again.
+#[derive(Debug, Default)]
+struct SceneState {
+    models: Vec<Option<Mat4>>,
+    model_tracks: Vec<TrackedTransform>,
+    sprites: Vec<unitas_render::Sprite>,
+    sprite_tracks: Vec<TrackedTransform>,
+    sprite_generation: Option<u64>,
+    sprites_dirty: bool,
+    light_tracks: Vec<TrackedTransform>,
+    light_2d_tracks: Vec<TrackedTransform>,
+    light_generation: Option<u64>,
+    camera: TrackedTransform,
 }
 
 pub fn collect_gpu_material_instances_from<'b>(
     meshes: &'b [GpuMeshBinding],
+    models: &[Option<Mat4>],
     runtime: &'b Runtime,
 ) -> Vec<GpuMaterialInstance<'b>> {
     let mut instances = Vec::with_capacity(meshes.len());
-    for entry in meshes {
+    for (index, entry) in meshes.iter().enumerate() {
         if !entry.enabled {
             continue;
         }
         let model = match entry.entity {
-            Some(entity) => match runtime.world_transform_of(entity) {
-                Some(transform) => transform_to_mat4(&transform),
+            Some(_) => match models.get(index).copied().flatten() {
+                Some(model) => model,
                 None => continue,
             },
             None => entry.model,
@@ -778,7 +835,9 @@ pub struct GpuFramePresenter<'a> {
     camera_binding: GpuCameraBinding,
     light: DirectionalLight,
     lights: Vec<GpuLight>,
+    lights_overridden: bool,
     lights_2d: Vec<Light2D>,
+    lights_2d_overridden: bool,
     ambient: [f32; 3],
     #[cfg(feature = "device")]
     audio_output: Option<DeviceOutput>,
@@ -790,6 +849,7 @@ pub struct GpuFramePresenter<'a> {
     frames_presented: u64,
     surface_render: Option<SurfaceRender>,
     scene_generation: Option<u64>,
+    state: SceneState,
     overlay: Vec<TextOverlayItem>,
     overlay_source: Option<Arc<Mutex<Vec<TextOverlayItem>>>>,
     overlay_drawn: bool,
@@ -809,7 +869,9 @@ impl<'a> GpuFramePresenter<'a> {
                 intensity: 0.85,
             },
             lights: Vec::new(),
+            lights_overridden: false,
             lights_2d: Vec::new(),
+            lights_2d_overridden: false,
             ambient: [0.0, 0.0, 0.0],
             #[cfg(feature = "device")]
             audio_output: None,
@@ -821,6 +883,7 @@ impl<'a> GpuFramePresenter<'a> {
             frames_presented: 0,
             surface_render: None,
             scene_generation: None,
+            state: SceneState::default(),
             overlay: Vec::new(),
             overlay_source: None,
             overlay_drawn: false,
@@ -840,6 +903,12 @@ impl<'a> GpuFramePresenter<'a> {
 
     pub fn set_meshes(&mut self, meshes: Vec<GpuMeshBinding>) {
         self.meshes = meshes;
+        self.state.models = vec![None; self.meshes.len()];
+        self.state.model_tracks = self
+            .meshes
+            .iter()
+            .map(|binding| TrackedTransform::unread(binding.entity))
+            .collect();
     }
 
     pub fn set_surface_render_hook(&mut self, hook: SurfaceRender) {
@@ -859,8 +928,6 @@ impl<'a> GpuFramePresenter<'a> {
             });
         }
         self.set_light(runtime.directional_light());
-        self.set_lights(runtime.lights());
-        self.set_lights_2d(runtime.lights_2d());
         self.set_ambient(runtime.ambient());
         self.set_shadow_settings(shadow_settings_for_runtime(runtime));
         self.set_post_settings(post_settings_for_runtime(runtime));
@@ -873,6 +940,83 @@ impl<'a> GpuFramePresenter<'a> {
             display.pending_v_sync_count = None;
             display.pending_quality_level = None;
         });
+        self.refresh_scene(runtime);
+    }
+
+    /// Reads the parts of the scene the runtime reports as changed and keeps
+    /// the rest, so the cost of a frame follows the change and not the size
+    /// of the world.
+    fn refresh_scene(&mut self, runtime: &Runtime) {
+        let generation = runtime.renderer_set_generation();
+        if self.scene_generation != Some(generation) {
+            self.set_meshes(scene_gpu_meshes(runtime));
+            self.scene_generation = Some(generation);
+        }
+        for index in 0..self.meshes.len() {
+            let entity = self.meshes[index].entity;
+            let track = &mut self.state.model_tracks[index];
+            if track.entity != entity {
+                *track = TrackedTransform::unread(entity);
+            }
+            let model = if entity.is_some() {
+                track
+                    .read(runtime)
+                    .map(|transform| transform_to_mat4(&transform))
+            } else {
+                None
+            };
+            self.state.models[index] = model;
+        }
+
+        let sprite_generation = runtime.sprite_generation();
+        let sprites_changed = self.state.sprite_generation != Some(sprite_generation)
+            || self
+                .state
+                .sprite_tracks
+                .iter()
+                .any(|track| track.changed(runtime));
+        if sprites_changed {
+            self.state.sprites = runtime.sprite_instances();
+            self.state.sprite_tracks = runtime
+                .sprite_entities()
+                .into_iter()
+                .map(|entity| TrackedTransform::read_by_runtime(Some(entity), runtime))
+                .collect();
+            self.state.sprite_generation = Some(sprite_generation);
+            self.state.sprites_dirty = true;
+        }
+
+        let light_generation = runtime.light_generation();
+        let lights_changed = self.state.light_generation != Some(light_generation)
+            || self
+                .state
+                .light_tracks
+                .iter()
+                .any(|track| track.changed(runtime))
+            || self
+                .state
+                .light_2d_tracks
+                .iter()
+                .any(|track| track.changed(runtime));
+        if lights_changed {
+            self.state.light_generation = Some(light_generation);
+            if !self.lights_overridden {
+                let lights = runtime.lights_with_entities();
+                self.state.light_tracks = lights
+                    .iter()
+                    .map(|(entity, _)| TrackedTransform::read_by_runtime(*entity, runtime))
+                    .collect();
+                self.lights = lights.into_iter().map(|(_, light)| light).collect();
+            }
+            if !self.lights_2d_overridden {
+                let lights = runtime.lights_2d_with_entities();
+                self.state.light_2d_tracks = lights
+                    .iter()
+                    .map(|(entity, _)| TrackedTransform::read_by_runtime(*entity, runtime))
+                    .collect();
+                self.lights_2d = lights.into_iter().map(|(_, light)| light).collect();
+            }
+        }
     }
 
     pub fn add_mesh(&mut self, binding: GpuMeshBinding) -> usize {
@@ -911,6 +1055,7 @@ impl<'a> GpuFramePresenter<'a> {
 
     pub fn set_lights(&mut self, lights: Vec<GpuLight>) {
         self.lights = lights;
+        self.lights_overridden = true;
     }
 
     pub fn lights(&self) -> &[GpuLight] {
@@ -919,6 +1064,7 @@ impl<'a> GpuFramePresenter<'a> {
 
     pub fn set_lights_2d(&mut self, lights: Vec<Light2D>) {
         self.lights_2d = lights;
+        self.lights_2d_overridden = true;
     }
 
     pub fn lights_2d(&self) -> &[Light2D] {
@@ -1071,46 +1217,52 @@ impl<'a> GpuFramePresenter<'a> {
     }
 
     pub fn resolved_camera_and_view(
-        &self,
+        &mut self,
         runtime: &Runtime,
         width: u32,
         height: u32,
     ) -> (Camera, Mat4, [f32; 3]) {
-        resolve_camera_and_view(&self.camera_binding, runtime, width, height)
+        let aspect = if height > 0 {
+            width.max(1) as f32 / height as f32
+        } else {
+            1.0
+        };
+        let mut camera = self.camera_binding.camera;
+        camera.aspect = aspect;
+        let entity = self.camera_binding.entity;
+        if self.state.camera.entity != entity {
+            self.state.camera = TrackedTransform::unread(entity);
+        }
+        let view = match self.state.camera.read(runtime) {
+            Some(transform) => view_matrix_from_transform(&transform),
+            None => self.camera_binding.view,
+        };
+        (camera, view, self.camera_binding.background)
     }
 
     pub fn collect_gpu_material_instances<'b>(
         &'b self,
         runtime: &'b Runtime,
     ) -> Vec<GpuMaterialInstance<'b>> {
-        collect_gpu_material_instances_from(&self.meshes, runtime)
+        collect_gpu_material_instances_from(&self.meshes, &self.state.models, runtime)
     }
 
     pub fn render_offscreen(
-        &self,
+        &mut self,
         runtime: &Runtime,
         width: u32,
         height: u32,
     ) -> Result<Image, WindowError> {
+        self.refresh_scene(runtime);
         let (camera, view, background) = self.resolved_camera_and_view(runtime, width, height);
         let instances = self.collect_gpu_material_instances(runtime);
-        let lights = if self.lights.is_empty() {
-            runtime.lights()
-        } else {
-            self.lights.clone()
-        };
         let ambient = if self.ambient == [0.0, 0.0, 0.0] {
             runtime.ambient()
         } else {
             self.ambient
         };
-        let lights_2d = if self.lights_2d.is_empty() {
-            runtime.lights_2d()
-        } else {
-            self.lights_2d.clone()
-        };
-        self.renderer.set_scene_lighting(&lights, ambient);
-        self.renderer.set_lights_2d(&lights_2d);
+        self.renderer.set_scene_lighting(&self.lights, ambient);
+        self.renderer.set_lights_2d(&self.lights_2d);
         let scene = RenderScene {
             camera: &camera,
             view,
@@ -1259,33 +1411,23 @@ impl<'a> GpuFramePresenter<'a> {
             return;
         }
         let overlay_items = self.current_overlay();
-        let generation = runtime.renderer_set_generation();
-        if self.scene_generation != Some(generation) {
-            self.set_meshes(scene_gpu_meshes(runtime));
-            self.scene_generation = Some(generation);
+        self.refresh_scene(runtime);
+        if self.state.sprites_dirty {
+            self.renderer.set_sprites(self.state.sprites.clone());
+            self.state.sprites_dirty = false;
         }
-        self.renderer.set_sprites(runtime.sprite_instances());
         let (camera, view, background) = self.resolved_camera_and_view(runtime, width, height);
-        let instances = collect_gpu_material_instances_from(&self.meshes, runtime);
+        let instances =
+            collect_gpu_material_instances_from(&self.meshes, &self.state.models, runtime);
         let light = self.light;
-        let lights = if self.lights.is_empty() {
-            runtime.lights()
-        } else {
-            self.lights.clone()
-        };
         let ambient = if self.ambient == [0.0, 0.0, 0.0] {
             runtime.ambient()
         } else {
             self.ambient
         };
         let (canvas_rects, canvas_texts) = self.canvas_elements(runtime, width, height);
-        let lights_2d = if self.lights_2d.is_empty() {
-            runtime.lights_2d()
-        } else {
-            self.lights_2d.clone()
-        };
-        self.renderer.set_scene_lighting(&lights, ambient);
-        self.renderer.set_lights_2d(&lights_2d);
+        self.renderer.set_scene_lighting(&self.lights, ambient);
+        self.renderer.set_lights_2d(&self.lights_2d);
         let scene = RenderScene {
             camera: &camera,
             view,
@@ -1315,7 +1457,7 @@ impl<'a> GpuFramePresenter<'a> {
         }
         self.overlay_drawn = !overlay_items.is_empty() && self.renderer.has_overlay_fonts();
         if self.capture_every_frame
-            && !self.capture_presented_frame(runtime, width, height, &lights, ambient, &lights_2d)
+            && !self.capture_presented_frame(runtime, width, height, ambient)
         {
             return;
         }
@@ -1327,15 +1469,13 @@ impl<'a> GpuFramePresenter<'a> {
         runtime: &Runtime,
         width: u32,
         height: u32,
-        lights: &[GpuLight],
         ambient: [f32; 3],
-        lights_2d: &[Light2D],
     ) -> bool {
-        let (camera, view, background) =
-            resolve_camera_and_view(&self.camera_binding, runtime, width, height);
-        let instances = collect_gpu_material_instances_from(&self.meshes, runtime);
-        self.renderer.set_scene_lighting(lights, ambient);
-        self.renderer.set_lights_2d(lights_2d);
+        let (camera, view, background) = self.resolved_camera_and_view(runtime, width, height);
+        let instances =
+            collect_gpu_material_instances_from(&self.meshes, &self.state.models, runtime);
+        self.renderer.set_scene_lighting(&self.lights, ambient);
+        self.renderer.set_lights_2d(&self.lights_2d);
         match self.renderer.render_offscreen_materials_rgba_with_overlay(
             &instances,
             RenderScene {
