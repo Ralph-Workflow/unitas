@@ -89,12 +89,16 @@ three-run byte-identity evidence and their inspection verdict are recorded in
   engine draws both pipelines the same way. A pipeline sweep needs either an
   engine change that renders the URP asset's own settings, or a
   URP-authored scene whose picture the Built-in variant cannot produce.
-- **The headless editor host does not run this project.** The lane's
-  editor-host steps open a project through the editor CLI; this project has
-  no `Library/UnitasScriptAssemblies/Assembly-CSharp.dll`, because the
-  editor host compiles a project when it opens it and this project has never
-  been opened by it. The lane's editor-host steps therefore cover the
-  Built-in sample and the 2D platformer sample only.
+- **The headless editor host runs this project.** The lane's
+  editor-host steps open a project through the editor CLI; this project's
+  `Library/UnitasScriptAssemblies/Assembly-CSharp.dll` is present (the
+  editor host compiled it on open), and the lane's editor-host list
+  includes `Scenarios/s1_open_and_inspect.scenario.json`. Reproduced
+  2026-11-28: `dotnet editor/Unitas.Editor/bin/Release/net8.0/Unitas.Editor.dll
+  -batchmode -nographics -quit -runScenario
+  samples/roll-a-ball-urp/Scenarios/s1_open_and_inspect.scenario.json`
+  (repo root, `UNITAS_RUNTIME_LIBRARY=target/debug/libunitas_runtime.dylib`)
+  exited 0 with every checkpoint passed.
 
 ## Deliberate divergences (this phase)
 

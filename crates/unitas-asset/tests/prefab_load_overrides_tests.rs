@@ -79,3 +79,23 @@ fn nested_instance_override_resolves_at_load() -> TestResult {
     assert_eq!(scene.graph.parent(composed), Some(barrel));
     Ok(())
 }
+
+// Regression: a variant prefab whose root is a PrefabInstance (guid
+// a1b2c3d4e5f60718293a4b5c6d7e8f91 in the marble-rush sample) must resolve
+// its root transform through the source prefab; this shape is what the
+// PrefabWithoutRoot rejection at scene.rs:1224 guards against.
+#[test]
+fn variant_rooted_at_prefab_instance_loads_from_scene() -> TestResult {
+    let assets = Path::new("../../samples/marble-rush/Assets");
+    let index = unitas_asset::meta::GuidIndex::build(assets)?;
+    let scene = unitas_asset::scene::assemble_scene_file_bundle_with_guids(
+        &assets.join("Scenes/Arena2.unity"),
+        &index,
+    )?;
+    let gold = entity_named(&scene, "PickupGold")?;
+    let aura = entity_named(&scene, "GoldAura")?;
+    assert_eq!(scene.graph.parent(aura), Some(gold));
+    let visual = entity_named(&scene, "PickupVisualGold")?;
+    assert_eq!(scene.graph.parent(visual), Some(gold));
+    Ok(())
+}
