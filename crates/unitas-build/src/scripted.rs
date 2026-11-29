@@ -20,9 +20,24 @@ type ShutdownEntry = extern "C" fn() -> i32;
 type InjectInputEntry = extern "C" fn(u64, u64, u8, f64, f64) -> i32;
 type CollectLogsEntry = extern "C" fn(i32, i64, i32, *mut u8, i32, *mut i32) -> i32;
 
+/// The managed edit task entry: it answers one JSON request with one JSON
+/// response and never throws.
+pub type EditTaskEntry = extern "C" fn(*const u8, *mut u8, i32, *mut i32) -> i32;
+
 // Matches PlayerHostStage.BufferTooSmall: the managed side reports the required
 // byte count through the written out-parameter instead of copying.
 const LOGS_BUFFER_TOO_SMALL: i32 = 9;
+
+/// The managed edit task response is bounded well below this capacity: the
+/// managed side truncates every text it echoes.
+const EDIT_TASK_RESPONSE_CAPACITY: usize = 64 * 1024;
+
+/// Executes one edit task in the live player world. The worker protocol
+/// layer talks to this seam, so the managed entry stays behind one
+/// boundary and the protocol layer stays testable without a player.
+pub trait EditTaskExecutor {
+    fn execute_edit_task(&self, request: &serde_json::Value) -> Result<serde_json::Value, String>;
+}
 
 struct ScriptHostEntries {
     init: InitEntry,
@@ -30,6 +45,7 @@ struct ScriptHostEntries {
     shutdown: ShutdownEntry,
     inject_input: InjectInputEntry,
     collect_logs: CollectLogsEntry,
+    edit_task: EditTaskEntry,
 }
 
 fn load_runtime_dylib(library_path: &Path) -> Result<RuntimeDylib, PlayerStartupError> {
@@ -100,13 +116,53 @@ fn load_script_host_entries(
         .map_err(|error| PlayerStartupError::ScriptHostBootFailed {
             message: error.to_string(),
         })?;
+    let edit_task = host
+        .load_function::<EditTaskEntry>(
+            assembly_path,
+            PLAYER_HOST_ENTRY_TYPE,
+            "UnitasPlayerEditTask",
+        )
+        .map_err(|error| PlayerStartupError::ScriptHostBootFailed {
+            message: error.to_string(),
+        })?;
     Ok(ScriptHostEntries {
         init,
         tick,
         shutdown,
         inject_input,
         collect_logs,
+        edit_task,
     })
+}
+
+/// Calls the managed edit task entry with one JSON request and returns the
+/// JSON response the managed side produced. A transport failure is reported
+/// as a detail string; a task failure is reported inside the response.
+pub fn call_edit_task_entry(
+    entry: EditTaskEntry,
+    request: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let payload = request.to_string();
+    let request_bytes = CString::new(payload.as_bytes())
+        .map_err(|_| String::from("the edit task request holds an interior NUL byte"))?;
+    let mut buffer = vec![0_u8; EDIT_TASK_RESPONSE_CAPACITY];
+    let mut written: i32 = 0;
+    let capacity = i32::try_from(EDIT_TASK_RESPONSE_CAPACITY).unwrap_or(i32::MAX);
+    let stage = entry(
+        request_bytes.as_ptr().cast::<u8>(),
+        buffer.as_mut_ptr(),
+        capacity,
+        &raw mut written,
+    );
+    if stage != 0 {
+        return Err(format!(
+            "the managed edit task entry reported stage {stage}"
+        ));
+    }
+
+    let length = usize::try_from(written).unwrap_or(0).min(buffer.len());
+    serde_json::from_slice(&buffer[..length])
+        .map_err(|error| format!("the managed edit task response is not valid JSON: {error}"))
 }
 pub struct ScriptedPlayer {
     runtime: RuntimeDylib,
@@ -115,6 +171,7 @@ pub struct ScriptedPlayer {
     shutdown: ShutdownEntry,
     inject_input: InjectInputEntry,
     collect_logs: CollectLogsEntry,
+    edit_task: EditTaskEntry,
     persist_root: PathBuf,
 }
 
@@ -153,6 +210,7 @@ impl ScriptedPlayer {
             shutdown,
             inject_input,
             collect_logs,
+            edit_task,
         } = load_script_host_entries(&host, &assembly_path)?;
         let persist_root = prepare_persist_root()?;
         let bundle_root_argument = nul_terminated(&bundle_root)?;
@@ -178,6 +236,7 @@ impl ScriptedPlayer {
             shutdown,
             inject_input,
             collect_logs,
+            edit_task,
             persist_root,
         }))
     }
@@ -289,6 +348,11 @@ impl ScriptedPlayer {
             })
     }
 
+    /// The managed edit task entry of the live player.
+    pub fn edit_task_entry(&self) -> EditTaskEntry {
+        self.edit_task
+    }
+
     pub fn shutdown(&mut self) -> Result<(), PlayerStartupError> {
         let stage = (self.shutdown)();
         let _ = self.runtime.destroy(self.handle);
@@ -297,6 +361,12 @@ impl ScriptedPlayer {
             return Err(PlayerStartupError::ScriptHostShutdownFailed { stage });
         }
         Ok(())
+    }
+}
+
+impl EditTaskExecutor for ScriptedPlayer {
+    fn execute_edit_task(&self, request: &serde_json::Value) -> Result<serde_json::Value, String> {
+        call_edit_task_entry(self.edit_task, request)
     }
 }
 

@@ -226,7 +226,7 @@ verify-samples:
 	@echo "lane: make verify-samples"
 	@echo "evidence: scenario report JSONs, packaged-player build-report assertions, and lane exit status"
 	@echo "review: when a second sample game gains real scripts"
-	@python3 tools/verify_samples.py
+	@PYTHONDONTWRITEBYTECODE=1 python3 -B -m tools.verify_samples
 
 verify-benchmark:
 	@echo "owner: editor and engine proof"

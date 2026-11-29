@@ -105,10 +105,16 @@ def test_rust_test_binaries_of_one_package_are_not_serialized(tmp_path: Path) ->
         f"printf 'S' >> '{order}'\n"
         f'touch "{active}/$$"\n'
         "attempt=0\n"
-        "while [ $attempt -lt 10 ]; do\n"
-        f"  set -- '{active}'/*\n"
-        "  [ $# -gt 1 ] && break\n"
-        "  sleep 1\n"
+        "peer_found=0\n"
+        "while [ $attempt -lt 600 ]; do\n"
+        f"  for peer in '{active}'/*; do\n"
+        '    [ -e "$peer" ] || continue\n'
+        "    pid=${peer##*/}\n"
+        '    [ "$pid" = "$$" ] && continue\n'
+        '    if kill -0 "$pid" 2>/dev/null; then peer_found=1; break; fi\n'
+        "  done\n"
+        '  [ "$peer_found" = 1 ] && break\n'
+        "  sleep 0.1\n"
         "  attempt=$((attempt+1))\n"
         "done\n"
         f"printf 'E' >> '{order}'\n",

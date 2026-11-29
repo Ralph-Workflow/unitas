@@ -11,7 +11,7 @@ use crate::bundle::{
     BundleManifest, BUNDLE_MANIFEST_FILENAME, MANAGED_DIR_NAME, PLAYER_HOST_ASSEMBLY_FILENAME,
 };
 use crate::player::{PlayerStartupError, ScriptHost};
-use crate::scripted::ScriptedPlayer;
+use crate::scripted::{EditTaskExecutor, ScriptedPlayer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SessionState {
@@ -200,6 +200,14 @@ impl ControlSession {
             Request::ToolsDescribe => Ok(json!({ "ok": true, "tools": described_tools() })),
             Request::ToolInvoke { name, arguments } => self.run_tool(name, arguments),
         }
+    }
+
+    /// The edit task seam of the live player. A session without a CoreCLR
+    /// host has no managed world to run an edit task in.
+    fn edit_task_executor(&self) -> Option<&dyn EditTaskExecutor> {
+        self.player
+            .as_ref()
+            .map(|player| player as &dyn EditTaskExecutor)
     }
 
     fn play(&mut self) -> Result<(), ProtocolError> {
@@ -675,7 +683,7 @@ pub const EDIT_TASK_PROTOCOL_VERSION: u64 = 1;
 /// Task kinds this worker can really execute today. A kind outside this list
 /// answers unsupported_task, which keeps capability discovery honest while
 /// real execution paths land.
-const EXECUTABLE_EDIT_TASKS: &[&str] = &[];
+const EXECUTABLE_EDIT_TASKS: &[&str] = &["execute_method"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditTaskErrorKind {
@@ -720,12 +728,13 @@ impl EditTaskFailure {
 }
 
 /// A parsed edit_task execute request. The project and argument fields are
-/// validated on the wire; the handler only reports on the task kind and the
-/// project name, so only those are kept.
+/// validated on the wire; the handler reports on the task kind and the
+/// project name and forwards the arguments to the managed side.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct EditTaskRequest {
     task: String,
     project_name: Option<String>,
+    args: Value,
 }
 
 fn invalid_edit_task(message: impl Into<String>) -> EditTaskFailure {
@@ -784,7 +793,15 @@ fn parse_edit_task_request(
             ));
         }
     }
-    Ok(EditTaskRequest { task, project_name })
+    let args = object
+        .get("args")
+        .cloned()
+        .unwrap_or_else(|| Value::Object(Map::new()));
+    Ok(EditTaskRequest {
+        task,
+        project_name,
+        args,
+    })
 }
 
 fn parse_edit_task_describe_request(object: &Map<String, Value>) -> Result<(), EditTaskFailure> {
@@ -800,37 +817,77 @@ fn edit_task_catalog() -> Value {
     json!({ "ok": true, "version": EDIT_TASK_PROTOCOL_VERSION, "tasks": tasks })
 }
 
-fn handle_edit_task(request: &EditTaskRequest) -> Value {
-    if EXECUTABLE_EDIT_TASKS.contains(&request.task.as_str()) {
+fn handle_edit_task(executor: Option<&dyn EditTaskExecutor>, request: &EditTaskRequest) -> Value {
+    if !EXECUTABLE_EDIT_TASKS.contains(&request.task.as_str()) {
+        let project = match &request.project_name {
+            Some(name) => format!(" on project '{name}'"),
+            None => String::new(),
+        };
         return EditTaskFailure::new(
-            EditTaskErrorKind::TaskFailed,
-            format!("edit task '{}' has no executor wired yet", request.task),
+            EditTaskErrorKind::UnsupportedTask,
+            format!(
+                "edit task '{}'{project} is not supported by this worker (edit_task protocol version {EDIT_TASK_PROTOCOL_VERSION})",
+                request.task
+            ),
         )
         .response();
     }
-    let project = match &request.project_name {
-        Some(name) => format!(" on project '{name}'"),
-        None => String::new(),
+
+    let Some(executor) = executor else {
+        return EditTaskFailure::new(
+            EditTaskErrorKind::WorkerUnavailable,
+            format!(
+                "edit task '{}' needs a live player worker; this session runs without one",
+                request.task
+            ),
+        )
+        .response();
     };
-    EditTaskFailure::new(
-        EditTaskErrorKind::UnsupportedTask,
-        format!(
-            "edit task '{}'{project} is not supported by this worker (edit_task protocol version {EDIT_TASK_PROTOCOL_VERSION})",
-            request.task
-        ),
-    )
-    .response()
+
+    let managed_request = json!({ "kind": request.task, "args": request.args });
+    match executor.execute_edit_task(&managed_request) {
+        Ok(response) => managed_edit_task_response(response),
+        Err(detail) => EditTaskFailure::new(EditTaskErrorKind::TaskFailed, detail).response(),
+    }
+}
+
+/// Maps the managed answer onto the edit_task response shape: a success
+/// carries the managed result, a failure carries the structured kind the
+/// managed side reported.
+fn managed_edit_task_response(response: Value) -> Value {
+    if response.get("ok").and_then(Value::as_bool) == Some(true) {
+        return response;
+    }
+
+    let error = response.get("error");
+    let kind = error
+        .and_then(|error| error.get("kind"))
+        .and_then(Value::as_str)
+        .unwrap_or("task_failed");
+    let message = error
+        .and_then(|error| error.get("message"))
+        .and_then(Value::as_str)
+        .unwrap_or("the managed edit task failed");
+    EditTaskFailure::new(edit_task_error_kind(kind), message).response()
+}
+
+fn edit_task_error_kind(kind: &str) -> EditTaskErrorKind {
+    match kind {
+        "invalid_request" => EditTaskErrorKind::InvalidRequest,
+        "unsupported_task" => EditTaskErrorKind::UnsupportedTask,
+        _ => EditTaskErrorKind::TaskFailed,
+    }
 }
 
 /// Routes edit_task-family lines ahead of the legacy play protocol. Returns
 /// None for any other command so the legacy envelope and its error strings
 /// stay byte-identical.
-fn parse_edit_task_line(line: &str) -> Option<Value> {
+fn parse_edit_task_line(executor: Option<&dyn EditTaskExecutor>, line: &str) -> Option<Value> {
     let value: Value = serde_json::from_str(line).ok()?;
     let object = value.as_object()?;
     match object.get("cmd").and_then(Value::as_str)? {
         "edit_task" => Some(match parse_edit_task_request(object) {
-            Ok(request) => handle_edit_task(&request),
+            Ok(request) => handle_edit_task(executor, &request),
             Err(failure) => failure.response(),
         }),
         "edit_task_describe" => Some(match parse_edit_task_describe_request(object) {
@@ -887,7 +944,7 @@ fn parse_bool(object: &Map<String, Value>, key: &str) -> Result<bool, ProtocolEr
 }
 
 pub fn handle_line(session: &mut ControlSession, line: &str) -> String {
-    if let Some(edit_task_response) = parse_edit_task_line(line) {
+    if let Some(edit_task_response) = parse_edit_task_line(session.edit_task_executor(), line) {
         return edit_task_response.to_string();
     }
     let outcome = match parse_request(line) {
@@ -1393,7 +1450,7 @@ mod tests {
             Err(failure) => return Err(failure.message.into()),
         };
         assert_eq!(
-            handle_edit_task(&request)["error"]["kind"],
+            handle_edit_task(None, &request)["error"]["kind"],
             json!("unsupported_task")
         );
 
@@ -1405,6 +1462,104 @@ mod tests {
         assert_eq!(describe["ok"], json!(true));
         assert_eq!(describe["version"], json!(EDIT_TASK_PROTOCOL_VERSION));
         assert!(describe["tasks"].as_array().is_some());
+        Ok(())
+    }
+
+    /// The managed side of the edit-task protocol, faked: it answers like the
+    /// player host does, so the worker mapping is proven without a player.
+    struct FakeEditTaskExecutor;
+
+    impl EditTaskExecutor for FakeEditTaskExecutor {
+        fn execute_edit_task(&self, request: &Value) -> Result<Value, String> {
+            if request["args"]["type"] == json!("Missing.Type") {
+                return Ok(json!({
+                    "ok": false,
+                    "error": {
+                        "kind": "task_failed",
+                        "message": "type 'Missing.Type' was not found in the project assemblies",
+                    },
+                }));
+            }
+
+            Ok(json!({ "ok": true, "result": { "request": request.clone() } }))
+        }
+    }
+
+    fn edit_task_request(line: &str) -> Result<EditTaskRequest, Box<dyn std::error::Error>> {
+        let object: Map<String, Value> = serde_json::from_str(line)?;
+        match parse_edit_task_request(&object) {
+            Ok(request) => Ok(request),
+            Err(failure) => Err(failure.message.into()),
+        }
+    }
+
+    #[test]
+    fn execute_method_runs_in_the_managed_world_and_maps_its_failures(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        // A type the project does not carry is a task failure, never a
+        // crash of the worker.
+        let request = edit_task_request(
+            "{\"v\":1,\"task\":\"execute_method\",\"args\":{\"type\":\"Missing.Type\",\"method\":\"Run\",\"arguments\":[]}}",
+        )?;
+        let response = handle_edit_task(Some(&FakeEditTaskExecutor), &request);
+        assert_eq!(response["ok"], json!(false));
+        assert_eq!(response["error"]["kind"], json!("task_failed"));
+
+        // A task the managed side runs answers the managed result, and the
+        // request reaches the managed side with the pinned shape.
+        let request = edit_task_request(
+            "{\"v\":1,\"task\":\"execute_method\",\"args\":{\"type\":\"Game.Spawner\",\"method\":\"Spawn\",\"arguments\":[3]}}",
+        )?;
+        let response = handle_edit_task(Some(&FakeEditTaskExecutor), &request);
+        assert_eq!(response["ok"], json!(true));
+        assert_eq!(
+            response["result"]["request"]["kind"],
+            json!("execute_method")
+        );
+        assert_eq!(
+            response["result"]["request"]["args"]["type"],
+            json!("Game.Spawner")
+        );
+        assert_eq!(
+            response["result"]["request"]["args"]["arguments"],
+            json!([3])
+        );
+
+        // A kind the worker cannot execute never reaches the managed side.
+        let request = edit_task_request("{\"v\":1,\"task\":\"bake_nav\"}")?;
+        let response = handle_edit_task(Some(&FakeEditTaskExecutor), &request);
+        assert_eq!(response["error"]["kind"], json!("unsupported_task"));
+
+        // A session without a managed world reports the worker as
+        // unavailable instead of pretending the task ran.
+        let mut session = session(67)?;
+        let response: Value = serde_json::from_str(&handle_line(
+            &mut session,
+            "{\"cmd\":\"edit_task\",\"v\":1,\"task\":\"execute_method\",\"args\":{\"type\":\"Game.Spawner\",\"method\":\"Spawn\"}}",
+        ))?;
+        assert_eq!(response["error"]["kind"], json!("worker_unavailable"));
+        Ok(())
+    }
+
+    #[test]
+    fn edit_task_describe_advertises_the_registered_kinds() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mut session = session(71)?;
+        let describe: Value = serde_json::from_str(&handle_line(
+            &mut session,
+            "{\"cmd\":\"edit_task_describe\",\"v\":1}",
+        ))?;
+        assert_eq!(describe["ok"], json!(true));
+        assert_eq!(describe["version"], json!(EDIT_TASK_PROTOCOL_VERSION));
+        assert_eq!(describe["version"], json!(1));
+        let kinds: Vec<&str> = describe["tasks"]
+            .as_array()
+            .ok_or("the task catalog must be an array")?
+            .iter()
+            .filter_map(|task| task["kind"].as_str())
+            .collect();
+        assert_eq!(kinds, vec!["execute_method"]);
+        assert_eq!(describe["tasks"][0]["supported"], json!(true));
         Ok(())
     }
 
@@ -1458,10 +1613,10 @@ mod tests {
     fn edit_task_lines_do_not_leak_into_the_legacy_envelope() {
         // A legacy unknown command keeps its plain-string outcome; the edit_task
         // router only claims its own two command names.
-        assert_eq!(parse_edit_task_line("{\"cmd\":\"rewind\"}"), None);
-        assert_eq!(parse_edit_task_line("not json at all"), None);
+        assert_eq!(parse_edit_task_line(None, "{\"cmd\":\"rewind\"}"), None);
+        assert_eq!(parse_edit_task_line(None, "not json at all"), None);
         assert_eq!(
-            parse_edit_task_line("{\"cmd\":\"edit_task_describe\"}"),
+            parse_edit_task_line(None, "{\"cmd\":\"edit_task_describe\"}"),
             Some(
                 EditTaskFailure::new(
                     EditTaskErrorKind::InvalidRequest,

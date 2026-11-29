@@ -108,6 +108,47 @@ namespace Unitas.PlayerHost
             return (int)PlayerHostStage.Ok;
         }
 
+        /// Runs one edit task request in the live project world and writes
+        /// the JSON response into the caller buffer. The request is a
+        /// NUL-terminated UTF-8 JSON string; the response is UTF-8 JSON.
+        /// A null or undersized buffer copies nothing: the call reports
+        /// BufferTooSmall and the required byte count through written, so
+        /// the caller can size the buffer and call again.
+        [UnmanagedCallersOnly]
+        public static int UnitasPlayerEditTask(
+            IntPtr requestJson,
+            IntPtr responseBuffer,
+            int responseCapacity,
+            IntPtr written)
+        {
+            if (requestJson == IntPtr.Zero || written == IntPtr.Zero || responseCapacity <= 0)
+            {
+                return (int)PlayerHostStage.InvalidArgument;
+            }
+
+            string? request = Marshal.PtrToStringUTF8(requestJson);
+            byte[] payload;
+            try
+            {
+                payload = PlayerHostEditTask.Execute(request ?? string.Empty);
+            }
+            catch (Exception)
+            {
+                payload = PlayerHostEditTask.Failure(
+                    "task_failed",
+                    "the edit task failed inside the player worker");
+            }
+
+            Marshal.WriteInt32(written, payload.Length);
+            if (responseBuffer == IntPtr.Zero || responseCapacity < payload.Length)
+            {
+                return (int)PlayerHostStage.BufferTooSmall;
+            }
+
+            Marshal.Copy(payload, 0, responseBuffer, payload.Length);
+            return (int)PlayerHostStage.Ok;
+        }
+
         [UnmanagedCallersOnly]
         public static int UnitasPlayerCollectLogs(
             int severity,
