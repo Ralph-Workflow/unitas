@@ -38,6 +38,7 @@ namespace Unitas.Editor.Tests
                 ("PlayLiveCaptureTests", PlayAndCaptureTests.LiveWorkerCaptureReturnsImageIdMapAndResolvableObjectBounds),
                 ("LogsReadTests", LogsReadTests.Run),
                 ("PlayRuntimeDisposalTests", PlayAndCaptureTests.RuntimeDisposalStopsThePlayWorker),
+                ("EditTaskWorkerTests", EditTaskWorkerTests.Run),
                 ("RegistryTests", RegistryTests.Run),
                 ("ControlToolSeamTests", ControlToolSeamTests.ControlToolsReachTheRunningSessionThroughTheEditorHost),
                 ("ControlToolArgumentTests", ControlToolSeamTests.NumberArrayArgumentsAreValidated),

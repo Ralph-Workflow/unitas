@@ -347,25 +347,6 @@ namespace Unitas.Editor.Mcp
                     throw new McpError.ParseError("worker response must be a JSON object");
                 }
 
-                bool ok = false;
-                if (responseObject["ok"] is JsonValue okValue && okValue.TryGetValue(out bool parsedOk))
-                {
-                    ok = parsedOk;
-                }
-
-                if (!ok)
-                {
-                    string errorMessage = "unknown worker error";
-                    if (responseObject["error"] is JsonValue errorValue
-                        && errorValue.TryGetValue(out string? parsedError)
-                        && !string.IsNullOrEmpty(parsedError))
-                    {
-                        errorMessage = parsedError!;
-                    }
-
-                    throw new McpError.InvalidRequest("worker command failed: " + errorMessage);
-                }
-
                 return responseObject;
             }
         }

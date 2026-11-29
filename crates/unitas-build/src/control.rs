@@ -655,6 +655,191 @@ fn parse_tool_invoke_request(object: &Map<String, Value>) -> Result<Request, Pro
     })
 }
 
+// --- edit-task request family -----------------------------------------
+//
+// The edit_task family is the worker's protocol for editor-driven edit
+// tasks: versioned requests, capability discovery, and structured failure
+// kinds instead of free-text-only errors. It sits beside the legacy play
+// envelope (plain string errors) without touching it, exposes no MCP API,
+// and does not duplicate the editor command pipeline. A task kind the
+// worker cannot actually execute answers an unsupported_task failure and
+// never a fabricated success; later units migrate real execution onto
+// this family using the existing hosted scripting and cooked-world
+// facilities.
+
+/// Wire version of the edit_task request family. Bump on a breaking change
+/// and keep the editor's mirrored copy
+/// (EditTaskWorkerManager.ProtocolVersion) in sync.
+pub const EDIT_TASK_PROTOCOL_VERSION: u64 = 1;
+
+/// Task kinds this worker can really execute today. A kind outside this list
+/// answers unsupported_task, which keeps capability discovery honest while
+/// real execution paths land.
+const EXECUTABLE_EDIT_TASKS: &[&str] = &[];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditTaskErrorKind {
+    UnsupportedTask,
+    TaskFailed,
+    InvalidRequest,
+    WorkerUnavailable,
+}
+
+impl EditTaskErrorKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EditTaskErrorKind::UnsupportedTask => "unsupported_task",
+            EditTaskErrorKind::TaskFailed => "task_failed",
+            EditTaskErrorKind::InvalidRequest => "invalid_request",
+            EditTaskErrorKind::WorkerUnavailable => "worker_unavailable",
+        }
+    }
+}
+
+/// A structured edit_task failure: a machine-readable kind plus a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditTaskFailure {
+    pub kind: EditTaskErrorKind,
+    pub message: String,
+}
+
+impl EditTaskFailure {
+    fn new(kind: EditTaskErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+
+    fn response(&self) -> Value {
+        json!({
+            "ok": false,
+            "error": { "kind": self.kind.as_str(), "message": self.message }
+        })
+    }
+}
+
+/// A parsed edit_task execute request. The project and argument fields are
+/// validated on the wire; the handler only reports on the task kind and the
+/// project name, so only those are kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct EditTaskRequest {
+    task: String,
+    project_name: Option<String>,
+}
+
+fn invalid_edit_task(message: impl Into<String>) -> EditTaskFailure {
+    EditTaskFailure::new(EditTaskErrorKind::InvalidRequest, message)
+}
+
+fn require_edit_task_version(object: &Map<String, Value>) -> Result<(), EditTaskFailure> {
+    let version = object
+        .get("v")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| invalid_edit_task("edit_task requires a numeric protocol version 'v'"))?;
+    if version != EDIT_TASK_PROTOCOL_VERSION {
+        return Err(invalid_edit_task(format!(
+            "unsupported edit_task protocol version {version}; this worker speaks version {EDIT_TASK_PROTOCOL_VERSION}"
+        )));
+    }
+    Ok(())
+}
+
+fn parse_edit_task_request(object: &Map<String, Value>) -> Result<EditTaskRequest, EditTaskFailure> {
+    require_edit_task_version(object)?;
+    let task = object
+        .get("task")
+        .and_then(Value::as_str)
+        .filter(|task| !task.is_empty())
+        .ok_or_else(|| invalid_edit_task("edit_task requires a non-empty 'task' kind"))?
+        .to_string();
+    let project = object.get("project");
+    if let Some(value) = project {
+        if value.as_object().is_none() {
+            return Err(invalid_edit_task("edit_task 'project' must be an object"));
+        }
+    }
+    if let Some(args) = object.get("args") {
+        if args.as_object().is_none() {
+            return Err(invalid_edit_task("edit_task 'args' must be an object"));
+        }
+    }
+    let project_name = project
+        .and_then(|value| value.get("name"))
+        .map(|name| {
+            name.as_str()
+                .filter(|name| !name.is_empty())
+                .ok_or_else(|| {
+                    invalid_edit_task("edit_task 'project.name' must be a non-empty string")
+                })
+        })
+        .transpose()?
+        .map(String::from);
+    if let Some(root) = project.and_then(|value| value.get("root")) {
+        if root.as_str().is_none() {
+            return Err(invalid_edit_task("edit_task 'project.root' must be a string"));
+        }
+    }
+    Ok(EditTaskRequest {
+        task,
+        project_name,
+    })
+}
+
+fn parse_edit_task_describe_request(object: &Map<String, Value>) -> Result<(), EditTaskFailure> {
+    require_edit_task_version(object)
+}
+
+/// The capability catalog: every known kind with its honest support flag.
+fn edit_task_catalog() -> Value {
+    let tasks: Vec<Value> = EXECUTABLE_EDIT_TASKS
+        .iter()
+        .map(|kind| json!({ "kind": kind, "supported": true }))
+        .collect();
+    json!({ "ok": true, "version": EDIT_TASK_PROTOCOL_VERSION, "tasks": tasks })
+}
+
+fn handle_edit_task(request: &EditTaskRequest) -> Value {
+    if EXECUTABLE_EDIT_TASKS.contains(&request.task.as_str()) {
+        return EditTaskFailure::new(
+            EditTaskErrorKind::TaskFailed,
+            format!("edit task '{}' has no executor wired yet", request.task),
+        )
+        .response();
+    }
+    let project = match &request.project_name {
+        Some(name) => format!(" on project '{name}'"),
+        None => String::new(),
+    };
+    EditTaskFailure::new(
+        EditTaskErrorKind::UnsupportedTask,
+        format!(
+            "edit task '{}'{project} is not supported by this worker (edit_task protocol version {EDIT_TASK_PROTOCOL_VERSION})",
+            request.task
+        ),
+    )
+    .response()
+}
+
+/// Routes edit_task-family lines ahead of the legacy play protocol. Returns
+/// None for any other command so the legacy envelope and its error strings
+/// stay byte-identical.
+fn parse_edit_task_line(line: &str) -> Option<Value> {
+    let value: Value = serde_json::from_str(line).ok()?;
+    let object = value.as_object()?;
+    match object.get("cmd").and_then(Value::as_str)? {
+        "edit_task" => Some(match parse_edit_task_request(object) {
+            Ok(request) => handle_edit_task(&request),
+            Err(failure) => failure.response(),
+        }),
+        "edit_task_describe" => Some(match parse_edit_task_describe_request(object) {
+            Ok(()) => edit_task_catalog(),
+            Err(failure) => failure.response(),
+        }),
+        _ => None,
+    }
+}
+
 fn parse_input_event(value: &Value) -> Result<InjectedInput, ProtocolError> {
     let object = value.as_object().ok_or(ProtocolError::InvalidInputEvent)?;
     let kind = object
@@ -701,6 +886,9 @@ fn parse_bool(object: &Map<String, Value>, key: &str) -> Result<bool, ProtocolEr
 }
 
 pub fn handle_line(session: &mut ControlSession, line: &str) -> String {
+    if let Some(edit_task_response) = parse_edit_task_line(line) {
+        return edit_task_response.to_string();
+    }
     let outcome = match parse_request(line) {
         Ok(request) => session.dispatch(&request),
         Err(error) => Err(error),
@@ -1181,6 +1369,94 @@ mod tests {
         assert_eq!(payload["ok"], json!(false));
         assert_eq!(payload["error"], json!("unknown command"));
         Ok(())
+    }
+
+    #[test]
+    fn edit_task_family_serves_the_pinned_contract() -> Result<(), Box<dyn std::error::Error>> {
+        let mut session = session(59)?;
+        // Schema round-trip: execute request parses and answers the pinned shape.
+        let response: Value = serde_json::from_str(&handle_line(
+            &mut session,
+            "{\"cmd\":\"edit_task\",\"v\":1,\"task\":\"bake_nav\",\
+             \"project\":{\"name\":\"MarbleRush\",\"root\":\"/projects/marble\"},\
+             \"args\":{\"quality\":2}}",
+        ))?;
+        assert_eq!(response["ok"], json!(false));
+        assert_eq!(response["error"]["kind"], json!("unsupported_task"));
+        assert!(response["error"]["message"].as_str().is_some());
+
+        // Unknown-but-well-formed kinds answer unsupported_task, never fake success.
+        let object: Map<String, Value> = serde_json::from_str("{\"v\":1,\"task\":\"cook_world\"}")?;
+        let request = match parse_edit_task_request(&object) {
+            Ok(request) => request,
+            Err(failure) => return Err(failure.message.into()),
+        };
+        assert_eq!(handle_edit_task(&request)["error"]["kind"], json!("unsupported_task"));
+
+        // Capability discovery reports the protocol version and honest support flags.
+        let describe: Value = serde_json::from_str(&handle_line(
+            &mut session,
+            "{\"cmd\":\"edit_task_describe\",\"v\":1}",
+        ))?;
+        assert_eq!(describe["ok"], json!(true));
+        assert_eq!(describe["version"], json!(EDIT_TASK_PROTOCOL_VERSION));
+        assert!(describe["tasks"].as_array().is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn edit_task_rejects_wrong_versions_and_malformed_requests_with_invalid_request(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut session = session(61)?;
+        for (line, expected_kind) in [
+            ("{\"cmd\":\"edit_task\",\"v\":99,\"task\":\"x\"}", "invalid_request"),
+            ("{\"cmd\":\"edit_task\",\"task\":\"x\"}", "invalid_request"),
+            ("{\"cmd\":\"edit_task\",\"v\":1}", "invalid_request"),
+            ("{\"cmd\":\"edit_task\",\"v\":1,\"task\":\"\"}", "invalid_request"),
+            (
+                "{\"cmd\":\"edit_task\",\"v\":1,\"task\":\"x\",\"project\":\"not-an-object\"}",
+                "invalid_request",
+            ),
+            (
+                "{\"cmd\":\"edit_task\",\"v\":1,\"task\":\"x\",\"args\":[]}",
+                "invalid_request",
+            ),
+            (
+                "{\"cmd\":\"edit_task\",\"v\":1,\"task\":\"x\",\"project\":{\"name\":\"\"}}",
+                "invalid_request",
+            ),
+            (
+                "{\"cmd\":\"edit_task\",\"v\":1,\"task\":\"x\",\"project\":{\"root\":7}}",
+                "invalid_request",
+            ),
+            ("{\"cmd\":\"edit_task_describe\",\"v\":3}", "invalid_request"),
+        ] {
+            let response: Value = serde_json::from_str(&handle_line(&mut session, line))?;
+            assert_eq!(
+                response["error"]["kind"],
+                json!(expected_kind),
+                "line: {line}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn edit_task_lines_do_not_leak_into_the_legacy_envelope() {
+        // A legacy unknown command keeps its plain-string outcome; the edit_task
+        // router only claims its own two command names.
+        assert_eq!(parse_edit_task_line("{\"cmd\":\"rewind\"}"), None);
+        assert_eq!(parse_edit_task_line("not json at all"), None);
+        assert_eq!(
+            parse_edit_task_line("{\"cmd\":\"edit_task_describe\"}"),
+            Some(
+                EditTaskFailure::new(
+                    EditTaskErrorKind::InvalidRequest,
+                    "edit_task requires a numeric protocol version 'v'"
+                )
+                .response()
+            )
+        );
     }
 
     #[test]
