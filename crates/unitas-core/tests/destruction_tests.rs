@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use unitas_core::{ChangeKind, CoreError, EntityId, SceneChange, SceneGraph};
+use unitas_core::{ChangeKind, ChangeReaderId, CoreError, EntityId, SceneChange, SceneGraph};
 
 const SCALE_NODES: usize = 100_000;
 const SCALE_LOOKUPS: usize = 10_000;
@@ -129,25 +129,32 @@ fn a_destroyed_identity_is_never_reissued() -> Result<(), CoreError> {
     Ok(())
 }
 
+// The change log used to be a destructive single-consumer drain, so the first
+// consumer starved every later one; the append-only journal with registered
+// reader cursors exists because the engine needs multiple change consumers at
+// once. A runnable pre-fix test is impossible here: the old API is deleted in
+// the same change that lands the reader API, so these reader-based tests are
+// the regression coverage.
 #[test]
-fn taking_changes_reports_creation_once() {
+fn reading_changes_reports_creation_once() {
     let mut graph = SceneGraph::new();
+    let reader = graph.register_change_reader();
     let id = graph.add_entity("node");
 
-    let changes = graph.take_changes();
+    let changes = graph.read_changes(reader);
 
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].kind, ChangeKind::Created);
     assert_eq!(changes[0].entity, id);
     assert_eq!(changes[0].version, 0);
-    assert!(graph.take_changes().is_empty());
+    assert!(graph.read_changes(reader).is_empty());
 }
 
 #[test]
 fn transform_edits_record_a_change_and_advance_the_version() -> Result<(), CoreError> {
     let mut graph = SceneGraph::new();
     let id = graph.add_entity("node");
-    let _ = graph.take_changes();
+    let reader = graph.register_change_reader();
 
     assert_eq!(graph.version(id), Some(0));
     match graph.transform_mut(id) {
@@ -155,7 +162,7 @@ fn transform_edits_record_a_change_and_advance_the_version() -> Result<(), CoreE
         None => return Err(CoreError::UnknownEntity(id)),
     }
 
-    let changes = graph.take_changes();
+    let changes = graph.read_changes(reader);
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].kind, ChangeKind::TransformChanged);
     assert_eq!(changes[0].entity, id);
@@ -169,10 +176,10 @@ fn hierarchy_operations_record_reparenting() -> Result<(), CoreError> {
     let mut graph = SceneGraph::new();
     let parent = graph.add_entity("parent");
     let child = graph.add_entity("child");
-    let _ = graph.take_changes();
+    let reader = graph.register_change_reader();
 
     graph.attach(child, parent)?;
-    let changes = graph.take_changes();
+    let changes = graph.read_changes(reader);
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].kind, ChangeKind::Reparented);
     assert_eq!(changes[0].entity, child);
@@ -181,7 +188,7 @@ fn hierarchy_operations_record_reparenting() -> Result<(), CoreError> {
     assert_eq!(graph.version(parent), Some(0));
 
     graph.detach(child)?;
-    let changes = graph.take_changes();
+    let changes = graph.read_changes(reader);
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].kind, ChangeKind::Reparented);
     assert_eq!(changes[0].entity, child);
@@ -196,11 +203,11 @@ fn destroying_records_a_destroyed_change_for_the_whole_subtree() -> Result<(), C
     let root = graph.add_entity("root");
     let child = graph.add_entity("child");
     graph.attach(child, root)?;
-    let _ = graph.take_changes();
+    let reader = graph.register_change_reader();
 
     graph.mark_destroyed(root)?;
 
-    let changes = graph.take_changes();
+    let changes = graph.read_changes(reader);
     assert_eq!(changes.len(), 2);
     assert_eq!(changes[0].kind, ChangeKind::Destroyed);
     assert_eq!(changes[0].entity, root);
@@ -212,13 +219,14 @@ fn destroying_records_a_destroyed_change_for_the_whole_subtree() -> Result<(), C
 #[test]
 fn a_subsystem_can_consume_the_change_log_without_polling() -> Result<(), CoreError> {
     let mut graph = SceneGraph::new();
+    let consumer = graph.register_change_reader_from_journal_start();
     let parent = graph.add_entity("parent");
     let child = graph.add_entity("child");
     graph.attach(child, parent)?;
 
     let mut live = Vec::new();
     let mut parents = Vec::new();
-    for change in graph.take_changes() {
+    for change in graph.read_changes(consumer) {
         match change.kind {
             ChangeKind::Created => live.push(change.entity),
             ChangeKind::Destroyed => live.retain(|entity| *entity != change.entity),
@@ -235,15 +243,125 @@ fn a_subsystem_can_consume_the_change_log_without_polling() -> Result<(), CoreEr
 #[test]
 fn shifting_identities_keeps_the_change_log_consistent() {
     let mut graph = SceneGraph::new();
+    let reader = graph.register_change_reader();
     let id = graph.add_entity("node");
 
     graph.shift_entity_ids(1_000);
 
-    let changes = graph.take_changes();
+    let changes = graph.read_changes(reader);
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].entity, EntityId::new(1_000));
     assert!(graph.contains(EntityId::new(1_000)));
     assert!(!graph.contains(id));
+}
+
+#[test]
+fn two_independent_readers_each_see_the_full_ordered_sequence_exactly_once() -> Result<(), CoreError>
+{
+    let mut graph = SceneGraph::new();
+    // Registered before any mutation: an unobserved journal reclaims eagerly,
+    // so live cursors are what keep the assembly records in the journal.
+    let first = graph.register_change_reader();
+    let second = graph.register_change_reader();
+    let root = graph.add_entity("root");
+    let child = graph.add_entity("child");
+    graph.attach(child, root)?;
+
+    match graph.transform_mut(child) {
+        Some(transform) => transform.translation = [1.0, 0.0, 0.0],
+        None => return Err(CoreError::UnknownEntity(child)),
+    }
+    graph.mark_destroyed(root)?;
+
+    let expected = [
+        (ChangeKind::Created, root),
+        (ChangeKind::Created, child),
+        (ChangeKind::Reparented, child),
+        (ChangeKind::TransformChanged, child),
+        (ChangeKind::Destroyed, root),
+        (ChangeKind::Destroyed, child),
+    ];
+    for reader in [first, second] {
+        let changes = graph.read_changes(reader);
+        let observed: Vec<_> = changes.iter().map(|c| (c.kind, c.entity)).collect();
+        assert_eq!(observed, expected);
+    }
+    assert!(graph.read_changes(first).is_empty());
+    assert!(graph.read_changes(second).is_empty());
+    Ok(())
+}
+
+#[test]
+fn one_readers_poll_never_starves_another_reader() -> Result<(), CoreError> {
+    let mut graph = SceneGraph::new();
+    let first = graph.register_change_reader();
+    let second = graph.register_change_reader();
+    let node = graph.add_entity("node");
+    let other = graph.add_entity("other");
+
+    // The obsolete destructive drain returned everything to the first poll
+    // and left the second consumer empty; each cursor must see its own copy.
+    assert_eq!(graph.read_changes(first).len(), 2);
+    assert_eq!(graph.read_changes(first).len(), 0);
+    let second_view = graph.read_changes(second);
+    assert_eq!(second_view.len(), 2);
+    assert_eq!(second_view[0].entity, node);
+    assert_eq!(second_view[1].entity, other);
+    Ok(())
+}
+
+#[test]
+fn a_journal_start_reader_sees_records_a_tail_reader_misses() -> Result<(), CoreError> {
+    let mut graph = SceneGraph::new();
+    let start_reader = graph.register_change_reader_from_journal_start();
+    let assembly = graph.add_entity("assembly");
+    let tail_reader = graph.register_change_reader();
+    let later = graph.add_entity("later");
+
+    let tail_view = graph.read_changes(tail_reader);
+    assert_eq!(tail_view.len(), 1);
+    assert_eq!(tail_view[0].entity, later);
+
+    let from_start = graph.read_changes(start_reader);
+    assert_eq!(from_start.len(), 2);
+    assert_eq!(from_start[0].kind, ChangeKind::Created);
+    assert_eq!(from_start[0].entity, assembly);
+    assert_eq!(from_start[1].entity, later);
+    Ok(())
+}
+
+#[test]
+fn releasing_a_lagging_reader_lets_history_go_without_disturbing_the_rest() {
+    let mut graph = SceneGraph::new();
+    let pinned = graph.register_change_reader();
+    let follower = graph.register_change_reader();
+    let before = graph.add_entity("pinned_before_release");
+    graph.release_change_reader(pinned);
+    graph.release_change_reader(pinned); // idempotent
+
+    // Enough subsequent changes that the released reader's prefix could be
+    // reclaimed; the follower must still get its full unread ordered suffix.
+    let expected: Vec<EntityId> = (0..50).map(|_| graph.add_entity("later")).collect();
+
+    let unread = graph.read_changes(follower);
+    assert_eq!(unread.len(), expected.len() + 1);
+    assert_eq!(unread[0].entity, before);
+    let observed: Vec<EntityId> = unread[1..].iter().map(|c| c.entity).collect();
+    assert_eq!(observed, expected);
+}
+
+#[test]
+fn a_released_or_unknown_reader_reads_nothing_and_release_is_idempotent() -> Result<(), CoreError> {
+    let mut graph = SceneGraph::new();
+    let reader = graph.register_change_reader();
+    graph.add_entity("node");
+    graph.release_change_reader(reader);
+    graph.release_change_reader(reader);
+
+    assert!(graph.read_changes(reader).is_empty());
+    assert!(graph.read_changes(reader).is_empty());
+    graph.release_change_reader(reader);
+    Ok(())
 }
 
 fn build_calibration_graph() -> Result<(SceneGraph, Duration), CoreError> {
@@ -261,8 +379,12 @@ fn build_calibration_graph() -> Result<(SceneGraph, Duration), CoreError> {
     Ok((calibration, calibration_elapsed))
 }
 
-fn build_scale_graph() -> Result<(SceneGraph, Vec<EntityId>, Instant, Duration), CoreError> {
+fn build_scale_graph(
+) -> Result<(SceneGraph, Vec<EntityId>, ChangeReaderId, Instant, Duration), CoreError> {
     let mut graph = SceneGraph::new();
+    // Registered before the build so the reader pins every record the drain
+    // below must still observe; with no live reader the journal reclaims.
+    let reader = graph.register_change_reader();
     let started = Instant::now();
 
     let mut ids = Vec::with_capacity(SCALE_NODES);
@@ -274,7 +396,7 @@ fn build_scale_graph() -> Result<(SceneGraph, Vec<EntityId>, Instant, Duration),
         graph.attach(*id, root)?;
     }
     let built = started.elapsed();
-    Ok((graph, ids, started, built))
+    Ok((graph, ids, reader, started, built))
 }
 
 fn count_lookups(graph: &SceneGraph, ids: &[EntityId]) -> usize {
@@ -301,6 +423,7 @@ fn count_traversal(graph: &SceneGraph) -> (usize, usize) {
 fn destroy_sampled_nodes(
     graph: &mut SceneGraph,
     ids: &[EntityId],
+    reader: ChangeReaderId,
     started: Instant,
 ) -> Result<(usize, usize, Vec<SceneChange>, Duration), CoreError> {
     let destroyed: Vec<EntityId> = ids.iter().skip(1).step_by(1_000).copied().collect();
@@ -309,7 +432,7 @@ fn destroy_sampled_nodes(
     }
     let swept = graph.sweep_destroyed();
 
-    let changes = graph.take_changes();
+    let changes = graph.read_changes(reader);
     let elapsed = started.elapsed();
     Ok((destroyed.len(), swept.len(), changes, elapsed))
 }
@@ -339,7 +462,7 @@ fn assert_scale_budget(
 fn a_hundred_thousand_nodes_build_look_up_iterate_and_destroy_within_the_budget(
 ) -> Result<(), CoreError> {
     let (_calibration, calibration_elapsed) = build_calibration_graph()?;
-    let (mut graph, ids, started, built) = build_scale_graph()?;
+    let (mut graph, ids, reader, started, built) = build_scale_graph()?;
 
     let lookup_started = Instant::now();
     let found = count_lookups(&graph, &ids);
@@ -348,7 +471,7 @@ fn a_hundred_thousand_nodes_build_look_up_iterate_and_destroy_within_the_budget(
     let (visited, links) = count_traversal(&graph);
 
     let (destroyed_count, swept_count, changes, elapsed) =
-        destroy_sampled_nodes(&mut graph, &ids, started)?;
+        destroy_sampled_nodes(&mut graph, &ids, reader, started)?;
 
     assert_eq!(found, SCALE_LOOKUPS);
     assert_eq!(visited, SCALE_NODES);

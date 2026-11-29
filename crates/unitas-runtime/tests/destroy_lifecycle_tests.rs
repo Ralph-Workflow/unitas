@@ -52,7 +52,10 @@ fn a_tick_empties_the_scene_change_log() -> Result<(), Box<dyn Error>> {
     runtime.tick(FRAME_SECONDS)?;
 
     let changes = match runtime.scene_graph_mut() {
-        Some(graph) => graph.take_changes(),
+        Some(graph) => {
+            let reader = graph.register_change_reader_from_journal_start();
+            graph.read_changes(reader)
+        }
         None => return Err(String::from("no scene graph found").into()),
     };
     assert!(changes.is_empty());
@@ -69,7 +72,10 @@ fn the_change_log_stays_empty_across_many_ticks() -> Result<(), Box<dyn Error>> 
     }
 
     let changes = match runtime.scene_graph_mut() {
-        Some(graph) => graph.take_changes(),
+        Some(graph) => {
+            let reader = graph.register_change_reader_from_journal_start();
+            graph.read_changes(reader)
+        }
         None => return Err(String::from("no scene graph found").into()),
     };
     assert!(changes.is_empty());

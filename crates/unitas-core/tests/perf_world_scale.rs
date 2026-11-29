@@ -2,7 +2,7 @@ use std::error::Error;
 use std::time::Instant;
 
 use unitas_core::{compose_world, Transform, IDENTITY_ROTATION};
-use unitas_core::{ChangeKind, CoreError, EntityId, SceneChange, SceneGraph};
+use unitas_core::{ChangeKind, ChangeReaderId, CoreError, EntityId, SceneChange, SceneGraph};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -94,6 +94,7 @@ fn count_changes(changes: &[SceneChange]) -> (usize, usize, usize, usize) {
 
 fn assert_world_state(
     graph: &mut SceneGraph,
+    reader: ChangeReaderId,
     ids: &[EntityId],
     group: EntityId,
     changes: &[SceneChange],
@@ -117,7 +118,7 @@ fn assert_world_state(
         .any(|change| change.kind == ChangeKind::Reparented
             && change.entity == ids[CHURN_COUNT]
             && change.parent == Some(group)));
-    assert!(graph.take_changes().is_empty());
+    assert!(graph.read_changes(reader).is_empty());
 }
 
 #[test]
@@ -125,6 +126,9 @@ fn assert_world_state(
 fn perf_world_scale_holds_a_hundred_thousand_game_object_world_within_the_ceiling() -> TestResult {
     let started = Instant::now();
     let mut graph = SceneGraph::new();
+    // One reader registered before the build replaces the old drain: it pins
+    // every record through the assertion pass below.
+    let reader = graph.register_change_reader();
     let ids = build_world(&mut graph)?;
     let built = started.elapsed();
 
@@ -144,12 +148,12 @@ fn perf_world_scale_holds_a_hundred_thousand_game_object_world_within_the_ceilin
     let reparented = reparent_started.elapsed();
 
     let drain_started = Instant::now();
-    let changes = graph.take_changes();
+    let changes = graph.read_changes(reader);
     let drained = drain_started.elapsed();
     let value_ms = started.elapsed().as_secs_f64() * 1000.0;
 
     let counts = count_changes(&changes);
-    assert_world_state(&mut graph, &ids, group, &changes, counts);
+    assert_world_state(&mut graph, reader, &ids, group, &changes, counts);
 
     println!(
         "world_scale_100k world: {GAME_OBJECT_COUNT} GameObjects in {SECTOR_COUNT} sectors, \

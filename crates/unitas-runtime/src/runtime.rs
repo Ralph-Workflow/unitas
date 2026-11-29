@@ -31,8 +31,9 @@ use unitas_audio::mixer::{
 };
 use unitas_audio::{AudioSourceState, AudioWorld};
 use unitas_core::{
-    EntityId, SceneGraph, Transform, compat::URP_ADDITIONAL_CAMERA_DATA_SCRIPT_GUID,
-    multiply_rotation, normalize_rotation, rotate_vector,
+    ChangeReaderId, EntityId, SceneGraph, Transform,
+    compat::URP_ADDITIONAL_CAMERA_DATA_SCRIPT_GUID, multiply_rotation, normalize_rotation,
+    rotate_vector,
 };
 use unitas_physics::navigation::NavMesh;
 use unitas_physics::particles::ParticleSystem;
@@ -150,9 +151,35 @@ pub extern "C" fn unitas_runtime_mark_destroyed(handle: u64, entity: u64) -> i32
     0
 }
 
+/// Per-scene change readers: one journal cursor per runtime consumer, so one
+/// consumer's read never erases another consumer's change input.
+pub(crate) struct SceneChangeReaders {
+    pub(crate) terrain: ChangeReaderId,
+    pub(crate) navigation: ChangeReaderId,
+}
+
+impl SceneChangeReaders {
+    /// Both readers start at the journal start: scene graphs arrive pre-built
+    /// with assembly-time Created records already journaled, and each
+    /// consumer's first read must observe them.
+    pub(crate) fn register(graph: &mut SceneGraph) -> Self {
+        Self {
+            terrain: graph.register_change_reader_from_journal_start(),
+            navigation: graph.register_change_reader_from_journal_start(),
+        }
+    }
+
+    /// Release both cursors; idempotent, so overlapping teardown paths are safe.
+    pub(crate) fn release(&self, graph: &mut SceneGraph) {
+        graph.release_change_reader(self.terrain);
+        graph.release_change_reader(self.navigation);
+    }
+}
+
 pub struct LoadedScene {
     pub(crate) name: String,
     pub(crate) graph: SceneGraph,
+    pub(crate) change_readers: SceneChangeReaders,
     pub(crate) scripts: Vec<ScriptInstance>,
     pub(crate) bodies: Vec<EntityId>,
     pub(crate) body_offsets: Vec<(EntityId, [f32; 3])>,
@@ -679,9 +706,11 @@ impl Runtime {
             .map(|binding| EntityId::new(entity_base + binding.entity.as_u64()))
             .collect();
         let name = scene_name_from_path(path);
+        let change_readers = SceneChangeReaders::register(&mut graph);
         Ok(LoadedScene {
             name,
             graph,
+            change_readers,
             scripts,
             bodies,
             body_offsets,
@@ -865,7 +894,8 @@ impl Runtime {
             Some(index) => index,
             None => return Err(RuntimeError::SceneNotFound(name.to_string())),
         };
-        let scene = self.scenes.remove(index);
+        let mut scene = self.scenes.remove(index);
+        scene.change_readers.release(&mut scene.graph);
         self.remove_scene_render_handles(&scene);
         self.teardown_scene(&scene, &mut hook);
         for body in &scene.bodies {
@@ -1229,8 +1259,11 @@ impl Runtime {
     where
         H: FnMut(&mut Self, &mut dyn FnMut()),
     {
-        let scenes = std::mem::take(&mut self.scenes);
+        let mut scenes = std::mem::take(&mut self.scenes);
         self.active_scene = None;
+        for scene in &mut scenes {
+            scene.change_readers.release(&mut scene.graph);
+        }
         for scene in &scenes {
             self.remove_scene_render_handles(scene);
         }
@@ -1919,6 +1952,9 @@ impl Runtime {
             self.fire_teardown(disable, destroy, callbacks, &mut hook);
         }
         self.pending_play_on_awake.clear();
+        for scene in &mut self.scenes {
+            scene.change_readers.release(&mut scene.graph);
+        }
         for scene in &self.scenes {
             for (entity, _) in &scene.audio_sources {
                 self.audio.stop(*entity);
@@ -2020,7 +2056,8 @@ impl Runtime {
     fn drain_scene_changes(&mut self) {
         let mut world_changed = false;
         for scene in &mut self.scenes {
-            if !scene.graph.take_changes().is_empty() {
+            let changes = scene.graph.read_changes(scene.change_readers.terrain);
+            if !changes.is_empty() {
                 world_changed = true;
             }
         }

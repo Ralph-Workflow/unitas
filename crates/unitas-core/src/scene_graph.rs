@@ -1,7 +1,7 @@
 use std::borrow::Borrow;
 use std::collections::{HashMap, VecDeque};
 
-use crate::changes::{ChangeKind, SceneChange};
+use crate::changes::{ChangeJournal, ChangeKind, ChangeReaderId, SceneChange};
 use crate::entity::{Entity, EntityId};
 use crate::error::CoreError;
 use crate::transform::{compose_world, usable_rotation, Transform};
@@ -34,7 +34,8 @@ pub struct SceneGraph {
     next_id: u64,
     pending: Vec<usize>,
     vacant: Vec<usize>,
-    changes: Vec<SceneChange>,
+    // Append-only change journal with per-reader cursors; see ChangeJournal.
+    changes: ChangeJournal,
     world_version_counter: u64,
     // Recorded dirty work: slots whose cached world is invalid, in arrival
     // order. recompute_dirty_transforms drains this instead of scanning the
@@ -85,7 +86,7 @@ impl SceneGraph {
             next_id: 0,
             pending: Vec::new(),
             vacant: Vec::new(),
-            changes: Vec::new(),
+            changes: ChangeJournal::default(),
             world_version_counter: 0,
             dirty_record: Vec::new(),
         }
@@ -138,13 +139,15 @@ impl SceneGraph {
         self.next_id += base;
         // Slot positions survive an id shift unchanged; the record's entries
         // stay valid for live nodes and stale for already-destroyed ones,
-        // which drain-time validation still discards. Nothing to rewrite.
-        for change in &mut self.changes {
+        // which drain-time validation still discards. The journal records
+        // carry entity/parent ids, so those do need rewriting.
+        self.changes.rewrite(|mut change| {
             change.entity = EntityId::new(base + change.entity.as_u64());
             if let Some(parent) = change.parent {
                 change.parent = Some(EntityId::new(base + parent.as_u64()));
             }
-        }
+            change
+        });
     }
 
     pub fn entity(&self, id: impl Borrow<EntityId>) -> Option<&Entity> {
@@ -303,8 +306,36 @@ impl SceneGraph {
         Some(self.nodes[index].world_version)
     }
 
-    pub fn take_changes(&mut self) -> Vec<SceneChange> {
-        std::mem::take(&mut self.changes)
+    /// Registers a new change-reader cursor at the current journal tail. The
+    /// reader sees only records appended after this call.
+    ///
+    /// Release is mandatory on teardown
+    /// ([`release_change_reader`](Self::release_change_reader)): a reader that
+    /// registers but never reads and is never released pins the journal
+    /// history behind its cursor forever.
+    pub fn register_change_reader(&mut self) -> ChangeReaderId {
+        self.changes.register()
+    }
+
+    /// Registers a new change-reader cursor at the start of the retained
+    /// journal, so its first [`read_changes`](Self::read_changes) returns every
+    /// record still held — including assembly-time Created records that
+    /// predate registration. Records already reclaimed for all readers are
+    /// not resurrected. Same mandatory-release rule as
+    /// [`register_change_reader`](Self::register_change_reader).
+    pub fn register_change_reader_from_journal_start(&mut self) -> ChangeReaderId {
+        self.changes.register_from_start()
+    }
+
+    /// Drains the records at/after `reader`'s cursor in journal order and
+    /// advances the cursor past them. Unknown or released ids read nothing.
+    pub fn read_changes(&mut self, reader: ChangeReaderId) -> Vec<SceneChange> {
+        self.changes.read(reader)
+    }
+
+    /// Releases a reader cursor. Unknown ids are ignored (idempotent).
+    pub fn release_change_reader(&mut self, reader: ChangeReaderId) {
+        self.changes.release(reader);
     }
 
     pub fn attach(&mut self, child: EntityId, parent: EntityId) -> Result<(), CoreError> {
@@ -470,6 +501,7 @@ impl SceneGraph {
             version: 0,
             parent: None,
         });
+        self.changes.reclaim();
     }
 
     fn detach_from_parent(&mut self, child: EntityId) {
@@ -559,6 +591,7 @@ impl SceneGraph {
             version,
             parent,
         });
+        self.changes.reclaim();
     }
 
     fn creates_cycle(&self, child: EntityId, parent: EntityId) -> bool {

@@ -6,7 +6,9 @@ use unitas_physics::{
 
 use crate::error::RuntimeError;
 use crate::runtime::ui_components::UiComponents;
-use crate::runtime::{LoadedScene, Runtime, ScriptInstance, world_to_local_translation};
+use crate::runtime::{
+    LoadedScene, Runtime, SceneChangeReaders, ScriptInstance, world_to_local_translation,
+};
 
 impl Runtime {
     pub fn create_runtime_object(&mut self, name: &str) -> Result<EntityId, RuntimeError> {
@@ -16,9 +18,11 @@ impl Runtime {
             graph.shift_entity_ids(entity_base);
             let mut ui = UiBinding::default();
             ui.shift_entity_ids(entity_base);
+            let change_readers = SceneChangeReaders::register(&mut graph);
             self.scenes.push(LoadedScene {
                 name: String::from("runtime"),
                 graph,
+                change_readers,
                 scripts: Vec::new(),
                 bodies: Vec::new(),
                 body_offsets: Vec::new(),

@@ -1,4 +1,5 @@
 use unitas_core::EntityId;
+use unitas_physics::navigation::NavMeshBuildSettings;
 use unitas_physics::terrain::{
     DetailInstance, DetailPrototype, TerrainBody, TerrainData, TerrainError, TreeInstance,
     TreePrototype, WindZone,
@@ -473,4 +474,84 @@ fn heightfield_apply_repeats_after_a_scene_graph_change() -> TestResult {
     runtime.tick(0.0)?;
     assert_eq!(runtime.terrain().apply_count(), 2);
     Ok(())
+}
+
+#[test]
+fn a_navigation_refresh_must_not_erase_the_terrains_change_input() -> TestResult {
+    let mut runtime = load_probe_runtime("nav_no_erase")?;
+    register_probe_heightfield(&mut runtime)?;
+
+    runtime.tick(0.0)?;
+    runtime.tick(0.0)?;
+    assert_eq!(runtime.terrain().apply_count(), 1);
+
+    let probe = probe_entity(&runtime)?;
+    {
+        let graph = runtime
+            .scene_graph_mut()
+            .ok_or_else(|| String::from("no mutable scene graph"))?;
+        let transform = graph
+            .transform_mut(probe)
+            .ok_or_else(|| String::from("probe has no transform"))?;
+        transform.translation[0] += 1.0;
+    }
+    // Under the old destructive take_changes() this consumed terrain's change
+    // input and the heightfield below never re-applied.
+    runtime.refresh_navmesh_surfaces();
+    runtime.tick(0.0)?;
+    assert_eq!(
+        runtime.terrain().apply_count(),
+        1,
+        "the tick that drains the change only re-arms the apply"
+    );
+    runtime.tick(0.0)?;
+    assert_eq!(
+        runtime.terrain().apply_count(),
+        2,
+        "a navigation refresh must not erase terrain's change input"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_tick_must_not_erase_the_navmesh_refreshes_change_input() -> TestResult {
+    let mut runtime = load_probe_runtime("tick_no_erase_nav")?;
+
+    runtime
+        .navigation_mut()
+        .register_navmesh_surface(EntityId::new(30), floor_quad(), settings());
+
+    let probe = probe_entity(&runtime)?;
+    {
+        let graph = runtime
+            .scene_graph_mut()
+            .ok_or_else(|| String::from("no mutable scene graph"))?;
+        let transform = graph
+            .transform_mut(probe)
+            .ok_or_else(|| String::from("probe has no transform"))?;
+        transform.translation[0] += 1.0;
+    }
+    // The tick drains terrain's reader; the navigation reader stays untouched.
+    runtime.tick(0.0)?;
+    runtime.tick(0.0)?;
+    let rebuilt = runtime.refresh_navmesh_surfaces();
+    assert!(
+        rebuilt > 0,
+        "a tick must not erase the navigation refresh's change input"
+    );
+    Ok(())
+}
+
+fn floor_quad() -> Vec<[[f64; 3]; 3]> {
+    vec![
+        [[0.0, 0.0, 0.0], [0.0, 0.0, 4.0], [4.0, 0.0, 0.0]],
+        [[4.0, 0.0, 0.0], [0.0, 0.0, 4.0], [4.0, 0.0, 4.0]],
+    ]
+}
+
+fn settings() -> NavMeshBuildSettings {
+    NavMeshBuildSettings {
+        cell_size: 0.25,
+        ..NavMeshBuildSettings::default()
+    }
 }

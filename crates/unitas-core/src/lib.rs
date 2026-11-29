@@ -6,7 +6,7 @@ pub mod object;
 mod scene_graph;
 pub mod transform;
 
-pub use changes::{ChangeKind, SceneChange};
+pub use changes::{ChangeKind, ChangeReaderId, SceneChange};
 pub use entity::{Entity, EntityId};
 pub use error::{CoreError, SceneGraphError};
 pub use scene_graph::{BreadthFirstIter, DepthFirstIter, SceneGraph};

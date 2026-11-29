@@ -44,7 +44,10 @@ impl Runtime {
         let Some(index) = self.active_scene else {
             return 0;
         };
-        let changes = self.scenes[index].graph.take_changes();
+        let changes = {
+            let scene = &mut self.scenes[index];
+            scene.graph.read_changes(scene.change_readers.navigation)
+        };
         self.scenes[index].graph.recompute_dirty_transforms();
         if changes.is_empty() {
             return 0;
