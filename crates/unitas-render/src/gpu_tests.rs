@@ -1697,7 +1697,7 @@ fn project_to_screen(world: Vec3, size: u32) -> (u32, u32) {
 
 /// Two cubes that share a mesh and a lit state, so the transform and the
 /// colour are the only per-instance differences between them.
-fn same_key_cubes<'a>(mesh: &'a Mesh) -> [GpuInstance<'a>; 2] {
+fn same_key_cubes(mesh: &Mesh) -> [GpuInstance<'_>; 2] {
     [
         GpuInstance {
             mesh,
@@ -2199,5 +2199,46 @@ fn repeated_frames_upload_no_instance_data_and_one_change_uploads_one_object(
             "the untouched cube must keep its pixels, but ({x}, {y}) changed"
         );
     }
+    Ok(())
+}
+
+/// A frame with no opaque instance must leave the instance arena usable: the
+/// next frame that draws instances again has to upload them and draw them.
+#[test]
+fn a_frame_without_opaque_instances_keeps_the_next_frame_drawing(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(renderer) = renderer_or_skip() else {
+        return Ok(());
+    };
+    let empty: [GpuInstance<'_>; 0] = [];
+    renderer.render_offscreen_with(
+        &empty,
+        &camera(),
+        view(),
+        &light(),
+        BACKGROUND,
+        (WIDTH, HEIGHT),
+    )?;
+    let mesh = cube(1.0);
+    let instances = same_key_cubes(&mesh);
+    let frame = renderer.render_offscreen_with(
+        &instances,
+        &camera(),
+        view(),
+        &light(),
+        BACKGROUND,
+        (WIDTH, HEIGHT),
+    )?;
+    assert_eq!(
+        renderer.opaque_instance_count(),
+        2,
+        "the frame after an empty one must carry both cubes"
+    );
+    let (left_x, left_y) = project_to_screen(Vec3::new(-1.2, 0.0, 0.0), WIDTH);
+    let left = frame.get_pixel(left_x, left_y);
+    assert!(
+        left[0] > left[1] && left[0] > left[2],
+        "the left cube must render red after an empty frame, got {left:?}"
+    );
     Ok(())
 }

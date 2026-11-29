@@ -173,7 +173,9 @@ impl InstanceArena {
                 self.mirror[start..end].copy_from_slice(record);
             }
         }
-        self.mirror.truncate(records.len() * INSTANCE_RECORD_SIZE);
+        // The mirror keeps the capacity of the buffer: the queue still holds the
+        // records past the live range, so shrinking the mirror would lose the
+        // comparison for the next frame that draws them again.
         self.stale = false;
         let mut index = 0;
         while index < records.len() {

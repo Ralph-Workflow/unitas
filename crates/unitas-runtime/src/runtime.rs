@@ -456,7 +456,6 @@ pub struct Runtime {
     pub(crate) navigation: NavigationRuntimeWorld,
     pub(crate) terrain: TerrainWorld,
     pub(crate) audio: AudioWorld,
-    pub(crate) audio_diagnostic_frames: u32,
     pub(crate) animation: AnimationWorld,
     pub(crate) input: InputState,
     pub(crate) render: RenderWorld,
@@ -524,7 +523,6 @@ impl Runtime {
             navigation: NavigationRuntimeWorld::new(NavMesh::default()),
             terrain: TerrainWorld::new(),
             audio: AudioWorld::new(),
-            audio_diagnostic_frames: 0,
             animation: AnimationWorld::new(),
             animator_child_bindings: BTreeMap::new(),
             skeleton_ik_chains: BTreeMap::new(),
@@ -1549,42 +1547,6 @@ impl Runtime {
         }
     }
 
-    fn log_audio_diagnostics(&self) {
-        let mixer = self.audio.mixer();
-        let sample = mixer.sample();
-        for (entity, _) in self.scenes.iter().flat_map(|scene| scene.audio_sources.iter()) {
-            let Some(source) = self.audio.source(*entity) else {
-                continue;
-            };
-            let route = mixer.route_of(entity.as_u64()).unwrap_or("<default>");
-            let (group_pitch, group_volume) = match mixer.group_index(route) {
-                Some(index) => (
-                    mixer.effective_pitch_at(index, sample),
-                    mixer.effective_volume_at(index, sample),
-                ),
-                None => (-1.0, -1.0),
-            };
-            let clip = source.clip.and_then(|id| self.audio.clip(id));
-            println!(
-                "[audio-diag-native] entity={} state={:?} clip={:?} rate={:?} frames={:?} route={} gpitch={} gvol={} spitch={} svol={} time={} cursor={} one_shot={} listener={:?}",
-                entity.as_u64(),
-                source.state,
-                source.clip,
-                clip.map(|clip| clip.sample_rate),
-                clip.map(|clip| clip.frame_count()),
-                route,
-                group_pitch,
-                group_volume,
-                source.pitch,
-                source.volume,
-                source.time,
-                source.sample_cursor,
-                source.one_shot_active,
-                self.audio.listener().map(|listener| listener.position),
-            );
-        }
-    }
-
     fn sync_audio_listener(&mut self) {
         let Some(camera) = self.scene_camera() else {
             return;
@@ -1891,10 +1853,6 @@ impl Runtime {
                 self.sync_audio_source_positions();
                 self.sync_audio_listener();
                 self.audio.tick(delta_seconds, self.time_scale);
-                self.audio_diagnostic_frames += 1;
-                if self.audio_diagnostic_frames % 15 == 0 {
-                    self.log_audio_diagnostics();
-                }
             }
             BuiltinWork::UpdateCanvas => self.route_ui_pointer(),
             BuiltinWork::ScriptLateUpdate => {

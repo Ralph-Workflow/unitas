@@ -1857,7 +1857,8 @@ impl Renderer {
             instances.plan = plan;
         }
         self.opaque_batches.store(batch_count, Ordering::Relaxed);
-        self.opaque_instances.store(instance_count, Ordering::Relaxed);
+        self.opaque_instances
+            .store(instance_count, Ordering::Relaxed);
         let sprite_slot = items.len();
         let mut state = lock(&self.uniforms);
         let needed = items
@@ -1933,7 +1934,11 @@ impl Renderer {
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
             pass.set_vertex_buffer(1, instances.slice(..));
             pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..mesh.index_count, 0, batch.first..batch.first + batch.count);
+            pass.draw_indexed(
+                0..mesh.index_count,
+                0,
+                batch.first..batch.first + batch.count,
+            );
         }
     }
 

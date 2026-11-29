@@ -36,14 +36,6 @@ namespace Unitas.Bridge
                 return;
             }
             RuntimeInterop.unitas_runtime_audio_play(_runtimeHandle, entityId, oneShot ? 1U : 0U);
-            if (TryGetAudioSourceConfig(entityId, out AudioSourceConfig diag))
-            {
-                Debug.Log($"[audio-diag] play entity={entityId} oneShot={oneShot} volume={diag.Volume} pitch={diag.Pitch} spatial={diag.SpatialBlend} clip={diag.ClipId} state={GetAudioState(entityId)} silent={GetAudioSilenceReason(entityId)}");
-            }
-            else
-            {
-                Debug.Log($"[audio-diag] play entity={entityId} oneShot={oneShot} no-native-config");
-            }
         }
 
         public void PlayScheduled(ulong entityId, double dspTime)

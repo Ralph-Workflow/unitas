@@ -750,8 +750,7 @@ pub(super) fn create_instanced_pipelines(
         lit: "fs_lit_instanced",
         unlit: "fs_unlit_instanced",
     };
-    let (lit, unlit) =
-        build_instanced_color_set(device, layout, shader, &entry_points, &targets);
+    let (lit, unlit) = build_instanced_color_set(device, layout, shader, &entry_points, &targets);
     InstancedPipelines::Scene { lit, unlit }
 }
 
@@ -768,8 +767,7 @@ pub(super) fn create_instanced_capture_pipelines(
         lit: "fs_capture_lit_instanced",
         unlit: "fs_capture_unlit_instanced",
     };
-    let (lit, unlit) =
-        build_instanced_color_set(device, layout, shader, &entry_points, &targets);
+    let (lit, unlit) = build_instanced_color_set(device, layout, shader, &entry_points, &targets);
     InstancedPipelines::Capture { lit, unlit }
 }
 
