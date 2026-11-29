@@ -36,6 +36,14 @@ namespace Unitas.Bridge
                 return;
             }
             RuntimeInterop.unitas_runtime_audio_play(_runtimeHandle, entityId, oneShot ? 1U : 0U);
+            if (TryGetAudioSourceConfig(entityId, out AudioSourceConfig diag))
+            {
+                Debug.Log($"[audio-diag] play entity={entityId} oneShot={oneShot} volume={diag.Volume} pitch={diag.Pitch} spatial={diag.SpatialBlend} clip={diag.ClipId} state={GetAudioState(entityId)} silent={GetAudioSilenceReason(entityId)}");
+            }
+            else
+            {
+                Debug.Log($"[audio-diag] play entity={entityId} oneShot={oneShot} no-native-config");
+            }
         }
 
         public void PlayScheduled(ulong entityId, double dspTime)
@@ -932,7 +940,7 @@ namespace Unitas.Bridge
             audioSource.ApplyNativeConfig(nativeEntity, audioConfig, loadedClip);
             if (loadedClip != null && loadedClip.NativeClipId != 0UL)
             {
-                Debug.Log($"[scene-audio] source={owner.name} clip={loadedClip.name} binding={binding} native_clip_id={loadedClip.NativeClipId} samples={loadedClip.samples} channels={loadedClip.channels} sample_rate={loadedClip.frequency}");
+                Debug.Log($"[scene-audio] source={owner.name} entity={nativeEntity} clip={loadedClip.name} binding={binding} native_clip_id={loadedClip.NativeClipId} samples={loadedClip.samples} channels={loadedClip.channels} sample_rate={loadedClip.frequency}");
             }
             ApplySceneAudioMixerGroup(audioSource, owner, parsed, hasParsed);
         }

@@ -1,7 +1,8 @@
 use super::*;
 use crate::camera::look_at;
+use crate::capture::CaptureInstance;
 use crate::mesh::cube;
-use crate::model::BlendMode;
+use crate::model::{BlendMode, Material};
 use crate::render_graph::RenderTargetKind;
 
 const WIDTH: u32 = 128;
@@ -1680,5 +1681,523 @@ fn renderer_legacy_frames_upload_only_dirty_object_ranges() -> Result<(), Box<dy
     renderer.render_offscreen_with(&moved, &camera(), view(), &light(), BACKGROUND, (64, 64))?;
     assert_eq!(renderer.object_upload_count() - baseline, 1);
     assert_eq!(renderer.object_upload_slot_count() - baseline_slots, 1);
+    Ok(())
+}
+
+/// Screen position of a world point for the offscreen camera these tests use:
+/// it sits at z = -5, looks towards +z and has a 60 degree vertical field of
+/// view, so the visible half width at depth `d` is `d * tan(30 degrees)`.
+fn project_to_screen(world: Vec3, size: u32) -> (u32, u32) {
+    let depth = 5.0 + world.z;
+    let half_extent = depth * (30.0f32).to_radians().tan();
+    let x = (world.x / half_extent * 0.5 + 0.5) * size as f32;
+    let y = (0.5 - world.y / half_extent * 0.5) * size as f32;
+    (x.round() as u32, y.round() as u32)
+}
+
+/// Two cubes that share a mesh and a lit state, so the transform and the
+/// colour are the only per-instance differences between them.
+fn same_key_cubes<'a>(mesh: &'a Mesh) -> [GpuInstance<'a>; 2] {
+    [
+        GpuInstance {
+            mesh,
+            model: model(Vec3::new(-1.2, 0.0, 0.0), 1.0),
+            color: [1.0, 0.0, 0.0],
+            lit: true,
+        },
+        GpuInstance {
+            mesh,
+            model: model(Vec3::new(1.2, 0.0, 0.0), 1.0),
+            color: [0.0, 1.0, 0.0],
+            lit: true,
+        },
+    ]
+}
+
+/// Pixels whose colour differs between two frames.
+fn changed_pixels(without: &Image, with: &Image) -> Vec<(u32, u32)> {
+    let mut changed = Vec::new();
+    for y in 0..without.height {
+        for x in 0..without.width {
+            if without.get_pixel(x, y) != with.get_pixel(x, y) {
+                changed.push((x, y));
+            }
+        }
+    }
+    changed
+}
+
+#[test]
+fn opaque_objects_sharing_a_key_render_as_one_instanced_batch(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(renderer) = renderer_or_skip() else {
+        return Ok(());
+    };
+    let mesh = cube(1.0);
+    let instances = same_key_cubes(&mesh);
+    let frame = renderer.render_offscreen_with(
+        &instances,
+        &camera(),
+        view(),
+        &light(),
+        BACKGROUND,
+        (WIDTH, HEIGHT),
+    )?;
+    assert_eq!(
+        renderer.opaque_batch_count(),
+        1,
+        "two cubes that share a mesh and a lit state must submit one opaque batch"
+    );
+    assert_eq!(
+        renderer.opaque_instance_count(),
+        2,
+        "the single opaque batch must carry both cubes"
+    );
+    let (left_x, left_y) = project_to_screen(Vec3::new(-1.2, 0.0, 0.0), WIDTH);
+    let (right_x, right_y) = project_to_screen(Vec3::new(1.2, 0.0, 0.0), WIDTH);
+    let left = frame.get_pixel(left_x, left_y);
+    let right = frame.get_pixel(right_x, right_y);
+    assert!(
+        left[0] > left[1] && left[0] > left[2],
+        "the left cube must render red, got {left:?}"
+    );
+    assert!(
+        right[1] > right[0] && right[1] > right[2],
+        "the right cube must render green, got {right:?}"
+    );
+    assert_ne!(
+        left, right,
+        "the two cubes of one batch must keep their own colour"
+    );
+    Ok(())
+}
+
+#[test]
+fn instanced_objects_capture_distinct_object_ids() -> Result<(), Box<dyn std::error::Error>> {
+    let Some(renderer) = renderer_or_skip() else {
+        return Ok(());
+    };
+    let mesh = cube(1.0);
+    let instances = [
+        CaptureInstance {
+            name: "left",
+            mesh: &mesh,
+            model: model(Vec3::new(-1.2, 0.0, 0.0), 1.0),
+            color: [1.0, 0.0, 0.0],
+            lit: true,
+        },
+        CaptureInstance {
+            name: "right",
+            mesh: &mesh,
+            model: model(Vec3::new(1.2, 0.0, 0.0), 1.0),
+            color: [0.0, 1.0, 0.0],
+            lit: true,
+        },
+    ];
+    let frame = renderer.render_offscreen_with_ids(
+        &instances,
+        &camera(),
+        view(),
+        &light(),
+        BACKGROUND,
+        (WIDTH, HEIGHT),
+    )?;
+    let (left_x, left_y) = project_to_screen(Vec3::new(-1.2, 0.0, 0.0), WIDTH);
+    let (right_x, right_y) = project_to_screen(Vec3::new(1.2, 0.0, 0.0), WIDTH);
+    let left_id = frame.id_map[(left_y as usize) * (WIDTH as usize) + left_x as usize];
+    let right_id = frame.id_map[(right_y as usize) * (WIDTH as usize) + right_x as usize];
+    assert_ne!(
+        left_id, right_id,
+        "the two cubes of one batch must capture distinct object ids"
+    );
+    assert!(
+        left_id != 0 && right_id != 0,
+        "both cubes must capture an object id, got {left_id} and {right_id}"
+    );
+    let mut ids: Vec<u32> = frame.id_map.iter().copied().filter(|id| *id != 0).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(
+        ids.len(),
+        2,
+        "the capture target must hold one id per instance, got {ids:?}"
+    );
+    assert_eq!(left_id, 1, "the left cube must capture the first object id");
+    assert_eq!(
+        right_id, 2,
+        "the right cube must capture the second object id"
+    );
+    Ok(())
+}
+
+#[test]
+fn opaque_batches_split_on_lit_state_and_material_binding() -> Result<(), Box<dyn std::error::Error>>
+{
+    let mesh = cube(1.0);
+    {
+        let Some(renderer) = renderer_or_skip() else {
+            return Ok(());
+        };
+        let instances = same_key_cubes(&mesh);
+        renderer.render_offscreen_with(
+            &instances,
+            &camera(),
+            view(),
+            &light(),
+            BACKGROUND,
+            (WIDTH, HEIGHT),
+        )?;
+        assert_eq!(
+            renderer.opaque_batch_count(),
+            1,
+            "two cubes with the same mesh and lit state must share one batch"
+        );
+        assert_eq!(
+            renderer.opaque_instance_count(),
+            2,
+            "the shared batch must carry both cubes"
+        );
+    }
+    {
+        let Some(renderer) = renderer_or_skip() else {
+            return Ok(());
+        };
+        let instances = [
+            GpuInstance {
+                mesh: &mesh,
+                model: model(Vec3::new(-1.2, 0.0, 0.0), 1.0),
+                color: [1.0, 0.0, 0.0],
+                lit: true,
+            },
+            GpuInstance {
+                mesh: &mesh,
+                model: model(Vec3::new(1.2, 0.0, 0.0), 1.0),
+                color: [0.0, 1.0, 0.0],
+                lit: false,
+            },
+        ];
+        renderer.render_offscreen_with(
+            &instances,
+            &camera(),
+            view(),
+            &light(),
+            BACKGROUND,
+            (WIDTH, HEIGHT),
+        )?;
+        assert_eq!(
+            renderer.opaque_batch_count(),
+            2,
+            "a lit cube and an unlit cube must not share a batch"
+        );
+        assert_eq!(
+            renderer.opaque_instance_count(),
+            2,
+            "the two cubes must still reach the opaque pass"
+        );
+    }
+    {
+        let Some(renderer) = renderer_or_skip() else {
+            return Ok(());
+        };
+        let matte = Material::plain();
+        let smooth = Material {
+            smoothness: 0.75,
+            ..Material::plain()
+        };
+        let instances = [
+            GpuMaterialInstance {
+                mesh: &mesh,
+                attributes: None,
+                model: model(Vec3::new(-1.2, 0.0, 0.0), 1.0),
+                color: [1.0, 0.0, 0.0],
+                material: &matte,
+            },
+            GpuMaterialInstance {
+                mesh: &mesh,
+                attributes: None,
+                model: model(Vec3::new(1.2, 0.0, 0.0), 1.0),
+                color: [0.0, 1.0, 0.0],
+                material: &smooth,
+            },
+        ];
+        renderer.render_offscreen_materials(
+            &instances,
+            &camera(),
+            view(),
+            &light(),
+            BACKGROUND,
+            (WIDTH, HEIGHT),
+        )?;
+        assert_eq!(
+            renderer.opaque_batch_count(),
+            2,
+            "cubes with different material bindings must not share a batch"
+        );
+        assert_eq!(
+            renderer.opaque_instance_count(),
+            2,
+            "the two cubes must still reach the opaque pass"
+        );
+    }
+    {
+        let Some(renderer) = renderer_or_skip() else {
+            return Ok(());
+        };
+        let matte = Material::plain();
+        let instances = [
+            GpuMaterialInstance {
+                mesh: &mesh,
+                attributes: None,
+                model: model(Vec3::new(-1.2, 0.0, 0.0), 1.0),
+                color: [1.0, 0.0, 0.0],
+                material: &matte,
+            },
+            GpuMaterialInstance {
+                mesh: &mesh,
+                attributes: None,
+                model: model(Vec3::new(1.2, 0.0, 0.0), 1.0),
+                color: [0.0, 1.0, 0.0],
+                material: &matte,
+            },
+        ];
+        renderer.render_offscreen_materials(
+            &instances,
+            &camera(),
+            view(),
+            &light(),
+            BACKGROUND,
+            (WIDTH, HEIGHT),
+        )?;
+        assert_eq!(
+            renderer.opaque_batch_count(),
+            1,
+            "cubes with the same mesh and material binding must share one batch"
+        );
+        assert_eq!(
+            renderer.opaque_instance_count(),
+            2,
+            "the shared batch must carry both cubes"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn blended_and_shadow_casting_objects_keep_their_render_paths(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(renderer) = renderer_or_skip() else {
+        return Ok(());
+    };
+    let mesh = cube(1.0);
+    let matte = Material::plain();
+    let blended = Material {
+        alpha: 0.5,
+        blend: BlendMode::Blend,
+        ..Material::plain()
+    };
+    let instances = [
+        GpuMaterialInstance {
+            mesh: &mesh,
+            attributes: None,
+            model: model(Vec3::new(-1.2, 0.0, 0.0), 1.0),
+            color: [0.0, 0.0, 1.0],
+            material: &matte,
+        },
+        GpuMaterialInstance {
+            mesh: &mesh,
+            attributes: None,
+            model: model(Vec3::new(1.2, 0.0, 0.0), 1.0),
+            color: [0.0, 0.0, 1.0],
+            material: &matte,
+        },
+        GpuMaterialInstance {
+            mesh: &mesh,
+            attributes: None,
+            model: model(Vec3::new(-1.2, 0.0, -1.0), 1.0),
+            color: [1.0, 0.0, 0.0],
+            material: &blended,
+        },
+    ];
+    let ambient_only = DirectionalLight {
+        direction: Vec3::new(0.4, 0.7, 0.6),
+        color: [1.0, 1.0, 1.0],
+        intensity: 0.0,
+    };
+    let frame = renderer.render_offscreen_materials(
+        &instances,
+        &camera(),
+        view(),
+        &ambient_only,
+        BACKGROUND,
+        (WIDTH, HEIGHT),
+    )?;
+    assert_eq!(
+        renderer.opaque_batch_count(),
+        1,
+        "the blended cube must not join an opaque batch"
+    );
+    assert_eq!(
+        renderer.opaque_instance_count(),
+        2,
+        "only the two opaque cubes belong to the opaque pass"
+    );
+    let (blend_x, blend_y) = project_to_screen(Vec3::new(-1.2, 0.0, -1.0), WIDTH);
+    let blended_pixel = frame.get_pixel(blend_x, blend_y);
+    assert!(
+        (i32::from(blended_pixel[0]) - 128).abs() <= 2
+            && blended_pixel[1] == 0
+            && (i32::from(blended_pixel[2]) - 128).abs() <= 2,
+        "expected the blended cube over the opaque one near [128, 0, 128], got {blended_pixel:?}"
+    );
+
+    let shadow_instances = [
+        GpuInstance {
+            mesh: &mesh,
+            model: model(Vec3::new(0.0, 0.0, 0.0), 4.0),
+            color: [1.0, 1.0, 1.0],
+            lit: true,
+        },
+        GpuInstance {
+            mesh: &mesh,
+            model: model(Vec3::new(0.0, 3.0, 0.0), 1.5),
+            color: [1.0, 1.0, 1.0],
+            lit: true,
+        },
+    ];
+    renderer.set_shadow_settings(ShadowSettings::disabled());
+    let without_shadows = renderer.render_offscreen_with(
+        &shadow_instances,
+        &camera(),
+        shadow_camera_view(),
+        &shadow_sun(),
+        [0.0, 0.0, 0.0],
+        (64, 64),
+    )?;
+    renderer.set_shadow_settings(ShadowSettings {
+        enabled: true,
+        soft: true,
+        resolution_index: 2,
+        distance: 20.0,
+    });
+    let with_shadows = renderer.render_offscreen_with(
+        &shadow_instances,
+        &camera(),
+        shadow_camera_view(),
+        &shadow_sun(),
+        [0.0, 0.0, 0.0],
+        (64, 64),
+    )?;
+    assert!(
+        renderer.shadow_map_size() > 0,
+        "the shadow map must exist while shadows are enabled"
+    );
+    let unshadowed_ground = without_shadows.get_pixel(32, 32);
+    let shadowed_ground = with_shadows.get_pixel(32, 32);
+    assert!(
+        shadowed_ground[0] < unshadowed_ground[0],
+        "expected the shadowed pixel {shadowed_ground:?} darker than the unshadowed {unshadowed_ground:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn repeated_frames_upload_no_instance_data_and_one_change_uploads_one_object(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(renderer) = renderer_or_skip() else {
+        return Ok(());
+    };
+    let mesh = cube(1.0);
+    let instances = same_key_cubes(&mesh);
+    let first = renderer.render_offscreen_with(
+        &instances,
+        &camera(),
+        view(),
+        &light(),
+        BACKGROUND,
+        (WIDTH, HEIGHT),
+    )?;
+    let batches = renderer.opaque_batch_count();
+    let batched_instances = renderer.opaque_instance_count();
+    let uploads = renderer.object_upload_count();
+    let uploaded_slots = renderer.object_upload_slot_count();
+    let mesh_uploads = renderer.mesh_upload_count();
+    let second = renderer.render_offscreen_with(
+        &instances,
+        &camera(),
+        view(),
+        &light(),
+        BACKGROUND,
+        (WIDTH, HEIGHT),
+    )?;
+    assert_eq!(
+        renderer.object_upload_count(),
+        uploads,
+        "an unchanged frame must not upload object data again"
+    );
+    assert_eq!(
+        renderer.object_upload_slot_count(),
+        uploaded_slots,
+        "an unchanged frame must not upload object slots again"
+    );
+    assert_eq!(
+        renderer.mesh_upload_count(),
+        mesh_uploads,
+        "an unchanged frame must not upload the mesh again"
+    );
+    assert_eq!(
+        renderer.opaque_batch_count(),
+        batches,
+        "an unchanged frame must keep the same opaque batching"
+    );
+    assert_eq!(
+        renderer.opaque_instance_count(),
+        batched_instances,
+        "an unchanged frame must keep the same instance count"
+    );
+    assert!(
+        changed_pixels(&first, &second).is_empty(),
+        "an unchanged frame must render the same image"
+    );
+
+    let mut moved = instances.to_vec();
+    moved[0].model = model(Vec3::new(-0.6, 0.0, 0.0), 1.0);
+    let uploads = renderer.object_upload_count();
+    let uploaded_slots = renderer.object_upload_slot_count();
+    let third = renderer.render_offscreen_with(
+        &moved,
+        &camera(),
+        view(),
+        &light(),
+        BACKGROUND,
+        (WIDTH, HEIGHT),
+    )?;
+    assert_eq!(
+        renderer.object_upload_count() - uploads,
+        1,
+        "one changed object must upload one object range"
+    );
+    assert_eq!(
+        renderer.object_upload_slot_count() - uploaded_slots,
+        1,
+        "one changed object must upload only that object's slot, not the whole batch"
+    );
+    assert_eq!(
+        renderer.opaque_batch_count(),
+        batches,
+        "one changed object must keep the same opaque batching"
+    );
+    assert_eq!(
+        renderer.opaque_instance_count(),
+        batched_instances,
+        "one changed object must keep the same instance count"
+    );
+    let changed = changed_pixels(&second, &third);
+    assert!(!changed.is_empty(), "moving one cube must change the frame");
+    for (x, y) in changed {
+        assert!(
+            x < WIDTH / 2,
+            "the untouched cube must keep its pixels, but ({x}, {y}) changed"
+        );
+    }
     Ok(())
 }

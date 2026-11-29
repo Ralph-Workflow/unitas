@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::camera::Camera;
@@ -22,11 +22,13 @@ use crate::shadow::{light_view_projection, shadow_map_size, ShadowSettings};
 use crate::sprite::{sprite_quad, texture_runs, Sprite};
 
 use gpu_pipelines::{
-    build_shadow_pipeline, create_capture_pipelines, create_default_material_bind,
+    build_instanced_shadow_pipeline, create_capture_pipelines, create_default_material_bind,
     create_global_layout, create_instance_layout, create_material_layout, create_material_sampler,
     create_pipelines, create_scene_pipeline_layout, create_scene_shader, create_shadow_layout,
     create_shadow_pipeline_layout, create_shadow_resources, create_shadow_sampler,
+    InstancedPipelines,
 };
+use mesh_instancing::{plan_opaque_batches, InstanceArena, MaterialId, OpaqueBatch};
 use retained::{object_constants, RetainedSlots, SlotRange, SLOT_FLOATS};
 pub use retained::{RetainedObjectUpdate, RetainedUploadStats};
 
@@ -38,6 +40,8 @@ mod gpu_pipelines;
 mod gpu_shader;
 #[path = "gpu_surface.rs"]
 mod gpu_surface;
+#[path = "mesh_instancing.rs"]
+mod mesh_instancing;
 #[path = "post.rs"]
 pub mod post;
 #[path = "retained.rs"]
@@ -253,6 +257,7 @@ struct Pipelines {
     lit_blend: wgpu::RenderPipeline,
     unlit_blend: wgpu::RenderPipeline,
     sprite: wgpu::RenderPipeline,
+    instanced: InstancedPipelines,
 }
 
 struct UniformState {
@@ -306,6 +311,12 @@ struct SceneLightingState {
     ambient: [f32; 3],
 }
 
+/// The instance buffer and the opaque batches of the frame being drawn.
+struct InstanceState {
+    arena: InstanceArena,
+    plan: Vec<OpaqueBatch>,
+}
+
 pub struct Renderer {
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
@@ -338,6 +349,9 @@ pub struct Renderer {
     v_sync_count: AtomicU32,
     object_uploads: AtomicU32,
     object_upload_slots: AtomicU32,
+    opaque_batches: AtomicU32,
+    opaque_instances: AtomicU32,
+    instances: Mutex<InstanceState>,
     post: Mutex<post::PostState>,
 }
 
@@ -526,7 +540,8 @@ impl Renderer {
             OFFSCREEN_FORMAT,
             ID_FORMAT,
         );
-        let shadow_pipeline = build_shadow_pipeline(device, &shadow_pipeline_layout, &shader);
+        let shadow_pipeline =
+            build_instanced_shadow_pipeline(device, &shadow_pipeline_layout, &shader);
         let shadow_sampler = create_shadow_sampler(device);
         SceneResources {
             shader,
@@ -606,6 +621,10 @@ impl Renderer {
             1,
             RetainedSlots::new(1),
         );
+        let instances = InstanceState {
+            arena: InstanceArena::new(&device),
+            plan: Vec::new(),
+        };
         let post = post::PostState::new(&device);
         let text = Self::create_text_state();
         Ok(Renderer {
@@ -640,6 +659,9 @@ impl Renderer {
             v_sync_count: AtomicU32::new(1),
             object_uploads: AtomicU32::new(0),
             object_upload_slots: AtomicU32::new(0),
+            opaque_batches: AtomicU32::new(0),
+            opaque_instances: AtomicU32::new(0),
+            instances: Mutex::new(instances),
             post: Mutex::new(post),
         })
     }
@@ -729,6 +751,16 @@ impl Renderer {
 
     pub fn object_upload_slot_count(&self) -> u32 {
         self.object_upload_slots.load(Ordering::Relaxed)
+    }
+
+    /// Instanced opaque batches submitted in the most recent rendered frame.
+    pub fn opaque_batch_count(&self) -> u32 {
+        self.opaque_batches.load(Ordering::Relaxed)
+    }
+
+    /// Instances drawn by those opaque batches in the most recent rendered frame.
+    pub fn opaque_instance_count(&self) -> u32 {
+        self.opaque_instances.load(Ordering::Relaxed)
     }
 
     fn prepare_shadow_map(&self, pixel_size: u32) -> bool {
@@ -1426,6 +1458,7 @@ impl Renderer {
         });
         self.queue.write_buffer(&index_buffer, 0, index_bytes);
         Ok(MeshBuffers {
+            id: next_mesh_id(),
             vertices: vertex_buffer,
             indices: index_buffer,
             index_count: mesh.indices.len() as u32,
@@ -1590,9 +1623,14 @@ impl Renderer {
             let material_bind = item
                 .material
                 .map(|material| self.cached_material_bind_group(material));
+            let material_id = match item.material {
+                Some(material) => MaterialId::Key(material_key(material)),
+                None => MaterialId::Default,
+            };
             prepared.push(PreparedDraw {
                 mesh,
                 material_bind,
+                material_id,
                 visible: true,
                 slot: item.slot,
             });
@@ -1677,6 +1715,7 @@ impl Renderer {
         });
         self.queue.write_buffer(&index_buffer, 0, index_bytes);
         Ok(MeshBuffers {
+            id: next_mesh_id(),
             vertices: vertex_buffer,
             indices: index_buffer,
             index_count: indices.len() as u32,
@@ -1809,6 +1848,16 @@ impl Renderer {
                 &frustum,
             );
         }
+        let (plan, records) = plan_opaque_batches(items, &prepared);
+        let batch_count = plan.len() as u32;
+        let instance_count: u32 = plan.iter().map(|batch| batch.count).sum();
+        {
+            let mut instances = lock(&self.instances);
+            instances.arena.update(&self.device, &self.queue, &records);
+            instances.plan = plan;
+        }
+        self.opaque_batches.store(batch_count, Ordering::Relaxed);
+        self.opaque_instances.store(instance_count, Ordering::Relaxed);
         let sprite_slot = items.len();
         let mut state = lock(&self.uniforms);
         let needed = items
@@ -1845,11 +1894,17 @@ impl Renderer {
     fn encode_shadow_pass(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        items: &[DrawItem<'_>],
+        _items: &[DrawItem<'_>],
         prepared: &[PreparedDraw],
     ) {
-        let shadow = lock(&self.shadow);
+        // The uniform state is taken before the shadow state so every pass
+        // locks the two in the same order.
         let state = lock(&self.uniforms);
+        let shadow = lock(&self.shadow);
+        let (plan, instances) = {
+            let instances = lock(&self.instances);
+            (instances.plan.clone(), instances.arena.buffer().clone())
+        };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("shadow"),
             color_attachments: &[],
@@ -1867,19 +1922,88 @@ impl Renderer {
         });
         pass.set_pipeline(&self.shadow_pipeline);
         pass.set_bind_group(0, &state.global_bind_group, &[]);
-        for index in opaque_order(items) {
-            let mesh = match &prepared[index].mesh {
-                Some(mesh) => mesh,
-                None => continue,
+        pass.set_bind_group(1, &state.instance_bind_group, &[0]);
+        for batch in &plan {
+            let Some(member) = batch.members.first() else {
+                continue;
             };
+            let Some(mesh) = &prepared[*member].mesh else {
+                continue;
+            };
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_vertex_buffer(1, instances.slice(..));
+            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..mesh.index_count, 0, batch.first..batch.first + batch.count);
+        }
+    }
+
+    /// Draws the opaque batches with the instanced pipelines.
+    ///
+    /// One batch is one instanced draw over the instances of every member, and
+    /// the culled members are skipped without breaking the batch apart.
+    fn draw_opaque_batches(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        pipelines: &Pipelines,
+        prepared: &[PreparedDraw],
+        state: &UniformState,
+    ) {
+        let (plan, instances) = {
+            let instances = lock(&self.instances);
+            (instances.plan.clone(), instances.arena.buffer().clone())
+        };
+        for batch in &plan {
+            let Some(member) = batch.members.first() else {
+                continue;
+            };
+            let Some(mesh) = &prepared[*member].mesh else {
+                continue;
+            };
+            let pipeline = match (&pipelines.instanced, batch.key.lit) {
+                (InstancedPipelines::Scene { lit, .. }, true) => lit,
+                (InstancedPipelines::Scene { unlit, .. }, false) => unlit,
+                (InstancedPipelines::Capture { lit, .. }, true) => lit,
+                (InstancedPipelines::Capture { unlit, .. }, false) => unlit,
+            };
+            pass.set_pipeline(pipeline);
+            let material_bind = prepared[*member]
+                .material_bind
+                .as_ref()
+                .unwrap_or(&self.material_bind);
+            pass.set_bind_group(2, material_bind, &[]);
+            // The instanced pipelines keep the shared four-group layout, so the
+            // per-object group stays bound even though the instance record
+            // carries the transform and colour now.
             pass.set_bind_group(
                 1,
                 &state.instance_bind_group,
-                &[object_slot_byte_offset(prepared[index].slot) as u32],
+                &[object_slot_byte_offset(prepared[*member].slot) as u32],
             );
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_vertex_buffer(1, instances.slice(..));
             pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+            let mut run: Option<u32> = None;
+            for (position, member) in batch.members.iter().enumerate() {
+                match (prepared[*member].visible, run) {
+                    (true, None) => run = Some(position as u32),
+                    (false, Some(first)) => {
+                        pass.draw_indexed(
+                            0..mesh.index_count,
+                            0,
+                            (batch.first + first)..(batch.first + position as u32),
+                        );
+                        run = None;
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(first) = run {
+                pass.draw_indexed(
+                    0..mesh.index_count,
+                    0,
+                    (batch.first + first)..(batch.first + batch.count),
+                );
+            }
         }
     }
 
@@ -1895,6 +2019,10 @@ impl Renderer {
         let shadow = lock(&self.shadow);
         pass.set_bind_group(0, &state.global_bind_group, &[]);
         pass.set_bind_group(3, &shadow.bind_group, &[]);
+        if indices.iter().all(|index| items[*index].alpha >= 1.0) {
+            self.draw_opaque_batches(pass, pipelines, prepared, &state);
+            return;
+        }
         for &index in indices {
             let item = &items[index];
             let mesh = match &prepared[index].mesh {
@@ -2008,10 +2136,17 @@ impl Renderer {
 
 #[derive(Clone)]
 struct MeshBuffers {
+    id: u64,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
     bounds: Option<Aabb>,
+}
+
+/// Identity of one uploaded mesh, used to batch equal meshes together.
+fn next_mesh_id() -> u64 {
+    static MESH_ID: AtomicU64 = AtomicU64::new(1);
+    MESH_ID.fetch_add(1, Ordering::Relaxed)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -2045,6 +2180,7 @@ struct MaterialKey {
 struct PreparedDraw {
     mesh: Option<MeshBuffers>,
     material_bind: Option<wgpu::BindGroup>,
+    material_id: MaterialId,
     visible: bool,
     slot: usize,
 }

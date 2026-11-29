@@ -53,7 +53,7 @@ struct Lights2D {
 @group(3) @binding(1) var shadow_sampler: sampler_comparison;
 
 struct InstancedInputs {
-    @location(9) @interpolate(flat) object_id: u32,
+    @location(15) @interpolate(flat) object_id: u32,
 };
 
 struct VertexOut {
@@ -107,11 +107,10 @@ fn vs_shadow_instanced(
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) tangent: vec3<f32>,
-    @location(4) model0: vec4<f32>,
-    @location(5) model1: vec4<f32>,
-    @location(6) model2: vec4<f32>,
-    @location(7) model3: vec4<f32>,
-    inst_inputs: InstancedInputs,
+    @location(10) model0: vec4<f32>,
+    @location(11) model1: vec4<f32>,
+    @location(12) model2: vec4<f32>,
+    @location(13) model3: vec4<f32>,
 ) -> @builtin(position) vec4<f32> {
     let _unused = normal.x + uv.x + tangent.x;
     let model = mat4x4<f32>(model0, model1, model2, model3);
@@ -125,11 +124,11 @@ fn vs_main_instanced(
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) tangent: vec3<f32>,
-    @location(4) model0: vec4<f32>,
-    @location(5) model1: vec4<f32>,
-    @location(6) model2: vec4<f32>,
-    @location(7) model3: vec4<f32>,
-    @location(8) instance_color: vec4<f32>,
+    @location(10) model0: vec4<f32>,
+    @location(11) model1: vec4<f32>,
+    @location(12) model2: vec4<f32>,
+    @location(13) model3: vec4<f32>,
+    @location(14) instance_color: vec4<f32>,
     inst_inputs: InstancedInputs,
 ) -> VertexOut {
     var out: VertexOut;
@@ -466,32 +465,32 @@ pub(super) const MESH_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 6] = [
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x4,
         offset: 0,
-        shader_location: 4,
+        shader_location: 10,
     },
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x4,
         offset: 16,
-        shader_location: 5,
+        shader_location: 11,
     },
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x4,
         offset: 32,
-        shader_location: 6,
+        shader_location: 12,
     },
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x4,
         offset: 48,
-        shader_location: 7,
+        shader_location: 13,
     },
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x4,
         offset: 64,
-        shader_location: 8,
+        shader_location: 14,
     },
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Uint32,
         offset: 80,
-        shader_location: 9,
+        shader_location: 15,
     },
 ];
 
@@ -501,3 +500,84 @@ pub(super) const MESH_INSTANCE_LAYOUT: wgpu::VertexBufferLayout<'static> =
         step_mode: wgpu::VertexStepMode::Instance,
         attributes: &MESH_INSTANCE_ATTRIBUTES,
     };
+
+#[cfg(test)]
+mod tests {
+    use super::{ATTRIBUTES, MESH_INSTANCE_ATTRIBUTES, MESH_INSTANCE_LAYOUT, SHADER_SOURCE};
+
+    fn section<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
+        let from = source.find(start).map_or(0, |index| index);
+        let rest = &source[from..];
+        let to = rest.find(end).map_or(rest.len(), |index| index);
+        &rest[..to]
+    }
+
+    #[test]
+    fn instance_attributes_keep_their_record_layout() {
+        let locations: Vec<u32> = MESH_INSTANCE_ATTRIBUTES
+            .iter()
+            .map(|attribute| attribute.shader_location)
+            .collect();
+        let offsets: Vec<u64> = MESH_INSTANCE_ATTRIBUTES
+            .iter()
+            .map(|attribute| attribute.offset)
+            .collect();
+        assert_eq!(locations, vec![10, 11, 12, 13, 14, 15]);
+        assert_eq!(offsets, vec![0, 16, 32, 48, 64, 80]);
+        assert_eq!(MESH_INSTANCE_LAYOUT.array_stride, 96);
+        assert_eq!(
+            MESH_INSTANCE_LAYOUT.step_mode,
+            wgpu::VertexStepMode::Instance
+        );
+    }
+
+    #[test]
+    fn instance_locations_do_not_overlap_vertex_locations() {
+        let vertex: Vec<u32> = ATTRIBUTES
+            .iter()
+            .map(|attribute| attribute.shader_location)
+            .collect();
+        let instance: Vec<u32> = MESH_INSTANCE_ATTRIBUTES
+            .iter()
+            .map(|attribute| attribute.shader_location)
+            .collect();
+        assert!(
+            !instance.iter().any(|location| vertex.contains(location)),
+            "instance locations {instance:?} overlap vertex locations {vertex:?}"
+        );
+    }
+
+    #[test]
+    fn wgsl_reads_the_instance_locations() {
+        let shadow = section(
+            SHADER_SOURCE,
+            "fn vs_shadow_instanced(",
+            "fn vs_main_instanced(",
+        );
+        assert!(shadow.contains("@location(10) model0: vec4<f32>"));
+        assert!(shadow.contains("@location(11) model1: vec4<f32>"));
+        assert!(shadow.contains("@location(12) model2: vec4<f32>"));
+        assert!(shadow.contains("@location(13) model3: vec4<f32>"));
+        assert!(!shadow.contains("@location(15)"));
+        assert!(!shadow.contains("InstancedInputs"));
+
+        let main = section(
+            SHADER_SOURCE,
+            "fn vs_main_instanced(",
+            "fn shadow_visibility(",
+        );
+        assert!(main.contains("@location(10) model0: vec4<f32>"));
+        assert!(main.contains("@location(11) model1: vec4<f32>"));
+        assert!(main.contains("@location(12) model2: vec4<f32>"));
+        assert!(main.contains("@location(13) model3: vec4<f32>"));
+        assert!(main.contains("@location(14) instance_color: vec4<f32>"));
+        assert!(main.contains("inst_inputs: InstancedInputs,"));
+
+        let inputs = section(
+            SHADER_SOURCE,
+            "struct InstancedInputs {",
+            "struct VertexOut {",
+        );
+        assert!(inputs.contains("@location(15) @interpolate(flat) object_id: u32"));
+    }
+}
