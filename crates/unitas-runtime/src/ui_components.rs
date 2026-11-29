@@ -157,6 +157,12 @@ impl UiComponents {
             None => false,
         }
     }
+    /// Overrides the enabled state the scene author gave the element's
+    /// object: the seam managed `GameObject.SetActive` pushes through.
+    pub fn set_element_enabled(&mut self, entity: EntityId, enabled: bool) -> bool {
+        self.canvas.set_element_enabled(entity, enabled);
+        true
+    }
     pub fn set_style(&mut self, entity: EntityId, font_size: f32, color: [f32; 4]) -> bool {
         match self.texts.get_mut(&entity) {
             Some(state) => {

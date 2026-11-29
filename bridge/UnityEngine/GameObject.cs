@@ -351,6 +351,8 @@ namespace UnityEngine
                 StopCoroutinesInSubtree();
             }
 
+            PushActiveToNative();
+
             if (wasEffective == isEffective)
             {
                 return;
@@ -377,6 +379,18 @@ namespace UnityEngine
                     behaviour.OnEnable();
                 }
             }
+        }
+
+        /// Mirrors the toggle to the native canvas: a disabled element stops
+        /// answering hit tests and its subtree hides with it.
+        internal void PushActiveToNative()
+        {
+            if (_nativeEntityId == 0 || !IsRuntimeObject)
+            {
+                return;
+            }
+
+            UnityEngine.UI.Ui.Provider?.SetActiveEnabled(_nativeEntityId, activeSelf);
         }
 
         public readonly struct ComponentOperationResult

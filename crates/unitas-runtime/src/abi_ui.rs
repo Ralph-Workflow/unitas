@@ -45,6 +45,35 @@ pub extern "C" fn unitas_runtime_ui_text_set(
 }
 
 ffi_export! {
+// Pushes a managed `GameObject.SetActive` result: a disabled element hides
+// its whole subtree, an enabled one restores it.
+pub extern "C" fn unitas_runtime_ui_element_enabled_set(
+    handle: u64,
+    object_id: u64,
+    enabled: u32,
+) -> i32 {
+    if object_id == 0 {
+        return -2;
+    }
+    match with_runtime_state(handle, |state| {
+        if state
+            .runtime
+            .set_ui_element_enabled(object_id, enabled != 0)
+        {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("no ui object for that id");
+            -4
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
 pub extern "C" fn unitas_runtime_ui_text_style(
     handle: u64,
     object_id: u64,

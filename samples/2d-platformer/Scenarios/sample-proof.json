@@ -14,7 +14,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "movement_smoke",
@@ -25,7 +28,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "one_way_platform",
@@ -36,7 +42,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "rootway_render",
@@ -49,7 +58,10 @@
       "references": [
         "References/rootway_render.bmp"
       ],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "pause_snapshot",
@@ -60,7 +72,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "editor_animator_smoke",
@@ -68,7 +83,10 @@
       "arguments": [],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
     },
     {
       "id": "editor_movement_smoke",
@@ -76,7 +94,10 @@
       "arguments": [],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
     },
     {
       "id": "editor_one_way_platform",
@@ -84,7 +105,10 @@
       "arguments": [],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
     },
     {
       "id": "editor_pause_snapshot",
@@ -92,7 +116,10 @@
       "arguments": [],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
     },
     {
       "id": "editor_sim_queries",
@@ -100,7 +127,10 @@
       "arguments": [],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
     }
   ]
 }

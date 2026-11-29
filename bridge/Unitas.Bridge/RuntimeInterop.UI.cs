@@ -39,6 +39,9 @@ namespace Unitas.Bridge
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_pointer_over")]
         public static extern int unitas_runtime_ui_pointer_over(ulong runtime);
 
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_element_enabled_set")]
+        public static extern int unitas_runtime_ui_element_enabled_set(ulong runtime, ulong objectId, uint enabled);
+
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_poll_clicks")]
         public static extern int unitas_runtime_ui_poll_clicks(ulong runtime, ulong clicksPointer, ulong capacity);
 
@@ -68,6 +71,19 @@ namespace Unitas.Bridge
         internal RuntimeUiProvider(ulong runtimeHandle)
         {
             _runtimeHandle = runtimeHandle;
+        }
+
+        public int SetActiveEnabled(ulong objectId, bool enabled)
+        {
+            if (objectId == 0)
+            {
+                return 0;
+            }
+
+            return RuntimeInterop.unitas_runtime_ui_element_enabled_set(
+                _runtimeHandle,
+                objectId,
+                enabled ? 1U : 0U);
         }
 
         public int SetText(ulong objectId, string text)

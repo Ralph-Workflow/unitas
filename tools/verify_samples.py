@@ -10,40 +10,19 @@ import sys
 import tempfile
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from tools import sample_manifest
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SAMPLE_ROOT = REPO_ROOT / "samples" / "marble-rush"
-SCENARIO_DIR = SAMPLE_ROOT / "Scenarios"
+SAMPLES_DIR = REPO_ROOT / "samples"
 EDITOR_CLI = (
     REPO_ROOT / "editor" / "Unitas.Editor" / "bin" / "Release" / "net8.0" / "Unitas.Editor.dll"
-)
-EDITOR_SCENARIOS = (
-    "collect_all.json",
-    "retry_clean.json",
-    "scene_edit_restore.json",
-    "play_mode_edit_restore.json",
-    "gold_window.json",
-    "gold_collect.json",
-    "combo_multiplier.json",
-    "dash_cooldown.json",
-    "pause_holds_simulation.json",
-    "slowmo_finish.json",
-    "restart_recovery.scenario.json",
-    "combo_timing_sweep.json",
-    "pointer_ui.scenario.json",
-    "../../2d-platformer/Scenarios/animator_smoke.json",
-    "../../2d-platformer/Scenarios/movement_smoke.json",
-    "../../2d-platformer/Scenarios/one_way_platform.json",
-    "../../2d-platformer/Scenarios/pause_snapshot.json",
-    "audio_mixer_pause.json",
-    "physics_queries.scenario.json",
-    "../../2d-platformer/Scenarios/sim_queries.scenario.json",
-    "../../roll-a-ball-urp/Scenarios/s1_open_and_inspect.scenario.json",
 )
 SCRIPTING_PROJECT = REPO_ROOT / "bridge" / "Unitas.Scripting"
 RUNTIME_LIBRARY = REPO_ROOT / "target" / "debug" / "libunitas_runtime.dylib"
@@ -56,130 +35,149 @@ CONTROL_STDIO_CHUNK_FRAMES = 30
 CONTROL_STDIO_MAX_FRAMES = 300
 CONTROL_STDIO_STOP_TIMEOUT_SECONDS = 5.0
 CONTROL_STATE_FIELDS = ("frames", "script_host")
-GAME_SCORE_PATTERN = re.compile(r"Pickup collected score (\d+)")
 
 
 class PackagedProofError(Exception):
     pass
 
 
-SCENARIOS: tuple[tuple[str, str, tuple[str, ...], bool], ...] = (
-    ("bumper_restitution", "bumper_restitution.json", ("--repeat", "2"), False),
-    ("ccd_containment", "ccd_containment.json", ("--repeat", "2"), False),
-    ("collision_edge", "collision_edge.json", ("--repeat", "2"), False),
-    ("trigger_without_rigidbody", "trigger_without_rigidbody.json", ("--repeat", "2"), False),
-    ("collision_payload", "collision_payload.json", ("--repeat", "2"), False),
-    (
-        "mesh_and_compound_colliders",
-        "mesh_and_compound_colliders.json",
-        ("--repeat", "2"),
-        False,
-    ),
-    ("collect_all", "collect_all.json", ("--repeat", "2"), False),
-    ("collect_chime", "collect_chime.json", ("--repeat", "2"), False),
-    ("music_loop", "music_loop.json", ("--repeat", "2"), False),
-    (
-        "spatial_audio_physics_lab",
-        "spatial_audio_physics_lab.json",
-        ("--repeat", "2"),
-        False,
-    ),
-    (
-        "scene_audio_clip_binding",
-        "scene_audio_clip_binding.json",
-        ("--repeat", "2"),
-        False,
-    ),
-    ("pause_holds_simulation", "pause_holds_simulation.json", ("--repeat", "2"), False),
-    ("pause_resume", "pause_resume.json", ("--repeat", "2"), False),
-    ("slowmo_finish", "slowmo_finish.json", ("--repeat", "2"), False),
-    ("destroy_semantics", "destroy_semantics.json", ("--repeat", "2"), False),
-    ("retry_clean", "retry_clean.json", ("--repeat", "2"), False),
-    ("restart_recovery", "restart_recovery.scenario.json", ("--repeat", "2"), False),
-    ("combo_multiplier", "combo_multiplier.json", ("--repeat", "2"), False),
-    ("combo_timing_sweep", "combo_timing_sweep.json", ("--repeat", "2"), False),
-    ("gold_window", "gold_window.json", ("--repeat", "2"), False),
-    ("gold_collect", "gold_collect.json", ("--repeat", "2"), False),
-    ("dash_cooldown", "dash_cooldown.json", ("--repeat", "2"), False),
-    ("gamepad_drive", "gamepad_drive.scenario.json", ("--repeat", "2"), False),
-    (
-        "frame_independence",
-        "frame_independence.json",
-        ("--frame-rates", "30,60,144,240", "--repeat", "2"),
-        False,
-    ),
-    ("pointer_ui", "pointer_ui.scenario.json", ("--repeat", "2"), False),
-    ("persist_write", "persist_write.json", (), True),
-    ("persist_read", "persist_read.json", (), True),
-    ("persist_state_write", "persist_state_write.json", (), True),
-    ("persist_state_read", "persist_state_read.json", (), True),
-    ("reduced_motion", "reduced_motion.json", ("--repeat", "2"), True),
-    ("settings_rows", "settings_rows.json", ("--repeat", "2"), True),
-    ("camera_shake", "camera_shake.json", ("--repeat", "2"), True),
-    ("ghost_replay", "ghost_replay.scenario.json", ("--repeat", "2"), True),
-    ("s1_open_and_inspect", "s1_open_and_inspect.scenario.json", ("--repeat", "2"), False),
-    ("s8_title_checkpoint", "s8_title_checkpoint.scenario.json", (), False),
-    ("s8_arena_countdown", "s8_arena_countdown.scenario.json", (), False),
-    ("s8_arena2_countdown", "s8_arena2_countdown.scenario.json", (), False),
-    ("s8_arena3_countdown", "s8_arena3_countdown.scenario.json", (), False),
-    ("s8_arena_x5_checkpoint", "s8_arena_x5_checkpoint.scenario.json", (), False),
-    ("s8_results_gold_checkpoint", "s8_results_gold_checkpoint.scenario.json", (), False),
-    ("s8_quality_sweep", "s8_quality_sweep.scenario.json", (), False),
-    ("arenas_2_3", "arenas_2_3.json", ("--repeat", "2"), False),
-    ("boost_pad", "boost_pad.json", ("--repeat", "2"), False),
-    ("arena_sweeper", "arena_sweeper.json", ("--repeat", "2"), False),
-    ("nested_prefab", "nested_prefab.json", ("--repeat", "2"), False),
-    ("speed_trail", "speed_trail.json", ("--repeat", "2"), False),
-    ("attract_ghost", "attract_ghost.json", ("--repeat", "2"), False),
-    (
-        "animator_smoke",
-        "../../2d-platformer/Scenarios/animator_smoke.json",
-        ("--repeat", "2"),
-        False,
-    ),
-    (
-        "movement_smoke",
-        "../../2d-platformer/Scenarios/movement_smoke.json",
-        ("--repeat", "2"),
-        False,
-    ),
-    (
-        "one_way_platform",
-        "../../2d-platformer/Scenarios/one_way_platform.json",
-        ("--repeat", "2"),
-        False,
-    ),
-    (
-        "rootway_render",
-        "../../2d-platformer/Scenarios/rootway_render.json",
-        ("--repeat", "2"),
-        False,
-    ),
-    (
-        "pause_snapshot",
-        "../../2d-platformer/Scenarios/pause_snapshot.json",
-        ("--repeat", "2"),
-        False,
-    ),
-    (
-        "audio_mixer_pause",
-        "audio_mixer_pause.json",
-        ("--repeat", "2"),
-        False,
-    ),
-    (
-        "urp_s1_open_and_inspect",
-        "../../roll-a-ball-urp/Scenarios/s1_open_and_inspect.scenario.json",
-        ("--repeat", "2"),
-        False,
-    ),
-    (
-        "urp_s8_quality_sweep",
-        "../../roll-a-ball-urp/Scenarios/s8_quality_sweep.scenario.json",
-        (),
-        False,
-    ),
-)
+@dataclass(frozen=True)
+class ScenarioRecord:
+    project: str
+    entry_id: str
+    sample_root: Path
+    scenario_path: Path
+    arguments: tuple[str, ...]
+    persistence: str | None
+
+
+def record_key(record: ScenarioRecord) -> str:
+    return f"{record.project}:{record.entry_id}"
+
+
+def load_lane_manifests() -> list[sample_manifest.SampleManifest] | None:
+    try:
+        return sample_manifest.load_manifests(REPO_ROOT)
+    except sample_manifest.ManifestError as error:
+        emit(f"sample proof manifests are invalid: {error}")
+        return None
+
+
+def project_dir_of(manifest: sample_manifest.SampleManifest, repo_root: Path) -> Path:
+    return (repo_root / manifest.path).parent.parent
+
+
+def scripted_records(
+    manifests: list[sample_manifest.SampleManifest], repo_root: Path
+) -> list[ScenarioRecord]:
+    records: list[ScenarioRecord] = []
+    for manifest in manifests:
+        sample_root = project_dir_of(manifest, repo_root)
+        records.extend(
+            ScenarioRecord(
+                project=manifest.project,
+                entry_id=entry.id,
+                sample_root=sample_root,
+                scenario_path=(sample_root / entry.scenario).resolve(),
+                arguments=entry.arguments,
+                persistence=entry.persistence,
+            )
+            for entry in sample_manifest.entries_for_front_end(manifest, "scripted")
+        )
+    return records
+
+
+def scenario_environments(
+    records: list[ScenarioRecord],
+    env: dict[str, str],
+    shared_persist_dir: Path,
+) -> dict[str, dict[str, str]]:
+    isolated_dirs = {
+        record_key(record): Path(tempfile.mkdtemp(prefix="prefs-", dir=shared_persist_dir.parent))
+        for record in records
+        if record.persistence == "isolated"
+    }
+    environments: dict[str, dict[str, str]] = {}
+    for record in records:
+        scenario_env = env
+        if record.persistence == "shared":
+            scenario_env = dict(env)
+            scenario_env["UNITAS_PERSISTENT_DATA_PATH"] = str(shared_persist_dir)
+        elif record.persistence == "isolated":
+            scenario_env = dict(env)
+            scenario_env["UNITAS_PERSISTENT_DATA_PATH"] = str(isolated_dirs[record_key(record)])
+        environments[record_key(record)] = scenario_env
+    return environments
+
+
+def editor_lane_steps(
+    manifests: list[sample_manifest.SampleManifest], repo_root: Path
+) -> list[tuple[str, list[str], float, Path | None, Path]]:
+    steps: list[tuple[str, list[str], float, Path | None, Path]] = []
+    for manifest in manifests:
+        project_dir = project_dir_of(manifest, repo_root)
+        for entry in sample_manifest.entries_for_front_end(manifest, "headless_editor"):
+            scenario_path = (project_dir / entry.scenario).resolve()
+            steps.append(
+                (
+                    f"editor-scenario-{manifest.project}:{entry.id}",
+                    [
+                        "dotnet",
+                        str(EDITOR_CLI),
+                        "-batchmode",
+                        "-nographics",
+                        "-quit",
+                        "-runScenario",
+                        str(scenario_path),
+                    ],
+                    RUN_BUDGET_SECONDS,
+                    None,
+                    project_dir,
+                )
+            )
+    return steps
+
+
+def coverage_lines(manifests: list[sample_manifest.SampleManifest]) -> list[str]:
+    lines: list[str] = []
+    for manifest in manifests:
+        for front_end in sorted(sample_manifest.FRONT_ENDS):
+            state = sample_manifest.coverage_state(manifest, front_end)
+            if front_end == "packaged_replay" and state == "disabled":
+                lines.append(f"coverage {manifest.project} {front_end}: not_configured")
+            elif state == "configured":
+                enabled = len(sample_manifest.entries_for_front_end(manifest, front_end))
+                disabled = sum(
+                    1
+                    for entry in manifest.entries
+                    if not entry.enabled and front_end in entry.front_ends
+                )
+                lines.append(
+                    f"coverage {manifest.project} {front_end}: {enabled} enabled, "
+                    f"{disabled} disabled"
+                )
+            else:
+                lines.append(f"coverage {manifest.project} {front_end}: {state}")
+    return lines
+
+
+def summary_lines(results: list[tuple[str, int]]) -> list[str]:
+    return [f"{name}: {'passed' if rc == 0 else f'FAILED (exit {rc})'}" for name, rc in results]
+
+
+def packaged_contracts(
+    manifests: list[sample_manifest.SampleManifest],
+) -> list[tuple[str, sample_manifest.ScenarioEntry]]:
+    return [
+        (manifest.project, entry)
+        for manifest in manifests
+        for entry in sample_manifest.entries_for_front_end(manifest, "packaged_replay")
+    ]
+
+
+def compile_assertions(assertions: Sequence[str]) -> tuple[re.Pattern[str], ...]:
+    return tuple(re.compile(assertion) for assertion in assertions)
+
 
 LANE_METADATA: tuple[tuple[str, str], ...] = (
     ("owner", "editor and engine proof"),
@@ -187,8 +185,8 @@ LANE_METADATA: tuple[tuple[str, str], ...] = (
     ("lane", "make verify-samples"),
     (
         "evidence",
-        "per-scenario report JSONs, the packaged-player build report and replay "
-        "verdict, and lane exit status",
+        "manifest coverage lines, per-scenario report JSONs, the packaged-player "
+        "build report and replay verdict, and lane exit status",
     ),
     ("review", "when a second sample game gains real scripts"),
 )
@@ -206,27 +204,6 @@ def metadata_text() -> str:
 def help_text() -> str:
     usage = "usage: verify_samples.py [--help] [--metadata]"
     return f"{usage}\nlane metadata:\n{metadata_text()}"
-
-
-def editor_scenario_steps() -> list[tuple[str, list[str], float, Path | None, Path]]:
-    return [
-        (
-            f"editor-scenario-{Path(scenario).stem}",
-            [
-                "dotnet",
-                str(EDITOR_CLI),
-                "-batchmode",
-                "-nographics",
-                "-quit",
-                "-runScenario",
-                str((SCENARIO_DIR / scenario).resolve()),
-            ],
-            RUN_BUDGET_SECONDS,
-            None,
-            REPO_ROOT,
-        )
-        for scenario in EDITOR_SCENARIOS
-    ]
 
 
 def run_step(
@@ -353,15 +330,13 @@ def check_report(report_path: Path, captured_path: Path | None = None) -> int:
 
 
 def run_scenario(
-    name: str,
-    scenario_file: str,
-    extra_args: tuple[str, ...],
+    record: ScenarioRecord,
     env: dict[str, str],
+    report_dir: Path = REPORT_DIR,
 ) -> int:
-    scenario_path = (SCENARIO_DIR / scenario_file).resolve()
-    sample_root = scenario_path.parent.parent
-    cwd = scenario_working_directory(scenario_path, sample_root)
-    report_path = REPORT_DIR / f"{name}_report.json"
+    scenario_path = record.scenario_path
+    cwd = scenario_working_directory(scenario_path, record.sample_root)
+    report_path = report_dir / f"{record_key(record)}_report.json"
     command = [
         "dotnet",
         "run",
@@ -372,17 +347,17 @@ def run_scenario(
         "--no-build",
         "--",
         "scenario",
-        str(sample_root),
+        str(record.sample_root),
         str(scenario_path),
-        *extra_args,
+        *record.arguments,
     ]
     rc = run_step(
-        (f"scenario-{name}", command, RUN_BUDGET_SECONDS, report_path, cwd),
+        (f"scenario-{record_key(record)}", command, RUN_BUDGET_SECONDS, report_path, cwd),
         env,
     )
     if rc != 0:
         return rc
-    captured_path = report_path if "--frame-rates" in extra_args else None
+    captured_path = report_path if "--frame-rates" in record.arguments else None
     status = check_report(report_path, captured_path)
     if status != 0:
         return status
@@ -516,15 +491,19 @@ def control_state(payload: dict[str, object]) -> int:
     return frames
 
 
-def game_score(lines: Sequence[str]) -> int | None:
+def game_score(lines: Sequence[str], patterns: Sequence[re.Pattern[str]]) -> int | None:
     score: int | None = None
     for line in lines:
-        match = GAME_SCORE_PATTERN.search(line)
-        if match is None:
-            continue
-        value = int(match.group(1))
-        if score is None or value > score:
-            score = value
+        for pattern in patterns:
+            match = pattern.search(line)
+            if match is None:
+                continue
+            try:
+                value = int(match.group(1))
+            except (IndexError, ValueError):
+                continue
+            if score is None or value > score:
+                score = value
     return score
 
 
@@ -533,6 +512,7 @@ def drive_packaged_replay(
     responses: queue.Queue[str | None],
     deadline: float,
     errors: list[str],
+    patterns: Sequence[re.Pattern[str]],
 ) -> int:
     control_request(process, responses, deadline, {"cmd": "play"})
     control_state(control_request(process, responses, deadline, {"cmd": "state"}))
@@ -557,17 +537,26 @@ def drive_packaged_replay(
             {"cmd": "step", "frames": CONTROL_STDIO_CHUNK_FRAMES},
         )
         frames += CONTROL_STDIO_CHUNK_FRAMES
-        score = game_score(errors)
+        score = game_score(errors, patterns)
         if score is not None:
             return score
     message = (
-        f"replayed input for {frames} frames but the packaged player logged no collected pickup"
+        f"replayed input for {frames} frames but the packaged player logged no "
+        "contract assertion match"
     )
     raise PackagedProofError(message)
 
 
-def packaged_player_replay(executable: Path, env: dict[str, str]) -> int:
+def packaged_player_replay(
+    executable: Path,
+    env: dict[str, str],
+    contract: sample_manifest.PackagedProofContract | None,
+) -> int:
     name = "packaged-player-replay"
+    if contract is None or not contract.assertions:
+        emit(f"step {name}: the manifest declares no packaged assertion for this contract")
+        return 1
+    patterns = compile_assertions(contract.assertions)
     emit(f"step {name}: {executable} --control-stdio")
     started = time.monotonic()
     deadline = started + RUN_BUDGET_SECONDS
@@ -593,14 +582,14 @@ def packaged_player_replay(executable: Path, env: dict[str, str]) -> int:
         daemon=True,
     ).start()
     try:
-        score = drive_packaged_replay(process, responses, deadline, errors)
+        score = drive_packaged_replay(process, responses, deadline, errors, patterns)
     except PackagedProofError as error:
         emit(f"step {name}: {error}")
         stop_control_process(process)
         return 1
     stop_control_process(process)
     elapsed = time.monotonic() - started
-    emit(f"step {name}: collected a pickup (score={score}) in {elapsed:.1f}s")
+    emit(f"step {name}: contract assertion matched (score={score}) in {elapsed:.1f}s")
     return 0
 
 
@@ -745,8 +734,22 @@ def check_packaged_report(log_path: Path) -> Path:
     return launch_artifacts[LAUNCHED_PACKAGE_TARGET]
 
 
-def packaged_player_proof(env: dict[str, str]) -> int:
+def packaged_player_proof(
+    env: dict[str, str],
+    contracts: list[tuple[str, sample_manifest.ScenarioEntry]],
+) -> int:
     name = "packaged-player-proof"
+    if len(contracts) != 1:
+        emit(
+            f"step {name}: the manifests declare {len(contracts)} packaged replay contracts; "
+            "the packaged player seam packages one sample, so exactly one is required"
+        )
+        return 1
+    _project, entry = contracts[0]
+    entry_contract = entry.packaged
+    if entry_contract is None:
+        emit(f"step {name}: the packaged contract entry carries no assertion")
+        return 1
     rc = run_step(
         (
             "package-sample",
@@ -764,7 +767,7 @@ def packaged_player_proof(env: dict[str, str]) -> int:
         executable = check_packaged_report(REPORT_DIR / "package-sample.log")
     except PackagedProofError:
         return 1
-    if packaged_player_replay(executable, env) != 0:
+    if packaged_player_replay(executable, env, entry_contract) != 0:
         return 1
     emit(f"step {name}: passed")
     return 0
@@ -775,6 +778,13 @@ def run_lane() -> int:
     env = dict(os.environ)
     env["UNITAS_RUNTIME_LIBRARY"] = str(RUNTIME_LIBRARY)
     env.pop("UNITAS_PERSISTENT_DATA_PATH", None)
+
+    manifests = load_lane_manifests()
+    if manifests is None:
+        return 1
+    for line in coverage_lines(manifests):
+        emit(line)
+    contracts = packaged_contracts(manifests)
 
     build_steps: list[tuple[str, list[str], float, Path | None, Path]] = [
         (
@@ -806,34 +816,26 @@ def run_lane() -> int:
             return 1
 
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
-    persist_dir = Path(tempfile.mkdtemp(prefix="prefs-", dir=REPO_ROOT / "target" / "samples-lane"))
-    persist_env = dict(env)
-    persist_env["UNITAS_PERSISTENT_DATA_PATH"] = str(persist_dir)
-    own_persist_scenarios = frozenset({"ghost_replay", "settings_rows", "camera_shake"})
+    persist_dir = Path(tempfile.mkdtemp(prefix="prefs-", dir=REPORT_DIR))
+    records = scripted_records(manifests, REPO_ROOT)
+    environments = scenario_environments(records, env, persist_dir)
 
     results: list[tuple[str, int]] = []
-    for name, scenario_file, extra_args, needs_persist in SCENARIOS:
-        if not needs_persist:
-            scenario_env = env
-        elif name in own_persist_scenarios:
-            scenario_env = dict(env)
-            scenario_env["UNITAS_PERSISTENT_DATA_PATH"] = str(
-                Path(tempfile.mkdtemp(prefix="prefs-", dir=REPO_ROOT / "target" / "samples-lane"))
-            )
-        else:
-            scenario_env = persist_env
-        rc = run_scenario(name, scenario_file, extra_args, scenario_env)
-        results.append((name, rc))
-    results.extend((step[0], run_step(step, env)) for step in editor_scenario_steps())
+    for record in records:
+        rc = run_scenario(record, environments[record_key(record)])
+        results.append((record_key(record), rc))
+    results.extend(
+        (step[0], run_step(step, env)) for step in editor_lane_steps(manifests, REPO_ROOT)
+    )
     results.append(("native-scripted-launch", native_scripted_launch(env)))
-    results.append(("packaged-player-proof", packaged_player_proof(env)))
+    results.append(("packaged-player-proof", packaged_player_proof(env, contracts)))
 
     emit("scenario summary:")
-    for name, rc in results:
-        emit(f"  {name}: {'passed' if rc == 0 else f'FAILED (exit {rc})'}")
+    for line in summary_lines(results):
+        emit(f"  {line}")
     failed = [name for name, rc in results if rc != 0]
     if failed:
-        emit(f"verify-samples failed: {len(failed)} scenario(s) failed: {', '.join(failed)}")
+        emit(f"verify-samples failed: {len(failed)} step(s) failed: {', '.join(failed)}")
         return 1
     emit("verify-samples passed")
     return 0

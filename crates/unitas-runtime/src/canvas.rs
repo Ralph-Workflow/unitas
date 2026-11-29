@@ -1399,7 +1399,7 @@ impl CanvasState {
         screen_size: [f32; 2],
         point: (f32, f32),
     ) -> bool {
-        if !self.group_blocks_raycasts(entity) {
+        if !self.group_blocks_raycasts(entity) || !self.is_hierarchy_visible(entity) {
             return false;
         }
         let Some((rect, _)) = self.element_rect(entity, screen_size) else {

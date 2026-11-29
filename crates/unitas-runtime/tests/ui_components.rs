@@ -11,8 +11,8 @@ use unitas_runtime::{
     unitas_runtime_input_pointer_move, unitas_runtime_load_scene, unitas_runtime_new,
     unitas_runtime_path_buffer, unitas_runtime_render_buffer, unitas_runtime_render_camera_create,
     unitas_runtime_render_frame, unitas_runtime_tick, unitas_runtime_ui_canvas_group_set,
-    unitas_runtime_ui_canvas_scaler_set, unitas_runtime_ui_pointer_over,
-    unitas_runtime_ui_poll_clicks, unitas_runtime_ui_rect_mask_set,
+    unitas_runtime_ui_canvas_scaler_set, unitas_runtime_ui_element_enabled_set,
+    unitas_runtime_ui_pointer_over, unitas_runtime_ui_poll_clicks, unitas_runtime_ui_rect_mask_set,
     unitas_runtime_ui_screen_dpi_set, unitas_runtime_ui_slider_create,
     unitas_runtime_ui_slider_get_value, unitas_runtime_ui_slider_set_value,
     unitas_runtime_ui_slider_take_value_changed, unitas_runtime_ui_text_set,
@@ -411,6 +411,71 @@ fn the_ui_abi_sets_the_text_and_reports_the_click() -> Result<(), Box<dyn Error>
         unitas_runtime_ui_poll_clicks(handle, 0, 16),
         0,
         "the clicks are consumed by the poll"
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    Ok(())
+}
+
+#[test]
+fn element_enabled_set_hides_and_restores_a_hit_tested_element() -> Result<(), Box<dyn Error>> {
+    let (temp_dir, scene_path) = write_scene("enabled")?;
+    let scene = scene_path
+        .to_str()
+        .ok_or(String::from("non-utf8 temp path"))?
+        .to_string();
+    let face = entity_id_for(&scene_path, "ButtonFace")?;
+
+    let handle = unitas_runtime_new();
+    if handle == 0 {
+        return Err(String::from("runtime handle creation failed").into());
+    }
+    let address = unitas_runtime_path_buffer(handle, 512);
+    if address == 0 {
+        return Err(String::from("path buffer allocation failed").into());
+    }
+    test_write_path_buffer(handle, scene.as_bytes())?;
+    assert_eq!(
+        unitas_runtime_load_scene(handle, address, scene.len() as u64),
+        0
+    );
+
+    assert_eq!(unitas_runtime_tick(handle, TICK_DELTA), 0);
+    unitas_runtime_input_pointer_move(handle, BUTTON_CENTER.0, BUTTON_CENTER.1);
+    assert_eq!(unitas_runtime_tick(handle, TICK_DELTA), 0);
+    assert_eq!(unitas_runtime_ui_pointer_over(handle), 1);
+
+    // A pushed SetActive(false) stops the button answering hit tests: the
+    // focus and click paths consult the same override map the ancestor walk
+    // uses, so the disabled PausePanel backdrop hides its whole subtree.
+    assert_eq!(unitas_runtime_ui_element_enabled_set(handle, face, 0), 0);
+    assert_eq!(unitas_runtime_tick(handle, TICK_DELTA), 0);
+    unitas_runtime_input_mouse_button_event(handle, PRIMARY_MOUSE_BUTTON, 1);
+    assert_eq!(unitas_runtime_tick(handle, TICK_DELTA), 0);
+    unitas_runtime_input_mouse_button_event(handle, PRIMARY_MOUSE_BUTTON, 0);
+    assert_eq!(unitas_runtime_tick(handle, TICK_DELTA), 0);
+    assert_eq!(
+        unitas_runtime_ui_poll_clicks(handle, 0, 16),
+        0,
+        "the disabled button dispatches no click"
+    );
+
+    // The SetActive(true) push restores it.
+    assert_eq!(unitas_runtime_ui_element_enabled_set(handle, face, 1), 0);
+    assert_eq!(unitas_runtime_tick(handle, TICK_DELTA), 0);
+    unitas_runtime_input_mouse_button_event(handle, PRIMARY_MOUSE_BUTTON, 1);
+    assert_eq!(unitas_runtime_tick(handle, TICK_DELTA), 0);
+    unitas_runtime_input_mouse_button_event(handle, PRIMARY_MOUSE_BUTTON, 0);
+    assert_eq!(unitas_runtime_tick(handle, TICK_DELTA), 0);
+    assert_eq!(
+        unitas_runtime_ui_poll_clicks(handle, 0, 16),
+        1,
+        "the enabled-set push restores the click"
+    );
+    assert_eq!(
+        unitas_runtime_ui_element_enabled_set(handle, 0, 1),
+        -2,
+        "object id zero is rejected"
     );
 
     let _ = std::fs::remove_dir_all(&temp_dir);

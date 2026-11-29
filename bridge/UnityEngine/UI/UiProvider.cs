@@ -34,6 +34,8 @@ namespace UnityEngine.UI
 
     public interface IUiProvider
     {
+        int SetActiveEnabled(ulong objectId, bool enabled) => 0;
+
         int SetText(ulong objectId, string text);
 
         int SetTextStyle(ulong objectId, float fontSize, Color color);

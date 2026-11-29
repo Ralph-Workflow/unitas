@@ -32,6 +32,7 @@ class ScenarioEntry:
     enabled: bool
     reason: str | None
     packaged: PackagedProofContract | None
+    front_ends: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -49,11 +50,15 @@ def load_manifests(repo_root: Path) -> list[SampleManifest]:
 def entries_for_front_end(manifest: SampleManifest, front_end: str) -> tuple[ScenarioEntry, ...]:
     if front_end == "packaged_replay":
         return tuple(
-            entry for entry in manifest.entries if entry.enabled and entry.packaged is not None
+            entry
+            for entry in manifest.entries
+            if entry.enabled and entry.packaged is not None and front_end in entry.front_ends
         )
     if front_end not in manifest.front_ends:
         return ()
-    return tuple(entry for entry in manifest.entries if entry.enabled)
+    return tuple(
+        entry for entry in manifest.entries if entry.enabled and front_end in entry.front_ends
+    )
 
 
 def coverage_state(manifest: SampleManifest, front_end: str) -> CoverageState:
@@ -67,12 +72,12 @@ def coverage_state(manifest: SampleManifest, front_end: str) -> CoverageState:
 def _load_manifest(repo_root: Path, manifest_path: Path) -> SampleManifest:
     raw = _read_manifest(manifest_path)
     front_ends = _front_ends(raw, manifest_path)
-    entries = _entries(raw, manifest_path, manifest_path.parent.parent)
+    entries = _entries(raw, front_ends, manifest_path, manifest_path.parent.parent)
     for entry in entries:
-        if entry.packaged is not None and "packaged_replay" not in front_ends:
+        if entry.packaged is not None and "packaged_replay" not in entry.front_ends:
             message = (
                 f"{manifest_path}: entry {entry.id!r} carries a packaged contract "
-                "but 'packaged_replay' is not listed in 'front_ends'"
+                "but 'packaged_replay' is not listed in its 'front_ends'"
             )
             raise ManifestError(message)
     return SampleManifest(
@@ -117,7 +122,12 @@ def _front_ends(raw: JsonObject, manifest_path: Path) -> tuple[str, ...]:
     return tuple(value)
 
 
-def _entries(raw: JsonObject, manifest_path: Path, project_dir: Path) -> tuple[ScenarioEntry, ...]:
+def _entries(
+    raw: JsonObject,
+    manifest_front_ends: tuple[str, ...],
+    manifest_path: Path,
+    project_dir: Path,
+) -> tuple[ScenarioEntry, ...]:
     value = _required_field(raw, "entries", manifest_path)
     if not isinstance(value, list):
         message = f"{manifest_path}: 'entries' must be a list"
@@ -127,7 +137,7 @@ def _entries(raw: JsonObject, manifest_path: Path, project_dir: Path) -> tuple[S
     seen: set[str] = set()
     entries = []
     for index, item in enumerate(value):
-        entry = _entry(item, index, manifest_path, project_dir)
+        entry = _entry(item, index, manifest_path, project_dir, manifest_front_ends)
         if entry.id in seen:
             message = f"{manifest_path}: duplicate entry id {entry.id!r}"
             raise ManifestError(message)
@@ -142,7 +152,13 @@ def _check_entry_object(item: object, index: int, manifest_path: Path) -> None:
         raise ManifestError(message)
 
 
-def _entry(item: JsonObject, index: int, manifest_path: Path, project_dir: Path) -> ScenarioEntry:
+def _entry(
+    item: JsonObject,
+    index: int,
+    manifest_path: Path,
+    project_dir: Path,
+    manifest_front_ends: tuple[str, ...],
+) -> ScenarioEntry:
     where = f"entries[{index}]"
     entry_id = _text(item, "id", where, manifest_path)
     scenario = _text(item, "scenario", where, manifest_path)
@@ -191,7 +207,36 @@ def _entry(item: JsonObject, index: int, manifest_path: Path, project_dir: Path)
         enabled=enabled,
         reason=reason,
         packaged=_packaged_contract(item, where, manifest_path),
+        front_ends=_entry_front_ends(item, where, manifest_path, manifest_front_ends),
     )
+
+
+def _entry_front_ends(
+    item: JsonObject,
+    where: str,
+    manifest_path: Path,
+    manifest_front_ends: tuple[str, ...],
+) -> tuple[str, ...]:
+    value = item.get("front_ends")
+    if value is None:
+        return manifest_front_ends
+    if not isinstance(value, list) or not all(isinstance(name, str) for name in value):
+        message = f"{manifest_path}: {where}: 'front_ends' must be a list of front-end names"
+        raise ManifestError(message)
+    if not value:
+        message = f"{manifest_path}: {where}: 'front_ends' must not be empty"
+        raise ManifestError(message)
+    unknown = sorted({name for name in value if name not in FRONT_ENDS})
+    if unknown:
+        message = (
+            f"{manifest_path}: {where}: unknown front ends {unknown}; expected {sorted(FRONT_ENDS)}"
+        )
+        raise ManifestError(message)
+    outside = sorted(set(value) - set(manifest_front_ends))
+    if outside:
+        message = f"{manifest_path}: {where}: front ends {outside} are not declared by the manifest"
+        raise ManifestError(message)
+    return tuple(value)
 
 
 def _text(item: JsonObject, key: str, where: str, manifest_path: Path) -> str:

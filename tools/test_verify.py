@@ -15,6 +15,7 @@ import sys
 import time
 import wave
 from itertools import product
+from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest import mock
 
@@ -29,7 +30,6 @@ from tools import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 SIGNALLED_EXIT_CODE = 143
 CPU_TIME_EPSILON = 0.01
@@ -38,6 +38,7 @@ ADJUSTED_SHARE = 0.65
 ADJUSTED_RESULT_SECONDS = 35.0
 SERIALIZED_EARLIEST_END_INDEX = 2
 MEASURED_VALUE = 1.0
+_SCORE_FROM_ASSERTION = 7
 MEASURED_CEILING = 8.4
 
 
@@ -1678,49 +1679,50 @@ def test_verify_perf_lane_count_matches_the_policy_fact() -> None:
     assert _MEASUREMENT_COUNT_WORDS[word] == len(verify_perf.MEASUREMENTS)
 
 
-def test_samples_lane_lists_s8_visual_scenarios() -> None:
+def _sample_proof_manifests() -> list[sample_manifest.SampleManifest]:
+    return sample_manifest.load_manifests(verify_samples.REPO_ROOT)
+
+
+def test_samples_lane_declares_the_s8_visual_scenarios_from_the_manifest() -> None:
     s8 = (
-        "s8_title_checkpoint.scenario.json",
-        "s8_arena_countdown.scenario.json",
-        "s8_arena2_countdown.scenario.json",
-        "s8_arena3_countdown.scenario.json",
-        "s8_arena_x5_checkpoint.scenario.json",
-        "s8_results_gold_checkpoint.scenario.json",
+        "s8_title_checkpoint",
+        "s8_arena_countdown",
+        "s8_arena2_countdown",
+        "s8_arena3_countdown",
+        "s8_arena_x5_checkpoint",
+        "s8_results_gold_checkpoint",
     )
-    entries = {
-        scenario: (extra_args, needs_persist)
-        for _, scenario, extra_args, needs_persist in verify_samples.SCENARIOS
-    }
-    for scenario in s8:
-        assert scenario in entries
-        assert entries[scenario] == ((), False)
-        assert (verify_samples.SCENARIO_DIR / scenario).is_file()
-    assert not set(s8) & set(verify_samples.EDITOR_SCENARIOS)
+    marble = next(m for m in _sample_proof_manifests() if m.project == "marble-rush")
+    entries = {entry.id: entry for entry in marble.entries}
+    for entry_id in s8:
+        assert entry_id in entries
+        entry = entries[entry_id]
+        assert entry.enabled
+        assert entry.arguments == ()
+        assert entry.persistence is None
+        assert "scripted" in entry.front_ends
+        assert "headless_editor" not in entry.front_ends
+        assert (verify_samples.REPO_ROOT / "samples/marble-rush" / entry.scenario).is_file()
 
 
 def test_samples_lane_lists_urp_scenarios_with_their_references() -> None:
-    urp_scenarios = {
-        "../../roll-a-ball-urp/Scenarios/s1_open_and_inspect.scenario.json": (
-            "--repeat",
-            "2",
-        ),
-        "../../roll-a-ball-urp/Scenarios/s8_quality_sweep.scenario.json": (),
-    }
-    expected_references = {
-        "../../roll-a-ball-urp/Scenarios/s1_open_and_inspect.scenario.json": (),
-        "../../roll-a-ball-urp/Scenarios/s8_quality_sweep.scenario.json": (
-            "s8_quality_low.bmp",
-            "s8_quality_medium.bmp",
-            "s8_quality_high.bmp",
-        ),
-    }
-    entries = {
-        scenario: (extra_args, needs_persist)
-        for _, scenario, extra_args, needs_persist in verify_samples.SCENARIOS
-    }
-    for scenario, extra_args in urp_scenarios.items():
-        assert entries[scenario] == (extra_args, False)
-        scenario_path = (verify_samples.SCENARIO_DIR / scenario).resolve()
+    manifests = {manifest.project: manifest for manifest in _sample_proof_manifests()}
+    urp = manifests["roll-a-ball-urp"]
+    entries = {entry.id: entry for entry in urp.entries}
+    open_and_inspect = entries["urp_s1_open_and_inspect"]
+    quality_sweep = entries["urp_s8_quality_sweep"]
+    assert open_and_inspect.enabled
+    assert open_and_inspect.arguments == ("--repeat", "2")
+    assert quality_sweep.enabled
+    assert quality_sweep.arguments == ()
+    assert tuple(Path(reference).name for reference in quality_sweep.references) == (
+        "s8_quality_low.bmp",
+        "s8_quality_medium.bmp",
+        "s8_quality_high.bmp",
+    )
+    urp_dir = verify_samples.REPO_ROOT / "samples/roll-a-ball-urp"
+    for entry in (open_and_inspect, quality_sweep):
+        scenario_path = (urp_dir / entry.scenario).resolve()
         assert scenario_path.is_file()
         document = json.loads(scenario_path.read_text(encoding="utf-8"))
         references = [
@@ -1728,41 +1730,178 @@ def test_samples_lane_lists_urp_scenarios_with_their_references() -> None:
             for checkpoint in document["checkpoints"]
             if "reference" in checkpoint
         ]
-        assert (
-            tuple(reference.rsplit("/", 1)[-1] for reference in references)
-            == (expected_references[scenario])
-        )
         for reference in references:
             assert (scenario_path.parent / reference).resolve().is_file()
-    quality_sweep = "../../roll-a-ball-urp/Scenarios/s8_quality_sweep.scenario.json"
-    open_and_inspect = "../../roll-a-ball-urp/Scenarios/s1_open_and_inspect.scenario.json"
-    assert quality_sweep not in verify_samples.EDITOR_SCENARIOS
-    assert open_and_inspect in verify_samples.EDITOR_SCENARIOS
+    editor_entry = entries["editor_urp_s1_open_and_inspect"]
+    assert editor_entry.enabled
+    assert "headless_editor" in editor_entry.front_ends
+    assert editor_entry.scenario == open_and_inspect.scenario
+    assert "headless_editor" not in quality_sweep.front_ends
 
 
 def test_scenario_working_directory_follows_the_scenario_scene_paths() -> None:
-    urp_scenario = (
-        verify_samples.SCENARIO_DIR
-        / "../../roll-a-ball-urp/Scenarios/s8_quality_sweep.scenario.json"
-    ).resolve()
+    urp_dir = verify_samples.REPO_ROOT / "samples/roll-a-ball-urp"
+    urp_scenario = (urp_dir / "Scenarios/s8_quality_sweep.scenario.json").resolve()
+    assert verify_samples.scenario_working_directory(urp_scenario, urp_dir) == urp_dir
+    platformer_dir = verify_samples.REPO_ROOT / "samples/2d-platformer"
+    platformer_scenario = (platformer_dir / "Scenarios/movement_smoke.json").resolve()
     assert (
-        verify_samples.scenario_working_directory(urp_scenario, urp_scenario.parent.parent)
-        == urp_scenario.parent.parent
-    )
-    platformer_scenario = (
-        verify_samples.SCENARIO_DIR / "../../2d-platformer/Scenarios/movement_smoke.json"
-    ).resolve()
-    assert (
-        verify_samples.scenario_working_directory(
-            platformer_scenario, platformer_scenario.parent.parent
-        )
+        verify_samples.scenario_working_directory(platformer_scenario, platformer_dir)
         == verify_samples.REPO_ROOT
     )
-    marble_scenario = (verify_samples.SCENARIO_DIR / "collect_all.json").resolve()
-    assert (
-        verify_samples.scenario_working_directory(marble_scenario, verify_samples.SAMPLE_ROOT)
-        == verify_samples.SAMPLE_ROOT
+    marble_dir = verify_samples.REPO_ROOT / "samples/marble-rush"
+    marble_scenario = (marble_dir / "Scenarios/collect_all.json").resolve()
+    assert verify_samples.scenario_working_directory(marble_scenario, marble_dir) == marble_dir
+
+
+def test_scripted_records_resolve_under_their_owning_project() -> None:
+    manifests = _sample_proof_manifests()
+    records = verify_samples.scripted_records(manifests, verify_samples.REPO_ROOT)
+    by_key = {verify_samples.record_key(record): record for record in records}
+    assert len(records) == sum(
+        len(sample_manifest.entries_for_front_end(manifest, "scripted")) for manifest in manifests
     )
+    platformer = by_key["2d-platformer:one_way_platform"]
+    assert platformer.sample_root == verify_samples.REPO_ROOT / "samples/2d-platformer"
+    assert platformer.scenario_path.is_relative_to(platformer.sample_root)
+    assert platformer.scenario_path.is_file()
+    assert ".." not in platformer.scenario_path.parts
+    marble = by_key["marble-rush:collect_all"]
+    assert marble.arguments == ("--repeat", "2")
+    assert marble.persistence is None
+
+
+def test_persistence_environments_follow_the_manifest_groups(tmp_path: Path) -> None:
+    manifests = _sample_proof_manifests()
+    records = verify_samples.scripted_records(manifests, verify_samples.REPO_ROOT)
+    persist_root = tmp_path / "shared"
+    persist_root.mkdir()
+    environments = verify_samples.scenario_environments(records, {"BASE": "1"}, persist_root)
+
+    def env_for(project: str, entry_id: str) -> dict[str, str]:
+        record = next(r for r in records if r.project == project and r.entry_id == entry_id)
+        return environments[verify_samples.record_key(record)]
+
+    assert "UNITAS_PERSISTENT_DATA_PATH" not in env_for("marble-rush", "collect_all")
+    shared_write = env_for("marble-rush", "persist_write")["UNITAS_PERSISTENT_DATA_PATH"]
+    shared_read = env_for("marble-rush", "persist_read")["UNITAS_PERSISTENT_DATA_PATH"]
+    assert shared_write == shared_read == str(persist_root)
+    ghost = env_for("marble-rush", "ghost_replay")["UNITAS_PERSISTENT_DATA_PATH"]
+    assert ghost != str(persist_root)
+    assert Path(ghost).is_relative_to(tmp_path)
+
+
+def test_editor_steps_use_project_local_scenarios_without_relative_routing() -> None:
+    manifests = _sample_proof_manifests()
+    steps = verify_samples.editor_lane_steps(manifests, verify_samples.REPO_ROOT)
+    assert len(steps) == sum(
+        len(sample_manifest.entries_for_front_end(manifest, "headless_editor"))
+        for manifest in manifests
+    )
+    samples_root = verify_samples.REPO_ROOT / "samples"
+    for name, command, _budget, _capture, cwd in steps:
+        scenario_argument = Path(command[command.index("-runScenario") + 1])
+        assert scenario_argument.is_absolute()
+        assert scenario_argument.is_relative_to(samples_root)
+        assert ".." not in scenario_argument.parts
+        project_dir = scenario_argument.relative_to(samples_root).parts[0]
+        assert cwd in (verify_samples.REPO_ROOT, samples_root / project_dir)
+        assert name.startswith(f"editor-scenario-{project_dir}:")
+
+
+def test_lane_coverage_reports_configuration_and_unconfigured_front_ends() -> None:
+    manifests = _sample_proof_manifests()
+    lines = verify_samples.coverage_lines(manifests)
+    text = "\n".join(lines)
+    assert "coverage marble-rush scripted:" in text
+    assert "coverage 2d-platformer packaged_replay: not_configured" in text
+    assert "coverage roll-a-ball-urp packaged_replay: not_configured" in text
+    assert "coverage marble-rush packaged_replay: 1 enabled" in text
+    urp_scripted = next(
+        line for line in lines if line.startswith("coverage roll-a-ball-urp scripted:")
+    )
+    assert "disabled" in urp_scripted
+
+
+def test_lane_summary_names_project_qualified_results() -> None:
+    results = [("marble-rush:collect_all", 0), ("2d-platformer:movement_smoke", 3)]
+    lines = verify_samples.summary_lines(results)
+    assert "marble-rush:collect_all: passed" in lines
+    assert "2d-platformer:movement_smoke: FAILED (exit 3)" in lines
+
+
+def test_run_scenario_dispatches_project_local_paths(tmp_path: Path) -> None:
+    marble = verify_samples.REPO_ROOT / "samples/marble-rush"
+    record = verify_samples.ScenarioRecord(
+        project="marble-rush",
+        entry_id="collect_all",
+        sample_root=marble,
+        scenario_path=marble / "Scenarios/collect_all.json",
+        arguments=("--repeat", "2"),
+        persistence=None,
+    )
+    captured: dict[str, object] = {}
+
+    def fake_run_step(
+        step: tuple[str, list[str], float, Path | None, Path],
+        env: dict[str, str],
+    ) -> int:
+        captured["step"] = step
+        captured["env"] = env
+        capture_path = step[3]
+        assert capture_path is not None
+        capture_path.parent.mkdir(parents=True, exist_ok=True)
+        capture_path.write_text('{"status": "passed"}\n', encoding="utf-8")
+        return 0
+
+    with mock.patch.object(verify_samples, "run_step", fake_run_step):
+        assert verify_samples.run_scenario(record, {"BASE": "1"}, tmp_path) == 0
+    step = captured["step"]
+    assert isinstance(step, tuple)
+    command = step[1]
+    assert command[command.index("scenario") + 1] == str(marble)
+    assert str(marble / "Scenarios/collect_all.json") in command
+    assert command[-2:] == ["--repeat", "2"]
+    assert step[4] == marble
+    assert captured["env"] == {"BASE": "1"}
+
+
+def test_invalid_manifest_data_fails_before_any_process_runs(tmp_path: Path) -> None:
+    scenarios = tmp_path / "samples/demo/Scenarios"
+    scenarios.mkdir(parents=True)
+    (scenarios / "sample-proof.json").write_text(
+        '{"project": "demo", "front_ends": ["scripted"], '
+        '"entries": [{"id": "demo", "scenario": "Scenarios/missing.json", "enabled": true}]}',
+        encoding="utf-8",
+    )
+    (scenarios / "present.json").write_text("{}\n", encoding="utf-8")
+    with mock.patch.object(verify_samples, "REPO_ROOT", tmp_path):
+        assert verify_samples.load_lane_manifests() is None
+    (scenarios / "missing.json").write_text("{}\n", encoding="utf-8")
+    with mock.patch.object(verify_samples, "REPO_ROOT", tmp_path):
+        manifests = verify_samples.load_lane_manifests()
+    assert manifests is not None
+    assert manifests[0].project == "demo"
+
+
+def test_packaged_proof_uses_the_single_declared_contract() -> None:
+    manifests = _sample_proof_manifests()
+    contracts = verify_samples.packaged_contracts(manifests)
+    assert len(contracts) == 1
+    project, entry = contracts[0]
+    assert project == "marble-rush"
+    assert entry.id == "collect_all"
+    assert entry.packaged is not None
+    assert entry.packaged.assertions == (r"Pickup collected score (\d+)",)
+
+
+def test_game_score_applies_the_declared_contract_assertions() -> None:
+    patterns = verify_samples.compile_assertions((r"Pickup collected score (\d+)",))
+    assert (
+        verify_samples.game_score(["noise", "Pickup collected score 7"], patterns)
+        == _SCORE_FROM_ASSERTION
+    )
+    assert verify_samples.game_score(["noise"], patterns) is None
 
 
 _BAD_CLI_EXIT_CODE = 2
@@ -1915,31 +2054,60 @@ def test_verify_benchmark_rerun_sample_scenarios_cleans_and_isolates_persist(
     persist_dir.mkdir(parents=True)
     stale_marker = persist_dir / "stale.bin"
     stale_marker.write_text("stale", encoding="utf-8")
-    scenarios = (
-        ("collect_all", "collect_all.json", (), False),
-        ("persist_write", "persist_write.json", (), True),
-        ("persist_read", "persist_read.json", (), True),
-        ("ghost_replay", "ghost_replay.scenario.json", ("--repeat", "2"), True),
+    marble = verify_samples.REPO_ROOT / "samples/marble-rush"
+    records = (
+        verify_samples.ScenarioRecord(
+            project="marble-rush",
+            entry_id="collect_all",
+            sample_root=marble,
+            scenario_path=marble / "Scenarios/collect_all.json",
+            arguments=(),
+            persistence=None,
+        ),
+        verify_samples.ScenarioRecord(
+            project="marble-rush",
+            entry_id="persist_write",
+            sample_root=marble,
+            scenario_path=marble / "Scenarios/persist_write.json",
+            arguments=(),
+            persistence="shared",
+        ),
+        verify_samples.ScenarioRecord(
+            project="marble-rush",
+            entry_id="persist_read",
+            sample_root=marble,
+            scenario_path=marble / "Scenarios/persist_read.json",
+            arguments=(),
+            persistence="shared",
+        ),
+        verify_samples.ScenarioRecord(
+            project="marble-rush",
+            entry_id="ghost_replay",
+            sample_root=marble,
+            scenario_path=marble / "Scenarios/ghost_replay.scenario.json",
+            arguments=("--repeat", "2"),
+            persistence="isolated",
+        ),
     )
     recorded_paths: dict[str, str | None] = {}
     stale_on_first_run = False
 
     def fake_run_scenario(
-        name: str,
-        _scenario_file: str,
-        _extra_args: tuple[str, ...],
+        record: verify_samples.ScenarioRecord,
         scenario_env: dict[str, str],
+        report_dir: Path,
     ) -> int:
         nonlocal stale_on_first_run
         if not recorded_paths:
             stale_on_first_run = stale_marker.exists()
-        recorded_paths[name] = scenario_env.get("UNITAS_PERSISTENT_DATA_PATH")
+        recorded_paths[record.entry_id] = scenario_env.get("UNITAS_PERSISTENT_DATA_PATH")
+        assert report_dir == tmp_path / "reports"
         return 0
 
     with (
-        mock.patch.object(verify_benchmark, "REPORT_DIR", tmp_path),
         mock.patch.object(verify_benchmark, "PERSIST_DIR", persist_dir),
-        mock.patch.object(verify_samples, "SCENARIOS", scenarios),
+        mock.patch.object(verify_benchmark, "SCENARIO_REPORT_DIR", tmp_path / "reports"),
+        mock.patch.object(verify_benchmark, "workspace_scripted_records", return_value=records),
         mock.patch.object(verify_samples, "run_scenario", fake_run_scenario),
     ):
         ok, detail = verify_benchmark.rerun_sample_scenarios({"BASE": "1"})

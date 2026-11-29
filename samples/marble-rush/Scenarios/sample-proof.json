@@ -15,7 +15,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "ccd_containment",
@@ -26,7 +29,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "collision_edge",
@@ -37,7 +43,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "trigger_without_rigidbody",
@@ -48,7 +57,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "collision_payload",
@@ -59,7 +71,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "mesh_and_compound_colliders",
@@ -70,7 +85,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "collect_all",
@@ -86,7 +104,11 @@
         "assertions": [
           "Pickup collected score (\\d+)"
         ]
-      }
+      },
+      "front_ends": [
+        "scripted",
+        "packaged_replay"
+      ]
     },
     {
       "id": "collect_chime",
@@ -97,7 +119,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "music_loop",
@@ -108,7 +133,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "spatial_audio_physics_lab",
@@ -119,7 +147,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "scene_audio_clip_binding",
@@ -130,7 +161,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "pause_holds_simulation",
@@ -141,7 +175,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "pause_resume",
@@ -152,7 +189,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "slowmo_finish",
@@ -163,7 +203,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "destroy_semantics",
@@ -174,7 +217,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "retry_clean",
@@ -185,7 +231,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "restart_recovery",
@@ -196,7 +245,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "combo_multiplier",
@@ -207,7 +259,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "combo_timing_sweep",
@@ -218,7 +273,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "gold_window",
@@ -229,7 +287,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "gold_collect",
@@ -240,7 +301,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "dash_cooldown",
@@ -251,7 +315,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "gamepad_drive",
@@ -262,7 +329,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "frame_independence",
@@ -275,7 +345,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "pointer_ui",
@@ -286,7 +359,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "persist_write",
@@ -294,7 +370,10 @@
       "arguments": [],
       "persistence": "shared",
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "persist_read",
@@ -302,7 +381,10 @@
       "arguments": [],
       "persistence": "shared",
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "persist_state_write",
@@ -310,7 +392,10 @@
       "arguments": [],
       "persistence": "shared",
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "persist_state_read",
@@ -318,7 +403,10 @@
       "arguments": [],
       "persistence": "shared",
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "reduced_motion",
@@ -329,7 +417,10 @@
       ],
       "persistence": "shared",
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "settings_rows",
@@ -340,7 +431,10 @@
       ],
       "persistence": "shared",
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "camera_shake",
@@ -351,7 +445,10 @@
       ],
       "persistence": "shared",
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "ghost_replay",
@@ -362,7 +459,10 @@
       ],
       "persistence": "isolated",
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "s1_open_and_inspect",
@@ -373,7 +473,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "s8_title_checkpoint",
@@ -383,7 +486,10 @@
       "references": [
         "References/s8_title_checkpoint.bmp"
       ],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "s8_arena_countdown",
@@ -393,7 +499,10 @@
       "references": [
         "References/s8_arena_countdown.bmp"
       ],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "s8_arena2_countdown",
@@ -403,7 +512,10 @@
       "references": [
         "References/s8_arena2_countdown.bmp"
       ],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "s8_arena3_countdown",
@@ -413,7 +525,10 @@
       "references": [
         "References/s8_arena3_countdown.bmp"
       ],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "s8_arena_x5_checkpoint",
@@ -423,7 +538,10 @@
       "references": [
         "References/s8_arena_x5_checkpoint.bmp"
       ],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "s8_results_gold_checkpoint",
@@ -433,7 +551,10 @@
       "references": [
         "References/s8_results_gold_checkpoint.bmp"
       ],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "s8_quality_sweep",
@@ -445,7 +566,10 @@
         "References/s8_quality_medium.bmp",
         "References/s8_quality_high.bmp"
       ],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "arenas_2_3",
@@ -456,7 +580,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "boost_pad",
@@ -467,7 +594,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "arena_sweeper",
@@ -478,7 +608,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "nested_prefab",
@@ -489,7 +622,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "speed_trail",
@@ -500,7 +636,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "attract_ghost",
@@ -511,7 +650,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "audio_mixer_pause",
@@ -522,7 +664,10 @@
       ],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     },
     {
       "id": "editor_collect_all",
@@ -530,7 +675,10 @@
       "arguments": [],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
     },
     {
       "id": "editor_retry_clean",
@@ -538,7 +686,10 @@
       "arguments": [],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
     },
     {
       "id": "editor_scene_edit_restore",
@@ -546,7 +697,10 @@
       "arguments": [],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
     },
     {
       "id": "editor_play_mode_edit_restore",
@@ -554,7 +708,10 @@
       "arguments": [],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
     },
     {
       "id": "editor_gold_window",
@@ -562,7 +719,10 @@
       "arguments": [],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
     },
     {
       "id": "editor_gold_collect",
@@ -570,7 +730,10 @@
       "arguments": [],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
     },
     {
       "id": "editor_combo_multiplier",
@@ -578,7 +741,10 @@
       "arguments": [],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
     },
     {
       "id": "editor_dash_cooldown",
@@ -586,7 +752,10 @@
       "arguments": [],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
     },
     {
       "id": "editor_pause_holds_simulation",
@@ -594,7 +763,10 @@
       "arguments": [],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
     },
     {
       "id": "editor_slowmo_finish",
@@ -602,7 +774,10 @@
       "arguments": [],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
     },
     {
       "id": "editor_restart_recovery",
@@ -610,7 +785,10 @@
       "arguments": [],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
     },
     {
       "id": "editor_combo_timing_sweep",
@@ -618,7 +796,10 @@
       "arguments": [],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
     },
     {
       "id": "editor_pointer_ui",
@@ -626,7 +807,10 @@
       "arguments": [],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
     },
     {
       "id": "editor_audio_mixer_pause",
@@ -634,7 +818,10 @@
       "arguments": [],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
     },
     {
       "id": "editor_physics_queries",
@@ -642,7 +829,10 @@
       "arguments": [],
       "persistence": null,
       "references": [],
-      "enabled": true
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
     }
   ]
 }

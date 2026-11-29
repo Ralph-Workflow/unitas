@@ -8,7 +8,6 @@ import secrets
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -517,33 +516,33 @@ def check_report_criteria(criteria: list[Criterion], report: dict[str, object]) 
     record(criteria, "change-set-rejected", ok=rejected_ok, detail=rejected_detail)
 
 
+def workspace_scripted_records() -> list[verify_samples.ScenarioRecord]:
+    manifests = verify_samples.load_lane_manifests()
+    if manifests is None:
+        return []
+    return verify_samples.scripted_records(manifests, REPO_ROOT)
+
+
 def rerun_sample_scenarios(env: dict[str, str]) -> tuple[bool, str]:
-    verify_samples.SAMPLE_ROOT = WORKSPACE_SAMPLES / "marble-rush"
-    verify_samples.SCENARIO_DIR = WORKSPACE_SAMPLES / "marble-rush" / "Scenarios"
     verify_samples.REPORT_DIR = SCENARIO_REPORT_DIR
+    records = workspace_scripted_records()
+    if not records:
+        return False, "the workspace sample-proof manifests did not load or declare no "
+        "scripted scenarios"
     if PERSIST_DIR.exists():
         shutil.rmtree(PERSIST_DIR)
     PERSIST_DIR.mkdir(parents=True, exist_ok=True)
-    persist_env = dict(env)
-    persist_env["UNITAS_PERSISTENT_DATA_PATH"] = str(PERSIST_DIR)
-    own_persist_scenarios = frozenset({"ghost_replay"})
+    environments = verify_samples.scenario_environments(records, env, PERSIST_DIR)
     failures: list[str] = []
-    for name, scenario_file, extra_args, needs_persist in verify_samples.SCENARIOS:
-        if not needs_persist:
-            scenario_env = env
-        elif name in own_persist_scenarios:
-            scenario_env = dict(env)
-            scenario_env["UNITAS_PERSISTENT_DATA_PATH"] = str(
-                Path(tempfile.mkdtemp(prefix="prefs-", dir=PERSIST_DIR.parent))
-            )
-        else:
-            scenario_env = persist_env
-        rc = verify_samples.run_scenario(name, scenario_file, extra_args, scenario_env)
+    for record in records:
+        rc = verify_samples.run_scenario(
+            record, environments[verify_samples.record_key(record)], SCENARIO_REPORT_DIR
+        )
         if rc != 0:
-            failures.append(f"{name} (exit {rc})")
+            failures.append(f"{verify_samples.record_key(record)} (exit {rc})")
     if failures:
         return False, "the workspace scenarios failed: " + ", ".join(failures)
-    return True, f"all {len(verify_samples.SCENARIOS)} sample scenarios passed in the workspace"
+    return True, f"all {len(records)} sample scenarios passed in the workspace"
 
 
 def check_workspace_criteria(

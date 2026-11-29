@@ -56,6 +56,20 @@ impl Runtime {
             .any(|scene| scene.ui.set_text(entity, text))
     }
 
+    /// Pushes a managed `GameObject.SetActive` result onto the native
+    /// canvas. A disabled element hides its whole subtree, so this is the
+    /// seam that lets the bridge's panel toggles reach the native hit test
+    /// and draw path.
+    pub fn set_ui_element_enabled(&mut self, object_id: u64, enabled: bool) -> bool {
+        if object_id == 0 {
+            return false;
+        }
+        let entity = EntityId::new(object_id);
+        self.scenes
+            .iter_mut()
+            .any(|scene| scene.ui.set_element_enabled(entity, enabled))
+    }
+
     pub fn set_ui_text_style(&mut self, object_id: u64, font_size: f32, color: [f32; 4]) -> bool {
         let entity = EntityId::new(object_id);
         self.scenes
