@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -26,32 +27,101 @@ namespace Unitas.Bridge.Tests
             TestUnreachableHostReportsConnectionError();
             TestTimeoutReportsConnectionError();
             TestCrossOriginDenialReportsPlatformLimited();
+            TestPendingRequestDoesNotBlockFrameProgression();
+            TestAbortDuringPendingTransportWinsOverLateResponse();
+            TestDisposeDuringPendingTransportWinsOverLateResponse();
             TestCoroutineYieldAndAsyncAwaitAndCredentialHeaderRedaction();
+        }
+
+        internal static void PumpUntilDone(UnityWebRequest request, int maxFrames = 2000)
+        {
+            long startedAt = Stopwatch.GetTimestamp();
+            for (int i = 0; i < maxFrames && !request.isDone; i++)
+            {
+                Time.Advance(0.016);
+                CoroutineScheduler.PumpFrame();
+                UnityEngine.SceneManagement.SceneManager.PumpAsyncOperations();
+                if (i >= 100)
+                {
+                    // The frame pumps are nearly free; give real transport I/O
+                    // wall-clock time once the fast spin is spent.
+                    Thread.Sleep(1);
+                }
+                else
+                {
+                    Thread.Yield();
+                }
+
+                if (i % 500 == 499 && Stopwatch.GetTimestamp() - startedAt > Stopwatch.Frequency * 15)
+                {
+                    break;
+                }
+            }
+
+            // One more frame so the pump publishes operation completion after
+            // the transport flipped request.isDone mid-iteration.
+            if (request.isDone)
+            {
+                Time.Advance(0.016);
+                CoroutineScheduler.PumpFrame();
+                UnityEngine.SceneManagement.SceneManager.PumpAsyncOperations();
+            }
+
+            Check.That(
+                "request reached terminal state within the pump bound",
+                request.isDone);
         }
 
         private static void TestGet200SuccessAndDownloadHandlerTextAndData()
         {
             UnityWebRequest.ClearDiagnostics();
             UnityWebRequest.CrossOriginDenialRule = null;
+            using ManualResetEventSlim releaseServer = new ManualResetEventSlim(false);
             using LoopbackHttpServer server = new LoopbackHttpServer((string path, Stream stream) =>
             {
+                releaseServer.Wait();
                 WriteHttpResponse(stream, 200, "OK", "text/plain; charset=utf-8", "hello-unitas:" + path);
             });
 
-            string url = "http://127.0.0.1:" + server.Port.ToString(CultureInfo.InvariantCulture) + "/items/42";
-            using UnityWebRequest request = UnityWebRequest.Get(url);
-            request.timeout = 5;
-            UnityWebRequestAsyncOperation op = request.SendWebRequest();
+            try
+            {
+                string url = "http://127.0.0.1:" + server.Port.ToString(CultureInfo.InvariantCulture) + "/items/42";
+                using UnityWebRequest request = UnityWebRequest.Get(url);
+                request.timeout = 5;
+                UnityWebRequestAsyncOperation op = request.SendWebRequest();
 
-            Check.Equal("GET 200 operation isDone", true, op.isDone);
-            Check.Equal("GET 200 request isDone", true, request.isDone);
-            Check.Equal("GET 200 result is Success", (int)UnityWebRequest.Result.Success, (int)request.result);
-            Check.Equal("GET 200 responseCode is 200", 200, (int)request.responseCode);
-            Check.That("GET 200 error is null", request.error == null);
-            Check.That("GET 200 downloadHandler is present", request.downloadHandler != null);
-            Check.Equal("GET 200 downloadHandler.text matches body", "hello-unitas:/items/42", request.downloadHandler!.text);
-            Check.Equal("GET 200 DownloadHandlerBuffer.GetContent matches body", "hello-unitas:/items/42", DownloadHandlerBuffer.GetContent(request));
-            Check.Equal("GET 200 downloadHandler.data byte length", Encoding.UTF8.GetByteCount("hello-unitas:/items/42"), request.downloadHandler.data.Length);
+                Check.Equal("GET 200 operation is unfinished while the response is held", false, op.isDone);
+                Check.Equal("GET 200 request is unfinished while the response is held", false, request.isDone);
+                Check.Equal("GET 200 result stays InProgress while pending", (int)UnityWebRequest.Result.InProgress, (int)request.result);
+
+                int pumps = 0;
+                while (pumps < 5 && !op.isDone)
+                {
+                    Time.Advance(0.016);
+                    CoroutineScheduler.PumpFrame();
+                    UnityEngine.SceneManagement.SceneManager.PumpAsyncOperations();
+                    pumps++;
+                }
+
+                Check.That("frames and coroutines kept pumping while the response was held", pumps >= 5 && !op.isDone);
+
+                releaseServer.Set();
+                PumpUntilDone(request);
+
+                Check.Equal("GET 200 operation isDone", true, op.isDone);
+                Check.Equal("GET 200 request isDone", true, request.isDone);
+                Check.Equal("GET 200 result is Success", (int)UnityWebRequest.Result.Success, (int)request.result);
+                Check.Equal("GET 200 responseCode is 200", 200, (int)request.responseCode);
+                Check.That("GET 200 error is null", request.error == null);
+                Check.That("GET 200 downloadHandler is present", request.downloadHandler != null);
+                Check.Equal("GET 200 downloadHandler.text matches body", "hello-unitas:/items/42", request.downloadHandler!.text);
+                Check.Equal("GET 200 DownloadHandlerBuffer.GetContent matches body", "hello-unitas:/items/42", DownloadHandlerBuffer.GetContent(request));
+                Check.Equal("GET 200 downloadHandler.data byte length", Encoding.UTF8.GetByteCount("hello-unitas:/items/42"), request.downloadHandler.data.Length);
+            }
+            finally
+            {
+                releaseServer.Set();
+            }
         }
 
         private static void TestGet404ProtocolErrorWithStatusCode()
@@ -68,6 +138,7 @@ namespace Unitas.Bridge.Tests
             using UnityWebRequest request = UnityWebRequest.Get(url);
             request.timeout = 5;
             request.SendWebRequest();
+            PumpUntilDone(request);
 
             Check.Equal("GET 404 request isDone", true, request.isDone);
             Check.Equal("GET 404 result is ProtocolError", (int)UnityWebRequest.Result.ProtocolError, (int)request.result);
@@ -86,6 +157,7 @@ namespace Unitas.Bridge.Tests
             using UnityWebRequest request = UnityWebRequest.Get(url);
             request.timeout = 2;
             request.SendWebRequest();
+            PumpUntilDone(request);
 
             Check.Equal("Unreachable host request isDone", true, request.isDone);
             Check.Equal("Unreachable host result is ConnectionError", (int)UnityWebRequest.Result.ConnectionError, (int)request.result);
@@ -111,6 +183,7 @@ namespace Unitas.Bridge.Tests
                 using UnityWebRequest request = UnityWebRequest.Get(url);
                 request.TimeoutMilliseconds = 15;
                 request.SendWebRequest();
+                PumpUntilDone(request);
 
                 Check.Equal("Timeout request isDone", true, request.isDone);
                 Check.Equal("Timeout result is ConnectionError", (int)UnityWebRequest.Result.ConnectionError, (int)request.result);
@@ -143,6 +216,7 @@ namespace Unitas.Bridge.Tests
             {
                 using UnityWebRequest request = UnityWebRequest.Get("https://cross-origin.example.test/api/state");
                 request.SendWebRequest();
+                PumpUntilDone(request);
 
                 Check.Equal("CORS denial request isDone", true, request.isDone);
                 Check.Equal("CORS denial result is ConnectionError", (int)UnityWebRequest.Result.ConnectionError, (int)request.result);
@@ -162,6 +236,163 @@ namespace Unitas.Bridge.Tests
             }
         }
 
+        private static void TestPendingRequestDoesNotBlockFrameProgression()
+        {
+            UnityWebRequest.ClearDiagnostics();
+            UnityWebRequest.CrossOriginDenialRule = null;
+            using ManualResetEventSlim releaseServer = new ManualResetEventSlim(false);
+            using LoopbackHttpServer server = new LoopbackHttpServer((string path, Stream stream) =>
+            {
+                _ = path;
+                releaseServer.Wait();
+                WriteHttpResponse(stream, 200, "OK", "text/plain; charset=utf-8", "pending-proof");
+            });
+
+            try
+            {
+                string url = "http://127.0.0.1:" + server.Port.ToString(CultureInfo.InvariantCulture) + "/pending";
+                GameObject hostObject = new GameObject("WebRequestPendingHost");
+                WebRequestProbeBehaviour probe = hostObject.AddComponent<WebRequestProbeBehaviour>();
+                probe.TargetUrl = url;
+                probe.PrepareRoutineMarker();
+                probe.StartCoroutine(probe.HeartbeatRoutine());
+                probe.StartCoroutine(probe.FetchRoutine());
+
+                UnityWebRequest request = probe.ActiveRequest!;
+                UnityWebRequestAsyncOperation op = probe.ActiveOperation!;
+
+                Check.That("pending-proof request exists", request != null);
+                Check.That("pending-proof operation is unfinished while held", !op.isDone);
+
+                int markerBeforePendingPumps = probe.CurrentMarker;
+                for (int i = 0; i < 5 && !op.isDone; i++)
+                {
+                    Time.Advance(0.016);
+                    CoroutineScheduler.PumpFrame();
+                    UnityEngine.SceneManagement.SceneManager.PumpAsyncOperations();
+                }
+
+                Check.Equal("heartbeat coroutine kept advancing frames while the response was held", markerBeforePendingPumps + 5, probe.CurrentMarker);
+                Check.That("fetch routine did not resume while pending", !probe.Completed);
+                Check.That("request still unfinished while pending", !op.isDone && request != null && !request.isDone);
+
+                releaseServer.Set();
+                PumpUntilDone(request!);
+                CoroutineScheduler.PumpFrame();
+
+                Check.Equal("fetch routine resumed only after release", true, probe.Completed);
+                Check.Equal("resumed coroutine observed success", (int)UnityWebRequest.Result.Success, (int)request!.result);
+                Check.Equal("resumed coroutine observed body", "pending-proof", probe.ResponseBody);
+
+                UnityEngine.Object.Destroy(hostObject);
+            }
+            finally
+            {
+                releaseServer.Set();
+            }
+        }
+
+        private static void TestAbortDuringPendingTransportWinsOverLateResponse()
+        {
+            UnityWebRequest.ClearDiagnostics();
+            UnityWebRequest.CrossOriginDenialRule = null;
+            using ManualResetEventSlim releaseServer = new ManualResetEventSlim(false);
+            using LoopbackHttpServer server = new LoopbackHttpServer((string path, Stream stream) =>
+            {
+                _ = path;
+                releaseServer.Wait();
+                WriteHttpResponse(stream, 200, "OK", "text/plain; charset=utf-8", "late-success");
+            });
+
+            try
+            {
+                string url = "http://127.0.0.1:" + server.Port.ToString(CultureInfo.InvariantCulture) + "/abort-race";
+                using UnityWebRequest request = UnityWebRequest.Get(url);
+                UnityWebRequestAsyncOperation op = request.SendWebRequest();
+                int completedCount = 0;
+                op.completed += _ => completedCount++;
+
+                Check.That("abort-race request is pending before abort", !request.isDone);
+
+                request.Abort();
+                PumpUntilDone(request);
+
+                Check.Equal("abort terminal result is ConnectionError", (int)UnityWebRequest.Result.ConnectionError, (int)request.result);
+                Check.Equal("abort terminal error mentions abort", "Request aborted", request.error!);
+                Check.Equal("completed event fired exactly once after abort", 1, completedCount);
+                int diagnosticsAfterAbort = UnityWebRequest.Diagnostics.Count;
+
+                releaseServer.Set();
+                for (int i = 0; i < 10; i++)
+                {
+                    Time.Advance(0.016);
+                    CoroutineScheduler.PumpFrame();
+                    UnityEngine.SceneManagement.SceneManager.PumpAsyncOperations();
+                    Thread.Yield();
+                }
+
+                Check.Equal("late response cannot overwrite abort result", (int)UnityWebRequest.Result.ConnectionError, (int)request.result);
+                Check.Equal("late response cannot overwrite abort error", "Request aborted", request.error!);
+                Check.Equal("late response cannot change responseCode", 0, (int)request.responseCode);
+                Check.Equal("completed event still fired exactly once", 1, completedCount);
+                Check.Equal("no second diagnostic after the late response", diagnosticsAfterAbort, UnityWebRequest.Diagnostics.Count);
+            }
+            finally
+            {
+                releaseServer.Set();
+            }
+        }
+
+        private static void TestDisposeDuringPendingTransportWinsOverLateResponse()
+        {
+            UnityWebRequest.ClearDiagnostics();
+            UnityWebRequest.CrossOriginDenialRule = null;
+            using ManualResetEventSlim releaseServer = new ManualResetEventSlim(false);
+            using LoopbackHttpServer server = new LoopbackHttpServer((string path, Stream stream) =>
+            {
+                _ = path;
+                releaseServer.Wait();
+                WriteHttpResponse(stream, 200, "OK", "text/plain; charset=utf-8", "late-success-dispose");
+            });
+
+            try
+            {
+                string url = "http://127.0.0.1:" + server.Port.ToString(CultureInfo.InvariantCulture) + "/dispose-race";
+                UnityWebRequest request = UnityWebRequest.Get(url);
+                UnityWebRequestAsyncOperation op = request.SendWebRequest();
+                int completedCount = 0;
+                op.completed += _ => completedCount++;
+
+                Check.That("dispose-race request is pending before dispose", !request.isDone);
+
+                request.Dispose();
+                PumpUntilDone(request);
+
+                Check.Equal("dispose terminal result is ConnectionError", (int)UnityWebRequest.Result.ConnectionError, (int)request.result);
+                Check.Equal("dispose terminal error mentions abort", "Request aborted", request.error!);
+                Check.Equal("completed event fired exactly once after dispose", 1, completedCount);
+                int diagnosticsAfterDispose = UnityWebRequest.Diagnostics.Count;
+
+                releaseServer.Set();
+                for (int i = 0; i < 10; i++)
+                {
+                    Time.Advance(0.016);
+                    CoroutineScheduler.PumpFrame();
+                    UnityEngine.SceneManagement.SceneManager.PumpAsyncOperations();
+                    Thread.Yield();
+                }
+
+                Check.Equal("late response cannot overwrite dispose result", (int)UnityWebRequest.Result.ConnectionError, (int)request.result);
+                Check.Equal("late response cannot overwrite dispose error", "Request aborted", request.error!);
+                Check.Equal("completed event still fired exactly once after dispose", 1, completedCount);
+                Check.Equal("no second diagnostic after the late response", diagnosticsAfterDispose, UnityWebRequest.Diagnostics.Count);
+            }
+            finally
+            {
+                releaseServer.Set();
+            }
+        }
+
         private static void TestCoroutineYieldAndAsyncAwaitAndCredentialHeaderRedaction()
         {
             UnityWebRequest.ClearDiagnostics();
@@ -176,13 +407,19 @@ namespace Unitas.Bridge.Tests
             WebRequestProbeBehaviour probe = hostObject.AddComponent<WebRequestProbeBehaviour>();
             probe.TargetUrl = url;
             probe.StartCoroutine(probe.FetchRoutine());
+
+            Check.That("probe request is pending before the first pump", probe.ActiveRequest != null && !probe.ActiveRequest.isDone);
+            PumpUntilDone(probe.ActiveRequest!);
             CoroutineScheduler.PumpFrame();
 
-            Check.Equal("Coroutine yield completed after PumpFrame", true, probe.Completed);
+            Check.Equal("Coroutine yield completed after pump", true, probe.Completed);
             Check.Equal("Coroutine yield observed 200", 200, probe.StatusCode);
             Check.Equal("Coroutine yield observed payload", "{\"ok\":true,\"path\":\"/ping\"}", probe.ResponseBody);
 
-            UnityWebRequest awaitedResult = FetchAsync(url).GetAwaiter().GetResult();
+            UnityWebRequest awaited = UnityWebRequest.Get(url);
+            UnityWebRequestAsyncOperation awaitedOp = awaited.SendWebRequest();
+            PumpUntilDone(awaited);
+            UnityWebRequest awaitedResult = awaitedOp.GetAwaiter().GetResult();
             Check.Equal("Async await observed Success", (int)UnityWebRequest.Result.Success, (int)awaitedResult.result);
             awaitedResult.Dispose();
 
@@ -198,12 +435,6 @@ namespace Unitas.Bridge.Tests
                 firstDiagnostic.RequestHeaders["X-Client"]);
 
             UnityEngine.Object.Destroy(hostObject);
-        }
-
-        private static async Task<UnityWebRequest> FetchAsync(string url)
-        {
-            UnityWebRequest request = UnityWebRequest.Get(url);
-            return await request.SendWebRequest();
         }
 
         private static int ReserveAndCloseEphemeralPort()
@@ -242,12 +473,35 @@ namespace Unitas.Bridge.Tests
 
             public string ResponseBody { get; private set; } = string.Empty;
 
+            public UnityWebRequest? ActiveRequest { get; private set; }
+
+            public UnityWebRequestAsyncOperation? ActiveOperation { get; private set; }
+
+            public int CurrentMarker { get; private set; }
+
+            public void PrepareRoutineMarker()
+            {
+                CurrentMarker = 0;
+            }
+
+            public IEnumerator HeartbeatRoutine()
+            {
+                while (true)
+                {
+                    yield return null;
+                    CurrentMarker++;
+                }
+            }
+
             public IEnumerator FetchRoutine()
             {
-                using UnityWebRequest request = UnityWebRequest.Get(TargetUrl);
+                UnityWebRequest request = UnityWebRequest.Get(TargetUrl);
                 request.SetRequestHeader("Authorization", "Bearer secret-token");
                 request.SetRequestHeader("X-Client", "unitas-test");
-                yield return request.SendWebRequest();
+                ActiveRequest = request;
+                ActiveOperation = request.SendWebRequest();
+                yield return ActiveOperation;
+                CurrentMarker++;
                 Completed = request.isDone;
                 StatusCode = (int)request.responseCode;
                 ResponseBody = request.downloadHandler != null ? request.downloadHandler.text : string.Empty;

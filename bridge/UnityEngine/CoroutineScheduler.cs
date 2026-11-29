@@ -45,7 +45,8 @@ namespace UnityEngine
             EndOfFrame,
             Until,
             While,
-            ChildCoroutine
+            ChildCoroutine,
+            AsyncOperation
         }
 
         private interface INamedCoroutineFactory
@@ -128,6 +129,8 @@ namespace UnityEngine
             public float RemainingSeconds { get; set; }
 
             public Func<bool>? Predicate { get; set; }
+
+            public AsyncOperation? AsyncOperation { get; set; }
 
             public Coroutine? Child { get; set; }
         }
@@ -531,6 +534,13 @@ namespace UnityEngine
                         }
                         break;
 
+                    case WaitKind.AsyncOperation:
+                        if (entry.AsyncOperation == null || entry.AsyncOperation.isDone)
+                        {
+                            AdvanceEntry(entry);
+                        }
+                        break;
+
                     case WaitKind.EndOfFrame:
                         endOfFrameEntries.Add(entry);
                         break;
@@ -732,6 +742,15 @@ namespace UnityEngine
                         entry.Wait = WaitKind.While;
                         entry.Predicate = waitWhile.Predicate;
                         entry.Child = null;
+                        return;
+                    }
+
+                    if (yielded is AsyncOperation yieldedAsyncOperation)
+                    {
+                        entry.Wait = WaitKind.AsyncOperation;
+                        entry.AsyncOperation = yieldedAsyncOperation;
+                        entry.Child = null;
+                        entry.Predicate = null;
                         return;
                     }
 

@@ -108,7 +108,7 @@ namespace UnityEngine
             _deferredCompletionCallback = null;
         }
 
-        internal bool TryStep()
+        internal virtual bool TryStep()
         {
             if (_isDone)
             {
@@ -143,7 +143,7 @@ namespace UnityEngine
             return true;
         }
 
-        internal void MarkComplete()
+        internal virtual void MarkComplete()
         {
             if (_isDone)
             {
@@ -684,6 +684,11 @@ namespace UnityEngine.SceneManagement
         public static void FlushDeferredOperations()
         {
             PumpAsyncOperations();
+        }
+
+        internal static void TrackOperation(AsyncOperation operation)
+        {
+            PendingOperations.Add(operation);
         }
 
         internal static void RaiseSceneLoaded(Scene scene, LoadSceneMode mode)

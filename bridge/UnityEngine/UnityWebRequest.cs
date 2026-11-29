@@ -14,19 +14,43 @@ namespace UnityEngine.Networking
 {
     public sealed class UnityWebRequestAsyncOperation : AsyncOperation
     {
-        private readonly Task<UnityWebRequest> _completionTask;
+        private readonly TaskCompletionSource<UnityWebRequest> _completionSource;
+        private bool _completionPublished;
 
-        internal UnityWebRequestAsyncOperation(UnityWebRequest webRequest, Task<UnityWebRequest> completionTask)
+        internal UnityWebRequestAsyncOperation(UnityWebRequest webRequest, TaskCompletionSource<UnityWebRequest> completionSource)
         {
             this.webRequest = webRequest ?? throw new ArgumentNullException(nameof(webRequest));
-            _completionTask = completionTask ?? throw new ArgumentNullException(nameof(completionTask));
+            _completionSource = completionSource ?? throw new ArgumentNullException(nameof(completionSource));
         }
 
         public UnityWebRequest webRequest { get; }
 
         public TaskAwaiter<UnityWebRequest> GetAwaiter()
         {
-            return _completionTask.GetAwaiter();
+            return _completionSource.Task.GetAwaiter();
+        }
+
+        internal override bool TryStep()
+        {
+            if (!webRequest.isDone)
+            {
+                return false;
+            }
+
+            PublishCompletion();
+            return true;
+        }
+
+        private void PublishCompletion()
+        {
+            if (_completionPublished)
+            {
+                return;
+            }
+
+            _completionPublished = true;
+            base.MarkComplete();
+            _completionSource.TrySetResult(webRequest);
         }
     }
 
@@ -97,6 +121,7 @@ namespace UnityEngine.Networking
 
         private readonly Dictionary<string, string> _requestHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, string> _responseHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly object _terminalStateLock = new object();
         private CancellationTokenSource? _activeCts;
         private string _url;
         private string _method;
@@ -440,7 +465,15 @@ namespace UnityEngine.Networking
             string effectiveReason = string.IsNullOrWhiteSpace(reason)
                 ? "Cross-origin request blocked by browser CORS policy"
                 : reason!;
-            request.ApplyPlatformLimitedFailure(effectiveReason, 0);
+            request.FinalizeTerminalState(() =>
+            {
+                request.IsPlatformLimited = true;
+                request.PlatformLimitReason = effectiveReason;
+                request.result = Result.ConnectionError;
+                request.responseCode = 0;
+                request.error = "Platform-limited: " + request._method + " " + request._url + " (" + effectiveReason + ")";
+                Debug.LogError(request.error);
+            });
         }
 
         public void SetRequestHeader(string name, string value)
@@ -498,8 +531,9 @@ namespace UnityEngine.Networking
             uri = TryCreateUri(_url);
 
             TaskCompletionSource<UnityWebRequest> tcs = new TaskCompletionSource<UnityWebRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
-            UnityWebRequestAsyncOperation operation = new UnityWebRequestAsyncOperation(this, tcs.Task);
-            ExecuteRequestSync(operation, tcs);
+            UnityWebRequestAsyncOperation operation = new UnityWebRequestAsyncOperation(this, tcs);
+            StartTransport(operation, tcs);
+            UnityEngine.SceneManagement.SceneManager.TrackOperation(operation);
             return operation;
         }
 
@@ -522,9 +556,12 @@ namespace UnityEngine.Networking
                 }
             }
 
-            result = Result.ConnectionError;
-            error = "Request aborted";
-            isDone = true;
+            FinalizeTerminalState(() =>
+            {
+                result = Result.ConnectionError;
+                responseCode = 0;
+                error = "Request aborted";
+            });
         }
 
         public void Dispose()
@@ -579,17 +616,19 @@ namespace UnityEngine.Networking
                 || string.Equals(headerName, "X-Api-Key", StringComparison.OrdinalIgnoreCase);
         }
 
-        private void ExecuteRequestSync(UnityWebRequestAsyncOperation operation, TaskCompletionSource<UnityWebRequest> tcs)
+        private void StartTransport(UnityWebRequestAsyncOperation operation, TaskCompletionSource<UnityWebRequest> tcs)
         {
             Stopwatch stopwatch = Stopwatch.StartNew();
             if (uri == null || (!string.Equals(uri.Scheme, "http", StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(uri.Scheme, "https", StringComparison.OrdinalIgnoreCase)))
             {
                 stopwatch.Stop();
-                result = Result.ConnectionError;
-                responseCode = 0;
-                error = "Unsupported or invalid URL: " + _url;
-                FinalizeOperation(operation, tcs, stopwatch.Elapsed.TotalMilliseconds);
+                FinalizeTerminalState(() =>
+                {
+                    result = Result.ConnectionError;
+                    responseCode = 0;
+                    error = "Unsupported or invalid URL: " + _url;
+                }, stopwatch.Elapsed.TotalMilliseconds);
                 return;
             }
 
@@ -600,21 +639,37 @@ namespace UnityEngine.Networking
                 if (!string.IsNullOrEmpty(denialReason))
                 {
                     stopwatch.Stop();
-                    ApplyPlatformLimitedFailure(denialReason!, stopwatch.Elapsed.TotalMilliseconds);
-                    operation.MarkComplete();
-                    tcs.TrySetResult(this);
+                    FinalizeTerminalState(() =>
+                    {
+                        IsPlatformLimited = true;
+                        PlatformLimitReason = denialReason!;
+                        result = Result.ConnectionError;
+                        responseCode = 0;
+                        error = "Platform-limited: " + _method + " " + _url + " (" + denialReason + ")";
+                        Debug.LogError(error);
+                    }, stopwatch.Elapsed.TotalMilliseconds);
                     return;
                 }
             }
 
             int effectiveTimeoutMs = TimeoutMilliseconds;
-            using CancellationTokenSource cts = new CancellationTokenSource();
+            CancellationTokenSource cts = new CancellationTokenSource();
             _activeCts = cts;
             if (effectiveTimeoutMs > 0)
             {
                 cts.CancelAfter(effectiveTimeoutMs);
             }
 
+            _ = RunTransportAsync(operation, tcs, cts, stopwatch, effectiveTimeoutMs);
+        }
+
+        private async Task RunTransportAsync(
+            UnityWebRequestAsyncOperation operation,
+            TaskCompletionSource<UnityWebRequest> tcs,
+            CancellationTokenSource cts,
+            Stopwatch stopwatch,
+            int effectiveTimeoutMs)
+        {
             try
             {
                 using HttpRequestMessage requestMessage = new HttpRequestMessage(new HttpMethod(_method), uri);
@@ -658,88 +713,103 @@ namespace UnityEngine.Networking
                     uploadHandler.MarkSent();
                 }
 
-                using HttpResponseMessage responseMessage = SharedHttpClient
-                    .SendAsync(requestMessage, HttpCompletionOption.ResponseContentRead, cts.Token)
-                    .GetAwaiter()
-                    .GetResult();
-
-                responseCode = (long)responseMessage.StatusCode;
-                CopyResponseHeaders(responseMessage);
+                using HttpResponseMessage responseMessage = await SharedHttpClient
+                    .SendAsync(requestMessage, HttpCompletionOption.ResponseHeadersRead, cts.Token)
+                    .ConfigureAwait(false);
 
                 byte[] bodyBytes = responseMessage.Content != null
-                    ? responseMessage.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+                    ? await responseMessage.Content.ReadAsByteArrayAsync().ConfigureAwait(false)
                     : Array.Empty<byte>();
 
-                _downloadedBytes = (ulong)bodyBytes.Length;
-                _downloadProgress = 1f;
-                if (downloadHandler != null)
+                bool won = FinalizeTerminalState(() =>
                 {
-                    downloadHandler.SetData(bodyBytes);
-                    downloadHandler.Complete();
-                }
+                    responseCode = (long)responseMessage.StatusCode;
+                    CopyResponseHeaders(responseMessage);
+                    _downloadedBytes = (ulong)bodyBytes.Length;
+                    _downloadProgress = 1f;
+                    if (downloadHandler != null)
+                    {
+                        downloadHandler.SetData(bodyBytes);
+                        downloadHandler.Complete();
+                    }
 
-                if ((int)responseMessage.StatusCode >= 200 && (int)responseMessage.StatusCode < 300)
+                    if ((int)responseMessage.StatusCode >= 200 && (int)responseMessage.StatusCode < 300)
+                    {
+                        result = Result.Success;
+                        error = null;
+                    }
+                    else
+                    {
+                        result = Result.ProtocolError;
+                        string reasonPhrase = string.IsNullOrWhiteSpace(responseMessage.ReasonPhrase)
+                            ? responseMessage.StatusCode.ToString()
+                            : responseMessage.ReasonPhrase!;
+                        error = "HTTP/1.1 " + responseCode.ToString(CultureInfo.InvariantCulture) + " " + reasonPhrase;
+                    }
+                });
+                if (won)
                 {
-                    result = Result.Success;
-                    error = null;
-                }
-                else
-                {
-                    result = Result.ProtocolError;
-                    string reasonPhrase = string.IsNullOrWhiteSpace(responseMessage.ReasonPhrase)
-                        ? responseMessage.StatusCode.ToString()
-                        : responseMessage.ReasonPhrase!;
-                    error = "HTTP/1.1 " + responseCode.ToString(CultureInfo.InvariantCulture) + " " + reasonPhrase;
+                    return;
                 }
             }
             catch (OperationCanceledException)
             {
-                result = Result.ConnectionError;
-                responseCode = 0;
-                error = effectiveTimeoutMs > 0 ? "Request timeout" : "Request aborted";
+                FinalizeTerminalState(() =>
+                {
+                    result = Result.ConnectionError;
+                    responseCode = 0;
+                    error = effectiveTimeoutMs > 0 ? "Request timeout" : "Request aborted";
+                });
             }
             catch (HttpRequestException ex)
             {
-                result = Result.ConnectionError;
-                responseCode = 0;
-                error = string.IsNullOrWhiteSpace(ex.Message) ? "Cannot connect to destination host" : ex.Message;
+                FinalizeTerminalState(() =>
+                {
+                    result = Result.ConnectionError;
+                    responseCode = 0;
+                    error = string.IsNullOrWhiteSpace(ex.Message) ? "Cannot connect to destination host" : ex.Message;
+                });
             }
             catch (Exception ex) when (!(ex is OutOfMemoryException))
             {
-                result = Result.ConnectionError;
-                responseCode = 0;
-                error = ex.Message;
+                FinalizeTerminalState(() =>
+                {
+                    result = Result.ConnectionError;
+                    responseCode = 0;
+                    error = ex.Message;
+                });
             }
             finally
             {
-                _activeCts = null;
+                CancellationTokenSource? previous = Interlocked.CompareExchange(ref _activeCts, null, cts);
+                if (ReferenceEquals(previous, cts))
+                {
+                    cts.Dispose();
+                }
+
                 stopwatch.Stop();
             }
-
-            FinalizeOperation(operation, tcs, stopwatch.Elapsed.TotalMilliseconds);
         }
 
-        private void ApplyPlatformLimitedFailure(string reason, double durationMs)
+        private bool FinalizeTerminalState(Action? applyOutcome)
         {
-            IsPlatformLimited = true;
-            PlatformLimitReason = reason;
-            result = Result.ConnectionError;
-            responseCode = 0;
-            error = "Platform-limited: " + _method + " " + _url + " (" + reason + ")";
-            isDone = true;
-            Debug.LogError(error);
-            RecordDiagnostic(durationMs);
+            return FinalizeTerminalState(applyOutcome, null);
         }
 
-        private void FinalizeOperation(
-            UnityWebRequestAsyncOperation operation,
-            TaskCompletionSource<UnityWebRequest> tcs,
-            double durationMs)
+        private bool FinalizeTerminalState(Action? applyOutcome, double? durationMs)
         {
-            isDone = true;
-            RecordDiagnostic(durationMs);
-            operation.MarkComplete();
-            tcs.TrySetResult(this);
+            lock (_terminalStateLock)
+            {
+                if (isDone)
+                {
+                    return false;
+                }
+
+                applyOutcome?.Invoke();
+                isDone = true;
+                RecordDiagnostic(durationMs ?? 0.0);
+                return true;
+            }
         }
 
         private void CopyResponseHeaders(HttpResponseMessage responseMessage)

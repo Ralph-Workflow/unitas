@@ -46,6 +46,7 @@ namespace Unitas.Bridge.Tests
             using UnityWebRequest request = UnityWebRequest.Post(url, jsonPayload, "application/json");
             request.timeout = 5;
             UnityWebRequestAsyncOperation op = request.SendWebRequest();
+            UnityWebRequestTests.PumpUntilDone(request);
 
             Check.Equal("POST JSON operation isDone", true, op.isDone);
             Check.Equal("POST JSON result is Success", (int)UnityWebRequest.Result.Success, (int)request.result);
@@ -84,6 +85,7 @@ namespace Unitas.Bridge.Tests
                 using UnityWebRequest request = UnityWebRequest.Post(url, fields);
                 request.timeout = 5;
                 request.SendWebRequest();
+                UnityWebRequestTests.PumpUntilDone(request);
 
                 Check.Equal("POST form fields result is Success", (int)UnityWebRequest.Result.Success, (int)request.result);
                 Check.Equal("POST form fields responseCode is 200", 200, (int)request.responseCode);
@@ -111,6 +113,7 @@ namespace Unitas.Bridge.Tests
                 using UnityWebRequest request = UnityWebRequest.Post(url, form);
                 request.timeout = 5;
                 request.SendWebRequest();
+                UnityWebRequestTests.PumpUntilDone(request);
 
                 Check.Equal("POST WWWForm result is Success", (int)UnityWebRequest.Result.Success, (int)request.result);
                 Check.That("POST WWWForm captured", capturedWwwForm != null);
@@ -128,6 +131,7 @@ namespace Unitas.Bridge.Tests
                 using UnityWebRequest request = UnityWebRequest.PostWwwForm(url, "hello world+unitas");
                 request.timeout = 5;
                 request.SendWebRequest();
+                UnityWebRequestTests.PumpUntilDone(request);
 
                 Check.Equal("PostWwwForm result is Success", (int)UnityWebRequest.Result.Success, (int)request.result);
                 Check.That("PostWwwForm captured", capturedPostWwwForm != null);
@@ -156,6 +160,7 @@ namespace Unitas.Bridge.Tests
             using UnityWebRequest request = UnityWebRequest.Post(url, sections);
             request.timeout = 5;
             request.SendWebRequest();
+            UnityWebRequestTests.PumpUntilDone(request);
 
             Check.Equal("POST multipart result is Success", (int)UnityWebRequest.Result.Success, (int)request.result);
             Check.That("POST multipart captured", captured != null);
@@ -186,6 +191,7 @@ namespace Unitas.Bridge.Tests
                 using UnityWebRequest request = UnityWebRequest.Put(url, rawPayload);
                 request.timeout = 5;
                 request.SendWebRequest();
+                UnityWebRequestTests.PumpUntilDone(request);
 
                 Check.Equal("PUT byte[] result is Success", (int)UnityWebRequest.Result.Success, (int)request.result);
                 Check.Equal("PUT byte[] responseCode is 200", 200, (int)request.responseCode);
@@ -209,6 +215,7 @@ namespace Unitas.Bridge.Tests
                 using UnityWebRequest request = UnityWebRequest.Put(url, "updated-state-payload");
                 request.timeout = 5;
                 request.SendWebRequest();
+                UnityWebRequestTests.PumpUntilDone(request);
 
                 Check.Equal("PUT string result is Success", (int)UnityWebRequest.Result.Success, (int)request.result);
                 Check.That("PUT string captured", capturedString != null);
@@ -242,6 +249,7 @@ namespace Unitas.Bridge.Tests
             request.SetRequestHeader("X-Api-Key", "top-secret-key");
             request.timeout = 5;
             request.SendWebRequest();
+            UnityWebRequestTests.PumpUntilDone(request);
 
             Check.Equal("Custom UploadHandlerRaw result is Success", (int)UnityWebRequest.Result.Success, (int)request.result);
             Check.Equal("Custom UploadHandlerRaw progress is 1", 1f, uploadHandler.progress);
@@ -285,6 +293,7 @@ namespace Unitas.Bridge.Tests
                 using UnityWebRequest request = UnityWebRequest.Post(url, "{\"x\":1}", "application/json");
                 request.timeout = 5;
                 request.SendWebRequest();
+                UnityWebRequestTests.PumpUntilDone(request);
 
                 Check.Equal("POST 404 isDone", true, request.isDone);
                 Check.Equal("POST 404 result is ProtocolError", (int)UnityWebRequest.Result.ProtocolError, (int)request.result);
@@ -303,6 +312,7 @@ namespace Unitas.Bridge.Tests
                 using UnityWebRequest request = UnityWebRequest.Put(url, "payload");
                 request.timeout = 5;
                 request.SendWebRequest();
+                UnityWebRequestTests.PumpUntilDone(request);
 
                 Check.Equal("PUT 500 isDone", true, request.isDone);
                 Check.Equal("PUT 500 result is ProtocolError", (int)UnityWebRequest.Result.ProtocolError, (int)request.result);
@@ -338,6 +348,7 @@ namespace Unitas.Bridge.Tests
                     uploadHandler);
                 request.timeout = 5;
                 request.SendWebRequest();
+                UnityWebRequestTests.PumpUntilDone(request);
 
                 Check.Equal("File handlers result is Success", (int)UnityWebRequest.Result.Success, (int)request.result);
                 Check.That("File upload captured by server", captured != null);
