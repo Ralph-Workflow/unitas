@@ -1111,6 +1111,25 @@ pub fn test_is_persistent_entity(handle: u64, entity: u64) -> Result<bool, Runti
     }
 }
 
+pub fn test_read_animator_goal_position(
+    handle: u64,
+    entity: u64,
+    goal: u32,
+) -> Result<Option<[f32; 3]>, RuntimeError> {
+    let Some(goal) = crate::animation::AvatarIkGoal::from_u32(goal) else {
+        return Err(RuntimeError::InvalidAddress);
+    };
+    match with_runtime_state_err(handle, |state| {
+        Ok(state
+            .runtime
+            .animation()
+            .ik_position(EntityId::new(entity), goal))
+    }) {
+        Ok(res) => res,
+        Err(err) => Err(err),
+    }
+}
+
 pub fn test_read_path_buffer(handle: u64, data: &mut [u8]) -> Result<(), RuntimeError> {
     match with_runtime_state_err(handle, |state| {
         if data.len() > state.path_buffer.len() {

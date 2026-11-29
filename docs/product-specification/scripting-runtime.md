@@ -529,6 +529,9 @@ MonoBehaviours also receive these messages under Unity's conditions:
   `OnMouseOver`, `OnMouseExit`, and `OnMouseDrag` for objects with colliders,
   delivered only when the legacy input manager is active, as in Unity
   (INP-001 in [UI, audio, and input](ui-audio-input.md));
+* the animator state machine messages `OnStateEnter`, `OnStateUpdate`,
+  `OnStateExit`, `OnStateMachineEnter`, and `OnStateMachineExit`, owned by
+  ANI-001 in [Rendering and animation](rendering-and-animation.md);
 * `OnAnimatorMove` and `OnAnimatorIK`, owned by ANI-002 in
   [Rendering and animation](rendering-and-animation.md).
 

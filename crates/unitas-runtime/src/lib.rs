@@ -63,10 +63,10 @@ pub use presenter::{
     view_matrix_from_transform, with_display_settings,
 };
 pub use runtime::{
-    CONTACT_PHASE_2D_FLAG, Callbacks, DEFAULT_MAXIMUM_DELTA_TIME, LoadSceneMode, LoadedScene,
-    PipelineSource, QualityPipelineReport, RenderPipelineReport, Runtime, ScriptInstance,
-    UnsupportedFeatureReport, UnsupportedRenderFeature, unitas_runtime_bind_destroy_channel,
-    unitas_runtime_mark_destroyed,
+    AnimatorScriptCallbacks, CONTACT_PHASE_2D_FLAG, Callbacks, DEFAULT_MAXIMUM_DELTA_TIME,
+    LoadSceneMode, LoadedScene, PipelineSource, QualityPipelineReport, RenderPipelineReport,
+    Runtime, ScriptInstance, UnsupportedFeatureReport, UnsupportedRenderFeature,
+    unitas_runtime_bind_destroy_channel, unitas_runtime_mark_destroyed,
 };
 pub use unitas_physics::BodyRole;
 pub use video::{

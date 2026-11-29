@@ -2445,6 +2445,64 @@ impl AnimationWorld {
     }
 }
 
+impl AnimationWorld {
+    pub fn solve_production_ik(
+        &mut self,
+        entity: EntityId,
+        mut pose: AnimatorIkPose,
+        skeleton_chains: &BTreeMap<AvatarIkGoal, TwoBoneIkSkeletonChain>,
+        child_bindings: &[(EntityId, Vec<SampledBinding>)],
+    ) -> (AnimatorIkPose, Vec<SampledBinding>) {
+        let Some(entry) = self.entries.get_mut(&entity) else {
+            return (pose, Vec::new());
+        };
+        let chain_entries: Vec<(AvatarIkGoal, (String, String, String))> = skeleton_chains
+            .iter()
+            .map(|(goal, chain)| {
+                (
+                    *goal,
+                    (
+                        chain.root_path.clone(),
+                        chain.mid_path.clone(),
+                        chain.tip_path.clone(),
+                    ),
+                )
+            })
+            .collect();
+        let mut skeleton_locals =
+            prepare_hook_skeleton_locals_with_chains(&chain_entries, None, child_bindings, entity);
+        populate_pose_from_skeleton(
+            &mut pose,
+            &entry.transform,
+            &skeleton_locals,
+            skeleton_chains,
+            None,
+        );
+        if pose.body_position.is_none() {
+            pose.body_position = Some(entry.transform.translation);
+        }
+        if pose.body_rotation.is_none() {
+            pose.body_rotation = Some(entry.transform.rotation);
+        }
+        pose.solve();
+        if let Some(body_position) = pose.body_position {
+            entry.transform.translation = body_position;
+        }
+        if let Some(body_rotation) = pose.body_rotation {
+            entry.transform.rotation = normalize_rotation(body_rotation);
+        }
+        apply_solved_ik_to_skeleton(
+            &pose,
+            &entry.transform,
+            &mut skeleton_locals,
+            skeleton_chains,
+            None,
+        );
+        let bindings = build_ik_child_bindings(&skeleton_locals, skeleton_chains, None);
+        (pose, bindings)
+    }
+}
+
 fn dispatch_state_machine_callbacks(
     entity: EntityId,
     callbacks: &[StateMachineCallback],
@@ -2468,6 +2526,29 @@ fn dispatch_state_machine_callbacks(
             StateMachineCallbackKind::OnStateMove | StateMachineCallbackKind::OnStateIK => {}
         }
     }
+}
+
+fn prepare_hook_skeleton_locals_with_chains(
+    chain_entries: &[(AvatarIkGoal, (String, String, String))],
+    look_at_bone_path: Option<&str>,
+    child_bindings: &[(EntityId, Vec<SampledBinding>)],
+    entity: EntityId,
+) -> BTreeMap<String, Transform> {
+    let existing_entity_bindings: Vec<SampledBinding> = child_bindings
+        .iter()
+        .find(|(e, _)| *e == entity)
+        .map(|(_, b)| b.clone())
+        .unwrap_or_default();
+    let mut skeleton_locals = build_skeleton_locals(&existing_entity_bindings);
+    for (_, (root_path, mid_path, tip_path)) in chain_entries {
+        ensure_skeleton_path(&mut skeleton_locals, root_path);
+        ensure_skeleton_path(&mut skeleton_locals, mid_path);
+        ensure_skeleton_path(&mut skeleton_locals, tip_path);
+    }
+    if let Some(look_path) = look_at_bone_path {
+        ensure_skeleton_path(&mut skeleton_locals, look_path);
+    }
+    skeleton_locals
 }
 
 fn prepare_hook_skeleton_locals(

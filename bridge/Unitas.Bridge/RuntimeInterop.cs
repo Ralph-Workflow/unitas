@@ -214,6 +214,21 @@ namespace Unitas.Bridge
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_set_script_batch_dispatch(ulong runtime, ScriptBatchDispatchCallback scriptBatchDispatch);
 
+        // Animator script events; registered separately so the callbacks table ABI stays stable.
+        // kind maps StateMachineCallbackKind: 0=enter, 1=update, 2=exit, 5=machine-enter,
+        // 6=machine-exit (3/4 are OnStateMove/OnStateIK, delivered via the IK/move callbacks).
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate void AnimatorStateEventCallback(ulong handle, ulong entity, uint kind, uint stateIndex, IntPtr stateName, uint stateNameLength, IntPtr machineName, uint machineNameLength);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate void AnimatorIKCallback(ulong handle, ulong entity, uint layerIndex);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate uint AnimatorMoveCallback(ulong handle, ulong entity, IntPtr deltaPosition, IntPtr deltaRotation);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_set_animator_script_callbacks(ulong runtime, AnimatorStateEventCallback stateEvent, AnimatorIKCallback animatorIK, AnimatorMoveCallback animatorMove);
+
         // deltaSeconds is the unscaled wall delta; the runtime applies its own time scale.
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_tick(ulong runtime, double deltaSeconds);

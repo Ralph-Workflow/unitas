@@ -16,10 +16,33 @@ namespace Unitas.Bridge
         private const int RootMotionSize = 28;
 
         private readonly ulong _runtimeHandle;
+        private readonly Dictionary<ulong, (Vector3 Position, Quaternion Rotation)> _stagedRootMotion =
+            new Dictionary<ulong, (Vector3, Quaternion)>();
 
         public RuntimeAnimationProvider(ulong runtimeHandle)
         {
             _runtimeHandle = runtimeHandle;
+        }
+
+        // Staged by the animator_move script callback; OnAnimatorMove reads it back through
+        // Animator.deltaPosition/deltaRotation before the native fallback applies.
+        public void StageRootMotion(ulong entityId, Vector3 deltaPosition, Quaternion deltaRotation)
+        {
+            _stagedRootMotion[entityId] = (deltaPosition, deltaRotation);
+        }
+
+        public bool TryGetStagedRootMotion(ulong entityId, out Vector3 deltaPosition, out Quaternion deltaRotation)
+        {
+            if (_stagedRootMotion.TryGetValue(entityId, out (Vector3, Quaternion) staged))
+            {
+                deltaPosition = staged.Item1;
+                deltaRotation = staged.Item2;
+                return true;
+            }
+
+            deltaPosition = Vector3.zero;
+            deltaRotation = Quaternion.identity;
+            return false;
         }
 
         public ulong AttachAnimator(ulong entityId)
@@ -329,6 +352,11 @@ namespace Unitas.Bridge
         {
             deltaPosition = Vector3.zero;
             deltaRotation = Quaternion.identity;
+            if (TryGetStagedRootMotion(entityId, out deltaPosition, out deltaRotation))
+            {
+                return true;
+            }
+
             IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, RootMotionSize);
             if (buffer == IntPtr.Zero)
             {
@@ -710,7 +738,7 @@ namespace Unitas.Bridge
 
     public static class AnimatorControllerEncoder
     {
-        private const uint WireVersion = 1;
+        private const uint WireVersion = 3;
 
         public static byte[] Encode(AnimatorController controller)
         {
@@ -718,12 +746,24 @@ namespace Unitas.Bridge
             bytes.AddRange(Encoding.ASCII.GetBytes("UANC"));
             WriteUInt32(bytes, WireVersion);
             WriteString(bytes, controller.name);
+            WriteBool(bytes, false);
             WriteParameters(bytes, controller.parameters);
             WriteStates(bytes, controller.states);
             int entryIndex = controller.entryState.Length > 0 ? controller.IndexOfState(controller.entryState) : 0;
             WriteUInt32(bytes, (uint)Math.Max(entryIndex, 0));
             WriteTransitions(bytes, controller);
+            WriteExtensionBlock(bytes, controller.states);
             return bytes.ToArray();
+        }
+
+        private static void WriteExtensionBlock(List<byte> bytes, IReadOnlyList<AnimatorControllerState> states)
+        {
+            WriteUInt32(bytes, 0x57440001u);
+            WriteUInt32(bytes, (uint)states.Count);
+            for (int index = 0; index < states.Count; index++)
+            {
+                WriteBool(bytes, false);
+            }
         }
 
         private static void WriteParameters(List<byte> bytes, IReadOnlyList<AnimatorControllerParameter> parameters)

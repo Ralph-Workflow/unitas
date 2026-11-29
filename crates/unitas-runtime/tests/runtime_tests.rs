@@ -2,6 +2,8 @@
 mod abi_scene_tests;
 #[path = "runtime/animation_tests.rs"]
 mod animation_tests;
+#[path = "runtime/animator_script_event_tests.rs"]
+mod animator_script_event_tests;
 #[path = "runtime/cinemachine_tests.rs"]
 mod cinemachine_tests;
 #[path = "runtime/input_tests.rs"]

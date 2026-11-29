@@ -1197,6 +1197,19 @@ processing for that state, and `OnStateMachineEnter` and
   evaluation's result. `Animator.StringToHash` returns the same identifier for
   the same name in every session.
 
+A `MonoBehaviour` on the GameObject that carries the Animator receives the
+state machine events as script messages, with Unity's signatures:
+`OnStateEnter(Animator, AnimatorStateInfo, int)`,
+`OnStateUpdate(Animator, AnimatorStateInfo, int)`,
+`OnStateExit(Animator, AnimatorStateInfo, int)`,
+`OnStateMachineEnter(Animator, int)`, and
+`OnStateMachineExit(Animator, int)`. They are dispatched to that script
+during the animation step of the frame in play mode and in a built player, at
+the point the update timing above defines, in the order this document states
+for `StateMachineBehaviour` callbacks. From inside them the script may set
+animator parameters, request a state or transition change, and set layer
+weights.
+
 Missing motions, invalid parameter references, unreachable states, invalid
 bindings, and conflicting transition behavior produce specific diagnostics.
 
@@ -1224,12 +1237,17 @@ introduce unexplained position or rotation discontinuities.
   values read through `HumanPoseHandler` equal those of the applied pose.
 * Avatar masks restrict which humanoid body parts or transform paths a layer
   or clip affects.
-* `OnAnimatorIK(layerIndex)` runs once per frame for each layer with IK Pass
-  enabled, after that layer's pose is evaluated; IK goals, hints, look-at
-  weights, and body position set during it shape the final pose. When a script
-  on the Animator's GameObject defines `OnAnimatorMove`, root motion is not
-  applied automatically and the script receives it through
-  `Animator.deltaPosition` and `deltaRotation`.
+* A layer of an imported controller runs an IK pass when that layer's
+  `m_IKPass` flag is set. `OnAnimatorIK(layerIndex)` runs once per frame for
+  that layer, after that layer's pose is evaluated, on the script on the
+  Animator's GameObject; an IK goal, hint, look-at weight, or body position
+  the script sets from inside the callback is solved onto the bones of that
+  layer.
+* When a script on the Animator's GameObject defines `OnAnimatorMove`, the
+  callback is dispatched during the animation step of the frame and receives
+  that frame's root-motion delta through `Animator.deltaPosition` and
+  `deltaRotation`; unitas does not apply the root motion itself, so the root
+  motion of the frame is the delta the script applies.
 * The legacy `Animation` component plays clips marked legacy with `Play`,
   `CrossFade`, `Blend`, `PlayQueued`, animation states, layers, weights, wrap
   modes, and culling type. A clip not marked legacy assigned to it does not
@@ -1544,8 +1562,10 @@ Items that compare images use the rule in [Visual acceptance](#visual-acceptance
     pose and animation event sequence for the same sequence of frame times,
     including looping and reverse playback across events. (ANI-001)
 28. Animator state, transition, trigger, blend-tree, and `StateMachineBehaviour`
-    callback order follow this document and are observable during runtime.
-    (ANI-001)
+    callback order follow this document and are observable during runtime, and
+    the animator state machine messages dispatched to a script on the
+    Animator's GameObject arrive during the animation step of the frame in the
+    order this document states. (ANI-001)
 29. A controller mixing Write Defaults on and off states leaves each property at
     the value this document states after each transition, and disabling and
     re-enabling the Animator resets state, or keeps it when
@@ -1557,8 +1577,11 @@ Items that compare images use the rule in [Visual acceptance](#visual-acceptance
     evaluation. (ANI-001)
 31. A humanoid clip applied to two avatars of different proportions produces
     equal muscle values on both with muscle limits honored, `OnAnimatorIK` and
-    `OnAnimatorMove` alter the pose and motion, and an avatar mask restricts a
-    layer. (ANI-002)
+    `OnAnimatorMove` alter the pose and motion, a script that implements
+    `OnAnimatorMove` suppresses unitas's own root-motion application, an
+    imported controller layer with its `m_IKPass` flag set runs
+    `OnAnimatorIK` for that layer and solves the goal the script sets onto the
+    bones, and an avatar mask restricts a layer. (ANI-002)
 32. A `PlayableGraph` mixing two `AnimationClipPlayable` inputs at weights 0.25
     and 0.75 produces the weighted pose, a `ScriptPlayable` receives its
     callbacks in the stated order, an `AudioPlayableOutput` plays through its

@@ -1,8 +1,9 @@
 use unitas_animation::curve::{AssetReference, ObjectReferenceCurve, ObjectReferenceKey};
 use unitas_animation::{
-    AnimationClip, AnimationError, Animator, AnimatorController, AnimatorState, ConditionOp,
-    CurveBinding, CurveBindingTarget, FloatCurve, Keyframe, ParameterDef, ParameterValue,
-    PropertyCurve, StateMotion, StateTransition, TransitionCondition, TransitionTarget, WrapMode,
+    AnimationClip, AnimationError, Animator, AnimatorController, AnimatorControllerLayer,
+    AnimatorState, ConditionOp, CurveBinding, CurveBindingTarget, FloatCurve, Keyframe,
+    LayerBlendingMode, ParameterDef, ParameterValue, PropertyCurve, StateMotion, StateTransition,
+    TransitionCondition, TransitionTarget, WrapMode, WIRE_VERSION,
 };
 
 const WIRE_OBJECT_GUID_A: u128 = 0x0123_4567_89ab_cdef_0123_4567_89ab_cdef;
@@ -218,9 +219,10 @@ fn decode_binary_rejects_bad_magic_and_version_and_truncated_input() {
 fn decode_binary_rejects_invalid_parameter_tag() {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(b"UANC");
-    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&WIRE_VERSION.to_le_bytes());
     bytes.extend_from_slice(&4u32.to_le_bytes());
     bytes.extend_from_slice(b"Test");
+    bytes.push(0);
     bytes.extend_from_slice(&1u32.to_le_bytes());
     bytes.extend_from_slice(&1u32.to_le_bytes());
     bytes.extend_from_slice(b"p");
@@ -269,7 +271,7 @@ fn wire_roundtrip_preserves_parameter_values() -> Result<(), AnimationError> {
 fn decode_binary_rejects_invalid_utf8_and_invalid_section_tags() {
     let mut bad_utf8 = Vec::new();
     bad_utf8.extend_from_slice(b"UANC");
-    bad_utf8.extend_from_slice(&1u32.to_le_bytes());
+    bad_utf8.extend_from_slice(&WIRE_VERSION.to_le_bytes());
     bad_utf8.extend_from_slice(&2u32.to_le_bytes());
     bad_utf8.extend_from_slice(&[0xFF, 0xFE]);
     assert_eq!(
@@ -279,9 +281,10 @@ fn decode_binary_rejects_invalid_utf8_and_invalid_section_tags() {
 
     let mut bad_motion = Vec::new();
     bad_motion.extend_from_slice(b"UANC");
-    bad_motion.extend_from_slice(&1u32.to_le_bytes());
+    bad_motion.extend_from_slice(&WIRE_VERSION.to_le_bytes());
     bad_motion.extend_from_slice(&1u32.to_le_bytes());
     bad_motion.extend_from_slice(b"C");
+    bad_motion.push(0);
     bad_motion.extend_from_slice(&0u32.to_le_bytes());
     bad_motion.extend_from_slice(&1u32.to_le_bytes());
     bad_motion.extend_from_slice(&1u32.to_le_bytes());
@@ -467,10 +470,10 @@ fn sprite_swap_controller() -> AnimatorController {
 }
 
 #[test]
-fn wire_v2_round_trips_an_object_reference_curve() -> Result<(), AnimationError> {
+fn wire_v3_round_trips_an_object_reference_curve() -> Result<(), AnimationError> {
     let original = sprite_swap_controller();
     let encoded = original.encode_binary();
-    assert_eq!(encoded[4..8], 2u32.to_le_bytes());
+    assert_eq!(encoded[4..8], WIRE_VERSION.to_le_bytes());
     let decoded = AnimatorController::decode_binary(&encoded)?;
     assert_eq!(decoded, original);
 
@@ -501,7 +504,7 @@ fn wire_v2_round_trips_an_object_reference_curve() -> Result<(), AnimationError>
 }
 
 #[test]
-fn wire_v2_object_reference_curve_evaluates_identically_after_the_round_trip(
+fn wire_v3_object_reference_curve_evaluates_identically_after_the_round_trip(
 ) -> Result<(), AnimationError> {
     let original = sprite_swap_controller();
     let encoded = original.encode_binary();
@@ -518,11 +521,45 @@ fn wire_v2_object_reference_curve_evaluates_identically_after_the_round_trip(
 }
 
 #[test]
-fn wire_v1_buffers_from_the_managed_bridge_encoder_still_decode() -> Result<(), AnimationError> {
+fn wire_v3_round_trip_preserves_base_and_layer_ik_pass_flags() -> Result<(), AnimationError> {
+    let mut controller = AnimatorController::new(
+        "IkPass",
+        Vec::new(),
+        vec![AnimatorState::new("Idle", StateMotion::None)],
+        0,
+        Vec::new(),
+    );
+    controller.ik_pass = true;
+    controller.layers = vec![AnimatorControllerLayer {
+        name: "Arms".to_string(),
+        weight: 1.0,
+        mask: None,
+        blending_mode: LayerBlendingMode::Override,
+        ik_pass: true,
+        states: vec![AnimatorState::new("Wave", StateMotion::None)],
+        entry_state: 0,
+        transitions: Vec::new(),
+    }];
+
+    let encoded = controller.encode_binary();
+    assert_eq!(encoded[4..8], WIRE_VERSION.to_le_bytes());
+    let decoded = AnimatorController::decode_binary(&encoded)?;
+    assert!(decoded.ik_pass);
+    assert_eq!(decoded.layers.len(), 1);
+    assert!(decoded.layers[0].ik_pass);
+    assert_eq!(decoded, controller);
+    Ok(())
+}
+
+#[test]
+fn wire_buffers_from_older_versions_are_rejected_with_a_typed_error() {
     let original = build_rich_controller();
     let mut encoded = original.encode_binary();
-    encoded[4..8].copy_from_slice(&1u32.to_le_bytes());
-    let decoded = AnimatorController::decode_binary(&encoded)?;
-    assert_eq!(decoded, original);
-    Ok(())
+    for version in [1u32, 2] {
+        encoded[4..8].copy_from_slice(&version.to_le_bytes());
+        assert_eq!(
+            AnimatorController::decode_binary(&encoded),
+            Err(AnimationError::UnsupportedVersion(version))
+        );
+    }
 }

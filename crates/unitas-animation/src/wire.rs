@@ -11,7 +11,7 @@ use crate::curve::{
 use crate::error::AnimationError;
 
 pub const WIRE_MAGIC: [u8; 4] = *b"UANC";
-pub const WIRE_VERSION: u32 = 2;
+pub const WIRE_VERSION: u32 = 3;
 const EXTENSION_MAGIC: u32 = 0x5744_0001;
 const EXTENSION_LAYERS_MAGIC: u32 = 0x5744_0002;
 
@@ -20,6 +20,7 @@ pub fn encode_controller_binary(controller: &AnimatorController) -> Vec<u8> {
     out.extend_from_slice(&WIRE_MAGIC);
     write_u32(&mut out, WIRE_VERSION);
     write_str(&mut out, &controller.name);
+    write_bool(&mut out, controller.ik_pass);
 
     write_parameters(&mut out, controller);
     write_states(&mut out, controller);
@@ -196,6 +197,7 @@ fn write_extensions(out: &mut Vec<u8>, controller: &AnimatorController) {
                     LayerBlendingMode::Additive => 1,
                 },
             );
+            write_bool(out, layer.ik_pass);
             match &layer.mask {
                 Some(mask) => {
                     write_u8(out, 1);
@@ -221,10 +223,11 @@ pub fn decode_controller_binary(bytes: &[u8]) -> Result<AnimatorController, Anim
         return Err(AnimationError::InvalidMagic);
     }
     let version = cursor.read_u32()?;
-    if version > WIRE_VERSION {
+    if version != WIRE_VERSION {
         return Err(AnimationError::UnsupportedVersion(version));
     }
     let name = cursor.read_str()?;
+    let ik_pass = cursor.read_bool("AnimatorController.ik_pass")?;
 
     let parameters = read_parameters(&mut cursor)?;
     let mut states = read_states(&mut cursor)?;
@@ -240,6 +243,7 @@ pub fn decode_controller_binary(bytes: &[u8]) -> Result<AnimatorController, Anim
         entry_state,
         transitions,
         layers,
+        ik_pass,
     })
 }
 
@@ -460,6 +464,7 @@ fn read_layers_extension(
                 });
             }
         };
+        let ik_pass = cursor.read_bool("AnimatorControllerLayer.ik_pass")?;
         let mask = match cursor.read_u8()? {
             0 => None,
             1 => {
@@ -486,6 +491,7 @@ fn read_layers_extension(
             weight,
             mask,
             blending_mode,
+            ik_pass,
             states,
             entry_state,
             transitions,

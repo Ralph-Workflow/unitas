@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using Unitas.Bridge.Scripting;
@@ -116,6 +117,23 @@ namespace Unitas.Bridge
         private readonly RuntimeInterop.CollisionCallback _collisionCallback;
         private readonly RuntimeInterop.TriggerCallback _triggerCallback;
 
+        // Animator script events; registered separately so the callbacks table ABI stays stable.
+        // Follows the script_batch_dispatch precedent: static delegates rooted for the process
+        // and a single host slot, since the native runtime keeps the function pointers.
+        private static BridgeHost? _animatorScriptEventHost;
+
+        internal static readonly RuntimeInterop.AnimatorStateEventCallback AnimatorStateEventCallbackBridge =
+            DispatchAnimatorStateEvent;
+
+        internal static readonly RuntimeInterop.AnimatorIKCallback AnimatorIKCallbackBridge =
+            DispatchAnimatorIK;
+
+        internal static readonly RuntimeInterop.AnimatorMoveCallback AnimatorMoveCallbackBridge =
+            DispatchAnimatorMove;
+
+        private static readonly Dictionary<Type, AnimatorScriptMethods> AnimatorScriptMethodCache =
+            new Dictionary<Type, AnimatorScriptMethods>();
+
         public BridgeHost() : this(CreateRuntimeHandle())
         {
         }
@@ -179,6 +197,7 @@ namespace Unitas.Bridge
             }
 
             RegisterScriptBatchDispatch();
+            RegisterAnimatorScriptCallbacks();
 
             Physics.Provider = this;
             Physics2D.Provider = this;
@@ -506,6 +525,10 @@ namespace Unitas.Bridge
                 if (ReferenceEquals(_scriptBatchDispatchHost, this))
                 {
                     _scriptBatchDispatchHost = null;
+                }
+                if (ReferenceEquals(_animatorScriptEventHost, this))
+                {
+                    _animatorScriptEventHost = null;
                 }
                 _materializedSceneEntities.Clear();
                 DropMaterializedSceneCameras();
@@ -1430,6 +1453,320 @@ namespace Unitas.Bridge
                 default:
                     break;
             }
+        }
+
+        // Animator script-event dispatch (mirrors OnCollision's entity -> script resolution).
+        // The state_event callback has no layer argument; every layer the runtime drives today
+        // is the default layer, so layerIndex is reported as 0.
+        private const uint AnimatorStateEventKindEnter = 0;
+        private const uint AnimatorStateEventKindUpdate = 1;
+        private const uint AnimatorStateEventKindExit = 2;
+        private const uint AnimatorStateEventKindMachineEnter = 5;
+        private const uint AnimatorStateEventKindMachineExit = 6;
+
+        private void RegisterAnimatorScriptCallbacks()
+        {
+            _animatorScriptEventHost = this;
+            try
+            {
+                RuntimeInterop.unitas_runtime_set_animator_script_callbacks(
+                    _runtimeHandle,
+                    AnimatorStateEventCallbackBridge,
+                    AnimatorIKCallbackBridge,
+                    AnimatorMoveCallbackBridge);
+            }
+            catch (EntryPointNotFoundException)
+            {
+            }
+            catch (DllNotFoundException)
+            {
+            }
+        }
+
+        private static void DispatchAnimatorStateEvent(ulong handle, ulong entity, uint kind, uint stateIndex, IntPtr stateName, uint stateNameLength, IntPtr machineName, uint machineNameLength)
+        {
+            try
+            {
+                _animatorScriptEventHost?.HandleAnimatorStateEvent(kind, entity, stateIndex, stateName, stateNameLength, machineName, machineNameLength);
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                Debug.LogException(ex);
+            }
+        }
+
+        private static void DispatchAnimatorIK(ulong handle, ulong entity, uint layerIndex)
+        {
+            try
+            {
+                _animatorScriptEventHost?.HandleAnimatorIK(entity, layerIndex);
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                Debug.LogException(ex);
+            }
+        }
+
+        private static uint DispatchAnimatorMove(ulong handle, ulong entity, IntPtr deltaPosition, IntPtr deltaRotation)
+        {
+            try
+            {
+                return _animatorScriptEventHost?.HandleAnimatorMove(entity, deltaPosition, deltaRotation) ?? 0U;
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                Debug.LogException(ex);
+                return 0U;
+            }
+        }
+
+        private void HandleAnimatorStateEvent(uint kind, ulong entity, uint stateIndex, IntPtr stateNamePointer, uint stateNameLength, IntPtr machineNamePointer, uint machineNameLength)
+        {
+            string stateName = DecodeUtf8(stateNamePointer, stateNameLength);
+            string machineName = DecodeUtf8(machineNamePointer, machineNameLength);
+            foreach (MonoBehaviour script in EnumerateEntityScripts(entity))
+            {
+                AnimatorScriptMethods methods = ResolveAnimatorScriptMethods(script);
+                Animator? animator = script.GetComponent<Animator>();
+                if (animator == null)
+                {
+                    continue;
+                }
+
+                switch (kind)
+                {
+                    case AnimatorStateEventKindEnter:
+                        InvokeAnimatorMethod(script, methods.OnStateEnter, animator, stateName, stateIndex);
+                        break;
+                    case AnimatorStateEventKindUpdate:
+                        InvokeAnimatorMethod(script, methods.OnStateUpdate, animator, stateName, stateIndex);
+                        break;
+                    case AnimatorStateEventKindExit:
+                        InvokeAnimatorMethod(script, methods.OnStateExit, animator, stateName, stateIndex);
+                        break;
+                    case AnimatorStateEventKindMachineEnter:
+                        if (methods.OnStateMachineEnter != null)
+                        {
+                            string captured = machineName;
+                            InvokeWithOrigin(script, () => methods.OnStateMachineEnter.Invoke(script, new object[] { captured, 0 }));
+                        }
+
+                        break;
+                    case AnimatorStateEventKindMachineExit:
+                        if (methods.OnStateMachineExit != null)
+                        {
+                            string captured = machineName;
+                            InvokeWithOrigin(script, () => methods.OnStateMachineExit.Invoke(script, new object[] { captured, 0 }));
+                        }
+
+                        break;
+                }
+            }
+        }
+
+        private void HandleAnimatorIK(ulong entity, uint layerIndex)
+        {
+            foreach (MonoBehaviour script in EnumerateEntityScripts(entity))
+            {
+                AnimatorScriptMethods methods = ResolveAnimatorScriptMethods(script);
+                if (methods.OnAnimatorIK == null || script.GetComponent<Animator>() == null)
+                {
+                    continue;
+                }
+
+                int capturedLayer = checked((int)layerIndex);
+                InvokeWithOrigin(script, () => methods.OnAnimatorIK.Invoke(script, new object[] { capturedLayer }));
+            }
+        }
+
+        // Unity semantics: the script receives animator.deltaPosition/deltaRotation and the
+        // native root-motion application is skipped (return 1) when the script implements
+        // OnAnimatorMove; otherwise the motion falls through to the native application.
+        private uint HandleAnimatorMove(ulong entity, IntPtr deltaPositionPointer, IntPtr deltaRotationPointer)
+        {
+            float[] values = new float[7];
+            Marshal.Copy(deltaPositionPointer, values, 0, 3);
+            Marshal.Copy(deltaRotationPointer, values, 3, 4);
+            Vector3 deltaPosition = new Vector3(values[0], values[1], values[2]);
+            Quaternion deltaRotation = new Quaternion(values[3], values[4], values[5], values[6]);
+            _animationProvider.StageRootMotion(entity, deltaPosition, deltaRotation);
+
+            uint consumed = 0;
+            foreach (MonoBehaviour script in EnumerateEntityScripts(entity))
+            {
+                AnimatorScriptMethods methods = ResolveAnimatorScriptMethods(script);
+                if (methods.OnAnimatorMove == null || script.GetComponent<Animator>() == null)
+                {
+                    continue;
+                }
+
+                consumed = 1;
+                InvokeWithOrigin(script, () => methods.OnAnimatorMove.Invoke(script, Array.Empty<object>()));
+            }
+
+            return consumed;
+        }
+
+        private static void InvokeAnimatorMethod(MonoBehaviour script, MethodInfo? method, Animator animator, string stateName, uint stateIndex)
+        {
+            if (method == null)
+            {
+                return;
+            }
+
+            AnimatorStateInfo stateInfo = new AnimatorStateInfo(
+                stateName,
+                checked((int)stateIndex),
+                0f,
+                0f,
+                1f,
+                1f,
+                false,
+                Vector3.zero);
+            InvokeWithOrigin(script, () => method.Invoke(script, new object[] { animator, stateInfo, 0 }));
+        }
+
+        private IEnumerable<MonoBehaviour> EnumerateEntityScripts(ulong entity)
+        {
+            if (_entityScriptHandles.TryGetValue(entity, out List<ulong>? handles))
+            {
+                List<ulong> snapshot = new List<ulong>(handles);
+                for (int i = 0; i < snapshot.Count; i++)
+                {
+                    if (_scripts.TryGetValue(snapshot[i], out MonoBehaviour? script) && IsEligible(script))
+                    {
+                        yield return script!;
+                    }
+                }
+
+                yield break;
+            }
+
+            MonoBehaviour? single = FindScriptByEntity(entity);
+            if (IsEligible(single))
+            {
+                yield return single!;
+            }
+        }
+
+        private static string DecodeUtf8(IntPtr pointer, uint length)
+        {
+            if (pointer == IntPtr.Zero || length == 0)
+            {
+                return string.Empty;
+            }
+
+            return Marshal.PtrToStringUTF8(pointer, checked((int)length)) ?? string.Empty;
+        }
+
+        // Reflection is used because the MonoBehaviour shim has no virtuals for these Unity
+        // messages; each type is inspected once and cached. Missing methods are cached as null.
+        private static AnimatorScriptMethods ResolveAnimatorScriptMethods(MonoBehaviour script)
+        {
+            Type type = script.GetType();
+            lock (AnimatorScriptMethodCache)
+            {
+                if (AnimatorScriptMethodCache.TryGetValue(type, out AnimatorScriptMethods? cached))
+                {
+                    return cached;
+                }
+
+                AnimatorScriptMethods resolved = AnimatorScriptMethods.Resolve(type);
+                AnimatorScriptMethodCache[type] = resolved;
+                return resolved;
+            }
+        }
+
+        internal sealed class AnimatorScriptMethods
+        {
+            private static readonly Type[] StateSignature = { typeof(Animator), typeof(AnimatorStateInfo), typeof(int) };
+            private static readonly Type[] MachineSignature = { typeof(string), typeof(int) };
+            private static readonly Type[] IKSignature = { typeof(int) };
+            private static readonly Type[] MoveSignature = Array.Empty<Type>();
+
+            private AnimatorScriptMethods(
+                MethodInfo? onStateEnter,
+                MethodInfo? onStateUpdate,
+                MethodInfo? onStateExit,
+                MethodInfo? onStateMachineEnter,
+                MethodInfo? onStateMachineExit,
+                MethodInfo? onAnimatorIK,
+                MethodInfo? onAnimatorMove)
+            {
+                OnStateEnter = onStateEnter;
+                OnStateUpdate = onStateUpdate;
+                OnStateExit = onStateExit;
+                OnStateMachineEnter = onStateMachineEnter;
+                OnStateMachineExit = onStateMachineExit;
+                OnAnimatorIK = onAnimatorIK;
+                OnAnimatorMove = onAnimatorMove;
+            }
+
+            public MethodInfo? OnStateEnter { get; }
+
+            public MethodInfo? OnStateUpdate { get; }
+
+            public MethodInfo? OnStateExit { get; }
+
+            public MethodInfo? OnStateMachineEnter { get; }
+
+            public MethodInfo? OnStateMachineExit { get; }
+
+            public MethodInfo? OnAnimatorIK { get; }
+
+            public MethodInfo? OnAnimatorMove { get; }
+
+            public static AnimatorScriptMethods Resolve(Type type)
+            {
+                const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                return new AnimatorScriptMethods(
+                    Find(type, Flags, "OnStateEnter", StateSignature),
+                    Find(type, Flags, "OnStateUpdate", StateSignature),
+                    Find(type, Flags, "OnStateExit", StateSignature),
+                    Find(type, Flags, "OnStateMachineEnter", MachineSignature),
+                    Find(type, Flags, "OnStateMachineExit", MachineSignature),
+                    Find(type, Flags, "OnAnimatorIK", IKSignature),
+                    Find(type, Flags, "OnAnimatorMove", MoveSignature));
+            }
+
+            private static MethodInfo? Find(Type type, BindingFlags flags, string name, Type[] signature)
+            {
+                try
+                {
+                    return type.GetMethod(name, flags, binder: null, types: signature, modifiers: null);
+                }
+                catch (AmbiguousMatchException)
+                {
+                    return null;
+                }
+            }
+        }
+
+        // Managed-dispatch helpers for unit tests; mirrors RegisterScriptForManagedDispatch.
+        internal void BindAnimatorScriptEventHostForManagedDispatch()
+        {
+            _animatorScriptEventHost = this;
+        }
+
+        internal ulong RegisterEntityScriptForManagedDispatch(ulong entity, MonoBehaviour script)
+        {
+            ulong handle = _nextScriptHandle++;
+            _scripts[handle] = script;
+            _entityScripts[entity] = handle;
+            if (!_entityScriptHandles.TryGetValue(entity, out List<ulong>? handleList))
+            {
+                handleList = new List<ulong>();
+                _entityScriptHandles[entity] = handleList;
+            }
+
+            handleList.Add(handle);
+            GameObject? owner = script.gameObject;
+            if (owner != null && !_entityGameObjects.ContainsKey(entity))
+            {
+                _entityGameObjects[entity] = owner;
+            }
+
+            return handle;
         }
 
         private static bool IsEligible(MonoBehaviour? script)

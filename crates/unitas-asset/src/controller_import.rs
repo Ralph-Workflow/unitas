@@ -115,6 +115,9 @@ pub fn import_animator_controller(
         base.entry_state,
         base.transitions,
     );
+    if let Some(base_spec) = layer_specs.first() {
+        controller.ik_pass = base_spec.ik_pass;
+    }
     for (index, spec) in layer_specs.into_iter().enumerate().skip(1) {
         if spec.machine_id == 0 {
             return Err(AnimImportError::MalformedController {
@@ -135,6 +138,7 @@ pub fn import_animator_controller(
             weight: spec.weight,
             mask: spec.mask,
             blending_mode: spec.blending_mode,
+            ik_pass: spec.ik_pass,
             states: parsed.states,
             entry_state: parsed.entry_state,
             transitions: parsed.transitions,
@@ -203,6 +207,7 @@ struct LayerSpec {
     weight: f32,
     mask: Option<AvatarMask>,
     blending_mode: LayerBlendingMode,
+    ik_pass: bool,
     machine_id: i64,
 }
 
@@ -258,6 +263,7 @@ fn parse_layer_specs(
                 });
             }
         };
+        let ik_pass = node_i32(item, "m_IKPass", 0) != 0;
         let mask = parse_layer_mask(item.get("m_Mask"), index, guids, asset_label)?;
         let machine_id = item.get("m_StateMachine").map(extract_file_id).unwrap_or(0);
         specs.push(LayerSpec {
@@ -265,6 +271,7 @@ fn parse_layer_specs(
             weight,
             mask,
             blending_mode,
+            ik_pass,
             machine_id,
         });
     }

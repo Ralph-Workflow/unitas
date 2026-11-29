@@ -52,7 +52,7 @@ use self::runtime_physics::{
     ordered_pair, rotations_equivalent, shift_scene_bodies, validate_bodies,
 };
 use self::ui_components::UiComponents;
-use crate::animation::AnimationWorld;
+use crate::animation::{AnimationWorld, TwoBoneIkSkeletonChain};
 use crate::error::RuntimeError;
 use crate::input::{AxisConfig, InputState, default_axis_configs};
 use crate::jobs::shared_job_system;
@@ -69,6 +69,7 @@ use crate::player_loop::{
 };
 use crate::terrain::TerrainWorld;
 use crate::trails::{TrailDrawItem, TrailRuntimeWorld};
+use unitas_animation::SampledBinding;
 use unitas_jobs::JobSystem;
 
 #[path = "ui_components.rs"]
@@ -267,6 +268,48 @@ pub struct Callbacks {
     pub script_batch_dispatch: extern "C" fn(u32, usize, usize, u64),
 }
 
+/// Managed-host callback slots for animator script events. Kept out of
+/// `Callbacks` so the existing callback-table layout stays stable.
+#[derive(Clone, Copy)]
+pub struct AnimatorScriptCallbacks {
+    pub state_event: extern "C" fn(u64, u64, u32, u32, *const u8, u32, *const u8, u32),
+    pub animator_ik: extern "C" fn(u64, u64, u32),
+    pub animator_move: extern "C" fn(u64, u64, *const f32, *const f32) -> u32,
+}
+
+extern "C" fn noop_animator_state_event(
+    _handle: u64,
+    _entity: u64,
+    _kind: u32,
+    _layer_index: u32,
+    _state_name: *const u8,
+    _state_name_len: u32,
+    _machine_name: *const u8,
+    _machine_name_len: u32,
+) {
+}
+
+extern "C" fn noop_animator_ik(_handle: u64, _entity: u64, _layer_index: u32) {}
+
+extern "C" fn noop_animator_move(
+    _handle: u64,
+    _entity: u64,
+    _delta_pos: *const f32,
+    _delta_rot: *const f32,
+) -> u32 {
+    0
+}
+
+impl Default for AnimatorScriptCallbacks {
+    fn default() -> Self {
+        Self {
+            state_event: noop_animator_state_event,
+            animator_ik: noop_animator_ik,
+            animator_move: noop_animator_move,
+        }
+    }
+}
+
 pub const SCRIPT_PHASE_FIXED_UPDATE: u32 = 0;
 pub const SCRIPT_PHASE_UPDATE: u32 = 1;
 pub const SCRIPT_PHASE_LATE_UPDATE: u32 = 2;
@@ -371,6 +414,9 @@ pub struct Runtime {
     pub(crate) persistent_character_controllers: Vec<(EntityId, CharacterControllerComponent)>,
     pub(crate) persistent_audio_sources: Vec<(EntityId, AudioSourceComponent)>,
     pub(crate) persistent_animators: Vec<EntityId>,
+    pub(crate) animator_child_bindings: BTreeMap<EntityId, Vec<SampledBinding>>,
+    pub(crate) skeleton_ik_chains:
+        BTreeMap<(EntityId, crate::animation::AvatarIkGoal), TwoBoneIkSkeletonChain>,
     pub(crate) pending_play_on_awake: Vec<EntityId>,
     pub(crate) dynamic_entity_floor: u64,
     pub(crate) character_states: HashMap<EntityId, CharacterController>,
@@ -401,6 +447,7 @@ pub struct Runtime {
     pub(crate) collision_payloads: HashMap<(u64, u64), CollisionPayload>,
     pub(crate) collision_payloads_2d: HashMap<(u64, u64), CollisionPayload2D>,
     pub(crate) callbacks: Option<Callbacks>,
+    pub(crate) animator_script_callbacks: Option<AnimatorScriptCallbacks>,
     pub(crate) script_batch_handles: Vec<u64>,
     pub(crate) script_batch_deltas: Vec<f64>,
     pub(crate) fixed_timestep: f64,
@@ -447,6 +494,8 @@ impl Runtime {
             terrain: TerrainWorld::new(),
             audio: AudioWorld::new(),
             animation: AnimationWorld::new(),
+            animator_child_bindings: BTreeMap::new(),
+            skeleton_ik_chains: BTreeMap::new(),
             input: InputState::with_default_axes(),
             render: RenderWorld::default(),
             ui_screen_size: None,
@@ -463,6 +512,7 @@ impl Runtime {
             collision_payloads: HashMap::new(),
             collision_payloads_2d: HashMap::new(),
             callbacks: None,
+            animator_script_callbacks: None,
             script_batch_handles: Vec::new(),
             script_batch_deltas: Vec::new(),
             fixed_timestep: DEFAULT_FIXED_TIMESTEP,
@@ -1493,6 +1543,14 @@ impl Runtime {
             .script_batch_dispatch = batch;
     }
 
+    pub fn set_animator_script_callbacks(&mut self, callbacks: AnimatorScriptCallbacks) {
+        self.animator_script_callbacks = Some(callbacks);
+    }
+
+    pub fn animator_script_callbacks(&self) -> Option<AnimatorScriptCallbacks> {
+        self.animator_script_callbacks
+    }
+
     pub fn player_loop(&self) -> &PlayerLoop {
         &self.player_loop
     }
@@ -1746,7 +1804,9 @@ impl Runtime {
             BuiltinWork::ScriptRunBehaviourUpdate => {
                 self.invoke_script_delta_callback(SCRIPT_PHASE_UPDATE, scaled_delta, hook);
             }
-            BuiltinWork::LegacyAnimationUpdate => self.step_animators(scaled_delta),
+            BuiltinWork::LegacyAnimationUpdate => {
+                self.step_animators_with_hook(scaled_delta, hook);
+            }
             BuiltinWork::VFXUpdate => self.run_vfx_update(scaled_delta),
             BuiltinWork::UpdateAudio => {
                 self.sync_audio_source_positions();

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use unitas_animation::curve::PropertyCurve;
@@ -12,9 +13,13 @@ use unitas_core::{EntityId, SceneGraph, Transform};
 
 use super::Runtime;
 use crate::animation::{
-    AnimationRuntimeDiagnostic, AnimationWorld, EntityAnimatorEntry, apply_bindings_to_transform,
-    apply_transform_property,
+    AnimationRuntimeDiagnostic, AnimationWorld, AnimatorIkPose, EntityAnimatorEntry,
+    TwoBoneIkSkeletonChain, apply_bindings_to_transform, apply_transform_property,
 };
+use crate::runtime::AnimatorScriptCallbacks;
+
+use crate::animation::AvatarIkGoal;
+use unitas_animation::StateMachineCallbackKind;
 
 impl Runtime {
     fn bind_scene_animator_controller(
@@ -103,14 +108,19 @@ impl Runtime {
             EntityId::new(entity)
         };
         let mut initial_transform = Transform::default();
+        let mut in_scene = false;
         for scene in &mut self.scenes {
             if let Some(transform) = scene.graph.transform(id) {
                 initial_transform = transform.clone();
                 if !scene.animators.contains(&id) {
                     scene.animators.push(id);
                 }
+                in_scene = true;
                 break;
             }
+        }
+        if !in_scene && !self.persistent_animators.contains(&id) {
+            self.persistent_animators.push(id);
         }
         if let Some(existing) = self.animation.transform(id).cloned() {
             initial_transform = existing;
@@ -146,7 +156,10 @@ impl Runtime {
         &mut self.animation
     }
 
-    pub(crate) fn step_animators(&mut self, scaled_delta: f64) {
+    pub(crate) fn step_animators_with_hook<F>(&mut self, scaled_delta: f64, hook: &mut F)
+    where
+        F: FnMut(&mut Runtime, &mut dyn FnMut()),
+    {
         for scene in &self.scenes {
             for entity in &scene.animators {
                 if let Some(graph_transform) = scene.graph.transform(*entity)
@@ -157,6 +170,15 @@ impl Runtime {
                 }
             }
         }
+        let snapshot_enabled = self.animator_script_callbacks.is_some();
+        let mut previous_transforms = Vec::new();
+        if snapshot_enabled {
+            for entity in self.animator_event_targets() {
+                if let Some(transform) = self.animation.transform(entity).cloned() {
+                    previous_transforms.push((entity, transform));
+                }
+            }
+        }
         let child_updates = self.animation.tick_parallel(scaled_delta, &self.job_system);
         for entity in self.animation.take_pending_transform_writes() {
             if !self.write_back_animator_transform(entity) {
@@ -164,8 +186,196 @@ impl Runtime {
             }
         }
         for (entity, child_bindings) in child_updates {
+            self.animator_child_bindings
+                .insert(entity, child_bindings.clone());
             self.apply_child_animator_bindings(entity, &child_bindings);
         }
+        if snapshot_enabled {
+            self.dispatch_animator_script_events(previous_transforms, hook);
+        }
+    }
+
+    fn animator_event_targets(&self) -> Vec<EntityId> {
+        let mut targets = Vec::new();
+        for scene in &self.scenes {
+            for entity in &scene.animators {
+                if !targets.contains(entity) {
+                    targets.push(*entity);
+                }
+            }
+        }
+        for entity in &self.persistent_animators {
+            if !targets.contains(entity) {
+                targets.push(*entity);
+            }
+        }
+        targets
+    }
+
+    fn dispatch_animator_script_events<F>(
+        &mut self,
+        previous_transforms: Vec<(EntityId, Transform)>,
+        hook: &mut F,
+    ) where
+        F: FnMut(&mut Runtime, &mut dyn FnMut()),
+    {
+        let Some(callbacks) = self.animator_script_callbacks else {
+            return;
+        };
+        let targets = self.animator_event_targets();
+        for entity in targets {
+            let Some(entry) = self.animation.entry(entity) else {
+                continue;
+            };
+            if !entry.enabled {
+                continue;
+            }
+            let ik_pass_layers = entry
+                .animator
+                .as_ref()
+                .map(Animator::ik_pass_layers)
+                .unwrap_or_default();
+            let entity_callbacks = entry.callbacks.clone();
+            let root_motion = entry.root_motion;
+            let apply_root_motion = entry.apply_root_motion;
+            let previous = previous_transforms
+                .iter()
+                .find(|(e, _)| *e == entity)
+                .map(|(_, transform)| transform.clone())
+                .unwrap_or_default();
+            let handle = entity.as_u64();
+            for callback in &entity_callbacks {
+                let kind = match callback.kind {
+                    StateMachineCallbackKind::OnStateEnter => 0u32,
+                    StateMachineCallbackKind::OnStateUpdate => 1,
+                    StateMachineCallbackKind::OnStateExit => 2,
+                    StateMachineCallbackKind::OnStateMachineEnter => 5,
+                    StateMachineCallbackKind::OnStateMachineExit => 6,
+                    StateMachineCallbackKind::OnStateMove | StateMachineCallbackKind::OnStateIK => {
+                        continue;
+                    }
+                };
+                let state_bytes = callback.state_name.as_bytes();
+                let machine = callback.machine.clone();
+                let (machine_bytes, machine_ptr) = match machine.as_deref() {
+                    Some(text) => {
+                        let bytes = text.as_bytes();
+                        let ptr = if bytes.is_empty() {
+                            std::ptr::null()
+                        } else {
+                            bytes.as_ptr()
+                        };
+                        (bytes.len() as u32, ptr)
+                    }
+                    None => (0u32, std::ptr::null()),
+                };
+                let state_index = callback.state_index as u32;
+                self.invoke_animator_script_hook(hook, move || {
+                    let state_ptr = if state_bytes.is_empty() {
+                        std::ptr::null()
+                    } else {
+                        state_bytes.as_ptr()
+                    };
+                    (callbacks.state_event)(
+                        0,
+                        handle,
+                        kind,
+                        state_index,
+                        state_ptr,
+                        state_bytes.len() as u32,
+                        machine_ptr,
+                        machine_bytes,
+                    );
+                });
+            }
+            if !ik_pass_layers.is_empty() {
+                self.run_animator_ik_pass(entity, &ik_pass_layers, callbacks, hook);
+            }
+            if apply_root_motion {
+                let delta_pos = root_motion.delta_position;
+                let delta_rot = root_motion.delta_rotation;
+                let mut consumed = false;
+                self.invoke_animator_script_hook(hook, || {
+                    let pos = [delta_pos[0], delta_pos[1], delta_pos[2]];
+                    let rot = [delta_rot[0], delta_rot[1], delta_rot[2], delta_rot[3]];
+                    consumed =
+                        (callbacks.animator_move)(0, handle, pos.as_ptr(), rot.as_ptr()) != 0;
+                });
+                if consumed && let Some(entry) = self.animation.entry_mut(entity) {
+                    entry.transform = previous;
+                }
+            }
+        }
+    }
+
+    fn invoke_animator_script_hook<F>(&mut self, hook: &mut F, body: impl FnOnce())
+    where
+        F: FnMut(&mut Runtime, &mut dyn FnMut()),
+    {
+        let mut run = Some(body);
+        hook(self, &mut || {
+            if let Some(body) = run.take() {
+                body();
+            }
+        });
+    }
+
+    fn run_animator_ik_pass<F>(
+        &mut self,
+        entity: EntityId,
+        layers: &[u32],
+        callbacks: AnimatorScriptCallbacks,
+        hook: &mut F,
+    ) where
+        F: FnMut(&mut Runtime, &mut dyn FnMut()),
+    {
+        let chain_map: BTreeMap<AvatarIkGoal, TwoBoneIkSkeletonChain> = self
+            .skeleton_ik_chains
+            .iter()
+            .filter(|((chain_entity, _), _)| *chain_entity == entity)
+            .map(|((_, goal), chain)| (*goal, chain.clone()))
+            .collect();
+        for layer_index in layers {
+            self.invoke_animator_script_hook(hook, || {
+                (callbacks.animator_ik)(0, entity.as_u64(), *layer_index);
+            });
+            if chain_map.is_empty() {
+                continue;
+            }
+            let Some(pose) = self.take_animator_ik_pose(entity) else {
+                continue;
+            };
+            let bindings = self
+                .animator_child_bindings
+                .get(&entity)
+                .cloned()
+                .unwrap_or_default();
+            let entity_bindings = [(entity, bindings)];
+            let (solved, ik_bindings) =
+                self.animation
+                    .solve_production_ik(entity, pose, &chain_map, &entity_bindings);
+            if let Some(entry) = self.animation.entry_mut(entity) {
+                entry.ik_pose = solved;
+            }
+            if !ik_bindings.is_empty() {
+                self.apply_child_animator_bindings(entity, &ik_bindings);
+            }
+        }
+    }
+
+    pub fn set_skeleton_ik_chain(
+        &mut self,
+        entity: EntityId,
+        goal: AvatarIkGoal,
+        chain: TwoBoneIkSkeletonChain,
+    ) {
+        self.skeleton_ik_chains.insert((entity, goal), chain);
+    }
+
+    fn take_animator_ik_pose(&mut self, entity: EntityId) -> Option<AnimatorIkPose> {
+        let entry = self.animation.entry_mut(entity)?;
+        let pose = std::mem::take(&mut entry.ik_pose);
+        Some(pose)
     }
 
     pub(crate) fn write_back_animator_transform(&mut self, entity: EntityId) -> bool {

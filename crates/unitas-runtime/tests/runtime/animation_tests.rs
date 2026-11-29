@@ -1925,6 +1925,7 @@ fn animator_abi_play_applies_the_requested_layer_and_normalized_time() -> Result
         weight: 0.5,
         mask: None,
         blending_mode: LayerBlendingMode::Override,
+        ik_pass: false,
         states: vec![
             AnimatorState::new(
                 "Rest",

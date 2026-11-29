@@ -2,7 +2,8 @@ use super::{
     ANIMATOR_STATE_INFO_SIZE, EntityId, RuntimeState, decode_controller_binary, read_runtime_bytes,
     with_runtime_state,
 };
-use crate::animation::{AvatarIkGoal, AvatarIkHint, string_to_hash};
+use crate::animation::{AvatarIkGoal, AvatarIkHint, TwoBoneIkSkeletonChain, string_to_hash};
+use crate::runtime::AnimatorScriptCallbacks;
 
 fn read_animator_name(
     state: &mut RuntimeState,
@@ -1441,6 +1442,88 @@ pub extern "C" fn unitas_runtime_animator_set_look_at_weight(
             [weight, body_weight, head_weight, eyes_weight, clamp_weight],
         );
         animator_result_to_code(state, result)
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_set_skeleton_ik_chain(
+    runtime: u64,
+    entity: u64,
+    goal: u32,
+    root_address: u64,
+    root_length: u64,
+    mid_address: u64,
+    mid_length: u64,
+    tip_address: u64,
+    tip_length: u64,
+) -> i32 {
+    let Ok(root_length) = usize::try_from(root_length) else {
+        return -2;
+    };
+    let Ok(mid_length) = usize::try_from(mid_length) else {
+        return -2;
+    };
+    let Ok(tip_length) = usize::try_from(tip_length) else {
+        return -2;
+    };
+    match with_runtime_state(runtime, |state| {
+        if entity == 0 {
+            state.set_error("invalid entity id");
+            return -2;
+        }
+        let Some(goal) = AvatarIkGoal::from_u32(goal) else {
+            state.set_error("invalid IK goal");
+            return -2;
+        };
+        let root = match read_animator_name(state, root_address, root_length) {
+            Ok(name) => name,
+            Err(code) => return code,
+        };
+        let mid = match read_animator_name(state, mid_address, mid_length) {
+            Ok(name) => name,
+            Err(code) => return code,
+        };
+        let tip = match read_animator_name(state, tip_address, tip_length) {
+            Ok(name) => name,
+            Err(code) => return code,
+        };
+        if root.is_empty() || mid.is_empty() || tip.is_empty() {
+            state.set_error("skeleton IK chain paths must not be empty");
+            return -2;
+        }
+        state.runtime.set_skeleton_ik_chain(
+            EntityId::new(entity),
+            goal,
+            TwoBoneIkSkeletonChain::new(root, mid, tip),
+        );
+        state.clear_error();
+        0
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_set_animator_script_callbacks(
+    runtime: u64,
+    state_event: extern "C" fn(u64, u64, u32, u32, *const u8, u32, *const u8, u32),
+    animator_ik: extern "C" fn(u64, u64, u32),
+    animator_move: extern "C" fn(u64, u64, *const f32, *const f32) -> u32,
+) -> i32 {
+    match with_runtime_state(runtime, |state| {
+        state.runtime.set_animator_script_callbacks(AnimatorScriptCallbacks {
+            state_event,
+            animator_ik,
+            animator_move,
+        });
+        state.clear_error();
+        0
     }) {
         Ok(code) => code,
         Err(code) => code,

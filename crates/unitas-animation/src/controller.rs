@@ -404,6 +404,7 @@ pub struct AnimatorControllerLayer {
     pub weight: f32,
     pub mask: Option<AvatarMask>,
     pub blending_mode: LayerBlendingMode,
+    pub ik_pass: bool,
     pub states: Vec<AnimatorState>,
     pub entry_state: usize,
     pub transitions: Vec<StateTransition>,
@@ -417,6 +418,7 @@ pub struct AnimatorController {
     pub entry_state: usize,
     pub transitions: Vec<StateTransition>,
     pub layers: Vec<AnimatorControllerLayer>,
+    pub ik_pass: bool,
 }
 
 impl AnimatorController {
@@ -434,6 +436,7 @@ impl AnimatorController {
             entry_state,
             transitions,
             layers: Vec::new(),
+            ik_pass: false,
         }
     }
 
@@ -1025,6 +1028,21 @@ impl Animator {
 
     pub fn controller(&self) -> &AnimatorController {
         &self.controller
+    }
+
+    /// Unity layer indices whose controller layer runs the IK pass. Layer 0 is
+    /// the base layer; the additional layers follow in order.
+    pub fn ik_pass_layers(&self) -> Vec<u32> {
+        let mut layers = Vec::new();
+        if self.controller.ik_pass {
+            layers.push(0);
+        }
+        for (index, layer) in self.controller.layers.iter().enumerate() {
+            if layer.ik_pass {
+                layers.push((index + 1) as u32);
+            }
+        }
+        layers
     }
 
     pub fn speed(&self) -> f32 {

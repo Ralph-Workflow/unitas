@@ -153,6 +153,7 @@ fn additive_controller(blending_mode: LayerBlendingMode, weight: f32) -> Animato
         weight,
         mask: None,
         blending_mode,
+        ik_pass: false,
         states: vec![AnimatorState::new("Add", StateMotion::Clip(additive))],
         entry_state: 0,
         transitions: Vec::new(),
@@ -207,6 +208,7 @@ fn upper_layer_overrides_base_with_weighted_masked_blend() -> Result<(), Box<dyn
         weight: 0.5,
         mask: Some(AvatarMask::new("Upper").with_path("Root/Arm")),
         blending_mode: LayerBlendingMode::Override,
+        ik_pass: false,
         states: vec![
             AnimatorState::new(
                 "Still",
@@ -261,6 +263,7 @@ fn zero_weight_layer_advances_but_does_not_blend() -> Result<(), Box<dyn Error>>
         weight: 0.0,
         mask: None,
         blending_mode: LayerBlendingMode::Override,
+        ik_pass: false,
         states: vec![AnimatorState::new(
             "Shout",
             StateMotion::Clip(pose_clip("Shout", 1.0, "Root", 99.0)),
@@ -399,6 +402,7 @@ fn play_on_a_layer_replaces_the_transition_running_on_that_layer() -> Result<(),
         weight: 1.0,
         mask: None,
         blending_mode: LayerBlendingMode::Override,
+        ik_pass: false,
         states: vec![
             AnimatorState::new(
                 "Rest",
@@ -464,6 +468,7 @@ fn play_on_a_layer_selects_the_state_on_that_layer() -> Result<(), Box<dyn Error
         weight: 1.0,
         mask: None,
         blending_mode: LayerBlendingMode::Override,
+        ik_pass: false,
         states: vec![
             AnimatorState::new(
                 "Rest",
@@ -508,6 +513,7 @@ fn layer_controller_survives_binary_wire_roundtrip() -> Result<(), Box<dyn Error
             weight: 0.25,
             mask: Some(AvatarMask::new("M").with_path("Root/Arm")),
             blending_mode: LayerBlendingMode::Override,
+            ik_pass: false,
             states: vec![AnimatorState::new(
                 "A",
                 StateMotion::BlendTreeDirect {
@@ -522,6 +528,7 @@ fn layer_controller_survives_binary_wire_roundtrip() -> Result<(), Box<dyn Error
             weight: 1.0,
             mask: None,
             blending_mode: LayerBlendingMode::Additive,
+            ik_pass: false,
             states: vec![AnimatorState::new(
                 "B",
                 StateMotion::Clip(ramp_clip("B", 1.0, "Root/Leg", 0.0, 4.0)),
