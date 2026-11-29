@@ -142,7 +142,7 @@ mod tests {
         unitas_runtime_render_buffer_word,
     };
 
-    fn write_bytes(address: u64, bytes: &[u8]) {
+    fn write_bytes(address: usize, bytes: &[u8]) {
         if bytes.is_empty() {
             return;
         }
@@ -177,7 +177,7 @@ mod tests {
         assert_ne!(handle, 0);
         let args = b"{}";
         let args_address = unitas_runtime_tool_arguments_buffer(handle, args.len() as u64);
-        write_bytes(args_address, args);
+        write_bytes(args_address as usize, args);
 
         let name = b"session.info";
         let name_address = unitas_runtime_path_buffer(handle, name.len() as u64);

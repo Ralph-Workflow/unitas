@@ -569,7 +569,7 @@ pub extern "C" fn unitas_runtime_sprite_create(
         let path = if len == 0 {
             None
         } else {
-            match super::read_path_buffer(state, address, len) {
+            match super::read_path_buffer(state, address as usize, len) {
                 Ok(text) => Some(PathBuf::from(text)),
                 Err(code) => return code,
             }
@@ -1249,7 +1249,7 @@ pub extern "C" fn unitas_runtime_render_tilemap_set_tile(
             state.set_error("-2 invalid argument: sprite path length is out of range");
             return -2;
         };
-        let path = match super::read_path_buffer(state, path_address, length) {
+        let path = match super::read_path_buffer(state, path_address as usize, length) {
             Ok(path) => path,
             Err(code) => return code,
         };

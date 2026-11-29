@@ -27,7 +27,7 @@ macro_rules! joint_ffi_export {
 pub(crate) fn read_f64_slice(handle: u64, in_buffer: u64, count: usize) -> Option<Vec<f64>> {
     let byte_len = count.checked_mul(8)?;
     let expected = unitas_runtime_path_buffer(handle, byte_len as u64);
-    if expected == 0 || in_buffer != expected {
+    if expected == 0 || in_buffer as usize != expected {
         return None;
     }
     super::with_runtime_state(handle, |state| {
@@ -324,7 +324,7 @@ pub extern "C" fn unitas_runtime_joint3d_remove(handle: u64, entity: u64, kind: 
 joint_ffi_export! {
 pub extern "C" fn unitas_runtime_body_rotation(handle: u64, entity: u64, out_buffer: u64) -> i32 {
     let expected = unitas_runtime_path_buffer(handle, 32);
-    if entity == 0 || expected == 0 || out_buffer != expected {
+    if entity == 0 || expected == 0 || out_buffer as usize != expected {
         return -2;
     }
     super::with_runtime_state(handle, |state| {

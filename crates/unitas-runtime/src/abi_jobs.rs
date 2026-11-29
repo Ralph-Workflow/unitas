@@ -4,7 +4,7 @@ use super::{
 };
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_script_index_build(handle: u64, address: u64, length: u64) -> i32 {
+pub extern "C" fn unitas_runtime_script_index_build(handle: u64, address:  usize, length: u64) -> i32 {
     let len = match usize::try_from(length) {
         Ok(l) => l,
         Err(_) => return -2,
@@ -35,7 +35,7 @@ pub extern "C" fn unitas_runtime_script_index_build(handle: u64, address: u64, l
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_resources_scan(handle: u64, address: u64, length: u64) -> i32 {
+pub extern "C" fn unitas_runtime_resources_scan(handle: u64, address:  usize, length: u64) -> i32 {
     let len = match usize::try_from(length) {
         Ok(l) => l,
         Err(_) => return -2,

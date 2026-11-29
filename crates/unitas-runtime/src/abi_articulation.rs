@@ -105,7 +105,7 @@ pub extern "C" fn unitas_runtime_articulation_state(
     out_buffer: u64,
 ) -> i32 {
     let expected = crate::unitas_runtime_path_buffer(handle, (ARTICULATION_STATE_COUNT * 8) as u64);
-    if entity == 0 || expected == 0 || out_buffer != expected {
+    if entity == 0 || expected == 0 || out_buffer as usize != expected {
         return -2;
     }
     super::with_runtime_state(handle, |state| {

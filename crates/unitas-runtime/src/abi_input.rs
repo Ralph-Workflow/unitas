@@ -68,7 +68,7 @@ pub extern "C" fn unitas_runtime_input_scroll(handle: u64, x: f64, y: f64) -> i3
 ffi_export! {
 pub extern "C" fn unitas_runtime_input_axis_event(
     handle: u64,
-    address: u64,
+    address:  usize,
     length: u64,
     value: f64,
 ) -> i32 {
@@ -82,7 +82,7 @@ pub extern "C" fn unitas_runtime_input_axis_event(
             return -2;
         }
         if address == 0
-            || address != state.path_buffer.as_ptr() as usize as u64
+            || address != state.path_buffer.as_ptr() as usize
             || len > state.path_buffer.len()
         {
             state.set_error("buffer address mismatch");
@@ -141,10 +141,10 @@ pub extern "C" fn unitas_runtime_input_mouse_state(handle: u64, btn: u32) -> u32
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_input_pointer(handle: u64, out_buffer: u64) -> i32 {
+pub extern "C" fn unitas_runtime_input_pointer(handle: u64, out_buffer:  usize) -> i32 {
     match with_runtime_state(handle, |state| {
         if out_buffer == 0
-            || out_buffer != state.path_buffer.as_ptr() as usize as u64
+            || out_buffer != state.path_buffer.as_ptr() as usize
             || state.path_buffer.len() < 32
         {
             state.set_error("buffer address mismatch");
@@ -165,10 +165,10 @@ pub extern "C" fn unitas_runtime_input_pointer(handle: u64, out_buffer: u64) -> 
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_input_scroll_state(handle: u64, out_buffer: u64) -> i32 {
+pub extern "C" fn unitas_runtime_input_scroll_state(handle: u64, out_buffer:  usize) -> i32 {
     match with_runtime_state(handle, |state| {
         if out_buffer == 0
-            || out_buffer != state.path_buffer.as_ptr() as usize as u64
+            || out_buffer != state.path_buffer.as_ptr() as usize
             || state.path_buffer.len() < 16
         {
             state.set_error("buffer address mismatch");
@@ -187,14 +187,14 @@ pub extern "C" fn unitas_runtime_input_scroll_state(handle: u64, out_buffer: u64
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_input_axis(handle: u64, address: u64, length: u64) -> f64 {
+pub extern "C" fn unitas_runtime_input_axis(handle: u64, address:  usize, length: u64) -> f64 {
     let len = match usize::try_from(length) {
         Ok(l) => l,
         Err(_) => return 0.0,
     };
     match with_runtime_state(handle, |state| {
         if address == 0
-            || address != state.path_buffer.as_ptr() as usize as u64
+            || address != state.path_buffer.as_ptr() as usize
             || len > state.path_buffer.len()
         {
             state.set_error("buffer address mismatch");
@@ -229,14 +229,14 @@ pub extern "C" fn unitas_runtime_input_axis(handle: u64, address: u64, length: u
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_input_axis_raw(handle: u64, address: u64, length: u64) -> f64 {
+pub extern "C" fn unitas_runtime_input_axis_raw(handle: u64, address:  usize, length: u64) -> f64 {
     let len = match usize::try_from(length) {
         Ok(l) => l,
         Err(_) => return 0.0,
     };
     match with_runtime_state(handle, |state| {
         if address == 0
-            || address != state.path_buffer.as_ptr() as usize as u64
+            || address != state.path_buffer.as_ptr() as usize
             || len > state.path_buffer.len()
         {
             state.set_error("buffer address mismatch");
@@ -271,14 +271,14 @@ pub extern "C" fn unitas_runtime_input_axis_raw(handle: u64, address: u64, lengt
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_input_injected_axis(handle: u64, address: u64, length: u64) -> f64 {
+pub extern "C" fn unitas_runtime_input_injected_axis(handle: u64, address:  usize, length: u64) -> f64 {
     let len = match usize::try_from(length) {
         Ok(l) => l,
         Err(_) => return 0.0,
     };
     match with_runtime_state(handle, |state| {
         if address == 0
-            || address != state.path_buffer.as_ptr() as usize as u64
+            || address != state.path_buffer.as_ptr() as usize
             || len > state.path_buffer.len()
         {
             state.set_error("buffer address mismatch");
@@ -313,14 +313,14 @@ pub extern "C" fn unitas_runtime_input_injected_axis(handle: u64, address: u64, 
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_input_button_state(handle: u64, address: u64, length: u64) -> i32 {
+pub extern "C" fn unitas_runtime_input_button_state(handle: u64, address:  usize, length: u64) -> i32 {
     let len = match usize::try_from(length) {
         Ok(l) => l,
         Err(_) => return -2,
     };
     match with_runtime_state(handle, |state| {
         if address == 0
-            || address != state.path_buffer.as_ptr() as usize as u64
+            || address != state.path_buffer.as_ptr() as usize
             || len > state.path_buffer.len()
         {
             state.set_error("buffer address mismatch");

@@ -211,7 +211,7 @@ fn write_custom_rolloff_curve(handle: u64) -> Result<u64, Box<dyn std::error::Er
         curve_bytes.extend_from_slice(&gain.to_le_bytes());
     }
     test_write_path_buffer(handle, &curve_bytes)?;
-    Ok(buf_addr)
+    Ok(buf_addr as u64)
 }
 
 fn assert_audio_rolloff_ffi_round_trip() -> Result<(), Box<dyn std::error::Error>> {

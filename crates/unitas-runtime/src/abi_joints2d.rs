@@ -321,7 +321,7 @@ pub extern "C" fn unitas_runtime_joint2d_remove(handle: u64, entity: u64, kind: 
 joint2d_ffi_export! {
 pub extern "C" fn unitas_runtime_body2d_position(handle: u64, entity: u64, out_buffer: u64) -> i32 {
     let expected = unitas_runtime_path_buffer(handle, 12);
-    if entity == 0 || expected == 0 || out_buffer != expected {
+    if entity == 0 || expected == 0 || out_buffer as usize != expected {
         return -2;
     }
     with_runtime_state(handle, |state| {

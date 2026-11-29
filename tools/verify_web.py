@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import http.server
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -26,7 +27,31 @@ DRIVER_PATH = REPO_ROOT / "tools" / "web_lane_driver.mjs"
 PLAYER_BINARY = REPO_ROOT / "target" / "debug" / "unitas-player"
 WEB_MODULE_PACKAGE = "unitas-web-module"
 BUILD_PACKAGE = "unitas-build"
-WEB_TARGET = "wasm32-unknown-unknown"
+WEB_TARGET = "wasm32-unknown-emscripten"
+# The emscripten staticlib routes Rust allocations through emscripten's
+# growth-aware malloc, which refreshes the runtime's JS heap views on memory
+# growth; wasm32-unknown-unknown's raw dlmalloc detaches them and traps boot.
+EMSDK_TOOLS = (
+    Path.home() / ".dotnet" / "packs" / "Microsoft.NET.Runtime.Emscripten.3.1.34.Sdk.osx-arm64" / "8.0.34" / "tools"
+)
+EMSDK_NODE_TOOLS = (
+    Path.home() / ".dotnet" / "packs" / "Microsoft.NET.Runtime.Emscripten.3.1.34.Node.osx-arm64" / "8.0.34" / "tools" / "bin"
+)
+EMSDK_PYTHON_TOOLS = (
+    Path.home() / ".dotnet" / "packs" / "Microsoft.NET.Runtime.Emscripten.3.1.34.Python.osx-arm64" / "8.0.34" / "tools" / "bin"
+)
+EMSCRIPTEN_ENV = {
+    **os.environ,
+    "PATH": f"{EMSDK_TOOLS / 'emscripten'}:{EMSDK_TOOLS / 'bin'}:{EMSDK_NODE_TOOLS}:{EMSDK_PYTHON_TOOLS}:"
+    + os.environ.get("PATH", ""),
+    "EM_CACHE": str(Path.home() / ".emscripten-cache-unitas"),
+    "EMSDK_NODE": str(EMSDK_NODE_TOOLS / "node"),
+    "EM_CONFIG": str(REPO_ROOT / "tools" / "unitas_emscripten_config.py"),
+    "PYTHON": str(EMSDK_PYTHON_TOOLS / "python3"),
+    "EMSDK_PYTHON": str(EMSDK_PYTHON_TOOLS / "python3"),
+    "CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_LINKER": "emcc",
+    "RUSTFLAGS": "-C panic=abort -C link-arg=--no-entry -C link-arg=-sERROR_ON_UNDEFINED_SYMBOLS=0 -C link-arg=-sWASM_BIGINT",
+}
 PLAYER_PACKAGE_FLAG = "--package-web"
 WEB_INDEX_HTML = "index.html"
 WEB_LOADER_JS = "unitas-loader.js"
@@ -153,6 +178,7 @@ def run_step(
     label: str,
     command: Sequence[str],
     budget_seconds: float,
+    env: dict[str, str] | None = None,
 ) -> tuple[int, str]:
     started = time.monotonic()
     try:
@@ -164,6 +190,7 @@ def run_step(
             capture_output=True,
             text=True,
             errors="replace",
+            env=env,
         )
     except subprocess.TimeoutExpired:
         elapsed = time.monotonic() - started
@@ -523,6 +550,7 @@ def run_build_gates() -> int:
         "build-wasm-module",
         ("cargo", "build", "-p", WEB_MODULE_PACKAGE, "--target", WEB_TARGET),
         BUILD_BUDGET_SECONDS,
+        env=EMSCRIPTEN_ENV,
     )
     if rc != 0:
         return rc

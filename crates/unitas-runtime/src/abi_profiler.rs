@@ -274,7 +274,7 @@ pub extern "C" fn unitas_runtime_profiler_capture_size() -> u64 {
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_profiler_capture_buffer(capacity: u64) -> u64 {
+pub extern "C" fn unitas_runtime_profiler_capture_buffer(capacity: u64) -> usize {
     let cap = match usize::try_from(capacity) {
         Ok(value) => value,
         Err(_) => return 0,
@@ -289,12 +289,12 @@ pub extern "C" fn unitas_runtime_profiler_capture_buffer(capacity: u64) -> u64 {
     if capture.bytes.len() < cap {
         capture.bytes.resize(cap, 0);
     }
-    capture.bytes.as_ptr() as usize as u64
+    capture.bytes.as_ptr() as usize
 }
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_profiler_scratch_buffer(capacity: u64) -> u64 {
+pub extern "C" fn unitas_runtime_profiler_scratch_buffer(capacity: u64) -> usize {
     let cap = match usize::try_from(capacity) {
         Ok(value) => value,
         Err(_) => return 0,
@@ -309,7 +309,7 @@ pub extern "C" fn unitas_runtime_profiler_scratch_buffer(capacity: u64) -> u64 {
     if capture.scratch.len() < cap {
         capture.scratch.resize(cap, 0);
     }
-    capture.scratch.as_ptr() as usize as u64
+    capture.scratch.as_ptr() as usize
 }
 }
 

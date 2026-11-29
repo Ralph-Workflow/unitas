@@ -26,7 +26,7 @@ pub extern "C" fn unitas_runtime_ui_text_set(
         Err(_) => return -2,
     };
     match with_runtime_state(handle, |state| {
-        let text = match read_path_buffer(state, ptr, length) {
+        let text = match read_path_buffer(state, ptr as usize, length) {
             Ok(text) => text,
             Err(code) => return code,
         };
@@ -304,7 +304,7 @@ pub extern "C" fn unitas_runtime_ui_input_field_set_text(
         Err(_) => return -2,
     };
     match with_runtime_state(handle, |state| {
-        let text = match read_path_buffer(state, ptr, length) {
+        let text = match read_path_buffer(state, ptr as usize, length) {
             Ok(text) => text,
             Err(code) => return code,
         };
@@ -356,7 +356,7 @@ pub extern "C" fn unitas_runtime_ui_input_field_set_placeholder(
         Err(_) => return -2,
     };
     match with_runtime_state(handle, |state| {
-        let text = match read_path_buffer(state, ptr, length) {
+        let text = match read_path_buffer(state, ptr as usize, length) {
             Ok(text) => text,
             Err(code) => return code,
         };
@@ -1158,7 +1158,7 @@ pub extern "C" fn unitas_runtime_ui_register_font(
         return -2;
     };
     match with_runtime_state(handle, |state| {
-        let family = match read_path_buffer(state, family_pointer, family_length) {
+        let family = match read_path_buffer(state, family_pointer as usize, family_length) {
             Ok(family) => family,
             Err(code) => return code,
         };
@@ -1191,7 +1191,7 @@ pub extern "C" fn unitas_runtime_ui_set_text_font(
         return -2;
     };
     match with_runtime_state(handle, |state| {
-        let family = match read_path_buffer(state, family_pointer, family_length) {
+        let family = match read_path_buffer(state, family_pointer as usize, family_length) {
             Ok(family) => family,
             Err(code) => return code,
         };

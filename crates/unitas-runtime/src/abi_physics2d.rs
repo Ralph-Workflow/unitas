@@ -261,11 +261,11 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_body2d_velocity(
     handle: u64,
     entity: u64,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     match with_runtime_state(handle, |state| {
         if out_buffer == 0
-            || out_buffer != state.path_buffer.as_ptr() as usize as u64
+            || out_buffer != state.path_buffer.as_ptr() as usize
             || state.path_buffer.len() < 8
         {
             state.set_error("buffer address mismatch");
@@ -796,7 +796,7 @@ pub extern "C" fn unitas_runtime_box_cast2d(
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_query_buffer_2d(handle: u64, capacity: u32) -> u64 {
+pub extern "C" fn unitas_runtime_query_buffer_2d(handle: u64, capacity: u32) -> usize {
     if capacity == 0 {
         return 0;
     }
@@ -807,7 +807,7 @@ pub extern "C" fn unitas_runtime_query_buffer_2d(handle: u64, capacity: u32) -> 
     with_runtime_state(handle, |state| {
         state.query_buffer_2d = vec![0u8; size];
         write_query_records_2d(state);
-        state.query_buffer_2d.as_ptr() as usize as u64
+        state.query_buffer_2d.as_ptr() as usize
     })
     .unwrap_or_default()
 }

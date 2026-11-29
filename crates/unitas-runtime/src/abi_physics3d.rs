@@ -51,9 +51,9 @@ fn finish_res<E: std::fmt::Display>(state: &mut RuntimeState, res: Result<(), E>
     }
 }
 
-fn write_vec3_to_path_buffer(state: &mut RuntimeState, out_buffer: u64, v: [f64; 3]) -> i32 {
+fn write_vec3_to_path_buffer(state: &mut RuntimeState, out_buffer: usize, v: [f64; 3]) -> i32 {
     if out_buffer == 0
-        || out_buffer != state.path_buffer.as_ptr() as usize as u64
+        || out_buffer != state.path_buffer.as_ptr() as usize
         || state.path_buffer.len() < 24
     {
         state.set_error("buffer address mismatch");
@@ -114,7 +114,7 @@ fn read_7_f64(state: &mut RuntimeState, in_buffer: u64) -> Option<([f64; 6], For
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_body_position(handle: u64, entity: u64, out_buffer: u64) -> i32 {
+pub extern "C" fn unitas_runtime_body_position(handle: u64, entity: u64, out_buffer:  usize) -> i32 {
     with_runtime_state(handle, |state| {
         let Some(pos) = state.runtime.body_position(EntityId::new(entity)) else {
             state.set_error("body not found");
@@ -127,7 +127,7 @@ pub extern "C" fn unitas_runtime_body_position(handle: u64, entity: u64, out_buf
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_body_velocity(handle: u64, entity: u64, out_buffer: u64) -> i32 {
+pub extern "C" fn unitas_runtime_body_velocity(handle: u64, entity: u64, out_buffer:  usize) -> i32 {
     with_runtime_state(handle, |state| {
         let Some(vel) = state.runtime.body_velocity(EntityId::new(entity)) else {
             state.set_error("body not found");
@@ -152,16 +152,16 @@ pub extern "C" fn unitas_runtime_body_angular_velocity(
             return -4;
         };
         let masked = mask_angular(vel, constraints_for(handle, entity));
-        write_vec3_to_path_buffer(state, out_buffer, masked)
+        write_vec3_to_path_buffer(state, out_buffer as usize, masked)
     })
     .unwrap_or_else(|code| code)
 }
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_set_body_position(handle: u64, entity: u64, in_buffer: u64) -> i32 {
+pub extern "C" fn unitas_runtime_set_body_position(handle: u64, entity: u64, in_buffer:  usize) -> i32 {
     with_runtime_state(handle, |state| {
-        let Some(v) = read_vec3_from_path_buffer(state, in_buffer) else {
+        let Some(v) = read_vec3_from_path_buffer(state, in_buffer as usize) else {
             state.set_error("buffer address mismatch");
             return -2;
         };
@@ -173,9 +173,9 @@ pub extern "C" fn unitas_runtime_set_body_position(handle: u64, entity: u64, in_
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_teleport_body_position(handle: u64, entity: u64, in_buffer: u64) -> i32 {
+pub extern "C" fn unitas_runtime_teleport_body_position(handle: u64, entity: u64, in_buffer:  usize) -> i32 {
     with_runtime_state(handle, |state| {
-        let Some(v) = read_vec3_from_path_buffer(state, in_buffer) else {
+        let Some(v) = read_vec3_from_path_buffer(state, in_buffer as usize) else {
             state.set_error("buffer address mismatch");
             return -2;
         };
@@ -187,9 +187,9 @@ pub extern "C" fn unitas_runtime_teleport_body_position(handle: u64, entity: u64
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_set_body_velocity(handle: u64, entity: u64, in_buffer: u64) -> i32 {
+pub extern "C" fn unitas_runtime_set_body_velocity(handle: u64, entity: u64, in_buffer:  usize) -> i32 {
     with_runtime_state(handle, |state| {
-        let Some(v) = read_vec3_from_path_buffer(state, in_buffer) else {
+        let Some(v) = read_vec3_from_path_buffer(state, in_buffer as usize) else {
             state.set_error("buffer address mismatch");
             return -2;
         };
@@ -204,7 +204,7 @@ pub extern "C" fn unitas_runtime_set_body_velocity(handle: u64, entity: u64, in_
 ffi_export! {
 pub extern "C" fn unitas_runtime_set_body_angular_velocity(handle: u64, entity: u64, in_buffer: u64) -> i32 {
     with_runtime_state(handle, |state| {
-        let Some(v) = read_vec3_from_path_buffer(state, in_buffer) else {
+        let Some(v) = read_vec3_from_path_buffer(state, in_buffer as usize) else {
             state.set_error("buffer address mismatch");
             return -2;
         };
@@ -217,7 +217,7 @@ pub extern "C" fn unitas_runtime_set_body_angular_velocity(handle: u64, entity: 
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_set_body_rotation(handle: u64, entity: u64, in_buffer: u64) -> i32 {
+pub extern "C" fn unitas_runtime_set_body_rotation(handle: u64, entity: u64, in_buffer:  usize) -> i32 {
     with_runtime_state(handle, |state| {
         let Some(rot) = read_vec4_from_path_buffer(state, in_buffer) else {
             state.set_error("buffer address mismatch");
@@ -231,7 +231,7 @@ pub extern "C" fn unitas_runtime_set_body_rotation(handle: u64, entity: u64, in_
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_teleport_body_rotation(handle: u64, entity: u64, in_buffer: u64) -> i32 {
+pub extern "C" fn unitas_runtime_teleport_body_rotation(handle: u64, entity: u64, in_buffer:  usize) -> i32 {
     with_runtime_state(handle, |state| {
         let Some(rot) = read_vec4_from_path_buffer(state, in_buffer) else {
             state.set_error("buffer address mismatch");
@@ -306,7 +306,7 @@ pub extern "C" fn unitas_runtime_move_body_position(entity: u64, x: f32, y: f32,
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_add_body_force(handle: u64, entity: u64, in_buffer: u64) -> i32 {
+pub extern "C" fn unitas_runtime_add_body_force(handle: u64, entity: u64, in_buffer:  usize) -> i32 {
     with_runtime_state(handle, |state| {
         let Some((force, mode)) = read_force_from_path_buffer(state, in_buffer) else {
             state.set_error("buffer address mismatch");
@@ -323,7 +323,7 @@ pub extern "C" fn unitas_runtime_add_body_force(handle: u64, entity: u64, in_buf
 ffi_export! {
 pub extern "C" fn unitas_runtime_add_body_torque(handle: u64, entity: u64, in_buffer: u64) -> i32 {
     with_runtime_state(handle, |state| {
-        let Some((torque, mode)) = read_force_from_path_buffer(state, in_buffer) else {
+        let Some((torque, mode)) = read_force_from_path_buffer(state, in_buffer as usize) else {
             state.set_error("buffer address mismatch");
             return -2;
         };
@@ -338,7 +338,7 @@ pub extern "C" fn unitas_runtime_add_body_torque(handle: u64, entity: u64, in_bu
 ffi_export! {
 pub extern "C" fn unitas_runtime_add_body_relative_force(handle: u64, entity: u64, in_buffer: u64) -> i32 {
     with_runtime_state(handle, |state| {
-        let Some((local_force, mode)) = read_force_from_path_buffer(state, in_buffer) else {
+        let Some((local_force, mode)) = read_force_from_path_buffer(state, in_buffer as usize) else {
             state.set_error("buffer address mismatch");
             return -2;
         };
@@ -358,7 +358,7 @@ pub extern "C" fn unitas_runtime_add_body_relative_force(handle: u64, entity: u6
 ffi_export! {
 pub extern "C" fn unitas_runtime_add_body_relative_torque(handle: u64, entity: u64, in_buffer: u64) -> i32 {
     with_runtime_state(handle, |state| {
-        let Some((local_torque, mode)) = read_force_from_path_buffer(state, in_buffer) else {
+        let Some((local_torque, mode)) = read_force_from_path_buffer(state, in_buffer as usize) else {
             state.set_error("buffer address mismatch");
             return -2;
         };
@@ -594,7 +594,7 @@ pub extern "C" fn unitas_runtime_character_move(
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_character_teleport(handle: u64, entity: u64, in_buffer: u64) -> i32 {
+pub extern "C" fn unitas_runtime_character_teleport(handle: u64, entity: u64, in_buffer:  usize) -> i32 {
     with_runtime_state(handle, |state| {
         let Some(pos) = read_vec3_from_path_buffer(state, in_buffer) else {
             state.set_error("buffer address mismatch");
@@ -608,9 +608,9 @@ pub extern "C" fn unitas_runtime_character_teleport(handle: u64, entity: u64, in
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_character_controller_config(handle: u64, entity: u64, out_buffer: u64) -> i32 {
+pub extern "C" fn unitas_runtime_character_controller_config(handle: u64, entity: u64, out_buffer:  usize) -> i32 {
     with_runtime_state(handle, |state| {
-        if out_buffer == 0 || out_buffer != state.path_buffer.as_ptr() as usize as u64 || state.path_buffer.len() < 64 {
+        if out_buffer == 0 || out_buffer != state.path_buffer.as_ptr() as usize || state.path_buffer.len() < 64 {
             state.set_error("buffer address mismatch");
             return -2;
         }

@@ -78,7 +78,7 @@ pub extern "C" fn unitas_runtime_audio_load_music(handle: u64, address: u64, len
         return 0;
     };
     with_runtime_state(handle, |state| {
-        let Ok(path_str) = read_path_buffer(state, address, len) else {
+        let Ok(path_str) = read_path_buffer(state, address as usize, len) else {
             return 0;
         };
         match state
@@ -1009,7 +1009,7 @@ pub extern "C" fn unitas_runtime_audio_load_clip(handle: u64, address: u64, leng
         return 0;
     };
     with_runtime_state(handle, |state| {
-        let Ok(path_str) = read_path_buffer(state, address, len) else {
+        let Ok(path_str) = read_path_buffer(state, address as usize, len) else {
             return 0;
         };
         match state

@@ -264,7 +264,7 @@ pub struct Callbacks {
     pub destroy: extern "C" fn(u64),
     pub collision: extern "C" fn(u64, u64, u32),
     pub trigger: extern "C" fn(u64, u64, u32),
-    pub script_batch_dispatch: extern "C" fn(u32, *const u64, *const f64, u64),
+    pub script_batch_dispatch: extern "C" fn(u32, usize, usize, u64),
 }
 
 pub const SCRIPT_PHASE_FIXED_UPDATE: u32 = 0;
@@ -273,8 +273,8 @@ pub const SCRIPT_PHASE_LATE_UPDATE: u32 = 2;
 
 pub extern "C" fn per_phase_script_dispatch(
     _kind: u32,
-    _handles: *const u64,
-    _deltas: *const f64,
+    _handles: usize,
+    _deltas: usize,
     _len: u64,
 ) {
 }
@@ -1487,10 +1487,7 @@ impl Runtime {
         self.callbacks = Some(callbacks);
     }
 
-    pub fn set_script_batch_dispatch(
-        &mut self,
-        batch: extern "C" fn(u32, *const u64, *const f64, u64),
-    ) {
+    pub fn set_script_batch_dispatch(&mut self, batch: extern "C" fn(u32, usize, usize, u64)) {
         self.callbacks
             .get_or_insert_with(Callbacks::default)
             .script_batch_dispatch = batch;
@@ -1684,7 +1681,7 @@ impl Runtime {
         let batch = callbacks.script_batch_dispatch;
         if std::ptr::fn_addr_eq(
             batch,
-            per_phase_script_dispatch as extern "C" fn(u32, *const u64, *const f64, u64),
+            per_phase_script_dispatch as extern "C" fn(u32, usize, usize, u64),
         ) {
             let phase = match kind {
                 SCRIPT_PHASE_FIXED_UPDATE => callbacks.fixed_update,
@@ -1700,7 +1697,9 @@ impl Runtime {
         }
         let handles = self.script_batch_handles.as_ptr();
         let deltas = self.script_batch_deltas.as_ptr();
-        hook(self, &mut || batch(kind, handles, deltas, len));
+        hook(self, &mut || {
+            batch(kind, handles as usize, deltas as usize, len)
+        });
     }
 
     fn run_vfx_update(&mut self, scaled_delta: f64) {

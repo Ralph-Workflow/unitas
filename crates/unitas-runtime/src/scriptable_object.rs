@@ -51,15 +51,15 @@ impl ScriptableObjectWorld {
         }
     }
 
-    fn name_buffer_address(&mut self, capacity: usize) -> u64 {
+    fn name_buffer_address(&mut self, capacity: usize) -> usize {
         if self.name_buffer.len() < capacity {
             self.name_buffer.resize(capacity, 0);
         }
-        self.name_buffer.as_ptr() as usize as u64
+        self.name_buffer.as_ptr() as usize
     }
 
-    fn read_name(&self, address: u64, length: usize) -> Option<String> {
-        if address == 0 || address != self.name_buffer.as_ptr() as usize as u64 {
+    fn read_name(&self, address: usize, length: usize) -> Option<String> {
+        if address == 0 || address != self.name_buffer.as_ptr() as usize {
             return None;
         }
         if length > self.name_buffer.len() {
@@ -76,7 +76,7 @@ static SCRIPTABLE_OBJECT_WORLDS: Mutex<BTreeMap<u64, ScriptableObjectWorld>> =
     Mutex::new(BTreeMap::new());
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_scriptable_object_name_buffer(handle: u64, capacity: u64) -> u64 {
+pub extern "C" fn unitas_runtime_scriptable_object_name_buffer(handle: u64, capacity: u64) -> usize {
     let cap = match usize::try_from(capacity) {
         Ok(value) => value,
         Err(_) => return 0,
@@ -109,7 +109,7 @@ pub extern "C" fn unitas_runtime_scriptable_object_create(
     let world = worlds
         .entry(handle)
         .or_insert_with(ScriptableObjectWorld::new);
-    let name = match world.read_name(address, len) {
+    let name = match world.read_name(address as usize, len) {
         Some(text) => text,
         None => return 0,
     };

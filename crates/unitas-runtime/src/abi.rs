@@ -295,7 +295,7 @@ pub extern "C" fn unitas_runtime_new() -> u64 {
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_path_buffer(handle: u64, capacity: u64) -> u64 {
+pub extern "C" fn unitas_runtime_path_buffer(handle: u64, capacity: u64) -> usize {
     if capacity == 0 {
         return 0;
     }
@@ -307,14 +307,14 @@ pub extern "C" fn unitas_runtime_path_buffer(handle: u64, capacity: u64) -> u64 
         if state.path_buffer.len() < cap {
             state.path_buffer.resize(cap, 0);
         }
-        state.path_buffer.as_ptr() as usize as u64
+        state.path_buffer.as_ptr() as usize
     })
     .unwrap_or_default()
 }
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_load_scene(handle: u64, address: u64, length: u64) -> i32 {
+pub extern "C" fn unitas_runtime_load_scene(handle: u64, address:  usize, length: u64) -> i32 {
     let len = match usize::try_from(length) {
         Ok(l) => l,
         Err(_) => return -2,
@@ -334,7 +334,7 @@ pub extern "C" fn unitas_runtime_load_scene(handle: u64, address: u64, length: u
 ffi_export! {
 pub extern "C" fn unitas_runtime_load_scene_mode(
     handle: u64,
-    address: u64,
+    address:  usize,
     length: u64,
     mode: u32,
 ) -> i32 {
@@ -368,7 +368,7 @@ pub extern "C" fn unitas_runtime_load_scene_mode(
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_unload_scene(handle: u64, address: u64, length: u64) -> i32 {
+pub extern "C" fn unitas_runtime_unload_scene(handle: u64, address:  usize, length: u64) -> i32 {
     let len = match usize::try_from(length) {
         Ok(l) => l,
         Err(_) => return -2,
@@ -581,7 +581,7 @@ pub extern "C" fn unitas_runtime_object_create(
         let name = if len == 0 {
             String::from("GameObject")
         } else {
-            let Ok(text) = read_path_buffer(state, name_address, len) else {
+            let Ok(text) = read_path_buffer(state, name_address as usize, len) else {
                 return 0;
             };
             text
@@ -815,7 +815,7 @@ pub extern "C" fn unitas_runtime_set_callbacks(
 ffi_export! {
 pub extern "C" fn unitas_runtime_set_script_batch_dispatch(
     runtime: u64,
-    cb: extern "C" fn(u32, *const u64, *const f64, u64),
+    cb: extern "C" fn(u32, usize, usize, u64),
 ) -> i32 {
     match with_runtime_state(runtime, |state| {
         state.runtime.set_script_batch_dispatch(cb);
@@ -870,24 +870,24 @@ pub extern "C" fn unitas_runtime_destroy(handle: u64) -> i32 {
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_error_message(handle: u64) -> u64 {
+pub extern "C" fn unitas_runtime_error_message(handle: u64) -> usize {
     if let Some(result) = with_active_state(handle, |state| {
         state
             .last_error
             .as_ref()
-            .map_or(0, |bytes| bytes.as_ptr() as usize as u64)
+            .map_or(0, |bytes| bytes.as_ptr() as usize)
     }) {
         return result;
     }
     match with_registry(|map| {
         let Some(state) = map.get(&handle) else {
             if handle != 0 && INVALID_HANDLE_ERROR_TARGET.load(Ordering::Relaxed) == handle {
-                return INVALID_HANDLE_MESSAGE.as_ptr() as usize as u64;
+                return INVALID_HANDLE_MESSAGE.as_ptr() as usize;
             }
             return 0;
         };
         match state.last_error.as_ref() {
-            Some(bytes) => bytes.as_ptr() as usize as u64,
+            Some(bytes) => bytes.as_ptr() as usize,
             None => 0,
         }
     }) {
@@ -1022,9 +1022,9 @@ fn with_registered_runtime<T>(action: impl Fn(&mut Runtime) -> Option<T>) -> Opt
     .ok()?
 }
 
-fn read_vec3_from_path_buffer(state: &RuntimeState, in_buffer: u64) -> Option<[f64; 3]> {
+fn read_vec3_from_path_buffer(state: &RuntimeState, in_buffer: usize) -> Option<[f64; 3]> {
     if in_buffer == 0
-        || in_buffer != state.path_buffer.as_ptr() as usize as u64
+        || in_buffer != state.path_buffer.as_ptr() as usize
         || state.path_buffer.len() < 24
     {
         return None;
@@ -1039,9 +1039,9 @@ fn read_vec3_from_path_buffer(state: &RuntimeState, in_buffer: u64) -> Option<[f
     ])
 }
 
-fn read_vec4_from_path_buffer(state: &RuntimeState, in_buffer: u64) -> Option<[f64; 4]> {
+fn read_vec4_from_path_buffer(state: &RuntimeState, in_buffer: usize) -> Option<[f64; 4]> {
     if in_buffer == 0
-        || in_buffer != state.path_buffer.as_ptr() as usize as u64
+        || in_buffer != state.path_buffer.as_ptr() as usize
         || state.path_buffer.len() < 32
     {
         return None;
@@ -1060,10 +1060,10 @@ fn read_vec4_from_path_buffer(state: &RuntimeState, in_buffer: u64) -> Option<[f
 
 fn read_force_from_path_buffer(
     state: &RuntimeState,
-    in_buffer: u64,
+    in_buffer: usize,
 ) -> Option<([f64; 3], ForceMode)> {
     if in_buffer == 0
-        || in_buffer != state.path_buffer.as_ptr() as usize as u64
+        || in_buffer != state.path_buffer.as_ptr() as usize
         || state.path_buffer.len() < 32
     {
         return None;
@@ -1124,13 +1124,11 @@ pub fn test_read_path_buffer(handle: u64, data: &mut [u8]) -> Result<(), Runtime
     }
 }
 
-fn read_runtime_bytes(state: &RuntimeState, address: u64, length: usize) -> Option<Vec<u8>> {
+fn read_runtime_bytes(state: &RuntimeState, address: usize, length: usize) -> Option<Vec<u8>> {
     if address == 0 {
         return None;
     }
-    let Ok(start) = usize::try_from(address) else {
-        return None;
-    };
+    let start = address;
     let base = state.path_buffer.as_ptr() as usize;
     let offset = start.checked_sub(base)?;
     let end = offset.checked_add(length)?;
@@ -1261,7 +1259,7 @@ fn take_from_registry(handle: u64) -> Option<RuntimeState> {
     with_registry(|map| map.remove(&handle)).ok()?
 }
 
-fn read_path_argument(handle: u64, address: u64, length: usize) -> Result<String, i32> {
+fn read_path_argument(handle: u64, address: usize, length: usize) -> Result<String, i32> {
     match with_runtime_state(handle, |state| read_path_buffer(state, address, length)) {
         Ok(result) => result,
         Err(code) => Err(code),
@@ -1321,8 +1319,12 @@ fn scene_name_from_input(text: &str) -> String {
         .to_string()
 }
 
-fn read_path_buffer(state: &mut RuntimeState, address: u64, length: usize) -> Result<String, i32> {
-    if address == 0 || address != state.path_buffer.as_ptr() as usize as u64 {
+fn read_path_buffer(
+    state: &mut RuntimeState,
+    address: usize,
+    length: usize,
+) -> Result<String, i32> {
+    if address == 0 || address != state.path_buffer.as_ptr() as usize {
         state.set_error("buffer address mismatch");
         return Err(-2);
     }

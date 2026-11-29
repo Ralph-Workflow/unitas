@@ -6,7 +6,7 @@ use crate::animation::{AvatarIkGoal, AvatarIkHint, string_to_hash};
 
 fn read_animator_name(
     state: &mut RuntimeState,
-    address: u64,
+    address: usize,
     length: usize,
 ) -> Result<String, i32> {
     let Some(bytes) = read_runtime_bytes(state, address, length) else {
@@ -23,16 +23,16 @@ fn read_animator_name(
     }
 }
 
-fn animator_out_buffer_ready(state: &RuntimeState, out_buffer: u64, required: usize) -> bool {
+fn animator_out_buffer_ready(state: &RuntimeState, out_buffer: usize, required: usize) -> bool {
     out_buffer != 0
-        && out_buffer == state.path_buffer.as_ptr() as usize as u64
+        && out_buffer == state.path_buffer.as_ptr() as usize
         && state.path_buffer.len() >= required
 }
 
 ffi_export! {
 pub extern "C" fn unitas_runtime_animator_controller_create(
     handle: u64,
-    address: u64,
+    address:  usize,
     length: u64,
 ) -> u64 {
     let Ok(len) = usize::try_from(length) else {
@@ -126,7 +126,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_animator_set_float(
     handle: u64,
     entity: u64,
-    name_address: u64,
+    name_address:  usize,
     name_length: u64,
     value: f32,
 ) -> i32 {
@@ -138,7 +138,7 @@ pub extern "C" fn unitas_runtime_animator_set_float(
             state.set_error("invalid entity id");
             return -2;
         }
-        let name = match read_animator_name(state, name_address, length) {
+        let name = match read_animator_name(state, name_address as usize, length) {
             Ok(name) => name,
             Err(code) => return code,
         };
@@ -165,9 +165,9 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_animator_get_float(
     handle: u64,
     entity: u64,
-    name_address: u64,
+    name_address:  usize,
     name_length: u64,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     let Ok(length) = usize::try_from(name_length) else {
         return -2;
@@ -181,7 +181,7 @@ pub extern "C" fn unitas_runtime_animator_get_float(
             state.set_error("invalid entity id");
             return -2;
         }
-        let name = match read_animator_name(state, name_address, length) {
+        let name = match read_animator_name(state, name_address as usize, length) {
             Ok(name) => name,
             Err(code) => return code,
         };
@@ -209,7 +209,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_animator_set_int(
     handle: u64,
     entity: u64,
-    name_address: u64,
+    name_address:  usize,
     name_length: u64,
     value: i32,
 ) -> i32 {
@@ -221,7 +221,7 @@ pub extern "C" fn unitas_runtime_animator_set_int(
             state.set_error("invalid entity id");
             return -2;
         }
-        let name = match read_animator_name(state, name_address, length) {
+        let name = match read_animator_name(state, name_address as usize, length) {
             Ok(name) => name,
             Err(code) => return code,
         };
@@ -248,9 +248,9 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_animator_get_int(
     handle: u64,
     entity: u64,
-    name_address: u64,
+    name_address:  usize,
     name_length: u64,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     let Ok(length) = usize::try_from(name_length) else {
         return -2;
@@ -264,7 +264,7 @@ pub extern "C" fn unitas_runtime_animator_get_int(
             state.set_error("invalid entity id");
             return -2;
         }
-        let name = match read_animator_name(state, name_address, length) {
+        let name = match read_animator_name(state, name_address as usize, length) {
             Ok(name) => name,
             Err(code) => return code,
         };
@@ -292,7 +292,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_animator_set_bool(
     handle: u64,
     entity: u64,
-    name_address: u64,
+    name_address:  usize,
     name_length: u64,
     value: u32,
 ) -> i32 {
@@ -304,7 +304,7 @@ pub extern "C" fn unitas_runtime_animator_set_bool(
             state.set_error("invalid entity id");
             return -2;
         }
-        let name = match read_animator_name(state, name_address, length) {
+        let name = match read_animator_name(state, name_address as usize, length) {
             Ok(name) => name,
             Err(code) => return code,
         };
@@ -334,9 +334,9 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_animator_get_bool(
     handle: u64,
     entity: u64,
-    name_address: u64,
+    name_address:  usize,
     name_length: u64,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     let Ok(length) = usize::try_from(name_length) else {
         return -2;
@@ -350,7 +350,7 @@ pub extern "C" fn unitas_runtime_animator_get_bool(
             state.set_error("invalid entity id");
             return -2;
         }
-        let name = match read_animator_name(state, name_address, length) {
+        let name = match read_animator_name(state, name_address as usize, length) {
             Ok(name) => name,
             Err(code) => return code,
         };
@@ -379,7 +379,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_animator_set_trigger(
     handle: u64,
     entity: u64,
-    name_address: u64,
+    name_address:  usize,
     name_length: u64,
 ) -> i32 {
     let Ok(length) = usize::try_from(name_length) else {
@@ -390,7 +390,7 @@ pub extern "C" fn unitas_runtime_animator_set_trigger(
             state.set_error("invalid entity id");
             return -2;
         }
-        let name = match read_animator_name(state, name_address, length) {
+        let name = match read_animator_name(state, name_address as usize, length) {
             Ok(name) => name,
             Err(code) => return code,
         };
@@ -417,7 +417,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_animator_reset_trigger(
     handle: u64,
     entity: u64,
-    name_address: u64,
+    name_address:  usize,
     name_length: u64,
 ) -> i32 {
     let Ok(length) = usize::try_from(name_length) else {
@@ -428,7 +428,7 @@ pub extern "C" fn unitas_runtime_animator_reset_trigger(
             state.set_error("invalid entity id");
             return -2;
         }
-        let name = match read_animator_name(state, name_address, length) {
+        let name = match read_animator_name(state, name_address as usize, length) {
             Ok(name) => name,
             Err(code) => return code,
         };
@@ -481,7 +481,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_animator_get_speed(
     handle: u64,
     entity: u64,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     match with_runtime_state(handle, |state| {
         if !animator_out_buffer_ready(state, out_buffer, 4) {
@@ -516,7 +516,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_animator_state_info(
     handle: u64,
     entity: u64,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     match with_runtime_state(handle, |state| {
         if !animator_out_buffer_ready(state, out_buffer, ANIMATOR_STATE_INFO_SIZE) {
@@ -686,7 +686,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_animator_play(
     handle: u64,
     entity: u64,
-    name_address: u64,
+    name_address:  usize,
     name_length: u64,
 ) -> i32 {
     let Ok(length) = usize::try_from(name_length) else {
@@ -697,7 +697,7 @@ pub extern "C" fn unitas_runtime_animator_play(
             state.set_error("invalid entity id");
             return -2;
         }
-        let name = match read_animator_name(state, name_address, length) {
+        let name = match read_animator_name(state, name_address as usize, length) {
             Ok(name) => name,
             Err(code) => return code,
         };
@@ -730,7 +730,7 @@ pub extern "C" fn unitas_runtime_animator_play_layered(
             state.set_error("invalid entity id");
             return -2;
         }
-        let name = match read_animator_name(state, name_address, length) {
+        let name = match read_animator_name(state, name_address as usize, length) {
             Ok(name) => name,
             Err(code) => return code,
         };
@@ -769,7 +769,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_animator_play_queued(
     handle: u64,
     entity: u64,
-    name_address: u64,
+    name_address:  usize,
     name_length: u64,
 ) -> i32 {
     let Ok(length) = usize::try_from(name_length) else {
@@ -780,7 +780,7 @@ pub extern "C" fn unitas_runtime_animator_play_queued(
             state.set_error("invalid entity id");
             return -2;
         }
-        let name = match read_animator_name(state, name_address, length) {
+        let name = match read_animator_name(state, name_address as usize, length) {
             Ok(name) => name,
             Err(code) => return code,
         };
@@ -800,7 +800,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_animator_cross_fade(
     handle: u64,
     entity: u64,
-    name_address: u64,
+    name_address:  usize,
     name_length: u64,
     duration: f32,
 ) -> i32 {
@@ -812,7 +812,7 @@ pub extern "C" fn unitas_runtime_animator_cross_fade(
             state.set_error("invalid entity id");
             return -2;
         }
-        let name = match read_animator_name(state, name_address, length) {
+        let name = match read_animator_name(state, name_address as usize, length) {
             Ok(name) => name,
             Err(code) => return code,
         };
@@ -846,7 +846,7 @@ pub extern "C" fn unitas_runtime_animator_cross_fade_layered(
             state.set_error("invalid entity id");
             return -2;
         }
-        let name = match read_animator_name(state, name_address, length) {
+        let name = match read_animator_name(state, name_address as usize, length) {
             Ok(name) => name,
             Err(code) => return code,
         };
@@ -916,7 +916,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_animator_get_apply_root_motion(
     handle: u64,
     entity: u64,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     match with_runtime_state(handle, |state| {
         if !animator_out_buffer_ready(state, out_buffer, 4) {
@@ -949,7 +949,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_animator_root_motion(
     handle: u64,
     entity: u64,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     match with_runtime_state(handle, |state| {
         if !animator_out_buffer_ready(state, out_buffer, 28) {
@@ -1020,7 +1020,7 @@ pub extern "C" fn unitas_runtime_animator_get_ik_position(
     handle: u64,
     entity: u64,
     goal: u32,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     let Some(goal) = AvatarIkGoal::from_u32(goal) else {
         return -2;
@@ -1086,7 +1086,7 @@ pub extern "C" fn unitas_runtime_animator_get_ik_position_weight(
     handle: u64,
     entity: u64,
     goal: u32,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     let Some(goal) = AvatarIkGoal::from_u32(goal) else {
         return -2;
@@ -1157,7 +1157,7 @@ pub extern "C" fn unitas_runtime_animator_get_ik_rotation(
     handle: u64,
     entity: u64,
     goal: u32,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     let Some(goal) = AvatarIkGoal::from_u32(goal) else {
         return -2;
@@ -1224,7 +1224,7 @@ pub extern "C" fn unitas_runtime_animator_get_ik_rotation_weight(
     handle: u64,
     entity: u64,
     goal: u32,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     let Some(goal) = AvatarIkGoal::from_u32(goal) else {
         return -2;
@@ -1294,7 +1294,7 @@ pub extern "C" fn unitas_runtime_animator_get_ik_hint_position(
     handle: u64,
     entity: u64,
     hint: u32,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     let Some(hint) = AvatarIkHint::from_u32(hint) else {
         return -2;
@@ -1360,7 +1360,7 @@ pub extern "C" fn unitas_runtime_animator_get_ik_hint_position_weight(
     handle: u64,
     entity: u64,
     hint: u32,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     let Some(hint) = AvatarIkHint::from_u32(hint) else {
         return -2;
@@ -1451,7 +1451,7 @@ pub extern "C" fn unitas_runtime_animator_set_look_at_weight(
 ffi_export! {
 pub extern "C" fn unitas_runtime_animator_string_to_hash(
     handle: u64,
-    name_address: u64,
+    name_address:  usize,
     name_length: u64,
 ) -> i32 {
     let Ok(length) = usize::try_from(name_length) else {

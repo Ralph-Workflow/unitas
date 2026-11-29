@@ -2116,7 +2116,7 @@ impl VideoAudioSink for AbiAudioSink {
             channels,
             track.sample_rate,
             frames,
-            ptr,
+            ptr as u64,
         )
     }
 

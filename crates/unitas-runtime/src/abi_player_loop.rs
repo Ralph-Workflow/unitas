@@ -3,7 +3,7 @@ use super::{
     with_runtime_state, with_runtime_state_err,
 };
 
-fn read_runtime_string(state: &RuntimeState, address: u64, length: usize) -> Option<String> {
+fn read_runtime_string(state: &RuntimeState, address: usize, length: usize) -> Option<String> {
     let bytes = read_runtime_bytes(state, address, length)?;
     String::from_utf8(bytes).ok()
 }
@@ -42,7 +42,7 @@ pub extern "C" fn unitas_runtime_player_loop_default_tree(handle: u64) -> u64 {
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_player_loop_buffer(handle: u64, capacity: u64) -> u64 {
+pub extern "C" fn unitas_runtime_player_loop_buffer(handle: u64, capacity: u64) -> usize {
     if capacity == 0 {
         return 0;
     }
@@ -54,7 +54,7 @@ pub extern "C" fn unitas_runtime_player_loop_buffer(handle: u64, capacity: u64) 
         if state.player_loop_buffer.len() < cap {
             state.player_loop_buffer.resize(cap, 0);
         }
-        state.player_loop_buffer.as_ptr() as usize as u64
+        state.player_loop_buffer.as_ptr() as usize
     })
     .unwrap_or_default()
 }
@@ -67,7 +67,7 @@ pub extern "C" fn unitas_runtime_player_loop_set_tree(handle: u64, address: u64,
         Err(_) => return -2,
     };
     match with_runtime_state(handle, |state| {
-        let Some(bytes) = read_runtime_bytes(state, address, len) else {
+        let Some(bytes) = read_runtime_bytes(state, address as usize, len) else {
             state.set_error("buffer address mismatch");
             return -2;
         };
@@ -136,15 +136,15 @@ pub extern "C" fn unitas_runtime_player_loop_register_custom_system(
         _ => return -2,
     };
     match with_runtime_state(handle, |state| {
-        let Some(name) = read_runtime_string(state, name_address, lengths.0) else {
+        let Some(name) = read_runtime_string(state, name_address as usize, lengths.0) else {
             state.set_error("custom system name is not valid utf-8");
             return -3;
         };
-        let Some(type_name) = read_runtime_string(state, type_address, lengths.1) else {
+        let Some(type_name) = read_runtime_string(state, type_address as usize, lengths.1) else {
             state.set_error("custom system type is not valid utf-8");
             return -3;
         };
-        let Some(anchor_type) = read_runtime_string(state, anchor_address, lengths.2) else {
+        let Some(anchor_type) = read_runtime_string(state, anchor_address as usize, lengths.2) else {
             state.set_error("custom system anchor is not valid utf-8");
             return -3;
         };
@@ -183,7 +183,7 @@ pub extern "C" fn unitas_runtime_player_loop_unregister_custom_system(
         Err(_) => return -2,
     };
     match with_runtime_state(handle, |state| {
-        let Some(type_name) = read_runtime_string(state, type_address, len) else {
+        let Some(type_name) = read_runtime_string(state, type_address as usize, len) else {
             state.set_error("custom system type is not valid utf-8");
             return -3;
         };

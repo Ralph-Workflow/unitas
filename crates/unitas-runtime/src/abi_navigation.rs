@@ -94,7 +94,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_navmesh_agent_get_destination(
     handle: u64,
     entity: u64,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     if entity == 0 || out_buffer == 0 {
         return -2;
@@ -273,7 +273,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_navmesh_agent_get_speed(
     handle: u64,
     entity: u64,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     if entity == 0 || out_buffer == 0 {
         return -2;
@@ -325,7 +325,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_navmesh_agent_get_acceleration(
     handle: u64,
     entity: u64,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     if entity == 0 || out_buffer == 0 {
         return -2;
@@ -377,7 +377,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_navmesh_agent_get_angular_speed(
     handle: u64,
     entity: u64,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     if entity == 0 || out_buffer == 0 {
         return -2;
@@ -429,7 +429,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_navmesh_agent_get_stopping_distance(
     handle: u64,
     entity: u64,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     if entity == 0 || out_buffer == 0 {
         return -2;
@@ -481,7 +481,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_navmesh_agent_get_radius(
     handle: u64,
     entity: u64,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     if entity == 0 || out_buffer == 0 {
         return -2;
@@ -533,7 +533,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_navmesh_agent_get_height(
     handle: u64,
     entity: u64,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     if entity == 0 || out_buffer == 0 {
         return -2;
@@ -559,7 +559,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_navmesh_agent_get_remaining_distance(
     handle: u64,
     entity: u64,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     if entity == 0 || out_buffer == 0 {
         return -2;
@@ -646,7 +646,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_navmesh_agent_get_position(
     handle: u64,
     entity: u64,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     if entity == 0 || out_buffer == 0 {
         return -2;
@@ -672,7 +672,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_navmesh_agent_get_velocity(
     handle: u64,
     entity: u64,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     if entity == 0 || out_buffer == 0 {
         return -2;
@@ -702,7 +702,7 @@ pub extern "C" fn unitas_runtime_navmesh_sample_position(
     z: f64,
     max_distance: f64,
     area_mask: i32,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     if out_buffer == 0 {
         return -2;
@@ -753,7 +753,7 @@ pub extern "C" fn unitas_runtime_navmesh_raycast(
     ty: f64,
     tz: f64,
     area_mask: i32,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     if out_buffer == 0 {
         return -2;
@@ -800,7 +800,7 @@ pub extern "C" fn unitas_runtime_navmesh_calculate_path(
     ty: f64,
     tz: f64,
     area_mask: i32,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     if out_buffer == 0 {
         return -2;
@@ -917,7 +917,7 @@ pub extern "C" fn unitas_runtime_navmesh_obstacle_configure(
     carving: u8,
     carve_only_stationary: u8,
     shape: i32,
-    in_buffer: u64,
+    in_buffer:  usize,
 ) -> i32 {
     if entity == 0 || in_buffer == 0 {
         return -2;
@@ -978,7 +978,7 @@ pub extern "C" fn unitas_runtime_navmesh_obstacle_configure(
 ffi_export! {
 pub extern "C" fn unitas_runtime_navmesh_set_surface_triangles(
     handle: u64,
-    in_buffer: u64,
+    in_buffer:  usize,
     triangle_count: u32,
 ) -> i32 {
     if in_buffer == 0 {

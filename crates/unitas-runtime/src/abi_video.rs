@@ -62,7 +62,7 @@ pub extern "C" fn unitas_runtime_video_load_clip(
         return -2;
     }
     let base = unitas_runtime_path_buffer(handle, path_len);
-    if base == 0 || path_ptr != base {
+    if base == 0 || path_ptr as usize != base {
         return -2;
     }
     let mut raw = vec![0u8; len];
@@ -348,7 +348,7 @@ pub extern "C" fn unitas_runtime_video_get_state(
         return -1;
     }
     let base = super::unitas_runtime_path_buffer(handle, VIDEO_STATE_BLOB_BYTES as u64);
-    if base == 0 || out_ptr != base {
+    if base == 0 || out_ptr as usize != base {
         return -2;
     }
     let Some(snap) = take_video_player_snapshot_by_id(handle, player) else {

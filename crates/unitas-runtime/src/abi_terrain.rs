@@ -1,8 +1,8 @@
 use super::{EntityId, RuntimeState, read_f32_le, with_runtime_state};
 
-fn terrain_buffer_ready(state: &RuntimeState, buffer: u64, required: usize) -> bool {
+fn terrain_buffer_ready(state: &RuntimeState, buffer: usize, required: usize) -> bool {
     buffer != 0
-        && buffer == state.path_buffer.as_ptr() as usize as u64
+        && buffer == state.path_buffer.as_ptr() as usize
         && state.path_buffer.len() >= required
 }
 
@@ -102,7 +102,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_terrain_get_size(
     handle: u64,
     entity: u64,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     if entity == 0 {
         return -2;
@@ -197,7 +197,7 @@ pub extern "C" fn unitas_runtime_terrain_sample_height(
     x: f64,
     y: f64,
     z: f64,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     if entity == 0 || !x.is_finite() || !y.is_finite() || !z.is_finite() {
         return -2;
@@ -232,7 +232,7 @@ pub extern "C" fn unitas_runtime_terrain_get_heights(
     y_base: u32,
     width: u32,
     height: u32,
-    out_buffer: u64,
+    out_buffer:  usize,
 ) -> i32 {
     if entity == 0 {
         return -2;
@@ -274,7 +274,7 @@ pub extern "C" fn unitas_runtime_terrain_set_heights(
     y_base: u32,
     width: u32,
     height: u32,
-    in_buffer: u64,
+    in_buffer:  usize,
 ) -> i32 {
     if entity == 0 {
         return -2;

@@ -1,7 +1,7 @@
 use super::{QueryRecord, store_query_records, with_runtime_state, write_query_records};
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_query_buffer(handle: u64, capacity: u32) -> u64 {
+pub extern "C" fn unitas_runtime_query_buffer(handle: u64, capacity: u32) -> usize {
     if capacity == 0 {
         return 0;
     }
@@ -12,7 +12,7 @@ pub extern "C" fn unitas_runtime_query_buffer(handle: u64, capacity: u32) -> u64
     with_runtime_state(handle, |state| {
         state.query_buffer = vec![0u8; size];
         write_query_records(state);
-        state.query_buffer.as_ptr() as usize as u64
+        state.query_buffer.as_ptr() as usize
     })
     .unwrap_or_default()
 }
