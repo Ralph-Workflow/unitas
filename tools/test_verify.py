@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 from unittest import mock
 
 from tools import (
+    once_runner,
     sample_manifest,
     verify,
     verify_benchmark,
@@ -148,12 +149,12 @@ def test_hung_rust_test_binary_is_terminated_and_fails_the_gate(tmp_path: Path) 
 def test_hung_dotnet_suite_is_terminated_named_and_fails_the_gate() -> None:
     stderr = io.StringIO()
     with contextlib.redirect_stderr(stderr):
-        exit_code = verify.run_once_attempt(
+        exit_code = once_runner.run_once_attempt(
             "dotnet-test-bridge-shard7",
             1,
             [sys.executable, "-c", "import time; time.sleep(600)"],
         )
-    assert exit_code == verify.DOTNET_SUITE_TIMEOUT_EXIT_CODE
+    assert exit_code == once_runner.DOTNET_SUITE_TIMEOUT_EXIT_CODE
     output = stderr.getvalue()
     assert "dotnet-test-bridge-shard7" in output
     assert "runner limit" in output
@@ -164,7 +165,7 @@ def test_hung_dotnet_suite_is_terminated_named_and_fails_the_gate() -> None:
 def test_passing_dotnet_suite_reports_duration_and_exits_zero() -> None:
     stdout = io.StringIO()
     with contextlib.redirect_stdout(stdout):
-        exit_code = verify.run_once_attempt(
+        exit_code = once_runner.run_once_attempt(
             "dotnet-test-editor-RegistryTests",
             30,
             [sys.executable, "-c", "print('suite-ok')"],
@@ -178,7 +179,7 @@ def test_passing_dotnet_suite_reports_duration_and_exits_zero() -> None:
 def test_failing_dotnet_suite_cites_the_gate_script_policy() -> None:
     stderr = io.StringIO()
     with contextlib.redirect_stderr(stderr):
-        exit_code = verify.run_once_attempt(
+        exit_code = once_runner.run_once_attempt(
             "dotnet-test-editor-ShellPlayTests",
             30,
             [sys.executable, "-c", "raise SystemExit(3)"],

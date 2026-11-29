@@ -1443,6 +1443,147 @@ fn retained_slots_repopulate_once_after_a_gpu_reset() {
     assert!(slots.pending_ranges().is_empty());
 }
 
+fn retained_slot_constants(slots: &retained::RetainedSlots, slot: usize) -> &[f32] {
+    let start = slot * retained::SLOT_FLOATS;
+    &slots.staging()[start..start + retained::CONSTANT_FLOATS]
+}
+
+#[test]
+fn retained_initial_population_plans_one_aligned_write_per_live_slot() {
+    let mut slots = retained::RetainedSlots::new(4);
+    for slot in 0..3u32 {
+        assert!(slots.set_constants(slot as usize, &retained_constants(slot, slot as f32)));
+    }
+    let writes = planned_object_writes(&slots);
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].range.first, 0);
+    assert_eq!(writes[0].range.count, 3);
+    assert_eq!(writes[0].byte_offset, object_slot_byte_offset(0));
+    assert_eq!(writes[0].byte_offset % UNIFORM_SLOT, 0);
+    let bytes = UNIFORM_SLOT * u64::from(writes[0].range.count);
+    assert_eq!(
+        bytes,
+        (writes[0].range.count as usize * retained::SLOT_FLOATS * 4) as u64
+    );
+    assert_eq!(bytes % UNIFORM_SLOT, 0);
+    for slot in 0..3usize {
+        assert_eq!(
+            retained_slot_constants(&slots, slot),
+            &retained_constants(slot as u32, slot as f32)[..]
+        );
+    }
+}
+
+#[test]
+fn retained_settled_frame_plans_no_object_writes() {
+    let mut slots = retained::RetainedSlots::new(4);
+    for slot in 0..3u32 {
+        slots.set_constants(slot as usize, &retained_constants(slot, slot as f32));
+    }
+    flush_pending(&mut slots);
+    for slot in 0..3u32 {
+        assert!(!slots.set_constants(slot as usize, &retained_constants(slot, slot as f32)));
+    }
+    assert!(planned_object_writes(&slots).is_empty());
+}
+
+#[test]
+fn retained_single_mutation_plans_exactly_one_aligned_write() {
+    let mut slots = retained::RetainedSlots::new(4);
+    for slot in 0..3u32 {
+        slots.set_constants(slot as usize, &retained_constants(slot, slot as f32));
+    }
+    flush_pending(&mut slots);
+    assert!(slots.set_constants(1, &retained_constants(1, 9.0)));
+    let writes = planned_object_writes(&slots);
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].range.first, 1);
+    assert_eq!(writes[0].range.count, 1);
+    assert_eq!(writes[0].byte_offset, object_slot_byte_offset(1));
+    assert_eq!(writes[0].byte_offset % UNIFORM_SLOT, 0);
+    assert_eq!(
+        retained_slot_constants(&slots, 1),
+        &retained_constants(1, 9.0)[..]
+    );
+}
+
+#[test]
+fn retained_removal_and_slot_reuse_plan_only_the_new_constants() {
+    let mut slots = retained::RetainedSlots::new(4);
+    for slot in 0..3u32 {
+        slots.set_constants(slot as usize, &retained_constants(slot, slot as f32));
+    }
+    flush_pending(&mut slots);
+    assert!(slots.remove_slot(1));
+    let writes = planned_object_writes(&slots);
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].range.first, 1);
+    assert_eq!(writes[0].range.count, 1);
+    assert!(retained_slot_constants(&slots, 1)
+        .iter()
+        .all(|value| *value == 0.0));
+    flush_pending(&mut slots);
+    let reused = retained::object_constants(retained_model(42.0), [1.0, 1.0, 1.0], 1.0, 99);
+    assert!(slots.set_constants(1, &reused));
+    let writes = planned_object_writes(&slots);
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].range.first, 1);
+    assert_eq!(writes[0].range.count, 1);
+    assert_eq!(retained_slot_constants(&slots, 1), &reused[..]);
+    assert_eq!(retained_slot_constants(&slots, 1)[20], 99.0);
+}
+
+#[test]
+fn retained_capacity_growth_preserves_slot_offsets_and_repopulates_once() {
+    let mut slots = retained::RetainedSlots::new(2);
+    for slot in 0..2u32 {
+        slots.set_constants(slot as usize, &retained_constants(slot, slot as f32));
+    }
+    flush_pending(&mut slots);
+    let staged: Vec<f32> = slots.staging()[..2 * retained::SLOT_FLOATS].to_vec();
+    slots.grow(64);
+    assert_eq!(slots.staging()[..staged.len()], staged[..]);
+    let writes = planned_object_writes(&slots);
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].range.first, 0);
+    assert_eq!(writes[0].range.count, 2);
+    for slot in 0..2usize {
+        assert_eq!(
+            object_slot_byte_offset(slot),
+            GLOBAL_SLOT + UNIFORM_SLOT * slot as u64
+        );
+        assert_eq!(object_slot_byte_offset(slot) % UNIFORM_SLOT, 0);
+        assert_eq!(
+            object_slot_byte_offset(slot) - GLOBAL_SLOT,
+            (slot * retained::SLOT_FLOATS * 4) as u64
+        );
+    }
+}
+
+#[test]
+fn retained_draw_items_keep_their_slot_and_object_id() {
+    let mesh = cube(1.0);
+    let material = &crate::model::DEFAULT_MATERIAL;
+    let draws = [RetainedDraw {
+        slot: 3,
+        object_id: 42,
+        instance: GpuMaterialInstance {
+            mesh: &mesh,
+            attributes: None,
+            model: retained_model(1.0),
+            color: [0.5, 0.25, 0.75],
+            material: &material,
+        },
+    }];
+    let items = retained_draw_items(&draws);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].slot, 3);
+    assert_eq!(items[0].object_id, 42);
+    assert_eq!(items[0].alpha, effective_alpha(&material));
+    assert_eq!(items[0].instance.model, retained_model(1.0));
+    assert_eq!(items[0].instance.color, [0.5, 0.25, 0.75]);
+}
+
 #[test]
 fn renderer_retained_updates_report_queue_facing_upload_counts(
 ) -> Result<(), Box<dyn std::error::Error>> {

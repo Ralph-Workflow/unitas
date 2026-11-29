@@ -27,7 +27,7 @@ use gpu_pipelines::{
     create_pipelines, create_scene_pipeline_layout, create_scene_shader, create_shadow_layout,
     create_shadow_pipeline_layout, create_shadow_resources, create_shadow_sampler,
 };
-use retained::{object_constants, RetainedSlots, SLOT_FLOATS};
+use retained::{object_constants, RetainedSlots, SlotRange, SLOT_FLOATS};
 pub use retained::{RetainedObjectUpdate, RetainedUploadStats};
 
 #[path = "gpu_capture.rs"]
@@ -1734,7 +1734,8 @@ impl Renderer {
         }
         let capacity = needed.max(state.capacity * 2).max(1);
         let mut retained = std::mem::take(&mut state.retained);
-        retained.ensure_capacity(capacity);
+        // The uniform buffer is replaced, so every live slot is written back once.
+        retained.grow(capacity);
         *state = create_uniforms(
             &self.device,
             &self.global_layout,
@@ -1742,26 +1743,24 @@ impl Renderer {
             capacity,
             retained,
         );
-        state.retained.invalidate_gpu();
     }
 
     fn flush_retained(&self, state: &mut UniformState) -> RetainedUploadStats {
         let mut stats = RetainedUploadStats::default();
-        for range in state.retained.pending_ranges() {
-            let start = range.first as usize * SLOT_FLOATS;
-            let end = start + range.count as usize * SLOT_FLOATS;
-            let offset = GLOBAL_SLOT + UNIFORM_SLOT * u64::from(range.first);
+        for write in planned_object_writes(&state.retained) {
+            let start = write.range.first as usize * SLOT_FLOATS;
+            let end = start + write.range.count as usize * SLOT_FLOATS;
             self.queue.write_buffer(
                 &state.buffer,
-                offset,
+                write.byte_offset,
                 bytemuck::cast_slice::<f32, u8>(&state.retained.staging()[start..end]),
             );
-            state.retained.clear_pending(range);
+            state.retained.clear_pending(write.range);
             self.object_uploads.fetch_add(1, Ordering::Relaxed);
             self.object_upload_slots
-                .fetch_add(range.count, Ordering::Relaxed);
+                .fetch_add(write.range.count, Ordering::Relaxed);
             stats.ranges += 1;
-            stats.slots += range.count as usize;
+            stats.slots += write.range.count as usize;
         }
         stats
     }
@@ -1876,7 +1875,7 @@ impl Renderer {
             pass.set_bind_group(
                 1,
                 &state.instance_bind_group,
-                &[((GLOBAL_SLOT + UNIFORM_SLOT * prepared[index].slot as u64) as u32)],
+                &[object_slot_byte_offset(prepared[index].slot) as u32],
             );
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
             pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -1908,7 +1907,7 @@ impl Renderer {
             pass.set_bind_group(
                 1,
                 &state.instance_bind_group,
-                &[((GLOBAL_SLOT + UNIFORM_SLOT * prepared[index].slot as u64) as u32)],
+                &[object_slot_byte_offset(prepared[index].slot) as u32],
             );
             let material_bind = prepared[index]
                 .material_bind
@@ -1974,7 +1973,7 @@ impl Renderer {
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &state.global_bind_group, &[]);
         pass.set_bind_group(3, &shadow.bind_group, &[]);
-        let slot = (GLOBAL_SLOT + UNIFORM_SLOT * instance_base as u64) as u32;
+        let slot = object_slot_byte_offset(instance_base) as u32;
         pass.set_bind_group(1, &state.instance_bind_group, &[slot]);
         for sprite in prepared {
             pass.set_bind_group(2, &sprite.bind, &[]);
@@ -2224,6 +2223,33 @@ fn retained_draw_items<'a>(draws: &[RetainedDraw<'a>]) -> Vec<DrawItem<'a>> {
             alpha: effective_alpha(draw.instance.material),
             object_id: draw.object_id,
             slot: draw.slot as usize,
+        })
+        .collect()
+}
+
+/// Byte offset of a retained object slot in the scene uniform buffer.
+///
+/// Every slot owns one 256-byte uniform slot, so the slot to dynamic offset
+/// mapping never depends on the uniform buffer capacity.
+fn object_slot_byte_offset(slot: usize) -> u64 {
+    GLOBAL_SLOT + UNIFORM_SLOT * slot as u64
+}
+
+/// One aligned object-range write the queue receives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ObjectWrite {
+    range: SlotRange,
+    byte_offset: u64,
+}
+
+/// The object-range writes the pending slots produce.
+fn planned_object_writes(slots: &RetainedSlots) -> Vec<ObjectWrite> {
+    slots
+        .pending_ranges()
+        .into_iter()
+        .map(|range| ObjectWrite {
+            byte_offset: object_slot_byte_offset(range.first as usize),
+            range,
         })
         .collect()
 }

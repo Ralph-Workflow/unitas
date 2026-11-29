@@ -24,6 +24,13 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
 
+    from tools import once_runner
+else:
+    try:
+        from tools import once_runner
+    except ModuleNotFoundError:
+        import once_runner
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 POLICY_DIR = REPO_ROOT / "docs" / "ralph-workflow-policy"
 PORTFOLIO_PATH = POLICY_DIR / "policy-portfolio.toml"
@@ -178,10 +185,8 @@ GUARD_CELL_COUNT = 7
 GUARD_ENFORCEMENT_INDEX = 5
 MAKE_COMMAND_MIN_PARTS = 2
 TIMED_COMMAND_MIN_ARGS = 4
-TIMED_TERMINATION_GRACE_SECONDS = 5.0
 TIMED_RE_RUN_ATTEMPT = 2
 TIMED_POLL_SECONDS = 0.05
-TIMED_GROUP_KILL_POLL_SECONDS = 0.01
 GATE_ROOT_PID_ENV = "UNITAS_GATE_ROOT_PID"
 CONTENTION_SAMPLE_SECONDS = 1.0
 CONTENTION_MAX_EXTENSION_FACTOR = 3.0
@@ -431,8 +436,6 @@ RUST_TEST_CONCURRENCY = max(4, min(12, os.cpu_count() or 4))
 RUST_TEST_PACKAGE_CONCURRENCY = 8
 RUST_TEST_BINARY_TIMEOUT_SECONDS = 60
 RUST_TEST_BINARY_TIMEOUT_EXIT_CODE = 124
-DOTNET_SUITE_TIMEOUT_EXIT_CODE = 124
-RUN_ONCE_COMMAND_MIN_ARGS = 4
 RUST_TEST_HEAVIEST_PACKAGE_BINARIES = 5
 RUST_TEST_HEAVY_PACKAGES = ("unitas-build", "unitas-editor-abi", "unitas-runtime", "unitas-render")
 LANE_LIMIT_FACTS = (
@@ -2607,28 +2610,10 @@ class ContentionWindow:
         return share, adjusted_seconds(elapsed, share)
 
 
-def kill_timed_gate_group(process: subprocess.Popen[bytes]) -> None:
-    deadline = time.monotonic() + TIMED_TERMINATION_GRACE_SECONDS
-    while True:
-        group_killed = False
-        if hasattr(os, "killpg"):
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-                group_killed = True
-            except (ProcessLookupError, PermissionError):
-                pass
-        with contextlib.suppress(ProcessLookupError):
-            process.kill()
-        process.poll()
-        if not group_killed or time.monotonic() >= deadline:
-            break
-        time.sleep(TIMED_GROUP_KILL_POLL_SECONDS)
-
-
 def terminate_timed_gate(process: subprocess.Popen[bytes]) -> None:
-    kill_timed_gate_group(process)
+    once_runner.kill_timed_gate_group(process)
     with contextlib.suppress(subprocess.TimeoutExpired):
-        process.wait(timeout=TIMED_TERMINATION_GRACE_SECONDS)
+        process.wait(timeout=once_runner.TIMED_TERMINATION_GRACE_SECONDS)
 
 
 def unblock_sigterm() -> set[int | signal.Signals] | None:
@@ -2809,44 +2794,6 @@ def run_contention(argv: Sequence[str]) -> int:
     return 2
 
 
-def run_once_attempt(label: str, budget: float, command: Sequence[str]) -> int:
-    started = time.monotonic()
-    process = subprocess.Popen(command, cwd=REPO_ROOT, start_new_session=True)
-    try:
-        try:
-            process.wait(timeout=budget)
-        except subprocess.TimeoutExpired:
-            kill_timed_gate_group(process)
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                process.wait(timeout=TIMED_TERMINATION_GRACE_SECONDS)
-            sys.stderr.write(
-                f"gate {label} exceeded the {budget:g}s runner limit and was terminated; a hung "
-                "or crash-looping step is a defect to repair, never a budget to raise "
-                "(docs/ralph-workflow-policy/testing-policy.md rule 8; "
-                "docs/ralph-workflow-policy/gate-script-policy.md Failure output)\n"
-            )
-            return DOTNET_SUITE_TIMEOUT_EXIT_CODE
-        returncode = process.returncode or 0
-        elapsed = time.monotonic() - started
-        sys.stdout.write(f"gate {label} took {elapsed:.2f}s (exit {returncode})\n")
-        if returncode != 0:
-            sys.stderr.write(
-                f"gate {label} failed with exit {returncode}: fix the code or the check it runs, "
-                "never the gate (docs/ralph-workflow-policy/gate-script-policy.md Failure output)\n"
-            )
-        return returncode
-    finally:
-        if process.poll() is None:
-            kill_timed_gate_group(process)
-
-
-def run_once(argv: Sequence[str]) -> int:
-    if len(argv) < RUN_ONCE_COMMAND_MIN_ARGS:
-        sys.stderr.write("usage: verify.py run-once <label> <budget-seconds> <command...>\n")
-        return 2
-    return run_once_attempt(argv[1], float(argv[2]), argv[3:])
-
-
 def run_timed(argv: Sequence[str], clock: Callable[[], float] = time.monotonic) -> int:
     if len(argv) < TIMED_COMMAND_MIN_ARGS:
         sys.stderr.write("usage: verify.py timed <label> <budget-seconds> <command...>\n")
@@ -2919,7 +2866,7 @@ def run_one_test_binary(
             code = process.returncode or 0
             output = (raw or b"").decode("utf-8", errors="replace")
         except subprocess.TimeoutExpired as expired:
-            kill_timed_gate_group(process)
+            once_runner.kill_timed_gate_group(process)
             raw = expired.output
             code = RUST_TEST_BINARY_TIMEOUT_EXIT_CODE
             output = (raw or b"").decode("utf-8", errors="replace") + (
@@ -3009,23 +2956,25 @@ def run_pytest() -> int:
 
 
 def main(argv: Sequence[str]) -> int:
-    if len(argv) > 1 and argv[1] == "timed":
-        return run_timed(argv[1:])
-    if len(argv) > 1 and argv[1] == "run-once":
-        return run_once(argv[1:])
-    if len(argv) > 1 and argv[1] == "contention":
-        return run_contention(argv[1:])
+    mode = argv[1] if len(argv) > 1 else ""
+    runners: dict[str, Callable[[Sequence[str]], int]] = {
+        "timed": run_timed,
+        "run-once": once_runner.run_once,
+        "contention": run_contention,
+    }
+    if mode in runners:
+        return runners[mode](argv[1:])
     subcommands: dict[str, Callable[[], int]] = {
         "cargo-test": run_cargo_test,
         "dotnet-format": run_dotnet_format,
         "pytest": run_pytest,
     }
-    if len(argv) > 1 and argv[1] in subcommands:
-        return subcommands[argv[1]]()
-    if len(argv) != GATE_CLI_ARG_COUNT or argv[1] not in GATES:
+    if mode in subcommands:
+        return subcommands[mode]()
+    if len(argv) != GATE_CLI_ARG_COUNT or mode not in GATES:
         sys.stderr.write("usage: verify.py {" + "|".join(sorted(GATES)) + "}\n")
         return 2
-    name = argv[1]
+    name = mode
     findings = GATES[name]()
     for finding in findings:
         sys.stdout.write(f"FAIL {name}: {finding}\n")

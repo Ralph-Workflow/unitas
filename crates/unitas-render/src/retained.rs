@@ -51,6 +51,13 @@ impl RetainedSlots {
         self.pending.resize(capacity, false);
     }
 
+    /// Grow the staging and mark every live slot for one repopulation, used
+    /// when the uniform buffer behind the slots is replaced.
+    pub(crate) fn grow(&mut self, capacity: usize) {
+        self.ensure_capacity(capacity);
+        self.invalidate_gpu();
+    }
+
     pub(crate) fn invalidate_gpu(&mut self) {
         let live = self.high_water.min(self.capacity());
         for slot in 0..live {
