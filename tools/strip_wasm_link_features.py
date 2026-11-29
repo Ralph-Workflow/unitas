@@ -99,8 +99,6 @@ def strip_object(obj_bytes: bytes) -> tuple[bytes, bool]:
 
 
 def strip_archive(archive: Path, llvm_ar: str) -> int:
-    # The archive path comes from the build and can be relative; llvm-ar runs in a
-    # temporary directory, so it has to be absolute to name the same file.
     archive = archive.resolve()
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([llvm_ar, "x", str(archive)], cwd=tmp, check=True)

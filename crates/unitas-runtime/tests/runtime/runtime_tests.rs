@@ -1960,3 +1960,85 @@ fn a_game_object_with_two_colliders_contributes_two_shapes() -> Result<(), Box<d
     );
     Ok(())
 }
+
+#[test]
+fn a_one_shot_chime_registered_before_the_device_starts_reaches_the_device_rate_mix()
+-> Result<(), Box<dyn Error>> {
+    // The player loads the scene (clips register at their source rate), the
+    // game loads its mixer asset on frame 1 (replacing the graph and the
+    // per-entity routes), a music loop plays, and the presenter mixes through
+    // mix_and_push_audio, which must tell the world the device rate. The
+    // collect chime (8 kHz source) renders through a 48 kHz mix windowed at
+    // its own tone the way the device lane scores it.
+    let chime_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../samples/marble-rush/Assets/Audio/CollectChime.wav");
+    let music_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../samples/marble-rush/Assets/Audio/MusicLoop.wav");
+    let mixer_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../samples/marble-rush/Assets/Audio/MarbleRush.mixer");
+    let mut runtime = Runtime::new()?;
+    let clip_id = runtime
+        .audio_mut()
+        .load_audio_file(&chime_path)
+        .map_err(|error| -> Box<dyn Error> { error.to_string().into() })?;
+    let music_id = runtime
+        .audio_mut()
+        .load_audio_file(&music_path)
+        .map_err(|error| -> Box<dyn Error> { error.to_string().into() })?;
+    let music_entity = unitas_core::EntityId::new(9_000);
+    runtime.audio_mut().ensure_source(music_entity);
+    runtime
+        .audio_mut()
+        .set_source_clip(music_entity, Some(music_id));
+    runtime.audio_mut().set_looping(music_entity, true);
+    runtime.audio_mut().set_volume(music_entity, 0.5);
+    runtime.audio_mut().play(music_entity, false);
+    let entity = unitas_core::EntityId::new(9_001);
+    runtime.audio_mut().ensure_source(entity);
+    runtime.audio_mut().set_source_clip(entity, Some(clip_id));
+    runtime.audio_mut().set_volume(entity, 0.8);
+
+    let mut mixed: Vec<f32> = Vec::new();
+    for frame in 0..240usize {
+        runtime.audio_mut().tick(1.0 / 60.0, 1.0);
+        if frame == 1 {
+            runtime
+                .load_mixer_asset(&mixer_path)
+                .map_err(|message| -> Box<dyn Error> { message.into() })?;
+        }
+        if frame == 15 {
+            runtime.audio_mut().play(entity, true);
+        }
+        runtime.audio_mut().set_device_sample_rate(48_000);
+        runtime
+            .audio_mut()
+            .set_listener([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let chunk = runtime.audio_mut().mix(800);
+        mixed.extend(chunk.chunks(2).map(|pair| (pair[0] + pair[1]) * 0.5));
+    }
+    let sample_rate = 48_000.0f32;
+    let omega = 2.0 * core::f32::consts::PI * 875.0 / sample_rate;
+    let coefficient = 2.0 * omega.cos();
+    let mut peak = 0.0f32;
+    let window = 2_400usize;
+    let mut at = 0usize;
+    while at + window <= mixed.len() {
+        let (mut s1, mut s2) = (0.0f32, 0.0f32);
+        for sample in &mixed[at..at + window] {
+            let next = sample + coefficient * s1 - s2;
+            s2 = s1;
+            s1 = next;
+        }
+        let power = s2 * s2 + s1 * s1 - coefficient * s1 * s2;
+        let energy = power.max(0.0).sqrt() / window as f32;
+        if energy > peak {
+            peak = energy;
+        }
+        at += 48;
+    }
+    assert!(
+        peak > 0.004,
+        "the chime's 875 Hz tone must clear the device-lane floor: peak {peak}"
+    );
+    Ok(())
+}

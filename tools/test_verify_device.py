@@ -62,6 +62,8 @@ def write_capture(
     tone_seconds: float = CHIME_TONE_SECONDS,
 ) -> None:
     count = int(CHIME_SAMPLE_RATE * CHIME_TEST_SECONDS)
+    if tone_hz is not None:
+        count = max(count, round((lead_in + tone_seconds) * CHIME_SAMPLE_RATE))
     samples = [0.0] * count
     if tone_hz is not None:
         start = round(lead_in * CHIME_SAMPLE_RATE)
@@ -117,27 +119,30 @@ def test_a_capture_carrying_the_chime_band_at_the_pickup_passes_the_chime_check(
     tmp_path: Path,
 ) -> None:
     capture = tmp_path / "chime.wav"
-    write_capture(capture, verify_device.CHIME_FREQUENCY_HZ)
+    write_capture(capture, verify_device.CHIME_TONE_FREQUENCY_HZ)
     reason, summary = verify_device.chime_capture_reason(capture, PICKUP_FRAME)
     assert reason is None
     assert "audio energy" in summary
 
 
-def test_a_capture_that_carries_the_band_before_the_pickup_frame_fails(
+def test_a_bed_tone_alone_fails_even_when_it_louder_spans_the_pickup(
     tmp_path: Path,
 ) -> None:
-    capture = tmp_path / "early.wav"
-    write_capture(capture, verify_device.CHIME_FREQUENCY_HZ, lead_in=0.0, tone_seconds=0.75)
+    capture = tmp_path / "bed.wav"
+    write_capture(capture, 220.0, lead_in=0.0, tone_seconds=0.75)
     reason, _summary = verify_device.chime_capture_reason(capture, PICKUP_FRAME)
     assert reason is not None
-    assert "carries audio before the logged pickup" in reason
+    assert "no collect chime" in reason
 
 
 def test_a_capture_whose_chime_arrives_after_the_pickup_window_fails(
     tmp_path: Path,
 ) -> None:
     capture = tmp_path / "late.wav"
-    write_capture(capture, verify_device.CHIME_FREQUENCY_HZ, lead_in=0.7)
+    beyond = (
+        (PICKUP_FRAME - 1) / 60.0 + verify_device.CHIME_TONE_SEARCH_SECONDS + CHIME_TONE_SECONDS
+    )
+    write_capture(capture, verify_device.CHIME_TONE_FREQUENCY_HZ, lead_in=beyond)
     reason, _summary = verify_device.chime_capture_reason(capture, PICKUP_FRAME)
     assert reason is not None
     assert "no collect chime" in reason
@@ -253,7 +258,7 @@ def run_fake_device_lane(
 ) -> tuple[int, Path]:
     report_path = tmp_path / "device-lane" / "report.json"
     audio_path = tmp_path / "device_audio.wav"
-    write_capture(audio_path, verify_device.CHIME_FREQUENCY_HZ)
+    write_capture(audio_path, verify_device.CHIME_TONE_FREQUENCY_HZ)
     reference = (reference_ok, 0.0, 0, REFERENCE_SUMMARY)
     with (
         mock.patch.object(verify_device, "REPORT_PATH", report_path),

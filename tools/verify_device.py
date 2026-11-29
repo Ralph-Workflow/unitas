@@ -52,9 +52,11 @@ ACTUAL_CAPTURE_PATH = LANE_DIR / "actual_gpu_frame.bmp"
 DEVICE_AUDIO_WAV = LANE_DIR / "device_audio.wav"
 PCM_SAMPLE_WIDTH_BYTES = 2
 GAME_FRAME_RATE = 60
-CHIME_FREQUENCY_HZ = 875.0
+CHIME_TONE_FREQUENCY_HZ = 875.0
+CHIME_TONE_SAMPLE_RATE = 8000
 CHIME_WINDOW_SECONDS = 0.05
-CHIME_FLOOR_AMPLITUDE = 0.005
+CHIME_TONE_ENERGY_FLOOR = 0.004
+CHIME_TONE_SEARCH_SECONDS = 0.4
 PLAYER_BINARY = REPO_ROOT / "target" / "debug" / "unitas-player"
 WEB_TARGET = "wasm32-unknown-unknown"
 WEB_CHECK_PACKAGE = "unitas-render"
@@ -426,6 +428,22 @@ def window_energy(samples: Sequence[float]) -> float:
     return math.sqrt(sum(sample * sample for sample in samples) / len(samples))
 
 
+def tone_energy_at(samples: Sequence[float], sample_rate: int, frequency_hz: float) -> float:
+    if not samples or sample_rate <= 0:
+        return 0.0
+    omega = 2.0 * math.pi * frequency_hz / sample_rate
+    coefficient = 2.0 * math.cos(omega)
+    s_prev = 0.0
+    s_prev2 = 0.0
+    for sample in samples:
+        s = sample + coefficient * s_prev - s_prev2
+        s_prev2 = s_prev
+        s_prev = s
+    power = s_prev2 * s_prev2 + s_prev * s_prev - coefficient * s_prev * s_prev2
+    count = len(samples)
+    return math.sqrt(max(power, 0.0)) / count
+
+
 def chime_window_finding(
     samples: Sequence[float], sample_rate: int, pickup_frame: int
 ) -> tuple[str | None, str]:
@@ -439,19 +457,20 @@ def chime_window_finding(
             f"the chime window [{lead_in}, {chime_end}) lies outside the capture",
             "",
         )
-    silence_amplitude = window_energy(samples[:lead_in]) if lead_in > 0 else 0.0
-    amplitude = window_energy(samples[lead_in:chime_end])
-    summary = (
-        f"the audio energy around the logged pickup frame {pickup_frame} "
-        f"is {amplitude:.5f} against the silence floor {CHIME_FLOOR_AMPLITUDE:.5f}"
+    search = round(CHIME_TONE_SEARCH_SECONDS * sample_rate)
+    window_start = max(0, lead_in - round(CHIME_WINDOW_SECONDS * sample_rate))
+    peak_energy = max(
+        tone_energy_at(samples[at : at + window], sample_rate, CHIME_TONE_FREQUENCY_HZ)
+        for at in range(window_start, min(lead_in + search, len(samples) - window) + 1, 48)
     )
-    if amplitude <= CHIME_FLOOR_AMPLITUDE:
-        return (f"the mixed audio at the logged pickup carries no collect chime: {summary}", "")
-    if silence_amplitude > CHIME_FLOOR_AMPLITUDE:
+    summary = (
+        f"the audio energy at the collect chime's {CHIME_TONE_FREQUENCY_HZ:.0f} Hz tone "
+        f"around the logged pickup frame {pickup_frame} is {peak_energy:.5f} against "
+        f"the tone floor {CHIME_TONE_ENERGY_FLOOR:.5f}"
+    )
+    if peak_energy <= CHIME_TONE_ENERGY_FLOOR:
         return (
-            f"the captured device stream carries audio before the logged "
-            f"pickup frame: {silence_amplitude:.5f} against the silence floor "
-            f"{CHIME_FLOOR_AMPLITUDE:.5f}",
+            f"the mixed audio at the logged pickup carries no collect chime: {summary}",
             "",
         )
     return (None, summary)

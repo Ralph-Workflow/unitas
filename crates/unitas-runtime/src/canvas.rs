@@ -1455,22 +1455,39 @@ impl CanvasState {
     }
 
     pub fn focusable_buttons(&self, screen_size: [f32; 2]) -> Vec<EntityId> {
-        let mut focusables = Vec::new();
         if screen_size[0] <= 0.0 || screen_size[1] <= 0.0 {
-            return focusables;
+            return Vec::new();
         }
+        let has_focusables = self
+            .binding
+            .elements
+            .iter()
+            .any(|element| matches!(element, UiElementComponent::Button(_)))
+            || !self.input_field_order.is_empty();
+        if !has_focusables {
+            return Vec::new();
+        }
+        let resolved = self.resolve_all_element_rects(screen_size, &HashMap::new());
+        self.focusable_buttons_with(&resolved)
+    }
+    fn focusable_buttons_with(
+        &self,
+        resolved: &HashMap<EntityId, ([f32; 4], f32)>,
+    ) -> Vec<EntityId> {
+        let mut focusables = Vec::new();
         for element in &self.binding.elements {
             let UiElementComponent::Button(button) = element else {
                 continue;
             };
-            if self.is_button_focusable(button, screen_size) && !focusables.contains(&button.entity)
+            if self.is_button_focusable(button, resolved.get(&button.entity).copied())
+                && !focusables.contains(&button.entity)
             {
                 focusables.push(button.entity);
             }
         }
         for &entity in &self.input_field_order {
             if let Some(field) = self.input_fields.get(&entity)
-                && self.is_input_field_focusable(field, screen_size)
+                && self.is_input_field_focusable(field, resolved.get(&entity).copied())
                 && !focusables.contains(&entity)
             {
                 focusables.push(entity);
@@ -1492,14 +1509,18 @@ impl CanvasState {
 
     pub fn hit_test_button(&self, position: (f32, f32), screen_size: [f32; 2]) -> Option<EntityId> {
         let (px, py) = position;
-        for entity in self.focusable_buttons(screen_size).into_iter().rev() {
+        if screen_size[0] <= 0.0 || screen_size[1] <= 0.0 {
+            return None;
+        }
+        let resolved = self.resolve_all_element_rects(screen_size, &HashMap::new());
+        for entity in self.focusable_buttons_with(&resolved).into_iter().rev() {
             if self.input_fields.contains_key(&entity) {
                 continue;
             }
             if !self.group_blocks_raycasts(entity) {
                 continue;
             }
-            let Some((rect, _)) = self.element_rect(entity, screen_size) else {
+            let Some((rect, _)) = resolved.get(&entity).copied() else {
                 continue;
             };
             if px >= rect[0]
@@ -1520,16 +1541,20 @@ impl CanvasState {
         screen_size: [f32; 2],
     ) -> Option<EntityId> {
         let (px, py) = position;
+        if self.input_field_order.is_empty() || screen_size[0] <= 0.0 || screen_size[1] <= 0.0 {
+            return None;
+        }
+        let resolved = self.resolve_all_element_rects(screen_size, &HashMap::new());
         for &entity in self.input_field_order.iter().rev() {
             let Some(field) = self.input_fields.get(&entity) else {
                 continue;
             };
-            if !self.is_input_field_focusable(field, screen_size)
+            if !self.is_input_field_focusable(field, resolved.get(&entity).copied())
                 || !self.group_blocks_raycasts(entity)
             {
                 continue;
             }
-            let Some((rect, _)) = self.element_rect(entity, screen_size) else {
+            let Some((rect, _)) = resolved.get(&entity).copied() else {
                 continue;
             };
             if px >= rect[0]
@@ -2073,7 +2098,7 @@ impl CanvasState {
     fn is_input_field_focusable(
         &self,
         field: &UiInputFieldComponent,
-        screen_size: [f32; 2],
+        rect: Option<([f32; 4], f32)>,
     ) -> bool {
         if !field.interactable
             || !self.is_element_enabled(field.entity, field.enabled)
@@ -2081,7 +2106,7 @@ impl CanvasState {
         {
             return false;
         }
-        let Some((rect_px, _)) = self.element_rect(field.entity, screen_size) else {
+        let Some((rect_px, _)) = rect else {
             return false;
         };
         if rect_px[2] <= 0.0 || rect_px[3] <= 0.0 {
@@ -2114,7 +2139,11 @@ impl CanvasState {
         true
     }
 
-    fn is_button_focusable(&self, button: &UiButtonComponent, screen_size: [f32; 2]) -> bool {
+    fn is_button_focusable(
+        &self,
+        button: &UiButtonComponent,
+        rect: Option<([f32; 4], f32)>,
+    ) -> bool {
         let interactable = self
             .button_interactable
             .get(&button.entity)
@@ -2123,7 +2152,7 @@ impl CanvasState {
         if !interactable || !self.group_interactable(button.entity) {
             return false;
         }
-        let Some((rect_px, _)) = self.element_rect(button.entity, screen_size) else {
+        let Some((rect_px, _)) = rect else {
             return false;
         };
         if rect_px[2] <= 0.0 || rect_px[3] <= 0.0 {

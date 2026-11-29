@@ -901,3 +901,53 @@ fn looping_music_reaches_the_device_capture_without_a_seam_gap() -> Result<(), A
     assert_eq!(world.source_state(entity), AudioSourceState::Playing);
     Ok(())
 }
+
+#[test]
+fn a_clip_registered_before_the_device_rate_resamples_when_the_device_arrives() {
+    // A one-shot SFX clip loaded at scene load (8 kHz), before the output
+    // device exists (48 kHz). The world must re-render the stored clip at the
+    // device rate once the caller reports it, so the one-shot spans its true
+    // duration instead of playing 6x fast.
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 8,
+        samples: vec![0.5, 0.25, 0.125, 0.0625],
+        duration: 0.5,
+    });
+    let entity = EntityId::new(80);
+    world.ensure_source(entity);
+    world.set_source_clip(entity, Some(clip_id));
+    world.set_source_group(entity, AudioMixerGroup::Sfx);
+    world.play(entity, true);
+
+    world.set_device_sample_rate(48);
+
+    let stored = world.clip(clip_id);
+    assert_eq!(
+        stored.map(|clip| clip.sample_rate),
+        Some(48),
+        "the stored clip follows the device rate"
+    );
+
+    let mixed = world.mix(8);
+    assert!((mixed[0] - 0.5).abs() < 1e-6, "first sample {}", mixed[0]);
+    // Output frame 1 (interleaved pair) holds resampled clip frame 1 = 0.4583;
+    // the 6x-fast un-resampled sequence would already be at 0.25 here.
+    assert!(
+        (mixed[2] - 0.458_333).abs() < 1e-3,
+        "frame 1 {} must follow the resampled ramp",
+        mixed[2]
+    );
+    for _ in 0..3 {
+        world.mix(8);
+        if world.source_state(entity) == AudioSourceState::Completed {
+            break;
+        }
+    }
+    assert_eq!(
+        world.source_state(entity),
+        AudioSourceState::Completed,
+        "the resampled one-shot completes after its true 24 output frames"
+    );
+}

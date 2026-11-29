@@ -5,12 +5,15 @@ import contextlib
 import importlib.util
 import io
 import json
+import math
 import os
 import re
 import signal
+import struct
 import subprocess
 import sys
 import time
+import wave
 from itertools import product
 from typing import TYPE_CHECKING
 from unittest import mock
@@ -2289,3 +2292,59 @@ def test_javascript_banned_constructs_bypass_and_size_are_enforced(
         f"tools/probe.mjs:1: JavaScript function exceeds "
         f"{verify.MAX_FUNCTION_LINES} lines ({span} lines)"
     ]
+
+
+def _tone_capture_wav(
+    tmp_path: Path,
+    name: str,
+    spec: tuple[float, float, float, float],
+) -> Path:
+    sample_rate, seconds, tone_hz, amplitude = spec
+    samples = [
+        int(amplitude * math.sin(2 * math.pi * tone_hz * index / sample_rate) * 32767)
+        for index in range(int(sample_rate * seconds))
+    ]
+    path = tmp_path / name
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(verify_device.PCM_SAMPLE_WIDTH_BYTES)
+        handle.setframerate(sample_rate)
+        handle.writeframes(struct.pack(f"<{len(samples)}h", *samples))
+    return path
+
+
+def test_chime_capture_requires_tone_energy_at_the_logged_pickup(tmp_path: Path) -> None:
+    bed = _tone_capture_wav(tmp_path, "bed.wav", (48000.0, 2.0, 220.0, 0.5))
+    assert verify_device.chime_capture_reason(bed, 90)[0] is not None
+
+    with wave.open(str(bed), "rb") as handle:
+        raw = handle.readframes(handle.getnframes())
+    count = len(raw) // 2
+    values = list(struct.unpack(f"<{count}h", raw[: count * 2]))
+    start = int((90 - 1) * 48000 / verify_device.GAME_FRAME_RATE)
+    chime = _tone_capture_wav(
+        tmp_path,
+        "chime.wav",
+        (
+            float(verify_device.CHIME_TONE_SAMPLE_RATE),
+            2.0,
+            verify_device.CHIME_TONE_FREQUENCY_HZ,
+            0.269,
+        ),
+    )
+    with wave.open(str(chime), "rb") as handle:
+        chime_raw = handle.readframes(handle.getnframes())
+    chime_count = len(chime_raw) // 2
+    chime_values = list(struct.unpack(f"<{chime_count}h", chime_raw[: chime_count * 2]))
+    blended = list(values)
+    for offset, sample in enumerate(chime_values[: int(0.25 * 8000)]):
+        index = start + offset * 6
+        if index < len(blended):
+            blended[index] = max(-32768, min(32767, blended[index] + sample))
+    mixed_path = tmp_path / "mixed.wav"
+    with wave.open(str(mixed_path), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(verify_device.PCM_SAMPLE_WIDTH_BYTES)
+        handle.setframerate(48000)
+        handle.writeframes(struct.pack(f"<{len(blended)}h", *blended))
+    assert verify_device.chime_capture_reason(mixed_path, 90)[0] is None

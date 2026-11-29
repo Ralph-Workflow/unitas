@@ -1290,6 +1290,10 @@ impl<'a> GpuFramePresenter<'a> {
             .as_ref()
             .map(|output| output.sample_rate())
             .unwrap_or(DEFAULT_AUDIO_SAMPLE_RATE);
+        // The mixer path bypasses pump_world, so the world must learn the
+        // device rate here: clips and music loaded before the device started
+        // otherwise render at their source rate and come out pitch-shifted.
+        runtime.audio_mut().set_device_sample_rate(sample_rate);
         let frames = ((dt * f64::from(sample_rate)).round() as usize).clamp(1, 4096);
         let samples = runtime.audio_mut().mix(frames);
         if !self.audio_paused

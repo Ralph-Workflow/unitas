@@ -318,9 +318,8 @@ impl Renderer {
             return Ok(());
         }
         let items = material_draw_items(frame.instances);
-        let pipelines = create_pipelines(&self.device, &self.pipeline_layout, &self.shader, format);
-        let depth = self.create_depth_texture(frame.size.0, frame.size.1);
-        let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
+        let pipelines = self.view_pipelines(format);
+        let depth_view = self.view_depth(frame.size);
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -348,6 +347,29 @@ impl Renderer {
         Ok(())
     }
 
+    fn view_pipelines(&self, format: wgpu::TextureFormat) -> Pipelines {
+        let mut cache = lock(&self.view_pipelines);
+        cache
+            .entry(format)
+            .or_insert_with(|| {
+                create_pipelines(&self.device, &self.pipeline_layout, &self.shader, format)
+            })
+            .clone()
+    }
+    fn view_depth(&self, size: (u32, u32)) -> wgpu::TextureView {
+        let mut cache = lock(&self.view_depth);
+        match cache.as_ref() {
+            Some((width, height, texture)) if (*width, *height) == size => {
+                texture.create_view(&wgpu::TextureViewDescriptor::default())
+            }
+            _ => {
+                let texture = self.create_depth_texture(size.0, size.1);
+                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                *cache = Some((size.0, size.1, texture));
+                view
+            }
+        }
+    }
     fn encode_surface_opaque_pass(
         &self,
         encoder: &mut wgpu::CommandEncoder,
