@@ -113,7 +113,7 @@ fn allocate_path_buffer(handle: u64, size: u64) -> Result<u64, Box<dyn Error>> {
     if address == 0 {
         return Err(String::from("path buffer allocation failed").into());
     }
-    Ok(address)
+    Ok(address as u64)
 }
 
 fn write_render_scene(name: &str) -> Result<std::path::PathBuf, Box<dyn Error>> {
@@ -152,7 +152,7 @@ fn load_render_scene(handle: u64, path: &str) -> Result<(), Box<dyn Error>> {
     let address = path_buffer(handle)?;
     let bytes = path.as_bytes();
     test_write_path_buffer(handle, bytes)?;
-    let code = unitas_runtime_load_scene(handle, address, u64::try_from(bytes.len())?);
+    let code = unitas_runtime_load_scene(handle, address as usize, u64::try_from(bytes.len())?);
     if code != 0 {
         return Err(format!("scene load failed with code {code}").into());
     }

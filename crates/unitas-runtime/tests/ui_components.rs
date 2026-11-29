@@ -382,9 +382,12 @@ fn the_ui_abi_sets_the_text_and_reports_the_click() -> Result<(), Box<dyn Error>
     );
 
     test_write_path_buffer(handle, b"Ready")?;
-    assert_eq!(unitas_runtime_ui_text_set(handle, label, address, 5), 0);
     assert_eq!(
-        unitas_runtime_ui_text_set(handle, button, address, 5),
+        unitas_runtime_ui_text_set(handle, label, address as u64, 5),
+        0
+    );
+    assert_eq!(
+        unitas_runtime_ui_text_set(handle, button, address as u64, 5),
         -4,
         "a button holds no text"
     );

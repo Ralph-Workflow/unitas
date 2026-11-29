@@ -831,7 +831,7 @@ fn abi_write(handle: u64, bytes: &[u8]) -> Result<u64, Box<dyn Error>> {
         return Err("buffer allocation failed".into());
     }
     test_write_path_buffer(handle, bytes)?;
-    Ok(addr)
+    Ok(addr as u64)
 }
 
 fn abi_read(handle: u64, len: usize) -> Result<Vec<u8>, Box<dyn Error>> {
@@ -867,7 +867,8 @@ fn ani_002_abi_play_queued_cross_fade_root_motion_and_ik_exports() -> Result<(),
     assert_ne!(handle, 0);
     let encoded = encode_controller_binary(&build_two_state_controller());
     let addr = abi_write(handle, &encoded)?;
-    let ctrl = unitas_runtime_animator_controller_create(handle, addr, encoded.len() as u64);
+    let ctrl =
+        unitas_runtime_animator_controller_create(handle, addr as usize, encoded.len() as u64);
     assert_ne!(ctrl, 0);
     let entity = unitas_runtime_animator_attach(handle, 0);
     assert_ne!(entity, 0);
@@ -877,14 +878,17 @@ fn ani_002_abi_play_queued_cross_fade_root_motion_and_ik_exports() -> Result<(),
     );
 
     let idle_addr = abi_write(handle, b"Idle")?;
-    let idle_hash = unitas_runtime_animator_string_to_hash(handle, idle_addr, 4);
+    let idle_hash = unitas_runtime_animator_string_to_hash(handle, idle_addr as usize, 4);
     assert_eq!(idle_hash, string_to_hash("Idle"));
 
     assert_eq!(unitas_runtime_tick(handle, 0.0), 0);
     assert_eq!(abi_state_name(handle, entity)?, "Idle");
 
     let run_addr = abi_write(handle, b"Run")?;
-    assert_eq!(unitas_runtime_animator_play(handle, entity, run_addr, 3), 0);
+    assert_eq!(
+        unitas_runtime_animator_play(handle, entity, run_addr as usize, 3),
+        0
+    );
     assert_eq!(unitas_runtime_tick(handle, 0.1), 0);
     assert_eq!(abi_state_name(handle, entity)?, "Run");
 
@@ -897,7 +901,7 @@ fn ani_002_abi_play_queued_cross_fade_root_motion_and_ik_exports() -> Result<(),
 
     let run_addr = abi_write(handle, b"Run")?;
     assert_eq!(
-        unitas_runtime_animator_play_queued(handle, entity, run_addr, 3),
+        unitas_runtime_animator_play_queued(handle, entity, run_addr as usize, 3),
         0
     );
     assert_eq!(unitas_runtime_tick(handle, 0.5), 0);
@@ -907,7 +911,7 @@ fn ani_002_abi_play_queued_cross_fade_root_motion_and_ik_exports() -> Result<(),
 
     let idle_addr = abi_write(handle, b"Idle")?;
     assert_eq!(
-        unitas_runtime_animator_cross_fade(handle, entity, idle_addr, 4, 0.5),
+        unitas_runtime_animator_cross_fade(handle, entity, idle_addr as usize, 4, 0.5),
         0
     );
     assert_eq!(unitas_runtime_tick(handle, 0.1), 0);
@@ -939,7 +943,8 @@ fn ani_002_abi_root_motion_and_ik_getters_setters() -> Result<(), Box<dyn Error>
     assert_ne!(handle, 0);
     let encoded = encode_controller_binary(&build_two_state_controller());
     let addr = abi_write(handle, &encoded)?;
-    let ctrl = unitas_runtime_animator_controller_create(handle, addr, encoded.len() as u64);
+    let ctrl =
+        unitas_runtime_animator_controller_create(handle, addr as usize, encoded.len() as u64);
     let entity = unitas_runtime_animator_attach(handle, 0);
     assert_eq!(
         unitas_runtime_animator_set_controller(handle, entity, ctrl),

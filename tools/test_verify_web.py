@@ -20,7 +20,10 @@ MANAGED_BOOT = 1
 NATIVE_SCENE_OBJECT_COUNT = 3
 MANAGED_SCENE_OBJECT_COUNT = 3
 MODULE_BYTES = 4096
-BOOT_MILLISECONDS = 1234.5
+FIRST_FRAME_MILLISECONDS = 420.0
+DRIVER_DURATION_SECONDS = 2.0
+LATE_DRIVER_DURATION_SECONDS = 31.5
+PUBLISH_SECONDS = 7.5
 WASM_FILE_BYTES = 104
 
 
@@ -45,7 +48,8 @@ def ok_verdict(frame_count: int = MIN_FRAMES) -> dict[str, object]:
         "screenshot": "target/web-lane/screenshot.png",
         "screenshot_error": "",
         "console_log": "target/web-lane/console.log",
-        "duration_seconds": 2.0,
+        "first_frame_milliseconds": 420.0,
+        "driver_duration_seconds": 2.0,
     }
 
 
@@ -57,7 +61,7 @@ def facts_report(facts: dict[str, object]) -> dict[str, object]:
         "http://127.0.0.1:8000/index.html",
         [],
         module_bytes=MODULE_BYTES,
-        boot_milliseconds=BOOT_MILLISECONDS,
+        publish_seconds=PUBLISH_SECONDS,
     )
 
 
@@ -280,18 +284,21 @@ def test_the_verdict_command_passes_a_sound_verdict_and_fails_a_broken_one(
     assert "unreadable" in stderr.getvalue()
 
 
-def test_the_lane_report_records_the_packaged_module_size_and_the_boot_time() -> None:
+def test_the_lane_report_records_the_module_size_the_first_frame_and_the_durations() -> None:
     report = verify_web.build_report(
         ok_verdict(),
         "http://127.0.0.1:8000/index.html",
         [],
         module_bytes=MODULE_BYTES,
-        boot_milliseconds=BOOT_MILLISECONDS,
+        publish_seconds=PUBLISH_SECONDS,
     )
     assert report["module_bytes"] == MODULE_BYTES
-    assert report["boot_milliseconds"] == BOOT_MILLISECONDS
+    assert report["boot_milliseconds"] == FIRST_FRAME_MILLISECONDS
+    assert report["duration_seconds"] == DRIVER_DURATION_SECONDS
+    assert report["publish_seconds"] == PUBLISH_SECONDS
     assert "module_bytes" in verify_web.REPORT_FIELDS
     assert "boot_milliseconds" in verify_web.REPORT_FIELDS
+    assert "publish_seconds" in verify_web.REPORT_FIELDS
 
 
 def test_the_packaged_module_size_is_measured_from_the_staged_wasm(tmp_path: Path) -> None:
@@ -365,6 +372,7 @@ def test_a_lane_report_without_a_packaged_module_size_fails_the_packaged_contrac
 
 def test_a_lane_report_without_a_boot_time_fails_the_packaged_contract() -> None:
     report = verify_web.build_report(ok_verdict(), "u", [], module_bytes=MODULE_BYTES)
+    report["boot_milliseconds"] = 0.0
     reason = verify_web.packaged_failure_reason(report)
     assert reason is not None
     assert "boot_milliseconds" in reason
@@ -373,3 +381,23 @@ def test_a_lane_report_without_a_boot_time_fails_the_packaged_contract() -> None
 def test_a_managed_lane_report_passes_the_packaged_contract() -> None:
     report = facts_report(managed_scene_facts())
     assert verify_web.packaged_failure_reason(report) is None
+
+
+def test_boot_milliseconds_comes_from_the_driver_first_frame_not_the_wall_clock() -> None:
+    report = verify_web.build_report(ok_verdict(), "u", [])
+    assert report["boot_milliseconds"] == FIRST_FRAME_MILLISECONDS
+
+
+def test_first_frame_milliseconds_exclude_screenshot_and_teardown_time() -> None:
+    verdict = ok_verdict()
+    verdict["first_frame_milliseconds"] = 420.0
+    verdict["driver_duration_seconds"] = LATE_DRIVER_DURATION_SECONDS
+    report = verify_web.build_report(verdict, "u", [])
+    assert report["boot_milliseconds"] == FIRST_FRAME_MILLISECONDS
+    assert report["boot_milliseconds"] < report["duration_seconds"] * 1000.0
+    assert report["duration_seconds"] == LATE_DRIVER_DURATION_SECONDS
+
+
+def test_the_lane_report_carries_a_publish_duration() -> None:
+    report = verify_web.build_report(ok_verdict(), "u", [], publish_seconds=PUBLISH_SECONDS)
+    assert report["publish_seconds"] == PUBLISH_SECONDS

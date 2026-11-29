@@ -39,13 +39,16 @@ fn write_joint_params(
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     test_write_path_buffer(handle, &bytes)?;
-    Ok(buffer)
+    Ok(buffer as u64)
 }
 
 fn read_body_2d_position(handle: u64, entity: u64) -> Result<[f32; 2], Box<dyn Error>> {
     let buffer = unitas_runtime_path_buffer(handle, POSITION_OUT_BYTES);
     assert_ne!(buffer, 0);
-    assert_eq!(unitas_runtime_body2d_position(handle, entity, buffer), 0);
+    assert_eq!(
+        unitas_runtime_body2d_position(handle, entity, buffer as u64),
+        0
+    );
     let mut raw = [0u8; POSITION_OUT_BYTES as usize];
     test_read_path_buffer(handle, &mut raw)?;
     let x = f32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);

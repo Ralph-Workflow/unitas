@@ -505,7 +505,11 @@ function verdictOf(result, options) {
     screenshot: observations.screenshot,
     screenshot_error: observations.screenshotError,
     console_log: options.consoleLog,
-    duration_seconds: result.durationSeconds ?? 0,
+    // state.now is performance.now() inside the page, already ms since navigation start;
+    // subtracting the Node-side driver start would mix time bases, so the value is emitted verbatim.
+    first_frame_milliseconds:
+      observations.firstFrameCount === null ? 0 : Math.max(observations.firstFrameNow, 0),
+    driver_duration_seconds: result.durationSeconds ?? 0,
   };
 }
 

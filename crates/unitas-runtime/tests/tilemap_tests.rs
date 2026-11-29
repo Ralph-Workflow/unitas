@@ -235,7 +235,7 @@ fn tilemap_ffi_create_destroy_and_cell_roundtrip() -> Result<(), Box<dyn std::er
             2,
             0,
             tile_id,
-            buffer,
+            buffer as u64,
             missing_text.len() as u64,
         ),
         -3,
@@ -251,7 +251,7 @@ fn tilemap_ffi_create_destroy_and_cell_roundtrip() -> Result<(), Box<dyn std::er
             2,
             0,
             tile_id,
-            buffer,
+            buffer as u64,
             path_text.len() as u64,
         ),
         0

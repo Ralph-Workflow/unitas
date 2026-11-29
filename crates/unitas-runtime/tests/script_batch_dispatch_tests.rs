@@ -88,24 +88,24 @@ extern "C" fn isolating_update(handle: u64, _delta: f64) {
     }
 }
 
-extern "C" fn counting_batch(kind: u32, handles: *const u64, deltas: *const f64, len: u64) {
+extern "C" fn counting_batch(kind: u32, handles: usize, deltas: usize, len: u64) {
     let len = usize::try_from(len).unwrap_or(0);
     // SAFETY: the runtime passes arrays of exactly `len` valid elements for the batch.
-    let handles = unsafe { std::slice::from_raw_parts(handles, len) };
+    let handles = unsafe { std::slice::from_raw_parts(handles as *const u64, len) };
     // SAFETY: the runtime passes arrays of exactly `len` valid elements for the batch.
-    let deltas = unsafe { std::slice::from_raw_parts(deltas, len) };
+    let deltas = unsafe { std::slice::from_raw_parts(deltas as *const f64, len) };
     BATCH_CALLS.with(|cell| {
         cell.borrow_mut()
             .push((kind, handles.to_vec(), deltas.to_vec()));
     });
 }
 
-extern "C" fn isolating_batch(kind: u32, handles: *const u64, deltas: *const f64, len: u64) {
+extern "C" fn isolating_batch(kind: u32, handles: usize, deltas: usize, len: u64) {
     let len = usize::try_from(len).unwrap_or(0);
     // SAFETY: the runtime passes arrays of exactly `len` valid elements for the batch.
-    let handles = unsafe { std::slice::from_raw_parts(handles, len) };
+    let handles = unsafe { std::slice::from_raw_parts(handles as *const u64, len) };
     // SAFETY: the runtime passes arrays of exactly `len` valid elements for the batch.
-    let deltas = unsafe { std::slice::from_raw_parts(deltas, len) };
+    let deltas = unsafe { std::slice::from_raw_parts(deltas as *const f64, len) };
     BATCH_CALLS.with(|cell| {
         cell.borrow_mut()
             .push((kind, handles.to_vec(), deltas.to_vec()));

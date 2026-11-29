@@ -27,14 +27,14 @@ fn path_buffer(handle: u64) -> Result<u64, Box<dyn Error>> {
     if address == 0 {
         return Err(String::from("path buffer allocation failed").into());
     }
-    Ok(address)
+    Ok(address as u64)
 }
 
 fn load_fixture(handle: u64) -> Result<(), Box<dyn Error>> {
     let address = path_buffer(handle)?;
     let bytes = EFFECTS_RENDER_FIXTURE.as_bytes();
     test_write_path_buffer(handle, bytes)?;
-    let code = unitas_runtime_load_scene(handle, address, u64::try_from(bytes.len())?);
+    let code = unitas_runtime_load_scene(handle, address as usize, u64::try_from(bytes.len())?);
     if code != 0 {
         return Err(format!("scene load failed with code {code}").into());
     }

@@ -27,7 +27,7 @@ use unitas_runtime::{
 const STATE_INFO_SIZE: usize = 80;
 const INVALID_HANDLE: u64 = u64::MAX;
 
-fn buffer_address(handle: u64, capacity: usize) -> Result<u64, Box<dyn Error>> {
+fn buffer_address(handle: u64, capacity: usize) -> Result<usize, Box<dyn Error>> {
     let address = unitas_runtime_path_buffer(handle, capacity as u64);
     if address == 0 {
         return Err(String::from("path buffer allocation failed").into());
@@ -35,7 +35,7 @@ fn buffer_address(handle: u64, capacity: usize) -> Result<u64, Box<dyn Error>> {
     Ok(address)
 }
 
-fn write_bytes(handle: u64, data: &[u8]) -> Result<u64, Box<dyn Error>> {
+fn write_bytes(handle: u64, data: &[u8]) -> Result<usize, Box<dyn Error>> {
     let address = buffer_address(handle, data.len())?;
     test_write_path_buffer(handle, data)?;
     Ok(address)
@@ -113,7 +113,7 @@ fn parse_state_info(bytes: &[u8]) -> StateInfo {
 
 fn state_info(handle: u64, entity: u64) -> Result<StateInfo, Box<dyn Error>> {
     let address = buffer_address(handle, STATE_INFO_SIZE)?;
-    let code = unitas_runtime_animator_state_info(handle, entity, address);
+    let code = unitas_runtime_animator_state_info(handle, entity, address as usize);
     if code != 0 {
         return Err(format!("animator state info failed with code {code}").into());
     }
@@ -152,7 +152,7 @@ fn animator_runtime(controller: &AnimatorController) -> Result<(u64, u64), Box<d
     let bytes = encode_controller_binary(controller);
     let address = write_bytes(handle, &bytes)?;
     let controller_handle =
-        unitas_runtime_animator_controller_create(handle, address, bytes.len() as u64);
+        unitas_runtime_animator_controller_create(handle, address as usize, bytes.len() as u64);
     if controller_handle == 0 {
         return Err(String::from("animator controller creation failed").into());
     }
@@ -185,7 +185,7 @@ fn animator_abi_controller_attach_and_state_progress() -> Result<(), Box<dyn Err
 
     let address = write_bytes(handle, &bytes)?;
     let controller_handle =
-        unitas_runtime_animator_controller_create(handle, address, bytes.len() as u64);
+        unitas_runtime_animator_controller_create(handle, address as usize, bytes.len() as u64);
     assert_ne!(controller_handle, 0);
 
     let entity = unitas_runtime_animator_attach(handle, 0);
@@ -266,7 +266,7 @@ fn animator_abi_parameters_drive_state_transitions() -> Result<(), Box<dyn Error
 
     let name = write_bytes(handle, b"speed")?;
     assert_eq!(
-        unitas_runtime_animator_set_float(handle, entity, name, 5, 1.0),
+        unitas_runtime_animator_set_float(handle, entity, name as usize, 5, 1.0),
         0
     );
     tick(handle, 0.1)?;
@@ -284,7 +284,7 @@ fn animator_abi_parameters_drive_state_transitions() -> Result<(), Box<dyn Error
 
     let name = write_bytes(handle, b"count")?;
     assert_eq!(
-        unitas_runtime_animator_set_int(handle, entity, name, 5, 3),
+        unitas_runtime_animator_set_int(handle, entity, name as usize, 5, 3),
         0
     );
     tick(handle, 0.1)?;
@@ -302,7 +302,7 @@ fn animator_abi_parameters_drive_state_transitions() -> Result<(), Box<dyn Error
 
     let name = write_bytes(handle, b"crouch")?;
     assert_eq!(
-        unitas_runtime_animator_set_bool(handle, entity, name, 6, 1),
+        unitas_runtime_animator_set_bool(handle, entity, name as usize, 6, 1),
         0
     );
     tick(handle, 0.1)?;
@@ -351,7 +351,7 @@ fn animator_abi_trigger_fires_once_until_reset() -> Result<(), Box<dyn Error>> {
 
     let name = write_bytes(handle, b"go")?;
     assert_eq!(
-        unitas_runtime_animator_set_trigger(handle, entity, name, 2),
+        unitas_runtime_animator_set_trigger(handle, entity, name as usize, 2),
         0
     );
     tick(handle, 0.1)?;
@@ -363,7 +363,7 @@ fn animator_abi_trigger_fires_once_until_reset() -> Result<(), Box<dyn Error>> {
 
     let name = write_bytes(handle, b"go")?;
     assert_eq!(
-        unitas_runtime_animator_set_trigger(handle, entity, name, 2),
+        unitas_runtime_animator_set_trigger(handle, entity, name as usize, 2),
         0
     );
     tick(handle, 0.1)?;
@@ -372,12 +372,12 @@ fn animator_abi_trigger_fires_once_until_reset() -> Result<(), Box<dyn Error>> {
 
     let name = write_bytes(handle, b"go")?;
     assert_eq!(
-        unitas_runtime_animator_set_trigger(handle, entity, name, 2),
+        unitas_runtime_animator_set_trigger(handle, entity, name as usize, 2),
         0
     );
     let name = write_bytes(handle, b"go")?;
     assert_eq!(
-        unitas_runtime_animator_reset_trigger(handle, entity, name, 2),
+        unitas_runtime_animator_reset_trigger(handle, entity, name as usize, 2),
         0
     );
     tick(handle, 0.1)?;
@@ -484,12 +484,18 @@ fn animator_abi_speed_getter_and_setter_round_trip() -> Result<(), Box<dyn Error
     let controller = single_state_controller("Speed");
     let (handle, entity) = animator_runtime(&controller)?;
     let out = buffer_address(handle, 4)?;
-    assert_eq!(unitas_runtime_animator_get_speed(handle, entity, out), 0);
+    assert_eq!(
+        unitas_runtime_animator_get_speed(handle, entity, out as usize),
+        0
+    );
     let value = read_f32(&read_bytes(handle, 4)?, 0);
     assert!((value - 1.0).abs() < 1e-6);
 
     assert_eq!(unitas_runtime_animator_set_speed(handle, entity, 2.0), 0);
-    assert_eq!(unitas_runtime_animator_get_speed(handle, entity, out), 0);
+    assert_eq!(
+        unitas_runtime_animator_get_speed(handle, entity, out as usize),
+        0
+    );
     let value = read_f32(&read_bytes(handle, 4)?, 0);
     assert!((value - 2.0).abs() < 1e-6);
 
@@ -543,7 +549,7 @@ fn animator_abi_error_paths_report_failures() -> Result<(), Box<dyn Error>> {
     let garbage = b"not a controller";
     let address = write_bytes(handle, garbage)?;
     assert_eq!(
-        unitas_runtime_animator_controller_create(handle, address, garbage.len() as u64),
+        unitas_runtime_animator_controller_create(handle, address as usize, garbage.len() as u64),
         0
     );
     assert_ne!(unitas_runtime_error_message(handle), 0);
@@ -558,7 +564,7 @@ fn animator_abi_error_paths_report_failures() -> Result<(), Box<dyn Error>> {
     let bytes = encode_controller_binary(&controller);
     let address = write_bytes(handle, &bytes)?;
     let controller_handle =
-        unitas_runtime_animator_controller_create(handle, address, bytes.len() as u64);
+        unitas_runtime_animator_controller_create(handle, address as usize, bytes.len() as u64);
     assert_ne!(controller_handle, 0);
     let entity = unitas_runtime_animator_attach(handle, 0);
     assert_ne!(entity, 0);
@@ -569,7 +575,7 @@ fn animator_abi_error_paths_report_failures() -> Result<(), Box<dyn Error>> {
 
     let unknown = write_bytes(handle, b"missing")?;
     assert_eq!(
-        unitas_runtime_animator_set_float(handle, entity, unknown, 7, 1.0),
+        unitas_runtime_animator_set_float(handle, entity, unknown as usize, 7, 1.0),
         -4
     );
     assert_ne!(unitas_runtime_error_message(handle), 0);
@@ -580,19 +586,19 @@ fn animator_abi_error_paths_report_failures() -> Result<(), Box<dyn Error>> {
     );
 
     assert_eq!(
-        unitas_runtime_animator_set_int(handle, entity, unknown, 7, 1),
+        unitas_runtime_animator_set_int(handle, entity, unknown as usize, 7, 1),
         -4
     );
     assert_eq!(
-        unitas_runtime_animator_set_bool(handle, entity, unknown, 7, 1),
+        unitas_runtime_animator_set_bool(handle, entity, unknown as usize, 7, 1),
         -4
     );
     assert_eq!(
-        unitas_runtime_animator_set_trigger(handle, entity, unknown, 7),
+        unitas_runtime_animator_set_trigger(handle, entity, unknown as usize, 7),
         -4
     );
     assert_eq!(
-        unitas_runtime_animator_reset_trigger(handle, entity, unknown, 7),
+        unitas_runtime_animator_reset_trigger(handle, entity, unknown as usize, 7),
         -4
     );
 
@@ -605,7 +611,7 @@ fn animator_abi_error_paths_report_failures() -> Result<(), Box<dyn Error>> {
     let unknown_entity = 9999;
     let speed = write_bytes(handle, b"speed")?;
     assert_eq!(
-        unitas_runtime_animator_set_float(handle, unknown_entity, speed, 5, 1.0),
+        unitas_runtime_animator_set_float(handle, unknown_entity, speed as usize, 5, 1.0),
         -4
     );
     assert_ne!(unitas_runtime_error_message(handle), 0);
@@ -616,7 +622,7 @@ fn animator_abi_error_paths_report_failures() -> Result<(), Box<dyn Error>> {
     );
     let out = buffer_address(handle, STATE_INFO_SIZE)?;
     assert_eq!(
-        unitas_runtime_animator_state_info(handle, unknown_entity, out),
+        unitas_runtime_animator_state_info(handle, unknown_entity, out as usize),
         -4
     );
     assert_eq!(
@@ -678,7 +684,7 @@ fn run_scenario() -> Result<Vec<Observation>, Box<dyn Error>> {
     ));
     let trigger_name = write_bytes(handle, b"go")?;
     assert_eq!(
-        unitas_runtime_animator_set_trigger(handle, entity, trigger_name, 2),
+        unitas_runtime_animator_set_trigger(handle, entity, trigger_name as usize, 2),
         0
     );
     for _ in 0..2 {
@@ -1954,7 +1960,14 @@ fn animator_abi_play_applies_the_requested_layer_and_normalized_time() -> Result
     let name = b"Ramp";
     let address = write_bytes(handle, name)?;
     assert_eq!(
-        unitas_runtime_animator_play_layered(handle, entity, address, name.len() as u64, 1, 0.5),
+        unitas_runtime_animator_play_layered(
+            handle,
+            entity,
+            address as u64,
+            name.len() as u64,
+            1,
+            0.5
+        ),
         0
     );
 

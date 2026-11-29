@@ -52,7 +52,6 @@ RUST_FN_RE = re.compile(r'pub\s+extern\s+"C"\s+fn\s+(?P<name>\w+)\s*\(')
 
 @dataclass(frozen=True)
 class Signature:
-
     ret: str | None
     params: tuple[str | None, ...]
 

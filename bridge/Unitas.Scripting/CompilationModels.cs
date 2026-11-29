@@ -261,7 +261,8 @@ namespace Unitas.Scripting
             string namespaceName,
             string assemblyName,
             IReadOnlyList<ScriptMethodSignature> methods,
-            IReadOnlyList<ScriptSerializedField>? serializedFields = null)
+            IReadOnlyList<ScriptSerializedField>? serializedFields = null,
+            string? containingTypePath = null)
         {
             Guid = guid;
             GuidHi = guidHi;
@@ -272,6 +273,7 @@ namespace Unitas.Scripting
             AssemblyName = assemblyName;
             Methods = methods;
             SerializedFields = serializedFields ?? Array.Empty<ScriptSerializedField>();
+            ContainingTypePath = containingTypePath ?? className;
         }
 
         public string Guid { get; }
@@ -286,9 +288,11 @@ namespace Unitas.Scripting
 
         public string NamespaceName { get; }
 
+        public string ContainingTypePath { get; }
+
         public string FullTypeName => string.IsNullOrEmpty(NamespaceName)
-            ? ClassName
-            : string.Concat(NamespaceName, ".", ClassName);
+            ? ContainingTypePath
+            : string.Concat(NamespaceName, ".", ContainingTypePath);
 
         public string AssemblyName { get; }
 
@@ -327,22 +331,26 @@ namespace Unitas.Scripting
             string namespaceName,
             string assemblyName,
             bool isValueType,
-            IReadOnlyList<ScriptSerializedField> fields)
+            IReadOnlyList<ScriptSerializedField> fields,
+            string? containingTypePath = null)
         {
             TypeName = typeName;
             NamespaceName = namespaceName;
             AssemblyName = assemblyName;
             IsValueType = isValueType;
             Fields = fields;
+            ContainingTypePath = containingTypePath ?? typeName;
         }
 
         public string TypeName { get; }
 
         public string NamespaceName { get; }
 
+        public string ContainingTypePath { get; }
+
         public string FullTypeName => string.IsNullOrEmpty(NamespaceName)
-            ? TypeName
-            : string.Concat(NamespaceName, ".", TypeName);
+            ? ContainingTypePath
+            : string.Concat(NamespaceName, ".", ContainingTypePath);
 
         public string AssemblyName { get; }
 

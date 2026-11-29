@@ -574,17 +574,46 @@ namespace UnityEngine
                             continue;
                         }
 
+                        if (c is UnityEngine.Rendering.SortingGroup sgN)
+                        {
+                            System.Console.WriteLine("SGDIAG notify-pass id=" + sgN.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) + " owner=" + (sgN.OwnerOrNull != null ? sgN.OwnerOrNull!.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) : "null"));
+                        }
+
                         notify[i] = IsEffectivelyEnabled(c);
+                        if (c is UnityEngine.Rendering.SortingGroup sgP)
+                        {
+                            System.Console.WriteLine("SGDIAG post-enabled id=" + sgP.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) + " owner=" + (sgP.OwnerOrNull != null ? sgP.OwnerOrNull!.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) : "null"));
+                        }
+                    }
+
+                    if (gameObject.Components.Count > 1 && gameObject.Components[1] is UnityEngine.Rendering.SortingGroup sgA)
+                    {
+                        System.Console.WriteLine("SGDIAG pre-mark id=" + sgA.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) + " owner=" + (sgA.OwnerOrNull != null ? sgA.OwnerOrNull!.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) : "null"));
                     }
 
                     obj._destroyed = true;
+                    if (gameObject.Components.Count > 1 && gameObject.Components[1] is UnityEngine.Rendering.SortingGroup sgB)
+                    {
+                        System.Console.WriteLine("SGDIAG post-mark id=" + sgB.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) + " owner=" + (sgB.OwnerOrNull != null ? sgB.OwnerOrNull!.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) : "null"));
+                    }
+
                     DeregisterLiveObject(gameObject);
+                    if (gameObject.Components.Count > 1 && gameObject.Components[1] is UnityEngine.Rendering.SortingGroup sgMid)
+                    {
+                        System.Console.WriteLine("SGDIAG mid id=" + sgMid.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) + " owner=" + (sgMid.OwnerOrNull != null ? sgMid.OwnerOrNull!.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) : "null") + " gameObjectRef=" + (sgMid.gameObject != null ? "set" : "null"));
+                    }
+
                     for (int i = 0; i < count; i++)
                     {
                         Component c = gameObject.Components[i];
                         if (c is null || c._destroyed)
                         {
                             continue;
+                        }
+
+                        if (c is UnityEngine.Rendering.SortingGroup sgPre)
+                        {
+                            System.Console.WriteLine("SGDIAG pre-destroy id=" + sgPre.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) + " owner=" + (sgPre.OwnerOrNull != null ? sgPre.OwnerOrNull!.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) : "null") + " cRefSame=" + ReferenceEquals(c, sgPre));
                         }
 
                         DeregisterLiveObject(c);
@@ -639,6 +668,11 @@ namespace UnityEngine
 
         private static void DestroyComponent(Component component, bool notifyDisable)
         {
+            if (component is UnityEngine.Rendering.SortingGroup sg)
+            {
+                System.Console.WriteLine("SGDIAG DestroyComponent enter id=" + sg.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) + " owner=" + (sg.OwnerOrNull != null ? sg.OwnerOrNull!.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) : "null") + " notify=" + notifyDisable);
+            }
+
             component._destroyed = true;
             DeregisterLiveObject(component);
             if (component is AudioSource audioSource)

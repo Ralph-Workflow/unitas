@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
 if TYPE_CHECKING:
-    import os
     import socket
     import socketserver
     from collections.abc import Sequence
@@ -29,25 +28,47 @@ WEB_MODULE_PACKAGE = "unitas-web-module"
 BUILD_PACKAGE = "unitas-build"
 WEB_TARGET = "wasm32-unknown-emscripten"
 EMSDK_TOOLS = (
-    Path.home() / ".dotnet" / "packs" / "Microsoft.NET.Runtime.Emscripten.3.1.34.Sdk.osx-arm64" / "8.0.34" / "tools"
+    Path.home()
+    / ".dotnet"
+    / "packs"
+    / "Microsoft.NET.Runtime.Emscripten.3.1.34.Sdk.osx-arm64"
+    / "8.0.34"
+    / "tools"
 )
 EMSDK_NODE_TOOLS = (
-    Path.home() / ".dotnet" / "packs" / "Microsoft.NET.Runtime.Emscripten.3.1.34.Node.osx-arm64" / "8.0.34" / "tools" / "bin"
+    Path.home()
+    / ".dotnet"
+    / "packs"
+    / "Microsoft.NET.Runtime.Emscripten.3.1.34.Node.osx-arm64"
+    / "8.0.34"
+    / "tools"
+    / "bin"
 )
 EMSDK_PYTHON_TOOLS = (
-    Path.home() / ".dotnet" / "packs" / "Microsoft.NET.Runtime.Emscripten.3.1.34.Python.osx-arm64" / "8.0.34" / "tools" / "bin"
+    Path.home()
+    / ".dotnet"
+    / "packs"
+    / "Microsoft.NET.Runtime.Emscripten.3.1.34.Python.osx-arm64"
+    / "8.0.34"
+    / "tools"
+    / "bin"
 )
 EMSCRIPTEN_ENV = {
     **os.environ,
-    "PATH": f"{EMSDK_TOOLS / 'emscripten'}:{EMSDK_TOOLS / 'bin'}:{EMSDK_NODE_TOOLS}:{EMSDK_PYTHON_TOOLS}:"
-    + os.environ.get("PATH", ""),
+    "PATH": (
+        f"{EMSDK_TOOLS / 'emscripten'}:{EMSDK_TOOLS / 'bin'}:{EMSDK_NODE_TOOLS}:"
+        f"{EMSDK_PYTHON_TOOLS}:" + os.environ.get("PATH", "")
+    ),
     "EM_CACHE": str(Path.home() / ".emscripten-cache-unitas"),
     "EMSDK_NODE": str(EMSDK_NODE_TOOLS / "node"),
     "EM_CONFIG": str(REPO_ROOT / "tools" / "unitas_emscripten_config.py"),
     "PYTHON": str(EMSDK_PYTHON_TOOLS / "python3"),
     "EMSDK_PYTHON": str(EMSDK_PYTHON_TOOLS / "python3"),
     "CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_LINKER": "emcc",
-    "RUSTFLAGS": "-C panic=abort -C link-arg=--no-entry -C link-arg=-sERROR_ON_UNDEFINED_SYMBOLS=0 -C link-arg=-sWASM_BIGINT",
+    "RUSTFLAGS": (
+        "-C panic=abort -C link-arg=--no-entry "
+        "-C link-arg=-sERROR_ON_UNDEFINED_SYMBOLS=0 -C link-arg=-sWASM_BIGINT"
+    ),
 }
 PLAYER_PACKAGE_FLAG = "--package-web"
 WEB_INDEX_HTML = "index.html"
@@ -107,6 +128,7 @@ REPORT_FIELDS: tuple[str, ...] = (
     "screenshot",
     "console_log",
     "duration_seconds",
+    "publish_seconds",
     "module_bytes",
     "module_bytes_ceiling",
     "boot_milliseconds",
@@ -317,7 +339,7 @@ def build_report(
     url: str,
     requests: Sequence[str],
     module_bytes: int = 0,
-    boot_milliseconds: float = 0.0,
+    publish_seconds: float = 0.0,
 ) -> dict[str, object]:
     console_errors = verdict.get("console_errors")
     exceptions = verdict.get("exceptions")
@@ -342,10 +364,11 @@ def build_report(
         "requests": list(requests),
         "screenshot": str(verdict.get("screenshot", "")),
         "console_log": str(verdict.get("console_log", "")),
-        "duration_seconds": as_float(verdict.get("duration_seconds"), 0.0),
+        "duration_seconds": as_float(verdict.get("driver_duration_seconds"), 0.0),
+        "publish_seconds": as_float(publish_seconds, 0.0),
         "module_bytes": as_int(module_bytes, 0),
         "module_bytes_ceiling": MODULE_BYTES_CEILING,
-        "boot_milliseconds": as_float(boot_milliseconds, 0.0),
+        "boot_milliseconds": as_float(verdict.get("first_frame_milliseconds"), 0.0),
         "cold_first_frame_ceiling_ms": COLD_FIRST_FRAME_CEILING_MS,
         "reason": str(verdict.get("reason", "")),
     }
@@ -574,14 +597,16 @@ def run_driver(url: str, screenshot: Path, console_log: Path) -> tuple[int, str]
     )
 
 
-def prepare_packaged_app(budget_seconds: float) -> Path | None:
+def prepare_packaged_app(budget_seconds: float) -> tuple[Path | None, float]:
+    publish_started = time.monotonic()
     rc, _ = run_step(
         "package-web",
         (str(PLAYER_BINARY), PLAYER_PACKAGE_FLAG, str(APP_DIR)),
         budget_seconds,
     )
+    publish_seconds = time.monotonic() - publish_started
     if rc != 0:
-        return None
+        return None, publish_seconds
     root = find_web_root(APP_DIR)
     if root is None:
         sys.stderr.write(
@@ -589,12 +614,12 @@ def prepare_packaged_app(budget_seconds: float) -> Path | None:
             f"{WEB_INDEX_HTML}; the packaging step must stage the web player "
             f"({POLICY_CITATION})\n"
         )
-        return None
+        return None, publish_seconds
     reason = web_root_failure_reason(root)
     if reason is not None:
         sys.stderr.write(f"FAIL verify-web (package-web): {reason} ({POLICY_CITATION})\n")
         return None
-    return root
+    return root, publish_seconds
 
 
 def run_web_lane(budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> int:
@@ -602,17 +627,14 @@ def run_web_lane(budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> int:
     rc = run_build_gates()
     if rc != 0:
         return rc
-    root = prepare_packaged_app(budget_seconds)
+    root, publish_seconds = prepare_packaged_app(budget_seconds)
     if root is None:
         return 1
     server, port, request_log = start_server(root)
     url = f"http://{SERVER_HOST}:{port}/{WEB_INDEX_HTML}"
     module_size = packaged_module_bytes(root)
-    boot_milliseconds = 0.0
     try:
-        started = time.monotonic()
         _rc, output = run_driver(url, SCREENSHOT_PATH, CONSOLE_LOG_PATH)
-        boot_milliseconds = (time.monotonic() - started) * 1000.0
     finally:
         server.shutdown()
         server.server_close()
@@ -622,22 +644,14 @@ def run_web_lane(budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> int:
             "FAIL verify-web (web-driver): the browser driver reported no verdict; "
             f"a driver that cannot report is a broken driver ({GATE_SCRIPT_CITATION})\n"
         )
-        write_report(
-            build_report(
-                {},
-                url,
-                request_log,
-                module_bytes=module_size,
-                boot_milliseconds=boot_milliseconds,
-            )
-        )
+        write_report(build_report({}, url, request_log, module_bytes=module_size))
         return 1
     report = build_report(
         verdict,
         url,
         request_log,
         module_bytes=module_size,
-        boot_milliseconds=boot_milliseconds,
+        publish_seconds=publish_seconds,
     )
     write_report(report)
     failures = (
@@ -670,14 +684,16 @@ def run_web_lane(budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> int:
         f"(managedBoot={facts.get('managedBoot')}), counting "
         f"{facts.get('managedSceneObjectCount')} scene object(s) through the bindings, the "
         f"same count the native runtime reports; the packaged app ships "
-        f"{report['module_bytes']} bytes of wasm and reached the {report['min_frames']}-frame "
-        f"floor {report['boot_milliseconds']:.0f}ms after the browser launch\n"
+        f"{report['module_bytes']} bytes of wasm and rendered its first frame "
+        f"{report['boot_milliseconds']:.0f}ms after page navigation start\n"
     )
     sys.stdout.write(
         f"OK verify-web (web-budgets): the packaged app ships {report['module_bytes']} "
         f"bytes of wasm against the committed ceiling of {MODULE_BYTES_CEILING} (15 MB), "
-        f"and the cold first frame landed {report['boot_milliseconds']:.0f}ms after the "
-        f"browser launch against the committed ceiling of {COLD_FIRST_FRAME_CEILING_MS}ms; "
+        f"and the cold first frame landed {report['boot_milliseconds']:.0f}ms after page "
+        f"navigation start against the committed ceiling of {COLD_FIRST_FRAME_CEILING_MS}ms "
+        f"(the full driver run took {report['duration_seconds']:.1f}s and the publish step "
+        f"{report['publish_seconds']:.1f}s, reported separately); "
         f"both ceilings are informational and do not gate the lane\n"
     )
     sys.stdout.write("OK verify-web\n")

@@ -13,7 +13,24 @@ namespace UnityEngine
 
         private GameObject? _gameObject;
 
-        internal GameObject? OwnerOrNull => _gameObject;
+        private GameObject? _sgLastSeenOwner;
+
+        internal GameObject? OwnerOrNull
+        {
+            get
+            {
+                if (this is UnityEngine.Rendering.SortingGroup sgGet)
+                {
+                    System.Console.WriteLine("SGDIAG OwnerOrNull get id=" + sgGet.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) + " current=" + (_gameObject != null ? _gameObject.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) : "null") + " lastSeen=" + (_sgLastSeenOwner != null ? _sgLastSeenOwner.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) : "null") + " stack=" + new System.Diagnostics.StackTrace(1, true).ToString().Replace("\n", " | ", System.StringComparison.Ordinal));
+                    if (_gameObject != null)
+                    {
+                        _sgLastSeenOwner = _gameObject;
+                    }
+                }
+
+                return _gameObject;
+            }
+        }
 
         public GameObject gameObject
         {
@@ -22,7 +39,12 @@ namespace UnityEngine
                 ThrowIfUnassignedReference();
                 return _gameObject!;
             }
-            internal set => _gameObject = value;
+            internal set
+            {
+                System.Console.WriteLine("SGDIAG SET id=" + GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) + " value=" + (value != null ? value.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) : "null") + " type=" + GetType().Name + " isSG=" + (this is UnityEngine.Rendering.SortingGroup) + " stack=" + new System.Diagnostics.StackTrace(2, true).ToString().Replace("\n", " | ", System.StringComparison.Ordinal));
+
+                _gameObject = value;
+            }
         }
 
         public Transform transform

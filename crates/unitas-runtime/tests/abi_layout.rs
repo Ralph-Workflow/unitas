@@ -23,7 +23,7 @@ type CreateScriptCallback = extern "C" fn(u64, u64, u64) -> u64;
 type ScriptCallback = extern "C" fn(u64);
 type TimedCallback = extern "C" fn(u64, f64);
 type PhaseCallback = extern "C" fn(u64, u64, u32);
-type BatchDispatchCallback = extern "C" fn(u32, *const u64, *const f64, u64);
+type BatchDispatchCallback = extern "C" fn(u32, usize, usize, u64);
 
 const _: fn(&Callbacks) = assert_callback_signatures;
 

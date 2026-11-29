@@ -187,7 +187,7 @@ fn a_player_loop_tree_round_trips_through_the_abi() -> TestResult {
     assert_ne!(path_address, 0);
     test_write_path_buffer(handle, &default_bytes)?;
     assert_eq!(
-        unitas_runtime_player_loop_set_tree(handle, path_address, length),
+        unitas_runtime_player_loop_set_tree(handle, path_address as u64, length),
         0
     );
     let current_length = unitas_runtime_player_loop_tree(handle);

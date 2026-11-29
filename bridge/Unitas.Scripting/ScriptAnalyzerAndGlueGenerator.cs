@@ -96,17 +96,17 @@ namespace Unitas.Scripting
                         continue;
                     }
 
-                    classMap[type.Name] = type;
+                    classMap[type.DottedName] = type;
                 }
             }
 
             foreach (KeyValuePair<string, SourceTypeModel> kv in classMap)
             {
-                string className = kv.Key;
                 SourceTypeModel type = kv.Value;
+                string className = type.Name;
                 string ns = type.NamespaceName;
                 string filePath = type.FilePath;
-                if (!InheritsFromMonoBehaviour(className, classMap, new HashSet<string>(StringComparer.Ordinal)))
+                if (!InheritsFromMonoBehaviour(type.DottedName, classMap, new HashSet<string>(StringComparer.Ordinal)))
                 {
                     continue;
                 }
@@ -123,13 +123,13 @@ namespace Unitas.Scripting
 
                 string expectedScriptName = Path.GetFileNameWithoutExtension(filePath);
                 if (!string.Equals(expectedScriptName, className, StringComparison.Ordinal)
-                    && classMap.ContainsKey(expectedScriptName))
+                    && (classMap.ContainsKey(expectedScriptName)
+                        || ResolveTypeKey(expectedScriptName, classMap) != null))
                 {
                     continue;
                 }
-
-                List<ScriptMethodSignature> methods = CollectHierarchyMethods(className, classMap);
-                List<ScriptSerializedField> fields = CollectHierarchyFields(className, classMap);
+                List<ScriptMethodSignature> methods = CollectHierarchyMethods(type.DottedName, classMap);
+                List<ScriptSerializedField> fields = CollectHierarchyFields(type.DottedName, classMap);
                 bindings.Add(new ScriptGuidBinding(
                     guid,
                     hi,
@@ -139,7 +139,8 @@ namespace Unitas.Scripting
                     ns,
                     assemblyName,
                     methods,
-                    fields));
+                    fields,
+                    type.DottedName));
             }
 
             return bindings;
@@ -177,7 +178,7 @@ namespace Unitas.Scripting
 
                     if (!type.IsStruct)
                     {
-                        classMap[type.Name] = type;
+                        classMap[type.DottedName] = type;
                     }
 
                     if (type.HasSerializableAttribute || string.Equals(type.Accessibility, "public", StringComparison.Ordinal))
@@ -187,26 +188,26 @@ namespace Unitas.Scripting
                 }
             }
 
-            HashSet<string> emittedFullNames = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<(string DottedName, string NamespaceName)> emittedFullNames = new HashSet<(string DottedName, string NamespaceName)>();
             for (int i = 0; i < candidates.Count; i++)
             {
                 (string typeName, string ns, bool isValueType, SourceTypeModel type) = candidates[i];
-                string fullName = string.IsNullOrEmpty(ns) ? typeName : string.Concat(ns, ".", typeName);
-                if (!emittedFullNames.Add(fullName))
+                if (!emittedFullNames.Add((type.DottedName, ns)))
                 {
                     continue;
                 }
 
                 List<ScriptSerializedField> fields = isValueType
                     ? type.Fields
-                    : CollectHierarchyFields(typeName, classMap);
+                    : CollectHierarchyFields(type.DottedName, classMap);
 
                 results.Add(new SerializableTypeBinding(
                     typeName,
                     ns,
                     assemblyName,
                     isValueType,
-                    fields));
+                    fields,
+                    type.DottedName));
             }
 
             return results;
@@ -390,7 +391,8 @@ namespace Unitas.Scripting
                         b.NamespaceName,
                         b.AssemblyName,
                         false,
-                        b.SerializedFields));
+                        b.SerializedFields,
+                        b.ContainingTypePath));
                 }
             }
 
@@ -682,13 +684,13 @@ namespace Unitas.Scripting
 
         private static string DeclarationType(string declaration)
         {
-            int space = declaration.IndexOf(' ');
+            int space = declaration.IndexOf(' ', StringComparison.Ordinal);
             return space < 0 ? declaration : declaration.Substring(0, space);
         }
 
         private static string DeclarationName(string declaration)
         {
-            int space = declaration.IndexOf(' ');
+            int space = declaration.IndexOf(' ', StringComparison.Ordinal);
             return space < 0 ? declaration : declaration.Substring(space + 1);
         }
 
@@ -1138,13 +1140,41 @@ namespace Unitas.Scripting
                     simpleBase = simpleBase.Substring(lastDot + 1);
                 }
 
-                if (InheritsFromMonoBehaviour(simpleBase, classMap, visited))
+                if (ResolveTypeKey(simpleBase, classMap) is { } resolvedKey
+                    && InheritsFromMonoBehaviour(resolvedKey, classMap, visited))
                 {
                     return true;
                 }
             }
 
             return false;
+        }
+
+        private static string? ResolveTypeKey(string simpleName, Dictionary<string, SourceTypeModel> classMap)
+        {
+            if (classMap.ContainsKey(simpleName))
+            {
+                return simpleName;
+            }
+
+            string dottedSuffix = "." + simpleName;
+            string? unique = null;
+            foreach (string key in classMap.Keys)
+            {
+                if (!key.EndsWith(dottedSuffix, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (unique != null)
+                {
+                    return null;
+                }
+
+                unique = key;
+            }
+
+            return unique;
         }
 
         private static List<string> CollectHierarchyTypeNames(string className, Dictionary<string, SourceTypeModel> classMap)
@@ -1180,9 +1210,9 @@ namespace Unitas.Scripting
                 string candidate = bases[i].Trim();
                 int dot = candidate.LastIndexOf('.');
                 string simple = dot >= 0 ? candidate.Substring(dot + 1) : candidate;
-                if (classMap.ContainsKey(simple))
+                if (ResolveTypeKey(simple, classMap) is { } key)
                 {
-                    return simple;
+                    return key;
                 }
             }
 

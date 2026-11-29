@@ -70,7 +70,7 @@ fn runtime_abi_audio_filters_round_trip() -> Result<(), Box<dyn Error>> {
         1,
         SAMPLE_RATE,
         frames as u64,
-        sample_buffer,
+        sample_buffer as u64,
     );
     assert_ne!(clip_id, 0);
 
@@ -99,8 +99,13 @@ fn runtime_abi_audio_filters_round_trip() -> Result<(), Box<dyn Error>> {
     let output_buffer = unitas_runtime_path_buffer(handle, (half_frames * 2 * 4) as u64);
     assert_ne!(output_buffer, 0);
     let skip = half_frames / 4;
-    let attenuation =
-        mix_and_measure_left_attenuation(handle, half_frames, output_buffer, &samples, skip)?;
+    let attenuation = mix_and_measure_left_attenuation(
+        handle,
+        half_frames,
+        output_buffer as u64,
+        &samples,
+        skip,
+    )?;
     assert!(
         attenuation <= -30.0,
         "8 kHz sine through the ABI low-pass attenuated {attenuation} dB"
@@ -126,8 +131,13 @@ fn runtime_abi_audio_filters_round_trip() -> Result<(), Box<dyn Error>> {
         unitas_runtime_audio_set_echo_filter(handle, entity, 0, 0.1, 0.0, -6.0, 0.0),
         0
     );
-    let attenuation =
-        mix_and_measure_left_attenuation(handle, half_frames, output_buffer, &samples, skip)?;
+    let attenuation = mix_and_measure_left_attenuation(
+        handle,
+        half_frames,
+        output_buffer as u64,
+        &samples,
+        skip,
+    )?;
     assert!(
         attenuation.abs() < 1.0,
         "unfiltered 8 kHz sine changed by {attenuation} dB"

@@ -1756,7 +1756,7 @@ impl Runtime {
         let handles = self.script_batch_handles.as_ptr();
         let deltas = self.script_batch_deltas.as_ptr();
         hook(self, &mut || {
-            batch(kind, handles as usize, deltas as usize, len)
+            batch(kind, handles as usize, deltas as usize, len);
         });
     }
 

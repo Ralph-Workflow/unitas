@@ -91,7 +91,7 @@ fn physics_lab_positional_source_pans_and_attenuates_through_the_mix_abi()
     assert_ne!(config_addr, 0);
     let mut entity = 0u64;
     for candidate in 1..=1024u64 {
-        if unitas_runtime_audio_source_config(handle, candidate, config_addr) != 0 {
+        if unitas_runtime_audio_source_config(handle, candidate, config_addr as u64) != 0 {
             continue;
         }
         let mut bytes = [0u8; 44];
@@ -115,7 +115,7 @@ fn physics_lab_positional_source_pans_and_attenuates_through_the_mix_abi()
     assert_ne!(mix_addr, 0);
     let channel_energy = |handle: u64| -> Result<(f64, f64), Box<dyn std::error::Error>> {
         assert_eq!(
-            unitas_runtime_audio_mix(handle, FRAMES as u64, mix_addr),
+            unitas_runtime_audio_mix(handle, FRAMES as u64, mix_addr as u64),
             FRAMES as u64
         );
         let mut bytes = vec![0u8; FRAMES * 8];

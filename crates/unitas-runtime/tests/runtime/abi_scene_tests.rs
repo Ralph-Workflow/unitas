@@ -37,13 +37,16 @@ fn write_path(handle: u64, text: &str) -> Result<(u64, u64), Box<dyn Error>> {
         return Err(String::from("path buffer allocation failed").into());
     }
     test_write_path_buffer(handle, bytes)?;
-    Ok((address, u64::try_from(bytes.len())?))
+    Ok((address as u64, u64::try_from(bytes.len())?))
 }
 
 fn load_scene_mode(handle: u64, path: &str, mode: u32) -> Result<i32, Box<dyn Error>> {
     let (address, length) = write_path(handle, path)?;
     Ok(unitas_runtime_load_scene_mode(
-        handle, address, length, mode,
+        handle,
+        address as usize,
+        length,
+        mode,
     ))
 }
 
@@ -123,7 +126,7 @@ fn abi_unload_scene_rejects_an_unknown_name_and_keeps_the_scene_set() -> Result<
     let handle = new_handle()?;
     assert_eq!(load_scene_mode(handle, SCENE_A, 0)?, 0);
     let (address, length) = write_path(handle, "no_such_scene")?;
-    assert!(unitas_runtime_unload_scene(handle, address, length) < 0);
+    assert!(unitas_runtime_unload_scene(handle, address as usize, length) < 0);
     assert_ne!(unitas_runtime_error_message(handle), 0);
     assert_eq!(unitas_runtime_scene_count(handle), 1);
     assert_eq!(
@@ -141,7 +144,10 @@ fn abi_unload_scene_removes_the_loaded_scene() -> Result<(), Box<dyn Error>> {
     assert_eq!(load_scene_mode(handle, SCENE_B, 1)?, 0);
     assert_eq!(unitas_runtime_scene_count(handle), 2);
     let (address, length) = write_path(handle, SCENE_B_NAME)?;
-    assert_eq!(unitas_runtime_unload_scene(handle, address, length), 0);
+    assert_eq!(
+        unitas_runtime_unload_scene(handle, address as usize, length),
+        0
+    );
     assert_eq!(unitas_runtime_scene_count(handle), 1);
     assert_eq!(
         unitas_runtime_scene_name(handle, 0),
@@ -156,7 +162,10 @@ fn abi_unload_scene_accepts_the_scene_path() -> Result<(), Box<dyn Error>> {
     let handle = new_handle()?;
     assert_eq!(load_scene_mode(handle, SCENE_A, 0)?, 0);
     let (address, length) = write_path(handle, SCENE_A)?;
-    assert_eq!(unitas_runtime_unload_scene(handle, address, length), 0);
+    assert_eq!(
+        unitas_runtime_unload_scene(handle, address as usize, length),
+        0
+    );
     assert_eq!(unitas_runtime_scene_count(handle), 0);
     assert_eq!(unitas_runtime_destroy(handle), 0);
     Ok(())
@@ -397,7 +406,7 @@ fn write_vec3_to_path_buffer(handle: u64, value: [f64; 3]) -> Result<u64, Box<dy
     bytes[8..16].copy_from_slice(&value[1].to_le_bytes());
     bytes[16..24].copy_from_slice(&value[2].to_le_bytes());
     test_write_path_buffer(handle, &bytes)?;
-    Ok(address)
+    Ok(address as u64)
 }
 
 fn write_force_to_path_buffer(
@@ -415,7 +424,7 @@ fn write_force_to_path_buffer(
     bytes[16..24].copy_from_slice(&force[2].to_le_bytes());
     bytes[24..32].copy_from_slice(&mode.to_le_bytes());
     test_write_path_buffer(handle, &bytes)?;
-    Ok(address)
+    Ok(address as u64)
 }
 
 #[test]
@@ -494,18 +503,24 @@ fn abi_set_body_velocity_and_position_update_simulation_and_reject_invalid_write
 
     let vel_buffer = write_vec3_to_path_buffer(handle, [4.0, 8.0, -2.0])?;
     assert_eq!(
-        unitas_runtime_set_body_velocity(handle, ball, vel_buffer),
+        unitas_runtime_set_body_velocity(handle, ball, vel_buffer as usize),
         0
     );
     assert_eq!(unitas_runtime_error_message(handle), 0);
 
-    assert_eq!(unitas_runtime_body_velocity(handle, ball, vel_buffer), 0);
+    assert_eq!(
+        unitas_runtime_body_velocity(handle, ball, vel_buffer as usize),
+        0
+    );
     assert_eq!(read_vec3_from_path_buffer(handle)?, [4.0, 8.0, -2.0]);
 
     assert_eq!(unitas_runtime_tick(handle, 0.02), 0);
     assert_eq!(unitas_runtime_tick(handle, 0.02), 0);
 
-    assert_eq!(unitas_runtime_body_position(handle, ball, vel_buffer), 0);
+    assert_eq!(
+        unitas_runtime_body_position(handle, ball, vel_buffer as usize),
+        0
+    );
     let moved_ball_pos = read_vec3_from_path_buffer(handle)?;
     assert!((moved_ball_pos[0] - 0.08).abs() < 1e-6);
     assert!(moved_ball_pos[1] > 0.3);
@@ -513,28 +528,28 @@ fn abi_set_body_velocity_and_position_update_simulation_and_reject_invalid_write
 
     let pos_buffer = write_vec3_to_path_buffer(handle, [10.0, 20.0, 30.0])?;
     assert_eq!(
-        unitas_runtime_set_body_position(handle, ball, pos_buffer),
+        unitas_runtime_set_body_position(handle, ball, pos_buffer as usize),
         -4
     );
     assert_ne!(unitas_runtime_error_message(handle), 0);
 
     assert_eq!(
-        unitas_runtime_set_body_position(handle, crate_entity, pos_buffer),
+        unitas_runtime_set_body_position(handle, crate_entity, pos_buffer as usize),
         0
     );
     assert_eq!(unitas_runtime_error_message(handle), 0);
     assert_eq!(
-        unitas_runtime_body_position(handle, crate_entity, pos_buffer),
+        unitas_runtime_body_position(handle, crate_entity, pos_buffer as usize),
         0
     );
     assert_eq!(read_vec3_from_path_buffer(handle)?, [10.0, 20.0, 30.0]);
 
     assert_eq!(
-        unitas_runtime_set_body_position(u64::MAX, crate_entity, pos_buffer),
+        unitas_runtime_set_body_position(u64::MAX, crate_entity, pos_buffer as usize),
         -1
     );
     assert_eq!(
-        unitas_runtime_set_body_velocity(u64::MAX, ball, pos_buffer),
+        unitas_runtime_set_body_velocity(u64::MAX, ball, pos_buffer as usize),
         -1
     );
     assert_eq!(
@@ -545,12 +560,12 @@ fn abi_set_body_velocity_and_position_update_simulation_and_reject_invalid_write
     assert_eq!(unitas_runtime_set_body_velocity(handle, ball, 0), -2);
     assert_ne!(unitas_runtime_error_message(handle), 0);
     assert_eq!(
-        unitas_runtime_set_body_position(handle, 999_999, pos_buffer),
+        unitas_runtime_set_body_position(handle, 999_999, pos_buffer as usize),
         -4
     );
     assert_ne!(unitas_runtime_error_message(handle), 0);
     assert_eq!(
-        unitas_runtime_set_body_velocity(handle, 999_999, pos_buffer),
+        unitas_runtime_set_body_velocity(handle, 999_999, pos_buffer as usize),
         -4
     );
     assert_ne!(unitas_runtime_error_message(handle), 0);
@@ -578,15 +593,21 @@ fn abi_add_body_force_applies_unity_force_mode_semantics() -> Result<(), Box<dyn
 
         let lift_buffer = write_vec3_to_path_buffer(handle, [0.0, 8.0, 0.0])?;
         assert_eq!(
-            unitas_runtime_set_body_velocity(handle, ball, lift_buffer),
+            unitas_runtime_set_body_velocity(handle, ball, lift_buffer as usize),
             0
         );
 
         let force_buffer = write_force_to_path_buffer(handle, [2.0, 0.0, 0.0], mode)?;
-        assert_eq!(unitas_runtime_add_body_force(handle, ball, force_buffer), 0);
+        assert_eq!(
+            unitas_runtime_add_body_force(handle, ball, force_buffer as usize),
+            0
+        );
         assert_eq!(unitas_runtime_error_message(handle), 0);
 
-        assert_eq!(unitas_runtime_body_velocity(handle, ball, force_buffer), 0);
+        assert_eq!(
+            unitas_runtime_body_velocity(handle, ball, force_buffer as usize),
+            0
+        );
         let velocity = read_vec3_from_path_buffer(handle)?;
         assert!(
             (velocity[0] - immediate_dvx).abs() < 1e-9,
@@ -598,7 +619,10 @@ fn abi_add_body_force_applies_unity_force_mode_semantics() -> Result<(), Box<dyn
         assert_eq!(unitas_runtime_tick(handle, 0.02), 0);
         assert_eq!(unitas_runtime_tick(handle, 0.02), 0);
 
-        assert_eq!(unitas_runtime_body_velocity(handle, ball, force_buffer), 0);
+        assert_eq!(
+            unitas_runtime_body_velocity(handle, ball, force_buffer as usize),
+            0
+        );
         let velocity = read_vec3_from_path_buffer(handle)?;
         assert!(
             (velocity[0] - stepped_dvx).abs() < 1e-9,
@@ -622,20 +646,20 @@ fn abi_add_body_force_rejects_invalid_buffers_handles_and_modes() -> Result<(), 
     let force_buffer = write_force_to_path_buffer(handle, [1.0, 0.0, 0.0], 0.0)?;
 
     assert_eq!(
-        unitas_runtime_add_body_force(u64::MAX, ball, force_buffer),
+        unitas_runtime_add_body_force(u64::MAX, ball, force_buffer as usize),
         -1
     );
     assert_eq!(unitas_runtime_add_body_force(handle, ball, 0), -2);
     assert_ne!(unitas_runtime_error_message(handle), 0);
     assert_eq!(
-        unitas_runtime_add_body_force(handle, 999_999, force_buffer),
+        unitas_runtime_add_body_force(handle, 999_999, force_buffer as usize),
         -4
     );
     assert_ne!(unitas_runtime_error_message(handle), 0);
 
     let bad_mode_buffer = write_force_to_path_buffer(handle, [1.0, 0.0, 0.0], 9.0)?;
     assert_eq!(
-        unitas_runtime_add_body_force(handle, ball, bad_mode_buffer),
+        unitas_runtime_add_body_force(handle, ball, bad_mode_buffer as usize),
         -2
     );
     assert_ne!(unitas_runtime_error_message(handle), 0);
@@ -738,7 +762,7 @@ fn abi_character_move_resolves_ground_and_wall_collisions_and_excludes_self_coll
 
     let teleport_pos = write_vec3_to_path_buffer(handle, [0.0, 5.0, 0.0])?;
     assert_eq!(
-        unitas_runtime_character_teleport(handle, player_id, teleport_pos),
+        unitas_runtime_character_teleport(handle, player_id, teleport_pos as usize),
         0
     );
     let hover_input = default_abi_character_input(player_id, [0.0, 5.0, 0.0], [0.5, 0.0, 0.0]);

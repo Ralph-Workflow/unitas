@@ -307,7 +307,7 @@ fn navmesh_bake_runtime_abi_bakes_world_geometry_on_request() -> Result<(), Box<
     assert_eq!(
         unitas_runtime_navmesh_bake_surface(
             handle,
-            buffer,
+            buffer as u64,
             source.len() as u32,
             0.5,
             2.0,
@@ -315,7 +315,7 @@ fn navmesh_bake_runtime_abi_bakes_world_geometry_on_request() -> Result<(), Box<
             0.25,
             8.0,
             0,
-            out_buffer
+            out_buffer as u64
         ),
         0
     );

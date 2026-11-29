@@ -35,7 +35,7 @@ fn buffer_address(handle: u64, capacity: usize) -> Result<u64, Box<dyn Error>> {
     if address == 0 {
         return Err(String::from("path buffer allocation failed").into());
     }
-    Ok(address)
+    Ok(address as u64)
 }
 
 fn write_bytes(handle: u64, data: &[u8]) -> Result<u64, Box<dyn Error>> {
@@ -63,7 +63,7 @@ fn last_error(handle: u64) -> String {
 
 fn state_position(handle: u64, entity: u64) -> Result<[f32; 3], Box<dyn Error>> {
     let address = buffer_address(handle, STATE_INFO_SIZE)?;
-    let code = unitas_runtime_animator_state_info(handle, entity, address);
+    let code = unitas_runtime_animator_state_info(handle, entity, address as usize);
     if code != 0 {
         return Err(format!("animator state info failed with code {code}").into());
     }
@@ -135,7 +135,7 @@ fn script_event_runtime(controller: &AnimatorController) -> Result<(u64, u64), B
     );
     let address = write_bytes(handle, &bytes)?;
     let controller_handle =
-        unitas_runtime_animator_controller_create(handle, address, bytes.len() as u64);
+        unitas_runtime_animator_controller_create(handle, address as usize, bytes.len() as u64);
     if controller_handle == 0 {
         return Err(format!(
             "animator controller creation failed: {}",
@@ -375,7 +375,12 @@ fn transition_emits_exit_then_enter_state_events_in_order() -> Result<(), Box<dy
     let go = b"go";
     let address = write_bytes(handle, go)?;
     assert_eq!(
-        unitas_runtime_animator_set_trigger(handle, entity, address, go.len() as u64),
+        unitas_runtime_animator_set_trigger(
+            handle,
+            entity,
+            address as u64 as usize,
+            go.len() as u64
+        ),
         0
     );
     tick(handle, 0.4)?;
@@ -443,11 +448,11 @@ fn ik_pass_layer_runs_on_animator_ik_and_script_goal_moves_the_entity() -> Resul
             handle,
             entity,
             0,
-            root_addr,
+            root_addr as usize,
             root.len() as u64,
-            mid_addr,
+            mid_addr as usize,
             mid.len() as u64,
-            tip_addr,
+            tip_addr as usize,
             tip.len() as u64
         ),
         0,

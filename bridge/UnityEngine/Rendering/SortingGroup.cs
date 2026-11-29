@@ -104,6 +104,7 @@ namespace UnityEngine.Rendering
 
         public override void OnDisable()
         {
+            System.Console.WriteLine("SGDIAG OnDisable id=" + GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) + " owner=" + (OwnerOrNull != null ? OwnerOrNull!.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) : "null"));
             base.OnDisable();
             Push();
         }
@@ -114,6 +115,7 @@ namespace UnityEngine.Rendering
             // entity is read through the component before any teardown, and
             // the native group is cleared before the script message dispatch.
             GameObject? owner = OwnerOrNull;
+            System.Console.WriteLine("SGDIAG OnDestroy id=" + GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) + " owner=" + (owner != null ? owner.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) : "null") + " destroyedFlag=" + IsDestroyed + " unassigned=" + IsUnassignedReference + " stack=" + new System.Diagnostics.StackTrace(1, true).ToString().Replace("\n", " | ", System.StringComparison.Ordinal));
             ulong entity = owner != null && Provider != null ? owner.NativeEntityId : 0;
             if (entity != 0)
             {
@@ -126,6 +128,7 @@ namespace UnityEngine.Rendering
         {
             if (TryNativeEntity(out ulong entity))
             {
+                System.Console.WriteLine("SGDIAG Push id=" + GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) + " owner=" + gameObject.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture));
                 Provider?.TrySetSortingGroup(entity, _sortingLayerId, _sortingOrder, enabled);
             }
         }

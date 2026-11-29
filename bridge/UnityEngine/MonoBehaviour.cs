@@ -440,6 +440,41 @@ namespace UnityEngine
             DispatchScriptMessage("OnApplicationQuit");
         }
 
+        public virtual void OnStateEnter(Animator animator, AnimatorStateInfo stateInfo, int layerIndex)
+        {
+            DispatchScriptMessage("OnStateEnter", new AnimatorScriptMessage(animator, stateInfo, layerIndex));
+        }
+
+        public virtual void OnStateUpdate(Animator animator, AnimatorStateInfo stateInfo, int layerIndex)
+        {
+            DispatchScriptMessage("OnStateUpdate", new AnimatorScriptMessage(animator, stateInfo, layerIndex));
+        }
+
+        public virtual void OnStateExit(Animator animator, AnimatorStateInfo stateInfo, int layerIndex)
+        {
+            DispatchScriptMessage("OnStateExit", new AnimatorScriptMessage(animator, stateInfo, layerIndex));
+        }
+
+        public virtual void OnStateMachineEnter(string name, int layerIndex)
+        {
+            DispatchScriptMessage("OnStateMachineEnter", new AnimatorScriptMessage(null, default, layerIndex, name));
+        }
+
+        public virtual void OnStateMachineExit(string name, int layerIndex)
+        {
+            DispatchScriptMessage("OnStateMachineExit", new AnimatorScriptMessage(null, default, layerIndex, name));
+        }
+
+        public virtual void OnAnimatorIK(int layerIndex)
+        {
+            DispatchScriptMessage("OnAnimatorIK", layerIndex);
+        }
+
+        public virtual void OnAnimatorMove()
+        {
+            DispatchScriptMessage("OnAnimatorMove");
+        }
+
         public virtual void OnBecameVisible()
         {
         }

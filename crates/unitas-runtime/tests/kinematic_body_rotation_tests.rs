@@ -86,7 +86,7 @@ fn write_quaternion_to_path_buffer(handle: u64, value: [f64; 4]) -> Result<u64, 
     bytes[16..24].copy_from_slice(&value[2].to_le_bytes());
     bytes[24..32].copy_from_slice(&value[3].to_le_bytes());
     test_write_path_buffer(handle, &bytes)?;
-    Ok(address)
+    Ok(address as u64)
 }
 
 #[test]
@@ -157,21 +157,27 @@ fn abi_set_body_rotation_turns_the_kinematic_body_and_rejects_invalid_writes()
     assert_eq!(load_code, 0);
 
     let buffer = write_quaternion_to_path_buffer(handle, QUARTER_TURN_Y)?;
-    assert_eq!(unitas_runtime_set_body_rotation(handle, ball, buffer), 0);
-    assert_eq!(unitas_runtime_error_message(handle), 0);
     assert_eq!(
-        unitas_runtime_set_body_rotation(handle, crate_entity, buffer),
+        unitas_runtime_set_body_rotation(handle, ball, buffer as usize),
         0
     );
     assert_eq!(unitas_runtime_error_message(handle), 0);
     assert_eq!(
-        unitas_runtime_set_body_rotation(handle, 999_999, buffer),
+        unitas_runtime_set_body_rotation(handle, crate_entity, buffer as usize),
+        0
+    );
+    assert_eq!(unitas_runtime_error_message(handle), 0);
+    assert_eq!(
+        unitas_runtime_set_body_rotation(handle, 999_999, buffer as usize),
         -4
     );
     assert_ne!(unitas_runtime_error_message(handle), 0);
     assert_eq!(unitas_runtime_set_body_rotation(handle, ball, 0), -2);
     assert_ne!(unitas_runtime_error_message(handle), 0);
-    assert_eq!(unitas_runtime_set_body_rotation(u64::MAX, ball, buffer), -1);
+    assert_eq!(
+        unitas_runtime_set_body_rotation(u64::MAX, ball, buffer as usize),
+        -1
+    );
     assert_eq!(unitas_runtime_destroy(handle), 0);
     Ok(())
 }

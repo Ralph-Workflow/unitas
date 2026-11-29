@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Unitas.Scripting;
 
 namespace Unitas.Bridge.Tests
@@ -110,6 +112,18 @@ namespace Unitas.Bridge.Tests
                 Check.That("glue dispatches nested Update", glue.Contains("case \"Update\"", StringComparison.Ordinal));
                 Check.That("glue dispatches OnChildMessage", glue.Contains("case \"OnChildMessage\"", StringComparison.Ordinal));
                 Check.That("glue does not nest holder handler", !glue.Contains("NestedHolder\"", StringComparison.Ordinal));
+                Check.That(
+                    "nested binding FullTypeName carries the containing chain",
+                    string.Equals(binding.FullTypeName, "NestedHolder.NestedChild", StringComparison.Ordinal));
+                Check.That(
+                    "nested glue handler targets the nested type",
+                    glue.Contains("global::NestedHolder.NestedChild", StringComparison.Ordinal));
+                Check.That(
+                    "nested glue never references the simple name as a type",
+                    !glue.Contains("global::NestedChild", StringComparison.Ordinal));
+                Check.That(
+                    "glue generated from the nested binding compiles with the fixture",
+                    GlueAndFixtureCompile(glue, File.ReadAllText(path)));
             }
             finally
             {
@@ -393,6 +407,50 @@ namespace Unitas.Bridge.Tests
                 "unitas_adv_" + Guid.NewGuid().ToString("N") + "_" + fileName);
             File.WriteAllText(path, source);
             return path;
+        }
+
+        private static bool GlueAndFixtureCompile(string glueSource, string fixtureSource)
+        {
+            string bridgeDir = Path.Combine(
+                AppContext.BaseDirectory,
+            "..", "..", "..", "..", "Unitas.Bridge", "bin", "Release", "net8.0");
+            string bridgeAssemblyPath = Path.GetFullPath(Path.Combine(bridgeDir, "Unitas.Bridge.dll"));
+            string unityEnginePath = Path.GetFullPath(Path.Combine(bridgeDir, "UnityEngine.dll"));
+            List<MetadataReference> references = new List<MetadataReference>();
+            string objectBase = typeof(object).Assembly.Location;
+            references.Add(MetadataReference.CreateFromFile(objectBase));
+            string runtimeDir = Path.GetDirectoryName(objectBase) ?? string.Empty;
+            foreach (string name in new[] { "System.Runtime.dll", "System.Runtime.Extensions.dll", "System.Collections.dll", "System.Linq.dll", "System.Console.dll", "netstandard.dll" })
+            {
+                string candidate = Path.Combine(runtimeDir, name);
+                if (File.Exists(candidate))
+                {
+                    references.Add(MetadataReference.CreateFromFile(candidate));
+                }
+            }
+
+            if (File.Exists(bridgeAssemblyPath))
+            {
+                references.Add(MetadataReference.CreateFromFile(bridgeAssemblyPath));
+            }
+
+            if (File.Exists(unityEnginePath))
+            {
+                references.Add(MetadataReference.CreateFromFile(unityEnginePath));
+            }
+
+            CSharpCompilation compilation = CSharpCompilation.Create(
+                "unitas_adv_glue_proof",
+                new[]
+                {
+                    CSharpSyntaxTree.ParseText(fixtureSource),
+                    CSharpSyntaxTree.ParseText(glueSource)
+                },
+                references,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
+            using MemoryStream pe = new MemoryStream();
+            using MemoryStream pdb = new MemoryStream();
+            return compilation.Emit(pe, pdb).Success;
         }
     }
 }
