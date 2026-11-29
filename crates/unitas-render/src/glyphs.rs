@@ -131,6 +131,9 @@ impl FontLibrary {
 
     pub fn load_system_fonts(&mut self) -> bool {
         let had_fonts = !self.system.db().is_empty();
+        // fontdb only exposes system-font discovery on the std/fontconfig
+        // build; the wasm targets ship the bundled project font instead.
+        #[cfg(not(target_arch = "wasm32"))]
         self.system.db_mut().load_system_fonts();
         had_fonts || !self.system.db().is_empty()
     }

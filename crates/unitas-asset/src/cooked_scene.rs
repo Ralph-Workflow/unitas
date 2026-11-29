@@ -1539,6 +1539,38 @@ fn cook_physics_2d(
     (colliders, effectors)
 }
 
+/// Bakes one scene audio clip through the std-only import path. Cooking is a
+/// build-host job; the wasm targets never reach this function.
+#[cfg(not(target_arch = "wasm32"))]
+fn cook_audio_clip_from_path(
+    path: &std::path::Path,
+) -> Result<CookedAudioClip, CookedSceneError> {
+    let bytes = std::fs::read(path).map_err(|error| CookedSceneError::Io {
+        path: path.to_path_buf(),
+        reason: error.to_string(),
+    })?;
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("")
+        .to_string();
+    let imported = crate::audio_import::import_audio(
+        &bytes,
+        &file_name,
+        &crate::audio_import::AudioImportSettings::default(),
+    )
+    .map_err(|error| CookedSceneError::Payload {
+        section: "audio",
+        reason: format!("clip {}: {error}", path.display()),
+    })?;
+    let baked = crate::audio_import::CookedAudio::from_import(&imported);
+    Ok(CookedAudioClip::Baked {
+        channels: baked.channels,
+        sample_rate: baked.sample_rate,
+        samples: baked.samples,
+    })
+}
+
 fn cook_audio(
     bindings: &[(unitas_core::EntityId, crate::scene::AudioSourceComponent)],
 ) -> Result<Vec<CookedAudio>, CookedSceneError> {
@@ -1549,30 +1581,21 @@ fn cook_audio(
                 diagnostic: diagnostic.clone(),
             }
         } else if let Some(path) = &component.clip_path {
-            let bytes = std::fs::read(path).map_err(|error| CookedSceneError::Io {
-                path: path.clone(),
-                reason: error.to_string(),
-            })?;
-            let file_name = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("")
-                .to_string();
-            let imported = crate::audio_import::import_audio(
-                &bytes,
-                &file_name,
-                &crate::audio_import::AudioImportSettings::default(),
-            )
-            .map_err(|error| CookedSceneError::Payload {
-                section: "audio",
-                reason: format!("clip {}: {error}", path.display()),
-            })?;
-            let baked = crate::audio_import::CookedAudio::from_import(&imported);
-            CookedAudioClip::Baked {
-                channels: baked.channels,
-                sample_rate: baked.sample_rate,
-                samples: baked.samples,
-            }
+            // Audio baking calls the std-only import path; cooking is a build
+            // host job, so the wasm targets record an explicit failure instead.
+            #[cfg(target_arch = "wasm32")]
+            let clip = {
+                let _ = path;
+                CookedAudioClip::Failed {
+                    diagnostic: format!(
+                        "AudioSource on entity {} bakes audio only on build hosts",
+                        entity.as_u64()
+                    ),
+                }
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            let clip = cook_audio_clip_from_path(path)?;
+            clip
         } else {
             CookedAudioClip::Failed {
                 diagnostic: format!(
