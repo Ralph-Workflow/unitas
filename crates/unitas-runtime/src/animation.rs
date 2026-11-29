@@ -23,6 +23,13 @@ pub use crate::animation_ik::{
 
 use crate::animation_math::{blend_quaternion, blend_vector, rotation_delta, subtract_vectors};
 
+/// Every animator update mode, used by the whole-world tick entry points.
+const ALL_UPDATE_MODES: [AnimatorUpdateMode; 3] = [
+    AnimatorUpdateMode::Normal,
+    AnimatorUpdateMode::AnimatePhysics,
+    AnimatorUpdateMode::UnscaledTime,
+];
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AnimationRuntimeDiagnostic {
     Controller(AnimationDiagnostic),
@@ -616,6 +623,23 @@ impl AnimationWorld {
     }
 
     pub fn tick_frame(&mut self, frame: &AnimatorFrame) -> Vec<(EntityId, Vec<SampledBinding>)> {
+        self.tick_frame_modes_inner(frame, &ALL_UPDATE_MODES)
+    }
+
+    /// Advances only the animators whose update mode is listed, using exactly `frame`.
+    pub fn tick_frame_modes(
+        &mut self,
+        frame: &AnimatorFrame,
+        modes: &[AnimatorUpdateMode],
+    ) -> Vec<(EntityId, Vec<SampledBinding>)> {
+        self.tick_frame_modes_inner(frame, modes)
+    }
+
+    fn tick_frame_modes_inner(
+        &mut self,
+        frame: &AnimatorFrame,
+        modes: &[AnimatorUpdateMode],
+    ) -> Vec<(EntityId, Vec<SampledBinding>)> {
         let mut all_child_bindings = Vec::new();
         let animated: Vec<EntityId> = self.animated.iter().copied().collect();
         let mut written = Vec::new();
@@ -624,6 +648,9 @@ impl AnimationWorld {
                 continue;
             };
             if !entry.enabled {
+                continue;
+            }
+            if !modes.contains(&entry.update_mode) {
                 continue;
             }
             let Some(animator) = &mut entry.animator else {
@@ -638,12 +665,15 @@ impl AnimationWorld {
             self.pending_transform_writes.insert(entity);
         }
         self.last_job_workers = usize::from(!self.animated.is_empty());
-        self.tick_legacy(frame, &mut all_child_bindings);
+        self.tick_legacy_in_modes(frame, modes, &mut all_child_bindings);
         self.resolve_all_object_references();
         all_child_bindings
     }
 
-    fn collect_parallel_tasks(&mut self) -> (Vec<ParallelAnimatorTask>, Vec<ParallelAnimatorSlot>) {
+    fn collect_parallel_tasks(
+        &mut self,
+        modes: &[AnimatorUpdateMode],
+    ) -> (Vec<ParallelAnimatorTask>, Vec<ParallelAnimatorSlot>) {
         let animated: Vec<EntityId> = self.animated.iter().copied().collect();
         let mut tasks = Vec::with_capacity(animated.len());
         let mut slots: Vec<ParallelAnimatorSlot> = Vec::with_capacity(animated.len());
@@ -652,6 +682,9 @@ impl AnimationWorld {
                 continue;
             };
             if !entry.enabled {
+                continue;
+            }
+            if !modes.contains(&entry.update_mode) {
                 continue;
             }
             let Some(animator) = entry.animator.take() else {
@@ -668,12 +701,31 @@ impl AnimationWorld {
         frame: &AnimatorFrame,
         jobs: &JobSystem,
     ) -> Vec<(EntityId, Vec<SampledBinding>)> {
+        self.tick_frame_parallel_modes_inner(frame, jobs, &ALL_UPDATE_MODES)
+    }
+
+    /// Advances only the animators whose update mode is listed, using exactly `frame`.
+    pub fn tick_frame_parallel_modes(
+        &mut self,
+        frame: &AnimatorFrame,
+        jobs: &JobSystem,
+        modes: &[AnimatorUpdateMode],
+    ) -> Vec<(EntityId, Vec<SampledBinding>)> {
+        self.tick_frame_parallel_modes_inner(frame, jobs, modes)
+    }
+
+    fn tick_frame_parallel_modes_inner(
+        &mut self,
+        frame: &AnimatorFrame,
+        jobs: &JobSystem,
+        modes: &[AnimatorUpdateMode],
+    ) -> Vec<(EntityId, Vec<SampledBinding>)> {
         let mut all_child_bindings = Vec::new();
-        let (tasks, slots) = self.collect_parallel_tasks();
+        let (tasks, slots) = self.collect_parallel_tasks(modes);
         let task_count = tasks.len();
         if task_count == 0 {
             self.last_job_workers = 0;
-            self.tick_legacy(frame, &mut all_child_bindings);
+            self.tick_legacy_in_modes(frame, modes, &mut all_child_bindings);
             self.resolve_all_object_references();
             return all_child_bindings;
         }
@@ -691,7 +743,7 @@ impl AnimationWorld {
             &shared_slots,
             &mut all_child_bindings,
         );
-        self.tick_legacy(frame, &mut all_child_bindings);
+        self.tick_legacy_in_modes(frame, modes, &mut all_child_bindings);
         self.resolve_all_object_references();
         all_child_bindings
     }
@@ -825,6 +877,19 @@ impl AnimationWorld {
             all_child_bindings.push((entity, child_bindings));
         }
         wrote
+    }
+
+    // Legacy components carry no update mode, so they only advance with the
+    // Normal phase; ticking them in a second phase would advance them twice.
+    fn tick_legacy_in_modes(
+        &mut self,
+        frame: &AnimatorFrame,
+        modes: &[AnimatorUpdateMode],
+        all_child_bindings: &mut Vec<(EntityId, Vec<SampledBinding>)>,
+    ) {
+        if modes.contains(&AnimatorUpdateMode::Normal) {
+            self.tick_legacy(frame, all_child_bindings);
+        }
     }
 
     fn tick_legacy(
@@ -1479,5 +1544,177 @@ pub fn apply_transform_property(
             transform.scale[2] = v;
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use unitas_animation::{
+        AnimationClip, AnimatorState, CurveBinding, FloatCurve, Keyframe, StateMotion, WrapMode,
+    };
+
+    const NORMAL: EntityId = EntityId::new(1);
+    const PHYSICS: EntityId = EntityId::new(2);
+    const UNSCALED: EntityId = EntityId::new(3);
+    const LEGACY: EntityId = EntityId::new(4);
+
+    fn move_clip() -> AnimationClip {
+        let curve =
+            || FloatCurve::new(vec![Keyframe::linear(0.0, 0.0), Keyframe::linear(1.0, 1.0)]);
+        AnimationClip::new(
+            "Move",
+            1.0,
+            60.0,
+            WrapMode::Loop,
+            vec![
+                CurveBinding::float(
+                    CurveBindingTarget::new("", "Transform", "localPosition.x"),
+                    curve(),
+                ),
+                CurveBinding::float(
+                    CurveBindingTarget::new("Child", "Transform", "localPosition.x"),
+                    curve(),
+                ),
+            ],
+            Vec::new(),
+        )
+    }
+
+    fn fixture() -> AnimationWorld {
+        let mut world = AnimationWorld::new();
+        let controller = world.register_controller(AnimatorController::new(
+            "Move",
+            Vec::new(),
+            vec![AnimatorState::new("Move", StateMotion::Clip(move_clip()))],
+            0,
+            Vec::new(),
+        ));
+        for (entity, mode) in [
+            (NORMAL, AnimatorUpdateMode::Normal),
+            (PHYSICS, AnimatorUpdateMode::AnimatePhysics),
+            (UNSCALED, AnimatorUpdateMode::UnscaledTime),
+        ] {
+            world.ensure_animator(entity, Transform::default());
+            assert!(world.set_update_mode(entity, mode).is_ok());
+            assert!(world.set_controller(entity, controller).is_ok());
+        }
+        world
+    }
+
+    fn assert_normalized_time(world: &AnimationWorld, entity: EntityId, expected: f32) {
+        assert!(
+            matches!(world.state_info(entity), Ok(info) if (info.normalized_time - expected).abs() < 1e-5)
+        );
+    }
+
+    fn assert_position_x(world: &AnimationWorld, entity: EntityId, expected: f32) {
+        assert!(
+            matches!(world.transform(entity), Some(transform) if (transform.translation[0] - expected).abs() < 1e-5)
+        );
+    }
+
+    fn assert_idle(world: &AnimationWorld, entity: EntityId) {
+        assert_normalized_time(world, entity, 0.0);
+        assert_position_x(world, entity, 0.0);
+    }
+
+    #[test]
+    fn normal_only_pass_advances_only_normal_animators() {
+        let mut world = fixture();
+        let frame = AnimatorFrame::new(0.25, 0.05, 0.05);
+        world.tick_frame_modes(&frame, &[AnimatorUpdateMode::Normal]);
+
+        assert_normalized_time(&world, NORMAL, 0.25);
+        assert_position_x(&world, NORMAL, 0.25);
+        assert_idle(&world, PHYSICS);
+        assert_idle(&world, UNSCALED);
+    }
+
+    #[test]
+    fn unscaled_only_pass_advances_by_unscaled_delta() {
+        let mut world = fixture();
+        let frame = AnimatorFrame::new(0.0, 0.25, 0.05);
+        world.tick_frame_modes(&frame, &[AnimatorUpdateMode::UnscaledTime]);
+
+        assert_normalized_time(&world, UNSCALED, 0.25);
+        assert_position_x(&world, UNSCALED, 0.25);
+        assert_idle(&world, NORMAL);
+        assert_idle(&world, PHYSICS);
+    }
+
+    #[test]
+    fn animate_physics_only_pass_advances_by_the_supplied_fixed_step() {
+        let mut world = fixture();
+        let frame = AnimatorFrame::new(0.05, 0.05, 0.05);
+        world.tick_frame_modes(&frame, &[AnimatorUpdateMode::AnimatePhysics]);
+
+        assert_normalized_time(&world, PHYSICS, 0.05);
+        assert_position_x(&world, PHYSICS, 0.05);
+        assert_idle(&world, NORMAL);
+        assert_idle(&world, UNSCALED);
+    }
+
+    #[test]
+    fn empty_mode_list_advances_nothing() {
+        let mut world = fixture();
+        let frame = AnimatorFrame::new(0.25, 0.25, 0.25);
+        let bindings = world.tick_frame_modes(&frame, &[]);
+
+        assert!(bindings.is_empty());
+        for entity in [NORMAL, PHYSICS, UNSCALED] {
+            assert_idle(&world, entity);
+        }
+    }
+
+    #[test]
+    fn legacy_components_only_advance_in_normal_mode() {
+        let mut world = fixture();
+        let mut component = LegacyAnimationComponent::new();
+        component.add_clip("Move", move_clip(), true);
+        assert!(component.play("Move").is_ok());
+        world.ensure_animator(LEGACY, Transform::default());
+        world.set_legacy_animation(LEGACY, component);
+
+        let frame = AnimatorFrame::new(0.25, 0.05, 0.05);
+        world.tick_frame_modes(&frame, &[AnimatorUpdateMode::UnscaledTime]);
+        assert!(matches!(world.legacy_animation(LEGACY), Some(legacy) if legacy.time() == 0.0));
+
+        world.tick_frame_modes(&frame, &[AnimatorUpdateMode::Normal]);
+        assert!(
+            matches!(world.legacy_animation(LEGACY), Some(legacy) if (legacy.time() - 0.25).abs() < 1e-5)
+        );
+    }
+
+    #[test]
+    fn parallel_mode_selection_keeps_whole_world_ordering() {
+        let jobs = JobSystem::new(2);
+        let mut world = fixture();
+        let frame = AnimatorFrame::new(0.25, 0.25, 0.25);
+
+        let whole_world = world.tick_frame_parallel(&frame, &jobs);
+        let whole_world_ids: Vec<EntityId> =
+            whole_world.iter().map(|(entity, _)| *entity).collect();
+        assert_eq!(whole_world_ids, vec![NORMAL, PHYSICS, UNSCALED]);
+
+        let selective = world.tick_frame_parallel_modes(
+            &frame,
+            &jobs,
+            &[
+                AnimatorUpdateMode::Normal,
+                AnimatorUpdateMode::AnimatePhysics,
+                AnimatorUpdateMode::UnscaledTime,
+            ],
+        );
+        let selective_ids: Vec<EntityId> = selective.iter().map(|(entity, _)| *entity).collect();
+        assert_eq!(selective_ids, whole_world_ids);
+
+        let normal_only =
+            world.tick_frame_parallel_modes(&frame, &jobs, &[AnimatorUpdateMode::Normal]);
+        let normal_ids: Vec<EntityId> = normal_only.iter().map(|(entity, _)| *entity).collect();
+        assert_eq!(normal_ids, vec![NORMAL]);
+        assert_normalized_time(&world, PHYSICS, 0.5);
+        assert_normalized_time(&world, UNSCALED, 0.5);
+        assert_normalized_time(&world, NORMAL, 0.75);
     }
 }

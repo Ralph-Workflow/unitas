@@ -1845,8 +1845,9 @@ impl Runtime {
                 self.invoke_script_delta_callback(SCRIPT_PHASE_UPDATE, scaled_delta, hook);
             }
             BuiltinWork::LegacyAnimationUpdate => {
-                self.step_animators_with_hook(scaled_delta, hook);
+                self.step_regular_animation_with_hook(scaled_delta, delta_seconds, hook);
             }
+            BuiltinWork::LegacyFixedAnimationUpdate => self.step_fixed_animation_with_hook(hook),
             BuiltinWork::VFXUpdate => self.run_vfx_update(scaled_delta),
             BuiltinWork::UpdateAudio => {
                 self.sync_audio_source_positions();

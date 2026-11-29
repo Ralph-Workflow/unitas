@@ -37,6 +37,8 @@ pub const SCRIPT_RUN_BEHAVIOUR_UPDATE: &str =
     "UnityEngine.PlayerLoop.Update.ScriptRunBehaviourUpdate";
 pub const LEGACY_ANIMATION_UPDATE: &str =
     "UnityEngine.PlayerLoop.PreLateUpdate.LegacyAnimationUpdate";
+pub const LEGACY_FIXED_ANIMATION_UPDATE: &str =
+    "UnityEngine.PlayerLoop.FixedUpdate.LegacyFixedAnimationUpdate";
 pub const VFX_UPDATE: &str = "UnityEngine.PlayerLoop.PostLateUpdate.VFXUpdate";
 pub const UPDATE_AUDIO: &str = "UnityEngine.PlayerLoop.PostLateUpdate.UpdateAudio";
 pub const UPDATE_CANVAS: &str = "UnityEngine.PlayerLoop.PostLateUpdate.UpdateCanvas";
@@ -182,6 +184,7 @@ pub enum BuiltinWork {
     ScriptRunBehaviourFixedUpdate,
     ScriptRunBehaviourUpdate,
     LegacyAnimationUpdate,
+    LegacyFixedAnimationUpdate,
     VFXUpdate,
     UpdateAudio,
     UpdateCanvas,
@@ -332,6 +335,7 @@ pub fn builtin_work_for(type_name: &str) -> Option<BuiltinWork> {
         SCRIPT_RUN_BEHAVIOUR_FIXED_UPDATE => Some(BuiltinWork::ScriptRunBehaviourFixedUpdate),
         SCRIPT_RUN_BEHAVIOUR_UPDATE => Some(BuiltinWork::ScriptRunBehaviourUpdate),
         LEGACY_ANIMATION_UPDATE => Some(BuiltinWork::LegacyAnimationUpdate),
+        LEGACY_FIXED_ANIMATION_UPDATE => Some(BuiltinWork::LegacyFixedAnimationUpdate),
         VFX_UPDATE => Some(BuiltinWork::VFXUpdate),
         UPDATE_AUDIO => Some(BuiltinWork::UpdateAudio),
         UPDATE_CANVAS => Some(BuiltinWork::UpdateCanvas),

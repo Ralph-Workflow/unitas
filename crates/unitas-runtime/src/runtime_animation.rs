@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 use unitas_animation::curve::PropertyCurve;
 use unitas_animation::{
-    AnimationClip, Animator, AnimatorController, AnimatorCullingMode, AnimatorUpdateMode,
-    SampledBinding, StateMotion,
+    AnimationClip, Animator, AnimatorController, AnimatorCullingMode, AnimatorFrame,
+    AnimatorUpdateMode, SampledBinding, StateMotion,
 };
 use unitas_asset::anim_import::import_animator_controller;
 use unitas_asset::meta::GuidIndex;
@@ -156,8 +156,64 @@ impl Runtime {
         &mut self.animation
     }
 
-    pub(crate) fn step_animators_with_hook<F>(&mut self, scaled_delta: f64, hook: &mut F)
+    /// Advances Normal and UnscaledTime animators at the regular animation
+    /// point with the frame's real scaled and unscaled render deltas.
+    pub(crate) fn step_regular_animation_with_hook<F>(
+        &mut self,
+        scaled_delta: f64,
+        delta_seconds: f64,
+        hook: &mut F,
+    ) where
+        F: FnMut(&mut Runtime, &mut dyn FnMut()),
+    {
+        let frame = AnimatorFrame::new(
+            scaled_delta as f32,
+            delta_seconds as f32,
+            self.fixed_timestep as f32,
+        );
+        self.step_animation_phase_with_hook(
+            frame,
+            &[AnimatorUpdateMode::Normal, AnimatorUpdateMode::UnscaledTime],
+            hook,
+        );
+    }
+
+    /// Advances AnimatePhysics animators exactly once per actual fixed
+    /// iteration. One fixed execution: Unity's FixedUpdate reports
+    /// Time.deltaTime == fixedDeltaTime, so the controller's step-counting
+    /// branch sees exactly one fixed delta here.
+    pub(crate) fn step_fixed_animation_with_hook<F>(&mut self, hook: &mut F)
     where
+        F: FnMut(&mut Runtime, &mut dyn FnMut()),
+    {
+        let fixed = self.fixed_timestep as f32;
+        self.step_animation_phase_with_hook(
+            AnimatorFrame::new(fixed, 0.0, fixed),
+            &[AnimatorUpdateMode::AnimatePhysics],
+            hook,
+        );
+    }
+
+    /// Advances the update modes assigned to one PlayerLoop point. The render
+    /// phase supplies real scaled and unscaled deltas; the fixed phase runs once
+    /// per actual fixed iteration with the configured fixed timestep.
+    pub(crate) fn step_animation_phase_with_hook<F>(
+        &mut self,
+        frame: AnimatorFrame,
+        modes: &[AnimatorUpdateMode],
+        hook: &mut F,
+    ) where
+        F: FnMut(&mut Runtime, &mut dyn FnMut()),
+    {
+        self.step_animators_with_hook(frame, modes, hook);
+    }
+
+    pub(crate) fn step_animators_with_hook<F>(
+        &mut self,
+        frame: AnimatorFrame,
+        modes: &[AnimatorUpdateMode],
+        hook: &mut F,
+    ) where
         F: FnMut(&mut Runtime, &mut dyn FnMut()),
     {
         for scene in &self.scenes {
@@ -179,7 +235,9 @@ impl Runtime {
                 }
             }
         }
-        let child_updates = self.animation.tick_parallel(scaled_delta, &self.job_system);
+        let child_updates =
+            self.animation
+                .tick_frame_parallel_modes(&frame, &self.job_system, modes);
         for entity in self.animation.take_pending_transform_writes() {
             if !self.write_back_animator_transform(entity) {
                 self.animation.queue_transform_write(entity);

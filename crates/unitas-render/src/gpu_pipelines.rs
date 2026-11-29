@@ -801,8 +801,14 @@ pub(super) fn create_instanced_pipelines(
         lit: "fs_lit_instanced",
         unlit: "fs_unlit_instanced",
     };
-    let (lit, unlit, lit_blend, unlit_blend) =
-        build_instanced_color_set(device, layout, shader, &entry_points, &targets, &blend_targets);
+    let (lit, unlit, lit_blend, unlit_blend) = build_instanced_color_set(
+        device,
+        layout,
+        shader,
+        &entry_points,
+        &targets,
+        &blend_targets,
+    );
     InstancedPipelines {
         lit,
         unlit,
@@ -831,8 +837,14 @@ pub(super) fn create_instanced_capture_pipelines(
         lit: "fs_capture_lit_instanced",
         unlit: "fs_capture_unlit_instanced",
     };
-    let (lit, unlit, lit_blend, unlit_blend) =
-        build_instanced_color_set(device, layout, shader, &entry_points, &targets, &blend_targets);
+    let (lit, unlit, lit_blend, unlit_blend) = build_instanced_color_set(
+        device,
+        layout,
+        shader,
+        &entry_points,
+        &targets,
+        &blend_targets,
+    );
     InstancedPipelines {
         lit,
         unlit,
@@ -902,24 +914,27 @@ const _: () = {
         },
     );
     let fns = (
-        create_instanced_pipelines as fn(
-            &wgpu::Device,
-            &wgpu::PipelineLayout,
-            &wgpu::ShaderModule,
-            wgpu::TextureFormat,
-        ) -> InstancedPipelines,
-        create_instanced_capture_pipelines as fn(
-            &wgpu::Device,
-            &wgpu::PipelineLayout,
-            &wgpu::ShaderModule,
-            wgpu::TextureFormat,
-            wgpu::TextureFormat,
-        ) -> InstancedPipelines,
-        build_instanced_shadow_pipeline as fn(
-            &wgpu::Device,
-            &wgpu::PipelineLayout,
-            &wgpu::ShaderModule,
-        ) -> wgpu::RenderPipeline,
+        create_instanced_pipelines
+            as fn(
+                &wgpu::Device,
+                &wgpu::PipelineLayout,
+                &wgpu::ShaderModule,
+                wgpu::TextureFormat,
+            ) -> InstancedPipelines,
+        create_instanced_capture_pipelines
+            as fn(
+                &wgpu::Device,
+                &wgpu::PipelineLayout,
+                &wgpu::ShaderModule,
+                wgpu::TextureFormat,
+                wgpu::TextureFormat,
+            ) -> InstancedPipelines,
+        build_instanced_shadow_pipeline
+            as fn(
+                &wgpu::Device,
+                &wgpu::PipelineLayout,
+                &wgpu::ShaderModule,
+            ) -> wgpu::RenderPipeline,
     );
     let layout = MESH_INSTANCE_LAYOUT;
     let (pipelines, fns, _) = (instanced_pipelines, fns, layout);

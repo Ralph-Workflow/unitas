@@ -495,8 +495,9 @@ pub(super) const MESH_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 6] = [
     },
 ];
 
-pub(super) const MESH_INSTANCE_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
-    array_stride: 96,
-    step_mode: wgpu::VertexStepMode::Instance,
-    attributes: &MESH_INSTANCE_ATTRIBUTES,
-};
+pub(super) const MESH_INSTANCE_LAYOUT: wgpu::VertexBufferLayout<'static> =
+    wgpu::VertexBufferLayout {
+        array_stride: 96,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &MESH_INSTANCE_ATTRIBUTES,
+    };

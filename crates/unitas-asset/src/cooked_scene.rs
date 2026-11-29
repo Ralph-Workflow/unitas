@@ -1542,9 +1542,7 @@ fn cook_physics_2d(
 /// Bakes one scene audio clip through the std-only import path. Cooking is a
 /// build-host job; the wasm targets never reach this function.
 #[cfg(not(target_arch = "wasm32"))]
-fn cook_audio_clip_from_path(
-    path: &std::path::Path,
-) -> Result<CookedAudioClip, CookedSceneError> {
+fn cook_audio_clip_from_path(path: &std::path::Path) -> Result<CookedAudioClip, CookedSceneError> {
     let bytes = std::fs::read(path).map_err(|error| CookedSceneError::Io {
         path: path.to_path_buf(),
         reason: error.to_string(),
