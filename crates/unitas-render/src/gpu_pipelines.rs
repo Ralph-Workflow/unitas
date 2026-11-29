@@ -1,4 +1,4 @@
-use super::gpu_shader::{POST_SHADER_SOURCE, SHADER_SOURCE, VERTEX_LAYOUT};
+use super::gpu_shader::{MESH_INSTANCE_LAYOUT, POST_SHADER_SOURCE, SHADER_SOURCE, VERTEX_LAYOUT};
 use super::post::POST_PARAMS_SIZE;
 use super::solid_texture;
 use super::{Pipelines, DEPTH_FORMAT, GLOBAL_FLOATS, INSTANCE_FLOATS};
@@ -637,3 +637,291 @@ pub(super) fn create_default_material_bind(
         ],
     })
 }
+
+pub(super) struct InstancedPipelines {
+    pub lit: wgpu::RenderPipeline,
+    pub unlit: wgpu::RenderPipeline,
+    pub lit_blend: wgpu::RenderPipeline,
+    pub unlit_blend: wgpu::RenderPipeline,
+    pub shadow: wgpu::RenderPipeline,
+    pub capture_lit: Option<wgpu::RenderPipeline>,
+    pub capture_unlit: Option<wgpu::RenderPipeline>,
+}
+
+const INSTANCED_BUFFERS: [Option<wgpu::VertexBufferLayout<'static>>; 2] =
+    [Some(VERTEX_LAYOUT), Some(MESH_INSTANCE_LAYOUT)];
+
+struct InstancedEntryPoints<'a> {
+    vertex: &'a str,
+    lit: &'a str,
+    unlit: &'a str,
+}
+
+struct InstancedPipelineShape<'a> {
+    vertex_entry: &'a str,
+    fragment_entry: Option<&'a str>,
+    targets: &'a [Option<wgpu::ColorTargetState>],
+    label: &'static str,
+    depth_write: bool,
+    depth_compare: wgpu::CompareFunction,
+    depth_bias: wgpu::DepthBiasState,
+}
+
+fn build_instanced_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    shape: InstancedPipelineShape<'_>,
+) -> wgpu::RenderPipeline {
+    let depth_stencil = wgpu::DepthStencilState {
+        format: DEPTH_FORMAT,
+        depth_write_enabled: Some(shape.depth_write),
+        depth_compare: Some(shape.depth_compare),
+        stencil: wgpu::StencilState::default(),
+        bias: shape.depth_bias,
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(shape.label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some(shape.vertex_entry),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &INSTANCED_BUFFERS,
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(depth_stencil),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: shape.fragment_entry.map(|entry_point| wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(entry_point),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: shape.targets,
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+struct InstancedColorShape<'a> {
+    entry_points: &'a InstancedEntryPoints<'a>,
+    fragment_entry: &'a str,
+    targets: &'a [Option<wgpu::ColorTargetState>],
+    label: &'static str,
+    depth_write: bool,
+}
+
+fn build_instanced_color_pipeline(
+    context: (&wgpu::Device, &wgpu::PipelineLayout, &wgpu::ShaderModule),
+    shape: InstancedColorShape<'_>,
+) -> wgpu::RenderPipeline {
+    build_instanced_pipeline(
+        context.0,
+        context.1,
+        context.2,
+        InstancedPipelineShape {
+            vertex_entry: shape.entry_points.vertex,
+            fragment_entry: Some(shape.fragment_entry),
+            targets: shape.targets,
+            label: shape.label,
+            depth_write: shape.depth_write,
+            depth_compare: wgpu::CompareFunction::Less,
+            depth_bias: wgpu::DepthBiasState::default(),
+        },
+    )
+}
+
+fn build_instanced_color_set(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    entry_points: &InstancedEntryPoints<'_>,
+    targets: &[Option<wgpu::ColorTargetState>],
+    blend_targets: &[Option<wgpu::ColorTargetState>],
+) -> (
+    wgpu::RenderPipeline,
+    wgpu::RenderPipeline,
+    wgpu::RenderPipeline,
+    wgpu::RenderPipeline,
+) {
+    (
+        build_instanced_color_pipeline(
+            (device, layout, shader),
+            InstancedColorShape {
+                entry_points,
+                fragment_entry: entry_points.lit,
+                targets,
+                label: "instanced-lit",
+                depth_write: true,
+            },
+        ),
+        build_instanced_color_pipeline(
+            (device, layout, shader),
+            InstancedColorShape {
+                entry_points,
+                fragment_entry: entry_points.unlit,
+                targets,
+                label: "instanced-unlit",
+                depth_write: true,
+            },
+        ),
+        build_instanced_color_pipeline(
+            (device, layout, shader),
+            InstancedColorShape {
+                entry_points,
+                fragment_entry: entry_points.lit,
+                targets: blend_targets,
+                label: "instanced-lit-blend",
+                depth_write: false,
+            },
+        ),
+        build_instanced_color_pipeline(
+            (device, layout, shader),
+            InstancedColorShape {
+                entry_points,
+                fragment_entry: entry_points.unlit,
+                targets: blend_targets,
+                label: "instanced-unlit-blend",
+                depth_write: false,
+            },
+        ),
+    )
+}
+
+pub(super) fn create_instanced_pipelines(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+) -> InstancedPipelines {
+    let targets = [Some(color_target(format))];
+    let blend_targets = [Some(blend_color_target(format))];
+    let entry_points = InstancedEntryPoints {
+        vertex: "vs_main_instanced",
+        lit: "fs_lit_instanced",
+        unlit: "fs_unlit_instanced",
+    };
+    let (lit, unlit, lit_blend, unlit_blend) =
+        build_instanced_color_set(device, layout, shader, &entry_points, &targets, &blend_targets);
+    InstancedPipelines {
+        lit,
+        unlit,
+        lit_blend,
+        unlit_blend,
+        shadow: build_instanced_shadow_pipeline(device, layout, shader),
+        capture_lit: None,
+        capture_unlit: None,
+    }
+}
+
+pub(super) fn create_instanced_capture_pipelines(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    color_format: wgpu::TextureFormat,
+    id_format: wgpu::TextureFormat,
+) -> InstancedPipelines {
+    let targets = [Some(color_target(color_format)), Some(id_target(id_format))];
+    let blend_targets = [
+        Some(blend_color_target(color_format)),
+        Some(id_target(id_format)),
+    ];
+    let entry_points = InstancedEntryPoints {
+        vertex: "vs_main_instanced",
+        lit: "fs_capture_lit_instanced",
+        unlit: "fs_capture_unlit_instanced",
+    };
+    let (lit, unlit, lit_blend, unlit_blend) =
+        build_instanced_color_set(device, layout, shader, &entry_points, &targets, &blend_targets);
+    InstancedPipelines {
+        lit,
+        unlit,
+        lit_blend,
+        unlit_blend,
+        shadow: build_instanced_shadow_pipeline(device, layout, shader),
+        capture_lit: Some(build_instanced_color_pipeline(
+            (device, layout, shader),
+            InstancedColorShape {
+                entry_points: &entry_points,
+                fragment_entry: "fs_capture_lit_instanced",
+                targets: &targets,
+                label: "instanced-capture-lit",
+                depth_write: true,
+            },
+        )),
+        capture_unlit: Some(build_instanced_color_pipeline(
+            (device, layout, shader),
+            InstancedColorShape {
+                entry_points: &entry_points,
+                fragment_entry: "fs_capture_unlit_instanced",
+                targets: &targets,
+                label: "instanced-capture-unlit",
+                depth_write: true,
+            },
+        )),
+    }
+}
+
+pub(super) fn build_instanced_shadow_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+) -> wgpu::RenderPipeline {
+    build_instanced_pipeline(
+        device,
+        layout,
+        shader,
+        InstancedPipelineShape {
+            vertex_entry: "vs_shadow_instanced",
+            fragment_entry: None,
+            targets: &[],
+            label: "instanced-shadow",
+            depth_write: true,
+            depth_compare: wgpu::CompareFunction::LessEqual,
+            depth_bias: wgpu::DepthBiasState {
+                constant: 2,
+                slope_scale: 2.0,
+                clamp: 0.0,
+            },
+        },
+    )
+}
+
+// Temporary hold-open block, exists ONLY until worker R1 wires gpu.rs to the
+// instanced exports (frozen contract, fan-in step). R1 must delete this block
+// when consuming them; dead code is prohibited and removal is R1's job.
+const _: () = {
+    let instanced_pipelines = (
+        core::any::type_name::<InstancedPipelines>,
+        core::any::type_name::<fn(InstancedPipelines) -> wgpu::RenderPipeline>,
+        |p: &InstancedPipelines| {
+            let _ = [&p.lit, &p.unlit, &p.lit_blend, &p.unlit_blend, &p.shadow];
+        },
+        |p: &InstancedPipelines| {
+            let _ = [&p.capture_lit, &p.capture_unlit];
+        },
+    );
+    let fns = (
+        create_instanced_pipelines as fn(
+            &wgpu::Device,
+            &wgpu::PipelineLayout,
+            &wgpu::ShaderModule,
+            wgpu::TextureFormat,
+        ) -> InstancedPipelines,
+        create_instanced_capture_pipelines as fn(
+            &wgpu::Device,
+            &wgpu::PipelineLayout,
+            &wgpu::ShaderModule,
+            wgpu::TextureFormat,
+            wgpu::TextureFormat,
+        ) -> InstancedPipelines,
+        build_instanced_shadow_pipeline as fn(
+            &wgpu::Device,
+            &wgpu::PipelineLayout,
+            &wgpu::ShaderModule,
+        ) -> wgpu::RenderPipeline,
+    );
+    let layout = MESH_INSTANCE_LAYOUT;
+    let (pipelines, fns, _) = (instanced_pipelines, fns, layout);
+    let _ = (pipelines, fns);
+};

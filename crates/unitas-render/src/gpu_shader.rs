@@ -52,6 +52,10 @@ struct Lights2D {
 @group(3) @binding(0) var shadow_tex: texture_depth_2d;
 @group(3) @binding(1) var shadow_sampler: sampler_comparison;
 
+struct InstancedInputs {
+    @location(9) @interpolate(flat) object_id: u32,
+};
+
 struct VertexOut {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) normal: vec3<f32>,
@@ -60,6 +64,7 @@ struct VertexOut {
     @location(3) tangent: vec3<f32>,
     @location(4) world_pos: vec3<f32>,
     @location(5) alpha: f32,
+    @location(6) @interpolate(flat) instance_object_id: u32,
 };
 
 @vertex
@@ -93,6 +98,53 @@ fn vs_main(
     out.uv = uv;
     out.world_pos = world.xyz;
     out.alpha = inst.color.a * vcolor.a;
+    return out;
+}
+
+@vertex
+fn vs_shadow_instanced(
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) tangent: vec3<f32>,
+    @location(4) model0: vec4<f32>,
+    @location(5) model1: vec4<f32>,
+    @location(6) model2: vec4<f32>,
+    @location(7) model3: vec4<f32>,
+    inst_inputs: InstancedInputs,
+) -> @builtin(position) vec4<f32> {
+    let _unused = normal.x + uv.x + tangent.x;
+    let model = mat4x4<f32>(model0, model1, model2, model3);
+    let world = model * vec4<f32>(position, 1.0);
+    return globals.light_view_proj * world;
+}
+
+@vertex
+fn vs_main_instanced(
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) tangent: vec3<f32>,
+    @location(4) model0: vec4<f32>,
+    @location(5) model1: vec4<f32>,
+    @location(6) model2: vec4<f32>,
+    @location(7) model3: vec4<f32>,
+    @location(8) instance_color: vec4<f32>,
+    inst_inputs: InstancedInputs,
+) -> VertexOut {
+    var out: VertexOut;
+    let model = mat4x4<f32>(model0, model1, model2, model3);
+    let world = model * vec4<f32>(position, 1.0);
+    out.clip_position = globals.view_proj * world;
+    let transformed = (model * vec4<f32>(normal, 0.0)).xyz;
+    let len = length(transformed);
+    out.normal = select(vec3<f32>(0.0, 0.0, 0.0), transformed / len, len > 1e-8);
+    out.tangent = (model * vec4<f32>(tangent, 0.0)).xyz;
+    out.color = instance_color.rgb;
+    out.uv = uv;
+    out.world_pos = world.xyz;
+    out.alpha = instance_color.a;
+    out.instance_object_id = inst_inputs.object_id;
     return out;
 }
 
@@ -197,6 +249,16 @@ fn fs_unlit(vs_out: VertexOut) -> @location(0) vec4<f32> {
     return vec4<f32>(vs_out.color, vs_out.alpha);
 }
 
+@fragment
+fn fs_lit_instanced(vs_out: VertexOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(surface_color(vs_out), vs_out.alpha);
+}
+
+@fragment
+fn fs_unlit_instanced(vs_out: VertexOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(vs_out.color, vs_out.alpha);
+}
+
 fn sprite_light(world_xy: vec2<f32>) -> vec3<f32> {
     var light = vec3<f32>(0.0);
     let count = u32(round(lights_2d.count.x));
@@ -265,6 +327,22 @@ fn fs_capture_unlit(vs_out: VertexOut) -> CaptureOut {
     var out: CaptureOut;
     out.color = vec4<f32>(vs_out.color, 1.0);
     out.id = u32(round(inst.flags.x));
+    return out;
+}
+
+@fragment
+fn fs_capture_lit_instanced(vs_out: VertexOut) -> CaptureOut {
+    var out: CaptureOut;
+    out.color = vec4<f32>(surface_color(vs_out), 1.0);
+    out.id = vs_out.instance_object_id;
+    return out;
+}
+
+@fragment
+fn fs_capture_unlit_instanced(vs_out: VertexOut) -> CaptureOut {
+    var out: CaptureOut;
+    out.color = vec4<f32>(vs_out.color, 1.0);
+    out.id = vs_out.instance_object_id;
     return out;
 }
 
@@ -382,4 +460,43 @@ pub(super) const VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::Vertex
     array_stride: VERTEX_STRIDE,
     step_mode: wgpu::VertexStepMode::Vertex,
     attributes: &ATTRIBUTES,
+};
+
+pub(super) const MESH_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 6] = [
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 0,
+        shader_location: 4,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 16,
+        shader_location: 5,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 32,
+        shader_location: 6,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 48,
+        shader_location: 7,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 64,
+        shader_location: 8,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Uint32,
+        offset: 80,
+        shader_location: 9,
+    },
+];
+
+pub(super) const MESH_INSTANCE_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+    array_stride: 96,
+    step_mode: wgpu::VertexStepMode::Instance,
+    attributes: &MESH_INSTANCE_ATTRIBUTES,
 };

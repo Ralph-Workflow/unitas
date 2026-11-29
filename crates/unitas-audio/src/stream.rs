@@ -27,9 +27,16 @@ const REFILL_CHUNK_FRAMES: usize = REFILL_LOW_WATER_FRAMES;
 pub struct MusicStream {
     source: CookedSource,
     sample_rate: u32,
+    converter: Option<RateConverter>,
     delivered: usize,
     ring: SampleRing,
     chunk: Vec<f32>,
+}
+
+struct RateConverter {
+    origin: f64,
+    pass_outputs: u64,
+    generated_total: u64,
 }
 
 impl MusicStream {
@@ -53,6 +60,7 @@ impl MusicStream {
         Ok(Self {
             source: CookedSource::new(bytes.to_vec(), header),
             sample_rate: header.sample_rate,
+            converter: None,
             delivered: 0,
             ring: SampleRing::new(MUSIC_RING_CAPACITY_FRAMES),
             chunk: Vec::new(),
@@ -87,6 +95,11 @@ impl MusicStream {
 
     pub(crate) fn restart(&mut self) {
         self.source.rewind();
+        if let Some(converter) = self.converter.as_mut() {
+            converter.origin = 0.0;
+            converter.pass_outputs = 0;
+            converter.generated_total = 0;
+        }
         self.delivered = 0;
         self.ring.reset();
     }
@@ -95,49 +108,81 @@ impl MusicStream {
         if target_rate == 0 || target_rate == self.sample_rate {
             return;
         }
-        let channels = self.source.channels;
-        let frames = self.source.total_frames;
-        if frames == 0 {
+        if self.source.total_frames == 0 {
             return;
         }
-        self.source.rewind();
-        let mut track = Vec::new();
-        self.source.decode_into(&mut track, frames, false);
-        let ratio = f64::from(target_rate) / f64::from(self.sample_rate);
-        let target_frames = ((frames as f64) * ratio).round().max(0.0) as usize;
-        let mut samples = Vec::with_capacity(target_frames * channels);
-        for index in 0..target_frames {
-            let position = index as f64 / ratio;
-            let base = position.floor() as usize;
-            let fraction = (position - base as f64) as f32;
-            for channel in 0..channels {
-                let current = track.get(base * channels + channel).copied().unwrap_or(0.0);
-                let next = track
-                    .get((base + 1) * channels + channel)
-                    .copied()
-                    .unwrap_or(current);
-                samples.push(current + (next - current) * fraction);
+        let consumed = self.source_position_frames();
+        let source_rate = self.source_rate();
+        let new_ratio = f64::from(target_rate) / f64::from(source_rate);
+        let carried = (consumed * new_ratio).floor().max(0.0) as usize;
+        let origin = consumed - carried as f64 / new_ratio;
+        match self.converter.as_mut() {
+            Some(converter) => {
+                converter.origin = origin;
+                converter.pass_outputs = 0;
+                converter.generated_total = 0;
+            }
+            None => {
+                self.converter = Some(RateConverter {
+                    origin,
+                    pass_outputs: 0,
+                    generated_total: 0,
+                });
             }
         }
-        let bytes = encode_cooked(channels as u16, target_rate, &samples);
-        self.source = CookedSource::new(
-            bytes,
-            CookedHeader {
-                channels,
-                sample_rate: target_rate,
-                total_frames: samples.len() / channels,
-            },
-        );
         self.sample_rate = target_rate;
-        self.delivered = 0;
+        self.delivered = carried;
         self.ring.reset();
+    }
+
+    pub fn source_rate(&self) -> u32 {
+        self.source.sample_rate
+    }
+
+    pub fn source_frames(&self) -> usize {
+        self.source.total_frames
+    }
+
+    pub fn source_position_frames(&self) -> f64 {
+        let frames = self.source.total_frames.max(1);
+        match &self.converter {
+            Some(converter) => {
+                let ratio = f64::from(self.sample_rate) / f64::from(self.source_rate());
+                (converter.origin + self.delivered_frames() as f64 / ratio) % frames as f64
+            }
+            None => self.delivered as f64 % frames as f64,
+        }
+    }
+
+    pub fn delivered_frames(&self) -> usize {
+        self.delivered
+    }
+
+    pub fn converted_frames(&self) -> u64 {
+        self.converter
+            .as_ref()
+            .map_or(0, |converter| converter.generated_total)
+    }
+
+    pub fn conversion_window_frames(&self) -> usize {
+        REFILL_CHUNK_FRAMES
+    }
+
+    pub fn expected_output_frames(&self) -> usize {
+        match &self.converter {
+            Some(_) => {
+                let ratio = f64::from(self.sample_rate) / f64::from(self.source_rate());
+                ((self.source_frames() as f64 * ratio).round().max(0.0)) as usize
+            }
+            None => self.source.total_frames,
+        }
     }
 
     pub(crate) fn next_frame(&mut self, looping: bool) -> Option<(f32, f32)> {
         if self.source.total_frames == 0 {
             return None;
         }
-        if !looping && self.delivered >= self.source.total_frames {
+        if !looping && self.delivered >= self.expected_output_frames() {
             return None;
         }
         self.top_up(looping);
@@ -149,14 +194,70 @@ impl MusicStream {
         Some((frame[0], frame[1]))
     }
 
+    fn convert_window(&mut self, looping: bool, window: usize) -> bool {
+        let frames = self.source.total_frames;
+        if frames == 0 {
+            return false;
+        }
+        let ratio = f64::from(self.sample_rate) / f64::from(self.source_rate());
+        let channels = self.source.channels;
+        let frames_f64 = frames as f64;
+        let expected = f64::from(u32::try_from(self.expected_output_frames()).unwrap_or(u32::MAX));
+        self.chunk.clear();
+        for _ in 0..window {
+            let Some(converter) = self.converter.as_mut() else {
+                break;
+            };
+            let consumed = self.delivered as f64 + converter.pass_outputs as f64;
+            if !looping && consumed >= expected {
+                break;
+            }
+            let position = converter.origin + consumed / ratio;
+            let wrapped = position % frames_f64;
+            let base = (wrapped.floor().max(0.0) as usize).min(frames - 1);
+            let fraction = (position - position.floor()) as f32;
+            for channel in 0..channels {
+                let current = self.source.sample_at(base, channel);
+                let next = if base + 1 < frames {
+                    self.source.sample_at(base + 1, channel)
+                } else {
+                    current
+                };
+                let value = current + (next - current) * fraction;
+                self.chunk.push(value);
+                if channels == 1 {
+                    self.chunk.push(value);
+                }
+            }
+            converter.pass_outputs += 1;
+            converter.generated_total += 1;
+        }
+        if self.chunk.is_empty() {
+            return false;
+        }
+        let report = self.ring.push(&self.chunk);
+        debug_assert_eq!(
+            report.dropped_frames, 0,
+            "conversion stays under the ring cap"
+        );
+        true
+    }
+
     fn top_up(&mut self, looping: bool) {
-        while self.source.has_undecoded_frames(looping)
-            && self.ring.pending_frames() < REFILL_LOW_WATER_FRAMES
-        {
-            self.source
-                .decode_into(&mut self.chunk, REFILL_CHUNK_FRAMES, looping);
-            let report = self.ring.push(&self.chunk);
-            debug_assert_eq!(report.dropped_frames, 0, "refill stays under the ring cap");
+        let window = self.conversion_window_frames();
+        while self.ring.pending_frames() < REFILL_LOW_WATER_FRAMES {
+            if self.converter.is_some() {
+                if !self.convert_window(looping, window) {
+                    break;
+                }
+            } else {
+                if !self.source.has_undecoded_frames(looping) {
+                    break;
+                }
+                self.source.decode_into(&mut self.chunk, window, looping);
+                let report = self.ring.push(&self.chunk);
+                debug_assert_eq!(report.dropped_frames, 0, "refill stays under the ring cap");
+            }
         }
     }
 }
@@ -174,6 +275,7 @@ struct CookedHeader {
 struct CookedSource {
     bytes: Vec<u8>,
     channels: usize,
+    sample_rate: u32,
     total_frames: usize,
     decoded: u64,
 }
@@ -183,9 +285,15 @@ impl CookedSource {
         Self {
             bytes,
             channels: header.channels,
+            sample_rate: header.sample_rate,
             total_frames: header.total_frames,
             decoded: 0,
         }
+    }
+
+    fn sample_at(&self, frame: usize, channel: usize) -> f32 {
+        let offset = COOKED_HEADER_BYTES + (frame * self.channels + channel) * 2;
+        f32::from(read_i16_le(&self.bytes[offset..offset + 2])) / COOKED_SAMPLE_SCALE
     }
 
     fn rewind(&mut self) {
@@ -270,20 +378,225 @@ fn parse_cooked_header(bytes: &[u8]) -> Result<CookedHeader, AudioError> {
     })
 }
 
-fn encode_cooked(channels: u16, sample_rate: u32, samples: &[f32]) -> Vec<u8> {
-    let sample_count = u32::try_from(samples.len()).unwrap_or(u32::MAX);
-    let mut out = Vec::with_capacity(COOKED_HEADER_BYTES + samples.len() * 2);
-    out.extend_from_slice(&COOKED_AUDIO_MAGIC);
-    out.extend_from_slice(&COOKED_AUDIO_FORMAT_VERSION.to_le_bytes());
-    out.extend_from_slice(&channels.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&sample_rate.to_le_bytes());
-    out.extend_from_slice(&sample_count.to_le_bytes());
-    for sample in samples {
-        let quantized = (*sample * COOKED_SAMPLE_SCALE)
-            .round()
-            .clamp(-32768.0, 32767.0);
-        out.extend_from_slice(&(quantized as i16).to_le_bytes());
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEST_RATE: u32 = 8;
+
+    fn cooked_track(channels: u16, frames: &[&[i16]]) -> Vec<u8> {
+        let mut samples = Vec::new();
+        for frame in frames {
+            for channel in 0..usize::from(channels) {
+                samples.push(frame[channel]);
+            }
+        }
+        CookedAudio {
+            format_version: COOKED_AUDIO_FORMAT_VERSION,
+            channels,
+            sample_rate: TEST_RATE,
+            samples,
+        }
+        .encode()
     }
-    out
+
+    fn full_track_resample_oracle(bytes: &[u8], target_rate: u32) -> Result<Vec<f32>, AudioError> {
+        let header = parse_cooked_header(bytes)?;
+        let channels = header.channels;
+        let frames = header.total_frames;
+        let ratio = f64::from(target_rate) / f64::from(header.sample_rate);
+        let target_frames = ((frames as f64) * ratio).round().max(0.0) as usize;
+        let mut samples = Vec::with_capacity(target_frames * channels);
+        for index in 0..target_frames {
+            let position = index as f64 / ratio;
+            let base = position.floor() as usize;
+            let fraction = (position - base as f64) as f32;
+            for channel in 0..channels {
+                let offset = COOKED_HEADER_BYTES + (base * channels + channel) * 2;
+                let current = i16::from_le_bytes([bytes[offset], bytes[offset + 1]]);
+                let current = f32::from(current) / COOKED_SAMPLE_SCALE;
+                let next_offset = offset + channels * 2;
+                let next = if base + 1 < frames {
+                    let next = i16::from_le_bytes([bytes[next_offset], bytes[next_offset + 1]]);
+                    f32::from(next) / COOKED_SAMPLE_SCALE
+                } else {
+                    current
+                };
+                samples.push(current + (next - current) * fraction);
+            }
+        }
+        Ok(samples)
+    }
+
+    fn drain(stream: &mut MusicStream, looping: bool) -> Vec<f32> {
+        let mut out = Vec::new();
+        while let Some((left, right)) = stream.next_frame(looping) {
+            out.push(left);
+            out.push(right);
+        }
+        out
+    }
+
+    #[test]
+    fn incremental_window_matches_reference() -> Result<(), AudioError> {
+        let frames: Vec<Vec<i16>> = (0..97)
+            .map(|frame| {
+                [
+                    (frame * 331) as i16 - 16000,
+                    ((frame * 977) % 4096) as i16 - 2048,
+                ]
+                .to_vec()
+            })
+            .collect();
+        let bytes = cooked_track(2, &frames.iter().map(Vec::as_slice).collect::<Vec<_>>());
+        for target in [3u32, 5, 11, 16, 8] {
+            let expected = full_track_resample_oracle(&bytes, target)?;
+            let mut stream = MusicStream::from_cooked_bytes(&bytes)?;
+            stream.resample(target);
+            let actual = drain(&mut stream, false);
+            assert_eq!(actual.len(), expected.len(), "frame count at {target} Hz");
+            for (index, (got, want)) in actual.iter().zip(expected.iter()).enumerate() {
+                let tolerance = 1.0 / COOKED_SAMPLE_SCALE + 1e-6;
+                assert!(
+                    (got - want).abs() <= tolerance,
+                    "sample {index} at {target} Hz: {got} vs {want}"
+                );
+            }
+            assert_eq!(stream.conversion_window_frames(), 4096);
+            assert_eq!(stream.source_frames(), 97);
+            assert_eq!(stream.source_rate(), TEST_RATE);
+            assert_eq!(stream.expected_output_frames(), expected.len() / 2);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn equal_rate_is_noop() -> Result<(), AudioError> {
+        let bytes = cooked_track(2, &[&[100, -100], &[200, -200], &[300, -300]]);
+        let mut stream = MusicStream::from_cooked_bytes(&bytes)?;
+        stream.resample(TEST_RATE);
+        stream.resample(0);
+        assert_eq!(stream.source_rate(), TEST_RATE);
+        assert_eq!(stream.source_position_frames(), 0.0);
+        assert_eq!(stream.converted_frames(), 0);
+        assert_eq!(stream.buffered_frames(), 0);
+        let drained = drain(&mut stream, false);
+        let raw: [i16; 6] = [100, -100, 200, -200, 300, -300];
+        let expected: Vec<f32> = raw
+            .iter()
+            .map(|sample| f32::from(*sample) / COOKED_SAMPLE_SCALE)
+            .collect();
+        assert_eq!(drained, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn rate_change_preserves_position() -> Result<(), AudioError> {
+        let frames: Vec<Vec<i16>> = (0..32)
+            .map(|frame| vec![((frame * 41) % 200) as i16 - 100; 2])
+            .collect();
+        let bytes = cooked_track(2, &frames.iter().map(Vec::as_slice).collect::<Vec<_>>());
+        let mut stream = MusicStream::from_cooked_bytes(&bytes)?;
+        stream.resample(16);
+        for _ in 0..7 {
+            assert!(stream.next_frame(false).is_some());
+        }
+        let source_before = stream.source_position_frames();
+        stream.resample(4);
+        let source_after = stream.source_position_frames();
+        assert!(
+            (source_before - source_after).abs() < 1e-9,
+            "source position must survive the switch: {source_before} vs {source_after}"
+        );
+        let logical_before = source_before / f64::from(TEST_RATE);
+        let carried = stream.delivered_frames();
+        let expected_total = stream.expected_output_frames();
+        let resumed = drain(&mut stream, false);
+        assert!(!resumed.is_empty());
+        let logical_total = 32.0 / f64::from(TEST_RATE);
+        let logical_now =
+            ((logical_total - logical_before) * f64::from(4) / f64::from(TEST_RATE)).floor();
+        assert!(
+            resumed.len() / OUTPUT_CHANNELS >= logical_now as usize,
+            "resumed {} must cover at least the mapped remaining {logical_now}",
+            resumed.len() / OUTPUT_CHANNELS
+        );
+        assert_eq!(resumed.len() / OUTPUT_CHANNELS, expected_total - carried);
+        let end_phase = stream.source_position_frames();
+        let phase_before = source_before % 32.0;
+        let quantum = 1.0 / f64::from(4) * f64::from(TEST_RATE);
+        assert!(
+            (end_phase - phase_before).abs() <= quantum + 1e-9,
+            "end phase {end_phase} must sit within one {quantum}-frame quantum of {phase_before}"
+        );
+        assert_eq!(stream.converted_frames(), (expected_total - carried) as u64);
+        Ok(())
+    }
+
+    #[test]
+    fn loop_wraps_converter_state() -> Result<(), AudioError> {
+        let frames: Vec<Vec<i16>> = (0..8)
+            .map(|frame| vec![((frame * 53) % 251) as i16 - 125; 2])
+            .collect();
+        let bytes = cooked_track(2, &frames.iter().map(Vec::as_slice).collect::<Vec<_>>());
+        let mut stream = MusicStream::from_cooked_bytes(&bytes)?;
+        stream.resample(16);
+        let expected = full_track_resample_oracle(&bytes, 16)?;
+        let total = expected.len() * 2 + 8;
+        let mut out = Vec::new();
+        for _ in 0..total {
+            let (left, right) = stream
+                .next_frame(true)
+                .ok_or_else(|| AudioError::UnsupportedFormat("looping ended early".into()))?;
+            out.push(left);
+            out.push(right);
+        }
+        assert_eq!(out.len(), total * 2);
+        for (index, want) in expected.iter().enumerate() {
+            for (pass, got) in out[index..]
+                .iter()
+                .step_by(expected.len() * 2)
+                .take(total / expected.len())
+                .enumerate()
+            {
+                let tolerance = 1.0 / COOKED_SAMPLE_SCALE + 1e-6;
+                assert!(
+                    (got - *want).abs() <= tolerance,
+                    "pass {pass} sample {index}: {got} vs {want}"
+                );
+            }
+        }
+        assert!(
+            (stream.source_position_frames() - (total as f64 / 2.0) % 8.0).abs() < 1e-9,
+            "loop position must map through the ratio: {}",
+            stream.source_position_frames()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn stereo_channels_independent() -> Result<(), AudioError> {
+        let frames: Vec<Vec<i16>> = (0..11)
+            .map(|frame| {
+                let left = ((frame * 17) % 300) as i16 - 150;
+                let right = -left;
+                vec![left, right]
+            })
+            .collect();
+        let bytes = cooked_track(2, &frames.iter().map(Vec::as_slice).collect::<Vec<_>>());
+        let mut stream = MusicStream::from_cooked_bytes(&bytes)?;
+        stream.resample(5);
+        let drained = drain(&mut stream, false);
+        let frame_count = drained.len() / OUTPUT_CHANNELS;
+        assert_eq!(frame_count, 7);
+        for frame in 0..frame_count {
+            let left = drained[frame * 2];
+            let right = drained[frame * 2 + 1];
+            assert!(
+                (left + right).abs() < 1e-6,
+                "frame {frame}: {left} vs {right}"
+            );
+        }
+        Ok(())
+    }
 }

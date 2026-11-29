@@ -787,7 +787,9 @@ impl AudioWorld {
     pub fn load_music_cooked(&mut self, cooked: &CookedAudio) -> Result<MusicStreamId, AudioError> {
         let mut stream = MusicStream::from_cooked(cooked)?;
         if let Some(rate) = self.device_sample_rate {
-            stream.resample(rate);
+            if rate != stream.sample_rate() {
+                stream.resample(rate);
+            }
         }
         let id = self.next_music_stream_id;
         self.next_music_stream_id += 1;
@@ -809,7 +811,9 @@ impl AudioWorld {
             }
         };
         if let Some(rate) = self.device_sample_rate {
-            stream.resample(rate);
+            if rate != stream.sample_rate() {
+                stream.resample(rate);
+            }
         }
         let id = self.next_music_stream_id;
         self.next_music_stream_id += 1;
@@ -878,7 +882,9 @@ impl AudioWorld {
         let stream_ids: Vec<MusicStreamId> = self.music_streams.keys().copied().collect();
         for stream_id in stream_ids {
             if let Some(stream) = self.music_streams.get_mut(&stream_id) {
-                stream.resample(sample_rate);
+                if sample_rate != stream.sample_rate() {
+                    stream.resample(sample_rate);
+                }
             }
         }
         for chain in self.filters.values_mut() {
