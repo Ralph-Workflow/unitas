@@ -5,7 +5,8 @@
 use std::path::PathBuf;
 
 use unitas_asset::cooked_scene::{
-    cook_scene_from_stream, CookedController, CookedMeshSource, CookedScene, CookedSceneError,
+    cook_scene_from_stream, scene_digest, CookedController, CookedMeshSource, CookedScene,
+    CookedSceneError,
 };
 use unitas_asset::meta::GuidIndex;
 use unitas_asset::unity_yaml;
@@ -626,7 +627,7 @@ fn entity_reference_validation_names_the_missing_entity() -> Result<(), Box<dyn 
             culling_mode: 0,
             update_mode: 0,
         });
-    scene.digest = unitas_asset::cooked_scene::scene_digest_for_test(&scene);
+    scene.digest = scene_digest(&scene);
     let encoded = scene.encode()?;
     let decoded = CookedScene::decode(&encoded)?;
     assert_eq!(decoded.animators.len(), 1);

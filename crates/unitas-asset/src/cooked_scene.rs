@@ -153,37 +153,6 @@ pub fn checksum_of(bytes: &[u8]) -> u64 {
     checksum64(bytes)
 }
 
-/// Digest helper for tests and cache entries.
-pub fn scene_digest_for_test(scene: &CookedScene) -> u64 {
-    scene_digest(
-        &scene.scene_name,
-        &scene.nodes,
-        &scene.scripts,
-        &scene.bodies,
-    )
-}
-
-struct Digest(u64);
-
-impl Digest {
-    fn new() -> Self {
-        Self(0xcbf2_9ce4_8422_2325)
-    }
-
-    fn mix(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.0 ^= u64::from(*byte);
-            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-        self.0 ^= 0xff;
-        self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-
-    fn finish(&self) -> u64 {
-        self.0
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Wire records
 // ---------------------------------------------------------------------------
@@ -1253,9 +1222,9 @@ fn cook_scene(
         ui_records.content_size_fitters,
     );
     let tilemaps = cook_tilemaps(scene_path, index)?;
-    Ok(CookedScene {
+    let mut scene = CookedScene {
         scene_name: scene_name.to_string(),
-        digest: scene_digest(scene_name, &nodes, &scripts, &bodies),
+        digest: 0,
         nodes,
         scripts,
         bodies,
@@ -1281,46 +1250,22 @@ fn cook_scene(
         content_size_fitters,
         tilemaps,
         project_settings,
-    })
+    };
+    scene.digest = scene_digest(&scene);
+    Ok(scene)
 }
 
-fn scene_digest(
-    scene_name: &str,
-    nodes: &[CookedNode],
-    scripts: &[CookedScript],
-    bodies: &[CookedPhysicsBody],
-) -> u64 {
-    let mut hasher = Digest::new();
-    hasher.mix(scene_name.as_bytes());
-    for node in nodes {
-        hasher.mix(&node.id.to_le_bytes());
-        hasher.mix(node.name.as_bytes());
-        for value in node.translation.iter().chain(&node.scale) {
-            hasher.mix(&value.to_le_bytes());
-        }
-        for value in &node.rotation {
-            hasher.mix(&value.to_le_bytes());
-        }
-        hasher.mix(
-            &node
-                .parent
-                .map_or(u64::MAX, std::convert::identity)
-                .to_le_bytes(),
-        );
-    }
-    for script in scripts {
-        hasher.mix(&script.entity.to_le_bytes());
-        hasher.mix(script.guid.as_bytes());
-        for (key, value) in &script.fields {
-            hasher.mix(key.as_bytes());
-            hasher.mix(value.as_bytes());
-        }
-    }
-    for body in bodies {
-        hasher.mix(&body.entity.to_le_bytes());
-        hasher.mix(&body.layer.to_le_bytes());
-    }
-    hasher.finish()
+/// The canonical whole-payload identity: FNV-1a over the deterministic
+/// serde_json serialization of the scene with its own digest field zeroed,
+/// so any change to any serializable cooked field changes the digest and a
+/// digest never hashes itself.
+pub fn scene_digest(scene: &CookedScene) -> u64 {
+    let mut canonical = scene.clone();
+    canonical.digest = 0;
+    let Ok(payload) = serde_json::to_vec(&canonical) else {
+        return 0;
+    };
+    checksum64(&payload)
 }
 
 fn guid_path(index: Option<&GuidIndex>, guid: &str) -> Option<PathBuf> {

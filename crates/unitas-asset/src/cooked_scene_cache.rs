@@ -1,10 +1,13 @@
 //! Content-addressed cache for cooked scene payloads.
 //!
-//! The cache key is the scene payload's own digest: the FNV-1a mix of the
-//! scene name, the baked graph, and every resolved script and body record.
-//! Two payloads with the same digest are interchangeable, so a hit proves
-//! the scene and its resolved dependencies are unchanged; any dependency
-//! change flows into a baked record and changes the digest.
+//! The cache key is the scene payload's canonical whole-payload digest:
+//! `cooked_scene::scene_digest` mixes the scene name and every baked record
+//! (graph, scripts, bodies) into one identity, so two payloads with the same
+//! digest are interchangeable and any dependency change flows into a baked
+//! record and changes the digest. A hit is proven, not assumed: lookups read
+//! the payload bytes, verify the indexed checksum, decode, and require the
+//! decoded payload's digest to equal the requested key before returning a
+//! path or scene. Invalid content is a miss, never a hit.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -17,7 +20,7 @@ use crate::cooked_scene::{CookedScene, CookedSceneError};
 
 const CACHE_FILE_NAME: &str = "cooked-scenes.json";
 const CACHE_FORMAT: &str = "unitas-cooked-scene-cache";
-const CACHE_FORMAT_VERSION: i32 = 1;
+const CACHE_FORMAT_VERSION: i32 = 2;
 const TEMP_SUFFIX: &str = ".tmp";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,12 +86,14 @@ impl CookedSceneCache {
         self.entries.is_empty()
     }
 
-    /// The cached entry for a digest, if the payload file is still present
-    /// and byte-identical to what the cache recorded.
+    /// The cached entry for a digest, if the payload file is still present,
+    /// byte-identical to what the cache recorded, decodes cleanly, and its
+    /// content digest equals the scene's digest. Any failure is a miss.
     pub fn payload_path(&self, scene: &CookedScene) -> Option<PathBuf> {
         self.entries.get(&scene.digest)?;
         let path = self.payload_file_path(scene.digest);
-        fs::metadata(&path).ok()?;
+        let bytes = fs::read(&path).ok()?;
+        self.verify_payload(&bytes, scene.digest).ok()?;
         Some(path)
     }
 
@@ -120,24 +125,42 @@ impl CookedSceneCache {
 
     /// Read back a payload the cache names, validating it before use.
     pub fn load_payload(&self, digest: u64) -> Result<CookedScene, CookedSceneError> {
-        let Some(entry) = self.entries.get(&digest) else {
-            return Err(CookedSceneError::Payload {
-                section: "cache",
-                reason: format!("digest {digest:#x} is not cached"),
-            });
-        };
         let path = self.payload_file_path(digest);
         let bytes = fs::read(&path).map_err(|error| CookedSceneError::Io {
             path,
             reason: error.to_string(),
         })?;
-        if hex_checksum(&bytes) != entry.payload_sha {
+        self.verify_payload(&bytes, digest)
+    }
+
+    /// Fail closed on cached content: the bytes must carry the indexed
+    /// checksum, decode, and their digest must equal the requested key —
+    /// a legacy partial-key index can never masquerade as a hit.
+    fn verify_payload(&self, bytes: &[u8], digest: u64) -> Result<CookedScene, CookedSceneError> {
+        let entry = self
+            .entries
+            .get(&digest)
+            .ok_or_else(|| CookedSceneError::Payload {
+                section: "cache",
+                reason: format!("digest {digest:#x} is not cached"),
+            })?;
+        if hex_checksum(bytes) != entry.payload_sha {
             return Err(CookedSceneError::ChecksumMismatch {
                 expected: digest,
                 actual: 0,
             });
         }
-        CookedScene::decode(&bytes)
+        let scene = CookedScene::decode(bytes)?;
+        if scene.digest != digest {
+            return Err(CookedSceneError::Payload {
+                section: "cache",
+                reason: format!(
+                    "payload identity mismatch: index key {digest:#x} but payload digests to {:#x}",
+                    scene.digest
+                ),
+            });
+        }
+        Ok(scene)
     }
 
     pub fn save(&self) -> Result<(), CookedSceneCacheError> {
@@ -255,7 +278,7 @@ mod tests {
             scale: [1.0; 3],
             parent: None,
         });
-        scene.digest = crate::cooked_scene::scene_digest_for_test(&scene);
+        scene.digest = crate::cooked_scene::scene_digest(&scene);
         let stored = cache.store(&scene)?;
         cache.save()?;
         assert_eq!(cache.len(), 1);
@@ -277,10 +300,141 @@ mod tests {
             scale: [1.0; 3],
             parent: Some(1),
         });
-        changed.digest = crate::cooked_scene::scene_digest_for_test(&changed);
+        changed.digest = crate::cooked_scene::scene_digest(&changed);
         assert_ne!(changed.digest, scene.digest);
         let miss = reloaded.load_payload(changed.digest);
         assert!(miss.is_err());
+
+        let _ = fs::remove_dir_all(&directory);
+        Ok(())
+    }
+
+    fn cache_dir(tag: &str) -> PathBuf {
+        let directory = std::env::temp_dir().join(format!(
+            "unitas_cooked_scene_cache_{tag}_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&directory);
+        directory
+    }
+
+    fn scene_with_root(name: &str) -> CookedScene {
+        let mut scene = empty_scene(name);
+        scene.nodes.push(crate::cooked_scene::CookedNode {
+            id: 1,
+            name: "Root".to_string(),
+            translation: [0.0; 3],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0; 3],
+            parent: None,
+        });
+        scene
+    }
+
+    #[test]
+    fn tampered_and_deleted_payloads_are_misses() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = cache_dir("tamper");
+        let mut cache = CookedSceneCache::open(&directory);
+        let mut scene = scene_with_root("Alpha");
+        scene.digest = crate::cooked_scene::scene_digest(&scene);
+        let path = cache.store(&scene)?;
+        cache.save()?;
+
+        // Corrupted bytes behind a live entry: a miss, never a hit.
+        let mut bytes = fs::read(&path)?;
+        bytes[0] ^= 0xff;
+        fs::write(&path, &bytes)?;
+        assert_eq!(cache.payload_path(&scene), None);
+        assert!(cache.load_payload(scene.digest).is_err());
+
+        // Deleted payload file: also a miss.
+        fs::remove_file(&path)?;
+        assert_eq!(cache.payload_path(&scene), None);
+        assert!(cache.load_payload(scene.digest).is_err());
+
+        let _ = fs::remove_dir_all(&directory);
+        Ok(())
+    }
+
+    #[test]
+    fn garbage_payload_bytes_are_a_miss() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = cache_dir("garbage");
+        let mut cache = CookedSceneCache::open(&directory);
+        let mut scene = scene_with_root("Alpha");
+        scene.digest = crate::cooked_scene::scene_digest(&scene);
+        let path = cache.store(&scene)?;
+        fs::write(&path, b"not a cooked scene payload at all")?;
+
+        assert_eq!(cache.payload_path(&scene), None);
+        assert!(cache.load_payload(scene.digest).is_err());
+
+        let _ = fs::remove_dir_all(&directory);
+        Ok(())
+    }
+
+    #[test]
+    fn index_key_must_match_decoded_payload_digest() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = cache_dir("identity");
+        let mut cache = CookedSceneCache::open(&directory);
+
+        let mut alpha = scene_with_root("Alpha");
+        alpha.digest = crate::cooked_scene::scene_digest(&alpha);
+        let payload = alpha.encode()?;
+
+        // Hand-crafted partial-key index: Alpha's bytes filed under a key
+        // no payload content matches, exactly what a stale legacy index does.
+        let beta_digest = crate::cooked_scene::scene_digest(&empty_scene("Beta"));
+        let planted = cache.payload_file_path(beta_digest);
+        write_atomic(&planted, &payload)?;
+        cache.entries.insert(
+            beta_digest,
+            CookedSceneCacheEntry {
+                digest: beta_digest,
+                scene_name: "Beta".to_string(),
+                payload_sha: hex_checksum(&payload),
+                record_count: alpha.nodes.len(),
+            },
+        );
+
+        let mut beta = empty_scene("Beta");
+        beta.digest = beta_digest;
+        assert_eq!(cache.payload_path(&beta), None);
+        let Err(error) = cache.load_payload(beta_digest) else {
+            return Err("a foreign key must not load".into());
+        };
+        let message = error.to_string();
+        assert!(
+            message.contains("mismatch")
+                && message.contains(&format!("{beta_digest:#x}"))
+                && message.contains(&format!("{:#x}", alpha.digest)),
+            "diagnostic must name both digests: {message}"
+        );
+
+        let _ = fs::remove_dir_all(&directory);
+        Ok(())
+    }
+
+    #[test]
+    fn v1_index_files_open_empty_and_rebuild() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = cache_dir("legacy");
+        fs::create_dir_all(&directory)?;
+        let v1 = CookedSceneCacheFile {
+            format: CACHE_FORMAT.to_string(),
+            format_version: 1,
+            entries: BTreeMap::from([(
+                42u64,
+                CookedSceneCacheEntry {
+                    digest: 42,
+                    scene_name: "Legacy".to_string(),
+                    payload_sha: "0000000000000000".to_string(),
+                    record_count: 0,
+                },
+            )]),
+        };
+        fs::write(directory.join(CACHE_FILE_NAME), serde_json::to_vec(&v1)?)?;
+
+        let cache = CookedSceneCache::open(&directory);
+        assert!(cache.is_empty());
 
         let _ = fs::remove_dir_all(&directory);
         Ok(())
