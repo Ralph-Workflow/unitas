@@ -155,25 +155,20 @@ namespace UnityEngine.Rendering
 
         public override void OnDisable()
         {
-            System.Console.WriteLine("SGDIAG OnDisable id=" + GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) + " owner=" + (OwnerOrNull != null ? OwnerOrNull!.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) : "null"));
             base.OnDisable();
             Push();
         }
 
         public override void OnDestroy()
         {
-            // Destruction marks the owner destroyed before this runs, and Unity's
-            // null comparison reports a destroyed object as null, so the owner is
-            // tested by reference to keep its entity id reachable for the clear.
+            // Destruction marks the owner destroyed before this runs, so the
+            // owner reference is still there but compares as null: read the
+            // entity through a real null check, and clear the native group
+            // before the script message dispatch.
             GameObject? owner = OwnerOrNull;
             ISortingGroupProvider? provider = Provider;
-            ulong entity = 0UL;
-            if (!ReferenceEquals(owner, null) && provider != null)
-            {
-                entity = owner!.NativeEntityId;
-            }
-
-            if (entity != 0UL)
+            ulong entity = owner is not null && provider != null ? owner.NativeEntityId : 0;
+            if (entity != 0)
             {
                 provider?.TryClearSortingGroup(entity);
             }

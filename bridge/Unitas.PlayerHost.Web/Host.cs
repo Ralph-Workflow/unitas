@@ -81,7 +81,9 @@ namespace Unitas.PlayerHost.Web
             }
 
             Marshal.Copy(sceneBytes, 0, buffer, sceneBytes.Length);
-            int loadResult = RuntimeInterop.unitas_runtime_load_scene(runtime, buffer, (ulong)sceneBytes.Length);
+            // The scene arrives over HTTP, not from a filesystem: load it from
+            // memory rather than treating the bytes as a path.
+            int loadResult = RuntimeInterop.unitas_runtime_load_scene_bytes(runtime, buffer, (ulong)sceneBytes.Length);
             if (loadResult != 0)
             {
                 Console.Error.WriteLine("The browser player could not load the scene: " + ErrorMessage(runtime));

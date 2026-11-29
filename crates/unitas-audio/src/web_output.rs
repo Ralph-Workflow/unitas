@@ -126,6 +126,10 @@ impl WebAudioOutput {
             Arc::clone(&handoff.ring),
             frames,
         )));
+        // Emscripten unwinds panics, so wasm-bindgen demands unwind safety; the
+        // audio state machine never observes a poisoned borrow, so the captured
+        // Rc/RefCell state is unwound safely by construction.
+        let state = std::panic::AssertUnwindSafe(state);
         let callback = Closure::wrap(Box::new(move |event: AudioProcessingEvent| {
             let Ok(mut state) = state.try_borrow_mut() else {
                 return;
@@ -189,6 +193,7 @@ fn register_gesture_resume(context: &AudioContext) {
     };
     for name in GESTURE_EVENTS {
         let context = context.clone();
+        let context = std::panic::AssertUnwindSafe(context);
         let callback = Closure::wrap(Box::new(move |_event: Event| {
             resume_context(&context);
         }) as Box<dyn FnMut(Event)>);

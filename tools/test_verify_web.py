@@ -5,6 +5,7 @@ import io
 import json
 import urllib.request
 from typing import TYPE_CHECKING
+from unittest import mock
 
 from tools import verify_web
 
@@ -230,6 +231,21 @@ def test_the_packaged_app_needs_the_managed_host_payload_next_to_the_index(
     assert verify_web.WEB_LOADER_JS in reason
 
 
+def test_a_packaged_root_that_fails_the_contract_reports_no_root_and_a_publish_duration(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "app"
+    root.mkdir()
+    (root / verify_web.WEB_INDEX_HTML).write_text("<html></html>", encoding="utf-8")
+    with (
+        mock.patch.object(verify_web, "APP_DIR", root),
+        mock.patch.object(verify_web, "run_step", return_value=(0, "")),
+    ):
+        packaged_root, publish_seconds = verify_web.prepare_packaged_app(1.0)
+    assert packaged_root is None
+    assert publish_seconds >= 0.0
+
+
 def test_the_fixture_server_serves_the_app_and_records_requests(tmp_path: Path) -> None:
     (tmp_path / verify_web.WEB_INDEX_HTML).write_text("<html>ok</html>", encoding="utf-8")
     server, port, request_log = verify_web.start_server(tmp_path)
@@ -394,8 +410,9 @@ def test_first_frame_milliseconds_exclude_screenshot_and_teardown_time() -> None
     verdict["driver_duration_seconds"] = LATE_DRIVER_DURATION_SECONDS
     report = verify_web.build_report(verdict, "u", [])
     assert report["boot_milliseconds"] == FIRST_FRAME_MILLISECONDS
-    duration_ms = verify_web.as_float(report["duration_seconds"], 0.0) * 1000.0
-    assert report["boot_milliseconds"] < duration_ms
+    boot_milliseconds = verify_web.as_float(report["boot_milliseconds"], 0.0)
+    duration_milliseconds = verify_web.as_float(report["duration_seconds"], 0.0) * 1000.0
+    assert boot_milliseconds < duration_milliseconds
     assert report["duration_seconds"] == LATE_DRIVER_DURATION_SECONDS
 
 

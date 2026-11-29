@@ -17,6 +17,7 @@ namespace Unitas.Bridge.Tests
             TestMissingQueryProviderReturnsFalse();
             TestQueryRecordDecode();
             TestNativeSphereCast();
+            TestNativeSceneBytesLoad();
             TestTriggerInteractionForwardsIncludeTriggers();
             TestQueriesHitTriggersGlobalToggle();
             TestBridgeHostLinecastSegment();
@@ -24,6 +25,38 @@ namespace Unitas.Bridge.Tests
             TestBridgeHostCapsuleColliderSceneRaycast();
             TestRigidbodyAddForceRouting();
             TestRigidbodyAddForceNoOps();
+        }
+
+        private static void TestNativeSceneBytesLoad()
+        {
+            string scenePath = ApplicationTests.ResolveFixture("crates/unitas-runtime/tests/fixtures/scene_with_script.unity");
+            Check.That("Memory scene fixture exists", File.Exists(scenePath));
+
+            ulong runtime = RuntimeInterop.unitas_runtime_new();
+            Check.That("Memory-load runtime handle is created", runtime != 0);
+            if (runtime == 0)
+            {
+                return;
+            }
+
+            try
+            {
+                byte[] sceneBytes = File.ReadAllBytes(scenePath);
+                IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(runtime, (ulong)sceneBytes.Length);
+                Check.That("Memory-load scene buffer is allocated", buffer != IntPtr.Zero);
+                if (buffer == IntPtr.Zero)
+                {
+                    return;
+                }
+                Marshal.Copy(sceneBytes, 0, buffer, sceneBytes.Length);
+                int loadResult = RuntimeInterop.unitas_runtime_load_scene_bytes(runtime, buffer, (ulong)sceneBytes.Length);
+                Check.Equal("Memory scene load succeeds", 0, loadResult);
+                Check.That("Memory scene load reports a scene", RuntimeInterop.unitas_runtime_scene_count(runtime) > 0);
+            }
+            finally
+            {
+                RuntimeInterop.unitas_runtime_destroy(runtime);
+            }
         }
 
         private static void TestTriggerInteractionForwardsIncludeTriggers()

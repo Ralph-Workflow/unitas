@@ -22,6 +22,11 @@ wgpu = "30"
 # Browser rendering is a declared non-goal; the emscripten staticlib links wgpu's
 # noop backend so the wasm module carries no GL/EGL surface dependencies.
 wgpu = { version = "30", default-features = false, features = ["std", "noop", "wgsl"] }
+# The emscripten staticlib runs where rayon's global thread pool cannot spawn
+# OS threads, and cosmic-text's default `std` feature forces one even for an
+# empty font list; the non-std build keeps swash shaping and iterates fonts
+# single-threaded.
+cosmic-text = { version = "0.12", default-features = false, features = ["swash"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2.130"

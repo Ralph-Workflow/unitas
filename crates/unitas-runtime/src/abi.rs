@@ -332,6 +332,26 @@ pub extern "C" fn unitas_runtime_load_scene(handle: u64, address:  usize, length
 }
 
 ffi_export! {
+pub extern "C" fn unitas_runtime_load_scene_bytes(handle: u64, address: usize, length: u64) -> i32 {
+    let len = match usize::try_from(length) {
+        Ok(l) => l,
+        Err(_) => return -2,
+    };
+    // The caller passes the scene text itself, not a path: hosts without a
+    // filesystem (the managed browser player) hand over downloaded bytes.
+    let bytes = match read_scene_bytes(handle, address, len) {
+        Ok(bytes) => bytes,
+        Err(code) => return code,
+    };
+    run_scene_operation(handle, |runtime, hook| {
+        runtime
+            .load_scene_bytes_with_hook(&bytes, LoadSceneMode::Single, hook)
+            .map(|_| ())
+    })
+}
+}
+
+ffi_export! {
 pub extern "C" fn unitas_runtime_load_scene_mode(
     handle: u64,
     address:  usize,
@@ -1280,6 +1300,23 @@ fn take_from_registry(handle: u64) -> Option<RuntimeState> {
 
 fn read_path_argument(handle: u64, address: usize, length: usize) -> Result<String, i32> {
     match with_runtime_state(handle, |state| read_path_buffer(state, address, length)) {
+        Ok(result) => result,
+        Err(code) => Err(code),
+    }
+}
+
+fn read_scene_bytes(handle: u64, address: usize, length: usize) -> Result<Vec<u8>, i32> {
+    match with_runtime_state(handle, |state| {
+        if address == 0 || address != state.path_buffer.as_ptr() as usize {
+            state.set_error("buffer address mismatch");
+            return Err(-2);
+        }
+        if length > state.path_buffer.len() {
+            state.set_error("buffer length exceeds capacity");
+            return Err(-2);
+        }
+        Ok(state.path_buffer[..length].to_vec())
+    }) {
         Ok(result) => result,
         Err(code) => Err(code),
     }

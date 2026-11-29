@@ -6,10 +6,11 @@ use unitas_core::EntityId;
 use unitas_runtime::{
     Callbacks, LoadSceneMode, Runtime, RuntimeError, test_write_path_buffer,
     unitas_runtime_bind_destroy_channel, unitas_runtime_body_position, unitas_runtime_destroy,
-    unitas_runtime_error_message, unitas_runtime_load_scene, unitas_runtime_mark_destroyed,
-    unitas_runtime_new, unitas_runtime_object_attach_script, unitas_runtime_object_create,
-    unitas_runtime_object_create_body, unitas_runtime_object_set_transform,
-    unitas_runtime_path_buffer, unitas_runtime_set_callbacks, unitas_runtime_tick,
+    unitas_runtime_error_message, unitas_runtime_load_scene, unitas_runtime_load_scene_bytes,
+    unitas_runtime_mark_destroyed, unitas_runtime_new, unitas_runtime_object_attach_script,
+    unitas_runtime_object_create, unitas_runtime_object_create_body,
+    unitas_runtime_object_set_transform, unitas_runtime_path_buffer, unitas_runtime_set_callbacks,
+    unitas_runtime_tick,
 };
 
 const TRIGGER_FIXTURE: &str = "tests/fixtures/scene_physics_collision_no_script.unity";
@@ -558,5 +559,22 @@ fn runtime_object_explicit_id_clash_returns_duplicate_entity_id_error() -> Resul
         matches!(clash, Err(RuntimeError::DuplicateEntityId(id)) if id == first),
         "expected DuplicateEntityId({first:?}), got {clash:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn runtime_object_load_scene_bytes_parses_scene_text_without_a_file_path()
+-> Result<(), Box<dyn Error>> {
+    let handle = unitas_runtime_new();
+    assert_ne!(handle, 0);
+
+    let scene_text = std::fs::read_to_string(SCRIPT_FIXTURE)?;
+    let (addr, len) = write_text_to_path_buffer(handle, &scene_text)?;
+    assert_eq!(
+        unitas_runtime_load_scene_bytes(handle, addr as usize, len),
+        0,
+        "memory scene load must parse the scene text"
+    );
+    assert_eq!(unitas_runtime_tick(handle, 0.02), 0);
     Ok(())
 }

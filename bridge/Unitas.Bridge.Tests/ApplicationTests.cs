@@ -428,7 +428,7 @@ namespace Unitas.Bridge.Tests
             return string.Join(", ", trace);
         }
 
-        private static string ResolveFixture(string relativePath)
+        internal static string ResolveFixture(string relativePath)
         {
             return File.Exists(relativePath)
                 ? Path.GetFullPath(relativePath)

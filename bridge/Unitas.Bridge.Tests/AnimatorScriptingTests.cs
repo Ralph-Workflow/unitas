@@ -163,11 +163,15 @@ namespace Unitas.Bridge.Tests
                 {
                     GameObject go = new GameObject("ScriptEventActor");
                     Animator animator = go.AddComponent<Animator>();
-                    animator.runtimeAnimatorController = BuildTwoStateController();
+                    animator.runtimeAnimatorController = BuildTriggeredTwoStateController();
                     go.AddComponent<AnimatorRecordingScript>();
 
+                    // The first tick only runs Awake/OnEnable/Start, so the
+                    // animator is evaluated from the second tick on.
+                    host.Tick(0.0);
                     animator.SetTrigger("Go");
-                    host.Tick(0.1);
+                    host.Tick(0.6);
+                    host.Tick(0.2);
 
                     Check.That("OnStateEnter reached the script through the glue adapter", log.Contains("enter:Run:0"));
                     Check.That("OnStateUpdate reached the script through the glue adapter", log.Exists(entry => entry.StartsWith("update:Run", StringComparison.Ordinal)));
@@ -193,6 +197,11 @@ namespace Unitas.Bridge.Tests
             private new void OnStateUpdate(Animator animator, AnimatorStateInfo stateInfo, int layerIndex)
             {
                 Log?.Add("update:" + stateInfo.name + ":" + layerIndex);
+            }
+
+            private new void OnStateExit(Animator animator, AnimatorStateInfo stateInfo, int layerIndex)
+            {
+                Log?.Add("exit:" + stateInfo.name + ":" + layerIndex);
             }
 
             private new void OnStateMachineEnter(string machineName, int layerIndex)
@@ -369,6 +378,19 @@ namespace Unitas.Bridge.Tests
 
                 host.Shutdown();
             }
+        }
+
+        /// <summary>
+        /// The two-state locomotion controller with the trigger that moves it
+        /// from Idle to Run, so a trigger set on the animator reaches the
+        /// state machine.
+        /// </summary>
+        private static AnimatorController BuildTriggeredTwoStateController()
+        {
+            AnimatorController controller = BuildTwoStateController();
+            controller.AddTriggerParameter("Go");
+            controller.AddTransition("Idle", "Run", 0.5f, false, 0f, new AnimatorCondition("Go", AnimatorConditionMode.If));
+            return controller;
         }
 
         private static AnimatorController BuildTwoStateController()

@@ -196,6 +196,9 @@ namespace Unitas.Bridge
         public static extern int unitas_runtime_load_scene(ulong runtime, IntPtr address, ulong length);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_load_scene_bytes(ulong runtime, IntPtr address, ulong length);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_set_callbacks(
             ulong runtime,
             CreateScriptCallback createScript,
