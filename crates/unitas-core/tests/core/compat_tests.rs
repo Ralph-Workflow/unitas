@@ -1438,6 +1438,31 @@ fn cmp_002_ren_005_records_grid_and_tilemap_as_demonstrated_and_narrows_the_rema
         );
     }
 
+    let sorting_group = parts.iter().find(|part| {
+        part.behavior
+            .contains("A SortingGroup sorts the renderers on its own GameObject")
+    });
+    assert!(
+        sorting_group.is_some(),
+        "CMP-002: REN-005 must record the SortingGroup part"
+    );
+    if let Some(part) = sorting_group {
+        assert!(
+            part.missing.is_none(),
+            "CMP-002: the demonstrated SortingGroup part must not name a gap"
+        );
+        for expected in [
+            "crates/unitas-runtime/tests/runtime_sorting_group_tests.rs::sorting_group_overrides_the_sorting_of_the_sprites_under_it",
+            "crates/unitas-runtime/tests/runtime_sorting_group_tests.rs::nested_sorting_groups_resolve_to_the_nearest_ancestor_group",
+            "crates/unitas-runtime/tests/runtime_sorting_group_tests.rs::changing_the_sorting_group_resorts_the_captured_frame",
+        ] {
+            assert!(
+                part.evidence.contains(&expected),
+                "CMP-002: the SortingGroup part must cite '{expected}'"
+            );
+        }
+    }
+
     let remaining = parts.iter().find(|part| {
         part.missing
             .map(|gap| gap.contains("SpriteAtlas"))
@@ -1455,7 +1480,6 @@ fn cmp_002_ren_005_records_grid_and_tilemap_as_demonstrated_and_narrows_the_rema
         let gap = part.missing.unwrap_or_default();
         for expected in [
             "SpriteAtlas packing and runtime atlas binding",
-            "SortingGroup",
             "SpriteMask",
             "ShadowCaster2D",
             "PixelPerfectCamera",
@@ -1473,6 +1497,10 @@ fn cmp_002_ren_005_records_grid_and_tilemap_as_demonstrated_and_narrows_the_rema
         assert!(
             !gap.contains("Light2D"),
             "CMP-002: the remaining 2D gap must not claim Light2D, which REN-005 already records as demonstrated: {gap}"
+        );
+        assert!(
+            !gap.contains("SortingGroup"),
+            "CMP-002: the remaining 2D gap must not claim SortingGroup, which REN-005 already records as demonstrated: {gap}"
         );
     }
 }

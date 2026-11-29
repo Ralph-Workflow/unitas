@@ -40,6 +40,7 @@ namespace Unitas.Editor.Tests
                 ("PlayRuntimeDisposalTests", PlayAndCaptureTests.RuntimeDisposalStopsThePlayWorker),
                 ("RegistryTests", RegistryTests.Run),
                 ("ControlToolSeamTests", ControlToolSeamTests.ControlToolsReachTheRunningSessionThroughTheEditorHost),
+                ("ControlToolArgumentTests", ControlToolSeamTests.NumberArrayArgumentsAreValidated),
                 ("NavigationToolsTests", NavigationToolsTests.Run),
                 ("TerrainToolsTests", TerrainToolsTests.Run),
                 ("ParticleToolsTests", ParticleToolsTests.Run),

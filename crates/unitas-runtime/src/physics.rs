@@ -692,6 +692,11 @@ impl PhysicsRuntimeWorld {
         self.set_effector_2d(collider, Effector2D::Buoyancy(effector))
     }
 
+    /// The entity of every registered 2D body, in registration order.
+    pub fn registered_bodies_2d(&self) -> Vec<EntityId> {
+        self.bodies_2d.keys().copied().collect()
+    }
+
     pub fn inspect_body_2d(&self, id: BodyId2D) -> Option<BodySnapshot2D> {
         let body = self.world_2d.body(id)?;
         Some(BodySnapshot2D {

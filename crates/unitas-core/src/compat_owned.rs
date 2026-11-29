@@ -2127,11 +2127,24 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 missing: None,
             },
             OwnedCapabilityPart {
-                behavior: "SpriteAtlas packing and runtime atlas binding, SortingGroup, SpriteMask, freeform/sprite 2D lights and ShadowCaster2D, PixelPerfectCamera, and 2D SpriteSkin deformation are rendered",
+                behavior: "A SortingGroup sorts the renderers on its own GameObject and its descendants as one unit at the group's sorting layer and order, nested groups resolve to the nearest ancestor group, and changing, disabling, clearing, or reparenting the group re-sorts the renderers from the next frame",
+                location: "crates/unitas-runtime/src/runtime_render.rs",
+                evidence: &[
+                    "crates/unitas-runtime/tests/runtime_sorting_group_tests.rs::sorting_group_overrides_the_sorting_of_the_sprites_under_it",
+                    "crates/unitas-runtime/tests/runtime_sorting_group_tests.rs::nested_sorting_groups_resolve_to_the_nearest_ancestor_group",
+                    "crates/unitas-runtime/tests/runtime_sorting_group_tests.rs::clearing_or_disabling_a_sorting_group_restores_the_sprite_sorting",
+                    "crates/unitas-runtime/tests/runtime_sorting_group_tests.rs::reparenting_under_a_sorting_group_resorts_the_sprite",
+                    "crates/unitas-runtime/tests/runtime_sorting_group_tests.rs::changing_the_sorting_group_resorts_the_captured_frame",
+                    "crates/unitas-runtime/tests/runtime_sorting_group_tests.rs::sorting_group_ffi_sets_reads_and_clears_the_group_state",
+                ],
+                missing: None,
+            },
+            OwnedCapabilityPart {
+                behavior: "SpriteAtlas packing and runtime atlas binding, SpriteMask, freeform/sprite 2D lights and ShadowCaster2D, PixelPerfectCamera, and 2D SpriteSkin deformation are rendered",
                 location: "crates/unitas-render/src/ui_pass.rs",
                 evidence: &[],
                 missing: Some(
-                    "SpriteAtlas packing and runtime atlas binding, SortingGroup and SpriteMask, freeform/sprite 2D lights and ShadowCaster2D, PixelPerfectCamera, and 2D SpriteSkin deformation are not implemented",
+                    "SpriteAtlas packing and runtime atlas binding, SpriteMask, freeform/sprite 2D lights and ShadowCaster2D, PixelPerfectCamera, and 2D SpriteSkin deformation are not implemented",
                 ),
             },
             OwnedCapabilityPart {

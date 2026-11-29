@@ -184,6 +184,13 @@ pub struct RenderSprite {
     pub(crate) slices: RefCell<Option<SpriteSlices>>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RenderSortingGroup {
+    pub(crate) sorting_layer: i32,
+    pub(crate) sorting_order: i32,
+    pub(crate) enabled: bool,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct SpriteSlices {
     source: Arc<Image>,
@@ -212,6 +219,7 @@ pub struct RenderWorld {
     pub(crate) tilemaps: HashMap<u64, RenderTilemap>,
     ambient: [f32; 3],
     pub(crate) sprites: Vec<RenderSprite>,
+    sorting_groups: HashMap<EntityId, RenderSortingGroup>,
     pub(crate) sprite_asset_paths: HashMap<String, PathBuf>,
     sprite_texture_cache: HashMap<PathBuf, Arc<Image>>,
     camera_defaults: HashMap<EntityId, RenderCameraParams>,
@@ -238,6 +246,7 @@ impl Default for RenderWorld {
             tilemaps: HashMap::new(),
             ambient: [0.0; 3],
             sprites: Vec::new(),
+            sorting_groups: HashMap::new(),
             sprite_asset_paths: HashMap::new(),
             sprite_texture_cache: HashMap::new(),
             camera_defaults: HashMap::new(),
@@ -1168,6 +1177,11 @@ impl Runtime {
         if !adjusted.enabled {
             return sprites;
         }
+        (adjusted.sorting_layer, adjusted.sorting_order) = self.effective_sprite_sorting(
+            adjusted.entity,
+            adjusted.sorting_layer,
+            adjusted.sorting_order,
+        );
         let Some(texture) = self.effective_sprite_texture(&adjusted) else {
             return sprites;
         };
@@ -1407,6 +1421,69 @@ impl Runtime {
         self.render.sprites[index].enabled = enabled;
         self.render.bump_sprite_generation();
         true
+    }
+
+    pub fn runtime_sorting_group_state(&self, entity: EntityId) -> Option<[f32; 3]> {
+        let group = self.render.sorting_groups.get(&entity)?;
+        Some([
+            group.sorting_layer as f32,
+            group.sorting_order as f32,
+            f32::from(u8::from(group.enabled)),
+        ])
+    }
+
+    /// Sets the sorting group on the entity. Renderers on the entity and its
+    /// descendants draw at the group's layer and order from the next frame.
+    pub fn set_runtime_sorting_group(
+        &mut self,
+        entity: EntityId,
+        sorting_layer: i32,
+        sorting_order: i32,
+        enabled: bool,
+    ) -> bool {
+        if entity.as_u64() == 0 {
+            return false;
+        }
+        self.render.sorting_groups.insert(
+            entity,
+            RenderSortingGroup {
+                sorting_layer,
+                sorting_order,
+                enabled,
+            },
+        );
+        self.render.bump_sprite_generation();
+        true
+    }
+
+    pub fn clear_runtime_sorting_group(&mut self, entity: EntityId) -> bool {
+        if entity.as_u64() == 0 {
+            return false;
+        }
+        let removed = self.render.sorting_groups.remove(&entity).is_some();
+        if removed {
+            self.render.bump_sprite_generation();
+        }
+        removed
+    }
+
+    /// The sorting key a sprite draws with: the nearest enabled sorting group
+    /// on the sprite's own entity or an ancestor overrides the sprite's own
+    /// layer and order.
+    fn effective_sprite_sorting(&self, entity: EntityId, layer: i32, order: i32) -> (i32, i32) {
+        if self.render.sorting_groups.is_empty() {
+            return (layer, order);
+        }
+        let mut current = Some(entity);
+        while let Some(id) = current {
+            if let Some(group) = self.render.sorting_groups.get(&id)
+                && group.enabled
+            {
+                return (group.sorting_layer, group.sorting_order);
+            }
+            current = self.scenes.iter().find_map(|scene| scene.graph.parent(id));
+        }
+        (layer, order)
     }
 
     pub fn set_runtime_sprite_draw_mode(&mut self, entity: EntityId, mode: SpriteDrawMode) -> bool {

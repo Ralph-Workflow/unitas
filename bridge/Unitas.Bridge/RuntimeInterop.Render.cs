@@ -86,6 +86,113 @@ namespace Unitas.Bridge
         [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_light2d_get_state", CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_render_light2d_get_state(ulong handle, ulong light, IntPtr blob);
 
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_sorting_group_set", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_sorting_group_set(ulong handle, ulong entity, int sortingLayer, int sortingOrder, byte enabled);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_sorting_group_clear", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_sorting_group_clear(ulong handle, ulong entity);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_sorting_group_get_state", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_sorting_group_get_state(ulong handle, ulong entity, IntPtr blob);
+
+        private static readonly RuntimeSortingGroupHost SortingGroupHostInstance = CreateSortingGroupHost();
+
+        /// <summary>The sorting-group host the managed factory resolves, null before the bridge initialized it.</summary>
+        internal static UnityEngine.Rendering.ISortingGroupProvider? SortingGroupHost =>
+            SortingGroupHostInstance.HasActiveRuntime ? SortingGroupHostInstance : null;
+
+        private static RuntimeSortingGroupHost CreateSortingGroupHost()
+        {
+            RuntimeSortingGroupHost host = new RuntimeSortingGroupHost();
+            UnityEngine.Rendering.SortingGroup.RegisterDefaultProviderFactory(
+                () => host.HasActiveRuntime ? host : null);
+            return host;
+        }
+
+        public static void AttachSortingGroupHost(ulong runtime)
+        {
+            SortingGroupHostInstance.Attach(runtime);
+        }
+
+        public static void DetachSortingGroupHost(ulong runtime)
+        {
+            SortingGroupHostInstance.Detach(runtime);
+        }
+
+        public static ulong ActiveSortingGroupRuntime => SortingGroupHostInstance.CurrentRuntime;
+
+        private sealed class RuntimeSortingGroupHost : UnityEngine.Rendering.ISortingGroupProvider
+        {
+            private ulong _liveRuntime;
+
+            private ulong EffectiveRuntime => _liveRuntime != 0UL ? _liveRuntime : PlayerLoopRuntime;
+
+            internal ulong CurrentRuntime => EffectiveRuntime;
+
+            internal bool HasActiveRuntime => EffectiveRuntime != 0UL;
+
+            public void Attach(ulong runtime)
+            {
+                _liveRuntime = runtime;
+            }
+
+            public void Detach(ulong runtime)
+            {
+                if (_liveRuntime == runtime)
+                {
+                    _liveRuntime = 0UL;
+                }
+            }
+
+            public bool TrySetSortingGroup(ulong entity, int sortingLayerId, int sortingOrder, bool enabled)
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL || entity == 0UL)
+                {
+                    return false;
+                }
+
+                return unitas_runtime_sorting_group_set(runtime, entity, sortingLayerId, sortingOrder, enabled ? (byte)1 : (byte)0) == 0;
+            }
+
+            public bool TryClearSortingGroup(ulong entity)
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL || entity == 0UL)
+                {
+                    return false;
+                }
+
+                return unitas_runtime_sorting_group_clear(runtime, entity) == 0;
+            }
+
+            public bool TryGetSortingGroupState(ulong entity, out UnityEngine.Rendering.SortingGroupState state)
+            {
+                state = new UnityEngine.Rendering.SortingGroupState(0, 0, false);
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL || entity == 0UL)
+                {
+                    return false;
+                }
+
+                IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(runtime, 12);
+                if (buffer == IntPtr.Zero)
+                {
+                    return false;
+                }
+
+                if (unitas_runtime_sorting_group_get_state(runtime, entity, buffer) != 0)
+                {
+                    return false;
+                }
+
+                float[] values = new float[3];
+                System.Runtime.InteropServices.Marshal.Copy(buffer, values, 0, 3);
+                state = new UnityEngine.Rendering.SortingGroupState((int)values[0], (int)values[1], values[2] != 0.0f);
+                return true;
+            }
+        }
+
         private static readonly RuntimeLight2DHost Light2DHostInstance = CreateLight2DHost();
 
         private static RuntimeLight2DHost CreateLight2DHost()

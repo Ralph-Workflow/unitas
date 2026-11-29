@@ -1575,6 +1575,11 @@ impl World {
         self.bodies.len()
     }
 
+    /// The entities of every body in the world, in insertion order.
+    pub fn body_entities(&self) -> impl Iterator<Item = EntityId> + '_ {
+        self.bodies.iter().map(|body| body.entity)
+    }
+
     pub fn remove_body(&mut self, entity: EntityId) -> bool {
         let Some(index) = self.indices.remove(&entity) else {
             return false;

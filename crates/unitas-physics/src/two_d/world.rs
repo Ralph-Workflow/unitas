@@ -521,6 +521,11 @@ impl World2D {
         self.bodies.get(&id)
     }
 
+    /// The ids of every body in the world, in id order.
+    pub fn body_ids(&self) -> impl Iterator<Item = BodyId2D> + '_ {
+        self.bodies.keys().copied()
+    }
+
     pub fn body_mut(&mut self, id: BodyId2D) -> Option<&mut Rigidbody2D> {
         self.bodies.get_mut(&id)
     }

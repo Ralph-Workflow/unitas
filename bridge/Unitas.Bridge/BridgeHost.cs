@@ -208,6 +208,10 @@ namespace Unitas.Bridge
             TrailRenderer.Provider = _trailProvider;
             ParticleSystem.Provider = _particleSystemProvider;
             SpriteRenderer.Provider = _spriteProvider;
+            UnityEngine.Rendering.SortingGroup.RegisterDefaultProviderFactory(
+                () => RuntimeInterop.ActiveSortingGroupRuntime != 0UL
+                    ? RuntimeInterop.SortingGroupHost
+                    : null);
             ScriptGlueRegistry.RegisterBuiltInUiComponents();
             Unitas.Bridge.Messaging.MessageDispatcher.EnsureInstalled();
             UnitySynchronizationContext.Install();

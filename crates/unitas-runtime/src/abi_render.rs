@@ -10,6 +10,8 @@ use super::{
 
 const SPRITE_STATE_FLOATS: usize = 12;
 const SPRITE_STATE_BYTES: usize = SPRITE_STATE_FLOATS * 4;
+const SORTING_GROUP_STATE_FLOATS: usize = 3;
+const SORTING_GROUP_STATE_BYTES: usize = SORTING_GROUP_STATE_FLOATS * 4;
 const LIGHT2D_STATE_FLOATS: usize = 14;
 const LIGHT2D_STATE_BYTES: usize = LIGHT2D_STATE_FLOATS * 4;
 
@@ -751,6 +753,95 @@ pub extern "C" fn unitas_runtime_sprite_get_state(
         };
         let Some(values) = state.runtime.runtime_sprite_state(EntityId::new(entity)) else {
             state.set_error("not found: the entity draws no sprite");
+            return -3;
+        };
+        for (index, value) in values.iter().enumerate() {
+            let start = offset + index * 4;
+            state.path_buffer[start..start + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        state.clear_error();
+        0
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_sorting_group_set(
+    handle: u64,
+    entity: u64,
+    sorting_layer: i32,
+    sorting_order: i32,
+    enabled: u8,
+) -> i32 {
+    if entity == 0 {
+        return -2;
+    }
+    match with_runtime_state(handle, |state| {
+        if state.runtime.set_runtime_sorting_group(
+            EntityId::new(entity),
+            sorting_layer,
+            sorting_order,
+            enabled != 0,
+        ) {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("invalid argument: sorting group entity id is zero");
+            -2
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_sorting_group_clear(handle: u64, entity: u64) -> i32 {
+    if entity == 0 {
+        return -2;
+    }
+    match with_runtime_state(handle, |state| {
+        if state
+            .runtime
+            .clear_runtime_sorting_group(EntityId::new(entity))
+        {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("not found: the entity holds no sorting group");
+            -3
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_sorting_group_get_state(
+    handle: u64,
+    entity: u64,
+    blob: *mut f32,
+) -> i32 {
+    if entity == 0 || blob.is_null() {
+        return -2;
+    }
+    match with_runtime_state(handle, |state| {
+        let Some(offset) = path_buffer_offset(state, blob as usize, SORTING_GROUP_STATE_BYTES)
+        else {
+            state.set_error("invalid argument: output buffer is out of range");
+            return -2;
+        };
+        let Some(values) = state
+            .runtime
+            .runtime_sorting_group_state(EntityId::new(entity))
+        else {
+            state.set_error("not found: the entity holds no sorting group");
             return -3;
         };
         for (index, value) in values.iter().enumerate() {
