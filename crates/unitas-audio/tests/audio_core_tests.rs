@@ -172,7 +172,11 @@ fn diagnostic_chime_tone_after_the_device_rate_arrives() -> Result<(), AudioErro
         .join("../../samples/marble-rush/Assets/Audio/CollectChime.wav");
     let bytes = std::fs::read(&path).map_err(|err| AudioError::Io(err.to_string()))?;
     let clip = AudioClip::parse_wav(&bytes)?;
-    eprintln!("clip rate {} frames {}", clip.sample_rate, clip.frame_count());
+    eprintln!(
+        "clip rate {} frames {}",
+        clip.sample_rate,
+        clip.frame_count()
+    );
 
     let mut world = AudioWorld::new();
     let clip_id = world.register_clip(clip);
@@ -180,12 +184,13 @@ fn diagnostic_chime_tone_after_the_device_rate_arrives() -> Result<(), AudioErro
     world.ensure_source(entity);
     world.set_source_clip(entity, Some(clip_id));
     world.set_device_sample_rate(48_000);
-    let stored = world.clip(clip_id).expect("clip");
-    eprintln!(
-        "stored clip rate {} frames {}",
-        stored.sample_rate,
-        stored.frame_count()
-    );
+    if let Some(stored) = world.clip(clip_id) {
+        eprintln!(
+            "stored clip rate {} frames {}",
+            stored.sample_rate,
+            stored.frame_count()
+        );
+    }
     world.play(entity, true);
     let mut mixed = Vec::new();
     for _ in 0..30 {

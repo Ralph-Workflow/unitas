@@ -224,7 +224,7 @@ fn raycast_hits_the_terrain_heightfield_collider() -> TestResult {
     let mut world = World::new();
     let terrain_entity = EntityId::new(TERRAIN_ENTITY);
     world.add_body(terrain_entity, terrain_body_desc(&terrain)?)?;
-    let hits = world.raycast([0.0, 20.0, 0.0], [0.0, -1.0, 0.0], 100.0, 1);
+    let hits = world.raycast([0.0, 20.0, 0.0], [0.0, -1.0, 0.0], 100.0, 1 << 1);
     let Some(hit) = hits.first() else {
         return Err("the raycast did not hit the terrain collider".into());
     };

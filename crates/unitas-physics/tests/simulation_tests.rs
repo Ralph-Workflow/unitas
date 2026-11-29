@@ -30,6 +30,9 @@ mod particles_2d_tests;
 #[path = "simulation/sim_control_tests.rs"]
 mod sim_control_tests;
 
+#[path = "physics/high_layer_index_tests.rs"]
+mod high_layer_index_tests;
+
 #[path = "simulation/perf_step.rs"]
 mod perf_step;
 

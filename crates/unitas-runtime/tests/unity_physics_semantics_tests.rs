@@ -225,22 +225,24 @@ fn collider_class(collider: &Collider) -> u32 {
     }
 }
 
-fn layer_collision_matrix_hex() -> String {
+fn layer_collision_matrix_hex_for(disabled_pairs: &[(u32, u32)]) -> String {
+    let mut masks = [u32::MAX; 32];
+    for &(a, b) in disabled_pairs {
+        masks[a as usize] &= !(1u32 << b);
+        masks[b as usize] &= !(1u32 << a);
+    }
     let mut text = String::with_capacity(256);
-    for layer in 0..32_u32 {
-        let mut mask = u32::MAX;
-        if layer == 0 {
-            mask &= !(1 << 1);
-        }
-        if layer == 1 {
-            mask &= !(1 << 0);
-        }
+    for mask in masks {
         text.push_str(&format!("{:08x}", mask.swap_bytes()));
     }
     text
 }
 
 fn write_physics_settings(dir: &Path) -> TestResult {
+    write_physics_settings_with_matrix(dir, &[(0, 1)])
+}
+
+fn write_physics_settings_with_matrix(dir: &Path, disabled_pairs: &[(u32, u32)]) -> TestResult {
     let mut yaml = String::from("%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!55 &1\n");
     yaml.push_str("PhysicsManager:\n");
     yaml.push_str("  m_ObjectHideFlags: 0\n");
@@ -249,7 +251,7 @@ fn write_physics_settings(dir: &Path) -> TestResult {
     yaml.push_str("  m_DefaultMaxAngularSpeed: 7\n");
     yaml.push_str(&format!(
         "  m_LayerCollisionMatrix: {}\n",
-        layer_collision_matrix_hex()
+        layer_collision_matrix_hex_for(disabled_pairs)
     ));
     fs::write(
         dir.join("ProjectSettings").join("DynamicsManager.asset"),
@@ -885,6 +887,225 @@ fn kinematic_move_position_reports_its_move_velocity() -> TestResult {
             .any(|value| value.abs() > 0.0),
         "expected the move velocity as the relative velocity, got {:?}",
         payload.relative_velocity
+    );
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+macro_rules! high_layer_recorders {
+    ($collisions:ident, $triggers:ident, $on_collision:ident, $on_trigger:ident) => {
+        static $collisions: Mutex<Vec<(u64, u64, u32)>> = Mutex::new(Vec::new());
+        static $triggers: Mutex<Vec<(u64, u64, u32)>> = Mutex::new(Vec::new());
+        extern "C" fn $on_collision(first: u64, second: u64, phase: u32) {
+            if let Ok(mut events) = $collisions.lock() {
+                events.push((first, second, phase));
+            }
+        }
+        extern "C" fn $on_trigger(first: u64, second: u64, phase: u32) {
+            if let Ok(mut events) = $triggers.lock() {
+                events.push((first, second, phase));
+            }
+        }
+    };
+}
+// one recorder pair per test: the statics are process-global and the test
+// harness runs tests concurrently, so sharing a pair cross-pollutes results
+high_layer_recorders!(
+    DEFAULT_LAYER_COLLISIONS,
+    DEFAULT_LAYER_TRIGGERS,
+    record_default_layer_collision,
+    record_default_layer_trigger
+);
+high_layer_recorders!(
+    MATRIX_LAYER_COLLISIONS,
+    MATRIX_LAYER_TRIGGERS,
+    record_matrix_layer_collision,
+    record_matrix_layer_trigger
+);
+high_layer_recorders!(
+    TRIGGER31_COLLISIONS,
+    TRIGGER31_EVENTS,
+    record_trigger31_collision,
+    record_trigger31_events
+);
+fn high_layer_ball(name: &'static str, layer: u32, position: [f32; 3]) -> Object {
+    Object {
+        name,
+        layer,
+        position,
+        rigidbody: Some(dynamic(1.0, 0.0, 0.0, 0, 0)),
+        collider: Collider::Sphere {
+            radius: 0.5,
+            is_trigger: false,
+        },
+    }
+}
+
+fn high_layer_wall(name: &'static str, layer: u32, position: [f32; 3]) -> Object {
+    Object {
+        name,
+        layer,
+        position,
+        rigidbody: None,
+        collider: Collider::Cube {
+            size: [1.0, 1.0, 1.0],
+            is_trigger: false,
+        },
+    }
+}
+
+#[test]
+fn authored_high_layers_collide_by_default_and_report_callbacks() -> TestResult {
+    let dir = project_dir("high-layers")?;
+    write_physics_settings_with_matrix(&dir, &[])?;
+    let mut runtime = load_scene(
+        &dir,
+        "HighLayers.unity",
+        &[
+            high_layer_ball("BallLayer5", 5, [0.0, 0.0, 0.0]),
+            high_layer_wall("WallLayer8", 8, [2.0, 0.0, 0.0]),
+            high_layer_ball("ControlLayer0", 0, [20.0, 0.0, 0.0]),
+            high_layer_wall("WallLayer31", 31, [22.0, 0.0, 0.0]),
+        ],
+    )?;
+    runtime.set_callbacks(callbacks(
+        record_default_layer_collision,
+        record_default_layer_trigger,
+    ));
+    let ball5 = entity_id(&runtime, "BallLayer5")?;
+    let wall8 = entity_id(&runtime, "WallLayer8")?;
+    let control0 = entity_id(&runtime, "ControlLayer0")?;
+    let wall31 = entity_id(&runtime, "WallLayer31")?;
+    runtime.set_body_velocity(ball5, [5.0, 0.0, 0.0])?;
+    runtime.set_body_velocity(control0, [5.0, 0.0, 0.0])?;
+    tick(&mut runtime, 40)?;
+    let events = recorded(&DEFAULT_LAYER_COLLISIONS);
+    assert!(
+        collides(ball5.as_u64(), wall8.as_u64(), &events),
+        "a ball authored on layer 5 must collide with a wall on layer 8 by default, got {events:?}"
+    );
+    assert!(
+        collides(control0.as_u64(), wall31.as_u64(), &events),
+        "a control ball on layer 0 must collide with a wall authored on layer 31 by default, got {events:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn authored_high_layer_pair_follows_the_project_collision_matrix() -> TestResult {
+    let dir = project_dir("high-layer-matrix")?;
+    write_physics_settings_with_matrix(&dir, &[(5, 8)])?;
+    let mut runtime = load_scene(
+        &dir,
+        "HighLayerMatrix.unity",
+        &[
+            high_layer_ball("BallLayer5", 5, [0.0, 0.0, 0.0]),
+            high_layer_wall("WallLayer8", 8, [2.0, 0.0, 0.0]),
+            high_layer_ball("ControlLayer5", 5, [20.0, 0.0, 0.0]),
+            high_layer_wall("WallLayer31", 31, [22.0, 0.0, 0.0]),
+        ],
+    )?;
+    runtime.set_callbacks(callbacks(
+        record_matrix_layer_collision,
+        record_matrix_layer_trigger,
+    ));
+    let ball5 = entity_id(&runtime, "BallLayer5")?;
+    let wall8 = entity_id(&runtime, "WallLayer8")?;
+    let control5 = entity_id(&runtime, "ControlLayer5")?;
+    let wall31 = entity_id(&runtime, "WallLayer31")?;
+    runtime.set_body_velocity(ball5, [5.0, 0.0, 0.0])?;
+    runtime.set_body_velocity(control5, [5.0, 0.0, 0.0])?;
+    tick(&mut runtime, 40)?;
+    let events = recorded(&MATRIX_LAYER_COLLISIONS);
+    assert!(
+        !collides(ball5.as_u64(), wall8.as_u64(), &events),
+        "the project matrix must separate layers 5 and 8, got {events:?}"
+    );
+    assert!(
+        collides(control5.as_u64(), wall31.as_u64(), &events),
+        "layers 5 and 31 must still collide while 5-8 is disabled, got {events:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn authored_trigger_on_layer_31_delivers_trigger_callbacks() -> TestResult {
+    let dir = project_dir("high-layer-trigger")?;
+    write_physics_settings_with_matrix(&dir, &[])?;
+    let mut runtime = load_scene(
+        &dir,
+        "HighLayerTrigger.unity",
+        &[
+            high_layer_ball("MoverLayer31", 31, [0.0, 0.0, 0.0]),
+            Object {
+                name: "TriggerLayer31",
+                layer: 31,
+                position: [2.0, 0.0, 0.0],
+                rigidbody: None,
+                collider: Collider::Cube {
+                    size: [1.0, 1.0, 1.0],
+                    is_trigger: true,
+                },
+            },
+        ],
+    )?;
+    runtime.set_callbacks(callbacks(
+        record_trigger31_collision,
+        record_trigger31_events,
+    ));
+    let mover = entity_id(&runtime, "MoverLayer31")?;
+    runtime.set_body_velocity(mover, [5.0, 0.0, 0.0])?;
+    tick(&mut runtime, 40)?;
+    let triggers = recorded(&TRIGGER31_EVENTS);
+    let mover_u64 = mover.as_u64();
+    assert!(
+        triggers
+            .iter()
+            .any(|(a, b, _)| *a == mover_u64 || *b == mover_u64),
+        "a body authored on layer 31 must receive trigger callbacks from a layer-31 trigger, got {triggers:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn authored_layer_31_raycast_mask_selects_only_layer_31_objects() -> TestResult {
+    let dir = project_dir("high-layer-query")?;
+    write_physics_settings_with_matrix(&dir, &[])?;
+    let mut runtime = load_scene(
+        &dir,
+        "HighLayerQuery.unity",
+        &[
+            high_layer_wall("WallLayer31", 31, [0.0, 0.0, 0.0]),
+            high_layer_wall("WallLayer5", 5, [10.0, 0.0, 0.0]),
+        ],
+    )?;
+    let mask31: u32 = 1u32 << 31;
+    let hits31 = runtime
+        .physics_mut()
+        .raycast_3d([0.0, 5.0, 0.0], [0.0, -1.0, 0.0], 100.0, mask31);
+    assert_eq!(
+        hits31.len(),
+        1,
+        "a Unity mask with bit 31 must select the wall authored on layer 31, got {hits31:?}"
+    );
+    let hits5 = runtime
+        .physics_mut()
+        .raycast_3d([10.0, 5.0, 0.0], [0.0, -1.0, 0.0], 100.0, 1 << 5);
+    assert_eq!(
+        hits5.len(),
+        1,
+        "mask bit 5 must select the wall authored on layer 5, got {hits5:?}"
+    );
+    let hits_cross =
+        runtime
+            .physics_mut()
+            .raycast_3d([10.0, 5.0, 0.0], [0.0, -1.0, 0.0], 100.0, mask31);
+    assert!(
+        hits_cross.is_empty(),
+        "mask bit 31 must not select the wall authored on layer 5, got {hits_cross:?}"
     );
     let _ = fs::remove_dir_all(&dir);
     Ok(())

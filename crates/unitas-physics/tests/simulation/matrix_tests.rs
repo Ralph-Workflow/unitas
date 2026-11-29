@@ -434,16 +434,16 @@ fn auto_sync_transforms_off_defers_moved_collider_visibility_until_sync_transfor
     assert_eq!(world.query_position(wall), Some([0.0, 10.0, 0.0]));
     assert!(
         world
-            .raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 20.0, 1)
+            .raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 20.0, 2)
             .is_empty(),
         "with auto_sync_transforms off, raycast must not see moved static collider before sync_transforms"
     );
     assert!(
-        world.overlap_sphere([2.0, 0.0, 0.0], 0.25, 1).is_empty(),
+        world.overlap_sphere([2.0, 0.0, 0.0], 0.25, 2).is_empty(),
         "with auto_sync_transforms off, overlap_sphere must not see moved static collider before sync_transforms"
     );
     assert_eq!(
-        world.overlap_sphere([0.0, 10.0, 0.0], 0.25, 1),
+        world.overlap_sphere([0.0, 10.0, 0.0], 0.25, 2),
         vec![wall],
         "before sync_transforms, queries still observe the last synchronized position"
     );
@@ -501,15 +501,15 @@ fn assert_sync_and_step_visibility(
 ) -> Result<(), PhysicsError> {
     world.sync_transforms();
     assert_eq!(world.query_position(wall), Some([2.0, 0.0, 0.0]));
-    let hits_after_sync = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 20.0, 1);
+    let hits_after_sync = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 20.0, 2);
     assert_eq!(hits_after_sync.len(), 1);
     assert_eq!(hits_after_sync[0].entity, wall);
-    assert_eq!(world.overlap_sphere([2.0, 0.0, 0.0], 0.25, 1), vec![wall]);
+    assert_eq!(world.overlap_sphere([2.0, 0.0, 0.0], 0.25, 2), vec![wall]);
 
     world.teleport_position(crate_body, [4.0, 0.0, 0.0])?;
     assert_eq!(world.position(crate_body), Some([4.0, 0.0, 0.0]));
     assert_eq!(world.query_position(crate_body), Some([0.0, -10.0, 0.0]));
-    let hits_before_step = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 20.0, 1);
+    let hits_before_step = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 20.0, 2);
     assert_eq!(
         hits_before_step
             .iter()
@@ -520,7 +520,7 @@ fn assert_sync_and_step_visibility(
     );
 
     world.step(0.02)?;
-    let hits_after_step = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 20.0, 1);
+    let hits_after_step = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 20.0, 2);
     assert_eq!(
         hits_after_step.iter().map(|h| h.entity).collect::<Vec<_>>(),
         vec![wall, crate_body],
@@ -530,10 +530,10 @@ fn assert_sync_and_step_visibility(
     world.set_auto_sync_transforms(true);
     world.set_position(wall, [0.0, 20.0, 0.0])?;
     assert!(
-        world.overlap_sphere([2.0, 0.0, 0.0], 0.25, 1).is_empty(),
+        world.overlap_sphere([2.0, 0.0, 0.0], 0.25, 2).is_empty(),
         "with auto_sync_transforms on, moving collider updates query visibility immediately"
     );
-    assert_eq!(world.overlap_sphere([0.0, 20.0, 0.0], 0.25, 1), vec![wall]);
+    assert_eq!(world.overlap_sphere([0.0, 20.0, 0.0], 0.25, 2), vec![wall]);
     Ok(())
 }
 

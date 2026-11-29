@@ -300,10 +300,7 @@ fn runtime_object_abi_exports_round_trip_and_validate_arguments() -> Result<(), 
     assert_eq!(unitas_runtime_bind_destroy_channel(handle), 0);
 
     let (scene_addr, scene_len) = write_text_to_path_buffer(handle, TRIGGER_FIXTURE)?;
-    assert_eq!(
-        unitas_runtime_load_scene(handle, scene_addr as usize, scene_len),
-        0
-    );
+    assert_eq!(unitas_runtime_load_scene(handle, scene_addr, scene_len), 0);
     assert_eq!(
         unitas_runtime_set_callbacks(
             handle,
@@ -571,7 +568,7 @@ fn runtime_object_load_scene_bytes_parses_scene_text_without_a_file_path()
     let scene_text = std::fs::read_to_string(SCRIPT_FIXTURE)?;
     let (addr, len) = write_text_to_path_buffer(handle, &scene_text)?;
     assert_eq!(
-        unitas_runtime_load_scene_bytes(handle, addr as usize, len),
+        unitas_runtime_load_scene_bytes(handle, addr, len),
         0,
         "memory scene load must parse the scene text"
     );

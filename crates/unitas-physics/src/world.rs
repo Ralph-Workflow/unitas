@@ -1767,12 +1767,13 @@ impl World {
         query_layer: usize,
     ) -> Vec<QueryHit> {
         let mask = self.layer_mask_for_layer(query_layer);
-        self.cast_with_layer_mode(
+        self.cast(
             CastShape::Point,
             origin,
             direction,
             max_distance,
-            (mask, false, true),
+            mask,
+            false,
         )
     }
 
@@ -1784,13 +1785,13 @@ impl World {
     ) -> Vec<EntityId> {
         let mask = self.layer_mask_for_layer(query_layer);
         let mut hits = Vec::new();
-        self.collect_overlaps(center, radius, mask, false, true, &mut hits);
+        self.collect_overlaps(center, radius, mask, false, &mut hits);
         hits.into_iter().map(|(entity, _)| entity).collect()
     }
 
     pub fn overlap_sphere(&self, center: [f64; 3], radius: f64, layer_mask: u32) -> Vec<EntityId> {
         let mut hits = Vec::new();
-        self.collect_overlaps(center, radius, layer_mask, false, false, &mut hits);
+        self.collect_overlaps(center, radius, layer_mask, false, &mut hits);
         hits.into_iter().map(|(entity, _)| entity).collect()
     }
 
@@ -1802,14 +1803,7 @@ impl World {
         include_triggers: bool,
     ) -> Vec<EntityId> {
         let mut hits = Vec::new();
-        self.collect_overlaps(
-            center,
-            radius,
-            layer_mask,
-            include_triggers,
-            false,
-            &mut hits,
-        );
+        self.collect_overlaps(center, radius, layer_mask, include_triggers, &mut hits);
         hits.into_iter().map(|(entity, _)| entity).collect()
     }
 
@@ -1837,7 +1831,9 @@ impl World {
         let cast_pose = pose_of(center, IDENTITY_ROTATION);
         let mut hits = Vec::new();
         for body in &self.bodies {
-            if !self.matches_body_query(body, layer_mask, include_triggers, false) {
+            if !Self::layer_index_matches_mask(body.layer, layer_mask)
+                || (body.is_trigger && !include_triggers)
+            {
                 continue;
             }
             let Some(shape) = body.query_shape() else {
@@ -1954,21 +1950,11 @@ impl World {
             .is_empty()
     }
 
-    fn matches_body_query(
-        &self,
-        body: &Body,
-        layer_mask: u32,
-        include_triggers: bool,
-        use_layer_index: bool,
-    ) -> bool {
+    fn matches_body_query(&self, body: &Body, layer_mask: u32, include_triggers: bool) -> bool {
         if !body.simulated {
             return false;
         }
-        let layer_ok = if use_layer_index {
-            Self::layer_index_matches_mask(body.layer, layer_mask)
-        } else {
-            body.layer & layer_mask != 0
-        };
+        let layer_ok = Self::layer_index_matches_mask(body.layer, layer_mask);
         layer_ok && (!body.is_trigger || include_triggers)
     }
 
@@ -1982,7 +1968,7 @@ impl World {
         let dispatcher = self.backend.dispatcher();
         let mut hits = Vec::new();
         for body in &self.bodies {
-            if !self.matches_body_query(body, layer_mask, include_triggers, false) {
+            if !self.matches_body_query(body, layer_mask, include_triggers) {
                 continue;
             }
             let Some(shape) = body.query_shape() else {
@@ -2085,7 +2071,7 @@ impl World {
             if body.axis_coord > upper {
                 break;
             }
-            if body.layer & layer_mask == 0 {
+            if !Self::layer_index_matches_mask(body.layer, layer_mask) {
                 continue;
             }
             let limit = radius + body.broad_radius;
@@ -2116,7 +2102,6 @@ impl World {
         radius: f64,
         layer_mask: u32,
         include_triggers: bool,
-        use_layer_index: bool,
         hits: &mut Vec<(EntityId, bool)>,
     ) {
         hits.clear();
@@ -2129,11 +2114,7 @@ impl World {
             if !body.simulated {
                 continue;
             }
-            if use_layer_index {
-                if !Self::layer_index_matches_mask(body.layer, layer_mask) {
-                    continue;
-                }
-            } else if body.layer & layer_mask == 0 {
+            if !Self::layer_index_matches_mask(body.layer, layer_mask) {
                 continue;
             }
             if body.is_trigger && !include_triggers {
@@ -2191,24 +2172,6 @@ impl World {
         layer_mask: u32,
         include_triggers: bool,
     ) -> Vec<QueryHit> {
-        self.cast_with_layer_mode(
-            cast_shape,
-            origin,
-            direction,
-            max_distance,
-            (layer_mask, include_triggers, false),
-        )
-    }
-
-    fn cast_with_layer_mode(
-        &self,
-        cast_shape: CastShape,
-        origin: [f64; 3],
-        direction: [f64; 3],
-        max_distance: f64,
-        filter: (u32, bool, bool),
-    ) -> Vec<QueryHit> {
-        let (layer_mask, include_triggers, use_layer_index) = filter;
         if max_distance <= 0.0 || max_distance.is_nan() {
             return Vec::new();
         }
@@ -2224,7 +2187,8 @@ impl World {
                 body,
                 cast_shape,
                 (origin, direction, max_distance),
-                (layer_mask, include_triggers, use_layer_index),
+                layer_mask,
+                include_triggers,
             ) {
                 hits.push(hit);
             }
@@ -2244,18 +2208,14 @@ impl World {
         body: &Body,
         cast_shape: CastShape,
         ray: ([f64; 3], [f64; 3], f64),
-        filter: (u32, bool, bool),
+        layer_mask: u32,
+        include_triggers: bool,
     ) -> Option<QueryHit> {
         let (origin, direction, max_distance) = ray;
-        let (layer_mask, include_triggers, use_layer_index) = filter;
         if !body.simulated {
             return None;
         }
-        let layer_ok = if use_layer_index {
-            Self::layer_index_matches_mask(body.layer, layer_mask)
-        } else {
-            body.layer & layer_mask != 0
-        };
+        let layer_ok = Self::layer_index_matches_mask(body.layer, layer_mask);
         if !layer_ok || (body.is_trigger && !include_triggers) {
             return None;
         }

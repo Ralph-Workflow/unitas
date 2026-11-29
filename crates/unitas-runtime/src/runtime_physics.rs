@@ -16,7 +16,6 @@ use unitas_physics::{
 
 use super::Runtime;
 use crate::error::RuntimeError;
-use crate::physics::layer_bits;
 use crate::physics_settings::{collision_detection_of, interpolation_of, material_of};
 
 pub(super) struct BodySpec {
@@ -732,7 +731,7 @@ fn body_spec(
     let first_center = plans.first()?.center;
     let role_params = resolve_body_role_params(graph, binding, rigid_entities);
     let rigidbody_trigger = role_params.2;
-    let layer = layer_bits(binding.layer);
+    let layer = binding.layer;
     let colliders: Vec<ColliderDesc> = plans
         .into_iter()
         .enumerate()

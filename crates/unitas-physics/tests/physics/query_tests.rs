@@ -5,6 +5,9 @@ use unitas_physics::{
 
 const LAYER_ONE: u32 = 1;
 const LAYER_TWO: u32 = 2;
+// query masks are Unity layer masks: bit i selects layer index i
+const LAYER_ONE_MASK: u32 = 1 << LAYER_ONE;
+const LAYER_TWO_MASK: u32 = 1 << LAYER_TWO;
 
 fn assert_hit_near(hit: &QueryHit, expected: &QueryHit, tolerance: f64) {
     assert_eq!(hit.entity, expected.entity);
@@ -111,7 +114,7 @@ fn ray_hits_a_sphere_on_its_surface() -> Result<(), PhysicsError> {
     let entity = EntityId::new(1);
     world.add_body(entity, sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
 
-    let hits = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
 
     assert_eq!(
         hits,
@@ -131,7 +134,7 @@ fn ray_direction_length_does_not_change_the_hit() -> Result<(), PhysicsError> {
     let entity = EntityId::new(1);
     world.add_body(entity, sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
 
-    let hits = world.raycast([-5.0, 0.0, 0.0], [7.0, 0.0, 0.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([-5.0, 0.0, 0.0], [7.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
 
     assert_eq!(
         hits,
@@ -154,7 +157,7 @@ fn ray_hits_a_box_on_the_entry_face() -> Result<(), PhysicsError> {
         box_body([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], LAYER_ONE),
     )?;
 
-    let hits = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
 
     assert_eq!(
         hits,
@@ -177,7 +180,7 @@ fn ray_hits_a_box_along_the_z_axis() -> Result<(), PhysicsError> {
         box_body([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], LAYER_ONE),
     )?;
 
-    let hits = world.raycast([0.0, 0.0, -5.0], [0.0, 0.0, 1.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([0.0, 0.0, -5.0], [0.0, 0.0, 1.0], 100.0, LAYER_ONE_MASK);
 
     assert_eq!(
         hits,
@@ -200,7 +203,7 @@ fn ray_hits_a_box_along_the_y_axis() -> Result<(), PhysicsError> {
         box_body([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], LAYER_ONE),
     )?;
 
-    let hits = world.raycast([0.0, -5.0, 0.0], [0.0, 1.0, 0.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([0.0, -5.0, 0.0], [0.0, 1.0, 0.0], 100.0, LAYER_ONE_MASK);
 
     assert_eq!(
         hits,
@@ -222,7 +225,7 @@ fn ray_misses_a_box_when_another_axis_leaves_the_slabs() -> Result<(), PhysicsEr
         box_body([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], LAYER_ONE),
     )?;
 
-    let hits = world.raycast([-5.0, 2.5, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([-5.0, 2.5, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
 
     assert!(hits.is_empty());
     Ok(())
@@ -233,7 +236,7 @@ fn hit_beyond_the_max_distance_is_not_reported() -> Result<(), PhysicsError> {
     let mut world = World::new();
     world.add_body(EntityId::new(1), sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
 
-    let hits = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 3.0, LAYER_ONE);
+    let hits = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 3.0, LAYER_ONE_MASK);
 
     assert!(hits.is_empty());
     Ok(())
@@ -244,7 +247,7 @@ fn bodies_outside_the_layer_mask_are_not_hit() -> Result<(), PhysicsError> {
     let mut world = World::new();
     world.add_body(EntityId::new(1), sphere([0.0, 0.0, 0.0], 1.0, LAYER_TWO))?;
 
-    let hits = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
 
     assert!(hits.is_empty());
     Ok(())
@@ -256,7 +259,7 @@ fn bodies_inside_the_layer_mask_are_hit() -> Result<(), PhysicsError> {
     let entity = EntityId::new(1);
     world.add_body(entity, sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
 
-    let hits = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
 
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].entity, entity);
@@ -269,7 +272,7 @@ fn a_body_sharing_a_layer_bit_with_the_mask_is_hit() -> Result<(), PhysicsError>
     let entity = EntityId::new(1);
     world.add_body(entity, sphere([0.0, 0.0, 0.0], 1.0, 3))?;
 
-    let hits = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, 1 << 3);
 
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].entity, entity);
@@ -293,7 +296,7 @@ fn a_ray_tangent_to_a_sphere_does_not_hit() -> Result<(), PhysicsError> {
     let mut world = World::new();
     world.add_body(EntityId::new(1), sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
 
-    let hits = world.raycast([-5.0, 1.001, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([-5.0, 1.001, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
 
     assert!(hits.is_empty());
     Ok(())
@@ -307,7 +310,7 @@ fn a_ray_traveling_along_a_box_face_does_not_hit() -> Result<(), PhysicsError> {
         box_body([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], LAYER_ONE),
     )?;
 
-    let hits = world.raycast([-5.0, 1.001, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([-5.0, 1.001, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
 
     assert!(hits.is_empty());
     Ok(())
@@ -321,7 +324,7 @@ fn a_ray_grazing_a_box_edge_does_not_hit() -> Result<(), PhysicsError> {
         box_body([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], LAYER_ONE),
     )?;
 
-    let hits = world.raycast([-2.0, 0.0, 5.01], [3.0, 0.0, -4.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([-2.0, 0.0, 5.01], [3.0, 0.0, -4.0], 100.0, LAYER_ONE_MASK);
 
     assert!(hits.is_empty());
     Ok(())
@@ -334,7 +337,7 @@ fn a_ray_starting_inside_a_sphere_hits_the_exit_surface_with_inward_normal(
     let entity = EntityId::new(1);
     world.add_body(entity, sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
 
-    let hits = world.raycast([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
 
     assert_eq!(
         hits,
@@ -357,7 +360,7 @@ fn a_ray_starting_inside_a_box_hits_the_exit_face_with_inward_normal() -> Result
         box_body([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], LAYER_ONE),
     )?;
 
-    let hits = world.raycast([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
 
     assert_eq!(
         hits,
@@ -376,7 +379,7 @@ fn a_ray_starting_on_the_surface_of_a_sphere_does_not_hit() -> Result<(), Physic
     let mut world = World::new();
     world.add_body(EntityId::new(1), sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
 
-    let hits = world.raycast([-1.001, 0.0, 0.0], [-1.0, 0.0, 0.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([-1.001, 0.0, 0.0], [-1.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
 
     assert!(hits.is_empty());
     Ok(())
@@ -387,7 +390,7 @@ fn a_zero_length_direction_hits_nothing() -> Result<(), PhysicsError> {
     let mut world = World::new();
     world.add_body(EntityId::new(1), sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
 
-    let hits = world.raycast([-5.0, 0.0, 0.0], [0.0, 0.0, 0.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([-5.0, 0.0, 0.0], [0.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
 
     assert!(hits.is_empty());
     Ok(())
@@ -420,7 +423,7 @@ fn hits_are_sorted_by_ascending_distance() -> Result<(), PhysicsError> {
     world.add_body(middle, sphere([3.0, 0.0, 0.0], 0.5, LAYER_ONE))?;
     world.add_body(near, sphere([0.0, 0.0, 0.0], 0.5, LAYER_ONE))?;
 
-    let hits = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
 
     let entities: Vec<EntityId> = hits.iter().map(|hit| hit.entity).collect();
     let distances: Vec<f64> = hits.iter().map(|hit| hit.distance).collect();
@@ -442,8 +445,8 @@ fn overlap_sphere_returns_the_overlapping_bodies_of_the_masked_layers() -> Resul
     world.add_body(apart, sphere([10.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
     world.add_body(boxed, box_body([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], LAYER_TWO))?;
 
-    let on_first_layer = world.overlap_sphere([0.75, 0.0, 0.0], 0.5, LAYER_ONE);
-    let on_second_layer = world.overlap_sphere([0.75, 0.0, 0.0], 0.5, LAYER_TWO);
+    let on_first_layer = world.overlap_sphere([0.75, 0.0, 0.0], 0.5, LAYER_ONE_MASK);
+    let on_second_layer = world.overlap_sphere([0.75, 0.0, 0.0], 0.5, LAYER_TWO_MASK);
     let on_no_layer = world.overlap_sphere([0.75, 0.0, 0.0], 0.5, 0);
 
     assert_eq!(on_first_layer, vec![overlapping]);
@@ -457,7 +460,7 @@ fn a_diagonal_ray_hit_on_a_sphere_reports_the_radial_normal() -> Result<(), Phys
     let mut world = World::new();
     world.add_body(EntityId::new(1), sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
 
-    let hits = world.raycast([-5.0, -5.0, 0.0], [1.0, 1.0, 0.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([-5.0, -5.0, 0.0], [1.0, 1.0, 0.0], 100.0, LAYER_ONE_MASK);
 
     assert_eq!(hits.len(), 1);
     let diagonal = 1.0 / 2.0f64.sqrt();
@@ -479,7 +482,7 @@ fn a_ray_hit_on_the_far_face_of_a_box_reports_the_outward_normal() -> Result<(),
         box_body([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], LAYER_ONE),
     )?;
 
-    let hits = world.raycast([5.0, 0.0, 0.0], [-1.0, 0.0, 0.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([5.0, 0.0, 0.0], [-1.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
 
     assert_eq!(
         hits,
@@ -501,7 +504,7 @@ fn triggers_are_excluded_from_raycast_by_default() -> Result<(), PhysicsError> {
         trigger_sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE),
     )?;
 
-    let hits = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
 
     assert!(hits.is_empty());
     Ok(())
@@ -515,7 +518,7 @@ fn triggers_are_excluded_from_overlap_sphere_by_default() -> Result<(), PhysicsE
         trigger_sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE),
     )?;
 
-    let overlapping = world.overlap_sphere([0.0, 0.0, 0.0], 0.5, LAYER_ONE);
+    let overlapping = world.overlap_sphere([0.0, 0.0, 0.0], 0.5, LAYER_ONE_MASK);
 
     assert!(overlapping.is_empty());
     Ok(())
@@ -529,7 +532,7 @@ fn hits_at_the_same_distance_are_ordered_by_entity() -> Result<(), PhysicsError>
     world.add_body(second, sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
     world.add_body(first, sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
 
-    let hits = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
 
     let entities: Vec<EntityId> = hits.iter().map(|hit| hit.entity).collect();
     assert_eq!(entities, vec![first, second]);
@@ -542,8 +545,13 @@ fn triggers_are_included_in_raycast_when_requested() -> Result<(), PhysicsError>
     let entity = EntityId::new(1);
     world.add_body(entity, trigger_sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
 
-    let hits =
-        world.raycast_with_triggers([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE, true);
+    let hits = world.raycast_with_triggers(
+        [-5.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        100.0,
+        LAYER_ONE_MASK,
+        true,
+    );
 
     assert_eq!(
         hits,
@@ -563,7 +571,8 @@ fn triggers_are_included_in_overlap_sphere_when_requested() -> Result<(), Physic
     let entity = EntityId::new(1);
     world.add_body(entity, trigger_sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
 
-    let overlapping = world.overlap_sphere_with_triggers([0.0, 0.0, 0.0], 0.5, LAYER_ONE, true);
+    let overlapping =
+        world.overlap_sphere_with_triggers([0.0, 0.0, 0.0], 0.5, LAYER_ONE_MASK, true);
 
     assert_eq!(overlapping, vec![entity]);
     Ok(())
@@ -575,7 +584,7 @@ fn a_linecast_reports_the_hits_between_its_endpoints() -> Result<(), PhysicsErro
     let entity = EntityId::new(1);
     world.add_body(entity, sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
 
-    let hits = world.linecast([-5.0, 0.0, 0.0], [5.0, 0.0, 0.0], LAYER_ONE, false);
+    let hits = world.linecast([-5.0, 0.0, 0.0], [5.0, 0.0, 0.0], LAYER_ONE_MASK, false);
 
     assert_eq!(
         hits,
@@ -594,7 +603,7 @@ fn a_linecast_stops_at_the_end_of_its_segment() -> Result<(), PhysicsError> {
     let mut world = World::new();
     world.add_body(EntityId::new(1), sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
 
-    let hits = world.linecast([-5.0, 0.0, 0.0], [-2.0, 0.0, 0.0], LAYER_ONE, false);
+    let hits = world.linecast([-5.0, 0.0, 0.0], [-2.0, 0.0, 0.0], LAYER_ONE_MASK, false);
 
     assert!(hits.is_empty());
     Ok(())
@@ -605,7 +614,7 @@ fn a_linecast_with_a_zero_length_segment_hits_nothing() -> Result<(), PhysicsErr
     let mut world = World::new();
     world.add_body(EntityId::new(1), sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
 
-    let hits = world.linecast([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], LAYER_ONE, false);
+    let hits = world.linecast([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], LAYER_ONE_MASK, false);
 
     assert!(hits.is_empty());
     Ok(())
@@ -617,7 +626,7 @@ fn a_linecast_starting_inside_a_collider_hits_the_exit_surface() -> Result<(), P
     let entity = EntityId::new(1);
     world.add_body(entity, sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
 
-    let hits = world.linecast([0.0, 0.0, 0.0], [5.0, 0.0, 0.0], LAYER_ONE, false);
+    let hits = world.linecast([0.0, 0.0, 0.0], [5.0, 0.0, 0.0], LAYER_ONE_MASK, false);
 
     assert_eq!(
         hits,
@@ -639,7 +648,7 @@ fn triggers_are_excluded_from_linecast_by_default() -> Result<(), PhysicsError> 
         trigger_sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE),
     )?;
 
-    let hits = world.linecast([-5.0, 0.0, 0.0], [5.0, 0.0, 0.0], LAYER_ONE, false);
+    let hits = world.linecast([-5.0, 0.0, 0.0], [5.0, 0.0, 0.0], LAYER_ONE_MASK, false);
 
     assert!(hits.is_empty());
     Ok(())
@@ -651,7 +660,7 @@ fn triggers_are_included_in_linecast_when_requested() -> Result<(), PhysicsError
     let entity = EntityId::new(1);
     world.add_body(entity, trigger_sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
 
-    let hits = world.linecast([-5.0, 0.0, 0.0], [5.0, 0.0, 0.0], LAYER_ONE, true);
+    let hits = world.linecast([-5.0, 0.0, 0.0], [5.0, 0.0, 0.0], LAYER_ONE_MASK, true);
 
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].entity, entity);
@@ -669,7 +678,7 @@ fn a_sphere_cast_reports_the_contact_point_and_normal_of_a_sphere() -> Result<()
         0.5,
         [1.0, 0.0, 0.0],
         100.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         false,
     );
 
@@ -699,7 +708,7 @@ fn a_sphere_cast_reports_the_contact_point_and_normal_of_a_box() -> Result<(), P
         0.5,
         [1.0, 0.0, 0.0],
         100.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         false,
     );
 
@@ -728,7 +737,7 @@ fn a_sphere_cast_starting_inside_a_collider_hits_at_distance_zero() -> Result<()
         0.5,
         [1.0, 0.0, 0.0],
         100.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         false,
     );
 
@@ -750,7 +759,7 @@ fn a_sphere_cast_respects_the_layer_mask() -> Result<(), PhysicsError> {
         0.5,
         [1.0, 0.0, 0.0],
         100.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         false,
     );
 
@@ -768,7 +777,7 @@ fn a_sphere_cast_beyond_the_max_distance_is_not_reported() -> Result<(), Physics
         0.5,
         [1.0, 0.0, 0.0],
         3.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         false,
     );
 
@@ -789,7 +798,7 @@ fn triggers_are_excluded_from_sphere_cast_by_default() -> Result<(), PhysicsErro
         0.5,
         [1.0, 0.0, 0.0],
         100.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         false,
     );
 
@@ -808,7 +817,7 @@ fn triggers_are_included_in_sphere_cast_when_requested() -> Result<(), PhysicsEr
         0.5,
         [1.0, 0.0, 0.0],
         100.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         true,
     );
 
@@ -831,7 +840,7 @@ fn a_box_cast_reports_the_contact_point_and_normal_of_a_box() -> Result<(), Phys
         [0.5, 0.5, 0.5],
         [1.0, 0.0, 0.0],
         100.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         false,
     );
 
@@ -858,7 +867,7 @@ fn a_box_cast_reports_the_contact_point_and_normal_of_a_sphere() -> Result<(), P
         [0.5, 0.5, 0.5],
         [1.0, 0.0, 0.0],
         100.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         false,
     );
 
@@ -890,7 +899,7 @@ fn a_box_cast_starting_inside_a_collider_hits_at_distance_zero() -> Result<(), P
         [0.5, 0.5, 0.5],
         [1.0, 0.0, 0.0],
         100.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         false,
     );
 
@@ -913,7 +922,7 @@ fn a_box_cast_respects_the_layer_mask() -> Result<(), PhysicsError> {
         [0.5, 0.5, 0.5],
         [1.0, 0.0, 0.0],
         100.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         false,
     );
 
@@ -931,7 +940,7 @@ fn a_box_cast_beyond_the_max_distance_is_not_reported() -> Result<(), PhysicsErr
         [0.5, 0.5, 0.5],
         [1.0, 0.0, 0.0],
         3.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         false,
     );
 
@@ -952,7 +961,7 @@ fn triggers_are_excluded_from_box_cast_by_default() -> Result<(), PhysicsError> 
         [0.5, 0.5, 0.5],
         [1.0, 0.0, 0.0],
         100.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         false,
     );
 
@@ -971,7 +980,7 @@ fn triggers_are_included_in_box_cast_when_requested() -> Result<(), PhysicsError
         [0.5, 0.5, 0.5],
         [1.0, 0.0, 0.0],
         100.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         true,
     );
 
@@ -990,7 +999,7 @@ fn a_sphere_cast_with_a_non_positive_radius_hits_nothing() -> Result<(), Physics
         0.0,
         [1.0, 0.0, 0.0],
         100.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         false,
     );
 
@@ -1008,7 +1017,7 @@ fn a_box_cast_with_a_non_positive_half_extent_hits_nothing() -> Result<(), Physi
         [0.5, 0.0, 0.5],
         [1.0, 0.0, 0.0],
         100.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         false,
     );
 
@@ -1023,16 +1032,21 @@ fn a_body_that_was_never_added_is_never_returned_by_any_query() -> Result<(), Ph
     let absent = EntityId::new(2);
     world.add_body(present, sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
 
-    let raycast_hits = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE);
-    let trigger_raycast_hits =
-        world.raycast_with_triggers([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE, true);
-    let linecast_hits = world.linecast([-5.0, 0.0, 0.0], [5.0, 0.0, 0.0], LAYER_ONE, true);
+    let raycast_hits = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
+    let trigger_raycast_hits = world.raycast_with_triggers(
+        [-5.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        100.0,
+        LAYER_ONE_MASK,
+        true,
+    );
+    let linecast_hits = world.linecast([-5.0, 0.0, 0.0], [5.0, 0.0, 0.0], LAYER_ONE_MASK, true);
     let sphere_cast_hits = world.sphere_cast(
         [-5.0, 0.0, 0.0],
         0.5,
         [1.0, 0.0, 0.0],
         100.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         true,
     );
     let box_cast_hits = world.box_cast(
@@ -1040,12 +1054,12 @@ fn a_body_that_was_never_added_is_never_returned_by_any_query() -> Result<(), Ph
         [0.5, 0.5, 0.5],
         [1.0, 0.0, 0.0],
         100.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         true,
     );
-    let overlapping = world.overlap_sphere([0.0, 0.0, 0.0], 0.5, LAYER_ONE);
+    let overlapping = world.overlap_sphere([0.0, 0.0, 0.0], 0.5, LAYER_ONE_MASK);
     let trigger_overlapping =
-        world.overlap_sphere_with_triggers([0.0, 0.0, 0.0], 0.5, LAYER_ONE, true);
+        world.overlap_sphere_with_triggers([0.0, 0.0, 0.0], 0.5, LAYER_ONE_MASK, true);
 
     assert!(raycast_hits.iter().all(|hit| hit.entity != absent));
     assert!(trigger_raycast_hits.iter().all(|hit| hit.entity != absent));
@@ -1092,7 +1106,7 @@ fn ray_misses_a_rotated_box_where_the_axis_aligned_test_would_hit() -> Result<()
         ),
     )?;
 
-    let hits = world.raycast([1.0, 1.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([1.0, 1.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
 
     assert!(hits.is_empty());
     Ok(())
@@ -1112,7 +1126,7 @@ fn ray_still_hits_a_rotated_box_through_its_flat_face() -> Result<(), PhysicsErr
         ),
     )?;
 
-    let hits = world.raycast([0.0, 0.0, -5.0], [0.0, 0.0, 1.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([0.0, 0.0, -5.0], [0.0, 0.0, 1.0], 100.0, LAYER_ONE_MASK);
 
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].entity, entity);
@@ -1140,7 +1154,7 @@ fn ray_hits_a_rotated_box_side_face_with_a_rotated_normal() -> Result<(), Physic
         ),
     )?;
 
-    let hits = world.raycast([-5.0, 0.5, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([-5.0, 0.5, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
 
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].entity, entity);
@@ -1165,7 +1179,7 @@ fn linecast_against_a_rotated_box_respects_orientation() -> Result<(), PhysicsEr
         ),
     )?;
 
-    let hits = world.linecast([1.0, 1.0, 0.0], [5.0, 1.0, 0.0], LAYER_ONE, false);
+    let hits = world.linecast([1.0, 1.0, 0.0], [5.0, 1.0, 0.0], LAYER_ONE_MASK, false);
 
     assert!(hits.is_empty());
     Ok(())
@@ -1189,7 +1203,7 @@ fn sphere_cast_against_a_rotated_box_respects_orientation() -> Result<(), Physic
         0.2,
         [1.0, 0.0, 0.0],
         100.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         false,
     );
 
@@ -1210,7 +1224,7 @@ fn overlap_sphere_against_a_rotated_box_respects_orientation() -> Result<(), Phy
         ),
     )?;
 
-    let hits = world.overlap_sphere([1.0, 1.0, 0.0], 0.1, LAYER_ONE);
+    let hits = world.overlap_sphere([1.0, 1.0, 0.0], 0.1, LAYER_ONE_MASK);
 
     assert!(hits.is_empty());
     Ok(())
@@ -1230,7 +1244,7 @@ fn sphere_overlap_against_a_rotated_box_is_rotation_invariant() -> Result<(), Ph
         ),
     )?;
 
-    let hits = world.overlap_sphere([0.0, 0.0, 0.0], 0.5, LAYER_ONE);
+    let hits = world.overlap_sphere([0.0, 0.0, 0.0], 0.5, LAYER_ONE_MASK);
 
     assert_eq!(hits, vec![entity]);
     Ok(())
@@ -1250,7 +1264,7 @@ fn degenerate_rotation_falls_back_to_identity() -> Result<(), PhysicsError> {
         ),
     )?;
 
-    let hits = world.raycast([0.0, 0.0, -5.0], [0.0, 0.0, 1.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([0.0, 0.0, -5.0], [0.0, 0.0, 1.0], 100.0, LAYER_ONE_MASK);
 
     assert_eq!(
         hits,
@@ -1279,7 +1293,7 @@ fn sphere_overlap_against_a_rotated_non_cubic_box_uses_the_inverse_rotation(
         ),
     )?;
 
-    let hits = world.overlap_sphere([2.0, 1.0, 0.0], 0.2, LAYER_ONE);
+    let hits = world.overlap_sphere([2.0, 1.0, 0.0], 0.2, LAYER_ONE_MASK);
 
     assert_eq!(hits, vec![entity]);
     Ok(())
@@ -1323,8 +1337,9 @@ fn overlap_sphere_returns_entities_sorted_by_ascending_entity_id() -> Result<(),
     world.add_body(first, sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
     world.add_body(second, trigger_sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
 
-    let non_trigger = world.overlap_sphere([0.0, 0.0, 0.0], 0.5, LAYER_ONE);
-    let with_triggers = world.overlap_sphere_with_triggers([0.0, 0.0, 0.0], 0.5, LAYER_ONE, true);
+    let non_trigger = world.overlap_sphere([0.0, 0.0, 0.0], 0.5, LAYER_ONE_MASK);
+    let with_triggers =
+        world.overlap_sphere_with_triggers([0.0, 0.0, 0.0], 0.5, LAYER_ONE_MASK, true);
 
     assert_eq!(non_trigger, vec![first, third]);
     assert_eq!(with_triggers, vec![first, second, third]);
@@ -1347,7 +1362,7 @@ fn raycast_and_linecast_hit_capsule_cylinder_and_cap_surfaces() -> Result<(), Ph
         ),
     )?;
 
-    let cylinder_hits = world.raycast([-5.0, 0.5, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE);
+    let cylinder_hits = world.raycast([-5.0, 0.5, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
     assert_eq!(
         cylinder_hits,
         vec![QueryHit {
@@ -1358,7 +1373,7 @@ fn raycast_and_linecast_hit_capsule_cylinder_and_cap_surfaces() -> Result<(), Ph
         }]
     );
 
-    let cap_hits = world.linecast([0.0, 5.0, 0.0], [0.0, -5.0, 0.0], LAYER_ONE, false);
+    let cap_hits = world.linecast([0.0, 5.0, 0.0], [0.0, -5.0, 0.0], LAYER_ONE_MASK, false);
     assert_eq!(
         cap_hits,
         vec![QueryHit {
@@ -1369,7 +1384,7 @@ fn raycast_and_linecast_hit_capsule_cylinder_and_cap_surfaces() -> Result<(), Ph
         }]
     );
 
-    let miss_above_cap = world.raycast([-5.0, 2.5, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE);
+    let miss_above_cap = world.raycast([-5.0, 2.5, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
     assert!(miss_above_cap.is_empty());
     Ok(())
 }
@@ -1390,7 +1405,7 @@ fn raycast_starting_inside_capsule_hits_exit_surface() -> Result<(), PhysicsErro
         ),
     )?;
 
-    let hits = world.raycast([0.0, 0.5, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE);
+    let hits = world.raycast([0.0, 0.5, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
 
     assert_eq!(
         hits,
@@ -1426,7 +1441,7 @@ fn sphere_cast_and_box_cast_hit_capsule_target_and_handle_initial_overlap(
         0.5,
         [1.0, 0.0, 0.0],
         100.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         false,
     );
     assert_eq!(sphere_hits.len(), 1);
@@ -1446,7 +1461,7 @@ fn sphere_cast_and_box_cast_hit_capsule_target_and_handle_initial_overlap(
         0.5,
         [1.0, 0.0, 0.0],
         100.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         false,
     );
     assert_eq!(overlapped_sphere.len(), 1);
@@ -1460,7 +1475,7 @@ fn sphere_cast_and_box_cast_hit_capsule_target_and_handle_initial_overlap(
         [0.5, 0.5, 0.5],
         [1.0, 0.0, 0.0],
         100.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         false,
     );
     assert_eq!(box_hits.len(), 1);
@@ -1475,7 +1490,7 @@ fn sphere_cast_and_box_cast_hit_capsule_target_and_handle_initial_overlap(
         [0.5, 0.5, 0.5],
         [1.0, 0.0, 0.0],
         100.0,
-        LAYER_ONE,
+        LAYER_ONE_MASK,
         false,
     );
     assert_eq!(overlapped_box.len(), 1);
@@ -1502,7 +1517,8 @@ fn capsule_direction_and_rotation_are_honored_in_queries() -> Result<(), Physics
         ),
     )?;
 
-    let hit_along_x_extent = world.raycast([1.2, -3.0, 0.0], [0.0, 1.0, 0.0], 100.0, LAYER_ONE);
+    let hit_along_x_extent =
+        world.raycast([1.2, -3.0, 0.0], [0.0, 1.0, 0.0], 100.0, LAYER_ONE_MASK);
     assert_eq!(hit_along_x_extent.len(), 1);
     assert_hit_near(
         &hit_along_x_extent[0],
@@ -1515,7 +1531,7 @@ fn capsule_direction_and_rotation_are_honored_in_queries() -> Result<(), Physics
         1e-5,
     );
     assert_eq!(
-        world.overlap_sphere([1.6, 0.0, 0.0], 0.6, LAYER_ONE),
+        world.overlap_sphere([1.6, 0.0, 0.0], 0.6, LAYER_ONE_MASK),
         vec![entity]
     );
     Ok(())

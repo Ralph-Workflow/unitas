@@ -15,7 +15,7 @@ fn static_box(position: [f64; 3], half_extents: [f64; 3]) -> BodyDesc {
         use_gravity: false,
         is_trigger: false,
         collider_shape: ColliderShape::Primitive(Shape::Box { half_extents }),
-        layer: ALL_LAYERS,
+        layer: 0,
         role: BodyRole::Static,
         friction: 0.6,
         restitution: 0.0,
@@ -83,7 +83,7 @@ fn phy_003_story_4_character_traverses_step_slope_and_moving_platform_reporting_
             collider_shape: ColliderShape::Primitive(Shape::Box {
                 half_extents: [1.5, 0.5, 5.0],
             }),
-            layer: ALL_LAYERS,
+            layer: 0,
             role: BodyRole::Kinematic,
             friction: 0.6,
             restitution: 0.0,
@@ -382,7 +382,7 @@ fn phy_003_story_4_kinematic_platform_moved_via_set_position_carries_grounded_ch
             collider_shape: ColliderShape::Primitive(Shape::Box {
                 half_extents: [5.0, 0.5, 5.0],
             }),
-            layer: ALL_LAYERS,
+            layer: 0,
             role: BodyRole::Kinematic,
             friction: 0.6,
             restitution: 0.0,
@@ -424,7 +424,7 @@ fn phy_003_story_4_moving_platform_carries_grounded_character_via_world_velocity
             collider_shape: ColliderShape::Primitive(Shape::Box {
                 half_extents: [5.0, 0.5, 5.0],
             }),
-            layer: ALL_LAYERS,
+            layer: 0,
             role: BodyRole::Kinematic,
             friction: 0.6,
             restitution: 0.0,
@@ -647,6 +647,7 @@ fn triggers_excluded_entity_and_layer_mask_are_ignored_by_character_move(
     world.add_body(self_entity, static_box([0.0, 1.08, 0.0], [0.5, 1.0, 0.5]))?;
 
     let mut controller = CharacterController::new(0.5, 2.0)?;
+    // query masks are Unity layer masks: bit i selects layer index i
     controller.layer_mask = ALL_LAYERS;
     controller.excluded_entity = Some(self_entity);
 
