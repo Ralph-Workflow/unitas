@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Text.Json.Nodes;
+using System.Threading.Tasks;
 using Unitas.Debugging;
 
 namespace Unitas.Editor.Mcp
@@ -293,6 +294,20 @@ namespace Unitas.Editor.Mcp
             }
         }
 
+        internal bool TryConfigureDebugClient(TimeSpan timeout)
+        {
+            lock (debugLock)
+            {
+                if (TryConnectDebugClientLocked(timeout) == null)
+                {
+                    return false;
+                }
+
+                FlushPendingBreakpointsLocked();
+                return true;
+            }
+        }
+
         private JsonObject SendAndUpdateState(JsonObject command)
         {
             lock (sessionLock)
@@ -540,7 +555,9 @@ namespace Unitas.Editor.Mcp
 
             try
             {
-                session.Play();
+                Task<JsonObject> play = Task.Run(session.Play);
+                ConfigureDebugDuringStartup(session, play);
+                play.GetAwaiter().GetResult();
                 return session;
             }
             catch
@@ -557,6 +574,26 @@ namespace Unitas.Editor.Mcp
                 }
 
                 throw;
+            }
+        }
+
+        private static void ConfigureDebugDuringStartup(PlaySession session, Task<JsonObject> play)
+        {
+            while (session.DebugEnabled && !play.IsCompleted)
+            {
+                if (session.TryConfigureDebugClient(TimeSpan.FromMilliseconds(250)))
+                {
+                    return;
+                }
+
+                try
+                {
+                    _ = play.Wait(TimeSpan.FromMilliseconds(250));
+                }
+                catch (AggregateException)
+                {
+                    return;
+                }
             }
         }
 

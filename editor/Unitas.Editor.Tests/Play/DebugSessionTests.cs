@@ -19,9 +19,7 @@ namespace Unitas.Editor.Tests.Play
         private const string SampleScriptRelativePath =
             "samples/marble-rush/Assets/Scripts/PlayerController.cs";
 
-        // The instrumented build probes this statement of PlayerController.Update
-        // on every frame, with moveX and moveZ in scope at the probe.
-        private const int BreakpointLine = 48;
+        private const int BreakpointLine = 71;
 
         private const int WaitTimeoutMilliseconds = 60000;
 
@@ -98,26 +96,23 @@ namespace Unitas.Editor.Tests.Play
             process.OutputDataReceived += (_, args) =>
             {
                 Append(stdout, args.Data);
-                if (Interlocked.Decrement(ref open) == 0)
-                {
-                    drained.Set();
-                }
+                MarkStreamClosed(args.Data, ref open, drained);
             };
             process.ErrorDataReceived += (_, args) =>
             {
                 Append(stderr, args.Data);
-                if (Interlocked.Decrement(ref open) == 0)
-                {
-                    drained.Set();
-                }
+                MarkStreamClosed(args.Data, ref open, drained);
             };
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             bool staged = process.WaitForExit(StageTimeoutMilliseconds);
-            if (staged)
+            if (!staged)
             {
-                drained.Wait(TimeSpan.FromSeconds(5));
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit();
             }
+
+            drained.Wait(TimeSpan.FromSeconds(5));
 
             Check.That(
                 "debug_session: the player stages the instrumented bundle ("
@@ -126,6 +121,14 @@ namespace Unitas.Editor.Tests.Play
                     + stderr.ToString().Trim()
                     + ")",
                 process.HasExited && process.ExitCode == 0);
+        }
+
+        private static void MarkStreamClosed(string? line, ref int open, ManualResetEventSlim drained)
+        {
+            if (line == null && Interlocked.Decrement(ref open) == 0)
+            {
+                drained.Set();
+            }
         }
 
         private static void Append(StringBuilder sink, string? line)

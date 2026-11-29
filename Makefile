@@ -24,8 +24,9 @@ EDITOR_TEST_SHARDS := AuditTests,BuildToolsTests,BuiltinDefaultsTests,ChangeRevi
 	PlayWorkerCrashTests \
 	PlayLiveCaptureTests,PlayPersonOnlyGrantTests,PlayRuntimeDisposalTests,PersonOnlyRequestTests \
 	AuthoringToolsTests,AssetToolsTests \
-	DebugToolsTests \
+	DebugToolsTests,DebugSessionTests \
 	EditTaskWorkerTests \
+	NavigationToolsTests,ParticleToolsTests,TerrainToolsTests \
 	SceneTests,UndoHistoryTests,SceneToolsTests
 
 verify:
