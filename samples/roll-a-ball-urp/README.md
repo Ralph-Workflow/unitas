@@ -44,7 +44,9 @@ assets this variant adds.
 ## What the samples lane demonstrates
 
 `make verify-samples` runs two of this project's scenarios in the scripting
-host (`tools/verify_samples.py`), and both pass:
+host (`tools/verify_samples.py`), and both pass. The project's proof records
+and disabled-scenario reasons live in
+`Scenarios/sample-proof.json`.
 
 | Scenario | Lane step | Checkpoints | Evidence |
 |---|---|---|---|

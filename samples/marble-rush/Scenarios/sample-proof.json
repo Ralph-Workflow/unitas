@@ -1,0 +1,648 @@
+{
+  "project": "marble-rush",
+  "front_ends": [
+    "scripted",
+    "headless_editor",
+    "packaged_replay"
+  ],
+  "entries": [
+    {
+      "id": "bumper_restitution",
+      "scenario": "Scenarios/bumper_restitution.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "ccd_containment",
+      "scenario": "Scenarios/ccd_containment.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "collision_edge",
+      "scenario": "Scenarios/collision_edge.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "trigger_without_rigidbody",
+      "scenario": "Scenarios/trigger_without_rigidbody.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "collision_payload",
+      "scenario": "Scenarios/collision_payload.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "mesh_and_compound_colliders",
+      "scenario": "Scenarios/mesh_and_compound_colliders.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "collect_all",
+      "scenario": "Scenarios/collect_all.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "packaged": {
+        "assertions": [
+          "Pickup collected score (\\d+)"
+        ]
+      }
+    },
+    {
+      "id": "collect_chime",
+      "scenario": "Scenarios/collect_chime.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "music_loop",
+      "scenario": "Scenarios/music_loop.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "spatial_audio_physics_lab",
+      "scenario": "Scenarios/spatial_audio_physics_lab.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "scene_audio_clip_binding",
+      "scenario": "Scenarios/scene_audio_clip_binding.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "pause_holds_simulation",
+      "scenario": "Scenarios/pause_holds_simulation.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "pause_resume",
+      "scenario": "Scenarios/pause_resume.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "slowmo_finish",
+      "scenario": "Scenarios/slowmo_finish.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "destroy_semantics",
+      "scenario": "Scenarios/destroy_semantics.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "retry_clean",
+      "scenario": "Scenarios/retry_clean.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "restart_recovery",
+      "scenario": "Scenarios/restart_recovery.scenario.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "combo_multiplier",
+      "scenario": "Scenarios/combo_multiplier.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "combo_timing_sweep",
+      "scenario": "Scenarios/combo_timing_sweep.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "gold_window",
+      "scenario": "Scenarios/gold_window.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "gold_collect",
+      "scenario": "Scenarios/gold_collect.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "dash_cooldown",
+      "scenario": "Scenarios/dash_cooldown.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "gamepad_drive",
+      "scenario": "Scenarios/gamepad_drive.scenario.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "frame_independence",
+      "scenario": "Scenarios/frame_independence.json",
+      "arguments": [
+        "--frame-rates",
+        "30,60,144,240",
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "pointer_ui",
+      "scenario": "Scenarios/pointer_ui.scenario.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "persist_write",
+      "scenario": "Scenarios/persist_write.json",
+      "arguments": [],
+      "persistence": "shared",
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "persist_read",
+      "scenario": "Scenarios/persist_read.json",
+      "arguments": [],
+      "persistence": "shared",
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "persist_state_write",
+      "scenario": "Scenarios/persist_state_write.json",
+      "arguments": [],
+      "persistence": "shared",
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "persist_state_read",
+      "scenario": "Scenarios/persist_state_read.json",
+      "arguments": [],
+      "persistence": "shared",
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "reduced_motion",
+      "scenario": "Scenarios/reduced_motion.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": "shared",
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "settings_rows",
+      "scenario": "Scenarios/settings_rows.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": "shared",
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "camera_shake",
+      "scenario": "Scenarios/camera_shake.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": "shared",
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "ghost_replay",
+      "scenario": "Scenarios/ghost_replay.scenario.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": "isolated",
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "s1_open_and_inspect",
+      "scenario": "Scenarios/s1_open_and_inspect.scenario.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "s8_title_checkpoint",
+      "scenario": "Scenarios/s8_title_checkpoint.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [
+        "References/s8_title_checkpoint.bmp"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "s8_arena_countdown",
+      "scenario": "Scenarios/s8_arena_countdown.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [
+        "References/s8_arena_countdown.bmp"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "s8_arena2_countdown",
+      "scenario": "Scenarios/s8_arena2_countdown.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [
+        "References/s8_arena2_countdown.bmp"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "s8_arena3_countdown",
+      "scenario": "Scenarios/s8_arena3_countdown.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [
+        "References/s8_arena3_countdown.bmp"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "s8_arena_x5_checkpoint",
+      "scenario": "Scenarios/s8_arena_x5_checkpoint.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [
+        "References/s8_arena_x5_checkpoint.bmp"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "s8_results_gold_checkpoint",
+      "scenario": "Scenarios/s8_results_gold_checkpoint.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [
+        "References/s8_results_gold_checkpoint.bmp"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "s8_quality_sweep",
+      "scenario": "Scenarios/s8_quality_sweep.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [
+        "References/s8_quality_low.bmp",
+        "References/s8_quality_medium.bmp",
+        "References/s8_quality_high.bmp"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "arenas_2_3",
+      "scenario": "Scenarios/arenas_2_3.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "boost_pad",
+      "scenario": "Scenarios/boost_pad.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "arena_sweeper",
+      "scenario": "Scenarios/arena_sweeper.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "nested_prefab",
+      "scenario": "Scenarios/nested_prefab.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "speed_trail",
+      "scenario": "Scenarios/speed_trail.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "attract_ghost",
+      "scenario": "Scenarios/attract_ghost.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "audio_mixer_pause",
+      "scenario": "Scenarios/audio_mixer_pause.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "editor_collect_all",
+      "scenario": "Scenarios/collect_all.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "editor_retry_clean",
+      "scenario": "Scenarios/retry_clean.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "editor_scene_edit_restore",
+      "scenario": "Scenarios/scene_edit_restore.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "editor_play_mode_edit_restore",
+      "scenario": "Scenarios/play_mode_edit_restore.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "editor_gold_window",
+      "scenario": "Scenarios/gold_window.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "editor_gold_collect",
+      "scenario": "Scenarios/gold_collect.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "editor_combo_multiplier",
+      "scenario": "Scenarios/combo_multiplier.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "editor_dash_cooldown",
+      "scenario": "Scenarios/dash_cooldown.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "editor_pause_holds_simulation",
+      "scenario": "Scenarios/pause_holds_simulation.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "editor_slowmo_finish",
+      "scenario": "Scenarios/slowmo_finish.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "editor_restart_recovery",
+      "scenario": "Scenarios/restart_recovery.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "editor_combo_timing_sweep",
+      "scenario": "Scenarios/combo_timing_sweep.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "editor_pointer_ui",
+      "scenario": "Scenarios/pointer_ui.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "editor_audio_mixer_pause",
+      "scenario": "Scenarios/audio_mixer_pause.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "editor_physics_queries",
+      "scenario": "Scenarios/physics_queries.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    }
+  ]
+}

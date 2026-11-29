@@ -18,7 +18,14 @@ from itertools import product
 from typing import TYPE_CHECKING
 from unittest import mock
 
-from tools import verify, verify_benchmark, verify_device, verify_perf, verify_samples
+from tools import (
+    sample_manifest,
+    verify,
+    verify_benchmark,
+    verify_device,
+    verify_perf,
+    verify_samples,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -2348,3 +2355,297 @@ def test_chime_capture_requires_tone_energy_at_the_logged_pickup(tmp_path: Path)
         handle.setframerate(48000)
         handle.writeframes(struct.pack(f"<{len(blended)}h", *blended))
     assert verify_device.chime_capture_reason(mixed_path, 90)[0] is None
+
+
+class TestSampleManifestLoader:
+    ENTRY_COUNT = 3
+
+    def _write_manifest(self, root: Path, text: str) -> Path:
+        scenarios = root / "samples" / "demo" / "Scenarios"
+        scenarios.mkdir(parents=True, exist_ok=True)
+        (scenarios / "one.scenario.json").write_text("{}", encoding="utf-8")
+        (scenarios / "two.scenario.json").write_text("{}", encoding="utf-8")
+        (root / "samples" / "demo" / "refs").mkdir(parents=True, exist_ok=True)
+        (root / "samples" / "demo" / "refs" / "baseline.bmp").write_text("bmp", encoding="utf-8")
+        manifest = scenarios / "sample-proof.json"
+        manifest.write_text(text, encoding="utf-8")
+        return manifest
+
+    def _assert_manifest_error(self, root: Path, text: str, fragment: str) -> None:
+        self._write_manifest(root, text)
+        caught: str | None = None
+        try:
+            sample_manifest.load_manifests(root)
+        except sample_manifest.ManifestError as error:
+            caught = str(error)
+        assert caught is not None
+        assert fragment in caught
+
+    def test_duplicate_entry_ids_are_rejected(self, tmp_path: Path) -> None:
+        self._assert_manifest_error(
+            tmp_path,
+            json.dumps(
+                {
+                    "project": "demo",
+                    "front_ends": ["scripted"],
+                    "entries": [
+                        {"id": "a", "scenario": "Scenarios/one.scenario.json", "enabled": True},
+                        {"id": "a", "scenario": "Scenarios/two.scenario.json", "enabled": True},
+                    ],
+                }
+            ),
+            "duplicate entry id 'a'",
+        )
+
+    def test_parent_directory_escape_is_rejected(self, tmp_path: Path) -> None:
+        self._assert_manifest_error(
+            tmp_path,
+            json.dumps(
+                {
+                    "project": "demo",
+                    "front_ends": ["scripted"],
+                    "entries": [
+                        {
+                            "id": "a",
+                            "scenario": "../other/secret.scenario.json",
+                            "enabled": False,
+                            "reason": "x",
+                        }
+                    ],
+                }
+            ),
+            "project-relative",
+        )
+
+    def test_absolute_scenario_path_is_rejected(self, tmp_path: Path) -> None:
+        self._assert_manifest_error(
+            tmp_path,
+            json.dumps(
+                {
+                    "project": "demo",
+                    "front_ends": ["scripted"],
+                    "entries": [
+                        {"id": "a", "scenario": "/etc/passwd", "enabled": False, "reason": "x"}
+                    ],
+                }
+            ),
+            "project-relative",
+        )
+
+    def test_missing_scenario_file_is_rejected_for_enabled_entry(self, tmp_path: Path) -> None:
+        self._assert_manifest_error(
+            tmp_path,
+            json.dumps(
+                {
+                    "project": "demo",
+                    "front_ends": ["scripted"],
+                    "entries": [
+                        {"id": "a", "scenario": "Scenarios/gone.scenario.json", "enabled": True}
+                    ],
+                }
+            ),
+            "scenario file is missing",
+        )
+
+    def test_missing_reference_file_is_rejected_for_enabled_entry(self, tmp_path: Path) -> None:
+        self._assert_manifest_error(
+            tmp_path,
+            json.dumps(
+                {
+                    "project": "demo",
+                    "front_ends": ["scripted"],
+                    "entries": [
+                        {
+                            "id": "a",
+                            "scenario": "Scenarios/one.scenario.json",
+                            "references": ["refs/gone.bmp"],
+                            "enabled": True,
+                        }
+                    ],
+                }
+            ),
+            "reference file is missing",
+        )
+
+    def test_unknown_front_end_is_rejected(self, tmp_path: Path) -> None:
+        self._assert_manifest_error(
+            tmp_path,
+            json.dumps(
+                {
+                    "project": "demo",
+                    "front_ends": ["telepathy"],
+                    "entries": [
+                        {"id": "a", "scenario": "Scenarios/one.scenario.json", "enabled": True}
+                    ],
+                }
+            ),
+            "unknown front ends",
+        )
+
+    def test_invalid_persistence_is_rejected(self, tmp_path: Path) -> None:
+        self._assert_manifest_error(
+            tmp_path,
+            json.dumps(
+                {
+                    "project": "demo",
+                    "front_ends": ["scripted"],
+                    "entries": [
+                        {
+                            "id": "a",
+                            "scenario": "Scenarios/one.scenario.json",
+                            "persistence": "eternal",
+                            "enabled": True,
+                        }
+                    ],
+                }
+            ),
+            "'persistence' must be",
+        )
+
+    def test_disabled_entry_without_reason_is_rejected(self, tmp_path: Path) -> None:
+        self._assert_manifest_error(
+            tmp_path,
+            json.dumps(
+                {
+                    "project": "demo",
+                    "front_ends": ["scripted"],
+                    "entries": [
+                        {"id": "a", "scenario": "Scenarios/one.scenario.json", "enabled": False}
+                    ],
+                }
+            ),
+            "needs a non-empty 'reason'",
+        )
+
+    def test_packaged_contract_without_packaged_replay_front_end_is_rejected(
+        self, tmp_path: Path
+    ) -> None:
+        self._assert_manifest_error(
+            tmp_path,
+            json.dumps(
+                {
+                    "project": "demo",
+                    "front_ends": ["scripted"],
+                    "entries": [
+                        {
+                            "id": "a",
+                            "scenario": "Scenarios/one.scenario.json",
+                            "enabled": True,
+                            "packaged": {"assertions": ["score is 12"]},
+                            "persistence": "shared",
+                        }
+                    ],
+                }
+            ),
+            "packaged contract",
+        )
+
+    def test_happy_path_resolves_enabled_entries_with_immutable_records(
+        self, tmp_path: Path
+    ) -> None:
+        self._write_manifest(
+            tmp_path,
+            json.dumps(
+                {
+                    "project": "demo",
+                    "front_ends": ["scripted", "headless_editor", "packaged_replay"],
+                    "entries": [
+                        {
+                            "id": "a",
+                            "scenario": "Scenarios/one.scenario.json",
+                            "arguments": ["--repeat", "2"],
+                            "persistence": "shared",
+                            "references": ["refs/baseline.bmp"],
+                            "enabled": True,
+                        },
+                        {
+                            "id": "b",
+                            "scenario": "Scenarios/two.scenario.json",
+                            "enabled": False,
+                            "reason": "flaky on metal",
+                            "packaged": {"assertions": []},
+                        },
+                        {
+                            "id": "c",
+                            "scenario": "Scenarios/two.scenario.json",
+                            "persistence": "isolated",
+                            "enabled": True,
+                            "packaged": {"assertions": ["score is 12"]},
+                        },
+                    ],
+                }
+            ),
+        )
+        manifests = sample_manifest.load_manifests(tmp_path)
+        assert [manifest.project for manifest in manifests] == ["demo"]
+        manifest = manifests[0]
+        assert manifest.front_ends == ("scripted", "headless_editor", "packaged_replay")
+        assert manifest.path == "samples/demo/Scenarios/sample-proof.json"
+        assert len(manifest.entries) == self.ENTRY_COUNT
+        enabled = sample_manifest.entries_for_front_end(manifest, "packaged_replay")
+        assert [entry.id for entry in enabled] == ["c"]
+        scripted = sample_manifest.entries_for_front_end(manifest, "scripted")
+        assert [entry.id for entry in scripted] == ["a", "c"]
+        frozen_violation_caught = False
+        mutation_target: sample_manifest.ScenarioEntry = manifest.entries[0]
+        try:
+            mutation_target.__setattr__("id", "mutated")
+        except AttributeError:
+            frozen_violation_caught = True
+        assert frozen_violation_caught
+        assert manifest.entries[0].arguments == ("--repeat", "2")
+        assert manifest.entries[0].references == ("refs/baseline.bmp",)
+        assert sample_manifest.coverage_state(manifest, "scripted") == "configured"
+
+    def test_entries_for_front_end_filters_unlisted_and_disabled(self, tmp_path: Path) -> None:
+        self._write_manifest(
+            tmp_path,
+            json.dumps(
+                {
+                    "project": "demo",
+                    "front_ends": ["scripted", "packaged_replay"],
+                    "entries": [
+                        {"id": "on", "scenario": "Scenarios/one.scenario.json", "enabled": True},
+                        {
+                            "id": "off",
+                            "scenario": "Scenarios/two.scenario.json",
+                            "enabled": False,
+                            "reason": "no",
+                        },
+                    ],
+                }
+            ),
+        )
+        manifest = sample_manifest.load_manifests(tmp_path)[0]
+        scripted = sample_manifest.entries_for_front_end(manifest, "scripted")
+        assert [entry.id for entry in scripted] == ["on"]
+        assert sample_manifest.entries_for_front_end(manifest, "headless_editor") == ()
+        assert sample_manifest.entries_for_front_end(manifest, "packaged_replay") == ()
+
+    def test_coverage_state_reports_not_configured_and_disabled(self, tmp_path: Path) -> None:
+        self._write_manifest(
+            tmp_path,
+            json.dumps(
+                {
+                    "project": "demo",
+                    "front_ends": ["scripted", "packaged_replay"],
+                    "entries": [
+                        {
+                            "id": "a",
+                            "scenario": "Scenarios/one.scenario.json",
+                            "enabled": True,
+                        },
+                        {
+                            "id": "b",
+                            "scenario": "Scenarios/two.scenario.json",
+                            "enabled": False,
+                            "reason": "off",
+                        },
+                    ],
+                }
+            ),
+        )
+        manifest = sample_manifest.load_manifests(tmp_path)[0]
+        assert sample_manifest.coverage_state(manifest, "scripted") == "configured"
+        assert sample_manifest.coverage_state(manifest, "packaged_replay") == "not_configured"
+        assert sample_manifest.coverage_state(manifest, "headless_editor") == "disabled"

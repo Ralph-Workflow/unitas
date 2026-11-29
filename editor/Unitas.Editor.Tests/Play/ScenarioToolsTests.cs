@@ -23,6 +23,7 @@ namespace Unitas.Editor.Tests.Play
             RegisteredToolRunsCollectAllPickupsWithAllCheckpointsPassed();
             RegisteredToolRunsRestartRecoveryWithExpectedObservations();
             RegisteredToolReportsMissingScenarioFileAsMcpError();
+            SubstituteCreatedFileIdReplacesAndRequiresCreate();
             HeadlessCliMapsScenarioOutcomeToExitCodes();
         }
 
@@ -137,6 +138,38 @@ namespace Unitas.Editor.Tests.Play
             }
 
             Check.That("scenario-run: missing scenario file is a reported tool error", reported);
+        }
+
+        private static void SubstituteCreatedFileIdReplacesAndRequiresCreate()
+        {
+            JsonObject arguments = new JsonObject
+            {
+                ["fileId"] = "$create.fileId",
+                ["other"] = "untouched",
+            };
+            bool required = false;
+            try
+            {
+                ScenarioTools.SubstituteCreatedFileId(arguments, null, "scene.destroy_object");
+            }
+            catch (McpError.InvalidParams)
+            {
+                required = true;
+            }
+
+            Check.That(
+                "scenario-edit: a create reference without a create step is a params error",
+                required);
+
+            ScenarioTools.SubstituteCreatedFileId(arguments, JsonValue.Create(1000000604L), "scene.destroy_object");
+            Check.Equal(
+                "scenario-edit: the create reference resolves to the applied file id",
+                "1000000604",
+                arguments["fileId"]?.ToJsonString() ?? string.Empty);
+            Check.Equal(
+                "scenario-edit: other arguments survive the substitution",
+                "untouched",
+                arguments["other"]?.GetValue<string>() ?? string.Empty);
         }
 
         private static void HeadlessCliMapsScenarioOutcomeToExitCodes()

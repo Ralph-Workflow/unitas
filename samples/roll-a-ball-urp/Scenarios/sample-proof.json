@@ -1,0 +1,454 @@
+{
+  "project": "roll-a-ball-urp",
+  "front_ends": [
+    "scripted",
+    "headless_editor"
+  ],
+  "entries": [
+    {
+      "id": "urp_s1_open_and_inspect",
+      "scenario": "Scenarios/s1_open_and_inspect.scenario.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "urp_s8_quality_sweep",
+      "scenario": "Scenarios/s8_quality_sweep.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [
+        "References/s8_quality_low.bmp",
+        "References/s8_quality_medium.bmp",
+        "References/s8_quality_high.bmp"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "editor_urp_s1_open_and_inspect",
+      "scenario": "Scenarios/s1_open_and_inspect.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "unwired_arena_sweeper",
+      "scenario": "Scenarios/arena_sweeper.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_arenas_2_3",
+      "scenario": "Scenarios/arenas_2_3.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_attract_ghost",
+      "scenario": "Scenarios/attract_ghost.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_boost_pad",
+      "scenario": "Scenarios/boost_pad.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_bumper_restitution",
+      "scenario": "Scenarios/bumper_restitution.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_camera_shake",
+      "scenario": "Scenarios/camera_shake.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_ccd_containment",
+      "scenario": "Scenarios/ccd_containment.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_collect_all",
+      "scenario": "Scenarios/collect_all.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_collect_all_pickups",
+      "scenario": "Scenarios/collect_all_pickups.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_collect_chime",
+      "scenario": "Scenarios/collect_chime.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_collision_edge",
+      "scenario": "Scenarios/collision_edge.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_collision_payload",
+      "scenario": "Scenarios/collision_payload.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_combo_multiplier",
+      "scenario": "Scenarios/combo_multiplier.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_combo_timing_sweep",
+      "scenario": "Scenarios/combo_timing_sweep.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_dash_cooldown",
+      "scenario": "Scenarios/dash_cooldown.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_destroy_semantics",
+      "scenario": "Scenarios/destroy_semantics.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_frame_independence",
+      "scenario": "Scenarios/frame_independence.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_gamepad_drive",
+      "scenario": "Scenarios/gamepad_drive.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_ghost_replay",
+      "scenario": "Scenarios/ghost_replay.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_gold_collect",
+      "scenario": "Scenarios/gold_collect.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_gold_window",
+      "scenario": "Scenarios/gold_window.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_mesh_and_compound_colliders",
+      "scenario": "Scenarios/mesh_and_compound_colliders.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_nested_prefab",
+      "scenario": "Scenarios/nested_prefab.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_pause_holds_simulation",
+      "scenario": "Scenarios/pause_holds_simulation.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_pause_resume",
+      "scenario": "Scenarios/pause_resume.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_persist_read",
+      "scenario": "Scenarios/persist_read.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_persist_state_read",
+      "scenario": "Scenarios/persist_state_read.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_persist_state_write",
+      "scenario": "Scenarios/persist_state_write.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_persist_write",
+      "scenario": "Scenarios/persist_write.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_play_mode_edit_restore",
+      "scenario": "Scenarios/play_mode_edit_restore.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_pointer_ui",
+      "scenario": "Scenarios/pointer_ui.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_reduced_motion",
+      "scenario": "Scenarios/reduced_motion.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_restart_recovery",
+      "scenario": "Scenarios/restart_recovery.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_retry_clean",
+      "scenario": "Scenarios/retry_clean.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_s8_arena2_countdown",
+      "scenario": "Scenarios/s8_arena2_countdown.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Approved URP reference capture missing: the scenario declares ../References/s8_arena2_countdown.bmp, which is not in References/, so its render_capture checkpoint fails with 'reference image not found'. Not copied from the Built-in sample: the specification requires a reference per pipeline."
+    },
+    {
+      "id": "unwired_s8_arena3_countdown",
+      "scenario": "Scenarios/s8_arena3_countdown.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Approved URP reference capture missing: the scenario declares ../References/s8_arena3_countdown.bmp, which is not in References/, so its render_capture checkpoint fails with 'reference image not found'. Not copied from the Built-in sample: the specification requires a reference per pipeline."
+    },
+    {
+      "id": "unwired_s8_arena_countdown",
+      "scenario": "Scenarios/s8_arena_countdown.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Approved URP reference capture missing: the scenario declares ../References/s8_arena_countdown.bmp, which is not in References/, so its render_capture checkpoint fails with 'reference image not found'. Not copied from the Built-in sample: the specification requires a reference per pipeline."
+    },
+    {
+      "id": "unwired_s8_arena_x5_checkpoint",
+      "scenario": "Scenarios/s8_arena_x5_checkpoint.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Approved URP reference capture missing: the scenario declares ../References/s8_arena_x5_checkpoint.bmp, which is not in References/, so its render_capture checkpoint fails with 'reference image not found'. Not copied from the Built-in sample: the specification requires a reference per pipeline."
+    },
+    {
+      "id": "unwired_s8_results_gold_checkpoint",
+      "scenario": "Scenarios/s8_results_gold_checkpoint.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Approved URP reference capture missing: the scenario declares ../References/s8_results_gold_checkpoint.bmp, which is not in References/, so its render_capture checkpoint fails with 'reference image not found'. Not copied from the Built-in sample: the specification requires a reference per pipeline."
+    },
+    {
+      "id": "unwired_s8_title_checkpoint",
+      "scenario": "Scenarios/s8_title_checkpoint.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Approved URP reference capture missing: the scenario declares ../References/s8_title_checkpoint.bmp, which is not in References/, so its render_capture checkpoint fails with 'reference image not found'. Not copied from the Built-in sample: the specification requires a reference per pipeline."
+    },
+    {
+      "id": "unwired_scene_audio_clip_binding",
+      "scenario": "Scenarios/scene_audio_clip_binding.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_scene_edit_restore",
+      "scenario": "Scenarios/scene_edit_restore.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_settings_rows",
+      "scenario": "Scenarios/settings_rows.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_slowmo_finish",
+      "scenario": "Scenarios/slowmo_finish.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_speed_trail",
+      "scenario": "Scenarios/speed_trail.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    },
+    {
+      "id": "unwired_trigger_without_rigidbody",
+      "scenario": "Scenarios/trigger_without_rigidbody.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": false,
+      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated')."
+    }
+  ]
+}

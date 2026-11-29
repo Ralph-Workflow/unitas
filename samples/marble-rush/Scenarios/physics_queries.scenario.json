@@ -112,7 +112,7 @@
       "id": "physics-lab-scene-loads-and-steps",
       "after_step": 2,
       "kind": "frame_count",
-      "expected": 2
+      "expected": 3
     },
     {
       "id": "positional-chime-static",

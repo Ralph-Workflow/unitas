@@ -1,0 +1,106 @@
+{
+  "project": "2d-platformer",
+  "front_ends": [
+    "scripted",
+    "headless_editor"
+  ],
+  "entries": [
+    {
+      "id": "animator_smoke",
+      "scenario": "Scenarios/animator_smoke.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "movement_smoke",
+      "scenario": "Scenarios/movement_smoke.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "one_way_platform",
+      "scenario": "Scenarios/one_way_platform.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "rootway_render",
+      "scenario": "Scenarios/rootway_render.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [
+        "References/rootway_render.bmp"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "pause_snapshot",
+      "scenario": "Scenarios/pause_snapshot.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "editor_animator_smoke",
+      "scenario": "Scenarios/animator_smoke.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "editor_movement_smoke",
+      "scenario": "Scenarios/movement_smoke.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "editor_one_way_platform",
+      "scenario": "Scenarios/one_way_platform.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "editor_pause_snapshot",
+      "scenario": "Scenarios/pause_snapshot.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    },
+    {
+      "id": "editor_sim_queries",
+      "scenario": "Scenarios/sim_queries.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true
+    }
+  ]
+}

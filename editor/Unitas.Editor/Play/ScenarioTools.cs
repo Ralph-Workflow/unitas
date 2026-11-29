@@ -44,6 +44,54 @@ namespace Unitas.Editor.Mcp
             public JsonObject Body { get; }
         }
 
+        // A created object's fileID is assigned at apply time, so a scenario that
+        // creates and then destroys the same object references it as
+        // "$create.fileId" instead of pinning a value that scene growth invalidates.
+        private const string CreatedFileIdReference = "$create.fileId";
+
+        private static readonly HashSet<string> CreatedFileIdTools =
+            new HashSet<string>(StringComparer.Ordinal)
+            {
+                "scene.create_object",
+                "scene.duplicate_object",
+            };
+
+        internal static void SubstituteCreatedFileId(JsonObject arguments, JsonNode? createdFileId, string tool)
+        {
+            bool referenced = false;
+            foreach (KeyValuePair<string, JsonNode?> pair in arguments)
+            {
+                if (pair.Value is JsonValue value
+                    && value.TryGetValue(out string? text)
+                    && string.Equals(text, CreatedFileIdReference, StringComparison.Ordinal))
+                {
+                    referenced = true;
+                }
+            }
+
+            if (!referenced)
+            {
+                return;
+            }
+
+            if (createdFileId == null)
+            {
+                throw new McpError.InvalidParams(
+                    tool + " references " + CreatedFileIdReference
+                    + " but no earlier editor step created or duplicated an object");
+            }
+
+            foreach (KeyValuePair<string, JsonNode?> pair in arguments)
+            {
+                if (pair.Value is JsonValue value
+                    && value.TryGetValue(out string? text)
+                    && string.Equals(text, CreatedFileIdReference, StringComparison.Ordinal))
+                {
+                    arguments[pair.Key] = createdFileId.DeepClone();
+                }
+            }
+        }
+
         public static void Register(McpHost host)
         {
             ArgumentNullException.ThrowIfNull(host);
@@ -197,9 +245,10 @@ namespace Unitas.Editor.Mcp
             Dictionary<string, string> digests = new Dictionary<string, string>(StringComparer.Ordinal);
             Dictionary<string, string> namedDigests = new Dictionary<string, string>(StringComparer.Ordinal);
             Dictionary<string, byte[]> baselines = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            JsonNode? createdFileId = null;
             foreach (EditorStep step in editorSteps)
             {
-                JsonObject result = RunEditorStep(host, sessionId, step, projectRoot, digests, namedDigests, baselines);
+                JsonObject result = RunEditorStep(host, sessionId, step, projectRoot, digests, namedDigests, baselines, ref createdFileId);
                 results.Add(result);
                 if (result["ok"]?.GetValue<bool>() != true)
                 {
@@ -239,7 +288,8 @@ namespace Unitas.Editor.Mcp
             string? projectRoot,
             Dictionary<string, string> digests,
             Dictionary<string, string> namedDigests,
-            Dictionary<string, byte[]> baselines)
+            Dictionary<string, byte[]> baselines,
+            ref JsonNode? createdFileId)
         {
             JsonObject result = new JsonObject
             {
@@ -258,10 +308,16 @@ namespace Unitas.Editor.Mcp
                             {
                                 arguments["projectPath"] = projectRoot;
                             }
-
+                            SubstituteCreatedFileId(arguments, createdFileId, tool);
                             JsonNode payload = host.CallTool(sessionId, tool, arguments);
                             result["tool"] = tool;
                             result["payload"] = payload.DeepClone();
+                            if (payload is JsonObject payloadObject
+                                && payloadObject["fileId"] is JsonNode applied
+                                && CreatedFileIdTools.Contains(tool))
+                            {
+                                createdFileId = applied.DeepClone();
+                            }
                             result["ok"] = true;
                             break;
                         }
