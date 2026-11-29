@@ -1,7 +1,9 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Text;
 using System.Text.Json.Nodes;
+using System.Threading;
 using System.Threading.Tasks;
 using Unitas.Editor.Mcp;
 
@@ -87,17 +89,56 @@ namespace Unitas.Editor.Tests.Play
             startInfo.ArgumentList.Add("1");
 
             using Process process = Process.Start(startInfo)!;
-            string stdout = process.StandardOutput.ReadToEnd();
-            string stderr = process.StandardError.ReadToEnd();
-            process.WaitForExit(StageTimeoutMilliseconds);
+            // Both streams are drained while the player runs; a blocking read
+            // before the bounded wait could hang the shard for ever.
+            StringBuilder stdout = new StringBuilder();
+            StringBuilder stderr = new StringBuilder();
+            using ManualResetEventSlim drained = new ManualResetEventSlim(false);
+            int open = 2;
+            process.OutputDataReceived += (_, args) =>
+            {
+                Append(stdout, args.Data);
+                if (Interlocked.Decrement(ref open) == 0)
+                {
+                    drained.Set();
+                }
+            };
+            process.ErrorDataReceived += (_, args) =>
+            {
+                Append(stderr, args.Data);
+                if (Interlocked.Decrement(ref open) == 0)
+                {
+                    drained.Set();
+                }
+            };
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+            bool staged = process.WaitForExit(StageTimeoutMilliseconds);
+            if (staged)
+            {
+                drained.Wait(TimeSpan.FromSeconds(5));
+            }
 
             Check.That(
                 "debug_session: the player stages the instrumented bundle ("
-                    + stdout.Trim()
+                    + stdout.ToString().Trim()
                     + " "
-                    + stderr.Trim()
+                    + stderr.ToString().Trim()
                     + ")",
                 process.HasExited && process.ExitCode == 0);
+        }
+
+        private static void Append(StringBuilder sink, string? line)
+        {
+            if (line == null)
+            {
+                return;
+            }
+
+            lock (sink)
+            {
+                sink.AppendLine(line);
+            }
         }
 
         private static void DriveTheDebugSession(string stageDirectory, string scriptPath)

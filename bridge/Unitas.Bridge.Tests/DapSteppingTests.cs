@@ -574,14 +574,26 @@ namespace Unitas.Bridge.Tests
 
             private JsonObject AwaitResponse(int seq)
             {
+                // The deadline bounds the whole wait: a per-iteration timeout
+                // alone lets this loop spin for ever.
+                DateTime deadline = DateTime.UtcNow + ContendedHostTimeout;
                 while (true)
                 {
-                    JsonObject message = Receive(ContendedHostTimeout);
+                    TimeSpan remaining = deadline - DateTime.UtcNow;
+                    if (remaining <= TimeSpan.Zero)
+                    {
+                        break;
+                    }
+
+                    JsonObject message = Receive(remaining < ContendedHostTimeout ? remaining : ContendedHostTimeout);
                     if (ReadString(message["type"]) == "response" && ReadInt(message["request_seq"]) == seq)
                     {
                         return message;
                     }
                 }
+
+                Check.That("dap stepping: the adapter answers within the deadline", false);
+                return new JsonObject();
             }
 
             private void Send(JsonObject message)

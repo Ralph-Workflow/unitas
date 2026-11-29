@@ -25,6 +25,7 @@ EDITOR_TEST_SHARDS := AuditTests,BuildToolsTests,BuiltinDefaultsTests,ChangeRevi
 	PlayLiveCaptureTests,PlayPersonOnlyGrantTests,PlayRuntimeDisposalTests,PersonOnlyRequestTests \
 	AuthoringToolsTests,AssetToolsTests \
 	DebugToolsTests \
+	EditTaskWorkerTests \
 	SceneTests,UndoHistoryTests,SceneToolsTests
 
 verify:

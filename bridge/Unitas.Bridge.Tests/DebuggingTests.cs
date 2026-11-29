@@ -15,6 +15,12 @@ namespace Unitas.Bridge.Tests
 {
     public static class DebuggingTests
     {
+        // A response must arrive inside one deadline; the poll timeout below
+        // only bounds a single wait.
+        private static readonly TimeSpan ResponseDeadline = TimeSpan.FromSeconds(30);
+
+        private static readonly TimeSpan ResponsePollTimeout = TimeSpan.FromSeconds(5);
+
         public static void Run()
         {
             TestUnknownRequestReturnsErrorResponse();
@@ -652,14 +658,26 @@ namespace Unitas.Bridge.Tests
 
             private JsonObject AwaitResponse(int seq)
             {
+                // The deadline bounds the whole wait: a per-iteration timeout
+                // alone lets this loop spin for ever.
+                DateTime deadline = DateTime.UtcNow + ResponseDeadline;
                 while (true)
                 {
-                    JsonObject message = Receive(TimeSpan.FromSeconds(5));
+                    TimeSpan remaining = deadline - DateTime.UtcNow;
+                    if (remaining <= TimeSpan.Zero)
+                    {
+                        break;
+                    }
+
+                    JsonObject message = Receive(remaining < ResponsePollTimeout ? remaining : ResponsePollTimeout);
                     if (ReadString(message["type"]) == "response" && ReadInt(message["request_seq"]) == seq)
                     {
                         return message;
                     }
                 }
+
+                Check.That("debugging: the adapter answers within the deadline", false);
+                return new JsonObject();
             }
 
             private void Send(JsonObject message)

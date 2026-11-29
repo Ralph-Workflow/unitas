@@ -1572,14 +1572,14 @@ fn retained_draw_items_keep_their_slot_and_object_id() {
             attributes: None,
             model: retained_model(1.0),
             color: [0.5, 0.25, 0.75],
-            material: &material,
+            material,
         },
     }];
     let items = retained_draw_items(&draws);
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].slot, 3);
     assert_eq!(items[0].object_id, 42);
-    assert_eq!(items[0].alpha, effective_alpha(&material));
+    assert_eq!(items[0].alpha, effective_alpha(material));
     assert_eq!(items[0].instance.model, retained_model(1.0));
     assert_eq!(items[0].instance.color, [0.5, 0.25, 0.75]);
 }

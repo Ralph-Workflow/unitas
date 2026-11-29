@@ -29,7 +29,8 @@ else:
     try:
         from tools import once_runner
     except ModuleNotFoundError:
-        import once_runner
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from tools import once_runner
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 POLICY_DIR = REPO_ROOT / "docs" / "ralph-workflow-policy"

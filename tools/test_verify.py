@@ -93,8 +93,7 @@ def test_rust_test_binaries_of_one_package_are_not_serialized(tmp_path: Path) ->
     package = tmp_path / "pkg"
     package.mkdir()
     order = tmp_path / "order.txt"
-    active = tmp_path / "active"
-    active.mkdir()
+    order.touch()
     count = min(
         verify.RUST_TEST_CONCURRENCY,
         verify.RUST_TEST_PACKAGE_CONCURRENCY,
@@ -104,27 +103,29 @@ def test_rust_test_binaries_of_one_package_are_not_serialized(tmp_path: Path) ->
     script.write_text(
         "#!/bin/sh\n"
         f"printf 'S' >> '{order}'\n"
-        f'touch "{active}/$$"\n'
-        "attempt=0\n"
-        "peer_found=0\n"
-        "while [ $attempt -lt 600 ]; do\n"
-        f"  for peer in '{active}'/*; do\n"
-        '    [ -e "$peer" ] || continue\n'
-        "    pid=${peer##*/}\n"
-        '    [ "$pid" = "$$" ] && continue\n'
-        '    if kill -0 "$pid" 2>/dev/null; then peer_found=1; break; fi\n'
-        "  done\n"
-        '  [ "$peer_found" = 1 ] && break\n'
+        "deadline=$(date +%s)\n"
+        "deadline=$((deadline + 20))\n"
+        "started=0\n"
+        'while [ "$(date +%s)" -lt "$deadline" ]; do\n'
+        f"  started=$(tr -cd 'S' < '{order}' | wc -c | tr -d '[:space:]')\n"
+        f'  if [ "$started" -ge {count} ]; then break; fi\n'
         "  sleep 0.1\n"
-        "  attempt=$((attempt+1))\n"
         "done\n"
-        f"printf 'E' >> '{order}'\n",
+        f'if [ "$started" -ge {count} ]; then\n'
+        f"  printf 'E' >> '{order}'\n"
+        "  exit 0\n"
+        "fi\n"
+        f'echo "start barrier not reached: $started of {count} binaries started" >&2\n'
+        "exit 3\n",
         encoding="utf-8",
     )
     script.chmod(0o755)
     binaries = [(f"fake{index}", str(script), str(package)) for index in range(count)]
     results = verify.run_test_binaries(binaries)
-    assert [code for _name, code, _elapsed, _output in results] == [0] * count
+    codes = [code for _name, code, _elapsed, _output in results]
+    assert codes == [0] * count, f"exit codes {codes}: " + " | ".join(
+        output.strip() for _name, _code, _elapsed, output in results
+    )
     observed = order.read_text(encoding="utf-8")
     assert observed.count("S") == count
     assert observed.count("E") == count
