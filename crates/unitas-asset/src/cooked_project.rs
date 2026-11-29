@@ -1,0 +1,415 @@
+//! Bakes project settings into the cooked scene payload, mirroring the
+//! runtime's `discover_project_settings` walk without leaving a source
+//! ProjectSettings dependency at load time.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::project_settings::{
+    parse_dynamics_manager, parse_graphics_settings, parse_input_manager, parse_physics2d_settings,
+    parse_physics_manager, parse_player_settings, parse_quality_settings, parse_time_manager,
+    GraphicsSettings, Physics2DProjectSettings, PhysicsProjectSettings,
+    ProjectIdentity, QualityLevel, QualitySettings,
+};
+use crate::urp_pipeline::{import_render_pipeline_asset, PipelineAssetKind};
+
+pub const DEFAULT_FIXED_TIMESTEP: f64 = 1.0 / 60.0;
+pub const DEFAULT_GRAVITY: [f64; 3] = [0.0, -9.81, 0.0];
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CookedProjectSettings {
+    pub fixed_timestep: f64,
+    pub gravity: [f64; 3],
+    pub axes: Vec<CookedInputAxis>,
+    pub identity: CookedProjectIdentity,
+    pub physics: Option<CookedPhysicsSettings>,
+    pub physics_2d: Option<CookedPhysics2DSettings>,
+    pub quality: CookedQualitySettings,
+    pub graphics: Option<CookedGraphicsSettings>,
+    pub pipeline_assets: Vec<CookedPipelineAsset>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CookedInputAxis {
+    pub name: String,
+    pub negative_button: String,
+    pub positive_button: String,
+    pub alt_negative_button: String,
+    pub alt_positive_button: String,
+    pub gravity: f64,
+    pub dead: f64,
+    pub sensitivity: f64,
+    pub snap: bool,
+    pub invert: bool,
+    pub axis_type: u32,
+    pub axis: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CookedProjectIdentity {
+    pub company_name: Option<String>,
+    pub product_name: Option<String>,
+    pub bundle_version: Option<String>,
+    pub active_color_space: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CookedPhysicsSettings {
+    pub gravity: [f64; 3],
+    pub default_solver_iterations: u32,
+    pub default_solver_velocity_iterations: u32,
+    pub bounce_threshold: f64,
+    pub default_contact_offset: f64,
+    pub sleep_threshold: f64,
+    pub sleep_angular_threshold: f64,
+    pub solver_type: u8,
+    pub enhanced_determinism: bool,
+    pub layer_collision_matrix: [u32; 32],
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CookedPhysics2DSettings {
+    pub gravity: [f64; 2],
+    pub velocity_iterations: u32,
+    pub position_iterations: u32,
+    pub queries_hit_triggers: bool,
+    pub queries_start_in_colliders: bool,
+    pub callbacks_on_disable: bool,
+    pub auto_sync_transforms: bool,
+    pub layer_collision_matrix: [u32; 32],
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CookedQualityLevel {
+    pub name: String,
+    pub pixel_light_count: u32,
+    pub shadows: u32,
+    pub shadow_resolution: u32,
+    pub shadow_distance: f64,
+    pub texture_quality: u32,
+    pub anisotropic_textures: u32,
+    pub anti_aliasing: u32,
+    pub v_sync_count: u32,
+    pub lod_bias: f64,
+    pub custom_render_pipeline_guid: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Default)]
+pub struct CookedQualitySettings {
+    pub current_quality: usize,
+    pub levels: Vec<CookedQualityLevel>,
+    pub per_platform_default_quality: Vec<(String, usize)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CookedGraphicsSettings {
+    pub custom_render_pipeline_guid: Option<String>,
+    pub transparency_sort_mode: i64,
+    pub always_included_shader_count: usize,
+    pub tier_settings_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CookedPipelineAsset {
+    pub guid: String,
+    pub kind: CookedPipelineAssetKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum CookedPipelineAssetKind {
+    UrpPipeline {
+        script_guid: Option<String>,
+        default_renderer_index: i64,
+        renderer_data_guids: Vec<Option<String>>,
+        supports_hdr: bool,
+        msaa_sample_count: u32,
+        render_scale: f64,
+        require_depth_texture: bool,
+        require_opaque_texture: bool,
+        additional_lights_per_object_limit: u32,
+        shadow_distance: f64,
+    },
+    UrpRenderer {
+        script_guid: Option<String>,
+        rendering_mode: i64,
+        renderer_feature_guids: Vec<String>,
+    },
+    Other,
+}
+
+fn settings_dir_of(scene_path: &Path) -> Option<std::path::PathBuf> {
+    let parent = scene_path.parent()?;
+    for ancestor in parent.ancestors() {
+        let candidate = ancestor.join("ProjectSettings");
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn assets_index_root(project_root: Option<&Path>) -> Option<std::path::PathBuf> {
+    let root = project_root?;
+    let assets = root.join("Assets");
+    Some(if assets.is_dir() { assets } else { root.to_path_buf() })
+}
+
+fn project_root_of(scene_path: &Path) -> Option<std::path::PathBuf> {
+    let parent = scene_path.parent()?;
+    for ancestor in parent.ancestors() {
+        if ancestor.join("ProjectSettings").is_dir() {
+            return Some(ancestor.to_path_buf());
+        }
+        if ancestor.file_name().and_then(|name| name.to_str()) == Some("Assets") {
+            return ancestor.parent().map(Path::to_path_buf);
+        }
+    }
+    None
+}
+
+pub fn default_project() -> CookedProjectSettings {
+    CookedProjectSettings {
+        fixed_timestep: DEFAULT_FIXED_TIMESTEP,
+        gravity: DEFAULT_GRAVITY,
+        axes: Vec::new(),
+        identity: CookedProjectIdentity {
+            company_name: None,
+            product_name: None,
+            bundle_version: None,
+            active_color_space: 0,
+        },
+        physics: None,
+        physics_2d: None,
+        quality: CookedQualitySettings {
+            current_quality: 0,
+            levels: Vec::new(),
+            per_platform_default_quality: Vec::new(),
+        },
+        graphics: None,
+        pipeline_assets: Vec::new(),
+    }
+}
+
+/// Walk the scene's project once at cook time; a scene cooked without a
+/// discoverable project carries Unity's defaults, matching the runtime.
+pub fn discover_project(scene_path: &Path) -> CookedProjectSettings {
+    let Some(settings_dir) = settings_dir_of(scene_path) else {
+        return default_project();
+    };
+    let fixed_timestep = parse_time_manager(&settings_dir.join("TimeManager.asset"))
+        .ok()
+        .flatten()
+        .map_or(DEFAULT_FIXED_TIMESTEP, |settings| settings.fixed_timestep);
+    let gravity = parse_dynamics_manager(&settings_dir.join("DynamicsManager.asset"))
+        .ok()
+        .flatten()
+        .map_or(DEFAULT_GRAVITY, |settings| settings.gravity);
+    let axes = parse_input_manager(&settings_dir.join("InputManager.asset"))
+        .ok()
+        .flatten()
+        .map(|settings| {
+            settings
+                .axes
+                .into_iter()
+                .map(|axis| CookedInputAxis {
+                    name: axis.name,
+                    negative_button: axis.negative_button,
+                    positive_button: axis.positive_button,
+                    alt_negative_button: axis.alt_negative_button,
+                    alt_positive_button: axis.alt_positive_button,
+                    gravity: axis.gravity,
+                    dead: axis.dead,
+                    sensitivity: axis.sensitivity,
+                    snap: axis.snap,
+                    invert: axis.invert,
+                    axis_type: axis.axis_type,
+                    axis: axis.axis,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let identity = parse_player_settings(&settings_dir.join("ProjectSettings.asset"))
+        .ok()
+        .flatten()
+        .map_or(
+            CookedProjectIdentity {
+                company_name: None,
+                product_name: None,
+                bundle_version: None,
+                active_color_space: 0,
+            },
+            cook_identity,
+        );
+    let physics = parse_physics_manager(&settings_dir.join("DynamicsManager.asset"))
+        .ok()
+        .flatten()
+        .map(cook_physics);
+    let physics_2d = parse_physics2d_settings(&settings_dir.join("Physics2DSettings.asset"))
+        .ok()
+        .flatten()
+        .map(cook_physics_2d);
+    let quality = parse_quality_settings(&settings_dir.join("QualitySettings.asset"))
+        .ok()
+        .flatten()
+        .map_or(CookedQualitySettings::default(), cook_quality);
+    let graphics = parse_graphics_settings(&settings_dir.join("GraphicsSettings.asset"))
+        .ok()
+        .flatten()
+        .map(cook_graphics);
+    let pipeline_assets = resolve_pipeline_assets(&settings_dir, &graphics);
+    CookedProjectSettings {
+        fixed_timestep,
+        gravity,
+        axes,
+        identity,
+        physics,
+        physics_2d,
+        quality,
+        graphics,
+        pipeline_assets,
+    }
+}
+
+fn resolve_pipeline_assets(
+    settings_dir: &Path,
+    graphics: &Option<CookedGraphicsSettings>,
+) -> Vec<CookedPipelineAsset> {
+    let project_root = project_root_of(settings_dir);
+    let index_root = match assets_index_root(project_root.as_deref()) {
+        Some(root) => root,
+        None => return Vec::new(),
+    };
+    let Ok(index) = crate::meta::GuidIndex::build(&index_root) else {
+        return Vec::new();
+    };
+    let mut queue: Vec<String> = graphics
+        .as_ref()
+        .and_then(|settings| settings.custom_render_pipeline_guid.clone())
+        .into_iter()
+        .collect();
+    let mut imported = Vec::new();
+    while let Some(guid) = queue.pop() {
+        let trimmed = guid.trim().to_string();
+        if imported.iter().any(|asset: &CookedPipelineAsset| asset.guid == trimmed) {
+            continue;
+        }
+        let Some(path) = index.get(&trimmed).or_else(|| index.get(&trimmed.to_ascii_lowercase()))
+        else {
+            continue;
+        };
+        let Ok(asset) = import_render_pipeline_asset(&trimmed, path) else {
+            continue;
+        };
+        if let PipelineAssetKind::UrpPipelineAsset(pipeline) = &asset.kind {
+            queue.extend(pipeline.renderer_data_guids.iter().flatten().cloned());
+        }
+        imported.push(cook_pipeline_asset(&asset));
+    }
+    imported
+}
+
+fn cook_identity(identity: ProjectIdentity) -> CookedProjectIdentity {
+    CookedProjectIdentity {
+        company_name: identity.company_name,
+        product_name: identity.product_name,
+        bundle_version: identity.bundle_version,
+        active_color_space: match identity.active_color_space {
+            crate::project_settings::ColorSpaceSetting::Linear => 1,
+            crate::project_settings::ColorSpaceSetting::Gamma => 0,
+        },
+    }
+}
+
+fn cook_physics(physics: PhysicsProjectSettings) -> CookedPhysicsSettings {
+    CookedPhysicsSettings {
+        gravity: physics.gravity,
+        default_solver_iterations: physics.default_solver_iterations,
+        default_solver_velocity_iterations: physics.default_solver_velocity_iterations,
+        bounce_threshold: physics.bounce_threshold,
+        default_contact_offset: physics.default_contact_offset,
+        sleep_threshold: physics.sleep_threshold,
+        sleep_angular_threshold: physics.sleep_angular_threshold,
+        solver_type: match physics.solver_type {
+            crate::project_settings::PhysicsSolverType::Default => 0,
+            crate::project_settings::PhysicsSolverType::Tgs => 1,
+            crate::project_settings::PhysicsSolverType::TgsSoft => 2,
+        },
+        enhanced_determinism: physics.enhanced_determinism,
+        layer_collision_matrix: physics.layer_collision_matrix,
+    }
+}
+
+fn cook_physics_2d(physics: Physics2DProjectSettings) -> CookedPhysics2DSettings {
+    CookedPhysics2DSettings {
+        gravity: physics.gravity,
+        velocity_iterations: physics.velocity_iterations,
+        position_iterations: physics.position_iterations,
+        queries_hit_triggers: physics.queries_hit_triggers,
+        queries_start_in_colliders: physics.queries_start_in_colliders,
+        callbacks_on_disable: physics.callbacks_on_disable,
+        auto_sync_transforms: physics.auto_sync_transforms,
+        layer_collision_matrix: physics.layer_collision_matrix,
+    }
+}
+
+fn cook_quality(settings: QualitySettings) -> CookedQualitySettings {
+    CookedQualitySettings {
+        current_quality: settings.current_quality,
+        levels: settings
+            .levels
+            .into_iter()
+            .map(|level: QualityLevel| CookedQualityLevel {
+                name: level.name,
+                pixel_light_count: level.pixel_light_count,
+                shadows: level.shadows,
+                shadow_resolution: level.shadow_resolution,
+                shadow_distance: level.shadow_distance,
+                texture_quality: level.texture_quality,
+                anisotropic_textures: level.anisotropic_textures,
+                anti_aliasing: level.anti_aliasing,
+                v_sync_count: level.v_sync_count,
+                lod_bias: level.lod_bias,
+                custom_render_pipeline_guid: level.custom_render_pipeline_guid,
+            })
+            .collect(),
+        per_platform_default_quality: settings.per_platform_default_quality,
+    }
+}
+
+fn cook_graphics(settings: GraphicsSettings) -> CookedGraphicsSettings {
+    CookedGraphicsSettings {
+        custom_render_pipeline_guid: settings.custom_render_pipeline_guid,
+        transparency_sort_mode: settings.transparency_sort_mode,
+        always_included_shader_count: settings.always_included_shader_count,
+        tier_settings_count: settings.tier_settings_count,
+    }
+}
+
+fn cook_pipeline_asset(asset: &crate::urp_pipeline::ImportedRenderPipelineAsset) -> CookedPipelineAsset {
+    let kind = match &asset.kind {
+        PipelineAssetKind::UrpPipelineAsset(pipeline) => CookedPipelineAssetKind::UrpPipeline {
+            script_guid: pipeline.script_guid.clone(),
+            default_renderer_index: pipeline.default_renderer_index,
+            renderer_data_guids: pipeline.renderer_data_guids.clone(),
+            supports_hdr: pipeline.supports_hdr,
+            msaa_sample_count: pipeline.msaa_sample_count,
+            render_scale: pipeline.render_scale,
+            require_depth_texture: pipeline.require_depth_texture,
+            require_opaque_texture: pipeline.require_opaque_texture,
+            additional_lights_per_object_limit: pipeline.additional_lights_per_object_limit,
+            shadow_distance: pipeline.shadow_distance,
+        },
+        PipelineAssetKind::UrpRendererData(data) => CookedPipelineAssetKind::UrpRenderer {
+            script_guid: data.script_guid.clone(),
+            rendering_mode: data.rendering_mode.code(),
+            renderer_feature_guids: data.renderer_feature_guids.clone(),
+        },
+        PipelineAssetKind::Other => CookedPipelineAssetKind::Other,
+    };
+    CookedPipelineAsset {
+        guid: asset.guid.clone(),
+        kind,
+    }
+}

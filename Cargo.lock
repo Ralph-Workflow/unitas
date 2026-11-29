@@ -2645,6 +2645,8 @@ dependencies = [
  "jpeg-decoder",
  "lewton",
  "minimp3",
+ "serde",
+ "serde_json",
  "swash",
  "unitas-animation",
  "unitas-core",
