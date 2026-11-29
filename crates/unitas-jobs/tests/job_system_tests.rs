@@ -7,6 +7,45 @@ fn system(workers: usize) -> JobSystem {
     JobSystem::new(workers)
 }
 
+fn completion_outlives_the_completion_window(pool: &JobSystem) {
+    let dependency = pool.schedule(|| {}, &[]);
+    pool.complete(dependency);
+    for _ in 0..65_537 {
+        pool.complete(pool.schedule(|| {}, &[]));
+    }
+    assert!(
+        pool.is_complete(dependency),
+        "a completed handle expired after unrelated jobs completed"
+    );
+    let ran = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&ran);
+    let dependent = pool.schedule(
+        move || {
+            flag.store(true, Ordering::SeqCst);
+        },
+        &[dependency],
+    );
+    assert!(
+        dependent.is_valid(),
+        "a completed handle was rejected as a dependency after expiry"
+    );
+    pool.complete(dependent);
+    assert!(ran.load(Ordering::SeqCst));
+    assert!(pool.is_complete(dependent));
+}
+
+#[test]
+fn a_completed_handle_stays_complete_after_the_completion_window_advances() {
+    let pool = system(2);
+    completion_outlives_the_completion_window(&pool);
+}
+
+#[test]
+fn inline_a_completed_handle_stays_complete_after_the_completion_window_advances() {
+    let pool = JobSystem::new_inline();
+    completion_outlives_the_completion_window(&pool);
+}
+
 #[test]
 fn every_scheduled_job_runs_exactly_once() {
     let pool = system(4);

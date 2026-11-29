@@ -259,6 +259,92 @@ fn recompute_touches_only_the_dirty_subtree() -> TestResult {
     Ok(())
 }
 
+// A fresh entity occupies a recycled slot whenever one exists, so a queue
+// recorded before a destroy/sweep cycle must not confuse the reused slot with
+// the destroyed subtree that used to live there.
+#[test]
+fn destroy_sweep_and_vacant_reuse_before_bulk_pass_discard_stale_entries() -> TestResult {
+    let mut graph = SceneGraph::new();
+    let root = graph.add_entity("root");
+    let a = graph.add_entity("a");
+    let b = graph.add_entity("b");
+    graph.attach(a, root)?;
+    graph.attach(b, a)?;
+    set_transform(&mut graph, root, [1.0, 0.0, 0.0], IDENTITY, [1.0; 3])?;
+    set_transform(&mut graph, a, [0.0, 1.0, 0.0], IDENTITY, [1.0; 3])?;
+    set_transform(&mut graph, b, [0.0, 0.0, 1.0], IDENTITY, [1.0; 3])?;
+    assert_eq!(graph.recompute_dirty_transforms(), 3);
+
+    // Dirty the subtree, then destroy it before any bulk pass: the recorded
+    // work for a and b must be discarded, not recomputed, and must not panic.
+    set_transform(&mut graph, a, [0.0, 5.0, 0.0], IDENTITY, [1.0; 3])?;
+    graph.mark_destroyed(a)?;
+    assert_eq!(graph.recompute_dirty_transforms(), 0);
+    assert!(graph.world_transform(a).is_none());
+    assert!(graph.world_transform(b).is_none());
+
+    let swept = graph.sweep_destroyed();
+    assert_eq!(swept.len(), 2);
+
+    // Recycle the freed slots with fresh entities before the next bulk pass.
+    let x = graph.add_entity("x");
+    let y = graph.add_entity("y");
+    set_transform(&mut graph, x, [2.0, 0.0, 0.0], IDENTITY, [1.0; 3])?;
+    set_transform(&mut graph, y, [0.0, 3.0, 0.0], IDENTITY, [1.0; 3])?;
+    graph.attach(x, root)?;
+    graph.attach(y, root)?;
+    assert_eq!(graph.recompute_dirty_transforms(), 2);
+    assert_worlds_match(&graph, &[root, x, y])?;
+    // Hand-computed: root world [1,0,0], identity rotation and unit scale on
+    // every level, so each child world is root world + its own translation.
+    let x_world = graph
+        .world_transform(x)
+        .ok_or_else(|| format!("x {x:?} world must resolve"))?;
+    assert_eq!(x_world.translation, [3.0, 0.0, 0.0]);
+    let y_world = graph
+        .world_transform(y)
+        .ok_or_else(|| format!("y {y:?} world must resolve"))?;
+    assert_eq!(y_world.translation, [1.0, 3.0, 0.0]);
+    for destroyed in [a, b] {
+        assert!(graph.world_transform(destroyed).is_none());
+    }
+    Ok(())
+}
+
+// shift_entity_ids rewrites every id in the graph; recorded dirty work must
+// follow the shift, and entries for nodes destroyed before the shift must
+// still be discarded afterwards.
+#[test]
+fn shift_entity_ids_keeps_recorded_dirty_work_consistent() -> TestResult {
+    let mut graph = SceneGraph::new();
+    let root = graph.add_entity("root");
+    let child = graph.add_entity("child");
+    graph.attach(child, root)?;
+    set_transform(&mut graph, root, [1.0, 0.0, 0.0], IDENTITY, [1.0; 3])?;
+    set_transform(&mut graph, child, [0.0, 1.0, 0.0], IDENTITY, [1.0; 3])?;
+    assert_eq!(graph.recompute_dirty_transforms(), 2);
+
+    // Record dirty work, destroy a node, then shift all ids before the pass.
+    set_transform(&mut graph, root, [4.0, 0.0, 0.0], IDENTITY, [1.0; 3])?;
+    let doomed = graph.add_entity("doomed");
+    graph.attach(doomed, root)?;
+    graph.mark_destroyed(doomed)?;
+    graph.shift_entity_ids(1_000);
+    // Live dirty set: root and child (from set_transform); doomed's recorded
+    // work must be discarded, so it contributes nothing to the count.
+    assert_eq!(graph.recompute_dirty_transforms(), 2);
+    let shifted_root = EntityId::new(root.as_u64() + 1_000);
+    let shifted_child = EntityId::new(child.as_u64() + 1_000);
+    assert_worlds_match(&graph, &[shifted_root, shifted_child])?;
+    // Hand-computed: root world [4,0,0] plus child local [0,1,0].
+    let child_world = graph
+        .world_transform(shifted_child)
+        .ok_or_else(|| format!("child {shifted_child:?} world must resolve"))?;
+    assert_eq!(child_world.translation, [4.0, 1.0, 0.0]);
+    assert!(graph.world_transform(doomed).is_none());
+    Ok(())
+}
+
 #[test]
 fn read_after_transform_mut_without_recompute_returns_the_new_value() -> TestResult {
     let mut graph = SceneGraph::new();

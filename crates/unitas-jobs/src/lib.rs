@@ -8,7 +8,8 @@ use crossbeam_deque::{Injector, Steal, Stealer, Worker};
 
 type Job = Box<dyn FnOnce() + Send + 'static>;
 
-const COMPLETED_WINDOW_WORDS: usize = 1_024;
+const SETTLED_WINDOW_WORDS: usize = 1_024;
+const SETTLED_WINDOW_BITS: u64 = SETTLED_WINDOW_WORDS as u64 * 64;
 const INLINE_EXECUTION: bool = cfg!(target_arch = "wasm32");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,39 +49,62 @@ struct Record {
     signal: Condvar,
 }
 
-struct CompletedWindow {
+/// Terminal-state ledger for completed jobs whose records were retired.
+///
+/// Job ids are issued as a gapless, monotonically increasing sequence that is
+/// never reused, so every id below `base` was issued and is settled: either
+/// its completion was folded into the prefix, or it is still unfinished and
+/// then its record is still present in the record map, which every reader
+/// consults first. `bits` tracks completion exactly for the ids in
+/// `[base, base + SETTLED_WINDOW_BITS)`; an id at or above the window is
+/// unsettled or never issued. The ledger stays bounded and a completion is
+/// never forgotten.
+struct SettledLedger {
     base: u64,
     bits: Vec<u64>,
 }
 
-impl CompletedWindow {
+impl SettledLedger {
     fn new() -> Self {
         Self {
             base: 1,
-            bits: vec![0; COMPLETED_WINDOW_WORDS],
+            bits: vec![0; SETTLED_WINDOW_WORDS],
         }
     }
 
     fn mark(&mut self, id: u64) {
-        let capacity = COMPLETED_WINDOW_WORDS as u64 * 64;
-        if id.saturating_sub(self.base) >= capacity {
-            self.base = id.saturating_add(1).saturating_sub(capacity);
+        if id < self.base {
+            // The settled prefix already recognizes this id.
+            return;
+        }
+        let offset = id - self.base;
+        let offset = if offset >= SETTLED_WINDOW_BITS {
+            // Rebase onto the newest completion. Ids below the new base stay
+            // recognized through the settled prefix; an id that is unfinished
+            // there remains reachable through its record in the map.
+            self.base = id.saturating_sub(SETTLED_WINDOW_BITS - 1);
             self.bits.fill(0);
-        }
-        let index = id.saturating_sub(self.base) as usize;
-        if index < COMPLETED_WINDOW_WORDS * 64 {
-            self.bits[index / 64] |= 1u64 << (index % 64);
-        }
+            SETTLED_WINDOW_BITS - 1
+        } else {
+            offset
+        };
+        let index = offset as usize;
+        self.bits[index / 64] |= 1u64 << (index % 64);
     }
 
     fn contains(&self, id: u64) -> bool {
-        let Some(offset) = id.checked_sub(self.base) else {
-            return false;
-        };
-        let index = offset as usize;
-        if index >= COMPLETED_WINDOW_WORDS * 64 {
+        if id == 0 {
+            // The zero handle is never issued, so it can never be settled.
             return false;
         }
+        if id < self.base {
+            return true;
+        }
+        let offset = id - self.base;
+        if offset >= SETTLED_WINDOW_BITS {
+            return false;
+        }
+        let index = offset as usize;
         self.bits[index / 64] & (1u64 << (index % 64)) != 0
     }
 }
@@ -127,7 +151,7 @@ struct Inner {
     injector: Injector<u64>,
     stealers: Vec<Stealer<u64>>,
     records: Mutex<HashMap<u64, Arc<Record>>>,
-    completed: Mutex<CompletedWindow>,
+    settled: Mutex<SettledLedger>,
     next_id: AtomicU64,
     queued: AtomicUsize,
     idle_lock: Mutex<()>,
@@ -145,7 +169,7 @@ impl Inner {
             injector: Injector::new(),
             stealers,
             records: Mutex::new(HashMap::new()),
-            completed: Mutex::new(CompletedWindow::new()),
+            settled: Mutex::new(SettledLedger::new()),
             next_id: AtomicU64::new(1),
             queued: AtomicUsize::new(0),
             idle_lock: Mutex::new(()),
@@ -277,7 +301,7 @@ impl JobSystem {
         let id = handle.as_u64();
         match lookup(&self.inner, id) {
             Some(record) => lock(&record.state).completed,
-            None => completed_in_window(&self.inner, id),
+            None => settled_without_record(&self.inner, id),
         }
     }
 
@@ -320,11 +344,11 @@ fn insert(inner: &Inner, id: u64, record: &Arc<Record>) {
 }
 
 fn mark_completed(inner: &Inner, id: u64) {
-    lock(&inner.completed).mark(id);
+    lock(&inner.settled).mark(id);
 }
 
-fn completed_in_window(inner: &Inner, id: u64) -> bool {
-    lock(&inner.completed).contains(id)
+fn settled_without_record(inner: &Inner, id: u64) -> bool {
+    lock(&inner.settled).contains(id)
 }
 
 fn resolve_dependencies(inner: &Inner, deps: &[JobHandle]) -> Option<Vec<(u64, Arc<Record>)>> {
@@ -342,7 +366,7 @@ fn resolve_dependencies(inner: &Inner, deps: &[JobHandle]) -> Option<Vec<(u64, A
                 }
             }
             None => {
-                if !completed_in_window(inner, id) {
+                if !settled_without_record(inner, id) {
                     return None;
                 }
             }
@@ -524,7 +548,7 @@ fn finish(inner: &Inner, id: u64, record: &Arc<Record>) {
             std::mem::take(&mut state.dependencies),
         )
     };
-    // Publish the completion bit before waking dependents: a dependent can
+    // Publish the terminal state before waking dependents: a dependent can
     // run on another worker and retire this record before this thread
     // reaches the mark, leaving is_complete to miss the retired record.
     mark_completed(inner, id);

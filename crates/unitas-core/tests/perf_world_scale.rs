@@ -1,6 +1,7 @@
 use std::error::Error;
 use std::time::Instant;
 
+use unitas_core::{compose_world, Transform, IDENTITY_ROTATION};
 use unitas_core::{ChangeKind, CoreError, EntityId, SceneChange, SceneGraph};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -12,6 +13,13 @@ const CHURN_COUNT: usize = 10_000;
 const REPARENT_BATCH: usize = 50_000;
 const NAME_SAMPLE_STRIDE: usize = GAME_OBJECT_COUNT / 1_000;
 const WORLD_SCALE_CEILING_MS: f64 = 6000.0;
+const SETTLED_FRAME_COUNT: usize = 30;
+const SETTLED_FRAME_CEILING_MS: f64 = 400.0;
+const SPARSE_FRAME_COUNT: usize = 10;
+const SPARSE_SUBTREE_DEPTH: usize = 8;
+const SPARSE_CONTROL_COUNT: usize = 16;
+const SPARSE_FRAME_CEILING_MS: f64 = 100.0;
+const WORLD_SCALE_TOLERANCE: f32 = 1e-3;
 
 fn build_world(graph: &mut SceneGraph) -> Result<Vec<EntityId>, CoreError> {
     let root = graph.add_entity("WorldRoot");
@@ -156,6 +164,194 @@ fn perf_world_scale_holds_a_hundred_thousand_game_object_world_within_the_ceilin
             "world_scale_100k measured {value_ms:.3}ms against the {WORLD_SCALE_CEILING_MS:.3}ms ceiling"
         )
         .into());
+    }
+
+    // --- settled-frame measurement ------------------------------------------
+    // The tick the frame loop runs once the world has settled: repeated bulk
+    // recomputes over a clean graph. Correctness is checked through the public
+    // world_transform API before and after; no private traversal state is read.
+    let group_world = graph
+        .world_transform(group)
+        .ok_or("the reparent group lost its world transform")?;
+    let settled_ids: Vec<EntityId> = ids[CHURN_COUNT..CHURN_COUNT + REPARENT_BATCH].to_vec();
+    assert_all_world_transforms(&graph, &settled_ids, &group_world)?;
+
+    // The graph above was only read through world_transform, which self-heals
+    // without settling caches, so the first bulk pass reports the frame-0
+    // settlement work; every settled frame below must report none.
+    let live_count = graph.len();
+    let settlement_started = Instant::now();
+    let settled_frame_zero = graph.recompute_dirty_transforms();
+    let settlement = settlement_started.elapsed();
+    println!(
+        "observation=world_scale_100k_initial_settlement recomputed={settled_frame_zero} live={live_count} elapsed={settlement:?}"
+    );
+
+    let settled_started = Instant::now();
+    for _ in 0..SETTLED_FRAME_COUNT {
+        let recomputed = graph.recompute_dirty_transforms();
+        assert_eq!(recomputed, 0, "a settled graph must recompute no nodes");
+    }
+    let settled = settled_started.elapsed();
+    assert_all_world_transforms(&graph, &settled_ids, &group_world)?;
+
+    // --- sparse measurement ---------------------------------------------------
+    // A few leaf and subtree mutations per frame on the same 100k world. Each
+    // frame appends one chain under the settled probe tip, mutates its leaf,
+    // recomputes, and asserts the affected chain plus untouched control nodes.
+    let sector_id = graph
+        .parent(ids[CHURN_COUNT])
+        .ok_or("the reparent probe lost its sector")?;
+    let probe_root = graph.add_entity("TransformProbeRoot");
+    graph.attach(probe_root, sector_id)?;
+    let probe_identity = graph
+        .world_transform(probe_root)
+        .ok_or("the transform probe root lost its world transform")?;
+    let controls: Vec<EntityId> = ids[GAME_OBJECT_COUNT - SPARSE_CONTROL_COUNT..].to_vec();
+    assert_all_world_transforms(&graph, &controls, &group_world)?;
+
+    let mut sparse_worlds: Vec<(EntityId, Transform)> = Vec::new();
+    let sparse_started = Instant::now();
+    for _frame in 0..SPARSE_FRAME_COUNT {
+        // Each frame plants its own sibling subtree under the stable probe
+        // root, so a frame dirties only its own chain: a representative
+        // sparse frame that also keeps every expectation frame-invariant.
+        let mut chain: Vec<EntityId> = Vec::with_capacity(SPARSE_SUBTREE_DEPTH);
+        build_sparse_subtree(&mut graph, probe_root, SPARSE_SUBTREE_DEPTH, &mut chain)?;
+        let leaf = chain[SPARSE_SUBTREE_DEPTH - 1];
+        let leaf_local = Transform {
+            translation: [1.0, 2.0, 3.0],
+            rotation: IDENTITY_ROTATION,
+            scale: [1.0, 1.0, 1.0],
+            parent: None,
+            children: Vec::new(),
+        };
+        let leaf_slot = graph
+            .transform_mut(leaf)
+            .ok_or("the mutated leaf vanished from the world")?;
+        *leaf_slot = leaf_local.clone();
+        let recomputed = graph.recompute_dirty_transforms();
+        // Sparse invariant: the frame touches the new chain, never the world.
+        // An exact count would pin traversal internals, so bound it instead.
+        assert!(
+            recomputed >= chain.len(),
+            "a sparse frame must recompute at least the mutated chain"
+        );
+        assert!(
+            recomputed * 100 < live_count,
+            "a sparse frame must stay a small fraction of the world"
+        );
+        // The chain nodes compose the probe root's world with identity
+        // locals; the leaf composes the root's world with its rewritten
+        // local on top.
+        let mut expected_worlds: Vec<(EntityId, Transform)> = Vec::with_capacity(chain.len());
+        let mut expected = probe_identity.clone();
+        for id in chain.iter().take(chain.len() - 1) {
+            expected = compose_world(&expected, &Transform::new());
+            expected_worlds.push((*id, expected.clone()));
+        }
+        expected_worlds.push((leaf, compose_world(&probe_identity, &leaf_local)));
+        assert_sparse_world_transforms(&graph, &expected_worlds)?;
+        sparse_worlds.extend(expected_worlds);
+        assert_all_world_transforms(&graph, &controls, &group_world)?;
+    }
+    let sparse = sparse_started.elapsed();
+
+    let settled_ms = settled.as_secs_f64() * 1000.0;
+    println!(
+        "measurement=world_scale_100k_settled_frames value_ms={settled_ms:.3} ceiling_ms={SETTLED_FRAME_CEILING_MS:.3}"
+    );
+    if settled_ms > SETTLED_FRAME_CEILING_MS {
+        return Err(format!(
+            "world_scale_100k_settled_frames measured {settled_ms:.3}ms against the {SETTLED_FRAME_CEILING_MS:.3}ms ceiling"
+        )
+        .into());
+    }
+    let sparse_ms = sparse.as_secs_f64() * 1000.0;
+    println!(
+        "measurement=world_scale_100k_sparse_frames value_ms={sparse_ms:.3} ceiling_ms={SPARSE_FRAME_CEILING_MS:.3}"
+    );
+    if sparse_ms > SPARSE_FRAME_CEILING_MS {
+        return Err(format!(
+            "world_scale_100k_sparse_frames measured {sparse_ms:.3}ms against the {SPARSE_FRAME_CEILING_MS:.3}ms ceiling"
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn assert_all_world_transforms(
+    graph: &SceneGraph,
+    ids: &[EntityId],
+    expected: &Transform,
+) -> TestResult {
+    for (index, id) in ids.iter().enumerate() {
+        let world = graph
+            .world_transform(*id)
+            .ok_or_else(|| format!("node {index} of the settled world lost its world transform"))?;
+        assert_eq!(
+            world.translation, expected.translation,
+            "node {index} carries a stale world translation"
+        );
+        assert_eq!(
+            world.scale, expected.scale,
+            "node {index} carries a stale world scale"
+        );
+        assert_eq!(
+            world.rotation, expected.rotation,
+            "node {index} carries a stale world rotation"
+        );
+    }
+    Ok(())
+}
+
+fn build_sparse_subtree(
+    graph: &mut SceneGraph,
+    parent: EntityId,
+    depth: usize,
+    ids: &mut Vec<EntityId>,
+) -> Result<(), CoreError> {
+    let mut tip = parent;
+    for level in 0..depth {
+        let node = graph.add_entity(format!("TransformProbeNode_{level}"));
+        graph.attach(node, tip)?;
+        ids.push(node);
+        tip = node;
+    }
+    Ok(())
+}
+
+fn assert_sparse_world_transforms(
+    graph: &SceneGraph,
+    expected: &[(EntityId, Transform)],
+) -> TestResult {
+    for (id, expected_world) in expected {
+        let world = graph
+            .world_transform(*id)
+            .ok_or("a mutated node lost its world transform")?;
+        for axis in 0..3 {
+            if (world.translation[axis] - expected_world.translation[axis]).abs()
+                > WORLD_SCALE_TOLERANCE
+            {
+                let actual = graph
+                    .world_transform(*id)
+                    .ok_or("a mutated node lost its world transform")?;
+                return Err(format!(
+                    "node {id} stale translation actual={:?} expected={:?}",
+                    actual.translation, expected_world.translation
+                )
+                .into());
+            }
+            if (world.scale[axis] - expected_world.scale[axis]).abs() > WORLD_SCALE_TOLERANCE {
+                return Err(format!("node {id} carries a stale world scale").into());
+            }
+        }
+        for axis in 0..4 {
+            if (world.rotation[axis] - expected_world.rotation[axis]).abs() > WORLD_SCALE_TOLERANCE
+            {
+                return Err(format!("node {id} carries a stale world rotation").into());
+            }
+        }
     }
     Ok(())
 }

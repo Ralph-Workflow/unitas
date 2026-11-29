@@ -36,6 +36,11 @@ pub struct SceneGraph {
     vacant: Vec<usize>,
     changes: Vec<SceneChange>,
     world_version_counter: u64,
+    // Recorded dirty work: slots whose cached world is invalid, in arrival
+    // order. recompute_dirty_transforms drains this instead of scanning the
+    // slot table; entries may go stale (destroyed, swept, reused) and are
+    // validated at drain time. Empty after every drain.
+    dirty_record: Vec<usize>,
 }
 
 pub struct BreadthFirstIter<'a> {
@@ -82,6 +87,7 @@ impl SceneGraph {
             vacant: Vec::new(),
             changes: Vec::new(),
             world_version_counter: 0,
+            dirty_record: Vec::new(),
         }
     }
 
@@ -130,6 +136,9 @@ impl SceneGraph {
         }
         self.index = shifted;
         self.next_id += base;
+        // Slot positions survive an id shift unchanged; the record's entries
+        // stay valid for live nodes and stale for already-destroyed ones,
+        // which drain-time validation still discards. Nothing to rewrite.
         for change in &mut self.changes {
             change.entity = EntityId::new(base + change.entity.as_u64());
             if let Some(parent) = change.parent {
@@ -210,38 +219,35 @@ impl SceneGraph {
 
     /// Bulk fast path for the once-per-frame tick: recomputes every dirty
     /// node's cached world, parents before children, and returns how many
-    /// nodes were recomputed. Clean subtrees are untouched.
+    /// nodes were recomputed. Consumes only recorded dirty work; a settled
+    /// frame costs no traversal of the slot table at all.
     pub fn recompute_dirty_transforms(&mut self) -> usize {
-        // Roots-first traversal: a node always appears after its parent, so a
-        // parent's cache is final before its children compose on top of it.
-        let mut order = Vec::with_capacity(self.index.len());
-        let mut stack: Vec<usize> = self
-            .nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, node)| node.state == NodeState::Live && node.transform.parent.is_none())
-            .map(|(index, _)| index)
-            .collect();
-        while let Some(index) = stack.pop() {
-            order.push(index);
-            for &child in &self.nodes[index].transform.children {
-                if let Some(&child_index) = self.index.get(&child) {
-                    if self.nodes[child_index].state == NodeState::Live {
-                        stack.push(child_index);
-                    }
-                }
-            }
+        if self.dirty_record.is_empty() {
+            return 0;
         }
+        // A node always appears after its parent, so a parent's cache is final
+        // before its children compose on top of it. Sorting by ancestor depth
+        // also coalesces duplicate slots from overlapping invalidations, so
+        // each dirty node is recomputed exactly once per pass.
+        let mut order = std::mem::take(&mut self.dirty_record);
+        order.sort_by_key(|&slot| self.ancestor_depth(slot));
+        order.dedup();
 
         let mut recomputed = 0;
-        for &index in &order {
-            if !self.nodes[index].world_dirty {
+        for &slot in &order {
+            let node = &self.nodes[slot];
+            if node.state != NodeState::Live || !node.world_dirty {
                 continue;
             }
-            self.nodes[index].world = self.world_from_parent(index);
-            self.nodes[index].world_dirty = false;
+            let world = self.world_from_parent(slot);
+            let node = &mut self.nodes[slot];
+            node.world = world;
+            node.world_dirty = false;
             recomputed += 1;
         }
+        // Hand the allocation back so repeated drains reuse its capacity.
+        order.clear();
+        self.dirty_record = order;
         recomputed
     }
 
@@ -455,6 +461,9 @@ impl SceneGraph {
             }
         };
         self.index.insert(id, index);
+        // A fresh node's cache is invalid; record it so the next bulk pass
+        // bakes it without ever scanning the slot table.
+        self.dirty_record.push(index);
         self.changes.push(SceneChange {
             entity: id,
             kind: ChangeKind::Created,
@@ -489,10 +498,33 @@ impl SceneGraph {
         while let Some(index) = stack.pop() {
             self.nodes[index].world_dirty = true;
             self.nodes[index].world_version = version;
+            self.dirty_record.push(index);
             for &child in &self.nodes[index].transform.children {
                 if let Some(&child_index) = self.index.get(&child) {
                     stack.push(child_index);
                 }
+            }
+        }
+    }
+
+    // Parent-first ordering key: number of ancestors above this slot. A node
+    // always sorts behind every ancestor, whatever entry order the record has.
+    fn ancestor_depth(&self, mut slot: usize) -> usize {
+        let mut depth = 0;
+        loop {
+            match self.nodes[slot]
+                .transform
+                .parent
+                .and_then(|parent| self.index.get(&parent).copied())
+            {
+                Some(parent_slot) => {
+                    slot = parent_slot;
+                    depth += 1;
+                }
+                None => return depth,
+            }
+            if depth > self.nodes.len() {
+                return depth;
             }
         }
     }
