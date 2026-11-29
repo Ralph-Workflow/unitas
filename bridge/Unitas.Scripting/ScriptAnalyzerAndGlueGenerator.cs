@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
-using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -47,38 +46,6 @@ namespace Unitas.Scripting
 
     public static class ScriptAnalyzerAndGlueGenerator
     {
-        private static readonly Regex NamespaceRegex = new Regex(
-            @"\bnamespace\s+([A-Za-z_][A-Za-z0-9_.]*)",
-            RegexOptions.Compiled);
-
-        private static readonly Regex ClassRegex = new Regex(
-            @"(?:(public|internal|private|protected)\s+)?(?:(abstract|sealed|static|partial)\s+)*class\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*([^{]+))?",
-            RegexOptions.Compiled);
-
-        private static readonly Regex TypeDeclRegex = new Regex(
-            @"((?:\[[^\]]*\]\s*)*)(?:(public|internal|private|protected)\s+)?(?:(abstract|sealed|static|partial|readonly)\s+)*(class|struct)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*([^{]+))?",
-            RegexOptions.Compiled);
-
-        private static readonly Regex MethodRegex = new Regex(
-            @"(?:^|[;{}])\s*(?:(\[[^\]]*\]\s*)*)(?:(public|private|protected|internal)\s+)?(?:(virtual|override|new|sealed|async)\s+)*(void|IEnumerator|System\.Collections\.IEnumerator)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*(?:\{|=>)",
-            RegexOptions.Compiled | RegexOptions.Multiline);
-
-        private static readonly Regex RuntimeInitializeMethodRegex = new Regex(
-            @"\[\s*(?:UnityEngine\.)?RuntimeInitializeOnLoadMethod(?:Attribute)?\s*(?:\(\s*(?:(?:UnityEngine\.)?RuntimeInitializeLoadType\.)?(?<loadType>[A-Za-z_][A-Za-z0-9_]*)\s*\))?\s*\]\s*(?:(public|private|protected|internal)\s+)?static\s+void\s+(?<method>[A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)",
-            RegexOptions.Compiled | RegexOptions.Singleline);
-
-        private static readonly Regex EditorCallableMethodRegex = new Regex(
-            @"\[\s*(?:UnityEngine\.)?EditorCallableMethod(?:Attribute)?\s*\]\s*(?:(public|private|protected|internal)\s+)?static\s+(?<returnType>void|[A-Za-z_][A-Za-z0-9_]*(?:\s*<[^<>]*>)?(?:\s*\[\s*\])?)\s+(?<method>[A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)",
-            RegexOptions.Compiled | RegexOptions.Singleline);
-
-        private static readonly Regex FieldDeclRegex = new Regex(
-            @"^\s*((?:\[[^\]]*\]\s*)*)(?:(public|private|protected|internal)\s+)?((?:(?:static|const|readonly|volatile|new)\s+)*)([A-Za-z_][A-Za-z0-9_<>,.\[\]\s]*?)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:=[^;]*)?;\s*$",
-            RegexOptions.Compiled);
-
-        private static readonly Regex DllImportRegex = new Regex(
-            @"\[\s*(?:System\.Runtime\.InteropServices\.)?DllImport(?:Attribute)?\s*\(\s*""([^""]+)""[^\]]*\]\s*(?:[A-Za-z_][A-Za-z0-9_<>,.\[\]\s]*?)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(",
-            RegexOptions.Compiled | RegexOptions.Singleline);
-
         private static readonly HashSet<string> ReservedMethodNames = new HashSet<string>(StringComparer.Ordinal)
         {
             "Main", "ToString", "Equals", "GetHashCode", "GetType", "MemberwiseClone", "Finalize"
@@ -87,30 +54,16 @@ namespace Unitas.Scripting
         public static List<ParsedDllImportCall> ScanDllImports(string sourceFilePath, HashSet<string> activeDefines)
         {
             List<ParsedDllImportCall> results = new List<ParsedDllImportCall>();
-            if (!File.Exists(sourceFilePath))
+            if (!TryReadActiveSource(sourceFilePath, activeDefines, out string activeSource))
             {
                 return results;
             }
 
-            string rawText;
-            try
+            SourceFileModel model = SourceFileModel.Parse(activeSource, sourceFilePath);
+            for (int i = 0; i < model.DllImports.Count; i++)
             {
-                rawText = File.ReadAllText(sourceFilePath);
-            }
-            catch (IOException)
-            {
-                return results;
-            }
-
-            string activeSource = FilterConditionalCompilation(rawText, activeDefines);
-            MatchCollection matches = DllImportRegex.Matches(activeSource);
-            for (int i = 0; i < matches.Count; i++)
-            {
-                Match m = matches[i];
-                string lib = m.Groups[1].Value.Trim();
-                string method = m.Groups[2].Value.Trim();
-                int line = CountLinesBefore(activeSource, m.Index);
-                results.Add(new ParsedDllImportCall(lib, method, sourceFilePath, line));
+                (string library, string method, int line) = model.DllImports[i];
+                results.Add(new ParsedDllImportCall(library, method, sourceFilePath, line));
             }
 
             return results;
@@ -123,51 +76,36 @@ namespace Unitas.Scripting
             Dictionary<string, string> pathToGuid)
         {
             List<ScriptGuidBinding> bindings = new List<ScriptGuidBinding>();
-            Dictionary<string, (string NamespaceName, string BaseList, string BodyText, string FilePath)> classMap =
-                new Dictionary<string, (string NamespaceName, string BaseList, string BodyText, string FilePath)>(StringComparer.Ordinal);
+            Dictionary<string, SourceTypeModel> classMap =
+                new Dictionary<string, SourceTypeModel>(StringComparer.Ordinal);
 
             for (int i = 0; i < sourceFiles.Count; i++)
             {
                 string filePath = Path.GetFullPath(sourceFiles[i]);
-                if (!File.Exists(filePath))
+                if (!TryReadActiveSource(filePath, activeDefines, out string activeSource))
                 {
                     continue;
                 }
 
-                string rawText;
-                try
+                SourceFileModel model = SourceFileModel.Parse(activeSource, filePath);
+                for (int t = 0; t < model.Types.Count; t++)
                 {
-                    rawText = File.ReadAllText(filePath);
-                }
-                catch (IOException)
-                {
-                    continue;
-                }
-
-                string activeText = FilterConditionalCompilation(rawText, activeDefines);
-                string ns = ExtractNamespace(activeText);
-                MatchCollection classMatches = ClassRegex.Matches(activeText);
-                for (int cIdx = 0; cIdx < classMatches.Count; cIdx++)
-                {
-                    Match cm = classMatches[cIdx];
-                    string modifier = cm.Groups[2].Value;
-                    if (string.Equals(modifier, "abstract", StringComparison.Ordinal)
-                        || string.Equals(modifier, "static", StringComparison.Ordinal))
+                    SourceTypeModel type = model.Types[t];
+                    if (type.IsAbstractOrStatic || type.IsStruct)
                     {
                         continue;
                     }
 
-                    string className = cm.Groups[3].Value;
-                    string baseList = cm.Groups[4].Success ? cm.Groups[4].Value : string.Empty;
-                    string body = ExtractClassBody(activeText, cm.Index + cm.Length);
-                    classMap[className] = (ns, baseList, body, filePath);
+                    classMap[type.Name] = type;
                 }
             }
 
-            foreach (KeyValuePair<string, (string NamespaceName, string BaseList, string BodyText, string FilePath)> kv in classMap)
+            foreach (KeyValuePair<string, SourceTypeModel> kv in classMap)
             {
                 string className = kv.Key;
-                (string ns, string _, string bodyText, string filePath) = kv.Value;
+                SourceTypeModel type = kv.Value;
+                string ns = type.NamespaceName;
+                string filePath = type.FilePath;
                 if (!InheritsFromMonoBehaviour(className, classMap, new HashSet<string>(StringComparer.Ordinal)))
                 {
                     continue;
@@ -190,8 +128,8 @@ namespace Unitas.Scripting
                     continue;
                 }
 
-                List<ScriptMethodSignature> methods = ParseMethodsFromClassHierarchy(className, classMap);
-                List<ScriptSerializedField> fields = ParseFieldsFromClassHierarchy(className, classMap);
+                List<ScriptMethodSignature> methods = CollectHierarchyMethods(className, classMap);
+                List<ScriptSerializedField> fields = CollectHierarchyFields(className, classMap);
                 bindings.Add(new ScriptGuidBinding(
                     guid,
                     hi,
@@ -213,61 +151,38 @@ namespace Unitas.Scripting
             HashSet<string> activeDefines)
         {
             List<SerializableTypeBinding> results = new List<SerializableTypeBinding>();
-            Dictionary<string, (string NamespaceName, string BaseList, string BodyText, string FilePath)> classMap =
-                new Dictionary<string, (string NamespaceName, string BaseList, string BodyText, string FilePath)>(StringComparer.Ordinal);
-            List<(string TypeName, string NamespaceName, bool IsValueType, string BodyText)> candidates =
-                new List<(string TypeName, string NamespaceName, bool IsValueType, string BodyText)>();
+            Dictionary<string, SourceTypeModel> classMap =
+                new Dictionary<string, SourceTypeModel>(StringComparer.Ordinal);
+            List<(string TypeName, string NamespaceName, bool IsValueType, SourceTypeModel Type)> candidates =
+                new List<(string TypeName, string NamespaceName, bool IsValueType, SourceTypeModel Type)>();
 
             for (int i = 0; i < sourceFiles.Count; i++)
             {
                 string filePath = Path.GetFullPath(sourceFiles[i]);
-                if (!File.Exists(filePath))
+                if (!TryReadActiveSource(filePath, activeDefines, out string activeSource))
                 {
                     continue;
                 }
 
-                string rawText;
-                try
+                SourceFileModel model = SourceFileModel.Parse(activeSource, filePath);
+                for (int t = 0; t < model.Types.Count; t++)
                 {
-                    rawText = File.ReadAllText(filePath);
-                }
-                catch (IOException)
-                {
-                    continue;
-                }
-
-                string activeText = FilterConditionalCompilation(rawText, activeDefines);
-                string ns = ExtractNamespace(activeText);
-                MatchCollection typeMatches = TypeDeclRegex.Matches(activeText);
-                for (int tIdx = 0; tIdx < typeMatches.Count; tIdx++)
-                {
-                    Match tm = typeMatches[tIdx];
-                    string attrs = tm.Groups[1].Value;
-                    string visibility = tm.Groups[2].Success ? tm.Groups[2].Value : string.Empty;
-                    string modifier = tm.Groups[3].Value;
-                    string kind = tm.Groups[4].Value;
-                    string typeName = tm.Groups[5].Value;
-                    string baseList = tm.Groups[6].Success ? tm.Groups[6].Value : string.Empty;
-
-                    if (string.Equals(modifier, "abstract", StringComparison.Ordinal)
-                        || string.Equals(modifier, "static", StringComparison.Ordinal)
-                        || string.Equals(visibility, "private", StringComparison.Ordinal)
-                        || string.Equals(visibility, "protected", StringComparison.Ordinal))
+                    SourceTypeModel type = model.Types[t];
+                    if (type.IsAbstractOrStatic
+                        || string.Equals(type.Accessibility, "private", StringComparison.Ordinal)
+                        || string.Equals(type.Accessibility, "protected", StringComparison.Ordinal))
                     {
                         continue;
                     }
 
-                    string body = ExtractClassBody(activeText, tm.Index + tm.Length);
-                    bool isStruct = string.Equals(kind, "struct", StringComparison.Ordinal);
-                    if (!isStruct)
+                    if (!type.IsStruct)
                     {
-                        classMap[typeName] = (ns, baseList, body, filePath);
+                        classMap[type.Name] = type;
                     }
 
-                    bool hasSerializableAttr = attrs.Contains("Serializable", StringComparison.Ordinal);
-                    if (hasSerializableAttr || string.Equals(visibility, "public", StringComparison.Ordinal))
+                    if (type.HasSerializableAttribute || string.Equals(type.Accessibility, "public", StringComparison.Ordinal))
                     {
-                        candidates.Add((typeName, ns, isStruct, body));
+                        candidates.Add((type.Name, type.NamespaceName, type.IsStruct, type));
                     }
                 }
             }
@@ -275,7 +190,7 @@ namespace Unitas.Scripting
             HashSet<string> emittedFullNames = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < candidates.Count; i++)
             {
-                (string typeName, string ns, bool isValueType, string body) = candidates[i];
+                (string typeName, string ns, bool isValueType, SourceTypeModel type) = candidates[i];
                 string fullName = string.IsNullOrEmpty(ns) ? typeName : string.Concat(ns, ".", typeName);
                 if (!emittedFullNames.Add(fullName))
                 {
@@ -283,8 +198,8 @@ namespace Unitas.Scripting
                 }
 
                 List<ScriptSerializedField> fields = isValueType
-                    ? ParseFieldsFromBody(body)
-                    : ParseFieldsFromClassHierarchy(typeName, classMap);
+                    ? type.Fields
+                    : CollectHierarchyFields(typeName, classMap);
 
                 results.Add(new SerializableTypeBinding(
                     typeName,
@@ -302,30 +217,17 @@ namespace Unitas.Scripting
             HashSet<string> activeDefines)
         {
             List<RuntimeInitializeMethodBinding> results = new List<RuntimeInitializeMethodBinding>();
-            List<(string FullTypeName, Match MethodMatch)> matches = DiscoverAttributedMethods(
-                sourceFiles,
-                activeDefines,
-                RuntimeInitializeMethodRegex);
+            List<(string FullTypeName, StaticAttributedMethodModel Method, AttributeSyntax Attribute)> matches =
+                DiscoverAttributedMethods(sourceFiles, activeDefines, "RuntimeInitializeOnLoadMethod", requireVoidReturn: true);
             for (int i = 0; i < matches.Count; i++)
             {
-                (string fullTypeName, Match mm) = matches[i];
-                string methodVisibility = mm.Groups[1].Success ? mm.Groups[1].Value : "private";
-                bool isPublic = string.Equals(methodVisibility, "public", StringComparison.Ordinal);
-                if (!isPublic)
+                (string fullTypeName, StaticAttributedMethodModel method, AttributeSyntax attribute) = matches[i];
+                if (!method.IsPublic)
                 {
                     continue;
                 }
 
-                string methodName = mm.Groups["method"].Value.Trim();
-                string loadTypeToken = mm.Groups["loadType"].Success
-                    ? mm.Groups["loadType"].Value.Trim()
-                    : "AfterSceneLoad";
-                if (!IsValidRuntimeInitializeLoadTypeToken(loadTypeToken))
-                {
-                    loadTypeToken = "AfterSceneLoad";
-                }
-
-                results.Add(new RuntimeInitializeMethodBinding(fullTypeName, methodName, loadTypeToken));
+                results.Add(new RuntimeInitializeMethodBinding(fullTypeName, method.Name, ExtractLoadTypeToken(attribute)));
             }
 
             return results;
@@ -336,78 +238,110 @@ namespace Unitas.Scripting
             HashSet<string> activeDefines)
         {
             List<EditorCallableMethodBinding> results = new List<EditorCallableMethodBinding>();
-            List<(string FullTypeName, Match MethodMatch)> matches = DiscoverAttributedMethods(
-                sourceFiles,
-                activeDefines,
-                EditorCallableMethodRegex);
+            List<(string FullTypeName, StaticAttributedMethodModel Method, AttributeSyntax Attribute)> matches =
+                DiscoverAttributedMethods(sourceFiles, activeDefines, "EditorCallableMethod", requireVoidReturn: false);
             for (int i = 0; i < matches.Count; i++)
             {
-                (string fullTypeName, Match mm) = matches[i];
-                string methodVisibility = mm.Groups[1].Success ? mm.Groups[1].Value : "private";
-                bool isPublic = string.Equals(methodVisibility, "public", StringComparison.Ordinal);
-                if (!isPublic)
+                (string fullTypeName, StaticAttributedMethodModel method, AttributeSyntax _) = matches[i];
+                if (!method.IsPublic)
                 {
                     continue;
                 }
 
-                string methodName = mm.Groups["method"].Value.Trim();
-                string returnType = mm.Groups["returnType"].Value.Trim();
-                bool returnsVoid = string.Equals(returnType, "void", StringComparison.Ordinal);
-                results.Add(new EditorCallableMethodBinding(fullTypeName, methodName, returnsVoid));
+                results.Add(new EditorCallableMethodBinding(fullTypeName, method.Name, method.ReturnsVoid));
             }
 
             return results;
         }
 
-        private static List<(string FullTypeName, Match MethodMatch)> DiscoverAttributedMethods(
+        private static List<(string FullTypeName, StaticAttributedMethodModel Method, AttributeSyntax Attribute)> DiscoverAttributedMethods(
             IReadOnlyList<string> sourceFiles,
             HashSet<string> activeDefines,
-            Regex methodRegex)
+            string attributeSimpleName,
+            bool requireVoidReturn)
         {
-            List<(string FullTypeName, Match MethodMatch)> results =
-                new List<(string FullTypeName, Match MethodMatch)>();
+            List<(string FullTypeName, StaticAttributedMethodModel Method, AttributeSyntax Attribute)> results =
+                new List<(string FullTypeName, StaticAttributedMethodModel Method, AttributeSyntax Attribute)>();
             for (int i = 0; i < sourceFiles.Count; i++)
             {
                 string filePath = Path.GetFullPath(sourceFiles[i]);
-                if (!File.Exists(filePath))
+                if (!TryReadActiveSource(filePath, activeDefines, out string activeSource))
                 {
                     continue;
                 }
 
-                string rawText;
-                try
+                SourceFileModel model = SourceFileModel.Parse(activeSource, filePath);
+                for (int t = 0; t < model.Types.Count; t++)
                 {
-                    rawText = File.ReadAllText(filePath);
-                }
-                catch (IOException)
-                {
-                    continue;
-                }
-
-                string activeText = FilterConditionalCompilation(rawText, activeDefines);
-                string ns = ExtractNamespace(activeText);
-                MatchCollection typeMatches = TypeDeclRegex.Matches(activeText);
-                for (int tIdx = 0; tIdx < typeMatches.Count; tIdx++)
-                {
-                    Match tm = typeMatches[tIdx];
-                    string visibility = tm.Groups[2].Success ? tm.Groups[2].Value : string.Empty;
-                    if (!string.Equals(visibility, "public", StringComparison.Ordinal))
+                    SourceTypeModel type = model.Types[t];
+                    if (!string.Equals(type.Accessibility, "public", StringComparison.Ordinal))
                     {
                         continue;
                     }
 
-                    string typeName = tm.Groups[5].Value;
-                    string fullTypeName = string.IsNullOrEmpty(ns) ? typeName : string.Concat(ns, ".", typeName);
-                    string body = ExtractClassBody(activeText, tm.Index + tm.Length);
-                    MatchCollection methodMatches = methodRegex.Matches(body);
-                    for (int mIdx = 0; mIdx < methodMatches.Count; mIdx++)
+                    string fullTypeName = string.IsNullOrEmpty(type.NamespaceName)
+                        ? type.DottedName
+                        : string.Concat(type.NamespaceName, ".", type.DottedName);
+                    for (int m = 0; m < type.StaticAttributedMethods.Count; m++)
                     {
-                        results.Add((fullTypeName, methodMatches[mIdx]));
+                        StaticAttributedMethodModel method = type.StaticAttributedMethods[m];
+                        if (requireVoidReturn && !method.ReturnsVoid)
+                        {
+                            continue;
+                        }
+
+                        AttributeSyntax? attribute = FindAttribute(method.Attributes, attributeSimpleName);
+                        if (attribute == null)
+                        {
+                            continue;
+                        }
+
+                        results.Add((fullTypeName, method, attribute));
                     }
                 }
             }
 
             return results;
+        }
+
+        private static string ExtractLoadTypeToken(AttributeSyntax attribute)
+        {
+            if (attribute.ArgumentList == null || attribute.ArgumentList.Arguments.Count == 0)
+            {
+                return "AfterSceneLoad";
+            }
+
+            ExpressionSyntax expression = attribute.ArgumentList.Arguments[0].Expression;
+            string token = expression switch
+            {
+                IdentifierNameSyntax identifier => identifier.Identifier.Text,
+                MemberAccessExpressionSyntax memberAccess => memberAccess.Name.Identifier.Text,
+                _ => string.Empty,
+            };
+
+            return IsValidRuntimeInitializeLoadTypeToken(token) ? token : "AfterSceneLoad";
+        }
+
+        private static bool TryReadActiveSource(string sourceFilePath, HashSet<string> activeDefines, out string activeSource)
+        {
+            activeSource = string.Empty;
+            if (!File.Exists(sourceFilePath))
+            {
+                return false;
+            }
+
+            string rawText;
+            try
+            {
+                rawText = File.ReadAllText(sourceFilePath);
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+
+            activeSource = FilterConditionalCompilation(rawText, activeDefines);
+            return true;
         }
 
         private static bool IsValidRuntimeInitializeLoadTypeToken(string token)
@@ -960,7 +894,7 @@ namespace Unitas.Scripting
 
         private static bool InheritsFromMonoBehaviour(
             string className,
-            Dictionary<string, (string NamespaceName, string BaseList, string BodyText, string FilePath)> classMap,
+            Dictionary<string, SourceTypeModel> classMap,
             HashSet<string> visited)
         {
             if (!visited.Add(className))
@@ -968,17 +902,17 @@ namespace Unitas.Scripting
                 return false;
             }
 
-            if (!classMap.TryGetValue(className, out (string NamespaceName, string BaseList, string BodyText, string FilePath) entry))
+            if (!classMap.TryGetValue(className, out SourceTypeModel? entry))
             {
                 return false;
             }
 
-            if (string.IsNullOrEmpty(entry.BaseList))
+            if (string.IsNullOrEmpty(entry.BaseListText))
             {
                 return false;
             }
 
-            string[] bases = entry.BaseList.Split(',');
+            string[] bases = entry.BaseListText.Split(',');
             for (int i = 0; i < bases.Length; i++)
             {
                 string baseType = bases[i].Trim();
@@ -1005,49 +939,7 @@ namespace Unitas.Scripting
             return false;
         }
 
-        private static List<ScriptMethodSignature> ParseMethodsFromClassHierarchy(
-            string className,
-            Dictionary<string, (string NamespaceName, string BaseList, string BodyText, string FilePath)> classMap)
-        {
-            List<ScriptMethodSignature> methods = new List<ScriptMethodSignature>();
-            HashSet<string> visited = new HashSet<string>(StringComparer.Ordinal);
-            string? current = className;
-
-            while (!string.IsNullOrEmpty(current) && visited.Add(current))
-            {
-                if (!classMap.TryGetValue(current, out (string NamespaceName, string BaseList, string BodyText, string FilePath) entry))
-                {
-                    break;
-                }
-
-                ParseMethodsFromBody(entry.BodyText, methods);
-
-                string? nextBase = null;
-                if (!string.IsNullOrEmpty(entry.BaseList))
-                {
-                    string[] bases = entry.BaseList.Split(',');
-                    for (int i = 0; i < bases.Length; i++)
-                    {
-                        string candidate = bases[i].Trim();
-                        int dot = candidate.LastIndexOf('.');
-                        string simple = dot >= 0 ? candidate.Substring(dot + 1) : candidate;
-                        if (classMap.ContainsKey(simple))
-                        {
-                            nextBase = simple;
-                            break;
-                        }
-                    }
-                }
-
-                current = nextBase;
-            }
-
-            return methods;
-        }
-
-        private static List<ScriptSerializedField> ParseFieldsFromClassHierarchy(
-            string className,
-            Dictionary<string, (string NamespaceName, string BaseList, string BodyText, string FilePath)> classMap)
+        private static List<string> CollectHierarchyTypeNames(string className, Dictionary<string, SourceTypeModel> classMap)
         {
             List<string> hierarchy = new List<string>();
             HashSet<string> visited = new HashSet<string>(StringComparer.Ordinal);
@@ -1055,49 +947,65 @@ namespace Unitas.Scripting
 
             while (!string.IsNullOrEmpty(current) && visited.Add(current))
             {
-                if (!classMap.TryGetValue(current, out (string NamespaceName, string BaseList, string BodyText, string FilePath) entry))
+                if (!classMap.TryGetValue(current, out SourceTypeModel? entry))
                 {
                     break;
                 }
 
                 hierarchy.Add(current);
-
-                string? nextBase = null;
-                if (!string.IsNullOrEmpty(entry.BaseList))
-                {
-                    string[] bases = entry.BaseList.Split(',');
-                    for (int i = 0; i < bases.Length; i++)
-                    {
-                        string candidate = bases[i].Trim();
-                        int dot = candidate.LastIndexOf('.');
-                        string simple = dot >= 0 ? candidate.Substring(dot + 1) : candidate;
-                        if (classMap.ContainsKey(simple))
-                        {
-                            nextBase = simple;
-                            break;
-                        }
-                    }
-                }
-
-                current = nextBase;
+                current = FindSimpleBaseName(entry.BaseListText, classMap);
             }
 
+            return hierarchy;
+        }
+
+        private static string? FindSimpleBaseName(string baseListText, Dictionary<string, SourceTypeModel> classMap)
+        {
+            if (string.IsNullOrEmpty(baseListText))
+            {
+                return null;
+            }
+
+            string[] bases = baseListText.Split(',');
+            for (int i = 0; i < bases.Length; i++)
+            {
+                string candidate = bases[i].Trim();
+                int dot = candidate.LastIndexOf('.');
+                string simple = dot >= 0 ? candidate.Substring(dot + 1) : candidate;
+                if (classMap.ContainsKey(simple))
+                {
+                    return simple;
+                }
+            }
+
+            return null;
+        }
+
+        private static List<ScriptMethodSignature> CollectHierarchyMethods(string className, Dictionary<string, SourceTypeModel> classMap)
+        {
+            List<ScriptMethodSignature> methods = new List<ScriptMethodSignature>();
+            List<string> hierarchy = CollectHierarchyTypeNames(className, classMap);
+            for (int i = 0; i < hierarchy.Count; i++)
+            {
+                methods.AddRange(classMap[hierarchy[i]].MessageMethods);
+            }
+
+            return methods;
+        }
+
+        private static List<ScriptSerializedField> CollectHierarchyFields(string className, Dictionary<string, SourceTypeModel> classMap)
+        {
+            List<string> hierarchy = CollectHierarchyTypeNames(className, classMap);
             List<ScriptSerializedField> fields = new List<ScriptSerializedField>();
             HashSet<string> seenNames = new HashSet<string>(StringComparer.Ordinal);
             for (int i = hierarchy.Count - 1; i >= 0; i--)
             {
-                string typeKey = hierarchy[i];
-                if (!classMap.TryGetValue(typeKey, out (string NamespaceName, string BaseList, string BodyText, string FilePath) entry))
+                List<ScriptSerializedField> typeFields = classMap[hierarchy[i]].Fields;
+                for (int f = 0; f < typeFields.Count; f++)
                 {
-                    continue;
-                }
-
-                List<ScriptSerializedField> bodyFields = ParseFieldsFromBody(entry.BodyText);
-                for (int f = 0; f < bodyFields.Count; f++)
-                {
-                    if (seenNames.Add(bodyFields[f].Name))
+                    if (seenNames.Add(typeFields[f].Name))
                     {
-                        fields.Add(bodyFields[f]);
+                        fields.Add(typeFields[f]);
                     }
                 }
             }
@@ -1105,116 +1013,6 @@ namespace Unitas.Scripting
             return fields;
         }
 
-        private static List<ScriptSerializedField> ParseFieldsFromBody(string bodyText)
-        {
-            List<ScriptSerializedField> fields = new List<ScriptSerializedField>();
-            if (string.IsNullOrEmpty(bodyText))
-            {
-                return fields;
-            }
-
-            string[] lines = bodyText.Split('\n');
-            int braceDepth = 0;
-            StringBuilder pendingAttributes = new StringBuilder();
-
-            for (int i = 0; i < lines.Length; i++)
-            {
-                string line = lines[i];
-                string trimmed = line.Trim();
-
-                if (braceDepth == 1 && trimmed.StartsWith('[') && trimmed.EndsWith(']') && !trimmed.Contains(';', StringComparison.Ordinal))
-                {
-                    pendingAttributes.Append(trimmed).Append(' ');
-                    continue;
-                }
-
-                int depthBefore = braceDepth;
-                for (int cIdx = 0; cIdx < line.Length; cIdx++)
-                {
-                    char c = line[cIdx];
-                    if (c == '{')
-                    {
-                        braceDepth++;
-                    }
-                    else if (c == '}')
-                    {
-                        braceDepth--;
-                    }
-                }
-
-                if (depthBefore == 1 && braceDepth == 1)
-                {
-                    string candidateLine = pendingAttributes.Length > 0
-                        ? pendingAttributes.ToString() + trimmed
-                        : trimmed;
-                    pendingAttributes.Clear();
-
-                    if (candidateLine.Contains('(', StringComparison.Ordinal) && !candidateLine.Contains('=', StringComparison.Ordinal))
-                    {
-                        int semiIdx = candidateLine.IndexOf(';', StringComparison.Ordinal);
-                        int parenIdx = candidateLine.LastIndexOf(')');
-                        if (parenIdx > 0 && semiIdx > parenIdx)
-                        {
-                            continue;
-                        }
-                    }
-
-                    // Expression-bodied members ("public int Score => _score;") are properties, not fields.
-                    if (candidateLine.Contains("=>", StringComparison.Ordinal))
-                    {
-                        continue;
-                    }
-
-                    Match m = FieldDeclRegex.Match(candidateLine);
-                    if (!m.Success)
-                    {
-                        continue;
-                    }
-
-                    string attrs = m.Groups[1].Value;
-                    string visibility = m.Groups[2].Success ? m.Groups[2].Value : "private";
-                    string modifiers = m.Groups[3].Value;
-                    string fieldType = m.Groups[4].Value.Trim();
-                    string fieldName = m.Groups[5].Value.Trim();
-
-                    if (string.Equals(fieldType, "event", StringComparison.Ordinal)
-                        || fieldType.StartsWith("event ", StringComparison.Ordinal)
-                        || string.Equals(fieldType, "return", StringComparison.Ordinal)
-                        || string.Equals(fieldType, "throw", StringComparison.Ordinal)
-                        || string.Equals(fieldType, "yield", StringComparison.Ordinal))
-                    {
-                        continue;
-                    }
-
-                    if (modifiers.Contains("static", StringComparison.Ordinal)
-                        || modifiers.Contains("const", StringComparison.Ordinal)
-                        || modifiers.Contains("readonly", StringComparison.Ordinal))
-                    {
-                        continue;
-                    }
-
-                    if (attrs.Contains("NonSerialized", StringComparison.Ordinal))
-                    {
-                        continue;
-                    }
-
-                    bool isPublic = string.Equals(visibility, "public", StringComparison.Ordinal);
-                    bool hasSerializeField = attrs.Contains("SerializeField", StringComparison.Ordinal);
-                    if (!isPublic && !hasSerializeField)
-                    {
-                        continue;
-                    }
-
-                    fields.Add(new ScriptSerializedField(fieldName, fieldType, isPublic, hasSerializeField));
-                }
-                else
-                {
-                    pendingAttributes.Clear();
-                }
-            }
-
-            return fields;
-        }
 
         private static bool TryResolveFieldTypeExpression(
             string rawTypeName,
@@ -1543,126 +1341,396 @@ namespace Unitas.Scripting
             return false;
         }
 
-        private static void ParseMethodsFromBody(string bodyText, List<ScriptMethodSignature> methods)
+        private sealed class SourceFileModel
         {
-            MatchCollection matches = MethodRegex.Matches(bodyText);
-            for (int i = 0; i < matches.Count; i++)
+            internal string FilePath = string.Empty;
+
+            internal string NamespaceName = string.Empty;
+
+            internal List<SourceTypeModel> Types { get; } = new List<SourceTypeModel>();
+
+            internal List<(string Library, string Method, int Line)> DllImports { get; } =
+                new List<(string Library, string Method, int Line)>();
+
+            internal static SourceFileModel Parse(string activeSource, string filePath)
             {
-                Match m = matches[i];
-                string visibility = m.Groups[2].Success ? m.Groups[2].Value : "private";
-                bool isPublic = string.Equals(visibility, "public", StringComparison.Ordinal);
-                if (string.Equals(m.Groups[3].Value, "override", StringComparison.Ordinal))
+                SourceFileModel model = new SourceFileModel { FilePath = filePath };
+                SyntaxNode root = CSharpSyntaxTree.ParseText(activeSource).GetRoot();
+                Dictionary<string, SourceTypeModel> typesByDottedName =
+                    new Dictionary<string, SourceTypeModel>(StringComparer.Ordinal);
+
+                foreach (SyntaxNode node in root.DescendantNodes())
+                {
+                    switch (node)
+                    {
+                        case BaseNamespaceDeclarationSyntax namespaceDeclaration when model.NamespaceName.Length == 0:
+                            model.NamespaceName = namespaceDeclaration.Name.ToString();
+                            break;
+                        case TypeDeclarationSyntax typeDeclaration
+                            when typeDeclaration is ClassDeclarationSyntax || typeDeclaration is StructDeclarationSyntax:
+                            MergeTypeDeclaration(model, typesByDottedName, typeDeclaration);
+                            break;
+                        case BaseMethodDeclarationSyntax methodDeclaration:
+                            CollectDllImport(model, methodDeclaration.AttributeLists, MethodName(methodDeclaration), methodDeclaration.SyntaxTree);
+                            break;
+                        case DelegateDeclarationSyntax delegateDeclaration:
+                            CollectDllImport(model, delegateDeclaration.AttributeLists, delegateDeclaration.Identifier.Text, delegateDeclaration.SyntaxTree);
+                            break;
+                    }
+                }
+
+                return model;
+            }
+
+            private static string MethodName(BaseMethodDeclarationSyntax method)
+            {
+                switch (method)
+                {
+                    case MethodDeclarationSyntax methodDeclaration:
+                        return methodDeclaration.Identifier.Text;
+                    case ConstructorDeclarationSyntax constructorDeclaration:
+                        return constructorDeclaration.Identifier.Text;
+                    case OperatorDeclarationSyntax operatorDeclaration:
+                        return "operator " + operatorDeclaration.OperatorToken.Text;
+                    case DestructorDeclarationSyntax destructorDeclaration:
+                        return destructorDeclaration.Identifier.Text;
+                    default:
+                        return string.Empty;
+                }
+            }
+
+            private static void CollectDllImport(
+                SourceFileModel model,
+                SyntaxList<AttributeListSyntax> attributeLists,
+                string memberName,
+                SyntaxTree tree)
+            {
+                for (int a = 0; a < attributeLists.Count; a++)
+                {
+                    AttributeListSyntax list = attributeLists[a];
+                    for (int k = 0; k < list.Attributes.Count; k++)
+                    {
+                        AttributeSyntax attribute = list.Attributes[k];
+                        if (!IsAttributeNamed(attribute, "DllImport")
+                            || attribute.ArgumentList == null
+                            || attribute.ArgumentList.Arguments.Count == 0)
+                        {
+                            continue;
+                        }
+
+                        ExpressionSyntax argument = attribute.ArgumentList.Arguments[0].Expression;
+                        if (!argument.IsKind(SyntaxKind.StringLiteralExpression))
+                        {
+                            continue;
+                        }
+
+                        string library = ((LiteralExpressionSyntax)argument).Token.ValueText;
+                        int line = tree.GetLineSpan(list.Span).StartLinePosition.Line + 1;
+                        model.DllImports.Add((library, memberName, line));
+                    }
+                }
+            }
+        }
+
+        private sealed class SourceTypeModel
+        {
+            internal string Name = string.Empty;
+
+            internal string DottedName = string.Empty;
+
+            internal string NamespaceName = string.Empty;
+
+            internal string FilePath = string.Empty;
+
+            internal bool IsStruct { get; set; }
+
+            internal bool IsAbstractOrStatic { get; set; }
+
+            internal string? Accessibility { get; set; }
+
+            internal bool HasSerializableAttribute { get; set; }
+
+            internal string BaseListText = string.Empty;
+
+            internal List<ScriptMethodSignature> MessageMethods { get; } = new List<ScriptMethodSignature>();
+
+            internal List<ScriptSerializedField> Fields { get; } = new List<ScriptSerializedField>();
+
+            internal List<StaticAttributedMethodModel> StaticAttributedMethods { get; } =
+                new List<StaticAttributedMethodModel>();
+        }
+
+        private sealed class StaticAttributedMethodModel
+        {
+            internal string Name = string.Empty;
+
+            internal bool IsPublic { get; set; }
+
+            internal bool ReturnsVoid { get; set; }
+
+            internal List<AttributeSyntax> Attributes { get; } = new List<AttributeSyntax>();
+        }
+
+        private static void MergeTypeDeclaration(
+            SourceFileModel model,
+            Dictionary<string, SourceTypeModel> typesByDottedName,
+            TypeDeclarationSyntax declaration)
+        {
+            string dottedName = DottedTypeName(declaration);
+            if (!typesByDottedName.TryGetValue(dottedName, out SourceTypeModel? type))
+            {
+                type = new SourceTypeModel
+                {
+                    Name = declaration.Identifier.Text,
+                    DottedName = dottedName,
+                    NamespaceName = model.NamespaceName,
+                    FilePath = model.FilePath,
+                };
+                typesByDottedName.Add(dottedName, type);
+                model.Types.Add(type);
+            }
+
+            for (int i = 0; i < declaration.Modifiers.Count; i++)
+            {
+                SyntaxToken modifier = declaration.Modifiers[i];
+                if (modifier.IsKind(SyntaxKind.AbstractKeyword) || modifier.IsKind(SyntaxKind.StaticKeyword))
+                {
+                    type.IsAbstractOrStatic = true;
+                }
+
+                if (type.Accessibility == null)
+                {
+                    switch (modifier.Kind())
+                    {
+                        case SyntaxKind.PublicKeyword:
+                            type.Accessibility = "public";
+                            break;
+                        case SyntaxKind.InternalKeyword:
+                            type.Accessibility = "internal";
+                            break;
+                        case SyntaxKind.PrivateKeyword:
+                            type.Accessibility = "private";
+                            break;
+                        case SyntaxKind.ProtectedKeyword:
+                            type.Accessibility = "protected";
+                            break;
+                    }
+                }
+            }
+
+            type.IsStruct = declaration is StructDeclarationSyntax;
+            if (HasAttributeNamed(declaration.AttributeLists, "Serializable"))
+            {
+                type.HasSerializableAttribute = true;
+            }
+
+            type.BaseListText = BaseListToText(declaration);
+            CollectMessageMethods(type, declaration);
+            CollectFields(type, declaration);
+            CollectStaticAttributedMethods(type, declaration);
+        }
+
+        private static string DottedTypeName(TypeDeclarationSyntax declaration)
+        {
+            string name = declaration.Identifier.Text;
+            SyntaxNode? parent = declaration.Parent;
+            while (parent is TypeDeclarationSyntax parentType)
+            {
+                name = parentType.Identifier.Text + "." + name;
+                parent = parentType.Parent;
+            }
+
+            return name;
+        }
+
+        private static string BaseListToText(TypeDeclarationSyntax declaration)
+        {
+            // Generic types report an empty base list: the previous parser could
+            // not see past the type parameter list, and Unity disallows generic
+            // MonoBehaviour scripts, so nothing downstream may inherit them.
+            if (declaration.TypeParameterList != null || declaration.BaseList == null)
+            {
+                return string.Empty;
+            }
+
+            return declaration.BaseList.Types.ToString();
+        }
+
+        private static void CollectMessageMethods(SourceTypeModel type, TypeDeclarationSyntax declaration)
+        {
+            foreach (MemberDeclarationSyntax member in declaration.Members)
+            {
+                if (!(member is MethodDeclarationSyntax method)
+                    || method.TypeParameterList != null
+                    || method.Modifiers.Any(SyntaxKind.OverrideKeyword)
+                    || (method.Body == null && method.ExpressionBody == null))
                 {
                     continue;
                 }
 
-                string methodName = m.Groups[5].Value.Trim();
+                string returnType = method.ReturnType.ToString();
+                if (!string.Equals(returnType, "void", StringComparison.Ordinal)
+                    && !string.Equals(returnType, "IEnumerator", StringComparison.Ordinal)
+                    && !string.Equals(returnType, "System.Collections.IEnumerator", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                string methodName = method.Identifier.Text;
                 if (ReservedMethodNames.Contains(methodName))
                 {
                     continue;
                 }
 
-                string rawParams = m.Groups[6].Value.Trim();
-                if (string.IsNullOrEmpty(rawParams))
+                bool isPublic = method.Modifiers.Any(SyntaxKind.PublicKeyword);
+                SeparatedSyntaxList<ParameterSyntax> parameters = method.ParameterList.Parameters;
+                if (parameters.Count == 0)
                 {
-                    methods.Add(new ScriptMethodSignature(methodName, isPublic, 0, null, true));
+                    type.MessageMethods.Add(new ScriptMethodSignature(methodName, isPublic, 0, null, true));
                     continue;
                 }
 
-                if (rawParams.Contains(',', StringComparison.Ordinal))
+                if (parameters.Count != 1)
                 {
                     continue;
                 }
 
-                string? paramType = ParseSingleParameterType(rawParams);
-                if (!string.IsNullOrEmpty(paramType))
+                ParameterSyntax parameter = parameters[0];
+                if (parameter.Type == null
+                    || parameter.Modifiers.Any(SyntaxKind.RefKeyword)
+                    || parameter.Modifiers.Any(SyntaxKind.OutKeyword)
+                    || parameter.Modifiers.Any(SyntaxKind.InKeyword)
+                    || parameter.Modifiers.Any(SyntaxKind.ParamsKeyword))
                 {
-                    methods.Add(new ScriptMethodSignature(methodName, isPublic, 1, paramType, true));
+                    continue;
+                }
+
+                string parameterType = parameter.Type.ToString();
+                if (parameterType.EndsWith('?'))
+                {
+                    parameterType = parameterType.Substring(0, parameterType.Length - 1).Trim();
+                }
+
+                if (parameterType.Length == 0)
+                {
+                    continue;
+                }
+
+                type.MessageMethods.Add(new ScriptMethodSignature(methodName, isPublic, 1, parameterType, true));
+            }
+        }
+
+        private static void CollectFields(SourceTypeModel type, TypeDeclarationSyntax declaration)
+        {
+            foreach (MemberDeclarationSyntax member in declaration.Members)
+            {
+                if (!(member is FieldDeclarationSyntax field))
+                {
+                    continue;
+                }
+
+                if (field.Modifiers.Any(SyntaxKind.StaticKeyword)
+                    || field.Modifiers.Any(SyntaxKind.ConstKeyword)
+                    || field.Modifiers.Any(SyntaxKind.ReadOnlyKeyword))
+                {
+                    continue;
+                }
+
+                if (HasAttributeNamed(field.AttributeLists, "NonSerialized"))
+                {
+                    continue;
+                }
+
+                bool isPublic = field.Modifiers.Any(SyntaxKind.PublicKeyword);
+                bool hasSerializeField = HasAttributeNamed(field.AttributeLists, "SerializeField");
+                if (!isPublic && !hasSerializeField)
+                {
+                    continue;
+                }
+
+                string fieldType = field.Declaration.Type.ToString();
+                SeparatedSyntaxList<VariableDeclaratorSyntax> variables = field.Declaration.Variables;
+                for (int i = 0; i < variables.Count; i++)
+                {
+                    type.Fields.Add(new ScriptSerializedField(variables[i].Identifier.Text, fieldType, isPublic, hasSerializeField));
                 }
             }
         }
 
-        private static string? ParseSingleParameterType(string paramDecl)
+        private static void CollectStaticAttributedMethods(SourceTypeModel type, TypeDeclarationSyntax declaration)
         {
-            string trimmed = paramDecl.Trim();
-            int eqIdx = trimmed.IndexOf('=', StringComparison.Ordinal);
-            if (eqIdx >= 0)
+            foreach (MemberDeclarationSyntax member in declaration.Members)
             {
-                trimmed = trimmed.Substring(0, eqIdx).Trim();
-            }
-
-            if (trimmed.StartsWith("ref ", StringComparison.Ordinal)
-                || trimmed.StartsWith("out ", StringComparison.Ordinal)
-                || trimmed.StartsWith("in ", StringComparison.Ordinal)
-                || trimmed.StartsWith("params ", StringComparison.Ordinal))
-            {
-                return null;
-            }
-
-            int lastSpace = trimmed.LastIndexOfAny(new[] { ' ', '\t' });
-            if (lastSpace <= 0)
-            {
-                return null;
-            }
-
-            string typePart = trimmed.Substring(0, lastSpace).Trim();
-            if (typePart.EndsWith('?'))
-            {
-                typePart = typePart.Substring(0, typePart.Length - 1).Trim();
-            }
-
-            return string.IsNullOrEmpty(typePart) ? null : typePart;
-        }
-
-        private static string ExtractNamespace(string source)
-        {
-            Match m = NamespaceRegex.Match(source);
-            return m.Success ? m.Groups[1].Value.Trim() : string.Empty;
-        }
-
-        private static string ExtractClassBody(string source, int startSearchIndex)
-        {
-            int openBrace = source.IndexOf('{', startSearchIndex);
-            if (openBrace < 0)
-            {
-                return string.Empty;
-            }
-
-            int depth = 0;
-            for (int i = openBrace; i < source.Length; i++)
-            {
-                char c = source[i];
-                if (c == '{')
+                if (!(member is MethodDeclarationSyntax method)
+                    || !method.Modifiers.Any(SyntaxKind.StaticKeyword)
+                    || method.ParameterList.Parameters.Count != 0
+                    || method.AttributeLists.Count == 0)
                 {
-                    depth++;
+                    continue;
                 }
-                else if (c == '}')
+
+                StaticAttributedMethodModel attributedMethod = new StaticAttributedMethodModel
                 {
-                    depth--;
-                    if (depth == 0)
+                    Name = method.Identifier.Text,
+                    IsPublic = method.Modifiers.Any(SyntaxKind.PublicKeyword),
+                    ReturnsVoid = string.Equals(method.ReturnType.ToString(), "void", StringComparison.Ordinal),
+                };
+                for (int a = 0; a < method.AttributeLists.Count; a++)
+                {
+                    SeparatedSyntaxList<AttributeSyntax> attributes = method.AttributeLists[a].Attributes;
+                    for (int k = 0; k < attributes.Count; k++)
                     {
-                        return source.Substring(openBrace, i - openBrace + 1);
+                        attributedMethod.Attributes.Add(attributes[k]);
+                    }
+                }
+
+                type.StaticAttributedMethods.Add(attributedMethod);
+            }
+        }
+
+        private static bool IsAttributeNamed(AttributeSyntax attribute, string simpleName)
+        {
+            string name = attribute.Name.ToString();
+            int lastDot = name.LastIndexOf('.');
+            if (lastDot >= 0)
+            {
+                name = name.Substring(lastDot + 1);
+            }
+
+            return string.Equals(name, simpleName, StringComparison.Ordinal)
+                || string.Equals(name, simpleName + "Attribute", StringComparison.Ordinal);
+        }
+
+        private static bool HasAttributeNamed(SyntaxList<AttributeListSyntax> attributeLists, string simpleName)
+        {
+            for (int a = 0; a < attributeLists.Count; a++)
+            {
+                SeparatedSyntaxList<AttributeSyntax> attributes = attributeLists[a].Attributes;
+                for (int k = 0; k < attributes.Count; k++)
+                {
+                    if (IsAttributeNamed(attributes[k], simpleName))
+                    {
+                        return true;
                     }
                 }
             }
 
-            return source.Substring(openBrace);
+            return false;
         }
 
-        private static int CountLinesBefore(string text, int index)
+        private static AttributeSyntax? FindAttribute(IReadOnlyList<AttributeSyntax> attributes, string simpleName)
         {
-            int lines = 1;
-            int limit = Math.Min(index, text.Length);
-            for (int i = 0; i < limit; i++)
+            for (int i = 0; i < attributes.Count; i++)
             {
-                if (text[i] == '\n')
+                if (IsAttributeNamed(attributes[i], simpleName))
                 {
-                    lines++;
+                    return attributes[i];
                 }
             }
 
-            return lines;
+            return null;
         }
+
 
         public static string GenerateInstrumentedScriptSource(
             string sourceText,

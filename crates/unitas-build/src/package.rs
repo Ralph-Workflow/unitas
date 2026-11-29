@@ -35,9 +35,10 @@ pub const STAGED_ASSETS_DIR_NAME: &str = "Assets";
 pub const DATA_DIR_SUFFIX: &str = "_Data";
 pub const STAGED_DIR_NAME: &str = "staged";
 pub const WEB_INDEX_HTML_FILENAME: &str = "index.html";
-pub const WEB_LOADER_JS_FILENAME: &str = "unitas-loader.js";
+pub const WEB_SCENE_URL_FILENAME: &str = "scene.url";
+pub const WEB_HOST_MAIN_JS_FILENAME: &str = "main.js";
+pub const WEB_MANAGED_MODULE_RELATIVE_PATH: &str = "_framework/dotnet.native.wasm";
 pub const WASM_MAGIC_BYTES: [u8; 4] = [0x00, 0x61, 0x73, 0x6d];
-const WASM_RUNTIME_ARTIFACT_FILENAME: &str = "unitas_runtime.wasm";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackagedApp {
@@ -52,6 +53,7 @@ pub struct PackagedApp {
 pub enum PackageError {
     Io { path: PathBuf, message: String },
     MissingPlayerBinary { path: PathBuf },
+    MissingManagedHostPayload { path: PathBuf },
     InvalidWasmBinary { path: PathBuf, message: String },
     CodeSign { path: PathBuf, message: String },
     BuildFailed { path: PathBuf, message: String },
@@ -67,6 +69,13 @@ impl fmt::Display for PackageError {
                 write!(
                     formatter,
                     "the unitas player binary does not exist at '{}'",
+                    path.display()
+                )
+            }
+            PackageError::MissingManagedHostPayload { path } => {
+                write!(
+                    formatter,
+                    "the managed web host payload does not exist at '{}': publish bridge/Unitas.PlayerHost.Web (-c Release) before packaging the web player",
                     path.display()
                 )
             }
@@ -251,45 +260,82 @@ pub fn package_linux_app(
     )
 }
 
+pub fn managed_web_host_publish_dir() -> Result<PathBuf, PackageError> {
+    let root = workspace_root().ok_or_else(|| PackageError::BuildFailed {
+        path: PathBuf::from("bridge/Unitas.PlayerHost.Web"),
+        message: String::from("could not locate the workspace root for the managed web host"),
+    })?;
+    let dir = root
+        .join("bridge")
+        .join("Unitas.PlayerHost.Web")
+        .join("bin")
+        .join("Release")
+        .join("net8.0")
+        .join("publish")
+        .join("wwwroot");
+    if dir.is_dir() {
+        return Ok(dir);
+    }
+    Err(PackageError::MissingManagedHostPayload { path: dir })
+}
+
 pub fn package_web_app(
     manifest: &BundleManifest,
     staged_dir: &Path,
     package_dir: &Path,
-    player_binary: &Path,
+    managed_host_dir: &Path,
     licensing: &LicensingRecord,
     license_text: Option<&Path>,
 ) -> Result<PackagedPlayer, PackageError> {
-    if !player_binary.is_file() {
-        return Err(PackageError::MissingPlayerBinary {
-            path: player_binary.to_path_buf(),
+    if !managed_host_dir.is_dir() {
+        return Err(PackageError::MissingManagedHostPayload {
+            path: managed_host_dir.to_path_buf(),
         });
     }
-    let wasm_source = resolve_web_wasm_binary(player_binary)?;
-    let packaged = package_player_directory(
-        manifest,
-        staged_dir,
-        package_dir,
-        &wasm_source,
-        licensing,
-        license_text,
-        BuildTarget::WEB_WASM32,
+    let base_name = bundle_name(&manifest.product_name);
+    let data_dir = package_dir.join(format!("{base_name}{DATA_DIR_SUFFIX}"));
+    create_dir_all(&data_dir)?;
+    copy_staged_bundle(staged_dir, &data_dir)?;
+    if let Some(text) = license_text {
+        if text.is_file() {
+            copy_file(text, &data_dir.join(LICENSE_TEXT_FILENAME))?;
+        }
+    }
+    write_file(
+        &data_dir.join(THIRD_PARTY_NOTICES_FILENAME),
+        third_party_notices_text(licensing).as_bytes(),
     )?;
-    validate_wasm_binary(&packaged.executable_path)?;
-
-    let wasm_filename = BuildTarget::WEB_WASM32.executable_name(&manifest.product_name);
+    let manifest_path = data_dir.join(BUNDLE_MANIFEST_FILENAME);
+    copy_directory(managed_host_dir, package_dir)?;
+    let host_project_dir = managed_host_dir
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+        .ok_or_else(|| PackageError::MissingManagedHostPayload {
+            path: managed_host_dir.to_path_buf(),
+        })?;
+    for page_file in [WEB_INDEX_HTML_FILENAME, WEB_HOST_MAIN_JS_FILENAME] {
+        let source = host_project_dir.join(page_file);
+        if !source.is_file() {
+            return Err(PackageError::MissingManagedHostPayload { path: source });
+        }
+        copy_file(&source, &package_dir.join(page_file))?;
+    }
+    let executable_path = package_dir.join(WEB_MANAGED_MODULE_RELATIVE_PATH);
+    validate_wasm_binary(&executable_path)?;
     let scene_url = web_scene_url(manifest);
-    let index_html_path = packaged.app_dir.join(WEB_INDEX_HTML_FILENAME);
     write_file(
-        &index_html_path,
-        web_index_html(manifest, &wasm_filename).as_bytes(),
+        &package_dir.join(WEB_SCENE_URL_FILENAME),
+        scene_url.as_bytes(),
     )?;
-    let loader_js_path = packaged.app_dir.join(WEB_LOADER_JS_FILENAME);
-    write_file(
-        &loader_js_path,
-        web_loader_js(&wasm_filename, &scene_url).as_bytes(),
-    )?;
-
-    Ok(packaged)
+    Ok(PackagedPlayer {
+        app_dir: package_dir.to_path_buf(),
+        executable_path,
+        data_dir,
+        manifest_path,
+    })
 }
 
 fn web_scene_url(manifest: &BundleManifest) -> String {
@@ -325,405 +371,6 @@ fn validate_wasm_binary(path: &Path) -> Result<(), PackageError> {
         });
     }
     Ok(())
-}
-
-pub fn locate_or_build_wasm_runtime_binary() -> Result<PathBuf, PackageError> {
-    let manifest_directory = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let root = manifest_directory
-        .parent()
-        .and_then(Path::parent)
-        .ok_or_else(|| PackageError::BuildFailed {
-            path: manifest_directory.to_path_buf(),
-            message: String::from("could not locate workspace root for wasm32 build"),
-        })?;
-    let candidates = [
-        root.join("target")
-            .join("wasm32-unknown-unknown")
-            .join("debug")
-            .join(WASM_RUNTIME_ARTIFACT_FILENAME),
-        root.join("target")
-            .join("wasm32-unknown-unknown")
-            .join("release")
-            .join(WASM_RUNTIME_ARTIFACT_FILENAME),
-    ];
-    for candidate in &candidates {
-        if candidate.is_file() {
-            if let Ok(bytes) = fs::read(candidate) {
-                if has_wasm_magic_bytes(&bytes) {
-                    return Ok(candidate.clone());
-                }
-            }
-        }
-    }
-
-    let output = Command::new("cargo")
-        .current_dir(root)
-        .args([
-            "build",
-            "-p",
-            "unitas-runtime",
-            "--target",
-            "wasm32-unknown-unknown",
-        ])
-        .output()
-        .map_err(|error| PackageError::BuildFailed {
-            path: root.to_path_buf(),
-            message: format!("failed to invoke cargo build for wasm32-unknown-unknown: {error}"),
-        })?;
-    if !output.status.success() {
-        return Err(PackageError::BuildFailed {
-            path: root.to_path_buf(),
-            message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
-        });
-    }
-    let built = &candidates[0];
-    validate_wasm_binary(built)?;
-    Ok(built.clone())
-}
-
-fn resolve_web_wasm_binary(player_binary: &Path) -> Result<PathBuf, PackageError> {
-    let bytes = fs::read(player_binary).map_err(|error| PackageError::Io {
-        path: player_binary.to_path_buf(),
-        message: error.to_string(),
-    })?;
-    if has_wasm_magic_bytes(&bytes) {
-        return Ok(player_binary.to_path_buf());
-    }
-    locate_or_build_wasm_runtime_binary()
-}
-
-fn web_index_html(manifest: &BundleManifest, wasm_filename: &str) -> String {
-    let product = xml_escape(&manifest.product_name);
-    let company = xml_escape(&manifest.company_name);
-    let version = xml_escape(&manifest.version);
-    let wasm = xml_escape(wasm_filename);
-    format!(
-        "<!DOCTYPE html>\n\
-         <html lang=\"en\">\n\
-         <head>\n\
-         <meta charset=\"utf-8\">\n\
-         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n\
-         <title>{product}</title>\n\
-         </head>\n\
-         <body data-company=\"{company}\" data-product=\"{product}\" data-version=\"{version}\" data-wasm=\"{wasm}\">\n\
-         <main id=\"unitas-container\">\n\
-         <canvas id=\"unitas-canvas\" width=\"1280\" height=\"720\"></canvas>\n\
-         <div id=\"unitas-status\" role=\"status\">Loading {product}...</div>\n\
-         <div id=\"unitas-error\" role=\"alert\" hidden></div>\n\
-         </main>\n\
-         <script src=\"{WEB_LOADER_JS_FILENAME}\"></script>\n\
-         </body>\n\
-         </html>\n"
-    )
-}
-
-const WEB_LOADER_JS_TEMPLATE: &str = r#"(function () {
-  const DEFAULT_WASM_URL = "__WASM_URL__";
-  const SCENE_URL = "__SCENE_URL__";
-  const MAX_DELTA_SECONDS = 0.1;
-  const INPUT_EVENT_KEY = 0;
-  const INPUT_EVENT_POINTER_BUTTON = 1;
-  const INPUT_EVENT_POINTER_MOVE = 2;
-  const state = {
-    booted: false,
-    frameCount: 0,
-    error: null,
-    sceneObjectCount: 0,
-    sceneReady: 0,
-    inputState: 0
-  };
-
-  function publishState() {
-    if (typeof window !== "undefined") {
-      window.__unitas = {
-        booted: state.booted,
-        frameCount: state.frameCount,
-        error: state.error,
-        sceneObjectCount: state.sceneObjectCount,
-        sceneReady: state.sceneReady,
-        inputState: state.inputState
-      };
-    }
-  }
-
-  function readRuntimeState(instance) {
-    const wasmExports = instance.exports;
-    if (typeof wasmExports.unitas_web_scene_object_count === "function") {
-      state.sceneObjectCount = wasmExports.unitas_web_scene_object_count();
-    }
-    if (typeof wasmExports.unitas_web_scene_ready === "function") {
-      state.sceneReady = wasmExports.unitas_web_scene_ready();
-    }
-    if (typeof wasmExports.unitas_web_input_state === "function") {
-      state.inputState = wasmExports.unitas_web_input_state();
-    }
-  }
-
-  function injectInputEvent(instance, kind, code, value) {
-    const wasmExports = instance.exports;
-    if (typeof wasmExports.unitas_web_input_event !== "function") {
-      return false;
-    }
-    return wasmExports.unitas_web_input_event(kind, code, value) === 0;
-  }
-
-  function wireInput(instance) {
-    if (typeof document === "undefined") {
-      return;
-    }
-    document.addEventListener("keydown", function (event) {
-      const code = event.keyCode || event.which || 0;
-      if (code > 0) {
-        injectInputEvent(instance, INPUT_EVENT_KEY, code, 1);
-      }
-    });
-    document.addEventListener("keyup", function (event) {
-      const code = event.keyCode || event.which || 0;
-      if (code > 0) {
-        injectInputEvent(instance, INPUT_EVENT_KEY, code, 0);
-      }
-    });
-    document.addEventListener("mousedown", function (event) {
-      injectInputEvent(instance, INPUT_EVENT_POINTER_BUTTON, event.button || 0, 1);
-    });
-    document.addEventListener("mouseup", function (event) {
-      injectInputEvent(instance, INPUT_EVENT_POINTER_BUTTON, event.button || 0, 0);
-    });
-    document.addEventListener("mousemove", function (event) {
-      injectInputEvent(instance, INPUT_EVENT_POINTER_MOVE, event.clientX | 0, event.clientY || 0);
-    });
-  }
-
-  function reportSceneFacts(instance, inputStateBefore) {
-    readRuntimeState(instance);
-    const facts = {
-      sceneObjectCount: state.sceneObjectCount,
-      sceneReady: state.sceneReady,
-      inputStateBefore: inputStateBefore,
-      inputStateAfter: state.inputState,
-      frameCount: state.frameCount
-    };
-    if (typeof console !== "undefined" && typeof console.log === "function") {
-      console.log("unitas-scene-facts " + JSON.stringify(facts));
-    }
-    publishState();
-  }
-
-  function loadScene(instance) {
-    const wasmExports = instance.exports;
-    if (
-      typeof wasmExports.unitas_web_scene_buffer !== "function" ||
-      typeof wasmExports.unitas_web_load_scene !== "function"
-    ) {
-      return Promise.resolve(false);
-    }
-    if (!SCENE_URL) {
-      return Promise.resolve(false);
-    }
-    return fetch(SCENE_URL)
-      .then(function (response) {
-        if (!response.ok) {
-          throw new Error("Failed to download the scene " + SCENE_URL + " (HTTP " + response.status + ")");
-        }
-        return response.arrayBuffer();
-      })
-      .then(function (buffer) {
-        const bytes = new Uint8Array(buffer);
-        const address = wasmExports.unitas_web_scene_buffer(bytes.length);
-        if (!(address > 0)) {
-          throw new Error("the runtime refused the scene buffer");
-        }
-        const memory = wasmExports.memory;
-        if (!memory || !memory.buffer) {
-          throw new Error("the WebAssembly module exports no memory");
-        }
-        new Uint8Array(memory.buffer, address, bytes.length).set(bytes);
-        const status = wasmExports.unitas_web_load_scene(address, bytes.length);
-        if (status !== 0) {
-          throw new Error("unitas_web_load_scene failed with status " + status);
-        }
-        return true;
-      });
-  }
-
-  function reportError(target, message) {
-    if (target) {
-      target.hidden = false;
-      target.textContent = String(message);
-    }
-  }
-
-  function fail(errorElement, message) {
-    state.error = String(message);
-    reportError(errorElement, message);
-    if (typeof console !== "undefined" && typeof console.error === "function") {
-      console.error(message);
-    }
-    publishState();
-  }
-
-  function startFrameLoop(instance, errorElement) {
-    const wasmExports = instance.exports;
-    let previous = null;
-    let running = true;
-    const frame = function (timestamp) {
-      if (!running) {
-        return;
-      }
-      let delta = 0;
-      if (previous !== null) {
-        delta = (timestamp - previous) / 1000;
-      }
-      previous = timestamp;
-      if (!(delta >= 0)) {
-        delta = 0;
-      }
-      if (delta > MAX_DELTA_SECONDS) {
-        delta = MAX_DELTA_SECONDS;
-      }
-      const status = wasmExports.unitas_web_tick(delta);
-      if (status < 0) {
-        running = false;
-        fail(errorElement, "unitas_web_tick failed with status " + status);
-        return;
-      }
-      state.frameCount = wasmExports.unitas_web_frame_count();
-      publishState();
-      window.requestAnimationFrame(frame);
-    };
-    if (typeof window.requestAnimationFrame !== "function") {
-      fail(errorElement, "requestAnimationFrame is not available in this browser");
-      return function () {};
-    }
-    window.requestAnimationFrame(frame);
-    return function () {
-      running = false;
-    };
-  }
-
-  function createUnityInstance(canvas, config, onProgress) {
-    const resolvedConfig = config || {};
-    const codeUrl = resolvedConfig.codeUrl || DEFAULT_WASM_URL;
-    const errorElement = typeof document !== "undefined" ? document.getElementById("unitas-error") : null;
-    const statusElement = typeof document !== "undefined" ? document.getElementById("unitas-status") : null;
-    if (typeof WebAssembly === "undefined") {
-      const message = "WebAssembly is not supported in this browser";
-      fail(errorElement, message);
-      return Promise.reject(new Error(message));
-    }
-    if (typeof onProgress === "function") {
-      onProgress(0.0);
-    }
-    const unavailableImport = function () {
-      throw new Error("this WebAssembly import belongs to the wgpu backend, which the web player does not wire yet");
-    };
-    const imports = {
-      env: {},
-      __wbindgen_placeholder__: new Proxy({}, { get: function () { return unavailableImport; } }),
-      __wbindgen_externref_xform__: new Proxy({}, { get: function () { return unavailableImport; } }),
-    };
-    return fetch(codeUrl)
-      .then(function (response) {
-        if (!response.ok) {
-          throw new Error("Failed to download WebAssembly module " + codeUrl + " (HTTP " + response.status + ")");
-        }
-        if (typeof onProgress === "function") {
-          onProgress(0.5);
-        }
-        if (typeof WebAssembly.instantiateStreaming === "function") {
-          return WebAssembly.instantiateStreaming(response.clone(), imports).catch(function () {
-            return response.arrayBuffer().then(function (bytes) {
-              return WebAssembly.instantiate(bytes, imports);
-            });
-          });
-        }
-        return response.arrayBuffer().then(function (bytes) {
-          return WebAssembly.instantiate(bytes, imports);
-        });
-      })
-      .then(function (instantiated) {
-        if (typeof onProgress === "function") {
-          onProgress(1.0);
-        }
-        const instance = instantiated.instance;
-        const wasmExports = instance.exports;
-        const required = ["unitas_web_boot", "unitas_web_tick", "unitas_web_frame_count"];
-        for (const name of required) {
-          if (typeof wasmExports[name] !== "function") {
-            throw new Error("the WebAssembly module does not export " + name);
-          }
-        }
-        const bootStatus = wasmExports.unitas_web_boot();
-        if (bootStatus !== 0) {
-          throw new Error("unitas_web_boot failed with status " + bootStatus);
-        }
-        return loadScene(instance).then(function () {
-          const inputStateBefore = state.inputState;
-          injectInputEvent(instance, INPUT_EVENT_KEY, 32, 1);
-          injectInputEvent(instance, INPUT_EVENT_KEY, 32, 0);
-          state.booted = true;
-          publishState();
-          reportSceneFacts(instance, inputStateBefore);
-          wireInput(instance);
-          if (statusElement) {
-            statusElement.textContent = "Running";
-          }
-          const stop = startFrameLoop(instance, errorElement);
-          return {
-            canvas: canvas,
-            module: instantiated.module,
-            instance: instance,
-            SetFullscreen: function (fullscreen) {
-              if (fullscreen && canvas && typeof canvas.requestFullscreen === "function") {
-                canvas.requestFullscreen();
-              } else if (!fullscreen && typeof document !== "undefined" && typeof document.exitFullscreen === "function") {
-                document.exitFullscreen();
-              }
-            },
-            SendMessage: function () {},
-            Quit: function () {
-              stop();
-              return Promise.resolve();
-            }
-          };
-        });
-      })
-      .catch(function (error) {
-        const message = error && error.message ? error.message : String(error);
-        fail(errorElement, message);
-        if (typeof resolvedConfig.showBanner === "function") {
-          resolvedConfig.showBanner(message, "error");
-        }
-        throw error;
-      });
-  }
-
-  publishState();
-  if (typeof window !== "undefined") {
-    window.createUnityInstance = createUnityInstance;
-    window.addEventListener("DOMContentLoaded", function () {
-      const canvas = document.getElementById("unitas-canvas");
-      const wasmAttr = document.body ? document.body.getAttribute("data-wasm") : null;
-      if (canvas) {
-        createUnityInstance(canvas, { codeUrl: wasmAttr || DEFAULT_WASM_URL }).catch(function () {});
-      }
-    });
-  }
-})();
-"#;
-
-fn web_loader_js(wasm_filename: &str, scene_url: &str) -> String {
-    WEB_LOADER_JS_TEMPLATE
-        .replace("__WASM_URL__", &js_string_escape(wasm_filename))
-        .replace("__SCENE_URL__", &js_string_escape(scene_url))
-}
-
-fn js_string_escape(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
 }
 
 fn package_player_directory(
@@ -905,11 +552,12 @@ fn package_staged_target_app(
             Ok((packaged.app_dir, packaged.executable_path))
         }
         TargetOs::Web => {
+            let managed_host_dir = managed_web_host_publish_dir()?;
             let packaged = package_web_app(
                 &staged.manifest,
                 staged_dir,
                 target_dir,
-                &player_binary,
+                &managed_host_dir,
                 &licensing,
                 license_text.as_deref(),
             )?;
@@ -1757,9 +1405,25 @@ mod tests {
         Ok(())
     }
 
+    fn fake_managed_host_dir(output_dir: &Path) -> Result<PathBuf, Box<dyn Error>> {
+        let host_project = output_dir.join("managed-host");
+        let host_dir = host_project
+            .join("bin")
+            .join("Release")
+            .join("net8.0")
+            .join("publish")
+            .join("wwwroot");
+        fs::create_dir_all(host_dir.join("_framework"))?;
+        fs::write(host_project.join("index.html"), b"<html></html>")?;
+        fs::write(host_project.join("main.js"), b"// host boot\n")?;
+        let mut module = WASM_MAGIC_BYTES.to_vec();
+        module.extend_from_slice(b"managed-host-module");
+        fs::write(host_dir.join(WEB_MANAGED_MODULE_RELATIVE_PATH), module)?;
+        Ok(host_dir)
+    }
+
     #[test]
-    fn packaged_web_app_stages_real_wasm_module_index_html_and_loader_js(
-    ) -> Result<(), Box<dyn Error>> {
+    fn packaged_web_app_stages_the_managed_host_payload() -> Result<(), Box<dyn Error>> {
         let output_dir = test_output_dir("web_app")?;
         let config = BuildConfiguration::new(
             vec![fixture_scene()],
@@ -1771,52 +1435,36 @@ mod tests {
         );
         let staged = stage_bundle_for_host(&config, &output_dir, Some(BuildTarget::WEB_WASM32))?;
         let licensing = licensing_record("com.unitas.packaged");
-        let binary = dummy_player_binary(&output_dir)?;
+        let host_dir = fake_managed_host_dir(&output_dir)?;
         let packaged = package_web_app(
             &staged.manifest,
             &output_dir,
             &output_dir.join("web-layout"),
-            &binary,
+            &host_dir,
             &licensing,
             None,
         )?;
-
         assert_eq!(packaged.app_dir, output_dir.join("web-layout"));
         assert_eq!(
             packaged.executable_path,
-            packaged.app_dir.join("PackagedGame.wasm")
+            packaged.app_dir.join(WEB_MANAGED_MODULE_RELATIVE_PATH)
         );
-        assert!(packaged.executable_path.is_file());
         let wasm_bytes = fs::read(&packaged.executable_path)?;
         assert!(
             wasm_bytes.starts_with(&WASM_MAGIC_BYTES),
-            "staged .wasm artifact must start with '\\0asm' magic bytes"
+            "the staged managed module must start with '\\0asm' magic bytes"
         );
+        assert!(packaged.app_dir.join(WEB_INDEX_HTML_FILENAME).is_file());
+        assert!(packaged.app_dir.join("main.js").is_file());
         assert!(
-            wasm_bytes.len() > WASM_MAGIC_BYTES.len(),
-            "staged .wasm artifact must carry compiled module contents beyond the magic header"
+            !packaged.app_dir.join("unitas-loader.js").exists(),
+            "the raw loader path is deleted; the managed host is the web player"
         );
-
-        let index_html_path = packaged.app_dir.join(WEB_INDEX_HTML_FILENAME);
-        assert!(index_html_path.is_file());
-        let index_html = fs::read_to_string(&index_html_path)?;
-        assert!(index_html.contains("PackagedGame"));
-        assert!(index_html.contains(WEB_LOADER_JS_FILENAME));
-        assert!(index_html.contains("PackagedGame.wasm"));
-
-        let loader_js_path = packaged.app_dir.join(WEB_LOADER_JS_FILENAME);
-        assert!(loader_js_path.is_file());
-        let loader_js = fs::read_to_string(&loader_js_path)?;
-        assert!(loader_js.contains("WebAssembly.instantiateStreaming"));
-        assert!(loader_js.contains("WebAssembly.instantiate"));
-        assert!(loader_js.contains("createUnityInstance"));
-        assert!(loader_js.contains("PackagedGame.wasm"));
-        assert!(loader_js.contains("PackagedGame_Data/Assets/scene_000_scene_alpha.unity"));
-        assert!(loader_js.contains("unitas_web_load_scene"));
-        assert!(loader_js.contains("unitas_web_boot"));
-        assert!(loader_js.contains("unitas_web_tick"));
-        assert!(loader_js.contains("window.__unitas"));
-
+        let scene_url = fs::read_to_string(packaged.app_dir.join(WEB_SCENE_URL_FILENAME))?;
+        assert_eq!(
+            scene_url,
+            "PackagedGame_Data/Assets/scene_000_scene_alpha.unity"
+        );
         assert_eq!(
             packaged.data_dir,
             packaged.app_dir.join("PackagedGame_Data")
@@ -1831,58 +1479,69 @@ mod tests {
             .data_dir
             .join(THIRD_PARTY_NOTICES_FILENAME)
             .is_file());
-
         let _ = fs::remove_dir_all(&output_dir);
         Ok(())
     }
 
     #[test]
-    fn web_loader_js_boots_the_runtime_and_drives_the_frame_loop() {
-        let loader = web_loader_js(
-            "PackagedGame.wasm",
-            "PackagedGame_Data/Assets/scene_000_scene_alpha.unity",
+    fn packaged_web_app_fails_without_the_managed_host_payload() -> Result<(), Box<dyn Error>> {
+        let output_dir = test_output_dir("web_app_missing_host")?;
+        let config = BuildConfiguration::new(
+            vec![fixture_scene()],
+            "Unitas",
+            "PackagedGame",
+            "com.unitas.packaged",
+            "1.0.0",
+            BuildTarget::WEB_WASM32,
         );
-        assert!(loader.contains("unitas_web_boot()"));
-        assert!(loader.contains("unitas_web_tick(delta)"));
-        assert!(loader.contains("unitas_web_frame_count()"));
-        assert!(loader.contains("window.__unitas"));
-        assert!(loader.contains("requestAnimationFrame"));
-        assert!(loader.contains("MAX_DELTA_SECONDS = 0.1"));
-        assert!(loader.contains("\"Running\""));
-        assert!(loader.contains("console.error"));
-        assert!(loader.contains("unitas-error"));
-        assert!(loader.contains("unitas-status"));
-        assert!(loader.contains("PackagedGame.wasm"));
-        assert!(!loader.contains("__WASM_URL__"));
+        let staged = stage_bundle_for_host(&config, &output_dir, Some(BuildTarget::WEB_WASM32))?;
+        let licensing = licensing_record("com.unitas.packaged");
+        let missing = output_dir.join("no-such-host");
+        let result = package_web_app(
+            &staged.manifest,
+            &output_dir,
+            &output_dir.join("web-layout"),
+            &missing,
+            &licensing,
+            None,
+        );
+        assert!(
+            matches!(result, Err(PackageError::MissingManagedHostPayload { path }) if path == missing),
+            "expected MissingManagedHostPayload for the absent host directory"
+        );
+        let _ = fs::remove_dir_all(&output_dir);
+        Ok(())
     }
 
     #[test]
-    fn web_loader_js_fetches_the_scene_and_loads_it_before_the_first_tick() {
-        let loader = web_loader_js(
-            "PackagedGame.wasm",
-            "PackagedGame_Data/Assets/scene_000_scene_alpha.unity",
+    fn packaged_web_app_rejects_a_managed_module_without_wasm_magic() -> Result<(), Box<dyn Error>>
+    {
+        let output_dir = test_output_dir("web_app_bad_module")?;
+        let config = BuildConfiguration::new(
+            vec![fixture_scene()],
+            "Unitas",
+            "PackagedGame",
+            "com.unitas.packaged",
+            "1.0.0",
+            BuildTarget::WEB_WASM32,
         );
-        assert!(loader.contains("PackagedGame_Data/Assets/scene_000_scene_alpha.unity"));
-        assert!(!loader.contains("__SCENE_URL__"));
-        assert!(loader.contains("unitas_web_scene_buffer"));
-        assert!(loader.contains("unitas_web_load_scene"));
-        assert!(loader.contains("unitas_web_scene_object_count"));
-        assert!(loader.contains("unitas_web_scene_ready"));
-        assert!(loader.contains("unitas_web_input_event"));
-        assert!(loader.contains("unitas_web_input_state"));
-        assert!(loader.contains("unitas-scene-facts"));
-        let scene_load = loader.find("unitas_web_load_scene").unwrap_or(0);
-        let first_tick = loader
-            .find("startFrameLoop(instance, errorElement)")
-            .unwrap_or(0);
-        assert!(scene_load < first_tick);
-    }
-
-    #[test]
-    fn web_loader_js_escapes_the_wasm_file_name() {
-        let loader = web_loader_js("Odd\"Name.wasm", "Data/Assets/scene.unity");
-        assert!(loader.contains("Odd\\\"Name.wasm"));
-        assert!(!loader.contains("__WASM_URL__"));
-        assert!(!loader.contains("__SCENE_URL__"));
+        let staged = stage_bundle_for_host(&config, &output_dir, Some(BuildTarget::WEB_WASM32))?;
+        let licensing = licensing_record("com.unitas.packaged");
+        let host_dir = fake_managed_host_dir(&output_dir)?;
+        fs::write(host_dir.join(WEB_MANAGED_MODULE_RELATIVE_PATH), b"not-wasm")?;
+        let result = package_web_app(
+            &staged.manifest,
+            &output_dir,
+            &output_dir.join("web-layout"),
+            &host_dir,
+            &licensing,
+            None,
+        );
+        assert!(
+            matches!(result, Err(PackageError::InvalidWasmBinary { .. })),
+            "expected InvalidWasmBinary for a module without the wasm magic header"
+        );
+        let _ = fs::remove_dir_all(&output_dir);
+        Ok(())
     }
 }

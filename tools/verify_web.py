@@ -24,18 +24,24 @@ CONSOLE_LOG_PATH = LANE_DIR / "console.log"
 SCREENSHOT_PATH = LANE_DIR / "screenshot.png"
 DRIVER_PATH = REPO_ROOT / "tools" / "web_lane_driver.mjs"
 PLAYER_BINARY = REPO_ROOT / "target" / "debug" / "unitas-player"
-RUNTIME_PACKAGE = "unitas-runtime"
+WEB_MODULE_PACKAGE = "unitas-web-module"
 BUILD_PACKAGE = "unitas-build"
 WEB_TARGET = "wasm32-unknown-unknown"
 PLAYER_PACKAGE_FLAG = "--package-web"
 WEB_INDEX_HTML = "index.html"
 WEB_LOADER_JS = "unitas-loader.js"
+FRAMEWORK_DIR = "_framework"
+DOTNET_NATIVE_WASM = "dotnet.native.wasm"
+WEB_HOST_PROJECT = "bridge/Unitas.PlayerHost.Web"
 SERVER_HOST = "127.0.0.1"
 MIN_FRAMES = 60
 FRAME_DEADLINE_SECONDS = 30
 DEFAULT_BUDGET_SECONDS = 180.0
 BUILD_BUDGET_SECONDS = 900.0
+PUBLISH_BUDGET_SECONDS = 600.0
 DRIVER_BUDGET_SECONDS = 90.0
+MODULE_BYTES_CEILING = 15728640
+COLD_FIRST_FRAME_CEILING_MS = 3000
 BAD_CLI_EXIT_CODE = 2
 VERDICT_ARG_COUNT = 2
 POLICY_CITATION = "docs/ralph-workflow-policy/verification-policy.md § Gate lanes"
@@ -51,6 +57,10 @@ MIME_TYPES: dict[str, str] = {
     ".css": "text/css; charset=utf-8",
     ".png": "image/png",
     ".svg": "image/svg+xml",
+    ".dll": "application/octet-stream",
+    ".dat": "application/octet-stream",
+    ".br": "application/octet-stream",
+    ".gz": "application/octet-stream",
 }
 DEFAULT_CONTENT_TYPE = "application/octet-stream"
 
@@ -76,7 +86,9 @@ REPORT_FIELDS: tuple[str, ...] = (
     "console_log",
     "duration_seconds",
     "module_bytes",
+    "module_bytes_ceiling",
     "boot_milliseconds",
+    "cold_first_frame_ceiling_ms",
     "reason",
 )
 
@@ -216,15 +228,21 @@ def find_web_root(app_dir: Path) -> Path | None:
 
 
 def web_root_failure_reason(root: Path) -> str | None:
-    if not (root / WEB_LOADER_JS).is_file():
+    if (root / WEB_LOADER_JS).is_file():
         return (
-            f"the packaged web app at {root} carries no {WEB_LOADER_JS} next to "
-            f"{WEB_INDEX_HTML}; the web player cannot boot without its loader"
+            f"the packaged web app at {root} still carries {WEB_LOADER_JS}; the raw "
+            f"loader path is deleted, so the packaging must stage the managed host"
         )
-    if not list(root.glob("*.wasm")):
+    framework = root / FRAMEWORK_DIR
+    if not framework.is_dir():
         return (
-            f"the packaged web app at {root} carries no wasm module next to "
-            f"{WEB_INDEX_HTML}; the web player cannot boot without the module"
+            f"the packaged web app at {root} carries no {FRAMEWORK_DIR} directory next "
+            f"to {WEB_INDEX_HTML}; the packaging must stage the published managed host"
+        )
+    if not (framework / DOTNET_NATIVE_WASM).is_file():
+        return (
+            f"the packaged web app at {root} carries no {FRAMEWORK_DIR}/{DOTNET_NATIVE_WASM}; "
+            f"the engine's native module is missing from the managed payload"
         )
     return None
 
@@ -302,7 +320,9 @@ def build_report(
         "console_log": str(verdict.get("console_log", "")),
         "duration_seconds": as_float(verdict.get("duration_seconds"), 0.0),
         "module_bytes": as_int(module_bytes, 0),
+        "module_bytes_ceiling": MODULE_BYTES_CEILING,
         "boot_milliseconds": as_float(boot_milliseconds, 0.0),
+        "cold_first_frame_ceiling_ms": COLD_FIRST_FRAME_CEILING_MS,
         "reason": str(verdict.get("reason", "")),
     }
 
@@ -500,9 +520,16 @@ def write_report(report: dict[str, object]) -> None:
 
 def run_build_gates() -> int:
     rc, _ = run_step(
-        "build-wasm",
-        ("cargo", "build", "-p", RUNTIME_PACKAGE, "--target", WEB_TARGET),
+        "build-wasm-module",
+        ("cargo", "build", "-p", WEB_MODULE_PACKAGE, "--target", WEB_TARGET),
         BUILD_BUDGET_SECONDS,
+    )
+    if rc != 0:
+        return rc
+    rc, _ = run_step(
+        "publish-web-host",
+        ("dotnet", "publish", WEB_HOST_PROJECT, "-c", "Release"),
+        PUBLISH_BUDGET_SECONDS,
     )
     if rc != 0:
         return rc
@@ -620,6 +647,13 @@ def run_web_lane(budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> int:
         f"same count the native runtime reports; the packaged app ships "
         f"{report['module_bytes']} bytes of wasm and reached the {report['min_frames']}-frame "
         f"floor {report['boot_milliseconds']:.0f}ms after the browser launch\n"
+    )
+    sys.stdout.write(
+        f"OK verify-web (web-budgets): the packaged app ships {report['module_bytes']} "
+        f"bytes of wasm against the committed ceiling of {MODULE_BYTES_CEILING} (15 MB), "
+        f"and the cold first frame landed {report['boot_milliseconds']:.0f}ms after the "
+        f"browser launch against the committed ceiling of {COLD_FIRST_FRAME_CEILING_MS}ms; "
+        f"both ceilings are informational and do not gate the lane\n"
     )
     sys.stdout.write("OK verify-web\n")
     return 0

@@ -29,6 +29,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Unitas.Benchmark", "..\edit
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Unitas.PlayerHost.Web.Tests", "Unitas.PlayerHost.Web.Tests\Unitas.PlayerHost.Web.Tests.csproj", "{2F9B6E15-8D4C-4A73-95E2-1B3A7C6D4E58}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Unitas.BindingCostProbe", "Unitas.BindingCostProbe\Unitas.BindingCostProbe.csproj", "{C4A7E2F1-6B30-4D8E-9A15-2E5F8C1B3D47}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -90,5 +92,9 @@ Global
 		{2F9B6E15-8D4C-4A73-95E2-1B3A7C6D4E58}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{2F9B6E15-8D4C-4A73-95E2-1B3A7C6D4E58}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{2F9B6E15-8D4C-4A73-95E2-1B3A7C6D4E58}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C4A7E2F1-6B30-4D8E-9A15-2E5F8C1B3D47}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C4A7E2F1-6B30-4D8E-9A15-2E5F8C1B3D47}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C4A7E2F1-6B30-4D8E-9A15-2E5F8C1B3D47}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C4A7E2F1-6B30-4D8E-9A15-2E5F8C1B3D47}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal

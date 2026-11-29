@@ -47,6 +47,9 @@ AUDIO_CALLBACK_CEILING_MS = round(
     3,
 )
 BRIDGE_TESTS = "bridge/Unitas.Bridge.Tests/bin/Release/net8.0/Unitas.Bridge.Tests"
+BINDING_CALL_OVERHEAD = "binding_call_overhead"
+BINDING_COST_PROBE = "bridge/Unitas.BindingCostProbe/bin/Release/net8.0/Unitas.BindingCostProbe"
+BINDING_CALL_OVERHEAD_CEILING_MS = 0.004
 EDITOR_TESTS = "editor/Unitas.Editor.Tests/bin/Release/net8.0/Unitas.Editor.Tests.dll"
 EDITOR_MEASUREMENT_CEILINGS_MS: dict[str, float] = {
     "editor_startup": 5000.0,
@@ -197,6 +200,14 @@ MEASUREMENTS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
+        BINDING_CALL_OVERHEAD,
+        (
+            BINDING_COST_PROBE,
+            BINDING_CALL_OVERHEAD,
+            str(BINDING_CALL_OVERHEAD_CEILING_MS),
+        ),
+    ),
+    (
         PLAYER_STARTUP,
         (
             sys.executable,
@@ -260,7 +271,10 @@ MEASUREMENTS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 BYTES_MEASUREMENTS = frozenset({PLAYERLOOP_FRAME_ALLOCATIONS})
-MEASUREMENT_PRECISION: dict[str, int] = {SCRIPTING_CALL_COST: 6}
+MEASUREMENT_PRECISION: dict[str, int] = {
+    SCRIPTING_CALL_COST: 6,
+    BINDING_CALL_OVERHEAD: 6,
+}
 
 MEASUREMENT_LINE = re.compile(r"measurement=(\S+) value_ms=([0-9.]+) ceiling_ms=([0-9.]+)")
 EDITOR_MEASUREMENT_LINE = re.compile(
@@ -295,12 +309,13 @@ def help_text() -> str:
     return "\n".join(
         [
             "usage: verify_perf.py [--help] [--metadata]",
-            "Runs the seventeen perf measurements (import throughput, scene load, physics",
+            "Runs the eighteen perf measurements (import throughput, scene load, physics",
             "step, 2D physics step, particle eval, animation eval, 100k GameObject frame loop,",
             "GameObject world scale, scripting call cost, PlayerLoop frame allocations,",
-            "player startup, audio callback headroom, editor startup, editor project open,",
-            "editor hierarchy search at the scale floor, editor property edit and undo, and",
-            "editor MCP round trip) and fails hard when any value breaches its ceiling.",
+            "binding call overhead, player startup, audio callback headroom, editor startup,",
+            "editor project open, editor hierarchy search at the scale floor, editor property",
+            "edit and undo, and editor MCP round trip) and fails hard when any value breaches",
+            "its ceiling.",
             "lane metadata:",
             *metadata_lines,
         ]

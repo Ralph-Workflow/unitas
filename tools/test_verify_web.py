@@ -204,7 +204,7 @@ def test_the_web_root_is_found_next_to_the_index_or_one_level_down(tmp_path: Pat
     assert verify_web.find_web_root(empty) is None
 
 
-def test_the_packaged_app_needs_its_loader_and_wasm_module_next_to_the_index(
+def test_the_packaged_app_needs_the_managed_host_payload_next_to_the_index(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "app"
@@ -212,13 +212,18 @@ def test_the_packaged_app_needs_its_loader_and_wasm_module_next_to_the_index(
     (root / verify_web.WEB_INDEX_HTML).write_text("<html></html>", encoding="utf-8")
     reason = verify_web.web_root_failure_reason(root)
     assert reason is not None
-    assert verify_web.WEB_LOADER_JS in reason
+    assert verify_web.FRAMEWORK_DIR in reason
+    framework = root / verify_web.FRAMEWORK_DIR
+    framework.mkdir()
+    reason = verify_web.web_root_failure_reason(root)
+    assert reason is not None
+    assert verify_web.DOTNET_NATIVE_WASM in reason
+    (framework / verify_web.DOTNET_NATIVE_WASM).write_bytes(b"\0asm")
+    assert verify_web.web_root_failure_reason(root) is None
     (root / verify_web.WEB_LOADER_JS).write_text("// loader", encoding="utf-8")
     reason = verify_web.web_root_failure_reason(root)
     assert reason is not None
-    assert "wasm" in reason
-    (root / "unitas.wasm").write_bytes(b"\0asm")
-    assert verify_web.web_root_failure_reason(root) is None
+    assert verify_web.WEB_LOADER_JS in reason
 
 
 def test_the_fixture_server_serves_the_app_and_records_requests(tmp_path: Path) -> None:

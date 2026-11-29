@@ -7,6 +7,7 @@
     <AssemblyName>Unitas.PlayerHost.Web</AssemblyName>
     <RootNamespace>Unitas.PlayerHost.Web</RootNamespace>
     <WasmBuildNative>true</WasmBuildNative>
+    <WasmAllowUndefinedSymbols>true</WasmAllowUndefinedSymbols>
     <PublishTrimmed>false</PublishTrimmed>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <WasmMainJSPath>main.js</WasmMainJSPath>
@@ -27,6 +28,7 @@
 
   <Target Name="StageUnitasRuntimeArchive" BeforeTargets="_PrepareForWasmBuildNative">
     <Copy SourceFiles="$(UnitasRuntimeArchivePath)" DestinationFiles="$(StagedRuntimeArchivePath)" SkipUnchangedFiles="true" />
+    <Exec Command="python3 &quot;$(MSBuildThisFileDirectory)../../tools/strip_wasm_link_features.py&quot; &quot;$(StagedRuntimeArchivePath)&quot;" />
   </Target>
 
 </Project>

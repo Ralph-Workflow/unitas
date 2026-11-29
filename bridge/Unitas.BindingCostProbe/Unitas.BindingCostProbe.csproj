@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <AssemblyName>Unitas.BindingCostProbe</AssemblyName>
+    <RootNamespace>Unitas.BindingCostProbe</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Unitas.Bridge\Unitas.Bridge.csproj" />
+  </ItemGroup>
+
+</Project>

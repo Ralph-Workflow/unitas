@@ -73,6 +73,7 @@ namespace Unitas.Bridge.Tests
                 () => SceneMergeTests.Run(),
                 () => ApplicationTests.Run(),
                 () => RuntimeInitializeTests.Run(),
+                () => AdversarialSourceAnalysisTests.Run(),
                 () => PlayerPrefsTests.Run(),
                 () => ObjectDiscoveryTests.Run(),
                 () => GameObjectDiscoveryTests.Run(),

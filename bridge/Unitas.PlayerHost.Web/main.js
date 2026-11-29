@@ -7,6 +7,18 @@ function readSceneUrl() {
   return parameters.get('scene') || ''
 }
 
+async function resolveSceneUrl() {
+  const parameter = readSceneUrl()
+  if (parameter) {
+    return parameter
+  }
+  const response = await fetch('scene.url')
+  if (!response.ok) {
+    return ''
+  }
+  return (await response.text()).trim()
+}
+
 async function readScene(url) {
   const response = await fetch(url)
   if (!response.ok) {
@@ -23,7 +35,7 @@ function publishState(booted, frameCount, error) {
   }
 }
 
-const url = readSceneUrl()
+const url = await resolveSceneUrl()
 const sceneText = url ? await readScene(url) : ''
 
 const runtime = await dotnet.create()

@@ -359,7 +359,7 @@ The named non-default profiles, each with the five required fields:
   value_ms against ceiling_ms, and value_bytes against ceiling_bytes for the
   PlayerLoop per-frame allocation measurement; fails hard when run; last run
   2026-11-26, recorded in the gate-lane review entry below; staleness horizon
-  one milestone. The lane reports seventeen measurements: import throughput,
+  one milestone. The lane reports eighteen measurements: import throughput,
   scene load, physics step, 2D physics step (`physics2d_step`), particle eval, animation eval, the
   100,000-GameObject frame loop, `world_scale_100k` (the core scene graph
   holding 100,000 GameObjects, with handle lookup under churn, bulk hierarchy
@@ -368,7 +368,9 @@ The named non-default profiles, each with the five required fields:
   player launch to first presented frame against the 3000.0 ms charter
   ceiling), `audio_callback_headroom` (audio mixer callback duration for a
   512-frame buffer at 48 kHz with eight active stereo voices against the
-  10.667 ms buffer period ceiling), and the five editor and MCP
+  10.667 ms buffer period ceiling), `binding_call_overhead` (the per-call
+  cost of one C#-to-native binding call through the managed host's P/Invoke
+  boundary), and the five editor and MCP
   measurements `editor_startup` (editor process start to a responsive MCP
   state), `editor_project_open` (opening `samples/marble-rush` through the
   editor's MCP surface), `editor_hierarchy_search_100k` (the hierarchy query at
