@@ -184,13 +184,14 @@ fn diagnostic_chime_tone_after_the_device_rate_arrives() -> Result<(), AudioErro
     world.ensure_source(entity);
     world.set_source_clip(entity, Some(clip_id));
     world.set_device_sample_rate(48_000);
-    if let Some(stored) = world.clip(clip_id) {
-        eprintln!(
-            "stored clip rate {} frames {}",
-            stored.sample_rate,
-            stored.frame_count()
-        );
-    }
+    let stored = world
+        .clip(clip_id)
+        .ok_or_else(|| AudioError::Device(format!("missing clip {clip_id}")))?;
+    eprintln!(
+        "stored clip rate {} frames {}",
+        stored.sample_rate,
+        stored.frame_count()
+    );
     world.play(entity, true);
     let mut mixed = Vec::new();
     for _ in 0..30 {

@@ -40,7 +40,9 @@ mod gpu_surface;
 pub mod post;
 
 pub use crate::model::{GpuLight, GpuLightKind, MAX_GPU_LIGHTS};
+pub use gpu_capture::CaptureUiOverlay;
 pub use gpu_surface::{present_mode_for_v_sync_count, SurfaceFrame};
+use gpu_surface::{resolve_ui_clip_rect, ui_rect_bounds};
 
 const VERTEX_FLOATS: usize = 15;
 const VERTEX_STRIDE: u64 = 60;
@@ -306,6 +308,7 @@ pub struct Renderer {
     view_pipelines: Mutex<HashMap<wgpu::TextureFormat, Pipelines>>,
     view_depth: Mutex<Option<(u32, u32, wgpu::Texture)>>,
     text: Mutex<TextState>,
+    capture_ui_state: Mutex<gpu_capture::CaptureUiState>,
     sprites: Mutex<Vec<Sprite>>,
     lights_2d: Mutex<Vec<Light2D>>,
     lighting: Mutex<SceneLightingState>,
@@ -430,6 +433,8 @@ struct FramePasses<'a> {
     prepared_sprites: &'a [PreparedSprite],
     view: Mat4,
     overlay: &'a [TextOverlayItem],
+    canvas_rects: &'a [CanvasRect],
+    canvas_texts: &'a [TextOverlayItem],
     post_enabled: bool,
 }
 
@@ -598,6 +603,7 @@ impl Renderer {
             view_pipelines: Mutex::new(HashMap::new()),
             view_depth: Mutex::new(None),
             text: Mutex::new(text),
+            capture_ui_state: Mutex::new(gpu_capture::CaptureUiState::default()),
             sprites: Mutex::new(Vec::new()),
             lights_2d: Mutex::new(Vec::new()),
             lighting: Mutex::new(Self::default_lighting_state()),
@@ -763,8 +769,15 @@ impl Renderer {
     ) -> Result<Image, RenderError> {
         self.set_scene_lighting(lights, ambient);
         let converted: Vec<GpuInstance<'_>> = instances.iter().map(GpuInstance::from).collect();
-        self.render_offscreen_items(plain_draw_items(&converted), scene, (width, height), &[])
-            .map(Image::from_rgba8)
+        self.render_offscreen_items(
+            plain_draw_items(&converted),
+            scene,
+            (width, height),
+            &[],
+            &[],
+            &[],
+        )
+        .map(Image::from_rgba8)
     }
 
     pub fn render_offscreen_with(
@@ -803,7 +816,45 @@ impl Renderer {
         size: (u32, u32),
         overlay: &[TextOverlayItem],
     ) -> Result<Rgba8, RenderError> {
-        self.render_offscreen_items(plain_draw_items(instances), scene, size, overlay)
+        self.render_offscreen_items(plain_draw_items(instances), scene, size, overlay, &[], &[])
+    }
+
+    pub fn render_offscreen_frame_rgba(
+        &self,
+        instances: &[GpuInstance<'_>],
+        scene: RenderScene<'_>,
+        size: (u32, u32),
+        overlay: &[TextOverlayItem],
+        canvas_rects: &[CanvasRect],
+        canvas_texts: &[TextOverlayItem],
+    ) -> Result<Rgba8, RenderError> {
+        self.render_offscreen_items(
+            plain_draw_items(instances),
+            scene,
+            size,
+            overlay,
+            canvas_rects,
+            canvas_texts,
+        )
+    }
+
+    pub fn render_offscreen_materials_frame_rgba(
+        &self,
+        instances: &[GpuMaterialInstance<'_>],
+        scene: RenderScene<'_>,
+        size: (u32, u32),
+        overlay: &[TextOverlayItem],
+        canvas_rects: &[CanvasRect],
+        canvas_texts: &[TextOverlayItem],
+    ) -> Result<Rgba8, RenderError> {
+        self.render_offscreen_items(
+            material_draw_items(instances),
+            scene,
+            size,
+            overlay,
+            canvas_rects,
+            canvas_texts,
+        )
     }
 
     pub fn render_offscreen_materials(
@@ -821,7 +872,14 @@ impl Renderer {
             light,
             background,
         };
-        let rgba = self.render_offscreen_items(material_draw_items(instances), scene, size, &[])?;
+        let rgba = self.render_offscreen_items(
+            material_draw_items(instances),
+            scene,
+            size,
+            &[],
+            &[],
+            &[],
+        )?;
         Ok(Image::from_rgba8(rgba))
     }
 
@@ -844,7 +902,7 @@ impl Renderer {
         size: (u32, u32),
         overlay: &[TextOverlayItem],
     ) -> Result<Rgba8, RenderError> {
-        self.render_offscreen_items(material_draw_items(instances), scene, size, overlay)
+        self.render_offscreen_items(material_draw_items(instances), scene, size, overlay, &[], &[])
     }
 
     fn create_offscreen_target(
@@ -993,6 +1051,21 @@ impl Renderer {
                 }
                 RenderPassKind::UiOverlay => {
                     if !passes.post_enabled {
+                        self.draw_ui_rects(
+                            encoder,
+                            &target.color_view,
+                            OFFSCREEN_FORMAT,
+                            target.size,
+                            passes.canvas_rects,
+                        );
+                        self.draw_text_overlay(
+                            encoder,
+                            &target.color_view,
+                            OFFSCREEN_FORMAT,
+                            target.size,
+                            1.0,
+                            passes.canvas_texts,
+                        );
                         self.draw_text_overlay(
                             encoder,
                             &target.color_view,
@@ -1013,6 +1086,8 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
         graph: &RenderGraph,
         target: &OffscreenTarget,
+        canvas_rects: &[CanvasRect],
+        canvas_texts: &[TextOverlayItem],
         overlay: &[TextOverlayItem],
     ) -> Result<(), RenderError> {
         self.encode_post_chain(
@@ -1022,6 +1097,21 @@ impl Renderer {
             OFFSCREEN_FORMAT,
             target.size,
         )?;
+        self.draw_ui_rects(
+            encoder,
+            &target.color_view,
+            OFFSCREEN_FORMAT,
+            target.size,
+            canvas_rects,
+        );
+        self.draw_text_overlay(
+            encoder,
+            &target.color_view,
+            OFFSCREEN_FORMAT,
+            target.size,
+            1.0,
+            canvas_texts,
+        );
         self.draw_text_overlay(
             encoder,
             &target.color_view,
@@ -1079,6 +1169,8 @@ impl Renderer {
         scene: RenderScene<'_>,
         size: (u32, u32),
         overlay: &[TextOverlayItem],
+        canvas_rects: &[CanvasRect],
+        canvas_texts: &[TextOverlayItem],
     ) -> Result<Rgba8, RenderError> {
         let (width, height) = size;
         if width == 0 || height == 0 {
@@ -1087,7 +1179,8 @@ impl Renderer {
         let shadows_enabled = self.prepare_shadow_map(width.max(height));
         let sprites = self.sprites();
         let post_enabled = self.post_settings().enabled;
-        let graph = RenderGraph::offscreen(!overlay.is_empty(), shadows_enabled)
+        let has_ui = !overlay.is_empty() || !canvas_rects.is_empty() || !canvas_texts.is_empty();
+        let graph = RenderGraph::offscreen(has_ui, shadows_enabled)
             .with_sprites(!sprites.is_empty())
             .with_post(if post_enabled {
                 PostChain::bloom_tonemap()
@@ -1109,11 +1202,20 @@ impl Renderer {
             prepared_sprites: &prepared_sprites,
             view: scene.view,
             overlay,
+            canvas_rects,
+            canvas_texts,
             post_enabled,
         };
         self.encode_offscreen_passes(&mut encoder, &target, &passes);
         if post_enabled {
-            self.encode_offscreen_post(&mut encoder, &graph, &target, overlay)?;
+            self.encode_offscreen_post(
+                &mut encoder,
+                &graph,
+                &target,
+                canvas_rects,
+                canvas_texts,
+                overlay,
+            )?;
         }
         self.read_offscreen_frame(encoder, &target, width, height)
     }

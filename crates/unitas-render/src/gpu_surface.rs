@@ -783,7 +783,7 @@ impl Renderer {
     }
 }
 
-fn ui_rect_bounds(rect: [f32; 4], width: u32, height: u32) -> Option<(u32, u32, u32, u32)> {
+pub(super) fn ui_rect_bounds(rect: [f32; 4], width: u32, height: u32) -> Option<(u32, u32, u32, u32)> {
     let x0 = rect[0].floor().max(0.0);
     let y0 = rect[1].floor().max(0.0);
     let x1 = (rect[0] + rect[2]).ceil().max(0.0).min(width as f32);
@@ -794,7 +794,7 @@ fn ui_rect_bounds(rect: [f32; 4], width: u32, height: u32) -> Option<(u32, u32, 
     Some((x0 as u32, y0 as u32, x1 as u32, y1 as u32))
 }
 
-fn resolve_ui_clip_rect(width: u32, height: u32, clip_rect: Option<[f32; 4]>) -> Rect {
+pub(super) fn resolve_ui_clip_rect(width: u32, height: u32, clip_rect: Option<[f32; 4]>) -> Rect {
     let screen = Rect {
         x: 0.0,
         y: 0.0,

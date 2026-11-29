@@ -194,6 +194,38 @@ impl RenderGraph {
             .any(|pass| pass.kind == RenderPassKind::Sprites)
     }
 
+    /// Inserts the UI-overlay pass (canvas rects, canvas text, and capture UI
+    /// IDs) before the capture readback so captured frames carry the UI on the
+    /// GPU instead of a post-readback composite.
+    pub fn with_ui(self, has_ui: bool) -> Self {
+        if !has_ui || self.has_ui_pass() {
+            return self;
+        }
+        let index = self
+            .passes
+            .iter()
+            .position(|pass| pass.kind == RenderPassKind::CaptureIds)
+            .unwrap_or(self.passes.len());
+        let mut passes = self.passes;
+        passes.insert(
+            index,
+            RenderGraphPass {
+                kind: RenderPassKind::UiOverlay,
+                target: RenderTargetKind::CaptureColorIdDepth,
+            },
+        );
+        Self {
+            passes,
+            post: self.post,
+        }
+    }
+
+    pub fn has_ui_pass(&self) -> bool {
+        self.passes
+            .iter()
+            .any(|pass| pass.kind == RenderPassKind::UiOverlay)
+    }
+
     pub fn pass_order(&self) -> Vec<RenderPassKind> {
         self.passes.iter().map(|pass| pass.kind).collect()
     }

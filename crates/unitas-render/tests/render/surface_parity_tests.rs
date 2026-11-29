@@ -9,9 +9,6 @@ use unitas_render::gpu::{
 use unitas_render::math::{Mat4, Vec3};
 use unitas_render::mesh::{cube, Mesh};
 use unitas_render::model::{DirectionalLight, DEFAULT_MATERIAL};
-use unitas_render::ui_pass::{
-    composite_ui, register_ui_sprite_image, GlyphTextPainter, SpriteRef, UiTarget, UiText,
-};
 use unitas_render::Rgba8;
 
 use crate::render_tests::shared_renderer;
@@ -329,36 +326,6 @@ fn the_surface_path_draws_the_canvas_over_the_frame() {
     );
 }
 
-struct ParityUiItem {
-    rect: [f32; 4],
-    color: [f32; 4],
-    sprite: Option<unitas_render::ui_pass::SpriteRef>,
-    clip_rect: Option<[f32; 4]>,
-    text: Option<unitas_render::ui_pass::UiText<'static>>,
-}
-
-impl unitas_render::ui_pass::UiElement for ParityUiItem {
-    fn rect(&self) -> [f32; 4] {
-        self.rect
-    }
-
-    fn color(&self) -> [f32; 4] {
-        self.color
-    }
-
-    fn sprite(&self) -> Option<&unitas_render::ui_pass::SpriteRef> {
-        self.sprite.as_ref()
-    }
-
-    fn clip_rect(&self) -> Option<[f32; 4]> {
-        self.clip_rect
-    }
-
-    fn text(&self) -> Option<unitas_render::ui_pass::UiText<'_>> {
-        self.text
-    }
-}
-
 fn mean_channel_error(left: &[u8], right: &[u8]) -> f32 {
     if left.is_empty() || left.len() != right.len() {
         return f32::MAX;
@@ -369,47 +336,6 @@ fn mean_channel_error(left: &[u8], right: &[u8]) -> f32 {
         .map(|(a, b)| u64::from(a.abs_diff(*b)))
         .sum();
     total as f32 / left.len() as f32
-}
-
-fn parity_cpu_items() -> [ParityUiItem; 3] {
-    [
-        ParityUiItem {
-            rect: PARITY_SPRITE_RECT,
-            color: PARITY_SPRITE_TINT,
-            sprite: Some(SpriteRef {
-                texture_guid: "parity-sprite-1".to_string(),
-                uv_rect: [0.0, 0.0, 1.0, 1.0],
-            }),
-            clip_rect: Some(PARITY_SPRITE_CLIP),
-            text: None,
-        },
-        ParityUiItem {
-            rect: PARITY_SOLID_RECT,
-            color: PARITY_SOLID_COLOR,
-            sprite: None,
-            clip_rect: Some(PARITY_SOLID_CLIP),
-            text: None,
-        },
-        ParityUiItem {
-            rect: PARITY_TEXT_RECT,
-            color: PARITY_TEXT_COLOR,
-            sprite: None,
-            clip_rect: None,
-            text: Some(UiText {
-                text: "HELLO WORLD\nCLIPPED LINE THREE",
-                x: PARITY_TEXT_RECT[0],
-                y: PARITY_TEXT_RECT[1],
-                size_px: 14.0,
-                color: PARITY_TEXT_COLOR,
-                horizontal_align: HorizontalAlign::Center,
-                vertical_align: VerticalAlign::Top,
-                wrap: true,
-                max_width: Some(PARITY_TEXT_RECT[2]),
-                line_spacing: 1.1,
-                clip_rect: Some(PARITY_TEXT_CLIP),
-            }),
-        },
-    ]
 }
 
 fn parity_gpu_rects(sprite_img: Rgba8) -> [CanvasRect; 2] {
@@ -474,16 +400,16 @@ fn render_surface_pixels(
     Some(read_back(renderer, &surface_texture))
 }
 
-fn assert_parity_sprite_pixels(gpu_pixels: &[u8], cpu_pixels: &[u8]) {
+fn assert_parity_sprite_pixels(gpu_pixels: &[u8], offscreen_pixels: &[u8]) {
     let unclipped_sprite_px = ((10 * SIZE.0 + 10) * 4) as usize;
     let clipped_sprite_px = ((10 * SIZE.0 + 24) * 4) as usize;
     assert_eq!(
         &gpu_pixels[unclipped_sprite_px..unclipped_sprite_px + 3],
-        &cpu_pixels[unclipped_sprite_px..unclipped_sprite_px + 3]
+        &offscreen_pixels[unclipped_sprite_px..unclipped_sprite_px + 3]
     );
     assert_eq!(
         &gpu_pixels[clipped_sprite_px..clipped_sprite_px + 3],
-        &cpu_pixels[clipped_sprite_px..clipped_sprite_px + 3]
+        &offscreen_pixels[clipped_sprite_px..clipped_sprite_px + 3]
     );
     assert_ne!(
         &gpu_pixels[unclipped_sprite_px..unclipped_sprite_px + 3],
@@ -491,26 +417,26 @@ fn assert_parity_sprite_pixels(gpu_pixels: &[u8], cpu_pixels: &[u8]) {
     );
 }
 
-fn assert_parity_solid_pixels(gpu_pixels: &[u8], cpu_pixels: &[u8]) {
+fn assert_parity_solid_pixels(gpu_pixels: &[u8], offscreen_pixels: &[u8]) {
     let unclipped_solid_px = ((10 * SIZE.0 + 44) * 4) as usize;
     let clipped_solid_px = ((24 * SIZE.0 + 44) * 4) as usize;
     assert_eq!(
         &gpu_pixels[unclipped_solid_px..unclipped_solid_px + 3],
-        &cpu_pixels[unclipped_solid_px..unclipped_solid_px + 3]
+        &offscreen_pixels[unclipped_solid_px..unclipped_solid_px + 3]
     );
     assert_eq!(
         &gpu_pixels[clipped_solid_px..clipped_solid_px + 3],
-        &cpu_pixels[clipped_solid_px..clipped_solid_px + 3]
+        &offscreen_pixels[clipped_solid_px..clipped_solid_px + 3]
     );
 }
 
-fn assert_parity_text_clipped(gpu_pixels: &[u8], cpu_pixels: &[u8]) {
+fn assert_parity_text_clipped(gpu_pixels: &[u8], offscreen_pixels: &[u8]) {
     for y in 57..SIZE.1 {
         for x in 8..88 {
             let idx = ((y * SIZE.0 + x) * 4) as usize;
             assert_eq!(
                 &gpu_pixels[idx..idx + 3],
-                &cpu_pixels[idx..idx + 3],
+                &offscreen_pixels[idx..idx + 3],
                 "overflowing text ink escaped clip_rect at ({x}, {y})"
             );
         }
@@ -518,7 +444,7 @@ fn assert_parity_text_clipped(gpu_pixels: &[u8], cpu_pixels: &[u8]) {
 }
 
 #[test]
-fn surface_ui_sprites_aligned_wrapped_clipped_text_and_clip_rects_match_cpu_composite_ui() {
+fn surface_ui_rects_match_offscreen_gpu_canvas_encoding() {
     let Ok(renderer) = shared_renderer() else {
         return;
     };
@@ -530,41 +456,75 @@ fn surface_ui_sprites_aligned_wrapped_clipped_text_and_clip_rects_match_cpu_comp
         intensity: 0.85,
     };
     let (instances, scene) = scene(&mesh, &camera, &light);
-    let Ok(mut cpu_rgba) =
-        renderer.render_offscreen_materials_rgba_with_overlay(&instances, scene, SIZE, &[])
-    else {
-        return;
-    };
-
     let mut sprite_img = Rgba8::new(2, 2);
     sprite_img.pixels.copy_from_slice(&[
         255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
     ]);
-    register_ui_sprite_image("parity-sprite-1", sprite_img.clone());
-    let cpu_items = parity_cpu_items();
-    let mut painter = GlyphTextPainter::new();
-    let mut cpu_target = UiTarget {
-        image: &mut cpu_rgba,
-        ids: None,
-    };
-    composite_ui(&mut cpu_target, &cpu_items, 1, Some(&mut painter));
-
     let gpu_rects = parity_gpu_rects(sprite_img);
     let gpu_texts = parity_gpu_texts();
-    let Some(gpu_pixels) =
+    let Some(surface_pixels) =
         render_surface_pixels(&renderer, &instances, scene, &gpu_rects, &gpu_texts)
     else {
         return;
     };
-    assert_eq!(gpu_pixels.len(), cpu_rgba.pixels.len());
-
-    assert_parity_sprite_pixels(&gpu_pixels, &cpu_rgba.pixels);
-    assert_parity_solid_pixels(&gpu_pixels, &cpu_rgba.pixels);
-    assert_parity_text_clipped(&gpu_pixels, &cpu_rgba.pixels);
-
-    let mean_error = mean_channel_error(&cpu_rgba.pixels, &gpu_pixels);
+    let Ok(offscreen) = renderer.render_offscreen_materials_frame_rgba(
+        &instances,
+        scene,
+        SIZE,
+        &[],
+        &gpu_rects,
+        &gpu_texts,
+    ) else {
+        return;
+    };
+    assert_eq!(surface_pixels.len(), offscreen.pixels.len());
+    assert_parity_sprite_pixels(&surface_pixels, &offscreen.pixels);
+    assert_parity_solid_pixels(&surface_pixels, &offscreen.pixels);
+    assert_parity_text_clipped(&surface_pixels, &offscreen.pixels);
+    let mean_error = mean_channel_error(&offscreen.pixels, &surface_pixels);
     assert!(
         mean_error <= GPU_CPU_MEAN_ERROR_TOLERANCE,
-        "GPU surface UI mean error {mean_error} exceeds tolerance {GPU_CPU_MEAN_ERROR_TOLERANCE}"
+        "GPU surface canvas mean error {mean_error} exceeds tolerance {GPU_CPU_MEAN_ERROR_TOLERANCE}"
     );
+}
+
+#[test]
+fn surface_ui_canvas_text_pixels_match_semantic_expectations() {
+    let Ok(renderer) = shared_renderer() else {
+        return;
+    };
+    let mesh = cube(1.0);
+    let camera = Camera::perspective(60.0, 1.0, 0.1, 100.0);
+    let light = DirectionalLight {
+        direction: Vec3::new(0.4, 0.8, 0.5),
+        color: [1.0, 1.0, 1.0],
+        intensity: 0.85,
+    };
+    let (instances, scene) = scene(&mesh, &camera, &light);
+    let gpu_texts = parity_gpu_texts();
+    let Some(gpu_pixels) = render_surface_pixels(&renderer, &instances, scene, &[], &gpu_texts)
+    else {
+        return;
+    };
+    let text_ink = (0..(SIZE.0 * SIZE.1) as usize)
+        .filter(|index| {
+            let idx = index * 4;
+            gpu_pixels[idx] > 200 && gpu_pixels[idx + 1] > 150 && gpu_pixels[idx + 2] < 120
+        })
+        .count();
+    assert!(
+        text_ink > 50,
+        "the GPU canvas text pass must draw yellow glyph ink, found {text_ink} ink pixels"
+    );
+    let clip_bottom = PARITY_TEXT_CLIP[1] + PARITY_TEXT_CLIP[3];
+    for y in (clip_bottom as u32).min(SIZE.1)..SIZE.1 {
+        for x in 8..88 {
+            let idx = ((y * SIZE.0 + x) * 4) as usize;
+            let texel = &gpu_pixels[idx..idx + 3];
+            assert!(
+                !(texel[0] > 200 && texel[1] > 150 && texel[2] < 120),
+                "canvas text ink escaped clip_rect at ({x}, {y}): {texel:?}"
+            );
+        }
+    }
 }
