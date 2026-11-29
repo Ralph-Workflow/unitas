@@ -264,6 +264,9 @@ pub struct WindowedLaunchOptions {
     pub capture_last_frame: bool,
     pub start_audio_device: bool,
     pub inject_demo_input: bool,
+    /// Automated device runs launch unfocused; disabling the focus pause
+    /// keeps their audio capture receiving the mix.
+    pub pause_audio_on_focus_loss: bool,
 }
 
 impl Default for WindowedLaunchOptions {
@@ -276,6 +279,7 @@ impl Default for WindowedLaunchOptions {
             capture_last_frame: false,
             start_audio_device: true,
             inject_demo_input: false,
+            pause_audio_on_focus_loss: true,
         }
     }
 }
@@ -602,6 +606,7 @@ pub fn launch_bundle_windowed(
         max_frames: options.max_frames,
         fixed_frame_delta_seconds: options.fixed_delta_seconds,
         exit_on_escape: true,
+        pause_audio_on_focus_loss: options.pause_audio_on_focus_loss,
     };
 
     if options.inject_demo_input {
@@ -992,6 +997,7 @@ pub fn run_device_verification(
         capture_last_frame: true,
         start_audio_device: true,
         inject_demo_input: true,
+        pause_audio_on_focus_loss: false,
     };
 
     let audio_capture = unitas_audio::output::arm_capture(WINDOWED_CAPTURE_SECONDS);

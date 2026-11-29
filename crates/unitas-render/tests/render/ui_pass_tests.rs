@@ -1,12 +1,10 @@
 use unitas_render::camera::look_at;
-use unitas_render::capture::{CaptureFrame, CaptureInstance, CaptureObject, ScreenBounds};
+use unitas_render::capture::{CaptureFrame, CaptureInstance};
 use unitas_render::math::{Mat4, Vec3};
 use unitas_render::mesh::Mesh;
 use unitas_render::model::DirectionalLight;
 use unitas_render::render_graph::{RenderGraph, RenderPassKind};
-use unitas_render::ui_pass::{
-    composite_ui, composite_ui_onto_capture, SpriteRef, UiElement, UiTarget, UiText,
-};
+use unitas_render::ui_pass::{composite_ui, SpriteRef, UiElement, UiTarget, UiText};
 use unitas_render::Rgba8;
 
 use super::render_tests::shared_renderer;
@@ -119,36 +117,6 @@ fn ui_pass_skips_items_outside_the_target() {
     assert!(ids.iter().all(|id| *id == 0));
 }
 
-#[test]
-fn ui_capture_frame_composite_extends_the_object_table() {
-    let mut frame = CaptureFrame {
-        image: Rgba8::new(WIDTH, HEIGHT),
-        id_map: vec![0u32; (WIDTH * HEIGHT) as usize],
-        objects: vec![CaptureObject {
-            id: 1,
-            name: "world".to_string(),
-            bounds: ScreenBounds {
-                x: 0,
-                y: 0,
-                width: 4,
-                height: 4,
-            },
-        }],
-    };
-    let items = vec![quad([4.0, 4.0, 20.0, 12.0], [1.0, 0.0, 0.0, 1.0])];
-    let objects = composite_ui_onto_capture(&mut frame, &items, None);
-    assert_eq!(objects.len(), 1);
-    assert_eq!(objects[0].id, 2);
-    assert_eq!(objects[0].name, "ui-0");
-    assert_eq!(objects[0].bounds.width, 20);
-    assert_eq!(objects[0].bounds.height, 12);
-    let pixel = frame.image.get_pixel(10, 8);
-    assert_eq!(&pixel[0..3], &[255, 0, 0]);
-    assert_eq!(frame.id_map[8 * WIDTH as usize + 10], 2);
-    assert_eq!(frame.objects.len(), 2);
-    assert_eq!(frame.objects[1].id, 2);
-}
-
 fn assert_capture_and_offscreen_pass_orders() {
     assert_eq!(
         RenderGraph::capture(false).pass_order(),
@@ -178,7 +146,7 @@ fn assert_id_map_matches_objects(frame: &CaptureFrame) {
 }
 
 #[test]
-fn ui_capture_frame_reports_ui_pixels_and_object_ids() -> Result<(), Box<dyn std::error::Error>> {
+fn ui_capture_frame_id_map_matches_the_object_table() -> Result<(), Box<dyn std::error::Error>> {
     let renderer = shared_renderer()?;
     let mesh = quad_mesh(-0.8, -0.4, -0.4, 0.4);
     let instances = vec![CaptureInstance {
@@ -188,7 +156,7 @@ fn ui_capture_frame_reports_ui_pixels_and_object_ids() -> Result<(), Box<dyn std
         color: [0.2, 0.4, 0.8],
         lit: true,
     }];
-    let mut frame = renderer.render_offscreen_with_ids(
+    let frame = renderer.render_offscreen_with_ids(
         &instances,
         &camera(),
         view(),
@@ -197,18 +165,6 @@ fn ui_capture_frame_reports_ui_pixels_and_object_ids() -> Result<(), Box<dyn std
         (WIDTH, HEIGHT),
     )?;
     assert_capture_and_offscreen_pass_orders();
-    let items = vec![quad([4.0, 4.0, 20.0, 12.0], [1.0, 0.0, 0.0, 1.0])];
-    let objects = composite_ui_onto_capture(&mut frame, &items, None);
-    assert_eq!(objects.len(), 1);
-    assert_eq!(objects[0].id, 2);
-    assert_eq!(objects[0].bounds.x, 4);
-    assert_eq!(objects[0].bounds.y, 4);
-    assert_eq!(objects[0].bounds.width, 20);
-    assert_eq!(objects[0].bounds.height, 12);
-    let pixel = frame.image.get_pixel(10, 8);
-    assert_eq!(&pixel[0..3], &[255, 0, 0]);
-    assert_eq!(frame.id_map[8 * WIDTH as usize + 10], 2);
-    assert!(frame.objects.iter().any(|object| object.id == 2));
     assert_id_map_matches_objects(&frame);
     Ok(())
 }

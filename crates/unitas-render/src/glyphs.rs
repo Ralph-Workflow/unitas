@@ -149,6 +149,21 @@ impl FontLibrary {
         self.family = family.map(str::to_string);
     }
 
+    /// Adopts the globally active family when it changed after construction.
+    ///
+    /// Long-lived text libraries (the GPU text state) are built once, while
+    /// font activation happens later at runtime; this keeps them in step.
+    /// A cleared global family leaves an already-resolved library alone.
+    pub fn sync_active_family(&mut self) {
+        let Some(active) = active_font_family() else {
+            return;
+        };
+        if self.family.as_deref() == Some(active.as_str()) {
+            return;
+        }
+        self.resolve_family(&active);
+    }
+
     /// The diagnostic of the last family that the database did not hold.
     pub fn diagnostic(&self) -> Option<&str> {
         self.diagnostic.as_deref()
@@ -2186,5 +2201,29 @@ mod font_family_tests {
         let style = TextStyle::new(18.0, 18.0, [1.0, 1.0, 1.0, 1.0]);
         let layout = layout_text(&mut fonts, "Hello", None, &style);
         assert!(!layout.glyphs.is_empty());
+    }
+
+    #[test]
+    fn text_libraries_adopt_a_family_activated_after_construction() {
+        let mut fonts = FontLibrary::new();
+        fonts.load_bundled_font();
+        assert!(register_project_font(
+            "Late Project Font",
+            BUNDLED_FONT.to_vec()
+        ));
+        set_active_font_family("Late Project Font");
+        fonts.sync_active_family();
+        // The alias resolves to the effective face family the library holds.
+        assert_eq!(fonts.family(), Some(BUNDLED_FONT_FAMILY));
+        assert!(fonts.has_family(BUNDLED_FONT_FAMILY));
+        let style = TextStyle::new(18.0, 18.0, [1.0, 1.0, 1.0, 1.0]);
+        let layout = layout_text(&mut fonts, "Hello", None, &style);
+        assert!(!layout.glyphs.is_empty());
+
+        // Clearing the active family must not reset an already-resolved library.
+        set_active_font_family("");
+        fonts.sync_active_family();
+        assert_eq!(fonts.family(), Some(BUNDLED_FONT_FAMILY));
+        set_active_font_family("");
     }
 }

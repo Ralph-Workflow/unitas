@@ -69,6 +69,9 @@ pub struct WindowConfig {
     pub max_frames: Option<u64>,
     pub fixed_frame_delta_seconds: Option<f64>,
     pub exit_on_escape: bool,
+    /// Automated window runs are launched unfocused; the device lane disables
+    /// the focus pause so its audio capture still receives the mix.
+    pub pause_audio_on_focus_loss: bool,
 }
 
 impl Default for WindowConfig {
@@ -82,6 +85,7 @@ impl Default for WindowConfig {
             max_frames: None,
             fixed_frame_delta_seconds: None,
             exit_on_escape: true,
+            pause_audio_on_focus_loss: true,
         }
     }
 }
@@ -392,6 +396,7 @@ struct WindowApp<'a> {
     presenting_finished: Option<Instant>,
     gamepad: Option<Arc<Mutex<GamepadBackend>>>,
     focus_pause: FocusPause,
+    pause_audio_on_focus_loss: bool,
 }
 
 impl<'a> WindowApp<'a> {
@@ -428,6 +433,7 @@ impl<'a> WindowApp<'a> {
             presenting_finished: None,
             gamepad,
             focus_pause: FocusPause::default(),
+            pause_audio_on_focus_loss: config.pause_audio_on_focus_loss,
         }
     }
 
@@ -587,9 +593,11 @@ impl ApplicationHandler for WindowApp<'_> {
                 }
             }
             WindowEvent::Focused(focused) => {
-                self.focus_pause.apply_focus(self.runtime, focused);
-                self.presenter
-                    .apply_focus(self.runtime.input_mut(), focused);
+                if self.pause_audio_on_focus_loss {
+                    self.focus_pause.apply_focus(self.runtime, focused);
+                    self.presenter
+                        .apply_focus(self.runtime.input_mut(), focused);
+                }
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if self.config.exit_on_escape
@@ -791,6 +799,7 @@ pub extern "C" fn unitas_runtime_run_windowed(width: u32, height: u32, frame_lim
         max_frames: if limit > 0 { Some(limit) } else { None },
         fixed_frame_delta_seconds: None,
         exit_on_escape: true,
+        pause_audio_on_focus_loss: true,
     };
     let mut presenter = NullFramePresenter::default();
     match run_windowed(&mut runtime, &config, &mut presenter) {

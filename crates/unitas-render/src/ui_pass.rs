@@ -477,40 +477,6 @@ fn resolve_clip_rect(width: u32, height: u32, clip_rect: Option<[f32; 4]>) -> Re
     }
 }
 
-pub fn composite_ui_onto_capture<T: UiElement>(
-    frame: &mut crate::capture::CaptureFrame,
-    items: &[T],
-    painter: Option<&mut dyn UiTextPainter>,
-) -> Vec<crate::capture::CaptureObject> {
-    let first_id = frame
-        .objects
-        .iter()
-        .map(|object| object.id)
-        .max()
-        .unwrap_or(0)
-        + 1;
-    let mut target = UiTarget {
-        image: &mut frame.image,
-        ids: Some(&mut frame.id_map),
-    };
-    let coverages = composite_ui(&mut target, items, first_id, painter);
-    let mut objects = Vec::with_capacity(coverages.len());
-    for (index, coverage) in coverages.iter().enumerate() {
-        objects.push(crate::capture::CaptureObject {
-            id: coverage.id,
-            name: format!("ui-{index}"),
-            bounds: crate::capture::ScreenBounds {
-                x: coverage.x,
-                y: coverage.y,
-                width: coverage.width,
-                height: coverage.height,
-            },
-        });
-    }
-    frame.objects.extend(objects.iter().cloned());
-    objects
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

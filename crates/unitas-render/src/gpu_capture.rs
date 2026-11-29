@@ -1,8 +1,8 @@
 use super::{
     align_up, background_color, capture_draw_items, lock, opaque_order, resolve_ui_clip_rect,
-    transparent_order, ui_rect_bounds, CanvasRect, DrawItem, PreparedDraw, PreparedSprite,
-    RenderError, RenderScene, Renderer, TextOverlayItem, TextState, COPY_ROW_ALIGNMENT, ID_FORMAT,
-    OFFSCREEN_FORMAT,
+    transparent_order, ui_rect_bounds, CanvasRect, CanvasUiItem, DrawItem, PreparedDraw,
+    PreparedSprite, RenderError, RenderScene, Renderer, TextOverlayItem, TextState,
+    COPY_ROW_ALIGNMENT, ID_FORMAT, OFFSCREEN_FORMAT,
 };
 use crate::camera::Camera;
 use crate::capture::{CaptureFrame, CaptureInstance, CaptureObject, ScreenBounds};
@@ -14,47 +14,37 @@ use crate::render_graph::{RenderGraph, RenderPassKind};
 
 #[derive(Debug, Clone)]
 pub struct CaptureUiOverlay<'a> {
-    pub rects: &'a [CanvasRect],
-    pub texts: &'a [TextOverlayItem],
+    pub items: &'a [CanvasUiItem],
     pub first_ui_id: u32,
 }
 
 impl<'a> CaptureUiOverlay<'a> {
-    pub fn new(rects: &'a [CanvasRect], texts: &'a [TextOverlayItem], first_ui_id: u32) -> Self {
-        Self {
-            rects,
-            texts,
-            first_ui_id,
-        }
+    pub fn new(items: &'a [CanvasUiItem], first_ui_id: u32) -> Self {
+        Self { items, first_ui_id }
     }
 
     pub fn empty() -> Self {
         Self {
-            rects: &[],
-            texts: &[],
+            items: &[],
             first_ui_id: 0,
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.rects.is_empty() && self.texts.is_empty()
+        self.items.is_empty()
     }
 
     fn ui_element_bounds(&self, width: u32, height: u32) -> Vec<Option<(u32, u32, u32, u32)>> {
-        let rects = self
-            .rects
+        self.items
             .iter()
-            .map(|rect| ui_element_pixel_bounds(rect.rect, width, height, rect.clip_rect));
-        let texts = self
-            .texts
-            .iter()
-            .map(|item| ui_element_pixel_bounds(item.rect, width, height, item.clip_rect));
-        rects.chain(texts).collect()
-    }
-
-    fn text_ids(&self) -> Vec<u32> {
-        (0..self.texts.len())
-            .map(|index| self.first_ui_id + (self.rects.len() + index) as u32)
+            .map(|item| match item {
+                CanvasUiItem::Rect(rect) => {
+                    ui_element_pixel_bounds(rect.rect, width, height, rect.clip_rect)
+                }
+                CanvasUiItem::Text(text) => {
+                    ui_element_pixel_bounds(text.rect, width, height, text.clip_rect)
+                }
+            })
             .collect()
     }
 }
@@ -351,31 +341,33 @@ impl Renderer {
     ) {
         let ui = &targets.ui;
         let size = (targets.width, targets.height);
-        for (index, rect) in ui.rects.iter().enumerate() {
+        for (index, item) in ui.items.iter().enumerate() {
             let id = ui.first_ui_id + index as u32;
-            let Some(bounds) = ui_rect_bounds(rect.rect, size.0, size.1) else {
-                continue;
-            };
-            let clip = resolve_ui_clip_rect(size.0, size.1, rect.clip_rect);
-            let quad = ui_capture_quad(rect, bounds, id);
-            let resources = match rect.sprite.as_ref() {
-                Some(sprite) if sprite.width > 0 && sprite.height > 0 => {
-                    self.ui_id_resources(sprite)
+            match item {
+                CanvasUiItem::Rect(rect) => {
+                    let Some(bounds) = ui_rect_bounds(rect.rect, size.0, size.1) else {
+                        continue;
+                    };
+                    let clip = resolve_ui_clip_rect(size.0, size.1, rect.clip_rect);
+                    let quad = ui_capture_quad(rect, bounds, id);
+                    let resources = match rect.sprite.as_ref() {
+                        Some(sprite) if sprite.width > 0 && sprite.height > 0 => {
+                            self.ui_id_resources(sprite)
+                        }
+                        _ => self.ui_id_white_resources(),
+                    };
+                    self.draw_ui_id_quads(encoder, targets, clip, &resources, &[quad]);
                 }
-                _ => self.ui_id_white_resources(),
-            };
-            self.draw_ui_id_quads(encoder, targets, clip, &resources, &[quad]);
-        }
-        let text_ids = ui.text_ids();
-        for (index, item) in ui.texts.iter().enumerate() {
-            let id = text_ids[index];
-            let clip = resolve_ui_clip_rect(size.0, size.1, item.clip_rect);
-            let quads = self.capture_text_quads(item, id);
-            if quads.is_empty() {
-                continue;
+                CanvasUiItem::Text(text) => {
+                    let clip = resolve_ui_clip_rect(size.0, size.1, text.clip_rect);
+                    let quads = self.capture_text_quads(text, id);
+                    if quads.is_empty() {
+                        continue;
+                    }
+                    let resources = self.ui_id_atlas_resources();
+                    self.draw_ui_id_quads(encoder, targets, clip, &resources, &quads);
+                }
             }
-            let resources = self.ui_id_atlas_resources();
-            self.draw_ui_id_quads(encoder, targets, clip, &resources, &quads);
         }
     }
 
@@ -390,6 +382,9 @@ impl Renderer {
             atlas,
             ..
         } = &mut *text;
+        // A project font can activate after the renderer builds its text
+        // state; adopt it before shaping this capture.
+        fonts.sync_active_family();
         let style = TextStyle::new(item.size_px, item.size_px, item.color);
         let layout_box = TextLayoutBox {
             rect: Rect {
@@ -404,7 +399,12 @@ impl Renderer {
             max_width: item.max_width,
             line_spacing: item.line_spacing,
         };
-        let layout = layout_text_in_box(fonts, &item.text, &layout_box, &style);
+        let layout = if item.rich_text {
+            let spans = crate::glyphs::parse_rich_spans(&item.text);
+            crate::glyphs::layout_rich_text_in_box(fonts, &spans, &layout_box, &style)
+        } else {
+            layout_text_in_box(fonts, &item.text, &layout_box, &style)
+        };
         shape_glyph_quads(fonts, cache, atlas, &layout)
             .into_iter()
             .map(|quad| UiIdQuad {
@@ -959,14 +959,23 @@ fn capture_ui_objects(
     bounds: &[Option<(u32, u32, u32, u32)>],
 ) -> Vec<CaptureObject> {
     let mut objects = Vec::new();
+    let mut rect_index = 0usize;
+    let mut text_index = 0usize;
     for (index, element_bounds) in bounds.iter().enumerate() {
+        let name = match ui.items[index] {
+            CanvasUiItem::Rect(_) => {
+                let name = format!("ui-rect-{rect_index}");
+                rect_index += 1;
+                name
+            }
+            CanvasUiItem::Text(_) => {
+                let name = format!("ui-text-{text_index}");
+                text_index += 1;
+                name
+            }
+        };
         let Some(element_bounds) = element_bounds else {
             continue;
-        };
-        let name = if index >= ui.rects.len() {
-            format!("ui-text-{}", index - ui.rects.len())
-        } else {
-            format!("ui-rect-{index}")
         };
         objects.push(CaptureObject {
             id: ui.first_ui_id + index as u32,
@@ -1090,7 +1099,8 @@ mod tests {
             rect: [0.0, 0.0, 10.0, 10.0],
             ..CanvasRect::default()
         }];
-        let ui = CaptureUiOverlay::new(&rects, &[], 7);
+        let items = [CanvasUiItem::Rect(rects[0].clone())];
+        let ui = CaptureUiOverlay::new(&items, 7);
         let bounds = ui.ui_element_bounds(64, 64);
         let objects = capture_ui_objects(&ui, &bounds);
         assert_eq!(objects.len(), 1);
@@ -1098,7 +1108,7 @@ mod tests {
         assert_eq!(objects[0].name, "ui-rect-0");
         assert_eq!(objects[0].bounds.width, 10);
         assert_eq!(objects[0].bounds.height, 10);
-        assert_eq!(ui.text_ids(), Vec::<u32>::new());
+        assert!(!ui.is_empty());
     }
 
     #[test]
@@ -1108,7 +1118,8 @@ mod tests {
             clip_rect: Some([10.0, 5.0, 20.0, 50.0]),
             ..CanvasRect::default()
         }];
-        let ui = CaptureUiOverlay::new(&rects, &[], 1);
+        let items = [CanvasUiItem::Rect(rects[0].clone())];
+        let ui = CaptureUiOverlay::new(&items, 1);
         let bounds = ui.ui_element_bounds(64, 64);
         assert_eq!(bounds[0], Some((10, 5, 30, 40)));
     }
@@ -1125,7 +1136,11 @@ mod tests {
                 ..CanvasRect::default()
             },
         ];
-        let ui = CaptureUiOverlay::new(&rects, &[], 3);
+        let items = [
+            CanvasUiItem::Rect(rects[0].clone()),
+            CanvasUiItem::Rect(rects[1].clone()),
+        ];
+        let ui = CaptureUiOverlay::new(&items, 3);
         let bounds = ui.ui_element_bounds(64, 64);
         assert_eq!(bounds[0], None);
         let objects = capture_ui_objects(&ui, &bounds);
@@ -1140,13 +1155,36 @@ mod tests {
             rect: [4.0, 6.0, 30.0, 12.0],
             ..TextOverlayItem::default()
         }];
-        let ui = CaptureUiOverlay::new(&[], &texts, 9);
+        let items = [CanvasUiItem::Text(texts[0].clone())];
+        let ui = CaptureUiOverlay::new(&items, 9);
         let bounds = ui.ui_element_bounds(64, 64);
         assert_eq!(bounds[0], Some((4, 6, 34, 18)));
         let objects = capture_ui_objects(&ui, &bounds);
         assert_eq!(objects[0].name, "ui-text-0");
         assert_eq!(objects[0].bounds.x, 4);
-        assert_eq!(ui.text_ids(), vec![9]);
+        assert_eq!(objects[0].id, 9);
+    }
+
+    #[test]
+    fn ui_overlay_keeps_interleaved_draw_order_and_ids() {
+        let items = [
+            CanvasUiItem::Text(TextOverlayItem {
+                rect: [4.0, 6.0, 30.0, 12.0],
+                ..TextOverlayItem::default()
+            }),
+            CanvasUiItem::Rect(CanvasRect {
+                rect: [0.0, 0.0, 10.0, 10.0],
+                ..CanvasRect::default()
+            }),
+        ];
+        let ui = CaptureUiOverlay::new(&items, 2);
+        let bounds = ui.ui_element_bounds(64, 64);
+        let objects = capture_ui_objects(&ui, &bounds);
+        assert_eq!(objects.len(), 2);
+        assert_eq!(objects[0].name, "ui-text-0");
+        assert_eq!(objects[0].id, 2);
+        assert_eq!(objects[1].name, "ui-rect-0");
+        assert_eq!(objects[1].id, 3);
     }
 
     #[test]

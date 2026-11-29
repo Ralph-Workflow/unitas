@@ -11,9 +11,9 @@ use crate::render_graph::{RenderGraph, RenderPassKind};
 use super::gpu_pipelines::create_pipelines;
 use super::{
     background_color, lock, material_draw_items, opaque_order, plain_draw_items, transparent_order,
-    CanvasRect, DrawItem, GpuInstance, GpuMaterialInstance, ImageTarget, Pipelines, PreparedDraw,
-    PreparedSprite, RenderError, RenderScene, Renderer, SurfaceState, TextOverlayItem, TextState,
-    TextTarget,
+    CanvasRect, CanvasUiItem, DrawItem, GpuInstance, GpuMaterialInstance, ImageTarget, Pipelines,
+    PreparedDraw, PreparedSprite, RenderError, RenderScene, Renderer, SurfaceState,
+    TextOverlayItem, TextState, TextTarget,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -22,8 +22,7 @@ pub struct SurfaceFrame<'a> {
     pub scene: RenderScene<'a>,
     pub size: (u32, u32),
     pub overlay: &'a [TextOverlayItem],
-    pub canvas_rects: &'a [CanvasRect],
-    pub canvas_texts: &'a [TextOverlayItem],
+    pub canvas: &'a [CanvasUiItem],
 }
 
 struct SurfaceTarget<'a> {
@@ -37,8 +36,7 @@ struct SurfaceTarget<'a> {
 
 struct SurfaceOverlays<'a> {
     overlay: &'a [TextOverlayItem],
-    canvas_rects: &'a [CanvasRect],
-    canvas_texts: &'a [TextOverlayItem],
+    canvas: &'a [CanvasUiItem],
 }
 
 struct SurfacePasses<'a> {
@@ -223,7 +221,7 @@ impl Renderer {
         scene: RenderScene<'_>,
         overlay: &[TextOverlayItem],
     ) -> Result<(), RenderError> {
-        self.render_surface_items(surface, items, scene, overlay, &[], &[])
+        self.render_surface_items(surface, items, scene, overlay, &[])
     }
 
     pub fn render_surface_frame(
@@ -232,14 +230,7 @@ impl Renderer {
         frame: &SurfaceFrame<'_>,
     ) -> Result<(), RenderError> {
         let items = material_draw_items(frame.instances);
-        self.render_surface_items(
-            surface,
-            items,
-            frame.scene,
-            frame.overlay,
-            frame.canvas_rects,
-            frame.canvas_texts,
-        )
+        self.render_surface_items(surface, items, frame.scene, frame.overlay, frame.canvas)
     }
 
     fn surface_target<'a>(
@@ -264,8 +255,7 @@ impl Renderer {
         items: Vec<DrawItem<'_>>,
         scene: RenderScene<'_>,
         overlay: &[TextOverlayItem],
-        canvas_rects: &[CanvasRect],
-        canvas_texts: &[TextOverlayItem],
+        canvas: &[CanvasUiItem],
     ) -> Result<(), RenderError> {
         let mut state = lock(&self.surface);
         let surface_state = match state.as_mut() {
@@ -292,11 +282,7 @@ impl Renderer {
             .depth
             .create_view(&wgpu::TextureViewDescriptor::default());
         let target = Self::surface_target(surface_state, &color_view, &depth_view, size);
-        let overlays = SurfaceOverlays {
-            overlay,
-            canvas_rects,
-            canvas_texts,
-        };
+        let overlays = SurfaceOverlays { overlay, canvas };
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -339,8 +325,7 @@ impl Renderer {
             frame.scene,
             SurfaceOverlays {
                 overlay: frame.overlay,
-                canvas_rects: frame.canvas_rects,
-                canvas_texts: frame.canvas_texts,
+                canvas: frame.canvas,
             },
         )?;
         self.queue.submit(Some(encoder.finish()));
@@ -537,20 +522,12 @@ impl Renderer {
             overlay: overlays.overlay,
         };
         self.encode_surface_passes(encoder, &target, &passes);
-        self.draw_ui_rects(
+        self.draw_canvas_items(
             encoder,
             target.color_view,
             target.format,
             target.size,
-            overlays.canvas_rects,
-        );
-        self.draw_text_overlay(
-            encoder,
-            target.color_view,
-            target.format,
-            target.size,
-            1.0,
-            overlays.canvas_texts,
+            overlays.canvas,
         );
         Ok(())
     }
@@ -644,6 +621,9 @@ impl Renderer {
             targets,
             ..
         } = &mut *text;
+        // A project font can activate after the renderer builds its text
+        // state; adopt it before shaping this overlay.
+        fonts.sync_active_family();
         let frame = Self::frame_rect(size);
         let batches = Self::build_text_batches(fonts, cache, atlas, size, scale, overlay);
         let target = targets.entry(format).or_insert_with(|| {

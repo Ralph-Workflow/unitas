@@ -1,7 +1,9 @@
 use unitas_render::RenderError;
+use unitas_render::RenderScene;
 use unitas_render::capture::{CaptureFrame, CaptureInstance};
-use unitas_render::ui_pass::{GlyphTextPainter, composite_ui_onto_capture};
+use unitas_render::gpu::CaptureUiOverlay;
 
+use crate::canvas_gpu::canvas_ui_items;
 use crate::presenter::{GpuFramePresenter, effect_model_mat4, scene_gpu_meshes, transform_to_mat4};
 use crate::runtime::Runtime;
 
@@ -40,23 +42,19 @@ pub fn capture_offscreen(
     let (camera, view, background) = presenter.resolved_camera_and_view(runtime, width, height);
     let light = *presenter.light();
     let instances = capture_instances(presenter, runtime);
-    let mut frame = presenter.renderer().render_offscreen_with_ids(
+    let canvas = canvas_ui_items(runtime, width, height);
+    let ui = CaptureUiOverlay::new(&canvas, instances.len() as u32 + 1);
+    let frame = presenter.renderer().render_offscreen_with_ids_and_ui(
         &instances,
-        &camera,
-        view,
-        &light,
-        background,
+        RenderScene {
+            camera: &camera,
+            view,
+            light: &light,
+            background,
+        },
         (width, height),
+        ui,
     )?;
-    let ui_items = runtime.ui_draw_items_for([width as f32, height as f32]);
-    if !ui_items.is_empty() {
-        if ui_items.iter().any(|item| item.text.is_some()) {
-            let mut painter = GlyphTextPainter::new();
-            composite_ui_onto_capture(&mut frame, &ui_items, Some(&mut painter));
-        } else {
-            composite_ui_onto_capture(&mut frame, &ui_items, None);
-        }
-    }
     Ok(frame)
 }
 

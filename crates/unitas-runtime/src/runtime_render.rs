@@ -14,7 +14,6 @@ use unitas_asset::scene::{
 use unitas_asset::texture::import::TextureImportSettings;
 use unitas_core::{EntityId, IDENTITY_ROTATION, SceneGraph, Transform, rotate_vector};
 use unitas_render::image::{Image, Rgba8};
-use unitas_render::ui_pass::{GlyphTextPainter, UiTarget, composite_ui};
 use unitas_render::{
     Camera, DirectionalLight, Light2D, Light2DKind, MAX_LIGHTS_2D, Mat4, Mesh, MeshAttributes,
     Renderer, Vec3, cube,
@@ -25,7 +24,6 @@ use unitas_render::{
 use super::runtime_tilemap::RenderTilemap;
 use super::{LoadedScene, Runtime};
 use crate::animation::is_sprite_renderer_sprite_binding;
-use crate::canvas::UiDrawItem;
 use crate::error::RenderError;
 use crate::presenter::{GpuCameraBinding, PresentationStats, scene_gpu_meshes};
 
@@ -1864,42 +1862,6 @@ impl Runtime {
         presenter.bind_scene(self);
         crate::capture::capture_offscreen(&mut presenter, self, width, height)
             .map_err(|error| RenderError::DeviceFailed(error.to_string()))
-    }
-
-    pub(crate) fn composite_canvas_image(&self, image: Image, width: u32, height: u32) -> Image {
-        let items = self.ui_draw_items_for([width as f32, height as f32]);
-        if items.is_empty() {
-            return image;
-        }
-        let mut rgba = image.to_rgba8();
-        self.composite_canvas_into(&mut rgba, &items);
-        Image::from_rgba8(rgba)
-    }
-
-    pub(crate) fn composite_canvas_rgba(&self, mut rgba: Rgba8, width: u32, height: u32) -> Rgba8 {
-        let items = self.ui_draw_items_for([width as f32, height as f32]);
-        if items.is_empty() {
-            return rgba;
-        }
-        self.composite_canvas_into(&mut rgba, &items);
-        rgba
-    }
-
-    pub(crate) fn composite_canvas_into(&self, rgba: &mut Rgba8, items: &[UiDrawItem]) {
-        let mut target = UiTarget {
-            image: rgba,
-            ids: None,
-        };
-        if items.iter().any(|item| item.text.is_some()) {
-            let mut painter = self
-                .ui_painter
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let painter = painter.get_or_insert_with(GlyphTextPainter::new);
-            composite_ui(&mut target, items, 1, Some(painter));
-        } else {
-            composite_ui(&mut target, items, 1, None);
-        }
     }
 
     pub(crate) fn gpu_renderer(&mut self) -> Result<Arc<Renderer>, RenderError> {

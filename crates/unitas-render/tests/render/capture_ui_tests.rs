@@ -11,6 +11,7 @@ use unitas_render::gpu::{
 use unitas_render::math::{Mat4, Vec3};
 use unitas_render::mesh::{cube, Mesh};
 use unitas_render::model::DirectionalLight;
+use unitas_render::CanvasUiItem;
 use unitas_render::Rgba8;
 
 const SIZE: (u32, u32) = (96, 96);
@@ -78,6 +79,7 @@ fn text_item(rect: [f32; 4], clip: Option<[f32; 4]>) -> TextOverlayItem {
         max_width: Some(rect[2]),
         line_spacing: 1.0,
         clip_rect: clip,
+        rich_text: false,
     }
 }
 
@@ -185,18 +187,27 @@ fn capture_ui_pixels(
         scene,
         size: SIZE,
         overlay: &[],
-        canvas_rects: rects,
-        canvas_texts: texts,
+        canvas: &canvas_items(rects, texts),
     };
     renderer.render_frame_to_view(&view, format, &frame)?;
     let pixels = read_view(renderer, &texture, SIZE.0, SIZE.1);
+    let items = canvas_items(rects, texts);
     let frame = renderer.render_offscreen_with_ids_and_ui(
         &capture_instances(instances)[..],
         scene,
         SIZE,
-        CaptureUiOverlay::new(rects, texts, 100),
+        CaptureUiOverlay::new(&items, 100),
     )?;
     Ok((frame, pixels))
+}
+
+fn canvas_items(rects: &[CanvasRect], texts: &[TextOverlayItem]) -> Vec<CanvasUiItem> {
+    rects
+        .iter()
+        .cloned()
+        .map(CanvasUiItem::Rect)
+        .chain(texts.iter().cloned().map(CanvasUiItem::Text))
+        .collect()
 }
 
 fn capture_instances<'a>(
@@ -365,7 +376,7 @@ fn capture_ids_and_scene_objects_agree_across_id_map_and_object_table(
         &capture_instances(&instances)[..],
         scene,
         SIZE,
-        CaptureUiOverlay::new(&rects, &[], 2),
+        CaptureUiOverlay::new(&[CanvasUiItem::Rect(rects[0].clone())], 2),
     )?;
     assert_eq!(id_at(&frame, 60, 60), 2, "ui element owns its pixels");
     let mut present: Vec<u32> = frame.id_map.iter().copied().filter(|id| *id != 0).collect();
@@ -409,4 +420,62 @@ fn capture_frame_to_view_matches_offscreen_capture_colors() -> Result<(), Box<dy
         "window-path frame and GPU capture must agree within 1/255, got {max_diff}"
     );
     Ok(())
+}
+
+mod interleaved_canvas_order {
+    use super::*;
+
+    fn yellow_ink(image: &Rgba8) -> usize {
+        image
+            .pixels
+            .chunks_exact(4)
+            .filter(|texel| texel[0] > 200 && texel[1] > 150 && texel[2] < 120)
+            .count()
+    }
+
+    #[test]
+    fn capture_keeps_the_canvas_draw_order_of_interleaved_items(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let Ok(renderer) = shared_renderer() else {
+            return Ok(());
+        };
+        let mesh = cube(1.0);
+        let camera = Camera::perspective(60.0, 1.0, 0.1, 100.0);
+        let light = light();
+        let (instances, scene) = scene(&mesh, &camera, &light);
+        let rect = solid_rect([10.0, 10.0, 60.0, 24.0], [1.0, 0.0, 0.0, 1.0], None);
+        let text = text_item([12.0, 12.0, 60.0, 20.0], None);
+
+        let text_first = vec![
+            CanvasUiItem::Text(text.clone()),
+            CanvasUiItem::Rect(rect.clone()),
+        ];
+        let frame = renderer.render_offscreen_with_ids_and_ui(
+            &capture_instances(&instances)[..],
+            scene,
+            SIZE,
+            CaptureUiOverlay::new(&text_first, 100),
+        )?;
+        assert_eq!(
+            yellow_ink(&frame.image),
+            0,
+            "a rectangle drawn after the text must cover the glyph ink"
+        );
+
+        let rect_first = vec![
+            CanvasUiItem::Rect(rect.clone()),
+            CanvasUiItem::Text(text.clone()),
+        ];
+        let frame = renderer.render_offscreen_with_ids_and_ui(
+            &capture_instances(&instances)[..],
+            scene,
+            SIZE,
+            CaptureUiOverlay::new(&rect_first, 100),
+        )?;
+        assert!(
+            yellow_ink(&frame.image) > 0,
+            "text drawn after the rectangle must stay visible"
+        );
+        Ok(())
+    }
 }

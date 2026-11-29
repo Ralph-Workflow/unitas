@@ -42,7 +42,6 @@ use unitas_physics::{
     MoveResult, QueryHit, SolverType, TriggerEvent,
 };
 use unitas_render::Renderer;
-use unitas_render::ui_pass::GlyphTextPainter;
 
 use crate::presenter::{EffectiveRenderPipeline, effective_render_pipeline};
 
@@ -434,7 +433,6 @@ pub struct Runtime {
     pub(crate) input: InputState,
     pub(crate) render: RenderWorld,
     pub(crate) ui_screen_size: Option<[f32; 2]>,
-    pub(crate) ui_painter: Mutex<Option<GlyphTextPainter>>,
     pub(crate) gpu_renderer: Option<Arc<Renderer>>,
     pub(crate) pending_ui_clicks: Vec<u64>,
     pub(crate) ui_pressed_button: Option<EntityId>,
@@ -499,7 +497,6 @@ impl Runtime {
             input: InputState::with_default_axes(),
             render: RenderWorld::default(),
             ui_screen_size: None,
-            ui_painter: Mutex::new(None),
             gpu_renderer: None,
             pending_ui_clicks: Vec::new(),
             ui_pressed_button: None,

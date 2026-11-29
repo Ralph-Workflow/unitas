@@ -489,6 +489,7 @@ fn run_windowed_loop(
         max_frames: options.max_frames,
         fixed_frame_delta_seconds: Some(1.0 / 60.0),
         exit_on_escape: true,
+        pause_audio_on_focus_loss: true,
     };
     let mut presenter =
         GpuFramePresenter::from_new_renderer().map_err(|err| ("render-init", err.to_string()))?;

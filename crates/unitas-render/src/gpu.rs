@@ -169,6 +169,8 @@ pub struct TextOverlayItem {
     pub max_width: Option<f32>,
     pub line_spacing: f32,
     pub clip_rect: Option<[f32; 4]>,
+    /// Whether the text carries rich markup (`<b>`, `<i>`, `<color=#RRGGBB>`).
+    pub rich_text: bool,
 }
 
 impl Default for TextOverlayItem {
@@ -186,6 +188,7 @@ impl Default for TextOverlayItem {
             max_width: None,
             line_spacing: 1.0,
             clip_rect: None,
+            rich_text: false,
         }
     }
 }
@@ -209,6 +212,13 @@ impl Default for CanvasRect {
             clip_rect: None,
         }
     }
+}
+
+/// A canvas primitive kept in its original draw order.
+#[derive(Debug, Clone)]
+pub enum CanvasUiItem {
+    Rect(CanvasRect),
+    Text(TextOverlayItem),
 }
 
 impl<'a, 'b> From<&'a MeshInstance<'b>> for GpuInstance<'b>
@@ -433,8 +443,7 @@ struct FramePasses<'a> {
     prepared_sprites: &'a [PreparedSprite],
     view: Mat4,
     overlay: &'a [TextOverlayItem],
-    canvas_rects: &'a [CanvasRect],
-    canvas_texts: &'a [TextOverlayItem],
+    canvas: &'a [CanvasUiItem],
     post_enabled: bool,
 }
 
@@ -775,7 +784,6 @@ impl Renderer {
             (width, height),
             &[],
             &[],
-            &[],
         )
         .map(Image::from_rgba8)
     }
@@ -816,7 +824,7 @@ impl Renderer {
         size: (u32, u32),
         overlay: &[TextOverlayItem],
     ) -> Result<Rgba8, RenderError> {
-        self.render_offscreen_items(plain_draw_items(instances), scene, size, overlay, &[], &[])
+        self.render_offscreen_items(plain_draw_items(instances), scene, size, overlay, &[])
     }
 
     pub fn render_offscreen_frame_rgba(
@@ -825,17 +833,9 @@ impl Renderer {
         scene: RenderScene<'_>,
         size: (u32, u32),
         overlay: &[TextOverlayItem],
-        canvas_rects: &[CanvasRect],
-        canvas_texts: &[TextOverlayItem],
+        canvas: &[CanvasUiItem],
     ) -> Result<Rgba8, RenderError> {
-        self.render_offscreen_items(
-            plain_draw_items(instances),
-            scene,
-            size,
-            overlay,
-            canvas_rects,
-            canvas_texts,
-        )
+        self.render_offscreen_items(plain_draw_items(instances), scene, size, overlay, canvas)
     }
 
     pub fn render_offscreen_materials_frame_rgba(
@@ -844,17 +844,9 @@ impl Renderer {
         scene: RenderScene<'_>,
         size: (u32, u32),
         overlay: &[TextOverlayItem],
-        canvas_rects: &[CanvasRect],
-        canvas_texts: &[TextOverlayItem],
+        canvas: &[CanvasUiItem],
     ) -> Result<Rgba8, RenderError> {
-        self.render_offscreen_items(
-            material_draw_items(instances),
-            scene,
-            size,
-            overlay,
-            canvas_rects,
-            canvas_texts,
-        )
+        self.render_offscreen_items(material_draw_items(instances), scene, size, overlay, canvas)
     }
 
     pub fn render_offscreen_materials(
@@ -872,14 +864,8 @@ impl Renderer {
             light,
             background,
         };
-        let rgba = self.render_offscreen_items(
-            material_draw_items(instances),
-            scene,
-            size,
-            &[],
-            &[],
-            &[],
-        )?;
+        let rgba =
+            self.render_offscreen_items(material_draw_items(instances), scene, size, &[], &[])?;
         Ok(Image::from_rgba8(rgba))
     }
 
@@ -902,14 +888,7 @@ impl Renderer {
         size: (u32, u32),
         overlay: &[TextOverlayItem],
     ) -> Result<Rgba8, RenderError> {
-        self.render_offscreen_items(
-            material_draw_items(instances),
-            scene,
-            size,
-            overlay,
-            &[],
-            &[],
-        )
+        self.render_offscreen_items(material_draw_items(instances), scene, size, overlay, &[])
     }
 
     fn create_offscreen_target(
@@ -1058,20 +1037,12 @@ impl Renderer {
                 }
                 RenderPassKind::UiOverlay => {
                     if !passes.post_enabled {
-                        self.draw_ui_rects(
+                        self.draw_canvas_items(
                             encoder,
                             &target.color_view,
                             OFFSCREEN_FORMAT,
                             target.size,
-                            passes.canvas_rects,
-                        );
-                        self.draw_text_overlay(
-                            encoder,
-                            &target.color_view,
-                            OFFSCREEN_FORMAT,
-                            target.size,
-                            1.0,
-                            passes.canvas_texts,
+                            passes.canvas,
                         );
                         self.draw_text_overlay(
                             encoder,
@@ -1093,8 +1064,7 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
         graph: &RenderGraph,
         target: &OffscreenTarget,
-        canvas_rects: &[CanvasRect],
-        canvas_texts: &[TextOverlayItem],
+        canvas: &[CanvasUiItem],
         overlay: &[TextOverlayItem],
     ) -> Result<(), RenderError> {
         self.encode_post_chain(
@@ -1104,20 +1074,12 @@ impl Renderer {
             OFFSCREEN_FORMAT,
             target.size,
         )?;
-        self.draw_ui_rects(
+        self.draw_canvas_items(
             encoder,
             &target.color_view,
             OFFSCREEN_FORMAT,
             target.size,
-            canvas_rects,
-        );
-        self.draw_text_overlay(
-            encoder,
-            &target.color_view,
-            OFFSCREEN_FORMAT,
-            target.size,
-            1.0,
-            canvas_texts,
+            canvas,
         );
         self.draw_text_overlay(
             encoder,
@@ -1170,14 +1132,40 @@ impl Renderer {
         Ok(rgba_from_readback(&data, width, height, bytes_per_row))
     }
 
+    fn draw_canvas_items(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+        size: (u32, u32),
+        canvas: &[CanvasUiItem],
+    ) {
+        for item in canvas {
+            match item {
+                CanvasUiItem::Rect(rect) => {
+                    self.draw_ui_rects(encoder, view, format, size, std::slice::from_ref(rect));
+                }
+                CanvasUiItem::Text(text) => {
+                    self.draw_text_overlay(
+                        encoder,
+                        view,
+                        format,
+                        size,
+                        1.0,
+                        std::slice::from_ref(text),
+                    );
+                }
+            }
+        }
+    }
+
     fn render_offscreen_items(
         &self,
         items: Vec<DrawItem<'_>>,
         scene: RenderScene<'_>,
         size: (u32, u32),
         overlay: &[TextOverlayItem],
-        canvas_rects: &[CanvasRect],
-        canvas_texts: &[TextOverlayItem],
+        canvas: &[CanvasUiItem],
     ) -> Result<Rgba8, RenderError> {
         let (width, height) = size;
         if width == 0 || height == 0 {
@@ -1186,7 +1174,7 @@ impl Renderer {
         let shadows_enabled = self.prepare_shadow_map(width.max(height));
         let sprites = self.sprites();
         let post_enabled = self.post_settings().enabled;
-        let has_ui = !overlay.is_empty() || !canvas_rects.is_empty() || !canvas_texts.is_empty();
+        let has_ui = !overlay.is_empty() || !canvas.is_empty();
         let graph = RenderGraph::offscreen(has_ui, shadows_enabled)
             .with_sprites(!sprites.is_empty())
             .with_post(if post_enabled {
@@ -1209,20 +1197,12 @@ impl Renderer {
             prepared_sprites: &prepared_sprites,
             view: scene.view,
             overlay,
-            canvas_rects,
-            canvas_texts,
+            canvas,
             post_enabled,
         };
         self.encode_offscreen_passes(&mut encoder, &target, &passes);
         if post_enabled {
-            self.encode_offscreen_post(
-                &mut encoder,
-                &graph,
-                &target,
-                canvas_rects,
-                canvas_texts,
-                overlay,
-            )?;
+            self.encode_offscreen_post(&mut encoder, &graph, &target, canvas, overlay)?;
         }
         self.read_offscreen_frame(encoder, &target, width, height)
     }

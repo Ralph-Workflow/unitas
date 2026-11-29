@@ -19,14 +19,15 @@ use unitas_asset::urp_pipeline::{PipelineAssetKind, UrpPipelineAsset};
 use unitas_audio::output::DeviceOutput;
 use unitas_core::{EntityId, Transform, rotate_vector};
 use unitas_render::{
-    BlendMode, Camera, CanvasRect, DEFAULT_MATERIAL, DirectionalLight, GpuMaterialInstance, Image,
-    Light2D, Mat4, Material, Mesh, MeshAttributes, PostSettings, RenderError, RenderScene,
-    Renderer, ShadowSettings, SurfaceFrame, TextOverlayItem, Vec3, gpu::GpuLight, look_at,
+    BlendMode, Camera, DEFAULT_MATERIAL, DirectionalLight, GpuMaterialInstance, Image, Light2D,
+    Mat4, Material, Mesh, MeshAttributes, PostSettings, RenderError, RenderScene, Renderer,
+    ShadowSettings, SurfaceFrame, TextOverlayItem, Vec3, gpu::GpuLight, look_at,
 };
 #[cfg(feature = "device")]
 use winit::window::Window;
 
 use crate::Runtime;
+use crate::canvas_gpu::canvas_ui_items;
 #[cfg(feature = "device")]
 use crate::input::InputState;
 use crate::runtime::{RenderCameraParams, RenderLight, RenderMaterial};
@@ -1269,13 +1270,15 @@ impl<'a> GpuFramePresenter<'a> {
             light: &self.light,
             background,
         };
-        let image = self.renderer.render_offscreen_materials_with_overlay(
+        let canvas = canvas_ui_items(runtime, width, height);
+        let rgba = self.renderer.render_offscreen_materials_frame_rgba(
             &instances,
             scene,
             (width, height),
             &self.overlay,
+            &canvas,
         )?;
-        Ok(runtime.composite_canvas_image(image, width, height))
+        Ok(Image::from_rgba8(rgba))
     }
 
     #[cfg(feature = "device")]
@@ -1356,55 +1359,6 @@ impl<'a> GpuFramePresenter<'a> {
         Ok(())
     }
 
-    fn canvas_elements(
-        &self,
-        runtime: &Runtime,
-        width: u32,
-        height: u32,
-    ) -> (Vec<CanvasRect>, Vec<TextOverlayItem>) {
-        let mut rects = Vec::new();
-        let mut texts = Vec::new();
-        for item in runtime.ui_draw_items_for([width as f32, height as f32]) {
-            match item.text {
-                Some(text) => {
-                    let wrap = item.text_layout.horizontal_overflow
-                        == crate::canvas::HorizontalWrapMode::Wrap;
-                    texts.push(TextOverlayItem {
-                        text: text.text,
-                        x: text.x,
-                        y: text.y,
-                        size_px: text.size_px,
-                        color: text.color,
-                        rect: item.rect_px,
-                        horizontal_align: item.text_layout.alignment.horizontal(),
-                        vertical_align: item.text_layout.alignment.vertical(),
-                        wrap,
-                        max_width: wrap.then_some(item.rect_px[2]),
-                        line_spacing: item.text_layout.line_spacing,
-                        clip_rect: item.text_clip_rect,
-                    });
-                }
-                None => {
-                    let (sprite, uv_rect) = match item.sprite.as_ref() {
-                        Some(sprite_ref) => (
-                            unitas_render::ui_pass::ui_sprite_image(&sprite_ref.texture_guid),
-                            sprite_ref.uv_rect,
-                        ),
-                        None => (None, [0.0, 0.0, 1.0, 1.0]),
-                    };
-                    rects.push(CanvasRect {
-                        rect: item.rect_px,
-                        color: item.color,
-                        sprite,
-                        uv_rect,
-                        clip_rect: item.text_clip_rect,
-                    });
-                }
-            }
-        }
-        (rects, texts)
-    }
-
     pub fn present_window_frame(&mut self, runtime: &Runtime, frame: &FrameInfo) {
         let width = frame.width.max(1);
         let height = frame.height.max(1);
@@ -1429,7 +1383,7 @@ impl<'a> GpuFramePresenter<'a> {
         } else {
             self.ambient
         };
-        let (canvas_rects, canvas_texts) = self.canvas_elements(runtime, width, height);
+        let canvas = canvas_ui_items(runtime, width, height);
         self.renderer.set_scene_lighting(&self.lights, ambient);
         self.renderer.set_lights_2d(&self.lights_2d);
         let scene = RenderScene {
@@ -1443,8 +1397,7 @@ impl<'a> GpuFramePresenter<'a> {
             scene,
             size: (width, height),
             overlay: &overlay_items,
-            canvas_rects: &canvas_rects,
-            canvas_texts: &canvas_texts,
+            canvas: &canvas,
         };
         let Some(render) = self.surface_render.as_mut() else {
             self.last_error = Some(WindowError::Render(String::from(
@@ -1480,7 +1433,8 @@ impl<'a> GpuFramePresenter<'a> {
             collect_gpu_material_instances_from(&self.meshes, &self.state.models, runtime);
         self.renderer.set_scene_lighting(&self.lights, ambient);
         self.renderer.set_lights_2d(&self.lights_2d);
-        match self.renderer.render_offscreen_materials_rgba_with_overlay(
+        let canvas = canvas_ui_items(runtime, width, height);
+        match self.renderer.render_offscreen_materials_frame_rgba(
             &instances,
             RenderScene {
                 camera: &camera,
@@ -1490,11 +1444,10 @@ impl<'a> GpuFramePresenter<'a> {
             },
             (width, height),
             &[],
+            &canvas,
         ) {
             Ok(rgba) => {
-                self.last_captured_frame = Some(Image::from_rgba8(
-                    runtime.composite_canvas_rgba(rgba, width, height),
-                ));
+                self.last_captured_frame = Some(Image::from_rgba8(rgba));
                 true
             }
             Err(error) => {
@@ -1633,7 +1586,7 @@ mod tests {
     use std::path::Path;
     use std::sync::{Arc, Mutex};
     use unitas_asset::project_settings::{QualityLevel, QualitySettings};
-    use unitas_render::{Renderer, ShadowSettings};
+    use unitas_render::{CanvasUiItem, Renderer, ShadowSettings};
 
     use super::{
         DESKTOP_QUALITY_TARGET_GROUP, EffectiveRenderPipeline, FrameInfo, GpuFramePresenter,
@@ -1641,6 +1594,7 @@ mod tests {
         shadow_settings_for_quality, shadow_settings_for_runtime, with_display_settings,
     };
     use crate::Runtime;
+    use crate::canvas_gpu::canvas_ui_items;
 
     fn sample_quality_level(
         name: &str,
@@ -1748,15 +1702,15 @@ mod tests {
         let sink = Arc::clone(&captured);
         presenter.surface_render = Some(Box::new(move |_renderer, frame| {
             let mut guard = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            let texts = frame
-                .canvas_texts
-                .iter()
-                .map(|item| item.text.clone())
-                .collect();
-            *guard = Some(PresentedCanvas {
-                texts,
-                rects: frame.canvas_rects.len(),
-            });
+            let mut texts = Vec::new();
+            let mut rects = 0;
+            for item in frame.canvas {
+                match item {
+                    CanvasUiItem::Text(text) => texts.push(text.text.clone()),
+                    CanvasUiItem::Rect(_) => rects += 1,
+                }
+            }
+            *guard = Some(PresentedCanvas { texts, rects });
             Ok(())
         }));
         captured
@@ -2163,12 +2117,12 @@ mod tests {
     }
 
     #[test]
-    fn canvas_elements_maps_sprites_alignment_wrap_and_clip_rect_one_to_one() {
+    fn canvas_ui_items_map_sprites_alignment_wrap_and_clip_rect_one_to_one() {
         use std::fs;
         use unitas_render::glyphs::{HorizontalAlign, VerticalAlign};
 
         let dir = std::env::temp_dir().join(format!(
-            "unitas_presenter_canvas_elements_{}",
+            "unitas_presenter_canvas_ui_items_{}",
             std::process::id()
         ));
         let sprite_guid = "22222222222222222222222222222222";
@@ -2193,19 +2147,42 @@ mod tests {
                 line_spacing: 1.5,
             },
         ));
-        let Ok(renderer) = Renderer::new() else {
-            return;
-        };
-        let presenter = GpuFramePresenter::new(Arc::new(renderer));
-        let (rects, texts) = presenter.canvas_elements(&runtime, 800, 600);
+        let draw_items = runtime.ui_draw_items_for([800.0, 600.0]);
+        let items = canvas_ui_items(&runtime, 800, 600);
         let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(
+            items.len(),
+            draw_items.len(),
+            "the canvas items must keep the runtime draw items one to one"
+        );
+        let mut rects = Vec::new();
+        let mut texts = Vec::new();
+        for (item, draw) in items.iter().zip(draw_items.iter()) {
+            match item {
+                CanvasUiItem::Rect(rect) => {
+                    assert!(
+                        draw.text.is_none(),
+                        "the canvas items lost the runtime draw order"
+                    );
+                    rects.push(rect);
+                }
+                CanvasUiItem::Text(text) => {
+                    assert!(
+                        draw.text.is_some(),
+                        "the canvas items lost the runtime draw order"
+                    );
+                    texts.push(text);
+                }
+            }
+        }
 
         assert_eq!(rects.len(), 1);
         assert_eq!(rects[0].rect, [20.0, 20.0, 40.0, 40.0]);
         assert_eq!(rects[0].color, [1.0, 0.5, 0.25, 0.75]);
         assert!(
             rects[0].sprite.is_some(),
-            "canvas_elements dropped the UI sprite texture"
+            "canvas_ui_items dropped the UI sprite texture"
         );
         if let Some(sprite) = &rects[0].sprite {
             assert_eq!(sprite.width, 2);

@@ -379,6 +379,7 @@ fn run_windowed_launch(bundle_dir: &Path, cli: &CliOptions) -> ExitCode {
         capture_last_frame: false,
         start_audio_device: true,
         inject_demo_input: cli.demo_input,
+        pause_audio_on_focus_loss: true,
     };
     run_windowed(bundle_dir, &options)
 }

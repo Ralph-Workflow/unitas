@@ -423,8 +423,7 @@ impl Renderer {
             scene: frame.scene,
             size: frame.size,
             overlay: &[],
-            canvas_rects: &[],
-            canvas_texts: &[],
+            canvas: &[],
         };
         self.render_frame_to_view(&scene_view, POST_SCENE_FORMAT, &scene_frame)?;
         Ok(())
@@ -438,8 +437,7 @@ impl Renderer {
         size: (u32, u32),
         frame: &SurfaceFrame<'_>,
     ) {
-        self.draw_ui_rects(encoder, output_view, format, size, frame.canvas_rects);
-        self.draw_text_overlay(encoder, output_view, format, size, 1.0, frame.canvas_texts);
+        self.draw_canvas_items(encoder, output_view, format, size, frame.canvas);
         self.draw_text_overlay(
             encoder,
             output_view,

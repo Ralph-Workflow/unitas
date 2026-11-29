@@ -23,8 +23,8 @@ pub use gpu::post::{
     BLUR_WEIGHTS, EXPOSURE,
 };
 pub use gpu::{
-    CanvasRect, GpuInstance, GpuMaterialInstance, GpuRenderer, RenderError, RenderScene, Renderer,
-    SurfaceFrame, TextOverlayItem, GPU_CPU_MEAN_ERROR_TOLERANCE,
+    CanvasRect, CanvasUiItem, GpuInstance, GpuMaterialInstance, GpuRenderer, RenderError,
+    RenderScene, Renderer, SurfaceFrame, TextOverlayItem, GPU_CPU_MEAN_ERROR_TOLERANCE,
 };
 pub use image::{Image, Rgba8};
 pub use math::{Mat4, Vec3, Vec4};
@@ -39,6 +39,6 @@ pub use render_graph::{
 pub use shadow::{light_view_projection, next_power_of_two, shadow_map_size, ShadowSettings};
 pub use sprite::{sort_sprites, sprite_quad, Sprite};
 pub use ui_pass::{
-    composite_ui, composite_ui_onto_capture, GlyphTextPainter, SpriteRef, UiCoverage, UiElement,
-    UiTarget, UiText, UiTextPainter,
+    composite_ui, GlyphTextPainter, SpriteRef, UiCoverage, UiElement, UiTarget, UiText,
+    UiTextPainter,
 };

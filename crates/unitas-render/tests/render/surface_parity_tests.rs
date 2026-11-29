@@ -9,7 +9,17 @@ use unitas_render::gpu::{
 use unitas_render::math::{Mat4, Vec3};
 use unitas_render::mesh::{cube, Mesh};
 use unitas_render::model::{DirectionalLight, DEFAULT_MATERIAL};
+use unitas_render::CanvasUiItem;
 use unitas_render::Rgba8;
+
+fn canvas_items(rects: &[CanvasRect], texts: &[TextOverlayItem]) -> Vec<CanvasUiItem> {
+    rects
+        .iter()
+        .cloned()
+        .map(CanvasUiItem::Rect)
+        .chain(texts.iter().cloned().map(CanvasUiItem::Text))
+        .collect()
+}
 
 use crate::render_tests::shared_renderer;
 
@@ -194,8 +204,7 @@ fn the_surface_path_shows_the_same_image_as_the_offscreen_path() {
         scene,
         size: SIZE,
         overlay: &[],
-        canvas_rects: &[],
-        canvas_texts: &[],
+        canvas: &[],
     };
     if renderer
         .render_frame_to_view(&view, format, &frame)
@@ -245,8 +254,7 @@ fn the_surface_path_shows_the_same_image_as_the_blit_path_in_the_surface_format(
         scene,
         size: SIZE,
         overlay: &[],
-        canvas_rects: &[],
-        canvas_texts: &[],
+        canvas: &[],
     };
     if renderer
         .render_frame_to_view(&surface_view, format, &frame)
@@ -276,8 +284,7 @@ fn render_frame_pixels(
         scene,
         size: SIZE,
         overlay: &[],
-        canvas_rects,
-        canvas_texts: &[],
+        canvas: &canvas_items(canvas_rects, &[]),
     };
     if renderer
         .render_frame_to_view(&view, format, &frame)
@@ -371,6 +378,7 @@ fn parity_gpu_texts() -> [TextOverlayItem; 1] {
         max_width: Some(PARITY_TEXT_RECT[2]),
         line_spacing: 1.1,
         clip_rect: Some(PARITY_TEXT_CLIP),
+        rich_text: false,
     }]
 }
 
@@ -388,8 +396,7 @@ fn render_surface_pixels(
         scene,
         size: SIZE,
         overlay: &[],
-        canvas_rects: gpu_rects,
-        canvas_texts: gpu_texts,
+        canvas: &canvas_items(gpu_rects, gpu_texts),
     };
     if renderer
         .render_frame_to_view(&surface_view, format, &frame)
@@ -472,8 +479,7 @@ fn surface_ui_rects_match_offscreen_gpu_canvas_encoding() {
         scene,
         SIZE,
         &[],
-        &gpu_rects,
-        &gpu_texts,
+        &canvas_items(&gpu_rects, &gpu_texts),
     ) else {
         return;
     };

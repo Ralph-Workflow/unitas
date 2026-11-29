@@ -5,6 +5,7 @@ pub mod animation;
 mod animation_ik;
 mod animation_math;
 pub mod canvas;
+mod canvas_gpu;
 pub mod capture;
 pub mod cinemachine;
 pub mod control_tools;
