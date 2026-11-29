@@ -1759,6 +1759,46 @@ mod tests {
     }
 
     #[test]
+    fn an_unchanged_scene_rebuilds_no_sprites_and_reads_no_transform() {
+        let Ok(mut runtime) = Runtime::new() else {
+            return;
+        };
+        let scene_path = Path::new("../../samples/marble-rush/Assets/Scenes/MarbleRush.unity");
+        let Ok(_) = runtime.load_scene(scene_path) else {
+            return;
+        };
+        let Ok(renderer) = Renderer::new() else {
+            return;
+        };
+        let mut presenter = GpuFramePresenter::new(Arc::new(renderer));
+        presenter.bind_scene(&runtime);
+        let info = FrameInfo {
+            frame_index: 1,
+            width: 800,
+            height: 600,
+            delta_seconds: 1.0 / 60.0,
+        };
+        presenter.present_window_frame(&runtime, &info);
+        let first = runtime.presentation_stats();
+        presenter.present_window_frame(
+            &runtime,
+            &FrameInfo {
+                frame_index: 2,
+                ..info
+            },
+        );
+        let second = runtime.presentation_stats();
+        assert_eq!(
+            first.sprite_rebuilds, second.sprite_rebuilds,
+            "an unchanged scene must not rebuild the sprite instances"
+        );
+        assert_eq!(
+            first.transform_queries, second.transform_queries,
+            "an unchanged scene must not read the world transform again"
+        );
+    }
+
+    #[test]
     fn windowed_present_carries_the_canvas_the_capture_path_composes() {
         let Ok(mut runtime) = Runtime::new() else {
             return;
