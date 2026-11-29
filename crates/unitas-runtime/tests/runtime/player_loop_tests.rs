@@ -183,7 +183,7 @@ fn a_player_loop_tree_round_trips_through_the_abi() -> TestResult {
     test_read_player_loop_buffer(handle, &mut default_bytes)?;
 
     // The same tree handed back to the runtime reads as the same tree.
-    let path_address = unitas_runtime_path_buffer(handle, length);
+    let path_address = u64::try_from(unitas_runtime_path_buffer(handle, length))?;
     assert_ne!(path_address, 0);
     test_write_path_buffer(handle, &default_bytes)?;
     assert_eq!(

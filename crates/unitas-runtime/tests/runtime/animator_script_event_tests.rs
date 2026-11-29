@@ -375,7 +375,7 @@ fn transition_emits_exit_then_enter_state_events_in_order() -> Result<(), Box<dy
     let go = b"go";
     let address = write_bytes(handle, go)?;
     assert_eq!(
-        unitas_runtime_animator_set_trigger(handle, entity, address as usize, go.len() as u64),
+        unitas_runtime_animator_set_trigger(handle, entity, address, go.len() as u64),
         0
     );
     tick(handle, 0.4)?;
@@ -443,11 +443,11 @@ fn ik_pass_layer_runs_on_animator_ik_and_script_goal_moves_the_entity() -> Resul
             handle,
             entity,
             0,
-            root_addr as usize,
+            root_addr,
             root.len() as u64,
-            mid_addr as usize,
+            mid_addr,
             mid.len() as u64,
-            tip_addr as usize,
+            tip_addr,
             tip.len() as u64
         ),
         0,

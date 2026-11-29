@@ -104,16 +104,16 @@ fn new_handle() -> Result<u64, Box<dyn Error>> {
     Ok(handle)
 }
 
-fn path_buffer(handle: u64) -> Result<u64, Box<dyn Error>> {
+fn path_buffer(handle: u64) -> Result<usize, Box<dyn Error>> {
     allocate_path_buffer(handle, PATH_BUFFER_SIZE)
 }
 
-fn allocate_path_buffer(handle: u64, size: u64) -> Result<u64, Box<dyn Error>> {
+fn allocate_path_buffer(handle: u64, size: u64) -> Result<usize, Box<dyn Error>> {
     let address = unitas_runtime_path_buffer(handle, size);
     if address == 0 {
         return Err(String::from("path buffer allocation failed").into());
     }
-    Ok(address as u64)
+    Ok(address)
 }
 
 fn write_render_scene(name: &str) -> Result<std::path::PathBuf, Box<dyn Error>> {
@@ -181,16 +181,16 @@ fn cube_mesh_bytes() -> (Vec<u8>, u32, u32, u32) {
     (bytes, position_bytes / 4, normal_bytes / 4, index_bytes / 4)
 }
 
-fn create_cube_mesh(handle: u64, base: u64) -> Result<u64, Box<dyn Error>> {
+fn create_cube_mesh(handle: u64, base: usize) -> Result<u64, Box<dyn Error>> {
     let (bytes, position_count, normal_count, index_count) = cube_mesh_bytes();
     test_write_path_buffer(handle, &bytes)?;
     let mesh = unitas_runtime_render_mesh_create(
         handle,
         base as *const f32,
         position_count,
-        (base + u64::from(position_count * 4)) as *const f32,
+        (base + usize::try_from(position_count * 4)?) as *const f32,
         normal_count,
-        (base + u64::from((position_count + normal_count) * 4)) as *const u32,
+        (base + usize::try_from((position_count + normal_count) * 4)?) as *const u32,
         index_count,
     );
     Ok(mesh)
@@ -205,10 +205,10 @@ fn camera_blob_bytes() -> Vec<u8> {
     bytes
 }
 
-fn write_camera_blob(handle: u64, offset: u64) -> Result<*const f32, Box<dyn Error>> {
+fn write_camera_blob(handle: u64, offset: usize) -> Result<*const f32, Box<dyn Error>> {
     let base = path_buffer(handle)?;
     let bytes = camera_blob_bytes();
-    let mut padded = vec![0u8; usize::try_from(offset)?];
+    let mut padded = vec![0u8; offset];
     padded.extend_from_slice(&bytes);
     test_write_path_buffer(handle, &padded)?;
     Ok((base + offset) as *const f32)
@@ -260,9 +260,9 @@ fn mesh_create_rejects_mismatched_counts() -> Result<(), Box<dyn Error>> {
         handle,
         base as *const f32,
         position_count - 1,
-        (base + u64::from(position_count * 4)) as *const f32,
+        (base + usize::try_from(position_count * 4)?) as *const f32,
         normal_count,
-        (base + u64::from((position_count + normal_count) * 4)) as *const u32,
+        (base + usize::try_from((position_count + normal_count) * 4)?) as *const u32,
         index_count,
     );
     assert_eq!(mesh, 0);

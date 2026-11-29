@@ -1166,29 +1166,29 @@ fn wheel_and_articulation_abi_create_configure_and_report_state() -> Result<(), 
     let wheel_params = [
         100.0, 0.35, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 0.0, -0.35, 0.75,
     ];
-    let wheel_address = unitas_runtime_path_buffer(handle, (wheel_params.len() * 8) as u64);
+    let wheel_address = u64::try_from(unitas_runtime_path_buffer(
+        handle,
+        (wheel_params.len() * 8) as u64,
+    ))?;
     if wheel_address == 0 {
         return Err(String::from("path buffer allocation failed").into());
     }
     test_write_path_buffer(handle, &f64_bytes(&wheel_params))?;
-    assert_eq!(
-        unitas_runtime_wheel_create(handle, 42, wheel_address as u64),
-        0
-    );
+    assert_eq!(unitas_runtime_wheel_create(handle, 42, wheel_address), 0);
 
     let wheel_config = [120.0, 0.0, 15.0];
-    let config_address = unitas_runtime_path_buffer(handle, (wheel_config.len() * 8) as u64);
+    let config_address = u64::try_from(unitas_runtime_path_buffer(
+        handle,
+        (wheel_config.len() * 8) as u64,
+    ))?;
     test_write_path_buffer(handle, &f64_bytes(&wheel_config))?;
     assert_eq!(
-        unitas_runtime_wheel_configure(handle, 42, config_address as u64),
+        unitas_runtime_wheel_configure(handle, 42, config_address),
         0
     );
 
-    let state_address = unitas_runtime_path_buffer(handle, 32);
-    assert_eq!(
-        unitas_runtime_wheel_state(handle, 42, state_address as u64),
-        0
-    );
+    let state_address = u64::try_from(unitas_runtime_path_buffer(handle, 32))?;
+    assert_eq!(unitas_runtime_wheel_state(handle, 42, state_address), 0);
     let mut state_bytes = [0u8; 32];
     test_read_path_buffer(handle, &mut state_bytes)?;
     let wheel_state = [
@@ -1206,26 +1206,30 @@ fn wheel_and_articulation_abi_create_configure_and_report_state() -> Result<(), 
     let articulation_params = [
         7.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -1.5, 1.5, 0.5, 100.0, 20.0,
     ];
-    let articulation_address =
-        unitas_runtime_path_buffer(handle, (articulation_params.len() * 8) as u64);
+    let articulation_address = u64::try_from(unitas_runtime_path_buffer(
+        handle,
+        (articulation_params.len() * 8) as u64,
+    ))?;
     test_write_path_buffer(handle, &f64_bytes(&articulation_params))?;
     assert_eq!(
-        unitas_runtime_articulation_create(handle, 43, articulation_address as u64),
+        unitas_runtime_articulation_create(handle, 43, articulation_address),
         0
     );
 
     let articulation_config = [0.4, 120.0, 30.0, -1.0, 1.0];
-    let articulation_config_address =
-        unitas_runtime_path_buffer(handle, (articulation_config.len() * 8) as u64);
+    let articulation_config_address = u64::try_from(unitas_runtime_path_buffer(
+        handle,
+        (articulation_config.len() * 8) as u64,
+    ))?;
     test_write_path_buffer(handle, &f64_bytes(&articulation_config))?;
     assert_eq!(
-        unitas_runtime_articulation_configure(handle, 43, articulation_config_address as u64),
+        unitas_runtime_articulation_configure(handle, 43, articulation_config_address),
         0
     );
 
-    let articulation_state_address = unitas_runtime_path_buffer(handle, 24);
+    let articulation_state_address = u64::try_from(unitas_runtime_path_buffer(handle, 24))?;
     assert_eq!(
-        unitas_runtime_articulation_state(handle, 43, articulation_state_address as u64),
+        unitas_runtime_articulation_state(handle, 43, articulation_state_address),
         0
     );
     let mut articulation_bytes = [0u8; 24];

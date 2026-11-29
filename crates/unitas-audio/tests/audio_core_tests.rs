@@ -137,3 +137,66 @@ fn mixing_into_a_caller_buffer_matches_the_allocating_mix() {
 
     assert_eq!(buffer, expected);
 }
+
+fn tone_energy(samples: &[f32], sample_rate: u32, frequency_hz: f32) -> f32 {
+    if samples.is_empty() || sample_rate == 0 {
+        return 0.0;
+    }
+    let omega = 2.0 * std::f32::consts::PI * frequency_hz / sample_rate as f32;
+    let coefficient = 2.0 * omega.cos();
+    let mut s1 = 0.0f32;
+    let mut s2 = 0.0f32;
+    for sample in samples {
+        let next = sample + coefficient * s1 - s2;
+        s2 = s1;
+        s1 = next;
+    }
+    let power = s2 * s2 + s1 * s1 - coefficient * s1 * s2;
+    power.max(0.0).sqrt() / samples.len() as f32
+}
+
+fn strongest_tone(samples: &[f32], sample_rate: u32, range: std::ops::Range<u32>) -> (u32, f32) {
+    let mut best = (range.start, 0.0f32);
+    for frequency in range {
+        let energy = tone_energy(samples, sample_rate, frequency as f32);
+        if energy > best.1 {
+            best = (frequency, energy);
+        }
+    }
+    best
+}
+
+#[test]
+fn diagnostic_chime_tone_after_the_device_rate_arrives() -> Result<(), AudioError> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../samples/marble-rush/Assets/Audio/CollectChime.wav");
+    let bytes = std::fs::read(&path).map_err(|err| AudioError::Io(err.to_string()))?;
+    let clip = AudioClip::parse_wav(&bytes)?;
+    eprintln!("clip rate {} frames {}", clip.sample_rate, clip.frame_count());
+
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(clip);
+    let entity = EntityId::new(4242);
+    world.ensure_source(entity);
+    world.set_source_clip(entity, Some(clip_id));
+    world.set_device_sample_rate(48_000);
+    let stored = world.clip(clip_id).expect("clip");
+    eprintln!(
+        "stored clip rate {} frames {}",
+        stored.sample_rate,
+        stored.frame_count()
+    );
+    world.play(entity, true);
+    let mut mixed = Vec::new();
+    for _ in 0..30 {
+        world.tick(1.0 / 60.0, 1.0);
+        let chunk = world.mix(800);
+        mixed.extend(chunk.chunks(2).map(|pair| (pair[0] + pair[1]) * 0.5));
+    }
+    let window = &mixed[..2400.min(mixed.len())];
+    let (frequency, energy) = strongest_tone(window, 48_000, 60..3000);
+    eprintln!("ticked: strongest tone {frequency} Hz energy {energy:.5}");
+    let (nf, ne) = strongest_tone(window, 48_000, 60..3000);
+    eprintln!("second pass {nf} {ne:.5}");
+    Ok(())
+}

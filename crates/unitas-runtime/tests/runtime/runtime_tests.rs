@@ -1705,10 +1705,10 @@ fn runtime_abi_audio_exports_round_trip() -> Result<(), Box<dyn Error>> {
         0
     );
 
-    assert_abi_audio_source_config(handle, buf_addr as u64)?;
-    let loaded_clip = load_abi_audio_clip(handle, buf_addr as u64, &wav_path, &temp_dir)?;
+    assert_abi_audio_source_config(handle, u64::try_from(buf_addr)?)?;
+    let loaded_clip = load_abi_audio_clip(handle, u64::try_from(buf_addr)?, &wav_path, &temp_dir)?;
     let dyn_entity = create_abi_audio_dynamic_source(handle, loaded_clip)?;
-    assert_abi_audio_playback_states(handle, dyn_entity, buf_addr as u64)?;
+    assert_abi_audio_playback_states(handle, dyn_entity, u64::try_from(buf_addr)?)?;
 
     assert_eq!(unitas_runtime_destroy(handle), 0);
     Ok(())

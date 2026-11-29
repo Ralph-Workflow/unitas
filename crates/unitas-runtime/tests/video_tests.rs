@@ -261,7 +261,12 @@ fn configure_and_load_abi_video(handle: u64, player: u64, video_path: &Path) -> 
         0
     );
     assert_eq!(
-        unitas_runtime_video_load_clip(handle, player, buf_ptr as u64, path_bytes.len() as u64),
+        unitas_runtime_video_load_clip(
+            handle,
+            player,
+            u64::try_from(buf_ptr)?,
+            path_bytes.len() as u64
+        ),
         0
     );
     assert_eq!(unitas_runtime_video_prepare(handle, player), 0);
@@ -311,7 +316,7 @@ fn abi_video_roundtrip_controls_playback_events_and_frame_buffer() -> TestResult
     assert_eq!(unitas_runtime_video_pause(handle, player), 0);
     let state_ptr = unitas_runtime_path_buffer(handle, VIDEO_STATE_BLOB_BYTES as u64);
     assert_eq!(
-        unitas_runtime_video_get_state(handle, player, state_ptr as u64),
+        unitas_runtime_video_get_state(handle, player, u64::try_from(state_ptr)?),
         0
     );
     assert_eq!(unitas_runtime_video_stop(handle, player), 0);
@@ -482,7 +487,7 @@ fn read_state_blob(
     let state_ptr = unitas_runtime_path_buffer(handle, VIDEO_STATE_BLOB_BYTES as u64);
     assert_ne!(state_ptr, 0);
     assert_eq!(
-        unitas_runtime_video_get_state(handle, player, state_ptr as u64),
+        unitas_runtime_video_get_state(handle, player, u64::try_from(state_ptr)?),
         0
     );
     let mut blob = [0u8; VIDEO_STATE_BLOB_BYTES];

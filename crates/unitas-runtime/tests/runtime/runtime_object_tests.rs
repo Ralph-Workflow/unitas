@@ -132,7 +132,7 @@ fn obj_callbacks() -> Callbacks {
     }
 }
 
-fn write_text_to_path_buffer(handle: u64, text: &str) -> Result<(u64, u64), Box<dyn Error>> {
+fn write_text_to_path_buffer(handle: u64, text: &str) -> Result<(usize, u64), Box<dyn Error>> {
     let bytes = text.as_bytes();
     let capacity = bytes.len().max(64) as u64;
     let addr = unitas_runtime_path_buffer(handle, capacity);
@@ -140,7 +140,7 @@ fn write_text_to_path_buffer(handle: u64, text: &str) -> Result<(u64, u64), Box<
         return Err(String::from("failed to allocate path buffer").into());
     }
     test_write_path_buffer(handle, bytes)?;
-    Ok((addr as u64, bytes.len() as u64))
+    Ok((addr, bytes.len() as u64))
 }
 
 #[test]
@@ -326,7 +326,7 @@ fn runtime_object_abi_exports_round_trip_and_validate_arguments() -> Result<(), 
     clear_obj_events();
 
     let (name_addr, name_len) = write_text_to_path_buffer(handle, "AbiSpawnedPickup")?;
-    let entity = unitas_runtime_object_create(handle, name_addr, name_len);
+    let entity = unitas_runtime_object_create(handle, u64::try_from(name_addr)?, name_len);
     assert_ne!(entity, 0);
 
     REENTRANT_HANDLE.with(|cell| *cell.borrow_mut() = handle);

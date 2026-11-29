@@ -27,48 +27,32 @@ PLAYER_BINARY = REPO_ROOT / "target" / "debug" / "unitas-player"
 WEB_MODULE_PACKAGE = "unitas-web-module"
 BUILD_PACKAGE = "unitas-build"
 WEB_TARGET = "wasm32-unknown-emscripten"
-EMSDK_TOOLS = (
-    Path.home()
-    / ".dotnet"
-    / "packs"
-    / "Microsoft.NET.Runtime.Emscripten.3.1.34.Sdk.osx-arm64"
-    / "8.0.34"
-    / "tools"
-)
-EMSDK_NODE_TOOLS = (
-    Path.home()
-    / ".dotnet"
-    / "packs"
-    / "Microsoft.NET.Runtime.Emscripten.3.1.34.Node.osx-arm64"
-    / "8.0.34"
-    / "tools"
-    / "bin"
-)
-EMSDK_PYTHON_TOOLS = (
-    Path.home()
-    / ".dotnet"
-    / "packs"
-    / "Microsoft.NET.Runtime.Emscripten.3.1.34.Python.osx-arm64"
-    / "8.0.34"
-    / "tools"
-    / "bin"
+EMSDK_PACKS = Path.home() / ".dotnet" / "packs"
+EMSDK_SDK_PACK = "Microsoft.NET.Runtime.Emscripten.3.1.34.Sdk.osx-arm64/8.0.34"
+EMSDK_NODE_PACK = "Microsoft.NET.Runtime.Emscripten.3.1.34.Node.osx-arm64/8.0.34"
+EMSDK_PYTHON_PACK = "Microsoft.NET.Runtime.Emscripten.3.1.34.Python.osx-arm64/8.0.34"
+EMSDK_TOOLS = EMSDK_PACKS / EMSDK_SDK_PACK / "tools"
+EMSDK_NODE_TOOLS = EMSDK_PACKS / EMSDK_NODE_PACK / "tools" / "bin"
+EMSDK_PYTHON_TOOLS = EMSDK_PACKS / EMSDK_PYTHON_PACK / "tools" / "bin"
+EMSDK_PATH = ":".join(
+    [
+        str(EMSDK_TOOLS / "emscripten"),
+        str(EMSDK_TOOLS / "bin"),
+        str(EMSDK_NODE_TOOLS),
+        str(EMSDK_PYTHON_TOOLS),
+    ]
 )
 EMSCRIPTEN_ENV = {
     **os.environ,
-    "PATH": (
-        f"{EMSDK_TOOLS / 'emscripten'}:{EMSDK_TOOLS / 'bin'}:{EMSDK_NODE_TOOLS}:"
-        f"{EMSDK_PYTHON_TOOLS}:" + os.environ.get("PATH", "")
-    ),
+    "PATH": EMSDK_PATH + ":" + os.environ.get("PATH", ""),
     "EM_CACHE": str(Path.home() / ".emscripten-cache-unitas"),
     "EMSDK_NODE": str(EMSDK_NODE_TOOLS / "node"),
     "EM_CONFIG": str(REPO_ROOT / "tools" / "unitas_emscripten_config.py"),
     "PYTHON": str(EMSDK_PYTHON_TOOLS / "python3"),
     "EMSDK_PYTHON": str(EMSDK_PYTHON_TOOLS / "python3"),
     "CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_LINKER": "emcc",
-    "RUSTFLAGS": (
-        "-C panic=abort -C link-arg=--no-entry "
-        "-C link-arg=-sERROR_ON_UNDEFINED_SYMBOLS=0 -C link-arg=-sWASM_BIGINT"
-    ),
+    "RUSTFLAGS": "-C panic=abort -C link-arg=--no-entry "
+    "-C link-arg=-sERROR_ON_UNDEFINED_SYMBOLS=0 -C link-arg=-sWASM_BIGINT",
 }
 PLAYER_PACKAGE_FLAG = "--package-web"
 WEB_INDEX_HTML = "index.html"

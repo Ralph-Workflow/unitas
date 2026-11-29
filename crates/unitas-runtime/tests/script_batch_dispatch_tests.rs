@@ -93,9 +93,9 @@ extern "C" fn counting_batch(kind: u32, handles: usize, deltas: usize, len: u64)
     if handles == 0 || deltas == 0 || len == 0 {
         return;
     }
-    // SAFETY: the runtime passes the addresses of arrays of exactly `len` u64 handles and f64 deltas.
+    // SAFETY: the runtime passes the address of the handle array holding exactly `len` valid elements.
     let handles = unsafe { std::slice::from_raw_parts(handles as *const u64, len) };
-    // SAFETY: see above; the deltas array holds `len` f64 values.
+    // SAFETY: the runtime passes the address of the delta array holding exactly `len` valid elements.
     let deltas = unsafe { std::slice::from_raw_parts(deltas as *const f64, len) };
     BATCH_CALLS.with(|cell| {
         cell.borrow_mut()
@@ -108,9 +108,9 @@ extern "C" fn isolating_batch(kind: u32, handles: usize, deltas: usize, len: u64
     if handles == 0 || deltas == 0 || len == 0 {
         return;
     }
-    // SAFETY: the runtime passes the addresses of arrays of exactly `len` u64 handles and f64 deltas.
+    // SAFETY: the runtime passes the address of the handle array holding exactly `len` valid elements.
     let handles = unsafe { std::slice::from_raw_parts(handles as *const u64, len) };
-    // SAFETY: see above; the deltas array holds `len` f64 values.
+    // SAFETY: the runtime passes the address of the delta array holding exactly `len` valid elements.
     let deltas = unsafe { std::slice::from_raw_parts(deltas as *const f64, len) };
     BATCH_CALLS.with(|cell| {
         cell.borrow_mut()

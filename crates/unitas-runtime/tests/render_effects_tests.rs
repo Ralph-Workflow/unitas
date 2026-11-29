@@ -22,12 +22,12 @@ fn new_handle() -> Result<u64, Box<dyn Error>> {
     Ok(handle)
 }
 
-fn path_buffer(handle: u64) -> Result<u64, Box<dyn Error>> {
+fn path_buffer(handle: u64) -> Result<usize, Box<dyn Error>> {
     let address = unitas_runtime_path_buffer(handle, PATH_BUFFER_SIZE);
     if address == 0 {
         return Err(String::from("path buffer allocation failed").into());
     }
-    Ok(address as u64)
+    Ok(address)
 }
 
 fn load_fixture(handle: u64) -> Result<(), Box<dyn Error>> {

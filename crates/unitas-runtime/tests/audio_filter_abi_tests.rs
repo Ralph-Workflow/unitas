@@ -62,7 +62,10 @@ fn runtime_abi_audio_filters_round_trip() -> Result<(), Box<dyn Error>> {
     for sample in &samples {
         sample_bytes.extend_from_slice(&sample.to_le_bytes());
     }
-    let sample_buffer = unitas_runtime_path_buffer(handle, sample_bytes.len() as u64);
+    let sample_buffer = u64::try_from(unitas_runtime_path_buffer(
+        handle,
+        sample_bytes.len() as u64,
+    ))?;
     assert_ne!(sample_buffer, 0);
     test_write_path_buffer(handle, &sample_bytes)?;
     let clip_id = unitas_runtime_audio_register_clip_samples(
@@ -96,7 +99,10 @@ fn runtime_abi_audio_filters_round_trip() -> Result<(), Box<dyn Error>> {
     assert_eq!(unitas_runtime_audio_play(handle, entity, 0), 0);
 
     let half_frames = frames / 2;
-    let output_buffer = unitas_runtime_path_buffer(handle, (half_frames * 2 * 4) as u64);
+    let output_buffer = u64::try_from(unitas_runtime_path_buffer(
+        handle,
+        (half_frames * 2 * 4) as u64,
+    ))?;
     assert_ne!(output_buffer, 0);
     let skip = half_frames / 4;
     let attenuation = mix_and_measure_left_attenuation(

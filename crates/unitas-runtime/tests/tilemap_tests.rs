@@ -223,7 +223,7 @@ fn tilemap_ffi_create_destroy_and_cell_roundtrip() -> Result<(), Box<dyn std::er
     let path_text = ground_sprite.to_string_lossy().into_owned();
     let missing_text = root.join("missing.tga").to_string_lossy().into_owned();
     let capacity = path_text.len().max(missing_text.len()).max(64) as u64;
-    let buffer = unitas_runtime_path_buffer(handle, capacity);
+    let buffer = u64::try_from(unitas_runtime_path_buffer(handle, capacity))?;
     assert_ne!(buffer, 0);
 
     test_write_path_buffer(handle, missing_text.as_bytes())?;

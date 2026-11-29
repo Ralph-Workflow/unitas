@@ -32,7 +32,7 @@ fn write_joint_params(
     params: &[f64; JOINT_PARAM_COUNT],
 ) -> Result<u64, Box<dyn Error>> {
     let byte_len = (JOINT_PARAM_COUNT * 8) as u64;
-    let buffer = unitas_runtime_path_buffer(handle, byte_len);
+    let buffer = u64::try_from(unitas_runtime_path_buffer(handle, byte_len))?;
     assert_ne!(buffer, 0);
     let mut bytes = Vec::with_capacity(JOINT_PARAM_COUNT * 8);
     for value in params {
@@ -43,7 +43,7 @@ fn write_joint_params(
 }
 
 fn read_body_2d_position(handle: u64, entity: u64) -> Result<[f32; 2], Box<dyn Error>> {
-    let buffer = unitas_runtime_path_buffer(handle, POSITION_OUT_BYTES);
+    let buffer = u64::try_from(unitas_runtime_path_buffer(handle, POSITION_OUT_BYTES))?;
     assert_ne!(buffer, 0);
     assert_eq!(
         unitas_runtime_body2d_position(handle, entity, buffer as u64),

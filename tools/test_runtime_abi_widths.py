@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from tools.runtime_abi_widths import collect_mismatches
+from tools.runtime_abi_widths import collect_mismatches, parse_csharp_sources, parse_rust_sources
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CSHARP_GLOB = "bridge/Unitas.Bridge/RuntimeInterop*.cs"
@@ -72,5 +72,7 @@ def test_runtime_bridge_and_exports_agree_on_abi_widths() -> None:
     rust_paths = sorted(RUST_DIR.glob("*.rs"))
     assert csharp_paths, "no C# interop sources found"
     assert rust_paths, "no Rust runtime sources found"
+    shared = parse_csharp_sources(csharp_paths).keys() & parse_rust_sources(rust_paths).keys()
+    assert shared, "no shared unitas_runtime entry points to compare"
     mismatches = collect_mismatches(csharp_paths, rust_paths)
     assert mismatches == [], "ABI width mismatches:\n" + "\n".join(mismatches)

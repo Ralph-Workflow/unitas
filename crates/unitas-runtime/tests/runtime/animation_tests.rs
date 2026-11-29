@@ -1957,7 +1957,7 @@ fn animator_abi_play_applies_the_requested_layer_and_normalized_time() -> Result
         unitas_runtime_animator_play_layered(
             handle,
             entity,
-            address as u64,
+            u64::try_from(address)?,
             name.len() as u64,
             1,
             0.5

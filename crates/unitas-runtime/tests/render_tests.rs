@@ -455,12 +455,12 @@ fn new_handle() -> Result<u64, Box<dyn Error>> {
     Ok(handle)
 }
 
-fn path_buffer(handle: u64) -> Result<u64, Box<dyn Error>> {
+fn path_buffer(handle: u64) -> Result<usize, Box<dyn Error>> {
     let address = unitas_runtime_path_buffer(handle, PATH_BUFFER_SIZE);
     if address == 0 {
         return Err(String::from("path buffer allocation failed").into());
     }
-    Ok(address as u64)
+    Ok(address)
 }
 
 fn load_render_scene(handle: u64, path: &str) -> Result<(), Box<dyn Error>> {
@@ -513,16 +513,16 @@ fn cube_mesh_bytes() -> (Vec<u8>, u32, u32, u32) {
     (bytes, position_bytes / 4, normal_bytes / 4, index_bytes / 4)
 }
 
-fn create_cube_mesh(handle: u64, base: u64) -> Result<u64, Box<dyn Error>> {
+fn create_cube_mesh(handle: u64, base: usize) -> Result<u64, Box<dyn Error>> {
     let (bytes, position_count, normal_count, index_count) = cube_mesh_bytes();
     test_write_path_buffer(handle, &bytes)?;
     let mesh = unitas_runtime_render_mesh_create(
         handle,
         base as *const f32,
         position_count,
-        (base + u64::from(position_count * 4)) as *const f32,
+        (base + usize::try_from(position_count * 4)?) as *const f32,
         normal_count,
-        (base + u64::from((position_count + normal_count) * 4)) as *const u32,
+        (base + usize::try_from((position_count + normal_count) * 4)?) as *const u32,
         index_count,
     );
     Ok(mesh)
