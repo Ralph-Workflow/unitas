@@ -73,6 +73,7 @@ namespace Unitas.Bridge.Tests
                         Console.SetOut(savedOut);
 
                         Check.Equal("AgentWorkflow CLI loop: initial clean state exits 0", 0, cleanCliExit);
+                        Check.That("AgentWorkflow loop JSON: clean stdout is a single JSON document (no contaminating output)", IsSingleJsonObject(cleanCliOut.ToString()));
                         using (JsonDocument cleanDoc = JsonDocument.Parse(cleanCliOut.ToString()))
                         {
                             JsonElement root = cleanDoc.RootElement;
@@ -107,6 +108,7 @@ namespace Unitas.Bridge.Tests
                         Console.SetOut(savedOut);
 
                         Check.Equal("AgentWorkflow CLI loop: broken state exits 1", 1, brokenCliExit);
+                        Check.That("AgentWorkflow loop JSON: broken stdout is a single JSON document (no contaminating output)", IsSingleJsonObject(brokenCliOut.ToString()));
                         using (JsonDocument brokenDoc = JsonDocument.Parse(brokenCliOut.ToString()))
                         {
                             JsonElement root = brokenDoc.RootElement;
@@ -156,6 +158,12 @@ namespace Unitas.Bridge.Tests
                 CodeLoop.DefaultTestRunner = previousRunner;
                 DeleteDirectoryIfExists(tempProject);
             }
+        }
+
+        private static bool IsSingleJsonObject(string captured)
+        {
+            string trimmed = captured.Trim();
+            return trimmed.StartsWith('{') && trimmed.EndsWith('}');
         }
 
         private static CodeLoopTestSummary ExecuteProjectTests(string projectRoot)

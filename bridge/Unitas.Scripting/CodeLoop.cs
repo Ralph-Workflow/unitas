@@ -707,6 +707,35 @@ namespace Unitas.Scripting
                 effectiveOptions.AutoLoadGeneratedGlue = true;
             }
 
+            // The loop contract is a single JSON document on stdout; user scripts and the
+            // test runner log via Debug.Log -> Console.Out, so divert it to stderr while
+            // project code executes.
+            TextWriter loopStdout = Console.Out;
+            Console.SetOut(Console.Error);
+            CodeLoopReport report;
+            try
+            {
+                report = RunLoopCore(fullProjectRoot, effectiveOptions, typeFilter, testRunner, usageQuery, enterPlayMode, playSceneOrPrefabPath, playTickCount, playFrameDeltaSeconds);
+            }
+            finally
+            {
+                Console.SetOut(loopStdout);
+            }
+
+            return report;
+        }
+
+        private static CodeLoopReport RunLoopCore(
+            string fullProjectRoot,
+            ScriptCompilationOptions effectiveOptions,
+            string? typeFilter,
+            Func<string, CodeLoopTestSummary?>? testRunner,
+            string? usageQuery,
+            bool enterPlayMode,
+            string? playSceneOrPrefabPath,
+            int playTickCount,
+            double playFrameDeltaSeconds)
+        {
             DiagnoseReport diagnose = ScriptCompilation.DiagnoseProject(fullProjectRoot, effectiveOptions);
 
             SymbolQueryResult? symbols = null;
