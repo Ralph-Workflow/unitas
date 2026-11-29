@@ -13,7 +13,14 @@
     <WasmMainJSPath>main.js</WasmMainJSPath>
     <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
     <UnitasRuntimeArchivePath Condition="'$(UnitasRuntimeArchivePath)' == ''">$(MSBuildThisFileDirectory)../../target/wasm32-unknown-unknown/debug/libunitas_web_module.a</UnitasRuntimeArchivePath>
-    <StagedRuntimeArchivePath>$(IntermediateOutputPath)unitas_runtime.a</StagedRuntimeArchivePath>
+    <!-- IntermediateOutputPath is empty while this project body is evaluated, so the staged
+         archive used to land in the project directory; pin it under obj/ with an absolute path. -->
+    <StagedRuntimeArchivePath>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)obj/unitas_runtime.a'))</StagedRuntimeArchivePath>
+    <WasmImportStubsPath>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)obj/unitas_wasm_import_stubs.js'))</WasmImportStubsPath>
+    <!-- The staged archive carries wasm-bindgen placeholder imports (wgpu/web-sys) that no
+         browser module provides; link no-op stubs so instantiation succeeds while browser
+         rendering is not wired. -->
+    <EmccExtraLDFlags>--js-library &quot;$(WasmImportStubsPath)&quot;</EmccExtraLDFlags>
   </PropertyGroup>
 
   <ItemGroup>
@@ -26,9 +33,14 @@
     <ProjectReference Include="..\Unitas.PlayerHost\Unitas.PlayerHost.csproj" />
   </ItemGroup>
 
+  <Target Name="RenameUnitasWasmImportModules" AfterTargets="_WasmLinkDotNet">
+    <Exec Command="cd &quot;$(MSBuildThisFileDirectory)../..&quot; &amp;&amp; python3 -m tools.rename_wasm_import_modules &quot;$(_WasmIntermediateOutputPath)dotnet.native.wasm&quot;" />
+  </Target>
+
   <Target Name="StageUnitasRuntimeArchive" BeforeTargets="_PrepareForWasmBuildNative">
     <Copy SourceFiles="$(UnitasRuntimeArchivePath)" DestinationFiles="$(StagedRuntimeArchivePath)" SkipUnchangedFiles="true" />
     <Exec Command="python3 &quot;$(MSBuildThisFileDirectory)../../tools/strip_wasm_link_features.py&quot; &quot;$(StagedRuntimeArchivePath)&quot;" />
+    <Exec Command="cd &quot;$(MSBuildThisFileDirectory)../..&quot; &amp;&amp; python3 -m tools.gen_wasm_import_stubs &quot;$(StagedRuntimeArchivePath)&quot; &quot;$(WasmImportStubsPath)&quot;" />
   </Target>
 
 </Project>

@@ -49,7 +49,7 @@ AUDIO_CALLBACK_CEILING_MS = round(
 BRIDGE_TESTS = "bridge/Unitas.Bridge.Tests/bin/Release/net8.0/Unitas.Bridge.Tests"
 BINDING_CALL_OVERHEAD = "binding_call_overhead"
 BINDING_COST_PROBE = "bridge/Unitas.BindingCostProbe/bin/Release/net8.0/Unitas.BindingCostProbe"
-BINDING_CALL_OVERHEAD_CEILING_MS = 0.004
+BINDING_CALL_OVERHEAD_CEILING_MS = 0.00023
 EDITOR_TESTS = "editor/Unitas.Editor.Tests/bin/Release/net8.0/Unitas.Editor.Tests.dll"
 EDITOR_MEASUREMENT_CEILINGS_MS: dict[str, float] = {
     "editor_startup": 5000.0,

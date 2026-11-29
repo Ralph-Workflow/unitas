@@ -338,6 +338,16 @@ pub fn package_web_app(
     })
 }
 
+fn reset_package_dir(dir: &Path) -> Result<(), PackageError> {
+    if dir.exists() {
+        fs::remove_dir_all(dir).map_err(|error| PackageError::Io {
+            path: dir.to_path_buf(),
+            message: format!("could not clear the previous package output: {error}"),
+        })?;
+    }
+    Ok(())
+}
+
 fn web_scene_url(manifest: &BundleManifest) -> String {
     let staged_path = if manifest.startup_scene_staged_path.is_empty() {
         manifest
@@ -437,6 +447,7 @@ pub fn package_desktop_target(
 ) -> Result<PackagedTarget, PackageError> {
     let label = target.os_name().to_string();
     let target_dir = output_dir.join(&label);
+    reset_package_dir(&target_dir)?;
     create_dir_all(&target_dir)?;
     let staged_dir = target_dir.join(STAGED_DIR_NAME);
 
@@ -615,6 +626,7 @@ pub fn package_web_target(
     let target = BuildTarget::WEB_WASM32;
     let label = target.os_name().to_string();
     let target_dir = output_dir.to_path_buf();
+    reset_package_dir(&target_dir)?;
     create_dir_all(&target_dir)?;
     let staged_dir = target_dir.join(STAGED_DIR_NAME);
 
@@ -987,6 +999,22 @@ mod tests {
         }
         fs::create_dir_all(&directory)?;
         Ok(directory)
+    }
+
+    #[test]
+    fn the_package_output_directory_is_cleared_before_it_is_staged() -> Result<(), Box<dyn Error>> {
+        let output_dir = test_output_dir("package_reset")?;
+        let stale = output_dir.join("unitas-loader.js");
+        fs::write(&stale, "stale loader")?;
+
+        reset_package_dir(&output_dir)?;
+
+        assert!(
+            !stale.exists(),
+            "a previous package's files must not survive into the next package"
+        );
+        reset_package_dir(&output_dir)?;
+        Ok(())
     }
 
     fn fixture_scene() -> PathBuf {
