@@ -1,12 +1,12 @@
 //! Content-addressed cache for cooked scene payloads.
 //!
 //! The cache key is the scene payload's canonical whole-payload digest:
-//! `cooked_scene::scene_digest` mixes the scene name and every baked record
-//! (graph, scripts, bodies) into one identity, so two payloads with the same
-//! digest are interchangeable and any dependency change flows into a baked
-//! record and changes the digest. A hit is proven, not assumed: lookups read
-//! the payload bytes, verify the indexed checksum, decode, and require the
-//! decoded payload's digest to equal the requested key before returning a
+//! `cooked_scene::scene_digest` checksums the deterministic serialization of
+//! every baked record, so two payloads with the same digest are
+//! interchangeable and any dependency change flows into a baked record and
+//! changes the digest. A hit is proven, not assumed: lookups read the payload
+//! bytes, verify the indexed checksum, decode, and require the decoded
+//! payload's canonical digest to equal the requested key before returning a
 //! path or scene. Invalid content is a miss, never a hit.
 
 use std::collections::BTreeMap;
@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::cooked_scene::{CookedScene, CookedSceneError};
+use crate::cooked_scene::{scene_digest, CookedScene, CookedSceneError};
 
 const CACHE_FILE_NAME: &str = "cooked-scenes.json";
 const CACHE_FORMAT: &str = "unitas-cooked-scene-cache";
@@ -86,14 +86,16 @@ impl CookedSceneCache {
         self.entries.is_empty()
     }
 
-    /// The cached entry for a digest, if the payload file is still present,
+    /// The cached entry for a scene, if the payload file is still present,
     /// byte-identical to what the cache recorded, decodes cleanly, and its
-    /// content digest equals the scene's digest. Any failure is a miss.
+    /// canonical digest equals the scene's own canonical digest. Any failure
+    /// is a miss.
     pub fn payload_path(&self, scene: &CookedScene) -> Option<PathBuf> {
-        self.entries.get(&scene.digest)?;
-        let path = self.payload_file_path(scene.digest);
+        let key = scene_digest(scene);
+        self.entries.get(&key)?;
+        let path = self.payload_file_path(key);
         let bytes = fs::read(&path).ok()?;
-        self.verify_payload(&bytes, scene.digest).ok()?;
+        self.verify_payload(&bytes, key).ok()?;
         Some(path)
     }
 
@@ -105,6 +107,16 @@ impl CookedSceneCache {
     /// Deterministic invalidation: a changed scene or dependency bakes a
     /// different digest and simply writes a new entry.
     pub fn store(&mut self, scene: &CookedScene) -> Result<PathBuf, CookedSceneCacheError> {
+        let canonical = scene_digest(scene);
+        if canonical != scene.digest {
+            return Err(CookedSceneCacheError {
+                path: self.payload_file_path(scene.digest),
+                message: format!(
+                    "cannot store a payload that declares the digest {:#x} while its content digests to {canonical:#x}",
+                    scene.digest
+                ),
+            });
+        }
         let payload = scene.encode().map_err(|error| CookedSceneCacheError {
             path: self.payload_file_path(scene.digest),
             message: error.to_string(),
@@ -134,8 +146,9 @@ impl CookedSceneCache {
     }
 
     /// Fail closed on cached content: the bytes must carry the indexed
-    /// checksum, decode, and their digest must equal the requested key —
-    /// a legacy partial-key index can never masquerade as a hit.
+    /// checksum, decode, and their canonical whole-payload digest must equal
+    /// the requested key — a legacy partial-key index can never masquerade
+    /// as a hit.
     fn verify_payload(&self, bytes: &[u8], digest: u64) -> Result<CookedScene, CookedSceneError> {
         let entry = self
             .entries
@@ -144,18 +157,23 @@ impl CookedSceneCache {
                 section: "cache",
                 reason: format!("digest {digest:#x} is not cached"),
             })?;
-        if hex_checksum(bytes) != entry.payload_sha {
-            return Err(CookedSceneError::ChecksumMismatch {
-                expected: digest,
-                actual: 0,
-            });
-        }
-        let scene = CookedScene::decode(bytes)?;
-        if scene.digest != digest {
+        let actual = hex_checksum(bytes);
+        if actual != entry.payload_sha {
             return Err(CookedSceneError::Payload {
                 section: "cache",
                 reason: format!(
-                    "payload identity mismatch: index key {digest:#x} but payload digests to {:#x}",
+                    "payload checksum mismatch: the index records {} but the stored bytes hash to {actual}",
+                    entry.payload_sha
+                ),
+            });
+        }
+        let scene = CookedScene::decode(bytes)?;
+        let canonical = scene_digest(&scene);
+        if canonical != digest || scene.digest != digest {
+            return Err(CookedSceneError::Payload {
+                section: "cache",
+                reason: format!(
+                    "payload identity mismatch: index key {digest:#x} but the payload digests to {canonical:#x} and declares {:#x}",
                     scene.digest
                 ),
             });
@@ -404,7 +422,7 @@ mod tests {
         };
         let message = error.to_string();
         assert!(
-            message.contains("mismatch")
+            message.contains("identity mismatch")
                 && message.contains(&format!("{beta_digest:#x}"))
                 && message.contains(&format!("{:#x}", alpha.digest)),
             "diagnostic must name both digests: {message}"

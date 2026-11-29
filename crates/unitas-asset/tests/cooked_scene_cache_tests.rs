@@ -2,7 +2,7 @@
 //! the fail-closed cache together cannot alias distinct cooked content or
 //! surface invalid cache contents. Exercises only the public asset API.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use unitas_asset::cooked_scene::{cook_scene_file, scene_digest, CookedScene};
 use unitas_asset::cooked_scene_cache::CookedSceneCache;
@@ -98,7 +98,8 @@ fn corrupted_and_identity_mismatched_payloads_are_refused() -> Result<(), Box<dy
     cache.save()?;
 
     // Tampered bytes behind a live index entry are a miss.
-    let mut bytes = std::fs::read(&path)?;
+    let pristine = cache_store_bytes(&directory, scene.digest)?;
+    let mut bytes = pristine.clone();
     bytes[0] ^= 0xff;
     std::fs::write(&path, &bytes)?;
     assert_eq!(cache.payload_path(&scene), None);
@@ -107,7 +108,7 @@ fn corrupted_and_identity_mismatched_payloads_are_refused() -> Result<(), Box<dy
     // A legacy-style misfiled payload: real Alpha bytes indexed under a key
     // no payload content matches. Rewrite the on-disk index through JSON so
     // the hand-crafted entry survives a reopen.
-    std::fs::write(&path, cache_store_bytes(&directory, scene.digest)?)?;
+    std::fs::write(&path, &pristine)?;
     let fake_key: u64 = 0xDEAD_BEEF_0000_0001;
     let index_path = directory.join("cooked-scenes.json");
     let mut index: serde_json::Value = serde_json::from_slice(&std::fs::read(&index_path)?)?;
@@ -117,20 +118,25 @@ fn corrupted_and_identity_mismatched_payloads_are_refused() -> Result<(), Box<dy
     misfiled["digest"] = serde_json::json!(fake_key);
     index["entries"][fake_key.to_string()] = misfiled;
     std::fs::write(&index_path, serde_json::to_vec(&index)?)?;
-    // A legacy misfiling also has the bytes filed under the wrong name.
+    // A legacy misfiling also has the bytes filed under the wrong name. The
+    // bytes are intact, so only the identity check can refuse them.
     let impostor_path = directory.join(format!("scene-{fake_key:016x}.ucsn"));
-    std::fs::write(&impostor_path, cache_store_bytes(&directory, scene.digest)?)?;
+    std::fs::write(&impostor_path, &pristine)?;
 
     let reopened = CookedSceneCache::open(&directory);
     let mut impostor = scene.clone();
     impostor.digest = fake_key;
-    assert_eq!(reopened.payload_path(&impostor), None);
+    assert_ne!(
+        reopened.payload_path(&impostor),
+        Some(impostor_path.clone()),
+        "a payload misfiled under a foreign key is never served"
+    );
     let Err(error) = reopened.load_payload(fake_key) else {
         return Err("a misfiled payload under a foreign key must not load".into());
     };
     let message = error.to_string();
     assert!(
-        message.contains("mismatch"),
+        message.contains("identity mismatch"),
         "the diagnostic names the identity problem: {message}"
     );
 
@@ -139,12 +145,37 @@ fn corrupted_and_identity_mismatched_payloads_are_refused() -> Result<(), Box<dy
 }
 
 /// The bytes the cache wrote for a digest, re-read from its payload file.
-fn cache_store_bytes(
-    directory: &PathBuf,
-    digest: u64,
-) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+fn cache_store_bytes(directory: &Path, digest: u64) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let payload_path = directory.join(format!("scene-{digest:016x}.ucsn"));
     Ok(std::fs::read(payload_path)?)
+}
+
+#[test]
+fn an_edited_scene_never_serves_the_payload_of_its_former_self(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let base = cook_scene_file(&fixture_scene_path(), fixture_index().as_ref())?;
+    let directory = cache_dir("stale");
+    let mut cache = CookedSceneCache::open(&directory);
+    let stored = cache.store(&base)?;
+    cache.save()?;
+
+    // The scene changed but its digest field still names the old content:
+    // the cache must not hand the edited scene the old payload.
+    let mut edited = base.clone();
+    edited.project_settings.fixed_timestep += 0.005;
+    assert_eq!(
+        edited.digest, base.digest,
+        "the edited scene still carries the old digest field"
+    );
+    assert_ne!(scene_digest(&edited), base.digest);
+    assert_eq!(cache.payload_path(&edited), None);
+
+    let reopened = CookedSceneCache::open(&directory);
+    assert_eq!(reopened.payload_path(&edited), None);
+    assert_eq!(reopened.payload_path(&base), Some(stored));
+
+    let _ = std::fs::remove_dir_all(&directory);
+    Ok(())
 }
 
 #[test]

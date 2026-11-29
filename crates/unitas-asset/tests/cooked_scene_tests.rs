@@ -189,23 +189,8 @@ fn repeat_cooks_bake_byte_identical_payloads_and_equal_digests(
     Ok(())
 }
 
-#[test]
-fn every_section_family_flows_into_the_canonical_digest() -> Result<(), Box<dyn std::error::Error>>
-{
-    let scene_path = fixture_scene_path();
-    let index = fixture_index();
-    let base = cook_scene_file(&scene_path, index.as_ref())?;
-    assert!(!base.nodes.is_empty());
-    assert!(!base.scripts.is_empty());
-    assert!(!base.bodies.is_empty());
-    assert!(!base.bodies[0].colliders.is_empty());
-    assert!(base.bodies.iter().any(|body| body.rigidbody.is_some()));
-    assert!(!base.cameras.is_empty());
-    assert!(!base.mesh_renderers.is_empty());
-    assert!(!base.lights.is_empty());
-    let base_digest = base.digest;
-
-    let mutations: Vec<(&str, Mutation)> = vec![
+fn graph_section_mutations() -> Vec<(&'static str, Mutation)> {
+    vec![
         (
             "scene_name",
             Box::new(|scene| {
@@ -229,6 +214,11 @@ fn every_section_family_flows_into_the_canonical_digest() -> Result<(), Box<dyn 
                 Ok(())
             }),
         ),
+    ]
+}
+
+fn physics_section_mutations() -> Vec<(&'static str, Mutation)> {
+    vec![
         (
             "rigidbody_mass",
             Box::new(|scene| {
@@ -290,6 +280,11 @@ fn every_section_family_flows_into_the_canonical_digest() -> Result<(), Box<dyn 
                 Ok(())
             }),
         ),
+    ]
+}
+
+fn presentation_section_mutations() -> Vec<(&'static str, Mutation)> {
+    vec![
         (
             "audio",
             Box::new(|scene| {
@@ -389,6 +384,11 @@ fn every_section_family_flows_into_the_canonical_digest() -> Result<(), Box<dyn 
                 Ok(())
             }),
         ),
+    ]
+}
+
+fn world_section_mutations() -> Vec<(&'static str, Mutation)> {
+    vec![
         (
             "animator",
             Box::new(|scene| {
@@ -499,6 +499,11 @@ fn every_section_family_flows_into_the_canonical_digest() -> Result<(), Box<dyn 
                 Ok(())
             }),
         ),
+    ]
+}
+
+fn interface_section_mutations() -> Vec<(&'static str, Mutation)> {
+    vec![
         (
             "canvas",
             Box::new(|scene| {
@@ -599,14 +604,42 @@ fn every_section_family_flows_into_the_canonical_digest() -> Result<(), Box<dyn 
                 Ok(())
             }),
         ),
-        (
-            "project_settings",
-            Box::new(|scene| {
-                scene.project_settings.fixed_timestep += 0.005;
-                Ok(())
-            }),
-        ),
-    ];
+    ]
+}
+
+fn project_settings_mutations() -> Vec<(&'static str, Mutation)> {
+    vec![(
+        "project_settings",
+        Box::new(|scene| {
+            scene.project_settings.fixed_timestep += 0.005;
+            Ok(())
+        }),
+    )]
+}
+
+#[test]
+fn every_section_family_flows_into_the_canonical_digest() -> Result<(), Box<dyn std::error::Error>>
+{
+    let scene_path = fixture_scene_path();
+    let index = fixture_index();
+    let base = cook_scene_file(&scene_path, index.as_ref())?;
+    assert!(!base.nodes.is_empty());
+    assert!(!base.scripts.is_empty());
+    assert!(!base.bodies.is_empty());
+    assert!(!base.bodies[0].colliders.is_empty());
+    assert!(base.bodies.iter().any(|body| body.rigidbody.is_some()));
+    assert!(!base.cameras.is_empty());
+    assert!(!base.mesh_renderers.is_empty());
+    assert!(!base.lights.is_empty());
+    let base_digest = base.digest;
+
+    let mut mutations: Vec<(&'static str, Mutation)> = Vec::new();
+    mutations.extend(graph_section_mutations());
+    mutations.extend(physics_section_mutations());
+    mutations.extend(presentation_section_mutations());
+    mutations.extend(world_section_mutations());
+    mutations.extend(interface_section_mutations());
+    mutations.extend(project_settings_mutations());
     for (family, mutation) in &mutations {
         let mut scene = base.clone();
         mutation(&mut scene)?;

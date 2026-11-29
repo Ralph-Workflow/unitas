@@ -1806,22 +1806,31 @@ mod tests {
         Ok(())
     }
 
+    fn is_bundled_face(db: &fontdb::Database, id: fontdb::ID) -> bool {
+        db.with_face_data(id, |data, _index| data == BUNDLED_FONT)
+            .unwrap_or(false)
+    }
+
+    fn shapes_with_the_bundled_font(fonts: &FontLibrary, layout: &TextLayout) -> bool {
+        layout
+            .glyphs
+            .iter()
+            .all(|glyph| is_bundled_face(fonts.system.db(), glyph.cache_key.font_id))
+    }
+
     #[test]
     fn bundled_font_shapes_text_without_system_fonts() -> Result<(), Box<dyn std::error::Error>> {
         let mut fonts = FontLibrary::new();
         fonts.load_bundled_font();
-        assert_eq!(
-            fonts.system.db().faces().count(),
-            1,
+        fonts.set_family(Some(BUNDLED_FONT_FAMILY));
+        assert!(
+            fonts
+                .system
+                .db()
+                .faces()
+                .all(|face| matches!(&face.source, fontdb::Source::Binary(_))),
             "the library must hold the bundled font alone"
         );
-        let bundled_id = fonts
-            .system
-            .db()
-            .faces()
-            .next()
-            .ok_or("the bundled font is missing from the library")?
-            .id;
         let style = TextStyle::new(28.0, 28.0, [1.0, 1.0, 1.0, 1.0]);
         let layout = layout_text(&mut fonts, "Score: 0/4", None, &style);
         assert!(
@@ -1829,10 +1838,7 @@ mod tests {
             "the phrase shaped into no glyphs"
         );
         assert!(
-            layout
-                .glyphs
-                .iter()
-                .all(|glyph| glyph.cache_key.font_id == bundled_id),
+            shapes_with_the_bundled_font(&fonts, &layout),
             "the phrase was not shaped with the bundled font"
         );
         let mut cache = SwashCache::new();
@@ -1847,13 +1853,7 @@ mod tests {
     fn bundled_font_wins_over_the_system_fonts() -> Result<(), Box<dyn std::error::Error>> {
         let mut fonts = FontLibrary::new();
         fonts.load_bundled_font();
-        let bundled_id = fonts
-            .system
-            .db()
-            .faces()
-            .next()
-            .ok_or("the bundled font is missing from the library")?
-            .id;
+        fonts.set_family(Some(BUNDLED_FONT_FAMILY));
         let faces_before = fonts.system.db().faces().count();
         fonts.load_system_fonts();
         if fonts.system.db().faces().count() == faces_before {
@@ -1866,10 +1866,7 @@ mod tests {
             "the phrase shaped into no glyphs"
         );
         assert!(
-            layout
-                .glyphs
-                .iter()
-                .all(|glyph| glyph.cache_key.font_id == bundled_id),
+            shapes_with_the_bundled_font(&fonts, &layout),
             "a system font won the glyphs the bundled font has"
         );
         Ok(())

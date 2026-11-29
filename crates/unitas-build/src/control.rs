@@ -745,7 +745,9 @@ fn require_edit_task_version(object: &Map<String, Value>) -> Result<(), EditTask
     Ok(())
 }
 
-fn parse_edit_task_request(object: &Map<String, Value>) -> Result<EditTaskRequest, EditTaskFailure> {
+fn parse_edit_task_request(
+    object: &Map<String, Value>,
+) -> Result<EditTaskRequest, EditTaskFailure> {
     require_edit_task_version(object)?;
     let task = object
         .get("task")
@@ -777,13 +779,12 @@ fn parse_edit_task_request(object: &Map<String, Value>) -> Result<EditTaskReques
         .map(String::from);
     if let Some(root) = project.and_then(|value| value.get("root")) {
         if root.as_str().is_none() {
-            return Err(invalid_edit_task("edit_task 'project.root' must be a string"));
+            return Err(invalid_edit_task(
+                "edit_task 'project.root' must be a string",
+            ));
         }
     }
-    Ok(EditTaskRequest {
-        task,
-        project_name,
-    })
+    Ok(EditTaskRequest { task, project_name })
 }
 
 fn parse_edit_task_describe_request(object: &Map<String, Value>) -> Result<(), EditTaskFailure> {
@@ -1391,7 +1392,10 @@ mod tests {
             Ok(request) => request,
             Err(failure) => return Err(failure.message.into()),
         };
-        assert_eq!(handle_edit_task(&request)["error"]["kind"], json!("unsupported_task"));
+        assert_eq!(
+            handle_edit_task(&request)["error"]["kind"],
+            json!("unsupported_task")
+        );
 
         // Capability discovery reports the protocol version and honest support flags.
         let describe: Value = serde_json::from_str(&handle_line(
@@ -1409,10 +1413,16 @@ mod tests {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let mut session = session(61)?;
         for (line, expected_kind) in [
-            ("{\"cmd\":\"edit_task\",\"v\":99,\"task\":\"x\"}", "invalid_request"),
+            (
+                "{\"cmd\":\"edit_task\",\"v\":99,\"task\":\"x\"}",
+                "invalid_request",
+            ),
             ("{\"cmd\":\"edit_task\",\"task\":\"x\"}", "invalid_request"),
             ("{\"cmd\":\"edit_task\",\"v\":1}", "invalid_request"),
-            ("{\"cmd\":\"edit_task\",\"v\":1,\"task\":\"\"}", "invalid_request"),
+            (
+                "{\"cmd\":\"edit_task\",\"v\":1,\"task\":\"\"}",
+                "invalid_request",
+            ),
             (
                 "{\"cmd\":\"edit_task\",\"v\":1,\"task\":\"x\",\"project\":\"not-an-object\"}",
                 "invalid_request",
@@ -1429,7 +1439,10 @@ mod tests {
                 "{\"cmd\":\"edit_task\",\"v\":1,\"task\":\"x\",\"project\":{\"root\":7}}",
                 "invalid_request",
             ),
-            ("{\"cmd\":\"edit_task_describe\",\"v\":3}", "invalid_request"),
+            (
+                "{\"cmd\":\"edit_task_describe\",\"v\":3}",
+                "invalid_request",
+            ),
         ] {
             let response: Value = serde_json::from_str(&handle_line(&mut session, line))?;
             assert_eq!(
