@@ -21,12 +21,7 @@ pub use crate::animation_ik::{
     string_to_hash,
 };
 
-use crate::animation_math::{
-    add_vectors, blend_quaternion, blend_vector, conjugate_rotation, dot_product,
-    fallback_perpendicular, lerp_vector, normalize_vector, perpendicular_component, rotation_delta,
-    rotation_from_to, rotation_from_to_with_up, sanitize_weight, scale_vector, slerp_rotation,
-    subtract_vectors, vector_length,
-};
+use crate::animation_math::{blend_quaternion, blend_vector, rotation_delta, subtract_vectors};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AnimationRuntimeDiagnostic {

@@ -185,32 +185,32 @@ namespace Unitas.Bridge.Tests
 
         private sealed class AnimatorRecordingScript : MonoBehaviour
         {
-            private void OnStateEnter(Animator animator, AnimatorStateInfo stateInfo, int layerIndex)
+            private new void OnStateEnter(Animator animator, AnimatorStateInfo stateInfo, int layerIndex)
             {
                 Log?.Add("enter:" + stateInfo.name + ":" + layerIndex);
             }
 
-            private void OnStateUpdate(Animator animator, AnimatorStateInfo stateInfo, int layerIndex)
+            private new void OnStateUpdate(Animator animator, AnimatorStateInfo stateInfo, int layerIndex)
             {
                 Log?.Add("update:" + stateInfo.name + ":" + layerIndex);
             }
 
-            private void OnStateMachineEnter(string machineName, int layerIndex)
+            private new void OnStateMachineEnter(string machineName, int layerIndex)
             {
                 Log?.Add("machineEnter:" + machineName + ":" + layerIndex);
             }
 
-            private void OnStateMachineExit(string machineName, int layerIndex)
+            private new void OnStateMachineExit(string machineName, int layerIndex)
             {
                 Log?.Add("machineExit:" + machineName + ":" + layerIndex);
             }
 
-            private void OnAnimatorIK(int layerIndex)
+            private new void OnAnimatorIK(int layerIndex)
             {
                 Log?.Add("ik:" + layerIndex);
             }
 
-            private void OnAnimatorMove()
+            private new void OnAnimatorMove()
             {
                 Log?.Add("move");
             }

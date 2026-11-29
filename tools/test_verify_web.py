@@ -394,7 +394,8 @@ def test_first_frame_milliseconds_exclude_screenshot_and_teardown_time() -> None
     verdict["driver_duration_seconds"] = LATE_DRIVER_DURATION_SECONDS
     report = verify_web.build_report(verdict, "u", [])
     assert report["boot_milliseconds"] == FIRST_FRAME_MILLISECONDS
-    assert report["boot_milliseconds"] < report["duration_seconds"] * 1000.0
+    duration_ms = verify_web.as_float(report["duration_seconds"], 0.0) * 1000.0
+    assert report["boot_milliseconds"] < duration_ms
     assert report["duration_seconds"] == LATE_DRIVER_DURATION_SECONDS
 
 

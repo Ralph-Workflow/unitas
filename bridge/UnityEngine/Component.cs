@@ -41,7 +41,7 @@ namespace UnityEngine
             }
             internal set
             {
-                System.Console.WriteLine("SGDIAG SET id=" + GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) + " value=" + (value != null ? value.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) : "null") + " type=" + GetType().Name + " isSG=" + (this is UnityEngine.Rendering.SortingGroup) + " stack=" + new System.Diagnostics.StackTrace(2, true).ToString().Replace("\n", " | ", System.StringComparison.Ordinal));
+                System.Console.WriteLine("SGDIAG SET id=" + GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) + " value=" + (value != null ? value.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture) : "null") + " type=" + ComponentTypeName + " isSG=" + (this is UnityEngine.Rendering.SortingGroup) + " stack=" + new System.Diagnostics.StackTrace(2, true).ToString().Replace("\n", " | ", System.StringComparison.Ordinal));
 
                 _gameObject = value;
             }
