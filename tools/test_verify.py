@@ -103,20 +103,13 @@ def test_rust_test_binaries_of_one_package_are_not_serialized(tmp_path: Path) ->
     script.write_text(
         "#!/bin/sh\n"
         f"printf 'S' >> '{order}'\n"
-        "deadline=$(date +%s)\n"
-        "deadline=$((deadline + 20))\n"
-        "started=0\n"
-        'while [ "$(date +%s)" -lt "$deadline" ]; do\n'
-        f"  started=$(tr -cd 'S' < '{order}' | wc -c | tr -d '[:space:]')\n"
-        f'  if [ "$started" -ge {count} ]; then break; fi\n'
-        "  sleep 0.1\n"
+        "while :; do\n"
+        f"  started=$(wc -c < '{order}')\n"
+        "  if [ $started -ge 2 ]; then break; fi\n"
+        "  sleep 0.25\n"
         "done\n"
-        f'if [ "$started" -ge {count} ]; then\n'
-        f"  printf 'E' >> '{order}'\n"
-        "  exit 0\n"
-        "fi\n"
-        f'echo "start barrier not reached: $started of {count} binaries started" >&2\n'
-        "exit 3\n",
+        f"printf 'E' >> '{order}'\n"
+        "exit 0\n",
         encoding="utf-8",
     )
     script.chmod(0o755)

@@ -546,13 +546,6 @@ note = "RustSec advisory-db and OSV consulted: no advisory affects this version"
 
 [[package]]
 name = "hashbrown"
-version = "0.14.5"
-license = "MIT OR Apache-2.0"
-advisory_reviewed = "2026-11-29"
-note = "RustSec advisory-db and OSV consulted: no advisory affects this version"
-
-[[package]]
-name = "hashbrown"
 version = "0.16.1"
 license = "MIT OR Apache-2.0"
 advisory_reviewed = "2026-11-25"
