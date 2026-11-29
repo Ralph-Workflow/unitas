@@ -618,7 +618,7 @@ def prepare_packaged_app(budget_seconds: float) -> tuple[Path | None, float]:
     reason = web_root_failure_reason(root)
     if reason is not None:
         sys.stderr.write(f"FAIL verify-web (package-web): {reason} ({POLICY_CITATION})\n")
-        return None
+        return None, publish_seconds
     return root, publish_seconds
 
 

@@ -30,15 +30,15 @@ fn lock_run() -> Result<MutexGuard<'static, ()>, Box<dyn Error>> {
     }
 }
 
-fn buffer_address(handle: u64, capacity: usize) -> Result<u64, Box<dyn Error>> {
+fn buffer_address(handle: u64, capacity: usize) -> Result<usize, Box<dyn Error>> {
     let address = unitas_runtime_path_buffer(handle, capacity as u64);
     if address == 0 {
         return Err(String::from("path buffer allocation failed").into());
     }
-    Ok(address as u64)
+    Ok(address)
 }
 
-fn write_bytes(handle: u64, data: &[u8]) -> Result<u64, Box<dyn Error>> {
+fn write_bytes(handle: u64, data: &[u8]) -> Result<usize, Box<dyn Error>> {
     let address = buffer_address(handle, data.len())?;
     test_write_path_buffer(handle, data)?;
     Ok(address)

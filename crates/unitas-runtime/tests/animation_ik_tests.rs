@@ -825,13 +825,13 @@ fn ani_002_play_play_queued_cross_fade_root_motion_and_ik_pose() -> Result<(), B
     Ok(())
 }
 
-fn abi_write(handle: u64, bytes: &[u8]) -> Result<u64, Box<dyn Error>> {
+fn abi_write(handle: u64, bytes: &[u8]) -> Result<usize, Box<dyn Error>> {
     let addr = unitas_runtime_path_buffer(handle, bytes.len() as u64);
     if addr == 0 {
         return Err("buffer allocation failed".into());
     }
     test_write_path_buffer(handle, bytes)?;
-    Ok(addr as u64)
+    Ok(addr)
 }
 
 fn abi_read(handle: u64, len: usize) -> Result<Vec<u8>, Box<dyn Error>> {

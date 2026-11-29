@@ -105,12 +105,9 @@ fn physics2d_world_state_reports_the_2d_world() -> TestResult {
     );
     let state = &payload["result"];
     assert!(
-        state["gravity"].is_array()
-            && state["gravity"]
-                .as_array()
-                .ok_or("physics2d.world_state returned no gravity array")?
-                .len()
-                == 2,
+        state["gravity"]
+            .as_array()
+            .is_some_and(|gravity| gravity.len() == 2),
         "physics2d.world_state reported no 2D gravity: {state}"
     );
     assert!(

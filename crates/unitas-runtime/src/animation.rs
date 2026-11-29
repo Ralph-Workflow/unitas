@@ -1,12 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-mod math;
-
-use math::{
-    add_vectors, blend_quaternion, blend_vector, conjugate_rotation, dot_product,
-    fallback_perpendicular, lerp_vector, normalize_vector, perpendicular_component, rotation_delta,
-    rotation_from_to, rotation_from_to_with_up, sanitize_weight, scale_vector, slerp_rotation,
-    subtract_vectors, vector_length,
-};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -26,6 +18,13 @@ mod legacy;
 pub use legacy::{
     LegacyAnimationComponent, LegacyAnimationSample, LegacyAnimationState, LegacyClipEntry,
     LegacyCullingType,
+};
+
+use crate::animation_math::{
+    add_vectors, blend_quaternion, blend_vector, conjugate_rotation, dot_product,
+    fallback_perpendicular, lerp_vector, normalize_vector, perpendicular_component, rotation_delta,
+    rotation_from_to, rotation_from_to_with_up, sanitize_weight, scale_vector, slerp_rotation,
+    subtract_vectors, vector_length,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]

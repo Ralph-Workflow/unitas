@@ -75,7 +75,7 @@ fn assert_rotation_close(actual: [f64; 4], expected: [f64; 4], label: &str) {
     }
 }
 
-fn write_quaternion_to_path_buffer(handle: u64, value: [f64; 4]) -> Result<u64, Box<dyn Error>> {
+fn write_quaternion_to_path_buffer(handle: u64, value: [f64; 4]) -> Result<usize, Box<dyn Error>> {
     let address = unitas_runtime_path_buffer(handle, 32);
     if address == 0 {
         return Err(String::from("path buffer allocation failed").into());
@@ -86,7 +86,7 @@ fn write_quaternion_to_path_buffer(handle: u64, value: [f64; 4]) -> Result<u64, 
     bytes[16..24].copy_from_slice(&value[2].to_le_bytes());
     bytes[24..32].copy_from_slice(&value[3].to_le_bytes());
     test_write_path_buffer(handle, &bytes)?;
-    Ok(address as u64)
+    Ok(address)
 }
 
 #[test]

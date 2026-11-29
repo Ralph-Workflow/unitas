@@ -13,6 +13,24 @@ namespace UnityEngine
     {
         public static Func<MonoBehaviour, IUnitasMessageHandler?>? MessageHandlerResolver { get; set; }
 
+        // Animator messages carry multi-argument signatures the generic zero/one-argument
+        // dispatch cannot express; the generated glue handler exposes them through the
+        // typed animator interface. Reflection is banned by the repository gates.
+        internal static IUnitasAnimatorMessageHandler? ResolveAnimatorMessageHandler(MonoBehaviour behaviour)
+        {
+            if (behaviour is null || behaviour.IsDestroyed)
+            {
+                return null;
+            }
+
+            if (behaviour is IUnitasAnimatorMessageHandler direct)
+            {
+                return direct;
+            }
+
+            return ResolveMessageHandler(behaviour) as IUnitasAnimatorMessageHandler;
+        }
+
         internal static IUnitasMessageHandler? ResolveMessageHandler(MonoBehaviour behaviour)
         {
             if (behaviour is null || behaviour.IsDestroyed)

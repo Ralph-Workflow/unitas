@@ -262,7 +262,8 @@ namespace Unitas.Scripting
             string assemblyName,
             IReadOnlyList<ScriptMethodSignature> methods,
             IReadOnlyList<ScriptSerializedField>? serializedFields = null,
-            string? containingTypePath = null)
+            string? containingTypePath = null,
+            IReadOnlyList<string>? animatorMethods = null)
         {
             Guid = guid;
             GuidHi = guidHi;
@@ -274,6 +275,7 @@ namespace Unitas.Scripting
             Methods = methods;
             SerializedFields = serializedFields ?? Array.Empty<ScriptSerializedField>();
             ContainingTypePath = containingTypePath ?? className;
+            AnimatorMethods = animatorMethods ?? Array.Empty<string>();
         }
 
         public string Guid { get; }
@@ -297,6 +299,8 @@ namespace Unitas.Scripting
         public string AssemblyName { get; }
 
         public IReadOnlyList<ScriptMethodSignature> Methods { get; }
+
+        public IReadOnlyList<string> AnimatorMethods { get; }
 
         public IReadOnlyList<ScriptSerializedField> SerializedFields { get; }
     }

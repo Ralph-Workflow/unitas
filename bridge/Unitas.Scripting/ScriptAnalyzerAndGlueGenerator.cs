@@ -140,7 +140,8 @@ namespace Unitas.Scripting
                     assemblyName,
                     methods,
                     fields,
-                    type.DottedName));
+                    type.DottedName,
+                    CollectHierarchyAnimatorMethods(className, classMap)));
             }
 
             return bindings;
@@ -436,7 +437,10 @@ namespace Unitas.Scripting
                 string handlerName = "GeneratedMessageHandler_" + i.ToString(CultureInfo.InvariantCulture) + "_" + b.ClassName;
                 string fullType = "global::" + b.FullTypeName;
 
-                sb.AppendLine("    public sealed class " + handlerName + " : IUnitasMessageHandler");
+                string handlerInterfaces = b.AnimatorMethods.Count > 0
+                    ? "IUnitasMessageHandler, IUnitasAnimatorMessageHandler"
+                    : "IUnitasMessageHandler";
+                sb.AppendLine("    public sealed class " + handlerName + " : " + handlerInterfaces);
                 sb.AppendLine("    {");
                 sb.AppendLine("        private readonly " + fullType + " _target;");
                 sb.AppendLine();
@@ -541,6 +545,8 @@ namespace Unitas.Scripting
                 sb.AppendLine("                    return Dispatch(message);");
                 sb.AppendLine("            }");
                 sb.AppendLine("        }");
+                sb.AppendLine();
+                AppendAnimatorMembers(sb, b);
                 sb.AppendLine("    }");
                 sb.AppendLine();
             }
@@ -745,6 +751,167 @@ namespace Unitas.Scripting
             }
 
             return false;
+        }
+
+        // Animator messages carry fixed multi-argument signatures the generic
+        // zero/one-argument dispatch cannot express; accessors reach private
+        // methods the same way the generic glue does. Reflection is banned.
+        private static void AppendAnimatorMembers(StringBuilder sb, ScriptGuidBinding b)
+        {
+            HashSet<string> animatorMethods = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < b.AnimatorMethods.Count; i++)
+            {
+                animatorMethods.Add(b.AnimatorMethods[i]);
+            }
+
+            if (animatorMethods.Count == 0)
+            {
+                return;
+            }
+
+            sb.AppendLine("        public bool DispatchAnimatorState(string message, Animator animator, AnimatorStateInfo stateInfo, int layerIndex)");
+            sb.AppendLine("        {");
+            sb.AppendLine("            switch (message)");
+            sb.AppendLine("            {");
+            string[] stateNames = { "OnStateEnter", "OnStateUpdate", "OnStateExit" };
+            for (int i = 0; i < stateNames.Length; i++)
+            {
+                if (!animatorMethods.Contains(stateNames[i]))
+                {
+                    continue;
+                }
+
+                sb.AppendLine("                case \"" + stateNames[i] + "\":");
+                sb.AppendLine("                    InvokeAnimatorMethod_" + stateNames[i] + "(animator, stateInfo, layerIndex);");
+                sb.AppendLine("                    return true;");
+            }
+
+            sb.AppendLine("                default:");
+            sb.AppendLine("                    return false;");
+            sb.AppendLine("            }");
+            sb.AppendLine("        }");
+            sb.AppendLine();
+            sb.AppendLine("        public bool DispatchAnimatorMachine(string message, string stateMachineName, int layerIndex)");
+            sb.AppendLine("        {");
+            sb.AppendLine("            switch (message)");
+            sb.AppendLine("            {");
+            string[] machineNames = { "OnStateMachineEnter", "OnStateMachineExit" };
+            for (int i = 0; i < machineNames.Length; i++)
+            {
+                if (!animatorMethods.Contains(machineNames[i]))
+                {
+                    continue;
+                }
+
+                sb.AppendLine("                case \"" + machineNames[i] + "\":");
+                sb.AppendLine("                    InvokeAnimatorMethod_" + machineNames[i] + "(stateMachineName, layerIndex);");
+                sb.AppendLine("                    return true;");
+            }
+
+            sb.AppendLine("                default:");
+            sb.AppendLine("                    return false;");
+            sb.AppendLine("            }");
+            sb.AppendLine("        }");
+            sb.AppendLine();
+            sb.AppendLine("        public bool DispatchAnimatorIK(string message, int layerIndex)");
+            sb.AppendLine("        {");
+            if (animatorMethods.Contains("OnAnimatorIK"))
+            {
+                sb.AppendLine("            if (message == \"OnAnimatorIK\")");
+                sb.AppendLine("            {");
+                sb.AppendLine("                InvokeAnimatorMethod_OnAnimatorIK(layerIndex);");
+                sb.AppendLine("                return true;");
+                sb.AppendLine("            }");
+                sb.AppendLine();
+            }
+
+            sb.AppendLine("            return false;");
+            sb.AppendLine("        }");
+            sb.AppendLine();
+            sb.AppendLine("        public bool DispatchAnimatorMove(string message)");
+            sb.AppendLine("        {");
+            if (animatorMethods.Contains("OnAnimatorMove"))
+            {
+                sb.AppendLine("            if (message == \"OnAnimatorMove\")");
+                sb.AppendLine("            {");
+                sb.AppendLine("                InvokeAnimatorMethod_OnAnimatorMove();");
+                sb.AppendLine("                return true;");
+                sb.AppendLine("            }");
+                sb.AppendLine();
+            }
+
+            sb.AppendLine("            return false;");
+            sb.AppendLine("        }");
+            sb.AppendLine();
+            EmitAnimatorAccessor(sb, b, animatorMethods, "OnStateEnter", "Animator animator, AnimatorStateInfo stateInfo, int layerIndex");
+            EmitAnimatorAccessor(sb, b, animatorMethods, "OnStateUpdate", "Animator animator, AnimatorStateInfo stateInfo, int layerIndex");
+            EmitAnimatorAccessor(sb, b, animatorMethods, "OnStateExit", "Animator animator, AnimatorStateInfo stateInfo, int layerIndex");
+            EmitAnimatorAccessor(sb, b, animatorMethods, "OnStateMachineEnter", "string stateMachineName, int layerIndex");
+            EmitAnimatorAccessor(sb, b, animatorMethods, "OnStateMachineExit", "string stateMachineName, int layerIndex");
+            EmitAnimatorAccessor(sb, b, animatorMethods, "OnAnimatorIK", "int layerIndex");
+            EmitAnimatorAccessor(sb, b, animatorMethods, "OnAnimatorMove", string.Empty);
+        }
+
+        // Emits the private helper that invokes one animator message on the
+        // target; private script methods are reached through an UnsafeAccessor
+        // the same way the generic glue reaches them.
+        private static void EmitAnimatorAccessor(StringBuilder sb, ScriptGuidBinding b, HashSet<string> animatorMethods, string name, string parameterList)
+        {
+            if (!animatorMethods.Contains(name))
+            {
+                return;
+            }
+
+            string arguments = AnimatorArgumentNames(parameterList);
+            string callArguments = arguments.Length == 0 ? string.Empty : ", " + arguments;
+            bool isPublic = false;
+            for (int i = 0; i < b.Methods.Count; i++)
+            {
+                if (string.Equals(b.Methods[i].Name, name, StringComparison.Ordinal) && b.Methods[i].IsPublic)
+                {
+                    isPublic = true;
+                    break;
+                }
+            }
+
+            if (!isPublic)
+            {
+                sb.AppendLine("        [UnsafeAccessor(UnsafeAccessorKind.Method, Name = \"" + name + "\")]\n        private static extern void CallAnim_" + name + "(" + b.FullTypeName + " target" + (parameterList.Length == 0 ? string.Empty : ", " + parameterList) + ");");
+                sb.AppendLine();
+            }
+
+            sb.AppendLine("        private void InvokeAnimatorMethod_" + name + "(" + parameterList + ")");
+            sb.AppendLine("        {");
+            if (isPublic)
+            {
+                sb.AppendLine("            _target." + name + "(" + arguments + ");");
+            }
+            else
+            {
+                sb.AppendLine("            CallAnim_" + name + "(_target" + callArguments + ");");
+            }
+
+            sb.AppendLine("        }");
+            sb.AppendLine();
+        }
+
+        private static string AnimatorArgumentNames(string parameterList)
+        {
+            if (parameterList.Length == 0)
+            {
+                return string.Empty;
+            }
+
+            string[] parameters = parameterList.Split(',');
+            string[] names = new string[parameters.Length];
+            for (int i = 0; i < parameters.Length; i++)
+            {
+                string trimmed = parameters[i].Trim();
+                int space = trimmed.LastIndexOf(' ');
+                names[i] = space >= 0 ? trimmed.Substring(space + 1) : trimmed;
+            }
+
+            return string.Join(", ", names);
         }
 
         private static void AppendGeneratedJsonSerializers(
@@ -1231,6 +1398,25 @@ namespace Unitas.Scripting
             return methods;
         }
 
+        private static List<string> CollectHierarchyAnimatorMethods(string className, Dictionary<string, SourceTypeModel> classMap)
+        {
+            List<string> methods = new List<string>();
+            List<string> hierarchy = CollectHierarchyTypeNames(className, classMap);
+            for (int i = 0; i < hierarchy.Count; i++)
+            {
+                List<string> typeMethods = classMap[hierarchy[i]].AnimatorMethods;
+                for (int m = 0; m < typeMethods.Count; m++)
+                {
+                    if (!methods.Contains(typeMethods[m]))
+                    {
+                        methods.Add(typeMethods[m]);
+                    }
+                }
+            }
+
+            return methods;
+        }
+
         private static List<ScriptSerializedField> CollectHierarchyFields(string className, Dictionary<string, SourceTypeModel> classMap)
         {
             List<string> hierarchy = CollectHierarchyTypeNames(className, classMap);
@@ -1692,6 +1878,8 @@ namespace Unitas.Scripting
 
             internal List<ScriptMethodSignature> MessageMethods { get; } = new List<ScriptMethodSignature>();
 
+            internal List<string> AnimatorMethods { get; } = new List<string>();
+
             internal List<ScriptSerializedField> Fields { get; } = new List<ScriptSerializedField>();
 
             internal List<StaticAttributedMethodModel> StaticAttributedMethods { get; } =
@@ -1764,6 +1952,7 @@ namespace Unitas.Scripting
 
             type.BaseListText = BaseListToText(declaration);
             CollectMessageMethods(type, declaration);
+            CollectAnimatorMethods(type, declaration);
             CollectFields(type, declaration);
             CollectStaticAttributedMethods(type, declaration);
         }
@@ -1873,6 +2062,49 @@ namespace Unitas.Scripting
             }
 
             return parameterTypes;
+        }
+
+        // Animator messages use fixed multi-argument signatures; the generic
+        // zero/one-argument dispatch cannot carry them and reflection is banned.
+        private static readonly string[] AnimatorSignatures =
+        {
+            "OnStateEnter(Animator,AnimatorStateInfo,int)",
+            "OnStateUpdate(Animator,AnimatorStateInfo,int)",
+            "OnStateExit(Animator,AnimatorStateInfo,int)",
+            "OnStateMachineEnter(string,int)",
+            "OnStateMachineExit(string,int)",
+            "OnAnimatorIK(int)",
+            "OnAnimatorMove()",
+        };
+
+        private static void CollectAnimatorMethods(SourceTypeModel type, TypeDeclarationSyntax declaration)
+        {
+            HashSet<string> collected = new HashSet<string>(StringComparer.Ordinal);
+            foreach (MemberDeclarationSyntax member in declaration.Members)
+            {
+                if (!(member is MethodDeclarationSyntax method) || method.TypeParameterList != null)
+                {
+                    continue;
+                }
+
+                string methodName = method.Identifier.Text;
+                if (collected.Add(methodName) && Array.IndexOf(AnimatorSignatures, SignatureText(method)) >= 0)
+                {
+                    type.AnimatorMethods.Add(methodName);
+                }
+            }
+        }
+
+        private static string SignatureText(MethodDeclarationSyntax method)
+        {
+            SeparatedSyntaxList<ParameterSyntax> parameters = method.ParameterList.Parameters;
+            string[] parameterTypes = new string[parameters.Count];
+            for (int i = 0; i < parameters.Count; i++)
+            {
+                parameterTypes[i] = parameters[i].Type?.ToString().Trim() ?? string.Empty;
+            }
+
+            return method.Identifier.Text + "(" + string.Join(",", parameterTypes) + ")";
         }
 
         private static void CollectFields(SourceTypeModel type, TypeDeclarationSyntax declaration)

@@ -1522,29 +1522,38 @@ namespace Unitas.Bridge
             string machineName = DecodeUtf8(machineNamePointer, machineNameLength);
             foreach (MonoBehaviour script in EnumerateEntityScripts(entity))
             {
-                AnimatorScriptMethodSet methods = ResolveAnimatorScriptMethods(script);
-                Animator? animator = script.GetComponent<Animator>();
-                if (animator == null)
+                IUnitasAnimatorMessageHandler? handler = ResolveAnimatorHandler(script);
+                if (handler == null || script.GetComponent<Animator>() == null)
                 {
                     continue;
                 }
 
+                AnimatorStateInfo stateInfo = new AnimatorStateInfo(
+                    stateName,
+                    checked((int)stateIndex),
+                    0f,
+                    0f,
+                    1f,
+                    1f,
+                    false,
+                    Vector3.zero);
+                int layer = 0;
                 switch (kind)
                 {
                     case AnimatorStateEventKindEnter:
-                        InvokeWithOrigin(script, () => methods.OnStateEnter(animator, StateInfoOf(stateName, stateIndex), 0));
+                        InvokeWithOrigin(script, () => handler.DispatchAnimatorState("OnStateEnter", script.GetComponent<Animator>()!, stateInfo, layer));
                         break;
                     case AnimatorStateEventKindUpdate:
-                        InvokeWithOrigin(script, () => methods.OnStateUpdate(animator, StateInfoOf(stateName, stateIndex), 0));
+                        InvokeWithOrigin(script, () => handler.DispatchAnimatorState("OnStateUpdate", script.GetComponent<Animator>()!, stateInfo, layer));
                         break;
                     case AnimatorStateEventKindExit:
-                        InvokeWithOrigin(script, () => methods.OnStateExit(animator, StateInfoOf(stateName, stateIndex), 0));
+                        InvokeWithOrigin(script, () => handler.DispatchAnimatorState("OnStateExit", script.GetComponent<Animator>()!, stateInfo, layer));
                         break;
                     case AnimatorStateEventKindMachineEnter:
-                        InvokeWithOrigin(script, () => methods.OnStateMachineEnter(machineName, 0));
+                        InvokeWithOrigin(script, () => handler.DispatchAnimatorMachine("OnStateMachineEnter", machineName, layer));
                         break;
                     case AnimatorStateEventKindMachineExit:
-                        InvokeWithOrigin(script, () => methods.OnStateMachineExit(machineName, 0));
+                        InvokeWithOrigin(script, () => handler.DispatchAnimatorMachine("OnStateMachineExit", machineName, layer));
                         break;
                 }
             }
@@ -1554,14 +1563,14 @@ namespace Unitas.Bridge
         {
             foreach (MonoBehaviour script in EnumerateEntityScripts(entity))
             {
-                AnimatorScriptMethodSet methods = ResolveAnimatorScriptMethods(script);
-                if (script.GetComponent<Animator>() == null)
+                IUnitasAnimatorMessageHandler? handler = ResolveAnimatorHandler(script);
+                if (handler == null || script.GetComponent<Animator>() == null)
                 {
                     continue;
                 }
 
                 int capturedLayer = checked((int)layerIndex);
-                InvokeWithOrigin(script, () => methods.OnAnimatorIK(capturedLayer));
+                InvokeWithOrigin(script, () => handler.DispatchAnimatorIK("OnAnimatorIK", capturedLayer));
             }
         }
 
@@ -1577,14 +1586,14 @@ namespace Unitas.Bridge
             uint consumed = 0;
             foreach (MonoBehaviour script in EnumerateEntityScripts(entity))
             {
-                AnimatorScriptMethodSet methods = ResolveAnimatorScriptMethods(script);
-                if (script.GetComponent<Animator>() == null)
+                IUnitasAnimatorMessageHandler? handler = ResolveAnimatorHandler(script);
+                if (handler == null || script.GetComponent<Animator>() == null)
                 {
                     continue;
                 }
 
                 bool handled = false;
-                InvokeWithOrigin(script, () => handled = methods.OnAnimatorMove());
+                InvokeWithOrigin(script, () => handled = handler.DispatchAnimatorMove("OnAnimatorMove"));
                 if (handled)
                 {
                     consumed = 1;
@@ -1627,27 +1636,77 @@ namespace Unitas.Bridge
             return Marshal.PtrToStringUTF8(pointer, checked((int)length)) ?? string.Empty;
         }
 
-        private static AnimatorScriptMethodSet ResolveAnimatorScriptMethods(MonoBehaviour script)
+        // The generated glue dispatches animator callbacks through the typed
+        // interface; adapters registered in the animator registry keep working
+        // through the same surface.
+        private static IUnitasAnimatorMessageHandler? ResolveAnimatorHandler(MonoBehaviour script)
         {
-            if (AnimatorMessages.TryGetHandler(script, out IUnitasAnimatorMessages? handler) && handler != null)
+            IUnitasAnimatorMessageHandler? handler = GameObject.ResolveAnimatorMessageHandler(script);
+            if (handler != null)
             {
-                return new AnimatorScriptMethodSet(handler);
+                return handler;
             }
 
-            return AnimatorScriptMethodSet.Missing;
+            if (AnimatorMessages.TryGetHandler(script, out IUnitasAnimatorMessages? messages) && messages != null)
+            {
+                return new AnimatorMessagesDispatch(messages);
+            }
+
+            return null;
         }
 
-        private static AnimatorStateInfo StateInfoOf(string stateName, uint stateIndex)
+        private sealed class AnimatorMessagesDispatch : IUnitasAnimatorMessageHandler
         {
-            return new AnimatorStateInfo(
-                stateName,
-                checked((int)stateIndex),
-                0f,
-                0f,
-                1f,
-                1f,
-                false,
-                Vector3.zero);
+            private readonly IUnitasAnimatorMessages _messages;
+
+            public AnimatorMessagesDispatch(IUnitasAnimatorMessages messages)
+            {
+                _messages = messages;
+            }
+
+            public bool DispatchAnimatorState(string message, Animator animator, AnimatorStateInfo stateInfo, int layerIndex)
+            {
+                switch (message)
+                {
+                    case "OnStateEnter":
+                        return _messages.OnStateEnter(animator, stateInfo, layerIndex);
+                    case "OnStateUpdate":
+                        return _messages.OnStateUpdate(animator, stateInfo, layerIndex);
+                    case "OnStateExit":
+                        return _messages.OnStateExit(animator, stateInfo, layerIndex);
+                    default:
+                        return false;
+                }
+            }
+
+            public bool DispatchAnimatorMachine(string message, string stateMachineName, int layerIndex)
+            {
+                switch (message)
+                {
+                    case "OnStateMachineEnter":
+                        return _messages.OnStateMachineEnter(stateMachineName, layerIndex);
+                    case "OnStateMachineExit":
+                        return _messages.OnStateMachineExit(stateMachineName, layerIndex);
+                    default:
+                        return false;
+                }
+            }
+
+            public bool DispatchAnimatorIK(string message, int layerIndex)
+            {
+                return message == "OnAnimatorIK" && _messages.OnAnimatorIK(layerIndex);
+            }
+
+            public bool DispatchAnimatorMove(string message)
+            {
+                return message == "OnAnimatorMove" && _messages.OnAnimatorMove();
+            }
+        }
+
+        // Managed-dispatch helpers for unit tests; mirrors RegisterScriptForManagedDispatch.
+        internal void BindAnimatorScriptEventHostForManagedDispatch()
+        {
+            _animatorScriptEventHost = this;
         }
 
         internal ulong RegisterEntityScriptForManagedDispatch(ulong entity, MonoBehaviour script)

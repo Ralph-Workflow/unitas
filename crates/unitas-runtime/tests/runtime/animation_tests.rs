@@ -484,18 +484,12 @@ fn animator_abi_speed_getter_and_setter_round_trip() -> Result<(), Box<dyn Error
     let controller = single_state_controller("Speed");
     let (handle, entity) = animator_runtime(&controller)?;
     let out = buffer_address(handle, 4)?;
-    assert_eq!(
-        unitas_runtime_animator_get_speed(handle, entity, out as usize),
-        0
-    );
+    assert_eq!(unitas_runtime_animator_get_speed(handle, entity, out), 0);
     let value = read_f32(&read_bytes(handle, 4)?, 0);
     assert!((value - 1.0).abs() < 1e-6);
 
     assert_eq!(unitas_runtime_animator_set_speed(handle, entity, 2.0), 0);
-    assert_eq!(
-        unitas_runtime_animator_get_speed(handle, entity, out as usize),
-        0
-    );
+    assert_eq!(unitas_runtime_animator_get_speed(handle, entity, out), 0);
     let value = read_f32(&read_bytes(handle, 4)?, 0);
     assert!((value - 2.0).abs() < 1e-6);
 

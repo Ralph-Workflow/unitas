@@ -298,11 +298,11 @@ fn navmesh_bake_runtime_abi_bakes_world_geometry_on_request() -> Result<(), Box<
             write_f64_le(&mut bytes, offset + 16, vertex[2]);
         }
     }
-    let buffer = unitas_runtime_path_buffer(handle, bytes.len() as u64);
+    let buffer = u64::try_from(unitas_runtime_path_buffer(handle, bytes.len() as u64))?;
     assert_ne!(buffer, 0);
     test_write_path_buffer(handle, &bytes)?;
 
-    let out_buffer = unitas_runtime_path_buffer(handle, 8);
+    let out_buffer = u64::try_from(unitas_runtime_path_buffer(handle, 8))?;
     assert_ne!(out_buffer, 0);
     assert_eq!(
         unitas_runtime_navmesh_bake_surface(

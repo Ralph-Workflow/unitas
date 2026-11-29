@@ -30,23 +30,20 @@ fn new_handle() -> Result<u64, Box<dyn Error>> {
     Ok(handle)
 }
 
-fn write_path(handle: u64, text: &str) -> Result<(u64, u64), Box<dyn Error>> {
+fn write_path(handle: u64, text: &str) -> Result<(usize, u64), Box<dyn Error>> {
     let bytes = text.as_bytes();
     let address = unitas_runtime_path_buffer(handle, 256);
     if address == 0 {
         return Err(String::from("path buffer allocation failed").into());
     }
     test_write_path_buffer(handle, bytes)?;
-    Ok((address as u64, u64::try_from(bytes.len())?))
+    Ok((address, u64::try_from(bytes.len())?))
 }
 
 fn load_scene_mode(handle: u64, path: &str, mode: u32) -> Result<i32, Box<dyn Error>> {
     let (address, length) = write_path(handle, path)?;
     Ok(unitas_runtime_load_scene_mode(
-        handle,
-        address as usize,
-        length,
-        mode,
+        handle, address, length, mode,
     ))
 }
 
@@ -126,7 +123,7 @@ fn abi_unload_scene_rejects_an_unknown_name_and_keeps_the_scene_set() -> Result<
     let handle = new_handle()?;
     assert_eq!(load_scene_mode(handle, SCENE_A, 0)?, 0);
     let (address, length) = write_path(handle, "no_such_scene")?;
-    assert!(unitas_runtime_unload_scene(handle, address as usize, length) < 0);
+    assert!(unitas_runtime_unload_scene(handle, address, length) < 0);
     assert_ne!(unitas_runtime_error_message(handle), 0);
     assert_eq!(unitas_runtime_scene_count(handle), 1);
     assert_eq!(
@@ -144,10 +141,7 @@ fn abi_unload_scene_removes_the_loaded_scene() -> Result<(), Box<dyn Error>> {
     assert_eq!(load_scene_mode(handle, SCENE_B, 1)?, 0);
     assert_eq!(unitas_runtime_scene_count(handle), 2);
     let (address, length) = write_path(handle, SCENE_B_NAME)?;
-    assert_eq!(
-        unitas_runtime_unload_scene(handle, address as usize, length),
-        0
-    );
+    assert_eq!(unitas_runtime_unload_scene(handle, address, length), 0);
     assert_eq!(unitas_runtime_scene_count(handle), 1);
     assert_eq!(
         unitas_runtime_scene_name(handle, 0),
@@ -162,10 +156,7 @@ fn abi_unload_scene_accepts_the_scene_path() -> Result<(), Box<dyn Error>> {
     let handle = new_handle()?;
     assert_eq!(load_scene_mode(handle, SCENE_A, 0)?, 0);
     let (address, length) = write_path(handle, SCENE_A)?;
-    assert_eq!(
-        unitas_runtime_unload_scene(handle, address as usize, length),
-        0
-    );
+    assert_eq!(unitas_runtime_unload_scene(handle, address, length), 0);
     assert_eq!(unitas_runtime_scene_count(handle), 0);
     assert_eq!(unitas_runtime_destroy(handle), 0);
     Ok(())
@@ -396,7 +387,7 @@ fn read_vec3_from_path_buffer(handle: u64) -> Result<[f64; 3], Box<dyn Error>> {
     Ok([x, y, z])
 }
 
-fn write_vec3_to_path_buffer(handle: u64, value: [f64; 3]) -> Result<u64, Box<dyn Error>> {
+fn write_vec3_to_path_buffer(handle: u64, value: [f64; 3]) -> Result<usize, Box<dyn Error>> {
     let address = unitas_runtime_path_buffer(handle, 24);
     if address == 0 {
         return Err(String::from("path buffer allocation failed").into());
@@ -406,14 +397,14 @@ fn write_vec3_to_path_buffer(handle: u64, value: [f64; 3]) -> Result<u64, Box<dy
     bytes[8..16].copy_from_slice(&value[1].to_le_bytes());
     bytes[16..24].copy_from_slice(&value[2].to_le_bytes());
     test_write_path_buffer(handle, &bytes)?;
-    Ok(address as u64)
+    Ok(address)
 }
 
 fn write_force_to_path_buffer(
     handle: u64,
     force: [f64; 3],
     mode: f64,
-) -> Result<u64, Box<dyn Error>> {
+) -> Result<usize, Box<dyn Error>> {
     let address = unitas_runtime_path_buffer(handle, 32);
     if address == 0 {
         return Err(String::from("path buffer allocation failed").into());
@@ -424,7 +415,7 @@ fn write_force_to_path_buffer(
     bytes[16..24].copy_from_slice(&force[2].to_le_bytes());
     bytes[24..32].copy_from_slice(&mode.to_le_bytes());
     test_write_path_buffer(handle, &bytes)?;
-    Ok(address as u64)
+    Ok(address)
 }
 
 #[test]
