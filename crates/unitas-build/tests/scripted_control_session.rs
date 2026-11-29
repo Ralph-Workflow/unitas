@@ -28,7 +28,14 @@ fn temp_dir(name: &str) -> std::io::Result<PathBuf> {
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or(0);
-    let path = std::env::temp_dir().join(format!("unitas-{name}-{}-{nanos}", std::process::id()));
+    // Keep private bundles on the workspace's build volume, not the system
+    // temporary directory: the staged runtime library links to the build
+    // artifact's inode, which the kernel has already signature-validated, and
+    // a cross-volume link cannot engage that warmed validation.
+    let base = repository_root()
+        .map(|root| root.join("target").join("test-private"))
+        .unwrap_or_else(std::env::temp_dir);
+    let path = base.join(format!("unitas-{name}-{}-{nanos}", std::process::id()));
     fs::create_dir_all(&path)?;
     Ok(path)
 }

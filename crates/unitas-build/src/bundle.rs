@@ -827,33 +827,83 @@ fn stage_runtime_library(
         ));
         return;
     };
-    let bytes = match fs::read(&source) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            diagnostics.push(format!(
-                "the runtime library '{}' could not be read: {error}",
-                source.display()
-            ));
-            return;
+    let destination = output_dir.join(RUNTIME_LIBRARY_FILENAME);
+    // Link instead of copy when the volume allows it: every fresh inode of an
+    // ad-hoc-signed library pays a cold kernel code-signature validation
+    // measured in tens of seconds, while a linked inode reuses the build
+    // artifact's warmed validation. The library is immutable once built, so
+    // the link cannot make the staged bundle drift from its source bytes.
+    let bytes = if link_runtime_library(&source, &destination).is_ok() {
+        Vec::new()
+    } else {
+        match fs::read(&source) {
+            Ok(bytes) => {
+                if let Err(error) = fs::write(&destination, &bytes) {
+                    diagnostics.push(format!(
+                        "the runtime library could not be staged at '{}': {error}",
+                        destination.display()
+                    ));
+                    return;
+                }
+                bytes
+            }
+            Err(error) => {
+                diagnostics.push(format!(
+                    "the runtime library '{}' could not be read: {error}",
+                    source.display()
+                ));
+                return;
+            }
         }
     };
-    let destination = output_dir.join(RUNTIME_LIBRARY_FILENAME);
-    if let Err(error) = fs::write(&destination, &bytes) {
-        diagnostics.push(format!(
-            "the runtime library could not be staged at '{}': {error}",
-            destination.display()
-        ));
-        return;
-    }
-    *total_content_bytes = total_content_bytes.saturating_add(bytes.len() as u64);
+    let content_hash = if bytes.is_empty() {
+        match fs::read(&destination) {
+            Ok(staged_bytes) => content_hash_hex(&staged_bytes),
+            Err(error) => {
+                diagnostics.push(format!(
+                    "the staged runtime library '{}' could not be read back: {error}",
+                    destination.display()
+                ));
+                return;
+            }
+        }
+    } else {
+        content_hash_hex(&bytes)
+    };
+    let size_bytes = fs::metadata(&destination).map_or(0, |metadata| metadata.len());
+    *total_content_bytes = total_content_bytes.saturating_add(size_bytes);
     entries.push(BundleManifestEntry {
         index: entries.len(),
         source_path: source.to_string_lossy().replace('\\', "/"),
         staged_path: RUNTIME_LIBRARY_FILENAME.to_string(),
-        content_hash: content_hash_hex(&bytes),
-        size_bytes: bytes.len() as u64,
+        content_hash,
+        size_bytes,
         root_object_count: 0,
     });
+}
+
+/// Links the staged runtime library to the build artifact's inode, so the
+/// kernel validates the code signature once across every staged copy.
+fn link_runtime_library(source: &Path, destination: &Path) -> Result<(), std::io::Error> {
+    match fs::hard_link(source, destination) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            fs::remove_file(destination)?;
+            fs::hard_link(source, destination)?;
+        }
+        Err(error) => return Err(error),
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Keep the build artifact's executable bit: a library staged without
+        // it leaves dyld on a slow validation path.
+        let source_mode = fs::metadata(source)?.permissions().mode();
+        let mut permissions = fs::metadata(destination)?.permissions();
+        permissions.set_mode(source_mode);
+        fs::set_permissions(destination, permissions)?;
+    }
+    Ok(())
 }
 
 /// The runtime library of the local build: next to the running binary, in the
