@@ -9,7 +9,6 @@ import os
 import platform
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import threading
@@ -24,13 +23,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
 
-    from tools import once_runner
-else:
-    try:
-        from tools import once_runner
-    except ModuleNotFoundError:
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-        from tools import once_runner
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from tools.verify_timed import kill_timed_gate_group, run_contention, run_once, run_timed
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 POLICY_DIR = REPO_ROOT / "docs" / "ralph-workflow-policy"
@@ -185,23 +180,6 @@ REPOSITORY_PATH_ROOTS = ("docs/", "tools/")
 GUARD_CELL_COUNT = 7
 GUARD_ENFORCEMENT_INDEX = 5
 MAKE_COMMAND_MIN_PARTS = 2
-TIMED_COMMAND_MIN_ARGS = 4
-TIMED_RE_RUN_ATTEMPT = 2
-TIMED_POLL_SECONDS = 0.05
-GATE_ROOT_PID_ENV = "UNITAS_GATE_ROOT_PID"
-CONTENTION_SAMPLE_SECONDS = 1.0
-CONTENTION_MAX_EXTENSION_FACTOR = 3.0
-CPU_TIME_FIELD_PARTS = 3
-CPU_TIME_MINUTE_PARTS = 2
-CONTENTION_SAMPLE_ARGS = 3
-CONTENTION_CHECK_ARGS = 5
-TIMED_BUDGET_GUIDANCE = (
-    "a gate that overruns its budget is a defect to diagnose, never a budget to raise: the "
-    "verification time budget and its enforcement mechanism are recorded in "
-    "docs/ralph-workflow-policy/verification-policy.md, and a slow or hanging suite is a missing "
-    "production seam to add (docs/ralph-workflow-policy/testing-policy.md Default requirements "
-    "rule 11; docs/ralph-workflow-policy/gate-script-policy.md Failure output)\n"
-)
 GATE_CLI_ARG_COUNT = 2
 JS_BYPASS_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("eslint-disable", re.compile(r"(?m)^\s*//\s*eslint-disable|/\*\s*eslint-disable")),
@@ -427,6 +405,7 @@ BANNED_SOURCE_PATTERNS: dict[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     ),
 }
 ZONE_BANNED_EXEMPT_LABELS = frozenset({"unsafe block"})
+CSHARP_ZONE_BANNED_EXEMPT_LABELS = frozenset({"reflection API"})
 MAKE_TARGET_RE = re.compile(r"(?m)^([A-Za-z0-9_.-]+):(?!=)")
 BUDGET_RE = re.compile(r"(?m)^VERIFY_BUDGET_SECONDS\s*:?=\s*(\d+)")
 SUITE_BUDGET_RE = re.compile(r"(?m)^SUITE_BUDGET_SECONDS\s*:?=\s*(\d+)")
@@ -1351,6 +1330,23 @@ def count_zone_unsafe_blocks(root: Path, zone_path: str) -> int:
     return count
 
 
+def check_csharp_zone_entry(
+    root: Path,
+    zone_path: str,
+    zone: dict[str, object],
+) -> list[str]:
+    findings: list[str] = []
+    if not (root / zone_path).is_dir():
+        findings.append(f"{zone_path}: registered C# zone has no project directory")
+    invariants = zone.get("invariants")
+    if not isinstance(invariants, list) or not invariants:
+        findings.append(f"{zone_path}: a registered C# zone must record its invariants")
+    purpose = zone.get("purpose")
+    if not isinstance(purpose, str) or not purpose:
+        findings.append(f"{zone_path}: a registered C# zone must record its purpose")
+    return findings
+
+
 def check_zone_entry(
     root: Path,
     zone_path: str,
@@ -1359,6 +1355,8 @@ def check_zone_entry(
     workspace_clippy: dict[str, object],
 ) -> list[str]:
     display = f"{zone_path}/Cargo.toml"
+    if zone.get("language") == "csharp":
+        return check_csharp_zone_entry(root, zone_path, zone)
     if zone.get("language") != "rust":
         return [f"{display}: zone language {zone.get('language')!r} is not supported"]
     try:
@@ -1635,6 +1633,7 @@ def banned_findings(display: str, tree: ast.Module) -> list[str]:
 def banned_source_findings(
     path: Path,
     zone_paths: frozenset[str] = frozenset(),
+    csharp_zone_paths: frozenset[str] = frozenset(),
     root: Path = REPO_ROOT,
 ) -> list[str]:
     relative = display_path(path, root)
@@ -1642,10 +1641,13 @@ def banned_source_findings(
     if not patterns:
         return []
     exempt_unsafe = path.suffix == ".rs" and path_in_zones(relative, zone_paths)
+    exempt_reflection = path.suffix == ".cs" and path_in_zones(relative, csharp_zone_paths)
     text = path.read_text(encoding="utf-8", errors="replace")
     findings: list[str] = []
     for label, pattern in patterns:
         if exempt_unsafe and label in ZONE_BANNED_EXEMPT_LABELS:
+            continue
+        if exempt_reflection and label in CSHARP_ZONE_BANNED_EXEMPT_LABELS:
             continue
         for match in pattern.finditer(text):
             line = text.count("\n", 0, match.start()) + 1
@@ -1659,6 +1661,9 @@ def check_banned(root: Path = REPO_ROOT) -> list[str]:
     zone_paths = frozenset(
         zone_path for zone_path, zone in zones.items() if zone.get("language") == "rust"
     )
+    csharp_zone_paths = frozenset(
+        zone_path for zone_path, zone in zones.items() if zone.get("language") == "csharp"
+    )
     for path in iter_source_files(root):
         relative = display_path(path, root)
         if path.suffix == ".py":
@@ -1667,7 +1672,7 @@ def check_banned(root: Path = REPO_ROOT) -> list[str]:
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             findings.extend(banned_findings(str(relative), tree))
             continue
-        findings.extend(banned_source_findings(path, zone_paths, root))
+        findings.extend(banned_source_findings(path, zone_paths, csharp_zone_paths, root))
     return findings
 
 
@@ -2475,353 +2480,6 @@ GATES: dict[str, Callable[[], list[str]]] = {
 }
 
 
-def parse_process_cpu_time(value: str) -> float:
-    text = value.strip()
-    days = 0
-    if "-" in text:
-        day_text, _, text = text.partition("-")
-        try:
-            days = int(day_text)
-        except ValueError:
-            return 0.0
-    parts = text.split(":")
-    try:
-        if len(parts) == CPU_TIME_FIELD_PARTS:
-            hours, minutes, seconds = parts
-        elif len(parts) == CPU_TIME_MINUTE_PARTS:
-            hours, minutes, seconds = "0", parts[0], parts[1]
-        else:
-            hours, minutes, seconds = "0", "0", parts[0]
-        total = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
-    except ValueError:
-        return 0.0
-    return days * 86400 + total
-
-
-def read_process_cpu() -> dict[int, tuple[int, float]]:
-    result = subprocess.run(
-        ["/bin/ps", "-A", "-o", "pid=,ppid=,time="],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    processes: dict[int, tuple[int, float]] = {}
-    for line in result.stdout.splitlines():
-        fields = line.split(None, 2)
-        if len(fields) != CPU_TIME_FIELD_PARTS:
-            continue
-        try:
-            pid = int(fields[0])
-            ppid = int(fields[1])
-        except ValueError:
-            continue
-        processes[pid] = (ppid, parse_process_cpu_time(fields[2]))
-    return processes
-
-
-def descendant_pids(root: int, parent_of: dict[int, int]) -> set[int]:
-    children: dict[int, list[int]] = {}
-    for pid, ppid in parent_of.items():
-        children.setdefault(ppid, []).append(pid)
-    found: set[int] = set()
-    stack = [root]
-    while stack:
-        pid = stack.pop()
-        if pid in found:
-            continue
-        found.add(pid)
-        stack.extend(children.get(pid, ()))
-    return found
-
-
-def gate_root_pid() -> int | None:
-    raw = os.environ.get(GATE_ROOT_PID_ENV, "").strip()
-    try:
-        return int(raw)
-    except ValueError:
-        return None
-
-
-class HostContention:
-    def __init__(self, root_pid: int | None = None) -> None:
-        self.root_pid = root_pid
-        self.first_cpu: dict[int, float] = {}
-        self.last_cpu: dict[int, float] = {}
-        self.parent_of: dict[int, int] = {}
-
-    def sample(self) -> None:
-        processes = read_process_cpu()
-        self.parent_of = {pid: ppid for pid, (ppid, _) in processes.items()}
-        for pid, (_, cpu) in processes.items():
-            self.first_cpu.setdefault(pid, cpu)
-            self.last_cpu[pid] = cpu
-
-    def window_cpu(self, pids: set[int]) -> float:
-        return sum(
-            max(0.0, self.last_cpu.get(pid, 0.0) - self.first_cpu.get(pid, 0.0)) for pid in pids
-        )
-
-    def gate_pids(self, extra_roots: tuple[int, ...] = ()) -> set[int]:
-        roots = [root for root in (self.root_pid, *extra_roots) if root is not None]
-        pids: set[int] = set()
-        for root in roots:
-            pids |= descendant_pids(root, self.parent_of)
-        return pids
-
-    def share(self, elapsed: float, extra_roots: tuple[int, ...] = ()) -> float:
-        if elapsed <= 0:
-            return 0.0
-        total = self.window_cpu(set(self.last_cpu))
-        ours = self.window_cpu(self.gate_pids(extra_roots))
-        capacity = max(1, os.cpu_count() or 1) * elapsed
-        return min(1.0, max(0.0, total - ours) / capacity)
-
-
-def adjusted_seconds(elapsed: float, share: float) -> float:
-    return elapsed * (1.0 - min(1.0, max(0.0, share)))
-
-
-class ContentionWindow:
-    def __init__(self, budget: float, clock: Callable[[], float]) -> None:
-        root = gate_root_pid()
-        self.contention = HostContention(root if root is not None else os.getpid())
-        self.budget = budget
-        self.clock = clock
-        self.started = clock()
-        self.sampled_at = self.started
-        self.peak_share = 0.0
-        self.deadline = self.started + budget
-        self.contention.sample()
-
-    def refresh(self) -> None:
-        now = self.clock()
-        if now - self.sampled_at < CONTENTION_SAMPLE_SECONDS:
-            return
-        self.sampled_at = now
-        self.contention.sample()
-        share = self.contention.share(now - self.started)
-        self.peak_share = max(self.peak_share, share)
-        extended = self.budget / max(1e-6, 1.0 - self.peak_share)
-        self.deadline = self.started + min(extended, self.budget * CONTENTION_MAX_EXTENSION_FACTOR)
-
-    def report(self) -> tuple[float, float]:
-        elapsed = self.clock() - self.started
-        self.contention.sample()
-        share = self.contention.share(elapsed)
-        return share, adjusted_seconds(elapsed, share)
-
-
-def terminate_timed_gate(process: subprocess.Popen[bytes]) -> None:
-    once_runner.kill_timed_gate_group(process)
-    with contextlib.suppress(subprocess.TimeoutExpired):
-        process.wait(timeout=once_runner.TIMED_TERMINATION_GRACE_SECONDS)
-
-
-def unblock_sigterm() -> set[int | signal.Signals] | None:
-    if not hasattr(signal, "pthread_sigmask"):
-        return None
-    return signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
-
-
-def restore_signal_mask(previous: set[int | signal.Signals] | None) -> None:
-    if previous is None:
-        return
-    signal.pthread_sigmask(signal.SIG_SETMASK, previous)
-
-
-def wait_for_timed_gate(
-    process: subprocess.Popen[bytes],
-    deadline: Callable[[], float],
-    pending: list[int],
-    clock: Callable[[], float] = time.monotonic,
-    on_poll: Callable[[], None] | None = None,
-) -> int | None:
-    while True:
-        if pending:
-            terminate_timed_gate(process)
-            raise SystemExit(128 + pending[0])
-        if on_poll is not None:
-            on_poll()
-        remaining = deadline() - clock()
-        if remaining <= 0:
-            return None
-        try:
-            return process.wait(timeout=min(remaining, TIMED_POLL_SECONDS))
-        except subprocess.TimeoutExpired:
-            continue
-
-
-def timed_overrun_verdict(elapsed: float, budget: float, adjusted: float, label: str) -> bool:
-    if elapsed <= budget:
-        return False
-    if adjusted <= budget:
-        sys.stdout.write(
-            f"gate {label} crossed the {budget:g}s budget on a contended host "
-            f"(contention-adjusted {adjusted:.2f}s within budget)\n"
-        )
-        return False
-    sys.stdout.write(f"gate {label} exceeded the {budget:g}s budget\n")
-    return True
-
-
-def run_timed_attempt(
-    label: str,
-    budget: float,
-    command: list[str],
-    clock: Callable[[], float] = time.monotonic,
-) -> tuple[bool, bool, int] | None:
-    started = clock()
-    pending: list[int] = []
-    active = True
-
-    def handler(signum: int, _frame: object) -> None:
-        nonlocal active
-        pending.append(signum)
-        if not active:
-            raise SystemExit(128 + signum)
-
-    signal.signal(signal.SIGTERM, handler)
-    process: subprocess.Popen[bytes] | None = None
-    previous_mask: set[int | signal.Signals] | None = None
-    window = ContentionWindow(budget, clock)
-    try:
-        previous_mask = unblock_sigterm()
-        try:
-            process = subprocess.Popen(command, cwd=REPO_ROOT, start_new_session=True)
-        except OSError as error:
-            sys.stderr.write(f"gate {label} could not start {command[0]!r}: {error}\n")
-            return None
-        try:
-            returncode = wait_for_timed_gate(
-                process, lambda: window.deadline, pending, clock, window.refresh
-            )
-        except KeyboardInterrupt:
-            terminate_timed_gate(process)
-            raise
-        if returncode is None:
-            finished = process.poll()
-            if finished is None:
-                terminate_timed_gate(process)
-                sys.stdout.write(
-                    f"gate {label} exceeded the {budget:g}s budget and was terminated\n"
-                )
-                return True, True, 1
-            returncode = finished
-        elapsed = clock() - started
-        share, adjusted = window.report()
-        sys.stdout.write(
-            f"gate {label} took {elapsed:.2f}s (exit {returncode}); contention share "
-            f"{share:.2f}, contention-adjusted {adjusted:.2f}s\n"
-        )
-        if returncode != 0:
-            sys.stderr.write(
-                f"gate {label} failed with exit {returncode}: fix the code or the check it runs, "
-                "never the gate (docs/ralph-workflow-policy/gate-script-policy.md Failure output)\n"
-            )
-            return False, False, returncode
-        if timed_overrun_verdict(elapsed, budget, adjusted, label):
-            return True, False, returncode
-        return False, False, returncode
-    finally:
-        active = False
-        if process is not None and process.poll() is None:
-            terminate_timed_gate(process)
-        restore_signal_mask(previous_mask)
-
-
-def sample_contention(path: Path) -> int:
-    contention = HostContention(gate_root_pid())
-    contention.sample()
-    started = time.monotonic()
-    stopping = False
-
-    def handler(_signum: int, _frame: object) -> None:
-        nonlocal stopping
-        stopping = True
-
-    signal.signal(signal.SIGTERM, handler)
-    signal.signal(signal.SIGINT, handler)
-    while not stopping:
-        time.sleep(CONTENTION_SAMPLE_SECONDS)
-        contention.sample()
-    elapsed = time.monotonic() - started
-    total = contention.window_cpu(set(contention.last_cpu))
-    ours = contention.window_cpu(contention.gate_pids())
-    capacity = max(1, os.cpu_count() or 1) * max(elapsed, 1e-6)
-    share = min(1.0, max(0.0, total - ours) / capacity)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps({"share": share, "elapsed": elapsed, "root_pid": contention.root_pid}),
-        encoding="utf-8",
-    )
-    return 0
-
-
-def check_contention(path: Path, elapsed: float, budget: float) -> int:
-    if not path.exists():
-        sys.stderr.write(
-            f"verify could not read the contention record at {path}: the lane's time check "
-            "has no measurement to judge\n"
-        )
-        return 1
-    try:
-        record = json.loads(path.read_text(encoding="utf-8"))
-        share = float(record["share"])
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        sys.stderr.write(f"verify could not read the contention record at {path}: {error}\n")
-        return 1
-    adjusted = adjusted_seconds(elapsed, share)
-    sys.stdout.write(
-        f"verify contention share {share:.2f}, contention-adjusted {adjusted:.2f}s of "
-        f"{budget:g}s budget (wall {elapsed:.0f}s)\n"
-    )
-    if adjusted <= budget:
-        return 0
-    sys.stdout.write(
-        f"verify exceeded the {budget:g}s enforced limit on contention-adjusted time\n"
-    )
-    return 1
-
-
-def run_contention(argv: Sequence[str]) -> int:
-    if len(argv) >= CONTENTION_SAMPLE_ARGS and argv[1] == "sample":
-        return sample_contention(Path(argv[2]))
-    if len(argv) >= CONTENTION_CHECK_ARGS and argv[1] == "check":
-        return check_contention(Path(argv[2]), float(argv[3]), float(argv[4]))
-    sys.stderr.write(
-        "usage: verify.py contention sample <path> | verify.py contention check <path> "
-        "<elapsed-seconds> <budget-seconds>\n"
-    )
-    return 2
-
-
-def run_timed(argv: Sequence[str], clock: Callable[[], float] = time.monotonic) -> int:
-    if len(argv) < TIMED_COMMAND_MIN_ARGS:
-        sys.stderr.write("usage: verify.py timed <label> <budget-seconds> <command...>\n")
-        return 2
-    label = argv[1]
-    budget = float(argv[2])
-    command = list(argv[3:])
-    for attempt in (1, TIMED_RE_RUN_ATTEMPT):
-        outcome = run_timed_attempt(label, budget, command, clock)
-        if outcome is None:
-            return 1
-        overran, killed, returncode = outcome
-        if not overran:
-            if returncode != 0:
-                return returncode
-            if attempt == TIMED_RE_RUN_ATTEMPT:
-                sys.stdout.write(f"gate {label} passed on the re-run\n")
-            return 0
-        if attempt == 1:
-            sys.stdout.write(f"gate {label} is re-run once with the same {budget:g}s budget\n")
-            continue
-        if killed:
-            sys.stderr.write(TIMED_BUDGET_GUIDANCE)
-        return 1
-    return 1
-
-
 def cargo_test_binaries() -> tuple[int, list[tuple[str, str, str]]]:
     command = ["cargo", "test", *CARGO_TEST_TARGETS, "--no-run", "--message-format=json"]
     completed = subprocess.run(
@@ -2867,7 +2525,7 @@ def run_one_test_binary(
             code = process.returncode or 0
             output = (raw or b"").decode("utf-8", errors="replace")
         except subprocess.TimeoutExpired as expired:
-            once_runner.kill_timed_gate_group(process)
+            kill_timed_gate_group(process)
             raw = expired.output
             code = RUST_TEST_BINARY_TIMEOUT_EXIT_CODE
             output = (raw or b"").decode("utf-8", errors="replace") + (
@@ -2956,26 +2614,27 @@ def run_pytest() -> int:
     return subprocess.run(pytest_command(), cwd=REPO_ROOT, check=False).returncode
 
 
+GATE_SUBCOMMANDS: dict[str, Callable[[Sequence[str]], int]] = {
+    "timed": run_timed,
+    "run-once": run_once,
+    "contention": run_contention,
+}
+RUN_SUBCOMMANDS: dict[str, Callable[[], int]] = {
+    "cargo-test": run_cargo_test,
+    "dotnet-format": run_dotnet_format,
+    "pytest": run_pytest,
+}
+
+
 def main(argv: Sequence[str]) -> int:
-    mode = argv[1] if len(argv) > 1 else ""
-    runners: dict[str, Callable[[Sequence[str]], int]] = {
-        "timed": run_timed,
-        "run-once": once_runner.run_once,
-        "contention": run_contention,
-    }
-    if mode in runners:
-        return runners[mode](argv[1:])
-    subcommands: dict[str, Callable[[], int]] = {
-        "cargo-test": run_cargo_test,
-        "dotnet-format": run_dotnet_format,
-        "pytest": run_pytest,
-    }
-    if mode in subcommands:
-        return subcommands[mode]()
-    if len(argv) != GATE_CLI_ARG_COUNT or mode not in GATES:
+    if len(argv) > 1 and argv[1] in GATE_SUBCOMMANDS:
+        return GATE_SUBCOMMANDS[argv[1]](argv[1:])
+    if len(argv) > 1 and argv[1] in RUN_SUBCOMMANDS:
+        return RUN_SUBCOMMANDS[argv[1]]()
+    if len(argv) != GATE_CLI_ARG_COUNT or argv[1] not in GATES:
         sys.stderr.write("usage: verify.py {" + "|".join(sorted(GATES)) + "}\n")
         return 2
-    name = mode
+    name = argv[1]
     findings = GATES[name]()
     for finding in findings:
         sys.stdout.write(f"FAIL {name}: {finding}\n")

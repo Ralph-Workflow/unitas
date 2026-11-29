@@ -20,13 +20,13 @@ from typing import TYPE_CHECKING
 from unittest import mock
 
 from tools import (
-    once_runner,
     sample_manifest,
     verify,
     verify_benchmark,
     verify_device,
     verify_perf,
     verify_samples,
+    verify_timed,
 )
 
 if TYPE_CHECKING:
@@ -150,12 +150,12 @@ def test_hung_rust_test_binary_is_terminated_and_fails_the_gate(tmp_path: Path) 
 def test_hung_dotnet_suite_is_terminated_named_and_fails_the_gate() -> None:
     stderr = io.StringIO()
     with contextlib.redirect_stderr(stderr):
-        exit_code = once_runner.run_once_attempt(
+        exit_code = verify_timed.run_once_attempt(
             "dotnet-test-bridge-shard7",
             1,
             [sys.executable, "-c", "import time; time.sleep(600)"],
         )
-    assert exit_code == once_runner.DOTNET_SUITE_TIMEOUT_EXIT_CODE
+    assert exit_code == verify_timed.DOTNET_SUITE_TIMEOUT_EXIT_CODE
     output = stderr.getvalue()
     assert "dotnet-test-bridge-shard7" in output
     assert "runner limit" in output
@@ -166,7 +166,7 @@ def test_hung_dotnet_suite_is_terminated_named_and_fails_the_gate() -> None:
 def test_passing_dotnet_suite_reports_duration_and_exits_zero() -> None:
     stdout = io.StringIO()
     with contextlib.redirect_stdout(stdout):
-        exit_code = once_runner.run_once_attempt(
+        exit_code = verify_timed.run_once_attempt(
             "dotnet-test-editor-RegistryTests",
             30,
             [sys.executable, "-c", "print('suite-ok')"],
@@ -180,7 +180,7 @@ def test_passing_dotnet_suite_reports_duration_and_exits_zero() -> None:
 def test_failing_dotnet_suite_cites_the_gate_script_policy() -> None:
     stderr = io.StringIO()
     with contextlib.redirect_stderr(stderr):
-        exit_code = once_runner.run_once_attempt(
+        exit_code = verify_timed.run_once_attempt(
             "dotnet-test-editor-ShellPlayTests",
             30,
             [sys.executable, "-c", "raise SystemExit(3)"],
@@ -1526,7 +1526,7 @@ def test_bypass_audit_flags_conditional_rust_lint_attribute(tmp_path: Path) -> N
 
 
 def test_timed_gate_passes_a_command_that_finishes_inside_its_budget() -> None:
-    exit_code = verify.run_timed(["timed", "probe", "30", sys.executable, "-c", "pass"])
+    exit_code = verify_timed.run_timed(["timed", "probe", "30", sys.executable, "-c", "pass"])
     assert exit_code == 0
 
 
@@ -1542,7 +1542,7 @@ def test_timed_gate_terminates_a_command_past_its_budget(tmp_path: Path) -> None
         f"subprocess.Popen([sys.executable, '-c', {grandchild!r}])\n"
         "time.sleep(30)\n"
     )
-    exit_code = verify.run_timed(["timed", "probe", "0.3", sys.executable, "-c", script])
+    exit_code = verify_timed.run_timed(["timed", "probe", "0.3", sys.executable, "-c", script])
     assert exit_code == 1
     time.sleep(grandchild_record_delay_seconds + 1.0)
     assert not marker.exists()
@@ -1591,7 +1591,7 @@ def test_timed_gate_reaps_a_descendant_that_forks_during_the_kill_sweep(
         real_killpg(pgid, sig)
 
     with mock.patch.object(os, "killpg", killpg):
-        status = verify.run_timed(
+        status = verify_timed.run_timed(
             [
                 "timed",
                 "forking-gate",
@@ -1612,7 +1612,7 @@ def test_timed_gate_reaps_a_descendant_that_forks_during_the_kill_sweep(
 def test_timed_gate_timeout_cites_the_time_budget_policy() -> None:
     stderr = io.StringIO()
     with contextlib.redirect_stderr(stderr):
-        exit_code = verify.run_timed(
+        exit_code = verify_timed.run_timed(
             ["timed", "probe", "0.3", sys.executable, "-c", "import time; time.sleep(30)"]
         )
     assert exit_code == 1
@@ -2255,14 +2255,14 @@ def _wait_for_process_exit(pid: int, timeout: float) -> bool:
 def _run_timed(argv: list[str], clock: Callable[[], float] = time.monotonic) -> tuple[int, str]:
     buffer = io.StringIO()
     with contextlib.redirect_stdout(buffer):
-        status = verify.run_timed(argv, clock)
+        status = verify_timed.run_timed(argv, clock)
     return status, buffer.getvalue()
 
 
 def _run_timed_on_an_idle_host(
     argv: list[str], clock: Callable[[], float] = time.monotonic
 ) -> tuple[int, str]:
-    with mock.patch.dict(os.environ, {verify.GATE_ROOT_PID_ENV: "1"}):
+    with mock.patch.dict(os.environ, {verify_timed.GATE_ROOT_PID_ENV: "1"}):
         return _run_timed(argv, clock)
 
 
@@ -2295,7 +2295,7 @@ def test_timed_gate_fails_a_command_that_would_succeed_past_its_budget() -> None
 
 
 def test_timed_gate_records_the_contention_share_beside_its_timing() -> None:
-    with mock.patch.object(verify, "HostContention") as contention:
+    with mock.patch.object(verify_timed, "HostContention") as contention:
         contention.return_value.share.return_value = 0.5
         status, output = _run_timed(
             ["timed", "contended-gate", "30", sys.executable, "-c", "print('gate ran')"]
@@ -2306,7 +2306,7 @@ def test_timed_gate_records_the_contention_share_beside_its_timing() -> None:
 
 
 def test_timed_gate_accepts_an_overrun_a_contended_host_caused() -> None:
-    with mock.patch.object(verify, "HostContention") as contention:
+    with mock.patch.object(verify_timed, "HostContention") as contention:
         contention.return_value.share.return_value = 0.9
         status, output = _run_timed(
             ["timed", "starved-gate", "1", sys.executable, "-c", "import time; time.sleep(2)"]
@@ -2316,27 +2316,27 @@ def test_timed_gate_accepts_an_overrun_a_contended_host_caused() -> None:
 
 
 def test_process_cpu_time_reads_the_ps_time_field() -> None:
-    assert abs(verify.parse_process_cpu_time("219:11.96") - 13151.96) < CPU_TIME_EPSILON
-    assert abs(verify.parse_process_cpu_time("1-02:03:04.05") - 93784.05) < CPU_TIME_EPSILON
-    assert verify.parse_process_cpu_time("not-a-time") == 0.0
+    assert abs(verify_timed.parse_process_cpu_time("219:11.96") - 13151.96) < CPU_TIME_EPSILON
+    assert abs(verify_timed.parse_process_cpu_time("1-02:03:04.05") - 93784.05) < CPU_TIME_EPSILON
+    assert verify_timed.parse_process_cpu_time("not-a-time") == 0.0
 
 
 def test_descendant_pids_covers_a_process_tree() -> None:
     parents = {1: 0, 2: 1, 3: 2, 4: 1, 5: 9}
-    assert verify.descendant_pids(1, parents) == {1, 2, 3, 4}
-    assert verify.descendant_pids(9, parents) == {9, 5}
+    assert verify_timed.descendant_pids(1, parents) == {1, 2, 3, 4}
+    assert verify_timed.descendant_pids(9, parents) == {9, 5}
 
 
 def test_contention_adjusted_seconds_removes_the_share_the_host_was_busy() -> None:
-    assert verify.adjusted_seconds(ADJUSTED_ELAPSED_SECONDS, 0.0) == ADJUSTED_ELAPSED_SECONDS
+    assert verify_timed.adjusted_seconds(ADJUSTED_ELAPSED_SECONDS, 0.0) == ADJUSTED_ELAPSED_SECONDS
     assert (
         abs(
-            verify.adjusted_seconds(ADJUSTED_ELAPSED_SECONDS, ADJUSTED_SHARE)
+            verify_timed.adjusted_seconds(ADJUSTED_ELAPSED_SECONDS, ADJUSTED_SHARE)
             - ADJUSTED_RESULT_SECONDS
         )
         < CPU_TIME_EPSILON
     )
-    assert verify.adjusted_seconds(ADJUSTED_ELAPSED_SECONDS, 1.0) == 0.0
+    assert verify_timed.adjusted_seconds(ADJUSTED_ELAPSED_SECONDS, 1.0) == 0.0
 
 
 def test_timed_gate_reruns_once_and_passes_when_the_re_run_fits_the_budget() -> None:

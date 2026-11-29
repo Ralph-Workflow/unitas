@@ -29,6 +29,11 @@ fn cache_dir(tag: &str) -> PathBuf {
     directory
 }
 
+/// The path the cache hands out for a scene, when it hands one out.
+fn verified_path(cache: &CookedSceneCache, scene: &CookedScene) -> Option<PathBuf> {
+    cache.verified_payload(scene).map(|(path, _)| path)
+}
+
 /// Distinct non-graph baked records must bake distinct identities: a body
 /// property beyond entity/layer and a project simulation setting.
 fn mutate_body_property(scene: &mut CookedScene) -> Result<(), &'static str> {
@@ -78,8 +83,7 @@ fn distinct_cooked_content_stores_loads_and_reopens_independently(
         settings_variant
     );
     assert_eq!(
-        reloaded
-            .payload_path(&body_variant)
+        verified_path(&reloaded, &body_variant)
             .ok_or("the body variant payload path is a live hit")?,
         body_path
     );
@@ -102,7 +106,7 @@ fn corrupted_and_identity_mismatched_payloads_are_refused() -> Result<(), Box<dy
     let mut bytes = pristine.clone();
     bytes[0] ^= 0xff;
     std::fs::write(&path, &bytes)?;
-    assert_eq!(cache.payload_path(&scene), None);
+    assert!(verified_path(&cache, &scene).is_none());
     assert!(cache.load_payload(scene.digest).is_err());
 
     // A legacy-style misfiled payload: real Alpha bytes indexed under a key
@@ -127,7 +131,7 @@ fn corrupted_and_identity_mismatched_payloads_are_refused() -> Result<(), Box<dy
     let mut impostor = scene.clone();
     impostor.digest = fake_key;
     assert_ne!(
-        reopened.payload_path(&impostor),
+        verified_path(&reopened, &impostor),
         Some(impostor_path.clone()),
         "a payload misfiled under a foreign key is never served"
     );
@@ -168,11 +172,93 @@ fn an_edited_scene_never_serves_the_payload_of_its_former_self(
         "the edited scene still carries the old digest field"
     );
     assert_ne!(scene_digest(&edited), base.digest);
-    assert_eq!(cache.payload_path(&edited), None);
+    assert!(verified_path(&cache, &edited).is_none());
 
     let reopened = CookedSceneCache::open(&directory);
-    assert_eq!(reopened.payload_path(&edited), None);
-    assert_eq!(reopened.payload_path(&base), Some(stored));
+    assert!(verified_path(&reopened, &edited).is_none());
+    assert_eq!(verified_path(&reopened, &base), Some(stored));
+
+    let _ = std::fs::remove_dir_all(&directory);
+    Ok(())
+}
+
+#[test]
+fn a_misfiled_inner_digest_is_refused_everywhere() -> Result<(), Box<dyn std::error::Error>> {
+    let scene = cook_scene_file(&fixture_scene_path(), fixture_index().as_ref())?;
+    let directory = cache_dir("misfiled");
+    let mut cache = CookedSceneCache::open(&directory);
+    cache.store(&scene)?;
+    cache.save()?;
+
+    // The entry filed under the scene's own key declares another identity:
+    // its inner digest no longer matches the key it is filed under.
+    let index_path = directory.join("cooked-scenes.json");
+    let mut index: serde_json::Value = serde_json::from_slice(&std::fs::read(&index_path)?)?;
+    let entry = index["entries"][scene.digest.to_string()].clone();
+    assert!(!entry.is_null(), "the stored entry is indexed");
+    index["entries"][scene.digest.to_string()]["digest"] = serde_json::json!(scene.digest ^ 0xFFFF);
+    std::fs::write(&index_path, serde_json::to_vec(&index)?)?;
+
+    let reopened = CookedSceneCache::open(&directory);
+    assert!(
+        reopened.entry(scene.digest).is_none(),
+        "a misfiled entry is never handed out"
+    );
+    assert!(
+        verified_path(&reopened, &scene).is_none(),
+        "a misfiled entry never serves a payload path"
+    );
+    let Err(error) = reopened.load_payload(scene.digest) else {
+        return Err("a misfiled entry must not load".into());
+    };
+    let message = error.to_string();
+    assert!(
+        message.contains("identity mismatch"),
+        "the diagnostic names the identity problem: {message}"
+    );
+
+    let _ = std::fs::remove_dir_all(&directory);
+    Ok(())
+}
+
+#[test]
+fn prune_bounds_the_cache_and_deletes_the_evicted_payloads(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let base = cook_scene_file(&fixture_scene_path(), fixture_index().as_ref())?;
+    let mut body_variant = base.clone();
+    mutate_body_property(&mut body_variant)?;
+    body_variant.digest = scene_digest(&body_variant);
+
+    let directory = cache_dir("prune");
+    let mut cache = CookedSceneCache::open(&directory);
+    let base_path = cache.store(&base)?;
+    let body_path = cache.store(&body_variant)?;
+    assert_eq!(cache.len(), 2);
+
+    assert_eq!(cache.prune(1)?, 1, "one entry is evicted");
+    assert_eq!(cache.len(), 1);
+    cache.save()?;
+
+    let (survivor, evicted) = if base.digest < body_variant.digest {
+        (body_variant.digest, base.digest)
+    } else {
+        (base.digest, body_variant.digest)
+    };
+    let (survivor_path, evicted_path) = if base.digest < body_variant.digest {
+        (body_path, base_path)
+    } else {
+        (base_path, body_path)
+    };
+    assert!(
+        !evicted_path.exists(),
+        "the evicted payload file is deleted"
+    );
+    assert!(survivor_path.exists(), "the surviving payload file stays");
+
+    let reopened = CookedSceneCache::open(&directory);
+    assert_eq!(reopened.len(), 1);
+    assert!(reopened.load_payload(survivor).is_ok());
+    assert!(reopened.load_payload(evicted).is_err());
 
     let _ = std::fs::remove_dir_all(&directory);
     Ok(())
@@ -187,15 +273,21 @@ fn legacy_v1_indexes_open_empty_and_rebuild() -> Result<(), Box<dyn std::error::
     cache.save()?;
     assert_eq!(cache.len(), 1);
 
-    // Demote the freshly written v2 index to v1: a legacy index on disk.
+    // Demote the freshly written index: a legacy index on disk. Every index
+    // version older than the current one fails closed instead of serving.
     let index_path = directory.join("cooked-scenes.json");
     let mut index: serde_json::Value = serde_json::from_slice(&std::fs::read(&index_path)?)?;
-    index["format_version"] = serde_json::json!(1);
-    std::fs::write(&index_path, serde_json::to_vec(&index)?)?;
+    for version in [1, 2] {
+        index["format_version"] = serde_json::json!(version);
+        std::fs::write(&index_path, serde_json::to_vec(&index)?)?;
 
-    let reopened = CookedSceneCache::open(&directory);
-    assert!(reopened.is_empty(), "v1 indexes retire, they never serve");
-    assert!(reopened.load_payload(scene.digest).is_err());
+        let reopened = CookedSceneCache::open(&directory);
+        assert!(
+            reopened.is_empty(),
+            "a v{version} index retires, it never serves"
+        );
+        assert!(reopened.load_payload(scene.digest).is_err());
+    }
 
     let _ = std::fs::remove_dir_all(&directory);
     Ok(())

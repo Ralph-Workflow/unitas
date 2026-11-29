@@ -22,6 +22,18 @@ invariants = [
 unsafe_block_count = 71
 
 [[zones]]
+path = "bridge/Unitas.PlayerHost"
+language = "csharp"
+purpose = "The player host's edit-task dispatcher resolves a project method by name and invokes it, which no compile-time path can express; the reflection API is confined to that dispatcher, and every other C# project stays reflection-free"
+invariants = [
+  "reflection is confined to PlayerHostEditTask.cs, which resolves a type by name across the project assemblies and invokes the one public method whose name and argument count match the request",
+  "a method is invoked only when exactly one overload matches the requested argument count, so an ambiguous request fails instead of picking an arbitrary overload",
+  "only public types of the loaded project assemblies are resolved; no assembly outside the project's own load context is inspected",
+  "the resolved method's arguments are converted by the runtime's own binder and a failed conversion is reported as a bounded diagnostic, never an unhandled reflection exception",
+]
+unsafe_block_count = 0
+
+[[zones]]
 path = "crates/unitas-dotnet"
 language = "rust"
 purpose = "In-process CoreCLR host: loads the hostfxr runtime through libloading and resolves the managed entry point the native player calls, so the crate's unsafe code is exactly the hostfxr FFI surface and the pointer-to-function-pointer conversion that surface needs"

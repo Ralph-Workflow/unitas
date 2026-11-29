@@ -1,18 +1,26 @@
 //! Content-addressed cache for cooked scene payloads.
 //!
-//! The cache key is the scene payload's canonical whole-payload digest:
-//! `cooked_scene::scene_digest` checksums the deterministic serialization of
-//! every baked record, so two payloads with the same digest are
-//! interchangeable and any dependency change flows into a baked record and
-//! changes the digest. A hit is proven, not assumed: lookups read the payload
-//! bytes, verify the indexed checksum, decode, and require the decoded
-//! payload's canonical digest to equal the requested key before returning a
-//! path or scene. Invalid content is a miss, never a hit.
+//! The cache key is the canonical identity of the complete baked payload —
+//! the same `cooked_scene::scene_digest(&CookedScene)` the producer computes
+//! — so two payloads with the same key are interchangeable, and a source
+//! change the cooker does not bake into the payload cannot move the key.
+//!
+//! A hit is proven, not assumed: a lookup reads the payload bytes, checks the
+//! indexed FNV-1a 64 checksum, checks that the indexed entry still declares
+//! the key it is filed under, decodes, and requires the decoded payload's
+//! canonical digest to equal the requested key before anything is handed out.
+//! Invalid content is a miss, never a hit.
+//!
+//! The cache holds one entry per distinct baked payload, so it grows with the
+//! number of distinct payloads a build produces; `prune` is the bounded
+//! eviction path.
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -20,8 +28,11 @@ use crate::cooked_scene::{scene_digest, CookedScene, CookedSceneError};
 
 const CACHE_FILE_NAME: &str = "cooked-scenes.json";
 const CACHE_FORMAT: &str = "unitas-cooked-scene-cache";
-const CACHE_FORMAT_VERSION: i32 = 2;
+/// v3 names the indexed checksum for the algorithm it holds; every older
+/// index shape fails closed and opens empty.
+const CACHE_FORMAT_VERSION: i32 = 3;
 const TEMP_SUFFIX: &str = ".tmp";
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CookedSceneCacheError {
@@ -46,8 +57,11 @@ impl std::error::Error for CookedSceneCacheError {}
 pub struct CookedSceneCacheEntry {
     pub digest: u64,
     pub scene_name: String,
-    /// Lowercase hex of the payload bytes; identity without re-encoding.
-    pub payload_sha: String,
+    /// Lowercase hex of the FNV-1a 64 checksum of the payload bytes; identity
+    /// without re-encoding.
+    pub payload_checksum: String,
+    /// Every baked record in the payload: the graph nodes, each resolved
+    /// record set, and the baked project settings.
     pub record_count: usize,
 }
 
@@ -86,26 +100,32 @@ impl CookedSceneCache {
         self.entries.is_empty()
     }
 
-    /// The cached entry for a scene, if the payload file is still present,
-    /// byte-identical to what the cache recorded, decodes cleanly, and its
-    /// canonical digest equals the scene's own canonical digest. Any failure
-    /// is a miss.
-    pub fn payload_path(&self, scene: &CookedScene) -> Option<PathBuf> {
+    /// The payload file of a scene together with the scene decoded from
+    /// exactly those bytes. The bytes are read once and verified once, so the
+    /// returned scene is the content of the returned path; a caller that
+    /// re-reads the file later must verify it again. Any failure is a miss.
+    pub fn verified_payload(&self, scene: &CookedScene) -> Option<(PathBuf, CookedScene)> {
         let key = scene_digest(scene);
         self.entries.get(&key)?;
         let path = self.payload_file_path(key);
         let bytes = fs::read(&path).ok()?;
-        self.verify_payload(&bytes, key).ok()?;
-        Some(path)
+        let verified = self.verify_payload(&bytes, key).ok()?;
+        Some((path, verified))
     }
 
+    /// The cached entry for a digest. A misfiled entry — one whose own digest
+    /// does not match the key it is filed under — is refused, never handed
+    /// out.
     pub fn entry(&self, digest: u64) -> Option<&CookedSceneCacheEntry> {
-        self.entries.get(&digest)
+        self.entries
+            .get(&digest)
+            .filter(|entry| entry.digest == digest)
     }
 
     /// Store the payload under its digest and record the cache entry.
     /// Deterministic invalidation: a changed scene or dependency bakes a
-    /// different digest and simply writes a new entry.
+    /// different digest and simply writes a new entry. The stored entry stays
+    /// until `prune` evicts it.
     pub fn store(&mut self, scene: &CookedScene) -> Result<PathBuf, CookedSceneCacheError> {
         let canonical = scene_digest(scene);
         if canonical != scene.digest {
@@ -128,8 +148,8 @@ impl CookedSceneCache {
             CookedSceneCacheEntry {
                 digest: scene.digest,
                 scene_name: scene.scene_name.clone(),
-                payload_sha: hex_checksum(&payload),
-                record_count: scene.nodes.len(),
+                payload_checksum: hex_checksum(&payload),
+                record_count: baked_record_count(scene),
             },
         );
         Ok(path)
@@ -145,10 +165,10 @@ impl CookedSceneCache {
         self.verify_payload(&bytes, digest)
     }
 
-    /// Fail closed on cached content: the bytes must carry the indexed
-    /// checksum, decode, and their canonical whole-payload digest must equal
-    /// the requested key — a legacy partial-key index can never masquerade
-    /// as a hit.
+    /// Fail closed on cached content: the entry must still declare the key it
+    /// is filed under, the bytes must carry the indexed checksum, decode, and
+    /// their canonical whole-payload digest must equal the requested key — a
+    /// legacy partial-key index can never masquerade as a hit.
     fn verify_payload(&self, bytes: &[u8], digest: u64) -> Result<CookedScene, CookedSceneError> {
         let entry = self
             .entries
@@ -157,13 +177,22 @@ impl CookedSceneCache {
                 section: "cache",
                 reason: format!("digest {digest:#x} is not cached"),
             })?;
+        if entry.digest != digest {
+            return Err(CookedSceneError::Payload {
+                section: "cache",
+                reason: format!(
+                    "payload identity mismatch: the index key is {digest:#x} but the entry declares {:#x}",
+                    entry.digest
+                ),
+            });
+        }
         let actual = hex_checksum(bytes);
-        if actual != entry.payload_sha {
+        if actual != entry.payload_checksum {
             return Err(CookedSceneError::Payload {
                 section: "cache",
                 reason: format!(
                     "payload checksum mismatch: the index records {} but the stored bytes hash to {actual}",
-                    entry.payload_sha
+                    entry.payload_checksum
                 ),
             });
         }
@@ -179,6 +208,34 @@ impl CookedSceneCache {
             });
         }
         Ok(scene)
+    }
+
+    /// Drop the entries beyond a bound and delete their payload files. The
+    /// cache holds one entry per distinct baked payload, so it grows with the
+    /// number of distinct payloads a build produces; this is the bounded
+    /// eviction path. The lowest keys go first — the key order is the content
+    /// hash order, not an age order. The caller saves the cache afterwards.
+    pub fn prune(&mut self, max_entries: usize) -> Result<usize, CookedSceneCacheError> {
+        let excess = self.entries.len().saturating_sub(max_entries);
+        if excess == 0 {
+            return Ok(0);
+        }
+        let doomed: Vec<u64> = self.entries.keys().take(excess).copied().collect();
+        for key in doomed {
+            self.entries.remove(&key);
+            let path = self.payload_file_path(key);
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(CookedSceneCacheError {
+                        path,
+                        message: error.to_string(),
+                    })
+                }
+            }
+        }
+        Ok(excess)
     }
 
     pub fn save(&self) -> Result<(), CookedSceneCacheError> {
@@ -221,11 +278,20 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), CookedSceneCacheError> 
             });
         }
     }
-    let temp = path.with_extension(format!("{TEMP_SUFFIX}-{}", std::process::id()));
-    fs::write(&temp, bytes).map_err(|error| CookedSceneCacheError {
-        path: path.to_path_buf(),
+    let temp = temp_path(path);
+    let mut file = fs::File::create(&temp).map_err(|error| CookedSceneCacheError {
+        path: temp.clone(),
         message: error.to_string(),
     })?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(error) = written {
+        let _ = fs::remove_file(&temp);
+        return Err(CookedSceneCacheError {
+            path: path.to_path_buf(),
+            message: error.to_string(),
+        });
+    }
     fs::rename(&temp, path).map_err(|error| {
         let _ = fs::remove_file(&temp);
         CookedSceneCacheError {
@@ -235,10 +301,49 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), CookedSceneCacheError> 
     })
 }
 
+/// A temp name unique per call: the pid alone collides when two writes to
+/// the same directory overlap.
+fn temp_path(path: &Path) -> PathBuf {
+    let sequence = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}.{sequence}{TEMP_SUFFIX}", std::process::id()));
+    path.with_file_name(name)
+}
+
 fn hex_checksum(bytes: &[u8]) -> String {
     // Reuse the payload checksum: FNV-1a over the bytes, hex-encoded.
     let hash = crate::cooked_scene::checksum_of(bytes);
     format!("{hash:016x}")
+}
+
+/// Every baked record in the payload: the graph nodes, each resolved record
+/// set, and the baked project settings.
+fn baked_record_count(scene: &CookedScene) -> usize {
+    scene.nodes.len()
+        + scene.scripts.len()
+        + scene.bodies.len()
+        + scene.colliders_2d.len()
+        + scene.effectors_2d.len()
+        + scene.audio.len()
+        + scene.cameras.len()
+        + scene.mesh_renderers.len()
+        + scene.lights.len()
+        + scene.sprites.len()
+        + scene.particles.len()
+        + scene.trails.len()
+        + scene.animators.len()
+        + scene.nav_agents.len()
+        + scene.nav_obstacles.len()
+        + scene.nav_links.len()
+        + scene.nav_surfaces.len()
+        + scene.terrains.len()
+        + scene.canvases.len()
+        + scene.rect_transforms.len()
+        + scene.ui_elements.len()
+        + scene.layout_groups.len()
+        + scene.content_size_fitters.len()
+        + scene.tilemaps.len()
+        + 1
 }
 
 #[cfg(test)]
@@ -277,6 +382,20 @@ mod tests {
             tilemaps: Vec::new(),
             project_settings: default_project(),
         }
+    }
+
+    #[test]
+    fn the_record_count_counts_every_baked_record() {
+        assert_eq!(
+            baked_record_count(&empty_scene("Alpha")),
+            1,
+            "the baked project settings are a record"
+        );
+        assert_eq!(
+            baked_record_count(&scene_with_root("Alpha")),
+            2,
+            "the graph nodes count too"
+        );
     }
 
     #[test]
@@ -362,12 +481,12 @@ mod tests {
         let mut bytes = fs::read(&path)?;
         bytes[0] ^= 0xff;
         fs::write(&path, &bytes)?;
-        assert_eq!(cache.payload_path(&scene), None);
+        assert!(cache.verified_payload(&scene).is_none());
         assert!(cache.load_payload(scene.digest).is_err());
 
         // Deleted payload file: also a miss.
         fs::remove_file(&path)?;
-        assert_eq!(cache.payload_path(&scene), None);
+        assert!(cache.verified_payload(&scene).is_none());
         assert!(cache.load_payload(scene.digest).is_err());
 
         let _ = fs::remove_dir_all(&directory);
@@ -383,7 +502,7 @@ mod tests {
         let path = cache.store(&scene)?;
         fs::write(&path, b"not a cooked scene payload at all")?;
 
-        assert_eq!(cache.payload_path(&scene), None);
+        assert!(cache.verified_payload(&scene).is_none());
         assert!(cache.load_payload(scene.digest).is_err());
 
         let _ = fs::remove_dir_all(&directory);
@@ -409,14 +528,14 @@ mod tests {
             CookedSceneCacheEntry {
                 digest: beta_digest,
                 scene_name: "Beta".to_string(),
-                payload_sha: hex_checksum(&payload),
-                record_count: alpha.nodes.len(),
+                payload_checksum: hex_checksum(&payload),
+                record_count: baked_record_count(&alpha),
             },
         );
 
         let mut beta = empty_scene("Beta");
         beta.digest = beta_digest;
-        assert_eq!(cache.payload_path(&beta), None);
+        assert!(cache.verified_payload(&beta).is_none());
         let Err(error) = cache.load_payload(beta_digest) else {
             return Err("a foreign key must not load".into());
         };
@@ -426,6 +545,44 @@ mod tests {
                 && message.contains(&format!("{beta_digest:#x}"))
                 && message.contains(&format!("{:#x}", alpha.digest)),
             "diagnostic must name both digests: {message}"
+        );
+
+        let _ = fs::remove_dir_all(&directory);
+        Ok(())
+    }
+
+    #[test]
+    fn a_misfiled_entry_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = cache_dir("misfiled");
+        let mut cache = CookedSceneCache::open(&directory);
+
+        let mut alpha = scene_with_root("Alpha");
+        alpha.digest = crate::cooked_scene::scene_digest(&alpha);
+        let payload = alpha.encode()?;
+        let planted = cache.payload_file_path(alpha.digest);
+        write_atomic(&planted, &payload)?;
+
+        // The entry is filed under the payload's key but declares another
+        // identity: a misfiled entry is refused, never handed out.
+        cache.entries.insert(
+            alpha.digest,
+            CookedSceneCacheEntry {
+                digest: alpha.digest ^ 0xFFFF,
+                scene_name: "Alpha".to_string(),
+                payload_checksum: hex_checksum(&payload),
+                record_count: baked_record_count(&alpha),
+            },
+        );
+
+        assert!(cache.entry(alpha.digest).is_none());
+        assert!(cache.verified_payload(&alpha).is_none());
+        let Err(error) = cache.load_payload(alpha.digest) else {
+            return Err("a misfiled entry must not load".into());
+        };
+        let message = error.to_string();
+        assert!(
+            message.contains("identity mismatch"),
+            "the diagnostic names the identity problem: {message}"
         );
 
         let _ = fs::remove_dir_all(&directory);
@@ -444,7 +601,7 @@ mod tests {
                 CookedSceneCacheEntry {
                     digest: 42,
                     scene_name: "Legacy".to_string(),
-                    payload_sha: "0000000000000000".to_string(),
+                    payload_checksum: "0000000000000000".to_string(),
                     record_count: 0,
                 },
             )]),
@@ -453,6 +610,41 @@ mod tests {
 
         let cache = CookedSceneCache::open(&directory);
         assert!(cache.is_empty());
+
+        let _ = fs::remove_dir_all(&directory);
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_writes_to_one_path_do_not_share_a_temp_file(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let directory = cache_dir("atomic");
+        fs::create_dir_all(&directory)?;
+        let target = directory.join("index.json");
+        let writers: Vec<_> = (0..4)
+            .map(|index| {
+                let target = target.clone();
+                std::thread::spawn(move || {
+                    write_atomic(&target, format!("payload-{index}").as_bytes())
+                })
+            })
+            .collect();
+        for writer in writers {
+            let joined = writer.join().map_err(|_| "a writer thread panicked")?;
+            joined?;
+        }
+
+        let written = fs::read_to_string(&target)?;
+        assert!(
+            written.starts_with("payload-"),
+            "the target holds one of the writes: {written}"
+        );
+        let leftovers: Vec<PathBuf> = fs::read_dir(&directory)?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.to_string_lossy().contains(TEMP_SUFFIX))
+            .collect();
+        assert!(leftovers.is_empty(), "no temp file survives the writes");
 
         let _ = fs::remove_dir_all(&directory);
         Ok(())

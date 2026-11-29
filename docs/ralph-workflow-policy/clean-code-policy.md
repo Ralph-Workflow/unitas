@@ -131,6 +131,11 @@ Zone registration:
   `[assembly: DisableRuntimeMarshalling]`. It uses `LibraryImport` with blittable
   signatures, `SafeHandle` for every owned native resource, and `Span<T>` in place
   of pointers wherever the API allows.
+* A registered C# zone may use the reflection API where runtime semantics
+  require it: resolving and invoking a project method by name is not
+  expressible at compile time. The permission is confined to the registered
+  project, its scope is recorded as zone invariants, and every other C#
+  project stays reflection-free.
 
 Boundary design:
 

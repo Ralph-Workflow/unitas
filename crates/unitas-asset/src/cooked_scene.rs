@@ -1213,7 +1213,7 @@ fn cook_scene(
     let (nav_agents, nav_obstacles, nav_links, nav_surfaces) =
         cook_navigation(&assembled.navigation);
     let terrains = cook_terrains(terrains)?;
-    let ui_records = cook_ui(&assembled.ui)?;
+    let ui_records = cook_ui(&assembled.ui, index)?;
     let (canvases, rect_transforms, ui_elements, layout_groups, content_size_fitters) = (
         ui_records.canvases,
         ui_records.rect_transforms,
@@ -1262,10 +1262,12 @@ fn cook_scene(
 pub fn scene_digest(scene: &CookedScene) -> u64 {
     let mut canonical = scene.clone();
     canonical.digest = 0;
-    let Ok(payload) = serde_json::to_vec(&canonical) else {
-        return 0;
-    };
-    checksum64(&payload)
+    match serde_json::to_vec(&canonical) {
+        Ok(payload) => checksum64(&payload),
+        // A payload that cannot be serialized still needs a stable identity
+        // distinct from the key 0: hash the failure itself.
+        Err(error) => checksum64(format!("unserializable:{error}").as_bytes()),
+    }
 }
 
 fn guid_path(index: Option<&GuidIndex>, guid: &str) -> Option<PathBuf> {
@@ -1998,7 +2000,19 @@ fn cook_terrains(bindings: &[TerrainBinding]) -> Result<Vec<CookedTerrain>, Cook
     Ok(cooked)
 }
 
-fn cook_ui(ui: &crate::scene::UiBinding) -> Result<CookedUi, CookedSceneError> {
+/// Bakes the sprite a UI image names: the GUID the parse stage resolved
+/// becomes the cooked texture, so the payload carries the sprite itself and
+/// a changed sprite changes the digest. A GUID that names no baked texture
+/// (missing or unresolvable) leaves the image unsprited, as before.
+fn cook_ui_sprite(guid: Option<&str>, index: Option<&GuidIndex>) -> Option<CookedTextureBlob> {
+    let path = guid_path(index, guid?)?;
+    load_or_cook_texture(&path).map(|cooked| CookedTextureBlob::from_cooked(&cooked))
+}
+
+fn cook_ui(
+    ui: &crate::scene::UiBinding,
+    index: Option<&GuidIndex>,
+) -> Result<CookedUi, CookedSceneError> {
     let canvases = ui
         .canvases
         .iter()
@@ -2034,10 +2048,10 @@ fn cook_ui(ui: &crate::scene::UiBinding) -> Result<CookedUi, CookedSceneError> {
             crate::scene::UiElementComponent::Image(image) => CookedUiElement::Image {
                 entity: image.entity.as_u64(),
                 color: image.color,
-                sprite: None,
+                sprite: cook_ui_sprite(image.sprite_guid.as_deref(), index),
                 enabled: image.enabled,
                 draw_mode: image.draw_mode as u8,
-                sprite_border: [0.0; 4],
+                sprite_border: image.sprite_border,
             },
             crate::scene::UiElementComponent::Text(text) => CookedUiElement::Text {
                 entity: text.entity.as_u64(),

@@ -10,8 +10,9 @@ use unitas_asset::cooked_scene::{
     CookedCollider2D, CookedColliderShape2D, CookedContentSizeFitter, CookedController,
     CookedEffector2D, CookedEffectorKind2D, CookedLayoutGroup, CookedNavAgent, CookedNavLink,
     CookedNavObstacle, CookedNavSurface, CookedPadding, CookedParticle, CookedRectTransform,
-    CookedScene, CookedSceneError, CookedSprite, CookedTerrain, CookedTileAsset, CookedTileCell,
-    CookedTilemap, CookedTrail, CookedUiElement, COOKED_SCENE_MAGIC, COOKED_SCENE_VERSION,
+    CookedScene, CookedSceneError, CookedSprite, CookedTerrain, CookedTextureBlob, CookedTileAsset,
+    CookedTileCell, CookedTilemap, CookedTrail, CookedUiElement, COOKED_SCENE_MAGIC,
+    COOKED_SCENE_VERSION,
 };
 use unitas_asset::meta::GuidIndex;
 
@@ -186,6 +187,26 @@ fn repeat_cooks_bake_byte_identical_payloads_and_equal_digests(
         scene_digest(&first),
         "the digest field itself never flows into the identity"
     );
+    Ok(())
+}
+
+#[test]
+fn an_unserializable_payload_still_receives_a_distinct_identity(
+) -> Result<(), Box<dyn std::error::Error>> {
+    // serde_json cannot represent NaN; the identity must not collapse onto
+    // the key 0 the way the old `return 0` path did.
+    let mut scene = cook_scene_file(&fixture_scene_path(), fixture_index().as_ref())?;
+    let mut camera = scene
+        .cameras
+        .first()
+        .cloned()
+        .ok_or("the fixture has a camera")?;
+    camera.entity = u64::MAX;
+    camera.field_of_view = f32::NAN;
+    scene.cameras.push(camera);
+    let key = scene_digest(&scene);
+    assert_ne!(key, 0, "unserializable content never collapses onto key 0");
+    assert_ne!(scene_digest(&scene), 0);
     Ok(())
 }
 
@@ -545,6 +566,42 @@ fn interface_section_mutations() -> Vec<(&'static str, Mutation)> {
             }),
         ),
         (
+            "ui_image_sprite",
+            Box::new(|scene| {
+                scene.ui_elements.push(CookedUiElement::Image {
+                    entity: 9_018,
+                    color: [1.0; 4],
+                    sprite: Some(CookedTextureBlob {
+                        width: 2,
+                        height: 2,
+                        srgb: true,
+                        normal_map: false,
+                        rgba: vec![
+                            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+                        ],
+                    }),
+                    enabled: true,
+                    draw_mode: 0,
+                    sprite_border: [0.0; 4],
+                });
+                Ok(())
+            }),
+        ),
+        (
+            "ui_image_sprite_border",
+            Box::new(|scene| {
+                scene.ui_elements.push(CookedUiElement::Image {
+                    entity: 9_018,
+                    color: [1.0; 4],
+                    sprite: None,
+                    enabled: true,
+                    draw_mode: 0,
+                    sprite_border: [2.0, 3.0, 4.0, 5.0],
+                });
+                Ok(())
+            }),
+        ),
+        (
             "layout_group",
             Box::new(|scene| {
                 scene.layout_groups.push(CookedLayoutGroup {
@@ -649,5 +706,160 @@ fn every_section_family_flows_into_the_canonical_digest() -> Result<(), Box<dyn 
             "a {family} change must change the whole-payload digest"
         );
     }
+    Ok(())
+}
+
+/// A UI image names its sprite by GUID; the parse stage resolves it and the
+/// border of the sprite it names.
+const UI_SPRITE_SCENE: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1
+GameObject: {m_Name: Icon, m_Layer: 5}
+--- !u!224 &2
+RectTransform: {m_GameObject: {fileID: 1}, m_Father: {fileID: 0}, m_AnchorMin: {x: 0, y: 0}, m_AnchorMax: {x: 1, y: 1}, m_AnchoredPosition: {x: 0, y: 0}, m_SizeDelta: {x: 32, y: 32}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!114 &3
+MonoBehaviour: {m_GameObject: {fileID: 1}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}, m_Color: {r: 1, g: 1, b: 1, a: 1}, m_Sprite: {fileID: 21300000, guid: 11111111111111111111111111111111, type: 3}}
+";
+
+const UI_SPRITE_GUID: &str = "11111111111111111111111111111111";
+
+struct UiSpriteProject {
+    root: PathBuf,
+    scene: PathBuf,
+    index: GuidIndex,
+}
+
+/// A one-pixel uncompressed TGA: the sprite an image names.
+fn tga_pixel(rgb: [u8; 3]) -> Vec<u8> {
+    let mut bytes = vec![0u8, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 24, 0];
+    bytes.extend_from_slice(&[rgb[2], rgb[1], rgb[0]]);
+    bytes
+}
+
+/// The import settings of the sprite: its GUID and the border it declares.
+/// A raw template, not `\`-continued strings: a `\` at a line end swallows
+/// the next line's leading indentation, which flattens the meta and loses
+/// the `sprites:` block the border parser reads.
+fn sprite_meta(guid: &str, border: [f32; 4]) -> String {
+    let template = r"fileFormatVersion: 2
+guid: {GUID}
+TextureImporter:
+  sRGBTexture: 1
+  textureType: 8
+  spriteMode: 1
+  maxTextureSize: 2048
+  mipmapEnabled: 0
+  alphaIsTransparency: 1
+  wrapMode: 0
+  filterMode: 1
+  sprites:
+  - serializedVersion: 2
+    name: Icon
+    rect:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+    border: {left: {B0}, bottom: {B1}, right: {B2}, top: {B3}}
+    pivot: {x: 0.5, y: 0.5}
+  userData:
+  assetBundleName:
+  assetBundleVariant:
+";
+    template
+        .replace("{GUID}", guid)
+        .replace("{B0}", &border[0].to_string())
+        .replace("{B1}", &border[1].to_string())
+        .replace("{B2}", &border[2].to_string())
+        .replace("{B3}", &border[3].to_string())
+}
+
+fn write_ui_sprite_project(
+    tag: &str,
+    sprite_guid: &str,
+    pixel: [u8; 3],
+    border: [f32; 4],
+) -> Result<UiSpriteProject, Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir().join(format!("unitas_ui_sprite_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("Assets/Textures"))?;
+    let scene = root.join("Assets/Probe.unity");
+    std::fs::write(&scene, UI_SPRITE_SCENE.replace(UI_SPRITE_GUID, sprite_guid))?;
+    let texture = root.join("Assets/Textures/Icon.tga");
+    std::fs::write(&texture, tga_pixel(pixel))?;
+    std::fs::write(
+        texture.with_extension("tga.meta"),
+        sprite_meta(sprite_guid, border),
+    )?;
+    let mut index = GuidIndex::default();
+    index.insert(sprite_guid.to_string(), texture)?;
+    Ok(UiSpriteProject { root, scene, index })
+}
+
+#[test]
+fn ui_image_sprite_and_border_reach_the_cooked_payload_and_the_digest(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let red = write_ui_sprite_project(
+        "red",
+        "11111111111111111111111111111111",
+        [255, 0, 0],
+        [0.0; 4],
+    )?;
+    let blue = write_ui_sprite_project(
+        "blue",
+        "22222222222222222222222222222222",
+        [0, 0, 255],
+        [0.0; 4],
+    )?;
+    let bordered = write_ui_sprite_project(
+        "border",
+        "33333333333333333333333333333333",
+        [255, 0, 0],
+        [2.0, 3.0, 4.0, 5.0],
+    )?;
+
+    let cooked_red = cook_scene_file(&red.scene, Some(&red.index))?;
+    let cooked_blue = cook_scene_file(&blue.scene, Some(&blue.index))?;
+    let cooked_bordered = cook_scene_file(&bordered.scene, Some(&bordered.index))?;
+
+    assert_eq!(cooked_red.ui_elements.len(), 1, "the scene has one image");
+    let CookedUiElement::Image {
+        sprite,
+        sprite_border,
+        ..
+    } = &cooked_red.ui_elements[0]
+    else {
+        return Err("the element is not an image".into());
+    };
+    let sprite = sprite.as_ref().ok_or("the image carries no sprite")?;
+    assert_eq!((sprite.width, sprite.height), (1, 1));
+    assert_eq!(*sprite_border, [0.0; 4]);
+    let CookedUiElement::Image { sprite_border, .. } = &cooked_bordered.ui_elements[0] else {
+        return Err("the element is not an image".into());
+    };
+    assert_eq!(
+        *sprite_border,
+        [2.0, 3.0, 4.0, 5.0],
+        "the border of the sprite the image names rides the payload"
+    );
+
+    assert_ne!(
+        cooked_red.digest, cooked_blue.digest,
+        "a changed UI sprite must change the whole-payload digest"
+    );
+    assert_ne!(
+        cooked_red.digest, cooked_bordered.digest,
+        "a changed UI sprite border must change the whole-payload digest"
+    );
+    assert_ne!(
+        cooked_red.encode()?,
+        cooked_blue.encode()?,
+        "the payloads differ, so the cache cannot serve one for the other"
+    );
+
+    let _ = std::fs::remove_dir_all(&red.root);
+    let _ = std::fs::remove_dir_all(&blue.root);
+    let _ = std::fs::remove_dir_all(&bordered.root);
     Ok(())
 }
