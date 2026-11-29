@@ -13,8 +13,9 @@ use unitas_core::{EntityId, SceneGraph, Transform};
 
 use super::Runtime;
 use crate::animation::{
-    AnimationRuntimeDiagnostic, AnimationWorld, AnimatorIkPose, EntityAnimatorEntry,
-    TwoBoneIkSkeletonChain, apply_bindings_to_transform, apply_transform_property,
+    AnimationRuntimeDiagnostic, AnimationWorld, AnimatorEvaluation, AnimatorIkPose,
+    EntityAnimatorEntry, TwoBoneIkSkeletonChain, apply_bindings_to_transform,
+    apply_transform_property,
 };
 use crate::runtime::AnimatorScriptCallbacks;
 
@@ -226,53 +227,27 @@ impl Runtime {
                 }
             }
         }
-        let snapshot_enabled = self.animator_script_callbacks.is_some();
-        let mut previous_transforms = Vec::new();
-        if snapshot_enabled {
-            for entity in self.animator_event_targets() {
-                if let Some(transform) = self.animation.transform(entity).cloned() {
-                    previous_transforms.push((entity, transform));
-                }
-            }
-        }
-        let child_updates =
-            self.animation
-                .tick_frame_parallel_modes(&frame, &self.job_system, modes);
+        let phase = self
+            .animation
+            .tick_frame_parallel_modes(&frame, &self.job_system, modes);
         for entity in self.animation.take_pending_transform_writes() {
             if !self.write_back_animator_transform(entity) {
                 self.animation.queue_transform_write(entity);
             }
         }
-        for (entity, child_bindings) in child_updates {
+        for (entity, child_bindings) in phase.child_bindings {
             self.animator_child_bindings
                 .insert(entity, child_bindings.clone());
             self.apply_child_animator_bindings(entity, &child_bindings);
         }
-        if snapshot_enabled {
-            self.dispatch_animator_script_events(previous_transforms, hook);
+        if self.animator_script_callbacks.is_some() {
+            self.dispatch_animator_script_events(phase.evaluations, hook);
         }
-    }
-
-    fn animator_event_targets(&self) -> Vec<EntityId> {
-        let mut targets = Vec::new();
-        for scene in &self.scenes {
-            for entity in &scene.animators {
-                if !targets.contains(entity) {
-                    targets.push(*entity);
-                }
-            }
-        }
-        for entity in &self.persistent_animators {
-            if !targets.contains(entity) {
-                targets.push(*entity);
-            }
-        }
-        targets
     }
 
     fn dispatch_animator_script_events<F>(
         &mut self,
-        previous_transforms: Vec<(EntityId, Transform)>,
+        evaluations: Vec<AnimatorEvaluation>,
         hook: &mut F,
     ) where
         F: FnMut(&mut Runtime, &mut dyn FnMut()),
@@ -280,8 +255,8 @@ impl Runtime {
         let Some(callbacks) = self.animator_script_callbacks else {
             return;
         };
-        let targets = self.animator_event_targets();
-        for entity in targets {
+        for evaluation in evaluations {
+            let entity = evaluation.entity;
             let Some(entry) = self.animation.entry(entity) else {
                 continue;
             };
@@ -293,76 +268,93 @@ impl Runtime {
                 .as_ref()
                 .map(Animator::ik_pass_layers)
                 .unwrap_or_default();
-            let entity_callbacks = entry.callbacks.clone();
-            let root_motion = entry.root_motion;
             let apply_root_motion = entry.apply_root_motion;
-            let previous = previous_transforms
-                .iter()
-                .find(|(e, _)| *e == entity)
-                .map(|(_, transform)| transform.clone())
-                .unwrap_or_default();
-            let handle = entity.as_u64();
-            for callback in &entity_callbacks {
-                let kind = match callback.kind {
-                    StateMachineCallbackKind::OnStateEnter => 0u32,
-                    StateMachineCallbackKind::OnStateUpdate => 1,
-                    StateMachineCallbackKind::OnStateExit => 2,
-                    StateMachineCallbackKind::OnStateMachineEnter => 5,
-                    StateMachineCallbackKind::OnStateMachineExit => 6,
-                    StateMachineCallbackKind::OnStateMove | StateMachineCallbackKind::OnStateIK => {
-                        continue;
-                    }
-                };
-                let state_bytes = callback.state_name.as_bytes();
-                let machine = callback.machine.clone();
-                let (machine_bytes, machine_ptr) = match machine.as_deref() {
-                    Some(text) => {
-                        let bytes = text.as_bytes();
-                        let ptr = if bytes.is_empty() {
-                            std::ptr::null()
-                        } else {
-                            bytes.as_ptr()
-                        };
-                        (bytes.len() as u32, ptr)
-                    }
-                    None => (0u32, std::ptr::null()),
-                };
-                let state_index = callback.state_index as u32;
-                self.invoke_animator_script_hook(hook, move || {
-                    let state_ptr = if state_bytes.is_empty() {
-                        std::ptr::null()
-                    } else {
-                        state_bytes.as_ptr()
-                    };
-                    (callbacks.state_event)(
-                        0,
-                        handle,
-                        kind,
-                        state_index,
-                        state_ptr,
-                        state_bytes.len() as u32,
-                        machine_ptr,
-                        machine_bytes,
-                    );
-                });
-            }
+            self.dispatch_animator_state_events(entity, callbacks, &evaluation, hook);
             if !ik_pass_layers.is_empty() {
                 self.run_animator_ik_pass(entity, &ik_pass_layers, callbacks, hook);
             }
             if apply_root_motion {
-                let delta_pos = root_motion.delta_position;
-                let delta_rot = root_motion.delta_rotation;
-                let mut consumed = false;
-                self.invoke_animator_script_hook(hook, || {
-                    let pos = [delta_pos[0], delta_pos[1], delta_pos[2]];
-                    let rot = [delta_rot[0], delta_rot[1], delta_rot[2], delta_rot[3]];
-                    consumed =
-                        (callbacks.animator_move)(0, handle, pos.as_ptr(), rot.as_ptr()) != 0;
-                });
-                if consumed && let Some(entry) = self.animation.entry_mut(entity) {
-                    entry.transform = previous;
-                }
+                self.dispatch_animator_move(entity, callbacks, &evaluation, hook);
             }
+        }
+    }
+
+    fn dispatch_animator_state_events<F>(
+        &mut self,
+        entity: EntityId,
+        callbacks: AnimatorScriptCallbacks,
+        evaluation: &AnimatorEvaluation,
+        hook: &mut F,
+    ) where
+        F: FnMut(&mut Runtime, &mut dyn FnMut()),
+    {
+        let handle = entity.as_u64();
+        for callback in &evaluation.callbacks {
+            let kind = match callback.kind {
+                StateMachineCallbackKind::OnStateEnter => 0u32,
+                StateMachineCallbackKind::OnStateUpdate => 1,
+                StateMachineCallbackKind::OnStateExit => 2,
+                StateMachineCallbackKind::OnStateMachineEnter => 5,
+                StateMachineCallbackKind::OnStateMachineExit => 6,
+                StateMachineCallbackKind::OnStateMove | StateMachineCallbackKind::OnStateIK => {
+                    continue;
+                }
+            };
+            let state_bytes = callback.state_name.as_bytes();
+            let machine = callback.machine.clone();
+            let (machine_bytes, machine_ptr) = match machine.as_deref() {
+                Some(text) => {
+                    let bytes = text.as_bytes();
+                    let ptr = if bytes.is_empty() {
+                        std::ptr::null()
+                    } else {
+                        bytes.as_ptr()
+                    };
+                    (bytes.len() as u32, ptr)
+                }
+                None => (0u32, std::ptr::null()),
+            };
+            let state_index = callback.state_index as u32;
+            self.invoke_animator_script_hook(hook, move || {
+                let state_ptr = if state_bytes.is_empty() {
+                    std::ptr::null()
+                } else {
+                    state_bytes.as_ptr()
+                };
+                (callbacks.state_event)(
+                    0,
+                    handle,
+                    kind,
+                    state_index,
+                    state_ptr,
+                    state_bytes.len() as u32,
+                    machine_ptr,
+                    machine_bytes,
+                );
+            });
+        }
+    }
+
+    fn dispatch_animator_move<F>(
+        &mut self,
+        entity: EntityId,
+        callbacks: AnimatorScriptCallbacks,
+        evaluation: &AnimatorEvaluation,
+        hook: &mut F,
+    ) where
+        F: FnMut(&mut Runtime, &mut dyn FnMut()),
+    {
+        let handle = entity.as_u64();
+        let delta_pos = evaluation.root_motion.delta_position;
+        let delta_rot = evaluation.root_motion.delta_rotation;
+        let mut consumed = false;
+        self.invoke_animator_script_hook(hook, || {
+            let pos = [delta_pos[0], delta_pos[1], delta_pos[2]];
+            let rot = [delta_rot[0], delta_rot[1], delta_rot[2], delta_rot[3]];
+            consumed = (callbacks.animator_move)(0, handle, pos.as_ptr(), rot.as_ptr()) != 0;
+        });
+        if consumed && let Some(entry) = self.animation.entry_mut(entity) {
+            entry.transform = evaluation.previous_transform.clone();
         }
     }
 
@@ -789,5 +781,250 @@ fn normalized_time_offset(normalized_time: f32) -> Option<f32> {
         Some(normalized_time)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+    use std::sync::Mutex;
+
+    use unitas_animation::{
+        AnimationClip, AnimatorController, AnimatorState, CurveBinding, CurveBindingTarget,
+        FloatCurve, Keyframe, StateMotion, WrapMode,
+    };
+
+    use super::*;
+    use crate::runtime::AnimatorScriptCallbacks;
+
+    const FIXED_TIMESTEP: f64 = 0.1;
+
+    static RUN_LOCK: Mutex<()> = Mutex::new(());
+    static STATE_EVENTS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+    static MOVE_CALLS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+    extern "C" fn record_state_event(
+        _handle: u64,
+        entity: u64,
+        _kind: u32,
+        _layer_index: u32,
+        _state_name: *const u8,
+        _state_name_len: u32,
+        _machine_name: *const u8,
+        _machine_name_len: u32,
+    ) {
+        STATE_EVENTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(entity);
+    }
+
+    extern "C" fn record_animator_ik(_handle: u64, _entity: u64, _layer_index: u32) {}
+
+    extern "C" fn record_animator_move(
+        _handle: u64,
+        entity: u64,
+        _delta_position: *const f32,
+        _delta_rotation: *const f32,
+    ) -> u32 {
+        MOVE_CALLS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(entity);
+        0
+    }
+
+    fn move_controller() -> AnimatorController {
+        let curve =
+            || FloatCurve::new(vec![Keyframe::linear(0.0, 0.0), Keyframe::linear(1.0, 1.0)]);
+        let clip = AnimationClip::new(
+            "Move",
+            1.0,
+            60.0,
+            WrapMode::Loop,
+            vec![CurveBinding::float(
+                CurveBindingTarget::new("", "Transform", "localPosition.x"),
+                curve(),
+            )],
+            Vec::new(),
+        );
+        AnimatorController::new(
+            "Move",
+            Vec::new(),
+            vec![AnimatorState::new("Move", StateMotion::Clip(clip))],
+            0,
+            Vec::new(),
+        )
+    }
+
+    fn lock_run() -> std::sync::MutexGuard<'static, ()> {
+        RUN_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn scripted_runtime(mode: AnimatorUpdateMode) -> Result<(Runtime, EntityId), Box<dyn Error>> {
+        let mut runtime = Runtime::new()?;
+        let entity = runtime.ensure_animator(0);
+        let controller = runtime
+            .animation_mut()
+            .register_controller(move_controller());
+        runtime.set_animator_controller(entity, controller)?;
+        runtime.animation_mut().set_update_mode(entity, mode)?;
+        runtime.set_animator_script_callbacks(AnimatorScriptCallbacks {
+            state_event: record_state_event,
+            animator_ik: record_animator_ik,
+            animator_move: record_animator_move,
+        });
+        Ok((runtime, entity))
+    }
+
+    fn reset_recorders() {
+        STATE_EVENTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        MOVE_CALLS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+    }
+
+    fn state_events(entity: EntityId) -> Vec<u64> {
+        STATE_EVENTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .copied()
+            .filter(|recorded| *recorded == entity.as_u64())
+            .collect()
+    }
+
+    fn move_calls(entity: EntityId) -> Vec<u64> {
+        MOVE_CALLS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .copied()
+            .filter(|recorded| *recorded == entity.as_u64())
+            .collect()
+    }
+
+    fn root_motion_delta_x(runtime: &Runtime, entity: EntityId) -> Option<f32> {
+        runtime
+            .animation()
+            .root_motion(entity)
+            .map(|motion| motion.delta_position[0])
+    }
+
+    #[test]
+    fn normal_animator_receives_one_state_event_and_one_move_call_per_frame()
+    -> Result<(), Box<dyn Error>> {
+        let _run = lock_run();
+        let (mut runtime, entity) = scripted_runtime(AnimatorUpdateMode::Normal)?;
+        assert!(runtime.set_fixed_timestep(FIXED_TIMESTEP));
+        runtime.tick(0.0)?;
+        reset_recorders();
+        runtime.tick(0.25)?;
+
+        assert_eq!(
+            state_events(entity).len(),
+            1,
+            "a Normal animator must receive exactly one state event per frame"
+        );
+        assert_eq!(
+            move_calls(entity).len(),
+            1,
+            "a Normal animator must receive exactly one OnAnimatorMove call per frame"
+        );
+        let delta = root_motion_delta_x(&runtime, entity);
+        assert!(
+            delta.is_some_and(|delta| (delta - 0.25).abs() < 1e-4),
+            "the delivered root-motion delta must be the frame's own delta, got {delta:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn unscaled_time_animator_receives_one_state_event_and_one_move_call_per_frame()
+    -> Result<(), Box<dyn Error>> {
+        let _run = lock_run();
+        let (mut runtime, entity) = scripted_runtime(AnimatorUpdateMode::UnscaledTime)?;
+        assert!(runtime.set_fixed_timestep(FIXED_TIMESTEP));
+        runtime.tick(0.0)?;
+        reset_recorders();
+        runtime.tick(0.25)?;
+
+        assert_eq!(
+            state_events(entity).len(),
+            1,
+            "an UnscaledTime animator must receive exactly one state event per frame"
+        );
+        assert_eq!(
+            move_calls(entity).len(),
+            1,
+            "an UnscaledTime animator must receive exactly one OnAnimatorMove call per frame"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn animate_physics_animator_receives_one_state_event_and_one_move_call_per_fixed_iteration()
+    -> Result<(), Box<dyn Error>> {
+        let _run = lock_run();
+        let (mut runtime, entity) = scripted_runtime(AnimatorUpdateMode::AnimatePhysics)?;
+        assert!(runtime.set_fixed_timestep(FIXED_TIMESTEP));
+        runtime.tick(0.0)?;
+        reset_recorders();
+        runtime.tick(0.25)?;
+
+        assert_eq!(
+            state_events(entity).len(),
+            2,
+            "an AnimatePhysics animator must receive one state event per fixed iteration"
+        );
+        assert_eq!(
+            move_calls(entity).len(),
+            2,
+            "an AnimatePhysics animator must receive one OnAnimatorMove call per fixed iteration"
+        );
+        let delta = root_motion_delta_x(&runtime, entity);
+        assert!(
+            delta.is_some_and(|delta| (delta - FIXED_TIMESTEP as f32).abs() < 1e-4),
+            "every fixed iteration must deliver the fixed delta, got {delta:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_second_frame_does_not_replay_the_previous_frame_delivery() -> Result<(), Box<dyn Error>> {
+        let _run = lock_run();
+        let (mut runtime, entity) = scripted_runtime(AnimatorUpdateMode::Normal)?;
+        assert!(runtime.set_fixed_timestep(FIXED_TIMESTEP));
+        runtime.tick(0.0)?;
+        reset_recorders();
+        runtime.tick(0.25)?;
+        assert_eq!(state_events(entity).len(), 1);
+        assert_eq!(move_calls(entity).len(), 1);
+
+        reset_recorders();
+        runtime.tick(0.5)?;
+
+        assert_eq!(
+            state_events(entity).len(),
+            1,
+            "the second frame must deliver exactly one state event"
+        );
+        assert_eq!(
+            move_calls(entity).len(),
+            1,
+            "the second frame must deliver exactly one OnAnimatorMove call"
+        );
+        let delta = root_motion_delta_x(&runtime, entity);
+        assert!(
+            delta.is_some_and(|delta| (delta - 0.5).abs() < 1e-4),
+            "the second frame must deliver its own root-motion delta, got {delta:?}"
+        );
+        Ok(())
     }
 }

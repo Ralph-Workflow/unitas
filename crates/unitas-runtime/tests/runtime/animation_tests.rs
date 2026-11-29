@@ -1350,7 +1350,10 @@ fn ani_001_outcome_30_update_modes_culling_modes_and_same_frame_crossfade_and_pa
     world.set_update_mode(e_unscaled, AnimatorUpdateMode::UnscaledTime)?;
 
     let frame_ts0 = AnimatorFrame::new(0.0, 0.25, 0.05);
-    world.tick_frame(&frame_ts0);
+    world.tick_frame_modes(
+        &frame_ts0,
+        &[AnimatorUpdateMode::Normal, AnimatorUpdateMode::UnscaledTime],
+    );
     assert!(
         world.state_info(e_normal)?.normalized_time.abs() < 1e-6,
         "ANI-001 outcome 30: Normal mode must not advance when timeScale=0"
@@ -1365,7 +1368,15 @@ fn ani_001_outcome_30_update_modes_culling_modes_and_same_frame_crossfade_and_pa
     );
 
     let frame_ts1 = AnimatorFrame::new(0.25, 0.25, 0.1);
-    world.tick_frame(&frame_ts1);
+    world.tick_frame_modes(
+        &frame_ts1,
+        &[AnimatorUpdateMode::Normal, AnimatorUpdateMode::UnscaledTime],
+    );
+    // Animate Physics advances in the fixed step, so it moves by as many fixed
+    // deltas as the fixed phase actually ran and by nothing else.
+    let fixed_frame = AnimatorFrame::new(0.1, 0.0, 0.1);
+    world.tick_frame_modes(&fixed_frame, &[AnimatorUpdateMode::AnimatePhysics]);
+    world.tick_frame_modes(&fixed_frame, &[AnimatorUpdateMode::AnimatePhysics]);
     assert!((world.state_info(e_normal)?.normalized_time - 0.25).abs() < 1e-5);
     assert!((world.state_info(e_physics)?.normalized_time - 0.20).abs() < 1e-5);
     assert!((world.state_info(e_unscaled)?.normalized_time - 0.50).abs() < 1e-5);
@@ -1411,11 +1422,7 @@ fn ani_001_outcome_30_update_modes_culling_modes_and_same_frame_crossfade_and_pa
     );
 
     world.set_float(e_normal, "speed_param", 2.5)?;
-    let entry: &mut unitas_runtime::EntityAnimatorEntry =
-        world.entry_mut(e_normal).ok_or("missing entry")?;
-    if let Some(anim) = &mut entry.animator {
-        anim.cross_fade(1, 0.5);
-    }
+    world.cross_fade_state(e_normal, "StateB", 0.5)?;
     assert!(
         !world.state_info(e_normal)?.is_in_transition,
         "ANI-001 outcome 30: before frame evaluation, state_info reports previous evaluation"

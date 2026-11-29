@@ -155,6 +155,10 @@ impl InstanceArena {
     }
 
     /// Uploads the records that differ from the mirror the queue already holds.
+    ///
+    /// The mirror keeps the size of the buffer, so a frame with fewer records
+    /// than the last one leaves the older records in place and a later frame
+    /// with more records still finds room for them.
     pub(crate) fn update(
         &mut self,
         device: &wgpu::Device,
@@ -173,9 +177,6 @@ impl InstanceArena {
                 self.mirror[start..end].copy_from_slice(record);
             }
         }
-        // The mirror keeps the capacity of the buffer: the queue still holds the
-        // records past the live range, so shrinking the mirror would lose the
-        // comparison for the next frame that draws them again.
         self.stale = false;
         let mut index = 0;
         while index < records.len() {

@@ -1,25 +1,27 @@
 use std::error::Error;
+use std::path::Path;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 
 use unitas_animation::{
-    AnimationClip, AnimatorController, AnimatorControllerLayer, AnimatorState, ConditionOp,
-    CurveBinding, CurveBindingTarget, FloatCurve, Keyframe, LayerBlendingMode, ParameterDef,
-    StateMachineCallbackKind, StateMotion, StateTransition, TransitionCondition, TransitionTarget,
-    WrapMode, decode_controller_binary, encode_controller_binary,
+    AnimationClip, AnimatorController, AnimatorControllerLayer, AnimatorState, AnimatorUpdateMode,
+    ConditionOp, CurveBinding, CurveBindingTarget, FloatCurve, Keyframe, LayerBlendingMode,
+    ParameterDef, StateMachineCallbackKind, StateMotion, StateTransition, TransitionCondition,
+    TransitionTarget, WrapMode, decode_controller_binary, encode_controller_binary,
 };
 use unitas_runtime::animation::AvatarIkGoal as TestAvatarIkGoal;
 use unitas_runtime::{
-    test_read_animator_goal_position, test_read_path_buffer, test_write_path_buffer,
-    unitas_runtime_animator_attach, unitas_runtime_animator_controller_create,
-    unitas_runtime_animator_set_controller, unitas_runtime_animator_set_ik_position,
-    unitas_runtime_animator_set_trigger, unitas_runtime_animator_state_info,
-    unitas_runtime_destroy, unitas_runtime_error_message, unitas_runtime_new,
-    unitas_runtime_path_buffer, unitas_runtime_set_animator_script_callbacks,
+    AnimatorScriptCallbacks, Runtime, test_read_animator_goal_position, test_read_path_buffer,
+    test_write_path_buffer, unitas_runtime_animator_attach,
+    unitas_runtime_animator_controller_create, unitas_runtime_animator_set_controller,
+    unitas_runtime_animator_set_ik_position, unitas_runtime_animator_set_trigger,
+    unitas_runtime_animator_state_info, unitas_runtime_destroy, unitas_runtime_error_message,
+    unitas_runtime_new, unitas_runtime_path_buffer, unitas_runtime_set_animator_script_callbacks,
     unitas_runtime_set_skeleton_ik_chain, unitas_runtime_tick,
 };
 
 const STATE_INFO_SIZE: usize = 80;
+const SCENE_WITH_SCRIPT: &str = "tests/fixtures/scene_with_script.unity";
 
 static RUN_LOCK: Mutex<()> = Mutex::new(());
 
@@ -570,5 +572,133 @@ fn noop_default_animator_callbacks_must_not_fire_without_registration() -> Resul
     tick(handle, 0.0)?;
     assert!(record_state_events().is_empty());
     destroy(handle);
+    Ok(())
+}
+
+fn scripted_animator_runtime(
+    update_mode: AnimatorUpdateMode,
+) -> Result<(Runtime, u64), Box<dyn Error>> {
+    let mut runtime = Runtime::new()?;
+    runtime.load_scene(Path::new(SCENE_WITH_SCRIPT))?;
+    runtime.set_maximum_delta_time(1.0);
+    let entity = runtime.ensure_animator(0);
+    let controller = AnimatorController::new(
+        "Move",
+        Vec::new(),
+        vec![AnimatorState::new(
+            "Move",
+            StateMotion::Clip(move_clip("Move", 1.0)),
+        )],
+        0,
+        Vec::new(),
+    );
+    let handle = runtime.animation_mut().register_controller(controller);
+    runtime
+        .set_animator_controller(entity, handle)
+        .map_err(|message| -> Box<dyn Error> { message.into() })?;
+    runtime
+        .animation_mut()
+        .set_update_mode(entity, update_mode)
+        .map_err(|message| -> Box<dyn Error> { message.into() })?;
+    // The runtime's first tick only initializes scripts, so the player loop
+    // that owns the animation phase starts with the second tick.
+    runtime.tick(0.0)?;
+    runtime.set_animator_script_callbacks(AnimatorScriptCallbacks {
+        state_event: recorder_state_event,
+        animator_ik: noop_ik,
+        animator_move: recorder_animator_move,
+    });
+    Ok((runtime, entity.as_u64()))
+}
+
+fn move_deltas_for(entity: u64) -> Vec<f32> {
+    MOVE_CALLS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .iter()
+        .filter(|(recorded, _)| *recorded == entity)
+        .map(|(_, delta)| delta[0])
+        .collect()
+}
+
+fn state_event_count_for(entity: u64) -> usize {
+    STATE_EVENTS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .iter()
+        .filter(|event| event.entity == entity)
+        .count()
+}
+
+#[test]
+fn animator_move_receives_the_frame_delta_once_per_evaluation() -> Result<(), Box<dyn Error>> {
+    // The observations are collected under the run lock and asserted outside
+    // it, so a failing expectation cannot poison the lock the other animator
+    // script event tests share.
+    let (first, second) = {
+        let _run = lock_run()?;
+        reset_recorders();
+        let (mut runtime, entity) = scripted_animator_runtime(AnimatorUpdateMode::Normal)?;
+        if !runtime.set_fixed_timestep(0.1) {
+            return Err(String::from("fixed timestep rejected").into());
+        }
+        runtime.tick(0.25)?;
+        let first = (state_event_count_for(entity), move_deltas_for(entity));
+        reset_recorders();
+        // The second frame is longer, so its own delta is 0.5 and not the 0.25
+        // the first frame delivered. Replaying the previous frame's delta would
+        // show up as an extra delivery carrying 0.25.
+        runtime.tick(0.5)?;
+        let second = (state_event_count_for(entity), move_deltas_for(entity));
+        (first, second)
+    };
+    let (first_events, first_deltas) = first;
+    assert_eq!(
+        (first_events, first_deltas.len()),
+        (1, 1),
+        "a Normal animator must receive one state event and one OnAnimatorMove call per frame, got {first_deltas:?}"
+    );
+    assert!(
+        (first_deltas[0] - 0.25).abs() < 1e-4,
+        "the delivered root-motion delta must be the frame's own delta, got {first_deltas:?}"
+    );
+    let (second_events, second_deltas) = second;
+    assert_eq!(
+        (second_events, second_deltas.len()),
+        (1, 1),
+        "the second frame must deliver one state event and one OnAnimatorMove call, got {second_deltas:?}"
+    );
+    assert!(
+        (second_deltas[0] - 0.5).abs() < 1e-4,
+        "the second frame must deliver its own delta, not the previous frame's, got {second_deltas:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn animate_physics_animator_move_receives_the_fixed_delta_once_per_fixed_iteration()
+-> Result<(), Box<dyn Error>> {
+    let observed = {
+        let _run = lock_run()?;
+        reset_recorders();
+        let (mut runtime, entity) = scripted_animator_runtime(AnimatorUpdateMode::AnimatePhysics)?;
+        if !runtime.set_fixed_timestep(0.1) {
+            return Err(String::from("fixed timestep rejected").into());
+        }
+        runtime.tick(0.25)?;
+        (state_event_count_for(entity), move_deltas_for(entity))
+    };
+    let (events, deltas) = observed;
+    assert_eq!(
+        (events, deltas.len()),
+        (2, 2),
+        "an AnimatePhysics animator must receive one state event and one OnAnimatorMove call per fixed iteration, got {deltas:?}"
+    );
+    for delta in &deltas {
+        assert!(
+            (*delta - 0.1).abs() < 1e-4,
+            "every delivered root-motion delta must be the fixed-step delta, got {deltas:?}"
+        );
+    }
     Ok(())
 }

@@ -2,10 +2,10 @@ use std::error::Error;
 
 use unitas_animation::{
     AnimatedValue, AnimationClip, AnimationDiagnostic, AnimationEvent, Animator,
-    AnimatorController, AnimatorState, AnimatorStepResult, BlendTree2DMode, ConditionOp,
-    CurveBinding, CurveBindingTarget, FloatCurve, InterruptionSource, Keyframe, ParameterDef,
-    PropertyCurve, StateMachineCallbackKind, StateMotion, StateTransition, TransitionCondition,
-    TransitionTarget, WrapMode,
+    AnimatorController, AnimatorFrame, AnimatorState, AnimatorStepResult, AnimatorUpdateMode,
+    BlendTree2DMode, ConditionOp, CurveBinding, CurveBindingTarget, FloatCurve, InterruptionSource,
+    Keyframe, ParameterDef, PropertyCurve, StateMachineCallbackKind, StateMotion, StateTransition,
+    TransitionCondition, TransitionTarget, WrapMode,
 };
 
 fn simple_clip(name: &str, duration: f32, x0: f32, x1: f32) -> AnimationClip {
@@ -1583,4 +1583,69 @@ fn play_with_a_normalized_time_beyond_the_clip_length_loops_the_clip() {
         })
         .unwrap_or(f32::NAN);
     assert!((x - 5.0).abs() < 1e-5, "looped normalized time: {x}");
+}
+
+fn animate_physics_controller() -> AnimatorController {
+    AnimatorController::new(
+        "Move",
+        Vec::new(),
+        vec![AnimatorState::new(
+            "Move",
+            StateMotion::Clip(simple_clip("Move", 1.0, 0.0, 1.0)),
+        )],
+        0,
+        Vec::new(),
+    )
+}
+
+fn sampled_x(result: &AnimatorStepResult) -> f32 {
+    result
+        .bindings
+        .iter()
+        .find(|binding| binding.target.property == "localPosition.x")
+        .and_then(|binding| match binding.value {
+            AnimatedValue::Float(value) => Some(value),
+            _ => None,
+        })
+        .unwrap_or(f32::NAN)
+}
+
+#[test]
+fn animate_physics_advances_exactly_one_fixed_step_per_evaluation() {
+    let mut animator = Animator::new(animate_physics_controller());
+    animator.set_update_mode(AnimatorUpdateMode::AnimatePhysics);
+
+    let fixed_phase = AnimatorFrame::new(0.02, 0.0, 0.02);
+    let step = animator.step_frame(&fixed_phase);
+
+    assert!(
+        (step.state_info.normalized_time - 0.02).abs() < 1e-5,
+        "a fixed-phase frame advances one fixed step: {}",
+        step.state_info.normalized_time
+    );
+    assert!(
+        (sampled_x(&step) - 0.02).abs() < 1e-5,
+        "the sampled output advances one fixed step: {}",
+        sampled_x(&step)
+    );
+}
+
+#[test]
+fn animate_physics_ignores_a_render_sized_scaled_delta() {
+    let mut animator = Animator::new(animate_physics_controller());
+    animator.set_update_mode(AnimatorUpdateMode::AnimatePhysics);
+
+    let render_sized = AnimatorFrame::new(0.25, 0.25, 0.02);
+    let step = animator.step_frame(&render_sized);
+
+    assert!(
+        (step.state_info.normalized_time - 0.02).abs() < 1e-5,
+        "the AnimatePhysics advance comes from the fixed delta, not the render delta: {}",
+        step.state_info.normalized_time
+    );
+    assert!(
+        (sampled_x(&step) - 0.02).abs() < 1e-5,
+        "the sampled output advances one fixed step: {}",
+        sampled_x(&step)
+    );
 }

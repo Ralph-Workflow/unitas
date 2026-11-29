@@ -1268,14 +1268,7 @@ impl Animator {
         match self.update_mode {
             AnimatorUpdateMode::Normal => sanitize_delta(frame.scaled_delta),
             AnimatorUpdateMode::UnscaledTime => sanitize_delta(frame.unscaled_delta),
-            AnimatorUpdateMode::AnimatePhysics => {
-                let fixed = sanitize_delta(frame.fixed_delta);
-                if fixed <= 1e-6 {
-                    return sanitize_delta(frame.scaled_delta);
-                }
-                let steps = (sanitize_delta(frame.scaled_delta) / fixed).floor();
-                steps * fixed
-            }
+            AnimatorUpdateMode::AnimatePhysics => sanitize_delta(frame.fixed_delta),
         }
     }
 

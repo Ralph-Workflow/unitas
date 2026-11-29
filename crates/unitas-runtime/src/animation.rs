@@ -123,7 +123,7 @@ pub struct EntityAnimatorEntry {
     pub fired_events: Vec<AnimationEvent>,
     pub typed_diagnostics: Vec<AnimationRuntimeDiagnostic>,
     pub diagnostics: Vec<String>,
-    pub update_mode: AnimatorUpdateMode,
+    pub(crate) update_mode: AnimatorUpdateMode,
     pub culling_mode: AnimatorCullingMode,
     pub visible: bool,
     pub enabled: bool,
@@ -169,6 +169,20 @@ impl EntityAnimatorEntry {
             self.diagnostics.push(text);
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnimatorEvaluation {
+    pub entity: EntityId,
+    pub callbacks: Vec<StateMachineCallback>,
+    pub root_motion: AnimatorRootMotion,
+    pub previous_transform: Transform,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnimatorPhaseResult {
+    pub child_bindings: Vec<(EntityId, Vec<SampledBinding>)>,
+    pub evaluations: Vec<AnimatorEvaluation>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -286,7 +300,6 @@ impl AnimationWorld {
     pub fn entry_mut(&mut self, entity: EntityId) -> Option<&mut EntityAnimatorEntry> {
         self.entries.get_mut(&entity)
     }
-
     pub fn applied_object_reference(
         &self,
         entity: EntityId,
@@ -609,21 +622,9 @@ impl AnimationWorld {
         self.tick_frame(&AnimatorFrame::new(delta, delta, 1.0 / 60.0))
     }
 
-    pub fn tick_parallel(
-        &mut self,
-        scaled_delta_seconds: f64,
-        jobs: &JobSystem,
-    ) -> Vec<(EntityId, Vec<SampledBinding>)> {
-        let delta = if scaled_delta_seconds.is_finite() && scaled_delta_seconds > 0.0 {
-            scaled_delta_seconds as f32
-        } else {
-            0.0
-        };
-        self.tick_frame_parallel(&AnimatorFrame::new(delta, delta, 1.0 / 60.0), jobs)
-    }
-
     pub fn tick_frame(&mut self, frame: &AnimatorFrame) -> Vec<(EntityId, Vec<SampledBinding>)> {
         self.tick_frame_modes_inner(frame, &ALL_UPDATE_MODES)
+            .child_bindings
     }
 
     /// Advances only the animators whose update mode is listed, using exactly `frame`.
@@ -631,7 +632,7 @@ impl AnimationWorld {
         &mut self,
         frame: &AnimatorFrame,
         modes: &[AnimatorUpdateMode],
-    ) -> Vec<(EntityId, Vec<SampledBinding>)> {
+    ) -> AnimatorPhaseResult {
         self.tick_frame_modes_inner(frame, modes)
     }
 
@@ -639,8 +640,9 @@ impl AnimationWorld {
         &mut self,
         frame: &AnimatorFrame,
         modes: &[AnimatorUpdateMode],
-    ) -> Vec<(EntityId, Vec<SampledBinding>)> {
+    ) -> AnimatorPhaseResult {
         let mut all_child_bindings = Vec::new();
+        let mut evaluations = Vec::new();
         let animated: Vec<EntityId> = self.animated.iter().copied().collect();
         let mut written = Vec::new();
         for entity in animated {
@@ -657,7 +659,13 @@ impl AnimationWorld {
                 continue;
             };
             let step_result = animator.step_frame(frame);
-            if Self::commit_animator_step(entity, entry, step_result, &mut all_child_bindings) {
+            if Self::commit_animator_step(
+                entity,
+                entry,
+                step_result,
+                &mut all_child_bindings,
+                &mut evaluations,
+            ) {
                 written.push(entity);
             }
         }
@@ -667,7 +675,10 @@ impl AnimationWorld {
         self.last_job_workers = usize::from(!self.animated.is_empty());
         self.tick_legacy_in_modes(frame, modes, &mut all_child_bindings);
         self.resolve_all_object_references();
-        all_child_bindings
+        AnimatorPhaseResult {
+            child_bindings: all_child_bindings,
+            evaluations,
+        }
     }
 
     fn collect_parallel_tasks(
@@ -702,15 +713,15 @@ impl AnimationWorld {
         jobs: &JobSystem,
     ) -> Vec<(EntityId, Vec<SampledBinding>)> {
         self.tick_frame_parallel_modes_inner(frame, jobs, &ALL_UPDATE_MODES)
+            .child_bindings
     }
 
-    /// Advances only the animators whose update mode is listed, using exactly `frame`.
     pub fn tick_frame_parallel_modes(
         &mut self,
         frame: &AnimatorFrame,
         jobs: &JobSystem,
         modes: &[AnimatorUpdateMode],
-    ) -> Vec<(EntityId, Vec<SampledBinding>)> {
+    ) -> AnimatorPhaseResult {
         self.tick_frame_parallel_modes_inner(frame, jobs, modes)
     }
 
@@ -719,15 +730,19 @@ impl AnimationWorld {
         frame: &AnimatorFrame,
         jobs: &JobSystem,
         modes: &[AnimatorUpdateMode],
-    ) -> Vec<(EntityId, Vec<SampledBinding>)> {
+    ) -> AnimatorPhaseResult {
         let mut all_child_bindings = Vec::new();
+        let mut evaluations = Vec::new();
         let (tasks, slots) = self.collect_parallel_tasks(modes);
         let task_count = tasks.len();
         if task_count == 0 {
             self.last_job_workers = 0;
             self.tick_legacy_in_modes(frame, modes, &mut all_child_bindings);
             self.resolve_all_object_references();
-            return all_child_bindings;
+            return AnimatorPhaseResult {
+                child_bindings: all_child_bindings,
+                evaluations,
+            };
         }
         let shared_tasks = Arc::new(tasks);
         let shared_slots = Arc::new(slots);
@@ -742,10 +757,14 @@ impl AnimationWorld {
             &shared_tasks,
             &shared_slots,
             &mut all_child_bindings,
+            &mut evaluations,
         );
         self.tick_legacy_in_modes(frame, modes, &mut all_child_bindings);
         self.resolve_all_object_references();
-        all_child_bindings
+        AnimatorPhaseResult {
+            child_bindings: all_child_bindings,
+            evaluations,
+        }
     }
 
     fn dispatch_parallel_animator_jobs(
@@ -801,6 +820,7 @@ impl AnimationWorld {
         shared_tasks: &[ParallelAnimatorTask],
         shared_slots: &[ParallelAnimatorSlot],
         all_child_bindings: &mut Vec<(EntityId, Vec<SampledBinding>)>,
+        evaluations: &mut Vec<AnimatorEvaluation>,
     ) {
         let mut written = Vec::new();
         let mut observed_threads = Vec::new();
@@ -819,7 +839,13 @@ impl AnimationWorld {
                 continue;
             };
             entry.animator = Some(output.animator);
-            if Self::commit_animator_step(*entity, entry, output.result, all_child_bindings) {
+            if Self::commit_animator_step(
+                *entity,
+                entry,
+                output.result,
+                all_child_bindings,
+                evaluations,
+            ) {
                 written.push(*entity);
             }
         }
@@ -834,49 +860,67 @@ impl AnimationWorld {
         entry: &mut EntityAnimatorEntry,
         step_result: AnimatorStepResult,
         all_child_bindings: &mut Vec<(EntityId, Vec<SampledBinding>)>,
+        evaluations: &mut Vec<AnimatorEvaluation>,
     ) -> bool {
         for diag in step_result.diagnostics {
             entry.push_diagnostic(AnimationRuntimeDiagnostic::Controller(diag));
         }
         entry.fired_events.extend(step_result.fired_events);
+        let callbacks = step_result.callbacks.clone();
         entry.callbacks = step_result.callbacks;
         entry.writes_transforms = step_result.writes_transforms;
         let previous = entry.transform.clone();
         let mut sampled = entry.transform.clone();
         let child_bindings =
             apply_bindings_to_transform(entity, entry, &mut sampled, &step_result.bindings);
-        entry.root_motion = AnimatorRootMotion {
+        let root_motion = AnimatorRootMotion {
             delta_position: subtract_vectors(sampled.translation, previous.translation),
             delta_rotation: rotation_delta(previous.rotation, sampled.rotation),
         };
+        entry.root_motion = root_motion;
         let wrote = step_result.writes_transforms && entry.apply_root_motion;
         if wrote {
             entry.transform = sampled;
         }
-        if !entry.queued_states.is_empty()
-            && !step_result.state_info.is_in_transition
-            && step_result.state_info.normalized_time >= 1.0
-        {
-            let next_state = entry.queued_states.remove(0);
-            let queued_bindings = if let Some(animator) = &mut entry.animator {
-                animator.play(next_state);
-                animator.step(0.0).bindings
-            } else {
-                Vec::new()
-            };
-            if !queued_bindings.is_empty() {
-                let mut transform = entry.transform.clone();
-                let _ =
-                    apply_bindings_to_transform(entity, entry, &mut transform, &queued_bindings);
-                if entry.apply_root_motion {
-                    entry.transform = transform;
-                }
-            }
-        }
+        Self::apply_queued_state(entity, entry, &step_result.state_info);
         if !child_bindings.is_empty() {
             all_child_bindings.push((entity, child_bindings));
         }
+        evaluations.push(AnimatorEvaluation {
+            entity,
+            callbacks,
+            root_motion,
+            previous_transform: previous,
+        });
         wrote
+    }
+
+    fn apply_queued_state(
+        entity: EntityId,
+        entry: &mut EntityAnimatorEntry,
+        state_info: &AnimatorStateInfo,
+    ) {
+        if entry.queued_states.is_empty()
+            || state_info.is_in_transition
+            || state_info.normalized_time < 1.0
+        {
+            return;
+        }
+        let next_state = entry.queued_states.remove(0);
+        let queued_bindings = if let Some(animator) = &mut entry.animator {
+            animator.play(next_state);
+            animator.step(0.0).bindings
+        } else {
+            Vec::new()
+        };
+        if queued_bindings.is_empty() {
+            return;
+        }
+        let mut transform = entry.transform.clone();
+        let _ = apply_bindings_to_transform(entity, entry, &mut transform, &queued_bindings);
+        if entry.apply_root_motion {
+            entry.transform = transform;
+        }
     }
 
     // Legacy components carry no update mode, so they only advance with the
@@ -1661,7 +1705,7 @@ mod tests {
         let frame = AnimatorFrame::new(0.25, 0.25, 0.25);
         let bindings = world.tick_frame_modes(&frame, &[]);
 
-        assert!(bindings.is_empty());
+        assert!(bindings.child_bindings.is_empty());
         for entity in [NORMAL, PHYSICS, UNSCALED] {
             assert_idle(&world, entity);
         }
@@ -1706,12 +1750,20 @@ mod tests {
                 AnimatorUpdateMode::UnscaledTime,
             ],
         );
-        let selective_ids: Vec<EntityId> = selective.iter().map(|(entity, _)| *entity).collect();
+        let selective_ids: Vec<EntityId> = selective
+            .child_bindings
+            .iter()
+            .map(|(entity, _)| *entity)
+            .collect();
         assert_eq!(selective_ids, whole_world_ids);
 
         let normal_only =
             world.tick_frame_parallel_modes(&frame, &jobs, &[AnimatorUpdateMode::Normal]);
-        let normal_ids: Vec<EntityId> = normal_only.iter().map(|(entity, _)| *entity).collect();
+        let normal_ids: Vec<EntityId> = normal_only
+            .child_bindings
+            .iter()
+            .map(|(entity, _)| *entity)
+            .collect();
         assert_eq!(normal_ids, vec![NORMAL]);
         assert_normalized_time(&world, PHYSICS, 0.5);
         assert_normalized_time(&world, UNSCALED, 0.5);

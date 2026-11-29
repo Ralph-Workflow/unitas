@@ -489,6 +489,7 @@ pub struct Runtime {
     pub(crate) extra_diagnostics: Vec<(EntityId, String)>,
     pub(crate) mixer_asset: Option<MixerAsset>,
     pub(crate) mixer_log: Vec<String>,
+    pub(crate) audio_diagnostic_frames: u64,
     // Staged scene-change records for the presenter; see stage_presentation_changes.
     presentation_changes: RefCell<Vec<SceneChange>>,
     // The presenter's per-graph journal cursors, revived whenever a scene set
@@ -558,6 +559,7 @@ impl Runtime {
             extra_diagnostics: Vec::new(),
             mixer_asset: None,
             mixer_log: Vec::new(),
+            audio_diagnostic_frames: 0,
             presentation_changes: RefCell::new(Vec::new()),
             presentation_readers: RefCell::new((0, Vec::new())),
         })
@@ -1536,42 +1538,6 @@ impl Runtime {
         }
     }
 
-    fn sync_audio_source_positions(&mut self) {
-        for scene in &self.scenes {
-            for (entity, _) in &scene.audio_sources {
-                if let Some(world_transform) = scene.graph.world_transform(*entity) {
-                    self.audio
-                        .set_source_position(*entity, world_transform.translation);
-                }
-            }
-        }
-    }
-
-    fn sync_audio_listener(&mut self) {
-        let Some(camera) = self.scene_camera() else {
-            return;
-        };
-        let Some(entity) = camera.entity else {
-            return;
-        };
-        let Some(transform) = self.entity_transform(entity) else {
-            return;
-        };
-        let rotated = rotate_vector(transform.rotation, [0.0, 0.0, 1.0]);
-        let len_sq = rotated[0] * rotated[0] + rotated[1] * rotated[1] + rotated[2] * rotated[2];
-        let forward = if len_sq > 1e-8 {
-            let inv_len = 1.0 / len_sq.sqrt();
-            [
-                rotated[0] * inv_len,
-                rotated[1] * inv_len,
-                rotated[2] * inv_len,
-            ]
-        } else {
-            [0.0, 0.0, 1.0]
-        };
-        self.audio.set_listener(transform.translation, forward);
-    }
-
     pub fn set_callbacks(&mut self, callbacks: Callbacks) {
         self.callbacks = Some(callbacks);
     }
@@ -1853,6 +1819,7 @@ impl Runtime {
                 self.sync_audio_source_positions();
                 self.sync_audio_listener();
                 self.audio.tick(delta_seconds, self.time_scale);
+                self.tick_audio_diagnostics();
             }
             BuiltinWork::UpdateCanvas => self.route_ui_pointer(),
             BuiltinWork::ScriptLateUpdate => {
