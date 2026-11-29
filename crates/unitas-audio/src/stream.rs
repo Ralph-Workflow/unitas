@@ -35,6 +35,9 @@ pub struct MusicStream {
 
 struct RateConverter {
     origin: f64,
+    /// Output index this pass continues from: the carried count frozen at
+    /// the last restart/resample, so the output grid never restarts at 0.
+    base_outputs: u64,
     pass_outputs: u64,
     generated_total: u64,
 }
@@ -97,6 +100,7 @@ impl MusicStream {
         self.source.rewind();
         if let Some(converter) = self.converter.as_mut() {
             converter.origin = 0.0;
+            converter.base_outputs = 0;
             converter.pass_outputs = 0;
             converter.generated_total = 0;
         }
@@ -119,12 +123,14 @@ impl MusicStream {
         match self.converter.as_mut() {
             Some(converter) => {
                 converter.origin = origin;
+                converter.base_outputs = carried as u64;
                 converter.pass_outputs = 0;
                 converter.generated_total = 0;
             }
             None => {
                 self.converter = Some(RateConverter {
                     origin,
+                    base_outputs: carried as u64,
                     pass_outputs: 0,
                     generated_total: 0,
                 });
@@ -208,7 +214,11 @@ impl MusicStream {
             let Some(converter) = self.converter.as_mut() else {
                 break;
             };
-            let consumed = self.delivered as f64 + converter.pass_outputs as f64;
+            // The generator's own output index: base (carried at reset)
+            // plus what this pass has produced. self.delivered must not
+            // enter here — frames it counts were already generated, so
+            // adding them double-counts and jumps the read position ahead.
+            let consumed = (converter.base_outputs + converter.pass_outputs) as f64;
             if !looping && consumed >= expected {
                 break;
             }
@@ -246,15 +256,20 @@ impl MusicStream {
     fn top_up(&mut self, looping: bool) {
         let window = self.conversion_window_frames();
         while self.ring.pending_frames() < REFILL_LOW_WATER_FRAMES {
+            // One window of lookahead: pending never climbs past the low
+            // water mark, so conversion state stays bounded by a single
+            // window regardless of how far ahead the ring could hold.
+            let room = REFILL_LOW_WATER_FRAMES - self.ring.pending_frames();
+            let take = window.min(room);
             if self.converter.is_some() {
-                if !self.convert_window(looping, window) {
+                if !self.convert_window(looping, take) {
                     break;
                 }
             } else {
                 if !self.source.has_undecoded_frames(looping) {
                     break;
                 }
-                self.source.decode_into(&mut self.chunk, window, looping);
+                self.source.decode_into(&mut self.chunk, take, looping);
                 let report = self.ring.push(&self.chunk);
                 debug_assert_eq!(report.dropped_frames, 0, "refill stays under the ring cap");
             }
