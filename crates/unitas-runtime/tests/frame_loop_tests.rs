@@ -12,7 +12,7 @@ use unitas_runtime::{
     Callbacks, DEFAULT_MAXIMUM_DELTA_TIME, Runtime, test_read_path_buffer, test_write_path_buffer,
     unitas_runtime_animator_attach, unitas_runtime_animator_controller_create,
     unitas_runtime_animator_set_controller, unitas_runtime_animator_state_info,
-    unitas_runtime_load_scene, unitas_runtime_maximum_delta_time, unitas_runtime_new,
+    unitas_runtime_load_cooked_scene_file, unitas_runtime_maximum_delta_time, unitas_runtime_new,
     unitas_runtime_path_buffer, unitas_runtime_set_callbacks,
     unitas_runtime_set_maximum_delta_time, unitas_runtime_tick,
 };
@@ -100,7 +100,7 @@ fn frame_loop_fixed_step_catch_up_is_clamped_by_maximum_delta_time() -> Result<(
         *steps = 0;
     }
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(SCENE_WITH_SCRIPT))?;
+    runtime.load_cooked_scene_file(Path::new(SCENE_WITH_SCRIPT))?;
     runtime.set_callbacks(frame_callbacks());
     runtime.tick(0.0)?;
     runtime.tick(TEN_SECOND_FRAME)?;
@@ -127,7 +127,7 @@ fn frame_loop_zero_time_scale_runs_no_fixed_steps_and_reports_a_zero_scaled_delt
         deltas.clear();
     }
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(SCENE_WITH_SCRIPT))?;
+    runtime.load_cooked_scene_file(Path::new(SCENE_WITH_SCRIPT))?;
     runtime.set_time_scale(0.0);
     runtime.set_callbacks(frame_callbacks());
     runtime.tick(0.0)?;
@@ -240,7 +240,7 @@ fn frame_loop_animator_evaluation_precedes_the_late_update_dispatch() -> Result<
     let path_bytes = SCENE_WITH_SCRIPT.as_bytes();
     test_write_path_buffer(handle, path_bytes)?;
     let path_length = u64::try_from(path_bytes.len())?;
-    if unitas_runtime_load_scene(handle, path_address, path_length) != 0 {
+    if unitas_runtime_load_cooked_scene_file(handle, path_address, path_length) != 0 {
         return Err(String::from("scene load failed").into());
     }
     let entity = setup_animator_probe_entity(handle)?;
@@ -407,7 +407,7 @@ fn run_animated_frame_loop_with_workers(
     ticks: usize,
 ) -> Result<(Runtime, Vec<FrameAnimatorSnapshot>), Box<dyn Error>> {
     let mut runtime = Runtime::with_job_system(std::sync::Arc::new(JobSystem::new(workers)))?;
-    runtime.load_scene(Path::new(SCENE_WITH_SCRIPT))?;
+    runtime.load_cooked_scene_file(Path::new(SCENE_WITH_SCRIPT))?;
     let entities = spawn_animated_entities(&mut runtime, entity_count)?;
     runtime.tick(0.0)?;
     let mut snapshots = Vec::with_capacity(ticks * entity_count);

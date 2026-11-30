@@ -183,7 +183,7 @@ fn a_material_less_collider_body_carries_the_project_default_material() -> Resul
         )),
     )?;
     let mut runtime = Runtime::new()?;
-    let load = runtime.load_scene(&project.scene_path());
+    let load = runtime.load_cooked_scene_file(&project.scene_path());
     let path = project.root.clone();
     project.clean();
     load?;
@@ -282,7 +282,7 @@ fn a_bad_default_material_guid_is_reported_and_never_substituted() -> Result<(),
         )),
     )?;
     let mut runtime = Runtime::new()?;
-    let load = runtime.load_scene(&project.scene_path());
+    let load = runtime.load_cooked_scene_file(&project.scene_path());
     project.clean();
     load?;
 

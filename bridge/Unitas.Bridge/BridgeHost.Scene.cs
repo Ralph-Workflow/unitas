@@ -25,7 +25,7 @@ namespace Unitas.Bridge
                 throw new InvalidOperationException("Failed to allocate path buffer in native runtime.");
             }
             Marshal.Copy(utf8Bytes, 0, buffer, utf8Bytes.Length);
-            int result = RuntimeInterop.unitas_runtime_load_scene(_runtimeHandle, buffer, (ulong)utf8Bytes.Length);
+            int result = RuntimeInterop.unitas_runtime_load_cooked_scene_file(_runtimeHandle, buffer, (ulong)utf8Bytes.Length);
             if (result != 0)
             {
                 string? error = GetErrorMessage();

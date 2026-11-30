@@ -59,14 +59,14 @@ fn child_names(graph: &SceneGraph, parent: EntityId) -> Vec<&str> {
 
 fn loaded_scene() -> Result<Runtime, Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene_path())?;
+    runtime.load_cooked_scene_file(&scene_path())?;
     Ok(runtime)
 }
 
 #[test]
 fn scene_loads_with_project_settings_applied() -> TestResult {
     let mut runtime = Runtime::new()?;
-    let script_count = runtime.load_scene(&scene_path())?;
+    let script_count = runtime.load_cooked_scene_file(&scene_path())?;
     assert_eq!(script_count, 34);
     assert_eq!(runtime.scene_count(), 1);
     assert_eq!(runtime.scene_name(0), Some("MarbleRush"));
@@ -281,7 +281,7 @@ fn physics_lab_scene_path() -> PathBuf {
 fn the_sample_mesh_collider_produces_a_mesh_shaped_collider() -> TestResult {
     use unitas_physics::ColliderShape;
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&physics_lab_scene_path())?;
+    runtime.load_cooked_scene_file(&physics_lab_scene_path())?;
     let graph = runtime.scene_graph().ok_or("no scene graph found")?;
     let entity = entity_named(graph, "MeshFrame")?;
     let scene = runtime.scene(0).ok_or("no loaded scene")?;

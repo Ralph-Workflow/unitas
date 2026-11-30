@@ -579,7 +579,7 @@ fn scripted_animator_runtime(
     update_mode: AnimatorUpdateMode,
 ) -> Result<(Runtime, u64), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(SCENE_WITH_SCRIPT))?;
+    runtime.load_cooked_scene_file(Path::new(SCENE_WITH_SCRIPT))?;
     runtime.set_maximum_delta_time(1.0);
     let entity = runtime.ensure_animator(0);
     let controller = AnimatorController::new(

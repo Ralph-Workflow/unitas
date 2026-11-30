@@ -8,7 +8,7 @@ use unitas_runtime::input::{KEY_RETURN, KEY_TAB};
 use unitas_runtime::{
     PRIMARY_MOUSE_BUTTON, Runtime, test_read_path_buffer, test_read_render_buffer,
     test_write_path_buffer, unitas_runtime_input_mouse_button_event,
-    unitas_runtime_input_pointer_move, unitas_runtime_load_scene, unitas_runtime_new,
+    unitas_runtime_input_pointer_move, unitas_runtime_load_cooked_scene_file, unitas_runtime_new,
     unitas_runtime_path_buffer, unitas_runtime_render_buffer, unitas_runtime_render_camera_create,
     unitas_runtime_render_frame, unitas_runtime_tick, unitas_runtime_ui_canvas_group_set,
     unitas_runtime_ui_canvas_scaler_set, unitas_runtime_ui_element_enabled_set,
@@ -180,7 +180,7 @@ fn entity_id(runtime: &Runtime, name: &str) -> Result<u64, Box<dyn Error>> {
 
 fn entity_id_for(scene_path: &Path, name: &str) -> Result<u64, Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(scene_path)?;
+    runtime.load_cooked_scene_file(scene_path)?;
     entity_id(&runtime, name)
 }
 
@@ -201,7 +201,7 @@ fn the_rendered_frame_carries_the_canvas_content() -> Result<(), Box<dyn Error>>
         return Err(String::from("path buffer allocation failed").into());
     }
     test_write_path_buffer(handle, scene.as_bytes())?;
-    if unitas_runtime_load_scene(handle, address, scene.len() as u64) != 0 {
+    if unitas_runtime_load_cooked_scene_file(handle, address, scene.len() as u64) != 0 {
         return Err(String::from("the scene did not load").into());
     }
     let camera = unitas_runtime_render_camera_create(handle, canvas_entity);
@@ -256,7 +256,7 @@ fn painted_pixels(bytes: &[u8]) -> usize {
 fn the_canvas_draws_its_text_and_takes_a_new_content() -> Result<(), Box<dyn Error>> {
     let (temp_dir, scene_path) = write_scene("draw")?;
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene_path)?;
+    runtime.load_cooked_scene_file(&scene_path)?;
     let label = entity_id(&runtime, "ScoreLabel")?;
 
     let items = runtime.ui_draw_items();
@@ -292,7 +292,7 @@ fn the_canvas_draws_its_text_and_takes_a_new_content() -> Result<(), Box<dyn Err
 fn a_pointer_click_on_a_button_is_dispatched() -> Result<(), Box<dyn Error>> {
     let (temp_dir, scene_path) = write_scene("click")?;
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene_path)?;
+    runtime.load_cooked_scene_file(&scene_path)?;
     let button = entity_id(&runtime, "PlayButton")?;
 
     runtime.tick(TICK_DELTA)?;
@@ -316,7 +316,7 @@ fn a_pointer_click_on_a_button_is_dispatched() -> Result<(), Box<dyn Error>> {
 fn a_click_away_from_the_button_is_not_dispatched() -> Result<(), Box<dyn Error>> {
     let (temp_dir, scene_path) = write_scene("miss")?;
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene_path)?;
+    runtime.load_cooked_scene_file(&scene_path)?;
 
     runtime.tick(TICK_DELTA)?;
     runtime.input_pointer_move(10.0, 500.0);
@@ -334,7 +334,7 @@ fn a_click_away_from_the_button_is_not_dispatched() -> Result<(), Box<dyn Error>
 fn keyboard_focus_and_enter_submit_the_focused_button() -> Result<(), Box<dyn Error>> {
     let (temp_dir, scene_path) = write_scene("focus")?;
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene_path)?;
+    runtime.load_cooked_scene_file(&scene_path)?;
     let button = entity_id(&runtime, "PlayButton")?;
 
     runtime.tick(TICK_DELTA)?;
@@ -377,7 +377,7 @@ fn the_ui_abi_sets_the_text_and_reports_the_click() -> Result<(), Box<dyn Error>
     }
     test_write_path_buffer(handle, scene.as_bytes())?;
     assert_eq!(
-        unitas_runtime_load_scene(handle, address, scene.len() as u64),
+        unitas_runtime_load_cooked_scene_file(handle, address, scene.len() as u64),
         0
     );
 
@@ -436,7 +436,7 @@ fn element_enabled_set_hides_and_restores_a_hit_tested_element() -> Result<(), B
     }
     test_write_path_buffer(handle, scene.as_bytes())?;
     assert_eq!(
-        unitas_runtime_load_scene(handle, address, scene.len() as u64),
+        unitas_runtime_load_cooked_scene_file(handle, address, scene.len() as u64),
         0
     );
 
@@ -486,7 +486,7 @@ fn element_enabled_set_hides_and_restores_a_hit_tested_element() -> Result<(), B
 fn runtime_toggles_flip_through_pointer_clicks_and_report_events() -> Result<(), Box<dyn Error>> {
     let (temp_dir, scene_path) = write_scene("toggle")?;
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene_path)?;
+    runtime.load_cooked_scene_file(&scene_path)?;
     let button = entity_id(&runtime, "PlayButton")?;
 
     assert!(
@@ -527,7 +527,7 @@ fn runtime_toggles_flip_through_pointer_clicks_and_report_events() -> Result<(),
 fn runtime_sliders_follow_the_pointer_and_clamp_to_whole_numbers() -> Result<(), Box<dyn Error>> {
     let (temp_dir, scene_path) = write_scene("slider")?;
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene_path)?;
+    runtime.load_cooked_scene_file(&scene_path)?;
     let button = entity_id(&runtime, "PlayButton")?;
 
     assert!(
@@ -596,7 +596,7 @@ fn the_ui_abi_drives_toggles_sliders_scalers_groups_and_masks() -> Result<(), Bo
     }
     test_write_path_buffer(handle, scene.as_bytes())?;
     assert_eq!(
-        unitas_runtime_load_scene(handle, address, scene.len() as u64),
+        unitas_runtime_load_cooked_scene_file(handle, address, scene.len() as u64),
         0
     );
 

@@ -7,7 +7,7 @@ use unitas_render::{BlendMode, Material, cube};
 use unitas_runtime::{
     EffectiveRenderPipeline, FrameInfo, GpuFramePresenter, PipelineSource, Runtime,
     UnsupportedRenderFeature, effective_render_pipeline, test_read_error_message,
-    test_read_render_buffer, test_write_path_buffer, unitas_runtime_load_scene, unitas_runtime_new,
+    test_read_render_buffer, test_write_path_buffer, unitas_runtime_load_cooked_scene_file, unitas_runtime_new,
     unitas_runtime_path_buffer, unitas_runtime_render_buffer, unitas_runtime_render_camera_create,
     unitas_runtime_render_camera_update, unitas_runtime_render_frame,
     unitas_runtime_render_light_create, unitas_runtime_render_light_update,
@@ -354,7 +354,7 @@ fn urp_project_reports_unsupported_features_per_camera_and_quality_level()
     let scene = write_scene(&root, "UrpScene.unity", URP_SCENE_YAML)?;
 
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene)?;
+    runtime.load_cooked_scene_file(&scene)?;
 
     let report = runtime.render_pipeline_report();
     assert_eq!(report.levels.len(), 2);
@@ -468,7 +468,7 @@ fn load_render_scene(handle: u64, path: &str) -> Result<(), Box<dyn Error>> {
     let address = path_buffer(handle)?;
     let bytes = path.as_bytes();
     test_write_path_buffer(handle, bytes)?;
-    let code = unitas_runtime_load_scene(handle, address as usize, u64::try_from(bytes.len())?);
+    let code = unitas_runtime_load_cooked_scene_file(handle, address as usize, u64::try_from(bytes.len())?);
     if code != 0 {
         let message = test_read_error_message(handle)?;
         return Err(format!("scene load failed with code {code}: {message}").into());
@@ -478,7 +478,7 @@ fn load_render_scene(handle: u64, path: &str) -> Result<(), Box<dyn Error>> {
 
 fn entity_id_for(path: &str, name: &str) -> Result<u64, Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(path))?;
+    runtime.load_cooked_scene_file(Path::new(path))?;
     let graph = runtime
         .scene_graph()
         .ok_or_else(|| String::from("no scene graph found"))?;
@@ -578,7 +578,7 @@ fn urp_forward_project_renders_scene_geometry_through_the_lit_path() -> Result<(
         .to_string();
 
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene)?;
+    runtime.load_cooked_scene_file(&scene)?;
     let resolved = effective_render_pipeline(&runtime, 1);
     let EffectiveRenderPipeline::Urp { asset } = &resolved else {
         return Err(String::from("expected the Forward URP pipeline for level 1").into());
@@ -703,7 +703,7 @@ fn a_live_material_change_refreshes_only_the_slots_that_draw_it() -> Result<(), 
     let root = temp_project("material")?;
     let scene = write_scene(&root, "MaterialScene.unity", MATERIAL_SCENE_YAML)?;
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene)?;
+    runtime.load_cooked_scene_file(&scene)?;
     let first = runtime
         .find_entity_by_name("First")
         .ok_or("scene entity First not found")?;
@@ -891,7 +891,7 @@ fn a_binding_override_survives_the_material_refresh() -> Result<(), Box<dyn Erro
     let root = temp_project("material_override")?;
     let scene = write_scene(&root, "MaterialOverrideScene.unity", MATERIAL_SCENE_YAML)?;
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene)?;
+    runtime.load_cooked_scene_file(&scene)?;
     let first = runtime
         .find_entity_by_name("First")
         .ok_or("scene entity First not found")?;

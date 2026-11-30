@@ -11,7 +11,7 @@ const FRAME_COUNT: usize = 120;
 #[test]
 fn a_marked_entity_leaves_the_scene_graph() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(ALPHA_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(ALPHA_FIXTURE_PATH))?;
     let entity = match runtime
         .scene_graph()
         .and_then(|graph| graph.roots().first().copied())
@@ -38,7 +38,7 @@ fn a_marked_entity_leaves_the_scene_graph() -> Result<(), Box<dyn Error>> {
 #[test]
 fn marking_an_entity_the_scene_does_not_own_is_reported() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(ALPHA_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(ALPHA_FIXTURE_PATH))?;
 
     assert!(runtime.mark_destroyed(EntityId::new(4_242)).is_err());
     Ok(())
@@ -47,7 +47,7 @@ fn marking_an_entity_the_scene_does_not_own_is_reported() -> Result<(), Box<dyn 
 #[test]
 fn a_tick_empties_the_scene_change_log() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(ALPHA_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(ALPHA_FIXTURE_PATH))?;
 
     runtime.tick(FRAME_SECONDS)?;
 
@@ -65,7 +65,7 @@ fn a_tick_empties_the_scene_change_log() -> Result<(), Box<dyn Error>> {
 #[test]
 fn the_change_log_stays_empty_across_many_ticks() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(ALPHA_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(ALPHA_FIXTURE_PATH))?;
 
     for _ in 0..FRAME_COUNT {
         runtime.tick(FRAME_SECONDS)?;
@@ -85,7 +85,7 @@ fn the_change_log_stays_empty_across_many_ticks() -> Result<(), Box<dyn Error>> 
 #[test]
 fn a_tick_sweeps_the_tombstones_of_destroyed_entities() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(ALPHA_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(ALPHA_FIXTURE_PATH))?;
     let entity = match runtime
         .scene_graph()
         .and_then(|graph| graph.roots().first().copied())

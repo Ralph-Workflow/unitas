@@ -44,12 +44,12 @@ fn probe_reload_creates_scripts_again() -> Result<(), Box<dyn Error>> {
     }
     let mut runtime = Runtime::new()?;
     runtime.set_callbacks(callbacks());
-    runtime.load_scene(Path::new(FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(FIXTURE_PATH))?;
     runtime.tick(0.02)?;
     let after_first = CREATED.lock().map(|c| c.len()).unwrap_or(0);
     println!("after first load+tick: {after_first}");
 
-    runtime.load_scene(Path::new(FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(FIXTURE_PATH))?;
     let after_reload = CREATED.lock().map(|c| c.len()).unwrap_or(0);
     println!("after reload (no tick): {after_reload}");
     runtime.tick(0.02)?;

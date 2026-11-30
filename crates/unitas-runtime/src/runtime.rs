@@ -609,12 +609,7 @@ impl Runtime {
     /// kept for tests that author a scene fixture on the fly. Production
     /// entrypoints load staged payloads only.
     pub fn load_cooked_scene_file(&mut self, path: &Path) -> Result<usize, RuntimeError> {
-        let cooked = unitas_asset::cooked_scene::cook_scene_file(path, None)
-            .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
-        let bytes = cooked
-            .encode()
-            .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
-        self.load_cooked_scene_bytes(&bytes)
+        self.load_cooked_scene_file_with_hook(path, LoadSceneMode::Single, |_, f| f())
     }
 
     /// Cook a scene source and load it in the given mode, mirroring
@@ -624,12 +619,26 @@ impl Runtime {
         path: &Path,
         mode: LoadSceneMode,
     ) -> Result<usize, RuntimeError> {
+        self.load_cooked_scene_file_with_hook(path, mode, |_, f| f())
+    }
+    /// Cook a scene source and load it in the given mode, running `hook`
+    /// around the scene-set change: the source is cooked and the payload
+    /// validated first, so a bad source leaves the loaded scene set untouched.
+    pub fn load_cooked_scene_file_with_hook<H>(
+        &mut self,
+        path: &Path,
+        mode: LoadSceneMode,
+        hook: H,
+    ) -> Result<usize, RuntimeError>
+    where
+        H: FnMut(&mut Self, &mut dyn FnMut()),
+    {
         let cooked = unitas_asset::cooked_scene::cook_scene_file(path, None)
             .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
         let bytes = cooked
             .encode()
             .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
-        self.load_cooked_scene_bytes_with_mode(&bytes, mode)
+        self.load_cooked_scene_bytes_with_hook(&bytes, mode, hook)
     }
 
     /// Load a cooked payload in the given mode: `Single` replaces the

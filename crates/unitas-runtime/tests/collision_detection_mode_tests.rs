@@ -5,7 +5,7 @@ use unitas_core::EntityId;
 use unitas_physics::CollisionDetectionMode3D;
 use unitas_runtime::{
     Runtime, test_write_path_buffer, unitas_runtime_body_set_collision_detection_mode,
-    unitas_runtime_destroy, unitas_runtime_error_message, unitas_runtime_load_scene,
+    unitas_runtime_destroy, unitas_runtime_error_message, unitas_runtime_load_cooked_scene_file,
     unitas_runtime_new, unitas_runtime_path_buffer,
 };
 
@@ -18,7 +18,7 @@ const MISSING_ENTITY: u64 = 0xDEAD_BEEF;
 
 fn entity_id_for(path: &str, name: &str) -> Result<u64, Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(path))?;
+    runtime.load_cooked_scene_file(Path::new(path))?;
     let graph = match runtime.scene_graph() {
         Some(graph) => graph,
         None => return Err(String::from("no scene graph found").into()),
@@ -40,7 +40,7 @@ fn load_scene(handle: u64, path: &str) -> Result<i32, Box<dyn Error>> {
         return Err(String::from("path buffer allocation failed").into());
     }
     test_write_path_buffer(handle, bytes)?;
-    Ok(unitas_runtime_load_scene(
+    Ok(unitas_runtime_load_cooked_scene_file(
         handle,
         address,
         u64::try_from(bytes.len())?,
@@ -50,7 +50,7 @@ fn load_scene(handle: u64, path: &str) -> Result<i32, Box<dyn Error>> {
 #[test]
 fn runtime_sets_collision_detection_mode_on_a_loaded_body() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(SCENE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(SCENE_PATH))?;
     let ball = EntityId::new(entity_id_for(SCENE_PATH, BALL_NAME)?);
     runtime
         .physics_mut()
@@ -64,7 +64,7 @@ fn runtime_sets_collision_detection_mode_on_a_loaded_body() -> Result<(), Box<dy
 #[test]
 fn runtime_rejects_collision_detection_mode_for_an_unknown_body() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(SCENE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(SCENE_PATH))?;
     assert!(
         runtime
             .physics_mut()

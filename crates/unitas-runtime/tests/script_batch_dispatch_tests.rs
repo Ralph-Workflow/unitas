@@ -162,7 +162,7 @@ fn runtime_with_scripts(
     count: usize,
 ) -> Result<(Runtime, Vec<u64>), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(EMPTY_SCENE_FIXTURE))?;
+    runtime.load_cooked_scene_file(Path::new(EMPTY_SCENE_FIXTURE))?;
     runtime.set_callbacks(callbacks);
     let mut handles = Vec::new();
     for index in 0..count {
@@ -286,7 +286,7 @@ fn per_script_path_attributes_faults_identically() -> Result<(), Box<dyn Error>>
 fn batch_dispatch_with_no_scripts_crosses_zero_times() -> Result<(), Box<dyn Error>> {
     reset_state();
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(EMPTY_SCENE_FIXTURE))?;
+    runtime.load_cooked_scene_file(Path::new(EMPTY_SCENE_FIXTURE))?;
     runtime.set_callbacks(counting_callbacks());
     runtime.set_script_batch_dispatch(counting_batch);
 

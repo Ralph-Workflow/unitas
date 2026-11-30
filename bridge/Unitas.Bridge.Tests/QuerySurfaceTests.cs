@@ -17,7 +17,7 @@ namespace Unitas.Bridge.Tests
             TestMissingQueryProviderReturnsFalse();
             TestQueryRecordDecode();
             TestNativeSphereCast();
-            TestNativeSceneBytesLoad();
+            TestNativeSourcePathSceneLoad();
             TestTriggerInteractionForwardsIncludeTriggers();
             TestQueriesHitTriggersGlobalToggle();
             TestBridgeHostLinecastSegment();
@@ -27,7 +27,7 @@ namespace Unitas.Bridge.Tests
             TestRigidbodyAddForceNoOps();
         }
 
-        private static void TestNativeSceneBytesLoad()
+        private static void TestNativeSourcePathSceneLoad()
         {
             string scenePath = ApplicationTests.ResolveFixture("crates/unitas-runtime/tests/fixtures/scene_with_script.unity");
             Check.That("Memory scene fixture exists", File.Exists(scenePath));
@@ -41,17 +41,17 @@ namespace Unitas.Bridge.Tests
 
             try
             {
-                byte[] sceneBytes = File.ReadAllBytes(scenePath);
-                IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(runtime, (ulong)sceneBytes.Length);
+                byte[] pathBytes = Encoding.UTF8.GetBytes(scenePath);
+                IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(runtime, (ulong)pathBytes.Length);
                 Check.That("Memory-load scene buffer is allocated", buffer != IntPtr.Zero);
                 if (buffer == IntPtr.Zero)
                 {
                     return;
                 }
-                Marshal.Copy(sceneBytes, 0, buffer, sceneBytes.Length);
-                int loadResult = RuntimeInterop.unitas_runtime_load_scene_bytes(runtime, buffer, (ulong)sceneBytes.Length);
-                Check.Equal("Memory scene load succeeds", 0, loadResult);
-                Check.That("Memory scene load reports a scene", RuntimeInterop.unitas_runtime_scene_count(runtime) > 0);
+                Marshal.Copy(pathBytes, 0, buffer, pathBytes.Length);
+                int loadResult = RuntimeInterop.unitas_runtime_load_cooked_scene_file(runtime, buffer, (ulong)pathBytes.Length);
+                Check.Equal("Source path scene load succeeds", 0, loadResult);
+                Check.That("Source path scene load reports a scene", RuntimeInterop.unitas_runtime_scene_count(runtime) > 0);
             }
             finally
             {
@@ -534,7 +534,7 @@ MonoBehaviour:
                 IntPtr pathBuffer = RuntimeInterop.unitas_runtime_path_buffer(runtime, (ulong)pathBytes.Length);
                 Check.That("Native path buffer is allocated", pathBuffer != IntPtr.Zero);
                 Marshal.Copy(pathBytes, 0, pathBuffer, pathBytes.Length);
-                int loadResult = RuntimeInterop.unitas_runtime_load_scene(runtime, pathBuffer, (ulong)pathBytes.Length);
+                int loadResult = RuntimeInterop.unitas_runtime_load_cooked_scene_file(runtime, pathBuffer, (ulong)pathBytes.Length);
                 Check.Equal("Native scene load succeeds", 0, loadResult);
 
                 int count = RuntimeInterop.unitas_runtime_sphere_cast(

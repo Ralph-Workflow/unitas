@@ -6,11 +6,11 @@ use unitas_core::EntityId;
 use unitas_runtime::{
     Callbacks, LoadSceneMode, Runtime, RuntimeError, test_write_path_buffer,
     unitas_runtime_bind_destroy_channel, unitas_runtime_body_position, unitas_runtime_destroy,
-    unitas_runtime_error_message, unitas_runtime_load_scene, unitas_runtime_load_scene_bytes,
+    unitas_runtime_error_message, unitas_runtime_load_cooked_scene_file, unitas_runtime_load_cooked_scene_bytes,
     unitas_runtime_mark_destroyed, unitas_runtime_new, unitas_runtime_object_attach_script,
-    unitas_runtime_object_create, unitas_runtime_object_create_body,
-    unitas_runtime_object_set_transform, unitas_runtime_path_buffer, unitas_runtime_set_callbacks,
-    unitas_runtime_tick,
+    unitas_runtime_object_create, unitas_runtime_object_create_body, unitas_runtime_object_parent,
+    unitas_runtime_object_set_parent, unitas_runtime_object_set_transform,
+    unitas_runtime_path_buffer, unitas_runtime_set_callbacks, unitas_runtime_tick,
 };
 
 const TRIGGER_FIXTURE: &str = "tests/fixtures/scene_physics_collision_no_script.unity";
@@ -146,7 +146,7 @@ fn write_text_to_path_buffer(handle: u64, text: &str) -> Result<(usize, u64), Bo
 #[test]
 fn runtime_object_creates_entity_in_active_scene_graph() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(SCRIPT_FIXTURE))?;
+    runtime.load_cooked_scene_file(Path::new(SCRIPT_FIXTURE))?;
 
     let entity = runtime.create_runtime_object("SpawnedPickup")?;
     assert_ne!(entity.as_u64(), 0);
@@ -163,7 +163,7 @@ fn runtime_object_creates_entity_in_active_scene_graph() -> Result<(), Box<dyn E
 fn runtime_object_attaches_script_and_runs_lifecycle_in_order() -> Result<(), Box<dyn Error>> {
     clear_obj_events();
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(TRIGGER_FIXTURE))?;
+    runtime.load_cooked_scene_file(Path::new(TRIGGER_FIXTURE))?;
     runtime.set_callbacks(obj_callbacks());
 
     runtime.tick(0.02)?;
@@ -211,7 +211,7 @@ fn runtime_object_creates_trigger_body_and_fires_trigger_event_with_new_entity_i
 -> Result<(), Box<dyn Error>> {
     clear_obj_events();
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(TRIGGER_FIXTURE))?;
+    runtime.load_cooked_scene_file(Path::new(TRIGGER_FIXTURE))?;
     runtime.set_callbacks(obj_callbacks());
     let ball = runtime.find_entity_by_name("Ball").ok_or("missing Ball")?;
 
@@ -247,7 +247,7 @@ fn runtime_object_destroy_removes_entity_from_graph_scripts_and_physics_world()
 -> Result<(), Box<dyn Error>> {
     clear_obj_events();
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(TRIGGER_FIXTURE))?;
+    runtime.load_cooked_scene_file(Path::new(TRIGGER_FIXTURE))?;
     runtime.set_callbacks(obj_callbacks());
     runtime.tick(0.02)?;
 
@@ -300,7 +300,7 @@ fn runtime_object_abi_exports_round_trip_and_validate_arguments() -> Result<(), 
     assert_eq!(unitas_runtime_bind_destroy_channel(handle), 0);
 
     let (scene_addr, scene_len) = write_text_to_path_buffer(handle, TRIGGER_FIXTURE)?;
-    assert_eq!(unitas_runtime_load_scene(handle, scene_addr, scene_len), 0);
+    assert_eq!(unitas_runtime_load_cooked_scene_file(handle, scene_addr, scene_len), 0);
     assert_eq!(
         unitas_runtime_set_callbacks(
             handle,
@@ -391,7 +391,7 @@ fn runtime_object_abi_exports_round_trip_and_validate_arguments() -> Result<(), 
 fn runtime_object_supports_box_and_capsule_shapes_and_transform_sync() -> Result<(), Box<dyn Error>>
 {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(TRIGGER_FIXTURE))?;
+    runtime.load_cooked_scene_file(Path::new(TRIGGER_FIXTURE))?;
 
     let box_entity = runtime.create_runtime_object("BoxObj")?;
     runtime.set_runtime_object_transform(
@@ -454,13 +454,13 @@ fn runtime_object_supports_box_and_capsule_shapes_and_transform_sync() -> Result
 #[test]
 fn runtime_object_ids_stay_unique_across_loaded_scenes() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(SCRIPT_FIXTURE))?;
+    runtime.load_cooked_scene_file(Path::new(SCRIPT_FIXTURE))?;
     let scripted = runtime
         .find_entity_by_name("ScriptedObject")
         .ok_or("missing ScriptedObject")?;
     let first = runtime.create_runtime_object("FirstRuntimeObject")?;
 
-    runtime.load_scene_with_mode(Path::new(TRIGGER_SCENE_FIXTURE), LoadSceneMode::Additive)?;
+    runtime.load_cooked_scene_file_with_mode(Path::new(TRIGGER_SCENE_FIXTURE), LoadSceneMode::Additive)?;
     runtime.set_active_scene(1)?;
     let ball = runtime.find_entity_by_name("Ball").ok_or("missing Ball")?;
     let ball_position = runtime.body_position(ball).ok_or("missing Ball body")?;
@@ -522,9 +522,9 @@ fn runtime_object_script_in_inactive_scene_is_initialized_after_first_frame()
 -> Result<(), Box<dyn Error>> {
     clear_obj_events();
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(SCRIPT_FIXTURE))?;
+    runtime.load_cooked_scene_file(Path::new(SCRIPT_FIXTURE))?;
     let in_first_scene = runtime.create_runtime_object("InactiveSceneObject")?;
-    runtime.load_scene_with_mode(Path::new(TRIGGER_SCENE_FIXTURE), LoadSceneMode::Additive)?;
+    runtime.load_cooked_scene_file_with_mode(Path::new(TRIGGER_SCENE_FIXTURE), LoadSceneMode::Additive)?;
     runtime.set_callbacks(obj_callbacks());
 
     runtime.tick(0.02)?;
@@ -560,17 +560,76 @@ fn runtime_object_explicit_id_clash_returns_duplicate_entity_id_error() -> Resul
 }
 
 #[test]
-fn runtime_object_load_scene_bytes_parses_scene_text_without_a_file_path()
+fn runtime_object_set_parent_attaches_detaches_and_rejects_unknown() -> Result<(), Box<dyn Error>> {
+    let mut runtime = Runtime::new()?;
+    let parent = runtime.create_runtime_object("Parent")?;
+    let child = runtime.create_runtime_object("Child")?;
+
+    runtime.set_runtime_object_parent(child, parent)?;
+    assert_eq!(runtime.runtime_object_parent(child), parent.as_u64());
+    assert_eq!(
+        runtime.scene_graph().ok_or("missing graph")?.parent(child),
+        Some(parent)
+    );
+
+    runtime.set_runtime_object_parent(child, parent)?;
+    assert_eq!(runtime.runtime_object_parent(child), parent.as_u64());
+
+    runtime.set_runtime_object_parent(child, EntityId::new(0))?;
+    assert_eq!(runtime.runtime_object_parent(child), 0);
+    assert_eq!(
+        runtime.scene_graph().ok_or("missing graph")?.parent(child),
+        None
+    );
+
+    let unknown = EntityId::new(999_999);
+    assert!(runtime.set_runtime_object_parent(unknown, parent).is_err());
+    assert_eq!(runtime.runtime_object_parent(unknown), 0);
+    Ok(())
+}
+
+#[test]
+fn runtime_object_parent_abi_attaches_detaches_and_rejects_unknown() -> Result<(), Box<dyn Error>> {
+    let handle = unitas_runtime_new();
+    assert_ne!(handle, 0);
+
+    let parent = unitas_runtime_object_create(handle, 0, 0);
+    let child = unitas_runtime_object_create(handle, 0, 0);
+    assert_ne!(parent, 0);
+    assert_ne!(child, 0);
+
+    assert_eq!(unitas_runtime_object_set_parent(handle, child, parent), 0);
+    assert_eq!(unitas_runtime_object_parent(handle, child), parent);
+
+    assert_eq!(unitas_runtime_object_set_parent(handle, child, parent), 0);
+    assert_eq!(unitas_runtime_object_parent(handle, child), parent);
+
+    assert_eq!(unitas_runtime_object_set_parent(handle, child, 0), 0);
+    assert_eq!(unitas_runtime_object_parent(handle, child), 0);
+
+    assert_ne!(unitas_runtime_object_set_parent(handle, 999_999, parent), 0);
+    assert_eq!(unitas_runtime_object_parent(handle, 999_999), 0);
+
+    assert_eq!(unitas_runtime_destroy(handle), 0);
+    Ok(())
+}
+
+#[test]
+fn runtime_object_load_cooked_scene_bytes_materializes_without_a_file_path()
 -> Result<(), Box<dyn Error>> {
     let handle = unitas_runtime_new();
     assert_ne!(handle, 0);
 
-    let scene_text = std::fs::read_to_string(SCRIPT_FIXTURE)?;
-    let (addr, len) = write_text_to_path_buffer(handle, &scene_text)?;
+    let cooked = unitas_asset::cooked_scene::cook_scene_file(Path::new(SCRIPT_FIXTURE), None)?;
+    let payload = cooked.encode()?;
+    let capacity = payload.len().max(64) as u64;
+    let addr = unitas_runtime_path_buffer(handle, capacity);
+    assert_ne!(addr, 0);
+    test_write_path_buffer(handle, &payload)?;
     assert_eq!(
-        unitas_runtime_load_scene_bytes(handle, addr, len),
+        unitas_runtime_load_cooked_scene_bytes(handle, addr, payload.len() as u64),
         0,
-        "memory scene load must parse the scene text"
+        "memory scene load must materialize the cooked payload"
     );
     assert_eq!(unitas_runtime_tick(handle, 0.02), 0);
     Ok(())

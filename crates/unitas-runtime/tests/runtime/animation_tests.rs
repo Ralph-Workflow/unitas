@@ -714,7 +714,7 @@ const CHILD_HIERARCHY_SCENE_PATH: &str = "tests/fixtures/scene_animation_childre
 
 fn child_hierarchy_runtime() -> Result<(Runtime, EntityId, EntityId), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(CHILD_HIERARCHY_SCENE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(CHILD_HIERARCHY_SCENE_PATH))?;
     let root = entity_by_name(&runtime, "Root")?;
     let child = entity_by_name(&runtime, "Child")?;
     Ok((runtime, root, child))
@@ -1807,7 +1807,7 @@ fn scene_load_attaches_and_steps_authored_wick_animator_and_fires_events()
     let mut runtime = Runtime::new()?;
     let scene_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../samples/2d-platformer/Assets/Scenes/Rootway.unity");
-    runtime.load_scene(&scene_path)?;
+    runtime.load_cooked_scene_file(&scene_path)?;
 
     let wick = entity_by_name(&runtime, "Wick")?;
     let initial = runtime.animation().state_info(wick)?;
@@ -1861,7 +1861,7 @@ fn scene_load_reports_diagnostic_for_unresolved_animator_controller_guid()
     std::fs::write(&scene_path, scene_yaml)?;
 
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene_path)?;
+    runtime.load_cooked_scene_file(&scene_path)?;
     let hero = entity_by_name(&runtime, "Hero")?;
     let diags = runtime.entity_diagnostics(hero);
     assert!(

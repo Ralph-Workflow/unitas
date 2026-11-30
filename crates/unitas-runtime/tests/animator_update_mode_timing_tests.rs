@@ -145,7 +145,7 @@ fn scripted_animator(
     update_mode: AnimatorUpdateMode,
 ) -> Result<(Runtime, EntityId), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(SCENE_WITH_SCRIPT))?;
+    runtime.load_cooked_scene_file(Path::new(SCENE_WITH_SCRIPT))?;
     runtime.set_maximum_delta_time(1.0);
     let probe = attach_animator(&mut runtime, update_mode)?;
     // The runtime's first tick only initializes scripts, so the player loop
@@ -170,7 +170,7 @@ fn root_motion_delta_x(runtime: &Runtime, entity: EntityId) -> Result<f32, Box<d
 #[test]
 fn paused_time_scale_advances_only_unscaled_time_animators() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(SCENE_WITH_SCRIPT))?;
+    runtime.load_cooked_scene_file(Path::new(SCENE_WITH_SCRIPT))?;
     runtime.set_maximum_delta_time(1.0);
     let normal = attach_animator(&mut runtime, AnimatorUpdateMode::Normal)?;
     let unscaled = attach_animator(&mut runtime, AnimatorUpdateMode::UnscaledTime)?;
@@ -196,7 +196,7 @@ fn paused_time_scale_advances_only_unscaled_time_animators() -> Result<(), Box<d
 #[test]
 fn animate_physics_animators_advance_once_per_actual_fixed_step() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(SCENE_WITH_SCRIPT))?;
+    runtime.load_cooked_scene_file(Path::new(SCENE_WITH_SCRIPT))?;
     runtime.set_maximum_delta_time(1.0);
     let normal = attach_animator(&mut runtime, AnimatorUpdateMode::Normal)?;
     let physics = attach_animator(&mut runtime, AnimatorUpdateMode::AnimatePhysics)?;
@@ -221,7 +221,7 @@ fn animate_physics_animators_advance_once_per_actual_fixed_step() -> Result<(), 
 #[test]
 fn animate_physics_animators_do_not_advance_without_fixed_steps() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(SCENE_WITH_SCRIPT))?;
+    runtime.load_cooked_scene_file(Path::new(SCENE_WITH_SCRIPT))?;
     runtime.set_maximum_delta_time(1.0);
     let physics = attach_animator(&mut runtime, AnimatorUpdateMode::AnimatePhysics)?;
     assert!(runtime.set_fixed_timestep(0.2));
@@ -240,7 +240,7 @@ fn animate_physics_animators_do_not_advance_without_fixed_steps() -> Result<(), 
 #[test]
 fn runtime_mode_change_takes_effect_on_the_next_frame() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(SCENE_WITH_SCRIPT))?;
+    runtime.load_cooked_scene_file(Path::new(SCENE_WITH_SCRIPT))?;
     runtime.set_maximum_delta_time(1.0);
     let physics = attach_animator(&mut runtime, AnimatorUpdateMode::AnimatePhysics)?;
     assert!(runtime.set_fixed_timestep(0.1));

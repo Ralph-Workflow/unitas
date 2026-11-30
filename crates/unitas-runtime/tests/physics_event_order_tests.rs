@@ -80,7 +80,7 @@ fn entity_id(runtime: &Runtime, name: &str) -> Result<EntityId, Box<dyn Error>> 
 // and the trace records the fixed steps and the physics messages they produce.
 fn run_trace(rate: f64) -> Result<String, Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(TRIGGER_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(TRIGGER_FIXTURE_PATH))?;
     let ball = entity_id(&runtime, BALL_NAME)?;
     runtime.teleport_body_position(ball, [0.0, BALL_START_HEIGHT, 0.0])?;
     runtime.set_callbacks(callbacks());

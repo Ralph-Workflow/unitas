@@ -53,7 +53,7 @@ PlatformEffector2D:
 
     let scene_path = write_temp_scene("one_way_bridge", scene_yaml)?;
     let mut runtime = Runtime::new()?;
-    let load_res = runtime.load_scene(&scene_path);
+    let load_res = runtime.load_cooked_scene_file(&scene_path);
     let _ = std::fs::remove_file(&scene_path);
     load_res?;
 
@@ -274,7 +274,7 @@ fn physics2d_rootway_scene_loaded_via_runtime_load_scene_attaches_one_way_bridge
     let rootway = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../samples/2d-platformer/Assets/Scenes/Rootway.unity");
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&rootway)?;
+    runtime.load_cooked_scene_file(&rootway)?;
 
     let bridge_entity = runtime
         .find_entity_by_name("OneWayBridge")
@@ -452,7 +452,7 @@ BuoyancyEffector2D:
 
     let scene_path = write_temp_scene("area_point_buoyancy", scene_yaml)?;
     let mut runtime = Runtime::new()?;
-    let load_res = runtime.load_scene(&scene_path);
+    let load_res = runtime.load_cooked_scene_file(&scene_path);
     let _ = std::fs::remove_file(&scene_path);
     load_res?;
 

@@ -188,7 +188,7 @@ fn load_light_2d_capture_runtime(dir: &Path) -> Result<Runtime, Box<dyn std::err
     let scene_path = dir.join("Light2DScene.unity");
     std::fs::write(&scene_path, SCENE_YAML)?;
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene_path)?;
+    runtime.load_cooked_scene_file(&scene_path)?;
     Ok(runtime)
 }
 

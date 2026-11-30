@@ -275,7 +275,7 @@ fn load_scene(dir: &Path, scene: &str, objects: &[Object]) -> Result<Runtime, Bo
     let path = dir.join("Assets").join("Scenes").join(scene);
     write_scene(&path, objects)?;
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&path)?;
+    runtime.load_cooked_scene_file(&path)?;
     Ok(runtime)
 }
 

@@ -44,7 +44,7 @@ fn build_hundred_thousand_game_objects(runtime: &mut Runtime) -> TestResult {
 #[ignore = "perf measurement runs in the make verify-perf lane"]
 fn perf_frame_loop_ticks_a_hundred_thousand_game_object_scene_within_frame_budget() -> TestResult {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(SCENE_FIXTURE))?;
+    runtime.load_cooked_scene_file(Path::new(SCENE_FIXTURE))?;
     build_hundred_thousand_game_objects(&mut runtime)?;
     let scene_entities = runtime.scene_graph().map_or(0, |graph| graph.len());
     let animated_entities = runtime.animation().entities().len();

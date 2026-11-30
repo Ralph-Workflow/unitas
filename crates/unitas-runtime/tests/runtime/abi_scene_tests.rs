@@ -9,7 +9,7 @@ use unitas_runtime::{
     unitas_runtime_body_velocity, unitas_runtime_character_controller_config,
     unitas_runtime_character_move, unitas_runtime_character_teleport, unitas_runtime_company_name,
     unitas_runtime_destroy, unitas_runtime_dont_destroy_on_load, unitas_runtime_error_message,
-    unitas_runtime_load_scene_mode, unitas_runtime_new, unitas_runtime_path_buffer,
+    unitas_runtime_load_cooked_scene_file_mode, unitas_runtime_new, unitas_runtime_path_buffer,
     unitas_runtime_product_name, unitas_runtime_project_version, unitas_runtime_scene_count,
     unitas_runtime_scene_name, unitas_runtime_set_active_scene, unitas_runtime_set_body_position,
     unitas_runtime_set_body_velocity, unitas_runtime_set_callbacks, unitas_runtime_set_time_scale,
@@ -42,14 +42,14 @@ fn write_path(handle: u64, text: &str) -> Result<(usize, u64), Box<dyn Error>> {
 
 fn load_scene_mode(handle: u64, path: &str, mode: u32) -> Result<i32, Box<dyn Error>> {
     let (address, length) = write_path(handle, path)?;
-    Ok(unitas_runtime_load_scene_mode(
+    Ok(unitas_runtime_load_cooked_scene_file_mode(
         handle, address, length, mode,
     ))
 }
 
 fn entity_id_for(path: &str, name: &str) -> Result<u64, Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(path))?;
+    runtime.load_cooked_scene_file(Path::new(path))?;
     let graph = match runtime.scene_graph() {
         Some(graph) => graph,
         None => return Err(String::from("no scene graph found").into()),
@@ -111,7 +111,7 @@ fn abi_load_scene_mode_rejects_an_unknown_mode() -> Result<(), Box<dyn Error>> {
 fn abi_load_scene_mode_rejects_a_foreign_buffer_address() -> Result<(), Box<dyn Error>> {
     let handle = new_handle()?;
     let length = u64::try_from(SCENE_A.len())?;
-    assert_eq!(unitas_runtime_load_scene_mode(handle, 0, length, 0), -2);
+    assert_eq!(unitas_runtime_load_cooked_scene_file_mode(handle, 0, length, 0), -2);
     assert_ne!(unitas_runtime_error_message(handle), 0);
     assert_eq!(unitas_runtime_destroy(handle), 0);
     Ok(())
@@ -380,7 +380,7 @@ fn abi_project_identity_externs_return_negative_when_settings_missing_or_handle_
     assert_eq!(runtime.company_name(), None);
     assert_eq!(runtime.product_name(), None);
     assert_eq!(runtime.project_version(), None);
-    runtime.load_scene(Path::new(SETTINGS_SCENE))?;
+    runtime.load_cooked_scene_file(Path::new(SETTINGS_SCENE))?;
     assert_eq!(runtime.company_name(), Some("Unitas"));
     assert_eq!(runtime.product_name(), Some("SettingsFixture"));
     assert_eq!(runtime.project_version(), Some("1.2.3"));

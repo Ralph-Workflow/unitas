@@ -9,7 +9,7 @@ use unitas_runtime::{
     unitas_runtime_input_key_event, unitas_runtime_input_key_state,
     unitas_runtime_input_mouse_button_event, unitas_runtime_input_mouse_state,
     unitas_runtime_input_pointer, unitas_runtime_input_pointer_move, unitas_runtime_input_scroll,
-    unitas_runtime_input_scroll_state, unitas_runtime_load_scene, unitas_runtime_new,
+    unitas_runtime_input_scroll_state, unitas_runtime_load_cooked_scene_file, unitas_runtime_new,
     unitas_runtime_path_buffer, unitas_runtime_tick,
 };
 
@@ -356,7 +356,7 @@ fn runtime_discovers_input_manager_asset_on_load_scene_and_resets_input_on_reloa
     )?;
 
     let mut runtime = Runtime::new()?;
-    let load_res = runtime.load_scene(&temp_scene);
+    let load_res = runtime.load_cooked_scene_file(&temp_scene);
     if let Err(err) = load_res {
         let _ = std::fs::remove_dir_all(&temp_root);
         return Err(err.into());
@@ -379,7 +379,7 @@ fn runtime_discovers_input_manager_asset_on_load_scene_and_resets_input_on_reloa
     );
 
     runtime.input_key_event(32, true);
-    runtime.load_scene(Path::new("tests/fixtures/scene_with_script.unity"))?;
+    runtime.load_cooked_scene_file(Path::new("tests/fixtures/scene_with_script.unity"))?;
     let _ = std::fs::remove_dir_all(&temp_root);
 
     assert_eq!(runtime.input_key_state(119), 0);
@@ -407,7 +407,7 @@ fn runtime_abi_input_injection_and_queries_round_trip_across_frames() -> Result<
     let scene_bytes = b"tests/fixtures/scene_with_script.unity";
     test_write_path_buffer(handle, scene_bytes)?;
     assert_eq!(
-        unitas_runtime_load_scene(handle, buf_addr, scene_bytes.len() as u64),
+        unitas_runtime_load_cooked_scene_file(handle, buf_addr, scene_bytes.len() as u64),
         0
     );
 
@@ -567,7 +567,7 @@ fn runtime_abi_supports_reentrant_input_queries_inside_tick_callbacks() -> Resul
     let buf_addr = unitas_runtime_path_buffer(handle, scene_bytes.len() as u64);
     test_write_path_buffer(handle, scene_bytes)?;
     assert_eq!(
-        unitas_runtime_load_scene(handle, buf_addr, scene_bytes.len() as u64),
+        unitas_runtime_load_cooked_scene_file(handle, buf_addr, scene_bytes.len() as u64),
         0
     );
 

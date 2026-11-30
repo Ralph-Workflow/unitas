@@ -1,5 +1,7 @@
 use unitas_asset::scene::UiBinding;
-use unitas_core::{EntityId, IDENTITY_ROTATION, SceneGraph, multiply_rotation, normalize_rotation};
+use unitas_core::{
+    CoreError, EntityId, IDENTITY_ROTATION, SceneGraph, multiply_rotation, normalize_rotation,
+};
 use unitas_physics::{
     BodyDesc, BodyRole, ColliderShape, CollisionDetectionMode3D, PhysicsError, Shape,
 };
@@ -182,6 +184,54 @@ impl Runtime {
         None
     }
 
+    fn map_hierarchy_error(err: CoreError) -> RuntimeError {
+        match err {
+            CoreError::UnknownEntity(id) => RuntimeError::EntityNotFound(id),
+            CoreError::AttachCycle { child, .. } => RuntimeError::EntityNotFound(child),
+        }
+    }
+
+    pub fn set_runtime_object_parent(
+        &mut self,
+        child: EntityId,
+        parent: EntityId,
+    ) -> Result<(), RuntimeError> {
+        if child.as_u64() == 0 {
+            return Err(RuntimeError::EntityNotFound(child));
+        }
+        let scene_index = self
+            .scenes
+            .iter()
+            .position(|scene| scene.graph.contains(child));
+        let Some(index) = scene_index else {
+            return Err(RuntimeError::EntityNotFound(child));
+        };
+        let Some(scene) = self.scenes.get_mut(index) else {
+            return Err(RuntimeError::EntityNotFound(child));
+        };
+        if parent.as_u64() == 0 {
+            return scene.graph.detach(child).map_err(Self::map_hierarchy_error);
+        }
+        if !scene.graph.contains(parent) {
+            return Err(RuntimeError::EntityNotFound(parent));
+        }
+        scene
+            .graph
+            .attach(child, parent)
+            .map_err(Self::map_hierarchy_error)
+    }
+
+    pub fn runtime_object_parent(&self, entity: EntityId) -> u64 {
+        if entity.as_u64() == 0 {
+            return 0;
+        }
+        self.scenes
+            .iter()
+            .find_map(|scene| scene.graph.parent(entity))
+            .map(|id| id.as_u64())
+            .unwrap_or(0)
+    }
+
     pub fn set_runtime_object_transform(
         &mut self,
         entity: EntityId,
@@ -309,5 +359,66 @@ impl Runtime {
         self.record_scene_body_offset(scene_idx, entity);
         let _ = IDENTITY_ROTATION;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::Runtime;
+
+    #[test]
+    fn set_parent_attaches_detaches_idempotent_and_rejects_unknown() -> Result<(), RuntimeError> {
+        let mut runtime = Runtime::new()?;
+        let parent = runtime.create_runtime_object("Parent")?;
+        let child = runtime.create_runtime_object("Child")?;
+
+        runtime.set_runtime_object_parent(child, parent)?;
+        assert_eq!(runtime.runtime_object_parent(child), parent.as_u64());
+
+        runtime.set_runtime_object_parent(child, parent)?;
+        assert_eq!(runtime.runtime_object_parent(child), parent.as_u64());
+
+        runtime.set_runtime_object_parent(child, EntityId::new(0))?;
+        assert_eq!(runtime.runtime_object_parent(child), 0);
+
+        let unknown = EntityId::new(999_999);
+        assert!(runtime.set_runtime_object_parent(unknown, parent).is_err());
+        assert_eq!(runtime.runtime_object_parent(unknown), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn object_parent_abi_attaches_detaches_and_rejects_unknown() {
+        let handle = crate::unitas_runtime_new();
+        assert_ne!(handle, 0);
+
+        let parent = crate::unitas_runtime_object_create(handle, 0, 0);
+        let child = crate::unitas_runtime_object_create(handle, 0, 0);
+        assert_ne!(parent, 0);
+        assert_ne!(child, 0);
+
+        assert_eq!(
+            crate::unitas_runtime_object_set_parent(handle, child, parent),
+            0
+        );
+        assert_eq!(crate::unitas_runtime_object_parent(handle, child), parent);
+
+        assert_eq!(
+            crate::unitas_runtime_object_set_parent(handle, child, parent),
+            0
+        );
+        assert_eq!(crate::unitas_runtime_object_parent(handle, child), parent);
+
+        assert_eq!(crate::unitas_runtime_object_set_parent(handle, child, 0), 0);
+        assert_eq!(crate::unitas_runtime_object_parent(handle, child), 0);
+
+        assert_ne!(
+            crate::unitas_runtime_object_set_parent(handle, 999_999, parent),
+            0
+        );
+        assert_eq!(crate::unitas_runtime_object_parent(handle, 999_999), 0);
+
+        assert_eq!(crate::unitas_runtime_destroy(handle), 0);
     }
 }

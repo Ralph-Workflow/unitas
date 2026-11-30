@@ -153,7 +153,7 @@ fn kinematic_rigidbody_keeps_serialized_transform_and_body_pose_at_scene_load()
 -> Result<(), Box<dyn Error>> {
     let (temp_dir, scene_path) = write_scene("scene_load")?;
     let mut runtime = Runtime::new()?;
-    let load_res = runtime.load_scene(&scene_path);
+    let load_res = runtime.load_cooked_scene_file(&scene_path);
     let _ = std::fs::remove_dir_all(&temp_dir);
     load_res?;
 
@@ -203,7 +203,7 @@ fn sample_scene_kinematic_platform_keeps_serialized_transform_and_body_pose()
         }
     };
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene_path)?;
+    runtime.load_cooked_scene_file(&scene_path)?;
     let kinematic = EntityId::new(entity_handle(&runtime, SAMPLE_KINEMATIC_NAME)?);
     assert_eq!(runtime.body_role(kinematic), Some(BodyRole::Kinematic));
     assert_vector_close(
@@ -226,7 +226,7 @@ fn kinematic_platform_at_its_serialized_pose_supports_the_dynamic_marble()
 -> Result<(), Box<dyn Error>> {
     let (temp_dir, scene_path) = write_scene("dynamic_marble")?;
     let mut runtime = Runtime::new()?;
-    let load_res = runtime.load_scene(&scene_path);
+    let load_res = runtime.load_cooked_scene_file(&scene_path);
     let _ = std::fs::remove_dir_all(&temp_dir);
     load_res?;
 

@@ -6,7 +6,7 @@ namespace Unitas.Bridge
     public static partial class RuntimeInterop
     {
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        public static extern int unitas_runtime_load_scene_mode(ulong runtime, IntPtr address, ulong length, uint mode);
+        public static extern int unitas_runtime_load_cooked_scene_file_mode(ulong runtime, IntPtr address, ulong length, uint mode);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_unload_scene(ulong runtime, IntPtr address, ulong length);

@@ -203,7 +203,7 @@ fn script_sprite_draws_in_the_same_sorted_pass_as_the_scene_sprites()
     write_scene(&dir, &texture)?;
 
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&dir.join("SpriteScene.unity"))?;
+    runtime.load_cooked_scene_file(&dir.join("SpriteScene.unity"))?;
 
     let entity = runtime.create_runtime_object("ScriptSprite")?;
     runtime.set_runtime_object_transform(
@@ -281,7 +281,7 @@ fn script_sprite_sliced_draw_mode_draws_the_nine_slice_parts()
     )?;
 
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&dir.join("SpriteScene.unity"))?;
+    runtime.load_cooked_scene_file(&dir.join("SpriteScene.unity"))?;
     let entity = runtime.create_runtime_object("ScriptSprite")?;
     assert!(runtime.create_runtime_sprite(entity, Some(&texture)));
 
@@ -340,7 +340,7 @@ fn script_sprite_tiled_draw_mode_repeats_the_sprite_rect() -> Result<(), Box<dyn
     )?;
 
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&dir.join("SpriteScene.unity"))?;
+    runtime.load_cooked_scene_file(&dir.join("SpriteScene.unity"))?;
     let entity = runtime.create_runtime_object("ScriptSprite")?;
     assert!(runtime.create_runtime_sprite(entity, Some(&texture)));
     runtime.set_runtime_object_transform(
@@ -384,7 +384,7 @@ fn scene_sprite_sliced_draw_mode_draws_the_nine_slice_parts()
     write_sliced_scene(&dir, &texture, [20.0, 20.0, 20.0, 20.0])?;
 
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&dir.join("SlicedScene.unity"))?;
+    runtime.load_cooked_scene_file(&dir.join("SlicedScene.unity"))?;
     let sprites = runtime.sprite_instances();
     assert_eq!(sprites.len(), 9);
     assert_eq!(sprites[4].texture.width, 60);
@@ -414,7 +414,7 @@ fn sliced_sprite_draws_the_nine_slice_regions_into_the_frame()
     write_sliced_scene(&dir, &texture, [20.0, 20.0, 20.0, 20.0])?;
 
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&dir.join("SlicedScene.unity"))?;
+    runtime.load_cooked_scene_file(&dir.join("SlicedScene.unity"))?;
     let frame = runtime.capture_scene_frame(512, 512)?;
     assert_eq!(
         frame.image.get_pixel(200, 310),
@@ -450,7 +450,7 @@ fn sprite_without_an_importable_texture_reports_the_import_diagnostic()
     write_scene(&dir, &texture)?;
 
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&dir.join("SpriteScene.unity"))?;
+    runtime.load_cooked_scene_file(&dir.join("SpriteScene.unity"))?;
     let entity = runtime.create_runtime_object("ScriptSprite")?;
     assert!(runtime.create_runtime_sprite(entity, Some(&texture)));
     let missing = dir.join("missing.tga");

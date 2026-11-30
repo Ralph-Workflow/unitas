@@ -1279,10 +1279,15 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
             },
             OwnedCapabilityPart {
                 behavior: "the managed Transform hierarchy mirror converges onto the native transform hierarchy and Object.Instantiate copies native child hierarchies and serialized field values into clones",
-                location: "crates/unitas-runtime/src/runtime.rs",
-                evidence: &[],
+                location: "crates/unitas-runtime/src/runtime_objects.rs",
+                evidence: &[
+                    "bridge/Unitas.Bridge.Tests/RuntimeObjectTests.cs::TestRuntimeSetParentAndInstantiateNativeHierarchy",
+                    "crates/unitas-runtime/tests/runtime/runtime_object_tests.rs::runtime_object_set_parent_attaches_detaches_and_rejects_unknown",
+                    "crates/unitas-runtime/tests/runtime/runtime_object_tests.rs::runtime_object_parent_abi_attaches_detaches_and_rejects_unknown",
+                    "crates/unitas-runtime/src/runtime_objects.rs::set_parent_attaches_detaches_idempotent_and_rejects_unknown",
+                ],
                 missing: Some(
-                    "the managed Transform keeps a separate hierarchy mirror rather than converging wholesale onto the native transform hierarchy, and Object.Instantiate does not copy native child hierarchies and serialized field values into native clones",
+                    "the managed Transform still keeps a separate hierarchy mirror rather than converging wholesale onto the native transform hierarchy, and Object.Instantiate does not remap serialized object references inside the cloned hierarchy to their clones",
                 ),
             },
             OwnedCapabilityPart {

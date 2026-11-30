@@ -126,7 +126,7 @@ fn the_default_player_loop_lists_the_seven_unity_phases_in_order() -> TestResult
 #[test]
 fn a_custom_system_runs_at_its_registered_position_every_frame() -> TestResult {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(SCENE_WITH_SCRIPT))?;
+    runtime.load_cooked_scene_file(Path::new(SCENE_WITH_SCRIPT))?;
     runtime.set_callbacks(callbacks());
     runtime.register_player_loop_custom_system(
         "BeforeUpdate",
@@ -159,7 +159,7 @@ fn a_custom_system_runs_at_its_registered_position_every_frame() -> TestResult {
 #[test]
 fn removing_a_built_in_system_removes_its_work() -> TestResult {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(SCENE_WITH_SCRIPT))?;
+    runtime.load_cooked_scene_file(Path::new(SCENE_WITH_SCRIPT))?;
     runtime.set_callbacks(callbacks());
     let mut tree = runtime.player_loop_tree().clone();
     assert!(tree.remove(player_loop::SCRIPT_RUN_BEHAVIOUR_UPDATE));
@@ -203,7 +203,7 @@ fn a_player_loop_tree_round_trips_through_the_abi() -> TestResult {
 #[test]
 fn the_frame_order_the_engine_ran_before_the_player_loop_is_unchanged() -> TestResult {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(SCENE_WITH_SCRIPT))?;
+    runtime.load_cooked_scene_file(Path::new(SCENE_WITH_SCRIPT))?;
     runtime.set_callbacks(callbacks());
     runtime.register_player_loop_custom_system(
         "InitializationSystem",
@@ -236,7 +236,7 @@ fn the_frame_order_the_engine_ran_before_the_player_loop_is_unchanged() -> TestR
 #[test]
 fn a_custom_system_can_be_unregistered() -> TestResult {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(SCENE_WITH_SCRIPT))?;
+    runtime.load_cooked_scene_file(Path::new(SCENE_WITH_SCRIPT))?;
     runtime.set_callbacks(callbacks());
     runtime.register_player_loop_custom_system(
         "AfterUpdate",
@@ -260,7 +260,7 @@ fn a_custom_system_can_be_unregistered() -> TestResult {
 #[test]
 fn a_tree_that_drops_a_phase_drops_the_work_it_carried() -> TestResult {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(SCENE_WITH_SCRIPT))?;
+    runtime.load_cooked_scene_file(Path::new(SCENE_WITH_SCRIPT))?;
     runtime.set_callbacks(callbacks());
     let mut tree: PlayerLoopSystem = runtime.player_loop_tree().clone();
     let Some(post_late) = tree

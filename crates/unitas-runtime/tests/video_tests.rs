@@ -202,7 +202,7 @@ fn ffmpeg_worker_decodes_cooked_video_and_renders_first_and_later_frames_to_scen
     fs::write(&scene_path, VIDEO_SURFACE_SCENE_YAML)?;
 
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene_path)?;
+    runtime.load_cooked_scene_file(&scene_path)?;
     let surface_entity = runtime
         .find_entity_by_name("VideoSurface")
         .ok_or("missing VideoSurface entity in loaded scene")?;

@@ -335,7 +335,7 @@ fn subsystem_entry_teleports_a_dynamic_body_and_syncs_its_transform()
 -> Result<(), Box<dyn std::error::Error>> {
     const FIXTURE: &str = "tests/fixtures/scene_physics_collision_no_script.unity";
     let mut runtime = unitas_runtime::Runtime::new()?;
-    runtime.load_scene(std::path::Path::new(FIXTURE))?;
+    runtime.load_cooked_scene_file(std::path::Path::new(FIXTURE))?;
     let ball = runtime
         .find_entity_by_name("Ball")
         .ok_or("missing Ball entity")?;

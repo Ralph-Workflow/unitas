@@ -1,5 +1,5 @@
 //! Plan U-2: a scene-authored NavMeshSurface and Terrain reach the live
-//! runtime worlds through `Runtime::load_scene`.
+//! runtime worlds through `Runtime::load_cooked_scene_file`.
 //!
 //! Fixture: `tests/fixtures/project_nav_terrain/Assets/Scenes/NavTerrain.unity`
 //! - Floor: builtin Unity Plane mesh (fileID 10209) + NavMeshSurface
@@ -55,7 +55,7 @@ fn entity_by_name(runtime: &Runtime, name: &str) -> Result<EntityId, Box<dyn Err
 #[test]
 fn navmesh_surface_triangles_reach_the_navigation_world() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&fixture_scene_path())?;
+    runtime.load_cooked_scene_file(&fixture_scene_path())?;
 
     // The Unity Plane primitive is a 10x10 XZ quad at the origin: two
     // walkable triangles with corners at (±5, 0, ±5).
@@ -94,7 +94,7 @@ fn navmesh_surface_triangles_reach_the_navigation_world() -> Result<(), Box<dyn 
 fn navmesh_agent_reaches_the_navigation_world_with_authored_settings() -> Result<(), Box<dyn Error>>
 {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&fixture_scene_path())?;
+    runtime.load_cooked_scene_file(&fixture_scene_path())?;
 
     let agent = entity_by_name(&runtime, RUNNER_NAME)?;
     let navigation = runtime.navigation_mut();
@@ -119,7 +119,7 @@ fn navmesh_agent_reaches_the_navigation_world_with_authored_settings() -> Result
 #[test]
 fn terrain_reaches_the_terrain_world_with_authored_heights() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&fixture_scene_path())?;
+    runtime.load_cooked_scene_file(&fixture_scene_path())?;
 
     let terrain = entity_by_name(&runtime, TERRAIN_NAME)?;
     let world = runtime.terrain();

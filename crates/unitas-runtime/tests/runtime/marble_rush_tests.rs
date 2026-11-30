@@ -336,7 +336,7 @@ struct Scenario {
 impl Scenario {
     fn load(path: &Path, arena: Option<Arena>) -> Result<Self, Box<dyn Error>> {
         let mut runtime = Runtime::new()?;
-        runtime.load_scene(path)?;
+        runtime.load_cooked_scene_file(path)?;
         runtime.set_callbacks(scenario_callbacks());
         let bodies = scene_bodies(&runtime, path)?;
         let ball = select_ball(&bodies)?;
@@ -359,7 +359,7 @@ impl Scenario {
     }
 
     fn restart(&mut self, path: &Path) -> Result<(), Box<dyn Error>> {
-        self.runtime.load_scene(path)?;
+        self.runtime.load_cooked_scene_file(path)?;
         self.bodies = scene_bodies(&self.runtime, path)?;
         self.ball = select_ball(&self.bodies)?;
         self.pickups = self
@@ -510,7 +510,7 @@ fn marble_rush_fixture_harness_collects_the_trigger_zone_once() -> Result<(), Bo
     clear_events();
     let path = trigger_fixture_path();
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&path)?;
+    runtime.load_cooked_scene_file(&path)?;
     runtime.set_callbacks(scenario_callbacks());
     let bodies = scene_bodies(&runtime, &path)?;
     let ball = select_ball(&bodies)?;

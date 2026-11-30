@@ -58,7 +58,7 @@ namespace Unitas.Bridge
                 throw new SceneManagementException("Failed to allocate the native path buffer.");
             }
 
-            int result = RuntimeInterop.unitas_runtime_load_scene_mode(_runtimeHandle, buffer, length, (uint)mode);
+            int result = RuntimeInterop.unitas_runtime_load_cooked_scene_file_mode(_runtimeHandle, buffer, length, (uint)mode);
             if (result != 0)
             {
                 throw new SceneManagementException(

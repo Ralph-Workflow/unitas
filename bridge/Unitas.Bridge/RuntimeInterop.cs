@@ -193,10 +193,7 @@ namespace Unitas.Bridge
         public static extern IntPtr unitas_runtime_path_buffer(ulong runtime, ulong capacity);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        public static extern int unitas_runtime_load_scene(ulong runtime, IntPtr address, ulong length);
-
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        public static extern int unitas_runtime_load_scene_bytes(ulong runtime, IntPtr address, ulong length);
+        public static extern int unitas_runtime_load_cooked_scene_file(ulong runtime, IntPtr address, ulong length);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_load_cooked_scene_bytes(ulong runtime, IntPtr address, ulong length);

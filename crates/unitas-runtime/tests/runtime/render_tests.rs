@@ -5,7 +5,7 @@ use std::sync::Arc;
 use unitas_render::{Renderer, cube};
 use unitas_runtime::{
     GpuFramePresenter, Runtime, test_read_error_message, test_read_path_buffer,
-    test_read_render_buffer, test_write_path_buffer, unitas_runtime_load_scene, unitas_runtime_new,
+    test_read_render_buffer, test_write_path_buffer, unitas_runtime_load_cooked_scene_file, unitas_runtime_new,
     unitas_runtime_path_buffer, unitas_runtime_render_buffer, unitas_runtime_render_camera_create,
     unitas_runtime_render_camera_screen_point_to_ray, unitas_runtime_render_camera_update,
     unitas_runtime_render_camera_world_to_screen_point, unitas_runtime_render_frame,
@@ -133,7 +133,7 @@ fn scene_path_text(path: &Path) -> Result<String, Box<dyn Error>> {
 
 fn entity_id_for(path: &str, name: &str) -> Result<u64, Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(path))?;
+    runtime.load_cooked_scene_file(Path::new(path))?;
     let graph = match runtime.scene_graph() {
         Some(graph) => graph,
         None => return Err(String::from("no scene graph found").into()),
@@ -152,7 +152,7 @@ fn load_render_scene(handle: u64, path: &str) -> Result<(), Box<dyn Error>> {
     let address = path_buffer(handle)?;
     let bytes = path.as_bytes();
     test_write_path_buffer(handle, bytes)?;
-    let code = unitas_runtime_load_scene(handle, address as usize, u64::try_from(bytes.len())?);
+    let code = unitas_runtime_load_cooked_scene_file(handle, address as usize, u64::try_from(bytes.len())?);
     if code != 0 {
         return Err(format!("scene load failed with code {code}").into());
     }
@@ -503,7 +503,7 @@ fn renderer_without_mesh_reports_diagnostic() -> Result<(), Box<dyn Error>> {
     let scene = write_render_scene("diagnostic")?;
     let scene_text = scene_path_text(&scene)?;
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(&scene_text))?;
+    runtime.load_cooked_scene_file(Path::new(&scene_text))?;
     let cube_entity = entity_id_for(&scene_text, "Cube")?;
     let diagnostics = runtime.diagnostics();
     assert!(
@@ -572,7 +572,7 @@ fn channel_difference(left: [u8; 3], right: [u8; 3]) -> i32 {
 #[test]
 fn scene_renderables_carry_the_authored_material_maps_and_floats() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&sample_asset("Scenes/MarbleRush.unity"))?;
+    runtime.load_cooked_scene_file(&sample_asset("Scenes/MarbleRush.unity"))?;
     let (albedo_width, albedo_height) = png_size(&sample_asset("Textures/Pickup.png"))?;
     let (normal_width, normal_height) = png_size(&sample_asset("Textures/PickupNormal.png"))?;
     let material_text = std::fs::read_to_string(sample_asset("Materials/Pickup.mat"))?;
@@ -640,7 +640,7 @@ fn scene_renderables_carry_the_authored_material_maps_and_floats() -> Result<(),
 #[test]
 fn marble_rush_capture_draws_the_pickup_with_its_material_maps() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&sample_asset("Scenes/MarbleRush.unity"))?;
+    runtime.load_cooked_scene_file(&sample_asset("Scenes/MarbleRush.unity"))?;
     let Ok(renderer) = Renderer::new() else {
         return Ok(());
     };
@@ -860,7 +860,7 @@ fn write_tilemap_project(name: &str) -> Result<PathBuf, Box<dyn Error>> {
 fn tilemap_cells_draw_through_the_sorted_sprite_path() -> Result<(), Box<dyn Error>> {
     let scene = write_tilemap_project("sorted")?;
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene)?;
+    runtime.load_cooked_scene_file(&scene)?;
     let sprites = runtime.sprite_instances();
     assert_eq!(
         sprites.len(),
@@ -903,7 +903,7 @@ fn platformer_main_camera_uses_the_pixel_perfect_orthographic_size() -> Result<(
     let scene = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../samples/2d-platformer/Assets/Scenes/Rootway.unity");
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene)?;
+    runtime.load_cooked_scene_file(&scene)?;
     let camera = runtime
         .scene_camera()
         .ok_or("the platformer scene must expose a camera")?;

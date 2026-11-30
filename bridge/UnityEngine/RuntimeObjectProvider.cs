@@ -17,6 +17,10 @@ namespace UnityEngine
 
         bool SetRuntimeTransform(ulong entity, Vector3 position, Quaternion rotation, Vector3 scale);
 
+        bool SetRuntimeParent(ulong child, ulong parent);
+
+        ulong GetRuntimeParent(ulong child);
+
         bool CreateRuntimeBody(
             ulong entity,
             RuntimeColliderShape shape,

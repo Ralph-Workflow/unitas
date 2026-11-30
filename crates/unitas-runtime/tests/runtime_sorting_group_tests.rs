@@ -610,7 +610,7 @@ fn load_scene_runtime(
     )?;
     std::fs::write(dir.join("GroupScene.unity"), scene_yaml)?;
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&dir.join("GroupScene.unity"))?;
+    runtime.load_cooked_scene_file(&dir.join("GroupScene.unity"))?;
     Ok((dir, runtime))
 }
 

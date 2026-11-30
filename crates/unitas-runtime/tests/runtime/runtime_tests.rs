@@ -10,7 +10,7 @@ use unitas_runtime::{
     Callbacks, LoadSceneMode, Runtime, RuntimeError, test_read_query_buffer,
     test_write_path_buffer, unitas_runtime_box_cast, unitas_runtime_destroy,
     unitas_runtime_error_message, unitas_runtime_fixed_timestep, unitas_runtime_linecast,
-    unitas_runtime_load_scene, unitas_runtime_new, unitas_runtime_overlap_sphere,
+    unitas_runtime_load_cooked_scene_file, unitas_runtime_new, unitas_runtime_overlap_sphere,
     unitas_runtime_path_buffer, unitas_runtime_query_buffer, unitas_runtime_raycast,
     unitas_runtime_set_time_scale, unitas_runtime_sphere_cast, unitas_runtime_time_scale,
 };
@@ -29,7 +29,7 @@ const QUERY_RECORD_SIZE: usize = 64;
 fn runtime_scene_binding_extracts_script_and_guid_halves() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
     let path = Path::new(FIXTURE_PATH);
-    let count = runtime.load_scene(path)?;
+    let count = runtime.load_cooked_scene_file(path)?;
     assert_eq!(count, 1);
     let scripts = runtime.scripts();
     assert_eq!(scripts.len(), 1);
@@ -115,7 +115,7 @@ fn runtime_lifecycle_order_over_two_ticks_and_shutdown() -> Result<(), Box<dyn E
         events.clear();
     }
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(FIXTURE_PATH))?;
     runtime.set_callbacks(Callbacks {
         create_script: lc_create_script,
         awake: lc_awake,
@@ -177,7 +177,7 @@ fn runtime_fixed_step_accumulator_accumulates_and_dispatches() -> Result<(), Box
         *count = 0;
     }
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(FIXTURE_PATH))?;
     runtime.set_callbacks(Callbacks {
         create_script: accum_create,
         awake: accum_noop_u64,
@@ -230,7 +230,7 @@ fn runtime_abi_path_buffer_round_trip() -> Result<(), Box<dyn Error>> {
     assert_ne!(address, 0);
     let fixture_bytes = FIXTURE_PATH.as_bytes();
     test_write_path_buffer(handle, fixture_bytes)?;
-    let rc = unitas_runtime_load_scene(handle, address, fixture_bytes.len() as u64);
+    let rc = unitas_runtime_load_cooked_scene_file(handle, address, fixture_bytes.len() as u64);
     assert_eq!(rc, 0);
     let err_ptr = unitas_runtime_error_message(handle);
     assert_eq!(err_ptr, 0);
@@ -243,7 +243,7 @@ fn runtime_abi_path_buffer_round_trip() -> Result<(), Box<dyn Error>> {
 fn runtime_error_path_for_missing_scene_file() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
     let missing_path = Path::new("tests/fixtures/nonexistent_scene.unity");
-    let result = runtime.load_scene(missing_path);
+    let result = runtime.load_cooked_scene_file(missing_path);
     assert!(result.is_err());
 
     let handle = unitas_runtime_new();
@@ -252,7 +252,7 @@ fn runtime_error_path_for_missing_scene_file() -> Result<(), Box<dyn Error>> {
     assert_ne!(address, 0);
     let bad_bytes = b"tests/fixtures/nonexistent_scene.unity";
     test_write_path_buffer(handle, bad_bytes)?;
-    let rc = unitas_runtime_load_scene(handle, address, bad_bytes.len() as u64);
+    let rc = unitas_runtime_load_cooked_scene_file(handle, address, bad_bytes.len() as u64);
     assert!(rc < 0);
     let err_ptr = unitas_runtime_error_message(handle);
     assert_ne!(err_ptr, 0);
@@ -325,7 +325,7 @@ fn runtime_handle_for(fixture: &str) -> Result<u64, Box<dyn Error>> {
     }
     let fixture_bytes = fixture.as_bytes();
     test_write_path_buffer(handle, fixture_bytes)?;
-    let rc = unitas_runtime_load_scene(handle, address, fixture_bytes.len() as u64);
+    let rc = unitas_runtime_load_cooked_scene_file(handle, address, fixture_bytes.len() as u64);
     if rc != 0 {
         return Err(String::from("query fixture scene load failed").into());
     }
@@ -339,7 +339,7 @@ fn unit_length(vector: [f64; 3]) -> f64 {
 #[test]
 fn runtime_abi_query_exports_decode_hits() -> Result<(), Box<dyn Error>> {
     let mut probe = Runtime::new()?;
-    probe.load_scene(Path::new(QUERY_FIXTURE_PATH))?;
+    probe.load_cooked_scene_file(Path::new(QUERY_FIXTURE_PATH))?;
     let target = entity_id_for(&probe, "QueryTarget")?;
     let other = entity_id_for(&probe, "QueryOther")?;
 
@@ -416,7 +416,7 @@ fn runtime_abi_layer_mask_selects_only_the_requested_layer() -> Result<(), Box<d
     let bytes = query_bytes(handle)?;
 
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(QUERY_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(QUERY_FIXTURE_PATH))?;
     let target = entity_id_for(&runtime, "QueryTarget")?;
     assert_eq!(decode_record(&bytes, 0)?.entity, target);
     assert!(
@@ -439,7 +439,7 @@ fn runtime_abi_layer_mask_selects_only_the_requested_layer() -> Result<(), Box<d
 #[test]
 fn runtime_abi_query_flag_controls_trigger_inclusion() -> Result<(), Box<dyn Error>> {
     let mut probe = Runtime::new()?;
-    probe.load_scene(Path::new(TRIGGER_FIXTURE_PATH))?;
+    probe.load_cooked_scene_file(Path::new(TRIGGER_FIXTURE_PATH))?;
     let ball = entity_id_for(&probe, "Ball")?;
     let crate_entity = entity_id_for(&probe, "Crate")?;
 
@@ -613,7 +613,7 @@ fn runtime_abi_box_cast_reports_target_with_normal() -> Result<(), Box<dyn Error
 #[test]
 fn runtime_query_api_exposes_linecast_sphere_cast_and_box_cast() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(QUERY_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(QUERY_FIXTURE_PATH))?;
     let target = entity_id_for(&runtime, "QueryTarget")?;
 
     let ray = runtime.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 20.0, 32, false);
@@ -675,7 +675,7 @@ fn runtime_load_scene_applies_project_settings_timestep_and_gravity() -> Result<
     let mut runtime = Runtime::new()?;
     assert_eq!(runtime.fixed_timestep(), 0.02);
 
-    runtime.load_scene(Path::new(SETTINGS_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(SETTINGS_FIXTURE_PATH))?;
     let expected_dt = 0.03333333333333333;
     assert_eq!(runtime.fixed_timestep(), expected_dt);
 
@@ -735,7 +735,7 @@ fn runtime_load_scene_applies_project_settings_timestep_and_gravity() -> Result<
 fn runtime_load_scene_without_or_with_malformed_project_settings_uses_defaults()
 -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(TRIGGER_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(TRIGGER_FIXTURE_PATH))?;
     assert_eq!(runtime.fixed_timestep(), 0.02);
     runtime.tick(0.0)?;
     runtime.tick(0.02)?;
@@ -778,7 +778,7 @@ fn runtime_load_scene_without_or_with_malformed_project_settings_uses_defaults()
     let temp_scene = scenes_dir.join("Scene.unity");
     std::fs::copy(Path::new(SETTINGS_FIXTURE_PATH), &temp_scene)?;
 
-    let load_res = runtime.load_scene(&temp_scene);
+    let load_res = runtime.load_cooked_scene_file(&temp_scene);
     let _ = std::fs::remove_dir_all(&temp_root);
     load_res?;
 
@@ -857,7 +857,7 @@ fn run_time_scale_scene(time_scale: f64, ticks: usize) -> Result<TimeScaleRun, B
         deltas.clear();
     }
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(SETTINGS_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(SETTINGS_FIXTURE_PATH))?;
     runtime.set_time_scale(time_scale);
     runtime.set_callbacks(Callbacks {
         create_script: timescale_create,
@@ -1056,7 +1056,7 @@ fn scene_update_handles() -> Vec<u64> {
 #[test]
 fn runtime_single_load_replaces_the_loaded_scene_set() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(ALPHA_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(ALPHA_FIXTURE_PATH))?;
     assert_eq!(runtime.scene_count(), 1);
     assert_eq!(runtime.scene_name(0), Some("scene_alpha"));
     assert_eq!(runtime.scripts().len(), 1);
@@ -1073,7 +1073,7 @@ fn runtime_single_load_replaces_the_loaded_scene_set() -> Result<(), Box<dyn Err
         .map(|entity| entity.name.clone());
     assert_eq!(alpha_name, Some(String::from("AlphaObject")));
 
-    runtime.load_scene(Path::new(BETA_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(BETA_FIXTURE_PATH))?;
     assert_eq!(runtime.scene_count(), 1);
     assert_eq!(runtime.scene_name(0), Some("scene_beta"));
     assert_eq!(runtime.scene_name(1), None);
@@ -1098,9 +1098,9 @@ fn runtime_additive_load_keeps_both_scenes_alive() -> Result<(), Box<dyn Error>>
     clear_scene_state();
     let mut runtime = Runtime::new()?;
     runtime.set_callbacks(scene_callbacks());
-    runtime.load_scene(Path::new(ALPHA_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(ALPHA_FIXTURE_PATH))?;
     let count =
-        runtime.load_scene_with_mode(Path::new(BETA_FIXTURE_PATH), LoadSceneMode::Additive)?;
+        runtime.load_cooked_scene_file_with_mode(Path::new(BETA_FIXTURE_PATH), LoadSceneMode::Additive)?;
     assert_eq!(count, 2);
     assert_eq!(runtime.scene_count(), 2);
     assert_eq!(runtime.scene_name(0), Some("scene_alpha"));
@@ -1135,9 +1135,9 @@ fn runtime_additive_load_keeps_both_scenes_alive() -> Result<(), Box<dyn Error>>
 fn runtime_active_scene_selection_rejects_out_of_range_indexes() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
     assert_eq!(runtime.active_scene_index(), None);
-    runtime.load_scene(Path::new(ALPHA_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(ALPHA_FIXTURE_PATH))?;
     assert_eq!(runtime.active_scene_index(), Some(0));
-    runtime.load_scene_with_mode(Path::new(BETA_FIXTURE_PATH), LoadSceneMode::Additive)?;
+    runtime.load_cooked_scene_file_with_mode(Path::new(BETA_FIXTURE_PATH), LoadSceneMode::Additive)?;
     runtime.set_active_scene(1)?;
     assert_eq!(runtime.active_scene_index(), Some(1));
     match runtime.set_active_scene(5) {
@@ -1155,7 +1155,7 @@ fn runtime_active_scene_selection_rejects_out_of_range_indexes() -> Result<(), B
 fn runtime_unload_of_an_unknown_scene_is_an_error_and_changes_nothing() -> Result<(), Box<dyn Error>>
 {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(ALPHA_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(ALPHA_FIXTURE_PATH))?;
     match runtime.unload_scene("scene_missing") {
         Err(RuntimeError::SceneNotFound(name)) => assert_eq!(name, "scene_missing"),
         Err(_) => return Err(String::from("unexpected error variant").into()),
@@ -1173,9 +1173,9 @@ fn runtime_unload_scene_disables_then_destroys_its_scripts() -> Result<(), Box<d
     clear_scene_state();
     let mut runtime = Runtime::new()?;
     runtime.set_callbacks(scene_callbacks());
-    runtime.load_scene(Path::new(ALPHA_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(ALPHA_FIXTURE_PATH))?;
     runtime.tick(0.02)?;
-    runtime.load_scene_with_mode(Path::new(BETA_FIXTURE_PATH), LoadSceneMode::Additive)?;
+    runtime.load_cooked_scene_file_with_mode(Path::new(BETA_FIXTURE_PATH), LoadSceneMode::Additive)?;
     runtime.tick(0.02)?;
     clear_scene_state();
     runtime.unload_scene("scene_beta")?;
@@ -1193,8 +1193,8 @@ fn runtime_unload_scene_disables_then_destroys_its_scripts() -> Result<(), Box<d
 #[test]
 fn runtime_unload_scene_removes_only_its_physics_bodies() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(COLLISION_FIXTURE_PATH))?;
-    runtime.load_scene_with_mode(Path::new(NESTED_FIXTURE_PATH), LoadSceneMode::Additive)?;
+    runtime.load_cooked_scene_file(Path::new(COLLISION_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file_with_mode(Path::new(NESTED_FIXTURE_PATH), LoadSceneMode::Additive)?;
     let collision_scene = match runtime.scene(0) {
         Some(scene) => scene,
         None => return Err(String::from("collision scene missing").into()),
@@ -1230,7 +1230,7 @@ fn runtime_dont_destroy_on_load_survives_a_single_load_replacement() -> Result<(
     clear_scene_state();
     let mut runtime = Runtime::new()?;
     runtime.set_callbacks(scene_callbacks());
-    runtime.load_scene(Path::new(ALPHA_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(ALPHA_FIXTURE_PATH))?;
     runtime.tick(0.02)?;
     let alpha_entity = match runtime.scripts().first() {
         Some(script) => script.entity,
@@ -1238,7 +1238,7 @@ fn runtime_dont_destroy_on_load_survives_a_single_load_replacement() -> Result<(
     };
     runtime.dont_destroy_on_load(alpha_entity)?;
     assert!(runtime.is_persistent(alpha_entity));
-    runtime.load_scene(Path::new(BETA_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(BETA_FIXTURE_PATH))?;
     assert_eq!(runtime.scene_count(), 1);
     assert_eq!(runtime.scene_name(0), Some("scene_beta"));
     assert!(runtime.is_persistent(alpha_entity));
@@ -1264,13 +1264,13 @@ fn runtime_dont_destroy_on_load_survives_a_single_load_replacement() -> Result<(
 #[test]
 fn runtime_failed_load_leaves_the_scene_set_and_world_unchanged() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(COLLISION_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(COLLISION_FIXTURE_PATH))?;
     let bodies: Vec<_> = match runtime.scene(0) {
         Some(scene) => scene.bodies().to_vec(),
         None => return Err(String::from("collision scene missing").into()),
     };
     let script_count = runtime.scripts().len();
-    match runtime.load_scene(Path::new(MISSING_FIXTURE_PATH)) {
+    match runtime.load_cooked_scene_file(Path::new(MISSING_FIXTURE_PATH)) {
         Err(_) => {}
         Ok(_) => return Err(String::from("load of a missing scene succeeded").into()),
     }
@@ -1296,7 +1296,7 @@ fn runtime_loads_capsule_collider_and_supports_raycast_and_overlap_queries()
     let yaml = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!1 &100\nGameObject:\n  m_Name: Pillar\n  m_Layer: 0\n--- !u!4 &101\nTransform:\n  m_GameObject: {fileID: 100}\n  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}\n  m_LocalPosition: {x: 0, y: 0, z: 0}\n  m_LocalScale: {x: 1, y: 1, z: 1}\n  m_Children: []\n  m_Father: {fileID: 0}\n--- !u!136 &102\nCapsuleCollider:\n  m_GameObject: {fileID: 100}\n  m_IsTrigger: 0\n  m_Radius: 0.5\n  m_Height: 2.0\n  m_Direction: 1\n  m_Center: {x: 0, y: 0, z: 0}\n";
     std::fs::write(&temp_scene, yaml)?;
     let mut runtime = Runtime::new()?;
-    let load_res = runtime.load_scene(&temp_scene);
+    let load_res = runtime.load_cooked_scene_file(&temp_scene);
     let _ = std::fs::remove_dir_all(&temp_dir);
     load_res?;
 
@@ -1333,7 +1333,7 @@ fn runtime_maps_capsule_collider_direction_rotation_center_and_simulates_dynamic
     let yaml = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!1 &100\nGameObject:\n  m_Name: HorizontalBar\n  m_Layer: 0\n--- !u!4 &101\nTransform:\n  m_GameObject: {fileID: 100}\n  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}\n  m_LocalPosition: {x: 0, y: 0, z: 0}\n  m_LocalScale: {x: 1, y: 1, z: 1}\n  m_Children: []\n  m_Father: {fileID: 0}\n--- !u!136 &102\nCapsuleCollider:\n  m_GameObject: {fileID: 100}\n  m_IsTrigger: 0\n  m_Radius: 0.5\n  m_Height: 4.0\n  m_Direction: 0\n  m_Center: {x: 0, y: 0, z: 0}\n--- !u!1 &200\nGameObject:\n  m_Name: RotatedZBar\n  m_Layer: 0\n--- !u!4 &201\nTransform:\n  m_GameObject: {fileID: 200}\n  m_LocalRotation: {x: 0, y: 0.70710678, z: 0, w: 0.70710678}\n  m_LocalPosition: {x: 0, y: 5, z: 0}\n  m_LocalScale: {x: 1, y: 1, z: 1}\n  m_Children: []\n  m_Father: {fileID: 0}\n--- !u!136 &202\nCapsuleCollider:\n  m_GameObject: {fileID: 200}\n  m_IsTrigger: 1\n  m_Radius: 0.5\n  m_Height: 4.0\n  m_Direction: 2\n  m_Center: {x: 0, y: 0, z: 1}\n--- !u!1 &300\nGameObject:\n  m_Name: FallingCapsule\n  m_Layer: 0\n--- !u!4 &301\nTransform:\n  m_GameObject: {fileID: 300}\n  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}\n  m_LocalPosition: {x: 0, y: 2.0, z: 0}\n  m_LocalScale: {x: 1, y: 1, z: 1}\n  m_Children: []\n  m_Father: {fileID: 0}\n--- !u!54 &302\nRigidbody:\n  m_GameObject: {fileID: 300}\n  m_Mass: 1\n  m_UseGravity: 1\n  m_IsKinematic: 0\n--- !u!136 &303\nCapsuleCollider:\n  m_GameObject: {fileID: 300}\n  m_IsTrigger: 0\n  m_Radius: 0.5\n  m_Height: 2.0\n  m_Direction: 1\n  m_Center: {x: 0, y: 0, z: 0}\n";
     std::fs::write(&temp_scene, yaml)?;
     let mut runtime = Runtime::new()?;
-    let load_res = runtime.load_scene(&temp_scene);
+    let load_res = runtime.load_cooked_scene_file(&temp_scene);
     let _ = std::fs::remove_dir_all(&temp_dir);
     load_res?;
 
@@ -1394,7 +1394,7 @@ fn runtime_forwards_capsule_material_and_geometry_diagnostics() -> Result<(), Bo
     );
     std::fs::write(&scene_path, yaml)?;
     let mut runtime = Runtime::new()?;
-    let load_res = runtime.load_scene(&scene_path);
+    let load_res = runtime.load_cooked_scene_file(&scene_path);
     let _ = std::fs::remove_dir_all(&temp_dir);
     load_res?;
 
@@ -1480,7 +1480,7 @@ fn runtime_audio_scene_play_on_awake_ticks_to_completed_and_teardown_stops_sourc
     std::fs::write(&scene_path, yaml)?;
 
     let mut runtime = Runtime::new()?;
-    let load_res = runtime.load_scene(&scene_path);
+    let load_res = runtime.load_cooked_scene_file(&scene_path);
     let _ = std::fs::remove_dir_all(&temp_dir);
     load_res?;
 
@@ -1547,7 +1547,7 @@ fn runtime_audio_time_scale_and_application_pause_control_audio_advancement()
     let fixture_bytes = FIXTURE_PATH.as_bytes();
     test_write_path_buffer(handle, fixture_bytes)?;
     assert_eq!(
-        unitas_runtime_load_scene(handle, path_addr, fixture_bytes.len() as u64),
+        unitas_runtime_load_cooked_scene_file(handle, path_addr, fixture_bytes.len() as u64),
         0
     );
 
@@ -1639,7 +1639,7 @@ fn runtime_audio_unsupported_or_invalid_clip_emits_diagnostic_and_fails_source()
     std::fs::write(&scene_path, yaml)?;
 
     let mut runtime = Runtime::new()?;
-    let load_res = runtime.load_scene(&scene_path);
+    let load_res = runtime.load_cooked_scene_file(&scene_path);
     let _ = std::fs::remove_dir_all(&temp_dir);
     load_res?;
 
@@ -1713,7 +1713,7 @@ fn runtime_abi_audio_exports_round_trip() -> Result<(), Box<dyn Error>> {
     let scene_bytes = scene_path_str.as_bytes();
     test_write_path_buffer(handle, scene_bytes)?;
     assert_eq!(
-        unitas_runtime_load_scene(handle, buf_addr, scene_bytes.len() as u64),
+        unitas_runtime_load_cooked_scene_file(handle, buf_addr, scene_bytes.len() as u64),
         0
     );
 
@@ -1940,7 +1940,7 @@ const COMPOUND_FIXTURE_PATH: &str = "tests/fixtures/scene_compound_collider.unit
 fn a_game_object_with_two_colliders_contributes_two_shapes() -> Result<(), Box<dyn Error>> {
     use unitas_physics::{ColliderShape, Shape};
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(COMPOUND_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(COMPOUND_FIXTURE_PATH))?;
     let graph = match runtime.scene_graph() {
         Some(graph) => graph,
         None => return Err(String::from("no scene graph found").into()),

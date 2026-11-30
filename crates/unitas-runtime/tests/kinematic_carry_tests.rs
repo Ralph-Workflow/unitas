@@ -81,7 +81,7 @@ fn step_rotating_platform(runtime: &mut Runtime, platform: EntityId, frame: usiz
 #[test]
 fn rotating_platform_carries_the_resting_marble() -> TestResult {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene_path())?;
+    runtime.load_cooked_scene_file(&scene_path())?;
     let (platform, marble) = {
         let graph = runtime
             .scene_graph()
@@ -129,7 +129,7 @@ fn rotating_platform_carries_the_resting_marble() -> TestResult {
 #[test]
 fn kinematic_sweeper_pushes_the_resting_marble_through_contact() -> TestResult {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene_path())?;
+    runtime.load_cooked_scene_file(&scene_path())?;
     let (sweeper, marble) = {
         let graph = runtime
             .scene_graph()

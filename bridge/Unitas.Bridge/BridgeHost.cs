@@ -1985,6 +1985,26 @@ namespace Unitas.Bridge
                 scale.z) == 0;
         }
 
+        public bool SetRuntimeParent(ulong child, ulong parent)
+        {
+            if (_isDisposed || _runtimeHandle == 0 || child == 0)
+            {
+                return false;
+            }
+
+            return RuntimeInterop.unitas_runtime_object_set_parent(_runtimeHandle, child, parent) == 0;
+        }
+
+        public ulong GetRuntimeParent(ulong child)
+        {
+            if (_isDisposed || _runtimeHandle == 0 || child == 0)
+            {
+                return 0;
+            }
+
+            return RuntimeInterop.unitas_runtime_object_parent(_runtimeHandle, child);
+        }
+
         public bool CreateRuntimeBody(
             ulong entity,
             RuntimeColliderShape shape,

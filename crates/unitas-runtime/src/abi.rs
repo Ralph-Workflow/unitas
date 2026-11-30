@@ -403,6 +403,62 @@ pub extern "C" fn unitas_runtime_load_cooked_scene_bytes_mode(
 }
 
 ffi_export! {
+pub extern "C" fn unitas_runtime_load_cooked_scene_file(handle: u64, address: usize, length: u64) -> i32 {
+    let len = match usize::try_from(length) {
+        Ok(l) => l,
+        Err(_) => return -2,
+    };
+    // The caller passes a scene source path: the runtime cooks it with the
+    // production importer and loads the cooked payload.
+    let path_str = match read_path_argument(handle, address, len) {
+        Ok(text) => text,
+        Err(code) => return code,
+    };
+    run_scene_operation(handle, |runtime, hook| {
+        runtime
+            .load_cooked_scene_file_with_hook(Path::new(&path_str), LoadSceneMode::Single, hook)
+            .map(|_| ())
+    })
+}
+}
+ffi_export! {
+pub extern "C" fn unitas_runtime_load_cooked_scene_file_mode(
+    handle: u64,
+    address: usize,
+    length: u64,
+    mode: u32,
+) -> i32 {
+    let len = match usize::try_from(length) {
+        Ok(l) => l,
+        Err(_) => return -2,
+    };
+    let load_mode = match mode {
+        0 => LoadSceneMode::Single,
+        1 => LoadSceneMode::Additive,
+        _ => {
+            return match with_runtime_state(handle, |state| {
+                state.set_error("unknown load scene mode");
+                -2
+            }) {
+                Ok(code) => code,
+                Err(code) => code,
+            };
+        }
+    };
+    // The caller passes a scene source path: the runtime cooks it with the
+    // production importer and loads the cooked payload.
+    let path_str = match read_path_argument(handle, address, len) {
+        Ok(text) => text,
+        Err(code) => return code,
+    };
+    run_scene_operation(handle, |runtime, hook| {
+        runtime
+            .load_cooked_scene_file_with_hook(Path::new(&path_str), load_mode, hook)
+            .map(|_| ())
+    })
+}
+}
+ffi_export! {
 pub extern "C" fn unitas_runtime_unload_scene(handle: u64, address:  usize, length: u64) -> i32 {
     let len = match usize::try_from(length) {
         Ok(l) => l,
@@ -631,6 +687,45 @@ pub extern "C" fn unitas_runtime_object_create(
                 0
             }
         }
+    })
+    .unwrap_or_default()
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_object_set_parent(
+    handle: u64,
+    child: u64,
+    parent: u64,
+) -> i32 {
+    if child == 0 {
+        return -2;
+    }
+    match with_runtime_state(handle, |state| {
+        match state
+            .runtime
+            .set_runtime_object_parent(EntityId::new(child), EntityId::new(parent))
+        {
+            Ok(()) => {
+                state.clear_error();
+                0
+            }
+            Err(err) => {
+                state.set_error(&err.to_string());
+                -4
+            }
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_object_parent(handle: u64, entity: u64) -> u64 {
+    with_runtime_state(handle, |state| {
+        state.runtime.runtime_object_parent(EntityId::new(entity))
     })
     .unwrap_or_default()
 }

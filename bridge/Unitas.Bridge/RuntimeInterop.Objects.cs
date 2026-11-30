@@ -26,6 +26,12 @@ namespace Unitas.Bridge
             double scaleZ);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_object_set_parent(ulong handle, ulong child, ulong parent);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern ulong unitas_runtime_object_parent(ulong handle, ulong entity);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_object_create_body(
             ulong handle,
             ulong entity,

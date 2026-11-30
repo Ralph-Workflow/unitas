@@ -156,7 +156,7 @@ fn phase_sequence(events: &[(u64, u64, u32)]) -> String {
 
 fn rotated_runtime() -> Result<Runtime, Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(ROTATED_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(ROTATED_FIXTURE_PATH))?;
     Ok(runtime)
 }
 
@@ -289,7 +289,7 @@ fn runtime_dispatches_ball_crate_collision_phases() -> Result<(), Box<dyn Error>
         events.clear();
     }
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(PHYSICS_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(PHYSICS_FIXTURE_PATH))?;
     runtime.set_callbacks(physics_callbacks());
     for _ in 0..TICK_COUNT {
         runtime.tick(TICK_DELTA)?;
@@ -337,7 +337,7 @@ fn runtime_dispatches_ball_crate_trigger_phases() -> Result<(), Box<dyn Error>> 
         events.clear();
     }
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(TRIGGER_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(TRIGGER_FIXTURE_PATH))?;
     runtime.set_callbacks(trigger_callbacks());
     for _ in 0..TICK_COUNT {
         runtime.tick(TICK_DELTA)?;
@@ -385,7 +385,7 @@ fn runtime_scene_without_physics_dispatches_no_collisions() -> Result<(), Box<dy
         events.clear();
     }
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(SCRIPT_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(SCRIPT_FIXTURE_PATH))?;
     runtime.set_callbacks(script_callbacks());
     for _ in 0..TICK_COUNT {
         runtime.tick(TICK_DELTA)?;
@@ -665,9 +665,9 @@ fn runtime_maps_physic_material_restitution_and_records_unresolved_material_diag
         write_physic_material_test_assets(&assets_dir, mat_guid, missing_guid)?;
 
     let mut bouncy_runtime = Runtime::new()?;
-    let bouncy_load = bouncy_runtime.load_scene(&bouncy_scene);
+    let bouncy_load = bouncy_runtime.load_cooked_scene_file(&bouncy_scene);
     let mut unresolved_runtime = Runtime::new()?;
-    let unresolved_load = unresolved_runtime.load_scene(&unresolved_scene);
+    let unresolved_load = unresolved_runtime.load_cooked_scene_file(&unresolved_scene);
     let _ = std::fs::remove_dir_all(&temp_dir);
     bouncy_load?;
     unresolved_load?;
@@ -922,7 +922,7 @@ fn load_temp_scene(name: &str, yaml: &str) -> Result<Runtime, Box<dyn Error>> {
     let temp_scene = temp_dir.join(format!("{name}.unity"));
     std::fs::write(&temp_scene, yaml)?;
     let mut runtime = Runtime::new()?;
-    let load_res = runtime.load_scene(&temp_scene);
+    let load_res = runtime.load_cooked_scene_file(&temp_scene);
     let _ = std::fs::remove_dir_all(&temp_dir);
     load_res?;
     Ok(runtime)
@@ -1330,7 +1330,7 @@ fn load_temp_project(
     let scene_path = scenes_dir.join(format!("{name}.unity"));
     std::fs::write(&scene_path, scene_yaml)?;
     let mut runtime = Runtime::new()?;
-    let load_res = runtime.load_scene(&scene_path);
+    let load_res = runtime.load_cooked_scene_file(&scene_path);
     let _ = std::fs::remove_dir_all(&temp_dir);
     load_res?;
     Ok(runtime)

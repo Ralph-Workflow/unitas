@@ -5,7 +5,7 @@ use unitas_core::EntityId;
 use unitas_physics::BodyRole;
 use unitas_runtime::{
     Runtime, test_write_path_buffer, unitas_runtime_destroy, unitas_runtime_error_message,
-    unitas_runtime_load_scene_mode, unitas_runtime_new, unitas_runtime_path_buffer,
+    unitas_runtime_load_cooked_scene_file_mode, unitas_runtime_new, unitas_runtime_path_buffer,
     unitas_runtime_set_body_rotation,
 };
 
@@ -55,7 +55,7 @@ fn entity_id(runtime: &Runtime, name: &str) -> Result<u64, Box<dyn Error>> {
 
 fn entity_id_for_scene(scene_path: &Path, name: &str) -> Result<u64, Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(scene_path)?;
+    runtime.load_cooked_scene_file(scene_path)?;
     entity_id(&runtime, name)
 }
 
@@ -93,7 +93,7 @@ fn write_quaternion_to_path_buffer(handle: u64, value: [f64; 4]) -> Result<usize
 fn runtime_set_body_rotation_turns_the_kinematic_physics_body() -> Result<(), Box<dyn Error>> {
     let (temp_dir, scene_path) = kinematic_scene_path("runtime")?;
     let mut runtime = Runtime::new()?;
-    let load_res = runtime.load_scene(&scene_path);
+    let load_res = runtime.load_cooked_scene_file(&scene_path);
     let _ = std::fs::remove_dir_all(&temp_dir);
     load_res?;
 
@@ -126,7 +126,7 @@ fn runtime_set_body_rotation_turns_the_kinematic_physics_body() -> Result<(), Bo
 #[test]
 fn runtime_set_body_rotation_rejects_a_dynamic_body() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(COLLISION_FIXTURE))?;
+    runtime.load_cooked_scene_file(Path::new(COLLISION_FIXTURE))?;
     let ball = EntityId::new(entity_id(&runtime, BALL_NAME)?);
     assert_eq!(runtime.body_role(ball), Some(BodyRole::Dynamic));
     assert!(
@@ -152,7 +152,7 @@ fn abi_set_body_rotation_turns_the_kinematic_body_and_rejects_invalid_writes()
     test_write_path_buffer(handle, &path_bytes)?;
     let ball = entity_id_for_scene(&scene_path, BALL_NAME)?;
     let crate_entity = entity_id_for_scene(&scene_path, CRATE_NAME)?;
-    let load_code = unitas_runtime_load_scene_mode(handle, address, path_bytes.len() as u64, 0);
+    let load_code = unitas_runtime_load_cooked_scene_file_mode(handle, address, path_bytes.len() as u64, 0);
     let _ = std::fs::remove_dir_all(&temp_dir);
     assert_eq!(load_code, 0);
 

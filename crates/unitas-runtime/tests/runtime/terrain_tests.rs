@@ -376,7 +376,7 @@ fn load_probe_runtime(name: &str) -> Result<Runtime, Box<dyn std::error::Error>>
     let temp_scene = temp_dir.join(format!("{name}.unity"));
     std::fs::write(&temp_scene, PROBE_SCENE)?;
     let mut runtime = Runtime::new()?;
-    let load_result = runtime.load_scene(&temp_scene);
+    let load_result = runtime.load_cooked_scene_file(&temp_scene);
     let _ = std::fs::remove_dir_all(&temp_dir);
     load_result?;
     Ok(runtime)

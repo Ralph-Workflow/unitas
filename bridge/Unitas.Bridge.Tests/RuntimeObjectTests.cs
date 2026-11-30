@@ -61,6 +61,7 @@ namespace Unitas.Bridge.Tests
             TestRuntimeGameObjectAndScriptLifecycle();
             TestRuntimeTriggerColliderReceivesOnTriggerEnter();
             TestRuntimeObjectDestroyFakeNull();
+            TestRuntimeSetParentAndInstantiateNativeHierarchy();
         }
 
         private static void TestRuntimeGameObjectAndScriptLifecycle()
@@ -187,6 +188,87 @@ namespace Unitas.Bridge.Tests
                 UnityEngine.Object.Destroy(liveObject);
                 host.Tick(0.02);
                 Check.That("Destroyed live runtime GameObject compares equal to null", liveObject == null);
+                host.Shutdown();
+            }
+        }
+
+        private static void TestRuntimeSetParentAndInstantiateNativeHierarchy()
+        {
+            string scenePath = ResolveFixture("crates/unitas-runtime/tests/fixtures/scene_with_script.unity");
+            Check.That("RuntimeObjectTests hierarchy scene exists", File.Exists(scenePath));
+
+            ScriptGlueRegistry.Clear();
+            LifecycleScript sceneScript = new LifecycleScript();
+            ScriptGlueRegistry.Register(0UL, 1UL, () => sceneScript);
+
+            using (BridgeHost host = new BridgeHost())
+            {
+                host.LoadScene(scenePath);
+                host.Tick(0.02);
+
+                GameObject parent = new GameObject("HierarchyParent");
+                GameObject child = new GameObject("HierarchyChild");
+                Check.That("Hierarchy parent has non-zero native entity id", parent.NativeEntityId != 0UL);
+                Check.That("Hierarchy child has non-zero native entity id", child.NativeEntityId != 0UL);
+
+                child.transform.SetParent(parent.transform);
+                Check.That(
+                    "SetParent attaches managed child under parent",
+                    ReferenceEquals(child.transform.parent, parent.transform));
+                Check.That(
+                    "SetParent syncs native parent to parent's entity id",
+                    parent.NativeEntityId == host.GetRuntimeParent(child.NativeEntityId));
+
+                child.transform.SetParent(null);
+                Check.That("Detach clears managed parent", child.transform.parent == null);
+                Check.That(
+                    "Detach clears native parent to zero",
+                    0UL == host.GetRuntimeParent(child.NativeEntityId));
+
+                GameObject root = new GameObject("InstantiateRoot");
+                GameObject nested = new GameObject("InstantiateNested");
+                nested.transform.SetParent(root.transform, false);
+                nested.transform.localPosition = new Vector3(1f, 2f, 3f);
+                Check.That("Instantiate source root has non-zero native entity id", root.NativeEntityId != 0UL);
+                Check.That("Instantiate source nested has non-zero native entity id", nested.NativeEntityId != 0UL);
+                Check.That(
+                    "Instantiate source nested native parent matches root",
+                    root.NativeEntityId == host.GetRuntimeParent(nested.NativeEntityId));
+
+                GameObject clone = UnityEngine.Object.Instantiate(root);
+                Check.That("Instantiate returns a distinct clone root", !ReferenceEquals(clone, root));
+                Check.That("Instantiate clone root has non-zero native entity id", clone.NativeEntityId != 0UL);
+                Check.Equal("Instantiate clone keeps one child", 1, clone.transform.childCount);
+
+                Transform cloneChild = clone.transform.GetChild(0);
+                Check.That(
+                    "Instantiate clone child has non-zero native entity id",
+                    cloneChild.gameObject.NativeEntityId != 0UL);
+                Check.That(
+                    "Instantiate clone child managed parent is the clone root",
+                    ReferenceEquals(cloneChild.parent, clone.transform));
+                Check.That(
+                    "Instantiate clone child native parent matches clone root",
+                    clone.NativeEntityId == host.GetRuntimeParent(cloneChild.gameObject.NativeEntityId));
+                Check.Equal(
+                    "Instantiate clone child keeps local position x",
+                    1f,
+                    cloneChild.localPosition.x);
+                Check.Equal(
+                    "Instantiate clone child keeps local position y",
+                    2f,
+                    cloneChild.localPosition.y);
+                Check.Equal(
+                    "Instantiate clone child keeps local position z",
+                    3f,
+                    cloneChild.localPosition.z);
+
+                cloneChild.SetParent(null);
+                Check.That("Instantiate clone detach clears managed parent", cloneChild.parent == null);
+                Check.That(
+                    "Instantiate clone detach clears native parent to zero",
+                    0UL == host.GetRuntimeParent(cloneChild.gameObject.NativeEntityId));
+
                 host.Shutdown();
             }
         }

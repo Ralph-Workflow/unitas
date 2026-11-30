@@ -36,7 +36,7 @@ fn entity_named(graph: &SceneGraph, name: &str) -> Result<EntityId, Box<dyn Erro
 
 fn load_lab() -> Result<Runtime, Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene_path())?;
+    runtime.load_cooked_scene_file(&scene_path())?;
     Ok(runtime)
 }
 

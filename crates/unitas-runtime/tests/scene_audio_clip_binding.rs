@@ -8,7 +8,7 @@ use unitas_runtime::{
     Runtime, test_read_path_buffer, test_write_path_buffer, unitas_runtime_audio_mix,
     unitas_runtime_audio_play, unitas_runtime_audio_set_listener,
     unitas_runtime_audio_set_position, unitas_runtime_audio_source_config, unitas_runtime_destroy,
-    unitas_runtime_load_scene, unitas_runtime_new, unitas_runtime_path_buffer,
+    unitas_runtime_load_cooked_scene_file, unitas_runtime_new, unitas_runtime_path_buffer,
 };
 
 fn scene_audio_clip_guid(scene_path: &Path) -> Result<String, Box<dyn std::error::Error>> {
@@ -35,7 +35,7 @@ fn marble_rush_collect_chime_binds_the_imported_clip() -> Result<(), Box<dyn std
     let scene_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../samples/marble-rush/Assets/Scenes/MarbleRush.unity");
     let expected_guid = scene_audio_clip_guid(&scene_path)?;
-    runtime.load_scene(&scene_path)?;
+    runtime.load_cooked_scene_file(&scene_path)?;
 
     let scene = runtime.scene(0).ok_or("scene not loaded")?;
     let (entity, config) = scene
@@ -80,7 +80,7 @@ fn physics_lab_positional_source_pans_and_attenuates_through_the_mix_abi()
     assert_ne!(address, 0);
     test_write_path_buffer(handle, &scene_bytes)?;
     assert_eq!(
-        unitas_runtime_load_scene(handle, address, scene_bytes.len() as u64),
+        unitas_runtime_load_cooked_scene_file(handle, address, scene_bytes.len() as u64),
         0
     );
 

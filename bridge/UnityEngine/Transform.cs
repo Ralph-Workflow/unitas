@@ -246,6 +246,26 @@ namespace UnityEngine
                 }
             }
 
+            GameObject? owner = gameObject;
+            if (owner != null && !owner.IsDestroyed && owner.NativeEntityId != 0)
+            {
+                IRuntimeObjectProvider? runtimeProvider = RuntimeObjectProvider.Current;
+                if (runtimeProvider != null)
+                {
+                    ulong parentId = 0;
+                    if (_parent != null)
+                    {
+                        GameObject? parentOwner = _parent.gameObject;
+                        if (parentOwner != null && !parentOwner.IsDestroyed)
+                        {
+                            parentId = parentOwner.NativeEntityId;
+                        }
+                    }
+
+                    runtimeProvider.SetRuntimeParent(owner.NativeEntityId, parentId);
+                }
+            }
+
             MarkChanged();
         }
 

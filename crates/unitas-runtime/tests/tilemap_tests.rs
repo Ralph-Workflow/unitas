@@ -188,7 +188,7 @@ fn load_tilemap_runtime(
 ) -> Result<(TilemapProject, Runtime, u64), Box<dyn std::error::Error>> {
     let project = write_tilemap_project(name)?;
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&project.scene)?;
+    runtime.load_cooked_scene_file(&project.scene)?;
     let handles = runtime.render_tilemap_handles();
     assert_eq!(handles.len(), 1, "the scene must load exactly one tilemap");
     let tilemap = handles[0];

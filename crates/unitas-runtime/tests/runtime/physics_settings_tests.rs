@@ -4,7 +4,7 @@ use unitas_core::EntityId;
 use unitas_runtime::{
     Runtime, test_read_query_buffer, test_write_path_buffer, unitas_runtime_body2d_create,
     unitas_runtime_body2d_move_position, unitas_runtime_collider2d_create, unitas_runtime_destroy,
-    unitas_runtime_error_message, unitas_runtime_load_scene, unitas_runtime_new,
+    unitas_runtime_error_message, unitas_runtime_load_cooked_scene_file, unitas_runtime_new,
     unitas_runtime_overlap_point2d, unitas_runtime_overlap_sphere, unitas_runtime_path_buffer,
     unitas_runtime_physics_get_auto_sync_transforms,
     unitas_runtime_physics_get_queries_hit_triggers,
@@ -102,7 +102,7 @@ fn load_project_with_auto_sync_off(
 ) -> Result<(Runtime, std::path::PathBuf), Box<dyn Error>> {
     let (temp_dir, scene_path) = write_project_with_auto_sync_off(label)?;
     let mut runtime = Runtime::new()?;
-    let load_res = runtime.load_scene(&scene_path);
+    let load_res = runtime.load_cooked_scene_file(&scene_path);
     let _ = std::fs::remove_dir_all(&temp_dir);
     load_res?;
     Ok((runtime, scene_path))
@@ -150,7 +150,7 @@ fn abi_first_overlap_entity(handle: u64, center: [f64; 3]) -> Result<Option<u64>
 /// ABI export, the same path the managed transform push takes.
 fn entity_id_for_scene(scene_path: &std::path::Path, name: &str) -> Result<u64, Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(scene_path)?;
+    runtime.load_cooked_scene_file(scene_path)?;
     entity_handle(&runtime, name)
 }
 
@@ -259,7 +259,7 @@ fn phy_002_abi_set_body_position_stays_invisible_until_sync_transforms_export()
         return Err(String::from("path buffer allocation failed").into());
     }
     test_write_path_buffer(handle, &path_bytes)?;
-    let load_code = unitas_runtime_load_scene(handle, address, path_bytes.len() as u64);
+    let load_code = unitas_runtime_load_cooked_scene_file(handle, address, path_bytes.len() as u64);
     assert_eq!(load_code, 0, "the ABI scene load must succeed");
     assert_eq!(unitas_runtime_error_message(handle), 0);
 

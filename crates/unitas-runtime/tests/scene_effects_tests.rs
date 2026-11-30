@@ -10,7 +10,7 @@ const BALL_NAME: &str = "PlayerBall";
 
 fn load_effects() -> Result<(Runtime, EntityId), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(EFFECTS_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(EFFECTS_FIXTURE_PATH))?;
     let graph = runtime.scene_graph().ok_or("the scene holds no graph")?;
     let entity = *graph
         .roots()
@@ -119,13 +119,13 @@ fn loading_the_same_scene_twice_produces_the_same_effects() -> Result<(), Box<dy
 #[test]
 fn reloading_the_scene_reproduces_the_same_effects() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(EFFECTS_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(EFFECTS_FIXTURE_PATH))?;
     runtime.tick(0.02)?;
     runtime.tick(0.1)?;
     let particles = particle_effects(&runtime);
     let trails = trail_effects(&runtime);
 
-    runtime.load_scene(Path::new(EFFECTS_FIXTURE_PATH))?;
+    runtime.load_cooked_scene_file(Path::new(EFFECTS_FIXTURE_PATH))?;
     runtime.tick(0.02)?;
     runtime.tick(0.1)?;
 
@@ -193,7 +193,7 @@ fn the_sample_scene_registers_the_ball_speed_trail() -> Result<(), Box<dyn Error
         return Ok(());
     };
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&path)?;
+    runtime.load_cooked_scene_file(&path)?;
 
     let ball = EntityId::new(entity_handle(&runtime, BALL_NAME)?);
     let trail_entity = runtime

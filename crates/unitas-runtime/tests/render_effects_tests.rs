@@ -2,7 +2,7 @@ use std::error::Error;
 use std::path::Path;
 
 use unitas_runtime::{
-    Runtime, test_read_render_buffer, test_write_path_buffer, unitas_runtime_load_scene,
+    Runtime, test_read_render_buffer, test_write_path_buffer, unitas_runtime_load_cooked_scene_file,
     unitas_runtime_new, unitas_runtime_path_buffer, unitas_runtime_render_buffer,
     unitas_runtime_render_camera_create, unitas_runtime_render_camera_update,
     unitas_runtime_render_frame, unitas_runtime_render_light_create,
@@ -34,7 +34,7 @@ fn load_fixture(handle: u64) -> Result<(), Box<dyn Error>> {
     let address = path_buffer(handle)?;
     let bytes = EFFECTS_RENDER_FIXTURE.as_bytes();
     test_write_path_buffer(handle, bytes)?;
-    let code = unitas_runtime_load_scene(handle, address as usize, u64::try_from(bytes.len())?);
+    let code = unitas_runtime_load_cooked_scene_file(handle, address as usize, u64::try_from(bytes.len())?);
     if code != 0 {
         return Err(format!("scene load failed with code {code}").into());
     }
@@ -43,7 +43,7 @@ fn load_fixture(handle: u64) -> Result<(), Box<dyn Error>> {
 
 fn entity_id_for(name: &str) -> Result<u64, Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(Path::new(EFFECTS_RENDER_FIXTURE))?;
+    runtime.load_cooked_scene_file(Path::new(EFFECTS_RENDER_FIXTURE))?;
     let graph = match runtime.scene_graph() {
         Some(graph) => graph,
         None => return Err(String::from("no scene graph found").into()),
