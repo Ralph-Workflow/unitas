@@ -386,8 +386,9 @@ fn phy_002_abi_getters_report_the_project_and_live_trigger_settings() -> Result<
     assert_ne!(handle, 0, "the runtime handle must be allocated");
     assert_eq!(
         unitas_runtime_physics_get_queries_hit_triggers(handle),
-        0,
-        "an empty runtime 3D world starts with triggers excluded"
+        1,
+        "an empty runtime 3D world starts with triggers included, matching Unity's \
+         Physics.queriesHitTriggers default and the 2D world below"
     );
     assert_eq!(
         unitas_runtime_physics2d_get_queries_hit_triggers(handle),

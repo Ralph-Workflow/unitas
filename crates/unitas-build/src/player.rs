@@ -405,6 +405,29 @@ struct NativeSceneLaunch {
     frames_stepped: usize,
 }
 
+/// Reads the staged cooked payload of a scene. A bundle stages cooked
+/// payloads only, so the packaged player never reads Unity source.
+pub fn read_cooked_scene_bytes(scene_path: &Path) -> Result<Vec<u8>, PlayerStartupError> {
+    fs::read(scene_path).map_err(|error| PlayerStartupError::SceneLoadFailed {
+        scene_path: scene_path.to_path_buf(),
+        message: error.to_string(),
+    })
+}
+
+/// Loads the staged cooked payload of a scene into the runtime.
+pub fn load_cooked_scene(
+    runtime: &mut unitas_runtime::Runtime,
+    scene_path: &Path,
+) -> Result<(), PlayerStartupError> {
+    let bytes = read_cooked_scene_bytes(scene_path)?;
+    runtime
+        .load_cooked_scene_bytes(&bytes)
+        .map_err(|error| PlayerStartupError::SceneLoadFailed {
+            scene_path: scene_path.to_path_buf(),
+            message: error.to_string(),
+        })
+}
+
 fn launch_native_scene(
     startup_scene_path: &Path,
     frames: usize,
@@ -415,12 +438,7 @@ fn launch_native_scene(
             message: error.to_string(),
         })?;
 
-    runtime.load_scene(startup_scene_path).map_err(|error| {
-        PlayerStartupError::SceneLoadFailed {
-            scene_path: startup_scene_path.to_path_buf(),
-            message: error.to_string(),
-        }
-    })?;
+    load_cooked_scene(&mut runtime, startup_scene_path)?;
 
     for frame in 0..frames {
         runtime
@@ -520,16 +538,65 @@ fn stage_emitted_content_update(
     }
     write_manifest_file(player_bundle_dir, &dest_content_bundle, &bytes)?;
 
+    // The player's scene is a cooked payload: the updated scene is cooked
+    // through the production cooker and staged under its canonical digest.
+    let index = crate::cooked::GuidIndex::build(player_bundle_dir).map_err(|error| {
+        PlayerStartupError::ManifestLoad {
+            bundle_dir: player_bundle_dir.to_path_buf(),
+            source: BundleError::Io {
+                path: player_bundle_dir.to_path_buf(),
+                message: error.to_string(),
+            },
+        }
+    })?;
+    let scene_name = emitted
+        .source_path
+        .rsplit('/')
+        .next()
+        .and_then(|name| name.strip_suffix(".unity"))
+        .unwrap_or("scene");
+    let (digest, payload) =
+        crate::cooked::cook_scene_bytes(&bytes, &index, scene_name).map_err(|error| {
+            PlayerStartupError::ManifestLoad {
+                bundle_dir: player_bundle_dir.to_path_buf(),
+                source: error,
+            }
+        })?;
+    let staged_path = format!(
+        "{}/scene-{digest:016x}.{}",
+        crate::cooked::COOKED_DIR_NAME,
+        crate::cooked::COOKED_SCENE_EXTENSION
+    );
+    let payload_dest = player_bundle_dir.join(&staged_path);
+    if let Some(parent) = payload_dest.parent() {
+        fs::create_dir_all(parent).map_err(|error| PlayerStartupError::ManifestLoad {
+            bundle_dir: player_bundle_dir.to_path_buf(),
+            source: BundleError::Io {
+                path: parent.to_path_buf(),
+                message: error.to_string(),
+            },
+        })?;
+    }
+    write_manifest_file(player_bundle_dir, &payload_dest, &payload)?;
+    let content_hash = content_hash_hex(&payload);
+    let startup_scene_staged_path = manifest.startup_scene_staged_path.clone();
+    let mut updated_startup_path = None;
+
     for entry in &mut manifest.entries {
         if entry.source_path == emitted.source_path
             || entry.staged_path.ends_with(&emitted.source_path)
         {
-            let staged_scene_dest = player_bundle_dir.join(&entry.staged_path);
-            write_manifest_file(player_bundle_dir, &staged_scene_dest, &bytes)?;
-            entry.content_hash = emitted.content_hash.clone();
-            entry.size_bytes = emitted.size_bytes;
+            if startup_scene_staged_path == entry.staged_path {
+                updated_startup_path = Some(staged_path.clone());
+            }
+            entry.staged_path = staged_path.clone();
+            entry.content_hash = content_hash.clone();
+            entry.size_bytes = payload.len() as u64;
             entry.root_object_count = emitted.root_object_count;
         }
+    }
+    if let Some(path) = updated_startup_path {
+        manifest.startup_scene_staged_path = path;
     }
     Ok(())
 }
@@ -577,12 +644,12 @@ pub fn launch_bundle_windowed(
             message: error.to_string(),
         })?;
 
-    runtime.load_scene(&startup_scene_path).map_err(|error| {
-        PlayerStartupError::SceneLoadFailed {
+    runtime.load_cooked_scene_bytes(&read_cooked_scene_bytes(startup_scene_path)?).map_err(
+        |error| PlayerStartupError::SceneLoadFailed {
             scene_path: startup_scene_path.clone(),
             message: error.to_string(),
-        }
-    })?;
+        },
+    )?;
 
     let mut presenter = GpuFramePresenter::from_new_renderer().map_err(render_failure)?;
     presenter.bind_scene(&runtime);
@@ -866,12 +933,7 @@ pub fn capture_sample_reference_bmp(
         unitas_runtime::Runtime::new().map_err(|error| PlayerStartupError::RuntimeInit {
             message: error.to_string(),
         })?;
-    runtime.load_scene(&startup_scene_path).map_err(|error| {
-        PlayerStartupError::SceneLoadFailed {
-            scene_path: startup_scene_path.clone(),
-            message: error.to_string(),
-        }
-    })?;
+    load_cooked_scene(&mut runtime, &startup_scene_path)?;
     let mut presenter = GpuFramePresenter::from_new_renderer().map_err(render_failure)?;
     presenter.bind_scene(&runtime);
 
@@ -947,12 +1009,7 @@ pub fn run_device_verification(
         unitas_runtime::Runtime::new().map_err(|error| PlayerStartupError::RuntimeInit {
             message: error.to_string(),
         })?;
-    runtime.load_scene(&startup_scene_path).map_err(|error| {
-        PlayerStartupError::SceneLoadFailed {
-            scene_path: startup_scene_path.clone(),
-            message: error.to_string(),
-        }
-    })?;
+    load_cooked_scene(&mut runtime, &startup_scene_path)?;
 
     let mut presenter = GpuFramePresenter::from_new_renderer().map_err(render_failure)?;
     presenter.bind_scene(&runtime);

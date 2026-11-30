@@ -1,29 +1,10 @@
-use std::path::Path;
-
-use unitas_asset::meta::GuidIndex;
-use unitas_asset::scene_terrain::{TerrainBinding, collect_scene_terrains};
-use unitas_asset::unity_yaml;
+use unitas_asset::scene_terrain::TerrainBinding;
 use unitas_core::{EntityId, SceneGraph};
 use unitas_physics::terrain::TerrainData;
 
 use super::Runtime;
 
 impl Runtime {
-    pub fn register_scene_terrains_from_path(
-        &mut self,
-        scene_path: &Path,
-        entity_base: u64,
-        graph: &SceneGraph,
-        diagnostics: &mut Vec<(EntityId, String)>,
-    ) -> Vec<EntityId> {
-        let Ok(stream) = unity_yaml::parse_file(scene_path) else {
-            return Vec::new();
-        };
-        let index = discover_terrain_guid_index(scene_path);
-        let bindings = collect_scene_terrains(&stream, index.as_ref());
-        self.register_scene_terrains(&bindings, entity_base, graph, diagnostics)
-    }
-
     pub fn register_scene_terrains(
         &mut self,
         bindings: &[TerrainBinding],
@@ -81,25 +62,4 @@ impl Runtime {
         }
         terrain_entities
     }
-}
-
-fn discover_terrain_guid_index(scene_path: &Path) -> Option<GuidIndex> {
-    let parent = scene_path.parent()?;
-    let mut index_root = parent.to_path_buf();
-    for ancestor in parent.ancestors() {
-        if ancestor.join("ProjectSettings").is_dir() {
-            let assets = ancestor.join("Assets");
-            index_root = if assets.is_dir() {
-                assets
-            } else {
-                ancestor.to_path_buf()
-            };
-            break;
-        }
-        if ancestor.file_name().and_then(|name| name.to_str()) == Some("Assets") {
-            index_root = ancestor.to_path_buf();
-            break;
-        }
-    }
-    GuidIndex::build(&index_root).ok()
 }

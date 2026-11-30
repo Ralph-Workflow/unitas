@@ -121,10 +121,13 @@ fn three_d_queries_hit_triggers_setting_decides_whether_a_query_hits_a_trigger(
     world.add_body(trigger, static_sphere_body([0.0, 0.0, 0.0], true))?;
 
     assert!(
-        world
-            .overlap_sphere([0.0, 0.0, 0.0], 0.25, LAYER_MASK)
-            .is_empty(),
-        "the default 3D query must not hit a trigger collider"
+        world.queries_hit_triggers(),
+        "a fresh 3D world must include triggers in queries, as Unity does"
+    );
+    assert_eq!(
+        world.overlap_sphere([0.0, 0.0, 0.0], 0.25, LAYER_MASK),
+        vec![trigger],
+        "the default 3D query must hit a trigger collider"
     );
 
     world.set_queries_hit_triggers(true);

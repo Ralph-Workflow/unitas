@@ -1,15 +1,12 @@
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use unitas_animation::curve::PropertyCurve;
 use unitas_animation::{
-    AnimationClip, Animator, AnimatorController, AnimatorCullingMode, AnimatorFrame,
-    AnimatorUpdateMode, SampledBinding, StateMotion,
+    Animator, AnimatorController, AnimatorCullingMode, AnimatorFrame, AnimatorUpdateMode,
+    SampledBinding,
 };
-use unitas_asset::anim_import::import_animator_controller;
 use unitas_asset::cooked_scene::{CookedAnimator, CookedController, CookedSpriteAsset};
-use unitas_asset::meta::GuidIndex;
 use unitas_asset::scene::AnimatorBinding;
 use unitas_core::{EntityId, SceneGraph, Transform};
 
@@ -25,68 +22,6 @@ use crate::animation::AvatarIkGoal;
 use unitas_animation::StateMachineCallbackKind;
 
 impl Runtime {
-    fn bind_scene_animator_controller(
-        &mut self,
-        entity: EntityId,
-        binding: &AnimatorBinding,
-        index: Option<&GuidIndex>,
-        diagnostics: &mut Vec<(EntityId, String)>,
-    ) {
-        let Some(guid) = binding.controller_guid.as_deref() else {
-            return;
-        };
-        let Some(index) = index else {
-            diagnostics.push((entity, unresolved_controller(entity, guid, None::<&str>)));
-            return;
-        };
-        let Some(controller_path) = resolve_guid_path(index, guid) else {
-            diagnostics.push((entity, unresolved_controller(entity, guid, None::<&str>)));
-            return;
-        };
-        let controller = match import_animator_controller(&controller_path, index) {
-            Ok(controller) => controller,
-            Err(error) => {
-                diagnostics.push((entity, unresolved_controller(entity, guid, Some(error))));
-                return;
-            }
-        };
-        register_controller_sprite_assets(&mut self.animation, &controller, index);
-        let handle = self.animation.register_controller(controller);
-        if let Err(error) = self.animation.set_controller(entity, handle) {
-            diagnostics.push((
-                entity,
-                format!(
-                    "Animator on entity {} could not bind its controller: {error}",
-                    entity.as_u64()
-                ),
-            ));
-            return;
-        }
-        if !binding.enabled {
-            let _ = self.animation.disable_animator(entity);
-        }
-    }
-
-    pub(crate) fn register_scene_animators(
-        &mut self,
-        bindings: &[AnimatorBinding],
-        entity_base: u64,
-        graph: &SceneGraph,
-        scene_path: &Path,
-        diagnostics: &mut Vec<(EntityId, String)>,
-    ) -> Vec<EntityId> {
-        let index = project_guid_index(scene_path);
-        self.register_animators(
-            bindings,
-            entity_base,
-            graph,
-            diagnostics,
-            |runtime, entity, binding, out| {
-                runtime.bind_scene_animator_controller(entity, binding, index.as_ref(), out);
-            },
-        )
-    }
-
     /// Register the animators of a cooked scene: the payload carries the
     /// controller bytes, so the runtime decodes them instead of resolving a
     /// controller asset by GUID.
@@ -594,102 +529,6 @@ impl Runtime {
                 );
             }
         }
-    }
-}
-
-fn register_controller_sprite_assets(
-    animation: &mut AnimationWorld,
-    controller: &AnimatorController,
-    index: &GuidIndex,
-) {
-    for state in &controller.states {
-        match &state.motion {
-            StateMotion::None => {}
-            StateMotion::Clip(clip) => register_clip_sprite_assets(animation, clip, index),
-            StateMotion::BlendTree1D { thresholds, .. } => {
-                for (_, clip) in thresholds {
-                    register_clip_sprite_assets(animation, clip, index);
-                }
-            }
-            StateMotion::BlendTree2D { children, .. } => {
-                for (_, clip) in children {
-                    register_clip_sprite_assets(animation, clip, index);
-                }
-            }
-            StateMotion::BlendTreeDirect { children } => {
-                for (_, clip) in children {
-                    register_clip_sprite_assets(animation, clip, index);
-                }
-            }
-        }
-    }
-}
-
-fn register_clip_sprite_assets(
-    animation: &mut AnimationWorld,
-    clip: &AnimationClip,
-    index: &GuidIndex,
-) {
-    for binding in &clip.bindings {
-        if let PropertyCurve::ObjectReference(curve) = &binding.curve {
-            for key in curve.keyframes() {
-                if key.reference.is_null() {
-                    continue;
-                }
-                let guid = key.reference.guid_hex();
-                if let Some(path) = resolve_guid_path(index, &guid) {
-                    animation.register_sprite_asset(&guid, &path);
-                }
-            }
-        }
-    }
-}
-
-fn project_guid_index(scene_path: &Path) -> Option<GuidIndex> {
-    let parent = scene_path.parent()?;
-    let mut index_root = parent.to_path_buf();
-    for ancestor in parent.ancestors() {
-        if ancestor.join("ProjectSettings").is_dir() {
-            let assets = ancestor.join("Assets");
-            index_root = if assets.is_dir() {
-                assets
-            } else {
-                ancestor.to_path_buf()
-            };
-            break;
-        }
-        if ancestor.file_name().and_then(|name| name.to_str()) == Some("Assets") {
-            index_root = ancestor.to_path_buf();
-            break;
-        }
-    }
-    GuidIndex::build(&index_root).ok()
-}
-
-fn resolve_guid_path(index: &GuidIndex, guid: &str) -> Option<PathBuf> {
-    let trimmed = guid.trim();
-    index
-        .get(trimmed)
-        .or_else(|| index.get(&trimmed.to_ascii_lowercase()))
-        .map(Path::to_path_buf)
-}
-
-fn unresolved_controller(
-    entity: EntityId,
-    guid: &str,
-    error: Option<impl std::fmt::Display>,
-) -> String {
-    match error {
-        Some(error) => format!(
-            "Animator on entity {} references controller guid {} that could not be imported: {error}",
-            entity.as_u64(),
-            guid
-        ),
-        None => format!(
-            "Animator on entity {} references controller guid {} that could not be imported",
-            entity.as_u64(),
-            guid
-        ),
     }
 }
 

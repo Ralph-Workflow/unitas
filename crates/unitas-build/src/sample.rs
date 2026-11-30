@@ -409,7 +409,9 @@ mod tests {
         assert!(scene_path.is_file());
 
         let mut runtime = Runtime::new()?;
-        runtime.load_scene(&scene_path)?;
+        let bytes = crate::player::read_cooked_scene_bytes(&scene_path)
+            .map_err(|error| error.to_string())?;
+        runtime.load_cooked_scene_bytes(&bytes)?;
         assert!(runtime.find_entity_by_name("Main Camera").is_some());
         assert!(runtime.find_entity_by_name("Directional Light").is_some());
         assert!(runtime.find_entity_by_name("ArenaFloor").is_some());

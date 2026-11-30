@@ -16,9 +16,7 @@ use unitas_physics::two_d::{
 };
 
 use crate::abi::RuntimeState;
-use crate::error::RuntimeError;
 use crate::physics::PhysicsRuntimeWorld;
-use crate::runtime::Runtime;
 
 fn buffer_offset(base: usize, length: usize, address: usize, size: usize) -> Option<usize> {
     let end = base.checked_add(length)?;
@@ -745,11 +743,4 @@ pub fn attach_scene_physics_2d(
             }
         }
     }
-}
-
-pub fn load_scene_physics_2d_into_world(
-    runtime: &mut Runtime,
-    path: &Path,
-) -> Result<usize, RuntimeError> {
-    runtime.load_scene(path)
 }

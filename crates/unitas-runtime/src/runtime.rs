@@ -2,9 +2,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
-use unitas_asset::cooked_scene::{
-    CookedAnimator, CookedAudio, CookedAudioClip, CookedScene, CookedTilemap,
-};
+use unitas_asset::cooked_scene::{CookedAudio, CookedAudioClip, CookedScene};
 use unitas_asset::dependencies::ImportDiagnostic;
 use unitas_asset::mixer_import::{MixerAsset, parse_mixer};
 use unitas_asset::particle::ParticleSystemBinding;
@@ -13,13 +11,10 @@ use unitas_asset::project_settings::{
     QualitySettings, physics2d_setting_diagnostics, physics3d_setting_diagnostics,
 };
 use unitas_asset::scene::{
-    AnimatorBinding, AssembledScene, AudioSourceComponent, CharacterControllerComponent,
-    ParticleBinding, PhysicsBinding, RenderBinding, SceneError, TrailBinding,
-    assemble_scene_bundle, assemble_scene_file_bundle,
+    AudioSourceComponent, CharacterControllerComponent, ParticleBinding, PhysicsBinding,
+    RenderBinding, ScriptBinding, TrailBinding,
 };
-use unitas_asset::scene_terrain::TerrainBinding;
 use unitas_asset::trail::TrailRendererBinding;
-use unitas_asset::unity_yaml;
 use unitas_asset::urp_pipeline::{
     ImportedRenderPipelineAsset, PipelineAssetKind, UrpPipelineAsset, UrpRenderingMode,
 };
@@ -98,40 +93,6 @@ pub enum LoadSceneMode {
     Single,
     Additive,
 }
-
-/// Where a scene's resolved inputs come from: a source scene file the
-/// runtime reads, or a cooked payload that already carries them.
-enum SceneSource<'a> {
-    File {
-        path: &'a Path,
-    },
-    Cooked {
-        name: &'a str,
-        terrains: &'a [TerrainBinding],
-        animators: &'a [CookedAnimator],
-        audio: &'a [CookedAudio],
-        tilemaps: &'a [CookedTilemap],
-        sprites: &'a BTreeMap<u64, BakedSprite>,
-    },
-}
-
-impl SceneSource<'_> {
-    fn path(&self) -> Option<&Path> {
-        match self {
-            SceneSource::File { path } => Some(path),
-            SceneSource::Cooked { .. } => None,
-        }
-    }
-
-    fn baked_sprites(&self) -> Option<&BTreeMap<u64, BakedSprite>> {
-        match self {
-            SceneSource::File { .. } => None,
-            SceneSource::Cooked { sprites, .. } => Some(sprites),
-        }
-    }
-}
-
-const BYTES_SCENE_PATH: &str = "unitas-web-scene-bytes/scene.unity";
 
 type DestroyChannel = Arc<Mutex<Vec<EntityId>>>;
 
@@ -226,6 +187,36 @@ pub struct LoadedScene {
     pub(crate) rigid_bodies: std::collections::BTreeSet<EntityId>,
     pub(crate) cameras: Vec<EntityId>,
     pub(crate) urp_overlay_cameras: Vec<EntityId>,
+}
+
+/// The records a cooked payload contributes, resolved and validated
+/// before the live scene set changes.
+struct CookedSceneRecords {
+    graph: SceneGraph,
+    script_bindings: Vec<ScriptBinding>,
+    scripts: Vec<ScriptInstance>,
+    physics: Vec<PhysicsBinding>,
+    bodies: Vec<(EntityId, BodySpec)>,
+    collider_diagnostics: Vec<(EntityId, String)>,
+}
+
+impl CookedSceneRecords {
+    fn from_cooked(cooked: &CookedScene) -> Result<Self, RuntimeError> {
+        let graph = crate::runtime_cooked::graph_from_cooked(cooked)?;
+        let script_bindings = crate::runtime_cooked::scripts_from_cooked(&cooked.scripts);
+        let scripts = build_script_instances(&script_bindings)?;
+        let physics = crate::runtime_cooked::physics_from_cooked(&cooked.bodies);
+        let (bodies, collider_diagnostics) = body_descs(&graph, &physics);
+        validate_bodies(&bodies)?;
+        Ok(Self {
+            graph,
+            script_bindings,
+            scripts,
+            physics,
+            bodies,
+            collider_diagnostics,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -605,54 +596,27 @@ impl Runtime {
         self.animation.last_job_workers()
     }
 
-    pub fn load_scene(&mut self, path: &Path) -> Result<usize, RuntimeError> {
-        self.load_scene_with_hook(path, LoadSceneMode::Single, |_, f| f())?;
-        Ok(self.scenes.last().map_or(0, |scene| scene.scripts.len()))
-    }
-
-    pub fn load_scene_with_mode(
-        &mut self,
-        path: &Path,
-        mode: LoadSceneMode,
-    ) -> Result<usize, RuntimeError> {
-        self.load_scene_with_hook(path, mode, |_, f| f())
-    }
-
-    pub fn load_scene_with_hook<H>(
-        &mut self,
-        path: &Path,
-        mode: LoadSceneMode,
-        mut hook: H,
-    ) -> Result<usize, RuntimeError>
-    where
-        H: FnMut(&mut Self, &mut dyn FnMut()),
-    {
-        let assembled = assemble_scene_file_bundle(path)?;
-        let settings = discover_project_settings(path);
-        let scripts = build_script_instances(&assembled.scripts)?;
-        let (descs, collider_diagnostics) = body_descs(&assembled.graph, &assembled.physics);
-        validate_bodies(&descs)?;
-        self.prepare_scene_load(mode, &settings, &mut hook);
-        let entity_base = self.next_entity_base();
-        let source = SceneSource::File { path };
-        let loaded = self.build_loaded_scene(
-            &source,
-            entity_base,
-            assembled,
-            scripts,
-            &descs,
-            collider_diagnostics,
-        )?;
-        self.finish_scene_load(loaded)
-    }
-
     /// Load a scene from a cooked payload: the decoder validates the
-    /// artifact, the adapter maps it onto the source loader's inputs, and
-    /// the world materializes through the same path a source scene takes.
+    /// artifact before the live scene set changes, and the runtime
+    /// materializes the cooked records into the scene graph and into the
+    /// subsystem registrations.
     pub fn load_cooked_scene_bytes(&mut self, bytes: &[u8]) -> Result<usize, RuntimeError> {
         self.load_cooked_scene_bytes_with_hook(bytes, LoadSceneMode::Single, |_, f| f())
     }
 
+    /// Load a cooked payload in the given mode: `Single` replaces the
+    /// loaded scene set, `Additive` keeps it and adds the payload.
+    pub fn load_cooked_scene_bytes_with_mode(
+        &mut self,
+        bytes: &[u8],
+        mode: LoadSceneMode,
+    ) -> Result<usize, RuntimeError> {
+        self.load_cooked_scene_bytes_with_hook(bytes, mode, |_, f| f())
+    }
+
+    /// Load a cooked payload, running `hook` around the scene-set change.
+    /// The payload is decoded and validated first, so a corrupt artifact
+    /// leaves the loaded scene set untouched.
     pub fn load_cooked_scene_bytes_with_hook<H>(
         &mut self,
         bytes: &[u8],
@@ -664,130 +628,97 @@ impl Runtime {
     {
         let cooked = CookedScene::decode(bytes)
             .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
-        let assembled = crate::runtime_cooked::assembled_scene_from_cooked(&cooked)?;
         let settings = cooked_project_settings(&cooked.project_settings);
-        let scripts = build_script_instances(&assembled.scripts)?;
-        let (descs, collider_diagnostics) = body_descs(&assembled.graph, &assembled.physics);
-        validate_bodies(&descs)?;
+        let records = CookedSceneRecords::from_cooked(&cooked)?;
         self.prepare_scene_load(mode, &settings, &mut hook);
         let entity_base = self.next_entity_base();
-        let terrains = crate::runtime_cooked::terrain_bindings_from_cooked(&cooked);
-        let sprites = crate::runtime_cooked::baked_sprites_from_cooked(&cooked);
-        let source = SceneSource::Cooked {
-            name: &cooked.scene_name,
-            terrains: &terrains,
-            animators: &cooked.animators,
-            audio: &cooked.audio,
-            tilemaps: &cooked.tilemaps,
-            sprites: &sprites,
-        };
-        let loaded = self.build_loaded_scene(
-            &source,
-            entity_base,
-            assembled,
-            scripts,
-            &descs,
-            collider_diagnostics,
-        )?;
+        let loaded = self.materialize_cooked_scene(&cooked, records, entity_base)?;
         self.finish_scene_load(loaded)
     }
 
-    pub fn load_scene_bytes_with_hook<H>(
+    /// Materialize the cooked records into the scene graph and into the
+    /// subsystem registrations.
+    fn materialize_cooked_scene(
         &mut self,
-        bytes: &[u8],
-        mode: LoadSceneMode,
-        mut hook: H,
-    ) -> Result<usize, RuntimeError>
-    where
-        H: FnMut(&mut Self, &mut dyn FnMut()),
-    {
-        let text = std::str::from_utf8(bytes).map_err(|_| RuntimeError::InvalidUtf8)?;
-        let stream = unity_yaml::parse(text)
-            .map_err(|error| RuntimeError::Scene(SceneError::Yaml { error }))?;
-        let assembled = assemble_scene_bundle(&stream)?;
-        let settings = empty_discovered_project();
-        let scripts = build_script_instances(&assembled.scripts)?;
-        let (descs, collider_diagnostics) = body_descs(&assembled.graph, &assembled.physics);
-        validate_bodies(&descs)?;
-        self.prepare_scene_load(mode, &settings, &mut hook);
-        let entity_base = self.next_entity_base();
-        let source = SceneSource::File {
-            path: Path::new(BYTES_SCENE_PATH),
-        };
-        let loaded = self.build_loaded_scene(
-            &source,
-            entity_base,
-            assembled,
-            scripts,
-            &descs,
-            collider_diagnostics,
-        )?;
-        self.finish_scene_load(loaded)
-    }
-
-    fn build_loaded_scene(
-        &mut self,
-        source: &SceneSource<'_>,
+        cooked: &CookedScene,
+        records: CookedSceneRecords,
         entity_base: u64,
-        assembled: AssembledScene,
-        scripts: Vec<ScriptInstance>,
-        descs: &[(EntityId, BodySpec)],
-        collider_diagnostics: Vec<(EntityId, String)>,
     ) -> Result<LoadedScene, RuntimeError> {
-        let mut graph = assembled.graph;
+        let CookedSceneRecords {
+            graph,
+            script_bindings,
+            scripts,
+            physics,
+            bodies: descs,
+            collider_diagnostics,
+        } = records;
+        let mut graph = graph;
         graph.shift_entity_ids(entity_base);
-        let mut ui = assembled.ui;
+        let mut ui = crate::runtime_cooked::ui_from_cooked(cooked);
         ui.shift_entity_ids(entity_base);
         let ui = UiComponents::new(ui);
         let scripts = shift_scene_scripts(scripts, entity_base);
-        let (bodies, body_offsets, body_colliders) = shift_scene_bodies(descs, entity_base);
-        let character_controllers =
-            self.register_scene_character_controllers(&assembled.physics, entity_base);
+        let (bodies, body_offsets, body_colliders) = shift_scene_bodies(&descs, entity_base);
+        let character_controllers = self.register_scene_character_controllers(&physics, entity_base);
+        let render = crate::runtime_cooked::render_from_cooked(cooked);
+        let sprites = crate::runtime_cooked::baked_sprites_from_cooked(cooked);
         let mut diagnostics = self.collect_initial_scene_diagnostics(
-            &assembled.physics,
+            &physics,
             collider_diagnostics,
-            &assembled.render,
+            &render,
             entity_base,
             &graph,
-            source,
+            &sprites,
         );
         let audio_sources = self.register_scene_audio_sources(
-            assembled.audio_bindings,
+            crate::runtime_cooked::audio_from_cooked(&cooked.audio),
             entity_base,
             &graph,
             &mut diagnostics,
         );
-        self.register_cooked_audio_clips(source, entity_base);
-        let rigidbodies = collect_scene_rigidbodies(&assembled.physics, entity_base);
-        self.register_scene_bodies(&bodies, descs, &rigidbodies)?;
-        self.register_scene_navigation(&assembled.navigation, entity_base, &graph);
-        self.register_scene_terrains_from_source(source, entity_base, &graph, &mut diagnostics);
+        self.register_cooked_audio_clips(&cooked.audio, entity_base);
+        let rigidbodies = collect_scene_rigidbodies(&physics, entity_base);
+        self.register_scene_bodies(&bodies, &descs, &rigidbodies)?;
+        self.register_scene_navigation(
+            &crate::runtime_cooked::navigation_from_cooked(cooked),
+            entity_base,
+            &graph,
+        );
+        let terrains = crate::runtime_cooked::terrain_bindings_from_cooked(cooked);
+        self.register_scene_terrains(&terrains, entity_base, &graph, &mut diagnostics);
         attach_scene_physics_2d(
             &mut self.physics,
             &graph,
-            &assembled.physics_2d,
+            &crate::runtime_cooked::physics_2d_from_cooked(
+                &cooked.colliders_2d,
+                &cooked.effectors_2d,
+            ),
             entity_base,
         );
-        let particles = self.register_scene_particles(&assembled.particles, entity_base);
-        let trails = self.register_scene_trails(&assembled.trails, entity_base);
-        let animators = self.register_scene_animators_from_source(
-            source,
-            &assembled.animators,
+        let particles = self.register_scene_particles(
+            &crate::runtime_cooked::particles_from_cooked(&cooked.particles),
+            entity_base,
+        );
+        let trails = self.register_scene_trails(
+            &crate::runtime_cooked::trails_from_cooked(&cooked.trails),
+            entity_base,
+        );
+        let animators = self.register_cooked_scene_animators(
+            &crate::runtime_cooked::animators_from_cooked(&cooked.animators),
+            &cooked.animators,
             entity_base,
             &graph,
             &mut diagnostics,
         );
-        diagnostics.extend(self.register_cooked_tilemaps(source, entity_base));
+        diagnostics.extend(self.populate_cooked_tilemaps(&cooked.tilemaps, entity_base));
         let entity_count = graph.len() as u64;
         let rigid_bodies = rigidbodies.keys().copied().collect();
-        let cameras = assembled
-            .render
+        let cameras = render
             .cameras
             .iter()
             .map(|camera| EntityId::new(entity_base + camera.entity.as_u64()))
             .collect();
-        let urp_overlay_cameras = assembled
-            .scripts
+        let urp_overlay_cameras = script_bindings
             .iter()
             .filter(|binding| {
                 binding.guid.trim() == URP_ADDITIONAL_CAMERA_DATA_SCRIPT_GUID
@@ -798,10 +729,7 @@ impl Runtime {
             })
             .map(|binding| EntityId::new(entity_base + binding.entity.as_u64()))
             .collect();
-        let name = match source {
-            SceneSource::File { path } => scene_name_from_path(path),
-            SceneSource::Cooked { name, .. } => (*name).to_string(),
-        };
+        let name = cooked.scene_name.clone();
         let change_readers = SceneChangeReaders::register(&mut graph);
         Ok(LoadedScene {
             name,
@@ -839,53 +767,11 @@ impl Runtime {
         character_controllers
     }
 
-    fn register_scene_terrains_from_source(
-        &mut self,
-        source: &SceneSource<'_>,
-        entity_base: u64,
-        graph: &SceneGraph,
-        diagnostics: &mut Vec<(EntityId, String)>,
-    ) {
-        match source {
-            SceneSource::File { path } => {
-                self.register_scene_terrains_from_path(path, entity_base, graph, diagnostics);
-            }
-            SceneSource::Cooked { terrains, .. } => {
-                self.register_scene_terrains(terrains, entity_base, graph, diagnostics);
-            }
-        }
-    }
-
-    fn register_scene_animators_from_source(
-        &mut self,
-        source: &SceneSource<'_>,
-        bindings: &[AnimatorBinding],
-        entity_base: u64,
-        graph: &SceneGraph,
-        diagnostics: &mut Vec<(EntityId, String)>,
-    ) -> Vec<EntityId> {
-        match source {
-            SceneSource::File { path } => {
-                self.register_scene_animators(bindings, entity_base, graph, path, diagnostics)
-            }
-            SceneSource::Cooked { animators, .. } => self.register_cooked_scene_animators(
-                bindings,
-                animators,
-                entity_base,
-                graph,
-                diagnostics,
-            ),
-        }
-    }
-
     /// Hand every baked audio clip to the audio world, so a cooked scene
     /// plays the samples the payload carries instead of resolving a source
     /// audio file.
-    fn register_cooked_audio_clips(&mut self, source: &SceneSource<'_>, entity_base: u64) {
-        let SceneSource::Cooked { audio, .. } = source else {
-            return;
-        };
-        for source in *audio {
+    fn register_cooked_audio_clips(&mut self, audio: &[CookedAudio], entity_base: u64) {
+        for source in audio {
             let CookedAudioClip::Baked {
                 channels,
                 sample_rate,
@@ -915,7 +801,7 @@ impl Runtime {
         render: &RenderBinding,
         entity_base: u64,
         graph: &SceneGraph,
-        source: &SceneSource<'_>,
+        baked_sprites: &BTreeMap<u64, BakedSprite>,
     ) -> Vec<(EntityId, String)> {
         let mut diagnostics = collect_material_diagnostics(physics, entity_base);
         diagnostics.extend(
@@ -927,24 +813,10 @@ impl Runtime {
             render,
             entity_base,
             graph,
-            source.path(),
-            source.baked_sprites(),
+            None,
+            Some(baked_sprites),
         ));
         diagnostics
-    }
-
-    /// Register the tilemaps a cooked payload carries.
-    fn register_cooked_tilemaps(
-        &mut self,
-        source: &SceneSource<'_>,
-        entity_base: u64,
-    ) -> Vec<(EntityId, String)> {
-        match source {
-            SceneSource::File { .. } => Vec::new(),
-            SceneSource::Cooked { tilemaps, .. } => {
-                self.populate_cooked_tilemaps(tilemaps, entity_base)
-            }
-        }
     }
 
     fn finish_scene_load(&mut self, scene: LoadedScene) -> Result<usize, RuntimeError> {

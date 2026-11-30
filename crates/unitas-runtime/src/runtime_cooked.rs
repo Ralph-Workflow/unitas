@@ -1,9 +1,9 @@
 //! Adapter from a cooked scene artifact to the runtime's scene inputs.
 //!
-//! The cooked payload carries every resolved binding the source loader
-//! assembles at runtime; this module maps it back onto `AssembledScene` and
-//! hands the result to the same world-materialization path, so a cooked
-//! scene and its source scene produce the same world.
+//! The cooked payload carries every resolved binding the runtime
+//! materializes; this module turns those records into the graph and the
+//! bindings the subsystem registrations consume, with no source file, GUID
+//! lookup, or project discovery at run time.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -22,7 +22,7 @@ use unitas_asset::scene::scene_physics::{
     WheelFrictionComponent,
 };
 use unitas_asset::scene::{
-    AnimatorBinding, AssembledScene, AudioBinding, AudioFilterKind, AudioSourceComponent,
+    AnimatorBinding, AudioBinding, AudioFilterKind, AudioSourceComponent,
     BounceCombine, BoxColliderComponent, CanvasComponent, CanvasMatchMode, CanvasRenderMode,
     CanvasScaleMode, CanvasScalerComponent, CapsuleColliderComponent, CharacterControllerComponent,
     CollectObjects, ColliderComponent, ContentSizeFitMode, FrictionCombine, LayoutGroupAxis,
@@ -51,37 +51,6 @@ pub struct BakedSprite {
 
 fn entity(id: u64) -> EntityId {
     EntityId::new(id)
-}
-
-/// Build the source-format scene the runtime's loader consumes from the
-/// decoded cooked payload. The mapping is total: every cooked field group
-/// lands in the binding the source loader materializes.
-pub fn assembled_scene_from_cooked(scene: &CookedScene) -> Result<AssembledScene, RuntimeError> {
-    let graph = graph_from_cooked(scene)?;
-    let scripts = scripts_from_cooked(&scene.scripts);
-    let physics = physics_from_cooked(&scene.bodies);
-    let physics_2d = physics_2d_from_cooked(&scene.colliders_2d, &scene.effectors_2d);
-    let audio_bindings = audio_from_cooked(&scene.audio);
-    let render = render_from_cooked(scene);
-    let particles = particles_from_cooked(&scene.particles);
-    let trails = trails_from_cooked(&scene.trails);
-    let animators = animators_from_cooked(&scene.animators);
-    let navigation = navigation_from_cooked(scene);
-    let ui = ui_from_cooked(scene);
-    Ok(AssembledScene {
-        graph,
-        scripts,
-        physics,
-        physics_2d,
-        audio_bindings,
-        render,
-        particles,
-        trails,
-        animators,
-        navigation,
-        ui,
-        diagnostics: Vec::new(),
-    })
 }
 
 /// The terrain bindings the payload baked, in the shape the runtime's
@@ -140,7 +109,7 @@ pub fn image_from_blob(blob: &CookedTextureBlob) -> Option<Image> {
     }))
 }
 
-fn graph_from_cooked(scene: &CookedScene) -> Result<SceneGraph, RuntimeError> {
+pub(crate) fn graph_from_cooked(scene: &CookedScene) -> Result<SceneGraph, RuntimeError> {
     let mut graph = SceneGraph::new();
     for node in &scene.nodes {
         if graph
@@ -175,7 +144,7 @@ fn graph_from_cooked(scene: &CookedScene) -> Result<SceneGraph, RuntimeError> {
     Ok(graph)
 }
 
-fn scripts_from_cooked(scripts: &[CookedScript]) -> Vec<ScriptBinding> {
+pub(crate) fn scripts_from_cooked(scripts: &[CookedScript]) -> Vec<ScriptBinding> {
     scripts
         .iter()
         .map(|script| ScriptBinding {
@@ -214,7 +183,7 @@ fn bounce_combine_from_code(code: u8) -> BounceCombine {
     }
 }
 
-fn physics_from_cooked(
+pub(crate) fn physics_from_cooked(
     bodies: &[unitas_asset::cooked_scene::CookedPhysicsBody],
 ) -> Vec<PhysicsBinding> {
     bodies
@@ -303,7 +272,7 @@ fn wheel_friction(friction: &CookedWheelFriction) -> WheelFrictionComponent {
     }
 }
 
-fn physics_2d_from_cooked(
+pub(crate) fn physics_2d_from_cooked(
     colliders: &[CookedCollider2D],
     effectors: &[CookedEffector2D],
 ) -> AssembledScenePhysics {
@@ -448,7 +417,7 @@ fn effector_kind_2d(kind: &CookedEffectorKind2D) -> SceneEffectorKind2D {
     }
 }
 
-fn audio_from_cooked(audio: &[CookedAudio]) -> Vec<AudioBinding> {
+pub(crate) fn audio_from_cooked(audio: &[CookedAudio]) -> Vec<AudioBinding> {
     audio
         .iter()
         .map(|source| {
@@ -500,7 +469,7 @@ fn audio_filter_kind_from_code(code: u8) -> AudioFilterKind {
     }
 }
 
-fn render_from_cooked(scene: &CookedScene) -> RenderBinding {
+pub(crate) fn render_from_cooked(scene: &CookedScene) -> RenderBinding {
     let cameras = scene
         .cameras
         .iter()
@@ -599,7 +568,7 @@ fn renderer_component(renderer: &CookedMeshRenderer) -> MeshRendererComponent {
     }
 }
 
-fn particles_from_cooked(particles: &[CookedParticle]) -> Vec<ParticleBinding> {
+pub(crate) fn particles_from_cooked(particles: &[CookedParticle]) -> Vec<ParticleBinding> {
     particles
         .iter()
         .map(|particle| ParticleBinding {
@@ -628,7 +597,7 @@ fn particles_from_cooked(particles: &[CookedParticle]) -> Vec<ParticleBinding> {
         .collect()
 }
 
-fn trails_from_cooked(trails: &[CookedTrail]) -> Vec<TrailBinding> {
+pub(crate) fn trails_from_cooked(trails: &[CookedTrail]) -> Vec<TrailBinding> {
     trails
         .iter()
         .map(|trail| TrailBinding {
@@ -646,7 +615,7 @@ fn trails_from_cooked(trails: &[CookedTrail]) -> Vec<TrailBinding> {
         .collect()
 }
 
-fn animators_from_cooked(
+pub(crate) fn animators_from_cooked(
     animators: &[unitas_asset::cooked_scene::CookedAnimator],
 ) -> Vec<AnimatorBinding> {
     animators
@@ -662,7 +631,7 @@ fn animators_from_cooked(
         .collect()
 }
 
-fn navigation_from_cooked(scene: &CookedScene) -> NavigationBinding {
+pub(crate) fn navigation_from_cooked(scene: &CookedScene) -> NavigationBinding {
     NavigationBinding {
         agents: scene
             .nav_agents
@@ -745,7 +714,7 @@ fn navigation_from_cooked(scene: &CookedScene) -> NavigationBinding {
     }
 }
 
-fn ui_from_cooked(scene: &CookedScene) -> UiBinding {
+pub(crate) fn ui_from_cooked(scene: &CookedScene) -> UiBinding {
     UiBinding {
         canvases: scene
             .canvases

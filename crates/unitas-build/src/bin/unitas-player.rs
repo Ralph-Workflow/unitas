@@ -746,8 +746,10 @@ fn capture_bundle_frame(bundle_dir: &Path, width: u32, height: u32) -> Result<Im
     let (_manifest, startup_scene_path) =
         load_and_validate_bundle_manifest(bundle_dir).map_err(|error| error.to_string())?;
     let mut runtime = Runtime::new().map_err(|error| error.to_string())?;
+    let bytes = unitas_build::player::read_cooked_scene_bytes(&startup_scene_path)
+        .map_err(|error| error.to_string())?;
     runtime
-        .load_scene(&startup_scene_path)
+        .load_cooked_scene_bytes(&bytes)
         .map_err(|error| error.to_string())?;
     let mut presenter =
         GpuFramePresenter::from_new_renderer().map_err(|error| error.to_string())?;

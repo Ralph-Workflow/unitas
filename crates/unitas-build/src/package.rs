@@ -353,25 +353,10 @@ fn reset_package_dir(dir: &Path) -> Result<(), PackageError> {
     Ok(())
 }
 
-/// The cooked scene manifest keys entries by the scene's project-relative
-/// source path; the bundle manifest entry for the startup scene carries that
-/// same source path, so look it up by the staged path recorded at build time.
-fn startup_scene_source_path(manifest: &BundleManifest) -> String {
-    manifest
-        .entries
-        .iter()
-        .find(|entry| entry.staged_path == manifest.startup_scene_staged_path)
-        .map_or_else(
-            || manifest.startup_scene_staged_path.clone(),
-            |entry| entry.source_path.clone(),
-        )
-}
-
 /// The web package's startup URL: the staged cooked payload of the bundle's
-/// startup scene, resolved through the cooked scene manifest the bundle
-/// staged. A missing manifest, an uncooked startup scene, or a payload that
-/// is not on disk fails the package; the web player never falls back to a
-/// raw `.unity` source scene.
+/// startup scene, the same path the desktop player loads. A bundle that
+/// declares no startup scene, or one whose payload is not on disk, fails the
+/// package; the web player never falls back to a raw `.unity` source scene.
 fn web_scene_url(manifest: &BundleManifest, staged_dir: &Path) -> Result<String, PackageError> {
     if manifest.startup_scene_staged_path.is_empty() {
         return Err(PackageError::BuildFailed {
@@ -381,30 +366,7 @@ fn web_scene_url(manifest: &BundleManifest, staged_dir: &Path) -> Result<String,
             ),
         });
     }
-    let cooked_dir = staged_dir.join(COOKED_DIR_NAME);
-    let cooked_manifest = CookedSceneManifest::load_from_dir(&cooked_dir).ok_or_else(|| {
-        PackageError::BuildFailed {
-            path: cooked_dir.clone(),
-            message: format!(
-                "the startup scene '{}' has no cooked scene manifest at '{}'; the web player \
-                 loads cooked payloads only, so re-stage the bundle before packaging",
-                manifest.startup_scene_staged_path,
-                cooked_dir.display()
-            ),
-        }
-    })?;
-    let entry = cooked_manifest
-        .get_by_scene_path(&startup_scene_source_path(manifest))
-        .ok_or_else(|| PackageError::BuildFailed {
-            path: cooked_dir.clone(),
-            message: format!(
-                "the startup scene '{}' has no cooked payload in '{}'; the web player \
-                 loads cooked payloads only, so re-stage the bundle before packaging",
-                manifest.startup_scene_staged_path,
-                cooked_dir.display()
-            ),
-        })?;
-    let payload_path = cooked_dir.join(&entry.payload_path);
+    let payload_path = staged_dir.join(&manifest.startup_scene_staged_path);
     if !payload_path.is_file() {
         return Err(PackageError::BuildFailed {
             path: payload_path.clone(),
@@ -417,8 +379,8 @@ fn web_scene_url(manifest: &BundleManifest, staged_dir: &Path) -> Result<String,
     }
     let data_dir = format!("{}{}", bundle_name(&manifest.product_name), DATA_DIR_SUFFIX);
     Ok(format!(
-        "{data_dir}/{COOKED_DIR_NAME}/{}",
-        entry.payload_path
+        "{data_dir}/{}",
+        manifest.startup_scene_staged_path
     ))
 }
 

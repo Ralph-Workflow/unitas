@@ -308,6 +308,45 @@ fn stage_cooked_scene(
     })
 }
 
+/// Cooks raw Unity scene bytes through the production cooker into the
+/// payload bytes the runtime loads, filed under the payload's canonical
+/// digest. The cooker needs a file to read, so the bytes are written to a
+/// scratch scene file first.
+pub fn cook_scene_bytes(
+    bytes: &[u8],
+    index: &GuidIndex,
+    scene_name: &str,
+) -> Result<(u64, Vec<u8>), BundleError> {
+    let scratch_dir = std::env::temp_dir().join(format!(
+        "unitas_cook_scene_bytes_{}_{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    fs::create_dir_all(&scratch_dir).map_err(|error| BundleError::Io {
+        path: scratch_dir.clone(),
+        message: error.to_string(),
+    })?;
+    let scratch_path = scratch_dir.join(format!("{scene_name}.unity"));
+    fs::write(&scratch_path, bytes).map_err(|error| BundleError::Io {
+        path: scratch_path.clone(),
+        message: error.to_string(),
+    })?;
+    let mut scene = cook_scene_file(&scratch_path, Some(index)).map_err(|error| {
+        BundleError::SceneAssembly {
+            path: scratch_path.clone(),
+            message: error.to_string(),
+        }
+    })?;
+    let digest = scene_digest(&scene);
+    scene.digest = digest;
+    let payload = scene.encode().map_err(|error| BundleError::SceneAssembly {
+        path: scratch_path.clone(),
+        message: error.to_string(),
+    })?;
+    let _ = fs::remove_dir_all(&scratch_dir);
+    Ok((digest, payload))
+}
+
 fn relative_scene_path(project_root: &Path, scene_path: &Path) -> String {
     scene_path
         .strip_prefix(project_root)
@@ -449,6 +488,14 @@ fn map_cache_error(error: ImportCacheError) -> BundleError {
     }
 }
 
+/// A Unity source scene: the desktop and web packages load the cooked
+/// payload, so the raw `.unity` file never ships.
+fn is_unity_scene_source_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("unity"))
+}
+
 fn copy_non_texture_directory(source: &Path, destination: &Path) -> Result<(), BundleError> {
     let entries = fs::read_dir(source).map_err(|error| BundleError::Io {
         path: source.to_path_buf(),
@@ -471,6 +518,7 @@ fn copy_non_texture_directory(source: &Path, destination: &Path) -> Result<(), B
             || is_audio_source_path(&path)
             || is_mesh_source_path(&path)
             || is_video_source_path(&path)
+            || is_unity_scene_source_path(&path)
         {
             if target.is_file() {
                 let _ = fs::remove_file(&target);

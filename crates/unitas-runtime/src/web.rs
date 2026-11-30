@@ -58,7 +58,10 @@ impl WebRuntime {
             scene_buffer,
             ..
         } = self;
-        runtime.load_scene_bytes_with_hook(
+        // The staged buffer holds a cooked artifact: the decoder rejects
+        // anything that is not one, so a Unity scene never reaches the
+        // world.
+        runtime.load_cooked_scene_bytes_with_hook(
             scene_buffer.as_slice(),
             LoadSceneMode::Single,
             |_, f| f(),

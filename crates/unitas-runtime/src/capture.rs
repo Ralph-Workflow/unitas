@@ -118,6 +118,16 @@ mod tests {
     use unitas_core::EntityId;
     use unitas_render::mesh::cube;
 
+    fn load_cooked_fixture(
+        runtime: &mut Runtime,
+        path: &Path,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let cooked = unitas_asset::cooked_scene::cook_scene_file(path, None)?;
+        let bytes = cooked.encode()?;
+        runtime.load_cooked_scene_bytes(&bytes)?;
+        Ok(())
+    }
+
     fn fixture_scene() -> PathBuf {
         // Anchored to the crate dir so the binary runs from any cwd.
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/scene_with_script.unity")
@@ -164,7 +174,7 @@ mod tests {
             None => return Ok(()),
         };
         let mut runtime = Runtime::new()?;
-        runtime.load_scene(&fixture_scene())?;
+        load_cooked_fixture(&mut runtime, &fixture_scene())?;
         let entity = runtime
             .find_entity_by_name("ScriptedObject")
             .ok_or("scene entity ScriptedObject was not loaded")?;
@@ -222,7 +232,7 @@ mod tests {
             None => return Ok(()),
         };
         let mut runtime = Runtime::new()?;
-        runtime.load_scene(&fixture_scene())?;
+        load_cooked_fixture(&mut runtime, &fixture_scene())?;
         let entity = runtime
             .find_entity_by_name("ScriptedObject")
             .ok_or("scene entity ScriptedObject was not loaded")?;
@@ -257,7 +267,7 @@ mod tests {
             None => return Ok(()),
         };
         let mut runtime = Runtime::new()?;
-        runtime.load_scene(&fixture_scene())?;
+        load_cooked_fixture(&mut runtime, &fixture_scene())?;
         let entity = runtime
             .find_entity_by_name("ScriptedObject")
             .ok_or("scene entity ScriptedObject was not loaded")?;
@@ -315,7 +325,7 @@ mod tests {
             return Ok(());
         };
         let mut runtime = Runtime::new()?;
-        runtime.load_scene(&scene_path)?;
+        load_cooked_fixture(&mut runtime, &scene_path)?;
         let _ = std::fs::remove_dir_all(&dir);
         let entity = runtime
             .find_entity_by_name("BadgeImage")

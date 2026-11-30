@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::config::{BuildConfiguration, BuildMode, BuildValidationError};
+use crate::cooked::COOKED_DIR_NAME;
 use crate::licensing;
 use crate::package::{self, PackagedApp};
 use crate::player::ScriptHost;
@@ -424,10 +425,6 @@ impl std::error::Error for BundleError {}
 struct VerifiedSceneInput {
     index: usize,
     source_path: String,
-    staged_path: String,
-    bytes: Vec<u8>,
-    content_hash: String,
-    size_bytes: u64,
     root_object_count: usize,
 }
 
@@ -455,9 +452,18 @@ pub fn stage_bundle_for_host(
         .map_err(BundleError::Validation)?;
 
     let verified_scenes = collect_verified_scenes(config)?;
-    let mut staged = write_verified_scenes(verified_scenes, output_dir)?;
+    let mut staged = StagedSceneBundle {
+        startup_scene_staged_path: String::new(),
+        total_content_bytes: 0,
+        entries: Vec::new(),
+    };
     let mut diagnostics: Vec<String> = Vec::new();
     let script_host = stage_project_payload(config, output_dir, &mut staged, &mut diagnostics)?;
+    // Every bundle stages the cooked form of its scenes: the desktop
+    // player, the web player and the control session all load the cooked
+    // payload, never the Unity source.
+    let cooked_manifest = crate::cooked::stage_bundle_cooked_scenes(&config.scenes, output_dir)?;
+    write_cooked_scenes(&verified_scenes, &cooked_manifest, output_dir, &mut staged)?;
     sort_manifest_entries(&mut staged.entries);
 
     let include_diagnostics = config.include_diagnostics();
@@ -498,26 +504,15 @@ fn verify_scene_input(index: usize, scene_path: &Path) -> Result<VerifiedSceneIn
             message: error.to_string(),
         }
     })?;
-    let bytes = fs::read(scene_path).map_err(|error| BundleError::Io {
-        path: scene_path.to_path_buf(),
-        message: error.to_string(),
-    })?;
-    let content_hash = content_hash_hex(&bytes);
-    let size_bytes = bytes.len() as u64;
     let root_object_count = scene_graph.roots().len();
     let file_name = scene_path
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("scene.unity");
-    let staged_path = format!("Assets/scene_{index:03}_{file_name}");
     let source_path = normalize_scene_source_path(scene_path, file_name);
     Ok(VerifiedSceneInput {
         index,
         source_path,
-        staged_path,
-        bytes,
-        content_hash,
-        size_bytes,
         root_object_count,
     })
 }
@@ -532,52 +527,51 @@ fn collect_verified_scenes(
     Ok(verified_scenes)
 }
 
-fn write_verified_scenes(
-    verified_scenes: Vec<VerifiedSceneInput>,
+/// Stages the bundle's scenes as the cooked payloads the runtime loads and
+/// records them in the manifest. The manifest keys every scene by the same
+/// project-relative source path the cooked scene manifest uses, and names
+/// the staged payload the desktop player and the web package both read.
+fn write_cooked_scenes(
+    verified_scenes: &[VerifiedSceneInput],
+    cooked_manifest: &crate::cooked::CookedSceneManifest,
     output_dir: &Path,
-) -> Result<StagedSceneBundle, BundleError> {
-    let assets_dir = output_dir.join("Assets");
-    fs::create_dir_all(&assets_dir).map_err(|error| BundleError::Io {
-        path: assets_dir.clone(),
-        message: error.to_string(),
-    })?;
-
-    let mut startup_scene_staged_path = String::new();
-    let mut total_content_bytes = 0u64;
+    staged: &mut StagedSceneBundle,
+) -> Result<(), BundleError> {
     let mut entries = Vec::with_capacity(verified_scenes.len());
 
     for verified in verified_scenes {
-        let dest_path = output_dir.join(&verified.staged_path);
-        if let Some(parent) = dest_path.parent() {
-            fs::create_dir_all(parent).map_err(|error| BundleError::Io {
-                path: parent.to_path_buf(),
-                message: error.to_string(),
+        let cooked = cooked_manifest
+            .get_by_scene_path(&verified.source_path)
+            .or_else(|| cooked_manifest.entries.get(verified.index))
+            .ok_or_else(|| BundleError::SceneAssembly {
+                path: PathBuf::from(&verified.source_path),
+                message: String::from("the scene has no cooked payload in the bundle"),
             })?;
-        }
-        fs::write(&dest_path, &verified.bytes).map_err(|error| BundleError::Io {
-            path: dest_path,
+        let staged_path = format!("{COOKED_DIR_NAME}/{}", cooked.payload_path);
+        let payload_path = output_dir.join(&staged_path);
+        let bytes = fs::read(&payload_path).map_err(|error| BundleError::Io {
+            path: payload_path.clone(),
             message: error.to_string(),
         })?;
 
         if verified.index == 0 {
-            startup_scene_staged_path.clone_from(&verified.staged_path);
+            staged.startup_scene_staged_path.clone_from(&staged_path);
         }
-        total_content_bytes = total_content_bytes.saturating_add(verified.size_bytes);
+        staged.total_content_bytes = staged
+            .total_content_bytes
+            .saturating_add(bytes.len() as u64);
         entries.push(BundleManifestEntry {
             index: verified.index,
-            source_path: verified.source_path,
-            staged_path: verified.staged_path,
-            content_hash: verified.content_hash,
-            size_bytes: verified.size_bytes,
+            source_path: verified.source_path.clone(),
+            staged_path,
+            content_hash: content_hash_hex(&bytes),
+            size_bytes: bytes.len() as u64,
             root_object_count: verified.root_object_count,
         });
     }
 
-    Ok(StagedSceneBundle {
-        startup_scene_staged_path,
-        total_content_bytes,
-        entries,
-    })
+    staged.entries.extend(entries);
+    Ok(())
 }
 
 fn stage_project_payload(
@@ -616,10 +610,6 @@ fn stage_project_payload(
             )?;
         }
     }
-    // Every bundle stages the cooked form of its scenes: the web player
-    // boots from cooked payloads only, so the startup scene must always be
-    // resolvable through the cooked scene manifest.
-    crate::cooked::stage_bundle_cooked_scenes(&config.scenes, output_dir)?;
     Ok(script_host)
 }
 

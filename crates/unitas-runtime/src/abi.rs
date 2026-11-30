@@ -345,44 +345,6 @@ pub extern "C" fn unitas_runtime_path_buffer(handle: u64, capacity: u64) -> usiz
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_load_scene(handle: u64, address:  usize, length: u64) -> i32 {
-    let len = match usize::try_from(length) {
-        Ok(l) => l,
-        Err(_) => return -2,
-    };
-    let path_str = match read_path_argument(handle, address, len) {
-        Ok(text) => text,
-        Err(code) => return code,
-    };
-    run_scene_operation(handle, |runtime, hook| {
-        runtime
-            .load_scene_with_hook(Path::new(&path_str), LoadSceneMode::Single, hook)
-            .map(|_| ())
-    })
-}
-}
-
-ffi_export! {
-pub extern "C" fn unitas_runtime_load_scene_bytes(handle: u64, address: usize, length: u64) -> i32 {
-    let len = match usize::try_from(length) {
-        Ok(l) => l,
-        Err(_) => return -2,
-    };
-    // The caller passes the scene text itself, not a path: hosts without a
-    // filesystem (the managed browser player) hand over downloaded bytes.
-    let bytes = match read_scene_bytes(handle, address, len) {
-        Ok(bytes) => bytes,
-        Err(code) => return code,
-    };
-    run_scene_operation(handle, |runtime, hook| {
-        runtime
-            .load_scene_bytes_with_hook(&bytes, LoadSceneMode::Single, hook)
-            .map(|_| ())
-    })
-}
-}
-
-ffi_export! {
 pub extern "C" fn unitas_runtime_load_cooked_scene_bytes(handle: u64, address: usize, length: u64) -> i32 {
     let len = match usize::try_from(length) {
         Ok(l) => l,
@@ -403,9 +365,9 @@ pub extern "C" fn unitas_runtime_load_cooked_scene_bytes(handle: u64, address: u
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_load_scene_mode(
+pub extern "C" fn unitas_runtime_load_cooked_scene_bytes_mode(
     handle: u64,
-    address:  usize,
+    address: usize,
     length: u64,
     mode: u32,
 ) -> i32 {
@@ -426,13 +388,15 @@ pub extern "C" fn unitas_runtime_load_scene_mode(
             };
         }
     };
-    let path_str = match read_path_argument(handle, address, len) {
-        Ok(text) => text,
+    // The caller passes the cooked payload itself: the decoder validates
+    // the artifact before the scene set changes.
+    let bytes = match read_scene_bytes(handle, address, len) {
+        Ok(bytes) => bytes,
         Err(code) => return code,
     };
     run_scene_operation(handle, |runtime, hook| {
         runtime
-            .load_scene_with_hook(Path::new(&path_str), load_mode, hook)
+            .load_cooked_scene_bytes_with_hook(&bytes, load_mode, hook)
             .map(|_| ())
     })
 }

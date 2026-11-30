@@ -76,9 +76,24 @@ fn repeated_builds_produce_byte_identical_manifests_and_hashes(
     );
     assert_eq!(bundle_one.manifest.manifest_hash.len(), 64);
     assert_eq!(bundle_one.manifest.entries.len(), 2);
+    let cooked_manifest = crate::cooked::CookedSceneManifest::load_from_dir(
+        &out_one.join(crate::cooked::COOKED_DIR_NAME),
+    )
+    .ok_or("expected the staged bundle to carry a cooked scene manifest")?;
+    let startup_payload = cooked_manifest
+        .get_by_scene_path("Assets/Scenes/Main.unity")
+        .ok_or("expected the startup scene in the cooked scene manifest")?;
     assert_eq!(
         bundle_one.manifest.startup_scene_staged_path,
-        "Assets/scene_000_Main.unity"
+        format!(
+            "{}/{}",
+            crate::cooked::COOKED_DIR_NAME,
+            startup_payload.payload_path
+        )
+    );
+    assert_eq!(
+        startup_payload.payload_path,
+        format!("scene-{:016x}.ucsn", startup_payload.digest)
     );
     for entry in &bundle_one.manifest.entries {
         assert_eq!(entry.root_object_count, 1);

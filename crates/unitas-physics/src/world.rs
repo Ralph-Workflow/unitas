@@ -481,7 +481,7 @@ impl World {
             sleep_threshold: DEFAULT_SLEEP_THRESHOLD,
             time_to_sleep: DEFAULT_TIME_TO_SLEEP,
             auto_sync_transforms: true,
-            queries_hit_triggers: false,
+            queries_hit_triggers: true,
             default_max_angular_speed: f64::MAX,
             default_material: PhysicsMaterial3D::default(),
             solver_settings: SolverSettings::default(),
