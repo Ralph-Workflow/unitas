@@ -74,8 +74,8 @@ verify-static-gates:
 
 verify-test-gates:
 	@export UNITAS_GATE_ROOT_PID=$${UNITAS_GATE_ROOT_PID:-$$PPID}; rc=0; \
-	python3 tools/verify.py timed test $(VERIFY_BUDGET_SECONDS) python3 tools/verify.py pytest & p1=$$!; \
-	python3 tools/verify.py timed test-rs $(VERIFY_BUDGET_SECONDS) python3 tools/verify.py cargo-test & p2=$$!; \
+	python3 tools/verify.py timed test $(SUITE_BUDGET_SECONDS) python3 tools/verify.py pytest & p1=$$!; \
+	python3 tools/verify.py timed test-rs $(SUITE_BUDGET_SECONDS) python3 tools/verify.py cargo-test & p2=$$!; \
 	wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
 
 verify-dotnet-gates:
@@ -93,8 +93,8 @@ test:
 
 test-steps:
 	@export UNITAS_GATE_ROOT_PID=$${UNITAS_GATE_ROOT_PID:-$$PPID}; \
-	python3 tools/verify.py timed test $(VERIFY_BUDGET_SECONDS) python3 tools/verify.py pytest & p1=$$!; \
-	python3 tools/verify.py timed test-rs $(VERIFY_BUDGET_SECONDS) python3 tools/verify.py cargo-test & p2=$$!; \
+	python3 tools/verify.py timed test $(SUITE_BUDGET_SECONDS) python3 tools/verify.py pytest & p1=$$!; \
+	python3 tools/verify.py timed test-rs $(SUITE_BUDGET_SECONDS) python3 tools/verify.py cargo-test & p2=$$!; \
 	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
 
 lint:

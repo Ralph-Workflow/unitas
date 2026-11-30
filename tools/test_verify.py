@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 import wave
 from itertools import product
 from pathlib import Path
@@ -181,6 +182,66 @@ def test_hung_rust_test_binary_is_terminated_and_fails_the_gate(tmp_path: Path) 
     assert code == verify.RUST_TEST_BINARY_TIMEOUT_EXIT_CODE
     assert "runner limit" in output
     assert "testing-policy.md rule 8" in output
+
+
+def test_rust_test_suite_limit_matches_the_recorded_suite_budget() -> None:
+    makefile = (verify.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    assert verify.lane_enforced_limit(makefile, "test") == str(
+        verify.RUST_TEST_SUITE_TIMEOUT_SECONDS
+    )
+
+
+def test_rust_test_suite_limit_fits_inside_the_gate_budget() -> None:
+    makefile = (verify.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    gate_budget = verify.lane_enforced_limit(makefile, "verify")
+    assert gate_budget is not None
+    assert int(gate_budget) >= verify.RUST_TEST_SUITE_TIMEOUT_SECONDS
+
+
+def test_hung_rust_test_binary_is_killed_when_the_suite_budget_is_spent(
+    tmp_path: Path,
+) -> None:
+    package = tmp_path / "package"
+    package.mkdir()
+    script = tmp_path / "ok_test.sh"
+    script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    script.chmod(0o755)
+    results = verify.run_test_binaries(
+        [("skipped", str(script), str(package))],
+        suite_deadline=time.monotonic() - 1,
+    )
+    name, code, _elapsed, output = results[0]
+    assert name == "skipped"
+    assert code == verify.RUST_TEST_BINARY_TIMEOUT_EXIT_CODE
+    assert "was not started" in output
+    assert "suite runner limit" in output
+    assert "testing-policy.md rule 8" in output
+
+
+def test_rust_test_gate_streams_each_binary_result(tmp_path: Path) -> None:
+    package = tmp_path / "package"
+    package.mkdir()
+
+    def fake_run(
+        item: tuple[str, str, str, threading.Semaphore],
+        suite_deadline: float | None = None,
+    ) -> tuple[str, int, float, str]:
+        del suite_deadline
+        name, _executable, _package_dir, package_slot = item
+        with package_slot:
+            return name, 0, 0.01, ""
+
+    stream = io.StringIO()
+    with (
+        mock.patch.object(verify, "run_one_test_binary", side_effect=fake_run),
+        contextlib.redirect_stdout(stream),
+    ):
+        verify.run_test_binaries(
+            [("alpha", "/bin/true", str(package)), ("beta", "/bin/true", str(package))]
+        )
+    streamed = stream.getvalue()
+    assert "rust test alpha: exit 0" in streamed
+    assert "rust test beta: exit 0" in streamed
 
 
 def test_rust_test_binary_timeout_scales_with_host_contention() -> None:

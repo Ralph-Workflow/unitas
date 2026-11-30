@@ -16,7 +16,7 @@ import threading
 import time
 import tokenize
 import tomllib
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -440,6 +440,7 @@ CARGO_TEST_TARGETS = ("--workspace", "--lib", "--tests", "--bins")
 RUST_TEST_CONCURRENCY = max(8, (os.cpu_count() or 4) // 2)
 RUST_TEST_PACKAGE_CONCURRENCY = 8
 RUST_TEST_BINARY_TIMEOUT_SECONDS = 60
+RUST_TEST_SUITE_TIMEOUT_SECONDS = 61
 RUST_TEST_BINARY_TIMEOUT_EXIT_CODE = 124
 RUST_TEST_HEAVIEST_PACKAGE_BINARIES = 5
 RUST_TEST_HEAVY_PACKAGES = ("unitas-build", "unitas-editor-abi", "unitas-runtime", "unitas-render")
@@ -2544,12 +2545,27 @@ def rust_test_binary_timeout() -> float:
     return RUST_TEST_BINARY_TIMEOUT_SECONDS * scale
 
 
+def rust_test_suite_timeout() -> float:
+    scale, _share = rust_test_timeout_scale()
+    return RUST_TEST_SUITE_TIMEOUT_SECONDS * scale
+
+
 def run_one_test_binary(
     item: tuple[str, str, str, threading.Semaphore],
+    suite_deadline: float | None = None,
 ) -> tuple[str, int, float, str]:
     name, executable, package_dir, package_slot = item
     with package_slot:
         started = time.monotonic()
+        if suite_deadline is not None and started >= suite_deadline:
+            _scale, share = rust_test_timeout_scale()
+            output = (
+                f"rust test binary {name} was not started: the Rust suite runner limit of "
+                f"{RUST_TEST_SUITE_TIMEOUT_SECONDS:g}s was already spent (host share {share:.2f}); "
+                "the suite was terminated to keep the gate inside its budget "
+                "(docs/ralph-workflow-policy/testing-policy.md rule 8)\n"
+            )
+            return name, RUST_TEST_BINARY_TIMEOUT_EXIT_CODE, 0.0, output
         timeout = rust_test_binary_timeout()
         process = subprocess.Popen(
             [executable],
@@ -2595,6 +2611,7 @@ def order_test_binaries(
 
 def run_test_binaries(
     binaries: list[tuple[str, str, str]],
+    suite_deadline: float | None = None,
 ) -> list[tuple[str, int, float, str]]:
     ordered = order_test_binaries(binaries)
     package_slots: dict[str, threading.Semaphore] = {}
@@ -2605,8 +2622,20 @@ def run_test_binaries(
         (name, executable, package_dir, package_slots[package_dir])
         for name, executable, package_dir in ordered
     ]
+    results: list[tuple[str, int, float, str] | None] = [None] * len(tasks)
     with ThreadPoolExecutor(max_workers=min(RUST_TEST_CONCURRENCY, len(tasks))) as pool:
-        return list(pool.map(run_one_test_binary, tasks))
+        futures = {
+            pool.submit(run_one_test_binary, task, suite_deadline): index
+            for index, task in enumerate(tasks)
+        }
+        for future in as_completed(futures):
+            index = futures[future]
+            result = future.result()
+            results[index] = result
+            name, code, elapsed, _output = result
+            sys.stdout.write(f"rust test {name}: exit {code} ({elapsed:.2f}s)\n")
+            sys.stdout.flush()
+    return [result for result in results if result is not None]
 
 
 def run_cargo_test() -> int:
@@ -2623,12 +2652,12 @@ def run_cargo_test() -> int:
             "cargo test --no-run compiled no test binary; the Rust test gate cannot run\n"
         )
         return 1
-    results = run_test_binaries(binaries)
+    suite_deadline = time.monotonic() + rust_test_suite_timeout()
+    results = run_test_binaries(binaries, suite_deadline)
     executed = time.monotonic() - started - compiled
     package_count = len({package_dir for _name, _executable, package_dir in binaries})
     failures = 0
-    for name, code, elapsed, output in results:
-        sys.stdout.write(f"rust test {name}: exit {code} ({elapsed:.2f}s)\n")
+    for _name, code, _elapsed, output in results:
         if code != 0:
             failures += 1
             sys.stdout.write(output)
