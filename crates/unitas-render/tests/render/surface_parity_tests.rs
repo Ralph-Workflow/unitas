@@ -379,6 +379,7 @@ fn parity_gpu_texts() -> [TextOverlayItem; 1] {
         line_spacing: 1.1,
         clip_rect: Some(PARITY_TEXT_CLIP),
         rich_text: false,
+        font_family: None,
     }]
 }
 

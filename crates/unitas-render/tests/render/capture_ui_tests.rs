@@ -80,6 +80,7 @@ fn text_item(rect: [f32; 4], clip: Option<[f32; 4]>) -> TextOverlayItem {
         line_spacing: 1.0,
         clip_rect: clip,
         rich_text: false,
+        font_family: None,
     }
 }
 
@@ -475,6 +476,255 @@ mod interleaved_canvas_order {
         assert!(
             yellow_ink(&frame.image) > 0,
             "text drawn after the rectangle must stay visible"
+        );
+        Ok(())
+    }
+}
+
+mod per_item_font_family {
+    use super::*;
+    use std::ops::Range;
+    use unitas_render::glyphs::{
+        layout_text_in_box, with_item_font_family, FontLibrary, TextLayoutBox, TextStyle,
+    };
+
+    const SANS_FAMILY: &str = "Noto Sans";
+    const SERIF_FAMILY: &str = "Noto Serif";
+
+    /// Registers the serif fixture, so the item families resolve against it.
+    fn register_serif_fixture() {
+        assert!(
+            unitas_render::glyphs::register_project_font(
+                SERIF_FAMILY,
+                include_bytes!("assets/NotoSerif-Regular.ttf").to_vec(),
+            ),
+            "the serif fixture must register as a project font"
+        );
+    }
+
+    fn family_text(family: Option<&str>, y: f32) -> TextOverlayItem {
+        TextOverlayItem {
+            text: "SCORE".to_string(),
+            x: 8.0,
+            y,
+            size_px: 14.0,
+            color: [1.0, 0.95, 0.2, 1.0],
+            rect: [8.0, y, 80.0, 18.0],
+            horizontal_align: HorizontalAlign::Left,
+            vertical_align: unitas_render::glyphs::VerticalAlign::Top,
+            wrap: false,
+            max_width: None,
+            line_spacing: 1.0,
+            clip_rect: None,
+            rich_text: false,
+            font_family: family.map(str::to_string),
+        }
+    }
+
+    /// The yellow label ink inside a vertical band: its bounds and its size.
+    fn yellow_ink(
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+        band: Range<u32>,
+    ) -> (Option<(u32, u32, u32, u32)>, usize) {
+        let mut bounds: Option<(u32, u32, u32, u32)> = None;
+        let mut count = 0;
+        for y in band.start..band.end.min(height) {
+            for x in 0..width {
+                let offset = ((y * width + x) * 4) as usize;
+                let texel = &pixels[offset..offset + 4];
+                if texel[0] > 200 && texel[1] > 150 && texel[2] < 120 {
+                    count += 1;
+                    bounds = Some(match bounds {
+                        Some((min_x, min_y, max_x, max_y)) => {
+                            (min_x.min(x), min_y.min(y), max_x.max(x), max_y.max(y))
+                        }
+                        None => (x, y, x, y),
+                    });
+                }
+            }
+        }
+        (bounds, count)
+    }
+
+    fn shaped_with(family: &str) -> unitas_render::glyphs::TextLayout {
+        let mut fonts = FontLibrary::new();
+        fonts.load_bundled_font();
+        fonts.set_family(Some(SANS_FAMILY));
+        let style = TextStyle::new(24.0, 24.0, [1.0, 1.0, 1.0, 1.0]);
+        let layout_box = TextLayoutBox {
+            rect: unitas_render::glyphs::Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 200.0,
+                height: 40.0,
+            },
+            ..TextLayoutBox::default()
+        };
+        with_item_font_family(&mut fonts, Some(family), |fonts| {
+            layout_text_in_box(fonts, "SCORE", &layout_box, &style)
+        })
+    }
+
+    #[test]
+    fn mixed_font_family_items_shape_with_their_own_face() {
+        register_serif_fixture();
+        let sans = shaped_with(SANS_FAMILY);
+        let serif = shaped_with(SERIF_FAMILY);
+        assert!(!sans.glyphs.is_empty() && !serif.glyphs.is_empty());
+        assert_ne!(
+            sans.glyphs[0].cache_key.font_id, serif.glyphs[0].cache_key.font_id,
+            "the two families must shape with different faces"
+        );
+        assert_ne!(
+            sans.width, serif.width,
+            "the two families must carry different metrics"
+        );
+    }
+
+    #[test]
+    fn an_unknown_font_family_falls_back_to_the_bundled_face() {
+        let mut fonts = FontLibrary::new();
+        fonts.load_bundled_font();
+        fonts.set_family(Some(SANS_FAMILY));
+        let style = TextStyle::new(24.0, 24.0, [1.0, 1.0, 1.0, 1.0]);
+        let layout_box = TextLayoutBox {
+            rect: unitas_render::glyphs::Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 200.0,
+                height: 40.0,
+            },
+            ..TextLayoutBox::default()
+        };
+        let unknown = with_item_font_family(&mut fonts, Some("No Such Family"), |fonts| {
+            layout_text_in_box(fonts, "SCORE", &layout_box, &style)
+        });
+        let diagnostic = fonts.diagnostic().unwrap_or_default();
+        assert!(
+            diagnostic.contains("No Such Family"),
+            "the diagnostic must name the missing family: {diagnostic}"
+        );
+        assert_eq!(
+            unknown,
+            shaped_with(SANS_FAMILY),
+            "the unknown family must fall back to the bundled face"
+        );
+    }
+
+    #[test]
+    fn surface_and_capture_agree_on_mixed_font_family_bounds_and_order(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let Ok(renderer) = shared_renderer() else {
+            return Ok(());
+        };
+        register_serif_fixture();
+        let mesh = cube(1.0);
+        let camera = Camera::perspective(60.0, 1.0, 0.1, 100.0);
+        let light = light();
+        let (instances, scene) = scene(&mesh, &camera, &light);
+        let texts = [
+            family_text(Some(SANS_FAMILY), 6.0),
+            family_text(Some(SERIF_FAMILY), 70.0),
+        ];
+        let (frame, surface_pixels) = capture_ui_pixels(&renderer, &instances, scene, &[], &texts)?;
+        let capture_pixels = &frame.image.pixels;
+        let sans_surface = yellow_ink(SIZE.0, SIZE.1, &surface_pixels, 0..40);
+        let serif_surface = yellow_ink(SIZE.0, SIZE.1, &surface_pixels, 40..96);
+        let sans_capture = yellow_ink(frame.image.width, frame.image.height, capture_pixels, 0..40);
+        let serif_capture = yellow_ink(
+            frame.image.width,
+            frame.image.height,
+            capture_pixels,
+            40..96,
+        );
+        assert_eq!(
+            sans_surface.0, sans_capture.0,
+            "the surface and the capture must agree on the sans bounds"
+        );
+        assert_eq!(
+            serif_surface.0, serif_capture.0,
+            "the surface and the capture must agree on the serif bounds"
+        );
+        assert_ne!(
+            sans_capture.1, serif_capture.1,
+            "the two families must not render the same glyphs"
+        );
+        assert!(
+            sans_capture.0.is_some() && serif_capture.0.is_some(),
+            "both labels must leave glyph ink"
+        );
+        let ui_objects: Vec<_> = frame
+            .objects
+            .iter()
+            .filter(|object| object.id >= 100)
+            .collect();
+        assert_eq!(ui_objects.len(), 2, "both labels must be captured");
+        assert_eq!(ui_objects[0].id, 100, "the first item keeps the first id");
+        assert_eq!(ui_objects[1].id, 101, "the second item keeps the second id");
+        assert!(
+            ui_objects[0].bounds.y < ui_objects[1].bounds.y,
+            "the capture must keep the item order"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn changing_one_items_font_family_leaves_the_other_item_unchanged(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let Ok(renderer) = shared_renderer() else {
+            return Ok(());
+        };
+        register_serif_fixture();
+        let mesh = cube(1.0);
+        let camera = Camera::perspective(60.0, 1.0, 0.1, 100.0);
+        let light = light();
+        let (instances, scene) = scene(&mesh, &camera, &light);
+        let serif_first = [
+            family_text(Some(SERIF_FAMILY), 6.0),
+            family_text(None, 70.0),
+        ];
+        let sans_first = [family_text(Some(SANS_FAMILY), 6.0), family_text(None, 70.0)];
+        let (serif_frame, _) = capture_ui_pixels(&renderer, &instances, scene, &[], &serif_first)?;
+        let (sans_frame, _) = capture_ui_pixels(&renderer, &instances, scene, &[], &sans_first)?;
+        let serif_pixels = &serif_frame.image.pixels;
+        let sans_pixels = &sans_frame.image.pixels;
+        let second_serif = yellow_ink(
+            serif_frame.image.width,
+            serif_frame.image.height,
+            serif_pixels,
+            40..96,
+        );
+        let second_sans = yellow_ink(
+            sans_frame.image.width,
+            sans_frame.image.height,
+            sans_pixels,
+            40..96,
+        );
+        assert_eq!(
+            second_serif, second_sans,
+            "the first item's family must not leak into the second item"
+        );
+        assert!(
+            second_serif.0.is_some(),
+            "the second label must leave glyph ink"
+        );
+        let first_serif = yellow_ink(
+            serif_frame.image.width,
+            serif_frame.image.height,
+            serif_pixels,
+            0..40,
+        );
+        let first_sans = yellow_ink(
+            sans_frame.image.width,
+            sans_frame.image.height,
+            sans_pixels,
+            0..40,
+        );
+        assert_ne!(
+            first_serif.1, first_sans.1,
+            "the first item must follow its own family"
         );
         Ok(())
     }

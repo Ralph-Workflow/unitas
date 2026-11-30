@@ -63,7 +63,6 @@ impl Runtime {
     /// Sets the font family a text element shapes with.
     pub fn set_ui_text_font(&mut self, object_id: u64, family: &str) -> Option<FontResolution> {
         let resolution = resolve_font_family(family)?;
-        set_active_font_family(&resolution.family);
         let entity = EntityId::new(object_id);
         let known = self.scenes.iter_mut().any(|scene| {
             scene
@@ -83,7 +82,7 @@ mod tests {
         CanvasComponent, CanvasRenderMode, RectTransformComponent, UiBinding, UiElementComponent,
         UiTextComponent,
     };
-    use unitas_render::glyphs::BUNDLED_FONT;
+    use unitas_render::glyphs::{BUNDLED_FONT, active_font_family};
 
     const CANVAS_ID: EntityId = EntityId::new(100);
     const LABEL_ID: EntityId = EntityId::new(320);
@@ -136,6 +135,54 @@ mod tests {
         assert_eq!(canvas.text_font(LABEL_ID), Some(BUNDLED_FONT_FAMILY));
         let items = canvas.draw_items([800.0, 600.0]);
         assert!(items.iter().any(|item| item.text.is_some()));
+    }
+
+    #[test]
+    fn setting_a_labels_font_does_not_change_the_global_active_family() {
+        set_active_font_family("");
+        assert_eq!(active_font_family(), None, "baseline: no global family");
+        let mut runtime = Runtime::new().unwrap_or_else(|_| std::process::abort());
+        let label_id = runtime
+            .create_runtime_object("FontLabel")
+            .unwrap_or_else(|_| std::process::abort());
+        runtime
+            .scenes
+            .first_mut()
+            .unwrap()
+            .ui
+            .canvas_mut()
+            .binding
+            .elements
+            .push(UiElementComponent::Text(UiTextComponent {
+                entity: label_id,
+                text: "Score".to_string(),
+                color: [1.0, 1.0, 1.0, 1.0],
+                font_size: 14.0,
+                enabled: true,
+            }));
+        assert!(runtime.register_ui_font("Project Sans", BUNDLED_FONT));
+        set_active_font_family("");
+
+        assert!(
+            runtime
+                .set_ui_text_font(label_id.as_u64(), "Project Sans")
+                .is_some()
+        );
+        assert_eq!(
+            active_font_family(),
+            None,
+            "a per-label font must not become the global default"
+        );
+        assert_eq!(
+            runtime
+                .scenes
+                .first()
+                .unwrap()
+                .ui
+                .canvas()
+                .text_font(label_id),
+            Some(BUNDLED_FONT_FAMILY)
+        );
     }
 
     #[test]

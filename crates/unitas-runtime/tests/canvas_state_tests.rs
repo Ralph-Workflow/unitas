@@ -7,6 +7,7 @@ use unitas_asset::scene::{
     UiLayoutGroupComponent, UiPadding, UiTextComponent,
 };
 use unitas_core::EntityId;
+use unitas_render::glyphs::{BUNDLED_FONT_FAMILY, register_project_font};
 use unitas_render::ui_pass::FOCUS_INDICATOR_COLOR;
 use unitas_runtime::canvas::{
     CanvasState, HorizontalWrapMode, TextAnchor, TextLayoutConfig, TextOverride, UiDrawItem,
@@ -27,6 +28,9 @@ const DISABLED_BUTTON_ID: EntityId = EntityId::new(230);
 const RESULTS_PANEL_ID: EntityId = EntityId::new(300);
 const RETRY_BUTTON_ID: EntityId = EntityId::new(310);
 const ARENA_SELECT_BUTTON_ID: EntityId = EntityId::new(320);
+const FONT_LABEL_A_ID: EntityId = EntityId::new(400);
+const FONT_LABEL_B_ID: EntityId = EntityId::new(410);
+const SERIF_FAMILY: &str = "Noto Serif";
 
 fn centered_rect(
     entity: EntityId,
@@ -657,4 +661,126 @@ fn runtime_ui_and_abi_configure_layout_groups_and_content_size_fitter() {
         false,
     ));
     assert_abi_layout_group_and_fitter();
+}
+
+fn two_label_font_canvas() -> CanvasState {
+    let mut transforms = sample_rect_transforms();
+    transforms.extend([
+        centered_rect(FONT_LABEL_A_ID, Some(CANVAS_ID), [0.0, 160.0], [200.0, 24.0]),
+        centered_rect(FONT_LABEL_B_ID, Some(CANVAS_ID), [0.0, 200.0], [200.0, 24.0]),
+    ]);
+    let binding = UiBinding {
+        canvases: vec![CanvasComponent {
+            entity: CANVAS_ID,
+            render_mode: CanvasRenderMode::ScreenSpaceOverlay,
+            sorting_order: 0,
+            scaler: None,
+        }],
+        rect_transforms: transforms,
+        elements: vec![
+            UiElementComponent::Text(UiTextComponent {
+                entity: FONT_LABEL_A_ID,
+                enabled: true,
+                text: "Alpha".to_string(),
+                font_size: 18.0,
+                color: [1.0, 1.0, 1.0, 1.0],
+            }),
+            UiElementComponent::Text(UiTextComponent {
+                entity: FONT_LABEL_B_ID,
+                enabled: true,
+                text: "Beta".to_string(),
+                font_size: 18.0,
+                color: [1.0, 1.0, 1.0, 1.0],
+            }),
+        ],
+        layout_groups: Vec::new(),
+        content_size_fitters: Vec::new(),
+    };
+    CanvasState::new(binding)
+}
+
+fn text_item_family(items: &[UiDrawItem], entity: EntityId) -> Option<Option<String>> {
+    items
+        .iter()
+        .find(|item| item.text.as_ref().is_some_and(|text| text.text == label_text(entity)))
+        .map(|item| item.text_font_family.clone())
+}
+
+fn label_text(entity: EntityId) -> &'static str {
+    if entity == FONT_LABEL_A_ID {
+        "Alpha"
+    } else {
+        "Beta"
+    }
+}
+
+/// Two genuinely distinct faces: the render fixture's serif and the bundled
+/// sans, so the contract is proven with real distinct families.
+fn register_distinct_font_families() {
+    assert!(register_project_font(
+        SERIF_FAMILY,
+        include_bytes!("../../unitas-render/tests/render/assets/NotoSerif-Regular.ttf").to_vec(),
+    ));
+}
+
+#[test]
+fn each_text_label_carries_its_own_font_family_through_extraction() {
+    register_distinct_font_families();
+    let mut canvas = two_label_font_canvas();
+    assert!(canvas.set_text_font(FONT_LABEL_A_ID, SERIF_FAMILY));
+    assert!(canvas.set_text_font(FONT_LABEL_B_ID, BUNDLED_FONT_FAMILY));
+
+    let items = canvas.draw_items(SCREEN);
+    assert_eq!(
+        text_item_family(&items, FONT_LABEL_A_ID),
+        Some(Some(SERIF_FAMILY.to_string())),
+        "label A must carry its own family"
+    );
+    assert_eq!(
+        text_item_family(&items, FONT_LABEL_B_ID),
+        Some(Some(BUNDLED_FONT_FAMILY.to_string())),
+        "label B must carry its own family, not label A's"
+    );
+
+    // Re-setting A must not leak into B.
+    assert!(canvas.set_text_font(FONT_LABEL_A_ID, BUNDLED_FONT_FAMILY));
+    let items = canvas.draw_items(SCREEN);
+    assert_eq!(
+        text_item_family(&items, FONT_LABEL_A_ID),
+        Some(Some(BUNDLED_FONT_FAMILY.to_string()))
+    );
+    assert_eq!(
+        text_item_family(&items, FONT_LABEL_B_ID),
+        Some(Some(BUNDLED_FONT_FAMILY.to_string())),
+        "B keeps its own stored family"
+    );
+}
+
+#[test]
+fn an_unknown_font_family_is_stored_and_carried_as_the_bundled_fallback() {
+    let mut canvas = two_label_font_canvas();
+    assert!(canvas.set_text_font(FONT_LABEL_A_ID, "No Such Runtime Font"));
+    assert_eq!(
+        canvas.text_font(FONT_LABEL_A_ID),
+        Some(BUNDLED_FONT_FAMILY),
+        "the stored family is the bundled fallback"
+    );
+    let items = canvas.draw_items(SCREEN);
+    assert_eq!(
+        text_item_family(&items, FONT_LABEL_A_ID),
+        Some(Some(BUNDLED_FONT_FAMILY.to_string())),
+        "a set family is never dropped from the extracted item"
+    );
+}
+
+#[test]
+fn a_label_without_a_set_font_extracts_no_family() {
+    let canvas = two_label_font_canvas();
+    assert_eq!(canvas.text_font(FONT_LABEL_A_ID), None);
+    let items = canvas.draw_items(SCREEN);
+    assert_eq!(
+        text_item_family(&items, FONT_LABEL_A_ID),
+        Some(None),
+        "the default path stays font_family: None"
+    );
 }

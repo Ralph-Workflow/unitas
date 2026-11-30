@@ -186,6 +186,8 @@ pub struct TextOverlayItem {
     pub clip_rect: Option<[f32; 4]>,
     /// Whether the text carries rich markup (`<b>`, `<i>`, `<color=#RRGGBB>`).
     pub rich_text: bool,
+    /// The font family this item shapes with; `None` uses the active family.
+    pub font_family: Option<String>,
 }
 
 impl Default for TextOverlayItem {
@@ -204,6 +206,7 @@ impl Default for TextOverlayItem {
             line_spacing: 1.0,
             clip_rect: None,
             rich_text: false,
+            font_family: None,
         }
     }
 }

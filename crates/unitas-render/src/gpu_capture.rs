@@ -6,7 +6,9 @@ use super::{
 };
 use crate::camera::Camera;
 use crate::capture::{CaptureFrame, CaptureInstance, CaptureObject, ScreenBounds};
-use crate::glyphs::{layout_text_in_box, shape_glyph_quads, Rect, TextLayoutBox, TextStyle};
+use crate::glyphs::{
+    layout_text_in_box, shape_glyph_quads, with_item_font_family, Rect, TextLayoutBox, TextStyle,
+};
 use crate::image::Rgba8;
 use crate::math::Mat4;
 use crate::model::DirectionalLight;
@@ -401,9 +403,13 @@ impl Renderer {
         };
         let layout = if item.rich_text {
             let spans = crate::glyphs::parse_rich_spans(&item.text);
-            crate::glyphs::layout_rich_text_in_box(fonts, &spans, &layout_box, &style)
+            with_item_font_family(fonts, item.font_family.as_deref(), |fonts| {
+                crate::glyphs::layout_rich_text_in_box(fonts, &spans, &layout_box, &style)
+            })
         } else {
-            layout_text_in_box(fonts, &item.text, &layout_box, &style)
+            with_item_font_family(fonts, item.font_family.as_deref(), |fonts| {
+                layout_text_in_box(fonts, &item.text, &layout_box, &style)
+            })
         };
         shape_glyph_quads(fonts, cache, atlas, &layout)
             .into_iter()

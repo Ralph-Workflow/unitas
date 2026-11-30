@@ -27,6 +27,7 @@ pub(crate) fn canvas_ui_items(runtime: &Runtime, width: u32, height: u32) -> Vec
                     line_spacing: item.text_layout.line_spacing,
                     clip_rect: item.text_clip_rect,
                     rich_text: item.rich_text,
+                    font_family: item.text_font_family.clone(),
                 }));
             }
             None => {

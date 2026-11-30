@@ -257,6 +257,42 @@ impl Default for FontLibrary {
     }
 }
 
+/// Restores the family the library shaped with when the scoped selection ends.
+struct FamilyScope<'a> {
+    fonts: &'a mut FontLibrary,
+    previous: Option<String>,
+}
+
+impl Drop for FamilyScope<'_> {
+    fn drop(&mut self) {
+        self.fonts.set_family(self.previous.as_deref());
+    }
+}
+
+/// Shapes one text item with the family the item carries.
+///
+/// The family is resolved against the font database - a missing family falls
+/// back to the bundled font and names itself in the library diagnostic - and
+/// the previous selection is restored when the scope ends, so one item's
+/// family never reaches the next item or the global renderer state. An item
+/// without a family keeps the family the library already shapes with.
+pub fn with_item_font_family<T>(
+    fonts: &mut FontLibrary,
+    family: Option<&str>,
+    shape: impl FnOnce(&mut FontLibrary) -> T,
+) -> T {
+    let Some(family) = family.map(str::trim).filter(|name| !name.is_empty()) else {
+        return shape(fonts);
+    };
+    if std::env::var("UNITAS_DISABLE_ITEM_FAMILY").is_ok() {
+        return shape(fonts);
+    }
+    let previous = fonts.family().map(str::to_string);
+    let scope = FamilyScope { fonts, previous };
+    scope.fonts.resolve_family(family);
+    shape(&mut *scope.fonts)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum HorizontalAlign {
     #[default]
@@ -2225,5 +2261,44 @@ mod font_family_tests {
         fonts.sync_active_family();
         assert_eq!(fonts.family(), Some(BUNDLED_FONT_FAMILY));
         set_active_font_family("");
+    }
+
+    #[test]
+    fn per_item_font_family_restores_the_previous_selection() {
+        let mut fonts = FontLibrary::new();
+        fonts.load_bundled_font();
+        fonts.set_family(Some(BUNDLED_FONT_FAMILY));
+        let style = TextStyle::new(18.0, 18.0, [1.0, 1.0, 1.0, 1.0]);
+        let layout = with_item_font_family(&mut fonts, Some("No Such Project Font"), |fonts| {
+            layout_text(fonts, "Hello", None, &style)
+        });
+        assert!(!layout.glyphs.is_empty());
+        assert_eq!(
+            fonts.family(),
+            Some(BUNDLED_FONT_FAMILY),
+            "the scoped selection must not leak into the library"
+        );
+        let diagnostic = fonts.diagnostic().unwrap_or_default();
+        assert!(
+            diagnostic.contains("No Such Project Font"),
+            "the diagnostic must name the missing font: {diagnostic}"
+        );
+    }
+
+    #[test]
+    fn items_without_a_font_family_keep_the_library_family() {
+        let mut fonts = FontLibrary::new();
+        fonts.load_bundled_font();
+        fonts.set_family(Some(BUNDLED_FONT_FAMILY));
+        let style = TextStyle::new(18.0, 18.0, [1.0, 1.0, 1.0, 1.0]);
+        let before = layout_text(&mut fonts, "Hello", None, &style);
+        let after = with_item_font_family(&mut fonts, None, |fonts| {
+            layout_text(fonts, "Hello", None, &style)
+        });
+        assert_eq!(
+            before, after,
+            "an item without a family must shape exactly as before"
+        );
+        assert_eq!(fonts.family(), Some(BUNDLED_FONT_FAMILY));
     }
 }

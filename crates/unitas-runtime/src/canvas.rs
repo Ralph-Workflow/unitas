@@ -210,6 +210,8 @@ pub struct UiDrawItem {
     pub text: Option<UiTextItem>,
     pub text_layout: TextLayoutConfig,
     pub text_clip_rect: Option<[f32; 4]>,
+    // The resolved family of the text element, so shaping stays per item.
+    pub text_font_family: Option<String>,
     pub clip_rect: Option<[f32; 4]>,
     pub rich_text: bool,
 }
@@ -1911,6 +1913,7 @@ impl CanvasState {
                 text: None,
                 text_layout: TextLayoutConfig::default(),
                 text_clip_rect: None,
+                text_font_family: None,
                 clip_rect: clip,
                 rich_text: false,
             });
@@ -1952,6 +1955,7 @@ impl CanvasState {
             }),
             text_layout,
             text_clip_rect,
+            text_font_family: self.text_fonts.get(&text.entity).cloned(),
             clip_rect: modifiers.clip,
             rich_text,
         });
@@ -1978,6 +1982,7 @@ impl CanvasState {
                 text: None,
                 text_layout: TextLayoutConfig::default(),
                 text_clip_rect: None,
+                text_font_family: None,
                 clip_rect: None,
                 rich_text: false,
             });
@@ -2012,6 +2017,7 @@ impl CanvasState {
                 text: None,
                 text_layout: TextLayoutConfig::default(),
                 text_clip_rect: None,
+                text_font_family: None,
                 clip_rect: clip,
                 rich_text: false,
             });
@@ -2045,6 +2051,7 @@ impl CanvasState {
                 }),
                 text_layout: TextLayoutConfig::default(),
                 text_clip_rect: Some(rect_px),
+                text_font_family: None,
                 clip_rect: clip,
                 rich_text: false,
             });
@@ -2489,6 +2496,7 @@ fn push_input_field_caret_item(
         text: None,
         text_layout: TextLayoutConfig::default(),
         text_clip_rect: Some(rect_px),
+        text_font_family: None,
         clip_rect: clip,
         rich_text: false,
     });
