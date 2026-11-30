@@ -558,7 +558,9 @@ impl Renderer {
         }
     }
 
-    fn build_text_batches(
+    /// Batches the overlay text for the surface pass; public so the rich-text
+    /// regression guard can assert the layout choice without a GPU device.
+    pub fn build_text_batches(
         fonts: &mut FontLibrary,
         cache: &mut SwashCache,
         atlas: &mut GlyphAtlas,

@@ -18,23 +18,7 @@ namespace Unitas.Bridge
             ArgumentNullException.ThrowIfNull(path);
             RunPreSceneRuntimeInitialization();
             RunRuntimeInitializeLoadTypeOnce(RuntimeInitializeLoadType.BeforeSceneLoad);
-            byte[] utf8Bytes = Encoding.UTF8.GetBytes(path);
-            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, (ulong)utf8Bytes.Length);
-            if (buffer == IntPtr.Zero)
-            {
-                throw new InvalidOperationException("Failed to allocate path buffer in native runtime.");
-            }
-            Marshal.Copy(utf8Bytes, 0, buffer, utf8Bytes.Length);
-            int result = RuntimeInterop.unitas_runtime_load_cooked_scene_file(_runtimeHandle, buffer, (ulong)utf8Bytes.Length);
-            if (result != 0)
-            {
-                string? error = GetErrorMessage();
-                if (string.IsNullOrEmpty(error))
-                {
-                    throw new InvalidOperationException("Failed to load scene (error code " + result.ToString(CultureInfo.InvariantCulture) + ").");
-                }
-                throw new InvalidOperationException("Failed to load scene (error code " + result.ToString(CultureInfo.InvariantCulture) + "): " + error);
-            }
+            LoadNativeScene(path, LoadSceneMode.Single);
             double fixedTimestep = RuntimeInterop.unitas_runtime_fixed_timestep(_runtimeHandle);
             if (fixedTimestep > 0.0)
             {
@@ -97,7 +81,14 @@ namespace Unitas.Bridge
 
             try
             {
-                Backend.LoadScene(scenePath, mode);
+                if (ReferenceEquals(Backend, _defaultSceneBackend))
+                {
+                    LoadNativeScene(scenePath, mode);
+                }
+                else
+                {
+                    Backend.LoadScene(scenePath, mode);
+                }
             }
             catch (SceneManagementException)
             {
@@ -164,6 +155,37 @@ namespace Unitas.Bridge
             }
             FlushDestroyedObjects();
             return loaded;
+        }
+
+        private void LoadNativeScene(string scenePath, LoadSceneMode mode)
+        {
+            if (File.Exists(scenePath) && IsCookedScenePath(scenePath))
+            {
+                LoadNativeCookedSceneBytes(File.ReadAllBytes(scenePath), mode);
+                return;
+            }
+
+            _defaultSceneBackend.LoadScene(scenePath, mode);
+        }
+
+        private void LoadNativeCookedSceneBytes(byte[] payload, LoadSceneMode mode)
+        {
+            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, (ulong)payload.Length);
+            if (buffer == IntPtr.Zero)
+            {
+                throw new InvalidOperationException("Failed to allocate the cooked scene buffer in the native runtime.");
+            }
+
+            Marshal.Copy(payload, 0, buffer, payload.Length);
+            int result = RuntimeInterop.unitas_runtime_load_cooked_scene_bytes_mode(
+                _runtimeHandle,
+                buffer,
+                (ulong)payload.Length,
+                (uint)mode);
+            if (result != 0)
+            {
+                ThrowRuntimeError("Failed to load cooked scene", result);
+            }
         }
 
         public void UnloadScene(string sceneName)

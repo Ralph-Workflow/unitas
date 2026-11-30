@@ -17,8 +17,14 @@ namespace Unitas.PlayerHost.Tests
 
     public static class Program
     {
-        public static int Main()
+        public static int Main(string[] args)
         {
+            if (PlayerHostBootFailureTests.IsChildProcess(args))
+            {
+                return PlayerHostBootFailureTests.RunChildProcess();
+            }
+
+            PlayerHostBootFailureTests.Run();
             string repoRoot = PlayerHostBootTests.FindRepoRoot();
             string sampleRoot = Path.Combine(repoRoot, "samples", "marble-rush");
             string tempRoot = Path.Combine(

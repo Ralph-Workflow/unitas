@@ -162,6 +162,8 @@ namespace Unitas.Bridge.Tests
                 ("TilemapTests.Run", () => TilemapTests.Run()),
                 ("SortingGroupTests.Run", () => SortingGroupTests.Run()),
                 ("PixelPerfectCameraTests.Run", () => PixelPerfectCameraTests.Run()),
+                ("NavigationTests.Run", () => NavigationTests.Run()),
+                ("TerrainTests.Run", () => TerrainTests.Run()),
             };
 
             int shard = 1;

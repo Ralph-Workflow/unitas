@@ -8,7 +8,10 @@ use unitas_asset::scene::{
     UiTextComponent,
 };
 use unitas_core::EntityId;
-use unitas_render::glyphs::{TextStyle, layout_rich_text, layout_text, parse_rich_spans};
+use unitas_render::glyphs::{
+    Rect, TextLayoutBox, TextStyle, layout_rich_text_in_box, layout_text_in_box, parse_rich_spans,
+    with_item_font_family,
+};
 use unitas_render::ui_pass::{
     FOCUS_INDICATOR_COLOR, HorizontalAlign, VerticalAlign, focus_border_rects, ui_sprite_size,
 };
@@ -2375,8 +2378,13 @@ impl CanvasState {
             let font_size = state.map_or(text.font_size, |s| s.font_size);
             let color = state.map_or(text.color, |s| s.color);
             let family = self.text_fonts.get(&entity).map(String::as_str);
+            let layout = state.map_or_else(TextLayoutConfig::default, |state| state.layout);
+            let box_size = self
+                .rects
+                .get(&entity)
+                .map_or([0.0, 0.0], |rect| rect.size_delta);
             return Some(measure_text_preferred(
-                content, font_size, color, family, rich_text,
+                content, font_size, color, family, rich_text, layout, box_size,
             ));
         }
         None
@@ -2480,7 +2488,15 @@ fn push_input_field_caret_item(
 ) {
     let caret_idx = UiInputFieldComponent::clamp_caret(&field.text, field.caret_position);
     let prefix = &field.text[..caret_idx];
-    let prefix_width = measure_text_preferred(prefix, font_px, field.color, None, false)[0];
+    let prefix_width = measure_text_preferred(
+        prefix,
+        font_px,
+        field.color,
+        None,
+        false,
+        TextLayoutConfig::default(),
+        [0.0, 0.0],
+    )[0];
     let caret_w = (2.0 * scale).round().max(2.0);
     let caret_h = font_px.min(text_rect[3]).max(4.0);
     let max_x = (text_rect[0] + text_rect[2] - caret_w).max(text_rect[0]);
@@ -2604,6 +2620,8 @@ fn measure_text_preferred(
     color: [f32; 4],
     family: Option<&str>,
     rich_text: bool,
+    layout: TextLayoutConfig,
+    box_size: [f32; 2],
 ) -> [f32; 2] {
     if content.is_empty() || font_size <= 0.0 {
         return [0.0, 0.0];
@@ -2611,19 +2629,31 @@ fn measure_text_preferred(
     let Ok(mut fonts) = runtime_fonts::ui_fonts().lock() else {
         return [content.len() as f32 * font_size * 0.6, font_size];
     };
-    if let Some(name) = family {
-        fonts.resolve_family(name);
-    } else {
-        fonts.set_family(None);
-    }
-    let style = TextStyle::new(font_size, font_size, color);
-    let layout = if rich_text {
-        let spans = parse_rich_spans(content);
-        layout_rich_text(&mut fonts, &spans, None, &style)
-    } else {
-        layout_text(&mut fonts, content, None, &style)
+    fonts.sync_active_family();
+    let wrap = layout.horizontal_overflow == HorizontalWrapMode::Wrap;
+    let layout_box = TextLayoutBox {
+        rect: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: box_size[0],
+            height: box_size[1],
+        },
+        horizontal_align: layout.alignment.horizontal(),
+        vertical_align: layout.alignment.vertical(),
+        wrap,
+        max_width: wrap.then_some(box_size[0]),
+        line_spacing: layout.line_spacing,
     };
-    [layout.width, layout.height.max(font_size)]
+    let style = TextStyle::new(font_size, font_size, color);
+    let measured = with_item_font_family(&mut fonts, family, |fonts| {
+        if rich_text {
+            let spans = parse_rich_spans(content);
+            layout_rich_text_in_box(fonts, &spans, &layout_box, &style)
+        } else {
+            layout_text_in_box(fonts, content, &layout_box, &style)
+        }
+    });
+    [measured.width, measured.height.max(font_size)]
 }
 
 fn layout_group_preferred_size(

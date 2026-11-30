@@ -646,7 +646,7 @@ pub fn launch_bundle_windowed(
         })?;
 
     runtime
-        .load_cooked_scene_bytes(&read_cooked_scene_bytes(startup_scene_path)?)
+        .load_cooked_scene_bytes(&read_cooked_scene_bytes(&startup_scene_path)?)
         .map_err(|error| PlayerStartupError::SceneLoadFailed {
             scene_path: startup_scene_path.clone(),
             message: error.to_string(),

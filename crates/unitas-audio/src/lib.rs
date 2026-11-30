@@ -555,7 +555,9 @@ pub struct AudioWorld {
     filters: BTreeMap<EntityId, FilterChain>,
     reverb: Option<Reverb>,
     reverb_send: Vec<f32>,
+    lowpass_group_scratch: Vec<usize>,
     lowpass_bus_scratch: Vec<Vec<f32>>,
+    transport_scratch: Vec<f32>,
 }
 
 impl Default for AudioWorld {
@@ -593,8 +595,14 @@ impl AudioWorld {
             filters: BTreeMap::new(),
             reverb: None,
             reverb_send: Vec::new(),
+            lowpass_group_scratch: Vec::new(),
             lowpass_bus_scratch: Vec::new(),
+            transport_scratch: Vec::new(),
         }
+    }
+
+    pub fn lowpass_group_scratch_address(&self) -> usize {
+        self.lowpass_group_scratch.as_ptr() as usize
     }
 
     pub fn lowpass_bus_scratch_addresses(&self) -> Vec<usize> {
@@ -602,6 +610,10 @@ impl AudioWorld {
             .iter()
             .map(|bus| bus.as_ptr() as usize)
             .collect()
+    }
+
+    pub fn transport_scratch_address(&self) -> usize {
+        self.transport_scratch.as_ptr() as usize
     }
 
     pub fn register_clip(&mut self, clip: AudioClip) -> AudioClipId {
@@ -1519,6 +1531,13 @@ impl AudioWorld {
         output
     }
 
+    pub fn mix_transport(&mut self, n_frames: usize) {
+        let mut output = std::mem::take(&mut self.transport_scratch);
+        output.resize(n_frames * OUTPUT_CHANNELS, 0.0);
+        self.mix_into(&mut output);
+        self.transport_scratch = output;
+    }
+
     pub fn mix_into(&mut self, output: &mut [f32]) {
         let n_frames = output.len() / OUTPUT_CHANNELS;
         output.fill(0.0);
@@ -1545,7 +1564,9 @@ impl AudioWorld {
             self.reverb_send.resize(n_frames * OUTPUT_CHANNELS, 0.0);
         }
 
-        let filtered = self.mixer.groups_with_lowpass(start_sample, end_sample);
+        let mut filtered = std::mem::take(&mut self.lowpass_group_scratch);
+        self.mixer
+            .groups_with_lowpass_into(start_sample, end_sample, &mut filtered);
         if filtered.is_empty() {
             for index in 0..self.source_order.len() {
                 let entity = self.source_order[index];
@@ -1586,6 +1607,7 @@ impl AudioWorld {
             }
             self.lowpass_bus_scratch = buses;
         }
+        self.lowpass_group_scratch = filtered;
 
         if let Some(reverb) = self.reverb.as_mut() {
             reverb.process_block(&self.reverb_send, output);

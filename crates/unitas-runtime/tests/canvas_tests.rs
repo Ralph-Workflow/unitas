@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::error::Error;
 
 use unitas_asset::scene::{
@@ -8,12 +9,14 @@ use unitas_asset::scene::{
 use unitas_core::EntityId;
 use unitas_render::Rgba8;
 use unitas_render::glyphs::{
-    FontLibrary, TextStyle, layout_rich_text, layout_text, parse_rich_spans, register_project_font,
-    strip_rich_tags,
+    FontLibrary, Rect, TextLayoutBox, TextStyle, layout_rich_text, layout_rich_text_in_box,
+    layout_text, parse_rich_spans, register_project_font, set_active_font_family, strip_rich_tags,
+    with_item_font_family,
 };
 use unitas_runtime::canvas::{
-    CanvasRect, CanvasState, InputFieldEndEditEvent, InputFieldValueChangedEvent, UiDrawItem,
-    UiInputFieldComponent, canvas_scale_factor, resolve_canvas_rect,
+    CanvasRect, CanvasState, HorizontalWrapMode, InputFieldEndEditEvent,
+    InputFieldValueChangedEvent, TextAnchor, TextLayoutConfig, TextOverride, UiDrawItem,
+    UiInputFieldComponent, VerticalWrapMode, canvas_scale_factor, resolve_canvas_rect,
 };
 use unitas_runtime::input::{
     InputState, KEY_BACKSPACE, KEY_DELETE, KEY_ESCAPE, KEY_LEFT_ARROW, KEY_RETURN, KEY_RIGHT_ARROW,
@@ -1060,4 +1063,99 @@ fn rich_text_preferred_size_matches_rich_layout_not_stripped_plain() {
             || (preferred[1] - stripped_size[1]).abs() > 0.5,
         "rich preferred with <b>/<size> must differ from stripped plain; preferred={preferred:?} stripped={stripped_size:?}"
     );
+}
+
+#[test]
+fn rich_text_preferred_size_matches_the_boxed_draw_layout() {
+    const FAMILY: &str = "Arial";
+    assert!(load_regular_and_bold_faces(FAMILY));
+    set_active_font_family(FAMILY);
+
+    let canvas_id = EntityId::new(11);
+    let text_id = EntityId::new(12);
+    let markup = "A <b>long bold phrase</b> with <size=30>large words</size> that wraps";
+    let font_size = 20.0;
+    let color = [1.0, 1.0, 1.0, 1.0];
+    let box_size = [140.0, 200.0];
+    let layout = TextLayoutConfig {
+        alignment: TextAnchor::UpperLeft,
+        horizontal_overflow: HorizontalWrapMode::Wrap,
+        vertical_overflow: VerticalWrapMode::Overflow,
+        line_spacing: 1.5,
+    };
+
+    let mut canvas_transform =
+        rect_transform([0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0], [0.5, 0.5]);
+    canvas_transform.entity = canvas_id;
+    canvas_transform.parent = None;
+    let mut text_transform =
+        rect_transform([0.0, 1.0], [0.0, 1.0], [0.0, 0.0], box_size, [0.0, 1.0]);
+    text_transform.entity = text_id;
+    text_transform.parent = Some(canvas_id);
+    let binding = UiBinding {
+        canvases: vec![CanvasComponent {
+            entity: canvas_id,
+            render_mode: CanvasRenderMode::ScreenSpaceOverlay,
+            sorting_order: 0,
+            scaler: None,
+        }],
+        rect_transforms: vec![canvas_transform, text_transform],
+        elements: vec![UiElementComponent::Text(UiTextComponent {
+            entity: text_id,
+            text: markup.to_string(),
+            color,
+            font_size,
+            enabled: true,
+        })],
+        layout_groups: Vec::new(),
+        content_size_fitters: vec![UiContentSizeFitterComponent {
+            entity: text_id,
+            horizontal_fit: ContentSizeFitMode::PreferredSize,
+            vertical_fit: ContentSizeFitMode::PreferredSize,
+            enabled: true,
+        }],
+    };
+    let mut canvas = CanvasState::new(binding);
+    assert!(canvas.set_text_rich(text_id, true));
+    let overrides = HashMap::from([(
+        text_id,
+        TextOverride {
+            text: markup.to_string(),
+            font_size,
+            color,
+            layout,
+        },
+    )]);
+
+    let measured = canvas
+        .element_rect_with(text_id, [800.0, 600.0], &overrides)
+        .map_or([0.0, 0.0], |(rect, _)| [rect[2], rect[3]]);
+    let mut fonts = FontLibrary::new();
+    assert!(fonts.load_bundled_font());
+    fonts.resolve_family(FAMILY);
+    let style = TextStyle::new(font_size, font_size, color);
+    let layout_box = TextLayoutBox {
+        rect: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: box_size[0],
+            height: box_size[1],
+        },
+        horizontal_align: layout.alignment.horizontal(),
+        vertical_align: layout.alignment.vertical(),
+        wrap: true,
+        max_width: Some(box_size[0]),
+        line_spacing: layout.line_spacing,
+    };
+    let expected = with_item_font_family(&mut fonts, Some(FAMILY), |fonts| {
+        let shaped = layout_rich_text_in_box(fonts, &parse_rich_spans(markup), &layout_box, &style);
+        [shaped.width, shaped.height.max(font_size)]
+    });
+
+    assert!(
+        (measured[0] - expected[0]).abs() < 0.5 && (measured[1] - expected[1]).abs() < 0.5,
+        "rich preferred size must match boxed draw layout with wrapping and line spacing; measured={measured:?} expected={expected:?}"
+    );
+    assert!(expected[1] > font_size * 3.0, "the fixture must wrap");
+    set_active_font_family("");
 }

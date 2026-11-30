@@ -539,8 +539,8 @@ fn surface_ui_canvas_text_pixels_match_semantic_expectations() {
 mod rich_text_surface {
     use super::*;
     use unitas_render::glyphs::{
-        layout_rich_text_in_box, layout_text_in_box, parse_rich_spans, FontLibrary, Rect,
-        TextLayoutBox, TextStyle,
+        layout_rich_text_in_box, layout_text_in_box, parse_rich_spans, FontLibrary, GlyphAtlas,
+        Rect, SwashCache, TextLayoutBox, TextStyle, TexturedQuad,
     };
 
     const MARKUP: &str = "ab <color=#00FF00>cd</color>";
@@ -593,6 +593,24 @@ mod rich_text_surface {
         bounds.2 - bounds.0 + 1
     }
 
+    fn surface_text_batches(rich_text: bool) -> Vec<TexturedQuad> {
+        let mut fonts = FontLibrary::new();
+        assert!(fonts.load_bundled_font());
+        let mut cache = SwashCache::new();
+        let mut atlas = GlyphAtlas::new(256, 256);
+        Renderer::build_text_batches(
+            &mut fonts,
+            &mut cache,
+            &mut atlas,
+            SIZE,
+            1.0,
+            &[rich_item(rich_text)],
+        )
+        .into_iter()
+        .flat_map(|(_, quads)| quads)
+        .collect()
+    }
+
     #[test]
     fn rich_layout_glyph_extents_differ_from_plain_markup() {
         let mut fonts = FontLibrary::new();
@@ -632,8 +650,37 @@ mod rich_text_surface {
     }
 
     #[test]
+    fn surface_rich_text_batches_use_the_rich_layout_path() {
+        let rich = surface_text_batches(true);
+        let plain = surface_text_batches(false);
+        assert!(!rich.is_empty() && !plain.is_empty());
+        assert!(
+            rich.iter().any(|quad| quad.color == [0.0, 1.0, 0.0, 1.0]),
+            "surface rich_text batches must keep the green span color; colors={:?}",
+            rich.iter().map(|quad| quad.color).collect::<Vec<_>>()
+        );
+        assert!(
+            !plain.iter().any(|quad| quad.color == [0.0, 1.0, 0.0, 1.0]),
+            "plain markup must not invent green span color"
+        );
+        let right_edge = |quads: &[TexturedQuad]| {
+            quads
+                .iter()
+                .map(|quad| quad.x + quad.width)
+                .fold(0.0, f32::max)
+        };
+        assert!(
+            right_edge(&rich) < right_edge(&plain),
+            "surface rich_text batches must omit markup glyph extents; rich={} plain={}",
+            right_edge(&rich),
+            right_edge(&plain)
+        );
+    }
+
+    #[test]
     fn surface_rich_text_branch_uses_rich_layout_extents_and_colors() {
         let Ok(renderer) = shared_renderer() else {
+            eprintln!("skipping GPU test, no GPU device available");
             return;
         };
         let mesh = cube(1.0);
@@ -647,11 +694,13 @@ mod rich_text_surface {
         let Some(rich_pixels) =
             render_surface_pixels(&renderer, &instances, scene, &[], &[rich_item(true)])
         else {
+            eprintln!("skipping GPU test, the surface frame could not be rendered");
             return;
         };
         let Some(plain_pixels) =
             render_surface_pixels(&renderer, &instances, scene, &[], &[rich_item(false)])
         else {
+            eprintln!("skipping GPU test, the surface frame could not be rendered");
             return;
         };
         let green = |rgb: [u8; 3]| rgb[1] > 180 && rgb[0] < 80 && rgb[2] < 80;

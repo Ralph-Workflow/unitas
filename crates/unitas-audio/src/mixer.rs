@@ -654,13 +654,17 @@ impl MixGraph {
         }
     }
 
-    pub fn groups_with_lowpass(&self, start_sample: u64, end_sample: u64) -> Vec<usize> {
-        (0..self.groups.len())
-            .filter(|group| {
-                self.effective_lowpass_at(*group, start_sample).is_some()
-                    || self.effective_lowpass_at(*group, end_sample).is_some()
-            })
-            .collect()
+    pub fn groups_with_lowpass_into(
+        &self,
+        start_sample: u64,
+        end_sample: u64,
+        groups: &mut Vec<usize>,
+    ) {
+        groups.clear();
+        groups.extend((0..self.groups.len()).filter(|group| {
+            self.effective_lowpass_at(*group, start_sample).is_some()
+                || self.effective_lowpass_at(*group, end_sample).is_some()
+        }));
     }
 
     fn apply_parameter(&mut self, group: usize, parameter: MixParameter, value: f32) {

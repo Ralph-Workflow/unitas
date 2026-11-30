@@ -57,6 +57,12 @@ namespace Unitas.Bridge
                 return;
             }
 
+            if (IsCookedScenePath(scenePath))
+            {
+                ParseCookedSceneRecords(scenePath);
+                return;
+            }
+
             string[] lines = File.ReadAllLines(scenePath);
             SceneDocumentParseState state = new SceneDocumentParseState();
             ParseSceneDocumentLines(state, lines);

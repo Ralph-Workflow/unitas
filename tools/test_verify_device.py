@@ -409,6 +409,29 @@ def test_a_failing_device_lane_leaves_a_report_listing_the_failing_check(tmp_pat
     assert failing == ["reference-compare"]
 
 
+def test_build_gates_compile_the_player_with_the_device_profile() -> None:
+    with (
+        mock.patch.object(verify_device, "run_step", return_value=(101, "")) as run_step,
+        mock.patch.object(verify_device, "ensure_web_target") as ensure_web_target,
+    ):
+        assert verify_device.run_build_gates() == BUILD_GATE_EXIT_CODE
+    run_step.assert_called_once_with(
+        "build-player",
+        (
+            "cargo",
+            "build",
+            "-p",
+            "unitas-build",
+            "--bin",
+            "unitas-player",
+            "--features",
+            "device",
+        ),
+        verify_device.BUILD_BUDGET_SECONDS,
+    )
+    ensure_web_target.assert_not_called()
+
+
 def test_a_device_lane_that_stops_at_a_build_failure_still_leaves_a_report(tmp_path: Path) -> None:
     report_path = tmp_path / "device-lane" / "report.json"
     with (

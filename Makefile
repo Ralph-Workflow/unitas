@@ -207,6 +207,7 @@ verify-device:
 	@echo "owner: presentation"
 	@echo "trigger: every milestone touching presentation"
 	@echo "lane: make verify-device"
+	@echo "device-profile compile gate: cargo build -p unitas-build --bin unitas-player --features device"
 	@echo "evidence: lane exit status and captured GPU/audio/input artifacts"
 	@echo "review: when the player gains a new platform"
 	@python3 tools/verify_device.py

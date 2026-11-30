@@ -7,6 +7,7 @@ namespace Unitas.Bridge.Tests
         public static void Run()
         {
             PixelSnappingRoundsOwnerPositionToAssetsPpuGrid();
+            PixelSnappingSurvivesParentTransform();
             PixelSnappingOffLeavesOwnerPositionUnchanged();
         }
 
@@ -27,6 +28,26 @@ namespace Unitas.Bridge.Tests
             Check.Equal("PixelPerfectCamera leaves owner z unchanged when snapping", 10f, owner.transform.position.z);
             Check.Equal("PixelPerfectCamera still applies orthographic size when snapping", 5.625f, camera.orthographicSize);
             Check.Equal("PixelPerfectCamera forces orthographic when snapping", true, camera.orthographic);
+        }
+
+        private static void PixelSnappingSurvivesParentTransform()
+        {
+            GameObject parent = new GameObject("PixelPerfectParent");
+            parent.transform.position = new Vector3(10f, -4f, 2f);
+            parent.transform.localScale = new Vector3(2f, 3f, 4f);
+
+            GameObject owner = new GameObject("PixelPerfectSnapParented");
+            owner.transform.SetParent(parent.transform, false);
+            owner.AddComponent<Camera>();
+            PixelPerfectCamera pixelPerfect = owner.AddComponent<PixelPerfectCamera>();
+            pixelPerfect.assetsPPU = 16;
+            owner.transform.localPosition = new Vector3(1.03f, -2.07f, 10f);
+
+            pixelPerfect.LateUpdate();
+
+            Check.Equal("PixelPerfectCamera keeps parented owner x on its local assetsPPU grid", 1f, owner.transform.localPosition.x);
+            Check.Equal("PixelPerfectCamera keeps parented owner y on its local assetsPPU grid", -2.0625f, owner.transform.localPosition.y);
+            Check.Equal("PixelPerfectCamera leaves parented owner local z unchanged", 10f, owner.transform.localPosition.z);
         }
 
         private static void PixelSnappingOffLeavesOwnerPositionUnchanged()

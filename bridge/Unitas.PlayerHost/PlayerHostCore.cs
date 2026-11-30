@@ -153,8 +153,9 @@ namespace Unitas.PlayerHost
                     loadContext = null;
                     return (int)PlayerHostStage.Ok;
                 }
-                catch (Exception)
+                catch (Exception exception)
                 {
+                    ManagedLogWriter.WriteLine(exception);
                     return (int)PlayerHostStage.BootFailed;
                 }
                 finally

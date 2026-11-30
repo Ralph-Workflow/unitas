@@ -203,21 +203,55 @@ fn mixing_into_a_caller_buffer_matches_the_allocating_mix() {
 }
 
 #[test]
+fn transport_mix_reuses_its_output_buffer() {
+    let (mut world, _) = world_with_sfx_lowpass_tone();
+    world.mix_transport(8);
+    let first = world.transport_scratch_address();
+    assert_ne!(first, 0);
+
+    world.mix_transport(8);
+
+    assert_eq!(world.transport_scratch_address(), first);
+}
+
+#[test]
 fn lowpass_bus_mix_into_reuses_scratch_across_equal_blocks() {
     let (mut world, _) = world_with_sfx_lowpass_tone();
     let mut buffer = vec![0.0f32; 16];
     world.mix_into(&mut buffer);
-    let first = world.lowpass_bus_scratch_addresses();
+    let groups = world.lowpass_group_scratch_address();
+    let buses = world.lowpass_bus_scratch_addresses();
+    assert_ne!(groups, 0, "filtered mix must retain group scratch");
     assert!(
-        !first.is_empty() && first.iter().all(|address| *address != 0),
+        !buses.is_empty() && buses.iter().all(|address| *address != 0),
         "filtered mix must retain bus scratch"
     );
     world.mix_into(&mut buffer);
+    assert_eq!(world.lowpass_group_scratch_address(), groups);
     assert_eq!(
         world.lowpass_bus_scratch_addresses(),
-        first,
+        buses,
         "equal-sized filtered mixes must reuse the same bus scratch buffers"
     );
+}
+
+#[test]
+fn lowpass_bus_mix_into_clears_a_shorter_reused_block() {
+    let (mut continuous, _) = world_with_sfx_lowpass_tone();
+    let expected = continuous.mix(12);
+
+    let (mut split, _) = world_with_sfx_lowpass_tone();
+    let mut long = vec![0.0f32; 16];
+    split.mix_into(&mut long);
+    let groups = split.lowpass_group_scratch_address();
+    let buses = split.lowpass_bus_scratch_addresses();
+
+    let mut short = vec![9.0f32; 8];
+    split.mix_into(&mut short);
+
+    assert_eq!(short, expected[16..]);
+    assert_eq!(split.lowpass_group_scratch_address(), groups);
+    assert_eq!(split.lowpass_bus_scratch_addresses(), buses);
 }
 
 fn tone_energy(samples: &[f32], sample_rate: u32, frequency_hz: f32) -> f32 {

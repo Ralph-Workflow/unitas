@@ -2108,7 +2108,7 @@ impl Runtime {
         if self.audio.audio_deferred() {
             return;
         }
-        let _budget = self.audio.mix(frames);
+        self.audio.mix_transport(frames);
     }
 
     /// Flags the audio world so this frame's transport mix belongs to the

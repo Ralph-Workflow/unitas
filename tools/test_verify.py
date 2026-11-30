@@ -155,10 +155,11 @@ def test_rust_test_binaries_of_one_package_fail_when_the_harness_serializes(
     script = tmp_path / "fake_test.py"
     write_start_barrier_fake(script, order, count, SERIALIZED_BARRIER_DEADLINE_SECONDS)
     slot = threading.Semaphore(1)
-    results = [
-        verify.run_one_test_binary((f"fake{index}", str(script), str(package), slot))
-        for index in range(count)
-    ]
+    with mock.patch.object(verify, "RUST_TEST_BINARY_TIMEOUT_SECONDS", 600):
+        results = [
+            verify.run_one_test_binary((f"fake{index}", str(script), str(package), slot))
+            for index in range(count)
+        ]
     codes = [code for _name, code, _elapsed, _output in results]
     outputs = [output for _name, _code, _elapsed, output in results]
     assert codes != [0] * count, "a serialized harness must fail the concurrency test"

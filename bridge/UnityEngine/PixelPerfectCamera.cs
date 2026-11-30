@@ -69,10 +69,10 @@ namespace UnityEngine
 
             int ppu = assetsPPU > 0 ? assetsPPU : 16;
             float ppuF = ppu;
-            Vector3 position = owner.transform.position;
+            Vector3 position = owner.transform.localPosition;
             position.x = Mathf.Round(position.x * ppuF) / ppuF;
             position.y = Mathf.Round(position.y * ppuF) / ppuF;
-            owner.transform.position = position;
+            owner.transform.localPosition = position;
         }
     }
 }
