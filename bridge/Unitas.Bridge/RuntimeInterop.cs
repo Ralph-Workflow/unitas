@@ -232,6 +232,14 @@ namespace Unitas.Bridge
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_set_animator_script_callbacks(ulong runtime, AnimatorStateEventCallback stateEvent, AnimatorIKCallback animatorIK, AnimatorMoveCallback animatorMove);
 
+        // The browser producer's per-frame audio push (see Host.Tick).
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_web_frame_audio")]
+        internal static extern int UnitasWebFrameAudio(ulong runtimeHandle, double deltaSeconds);
+
+        // Claims the browser AudioContext/worklet output for this session.
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_web_attach_audio")]
+        internal static extern int UnitasWebAttachAudio(ulong runtimeHandle);
+
         // deltaSeconds is the unscaled wall delta; the runtime applies its own time scale.
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_tick(ulong runtime, double deltaSeconds);

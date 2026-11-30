@@ -1416,7 +1416,7 @@ fn read_path_buffer(
     }
 }
 
-fn with_runtime_state<T>(
+pub(crate) fn with_runtime_state<T>(
     handle: u64,
     action: impl FnOnce(&mut RuntimeState) -> T,
 ) -> Result<T, i32> {

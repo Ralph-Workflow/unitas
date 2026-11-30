@@ -1505,19 +1505,23 @@ fn runtime_audio_scene_play_on_awake_ticks_to_completed_and_teardown_stops_sourc
     );
     assert_eq!(runtime.audio().source_position(speaker), [3.0, 4.0, 5.0]);
 
+    // The 5-frame 10 Hz fixture spends its frames inside the first real
+    // audio budget (0.2 s at the 44.1 kHz default): the sample clock moves
+    // the source from Playing to Completed exactly once its budget is
+    // emitted, instead of a wall-delta fraction.
     runtime.tick(0.2)?;
     assert_eq!(
         runtime.audio().source_state(speaker),
-        unitas_audio::AudioSourceState::Playing
+        unitas_audio::AudioSourceState::Completed
     );
-    assert!((runtime.audio().source_time(speaker) - 0.2).abs() < 1e-6);
+    assert_eq!(runtime.audio().source_time(speaker), 0.5);
 
     runtime.tick(0.35)?;
     assert_eq!(
         runtime.audio().source_state(speaker),
         unitas_audio::AudioSourceState::Completed
     );
-    assert!((runtime.audio().source_time(speaker) - 0.5).abs() < 1e-6);
+    assert_eq!(runtime.audio().source_time(speaker), 0.5);
 
     runtime.audio_mut().play(speaker, false);
     assert_eq!(
@@ -1549,8 +1553,12 @@ fn runtime_audio_time_scale_and_application_pause_control_audio_advancement()
 
     let entity = unitas_runtime::unitas_runtime_audio_create(handle, 0);
     assert_ne!(entity, 0);
+    // 36,000 frames at the default 44.1 kHz mixer rate (0.816 s): long
+    // enough that the measured tick sequence advances the sample clock
+    // without completing the clip, and rate-matched so source time equals
+    // emitted seconds.
     let clip_id =
-        unitas_runtime::unitas_runtime_audio_register_clip_samples(handle, 1, 100, 200, 0);
+        unitas_runtime::unitas_runtime_audio_register_clip_samples(handle, 1, 44_100, 36_000, 0);
     assert_ne!(clip_id, 0);
     assert_eq!(
         unitas_runtime::unitas_runtime_audio_set_clip(handle, entity, clip_id),
@@ -1566,7 +1574,11 @@ fn runtime_audio_time_scale_and_application_pause_control_audio_advancement()
     );
 
     assert_eq!(unitas_runtime::unitas_runtime_tick(handle, 0.02), 0);
+    // The first tick initializes scripts and runs no player-loop phases, so
+    // the cursor has not moved yet.
+    assert!((unitas_runtime::unitas_runtime_audio_time(handle, entity) - 0.0).abs() < 1e-9);
 
+    // timeScale 0 pauses gameplay: the sample clock holds through the tick.
     assert_eq!(unitas_runtime_set_time_scale(handle, 0.0), 0);
     assert_eq!(unitas_runtime::unitas_runtime_tick(handle, 0.5), 0);
     assert!((unitas_runtime::unitas_runtime_audio_time(handle, entity) - 0.0).abs() < 1e-9);

@@ -136,27 +136,29 @@ fn loop_wraps_with_no_sample_loss_and_pause_resume_and_pitch_work() {
     assert_eq!(world.source_state(entity), AudioSourceState::Stopped);
     world.set_looping(entity, false);
     world.play(entity, false);
-    world.tick(0.25, 1.0);
+    // One output frame per mix at the clip's 4 Hz rate: the sample clock,
+    // not a frame delta, moves the cursor.
+    world.mix(1);
     assert!((world.source_time(entity) - 0.25).abs() < 1e-9);
 
     world.pause(entity);
     assert_eq!(world.source_state(entity), AudioSourceState::Paused);
-    world.tick(0.5, 1.0);
+    world.mix(2);
     assert!((world.source_time(entity) - 0.25).abs() < 1e-9);
 
     world.unpause(entity);
     assert_eq!(world.source_state(entity), AudioSourceState::Playing);
     world.set_pitch(entity, 2.0);
-    world.tick(0.25, 1.0);
+    world.mix(1);
     assert!((world.source_time(entity) - 0.75).abs() < 1e-9);
 
-    world.tick(0.25, 1.0);
+    world.mix(1);
     assert_eq!(world.source_state(entity), AudioSourceState::Completed);
     assert!((world.source_time(entity) - 1.0).abs() < 1e-9);
 }
 
 #[test]
-fn time_scale_zero_freezes_scaled_source_while_unscaled_advances() {
+fn time_scale_zero_freezes_transport_through_gameplay_pause() {
     let mut world = AudioWorld::new();
     let clip_id = world.register_clip(AudioClip {
         channels: 1,
@@ -166,24 +168,35 @@ fn time_scale_zero_freezes_scaled_source_while_unscaled_advances() {
     });
 
     let scaled = EntityId::new(10);
-    let unscaled = EntityId::new(11);
+    let menu = EntityId::new(11);
     world.ensure_source(scaled);
     world.set_source_clip(scaled, Some(clip_id));
     world.play(scaled, false);
 
-    world.ensure_source(unscaled);
-    world.set_source_clip(unscaled, Some(clip_id));
-    world.set_ignore_time_scale(unscaled, true);
-    world.play(unscaled, false);
+    world.ensure_source(menu);
+    world.set_source_clip(menu, Some(clip_id));
+    world.set_source_group(menu, AudioMixerGroup::Menu);
+    world.play(menu, false);
 
+    // A zero time scale pauses gameplay through the runtime, freezing every
+    // non-exempt voice while pause-exempt (menu) voices keep rendering the
+    // sample budget.
+    world.set_gameplay_paused(true);
     world.tick(0.5, 0.0);
+    world.mix(50);
     assert!((world.source_time(scaled) - 0.0).abs() < 1e-9);
-    assert!((world.source_time(unscaled) - 0.5).abs() < 1e-9);
+    assert!((world.source_time(menu) - 0.5).abs() < 1e-9);
 
-    world.set_application_paused(true);
+    // The single clock: frame ticks themselves never move a cursor, with or
+    // without a pause.
     world.tick(0.5, 1.0);
     assert!((world.source_time(scaled) - 0.0).abs() < 1e-9);
-    assert!((world.source_time(unscaled) - 0.5).abs() < 1e-9);
+    assert!((world.source_time(menu) - 0.5).abs() < 1e-9);
+
+    world.set_application_paused(true);
+    world.mix(50);
+    assert!((world.source_time(scaled) - 0.0).abs() < 1e-9);
+    assert!((world.source_time(menu) - 0.5).abs() < 1e-9);
 }
 
 #[test]
@@ -325,7 +338,13 @@ fn silence_reasons_cover_all_distinct_variants() {
     assert_eq!(world.inaudible_reason(e), Some(SilenceReason::NoListener));
     world.set_listener([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
 
+    world.set_listener([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+
+    // The one-shot completes once the mix path has emitted its full sample
+    // budget; a frame tick alone never completes it.
     world.tick(1.5, 1.0);
+    assert_eq!(world.inaudible_reason(e), None);
+    world.mix(11);
     assert_eq!(world.inaudible_reason(e), Some(SilenceReason::Completed));
 
     world.mark_source_unsupported_clip(e);
@@ -540,7 +559,7 @@ fn gameplay_pause_silences_music_and_sfx_keeps_menu_and_freezes_gameplay() {
 }
 
 #[test]
-fn gameplay_pause_tick_freezes_sfx_and_music_while_advancing_menu() {
+fn gameplay_pause_mix_freezes_sfx_and_music_while_advancing_menu() {
     let mut world = AudioWorld::new();
     let clip_id = world.register_clip(AudioClip {
         channels: 1,
@@ -562,12 +581,16 @@ fn gameplay_pause_tick_freezes_sfx_and_music_while_advancing_menu() {
     }
 
     world.set_gameplay_paused(true);
+    // The 0.05 s sample budget renders through the mix path: paused SFX and
+    // music hold their cursors, the pause-exempt menu voice advances.
     world.tick(0.05, 0.0);
+    world.mix(5);
     assert_eq!(world.source(sfx_entity).map(|s| s.time), Some(0.0));
     assert_eq!(world.source(music_entity).map(|s| s.time), Some(0.0));
     assert_eq!(world.source(menu_entity).map(|s| s.time), Some(0.05));
 
     world.tick(0.05, 1.0);
+    world.mix(5);
     assert_eq!(world.source(sfx_entity).map(|s| s.time), Some(0.0));
     assert_eq!(world.source(music_entity).map(|s| s.time), Some(0.0));
     assert_eq!(
@@ -950,4 +973,402 @@ fn a_clip_registered_before_the_device_rate_resamples_when_the_device_arrives() 
         AudioSourceState::Completed,
         "the resampled one-shot completes after its true 24 output frames"
     );
+}
+
+// Single-clock contract (U-1): the rendering path that advances `mixer_sample`
+// is the only transport clock. `dsp_time` follows emitted samples; a source's
+// audible progress must be identical whether the same total output budget
+// arrives in one mix call or many, regardless of `timeScale` or the caller's
+// frame partition.
+#[test]
+fn mix_is_the_only_transport_clock_across_frame_partitions_and_time_scales() {
+    let mut reference = AudioWorld::new();
+    let reference_clip = reference.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 100,
+        samples: (0..100)
+            .map(|index| ((index % 37) as f32 + 1.0) / 64.0)
+            .collect(),
+        duration: 1.0,
+    });
+    let reference_source = EntityId::new(1);
+    reference.ensure_source(reference_source);
+    reference.set_source_clip(reference_source, Some(reference_clip));
+    reference.play(reference_source, false);
+    let mut emitted = reference.mix(400);
+    assert_eq!(
+        reference.source_state(reference_source),
+        AudioSourceState::Completed,
+        "the reference run completes inside its sample budget"
+    );
+
+    for (label, block, ticks, scale, applied) in [
+        ("whole-run single mix", 400usize, 0usize, 4.0, 0.0),
+        ("per-frame blocks", 25, 16, 4.0, 0.0),
+        ("odd blocks", 61, 1, 3.0, 0.0),
+        ("per-frame time-scaled", 25, 16, 0.0, 1.0),
+        ("odd blocks time-scaled", 61, 1, 0.0, 1.0),
+    ] {
+        let mut world = AudioWorld::new();
+        let clip_id = world.register_clip(AudioClip {
+            channels: 1,
+            sample_rate: 100,
+            samples: (0..100)
+                .map(|index| ((index % 37) as f32 + 1.0) / 64.0)
+                .collect(),
+            duration: 1.0,
+        });
+        let entity = EntityId::new(7);
+        world.ensure_source(entity);
+        world.set_source_clip(entity, Some(clip_id));
+        world.play(entity, false);
+        let mut actual = Vec::new();
+        let mut remaining = 400;
+        let mut tick = 0usize;
+        while remaining > 0 {
+            let take = block.min(remaining);
+            if tick < ticks {
+                world.tick(0.016, scale);
+            }
+            if applied > 0.0 {
+                world.tick(take as f64 / 100.0, scale);
+            }
+            actual.extend(world.mix(take));
+            remaining -= take;
+            tick += 1;
+        }
+        assert_eq!(
+            actual, emitted,
+            "{label}: emitted samples must be float-exact across partitions"
+        );
+        assert_eq!(
+            world.source_state(entity),
+            AudioSourceState::Completed,
+            "{label}: completion happens only through the mix path"
+        );
+        emitted = actual;
+    }
+}
+
+#[test]
+fn scheduled_playback_and_completion_track_the_output_sample_clock_only() {
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 50,
+        samples: vec![0.75],
+        duration: 0.02,
+    });
+    let entity = EntityId::new(3);
+    world.ensure_source(entity);
+    world.set_source_clip(entity, Some(clip_id));
+    world.set_device_sample_rate(50);
+    world.play_delayed(entity, false, 0.0);
+    for _ in 0..3 {
+        world.tick(1.0, 1.0);
+    }
+    assert_eq!(
+        world.source_state(entity),
+        AudioSourceState::Scheduled,
+        "frame ticks alone must not start or advance a scheduled source"
+    );
+    assert!((world.source_time(entity) - 0.0).abs() < 1e-9);
+    let first = world.mix(1);
+    assert_eq!(
+        first,
+        vec![0.75, 0.75],
+        "the scheduled frame renders on time"
+    );
+    // A one-frame clip spends its only frame in that render; the completion
+    // transition follows immediately, not a block later.
+    assert_eq!(
+        world.source_state(entity),
+        AudioSourceState::Completed,
+        "completion occurs right after the final emitted frame"
+    );
+    assert!((world.source_time(entity) - 0.02).abs() < 1e-9);
+    let block = world.mix(1);
+    assert_eq!(block, vec![0.0, 0.0], "the spent clip renders silence");
+    assert!((world.dsp_time() - 0.04).abs() < 1e-9);
+}
+
+#[test]
+fn tick_and_dsp_time_stay_independent_of_time_scale_and_frame_partition() {
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 100,
+        samples: vec![0.25; 100],
+        duration: 1.0,
+    });
+    let entity = EntityId::new(9);
+    world.ensure_source(entity);
+    world.set_source_clip(entity, Some(clip_id));
+    world.play(entity, false);
+    world.set_device_sample_rate(100);
+
+    let dsp_before = world.dsp_time();
+    world.tick(0.5, 3.0);
+    assert!(
+        (world.dsp_time() - dsp_before).abs() < 1e-9,
+        "tick must not move the output-sample clock"
+    );
+    assert!(
+        (world.source_time(entity) - 0.0).abs() < 1e-9,
+        "tick must not advance a playing source"
+    );
+
+    for _ in 0..4 {
+        world.mix(25);
+    }
+    assert!((world.dsp_time() - 1.0).abs() < 1e-9);
+    assert!(
+        (world.source_time(entity) - 1.0).abs() < 1e-9,
+        "the mix path advances the source to the end of its budget"
+    );
+    assert_eq!(world.source_state(entity), AudioSourceState::Completed);
+
+    let mut partitioned = AudioWorld::new();
+    let other_clip = partitioned.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 100,
+        samples: vec![0.25; 100],
+        duration: 1.0,
+    });
+    let other = EntityId::new(9);
+    partitioned.ensure_source(other);
+    partitioned.set_source_clip(other, Some(other_clip));
+    partitioned.play(other, false);
+    partitioned.set_device_sample_rate(100);
+    partitioned.tick(7.0, 9.0);
+    partitioned.mix(60);
+    partitioned.tick(3.0, 0.0);
+    partitioned.mix(15);
+    partitioned.tick(2.0, 5.0);
+    partitioned.mix(5);
+    partitioned.mix(20);
+    assert!(
+        (partitioned.source_time(other) - 1.0).abs() < 1e-9,
+        "dspTime follows emitted samples, not the tick partition"
+    );
+    assert_eq!(partitioned.source_state(other), AudioSourceState::Completed);
+    assert!((partitioned.dsp_time() - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn gameplay_pause_freezes_transport_and_pause_exempt_groups_render_in_mix() {
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 100,
+        samples: vec![0.5; 100],
+        duration: 1.0,
+    });
+    let sfx = EntityId::new(30);
+    let menu = EntityId::new(32);
+    for entity in [sfx, menu] {
+        world.ensure_source(entity);
+        world.set_source_clip(entity, Some(clip_id));
+    }
+    world.set_source_group(menu, AudioMixerGroup::Menu);
+    world.play(sfx, false);
+    world.play(menu, false);
+    world.set_gameplay_paused(true);
+
+    world.tick(0.25, 1.0);
+    assert!((world.source_time(sfx) - 0.0).abs() < 1e-9);
+    assert!((world.source_time(menu) - 0.0).abs() < 1e-9);
+    world.mix(25);
+    assert!(
+        (world.source_time(sfx) - 0.0).abs() < 1e-9,
+        "paused gameplay must not advance the SFX cursor"
+    );
+    assert!(
+        (world.source_time(menu) - 0.25).abs() < 1e-9,
+        "pause-exempt groups keep rendering through the mix path"
+    );
+    assert_eq!(world.source_state(menu), AudioSourceState::Playing);
+    world.set_gameplay_paused(false);
+    world.mix(25);
+    assert!((world.source_time(sfx) - 0.25).abs() < 1e-9);
+}
+
+#[test]
+fn inaudible_playing_sources_still_track_the_output_sample_clock() {
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 100,
+        samples: vec![0.5; 100],
+        duration: 1.0,
+    });
+    let entity = EntityId::new(11);
+    world.ensure_source(entity);
+    world.set_source_clip(entity, Some(clip_id));
+    world.set_volume(entity, 0.0);
+    world.play(entity, false);
+    world.set_device_sample_rate(100);
+
+    for _ in 0..10 {
+        world.mix(10);
+    }
+    assert!(
+        (world.source_time(entity) - 1.0).abs() < 1e-9,
+        "silent-but-playing voices still advance on the sample clock"
+    );
+    assert_eq!(world.source_state(entity), AudioSourceState::Completed);
+    assert!((world.dsp_time() - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn application_pause_freezes_transport_until_resumed() {
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 100,
+        samples: vec![0.5; 100],
+        duration: 1.0,
+    });
+    let entity = EntityId::new(12);
+    world.ensure_source(entity);
+    world.set_source_clip(entity, Some(clip_id));
+    world.play(entity, false);
+    world.set_device_sample_rate(100);
+
+    world.set_application_paused(true);
+    world.mix(25);
+    assert!((world.source_time(entity) - 0.0).abs() < 1e-9);
+    assert!((world.dsp_time() - 0.0).abs() < 1e-9);
+    world.set_application_paused(false);
+    world.mix(25);
+    assert!((world.source_time(entity) - 0.25).abs() < 1e-9);
+    assert!((world.dsp_time() - 0.25).abs() < 1e-9);
+}
+
+#[test]
+fn virtualized_voices_advance_on_the_output_sample_clock_and_promote_in_place() {
+    let mut world = AudioWorld::new();
+    world.set_max_real_voices(1);
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 100,
+        samples: vec![0.9; 100],
+        duration: 1.0,
+    });
+    let heard = EntityId::new(21);
+    let hidden = EntityId::new(22);
+    for entity in [heard, hidden] {
+        world.ensure_source(entity);
+        world.set_source_clip(entity, Some(clip_id));
+    }
+    world.set_priority(heard, 0);
+    world.set_priority(hidden, 255);
+    world.play(heard, false);
+    world.play(hidden, false);
+    assert_eq!(world.source_state(hidden), AudioSourceState::Virtualized);
+    world.set_device_sample_rate(100);
+
+    for _ in 0..5 {
+        world.mix(10);
+    }
+    assert!(
+        (world.source_time(heard) - 0.5).abs() < 1e-9,
+        "the audible voice renders its budget"
+    );
+    assert!(
+        (world.source_time(hidden) - 0.5).abs() < 1e-9,
+        "the virtualized voice tracks the same output-sample clock without rendering PCM"
+    );
+    assert_eq!(world.source_state(hidden), AudioSourceState::Virtualized);
+    assert_eq!(
+        world.inaudible_reason(hidden),
+        Some(SilenceReason::Virtualized)
+    );
+
+    world.stop(heard);
+    assert_eq!(world.source_state(hidden), AudioSourceState::Playing);
+    let resumed = world.mix(10);
+    assert_eq!(
+        resumed[0], 0.9,
+        "promotion resumes from the sample-clock position, not from zero"
+    );
+}
+
+#[test]
+fn looping_sources_wrap_without_sample_loss_under_the_single_clock() {
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 4,
+        samples: vec![0.25, 0.5, 0.75, 1.0],
+        duration: 1.0,
+    });
+    let entity = EntityId::new(13);
+    world.ensure_source(entity);
+    world.set_source_clip(entity, Some(clip_id));
+    world.set_looping(entity, true);
+    world.play(entity, false);
+
+    let mut wrapped = Vec::new();
+    for _ in 0..4 {
+        wrapped.extend(world.mix(4));
+    }
+    let expected: Vec<f32> = std::iter::repeat_n([0.25, 0.5, 0.75, 1.0], 4)
+        .flatten()
+        .collect();
+    for (frame, want) in expected.iter().enumerate() {
+        assert!(
+            (wrapped[frame * 2] - want).abs() < 1e-6,
+            "left frame {frame}"
+        );
+        assert!(
+            (wrapped[frame * 2 + 1] - want).abs() < 1e-6,
+            "right frame {frame}"
+        );
+    }
+    assert!(
+        (world.source_time(entity) - 0.0).abs() < 1e-9,
+        "four exact wraps leave the cursor back at the loop point"
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn streamed_music_tracks_the_output_sample_clock_across_partitions() -> Result<(), AudioError> {
+    let (channels, reference) = reference_ogg_samples()?;
+    assert_eq!(channels, 1);
+    let total_frames = reference.len();
+
+    let mut single = AudioWorld::new();
+    let stream_a = single.load_music_bytes(OGG_FIXTURE)?;
+    let source_a = EntityId::new(1);
+    single.ensure_source(source_a);
+    single.set_source_music(source_a, Some(stream_a));
+    single.set_source_group(source_a, AudioMixerGroup::Music);
+    single.play(source_a, false);
+    let whole = single.mix(total_frames);
+
+    let mut partitioned = AudioWorld::new();
+    let stream_b = partitioned.load_music_bytes(OGG_FIXTURE)?;
+    let source_b = EntityId::new(1);
+    partitioned.ensure_source(source_b);
+    partitioned.set_source_music(source_b, Some(stream_b));
+    partitioned.set_source_group(source_b, AudioMixerGroup::Music);
+    partitioned.play(source_b, false);
+    let mut pieces = Vec::new();
+    let mut done = 0usize;
+    while done < total_frames {
+        let take = 137.min(total_frames - done);
+        partitioned.tick(0.007, 2.0);
+        pieces.extend(partitioned.mix(take));
+        done += take;
+    }
+    assert_eq!(pieces, whole, "streaming must be partition-exact");
+    let stream_rate = partitioned
+        .music_stream(stream_b)
+        .map(|stream| stream.sample_rate())
+        .unwrap_or(48_000);
+    let stream_seconds = f64::from(total_frames as u32) / f64::from(stream_rate);
+    assert!((partitioned.source_time(source_b) - stream_seconds).abs() < 1e-6);
+    Ok(())
 }

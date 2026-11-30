@@ -2019,7 +2019,7 @@ impl Runtime {
             BuiltinWork::UpdateAudio => {
                 self.sync_audio_source_positions();
                 self.sync_audio_listener();
-                self.audio.tick(delta_seconds, self.time_scale);
+                self.update_audio_transport(delta_seconds);
                 self.tick_audio_diagnostics();
             }
             BuiltinWork::UpdateCanvas => self.route_ui_pointer(),
@@ -2036,6 +2036,39 @@ impl Runtime {
             }
         }
         Ok(())
+    }
+
+    /// Single-clock audio transport for one frame (U-3 contract). When an
+    /// output producer owns this frame's mix (desktop device presenter or
+    /// browser output), it flags the world through `defer_audio_to_producer`
+    /// and the UpdateAudio phase leaves the clock frozen; the producer then
+    /// mixes the frame budget through the one authoritative path. Without a
+    /// producer (headless ticks, ABI tests, remote control), the runtime
+    /// renders the frame's sample budget itself through the same mix path,
+    /// so scheduled starts, looping, completion, and `dsp_time` stay
+    /// identical to a produced frame. `timeScale` never gates this
+    /// transport: `dspTime` follows emitted samples, and a zero scale
+    /// pauses via `set_time_scale`'s gameplay pause instead.
+    pub(crate) fn update_audio_transport(&mut self, delta_seconds: f64) {
+        let rate = self.audio.transport_sample_rate();
+        let frames = if delta_seconds.is_finite() && delta_seconds > 0.0 {
+            ((delta_seconds * f64::from(rate)).round() as usize).max(1)
+        } else {
+            1
+        };
+        if self.audio.audio_deferred() {
+            return;
+        }
+        let _budget = self.audio.mix(frames);
+    }
+
+    /// Flags the audio world so this frame's transport mix belongs to the
+    /// output producer (device presenter or browser output) instead of the
+    /// next UpdateAudio phase. Producers call this when they will mix the
+    /// frame budget themselves; the runtime keeps rendering the budget on
+    /// frames where no producer claims it.
+    pub fn defer_audio_to_producer(&mut self) {
+        self.audio.set_audio_deferred(true);
     }
 
     fn record_contact_payload(&mut self, contact: &ContactEvent) {

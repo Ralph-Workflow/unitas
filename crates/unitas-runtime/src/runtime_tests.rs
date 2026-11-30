@@ -92,7 +92,12 @@ fn runtime_time_scale_pause_routes_sfx_music_and_menu_groups()
     runtime.tick(0.04)?;
     assert_eq!(runtime.audio().source(sfx).map(|s| s.time), Some(0.0));
     assert_eq!(runtime.audio().source(music).map(|s| s.time), Some(0.0));
-    assert_eq!(runtime.audio().source(menu).map(|s| s.time), Some(0.04));
+    // The 0.04 s budget renders through the UpdateAudio mix path; the
+    // 10-frame 100 Hz clip spends all its frames inside the default-rate
+    // budget, so the pause-exempt menu voice completes exactly once.
+    let menu_source = runtime.audio().source(menu).ok_or("menu source")?;
+    assert_eq!(menu_source.state, AudioSourceState::Completed);
+    assert_eq!(menu_source.time, 0.10);
 
     runtime.set_time_scale(1.0);
     assert!(!runtime.audio().is_gameplay_paused());

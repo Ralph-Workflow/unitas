@@ -1355,6 +1355,9 @@ impl<'a> GpuFramePresenter<'a> {
         // otherwise render at their source rate and come out pitch-shifted.
         runtime.audio_mut().set_device_sample_rate(sample_rate);
         let frames = ((dt * f64::from(sample_rate)).round() as usize).clamp(1, 4096);
+        // The producer owns this frame's transport mix: release the
+        // UpdateAudio deferral so the mix advances clock and cursors.
+        runtime.audio_mut().set_audio_deferred(false);
         let samples = runtime.audio_mut().mix(frames);
         if !self.audio_paused
             && let Some(output) = &self.audio_output
@@ -1413,6 +1416,9 @@ impl<'a> GpuFramePresenter<'a> {
         }
         self.apply_pending_display_settings(runtime);
         self.mix_and_push_audio(runtime, frame.delta_seconds);
+        // The next frame's UpdateAudio must not mix again while this
+        // producer keeps owning every frame's transport mix.
+        runtime.defer_audio_to_producer();
         Ok(())
     }
 

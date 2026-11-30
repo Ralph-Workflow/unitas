@@ -13,6 +13,7 @@ pub const WEB_ATTACH_FAILED: i32 = -5;
 pub const WEB_AUDIO_OK: i32 = 0;
 pub const WEB_AUDIO_UNSUPPORTED: i32 = -6;
 pub const WEB_AUDIO_FAILED: i32 = -7;
+pub const WEB_AUDIO_NO_RUNTIME: i32 = -8;
 
 pub const CANVAS_ID_CAPACITY: usize = 64;
 
@@ -285,6 +286,63 @@ pub extern "C" fn unitas_web_present() -> i32 {
 ffi_export! {
 pub extern "C" fn unitas_web_attach_audio() -> i32 {
     attach_audio()
+}
+}
+
+/// The browser frame producer's per-frame audio push: claims the frame's
+/// transport mix, mixes the delta-derived budget at the browser rate, and
+/// hands it to the audio worklet ring. `runtime_handle` is the live
+/// `unitas_runtime_new` handle the managed host already owns. Returns one of
+/// the WEB_AUDIO_* codes; a suspended context or absent output mixes nothing
+/// and leaves the runtime's own UpdateAudio mix in charge of the clock.
+#[cfg(target_arch = "wasm32")]
+pub fn web_frame_audio(runtime_handle: u64, delta_seconds: f64) -> i32 {
+    let delta = if delta_seconds.is_finite() && delta_seconds > 0.0 {
+        delta_seconds
+    } else {
+        1.0 / 60.0
+    };
+    STATE.with(|cell| {
+        let Ok(state) = cell.try_borrow() else {
+            return WEB_AUDIO_FAILED;
+        };
+        let Some(output) = state.audio.as_ref() else {
+            return WEB_AUDIO_UNSUPPORTED;
+        };
+        // A context the autoplay policy suspended does not drain the ring, so
+        // the mixer holds its frames back instead of filling the ring and
+        // stalling the frame loop.
+        if !output.is_running() {
+            return WEB_AUDIO_OK;
+        }
+        let rate = output.sample_rate();
+        let Ok(frames) = usize::try_from(
+            ((delta * f64::from(rate)).round() as u64).clamp(1, MAX_AUDIO_FRAMES as u64),
+        ) else {
+            return WEB_AUDIO_FAILED;
+        };
+        // This producer owns the frame budget: release the UpdateAudio
+        // deferral, mix once at the browser rate, and re-defer for the next
+        // frame's runtime tick.
+        let claimed = crate::abi::with_runtime_state(runtime_handle, |state| {
+            state.runtime.audio_mut().set_device_sample_rate(rate);
+            state.runtime.audio_mut().set_audio_deferred(false);
+            let samples = state.runtime.audio_mut().mix(frames);
+            state.runtime.defer_audio_to_producer();
+            samples
+        });
+        let Ok(samples) = claimed else {
+            return WEB_AUDIO_NO_RUNTIME;
+        };
+        output.push_mixed(&samples);
+        WEB_AUDIO_OK
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+ffi_export! {
+pub extern "C" fn unitas_web_frame_audio(runtime_handle: u64, delta_seconds: f64) -> i32 {
+    web_frame_audio(runtime_handle, delta_seconds)
 }
 }
 

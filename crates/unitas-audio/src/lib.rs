@@ -545,6 +545,7 @@ pub struct AudioWorld {
     mixer: MixGraph,
     group_filters: GroupFilters,
     gameplay_paused: bool,
+    audio_deferred: bool,
     music_streams: BTreeMap<MusicStreamId, MusicStream>,
     next_music_stream_id: MusicStreamId,
     mixer_sample: u64,
@@ -581,6 +582,7 @@ impl AudioWorld {
             mixer: MixGraph::default_graph(),
             group_filters: GroupFilters::new(),
             gameplay_paused: false,
+            audio_deferred: false,
             music_streams: BTreeMap::new(),
             next_music_stream_id: 1,
             mixer_sample: 0,
@@ -898,6 +900,14 @@ impl AudioWorld {
 
     fn effective_sample_rate(&self) -> u32 {
         self.device_sample_rate.unwrap_or(DEFAULT_SAMPLE_RATE)
+    }
+
+    /// The sample rate transport advancement budgets frames against: the
+    /// device rate when set, otherwise the built-in default. Exposed for
+    /// the runtime's frame producers, which size their virtual mix blocks
+    /// from the same rate the clock reports.
+    pub fn transport_sample_rate(&self) -> u32 {
+        self.effective_sample_rate()
     }
 
     pub fn dsp_time(&self) -> f64 {
@@ -1474,72 +1484,24 @@ impl AudioWorld {
         Some((base * pan_left, base * pan_right))
     }
 
-    pub fn tick(&mut self, scaled_dt: f64, time_scale: f64) {
-        if self.application_paused || !scaled_dt.is_finite() || scaled_dt < 0.0 {
-            return;
-        }
-        let scale = if time_scale.is_finite() {
-            time_scale.max(0.0)
-        } else {
-            0.0
-        };
-        let entities: Vec<EntityId> = self.sources.keys().copied().collect();
-        let mut any_completed = false;
+    /// Frame-side synchronization hook kept for API compatibility. The
+    /// single-clock contract moved all transport advancement into `mix_into`
+    /// (the only path that advances `mixer_sample`), so a frame tick no
+    /// longer moves any source cursor or completion state; `dspTime` follows
+    /// emitted samples exclusively and is unaffected by `timeScale` or the
+    /// frame partition.
+    pub fn tick(&mut self, _scaled_dt: f64, _time_scale: f64) {}
 
-        for entity in entities {
-            if self.advance_source(entity, scaled_dt, scale) {
-                any_completed = true;
-            }
-        }
-
-        if any_completed {
-            self.recompute_virtualization();
-        }
+    /// Marks whether an output producer owns this block's transport mix
+    /// (desktop device presenter or browser output). A deferred world keeps
+    /// its clock and cursors frozen while the producer has not mixed yet, so
+    /// one frame never emits two transport advances.
+    pub fn set_audio_deferred(&mut self, deferred: bool) {
+        self.audio_deferred = deferred;
     }
 
-    fn advance_source(&mut self, entity: EntityId, scaled_dt: f64, scale: f64) -> bool {
-        let duration = self.effective_duration(entity);
-        let sample_rate = self.source_sample_rate(entity);
-        let pitch = f64::from(self.effective_pitch(entity)).max(0.0);
-        let group = self.resolved_group(entity);
-        let unscaled_group = self.mixer.is_pause_exempt(group);
-        let Some(source) = self.sources.get_mut(&entity) else {
-            return false;
-        };
-        if source.state != AudioSourceState::Playing
-            && source.state != AudioSourceState::Virtualized
-        {
-            return false;
-        }
-        if self.gameplay_paused && !unscaled_group {
-            return false;
-        }
-        let dt = if source.ignore_time_scale || unscaled_group {
-            scaled_dt
-        } else {
-            scaled_dt * scale
-        };
-        let delta = dt * pitch;
-        if delta <= 0.0 {
-            return false;
-        }
-        source.time += delta;
-        let mut completed = false;
-        if let Some(d) = duration {
-            if d > 0.0 && source.time >= d {
-                if source.looping && !source.one_shot_active {
-                    source.time %= d;
-                } else {
-                    source.time = d;
-                    source.wants_play = false;
-                    source.one_shot_active = false;
-                    source.state = AudioSourceState::Completed;
-                    completed = true;
-                }
-            }
-        }
-        source.sample_cursor = source.time * f64::from(sample_rate);
-        completed
+    pub fn audio_deferred(&self) -> bool {
+        self.audio_deferred
     }
 
     pub fn mix(&mut self, n_frames: usize) -> Vec<f32> {
@@ -1552,6 +1514,13 @@ impl AudioWorld {
         let n_frames = output.len() / OUTPUT_CHANNELS;
         output.fill(0.0);
         if n_frames == 0 {
+            return;
+        }
+        // Single-clock contract: the rendering path that advances
+        // `mixer_sample` is the only transport clock. A deferred world (its
+        // producer mixes later this frame) and an application-paused world
+        // emit no samples, so neither the clock nor any cursor moves.
+        if self.application_paused || self.audio_deferred {
             return;
         }
         let mut any_completed = false;
@@ -1607,11 +1576,130 @@ impl AudioWorld {
             reverb.process_block(&self.reverb_send, output);
         }
 
+        let silent_completed = self.advance_silent_sources(start_sample, n_frames);
+        let any_completed = any_completed || silent_completed;
+
         self.mixer_sample = end_sample;
         self.mixer.advance_to(end_sample);
         if any_completed {
             self.recompute_virtualization();
         }
+    }
+
+    /// Transport advancement for voices that emitted no PCM this block
+    /// (virtualized, muted, zero-volume, out-of-range, listener-less, or
+    /// gameplay-paused pause-exempt sources): they track the same emitted
+    /// sample budget as audible voices, so moving a voice in or out of
+    /// audibility never skips or repeats samples. Clip voices step their
+    /// cursor once per output frame with the same pitch/wrap/completion
+    /// rules as `render_clip_source`; music voices step once per frame like
+    /// `render_music_source` and complete on their duration because a
+    /// silent voice drains no stream. `timeScale` does not gate transport:
+    /// `dspTime` and every source cursor follow emitted samples only.
+    fn advance_silent_sources(&mut self, start_sample: u64, n_frames: usize) -> bool {
+        let mut any_completed = false;
+        for index in 0..self.source_order.len() {
+            let entity = self.source_order[index];
+            let group = self.resolved_group(entity);
+            if self.gameplay_paused && !self.mixer.is_pause_exempt(group) {
+                continue;
+            }
+            if self.inaudible_reason(entity).is_none() {
+                continue;
+            }
+            let state = self.sources.get(&entity).map(|source| source.state);
+            if !matches!(
+                state,
+                Some(AudioSourceState::Playing | AudioSourceState::Virtualized)
+            ) {
+                continue;
+            }
+            let pitch_base = self
+                .source(entity)
+                .map(|source| source.pitch.max(0.0))
+                .unwrap_or(1.0)
+                * self.doppler_multiplier(entity);
+            let clip_id = self.sources.get(&entity).and_then(|source| source.clip);
+            let stream_id = self.sources.get(&entity).and_then(|source| source.music);
+            if let Some(clip_id) = clip_id {
+                let Some(clip) = self.clips.get(&clip_id) else {
+                    continue;
+                };
+                let total_frames = clip.frame_count();
+                let clip_duration = clip.duration;
+                let clip_channels = clip.channels;
+                if total_frames == 0 || clip.sample_rate == 0 {
+                    continue;
+                }
+                let looping = self
+                    .source(entity)
+                    .map(|source| source.looping && !source.one_shot_active)
+                    .unwrap_or(false);
+                let Some(source) = self.sources.get_mut(&entity) else {
+                    continue;
+                };
+                for frame in 0..n_frames {
+                    let sample_index = start_sample + frame as u64;
+                    let step = f64::from(
+                        (pitch_base * self.mixer.effective_pitch_at(group, sample_index))
+                            .clamp(0.0, MAX_EFFECTIVE_PITCH),
+                    )
+                    .max(0.0);
+                    let Some(frame_idx) = clip_frame_index(source, total_frames, clip_duration)
+                    else {
+                        any_completed = true;
+                        break;
+                    };
+                    let _ = clip_frame_samples(clip, frame_idx, clip_channels);
+                    source.sample_cursor += step;
+                    if source.sample_cursor >= total_frames as f64 {
+                        if looping {
+                            source.sample_cursor %= total_frames as f64;
+                        } else if frame + 1 == n_frames {
+                            source.time = clip_duration;
+                            source.sample_cursor = total_frames as f64;
+                            source.wants_play = false;
+                            source.one_shot_active = false;
+                            source.state = AudioSourceState::Completed;
+                            any_completed = true;
+                            break;
+                        }
+                    }
+                    source.time = source.sample_cursor / f64::from(clip.sample_rate);
+                }
+                continue;
+            }
+            if let Some(stream_id) = stream_id {
+                let stream_rate = self
+                    .music_streams
+                    .get(&stream_id)
+                    .map(|stream| stream.sample_rate())
+                    .unwrap_or(0);
+                if stream_rate == 0 {
+                    continue;
+                }
+                let duration = self.effective_duration(entity);
+                let Some(source) = self.sources.get_mut(&entity) else {
+                    continue;
+                };
+                source.sample_cursor += n_frames as f64;
+                source.time = source.sample_cursor / f64::from(stream_rate);
+                if let Some(d) = duration {
+                    if d > 0.0 && source.time >= d - 1e-9 {
+                        if source.looping && !source.one_shot_active {
+                            source.time %= d;
+                        } else {
+                            source.time = d;
+                            source.wants_play = false;
+                            source.one_shot_active = false;
+                            source.state = AudioSourceState::Completed;
+                            any_completed = true;
+                        }
+                    }
+                }
+            }
+        }
+        any_completed
     }
 
     fn render_source(

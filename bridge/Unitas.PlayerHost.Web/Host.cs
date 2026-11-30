@@ -35,6 +35,12 @@ namespace Unitas.PlayerHost.Web
                 return -1;
             }
 
+            // The browser producer owns the frame's audio transport mix: the
+            // Rust side defers during the tick's UpdateAudio and this push
+            // renders the frame budget at the browser rate. A suspended or
+            // missing output leaves the clock with the runtime's own mix.
+            RuntimeInterop.UnitasWebFrameAudio(runtime, deltaSeconds);
+
             _frameCount++;
             return _frameCount;
         }
@@ -73,6 +79,10 @@ namespace Unitas.PlayerHost.Web
             }
 
             _runtimeHandle = runtime;
+            // Claim the browser audio output early: the first frames already
+            // push mixed audio, and a later user gesture still resumes a
+            // suspended context through the existing worklet path.
+            _ = RuntimeInterop.UnitasWebAttachAudio(runtime);
             IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(runtime, (ulong)sceneBytes.Length);
             if (buffer == IntPtr.Zero)
             {
