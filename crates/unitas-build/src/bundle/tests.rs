@@ -417,3 +417,62 @@ fn assert_scripted_staging(
     assert!(cooked_dir.join(&quad_entry.cooked_path).is_file());
     Ok(())
 }
+
+#[test]
+fn stable_payload_set_rejects_content_change_across_pause() -> Result<(), Box<dyn std::error::Error>>
+{
+    let dir = temp_dir("payload_consistency")?;
+    let host = dir.join("Unitas.PlayerHost.dll");
+    let bridge = dir.join("Unitas.Bridge.dll");
+    fs::write(&host, b"host generation one")?;
+    fs::write(&bridge, b"bridge generation one")?;
+
+    // First read of a snapshot attempt.
+    let mut payload: Vec<PayloadEntry> = [
+        ("Unitas.PlayerHost.dll", &host),
+        ("Unitas.Bridge.dll", &bridge),
+    ]
+    .into_iter()
+    .map(|(name, path)| {
+        let bytes = fs::read(path)?;
+        let state = payload_file_state(path)?;
+        Ok::<PayloadEntry, Box<dyn std::error::Error>>((
+            name.to_string(),
+            path.clone(),
+            bytes,
+            state,
+        ))
+    })
+    .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
+
+    // Mixed generation: same-size swap of one member between the two reads,
+    // so only the deciding content comparison can catch it.
+    fs::write(&bridge, b"bridge generatio two!")?;
+    let swapped_size = fs::metadata(&bridge)?.len();
+    assert_eq!(
+        swapped_size,
+        payload[1].2.len() as u64,
+        "test precondition: the swap must be size-preserving"
+    );
+    let Err(error) = verify_payload_set_unchanged(&payload) else {
+        return Err("mixed-generation set must not stage".into());
+    };
+    let message = error.to_string();
+    assert!(
+        message.contains("being rewritten") && message.contains("inconsistent"),
+        "unexpected failure message: {message}"
+    );
+    assert!(
+        message.contains("Unitas.Bridge.dll"),
+        "failure must name the changed file: {message}"
+    );
+
+    // A quiet set passes the deciding check.
+    for entry in &mut payload {
+        entry.2 = fs::read(&entry.1)?;
+        entry.3 = payload_file_state(&entry.1)?;
+    }
+    assert!(verify_payload_set_unchanged(&payload).is_ok());
+    fs::remove_dir_all(&dir)?;
+    Ok(())
+}

@@ -7,6 +7,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::cooked_scene::CookedMaterialValues;
+use crate::meta::GuidIndex;
 use crate::project_settings::{
     parse_dynamics_manager, parse_graphics_settings, parse_input_manager, parse_physics2d_settings,
     parse_physics_manager, parse_player_settings, parse_quality_settings, parse_time_manager,
@@ -256,6 +257,19 @@ fn assets_index_root(project_root: Option<&Path>) -> Option<std::path::PathBuf> 
     } else {
         root.to_path_buf()
     })
+}
+
+/// The GUID index over the project that owns `scene_path`: the nearest
+/// ancestor with a `ProjectSettings` directory supplies the index root
+/// (its `Assets` directory when present), and a scene outside a project
+/// has no project index.
+pub fn discover_project_index(scene_path: &Path) -> Option<GuidIndex> {
+    let parent = scene_path.parent()?;
+    let project_root = parent
+        .ancestors()
+        .find(|ancestor| ancestor.join("ProjectSettings").is_dir())?;
+    let root = assets_index_root(Some(project_root))?;
+    GuidIndex::build(&root).ok()
 }
 
 fn project_root_of(scene_path: &Path) -> Option<std::path::PathBuf> {

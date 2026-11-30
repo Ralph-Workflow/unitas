@@ -1205,6 +1205,23 @@ pub fn cook_scene_file(
     cook_scene(&scene_name, &assembled, scene_path, index, &terrains)
 }
 
+/// Cook from a scene file, discovering the owning project the way the scene
+/// assembler does: the nearest ancestor with a `ProjectSettings` directory
+/// supplies the GUID index over its `Assets` root, and a scene outside a
+/// project falls back to an index over the scene's own directory. Callers
+/// that load the payload directly (integration tests, proof harnesses) pass
+/// the encoded bytes to the runtime's cooked-scene loader.
+pub fn cook_scene_payload(scene_path: &Path) -> Result<Vec<u8>, CookedSceneError> {
+    let index = match crate::cooked_project::discover_project_index(scene_path) {
+        Some(index) => Some(index),
+        None => scene_path
+            .parent()
+            .and_then(|parent| GuidIndex::build(parent).ok()),
+    };
+    let cooked = cook_scene_file(scene_path, index.as_ref())?;
+    cooked.encode()
+}
+
 fn cook_scene(
     scene_name: &str,
     assembled: &AssembledScene,

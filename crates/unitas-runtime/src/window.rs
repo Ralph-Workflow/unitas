@@ -865,7 +865,10 @@ mod tests {
             }
         };
         let mut runtime = Runtime::new()?;
-        runtime.load_cooked_scene_file(&sample_scene_path())?;
+        // Cook the fixture the way the bundle lane does so its meshes,
+        // audio, and materials resolve into the payload.
+        let payload = unitas_asset::cooked_scene::cook_scene_payload(&sample_scene_path())?;
+        runtime.load_cooked_scene_bytes(&payload)?;
         presenter.bind_scene(&runtime);
         assert!(
             !presenter.meshes().is_empty(),

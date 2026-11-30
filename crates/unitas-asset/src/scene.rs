@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use unitas_core::{CoreError, EntityId, SceneGraph};
 
+use crate::cooked_scene::CookedTextureBlob;
 use crate::material::Material;
 use crate::meta::{GuidIndex, MetaError};
 use crate::particle::{parse_particle_system, ParticleSystemBinding};
@@ -496,6 +497,28 @@ pub struct MeshRendererComponent {
     pub smoothness: Option<f32>,
     pub emission_color: Option<[f32; 4]>,
     pub enabled: bool,
+    /// The geometry a cooked payload baked for this renderer: the runtime
+    /// consumes it directly because a cooked scene names no source file.
+    pub baked_mesh: Option<BakedMeshGeometry>,
+    /// The material textures a cooked payload baked for this renderer.
+    pub baked_material: Option<BakedMaterialTextures>,
+}
+
+/// The mesh geometry a cooked payload carries for one renderer.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct BakedMeshGeometry {
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub uvs: Vec<[f32; 2]>,
+    pub indices: Vec<u32>,
+}
+
+/// The material texture pixels a cooked payload carries for one renderer.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct BakedMaterialTextures {
+    pub albedo: Option<CookedTextureBlob>,
+    pub normal: Option<CookedTextureBlob>,
+    pub emission: Option<CookedTextureBlob>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2000,6 +2023,8 @@ fn mesh_renderer_component(
         smoothness: properties.smoothness,
         emission_color: properties.emission_color,
         enabled: yaml_bool(body.get("m_Enabled"), DEFAULT_RENDERER_ENABLED),
+        baked_mesh: None,
+        baked_material: None,
     }
 }
 

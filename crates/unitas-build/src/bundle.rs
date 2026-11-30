@@ -1050,7 +1050,9 @@ fn write_managed_payload(
 /// Reads the managed payload as one snapshot. The .NET build replaces the
 /// player host payload while the Rust lane stages a bundle, and a copy taken
 /// mid-replacement is a half-written assembly that cannot boot: every source
-/// must keep its size across the copy and a pause before the snapshot counts.
+/// must keep its size and mtime across the copy, and the whole set must be
+/// byte-identical across two consecutive full reads separated by the pause,
+/// so the snapshot can never mix generations (new host beside old bridge).
 fn read_stable_payload_set(
     sources: &[(String, PathBuf)],
 ) -> Result<Vec<(String, PathBuf, Vec<u8>)>, BundleError> {
@@ -1076,19 +1078,48 @@ fn read_payload_snapshot_set(
     let mut payload = Vec::with_capacity(sources.len());
     for (filename, source) in sources {
         let bytes = read_payload_snapshot(source)?;
-        payload.push((filename.clone(), source.clone(), bytes));
+        let state = payload_file_state(source)?;
+        payload.push((filename.clone(), source.clone(), bytes, state));
     }
     std::thread::sleep(PAYLOAD_SNAPSHOT_PAUSE);
-    for (_, source, bytes) in &payload {
-        let state = payload_file_state(source)?;
-        if state.0 != bytes.len() as u64 {
-            return Err(BundleError::Io {
-                path: source.clone(),
-                message: String::from("the managed payload is being rewritten"),
-            });
+    verify_payload_set_unchanged(&payload)?;
+    Ok(payload.into_iter().map(|(f, s, b, _)| (f, s, b)).collect())
+}
+
+/// One managed payload member: name, source path, bytes read, and the
+/// size/mtime state observed at read time.
+type PayloadEntry = (String, PathBuf, Vec<u8>, (u64, Option<SystemTime>));
+
+/// Deciding check: re-reads every file and requires the whole set to be
+/// byte-identical to the first read, so a set captured mid-replacement (new
+/// host assembly beside a stale bridge assembly) is rejected, not staged.
+fn verify_payload_set_unchanged(payload: &[PayloadEntry]) -> Result<(), BundleError> {
+    let mut changed = Vec::new();
+    for (filename, source, bytes, state) in payload {
+        // First line: metadata re-stat; deciding line: full content re-read.
+        let unchanged = payload_file_state(source)? == *state
+            && read_payload_snapshot(source).ok().as_deref() == Some(bytes.as_slice());
+        if !unchanged {
+            changed.push((source.clone(), filename.clone()));
         }
     }
-    Ok(payload)
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let names = changed
+        .iter()
+        .map(|(_, name)| name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(BundleError::Io {
+        path: changed.remove(0).0,
+        message: format!(
+            "the managed payload is being rewritten: the set is internally \
+             inconsistent between two consecutive full reads (files whose \
+             digest moved: {names}); re-run after the .NET build has finished \
+             writing its output directory"
+        ),
+    })
 }
 
 fn read_payload_snapshot(path: &Path) -> Result<Vec<u8>, BundleError> {

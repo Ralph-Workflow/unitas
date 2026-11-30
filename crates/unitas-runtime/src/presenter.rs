@@ -1894,27 +1894,11 @@ mod tests {
             .join("../../samples/marble-rush/Assets/Scenes/MarbleRush.unity")
     }
 
-    /// Cook the scene fixture through the production importer and load the
-    /// payload: the same cook-then-materialize path a packaged player takes,
-    /// since production entrypoints load staged cooked payloads only. The
-    /// GUID index resolves the fixture project's asset guids the same way
-    /// the bundler does.
-    fn load_scene_fixture(
-        runtime: &mut Runtime,
-        scene_path: &Path,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let project_root = scene_path
-            .ancestors()
-            .find(|dir| dir.join("ProjectSettings").is_dir() && dir.join("Assets").is_dir())
-            .map(Path::to_path_buf);
-        let index = match &project_root {
-            Some(root) => Some(unitas_asset::meta::GuidIndex::build(&root.join("Assets"))?),
-            None => None,
-        };
-        let cooked = unitas_asset::cooked_scene::cook_scene_file(scene_path, index.as_ref())?;
-        let bytes = cooked.encode()?;
-        runtime.load_cooked_scene_bytes(&bytes)?;
-        Ok(())
+    /// Cooks the Marble Rush fixture the way the bundle lane does: the
+    /// sample's project GUID index resolves its audio, materials, and
+    /// quality settings into the payload.
+    fn cook_marble_rush_fixture() -> Option<Vec<u8>> {
+        unitas_asset::cooked_scene::cook_scene_payload(&sample_marble_rush_scene()).ok()
     }
 
     #[test]
@@ -1922,10 +1906,12 @@ mod tests {
         let Ok(mut runtime) = Runtime::new() else {
             return;
         };
-        let scene_path = sample_marble_rush_scene();
-        if load_scene_fixture(&mut runtime, &scene_path).is_err() {
+        let Some(cooked) = cook_marble_rush_fixture() else {
             return;
-        }
+        };
+        let Ok(_) = runtime.load_cooked_scene_bytes(&cooked) else {
+            return;
+        };
         let Ok(renderer) = Renderer::new() else {
             return;
         };
@@ -1963,10 +1949,12 @@ mod tests {
         let Ok(mut runtime) = Runtime::new() else {
             return;
         };
-        let scene_path = sample_marble_rush_scene();
-        if load_scene_fixture(&mut runtime, &scene_path).is_err() {
+        let Some(cooked) = cook_marble_rush_fixture() else {
             return;
-        }
+        };
+        let Ok(_) = runtime.load_cooked_scene_bytes(&cooked) else {
+            return;
+        };
         let Ok(renderer) = Renderer::new() else {
             return;
         };
@@ -2037,10 +2025,12 @@ mod tests {
         let Ok(mut runtime) = Runtime::new() else {
             return;
         };
-        let scene_path = sample_marble_rush_scene();
-        if load_scene_fixture(&mut runtime, &scene_path).is_err() {
+        let Some(cooked) = cook_marble_rush_fixture() else {
             return;
-        }
+        };
+        let Ok(_) = runtime.load_cooked_scene_bytes(&cooked) else {
+            return;
+        };
         let (width, height) = (800u32, 600u32);
         let items = runtime.ui_draw_items_for([width as f32, height as f32]);
         assert!(
@@ -2176,12 +2166,12 @@ mod tests {
     }
 
     #[test]
-    fn quality_settings_loaded_from_marble_rush_scene() {
+    fn quality_settings_loaded_from_marble_rush_scene() -> Result<(), Box<dyn std::error::Error>> {
         let Ok(mut runtime) = Runtime::new() else {
-            return;
+            return Ok(());
         };
-        let scene_path = sample_marble_rush_scene();
-        let load_result = load_scene_fixture(&mut runtime, &scene_path);
+        let cooked = cook_marble_rush_fixture().ok_or("marble rush fixture cooks")?;
+        let load_result = runtime.load_cooked_scene_bytes(&cooked);
         assert!(load_result.is_ok());
         assert_eq!(runtime.quality_settings().levels.len(), 3);
         assert_eq!(runtime.quality_settings().current_quality, 2);
@@ -2221,6 +2211,7 @@ mod tests {
                 }
             );
         }
+        Ok(())
     }
 
     #[test]
@@ -2411,7 +2402,11 @@ mod tests {
         let Ok(mut runtime) = Runtime::new() else {
             return;
         };
-        if load_scene_fixture(&mut runtime, &scene_path).is_err() {
+        let payload = match unitas_asset::cooked_scene::cook_scene_payload(&scene_path) {
+            Ok(payload) => payload,
+            Err(_) => return,
+        };
+        if runtime.load_cooked_scene_bytes(&payload).is_err() {
             return;
         }
         let label_id = runtime

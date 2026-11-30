@@ -22,17 +22,18 @@ use unitas_asset::scene::scene_physics::{
     WheelFrictionComponent,
 };
 use unitas_asset::scene::{
-    AnimatorBinding, AudioBinding, AudioFilterKind, AudioSourceComponent, BounceCombine,
-    BoxColliderComponent, CanvasComponent, CanvasMatchMode, CanvasRenderMode, CanvasScaleMode,
-    CanvasScalerComponent, CapsuleColliderComponent, CharacterControllerComponent, CollectObjects,
-    ColliderComponent, ContentSizeFitMode, FrictionCombine, LayoutGroupAxis, LightComponent,
-    MaterialValues, MeshColliderComponent, MeshRendererComponent, NavMeshAgentComponent,
-    NavMeshObstacleComponent, NavMeshObstacleShape, NavMeshSurfaceComponent, NavigationBinding,
-    OffMeshLinkComponent, ParticleBinding, PhysicsBinding, RectTransformComponent, RenderBinding,
-    RigidbodyCollisionDetection, RigidbodyComponent, RigidbodyInterpolation, SceneNavMeshTriangle,
-    ScriptBinding, SphereColliderComponent, SpriteDrawMode, SpriteRendererComponent, TrailBinding,
-    UiBinding, UiButtonComponent, UiContentSizeFitterComponent, UiElementComponent,
-    UiImageComponent, UiLayoutGroupComponent, UiPadding, UiTextComponent,
+    AnimatorBinding, AudioBinding, AudioFilterKind, AudioSourceComponent, BakedMaterialTextures,
+    BakedMeshGeometry, BounceCombine, BoxColliderComponent, CanvasComponent, CanvasMatchMode,
+    CanvasRenderMode, CanvasScaleMode, CanvasScalerComponent, CapsuleColliderComponent,
+    CharacterControllerComponent, CollectObjects, ColliderComponent, ContentSizeFitMode,
+    FrictionCombine, LayoutGroupAxis, LightComponent, MaterialValues, MeshColliderComponent,
+    MeshRendererComponent, NavMeshAgentComponent, NavMeshObstacleComponent, NavMeshObstacleShape,
+    NavMeshSurfaceComponent, NavigationBinding, OffMeshLinkComponent, ParticleBinding,
+    PhysicsBinding, RectTransformComponent, RenderBinding, RigidbodyCollisionDetection,
+    RigidbodyComponent, RigidbodyInterpolation, SceneNavMeshTriangle, ScriptBinding,
+    SphereColliderComponent, SpriteDrawMode, SpriteRendererComponent, TrailBinding, UiBinding,
+    UiButtonComponent, UiContentSizeFitterComponent, UiElementComponent, UiImageComponent,
+    UiLayoutGroupComponent, UiPadding, UiTextComponent,
 };
 use unitas_asset::scene_terrain::TerrainBinding;
 use unitas_asset::terrain_import::ImportedTerrainData;
@@ -525,27 +526,38 @@ pub(crate) fn render_from_cooked(scene: &CookedScene) -> RenderBinding {
 }
 
 fn renderer_component(renderer: &CookedMeshRenderer) -> MeshRendererComponent {
-    let (mesh_file_id, mesh_guid, mesh_diagnostic) = match &renderer.mesh {
+    let (mesh_file_id, mesh_guid, mesh_diagnostic, baked_mesh) = match &renderer.mesh {
         CookedRenderMesh::Builtin { primitive } => match builtin_primitive_from_code(*primitive) {
             Some(identity) => (
                 Some(unitas_asset::primitive::builtin_file_id(identity)),
                 Some(unitas_asset::primitive::builtin_guid(identity).to_string()),
+                None,
                 None,
             ),
             None => (
                 None,
                 None,
                 Some(String::from("cooked primitive id is unknown")),
+                None,
             ),
         },
-        CookedRenderMesh::Baked { .. } => (
+        CookedRenderMesh::Baked {
+            positions,
+            normals,
+            uvs,
+            indices,
+        } => (
             None,
             None,
-            Some(String::from(
-                "cooked mesh geometry has no runtime mesh input; the renderer draws nothing",
-            )),
+            None,
+            Some(BakedMeshGeometry {
+                positions: positions.clone(),
+                normals: normals.clone(),
+                uvs: uvs.clone(),
+                indices: indices.clone(),
+            }),
         ),
-        CookedRenderMesh::Failed { diagnostic } => (None, None, Some(diagnostic.clone())),
+        CookedRenderMesh::Failed { diagnostic } => (None, None, Some(diagnostic.clone()), None),
     };
     MeshRendererComponent {
         entity: entity(renderer.entity),
@@ -564,6 +576,12 @@ fn renderer_component(renderer: &CookedMeshRenderer) -> MeshRendererComponent {
         smoothness: renderer.material.smoothness,
         emission_color: renderer.material.emission_color,
         enabled: renderer.enabled,
+        baked_mesh,
+        baked_material: Some(BakedMaterialTextures {
+            albedo: renderer.material.albedo.clone(),
+            normal: renderer.material.normal.clone(),
+            emission: renderer.material.emission.clone(),
+        }),
     }
 }
 

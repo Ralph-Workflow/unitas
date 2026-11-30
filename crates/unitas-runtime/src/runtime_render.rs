@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use unitas_animation::CurveBindingTarget;
 use unitas_animation::curve::AssetReference;
+use unitas_asset::cooked_scene::CookedTextureBlob;
 use unitas_asset::meta::GuidIndex;
 use unitas_asset::scene::{
     CameraComponent, LightComponent, MeshRendererComponent, RenderBinding, SpriteDrawMode,
@@ -975,7 +976,18 @@ impl Runtime {
                 .map(unitas_asset::model::CookedMesh::into_mesh)
         } else {
             None
-        }?;
+        }
+        .or(renderer.baked_mesh.as_ref().map(|baked| {
+            unitas_asset::primitive::MeshData {
+                name: String::new(),
+                positions: baked.positions.clone(),
+                normals: baked.normals.clone(),
+                uvs: baked.uvs.clone(),
+                tangents: Vec::new(),
+                indices: baked.indices.clone(),
+                sub_meshes: Vec::new(),
+            }
+        }))?;
         let positions = mesh_data
             .positions
             .iter()
@@ -2105,6 +2117,9 @@ fn render_material_for(renderer: &MeshRendererComponent) -> RenderMaterial {
             emission_color: material.emission_color.or(renderer.emission_color),
         };
     }
+    let baked = renderer.baked_material.as_ref();
+    let blob_image =
+        |blob: Option<&CookedTextureBlob>| blob.and_then(crate::runtime_cooked::image_from_blob);
     RenderMaterial {
         color: [
             renderer.material_color[0],
@@ -2112,9 +2127,12 @@ fn render_material_for(renderer: &MeshRendererComponent) -> RenderMaterial {
             renderer.material_color[2],
             1.0,
         ],
-        albedo: load_texture_image(renderer.albedo_tex_path.as_deref()),
-        normal: load_texture_image(renderer.normal_tex_path.as_deref()),
-        emissive: load_texture_image(renderer.emission_tex_path.as_deref()),
+        albedo: load_texture_image(renderer.albedo_tex_path.as_deref())
+            .or_else(|| blob_image(baked.and_then(|baked| baked.albedo.as_ref()))),
+        normal: load_texture_image(renderer.normal_tex_path.as_deref())
+            .or_else(|| blob_image(baked.and_then(|baked| baked.normal.as_ref()))),
+        emissive: load_texture_image(renderer.emission_tex_path.as_deref())
+            .or_else(|| blob_image(baked.and_then(|baked| baked.emission.as_ref()))),
         metallic: renderer.metallic.unwrap_or(0.0),
         smoothness: renderer.smoothness.unwrap_or(0.0),
         emission_color: renderer.emission_color,
@@ -2266,7 +2284,8 @@ mod tests {
         let scene_path = write_sprite_extraction_scene(&dir)?;
 
         let mut runtime = Runtime::new()?;
-        runtime.load_cooked_scene_file(&scene_path)?;
+        let payload = unitas_asset::cooked_scene::cook_scene_payload(&scene_path)?;
+        runtime.load_cooked_scene_bytes(&payload)?;
         let _ = std::fs::remove_dir_all(&dir);
 
         let sprites = runtime.sprite_instances();
@@ -2372,7 +2391,8 @@ mod tests {
         std::fs::write(&scene_path, scene_yaml)?;
 
         let mut runtime = Runtime::new()?;
-        runtime.load_cooked_scene_file(&scene_path)?;
+        let payload = unitas_asset::cooked_scene::cook_scene_payload(&scene_path)?;
+        runtime.load_cooked_scene_bytes(&payload)?;
         assert!(runtime.diagnostics().is_empty());
         let renderables = runtime.scene_renderables();
         assert_eq!(renderables.len(), 1);
@@ -2404,7 +2424,8 @@ mod tests {
         let scene_path = write_multilight_scene(&dir)?;
 
         let mut runtime = Runtime::new()?;
-        runtime.load_cooked_scene_file(&scene_path)?;
+        let payload = unitas_asset::cooked_scene::cook_scene_payload(&scene_path)?;
+        runtime.load_cooked_scene_bytes(&payload)?;
         let _ = std::fs::remove_dir_all(&dir);
 
         assert!(runtime.diagnostics().is_empty());
@@ -2487,7 +2508,8 @@ mod tests {
         let scene_path = write_urp_lit_material_assets(&dir)?;
 
         let mut runtime = Runtime::new()?;
-        runtime.load_cooked_scene_file(&scene_path)?;
+        let payload = unitas_asset::cooked_scene::cook_scene_payload(&scene_path)?;
+        runtime.load_cooked_scene_bytes(&payload)?;
         let _ = std::fs::remove_dir_all(&dir);
 
         assert!(
@@ -2611,7 +2633,8 @@ mod tests {
         )?;
 
         let mut runtime = Runtime::new()?;
-        runtime.load_cooked_scene_file(&scene_path)?;
+        let payload = unitas_asset::cooked_scene::cook_scene_payload(&scene_path)?;
+        runtime.load_cooked_scene_bytes(&payload)?;
         let entity = EntityId::new(1);
         runtime.ensure_animator(entity.as_u64());
         let handle = runtime.animation_mut().register_controller(controller);
@@ -2658,7 +2681,8 @@ mod tests {
         )?;
 
         let mut runtime = Runtime::new()?;
-        runtime.load_cooked_scene_file(&scene_path)?;
+        let payload = unitas_asset::cooked_scene::cook_scene_payload(&scene_path)?;
+        runtime.load_cooked_scene_bytes(&payload)?;
         let entity = EntityId::new(1);
         runtime.ensure_animator(entity.as_u64());
         let handle = runtime.animation_mut().register_controller(controller);
