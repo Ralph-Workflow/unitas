@@ -425,7 +425,6 @@ def request_entries(requests: object) -> list[tuple[str, str]]:
     for line in requests:
         if not isinstance(line, str):
             continue
-        # request_log lines look like "GET <path> -> <code> (<size> bytes)"
         head, _, tail = line.partition(" -> ")
         _, _, path = head.partition(" ")
         entries.append((path or head, tail.split(" ", 1)[0]))

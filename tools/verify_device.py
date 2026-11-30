@@ -944,42 +944,10 @@ def capture_and_compare_frame(
     return None
 
 
-def run_device_lane(
-    actual_capture: Path | None = None,
-    budget_seconds: float = DEFAULT_BUDGET_SECONDS,
+def run_device_checks(
+    budget_seconds: float,
+    checks: list[dict[str, object]],
 ) -> int:
-    sys.stdout.write(metadata_text() + "\n")
-    checks: list[dict[str, object]] = []
-    rc = run_build_gates()
-    checks.append(
-        check_line(
-            "build-gates",
-            ok=rc == 0,
-            detail="" if rc == 0 else f"the build gates exited {rc}",
-        )
-    )
-    if rc != 0:
-        write_report(build_report(checks, f"the build gates exited {rc}", ok=False))
-        return rc
-
-    rc = stage_device_bundle(budget_seconds)
-    checks.append(
-        check_line(
-            "stage-bundle",
-            ok=rc == 0,
-            detail="" if rc == 0 else f"the bundle staging step exited {rc}",
-        )
-    )
-    if rc != 0:
-        write_report(build_report(checks, f"the bundle staging step exited {rc}", ok=False))
-        return rc
-
-    failure = capture_and_compare_frame(checks, actual_capture, budget_seconds)
-    if failure is not None:
-        rc, failure_reason = failure
-        write_report(build_report(checks, failure_reason, ok=False))
-        return rc
-
     rc, output = run_step(
         "device-verify",
         (
@@ -1042,6 +1010,45 @@ def run_device_lane(
         sys.stdout.write("OK verify-device\n")
     write_report(build_report(checks, "", ok=rc == 0))
     return rc
+
+
+def run_device_lane(
+    actual_capture: Path | None = None,
+    budget_seconds: float = DEFAULT_BUDGET_SECONDS,
+) -> int:
+    sys.stdout.write(metadata_text() + "\n")
+    checks: list[dict[str, object]] = []
+    rc = run_build_gates()
+    checks.append(
+        check_line(
+            "build-gates",
+            ok=rc == 0,
+            detail="" if rc == 0 else f"the build gates exited {rc}",
+        )
+    )
+    if rc != 0:
+        write_report(build_report(checks, f"the build gates exited {rc}", ok=False))
+        return rc
+
+    rc = stage_device_bundle(budget_seconds)
+    checks.append(
+        check_line(
+            "stage-bundle",
+            ok=rc == 0,
+            detail="" if rc == 0 else f"the bundle staging step exited {rc}",
+        )
+    )
+    if rc != 0:
+        write_report(build_report(checks, f"the bundle staging step exited {rc}", ok=False))
+        return rc
+
+    failure = capture_and_compare_frame(checks, actual_capture, budget_seconds)
+    if failure is not None:
+        rc, reason = failure
+        write_report(build_report(checks, reason, ok=False))
+        return rc
+
+    return run_device_checks(budget_seconds, checks)
 
 
 def run_compare_command(args: Sequence[str]) -> int:

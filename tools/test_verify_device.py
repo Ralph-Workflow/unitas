@@ -294,10 +294,10 @@ def run_fake_device_lane(
 
 
 def test_the_device_lane_runs_the_player_with_an_explicit_bundle(tmp_path: Path) -> None:
-    steps: list[tuple[str, tuple[str, ...], float]] = []
+    recorded: list[tuple[str, tuple[str, ...], float]] = []
 
     def record(label: str, command: Sequence[str], budget_seconds: float) -> tuple[int, str]:
-        steps.append((label, tuple(command), budget_seconds))
+        recorded.append((label, tuple(command), budget_seconds))
         return (0, DEVICE_LANE_OUTPUT)
 
     audio_path = tmp_path / "device_audio.wav"
@@ -317,14 +317,14 @@ def test_the_device_lane_runs_the_player_with_an_explicit_bundle(tmp_path: Path)
         contextlib.redirect_stdout(io.StringIO()),
     ):
         assert verify_device.run_device_lane() == 0
-    assert steps
-    labels: set[str] = set()
-    for label, command, budget_seconds in steps:
+    assert recorded
+    labels = [label for label, _command, _budget in recorded]
+    commands = [command for _label, command, _budget in recorded]
+    budgets = [budget for _label, _command, budget in recorded]
+    assert labels == ["stage-bundle", "capture-gpu-frame", "device-verify"]
+    assert budgets == [verify_device.DEFAULT_BUDGET_SECONDS] * len(labels)
+    for command in commands:
         assert "--sample" not in command
-        assert budget_seconds > 0
-        labels.add(label)
-    assert {"stage-bundle", "capture-gpu-frame", "device-verify"} <= labels
-    commands = [command for _label, command, _budget_seconds in steps]
     assert any("--capture-reference" in command for command in commands)
     assert any("--verify-device" in command for command in commands)
     assert any(str(verify_device.DEVICE_BUNDLE_DIR) in command for command in commands)
@@ -350,6 +350,9 @@ def test_the_control_session_starts_from_the_staged_bundle() -> None:
     assert "--sample" not in command
     assert options["cwd"] == verify_device.REPO_ROOT
     assert options["text"] is True
+    assert options["stdin"] is subprocess.PIPE
+    assert options["stdout"] is subprocess.PIPE
+    assert options["stderr"] is subprocess.PIPE
 
 
 def test_the_device_lane_writes_a_report_with_a_line_for_every_check(tmp_path: Path) -> None:

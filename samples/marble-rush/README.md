@@ -624,13 +624,13 @@ closed; each note below states exactly what is proven.
   in-memory image payload, and the written file parses back through the
   bridge's `BmpImage.Load` with the requested dimensions and non-black pixels.
   What remains unclaimed: the GPU device lane —
-  `capture_sample_reference_bmp` (`crates/unitas-build/src/player.rs:841`),
-  behind the `device` feature and called only by the player's
-  `--capture-reference` flag
-  (`crates/unitas-build/src/bin/unitas-player.rs:252`) — is still not
-  exercised by the default gate or the benchmark lane (`make
-  verify-benchmark`), and the benchmark plan and acceptance scenario still
-  take no capture to disk.
+  the player's `--capture-reference` flag
+  (`crates/unitas-build/src/bin/unitas-player.rs:766`) captures a frame from
+  the supplied bundle (`capture_bundle_frame`,
+  `crates/unitas-build/src/bin/unitas-player.rs:745`) behind the `device`
+  feature — is still not exercised by the default gate or the benchmark lane
+  (`make verify-benchmark`), and the benchmark plan and acceptance scenario
+  still take no capture to disk.
 
 Both gaps are closed as recorded above, and no other claim in this file
 changes because of them.
