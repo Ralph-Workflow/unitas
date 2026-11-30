@@ -2024,7 +2024,7 @@ fn physics_manager_reads_both_solver_iteration_count_spellings_alike() -> TestRe
 
 #[test]
 fn physics_manager_reads_the_switches_and_the_default_material() -> TestResult {
-    let raw = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!55 &1\nPhysicsManager:\n  m_ObjectHideFlags: 0\n  serializedVersion: 19\n  m_Gravity: {x: 0, y: -9.81, z: 0}\n  m_AutoSyncTransforms: 0\n  m_QueriesHitTriggers: 1\n  m_DefaultMaxAngluarSpeed: 12.5\n  m_AutoSimulation: 0\n  m_DefaultMaterial: {fileID: 2100000, guid: 0123456789abcdef0123456789abcdef, type: 2}\n";
+    let raw = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!55 &1\nPhysicsManager:\n  m_ObjectHideFlags: 0\n  serializedVersion: 19\n  m_Gravity: {x: 0, y: -9.81, z: 0}\n  m_AutoSyncTransforms: 0\n  m_QueriesHitTriggers: 1\n  m_DefaultMaxAngluarSpeed: 12.5\n  m_AutoSimulation: 0\n  m_DefaultMaterial: {fileID: 2100000, guid: abcdefabcdefabcdefabcdefabcdefab, type: 2}\n";
     let stream = unity_yaml::parse(raw)?;
     let settings = parse_physics_manager_stream(&stream)?;
     assert!(!settings.auto_sync_transforms);
@@ -2035,7 +2035,7 @@ fn physics_manager_reads_the_switches_and_the_default_material() -> TestResult {
         .default_material
         .as_ref()
         .ok_or("expected a default material reference")?;
-    assert_eq!(material.guid, "0123456789abcdef0123456789abcdef");
+    assert_eq!(material.guid, "abcdefabcdefabcdefabcdefabcdefab");
     assert_eq!(material.file_id, 2100000);
     Ok(())
 }
@@ -2062,14 +2062,14 @@ fn physics_manager_without_a_default_material_has_none() -> TestResult {
 
 #[test]
 fn physics2d_settings_report_the_material_a_gap_and_an_unknown_key() -> TestResult {
-    let raw = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!19 &1\nPhysics2DSettings:\n  m_ObjectHideFlags: 0\n  serializedVersion: 8\n  m_Gravity: {x: 0, y: -9.81}\n  m_DefaultMaterial: {fileID: 2100000, guid: abcdef0123456789abcdef0123456789, type: 2}\n  m_BaumgarteScale: 0.2\n  m_NotAUnity2DKey: 1\n";
+    let raw = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!19 &1\nPhysics2DSettings:\n  m_ObjectHideFlags: 0\n  serializedVersion: 8\n  m_Gravity: {x: 0, y: -9.81}\n  m_DefaultMaterial: {fileID: 2100000, guid: aaaaaaaabbbbbbbbccccccccdddddddd, type: 2}\n  m_BaumgarteScale: 0.2\n  m_NotAUnity2DKey: 1\n";
     let stream = unity_yaml::parse(raw)?;
     let settings = parse_physics2d_settings_stream(&stream)?;
     let material = settings
         .default_material
         .as_ref()
         .ok_or("expected a default material reference")?;
-    assert_eq!(material.guid, "abcdef0123456789abcdef0123456789");
+    assert_eq!(material.guid, "aaaaaaaabbbbbbbbccccccccdddddddd");
     assert_eq!(material.file_id, 2100000);
     let gap = settings
         .gaps

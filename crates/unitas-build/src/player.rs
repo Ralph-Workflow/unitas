@@ -1447,7 +1447,7 @@ mod tests {
                     application_identifier: String::from("com.unitas.underflow-probe"),
                     version: String::from("0.1.0"),
                     build_identifier: String::from("probe"),
-                    target: BuildTarget::current_host(),
+                    target: BuildTarget::current_host().unwrap_or_else(BuildTarget::host),
                     mode: crate::config::BuildMode::Development,
                     script_host: ScriptHost::None,
                     development_diagnostics: false,
