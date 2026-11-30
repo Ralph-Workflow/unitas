@@ -10,7 +10,7 @@ use unitas_core::EntityId;
 use unitas_render::image::Image;
 
 use super::Runtime;
-use super::runtime_render::{RenderSprite, load_texture_image};
+use super::runtime_render::{RenderSprite, load_texture_image_authored};
 
 const TILE_CELL_SIZE: [f32; 2] = [1.0, 1.0];
 const SCENE_TILE_ID_BASE: u64 = 1 << 48;
@@ -508,22 +508,32 @@ impl Runtime {
         tile: u64,
         sprite_path: &Path,
     ) -> bool {
-        let Some(image) = load_texture_image(Some(sprite_path)) else {
+        let Some(image) = load_texture_image_authored(Some(sprite_path)) else {
             return false;
         };
+        let texture = Arc::new(image);
         let palette_index = {
             let Some(tilemap) = self.render.tilemaps.get_mut(&handle) else {
                 return false;
             };
             match tilemap.palette.iter().position(|entry| entry.id == tile) {
-                Some(index) => index,
+                Some(index) => {
+                    if let Some(entry) = tilemap.palette.get_mut(index) {
+                        entry.tile = Some(TilemapTile {
+                            id: tile,
+                            texture: Arc::clone(&texture),
+                            color: [1.0; 4],
+                        });
+                    }
+                    index
+                }
                 None => {
                     tilemap.palette.push(TilemapPaletteEntry {
                         id: tile,
                         sprite_guid: None,
                         tile: Some(TilemapTile {
                             id: tile,
-                            texture: Arc::new(image),
+                            texture: Arc::clone(&texture),
                             color: [1.0; 4],
                         }),
                     });

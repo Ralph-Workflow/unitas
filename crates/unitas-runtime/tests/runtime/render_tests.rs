@@ -505,7 +505,14 @@ fn screen_point_to_ray_points_from_the_camera() -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn renderer_without_mesh_reports_diagnostic() -> Result<(), Box<dyn Error>> {
-    let scene = write_render_scene("diagnostic")?;
+    let dir = std::env::temp_dir().join(format!("unitas_render_diag_{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let scene = dir.join("missing_mesh.unity");
+    let yaml = RENDER_SCENE.replace(
+        "m_Mesh: {fileID: 10202, guid: 0000000000000000e000000000000000, type: 0}",
+        "m_Mesh: {fileID: 4300000, guid: deadbeefdeadbeefdeadbeefdeadbeef, type: 3}",
+    );
+    std::fs::write(&scene, yaml)?;
     let scene_text = scene_path_text(&scene)?;
     let mut runtime = Runtime::new()?;
     runtime.load_cooked_scene_file(Path::new(&scene_text))?;
@@ -518,7 +525,7 @@ fn renderer_without_mesh_reports_diagnostic() -> Result<(), Box<dyn Error>> {
                 && message.to_lowercase().contains("mesh")),
         "the unimportable mesh reference must produce a diagnostic: {diagnostics:?}"
     );
-    let _ = std::fs::remove_dir_all(scene.parent().unwrap_or(&scene));
+    let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
 
@@ -822,16 +829,16 @@ MonoBehaviour:
 ";
 
 fn write_tilemap_project(name: &str) -> Result<PathBuf, Box<dyn Error>> {
-    let assets = std::env::temp_dir()
-        .join(format!(
-            "unitas_tilemap_render_{}_{}",
-            std::process::id(),
-            name
-        ))
-        .join("Assets");
+    let root = std::env::temp_dir().join(format!(
+        "unitas_tilemap_render_{}_{}",
+        std::process::id(),
+        name
+    ));
+    let assets = root.join("Assets");
     let scenes = assets.join("Scenes");
     let tiles = assets.join("Tiles");
     let sprites = assets.join("Sprites");
+    std::fs::create_dir_all(root.join("ProjectSettings"))?;
     std::fs::create_dir_all(&scenes)?;
     std::fs::create_dir_all(&tiles)?;
     std::fs::create_dir_all(&sprites)?;

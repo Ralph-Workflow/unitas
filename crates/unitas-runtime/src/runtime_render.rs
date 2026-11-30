@@ -2272,6 +2272,12 @@ pub(crate) fn load_texture_image(path: Option<&Path>) -> Option<Image> {
     Some(image)
 }
 
+pub(crate) fn load_texture_image_authored(path: Option<&Path>) -> Option<Image> {
+    let path = path?;
+    let cooked = unitas_asset::texture::load_or_cook_texture(path)?;
+    Some(image_from_cooked(&cooked))
+}
+
 fn image_from_cooked(cooked: &unitas_asset::texture::CookedTexture) -> Image {
     let mut image = Image::new(cooked.width, cooked.height);
     for (index, pixel) in image.pixels.iter_mut().enumerate() {

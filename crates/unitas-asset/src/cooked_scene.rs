@@ -1188,10 +1188,17 @@ pub fn cook_scene_file(
         None => crate::scene::guid_index_for(scene_path)
             .ok()
             .flatten()
+            .or_else(|| crate::cooked_project::discover_project_index(scene_path))
             .or_else(|| {
-                scene_path
-                    .parent()
-                    .and_then(|parent| GuidIndex::build(parent).ok())
+                scene_path.parent().and_then(|parent| {
+                    parent.ancestors().find_map(|ancestor| {
+                        if ancestor.file_name().and_then(|name| name.to_str()) == Some("Assets") {
+                            GuidIndex::build(ancestor).ok()
+                        } else {
+                            None
+                        }
+                    })
+                })
             }),
     };
     let index = index.or(discovered.as_ref());
@@ -1623,7 +1630,12 @@ fn cook_audio(
                 }
             };
             #[cfg(not(target_arch = "wasm32"))]
-            let clip = cook_audio_clip_from_path(path)?;
+            let clip = match cook_audio_clip_from_path(path) {
+                Ok(clip) => clip,
+                Err(error) => CookedAudioClip::Failed {
+                    diagnostic: error.to_string(),
+                },
+            };
             clip
         } else {
             CookedAudioClip::Failed {
@@ -1737,13 +1749,7 @@ fn cook_optional_texture(
     let Some(path) = path else {
         return Ok(None);
     };
-    match load_or_cook_texture(path) {
-        Some(cooked) => Ok(Some(CookedTextureBlob::from_cooked(&cooked))),
-        None => Err(CookedSceneError::Payload {
-            section: "textures",
-            reason: format!("texture '{}' could not be imported", path.display()),
-        }),
-    }
+    Ok(load_or_cook_texture(path).map(|cooked| CookedTextureBlob::from_cooked(&cooked)))
 }
 
 fn baked_render_mesh(cooked: &CookedMesh) -> CookedRenderMesh {

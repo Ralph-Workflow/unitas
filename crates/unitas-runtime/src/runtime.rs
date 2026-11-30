@@ -605,16 +605,19 @@ impl Runtime {
     /// Load a scene from a cooked payload: the decoder validates the
     /// artifact before the live scene set changes, and the runtime
     /// materializes the cooked records into the scene graph and into the
-    /// subsystem registrations.
+    /// subsystem registrations. Returns the script count of the new scene.
     pub fn load_cooked_scene_bytes(&mut self, bytes: &[u8]) -> Result<usize, RuntimeError> {
-        self.load_cooked_scene_bytes_with_hook(bytes, LoadSceneMode::Single, |_, f| f())
+        self.load_cooked_scene_bytes_with_hook(bytes, LoadSceneMode::Single, |_, f| f())?;
+        Ok(self.scenes.last().map_or(0, |scene| scene.scripts().len()))
     }
 
     /// Load a scene file: a staged cooked payload is materialized directly and
     /// a Unity source scene is cooked with the production importer first, so
-    /// the live world always comes from the cooked path.
+    /// the live world always comes from the cooked path. Returns the script
+    /// count of the newly loaded scene.
     pub fn load_cooked_scene_file(&mut self, path: &Path) -> Result<usize, RuntimeError> {
-        self.load_cooked_scene_file_with_hook(path, LoadSceneMode::Single, |_, f| f())
+        self.load_cooked_scene_file_with_hook(path, LoadSceneMode::Single, |_, f| f())?;
+        Ok(self.scenes.last().map_or(0, |scene| scene.scripts().len()))
     }
 
     /// Cook a scene source and load it in the given mode, mirroring
@@ -663,9 +666,11 @@ impl Runtime {
 
     /// Load a scene path for hosts and tests: a staged cooked payload is
     /// materialized directly; a Unity source scene is cooked first so the
-    /// live world always comes from the cooked path.
+    /// live world always comes from the cooked path. Returns the script
+    /// count of the newly loaded scene.
     pub fn load_scene(&mut self, path: &Path) -> Result<usize, RuntimeError> {
-        self.load_scene_with_hook(path, LoadSceneMode::Single, |_, f| f())
+        self.load_scene_with_hook(path, LoadSceneMode::Single, |_, f| f())?;
+        Ok(self.scenes.last().map_or(0, |scene| scene.scripts().len()))
     }
 
     /// Load a scene path in the given mode (see [`Runtime::load_scene`]).

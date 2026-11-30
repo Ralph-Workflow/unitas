@@ -384,7 +384,7 @@ pub fn discover_project(scene_path: &Path) -> CookedProjectSettings {
         .ok()
         .flatten()
         .map(cook_graphics);
-    let pipeline_assets = resolve_pipeline_assets(&settings_dir, &graphics);
+    let pipeline_assets = resolve_pipeline_assets(&settings_dir, &graphics, &quality);
     CookedProjectSettings {
         fixed_timestep,
         gravity,
@@ -401,6 +401,7 @@ pub fn discover_project(scene_path: &Path) -> CookedProjectSettings {
 fn resolve_pipeline_assets(
     settings_dir: &Path,
     graphics: &Option<CookedGraphicsSettings>,
+    quality: &CookedQualitySettings,
 ) -> Vec<CookedPipelineAsset> {
     let project_root = project_root_of(settings_dir);
     let index_root = match assets_index_root(project_root.as_deref()) {
@@ -415,6 +416,11 @@ fn resolve_pipeline_assets(
         .and_then(|settings| settings.custom_render_pipeline_guid.clone())
         .into_iter()
         .collect();
+    for level in &quality.levels {
+        if let Some(guid) = &level.custom_render_pipeline_guid {
+            queue.push(guid.clone());
+        }
+    }
     let mut imported = Vec::new();
     while let Some(guid) = queue.pop() {
         let trimmed = guid.trim().to_string();

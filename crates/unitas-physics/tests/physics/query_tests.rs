@@ -497,8 +497,10 @@ fn a_ray_hit_on_the_far_face_of_a_box_reports_the_outward_normal() -> Result<(),
 }
 
 #[test]
-fn triggers_are_excluded_from_raycast_by_default() -> Result<(), PhysicsError> {
+fn triggers_are_excluded_from_raycast_when_queries_hit_triggers_is_off() -> Result<(), PhysicsError>
+{
     let mut world = World::new();
+    world.set_queries_hit_triggers(false);
     world.add_body(
         EntityId::new(1),
         trigger_sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE),
@@ -511,8 +513,10 @@ fn triggers_are_excluded_from_raycast_by_default() -> Result<(), PhysicsError> {
 }
 
 #[test]
-fn triggers_are_excluded_from_overlap_sphere_by_default() -> Result<(), PhysicsError> {
+fn triggers_are_excluded_from_overlap_sphere_when_queries_hit_triggers_is_off(
+) -> Result<(), PhysicsError> {
     let mut world = World::new();
+    world.set_queries_hit_triggers(false);
     world.add_body(
         EntityId::new(1),
         trigger_sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE),
@@ -1337,7 +1341,8 @@ fn overlap_sphere_returns_entities_sorted_by_ascending_entity_id() -> Result<(),
     world.add_body(first, sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
     world.add_body(second, trigger_sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
 
-    let non_trigger = world.overlap_sphere([0.0, 0.0, 0.0], 0.5, LAYER_ONE_MASK);
+    let non_trigger =
+        world.overlap_sphere_with_triggers([0.0, 0.0, 0.0], 0.5, LAYER_ONE_MASK, false);
     let with_triggers =
         world.overlap_sphere_with_triggers([0.0, 0.0, 0.0], 0.5, LAYER_ONE_MASK, true);
 

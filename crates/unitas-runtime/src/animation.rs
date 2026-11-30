@@ -1438,7 +1438,9 @@ impl AnimationWorld {
             if let Some(tex) = texture {
                 self.resolved_sprites
                     .insert((entity, applied.target), Some(tex));
-            } else if let Some(entry) = self.entries.get_mut(&entity) {
+            } else if (path.is_some() || !self.sprite_assets.is_empty())
+                && let Some(entry) = self.entries.get_mut(&entity)
+            {
                 entry.push_diagnostic(AnimationRuntimeDiagnostic::UnresolvedObjectReference {
                     entity,
                     object_path: applied.target.object_path.clone(),

@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Unitas.Bridge.Scripting;
 using UnityEngine;
+using UnityEngine.AI;
 using UnityEngine.SceneManagement;
 
 namespace Unitas.Bridge
@@ -1334,6 +1335,16 @@ namespace Unitas.Bridge
                 {
                     SyncSimulatedTransform(owner);
                 }
+            }
+            SyncNavigationAgentTransforms();
+        }
+
+        private void SyncNavigationAgentTransforms()
+        {
+            NavMeshAgent[] agents = UnityEngine.Object.FindObjectsOfType<NavMeshAgent>();
+            for (int i = 0; i < agents.Length; i++)
+            {
+                agents[i].PullSimulatedPosition();
             }
         }
 

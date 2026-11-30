@@ -607,6 +607,7 @@ fn set_rotation_and_query_rotation_round_trip_with_auto_sync() -> Result<(), Phy
 #[test]
 fn raycast_and_overlap_sphere_default_layer_honor_collision_matrix() -> Result<(), PhysicsError> {
     let mut world = World::with_gravity([0.0, 0.0, 0.0]);
+    world.set_queries_hit_triggers(false);
     let layer_zero = EntityId::new(1);
     let layer_two = EntityId::new(2);
     let trigger_zero = EntityId::new(3);

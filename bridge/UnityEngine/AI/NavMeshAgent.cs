@@ -324,6 +324,25 @@ namespace UnityEngine.AI
             transform.SeedPositionFromNative(next);
         }
 
+        internal void PullSimulatedPosition()
+        {
+            GameObject? owner = gameObject;
+            if (owner == null || owner.IsDestroyed)
+            {
+                return;
+            }
+            ulong entity = owner.NativeEntityId;
+            INavigationProvider? provider = NavMesh.Provider;
+            if (provider == null || entity == 0UL || !provider.HasAgent(entity))
+            {
+                return;
+            }
+            if (provider.TryGetPosition(entity, out Vector3 pos))
+            {
+                owner.transform.SeedPositionFromNative(pos);
+            }
+        }
+
         private void SyncNativePositionToTransform(ulong entity)
         {
             INavigationProvider? provider = NavMesh.Provider;
