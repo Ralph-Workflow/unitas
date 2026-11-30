@@ -422,6 +422,7 @@ pub fn load_cooked_scene(
     let bytes = read_cooked_scene_bytes(scene_path)?;
     runtime
         .load_cooked_scene_bytes(&bytes)
+        .map(|_| ())
         .map_err(|error| PlayerStartupError::SceneLoadFailed {
             scene_path: scene_path.to_path_buf(),
             message: error.to_string(),

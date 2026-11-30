@@ -130,15 +130,17 @@ impl WebAudioOutput {
         // audio state machine never observes a poisoned borrow, so the captured
         // Rc/RefCell state is unwound safely by construction.
         let state = std::panic::AssertUnwindSafe(state);
-        let callback = Closure::wrap(Box::new(move |event: AudioProcessingEvent| {
-            let Ok(mut state) = state.try_borrow_mut() else {
-                return;
-            };
-            let Ok(buffer) = event.output_buffer() else {
-                return;
-            };
-            state.render(&buffer);
-        }) as Box<dyn FnMut(AudioProcessingEvent)>);
+        let callback = Closure::wrap_assert_unwind_safe(Box::new(
+            move |event: AudioProcessingEvent| {
+                let Ok(mut state) = state.try_borrow_mut() else {
+                    return;
+                };
+                let Ok(buffer) = event.output_buffer() else {
+                    return;
+                };
+                state.render(&buffer);
+            },
+        ) as Box<dyn FnMut(AudioProcessingEvent)>);
         let function: js_sys::Function = callback.into_js_value().unchecked_into();
         node.set_onaudioprocess(Some(&function));
         node.connect_with_audio_node(&context.destination())
@@ -194,7 +196,7 @@ fn register_gesture_resume(context: &AudioContext) {
     for name in GESTURE_EVENTS {
         let context = context.clone();
         let context = std::panic::AssertUnwindSafe(context);
-        let callback = Closure::wrap(Box::new(move |_event: Event| {
+        let callback = Closure::wrap_assert_unwind_safe(Box::new(move |_event: Event| {
             resume_context(&context);
         }) as Box<dyn FnMut(Event)>);
         let function: js_sys::Function = callback.into_js_value().unchecked_into();

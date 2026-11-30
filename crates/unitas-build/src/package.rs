@@ -9,7 +9,7 @@ use crate::bundle::{
     MANAGED_DIR_NAME, PROJECT_SETTINGS_DIR_NAME,
 };
 use crate::config::BuildConfiguration;
-use crate::cooked::{CookedSceneManifest, COOKED_DIR_NAME};
+use crate::cooked::COOKED_DIR_NAME;
 use crate::licensing::{
     licensing_record, third_party_notices_text, workspace_root, LicensingRecord,
 };
@@ -1002,6 +1002,7 @@ mod tests {
     use super::*;
     use crate::bundle::{stage_bundle_for_host, BUNDLE_MANIFEST_FILENAME};
     use crate::config::BuildConfiguration;
+    use crate::cooked::CookedSceneManifest;
     use crate::licensing::licensing_record;
     use crate::report::BuildReport;
     use crate::targets::BuildTarget;

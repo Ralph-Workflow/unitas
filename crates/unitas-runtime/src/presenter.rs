@@ -1894,15 +1894,38 @@ mod tests {
             .join("../../samples/marble-rush/Assets/Scenes/MarbleRush.unity")
     }
 
+    /// Cook the scene fixture through the production importer and load the
+    /// payload: the same cook-then-materialize path a packaged player takes,
+    /// since production entrypoints load staged cooked payloads only. The
+    /// GUID index resolves the fixture project's asset guids the same way
+    /// the bundler does.
+    fn load_scene_fixture(
+        runtime: &mut Runtime,
+        scene_path: &Path,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let project_root = scene_path
+            .ancestors()
+            .find(|dir| dir.join("ProjectSettings").is_dir() && dir.join("Assets").is_dir())
+            .map(Path::to_path_buf);
+        let index = match &project_root {
+            Some(root) => Some(unitas_asset::meta::GuidIndex::build(&root.join("Assets"))?),
+            None => None,
+        };
+        let cooked = unitas_asset::cooked_scene::cook_scene_file(scene_path, index.as_ref())?;
+        let bytes = cooked.encode()?;
+        runtime.load_cooked_scene_bytes(&bytes)?;
+        Ok(())
+    }
+
     #[test]
     fn an_unchanged_scene_rebuilds_no_sprites_and_reads_no_transform() {
         let Ok(mut runtime) = Runtime::new() else {
             return;
         };
         let scene_path = sample_marble_rush_scene();
-        let Ok(_) = runtime.load_cooked_scene_file(&scene_path) else {
+        if load_scene_fixture(&mut runtime, &scene_path).is_err() {
             return;
-        };
+        }
         let Ok(renderer) = Renderer::new() else {
             return;
         };
@@ -1941,9 +1964,9 @@ mod tests {
             return;
         };
         let scene_path = sample_marble_rush_scene();
-        let Ok(_) = runtime.load_cooked_scene_file(&scene_path) else {
+        if load_scene_fixture(&mut runtime, &scene_path).is_err() {
             return;
-        };
+        }
         let Ok(renderer) = Renderer::new() else {
             return;
         };
@@ -2015,9 +2038,9 @@ mod tests {
             return;
         };
         let scene_path = sample_marble_rush_scene();
-        let Ok(_) = runtime.load_cooked_scene_file(&scene_path) else {
+        if load_scene_fixture(&mut runtime, &scene_path).is_err() {
             return;
-        };
+        }
         let (width, height) = (800u32, 600u32);
         let items = runtime.ui_draw_items_for([width as f32, height as f32]);
         assert!(
@@ -2158,7 +2181,7 @@ mod tests {
             return;
         };
         let scene_path = sample_marble_rush_scene();
-        let load_result = runtime.load_cooked_scene_file(&scene_path);
+        let load_result = load_scene_fixture(&mut runtime, &scene_path);
         assert!(load_result.is_ok());
         assert_eq!(runtime.quality_settings().levels.len(), 3);
         assert_eq!(runtime.quality_settings().current_quality, 2);
@@ -2388,7 +2411,7 @@ mod tests {
         let Ok(mut runtime) = Runtime::new() else {
             return;
         };
-        if runtime.load_cooked_scene_file(&scene_path).is_err() {
+        if load_scene_fixture(&mut runtime, &scene_path).is_err() {
             return;
         }
         let label_id = runtime
