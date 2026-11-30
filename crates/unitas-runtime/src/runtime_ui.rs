@@ -170,6 +170,14 @@ impl Runtime {
         scene.ui.canvas().set_content_size_fitter(fitter)
     }
 
+    pub fn ui_hit_test_button(&self, position: (f32, f32), screen_size: [f32; 2]) -> Option<u64> {
+        self.scenes
+            .iter()
+            .rev()
+            .find_map(|scene| scene.ui.hit_button(screen_size, position))
+            .map(|entity| entity.as_u64())
+    }
+
     pub fn take_ui_clicks(&mut self) -> Vec<u64> {
         let mut clicks = std::mem::take(&mut self.pending_ui_clicks);
         for scene in &mut self.scenes {

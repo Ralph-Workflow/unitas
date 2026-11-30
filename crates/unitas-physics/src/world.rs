@@ -2920,12 +2920,12 @@ mod debug_probe {
     use unitas_core::EntityId;
 
     use crate::body::{BodyDesc, BodyRole, CollisionDetectionMode3D, Shape};
-    use crate::ColliderShape;
     use crate::world::World;
+    use crate::ColliderShape;
 
     fn probe(entity: EntityId, dt: f64, steps: usize) {
         let mut world = World::with_gravity([0.0, 0.0, 0.0]);
-        world
+        assert!(world
             .add_body(
                 entity,
                 BodyDesc {
@@ -2945,9 +2945,9 @@ mod debug_probe {
                     collision_detection_mode: CollisionDetectionMode3D::Discrete,
                 },
             )
-            .unwrap();
+            .is_ok());
         for index in 0..steps {
-            world.step(dt).unwrap();
+            assert!(world.step(dt).is_ok());
             let body = &world.bodies[0];
             println!(
                 "step {index}: manager_sleeping={} backend_sleeping={} pos={:?} vel={:?} sleep_timer={}",

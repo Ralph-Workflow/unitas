@@ -1,4 +1,5 @@
 pub mod avatar_mask;
+mod blend_tree;
 pub mod clip;
 pub mod controller;
 pub mod curve;
