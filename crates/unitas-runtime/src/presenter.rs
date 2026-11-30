@@ -1256,6 +1256,16 @@ impl<'a> GpuFramePresenter<'a> {
         self.total_audio_frames_pushed
     }
 
+    /// Cumulative output-callback frames the device synthesized as silence
+    /// because the ring ran short at pull time. `None` when no device output
+    /// is attached; a cheap atomic read on the ring, no locking.
+    #[cfg(feature = "device")]
+    pub fn total_audio_underflow_frames(&self) -> u64 {
+        self.audio_output
+            .as_ref()
+            .map_or(0, DeviceOutput::underflow_frames)
+    }
+
     pub fn frames_presented(&self) -> u64 {
         self.frames_presented
     }
@@ -2330,5 +2340,16 @@ mod tests {
         assert_eq!(texts[0].max_width, Some(120.0));
         assert_eq!(texts[0].line_spacing, 1.5);
         assert_eq!(texts[0].clip_rect, Some([80.0, 20.0, 120.0, 24.0]));
+    }
+
+    #[cfg(feature = "device")]
+    #[test]
+    fn audio_underflow_query_reports_zero_without_a_device_output() {
+        let Ok(renderer) = Renderer::new() else {
+            return;
+        };
+        let presenter = GpuFramePresenter::new(Arc::new(renderer));
+        assert_eq!(presenter.total_audio_underflow_frames(), 0);
+        assert_eq!(presenter.total_audio_frames_pushed(), 0);
     }
 }

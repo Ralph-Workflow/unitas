@@ -389,7 +389,7 @@ fn run_windowed(bundle_dir: &Path, options: &WindowedLaunchOptions) -> ExitCode 
     match launch_bundle_windowed(bundle_dir, options) {
         Ok(result) => {
             println!(
-                "launched_product={} startup_scene={} loaded_scenes={} root_objects={} frames_stepped={} development_diagnostics={} script_host={} mode=windowed frames_presented={} audio_status=\"{}\" audio_frames={} canvas_texts=\"{}\"",
+                "launched_product={} startup_scene={} loaded_scenes={} root_objects={} frames_stepped={} development_diagnostics={} script_host={} mode=windowed frames_presented={} audio_status=\"{}\" audio_frames={} audio_underflow_frames={} canvas_texts=\"{}\"",
                 result.launch.manifest.product_name,
                 result.launch.startup_scene_path.display(),
                 result.launch.loaded_scene_count,
@@ -400,6 +400,7 @@ fn run_windowed(bundle_dir: &Path, options: &WindowedLaunchOptions) -> ExitCode 
                 result.frames_presented,
                 result.audio_device_status,
                 result.audio_frames_pushed,
+                result.audio_underflow_frames,
                 result.canvas_texts.join(CANVAS_TEXT_SEPARATOR)
             );
             ExitCode::SUCCESS
@@ -461,7 +462,7 @@ fn run_verify_device(reference_path: &Path, frames: u64) -> ExitCode {
     match run_device_verification(reference_path, frames) {
         Ok(report) => {
             println!(
-                "device_verify=ok reference={} size={}x{} frames_presented={} mean_error={:.4} tolerance={:.4} audio_active={} audio_status=\"{}\" audio_frames={} final_pos=({:.3},{:.3},{:.3}) canvas={} canvas_texts=\"{}\" shadow={}",
+                "device_verify=ok reference={} size={}x{} frames_presented={} mean_error={:.4} tolerance={:.4} audio_active={} audio_status=\"{}\" audio_frames={} audio_underflow_frames={} final_pos=({:.3},{:.3},{:.3}) canvas={} canvas_texts=\"{}\" shadow={}",
                 report.reference_path.display(),
                 report.width,
                 report.height,
@@ -471,6 +472,7 @@ fn run_verify_device(reference_path: &Path, frames: u64) -> ExitCode {
                 report.audio_device_active,
                 report.audio_device_status,
                 report.audio_frames_pushed,
+                report.audio_underflow_frames,
                 report.final_ball_position[0],
                 report.final_ball_position[1],
                 report.final_ball_position[2],

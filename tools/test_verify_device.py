@@ -18,12 +18,14 @@ if TYPE_CHECKING:
 DEVICE_LINE = (
     "device_verify=ok reference=tools/approved_gpu_reference.bmp size=320x240 "
     "frames_presented=240 mean_error=0.0000 tolerance=4.0000 audio_active=true "
-    'audio_status="active" audio_frames=240 final_pos=(1.000,0.500,2.000) '
+    'audio_status="active" audio_frames=240 audio_underflow_frames=0 '
+    "final_pos=(1.000,0.500,2.000) "
     'canvas=true canvas_texts="Score 0 | Combo x1 | Time 0.0" shadow=true'
 )
 GAME_SCORE = 2
 BAD_CLI_EXIT_CODE = 2
 SUSTAINED_FPS = 34.2
+AUDIO_UNDERFLOW_FRAMES = 512
 BUILD_GATE_EXIT_CODE = 101
 CONTROL_FRAMES = 30
 CHIME_SAMPLE_RATE = 48_000
@@ -41,6 +43,7 @@ DEVICE_LANE_CHECKS = (
     "game-progress",
     "sustained-fps",
     "device-audio",
+    "audio-underflow",
     "control-stdio",
     "package-device-gates",
 )
@@ -163,7 +166,16 @@ def test_the_canvas_texts_split_on_the_reported_separator() -> None:
 
 def test_a_complete_device_report_passes_the_contract() -> None:
     report = verify_device.parse_device_report(DEVICE_LINE)
+    assert report is not None
+    assert report["audio_underflow_frames"] == "0"
     assert verify_device.device_failure_reason(report) is None
+
+
+def test_a_device_report_without_audio_underflow_frames_fails_the_contract() -> None:
+    line = DEVICE_LINE.replace(" audio_underflow_frames=0", "")
+    reason = verify_device.device_failure_reason(verify_device.parse_device_report(line))
+    assert reason is not None
+    assert "audio_underflow_frames" in reason
 
 
 def test_a_device_report_without_the_canvas_fails_the_contract() -> None:
@@ -303,6 +315,24 @@ def test_the_device_lane_report_carries_the_measured_values(tmp_path: Path) -> N
     assert measured["sustained-fps"]["value"] == SUSTAINED_FPS
     assert measured["sustained-fps"]["threshold"] == verify_device.MIN_SUSTAINED_FPS
     assert measured["game-progress"]["value"] == GAME_SCORE
+
+
+def test_a_starving_audio_stream_fails_the_lane_with_the_underflow_diagnostic(
+    tmp_path: Path,
+) -> None:
+    output = DEVICE_LANE_OUTPUT.replace(
+        "audio_underflow_frames=0", f"audio_underflow_frames={AUDIO_UNDERFLOW_FRAMES}"
+    )
+    exit_code, report_path = run_fake_device_lane(tmp_path, output)
+    assert exit_code == 1
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["ok"] is False
+    measured = {check["name"]: check for check in report["checks"]}
+    underflow = measured["audio-underflow"]
+    assert underflow["ok"] is False
+    assert underflow["value"] == AUDIO_UNDERFLOW_FRAMES
+    assert "starvation" in underflow["detail"]
+    assert underflow["detail"] in report["reason"]
 
 
 def test_a_failing_device_lane_leaves_a_report_listing_the_failing_check(tmp_path: Path) -> None:

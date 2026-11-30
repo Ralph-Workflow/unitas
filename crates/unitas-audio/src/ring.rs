@@ -17,6 +17,16 @@ pub struct PushReport {
     pub dropped_frames: u64,
 }
 
+/// What one output-callback pull got from the ring: how many frames the
+/// caller requested, how many came from queued audio, and how many were
+/// zero-filled because the ring ran short (callback starvation).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PullReport {
+    pub requested_frames: u64,
+    pub supplied_frames: u64,
+    pub silent_frames: u64,
+}
+
 #[derive(Debug)]
 pub struct SampleRing {
     slots: Box<[AtomicU32]>,
@@ -26,6 +36,12 @@ pub struct SampleRing {
     accepted_frames: AtomicU64,
     dropped_frames: AtomicU64,
     drained_frames: AtomicU64,
+    // Cumulative starvation counters: frames an output callback requested but
+    // queued audio could not supply. Same relaxed discipline as the others;
+    // they are observability, not synchronization.
+    callback_frames: AtomicU64,
+    silent_frames: AtomicU64,
+    underflow_frames: AtomicU64,
 }
 
 impl SampleRing {
@@ -44,6 +60,9 @@ impl SampleRing {
             accepted_frames: AtomicU64::new(0),
             dropped_frames: AtomicU64::new(0),
             drained_frames: AtomicU64::new(0),
+            callback_frames: AtomicU64::new(0),
+            silent_frames: AtomicU64::new(0),
+            underflow_frames: AtomicU64::new(0),
         }
     }
 
@@ -113,7 +132,27 @@ impl SampleRing {
         self.read_frame.store(read + available, Ordering::Release);
         self.drained_frames
             .fetch_add(available as u64, Ordering::Relaxed);
+        let silent = capacity_frames - available;
+        self.callback_frames
+            .fetch_add(capacity_frames as u64, Ordering::Relaxed);
+        self.silent_frames
+            .fetch_add(silent as u64, Ordering::Relaxed);
+        if silent > 0 {
+            self.underflow_frames.fetch_add(1, Ordering::Relaxed);
+        }
         available
+    }
+
+    /// Drains into `out` exactly like [`Self::fill`] but returns the pull
+    /// report instead of the supplied frame count.
+    pub fn pull(&self, out: &mut [f32]) -> PullReport {
+        let requested_frames = (out.len() / OUTPUT_CHANNELS) as u64;
+        let supplied_frames = self.fill(out) as u64;
+        PullReport {
+            requested_frames,
+            supplied_frames,
+            silent_frames: requested_frames - supplied_frames,
+        }
     }
 
     /// Drops every queued frame and restarts the frame counters. Only safe
@@ -140,6 +179,22 @@ impl SampleRing {
 
     pub fn drained_frames(&self) -> u64 {
         self.drained_frames.load(Ordering::Relaxed)
+    }
+
+    /// Frames requested across all pulls (every output callback's demand).
+    pub fn callback_frames(&self) -> u64 {
+        self.callback_frames.load(Ordering::Relaxed)
+    }
+
+    /// Cumulative zero-filled frames the queue could not supply.
+    pub fn silent_frames(&self) -> u64 {
+        self.silent_frames.load(Ordering::Relaxed)
+    }
+
+    /// Cumulative number of pulls that served at least one silent frame
+    /// (i.e. callback starvation events).
+    pub fn underflow_frames(&self) -> u64 {
+        self.underflow_frames.load(Ordering::Relaxed)
     }
 
     fn wait_for_space(&self) -> bool {
@@ -184,6 +239,76 @@ mod tests {
         assert_eq!(out, vec![0.25, -0.25, 0.5, -0.5, 0.0, 0.0]);
         assert_eq!(ring.pending_frames(), 0);
         assert_eq!(ring.drained_frames(), 2);
+    }
+
+    #[test]
+    fn fill_reports_requested_supplied_and_silent_frames() {
+        let ring = SampleRing::new(8);
+        ring.push(&[0.25, -0.25, 0.5, -0.5]);
+        let mut out = vec![9.0f32; 12];
+        let report = ring.pull(&mut out);
+        assert_eq!(
+            report,
+            PullReport {
+                requested_frames: 6,
+                supplied_frames: 2,
+                silent_frames: 4,
+            }
+        );
+        assert_eq!(
+            out,
+            vec![0.25, -0.25, 0.5, -0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        );
+    }
+
+    #[test]
+    fn cumulative_counters_track_starvation_over_repeated_short_pulls() {
+        let ring = SampleRing::new(8);
+        ring.push(&[1.0, 1.0, 2.0, 2.0]);
+        let mut out = vec![0.0f32; 4];
+        for _ in 0..3 {
+            ring.pull(&mut out);
+        }
+        assert_eq!(ring.callback_frames(), 6);
+        assert_eq!(ring.silent_frames(), 4);
+        assert_eq!(ring.underflow_frames(), 2);
+        assert_eq!(ring.drained_frames(), 2);
+    }
+
+    #[test]
+    fn repeated_fully_empty_pulls_count_every_frame_silent() {
+        let ring = SampleRing::new(8);
+        let mut out = vec![0.0f32; 4];
+        for _ in 0..5 {
+            let report = ring.pull(&mut out);
+            assert_eq!(report.supplied_frames, 0);
+            assert_eq!(report.silent_frames, 2);
+        }
+        assert_eq!(out, vec![0.0f32; 4]);
+        assert_eq!(ring.callback_frames(), 10);
+        assert_eq!(ring.silent_frames(), 10);
+        assert_eq!(ring.underflow_frames(), 5);
+        assert_eq!(ring.drained_frames(), 0);
+    }
+
+    #[test]
+    fn fully_fed_pulls_have_no_underflow() {
+        let ring = SampleRing::new(8);
+        ring.push(&[1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0]);
+        let mut out = vec![0.0f32; 8];
+        let report = ring.pull(&mut out);
+        assert_eq!(
+            report,
+            PullReport {
+                requested_frames: 4,
+                supplied_frames: 4,
+                silent_frames: 0,
+            }
+        );
+        assert_eq!(out, vec![1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0]);
+        assert_eq!(ring.callback_frames(), 4);
+        assert_eq!(ring.silent_frames(), 0);
+        assert_eq!(ring.underflow_frames(), 0);
     }
 
     #[test]

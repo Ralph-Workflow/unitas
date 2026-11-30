@@ -84,6 +84,7 @@ DEVICE_REPORT_FIELDS: tuple[tuple[str, str], ...] = (
     ("tolerance", r"tolerance=([0-9.]+)"),
     ("audio_active", r"audio_active=(true|false)"),
     ("audio_frames", r"audio_frames=(\d+)"),
+    ("audio_underflow_frames", r"audio_underflow_frames=(\d+)"),
     ("canvas", r"canvas=(true|false)"),
     ("canvas_texts", r'canvas_texts="([^"]*)"'),
     ("shadow", r"shadow=(true|false)"),
@@ -315,7 +316,8 @@ def device_failure_reason(report: dict[str, str] | None) -> str | None:
         return (
             f"the device verification line lacks fields: {names}; "
             "contract C3 requires size, frames_presented, mean_error, tolerance, "
-            "audio_active, audio_frames, canvas, canvas_texts, and shadow"
+            "audio_active, audio_frames, audio_underflow_frames, canvas, canvas_texts, "
+            "and shadow"
         )
     frames = int(report["frames_presented"])
     tolerance = float(report["tolerance"])
@@ -700,6 +702,19 @@ def prepare_actual_capture(actual_capture: Path | None, budget_seconds: float) -
     return rc, ACTUAL_CAPTURE_PATH
 
 
+def audio_underflow_measurement(
+    report: dict[str, str] | None,
+) -> tuple[int | None, str | None]:
+    frames = int(report["audio_underflow_frames"]) if report is not None else None
+    if frames is None:
+        return None, ("the device verification line carries no audio_underflow_frames measurement")
+    if frames:
+        return frames, (
+            f"device audio callbacks synthesized {frames} silent frames (producer starvation)"
+        )
+    return frames, None
+
+
 def device_lane_failure(
     report: dict[str, str] | None,
     output: str,
@@ -767,9 +782,21 @@ def device_lane_failure(
             detail=chime_reason or "",
         )
     )
+    underflow_frames, underflow_reason = audio_underflow_measurement(report)
+    checks.append(
+        check_line(
+            "audio-underflow",
+            ok=underflow_reason is None,
+            value=underflow_frames,
+            detail=underflow_reason or "",
+        )
+    )
     if reason is None:
         stage = "device-audio"
         reason = chime_reason
+    if reason is None and underflow_reason is not None:
+        stage = "audio-underflow"
+        reason = underflow_reason
     if reason is None:
         control_reason = control_stdio_check(budget_seconds)
         checks.append(

@@ -186,6 +186,10 @@ impl FrameHandoff {
     pub fn drained_frames(&self) -> u64 {
         self.ring.drained_frames()
     }
+
+    pub fn underflow_frames(&self) -> u64 {
+        self.ring.silent_frames()
+    }
 }
 
 pub struct DeviceOutput {
@@ -277,6 +281,10 @@ impl DeviceOutput {
         self.handoff.drained_frames()
     }
 
+    pub fn underflow_frames(&self) -> u64 {
+        self.handoff.underflow_frames()
+    }
+
     pub fn is_paused(&self) -> bool {
         self.paused
     }
@@ -305,23 +313,33 @@ where
     T: SizedSample + FromSample<f32>,
 {
     let channels = usize::from(config.channels.max(1));
-    let mut scratch: Vec<f32> = Vec::with_capacity(MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS);
+    // One allocation, fixed size: callbacks only slice this buffer, never
+    // resize it. Requests beyond the bound fall back to silence in write_output.
+    let mut scratch = vec![0.0f32; MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS];
     device
         .build_output_stream::<T, _, _>(
             config,
             move |output: &mut [T], _info: &cpal::OutputCallbackInfo| {
-                let frames = (output.len() / channels).min(MAX_CALLBACK_FRAMES);
-                let needed = frames * OUTPUT_CHANNELS;
-                if scratch.len() != needed {
-                    scratch.resize(needed, 0.0);
-                }
-                handoff.fill(&mut scratch);
-                write_output(output, &scratch, channels);
+                serve_output(&mut scratch, &handoff, output, channels);
             },
             |_error| {},
             Some(STREAM_TIMEOUT),
         )
         .map_err(|error| AudioError::Device(error.to_string()))
+}
+
+fn serve_output(
+    scratch: &mut [f32],
+    handoff: &FrameHandoff,
+    output: &mut [impl SizedSample + FromSample<f32>],
+    channels: usize,
+) {
+    let frames = (output.len() / channels).min(MAX_CALLBACK_FRAMES);
+    let bounded = &mut scratch[..frames * OUTPUT_CHANNELS];
+    handoff.fill(bounded);
+    write_output(output, bounded, channels);
+    // Scratch keeps its full length; over-bound frames were already written
+    // silent by write_output via the sample_at fallback.
 }
 
 fn write_output<T>(output: &mut [T], mixed: &[f32], channels: usize)
@@ -431,6 +449,22 @@ mod tests {
     }
 
     #[test]
+    fn handoff_reports_the_cumulative_silent_frames_the_ring_synthesized() {
+        let handoff = FrameHandoff::new(2);
+        assert_eq!(handoff.underflow_frames(), 0);
+        handoff.push(&[1.0, 1.0, 2.0, 2.0]);
+        let mut out = vec![0.0f32; 8];
+        assert_eq!(handoff.fill(&mut out), 2);
+        assert_eq!(handoff.underflow_frames(), 2);
+        // A pull the ring fully serves adds no silent frames.
+        assert_eq!(handoff.fill(&mut out), 0);
+        assert_eq!(handoff.underflow_frames(), 6);
+        handoff.push(&[3.0, 3.0, 4.0, 4.0]);
+        assert_eq!(handoff.fill(&mut out), 4);
+        assert_eq!(handoff.underflow_frames(), 6);
+    }
+
+    #[test]
     fn write_output_emits_the_mixed_samples_verbatim() {
         let handoff = FrameHandoff::new(8);
         handoff.push(&[0.25, -0.5, 1.0, -1.0]);
@@ -446,6 +480,116 @@ mod tests {
         let mut device_samples = vec![0.0f32; 1];
         write_output(&mut device_samples, &[0.25, -0.75], 1);
         assert_eq!(device_samples, vec![-0.25]);
+    }
+
+    fn push_pattern(handoff: &FrameHandoff, frames: usize) {
+        let mut batch = Vec::with_capacity(frames * OUTPUT_CHANNELS);
+        for frame in 0..frames {
+            let value = (frame as f32 + 1.0) / 8192.0;
+            batch.push(value);
+            batch.push(value * 0.25);
+        }
+        handoff.push(&batch);
+    }
+
+    fn expected_stereo(frame: usize) -> [f32; 2] {
+        let left = (frame as f32 + 1.0) / 8192.0;
+        [left, left * 0.25]
+    }
+
+    #[test]
+    fn callback_serves_short_pulls_from_a_preallocated_scratch() {
+        let handoff = FrameHandoff::new(16);
+        push_pattern(&handoff, 2);
+        let mut scratch = vec![0.0f32; MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS];
+        let mut output = vec![9.0f32; 8];
+        serve_output(&mut scratch, &handoff, &mut output, 2);
+        assert_eq!(output[0], 1.0 / 8192.0);
+        assert_eq!(output[1], (1.0 / 8192.0) * 0.25);
+        assert_eq!(output[3], (2.0 / 8192.0) * 0.25);
+        assert_eq!(output[4], 0.0);
+        assert_eq!(output[7], 0.0);
+        assert_eq!(handoff.pending_frames(), 0);
+        assert_eq!(scratch.len(), MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS);
+        push_pattern(&handoff, 2);
+        let mut again = vec![0.0f32; 8];
+        serve_output(&mut scratch, &handoff, &mut again, 2);
+        assert_eq!(again[0], 1.0 / 8192.0);
+        assert_eq!(again[1], (1.0 / 8192.0) * 0.25);
+        assert_eq!(again[3], (2.0 / 8192.0) * 0.25);
+        assert_eq!(again[4..], [0.0; 4]);
+        assert_eq!(scratch.len(), MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS);
+    }
+
+    #[test]
+    fn callback_serves_a_mono_device_from_the_same_bounded_scratch() {
+        let handoff = FrameHandoff::new(8);
+        push_pattern(&handoff, 3);
+        let mut scratch = vec![0.0f32; MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS];
+        let mut output = vec![0.5f32; 5];
+        serve_output(&mut scratch, &handoff, &mut output, 1);
+        for (frame, sample) in output.iter().enumerate().take(3) {
+            let [left, right] = expected_stereo(frame);
+            assert_eq!(*sample, (left + right) * 0.5);
+        }
+        assert_eq!(output[3], 0.0);
+        assert_eq!(output[4], 0.0);
+        assert_eq!(scratch.len(), MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS);
+    }
+
+    #[test]
+    fn callback_serves_differing_bounded_request_sizes_without_resizing_the_scratch() {
+        let handoff = FrameHandoff::new(MAX_CALLBACK_FRAMES);
+        push_pattern(&handoff, 2048);
+        let mut scratch = vec![0.0f32; MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS];
+        let mut consumed = 0usize;
+        for requested in [32usize, 128, 1024] {
+            let mut output = vec![0.25f32; requested * 2];
+            serve_output(&mut scratch, &handoff, &mut output, 2);
+            for frame in 0..requested {
+                let [left, right] = expected_stereo(consumed + frame);
+                assert_eq!(output[frame * 2], left);
+                assert_eq!(output[frame * 2 + 1], right);
+            }
+            consumed += requested;
+        }
+        assert_eq!(consumed, 1184);
+        assert_eq!(scratch.len(), MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS);
+    }
+
+    #[test]
+    fn callback_serves_exactly_the_maximum_bound_frames() {
+        let handoff = FrameHandoff::new(MAX_CALLBACK_FRAMES);
+        push_pattern(&handoff, MAX_CALLBACK_FRAMES);
+        let mut scratch = vec![0.0f32; MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS];
+        let mut output = vec![0.0f32; MAX_CALLBACK_FRAMES * 2];
+        serve_output(&mut scratch, &handoff, &mut output, 2);
+        for frame in 0..MAX_CALLBACK_FRAMES {
+            let [left, right] = expected_stereo(frame);
+            assert_eq!(output[frame * 2], left);
+            assert_eq!(output[frame * 2 + 1], right);
+        }
+        assert_eq!(scratch.len(), MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS);
+    }
+
+    #[test]
+    fn callback_requests_beyond_the_bound_are_silent_and_stay_in_bounds() {
+        let handoff = FrameHandoff::new(MAX_CALLBACK_FRAMES);
+        push_pattern(&handoff, MAX_CALLBACK_FRAMES);
+        let mut scratch = vec![0.0f32; MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS];
+        let extra = 16usize;
+        let mut output = vec![0.75f32; (MAX_CALLBACK_FRAMES + extra) * 2];
+        serve_output(&mut scratch, &handoff, &mut output, 2);
+        for frame in 0..MAX_CALLBACK_FRAMES {
+            let [left, right] = expected_stereo(frame);
+            assert_eq!(output[frame * 2], left);
+            assert_eq!(output[frame * 2 + 1], right);
+        }
+        for frame in MAX_CALLBACK_FRAMES..MAX_CALLBACK_FRAMES + extra {
+            assert_eq!(output[frame * 2], 0.0);
+            assert_eq!(output[frame * 2 + 1], 0.0);
+        }
+        assert_eq!(scratch.len(), MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS);
     }
 
     #[test]

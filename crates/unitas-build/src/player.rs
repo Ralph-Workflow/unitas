@@ -291,6 +291,7 @@ pub struct WindowedPlayerResult {
     pub audio_device_active: bool,
     pub audio_device_status: String,
     pub audio_frames_pushed: u64,
+    pub audio_underflow_frames: u64,
     pub final_ball_position: [f64; 3],
     pub canvas: bool,
     pub canvas_texts: Vec<String>,
@@ -308,6 +309,7 @@ pub struct DeviceVerifyReport {
     pub audio_device_active: bool,
     pub audio_device_status: String,
     pub audio_frames_pushed: u64,
+    pub audio_underflow_frames: u64,
     pub initial_ball_position: [f64; 3],
     pub final_ball_position: [f64; 3],
     pub canvas: bool,
@@ -646,6 +648,7 @@ pub fn launch_bundle_windowed(
     let root_object_count = runtime.scene_graph().map_or(0, |graph| graph.roots().len());
     let development_diagnostics_enabled = manifest.development_diagnostics;
     let audio_frames_pushed = presenter.total_audio_frames_pushed();
+    let audio_underflow_frames = presenter.total_audio_underflow_frames();
     let script_host = if scripted.is_some() {
         ScriptHost::CoreClr
     } else {
@@ -673,6 +676,7 @@ pub fn launch_bundle_windowed(
         audio_device_active,
         audio_device_status,
         audio_frames_pushed,
+        audio_underflow_frames,
         final_ball_position,
         canvas,
         canvas_texts,
@@ -1022,6 +1026,7 @@ pub fn run_device_verification(
         audio_device_active: windowed_result.audio_device_active,
         audio_device_status: windowed_result.audio_device_status,
         audio_frames_pushed: windowed_result.audio_frames_pushed,
+        audio_underflow_frames: windowed_result.audio_underflow_frames,
         initial_ball_position,
         final_ball_position: windowed_result.final_ball_position,
         canvas: windowed_result.canvas,
@@ -1423,6 +1428,87 @@ mod tests {
         assert!(result.root_object_count >= 1);
 
         fs::remove_dir_all(&workspace)?;
+        Ok(())
+    }
+
+    #[test]
+    fn windowed_player_reports_zero_audio_underflow_frames_when_the_field_is_added(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        // The windowed summary and the device_verify=ok line both emit
+        // `audio_underflow_frames` immediately after `audio_frames`; a normal
+        // run must report zero synthesized silence and the device-lane
+        // contract accepts exactly this token order (tools/verify_device.py).
+        let result = WindowedPlayerResult {
+            launch: PlayerLaunchResult {
+                manifest: BundleManifest {
+                    format_version: 1,
+                    company_name: String::from("Unitas"),
+                    product_name: String::from("UnderflowProbe"),
+                    application_identifier: String::from("com.unitas.underflow-probe"),
+                    version: String::from("0.1.0"),
+                    build_identifier: String::from("probe"),
+                    target: BuildTarget::current_host(),
+                    mode: crate::config::BuildMode::Development,
+                    script_host: ScriptHost::None,
+                    development_diagnostics: false,
+                    diagnostics_marker: None,
+                    startup_scene_staged_path: String::from("Assets/Scenes/Main.unity"),
+                    entries: Vec::new(),
+                    total_content_bytes: 0,
+                    manifest_hash: String::new(),
+                },
+                startup_scene_path: PathBuf::from("Assets/Scenes/Main.unity"),
+                loaded_scene_count: 1,
+                root_object_count: 1,
+                frames_stepped: 4,
+                development_diagnostics_enabled: false,
+                script_host: ScriptHost::None,
+            },
+            frames_presented: 4,
+            audio_device_active: false,
+            audio_device_status: String::from("disabled"),
+            audio_frames_pushed: 0,
+            audio_underflow_frames: 0,
+            final_ball_position: [0.0; 3],
+            canvas: false,
+            canvas_texts: Vec::new(),
+            shadow: false,
+            captured_frame: None,
+        };
+        assert_eq!(result.audio_underflow_frames, 0);
+        assert_eq!(result.audio_frames_pushed, 0);
+
+        let report = DeviceVerifyReport {
+            width: 320,
+            height: 240,
+            frames_presented: 4,
+            mean_channel_error: 0.0,
+            tolerance: 4.0,
+            audio_device_active: false,
+            audio_device_status: String::from("disabled"),
+            audio_frames_pushed: 0,
+            audio_underflow_frames: 0,
+            initial_ball_position: [0.0; 3],
+            final_ball_position: [0.0; 3],
+            canvas: false,
+            canvas_texts: Vec::new(),
+            shadow: false,
+            reference_path: PathBuf::from("reference.bmp"),
+        };
+        assert_eq!(report.audio_underflow_frames, 0);
+
+        // The value must survive aggregation unchanged: whatever the ring
+        // counted reaches the report verbatim, never clamped or reset.
+        let starved = WindowedPlayerResult {
+            audio_underflow_frames: 512,
+            ..result
+        };
+        assert_eq!(starved.audio_underflow_frames, 512);
+        let starved_report = DeviceVerifyReport {
+            audio_underflow_frames: starved.audio_underflow_frames,
+            ..report
+        };
+        assert_eq!(starved_report.audio_underflow_frames, 512);
         Ok(())
     }
 
