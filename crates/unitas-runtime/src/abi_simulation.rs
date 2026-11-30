@@ -2,8 +2,8 @@ use unitas_physics::PhysicsError;
 use unitas_physics::simulate::SimulationMode;
 
 use super::{
-    Runtime, RuntimeError, restore_active_state, restore_to_registry, run_reentrant_operation,
-    take_active_state, take_from_registry, with_runtime_state,
+    Runtime, RuntimeError, restore_to_registry, run_reentrant_operation, take_from_registry,
+    with_active_state, with_runtime_state,
 };
 use crate::runtime::PhysicsMessages;
 
@@ -290,20 +290,26 @@ fn run_simulation_operation(
         &mut dyn FnMut(&mut Runtime, &mut dyn FnMut()),
     ) -> Result<(), RuntimeError>,
 ) -> i32 {
-    if let Some((index, mut state)) = take_active_state(handle) {
-        let result = run_reentrant_operation(handle, &mut state, |runtime, hook| op(runtime, hook));
-        let code = match result {
-            Ok(()) => {
-                state.clear_error();
-                0
-            }
-            Err(err) => {
-                state.set_error(&err.to_string());
-                -4
-            }
+    // The active entry (if any) already scopes the authoritative state for the
+    // outer reentrant operation, so nested simulation work borrows it in place;
+    // taking and restoring it by value would pop the caller's entry.
+    if with_active_state(handle, |_| ()).is_some() {
+        let mut nested_hook = |_runtime: &mut Runtime, callback: &mut dyn FnMut()| {
+            callback();
         };
-        restore_active_state(index, handle, state);
-        return code;
+        return with_active_state(handle, |state| {
+            match op(&mut state.runtime, &mut nested_hook) {
+                Ok(()) => {
+                    state.clear_error();
+                    0
+                }
+                Err(err) => {
+                    state.set_error(&err.to_string());
+                    -4
+                }
+            }
+        })
+        .unwrap_or(-1);
     }
     let Some(mut state) = take_from_registry(handle) else {
         return -1;

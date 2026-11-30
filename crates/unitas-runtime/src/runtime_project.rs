@@ -1,6 +1,5 @@
 //! Free project-settings discovery and helper functions split out of
 //! `runtime.rs` to keep that file under the size gate.
-
 use std::path::{Path, PathBuf};
 
 use unitas_asset::cooked_project::{
@@ -10,29 +9,28 @@ use unitas_asset::cooked_project::{
 use unitas_asset::meta::GuidIndex;
 use unitas_asset::mixer_import::{MixerAsset, MixerExposedParameterAsset};
 use unitas_asset::project_settings::{
-    ColorSpaceSetting, GraphicsSettings, Physics2DProjectSettings, PhysicsMaterialReference,
-    PhysicsProjectSettings, QualityLevel, QualitySettings, parse_graphics_settings,
-    parse_physics_manager, parse_physics2d_settings, parse_player_settings, parse_quality_settings,
-    parse_time_manager,
+    parse_graphics_settings, parse_physics2d_settings, parse_physics_manager,
+    parse_quality_settings, ColorSpaceSetting, GraphicsSettings, Physics2DProjectSettings,
+    PhysicsMaterialReference, PhysicsProjectSettings, QualityLevel, QualitySettings,
 };
 use unitas_asset::scene::scene_physics::resolve_default_material;
 use unitas_asset::scene::{MaterialValues, ScriptBinding};
 use unitas_asset::urp_pipeline::{
-    ImportedRenderPipelineAsset, PipelineAssetKind, UrpPipelineAsset, UrpRendererData,
-    UrpRenderingMode, import_render_pipeline_asset,
+    import_render_pipeline_asset, ImportedRenderPipelineAsset, PipelineAssetKind, UrpPipelineAsset,
+    UrpRendererData, UrpRenderingMode,
 };
 use unitas_asset::{
-    DEFAULT_FIXED_TIMESTEP, DEFAULT_GRAVITY, InputAxis, ProjectIdentity, parse_dynamics_manager,
-    parse_input_manager,
+    parse_dynamics_manager, parse_input_manager, parse_player_settings, parse_time_manager,
+    InputAxis, ProjectIdentity, DEFAULT_FIXED_TIMESTEP, DEFAULT_GRAVITY,
 };
 use unitas_audio::mixer::{
     MixExposedParamDesc, MixGraphDesc, MixGroupDesc, MixParameter, MixSnapshotDesc,
     MixSnapshotEntryDesc,
 };
-use unitas_core::{EntityId, normalize_rotation, rotate_vector};
+use unitas_core::{normalize_rotation, rotate_vector, EntityId};
 
 use crate::error::RuntimeError;
-use crate::input::{AxisConfig, default_axis_configs};
+use crate::input::{default_axis_configs, AxisConfig};
 use crate::runtime::ScriptInstance;
 
 pub(crate) fn empty_discovered_project() -> DiscoveredProject {
@@ -141,7 +139,7 @@ pub(crate) fn cooked_project_settings(settings: &CookedProjectSettings) -> Disco
     }
 }
 
-pub(crate) fn cooked_graphics_settings(graphics: &CookedGraphicsSettings) -> GraphicsSettings {
+fn cooked_graphics_settings(graphics: &CookedGraphicsSettings) -> GraphicsSettings {
     let mut settings = GraphicsSettings::default();
     settings.custom_render_pipeline_guid = graphics.custom_render_pipeline_guid.clone();
     settings.transparency_sort_mode = graphics.transparency_sort_mode;
@@ -150,7 +148,7 @@ pub(crate) fn cooked_graphics_settings(graphics: &CookedGraphicsSettings) -> Gra
     settings
 }
 
-pub(crate) fn cooked_input_axis(axis: &CookedInputAxis) -> AxisConfig {
+fn cooked_input_axis(axis: &CookedInputAxis) -> AxisConfig {
     AxisConfig {
         name: axis.name.clone(),
         negative_button: axis.negative_button.clone(),
@@ -167,7 +165,7 @@ pub(crate) fn cooked_input_axis(axis: &CookedInputAxis) -> AxisConfig {
     }
 }
 
-pub(crate) fn cooked_pipeline_asset(asset: &CookedPipelineAsset) -> ImportedRenderPipelineAsset {
+fn cooked_pipeline_asset(asset: &CookedPipelineAsset) -> ImportedRenderPipelineAsset {
     let kind = match &asset.kind {
         CookedPipelineAssetKind::UrpPipeline {
             script_guid,
@@ -270,7 +268,7 @@ pub(crate) fn discover_project_settings(scene_path: &Path) -> DiscoveredProject 
     }
 }
 
-pub(crate) fn build_project_guid_index(settings_dir: &Path) -> Option<GuidIndex> {
+fn build_project_guid_index(settings_dir: &Path) -> Option<GuidIndex> {
     let root = settings_dir.parent().unwrap_or(settings_dir);
     let assets_root = root.join("Assets");
     let index_root = if assets_root.is_dir() {
@@ -281,7 +279,7 @@ pub(crate) fn build_project_guid_index(settings_dir: &Path) -> Option<GuidIndex>
     GuidIndex::build(&index_root).ok()
 }
 
-pub(crate) fn resolve_default_physics_material_2d(
+fn resolve_default_physics_material_2d(
     index: Option<&GuidIndex>,
     reference: Option<&PhysicsMaterialReference>,
 ) -> (Option<MaterialValues>, Option<String>) {
@@ -294,7 +292,7 @@ pub(crate) fn resolve_default_physics_material_2d(
     resolve_default_material(reference, Some(index))
 }
 
-pub(crate) fn resolve_pipeline_assets(
+fn resolve_pipeline_assets(
     index: Option<&GuidIndex>,
     graphics: &Option<GraphicsSettings>,
     quality: &QualitySettings,
@@ -350,7 +348,7 @@ pub(crate) struct DiscoveredProject {
     pub(crate) pipeline_assets: Vec<ImportedRenderPipelineAsset>,
 }
 
-pub(crate) fn map_input_axes(axes: Vec<InputAxis>) -> Vec<AxisConfig> {
+fn map_input_axes(axes: Vec<InputAxis>) -> Vec<AxisConfig> {
     axes.into_iter()
         .map(|axis| AxisConfig {
             name: axis.name,
@@ -369,7 +367,7 @@ pub(crate) fn map_input_axes(axes: Vec<InputAxis>) -> Vec<AxisConfig> {
         .collect()
 }
 
-pub(crate) fn find_project_settings_dir(scene_path: &Path) -> Option<PathBuf> {
+fn find_project_settings_dir(scene_path: &Path) -> Option<PathBuf> {
     let parent = scene_path.parent()?;
     for ancestor in parent.ancestors() {
         let candidate = ancestor.join("ProjectSettings");
@@ -481,7 +479,7 @@ pub(crate) fn world_to_local_translation(
     ]
 }
 
-pub fn mixer_desc_from_asset(asset: &MixerAsset) -> MixGraphDesc {
+pub(crate) fn mixer_desc_from_asset(asset: &MixerAsset) -> MixGraphDesc {
     MixGraphDesc {
         groups: asset
             .groups

@@ -24,6 +24,7 @@ pub mod primitive;
 pub mod project;
 pub mod project_settings;
 pub mod project_settings_loader;
+pub mod project_settings_parse;
 pub mod scene;
 pub mod scene_save;
 pub mod scene_terrain;

@@ -245,6 +245,7 @@ fn abi_failed_load_reports_an_error_and_keeps_the_scene_set() -> Result<(), Box<
 
 static CALLBACK_HANDLE: AtomicU64 = AtomicU64::new(0);
 static NESTED_CALLS: AtomicUsize = AtomicUsize::new(0);
+static TEARDOWN_TIME_SCALE_BITS: AtomicU64 = AtomicU64::new(0);
 
 extern "C" fn nested_create(_entity: u64, _guid_hi: u64, _guid_lo: u64) -> u64 {
     1
@@ -261,6 +262,10 @@ extern "C" fn nested_on_disable(_handle: u64) {
     if handle == 0 {
         return;
     }
+    TEARDOWN_TIME_SCALE_BITS.store(
+        unitas_runtime_time_scale(handle).to_bits(),
+        Ordering::SeqCst,
+    );
     unitas_runtime_set_time_scale(handle, 0.5);
     NESTED_CALLS.fetch_add(1, Ordering::SeqCst);
 }
@@ -286,10 +291,20 @@ fn abi_scene_teardown_callbacks_can_call_back_into_the_runtime() -> Result<(), B
     );
 
     assert_eq!(load_scene_mode(handle, SCENE_A, 0)?, 0);
+    assert_eq!(unitas_runtime_set_time_scale(handle, 0.25), 0);
     assert_eq!(unitas_runtime_tick(handle, 0.02), 0);
     assert_eq!(load_scene_mode(handle, SCENE_B, 0)?, 0);
     assert_eq!(NESTED_CALLS.load(Ordering::SeqCst), 1);
-    assert_eq!(unitas_runtime_time_scale(handle), 0.5);
+    assert_eq!(
+        f64::from_bits(TEARDOWN_TIME_SCALE_BITS.load(Ordering::SeqCst)),
+        0.25,
+        "the teardown callback must read the value set before teardown through a nested ABI call"
+    );
+    assert_eq!(
+        unitas_runtime_time_scale(handle),
+        0.5,
+        "a normal ABI call after teardown must work and see the nested write"
+    );
     assert_eq!(unitas_runtime_destroy(handle), 0);
     Ok(())
 }

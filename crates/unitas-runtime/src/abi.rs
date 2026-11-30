@@ -250,7 +250,38 @@ static INVALID_HANDLE_ERROR_TARGET: AtomicU64 = AtomicU64::new(0);
 const INVALID_HANDLE_MESSAGE: &[u8] = b"runtime handle not found\0";
 
 thread_local! {
-    static ACTIVE_STATES: RefCell<Vec<(u64, RuntimeState)>> = const { RefCell::new(Vec::new()) };
+    // Lifetime-scoped entries pointing at the RuntimeState owned by the
+    // run_reentrant_operation caller frame while that operation runs managed
+    // code; see run_reentrant_operation and ActiveStateEntry for the
+    // aliasing/lifetime/reentrancy invariants (registered unitas-runtime
+    // unsafe zone).
+    static ACTIVE_STATES: RefCell<Vec<(u64, *mut RuntimeState)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// Pushes the caller-frame state onto the active stack for the duration of one
+/// reentrant operation and pops it again on every exit path, including unwind.
+struct ActiveStateEntry {
+    handle: u64,
+}
+
+impl ActiveStateEntry {
+    fn push(handle: u64, state: &mut RuntimeState) -> Self {
+        let pointer = state as *mut RuntimeState;
+        ACTIVE_STATES.with(|cell| {
+            cell.borrow_mut().push((handle, pointer));
+        });
+        Self { handle }
+    }
+}
+
+impl Drop for ActiveStateEntry {
+    fn drop(&mut self) {
+        // Restores the stack exactly once per push; guards drop in reverse
+        // construction order, so this pops this entry's own record.
+        let popped = ACTIVE_STATES.with(|cell| cell.borrow_mut().pop());
+        debug_assert_eq!(popped.map(|(handle, _)| handle), Some(self.handle));
+    }
 }
 
 enum RegistryError {
@@ -1042,7 +1073,13 @@ fn with_active_runtime<T>(action: impl Fn(&mut Runtime) -> Option<T>) -> Option<
     ACTIVE_STATES.with(|cell| {
         let mut stack = cell.borrow_mut();
         for (_, state) in stack.iter_mut().rev() {
-            if let Some(value) = action(&mut state.runtime) {
+            // SAFETY (registered unitas-runtime unsafe zone): the entry points
+            // at the caller-frame RuntimeState owned by run_reentrant_operation,
+            // which outlives this access and is not moved while the entry is
+            // active; only the callback path derives this &mut, and the
+            // operation's own borrow of the same state is not used while a
+            // callback runs, so at most one live alias exists at any moment.
+            if let Some(value) = action(&mut unsafe { &mut **state }.runtime) {
                 return Some(value);
             }
         }
@@ -1238,49 +1275,24 @@ fn run_reentrant_operation<T, F>(handle: u64, state: &mut RuntimeState, op: F) -
 where
     F: FnOnce(&mut Runtime, &mut dyn FnMut(&mut Runtime, &mut dyn FnMut())) -> T,
 {
-    let mut hook = |runtime: &mut Runtime, callback: &mut dyn FnMut()| {
-        let Ok(placeholder_runtime) = Runtime::new() else {
-            callback();
-            return;
-        };
-        let active_runtime = std::mem::replace(runtime, placeholder_runtime);
-        let mut temp_state = RuntimeState::new(active_runtime);
-        std::mem::swap(&mut temp_state.path_buffer, &mut state.path_buffer);
-        std::mem::swap(&mut temp_state.query_buffer, &mut state.query_buffer);
-        std::mem::swap(&mut temp_state.query_buffer_2d, &mut state.query_buffer_2d);
-        std::mem::swap(&mut temp_state.render_buffer, &mut state.render_buffer);
-        std::mem::swap(&mut temp_state.query_records, &mut state.query_records);
-        std::mem::swap(
-            &mut temp_state.query_records_2d,
-            &mut state.query_records_2d,
-        );
-        std::mem::swap(&mut temp_state.last_error, &mut state.last_error);
-
-        ACTIVE_STATES.with(|cell| {
-            cell.borrow_mut().push((handle, temp_state));
-        });
-
+    // SAFETY (registered unitas-runtime unsafe zone): the entry points at the
+    // caller-owned `state`, which outlives `op` and is never moved while the
+    // entry is active. The raw pointer aliases the &mut RuntimeState borrow
+    // held by this call, so the invariants that keep the alias exclusive are:
+    // (1) the state is owned by the exported operation's stack frame for the
+    // whole operation and no other thread touches it (per-thread stack); (2)
+    // managed callbacks reach the state only through the entry stack, after
+    // the most recent use of this call's own borrow has returned, so at most
+    // one live &mut alias exists at any instant; (3) the entry is popped
+    // before this call's borrow is used again, on every path including
+    // unwinding, by the guard below.
+    let entry = ActiveStateEntry::push(handle, state);
+    let mut hook = |_runtime: &mut Runtime, callback: &mut dyn FnMut()| {
         callback();
-
-        let popped = ACTIVE_STATES.with(|cell| cell.borrow_mut().pop());
-        if let Some((_, mut returned_state)) = popped {
-            std::mem::swap(&mut returned_state.path_buffer, &mut state.path_buffer);
-            std::mem::swap(&mut returned_state.query_buffer, &mut state.query_buffer);
-            std::mem::swap(
-                &mut returned_state.query_buffer_2d,
-                &mut state.query_buffer_2d,
-            );
-            std::mem::swap(&mut returned_state.render_buffer, &mut state.render_buffer);
-            std::mem::swap(&mut returned_state.query_records, &mut state.query_records);
-            std::mem::swap(
-                &mut returned_state.query_records_2d,
-                &mut state.query_records_2d,
-            );
-            std::mem::swap(&mut returned_state.last_error, &mut state.last_error);
-            *runtime = returned_state.runtime;
-        }
     };
-    op(&mut state.runtime, &mut hook)
+    let result = op(&mut state.runtime, &mut hook);
+    drop(entry);
+    result
 }
 
 fn with_active_state<T>(handle: u64, action: impl FnOnce(&mut RuntimeState) -> T) -> Option<T> {
@@ -1288,30 +1300,16 @@ fn with_active_state<T>(handle: u64, action: impl FnOnce(&mut RuntimeState) -> T
         let mut stack = cell.borrow_mut();
         for (active_handle, state) in stack.iter_mut().rev() {
             if *active_handle == handle {
-                return Some(action(state));
+                // SAFETY (registered unitas-runtime unsafe zone): see the
+                // aliasing invariants on run_reentrant_operation; the entry
+                // points at the caller-frame state, which outlives this
+                // access, and this &mut is the only live alias while it is
+                // held.
+                return Some(action(unsafe { &mut **state }));
             }
         }
         None
     })
-}
-
-fn take_active_state(handle: u64) -> Option<(usize, RuntimeState)> {
-    ACTIVE_STATES.with(|cell| {
-        let mut stack = cell.borrow_mut();
-        let pos = stack
-            .iter()
-            .rposition(|(active_handle, _)| *active_handle == handle)?;
-        let (_, state) = stack.remove(pos);
-        Some((pos, state))
-    })
-}
-
-fn restore_active_state(index: usize, handle: u64, state: RuntimeState) {
-    ACTIVE_STATES.with(|cell| {
-        let mut stack = cell.borrow_mut();
-        let insert_at = index.min(stack.len());
-        stack.insert(insert_at, (handle, state));
-    });
 }
 
 fn take_from_registry(handle: u64) -> Option<RuntimeState> {
@@ -1429,7 +1427,12 @@ fn with_runtime_state<T>(
             if *active_handle == handle
                 && let Some(f) = action_opt.take()
             {
-                return Some(f(state));
+                // SAFETY (registered unitas-runtime unsafe zone): see the
+                // aliasing invariants on run_reentrant_operation; the entry
+                // points at the caller-frame state, which outlives this
+                // access, and this &mut is the only live alias while it is
+                // held.
+                return Some(f(unsafe { &mut **state }));
             }
         }
         None
@@ -1461,7 +1464,12 @@ fn with_runtime_state_err<T>(
             if *active_handle == handle
                 && let Some(f) = action_opt.take()
             {
-                return Some(f(state));
+                // SAFETY (registered unitas-runtime unsafe zone): see the
+                // aliasing invariants on run_reentrant_operation; the entry
+                // points at the caller-frame state, which outlives this
+                // access, and this &mut is the only live alias while it is
+                // held.
+                return Some(f(unsafe { &mut **state }));
             }
         }
         None

@@ -583,6 +583,21 @@ fn runtime_abi_supports_reentrant_input_queries_inside_tick_callbacks() -> Resul
     let observed_axis = f64::from_bits(OBSERVED_AXIS_BITS.load(Ordering::SeqCst));
     assert!((observed_axis - 0.3).abs() < 1e-9);
 
+    assert_eq!(
+        unitas_runtime_input_key_state(handle, 32),
+        STATE_DOWN | STATE_PRESSED,
+        "input queries after the tick callback must still see the restored state"
+    );
+    let name = b"Horizontal";
+    let buf = unitas_runtime_path_buffer(handle, name.len() as u64);
+    assert_ne!(buf, 0);
+    test_write_path_buffer(handle, name)?;
+    assert!(
+        (unitas_runtime_input_axis(handle, buf, name.len() as u64) - 0.3).abs() < 1e-9,
+        "the path buffer must be usable for a subsequent query after the callback"
+    );
+    assert_eq!(unitas_runtime_error_message(handle), 0);
+
     assert_eq!(unitas_runtime_destroy(handle), 0);
     Ok(())
 }
