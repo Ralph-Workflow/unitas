@@ -2,7 +2,6 @@ using System;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.JavaScript;
 using System.Runtime.Versioning;
-using System.Text;
 using Unitas.Bridge;
 
 namespace Unitas.PlayerHost.Web
@@ -58,19 +57,18 @@ namespace Unitas.PlayerHost.Web
             RuntimeInterop.unitas_runtime_destroy(runtime);
         }
 
-        [JSImport("UnitasWeb.host.sceneText", "main.js")]
-        private static partial string GetSceneText();
+        [JSImport("UnitasWeb.host.sceneBytes", "main.js")]
+        private static partial byte[] GetSceneBytes();
 
         private static int Boot()
         {
-            string sceneText = GetSceneText();
-            if (string.IsNullOrEmpty(sceneText))
+            byte[] sceneBytes = GetSceneBytes();
+            if (sceneBytes.Length == 0)
             {
-                Console.Error.WriteLine("The browser player received no scene text.");
+                Console.Error.WriteLine("the browser player received no cooked scene bytes");
                 return (int)PlayerHostStage.InvalidArgument;
             }
 
-            byte[] sceneBytes = Encoding.UTF8.GetBytes(sceneText);
             ulong runtime = RuntimeInterop.unitas_runtime_new();
             if (runtime == 0UL)
             {
@@ -87,20 +85,21 @@ namespace Unitas.PlayerHost.Web
             if (buffer == IntPtr.Zero)
             {
                 Console.Error.WriteLine("The browser player could not allocate the native scene buffer.");
-                return (int)PlayerHostStage.BootFailed;
+                return FailBoot(runtime, (int)PlayerHostStage.BootFailed);
             }
 
             Marshal.Copy(sceneBytes, 0, buffer, sceneBytes.Length);
-            // The scene arrives over HTTP, not from a filesystem: load it from
-            // memory rather than treating the bytes as a path.
-            int loadResult = RuntimeInterop.unitas_runtime_load_scene_bytes(runtime, buffer, (ulong)sceneBytes.Length);
+            // The cooked payload arrives over HTTP, not from a filesystem: load
+            // it through the cooked artifact ABI rather than treating the bytes
+            // as a path or a raw text scene.
+            int loadResult = RuntimeInterop.unitas_runtime_load_cooked_scene_bytes(runtime, buffer, (ulong)sceneBytes.Length);
             if (loadResult != 0)
             {
-                Console.Error.WriteLine("The browser player could not load the scene: " + ErrorMessage(runtime));
-                return (int)PlayerHostStage.BootFailed;
+                Console.Error.WriteLine("the browser player could not load the cooked scene: " + ErrorMessage(runtime));
+                return FailBoot(runtime, (int)PlayerHostStage.BootFailed);
             }
 
-            int sceneCount = RuntimeInterop.unitas_runtime_scene_count(runtime);
+            int rootCount = RuntimeInterop.unitas_runtime_root_count(runtime);
             double inputStateBefore;
             double inputStateAfter;
             bool framed = InputProbe.Observe(
@@ -112,18 +111,27 @@ namespace Unitas.PlayerHost.Web
             if (!framed)
             {
                 Console.Error.WriteLine("The browser player could not advance a frame.");
-                return (int)PlayerHostStage.BootFailed;
+                return FailBoot(runtime, (int)PlayerHostStage.BootFailed);
             }
 
             string facts = SceneFacts.Build(
-                sceneCount,
-                sceneCount > 0,
+                rootCount,
+                rootCount > 0,
                 inputStateBefore,
                 inputStateAfter,
                 _frameCount,
                 true);
             Console.WriteLine("unitas-scene-facts " + facts);
             return (int)PlayerHostStage.Ok;
+        }
+
+        // Every failure after unitas_runtime_new succeeded must release the
+        // native runtime before the boot stage code is returned.
+        private static int FailBoot(ulong runtime, int stage)
+        {
+            RuntimeInterop.unitas_runtime_destroy(runtime);
+            _runtimeHandle = 0UL;
+            return stage;
         }
 
         private static string ErrorMessage(ulong runtime)

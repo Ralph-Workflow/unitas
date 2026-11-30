@@ -597,7 +597,6 @@ fn stage_project_payload(
         crate::cooked::stage_project_cooked_audio(&project_root, output_dir)?;
         crate::cooked::stage_project_cooked_meshes(&project_root, output_dir)?;
         crate::cooked::stage_project_cooked_videos(&project_root, output_dir)?;
-        crate::cooked::stage_project_cooked_scenes(&project_root, &config.scenes, output_dir)?;
         stage_project_settings(&project_root, output_dir)?;
         if project_has_scripts(&project_root) {
             script_host = ScriptHost::CoreClr;
@@ -617,6 +616,10 @@ fn stage_project_payload(
             )?;
         }
     }
+    // Every bundle stages the cooked form of its scenes: the web player
+    // boots from cooked payloads only, so the startup scene must always be
+    // resolvable through the cooked scene manifest.
+    crate::cooked::stage_bundle_cooked_scenes(&config.scenes, output_dir)?;
     Ok(script_host)
 }
 

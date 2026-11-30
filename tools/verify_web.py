@@ -55,6 +55,10 @@ EMSCRIPTEN_ENV = {
     "-C link-arg=-sERROR_ON_UNDEFINED_SYMBOLS=0 -C link-arg=-sWASM_BIGINT",
 }
 PLAYER_PACKAGE_FLAG = "--package-web"
+SCENE_FLAG = "--package-web-scene"
+MARBLE_RUSH_SCENE = REPO_ROOT / "samples" / "marble-rush" / "Assets" / "Scenes" / "MarbleRush.unity"
+UCSN_SUFFIX = ".ucsn"
+RAW_SCENE_SUFFIX = ".unity"
 WEB_INDEX_HTML = "index.html"
 WEB_LOADER_JS = "unitas-loader.js"
 FRAMEWORK_DIR = "_framework"
@@ -414,6 +418,50 @@ def scene_failure_reason(report: dict[str, object]) -> str | None:
     return None
 
 
+def request_entries(requests: object) -> list[tuple[str, str]]:
+    entries: list[tuple[str, str]] = []
+    if not isinstance(requests, list):
+        return entries
+    for line in requests:
+        if not isinstance(line, str):
+            continue
+        # request_log lines look like "GET <path> -> <code> (<size> bytes)"
+        head, _, tail = line.partition(" -> ")
+        _, _, path = head.partition(" ")
+        entries.append((path or head, tail.split(" ", 1)[0]))
+    return entries
+
+
+def cooked_failure_reason(report: dict[str, object]) -> str | None:
+    entries = request_entries(report.get("requests"))
+    for path, _code in entries:
+        if path.endswith(RAW_SCENE_SUFFIX):
+            return (
+                f"the packaged player requested a raw .unity scene ({path}); the packaged "
+                "app must fetch the cooked payload, never the raw scene"
+            )
+    cooked = [entry for entry in entries if entry[0].endswith(UCSN_SUFFIX)]
+    if not cooked:
+        return (
+            "the browser never requested the cooked startup payload (*.ucsn); the "
+            "bootstrap must fetch scene.url and then the cooked scene bytes"
+        )
+    for path, code in cooked:
+        if code != "200":
+            return (
+                f"the cooked startup payload request for {path} returned {code}; "
+                "the lane requires 200"
+            )
+    return None
+
+
+def cooked_request_path(report: dict[str, object]) -> str:
+    for path, _code in request_entries(report.get("requests")):
+        if path.endswith(UCSN_SUFFIX):
+            return path
+    return ""
+
+
 def managed_failure_reason(report: dict[str, object]) -> str | None:
     facts = scene_facts(report.get("console"))
     if facts is None:
@@ -585,7 +633,13 @@ def prepare_packaged_app(budget_seconds: float) -> tuple[Path | None, float]:
     publish_started = time.monotonic()
     rc, _ = run_step(
         "package-web",
-        (str(PLAYER_BINARY), PLAYER_PACKAGE_FLAG, str(APP_DIR)),
+        (
+            str(PLAYER_BINARY),
+            PLAYER_PACKAGE_FLAG,
+            str(APP_DIR),
+            SCENE_FLAG,
+            str(MARBLE_RUSH_SCENE),
+        ),
         budget_seconds,
     )
     publish_seconds = time.monotonic() - publish_started
@@ -641,6 +695,7 @@ def run_web_lane(budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> int:
     failures = (
         ("web-driver", report_failure_reason(report)),
         ("web-driver", scene_failure_reason(report)),
+        ("web-cooked", cooked_failure_reason(report)),
         ("web-managed", managed_failure_reason(report)),
         ("web-packaged", packaged_failure_reason(report)),
     )
@@ -656,6 +711,11 @@ def run_web_lane(budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> int:
         f"console error(s); the first frame to the {report['min_frames']}th frame took "
         f"{report['elapsed_seconds']:.3f}s ({report['frames_per_second']:.1f} frames per "
         f"second observed, not a threshold)\n"
+    )
+    sys.stdout.write(
+        f"OK verify-web (web-cooked): the browser fetched the cooked startup payload "
+        f"{cooked_request_path(report)} over HTTP and the packaged player never touched a "
+        f"raw .unity scene\n"
     )
     sys.stdout.write(
         f"OK verify-web (web-scene): the packaged player loaded a scene with "

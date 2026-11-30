@@ -9,6 +9,7 @@ use crate::bundle::{
     MANAGED_DIR_NAME, PROJECT_SETTINGS_DIR_NAME,
 };
 use crate::config::BuildConfiguration;
+use crate::cooked::{CookedSceneManifest, COOKED_DIR_NAME};
 use crate::licensing::{
     licensing_record, third_party_notices_text, workspace_root, LicensingRecord,
 };
@@ -307,6 +308,10 @@ pub fn package_web_app(
     )?;
     let manifest_path = data_dir.join(BUNDLE_MANIFEST_FILENAME);
     copy_directory(managed_host_dir, package_dir)?;
+    let cooked_dir = staged_dir.join(COOKED_DIR_NAME);
+    if cooked_dir.is_dir() {
+        copy_directory(&cooked_dir, &data_dir.join(COOKED_DIR_NAME))?;
+    }
     let host_project_dir = managed_host_dir
         .parent()
         .and_then(Path::parent)
@@ -325,7 +330,7 @@ pub fn package_web_app(
     }
     let executable_path = package_dir.join(WEB_MANAGED_MODULE_RELATIVE_PATH);
     validate_wasm_binary(&executable_path)?;
-    let scene_url = web_scene_url(manifest);
+    let scene_url = web_scene_url(manifest, staged_dir)?;
     write_file(
         &package_dir.join(WEB_SCENE_URL_FILENAME),
         scene_url.as_bytes(),
@@ -348,21 +353,73 @@ fn reset_package_dir(dir: &Path) -> Result<(), PackageError> {
     Ok(())
 }
 
-fn web_scene_url(manifest: &BundleManifest) -> String {
-    let staged_path = if manifest.startup_scene_staged_path.is_empty() {
-        manifest
-            .entries
-            .iter()
-            .find(|entry| entry.staged_path.ends_with(".unity"))
-            .map_or_else(String::new, |entry| entry.staged_path.clone())
-    } else {
-        manifest.startup_scene_staged_path.clone()
-    };
-    if staged_path.is_empty() {
-        return String::new();
+/// The cooked scene manifest keys entries by the scene's project-relative
+/// source path; the bundle manifest entry for the startup scene carries that
+/// same source path, so look it up by the staged path recorded at build time.
+fn startup_scene_source_path(manifest: &BundleManifest) -> String {
+    manifest
+        .entries
+        .iter()
+        .find(|entry| entry.staged_path == manifest.startup_scene_staged_path)
+        .map_or_else(
+            || manifest.startup_scene_staged_path.clone(),
+            |entry| entry.source_path.clone(),
+        )
+}
+
+/// The web package's startup URL: the staged cooked payload of the bundle's
+/// startup scene, resolved through the cooked scene manifest the bundle
+/// staged. A missing manifest, an uncooked startup scene, or a payload that
+/// is not on disk fails the package; the web player never falls back to a
+/// raw `.unity` source scene.
+fn web_scene_url(manifest: &BundleManifest, staged_dir: &Path) -> Result<String, PackageError> {
+    if manifest.startup_scene_staged_path.is_empty() {
+        return Err(PackageError::BuildFailed {
+            path: staged_dir.to_path_buf(),
+            message: String::from(
+                "the bundle declares no startup scene; a web package must carry one",
+            ),
+        });
+    }
+    let cooked_dir = staged_dir.join(COOKED_DIR_NAME);
+    let cooked_manifest = CookedSceneManifest::load_from_dir(&cooked_dir).ok_or_else(|| {
+        PackageError::BuildFailed {
+            path: cooked_dir.clone(),
+            message: format!(
+                "the startup scene '{}' has no cooked scene manifest at '{}'; the web player \
+                 loads cooked payloads only, so re-stage the bundle before packaging",
+                manifest.startup_scene_staged_path,
+                cooked_dir.display()
+            ),
+        }
+    })?;
+    let entry = cooked_manifest
+        .get_by_scene_path(&startup_scene_source_path(manifest))
+        .ok_or_else(|| PackageError::BuildFailed {
+            path: cooked_dir.clone(),
+            message: format!(
+                "the startup scene '{}' has no cooked payload in '{}'; the web player \
+                 loads cooked payloads only, so re-stage the bundle before packaging",
+                manifest.startup_scene_staged_path,
+                cooked_dir.display()
+            ),
+        })?;
+    let payload_path = cooked_dir.join(&entry.payload_path);
+    if !payload_path.is_file() {
+        return Err(PackageError::BuildFailed {
+            path: payload_path.clone(),
+            message: format!(
+                "the cooked payload '{}' of the startup scene '{}' is missing from disk",
+                payload_path.display(),
+                manifest.startup_scene_staged_path
+            ),
+        });
     }
     let data_dir = format!("{}{}", bundle_name(&manifest.product_name), DATA_DIR_SUFFIX);
-    format!("{data_dir}/{staged_path}")
+    Ok(format!(
+        "{data_dir}/{COOKED_DIR_NAME}/{}",
+        entry.payload_path
+    ))
 }
 
 pub fn has_wasm_magic_bytes(bytes: &[u8]) -> bool {
@@ -1489,15 +1546,33 @@ mod tests {
             "the raw loader path is deleted; the managed host is the web player"
         );
         let scene_url = fs::read_to_string(packaged.app_dir.join(WEB_SCENE_URL_FILENAME))?;
-        assert_eq!(
-            scene_url,
-            "PackagedGame_Data/Assets/scene_000_scene_alpha.unity"
+        assert!(
+            scene_url.starts_with("PackagedGame_Data/Cooked/scene-"),
+            "scene.url must name the cooked startup payload: {scene_url}"
+        );
+        assert!(
+            scene_url.ends_with(".ucsn"),
+            "scene.url must stay cooked: {scene_url}"
+        );
+        let payload_name = scene_url
+            .strip_prefix("PackagedGame_Data/Cooked/")
+            .ok_or_else(|| format!("scene.url is not package-relative: {scene_url}"))?;
+        assert!(
+            !payload_name.contains(".."),
+            "scene.url must not escape the data dir"
         );
         assert_eq!(
             packaged.data_dir,
             packaged.app_dir.join("PackagedGame_Data")
         );
         assert!(packaged.manifest_path.is_file());
+        // The cooked payload the URL names must exist inside the packaged app.
+        let payload_path = packaged.data_dir.join("Cooked").join(payload_name);
+        assert!(
+            payload_path.is_file(),
+            "the cooked payload {} must ship in the package",
+            payload_path.display()
+        );
         assert!(packaged
             .data_dir
             .join(STAGED_ASSETS_DIR_NAME)
@@ -1507,6 +1582,98 @@ mod tests {
             .data_dir
             .join(THIRD_PARTY_NOTICES_FILENAME)
             .is_file());
+        let _ = fs::remove_dir_all(&output_dir);
+        Ok(())
+    }
+
+    #[test]
+    fn packaged_web_app_names_a_cooked_payload_for_a_second_fixture_scene(
+    ) -> Result<(), Box<dyn Error>> {
+        let output_dir = test_output_dir("web_app_second_scene")?;
+        let config = BuildConfiguration::new(
+            vec![
+                fixture_scene(),
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests")
+                    .join("fixtures")
+                    .join("scene_beta.unity"),
+            ],
+            "SecondStudio",
+            "BetaGame",
+            "com.second.beta",
+            "2.0.0",
+            BuildTarget::WEB_WASM32,
+        );
+        let staged = stage_bundle_for_host(&config, &output_dir, Some(BuildTarget::WEB_WASM32))?;
+        let licensing = licensing_record("com.second.beta");
+        let host_dir = fake_managed_host_dir(&output_dir)?;
+        let packaged = package_web_app(
+            &staged.manifest,
+            &output_dir,
+            &output_dir.join("web-layout"),
+            &host_dir,
+            &licensing,
+            None,
+        )?;
+        let scene_url = fs::read_to_string(packaged.app_dir.join(WEB_SCENE_URL_FILENAME))?;
+        assert!(
+            scene_url.starts_with("BetaGame_Data/Cooked/scene-") && scene_url.ends_with(".ucsn"),
+            "a non-Marble-Rush package still names its cooked startup payload: {scene_url}"
+        );
+        let payload_name = scene_url
+            .strip_prefix("BetaGame_Data/Cooked/")
+            .ok_or_else(|| format!("scene.url is not package-relative: {scene_url}"))?;
+        assert!(packaged
+            .data_dir
+            .join("Cooked")
+            .join(payload_name)
+            .is_file());
+        let _ = fs::remove_dir_all(&output_dir);
+        Ok(())
+    }
+
+    #[test]
+    fn packaged_web_app_fails_descriptively_without_the_cooked_payload(
+    ) -> Result<(), Box<dyn Error>> {
+        let output_dir = test_output_dir("web_app_missing_cooked")?;
+        let config = BuildConfiguration::new(
+            vec![fixture_scene()],
+            "Unitas",
+            "PackagedGame",
+            "com.unitas.packaged",
+            "1.0.0",
+            BuildTarget::WEB_WASM32,
+        );
+        let staged = stage_bundle_for_host(&config, &output_dir, Some(BuildTarget::WEB_WASM32))?;
+        // The bundle staged no Cooked manifest: the startup scene cannot be
+        // resolved to a cooked payload, so packaging must fail and name it.
+        let cooked_dir = staged.output_dir.join(crate::cooked::COOKED_DIR_NAME);
+        fs::remove_dir_all(&cooked_dir)?;
+        let licensing = licensing_record("com.unitas.packaged");
+        let host_dir = fake_managed_host_dir(&output_dir)?;
+        let result = package_web_app(
+            &staged.manifest,
+            &staged.output_dir,
+            &output_dir.join("web-layout"),
+            &host_dir,
+            &licensing,
+            None,
+        );
+        let error = match result {
+            Err(error) => error,
+            Ok(packaged) => {
+                unreachable!("packaging must fail without a cooked payload: {packaged:?}")
+            }
+        };
+        let message = error.to_string();
+        assert!(
+            message.contains("scene_alpha.unity"),
+            "the failure must name the startup scene: {message}"
+        );
+        assert!(
+            message.contains("cooked"),
+            "the failure must name the cooked artifact: {message}"
+        );
         let _ = fs::remove_dir_all(&output_dir);
         Ok(())
     }

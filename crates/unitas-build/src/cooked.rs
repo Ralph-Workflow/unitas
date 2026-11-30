@@ -192,6 +192,56 @@ pub fn stage_project_cooked_scenes(
     stage_project_cooked_scenes_with_cache(project_root, &cache_dir, scenes, output_dir)
 }
 
+/// Cooks the bundle's scenes into the staged bundle's `Cooked/` directory.
+/// Scenes inside a Unity project resolve GUIDs through that project's meta
+/// index; standalone fixture scenes cook without one. The web player boots
+/// from these payloads only, so every bundle stages them.
+pub fn stage_bundle_cooked_scenes(
+    scenes: &[PathBuf],
+    output_dir: &Path,
+) -> Result<CookedSceneManifest, BundleError> {
+    let cooked_dir = output_dir.join(COOKED_DIR_NAME);
+    clean_cooked_files(
+        &cooked_dir,
+        COOKED_SCENE_EXTENSION,
+        COOKED_SCENE_MANIFEST_FILENAME,
+    )?;
+    if scenes.is_empty() {
+        return Ok(CookedSceneManifest::default());
+    }
+    let project_root = scenes
+        .first()
+        .and_then(|scene_path| {
+            scene_path
+                .ancestors()
+                .find(|dir| dir.join("Assets").is_dir())
+        })
+        .map(Path::to_path_buf);
+    let cache_dir = project_root
+        .as_ref()
+        .map(|root| build_import_cache_dir(root, "scene"))
+        .unwrap_or_else(|| std::env::temp_dir().join("unitas-build-cooked-scene-cache"));
+    let index = match &project_root {
+        Some(root) => GuidIndex::build(root).map_err(map_meta_error)?,
+        None => GuidIndex::default(),
+    };
+    let mut cache = CookedSceneCache::open(&cache_dir);
+    let mut manifest = CookedSceneManifest::default();
+    for scene_path in scenes {
+        // Without a project root the scene's own directory is the relative
+        // base, so the manifest key is the bare file name - the same shape
+        // the bundle manifest's source_path fallback produces.
+        let base = project_root
+            .as_deref()
+            .unwrap_or_else(|| scene_path.parent().unwrap_or(scene_path));
+        let entry = stage_cooked_scene(&index, &mut cache, &cooked_dir, base, scene_path)?;
+        manifest.entries.push(entry);
+    }
+    cache.save().map_err(map_scene_cache_error)?;
+    manifest.save_to_dir(&cooked_dir)?;
+    Ok(manifest)
+}
+
 pub fn stage_project_cooked_scenes_with_cache(
     project_root: &Path,
     cache_dir: &Path,

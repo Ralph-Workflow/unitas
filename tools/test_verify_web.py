@@ -419,3 +419,104 @@ def test_first_frame_milliseconds_exclude_screenshot_and_teardown_time() -> None
 def test_the_lane_report_carries_a_publish_duration() -> None:
     report = verify_web.build_report(ok_verdict(), "u", [], publish_seconds=PUBLISH_SECONDS)
     assert report["publish_seconds"] == PUBLISH_SECONDS
+
+
+COOKED_SCENE_PATH = "/MarbleRush_Data/Cooked/scene-3f2a1b0c9d8e7f61.ucsn"
+
+
+def cooked_report(requests: list[str]) -> dict[str, object]:
+    report = facts_report(managed_scene_facts())
+    report["requests"] = requests
+    return report
+
+
+def test_a_cooked_payload_request_that_returns_200_passes_the_cooked_contract() -> None:
+    report = cooked_report(
+        [
+            f"GET /index.html -> {HTTP_OK} (2048 bytes)",
+            f"GET {COOKED_SCENE_PATH} -> {HTTP_OK} (4096 bytes)",
+        ]
+    )
+    assert verify_web.cooked_failure_reason(report) is None
+
+
+def test_a_lane_without_a_cooked_payload_request_fails_the_cooked_contract() -> None:
+    report = cooked_report(["GET /index.html -> 200 (2048 bytes)"])
+    reason = verify_web.cooked_failure_reason(report)
+    assert reason is not None
+    assert "never requested the cooked startup payload" in reason
+
+
+def test_a_non_200_cooked_payload_request_fails_the_cooked_contract() -> None:
+    report = cooked_report([f"GET {COOKED_SCENE_PATH} -> 404 (0 bytes)"])
+    reason = verify_web.cooked_failure_reason(report)
+    assert reason is not None
+    assert COOKED_SCENE_PATH.lstrip("/") in reason
+    assert "404" in reason
+
+
+def test_a_raw_unity_scene_request_fails_the_cooked_contract() -> None:
+    report = cooked_report(
+        [
+            "GET /Assets/Scenes/MarbleRush.unity -> 200 (8192 bytes)",
+            f"GET {COOKED_SCENE_PATH} -> {HTTP_OK} (4096 bytes)",
+        ]
+    )
+    reason = verify_web.cooked_failure_reason(report)
+    assert reason is not None
+    assert "raw .unity scene" in reason
+    assert "MarbleRush.unity" in reason
+
+
+def test_scene_facts_with_a_zero_native_scene_object_count_fail_the_scene_contract() -> None:
+    report = facts_report({**managed_scene_facts(), "sceneObjectCount": 0})
+    reason = verify_web.scene_failure_reason(report)
+    assert reason is not None
+    assert "0 objects" in reason
+
+
+def test_a_corrupt_artifact_boot_error_names_the_artifact_and_fails_the_contract() -> None:
+    artifact = COOKED_SCENE_PATH.lstrip("/")
+    verdict = ok_verdict()
+    verdict["ok"] = False
+    verdict["booted"] = False
+    verdict["error"] = f"failed to fetch {artifact}"
+    verdict["reason"] = f"the web player never booted: failed to fetch {artifact}"
+    verdict["console_error_count"] = 1
+    verdict["console_errors"] = [{"type": "error", "text": f"unitas fetch failed for {artifact}"}]
+    verdict["console"] = [{"type": "error", "text": f"unitas fetch failed for {artifact}"}]
+    report = verify_web.build_report(verdict, "u", [])
+    reason = verify_web.report_failure_reason(report)
+    assert reason is not None
+    assert artifact in reason
+
+
+def test_prepare_packaged_app_invokes_the_packaging_cli_with_the_sample_scene(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "app"
+    (root / verify_web.FRAMEWORK_DIR).mkdir(parents=True)
+    (root / verify_web.WEB_INDEX_HTML).write_text("<html></html>", encoding="utf-8")
+    (root / verify_web.FRAMEWORK_DIR / verify_web.DOTNET_NATIVE_WASM).write_bytes(b"\0asm")
+    commands: list[tuple[str, ...]] = []
+
+    def record_run_step(label: str, command: tuple[str, ...], budget: float) -> tuple[int, str]:
+        del label, budget
+        commands.append(tuple(command))
+        return (0, "")
+
+    with (
+        mock.patch.object(verify_web, "APP_DIR", root),
+        mock.patch.object(verify_web, "run_step", record_run_step),
+    ):
+        packaged_root, _publish_seconds = verify_web.prepare_packaged_app(1.0)
+    assert packaged_root == root
+    assert commands == [
+        (
+            str(verify_web.PLAYER_BINARY),
+            verify_web.PLAYER_PACKAGE_FLAG,
+            str(root),
+            verify_web.SCENE_FLAG,
+            str(verify_web.MARBLE_RUSH_SCENE),
+        )
+    ]

@@ -15,8 +15,13 @@ namespace Unitas.PlayerHost.Web.Tests
                 return;
             }
 
+            // Host passes the native root-object count as the publisher's
+            // input; SceneFacts must relay it without relabeling or rewriting.
             Check.Equal("the scene facts carry the scene object count", 7, ReadInt(sceneFacts, "sceneObjectCount"));
             Check.Equal("the scene facts carry the managed scene object count", 7, ReadInt(sceneFacts, "managedSceneObjectCount"));
+            Check.That(
+                "the scene facts relay the count Host passed without relabeling",
+                ReadInt(sceneFacts, "sceneObjectCount") == ReadInt(sceneFacts, "managedSceneObjectCount"));
             Check.Equal("the scene facts carry the managed boot flag", 1, ReadInt(sceneFacts, "managedBoot"));
             Check.Equal("the scene facts carry the scene ready flag", 1, ReadInt(sceneFacts, "sceneReady"));
             Check.Equal("the scene facts carry the frame count", 12, ReadInt(sceneFacts, "frameCount"));

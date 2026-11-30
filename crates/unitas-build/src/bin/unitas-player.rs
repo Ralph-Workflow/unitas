@@ -28,9 +28,9 @@ use unitas_runtime::window::GpuFramePresenter;
 #[cfg(feature = "device")]
 use unitas_runtime::Runtime;
 
-const USAGE: &str = "usage: unitas-player <bundle-dir | --project <dir>> [--windowed] [--frames <N>] [--dt <seconds>] [--width <W>] [--height <H>] [--demo-input] [--verify-device <ref.bmp>] [--capture-reference <out.bmp>] [--control-stdio] [--package-desktop <dir>] [--package-web <dir>] [--stage <dir>] [--debug]";
+const USAGE: &str = "usage: unitas-player <bundle-dir | --project <dir>> [--windowed] [--frames <N>] [--dt <seconds>] [--width <W>] [--height <H>] [--demo-input] [--verify-device <ref.bmp>] [--capture-reference <out.bmp>] [--control-stdio] [--package-desktop <dir>] [--package-web <dir> --package-web-scene <scene path...>] [--stage <dir>] [--debug]";
 
-const HELP: &str = "--debug   compile the staged Managed/ payload with script debugging enabled";
+const HELP: &str = "--debug   compile the staged Managed/ payload with script debugging enabled\n--package-web-scene <path...>   the startup scene(s) to package into the web player; the last scene is the startup scene";
 
 const TRUST_REQUIRED_EXIT_CODE: u8 = 3;
 #[cfg(feature = "device")]
@@ -48,6 +48,7 @@ struct CliOptions {
     package_desktop: Option<PathBuf>,
     package_web: Option<PathBuf>,
     stage: Option<PathBuf>,
+    package_web_scenes: Vec<PathBuf>,
     frames: Option<usize>,
     delta_seconds: f64,
     width: u32,
@@ -69,6 +70,7 @@ impl Default for CliOptions {
             package_desktop: None,
             package_web: None,
             stage: None,
+            package_web_scenes: Vec::new(),
             frames: None,
             delta_seconds: 1.0 / 60.0,
             width: 1280,
@@ -126,7 +128,6 @@ fn validate_cli_options(options: &CliOptions) -> Result<(), String> {
     }
     for (active, flag) in [
         (options.package_desktop.is_some(), "--package-desktop"),
-        (options.package_web.is_some(), "--package-web"),
         (options.stage.is_some(), "--stage"),
     ] {
         if active && options.project.is_none() {
@@ -138,7 +139,7 @@ fn validate_cli_options(options: &CliOptions) -> Result<(), String> {
             "conflicting modes: '--package-desktop' and '--package-web' cannot be combined",
         ));
     }
-    if input_missing {
+    if input_missing && options.package_web.is_none() {
         return Err(String::from(USAGE));
     }
     Ok(())
@@ -198,6 +199,10 @@ where
         "--stage" => {
             let raw = next_value(iter, "missing directory for '--stage'")?;
             options.stage = Some(PathBuf::from(raw));
+        }
+        "--package-web-scene" => {
+            let raw = next_value(iter, "missing path for '--package-web-scene'")?;
+            options.package_web_scenes.push(PathBuf::from(raw));
         }
         "--capture-reference" => {
             let raw = next_value(iter, "missing path for '--capture-reference'")?;
@@ -474,15 +479,29 @@ fn run_packaging(cli: &CliOptions) -> Option<ExitCode> {
     } else {
         "--package-desktop"
     };
-    let Some(ref project_dir) = cli.project else {
-        eprintln!("unitas-player argument error: --project is required for '{flag}'");
-        return Some(ExitCode::from(2));
-    };
-    let config = match project_build_configuration(project_dir, cli.script_debugging) {
-        Ok(config) => config,
-        Err(error) => {
-            eprintln!("unitas-player startup failed: {error}");
-            return Some(ExitCode::from(STARTUP_FAILURE_EXIT_CODE));
+    let config = if is_web {
+        match web_package_configuration(
+            cli.project.as_deref(),
+            &cli.package_web_scenes,
+            cli.script_debugging,
+        ) {
+            Ok(config) => config,
+            Err(message) => {
+                eprintln!("unitas-player packaging failed: {message}");
+                return Some(ExitCode::from(STARTUP_FAILURE_EXIT_CODE));
+            }
+        }
+    } else {
+        let Some(ref project_dir) = cli.project else {
+            eprintln!("unitas-player argument error: --project is required for '{flag}'");
+            return Some(ExitCode::from(2));
+        };
+        match project_build_configuration(project_dir, cli.script_debugging) {
+            Ok(config) => config,
+            Err(error) => {
+                eprintln!("unitas-player startup failed: {error}");
+                return Some(ExitCode::from(STARTUP_FAILURE_EXIT_CODE));
+            }
         }
     };
     let exit_code = if is_web {
@@ -491,6 +510,50 @@ fn run_packaging(cli: &CliOptions) -> Option<ExitCode> {
         run_package_desktop(output_dir, &config)
     };
     Some(exit_code)
+}
+
+fn web_package_configuration(
+    project_dir: Option<&Path>,
+    scenes: &[PathBuf],
+    script_debugging: bool,
+) -> Result<BuildConfiguration, String> {
+    if scenes.is_empty() {
+        return Err(String::from(
+            "--package-web requires at least one --package-web-scene <path>",
+        ));
+    }
+    for scene in scenes {
+        if !scene.is_file() {
+            return Err(format!(
+                "the --package-web-scene '{}' does not exist",
+                scene.display()
+            ));
+        }
+    }
+    let mut config = match project_dir {
+        Some(project_dir) => project_build_configuration(project_dir, script_debugging)?,
+        None => {
+            let product = scenes
+                .last()
+                .and_then(|scene| scene.file_stem())
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("WebGame")
+                .to_string();
+            BuildConfiguration::new(
+                scenes.to_vec(),
+                "DefaultCompany",
+                product,
+                "com.default.web-player",
+                "0.1.0",
+                BuildTarget::WEB_WASM32,
+            )
+            .with_mode(BuildMode::Development)
+        }
+    };
+    config.scenes = scenes.to_vec();
+    config.target = BuildTarget::WEB_WASM32;
+    config.script_debugging = script_debugging;
+    Ok(config)
 }
 
 fn main() -> ExitCode {
@@ -1022,14 +1085,6 @@ mod tests {
     }
 
     #[test]
-    fn package_web_requires_a_project() {
-        assert_eq!(
-            parsed(&["--package-web", "target/web"]),
-            Err(String::from("--project is required for '--package-web'"))
-        );
-    }
-
-    #[test]
     fn package_desktop_and_web_are_conflicting_modes() {
         assert_eq!(
             parsed(&[
@@ -1087,6 +1142,35 @@ mod tests {
     }
 
     #[test]
+    fn package_web_scene_flag_is_parsed_and_defaults_to_no_selection(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let cli = parsed(&[
+            "--package-web",
+            "target/web",
+            "--package-web-scene",
+            "samples/marble-rush/Assets/Scenes/MarbleRush.unity",
+        ])
+        .map_err(std::io::Error::other)?;
+        assert_eq!(
+            cli.package_web_scenes,
+            vec![PathBuf::from(
+                "samples/marble-rush/Assets/Scenes/MarbleRush.unity"
+            )]
+        );
+        assert!(USAGE.contains("--package-web-scene"));
+
+        let bare = parsed(&["--package-web", "target/web"]).map_err(std::io::Error::other)?;
+        assert!(bare.package_web_scenes.is_empty());
+        assert_eq!(
+            web_package_configuration(None, &bare.package_web_scenes, false).err(),
+            Some(String::from(
+                "--package-web requires at least one --package-web-scene <path>"
+            ))
+        );
+        Ok(())
+    }
+
+    #[test]
     fn capture_reference_requires_an_input_source() {
         assert_eq!(
             parsed(&["--capture-reference", "out.bmp"]),
@@ -1114,5 +1198,26 @@ mod tests {
                 "'--control-stdio' requires a bundle directory or --project"
             ))
         );
+    }
+
+    #[test]
+    fn package_web_scene_flag_names_missing_scenes_descriptively(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let cli = parsed(&[
+            "--package-web",
+            "target/web",
+            "--package-web-scene",
+            "no-such-scene.unity",
+        ])
+        .map_err(std::io::Error::other)?;
+        let message = match web_package_configuration(None, &cli.package_web_scenes, false) {
+            Err(message) => message,
+            Ok(config) => unreachable!("a missing scene must fail, got {config:?}"),
+        };
+        assert!(
+            message.contains("no-such-scene.unity") && message.contains("does not exist"),
+            "the failure must name the missing scene: {message}"
+        );
+        Ok(())
     }
 }
