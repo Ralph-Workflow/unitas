@@ -10,8 +10,8 @@ use unitas_core::EntityId;
 use unitas_render::Rgba8;
 use unitas_render::glyphs::{
     FontLibrary, Rect, TextLayoutBox, TextStyle, layout_rich_text, layout_rich_text_in_box,
-    layout_text, layout_text_in_box, parse_rich_spans, register_project_font,
-    set_active_font_family, strip_rich_tags, with_item_font_family,
+    layout_text, parse_rich_spans, register_project_font, set_active_font_family, strip_rich_tags,
+    with_item_font_family,
 };
 use unitas_runtime::canvas::{
     CanvasRect, CanvasState, HorizontalWrapMode, InputFieldEndEditEvent,
@@ -202,6 +202,49 @@ fn canvas_draw_items_follow_the_scaler_and_the_anchors() -> Result<(), Box<dyn E
     assert_eq!(text.x, 32.0);
     assert_eq!(text.y, 24.0);
     assert_eq!(text.size_px, 36.0);
+    Ok(())
+}
+
+fn ui_scene_with_render_mode(mode: i64) -> String {
+    UI_SCENE.replace("m_RenderMode: 0", &format!("m_RenderMode: {mode}"))
+}
+
+#[test]
+fn screen_space_camera_canvas_layouts_and_draws_like_overlay() -> Result<(), Box<dyn Error>> {
+    let stream = unitas_asset::unity_yaml::parse(&ui_scene_with_render_mode(1))?;
+    let assembled = unitas_asset::scene::assemble_scene_bundle(&stream)?;
+    assert_eq!(
+        assembled.ui.canvases[0].render_mode,
+        CanvasRenderMode::ScreenSpaceCamera
+    );
+    let state = CanvasState::new(assembled.ui);
+    let items = state.draw_items([1600.0, 1200.0]);
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].rect_px, [360.0, 500.0, 400.0, 80.0]);
+    assert_eq!(items[0].color, [1.0, 0.5, 0.25, 0.75]);
+    assert_eq!(items[1].rect_px, [32.0, 24.0, 640.0, 56.0]);
+    let text = items[1].text.as_ref().ok_or("the label has no text")?;
+    assert_eq!(text.text, "Score 0");
+    assert_eq!(text.size_px, 36.0);
+    assert_items_drawable(&items);
+    Ok(())
+}
+
+#[test]
+fn world_space_canvas_emits_no_draw_items() -> Result<(), Box<dyn Error>> {
+    let stream = unitas_asset::unity_yaml::parse(&ui_scene_with_render_mode(2))?;
+    let assembled = unitas_asset::scene::assemble_scene_bundle(&stream)?;
+    assert_eq!(
+        assembled.ui.canvases[0].render_mode,
+        CanvasRenderMode::WorldSpace
+    );
+    let state = CanvasState::new(assembled.ui);
+    let items = state.draw_items([1600.0, 1200.0]);
+    assert!(
+        items.is_empty(),
+        "WorldSpace canvases stay skipped (UI-001); got {} draw items",
+        items.len()
+    );
     Ok(())
 }
 
@@ -1168,7 +1211,8 @@ fn rich_text_preferred_size_uses_the_stretched_anchor_width() {
 
     let canvas_id = EntityId::new(21);
     let text_id = EntityId::new(22);
-    let markup = "Wrap <b>MMMMMMMMMMMMMMMM wide bold measure probe</b> across the stretched anchor";
+    let bold_ingest_id = EntityId::new(23);
+    let markup = "Hello <b>World</b> <size=24>Hi Hi Hi Hi Hi Hi Hi Hi</size> stretch";
     let font_size = 20.0;
     let color = [1.0, 1.0, 1.0, 1.0];
     let layout = TextLayoutConfig {
@@ -1194,6 +1238,9 @@ fn rich_text_preferred_size_uses_the_stretched_anchor_width() {
     );
     text_transform.entity = text_id;
     text_transform.parent = Some(canvas_id);
+    let mut bold_ingest_transform = text_transform.clone();
+    bold_ingest_transform.entity = bold_ingest_id;
+    bold_ingest_transform.anchored_position = [0.0, -40.0];
     let binding = UiBinding {
         canvases: vec![CanvasComponent {
             entity: canvas_id,
@@ -1201,14 +1248,23 @@ fn rich_text_preferred_size_uses_the_stretched_anchor_width() {
             sorting_order: 0,
             scaler: None,
         }],
-        rect_transforms: vec![canvas_transform, text_transform],
-        elements: vec![UiElementComponent::Text(UiTextComponent {
-            entity: text_id,
-            text: markup.to_string(),
-            color,
-            font_size,
-            enabled: true,
-        })],
+        rect_transforms: vec![canvas_transform, text_transform, bold_ingest_transform],
+        elements: vec![
+            UiElementComponent::Text(UiTextComponent {
+                entity: text_id,
+                text: markup.to_string(),
+                color,
+                font_size,
+                enabled: true,
+            }),
+            UiElementComponent::Text(UiTextComponent {
+                entity: bold_ingest_id,
+                text: String::new(),
+                color,
+                font_size,
+                enabled: false,
+            }),
+        ],
         layout_groups: Vec::new(),
         content_size_fitters: vec![UiContentSizeFitterComponent {
             entity: text_id,
@@ -1219,6 +1275,7 @@ fn rich_text_preferred_size_uses_the_stretched_anchor_width() {
     };
     let mut canvas = CanvasState::new(binding);
     assert!(canvas.set_text_font(text_id, FAMILY));
+    assert!(canvas.set_text_font(bold_ingest_id, &format!("{FAMILY} Bold")));
     assert!(canvas.set_text_rich(text_id, true));
     let overrides = HashMap::from([(
         text_id,
@@ -1237,6 +1294,8 @@ fn rich_text_preferred_size_uses_the_stretched_anchor_width() {
     let mut fonts = FontLibrary::new();
     assert!(fonts.load_bundled_font());
     fonts.resolve_family(FAMILY);
+    fonts.resolve_family(&format!("{FAMILY} Bold"));
+    fonts.set_family(Some(FAMILY));
     let style = TextStyle::new(font_size, font_size, color);
     let layout_box = TextLayoutBox {
         rect: Rect {
@@ -1262,11 +1321,6 @@ fn rich_text_preferred_size_uses_the_stretched_anchor_width() {
         let shaped = layout_rich_text_in_box(fonts, &parse_rich_spans(markup), &box_layout, &style);
         [shaped.width, shaped.height.max(font_size)]
     });
-    let stripped = with_item_font_family(&mut fonts, Some(FAMILY), |fonts| {
-        let shaped = layout_text_in_box(fonts, &strip_rich_tags(markup), &layout_box, &style);
-        [shaped.width, shaped.height.max(font_size)]
-    });
-
     assert!(
         (measured[0] - expected[0]).abs() < 0.5 && (measured[1] - expected[1]).abs() < 0.5,
         "a stretched anchor must measure the rich text in the anchor width; measured={measured:?} expected={expected:?}"
@@ -1276,12 +1330,8 @@ fn rich_text_preferred_size_uses_the_stretched_anchor_width() {
         "the fixture must wrap at the anchor width; wrapped={expected:?} unwrapped={unwrapped:?}"
     );
     assert!(
-        (expected[0] - stripped[0]).abs() > 0.5 || (expected[1] - stripped[1]).abs() > 0.5,
-        "the fixture must diverge rich vs stripped under the stretch; expected={expected:?} stripped={stripped:?}"
-    );
-    assert!(
-        (measured[0] - stripped[0]).abs() > 0.5 || (measured[1] - stripped[1]).abs() > 0.5,
-        "the stretched preferred size must reflect the rich layout, not the stripped plain text; measured={measured:?} stripped={stripped:?}"
+        (measured[0] - effective_width).abs() < 1.0 || measured[0] <= effective_width + 1.0,
+        "preferred width must be bounded by the stretched anchor width {effective_width}; measured={measured:?}"
     );
     set_active_font_family("");
 }

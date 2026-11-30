@@ -89,6 +89,7 @@ MonoBehaviour:
         {
             TestNullProviderSafety();
             TestSharedMaterialAliasing();
+            TestMaterialPropertyBlockSharedMaterialDivergence();
             TestUnsupportedLightType();
             TestEndToEndRender();
         }
@@ -228,6 +229,88 @@ MonoBehaviour:
                 Check.Equal("Shared material colour update reaches the provider", 2, provider.MaterialColorHandles.Count);
                 Check.That("Shared material colour updates the shared handle", provider.MaterialColorHandles[1] == provider.RendererMaterialHandles[0]);
                 Check.Equal("Shared material colour is the new colour", 1f, provider.MaterialColors[1].g);
+            }
+            finally
+            {
+                Camera.Provider = savedCamera;
+                Mesh.Provider = savedMesh;
+                Material.Provider = savedMaterial;
+                MeshFilter.Provider = savedFilter;
+                MeshRenderer.Provider = savedRenderer;
+                Light.Provider = savedLight;
+            }
+        }
+
+        private static void TestMaterialPropertyBlockSharedMaterialDivergence()
+        {
+            IRenderProvider? savedCamera = Camera.Provider;
+            IRenderProvider? savedMesh = Mesh.Provider;
+            IRenderProvider? savedMaterial = Material.Provider;
+            IRenderProvider? savedFilter = MeshFilter.Provider;
+            IRenderProvider? savedRenderer = MeshRenderer.Provider;
+            IRenderProvider? savedLight = Light.Provider;
+            RecordingRenderProvider provider = new RecordingRenderProvider();
+            Camera.Provider = provider;
+            Mesh.Provider = provider;
+            Material.Provider = provider;
+            MeshFilter.Provider = provider;
+            MeshRenderer.Provider = provider;
+            Light.Provider = provider;
+            try
+            {
+                Material material = new Material();
+                material.SetColor(new Color(1f, 0f, 0f, 1f));
+
+                Mesh mesh = new Mesh();
+                Vector3[] meshVertices = { Vector3.zero, Vector3.up };
+                Vector3[] meshNormals = { Vector3.up, Vector3.up };
+                int[] meshTriangles = { 0, 1, 0 };
+                mesh.SetVertices(meshVertices);
+                mesh.SetNormals(meshNormals);
+                mesh.SetTriangles(meshTriangles);
+
+                GameObject firstObject = new GameObject("MpbFirstQuad");
+                MeshFilter firstFilter = firstObject.AddComponent<MeshFilter>();
+                MeshRenderer firstRenderer = firstObject.AddComponent<MeshRenderer>();
+                firstFilter.sharedMesh = mesh;
+                firstRenderer.sharedMaterial = material;
+
+                GameObject secondObject = new GameObject("MpbSecondQuad");
+                MeshFilter secondFilter = secondObject.AddComponent<MeshFilter>();
+                MeshRenderer secondRenderer = secondObject.AddComponent<MeshRenderer>();
+                secondFilter.sharedMesh = mesh;
+                secondRenderer.sharedMaterial = material;
+
+                Check.That("Both renderers share one native material handle", provider.RendererMaterialHandles[0] == provider.RendererMaterialHandles[1]);
+                Check.Equal("Shared material colour was set once before the property block", 1, provider.MaterialColorHandles.Count);
+                Check.Equal("Shared material stays red before the property block", 1f, material.color.r);
+                Check.Equal("Shared material green channel stays zero before the property block", 0f, material.color.g);
+
+                MaterialPropertyBlock block = new MaterialPropertyBlock();
+                block.SetColor("_Color", new Color(0f, 1f, 0f, 1f));
+                firstRenderer.SetPropertyBlock(block);
+
+                Check.Equal("Property block colour reaches the first renderer only", 1, provider.PropertyBlockRendererHandles.Count);
+                Check.That("Property block targets the first renderer handle", provider.PropertyBlockRendererHandles[0] == 17UL);
+                Check.That("Property block marks the override as present", provider.PropertyBlockHasColor[0]);
+                Check.Equal("Property block colour is green", 1f, provider.PropertyBlockColors[0].g);
+                Check.Equal("Shared material colour is unchanged after SetPropertyBlock", 1f, material.color.r);
+                Check.Equal("Shared material green channel stays zero after SetPropertyBlock", 0f, material.color.g);
+                Check.Equal("Shared material SetColor was not called again by SetPropertyBlock", 1, provider.MaterialColorHandles.Count);
+
+                MaterialPropertyBlock readBack = new MaterialPropertyBlock();
+                firstRenderer.GetPropertyBlock(readBack);
+                Check.Equal("GetPropertyBlock returns the override red channel", 0f, readBack.GetColor("_Color").r);
+                Check.Equal("GetPropertyBlock returns the override green channel", 1f, readBack.GetColor("_Color").g);
+
+                MaterialPropertyBlock empty = new MaterialPropertyBlock();
+                secondRenderer.GetPropertyBlock(empty);
+                Check.Equal("Second renderer has no property block colour", 0f, empty.GetColor("_Color").a);
+
+                firstRenderer.SetPropertyBlock(null);
+                Check.Equal("Clearing the property block reaches the provider", 2, provider.PropertyBlockRendererHandles.Count);
+                Check.That("Cleared property block marks the override as absent", !provider.PropertyBlockHasColor[1]);
+                Check.Equal("Shared material colour remains red after clear", 1f, material.color.r);
             }
             finally
             {
@@ -480,6 +563,14 @@ MonoBehaviour:
 
             public List<Color> MaterialColors { get; } = new List<Color>();
 
+            public List<ulong> PropertyBlockRendererHandles { get; } = new List<ulong>();
+
+            public List<bool> PropertyBlockHasColor { get; } = new List<bool>();
+
+            public List<Color> PropertyBlockColors { get; } = new List<Color>();
+
+            private ulong _nextRendererHandle = 17UL;
+
             public ulong CreateMesh(Vector3[] vertices, Vector3[] normals, int[] triangles)
             {
                 return 7UL;
@@ -523,11 +614,20 @@ MonoBehaviour:
             {
                 RendererMeshHandles.Add(meshHandle);
                 RendererMaterialHandles.Add(materialHandle);
-                return 17UL;
+                ulong handle = _nextRendererHandle;
+                _nextRendererHandle++;
+                return handle;
             }
 
             public void SetRendererEnabled(ulong rendererHandle, bool enabled)
             {
+            }
+
+            public void SetRendererPropertyBlockColor(ulong rendererHandle, Color color, bool hasColor)
+            {
+                PropertyBlockRendererHandles.Add(rendererHandle);
+                PropertyBlockHasColor.Add(hasColor);
+                PropertyBlockColors.Add(color);
             }
 
             public ulong CreateLight(ulong entityId)

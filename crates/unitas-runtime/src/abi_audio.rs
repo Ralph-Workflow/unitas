@@ -144,6 +144,33 @@ pub extern "C" fn unitas_runtime_audio_play(handle: u64, entity: u64, one_shot: 
 }
 
 ffi_export! {
+pub extern "C" fn unitas_runtime_audio_play_clip_at_point(
+    handle: u64,
+    clip_id: u64,
+    x: f32,
+    y: f32,
+    z: f32,
+    volume: f32,
+) -> u64 {
+    if clip_id == 0 || !x.is_finite() || !y.is_finite() || !z.is_finite() || !volume.is_finite() {
+        return 0;
+    }
+    with_runtime_state(handle, |state| {
+        let entity = state
+            .runtime
+            .play_clip_at_point(clip_id, [x, y, z], volume);
+        if entity.as_u64() == 0 {
+            state.set_error("play_clip_at_point rejected clip or volume");
+            return 0;
+        }
+        state.clear_error();
+        entity.as_u64()
+    })
+    .unwrap_or_default()
+}
+}
+
+ffi_export! {
 pub extern "C" fn unitas_runtime_audio_play_scheduled(
     handle: u64,
     entity: u64,
@@ -1456,6 +1483,7 @@ fn apply_scene_filters(state: &mut RuntimeState, entity: EntityId) {
 mod tests {
     use super::*;
     use crate::{unitas_runtime_destroy, unitas_runtime_new};
+    use unitas_audio::AudioSourceState;
 
     #[test]
     fn reverb_abi_round_trips_global_parameters_and_per_source_mix() {
@@ -1621,6 +1649,80 @@ mod tests {
             0
         );
         assert_eq!(unitas_runtime_audio_get_device_sample_rate(handle), 44100);
+        assert_eq!(unitas_runtime_destroy(handle), 0);
+    }
+
+    #[test]
+    fn play_clip_at_point_abi_mixes_spatially_and_removes_temp_voice() {
+        let handle = unitas_runtime_new();
+        assert_ne!(handle, 0);
+        assert_eq!(
+            unitas_runtime_audio_set_listener(handle, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
+            0
+        );
+        let frames = 32u64;
+        let clip = unitas_runtime_audio_register_clip_samples(handle, 1, 44100, frames, 0);
+        assert_ne!(clip, 0);
+        assert_eq!(
+            unitas_runtime_audio_play_clip_at_point(handle, 0, 0.0, 0.0, 1.0, 1.0),
+            0
+        );
+
+        let near = unitas_runtime_audio_play_clip_at_point(handle, clip, 0.0, 0.0, 1.0, 1.0);
+        assert_ne!(near, 0);
+        assert_eq!(
+            unitas_runtime_audio_state(handle, near),
+            AudioSourceState::Playing.as_i32()
+        );
+        let near_peak = mix_peak(handle).unwrap_or(-1.0);
+        assert!(
+            near_peak > 0.05,
+            "near PlayClipAtPoint must put energy in the mix, peak={near_peak}"
+        );
+
+        let far_handle = unitas_runtime_new();
+        assert_eq!(
+            unitas_runtime_audio_set_listener(far_handle, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
+            0
+        );
+        let far_clip = unitas_runtime_audio_register_clip_samples(far_handle, 1, 44100, frames, 0);
+        let far =
+            unitas_runtime_audio_play_clip_at_point(far_handle, far_clip, 0.0, 0.0, 40.0, 1.0);
+        assert_ne!(far, 0);
+        assert_eq!(
+            unitas_runtime_audio_set_min_max_distance(far_handle, far, 1.0, 50.0),
+            0
+        );
+        let far_peak = with_runtime_state(far_handle, |state| {
+            state
+                .runtime
+                .audio_mut()
+                .mix(8)
+                .iter()
+                .fold(0.0f32, |peak, sample| peak.max(sample.abs()))
+        })
+        .unwrap_or(-1.0);
+        assert!(
+            far_peak < near_peak * 0.5,
+            "farther PlayClipAtPoint must attenuate vs near: near={near_peak} far={far_peak}"
+        );
+        assert_eq!(unitas_runtime_destroy(far_handle), 0);
+
+        let done = unitas_runtime_audio_play_clip_at_point(handle, clip, 0.0, 0.0, 1.0, 1.0);
+        assert_ne!(done, 0);
+        assert_eq!(unitas_runtime_audio_mix(handle, frames + 1, 0), frames + 1);
+        assert_eq!(
+            unitas_runtime_audio_state(handle, done),
+            AudioSourceState::Stopped.as_i32()
+        );
+        let temp_gone = with_runtime_state(handle, |state| {
+            state.runtime.audio().source(EntityId::new(done)).is_none()
+        })
+        .unwrap_or(false);
+        assert!(
+            temp_gone,
+            "temporary PlayClipAtPoint voice must be absent after the clip ends"
+        );
         assert_eq!(unitas_runtime_destroy(handle), 0);
     }
     fn runtime_error(code: i32) -> Box<dyn std::error::Error> {

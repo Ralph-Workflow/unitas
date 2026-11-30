@@ -162,6 +162,34 @@ namespace Unitas.Bridge
             ThrowIfFailed(result, "Failed to set renderer enabled state");
         }
 
+        public void SetRendererPropertyBlockColor(ulong rendererHandle, Color color, bool hasColor)
+        {
+            if (_runtimeHandle == 0UL || rendererHandle == 0UL)
+            {
+                return;
+            }
+
+            int result = NativeSetRendererPropertyBlockColor(
+                _runtimeHandle,
+                rendererHandle,
+                color.r,
+                color.g,
+                color.b,
+                color.a,
+                hasColor ? (byte)1 : (byte)0);
+            ThrowIfFailed(result, "Failed to set renderer property block colour");
+        }
+
+        [DllImport(RuntimeInterop.LibraryName, EntryPoint = "unitas_runtime_render_renderer_set_property_block_color", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int NativeSetRendererPropertyBlockColor(
+            ulong handle,
+            ulong renderer,
+            float r,
+            float g,
+            float b,
+            float a,
+            byte hasColor);
+
         public ulong CreateLight(ulong entityId)
         {
             if (_runtimeHandle == 0UL)

@@ -93,6 +93,7 @@ pub struct RenderRenderer {
     pub mesh: Option<u64>,
     pub material: Option<u64>,
     pub enabled: bool,
+    pub property_block_color: Option<[f32; 4]>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -368,8 +369,7 @@ impl Runtime {
             .unwrap_or(0)
     }
 
-    /// The material behind a handle, for the presenter to rebuild a binding.
-    pub(crate) fn render_material(&self, handle: u64) -> Option<&RenderMaterial> {
+    pub fn render_material(&self, handle: u64) -> Option<&RenderMaterial> {
         self.render.materials.get(&handle)
     }
 
@@ -562,6 +562,7 @@ impl Runtime {
                 mesh,
                 material,
                 enabled: true,
+                property_block_color: None,
             },
         );
         self.render.bump_renderer_set_generation();
@@ -572,6 +573,24 @@ impl Runtime {
         match self.render.renderers.get_mut(&handle) {
             Some(renderer) => {
                 renderer.enabled = enabled;
+                self.render.bump_renderer_set_generation();
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub(crate) fn set_render_renderer_property_block_color(
+        &mut self,
+        handle: u64,
+        color: Option<[f32; 4]>,
+    ) -> bool {
+        match self.render.renderers.get_mut(&handle) {
+            Some(renderer) => {
+                if renderer.property_block_color == color {
+                    return true;
+                }
+                renderer.property_block_color = color;
                 self.render.bump_renderer_set_generation();
                 true
             }
@@ -1280,7 +1299,12 @@ impl Runtime {
                 let material = material_handle
                     .and_then(|handle| self.render.materials.get(&handle))
                     .unwrap_or(&self.render.plain_material);
-                let color = [material.color[0], material.color[1], material.color[2]];
+                let color = match renderer.property_block_color {
+                    Some(override_color) => {
+                        [override_color[0], override_color[1], override_color[2]]
+                    }
+                    None => [material.color[0], material.color[1], material.color[2]],
+                };
                 Some(SceneRenderable {
                     entity,
                     mesh: &render_mesh.mesh,

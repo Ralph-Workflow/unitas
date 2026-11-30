@@ -6,6 +6,7 @@ namespace UnityEngine
     {
         private Material? _sharedMaterial;
         private ulong _nativeRendererHandle;
+        private readonly MaterialPropertyBlock _appliedBlock = new MaterialPropertyBlock();
 
         public static IRenderProvider? Provider { get; set; }
 
@@ -20,6 +21,28 @@ namespace UnityEngine
         }
 
         internal ulong NativeRendererHandle => EnsureNativeRenderer();
+
+        public void SetPropertyBlock(MaterialPropertyBlock? properties)
+        {
+            _appliedBlock.CopyFrom(properties);
+            PushPropertyBlock();
+        }
+
+        public void GetPropertyBlock(MaterialPropertyBlock properties)
+        {
+            if (properties == null)
+            {
+                throw new ArgumentNullException(nameof(properties));
+            }
+
+            _appliedBlock.CopyColorTo(properties);
+        }
+
+        public void ClearPropertyBlock()
+        {
+            _appliedBlock.Clear();
+            PushPropertyBlock();
+        }
 
         internal void TryBind()
         {
@@ -36,6 +59,10 @@ namespace UnityEngine
             }
 
             provider.SetRendererEnabled(rendererHandle, enabled);
+            if (_appliedBlock.TryGetColor(out _))
+            {
+                PushPropertyBlock(rendererHandle, provider);
+            }
         }
 
         internal override void OnEnabledChanged(bool isEnabled)
@@ -53,6 +80,34 @@ namespace UnityEngine
             }
 
             provider.SetRendererEnabled(rendererHandle, isEnabled);
+        }
+
+        private void PushPropertyBlock()
+        {
+            IRenderProvider? provider = Provider;
+            if (provider == null)
+            {
+                return;
+            }
+
+            ulong rendererHandle = EnsureNativeRenderer();
+            if (rendererHandle == 0UL)
+            {
+                return;
+            }
+
+            PushPropertyBlock(rendererHandle, provider);
+        }
+
+        private void PushPropertyBlock(ulong rendererHandle, IRenderProvider provider)
+        {
+            if (_appliedBlock.TryGetColor(out Color color))
+            {
+                provider.SetRendererPropertyBlockColor(rendererHandle, color, true);
+                return;
+            }
+
+            provider.SetRendererPropertyBlockColor(rendererHandle, Color.clear, false);
         }
 
         private ulong EnsureNativeRenderer()

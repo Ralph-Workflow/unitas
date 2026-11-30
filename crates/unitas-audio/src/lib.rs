@@ -476,6 +476,7 @@ pub struct AudioSource {
     pub position: [f32; 3],
     pub ignore_time_scale: bool,
     pub one_shot_active: bool,
+    pub temporary: bool,
     pub unsupported_clip: bool,
     pub wants_play: bool,
     pub sample_cursor: f64,
@@ -507,6 +508,7 @@ impl Default for AudioSource {
             position: [0.0, 0.0, 0.0],
             ignore_time_scale: false,
             one_shot_active: false,
+            temporary: false,
             unsupported_clip: false,
             wants_play: false,
             sample_cursor: 0.0,
@@ -942,6 +944,29 @@ impl AudioWorld {
 
     pub fn dsp_time(&self) -> f64 {
         self.mixer_sample as f64 / f64::from(self.effective_sample_rate())
+    }
+
+    pub fn play_clip_at_point(
+        &mut self,
+        entity: EntityId,
+        clip_id: AudioClipId,
+        position: [f32; 3],
+        volume: f32,
+    ) -> bool {
+        if clip_id == 0 || !self.clips.contains_key(&clip_id) {
+            return false;
+        }
+        self.ensure_source(entity);
+        self.set_volume(entity, volume.clamp(0.0, 1.0));
+        self.set_spatial_blend(entity, 1.0);
+        self.set_looping(entity, false);
+        self.set_source_position(entity, position);
+        self.set_source_clip(entity, Some(clip_id));
+        if let Some(source) = self.sources.get_mut(&entity) {
+            source.temporary = true;
+        }
+        self.play(entity, true);
+        true
     }
 
     pub fn play(&mut self, entity: EntityId, one_shot: bool) {
@@ -1633,6 +1658,28 @@ impl AudioWorld {
         self.mixer.advance_to(end_sample);
         if any_completed {
             self.recompute_virtualization();
+        }
+        self.remove_completed_temporary_sources();
+    }
+
+    fn remove_completed_temporary_sources(&mut self) {
+        let finished: Vec<EntityId> = self
+            .sources
+            .iter()
+            .filter(|(_, source)| {
+                source.temporary
+                    && !source.wants_play
+                    && matches!(
+                        source.state,
+                        AudioSourceState::Completed
+                            | AudioSourceState::Failed
+                            | AudioSourceState::Stopped
+                    )
+            })
+            .map(|(entity, _)| *entity)
+            .collect();
+        for entity in finished {
+            self.remove_source(entity);
         }
     }
 

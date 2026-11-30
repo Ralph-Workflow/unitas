@@ -546,6 +546,13 @@ impl Default for UiCanvasGroupComponent {
     }
 }
 
+fn screen_space_canvas_layouts(mode: CanvasRenderMode) -> bool {
+    matches!(
+        mode,
+        CanvasRenderMode::ScreenSpaceOverlay | CanvasRenderMode::ScreenSpaceCamera
+    )
+}
+
 pub fn canvas_scale_factor(canvas: &CanvasComponent, screen_size: [f32; 2]) -> f32 {
     let scaler = match canvas.scaler.as_ref() {
         Some(scaler) => scaler,
@@ -2227,7 +2234,7 @@ impl CanvasState {
             return results;
         }
         for canvas in &self.binding.canvases {
-            if canvas.render_mode != CanvasRenderMode::ScreenSpaceOverlay {
+            if !screen_space_canvas_layouts(canvas.render_mode) {
                 continue;
             }
             let scale = self.active_scaler_scale(canvas, screen_size);
@@ -2316,7 +2323,7 @@ impl CanvasState {
         screen_size: [f32; 2],
     ) -> HashMap<EntityId, [f32; 2]> {
         for canvas in &self.binding.canvases {
-            if canvas.render_mode != CanvasRenderMode::ScreenSpaceOverlay {
+            if !screen_space_canvas_layouts(canvas.render_mode) {
                 continue;
             }
             let scale = self.active_scaler_scale(canvas, screen_size);

@@ -431,6 +431,31 @@ namespace UnityEngine
             _localState = AudioSourceState.Playing;
         }
 
+        public static void PlayClipAtPoint(AudioClip? clip, Vector3 position, float volume = 1.0f)
+        {
+            if (clip == null)
+            {
+                return;
+            }
+
+            GameObject temp = new GameObject("One shot audio");
+            temp.transform.position = position;
+            AudioSource source = temp.AddComponent<AudioSource>();
+            source.playOnAwake = false;
+            source.spatialBlend = 1.0f;
+            source.volume = Math.Clamp(volume, 0f, 1f);
+            source.clip = clip;
+            source.Play();
+            float lifetime = clip.length;
+            float pitchAbs = Math.Abs(source.pitch);
+            if (pitchAbs > 1e-6f)
+            {
+                lifetime /= pitchAbs;
+            }
+
+            Object.Destroy(temp, Math.Max(0f, lifetime));
+        }
+
         public void PlayOneShot(AudioClip clip, float volumeScale = 1.0f)
         {
             if (clip == null || !isActiveAndEnabled)

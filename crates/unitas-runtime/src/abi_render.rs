@@ -355,6 +355,39 @@ pub extern "C" fn unitas_runtime_render_renderer_set_enabled(
 }
 
 ffi_export! {
+pub extern "C" fn unitas_runtime_render_renderer_set_property_block_color(
+    handle: u64,
+    renderer: u64,
+    red: f32,
+    green: f32,
+    blue: f32,
+    alpha: f32,
+    has_color: u8,
+) -> i32 {
+    match with_runtime_state(handle, |state| {
+        let color = if has_color != 0 {
+            Some([red, green, blue, alpha])
+        } else {
+            None
+        };
+        if state
+            .runtime
+            .set_render_renderer_property_block_color(renderer, color)
+        {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("-1 unknown handle: renderer handle is not valid");
+            -1
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
 pub extern "C" fn unitas_runtime_render_light_create(handle: u64, entity: u64) -> u64 {
     with_runtime_state(handle, |state| {
         if entity == 0 {

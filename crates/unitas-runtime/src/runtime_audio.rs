@@ -1,8 +1,28 @@
-use unitas_core::rotate_vector;
+use unitas_core::{EntityId, rotate_vector};
 
 use crate::Runtime;
 
 impl Runtime {
+    pub fn play_clip_at_point(
+        &mut self,
+        clip_id: u64,
+        position: [f32; 3],
+        volume: f32,
+    ) -> EntityId {
+        if clip_id == 0 || self.audio.clip(clip_id).is_none() {
+            return EntityId::new(0);
+        }
+        let entity = self.ensure_audio_source(0);
+        if !self
+            .audio
+            .play_clip_at_point(entity, clip_id, position, volume)
+        {
+            self.audio.remove_source(entity);
+            return EntityId::new(0);
+        }
+        entity
+    }
+
     /// Moves every audio source to the world position of its entity.
     pub(crate) fn sync_audio_source_positions(&mut self) {
         for scene in &self.scenes {

@@ -26,6 +26,10 @@ namespace UnityEngine
 
         void SetRendererEnabled(ulong rendererHandle, bool enabled);
 
+        void SetRendererPropertyBlockColor(ulong rendererHandle, Color color, bool hasColor)
+        {
+        }
+
         ulong CreateLight(ulong entityId);
 
         void UpdateLight(ulong lightHandle, Vector3 direction, Color color, float intensity);

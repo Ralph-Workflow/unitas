@@ -88,7 +88,7 @@ pub const FAMILIAR_BEHAVIOR_DIFFERENCES: &[FamiliarBehaviorDifferenceEntry] = &[
         feature_id: "UI-001",
         owning_spec: "ui-audio-input.md",
         differences: &[
-            "Screen-space overlay Canvas, CanvasScaler, and RectTransform anchor and pivot rectangles are resolved in unitas's deterministic layout pass and composited with a screen-space UI pass rather than Unity's native Canvas batch builder; screen-space camera and world-space canvases, layout groups, masks, ScrollRect, and UI Toolkit runtime documents are not implemented.",
+            "Screen-space overlay and screen-space camera Canvas, CanvasScaler, and RectTransform anchor and pivot rectangles are resolved in unitas's deterministic layout pass and composited with a screen-space UI pass rather than Unity's native Canvas batch builder; HorizontalLayoutGroup, VerticalLayoutGroup, ContentSizeFitter, CanvasGroup, ScrollRect, RectMask2D-style rect masks, Slider, and Toggle are supported on that path, whereas world-space canvases, GridLayoutGroup, AspectRatioFitter, stencil Mask, Dropdown, GraphicRaycaster and PhysicsRaycaster, and UI Toolkit runtime documents are not implemented.",
             "Button and label focus navigation cycles deterministically in ascending entity hierarchy order on Tab/gamepad D-pad and dispatches Button.onClick callbacks across the bridge without full EventSystem raycaster module stacks.",
         ],
     },

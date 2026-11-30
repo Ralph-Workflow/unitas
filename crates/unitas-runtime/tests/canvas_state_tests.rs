@@ -170,6 +170,47 @@ fn focusable_registry_filters_disabled_and_hidden_controls_and_auto_focuses_firs
     assert_eq!(canvas.focused_button(SCREEN), Some(RETRY_BUTTON_ID));
 }
 
+fn sample_canvas_with_mode(render_mode: CanvasRenderMode) -> CanvasState {
+    let mut binding = sample_canvas().binding().clone();
+    binding.canvases[0].render_mode = render_mode;
+    CanvasState::new(binding)
+}
+
+#[test]
+fn screen_space_camera_state_emits_draw_items_and_element_rects() {
+    let camera = sample_canvas_with_mode(CanvasRenderMode::ScreenSpaceCamera);
+    let overlay = sample_canvas();
+    let camera_items = camera.draw_items(SCREEN);
+    let overlay_items = overlay.draw_items(SCREEN);
+    assert!(!camera_items.is_empty(), "ScreenSpaceCamera must draw");
+    assert_eq!(camera_items.len(), overlay_items.len());
+    for (camera_item, overlay_item) in camera_items.iter().zip(overlay_items.iter()) {
+        assert_eq!(camera_item.rect_px, overlay_item.rect_px);
+        assert_eq!(camera_item.color, overlay_item.color);
+    }
+    let play_rect = camera.element_rect(PLAY_BUTTON_ID, SCREEN);
+    let overlay_rect = overlay.element_rect(PLAY_BUTTON_ID, SCREEN);
+    assert!(
+        play_rect.is_some(),
+        "ScreenSpaceCamera must resolve element rects"
+    );
+    assert!(overlay_rect.is_some(), "overlay resolves element rects");
+    assert_eq!(play_rect, overlay_rect);
+}
+
+#[test]
+fn world_space_state_emits_no_draw_items_or_element_rects() {
+    let world = sample_canvas_with_mode(CanvasRenderMode::WorldSpace);
+    assert!(
+        world.draw_items(SCREEN).is_empty(),
+        "WorldSpace canvases stay skipped (UI-001)"
+    );
+    assert!(
+        world.element_rect(PLAY_BUTTON_ID, SCREEN).is_none(),
+        "WorldSpace must not resolve overlay-style element rects"
+    );
+}
+
 fn assert_results_panel_navigation(canvas: &mut CanvasState, input: &mut InputState) {
     canvas.set_element_enabled(TITLE_PANEL_ID, false);
     canvas.set_element_enabled(RESULTS_PANEL_ID, true);

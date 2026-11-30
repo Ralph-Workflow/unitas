@@ -973,10 +973,6 @@ impl<'a> GpuFramePresenter<'a> {
                     .entry(handle)
                     .or_default()
                     .push(index);
-                self.state
-                    .material_bases
-                    .entry(handle)
-                    .or_insert_with(|| (binding.material.clone(), binding.color));
             }
         }
     }
@@ -1029,6 +1025,15 @@ impl<'a> GpuFramePresenter<'a> {
             self.state
                 .material_revisions
                 .insert(handle, runtime.material_revision(handle));
+            if let Some(material) = runtime.render_material(handle) {
+                let color = [material.color[0], material.color[1], material.color[2]];
+                let gpu = self
+                    .meshes
+                    .iter()
+                    .find(|binding| binding.material_handle == Some(handle))
+                    .and_then(|binding| binding.material.clone());
+                self.state.material_bases.insert(handle, (gpu, color));
+            }
         }
     }
 
@@ -1036,6 +1041,11 @@ impl<'a> GpuFramePresenter<'a> {
     /// material change reaches the frame without a scene rebuild. The slots
     /// of the materials that did not change keep their bindings.
     fn refresh_materials(&mut self, runtime: &Runtime) {
+        let effective_colors: HashMap<EntityId, [f32; 3]> = runtime
+            .scene_renderables()
+            .iter()
+            .map(|renderable| (renderable.entity, renderable.color))
+            .collect();
         let handles: Vec<u64> = self.state.material_slots.keys().copied().collect();
         for handle in handles {
             let revision = runtime.material_revision(handle);
@@ -1046,7 +1056,7 @@ impl<'a> GpuFramePresenter<'a> {
                 continue;
             };
             let gpu = gpu_material_for(material);
-            let color = [material.color[0], material.color[1], material.color[2]];
+            let material_color = [material.color[0], material.color[1], material.color[2]];
             let slots = self
                 .state
                 .material_slots
@@ -1059,23 +1069,30 @@ impl<'a> GpuFramePresenter<'a> {
                 let Some(binding) = self.meshes.get_mut(slot) else {
                     continue;
                 };
+                let effective = binding
+                    .entity
+                    .and_then(|entity| effective_colors.get(&entity).copied())
+                    .unwrap_or(material_color);
                 // A caller's binding override lives beside the shared
                 // material, so the refresh leaves the overridden slot alone.
+                // A property-block colour matches the effective colour and is
+                // not treated as a caller override.
                 if base.is_some_and(|(base_material, base_color)| {
-                    binding.material != *base_material || binding.color != *base_color
+                    binding.material != *base_material
+                        || (binding.color != *base_color && binding.color != effective)
                 }) {
                     continue;
                 }
-                if binding.material.as_ref() == Some(&gpu) && binding.color == color {
+                if binding.material.as_ref() == Some(&gpu) && binding.color == effective {
                     continue;
                 }
                 binding.material = Some(gpu.clone());
-                binding.color = color;
+                binding.color = effective;
                 self.material_refreshes = self.material_refreshes.saturating_add(1);
             }
             self.state
                 .material_bases
-                .insert(handle, (Some(gpu.clone()), color));
+                .insert(handle, (Some(gpu.clone()), material_color));
         }
     }
 
@@ -1736,6 +1753,14 @@ impl Runtime {
 
     pub fn update_render_renderer_enabled(&mut self, handle: u64, enabled: bool) -> bool {
         self.set_render_renderer_enabled(handle, enabled)
+    }
+
+    pub fn update_render_renderer_property_block_color(
+        &mut self,
+        handle: u64,
+        color: Option<[f32; 4]>,
+    ) -> bool {
+        self.set_render_renderer_property_block_color(handle, color)
     }
 
     pub fn register_render_light(&mut self, entity: Option<EntityId>) -> u64 {
@@ -2558,9 +2583,8 @@ mod alloc_probe {
         }
     }
 
-    // SAFETY: CountingAlloc only instruments System and forwards every call
-    // with the same pointer, layout, and size contracts the global allocator
-    // already requires of callers.
+    // SAFETY: CountingAlloc only forwards to the system allocator and records
+    // allocation counts when armed; it does not invent pointers or layouts.
     unsafe impl GlobalAlloc for CountingAlloc {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             if Self::armed() {

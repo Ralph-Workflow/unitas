@@ -1406,3 +1406,67 @@ fn streamed_music_tracks_the_output_sample_clock_across_partitions() -> Result<(
     assert!((partitioned.source_time(source_b) - stream_seconds).abs() < 1e-6);
     Ok(())
 }
+
+#[test]
+fn play_clip_at_point_emits_energy_spatially_and_removes_temp_voice() {
+    let mut world = AudioWorld::new();
+    world.set_listener([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let frames = 32usize;
+    let clip_id = world.register_clip(AudioClip::new(1, 44100, vec![1.0; frames]));
+
+    let near = EntityId::new(501);
+    assert!(world.play_clip_at_point(near, clip_id, [0.0, 0.0, 1.0], 1.0));
+    assert!(world.source(near).is_some());
+    let near_mix = world.mix(frames / 2);
+    let near_peak = near_mix
+        .iter()
+        .fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+    assert!(
+        near_peak > 0.1,
+        "near PlayClipAtPoint must put energy in the mix, peak={near_peak}"
+    );
+
+    let mut far_world = AudioWorld::new();
+    far_world.set_listener([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let far_clip = far_world.register_clip(AudioClip::new(1, 44100, vec![1.0; frames]));
+    let far = EntityId::new(502);
+    assert!(far_world.play_clip_at_point(far, far_clip, [0.0, 0.0, 40.0], 1.0));
+    far_world.set_min_distance(far, 1.0);
+    far_world.set_max_distance(far, 50.0);
+    let far_mix = far_world.mix(frames / 2);
+    let far_peak = far_mix
+        .iter()
+        .fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+    assert!(
+        far_peak < near_peak * 0.5,
+        "farther PlayClipAtPoint must attenuate vs near: near={near_peak} far={far_peak}"
+    );
+
+    let mut left_world = AudioWorld::new();
+    left_world.set_listener([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let left_clip = left_world.register_clip(AudioClip::new(1, 44100, vec![1.0; frames]));
+    let left = EntityId::new(503);
+    assert!(left_world.play_clip_at_point(left, left_clip, [-5.0, 0.0, 0.0], 1.0));
+    let left_mix = left_world.mix(8);
+    let left_l: f32 = left_mix.iter().step_by(2).map(|s| s.abs()).sum();
+    let left_r: f32 = left_mix.iter().skip(1).step_by(2).map(|s| s.abs()).sum();
+    assert!(
+        left_l > left_r,
+        "left PlayClipAtPoint must pan left: L={left_l} R={left_r}"
+    );
+
+    let mut done = AudioWorld::new();
+    done.set_listener([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let done_clip = done.register_clip(AudioClip::new(1, 44100, vec![1.0; frames]));
+    let temp = EntityId::new(504);
+    assert!(done.play_clip_at_point(temp, done_clip, [0.0, 0.0, 1.0], 1.0));
+    assert!(done.source(temp).is_some());
+    done.mix(frames + 1);
+    assert!(
+        done.source(temp).is_none(),
+        "temporary PlayClipAtPoint voice must be removed after the clip ends"
+    );
+
+    assert!(!done.play_clip_at_point(EntityId::new(505), 0, [0.0, 0.0, 0.0], 1.0));
+    assert!(done.source(EntityId::new(505)).is_none());
+}
