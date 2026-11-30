@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use rapier3d::dynamics::{
     CCDSolver, CoefficientCombineRule, ImpulseJointSet, IntegrationParameters, IslandManager,
-    MultibodyJointSet, RigidBody, RigidBodyBuilder, RigidBodyHandle, RigidBodySet, SoftBodySet,
+    MultibodyJointSet, RigidBody, RigidBodyActivation, RigidBodyBuilder, RigidBodyHandle,
+    RigidBodySet, SoftBodySet,
 };
 use rapier3d::geometry::{
     ActiveCollisionTypes, BroadPhaseBvh, ColliderBuilder, ColliderHandle, ColliderSet, NarrowPhase,
@@ -648,6 +649,27 @@ impl Backend {
 
     pub(crate) fn wake_up(&mut self, handles: BackendHandles) {
         self.bodies[handles.body].wake_up(true);
+    }
+
+    /// Holds or releases the backend's auto-sleep for a body.
+    ///
+    /// Rapier evaluates its sleep timer at the *start* of a step and freezes
+    /// the body before the solver integrates it, so a body that still has work
+    /// to do in the step (gravity, queued forces) loses it. The manager owns
+    /// the sleep decision, so it holds the auto-sleep for the steps where its
+    /// own rule keeps the body awake.
+    pub(crate) fn set_sleep_hold(&mut self, handles: BackendHandles, hold: bool) {
+        let body = &mut self.bodies[handles.body];
+        let activation = body.activation_mut();
+        if hold {
+            activation.time_since_can_sleep = 0.0;
+            activation.normalized_linear_threshold = -1.0;
+            activation.angular_threshold = -1.0;
+        } else {
+            activation.normalized_linear_threshold =
+                RigidBodyActivation::default_normalized_linear_threshold();
+            activation.angular_threshold = RigidBodyActivation::default_angular_threshold();
+        }
     }
 
     pub(crate) fn is_sleeping(&self, handles: BackendHandles) -> bool {

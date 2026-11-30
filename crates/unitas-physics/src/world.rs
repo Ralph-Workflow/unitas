@@ -835,7 +835,7 @@ impl World {
             self.backend
                 .set_prediction_distance(self.solver_settings.contact_offset);
         }
-        self.pull_bodies_after_step();
+        self.pull_bodies_after_step(delta_seconds);
         self.update_sweep_velocities(delta_seconds);
         self.solve_joints_3d(delta_seconds);
         self.update_sleeping(delta_seconds);
@@ -865,6 +865,13 @@ impl World {
             }
             body.previous_position = body.position;
             body.previous_rotation = body.rotation;
+            // The manager's sleep rule owns the sleep decision: Rapier freezes a
+            // body at the start of a step, before the solver integrates it, so a
+            // body the manager still considers awake would lose the step's work
+            // (gravity, queued forces). Hold the backend's auto-sleep while the
+            // manager has not yet seen the body at rest.
+            self.backend
+                .set_sleep_hold(body.handles, body.sleep_timer <= 0.0);
             if body.sleeping {
                 continue;
             }
@@ -883,6 +890,12 @@ impl World {
             body.pending_acceleration = [0.0; 3];
             body.pending_torque = [0.0; 3];
             body.pending_angular_acceleration = [0.0; 3];
+            if (force != [0.0; 3] || impulse != [0.0; 3]) && self.backend.is_sleeping(body.handles)
+            {
+                // Unity's AddForce wakes a sleeping body: queued forces on a body
+                // the backend put to sleep must not be silently dropped.
+                self.backend.wake_up(body.handles);
+            }
             self.backend.apply_forces(body.handles, force, impulse);
             self.backend.apply_torque(body.handles, torque);
             self.backend.apply_angular_acceleration(
@@ -922,7 +935,7 @@ impl World {
         }
     }
 
-    fn pull_bodies_after_step(&mut self) {
+    fn pull_bodies_after_step(&mut self, delta_seconds: f64) {
         let default_max = self.default_max_angular_speed;
         for body in &mut self.bodies {
             if !body.simulated {
@@ -935,6 +948,16 @@ impl World {
                     if body.sleeping && !self.backend.is_sleeping(body.handles) {
                         body.sleeping = false;
                         body.sleep_timer = 0.0;
+                    } else if !body.sleeping
+                        && self.backend.is_sleeping(body.handles)
+                        && body.sleep_timer + delta_seconds >= self.time_to_sleep
+                    {
+                        // The backend froze the body and the manager's own rule
+                        // agrees it is at rest: adopt the backend's sleep state
+                        // the way the manager's own sleep does.
+                        body.sleeping = true;
+                        body.velocity = [0.0; 3];
+                        body.angular_velocity = [0.0; 3];
                     }
                     if !body.sleeping {
                         body.velocity = self.backend.velocity(body.handles);
@@ -2913,60 +2936,4 @@ fn sort_query_hits(hits: &mut [QueryHit]) {
             .total_cmp(&second.distance)
             .then(first.entity.cmp(&second.entity))
     });
-}
-
-#[cfg(test)]
-mod debug_probe {
-    use unitas_core::EntityId;
-
-    use crate::body::{BodyDesc, BodyRole, CollisionDetectionMode3D, Shape};
-    use crate::world::World;
-    use crate::ColliderShape;
-
-    fn probe(entity: EntityId, dt: f64, steps: usize) {
-        let mut world = World::with_gravity([0.0, 0.0, 0.0]);
-        assert!(world
-            .add_body(
-                entity,
-                BodyDesc {
-                    position: [0.0, 0.0, 0.0],
-                    rotation: [0.0, 0.0, 0.0, 1.0],
-                    mass: 2.0,
-                    velocity: [2.0, 0.0, 0.0],
-                    use_gravity: false,
-                    is_trigger: false,
-                    collider_shape: ColliderShape::Primitive(Shape::Box {
-                        half_extents: [0.5, 0.5, 0.5],
-                    }),
-                    layer: 0,
-                    role: BodyRole::Dynamic,
-                    friction: 0.6,
-                    restitution: 0.0,
-                    collision_detection_mode: CollisionDetectionMode3D::Discrete,
-                },
-            )
-            .is_ok());
-        for index in 0..steps {
-            assert!(world.step(dt).is_ok());
-            let body = &world.bodies[0];
-            println!(
-                "step {index}: manager_sleeping={} backend_sleeping={} pos={:?} vel={:?} sleep_timer={}",
-                body.sleeping,
-                world.backend.is_sleeping(body.handles),
-                body.position,
-                body.velocity,
-                body.sleep_timer
-            );
-        }
-    }
-
-    #[test]
-    fn debug_sleep_probe() {
-        println!("--- dt 0.5 ---");
-        probe(EntityId::new(1), 0.5, 3);
-        println!("--- dt 0.1 ---");
-        probe(EntityId::new(2), 0.1, 8);
-        println!("--- dt 0.016 ---");
-        probe(EntityId::new(3), 0.016, 40);
-    }
 }
