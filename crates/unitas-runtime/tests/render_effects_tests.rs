@@ -2,11 +2,11 @@ use std::error::Error;
 use std::path::Path;
 
 use unitas_runtime::{
-    Runtime, test_read_render_buffer, test_write_path_buffer, unitas_runtime_load_cooked_scene_file,
-    unitas_runtime_new, unitas_runtime_path_buffer, unitas_runtime_render_buffer,
-    unitas_runtime_render_camera_create, unitas_runtime_render_camera_update,
-    unitas_runtime_render_frame, unitas_runtime_render_light_create,
-    unitas_runtime_render_light_update, unitas_runtime_tick,
+    Runtime, test_read_render_buffer, test_write_path_buffer,
+    unitas_runtime_load_cooked_scene_file, unitas_runtime_new, unitas_runtime_path_buffer,
+    unitas_runtime_render_buffer, unitas_runtime_render_camera_create,
+    unitas_runtime_render_camera_update, unitas_runtime_render_frame,
+    unitas_runtime_render_light_create, unitas_runtime_render_light_update, unitas_runtime_tick,
 };
 
 const EFFECTS_RENDER_FIXTURE: &str = "tests/fixtures/scene_effects_render.unity";
@@ -34,7 +34,11 @@ fn load_fixture(handle: u64) -> Result<(), Box<dyn Error>> {
     let address = path_buffer(handle)?;
     let bytes = EFFECTS_RENDER_FIXTURE.as_bytes();
     test_write_path_buffer(handle, bytes)?;
-    let code = unitas_runtime_load_cooked_scene_file(handle, address as usize, u64::try_from(bytes.len())?);
+    let code = unitas_runtime_load_cooked_scene_file(
+        handle,
+        address as usize,
+        u64::try_from(bytes.len())?,
+    );
     if code != 0 {
         return Err(format!("scene load failed with code {code}").into());
     }

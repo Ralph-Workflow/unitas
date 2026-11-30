@@ -152,7 +152,8 @@ fn abi_set_body_rotation_turns_the_kinematic_body_and_rejects_invalid_writes()
     test_write_path_buffer(handle, &path_bytes)?;
     let ball = entity_id_for_scene(&scene_path, BALL_NAME)?;
     let crate_entity = entity_id_for_scene(&scene_path, CRATE_NAME)?;
-    let load_code = unitas_runtime_load_cooked_scene_file_mode(handle, address, path_bytes.len() as u64, 0);
+    let load_code =
+        unitas_runtime_load_cooked_scene_file_mode(handle, address, path_bytes.len() as u64, 0);
     let _ = std::fs::remove_dir_all(&temp_dir);
     assert_eq!(load_code, 0);
 

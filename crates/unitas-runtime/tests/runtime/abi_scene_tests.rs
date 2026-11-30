@@ -111,7 +111,10 @@ fn abi_load_scene_mode_rejects_an_unknown_mode() -> Result<(), Box<dyn Error>> {
 fn abi_load_scene_mode_rejects_a_foreign_buffer_address() -> Result<(), Box<dyn Error>> {
     let handle = new_handle()?;
     let length = u64::try_from(SCENE_A.len())?;
-    assert_eq!(unitas_runtime_load_cooked_scene_file_mode(handle, 0, length, 0), -2);
+    assert_eq!(
+        unitas_runtime_load_cooked_scene_file_mode(handle, 0, length, 0),
+        -2
+    );
     assert_ne!(unitas_runtime_error_message(handle), 0);
     assert_eq!(unitas_runtime_destroy(handle), 0);
     Ok(())

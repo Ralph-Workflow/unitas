@@ -6,9 +6,10 @@ use unitas_core::EntityId;
 use unitas_runtime::{
     Callbacks, LoadSceneMode, Runtime, RuntimeError, test_write_path_buffer,
     unitas_runtime_bind_destroy_channel, unitas_runtime_body_position, unitas_runtime_destroy,
-    unitas_runtime_error_message, unitas_runtime_load_cooked_scene_file, unitas_runtime_load_cooked_scene_bytes,
-    unitas_runtime_mark_destroyed, unitas_runtime_new, unitas_runtime_object_attach_script,
-    unitas_runtime_object_create, unitas_runtime_object_create_body, unitas_runtime_object_parent,
+    unitas_runtime_error_message, unitas_runtime_load_cooked_scene_bytes,
+    unitas_runtime_load_cooked_scene_file, unitas_runtime_mark_destroyed, unitas_runtime_new,
+    unitas_runtime_object_attach_script, unitas_runtime_object_create,
+    unitas_runtime_object_create_body, unitas_runtime_object_parent,
     unitas_runtime_object_set_parent, unitas_runtime_object_set_transform,
     unitas_runtime_path_buffer, unitas_runtime_set_callbacks, unitas_runtime_tick,
 };
@@ -300,7 +301,10 @@ fn runtime_object_abi_exports_round_trip_and_validate_arguments() -> Result<(), 
     assert_eq!(unitas_runtime_bind_destroy_channel(handle), 0);
 
     let (scene_addr, scene_len) = write_text_to_path_buffer(handle, TRIGGER_FIXTURE)?;
-    assert_eq!(unitas_runtime_load_cooked_scene_file(handle, scene_addr, scene_len), 0);
+    assert_eq!(
+        unitas_runtime_load_cooked_scene_file(handle, scene_addr, scene_len),
+        0
+    );
     assert_eq!(
         unitas_runtime_set_callbacks(
             handle,
@@ -460,7 +464,10 @@ fn runtime_object_ids_stay_unique_across_loaded_scenes() -> Result<(), Box<dyn E
         .ok_or("missing ScriptedObject")?;
     let first = runtime.create_runtime_object("FirstRuntimeObject")?;
 
-    runtime.load_cooked_scene_file_with_mode(Path::new(TRIGGER_SCENE_FIXTURE), LoadSceneMode::Additive)?;
+    runtime.load_cooked_scene_file_with_mode(
+        Path::new(TRIGGER_SCENE_FIXTURE),
+        LoadSceneMode::Additive,
+    )?;
     runtime.set_active_scene(1)?;
     let ball = runtime.find_entity_by_name("Ball").ok_or("missing Ball")?;
     let ball_position = runtime.body_position(ball).ok_or("missing Ball body")?;
@@ -524,7 +531,10 @@ fn runtime_object_script_in_inactive_scene_is_initialized_after_first_frame()
     let mut runtime = Runtime::new()?;
     runtime.load_cooked_scene_file(Path::new(SCRIPT_FIXTURE))?;
     let in_first_scene = runtime.create_runtime_object("InactiveSceneObject")?;
-    runtime.load_cooked_scene_file_with_mode(Path::new(TRIGGER_SCENE_FIXTURE), LoadSceneMode::Additive)?;
+    runtime.load_cooked_scene_file_with_mode(
+        Path::new(TRIGGER_SCENE_FIXTURE),
+        LoadSceneMode::Additive,
+    )?;
     runtime.set_callbacks(obj_callbacks());
 
     runtime.tick(0.02)?;

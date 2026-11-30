@@ -18,8 +18,10 @@ use crate::scene::scene_physics::resolve_default_material;
 use crate::scene::MaterialValues;
 use crate::urp_pipeline::{import_render_pipeline_asset, PipelineAssetKind};
 
-pub const DEFAULT_FIXED_TIMESTEP: f64 = 1.0 / 60.0;
-pub const DEFAULT_GRAVITY: [f64; 3] = [0.0, -9.81, 0.0];
+// The cooked project settings must use the same defaults the runtime
+// applies, so a scene cooked without a discoverable project keeps Unity's
+// 50 Hz fixed timestep instead of a divergent one.
+pub use crate::project_settings::{DEFAULT_FIXED_TIMESTEP, DEFAULT_GRAVITY};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CookedProjectSettings {
@@ -619,6 +621,13 @@ mod tests {
             guid: guid.to_string(),
             file_id,
         }
+    }
+
+    #[test]
+    fn cooked_project_defaults_match_the_runtime_defaults() {
+        assert_eq!(DEFAULT_FIXED_TIMESTEP, 0.02);
+        assert_eq!(default_project().fixed_timestep, DEFAULT_FIXED_TIMESTEP);
+        assert_eq!(default_project().gravity, DEFAULT_GRAVITY);
     }
 
     #[test]

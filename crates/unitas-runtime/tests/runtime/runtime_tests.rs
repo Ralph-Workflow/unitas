@@ -1099,8 +1099,8 @@ fn runtime_additive_load_keeps_both_scenes_alive() -> Result<(), Box<dyn Error>>
     let mut runtime = Runtime::new()?;
     runtime.set_callbacks(scene_callbacks());
     runtime.load_cooked_scene_file(Path::new(ALPHA_FIXTURE_PATH))?;
-    let count =
-        runtime.load_cooked_scene_file_with_mode(Path::new(BETA_FIXTURE_PATH), LoadSceneMode::Additive)?;
+    let count = runtime
+        .load_cooked_scene_file_with_mode(Path::new(BETA_FIXTURE_PATH), LoadSceneMode::Additive)?;
     assert_eq!(count, 2);
     assert_eq!(runtime.scene_count(), 2);
     assert_eq!(runtime.scene_name(0), Some("scene_alpha"));
@@ -1137,7 +1137,8 @@ fn runtime_active_scene_selection_rejects_out_of_range_indexes() -> Result<(), B
     assert_eq!(runtime.active_scene_index(), None);
     runtime.load_cooked_scene_file(Path::new(ALPHA_FIXTURE_PATH))?;
     assert_eq!(runtime.active_scene_index(), Some(0));
-    runtime.load_cooked_scene_file_with_mode(Path::new(BETA_FIXTURE_PATH), LoadSceneMode::Additive)?;
+    runtime
+        .load_cooked_scene_file_with_mode(Path::new(BETA_FIXTURE_PATH), LoadSceneMode::Additive)?;
     runtime.set_active_scene(1)?;
     assert_eq!(runtime.active_scene_index(), Some(1));
     match runtime.set_active_scene(5) {
@@ -1175,7 +1176,8 @@ fn runtime_unload_scene_disables_then_destroys_its_scripts() -> Result<(), Box<d
     runtime.set_callbacks(scene_callbacks());
     runtime.load_cooked_scene_file(Path::new(ALPHA_FIXTURE_PATH))?;
     runtime.tick(0.02)?;
-    runtime.load_cooked_scene_file_with_mode(Path::new(BETA_FIXTURE_PATH), LoadSceneMode::Additive)?;
+    runtime
+        .load_cooked_scene_file_with_mode(Path::new(BETA_FIXTURE_PATH), LoadSceneMode::Additive)?;
     runtime.tick(0.02)?;
     clear_scene_state();
     runtime.unload_scene("scene_beta")?;
@@ -1194,7 +1196,10 @@ fn runtime_unload_scene_disables_then_destroys_its_scripts() -> Result<(), Box<d
 fn runtime_unload_scene_removes_only_its_physics_bodies() -> Result<(), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
     runtime.load_cooked_scene_file(Path::new(COLLISION_FIXTURE_PATH))?;
-    runtime.load_cooked_scene_file_with_mode(Path::new(NESTED_FIXTURE_PATH), LoadSceneMode::Additive)?;
+    runtime.load_cooked_scene_file_with_mode(
+        Path::new(NESTED_FIXTURE_PATH),
+        LoadSceneMode::Additive,
+    )?;
     let collision_scene = match runtime.scene(0) {
         Some(scene) => scene,
         None => return Err(String::from("collision scene missing").into()),

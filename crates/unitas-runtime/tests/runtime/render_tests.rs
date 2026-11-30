@@ -5,14 +5,15 @@ use std::sync::Arc;
 use unitas_render::{Renderer, cube};
 use unitas_runtime::{
     GpuFramePresenter, Runtime, test_read_error_message, test_read_path_buffer,
-    test_read_render_buffer, test_write_path_buffer, unitas_runtime_load_cooked_scene_file, unitas_runtime_new,
-    unitas_runtime_path_buffer, unitas_runtime_render_buffer, unitas_runtime_render_camera_create,
-    unitas_runtime_render_camera_screen_point_to_ray, unitas_runtime_render_camera_update,
-    unitas_runtime_render_camera_world_to_screen_point, unitas_runtime_render_frame,
-    unitas_runtime_render_light_create, unitas_runtime_render_light_update,
-    unitas_runtime_render_material_create, unitas_runtime_render_material_set_color,
-    unitas_runtime_render_mesh_create, unitas_runtime_render_mesh_destroy,
-    unitas_runtime_render_renderer_create, unitas_runtime_render_renderer_set_enabled,
+    test_read_render_buffer, test_write_path_buffer, unitas_runtime_load_cooked_scene_file,
+    unitas_runtime_new, unitas_runtime_path_buffer, unitas_runtime_render_buffer,
+    unitas_runtime_render_camera_create, unitas_runtime_render_camera_screen_point_to_ray,
+    unitas_runtime_render_camera_update, unitas_runtime_render_camera_world_to_screen_point,
+    unitas_runtime_render_frame, unitas_runtime_render_light_create,
+    unitas_runtime_render_light_update, unitas_runtime_render_material_create,
+    unitas_runtime_render_material_set_color, unitas_runtime_render_mesh_create,
+    unitas_runtime_render_mesh_destroy, unitas_runtime_render_renderer_create,
+    unitas_runtime_render_renderer_set_enabled,
 };
 
 const RENDER_SCENE: &str = "%YAML 1.1
@@ -152,7 +153,11 @@ fn load_render_scene(handle: u64, path: &str) -> Result<(), Box<dyn Error>> {
     let address = path_buffer(handle)?;
     let bytes = path.as_bytes();
     test_write_path_buffer(handle, bytes)?;
-    let code = unitas_runtime_load_cooked_scene_file(handle, address as usize, u64::try_from(bytes.len())?);
+    let code = unitas_runtime_load_cooked_scene_file(
+        handle,
+        address as usize,
+        u64::try_from(bytes.len())?,
+    );
     if code != 0 {
         return Err(format!("scene load failed with code {code}").into());
     }

@@ -2,6 +2,21 @@ use super::*;
 use unitas_audio::{AudioClip, AudioMixerGroup, SilenceReason};
 
 #[test]
+fn a_cooked_scene_outside_a_project_keeps_unity_fixed_timestep_and_input_axes()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut runtime = Runtime::new()?;
+    let scene_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/scene_alpha.unity");
+    runtime.load_cooked_scene_file(&scene_path)?;
+
+    // The fixture lives outside a Unity project, so the cooked payload
+    // carries Unity's defaults: a 50 Hz fixed timestep and the built-in
+    // input axes.
+    assert_eq!(runtime.fixed_timestep(), 0.02);
+    assert!(runtime.input.button_state("Fire1").is_some());
+    Ok(())
+}
+
+#[test]
 fn marble_rush_scene_binds_collect_chime_audio_source_clip()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = Runtime::new()?;

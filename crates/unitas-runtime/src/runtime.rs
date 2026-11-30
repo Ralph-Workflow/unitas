@@ -1216,7 +1216,11 @@ impl Runtime {
     fn apply_project_settings(&mut self, settings: &DiscoveredProject) {
         self.physics.world_3d_mut().set_gravity(settings.gravity);
         self.fixed_timestep = settings.fixed_timestep;
-        self.input.set_axes(settings.axes.clone());
+        // A project that declares no input axes keeps the runtime's built-in
+        // Unity axes; only a project with its own InputManager replaces them.
+        if !settings.axes.is_empty() {
+            self.input.set_axes(settings.axes.clone());
+        }
         self.input.reset();
         self.project_identity = settings.identity.clone();
         self.physics_settings = settings.physics.clone();
