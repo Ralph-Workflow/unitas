@@ -2217,6 +2217,7 @@ fn cook_tilemaps(
                     .collect(),
             });
         }
+        let tile_count = tiles.len();
         cooked.push(CookedTilemap {
             ordinal: map.ordinal,
             sorting_layer: map.sorting_layer,
@@ -2226,6 +2227,7 @@ fn cook_tilemaps(
             cells: map
                 .cells
                 .iter()
+                .filter(|cell| cell.tile_index < 0 || (cell.tile_index as usize) < tile_count)
                 .map(|cell| CookedTileCell {
                     position: cell.position,
                     tile_index: cell.tile_index,

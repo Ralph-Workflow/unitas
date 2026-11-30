@@ -1,8 +1,8 @@
 use crate::camera::Camera;
 use crate::glyphs::{
-    layout_text_in_box, shape_glyph_quads, with_item_font_family, FontLibrary, GlyphAtlas,
-    GlyphResources, Rect, SwashCache, TextFrame, TextLayoutBox, TextPipeline, TextStyle,
-    TexturedQuad,
+    layout_rich_text_in_box, layout_text_in_box, parse_rich_spans, shape_glyph_quads,
+    with_item_font_family, FontLibrary, GlyphAtlas, GlyphResources, Rect, SwashCache, TextFrame,
+    TextLayoutBox, TextPipeline, TextStyle, TexturedQuad,
 };
 use crate::image::Rgba8;
 use crate::math::Mat4;
@@ -574,9 +574,16 @@ impl Renderer {
             let scaled = item.size_px * scale;
             let style = TextStyle::new(scaled, scaled, item.color);
             let layout_box = Self::text_layout_box(item, scale);
-            let layout = with_item_font_family(fonts, item.font_family.as_deref(), |fonts| {
-                layout_text_in_box(fonts, &item.text, &layout_box, &style)
-            });
+            let layout = if item.rich_text {
+                let spans = parse_rich_spans(&item.text);
+                with_item_font_family(fonts, item.font_family.as_deref(), |fonts| {
+                    layout_rich_text_in_box(fonts, &spans, &layout_box, &style)
+                })
+            } else {
+                with_item_font_family(fonts, item.font_family.as_deref(), |fonts| {
+                    layout_text_in_box(fonts, &item.text, &layout_box, &style)
+                })
+            };
             let mut item_quads = shape_glyph_quads(fonts, cache, atlas, &layout);
             if item_quads.is_empty() {
                 continue;

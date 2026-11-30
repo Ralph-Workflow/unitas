@@ -2,10 +2,15 @@ use std::error::Error;
 
 use unitas_asset::scene::{
     CanvasComponent, CanvasMatchMode, CanvasRenderMode, CanvasScaleMode, CanvasScalerComponent,
-    RectTransformComponent, SpriteDrawMode, UiBinding, UiElementComponent, UiImageComponent,
+    ContentSizeFitMode, RectTransformComponent, SpriteDrawMode, UiBinding,
+    UiContentSizeFitterComponent, UiElementComponent, UiImageComponent, UiTextComponent,
 };
 use unitas_core::EntityId;
 use unitas_render::Rgba8;
+use unitas_render::glyphs::{
+    FontLibrary, TextStyle, layout_rich_text, layout_text, parse_rich_spans, register_project_font,
+    strip_rich_tags,
+};
 use unitas_runtime::canvas::{
     CanvasRect, CanvasState, InputFieldEndEditEvent, InputFieldValueChangedEvent, UiDrawItem,
     UiInputFieldComponent, canvas_scale_factor, resolve_canvas_rect,
@@ -936,5 +941,123 @@ fn canvas_groups_multiply_alpha_and_gate_interaction_down_the_hierarchy() {
         state.hit_test_button((400.0, 520.0), [800.0, 600.0]),
         Some(FREE_BUTTON_ID),
         "siblings outside every group keep their hits"
+    );
+}
+
+fn load_regular_and_bold_faces(family: &str) -> bool {
+    let regular_candidates = [
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    ];
+    let bold_candidates = [
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    ];
+    let Some(regular) = regular_candidates
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())
+    else {
+        return false;
+    };
+    let Some(bold) = bold_candidates
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())
+    else {
+        return false;
+    };
+    register_project_font(family, regular) && register_project_font(&format!("{family} Bold"), bold)
+}
+
+#[test]
+fn rich_text_preferred_size_matches_rich_layout_not_stripped_plain() {
+    const FAMILY: &str = "Arial";
+    assert!(
+        load_regular_and_bold_faces(FAMILY),
+        "regular+bold faces are required so <b> preferred size diverges from stripped plain"
+    );
+
+    let canvas_id = EntityId::new(1);
+    let text_id = EntityId::new(2);
+    let bold_ingest_id = EntityId::new(3);
+    let markup = "Hello <b>World</b> <size=24>Hi</size>";
+    let font_size = 48.0;
+    let color = [1.0, 1.0, 1.0, 1.0];
+
+    let mut canvas_transform =
+        rect_transform([0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0], [0.5, 0.5]);
+    canvas_transform.entity = canvas_id;
+    canvas_transform.parent = None;
+    let mut text_transform =
+        rect_transform([0.0, 1.0], [0.0, 1.0], [0.0, 0.0], [10.0, 10.0], [0.0, 1.0]);
+    text_transform.entity = text_id;
+    text_transform.parent = Some(canvas_id);
+    let mut bold_ingest_transform = text_transform.clone();
+    bold_ingest_transform.entity = bold_ingest_id;
+    bold_ingest_transform.anchored_position = [0.0, -40.0];
+
+    let binding = UiBinding {
+        canvases: vec![CanvasComponent {
+            entity: canvas_id,
+            render_mode: CanvasRenderMode::ScreenSpaceOverlay,
+            sorting_order: 0,
+            scaler: None,
+        }],
+        rect_transforms: vec![canvas_transform, text_transform, bold_ingest_transform],
+        elements: vec![
+            UiElementComponent::Text(UiTextComponent {
+                entity: text_id,
+                text: markup.to_string(),
+                color,
+                font_size,
+                enabled: true,
+            }),
+            UiElementComponent::Text(UiTextComponent {
+                entity: bold_ingest_id,
+                text: String::new(),
+                color,
+                font_size,
+                enabled: false,
+            }),
+        ],
+        layout_groups: Vec::new(),
+        content_size_fitters: vec![UiContentSizeFitterComponent {
+            entity: text_id,
+            horizontal_fit: ContentSizeFitMode::PreferredSize,
+            vertical_fit: ContentSizeFitMode::PreferredSize,
+            enabled: true,
+        }],
+    };
+
+    let mut rich = CanvasState::new(binding);
+    assert!(rich.set_text_font(text_id, FAMILY));
+    assert!(rich.set_text_font(bold_ingest_id, &format!("{FAMILY} Bold")));
+    assert!(rich.set_text_rich(text_id, true));
+
+    let fitted = rich.element_rect(text_id, [800.0, 600.0]);
+    assert!(fitted.is_some(), "fitted rich text resolves");
+    let preferred = fitted.map_or([0.0, 0.0], |(rect_px, _)| [rect_px[2], rect_px[3]]);
+
+    let mut fonts = FontLibrary::new();
+    fonts.load_bundled_font();
+    fonts.resolve_family(FAMILY);
+    fonts.resolve_family(&format!("{FAMILY} Bold"));
+    fonts.set_family(Some(FAMILY));
+    let style = TextStyle::new(font_size, font_size, color);
+    let rich_layout = layout_rich_text(&mut fonts, &parse_rich_spans(markup), None, &style);
+    let expected = [rich_layout.width, rich_layout.height.max(font_size)];
+    let stripped = strip_rich_tags(markup);
+    let stripped_layout = layout_text(&mut fonts, &stripped, None, &style);
+    let stripped_size = [stripped_layout.width, stripped_layout.height.max(font_size)];
+
+    assert!(
+        (preferred[0] - expected[0]).abs() < 0.5 && (preferred[1] - expected[1]).abs() < 0.5,
+        "rich preferred must match layout_rich_text; preferred={preferred:?} expected={expected:?}"
+    );
+    assert!(
+        (preferred[0] - stripped_size[0]).abs() > 0.5
+            || (preferred[1] - stripped_size[1]).abs() > 0.5,
+        "rich preferred with <b>/<size> must differ from stripped plain; preferred={preferred:?} stripped={stripped_size:?}"
     );
 }

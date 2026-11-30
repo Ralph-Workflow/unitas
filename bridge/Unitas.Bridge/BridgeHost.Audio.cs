@@ -44,12 +44,12 @@ namespace Unitas.Bridge
             {
                 return;
             }
-            double delay = dspTime - GetDspTime();
-            if (double.IsNaN(delay) || double.IsInfinity(delay) || delay < 0.0)
+            ulong startSample = 0UL;
+            if (!double.IsNaN(dspTime) && !double.IsInfinity(dspTime) && dspTime > 0.0)
             {
-                delay = 0.0;
+                startSample = (ulong)Math.Round(dspTime * AudioOutputSampleRate);
             }
-            RuntimeInterop.unitas_runtime_audio_play_delayed(_runtimeHandle, entityId, 0U, delay);
+            RuntimeInterop.unitas_runtime_audio_play_scheduled(_runtimeHandle, entityId, 0U, startSample);
         }
 
         public void PlayDelayed(ulong entityId, float delaySeconds)

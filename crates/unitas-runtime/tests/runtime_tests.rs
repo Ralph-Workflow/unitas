@@ -30,6 +30,8 @@ mod render_tests;
 mod runtime_object_tests;
 #[path = "runtime/runtime_tests.rs"]
 mod runtime_tests;
+#[path = "runtime/source_project_settings_tests.rs"]
+mod source_project_settings_tests;
 #[path = "runtime/subsystem_entry_tests.rs"]
 mod subsystem_entry_tests;
 #[path = "runtime/terrain_tests.rs"]

@@ -1466,14 +1466,15 @@ impl<'a> GpuFramePresenter<'a> {
         // The producer owns this frame's transport mix: release the
         // UpdateAudio deferral so the mix advances clock and cursors.
         runtime.audio_mut().set_audio_deferred(false);
-        let samples = runtime.audio_mut().mix(frames);
+        let sample_count = frames * unitas_audio::OUTPUT_CHANNELS;
+        self.last_mixed_samples.resize(sample_count, 0.0);
+        runtime.audio_mut().mix_into(&mut self.last_mixed_samples);
         if !self.audio_paused
             && let Some(output) = &self.audio_output
         {
-            let report = output.push_mixed(&samples);
+            let report = output.push_mixed(&self.last_mixed_samples);
             self.total_audio_frames_pushed += report.accepted_frames;
         }
-        self.last_mixed_samples = samples;
     }
 
     #[cfg(feature = "device")]

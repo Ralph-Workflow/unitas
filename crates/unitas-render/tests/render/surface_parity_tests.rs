@@ -535,3 +535,147 @@ fn surface_ui_canvas_text_pixels_match_semantic_expectations() {
         }
     }
 }
+
+mod rich_text_surface {
+    use super::*;
+    use unitas_render::glyphs::{
+        layout_rich_text_in_box, layout_text_in_box, parse_rich_spans, FontLibrary, Rect,
+        TextLayoutBox, TextStyle,
+    };
+
+    const MARKUP: &str = "ab <color=#00FF00>cd</color>";
+    const ITEM_COLOR: [f32; 4] = [1.0, 0.95, 0.2, 1.0];
+    const TEXT_RECT: [f32; 4] = [4.0, 8.0, 88.0, 40.0];
+
+    fn rich_item(rich_text: bool) -> TextOverlayItem {
+        TextOverlayItem {
+            text: MARKUP.to_string(),
+            x: TEXT_RECT[0],
+            y: TEXT_RECT[1],
+            size_px: 18.0,
+            color: ITEM_COLOR,
+            rect: TEXT_RECT,
+            horizontal_align: HorizontalAlign::Left,
+            vertical_align: VerticalAlign::Top,
+            wrap: false,
+            max_width: None,
+            line_spacing: 1.0,
+            clip_rect: None,
+            rich_text,
+            font_family: None,
+        }
+    }
+
+    fn ink_bounds(
+        pixels: &[u8],
+        predicate: impl Fn([u8; 3]) -> bool,
+    ) -> Option<(u32, u32, u32, u32)> {
+        let mut bounds: Option<(u32, u32, u32, u32)> = None;
+        for y in 0..SIZE.1 {
+            for x in 0..SIZE.0 {
+                let idx = ((y * SIZE.0 + x) * 4) as usize;
+                let rgb = [pixels[idx], pixels[idx + 1], pixels[idx + 2]];
+                if !predicate(rgb) {
+                    continue;
+                }
+                bounds = Some(match bounds {
+                    Some((min_x, min_y, max_x, max_y)) => {
+                        (min_x.min(x), min_y.min(y), max_x.max(x), max_y.max(y))
+                    }
+                    None => (x, y, x, y),
+                });
+            }
+        }
+        bounds
+    }
+
+    fn ink_width(bounds: (u32, u32, u32, u32)) -> u32 {
+        bounds.2 - bounds.0 + 1
+    }
+
+    #[test]
+    fn rich_layout_glyph_extents_differ_from_plain_markup() {
+        let mut fonts = FontLibrary::new();
+        assert!(fonts.load_bundled_font());
+        let style = TextStyle::new(18.0, 18.0, ITEM_COLOR);
+        let layout_box = TextLayoutBox {
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: TEXT_RECT[2],
+                height: TEXT_RECT[3],
+            },
+            ..TextLayoutBox::default()
+        };
+        let plain = layout_text_in_box(&mut fonts, MARKUP, &layout_box, &style);
+        let spans = parse_rich_spans(MARKUP);
+        let rich = layout_rich_text_in_box(&mut fonts, &spans, &layout_box, &style);
+        assert!(!plain.glyphs.is_empty() && !rich.glyphs.is_empty());
+        assert!(
+            rich.glyphs.len() < plain.glyphs.len(),
+            "rich layout must strip markup; rich={} plain={}",
+            rich.glyphs.len(),
+            plain.glyphs.len()
+        );
+        assert!(
+            rich.width < plain.width,
+            "rich glyph extents must be narrower than literal markup; rich={} plain={}",
+            rich.width,
+            plain.width
+        );
+        assert!(
+            rich.glyphs
+                .iter()
+                .any(|glyph| glyph.color == [0.0, 1.0, 0.0, 1.0]),
+            "rich layout must keep the green span color"
+        );
+    }
+
+    #[test]
+    fn surface_rich_text_branch_uses_rich_layout_extents_and_colors() {
+        let Ok(renderer) = shared_renderer() else {
+            return;
+        };
+        let mesh = cube(1.0);
+        let camera = Camera::perspective(60.0, 1.0, 0.1, 100.0);
+        let light = DirectionalLight {
+            direction: Vec3::new(0.4, 0.8, 0.5),
+            color: [1.0, 1.0, 1.0],
+            intensity: 0.85,
+        };
+        let (instances, scene) = scene(&mesh, &camera, &light);
+        let Some(rich_pixels) =
+            render_surface_pixels(&renderer, &instances, scene, &[], &[rich_item(true)])
+        else {
+            return;
+        };
+        let Some(plain_pixels) =
+            render_surface_pixels(&renderer, &instances, scene, &[], &[rich_item(false)])
+        else {
+            return;
+        };
+        let green = |rgb: [u8; 3]| rgb[1] > 180 && rgb[0] < 80 && rgb[2] < 80;
+        let yellow = |rgb: [u8; 3]| rgb[0] > 200 && rgb[1] > 150 && rgb[2] < 120;
+        let rich_green = ink_bounds(&rich_pixels, green);
+        assert!(
+            rich_green.is_some(),
+            "surface rich_text must draw green span ink from layout_rich_text_in_box"
+        );
+        assert!(
+            ink_bounds(&plain_pixels, green).is_none(),
+            "plain markup must not invent green span ink"
+        );
+        let rich_all = ink_bounds(&rich_pixels, |rgb| green(rgb) || yellow(rgb));
+        let plain_all = ink_bounds(&plain_pixels, yellow);
+        assert!(
+            rich_all.is_some() && plain_all.is_some(),
+            "both rich and plain surface paths must leave glyph ink"
+        );
+        if let (Some(rich_bounds), Some(plain_bounds)) = (rich_all, plain_all) {
+            assert!(
+                ink_width(rich_bounds) < ink_width(plain_bounds),
+                "rich_text surface extents must be narrower than literal markup; rich={rich_bounds:?} plain={plain_bounds:?}"
+            );
+        }
+    }
+}

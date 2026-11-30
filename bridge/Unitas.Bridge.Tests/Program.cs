@@ -110,6 +110,7 @@ namespace Unitas.Bridge.Tests
                 () => PlayerPrefsPersistenceTests.Run(),
                 () => JsonUtilityTests.Run(),
                 () => AudioMixerTests.Run(),
+                () => AudioSchedulingTests.Run(),
                 () => JsonUtilityRoundTripTests.Run(),
                 () => SerializerMatrixTests.Run(),
                 () => IdeGenerationTests.RunPart1(),
@@ -159,6 +160,7 @@ namespace Unitas.Bridge.Tests
                 () => ProfilerTests.Run(),
                 () => TilemapTests.Run(),
                 () => SortingGroupTests.Run(),
+                () => PixelPerfectCameraTests.Run(),
             };
 
             int shard = 1;

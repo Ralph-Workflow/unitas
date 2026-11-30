@@ -1,3 +1,4 @@
+use unitas_audio::mixer::{MixGraph, MixGraphDesc, MixGroupDesc};
 use unitas_audio::{AudioClip, AudioError, AudioMixerGroup, AudioWorld};
 use unitas_core::EntityId;
 
@@ -116,6 +117,61 @@ fn the_dsp_clock_follows_the_mixer_sample_counter() {
     assert!((world.dsp_time() - 2.0).abs() < 1e-9);
 }
 
+fn sfx_lowpass_graph() -> MixGraph {
+    MixGraph::from_desc(MixGraphDesc {
+        groups: vec![
+            MixGroupDesc {
+                name: "Master".to_string(),
+                parent: None,
+                volume: 1.0,
+                pitch: 1.0,
+                lowpass_cutoff_hz: None,
+            },
+            MixGroupDesc {
+                name: "Sfx".to_string(),
+                parent: Some("Master".to_string()),
+                volume: 1.0,
+                pitch: 1.0,
+                lowpass_cutoff_hz: Some(800.0),
+            },
+            MixGroupDesc {
+                name: "Music".to_string(),
+                parent: Some("Master".to_string()),
+                volume: 1.0,
+                pitch: 1.0,
+                lowpass_cutoff_hz: None,
+            },
+            MixGroupDesc {
+                name: "Menu".to_string(),
+                parent: Some("Master".to_string()),
+                volume: 1.0,
+                pitch: 1.0,
+                lowpass_cutoff_hz: None,
+            },
+        ],
+        snapshots: vec![],
+        exposed: vec![],
+    })
+    .unwrap_or_else(|_| MixGraph::default_graph())
+}
+
+fn world_with_sfx_lowpass_tone() -> (AudioWorld, EntityId) {
+    let mut world = AudioWorld::new();
+    world.set_device_sample_rate(8);
+    world.set_mixer(sfx_lowpass_graph());
+    let clip_id = world.register_clip(AudioClip::new(
+        1,
+        8,
+        vec![0.25, 0.5, 0.75, 1.0, 0.25, 0.5, 0.75, 1.0],
+    ));
+    let entity = EntityId::new(3);
+    world.ensure_source(entity);
+    world.set_source_clip(entity, Some(clip_id));
+    world.set_source_group(entity, AudioMixerGroup::Sfx);
+    world.play(entity, false);
+    (world, entity)
+}
+
 #[test]
 fn mixing_into_a_caller_buffer_matches_the_allocating_mix() {
     let mut allocating = AudioWorld::new();
@@ -136,6 +192,32 @@ fn mixing_into_a_caller_buffer_matches_the_allocating_mix() {
     writing.mix_into(&mut buffer);
 
     assert_eq!(buffer, expected);
+
+    let (mut allocating, _) = world_with_sfx_lowpass_tone();
+    let expected = allocating.mix(8);
+
+    let mut buffer = vec![9.0f32; 16];
+    let (mut writing, _) = world_with_sfx_lowpass_tone();
+    writing.mix_into(&mut buffer);
+    assert_eq!(buffer, expected);
+}
+
+#[test]
+fn lowpass_bus_mix_into_reuses_scratch_across_equal_blocks() {
+    let (mut world, _) = world_with_sfx_lowpass_tone();
+    let mut buffer = vec![0.0f32; 16];
+    world.mix_into(&mut buffer);
+    let first = world.lowpass_bus_scratch_addresses();
+    assert!(
+        !first.is_empty() && first.iter().all(|address| *address != 0),
+        "filtered mix must retain bus scratch"
+    );
+    world.mix_into(&mut buffer);
+    assert_eq!(
+        world.lowpass_bus_scratch_addresses(),
+        first,
+        "equal-sized filtered mixes must reuse the same bus scratch buffers"
+    );
 }
 
 fn tone_energy(samples: &[f32], sample_rate: u32, frequency_hz: f32) -> f32 {

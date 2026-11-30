@@ -2,14 +2,19 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
-use unitas_asset::cooked_scene::{CookedAudio, CookedAudioClip, CookedScene};
+use unitas_asset::cooked_scene::{
+    COOKED_SCENE_MAGIC, CookedAudio, CookedAudioClip, CookedScene, cook_scene_file,
+    cook_scene_from_stream,
+};
 use unitas_asset::dependencies::ImportDiagnostic;
+use unitas_asset::meta::GuidIndex;
 use unitas_asset::mixer_import::{MixerAsset, parse_mixer};
 use unitas_asset::particle::ParticleSystemBinding;
 use unitas_asset::project_settings::{
     GraphicsSettings, Physics2DProjectSettings, PhysicsProjectSettings, QualityLevel,
     QualitySettings, physics2d_setting_diagnostics, physics3d_setting_diagnostics,
 };
+use unitas_asset::scene::assemble_scene_with_index;
 use unitas_asset::scene::{
     AudioSourceComponent, CharacterControllerComponent, ParticleBinding, PhysicsBinding,
     RenderBinding, ScriptBinding, TrailBinding,
@@ -633,12 +638,79 @@ impl Runtime {
     where
         H: FnMut(&mut Self, &mut dyn FnMut()),
     {
-        let cooked = unitas_asset::cooked_scene::cook_scene_file(path, None)
+        let cooked = cook_scene_file(path, None)
             .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
         let bytes = cooked
             .encode()
             .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
         self.load_cooked_scene_bytes_with_hook(&bytes, mode, hook)
+    }
+
+    /// Load a scene path for hosts and tests: a staged cooked payload is
+    /// materialized directly; a Unity source scene is cooked first so the
+    /// live world always comes from the cooked path.
+    pub fn load_scene(&mut self, path: &Path) -> Result<usize, RuntimeError> {
+        self.load_scene_with_hook(path, LoadSceneMode::Single, |_, f| f())
+    }
+
+    /// Load a scene path in the given mode (see [`Runtime::load_scene`]).
+    pub fn load_scene_with_mode(
+        &mut self,
+        path: &Path,
+        mode: LoadSceneMode,
+    ) -> Result<usize, RuntimeError> {
+        self.load_scene_with_hook(path, mode, |_, f| f())
+    }
+
+    /// Load a scene path, running `hook` around the scene-set change.
+    pub fn load_scene_with_hook<H>(
+        &mut self,
+        path: &Path,
+        mode: LoadSceneMode,
+        hook: H,
+    ) -> Result<usize, RuntimeError>
+    where
+        H: FnMut(&mut Self, &mut dyn FnMut()),
+    {
+        let file_bytes = std::fs::read(path).map_err(RuntimeError::Io)?;
+        if file_bytes.starts_with(&COOKED_SCENE_MAGIC) {
+            return self.load_cooked_scene_bytes_with_hook(&file_bytes, mode, hook);
+        }
+        let cooked = cook_scene_file(path, None)
+            .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
+        let bytes = cooked
+            .encode()
+            .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
+        self.load_cooked_scene_bytes_with_hook(&bytes, mode, hook)
+    }
+
+    /// Load scene YAML (or a cooked payload) from memory without a filesystem
+    /// path: used by hosts that download scene text or cooked bytes.
+    pub fn load_scene_bytes_with_hook<H>(
+        &mut self,
+        bytes: &[u8],
+        mode: LoadSceneMode,
+        hook: H,
+    ) -> Result<usize, RuntimeError>
+    where
+        H: FnMut(&mut Self, &mut dyn FnMut()),
+    {
+        if bytes.starts_with(&COOKED_SCENE_MAGIC) {
+            return self.load_cooked_scene_bytes_with_hook(bytes, mode, hook);
+        }
+        let text = std::str::from_utf8(bytes).map_err(|_| RuntimeError::InvalidUtf8)?;
+        let stream = unitas_asset::unity_yaml::parse(text)
+            .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
+        let index = GuidIndex::default();
+        let assembled = assemble_scene_with_index(&stream, &index)
+            .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
+        let synthetic = Path::new("memory.unity");
+        let cooked = cook_scene_from_stream("memory", &stream, &assembled, synthetic, Some(&index))
+            .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
+        let payload = cooked
+            .encode()
+            .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
+        self.load_cooked_scene_bytes_with_hook(&payload, mode, hook)
     }
 
     /// Load a cooked payload in the given mode: `Single` replaces the

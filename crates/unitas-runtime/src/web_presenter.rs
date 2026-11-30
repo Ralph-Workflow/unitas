@@ -32,6 +32,8 @@ struct WebState {
     presenter: Option<GpuFramePresenter<'static>>,
     #[cfg(target_arch = "wasm32")]
     audio: Option<unitas_audio::web_output::WebAudioOutput>,
+    #[cfg(target_arch = "wasm32")]
+    mixed_samples: Vec<f32>,
 }
 
 thread_local! {
@@ -41,6 +43,8 @@ thread_local! {
             presenter: None,
             #[cfg(target_arch = "wasm32")]
             audio: None,
+            #[cfg(target_arch = "wasm32")]
+            mixed_samples: Vec::new(),
         })
     };
 }
@@ -179,7 +183,7 @@ fn mix_and_push_audio_output(runtime: &mut Runtime, delta_seconds: f64) -> i32 {
         1.0 / 60.0
     };
     STATE.with(|cell| {
-        let Ok(state) = cell.try_borrow() else {
+        let Ok(mut state) = cell.try_borrow_mut() else {
             return WEB_AUDIO_FAILED;
         };
         let Some(output) = state.audio.as_ref() else {
@@ -193,8 +197,12 @@ fn mix_and_push_audio_output(runtime: &mut Runtime, delta_seconds: f64) -> i32 {
         }
         let frames =
             ((delta * f64::from(output.sample_rate())).round() as usize).clamp(1, MAX_AUDIO_FRAMES);
-        let samples = runtime.audio_mut().mix(frames);
-        output.push_mixed(&samples);
+        let sample_count = frames * unitas_audio::OUTPUT_CHANNELS;
+        state.mixed_samples.resize(sample_count, 0.0);
+        runtime.audio_mut().mix_into(&mut state.mixed_samples);
+        if let Some(output) = state.audio.as_ref() {
+            output.push_mixed(&state.mixed_samples);
+        }
         WEB_AUDIO_OK
     })
 }
@@ -303,7 +311,7 @@ pub fn web_frame_audio(runtime_handle: u64, delta_seconds: f64) -> i32 {
         1.0 / 60.0
     };
     STATE.with(|cell| {
-        let Ok(state) = cell.try_borrow() else {
+        let Ok(mut state) = cell.try_borrow_mut() else {
             return WEB_AUDIO_FAILED;
         };
         let Some(output) = state.audio.as_ref() else {
@@ -321,20 +329,27 @@ pub fn web_frame_audio(runtime_handle: u64, delta_seconds: f64) -> i32 {
         ) else {
             return WEB_AUDIO_FAILED;
         };
+        let sample_count = frames * unitas_audio::OUTPUT_CHANNELS;
+        state.mixed_samples.resize(sample_count, 0.0);
         // This producer owns the frame budget: release the UpdateAudio
         // deferral, mix once at the browser rate, and re-defer for the next
         // frame's runtime tick.
-        let claimed = crate::abi::with_runtime_state(runtime_handle, |state| {
-            state.runtime.audio_mut().set_device_sample_rate(rate);
-            state.runtime.audio_mut().set_audio_deferred(false);
-            let samples = state.runtime.audio_mut().mix(frames);
-            state.runtime.defer_audio_to_producer();
-            samples
+        let mixed = &mut state.mixed_samples;
+        let claimed = crate::abi::with_runtime_state(runtime_handle, |runtime_state| {
+            runtime_state
+                .runtime
+                .audio_mut()
+                .set_device_sample_rate(rate);
+            runtime_state.runtime.audio_mut().set_audio_deferred(false);
+            runtime_state.runtime.audio_mut().mix_into(mixed);
+            runtime_state.runtime.defer_audio_to_producer();
         });
-        let Ok(samples) = claimed else {
+        if claimed.is_err() {
             return WEB_AUDIO_NO_RUNTIME;
-        };
-        output.push_mixed(&samples);
+        }
+        if let Some(output) = state.audio.as_ref() {
+            output.push_mixed(&state.mixed_samples);
+        }
         WEB_AUDIO_OK
     })
 }

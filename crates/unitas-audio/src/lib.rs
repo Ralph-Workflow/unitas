@@ -555,6 +555,7 @@ pub struct AudioWorld {
     filters: BTreeMap<EntityId, FilterChain>,
     reverb: Option<Reverb>,
     reverb_send: Vec<f32>,
+    lowpass_bus_scratch: Vec<Vec<f32>>,
 }
 
 impl Default for AudioWorld {
@@ -592,7 +593,15 @@ impl AudioWorld {
             filters: BTreeMap::new(),
             reverb: None,
             reverb_send: Vec::new(),
+            lowpass_bus_scratch: Vec::new(),
         }
+    }
+
+    pub fn lowpass_bus_scratch_addresses(&self) -> Vec<usize> {
+        self.lowpass_bus_scratch
+            .iter()
+            .map(|bus| bus.as_ptr() as usize)
+            .collect()
     }
 
     pub fn register_clip(&mut self, clip: AudioClip) -> AudioClipId {
@@ -1545,10 +1554,15 @@ impl AudioWorld {
                 }
             }
         } else {
-            let mut buses: Vec<Vec<f32>> = filtered
-                .iter()
-                .map(|_| vec![0.0; n_frames * OUTPUT_CHANNELS])
-                .collect();
+            let mut buses = std::mem::take(&mut self.lowpass_bus_scratch);
+            let needed = n_frames * OUTPUT_CHANNELS;
+            while buses.len() < filtered.len() {
+                buses.push(Vec::new());
+            }
+            for bus in buses.iter_mut().take(filtered.len()) {
+                bus.clear();
+                bus.resize(needed, 0.0);
+            }
             for index in 0..self.source_order.len() {
                 let entity = self.source_order[index];
                 let group = self.resolved_group(entity);
@@ -1570,6 +1584,7 @@ impl AudioWorld {
                 let bus = &mut buses[slot];
                 self.apply_group_bus(*group, bus, output, start_sample, n_frames);
             }
+            self.lowpass_bus_scratch = buses;
         }
 
         if let Some(reverb) = self.reverb.as_mut() {

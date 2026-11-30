@@ -130,8 +130,8 @@ impl WebAudioOutput {
         // audio state machine never observes a poisoned borrow, so the captured
         // Rc/RefCell state is unwound safely by construction.
         let state = std::panic::AssertUnwindSafe(state);
-        let callback = Closure::wrap_assert_unwind_safe(Box::new(
-            move |event: AudioProcessingEvent| {
+        let callback =
+            Closure::wrap_assert_unwind_safe(Box::new(move |event: AudioProcessingEvent| {
                 let Ok(mut state) = state.try_borrow_mut() else {
                     return;
                 };
@@ -139,8 +139,8 @@ impl WebAudioOutput {
                     return;
                 };
                 state.render(&buffer);
-            },
-        ) as Box<dyn FnMut(AudioProcessingEvent)>);
+            })
+                as Box<dyn FnMut(AudioProcessingEvent)>);
         let function: js_sys::Function = callback.into_js_value().unchecked_into();
         node.set_onaudioprocess(Some(&function));
         node.connect_with_audio_node(&context.destination())

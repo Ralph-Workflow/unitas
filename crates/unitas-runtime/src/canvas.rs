@@ -8,7 +8,7 @@ use unitas_asset::scene::{
     UiTextComponent,
 };
 use unitas_core::EntityId;
-use unitas_render::glyphs::{TextStyle, layout_text, strip_rich_tags};
+use unitas_render::glyphs::{TextStyle, layout_rich_text, layout_text, parse_rich_spans};
 use unitas_render::ui_pass::{
     FOCUS_INDICATOR_COLOR, HorizontalAlign, VerticalAlign, focus_border_rects, ui_sprite_size,
 };
@@ -2372,15 +2372,12 @@ impl CanvasState {
             let state = texts.get(&text.entity);
             let rich_text = self.texts_rich.get(&entity).copied().unwrap_or(false);
             let content = state.map_or(text.text.as_str(), |s| s.text.as_str());
-            let content = if rich_text {
-                strip_rich_tags(content)
-            } else {
-                content.to_string()
-            };
             let font_size = state.map_or(text.font_size, |s| s.font_size);
             let color = state.map_or(text.color, |s| s.color);
             let family = self.text_fonts.get(&entity).map(String::as_str);
-            return Some(measure_text_preferred(&content, font_size, color, family));
+            return Some(measure_text_preferred(
+                content, font_size, color, family, rich_text,
+            ));
         }
         None
     }
@@ -2483,7 +2480,7 @@ fn push_input_field_caret_item(
 ) {
     let caret_idx = UiInputFieldComponent::clamp_caret(&field.text, field.caret_position);
     let prefix = &field.text[..caret_idx];
-    let prefix_width = measure_text_preferred(prefix, font_px, field.color, None)[0];
+    let prefix_width = measure_text_preferred(prefix, font_px, field.color, None, false)[0];
     let caret_w = (2.0 * scale).round().max(2.0);
     let caret_h = font_px.min(text_rect[3]).max(4.0);
     let max_x = (text_rect[0] + text_rect[2] - caret_w).max(text_rect[0]);
@@ -2606,6 +2603,7 @@ fn measure_text_preferred(
     font_size: f32,
     color: [f32; 4],
     family: Option<&str>,
+    rich_text: bool,
 ) -> [f32; 2] {
     if content.is_empty() || font_size <= 0.0 {
         return [0.0, 0.0];
@@ -2613,9 +2611,18 @@ fn measure_text_preferred(
     let Ok(mut fonts) = runtime_fonts::ui_fonts().lock() else {
         return [content.len() as f32 * font_size * 0.6, font_size];
     };
-    fonts.set_family(family);
+    if let Some(name) = family {
+        fonts.resolve_family(name);
+    } else {
+        fonts.set_family(None);
+    }
     let style = TextStyle::new(font_size, font_size, color);
-    let layout = layout_text(&mut fonts, content, None, &style);
+    let layout = if rich_text {
+        let spans = parse_rich_spans(content);
+        layout_rich_text(&mut fonts, &spans, None, &style)
+    } else {
+        layout_text(&mut fonts, content, None, &style)
+    };
     [layout.width, layout.height.max(font_size)]
 }
 

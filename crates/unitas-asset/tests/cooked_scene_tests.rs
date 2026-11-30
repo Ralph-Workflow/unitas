@@ -863,3 +863,67 @@ fn ui_image_sprite_and_border_reach_the_cooked_payload_and_the_digest(
     let _ = std::fs::remove_dir_all(&bordered.root);
     Ok(())
 }
+
+/// Tilemap cells that name a tile index with no resolved tile assets must be
+/// dropped at cook time so encode/validate can succeed; negative indices stay
+/// as the empty-cell sentinel.
+const UNRESOLVED_TILEMAP_SCENE: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &3000
+GameObject:
+  m_ObjectHideFlags: 0
+  m_Name: Ground
+--- !u!1839735485 &3005
+Tilemap:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 3000}
+  m_TileAssetArray:
+  - m_RefCount: 2
+    m_TileAsset: {fileID: 11400000, guid: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, type: 2}
+  m_TileAnchor: {x: 0.5, y: 0.5}
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_Tiles:
+  - m_X: 0
+    m_Y: -1
+    m_Z: 0
+    m_TileIndex: 0
+  - m_X: 1
+    m_Y: -1
+    m_Z: 0
+    m_TileIndex: -1
+";
+
+#[test]
+fn cooks_tilemap_with_cells_when_tiles_are_unresolved() -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir().join(format!(
+        "unitas_cooked_unresolved_tilemap_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("Assets"))?;
+    let scene = root.join("Assets/Ground.unity");
+    std::fs::write(&scene, UNRESOLVED_TILEMAP_SCENE)?;
+
+    let cooked = cook_scene_file(&scene, None)?;
+    assert_eq!(cooked.tilemaps.len(), 1);
+    let tilemap = &cooked.tilemaps[0];
+    assert!(
+        tilemap.tiles.is_empty(),
+        "no GuidIndex means no resolved tile assets"
+    );
+    assert_eq!(
+        tilemap.cells.len(),
+        1,
+        "out-of-range tile_index 0 is filtered; empty sentinel -1 is kept"
+    );
+    assert_eq!(tilemap.cells[0].tile_index, -1);
+    assert_eq!(tilemap.cells[0].position, [1, -1, 0]);
+
+    let encoded = cooked.encode()?;
+    let decoded = CookedScene::decode(&encoded)?;
+    assert_eq!(decoded.tilemaps[0].cells, cooked.tilemaps[0].cells);
+
+    let _ = std::fs::remove_dir_all(&root);
+    Ok(())
+}
