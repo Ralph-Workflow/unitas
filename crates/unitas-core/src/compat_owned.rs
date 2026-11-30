@@ -1283,6 +1283,7 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 evidence: &[
                     "bridge/Unitas.Bridge.Tests/RuntimeObjectTests.cs::TestRuntimeSetParentAndInstantiateNativeHierarchy",
                     "crates/unitas-runtime/tests/runtime/runtime_object_tests.rs::runtime_object_set_parent_attaches_detaches_and_rejects_unknown",
+                    "crates/unitas-runtime/tests/runtime/runtime_object_tests.rs::runtime_object_set_parent_same_parent_preserves_sibling_order_and_world_version",
                     "crates/unitas-runtime/tests/runtime/runtime_object_tests.rs::runtime_object_parent_abi_attaches_detaches_and_rejects_unknown",
                     "crates/unitas-runtime/src/runtime_objects.rs::set_parent_attaches_detaches_idempotent_and_rejects_unknown",
                 ],

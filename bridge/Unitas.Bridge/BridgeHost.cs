@@ -427,6 +427,7 @@ namespace Unitas.Bridge
 
             FlushDestroyedObjects();
             SyncSimulatedTransforms();
+            SyncNavigationAgentTransforms();
             SyncAudioSourceTransforms();
             // The first frame renders no audio (the runtime opens its player
             // loop on the second tick), so the output rate is declared once
@@ -1289,6 +1290,36 @@ namespace Unitas.Bridge
                     {
                         DispatchTrigger(scriptB!, colliderA, phaseCode);
                     }
+                }
+            }
+        }
+
+
+        private void SyncNavigationAgentTransforms()
+        {
+            UnityEngine.AI.INavigationProvider? provider = UnityEngine.AI.NavMesh.Provider;
+            if (provider == null || _entityGameObjects.Count == 0)
+            {
+                return;
+            }
+
+            foreach (KeyValuePair<ulong, GameObject> entry in _entityGameObjects)
+            {
+                GameObject? owner = entry.Value;
+                if (owner == null || owner.IsDestroyed || owner.NativeEntityId == 0)
+                {
+                    continue;
+                }
+
+                if (owner.GetComponent<UnityEngine.AI.NavMeshAgent>() == null)
+                {
+                    continue;
+                }
+
+                if (provider.HasAgent(owner.NativeEntityId)
+                    && provider.TryGetPosition(owner.NativeEntityId, out Vector3 pos))
+                {
+                    owner.transform.SeedPositionFromNative(pos);
                 }
             }
         }

@@ -215,6 +215,9 @@ impl Runtime {
         if !scene.graph.contains(parent) {
             return Err(RuntimeError::EntityNotFound(parent));
         }
+        if scene.graph.parent(child) == Some(parent) {
+            return Ok(());
+        }
         scene
             .graph
             .attach(child, parent)
@@ -368,19 +371,33 @@ mod tests {
     use crate::runtime::Runtime;
 
     #[test]
-    fn set_parent_attaches_detaches_idempotent_and_rejects_unknown() -> Result<(), RuntimeError> {
+    fn set_parent_attaches_detaches_idempotent_and_rejects_unknown()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut runtime = Runtime::new()?;
         let parent = runtime.create_runtime_object("Parent")?;
-        let child = runtime.create_runtime_object("Child")?;
+        let first = runtime.create_runtime_object("First")?;
+        let second = runtime.create_runtime_object("Second")?;
+        let third = runtime.create_runtime_object("Third")?;
 
-        runtime.set_runtime_object_parent(child, parent)?;
-        assert_eq!(runtime.runtime_object_parent(child), parent.as_u64());
+        runtime.set_runtime_object_parent(first, parent)?;
+        runtime.set_runtime_object_parent(second, parent)?;
+        runtime.set_runtime_object_parent(third, parent)?;
+        assert_eq!(runtime.runtime_object_parent(second), parent.as_u64());
 
-        runtime.set_runtime_object_parent(child, parent)?;
-        assert_eq!(runtime.runtime_object_parent(child), parent.as_u64());
+        let graph = runtime.scene_graph().ok_or("missing graph")?;
+        assert_eq!(graph.children(parent), &[first, second, third][..]);
+        let version_before = graph
+            .world_version(second)
+            .ok_or("missing world version before same-parent set")?;
 
-        runtime.set_runtime_object_parent(child, EntityId::new(0))?;
-        assert_eq!(runtime.runtime_object_parent(child), 0);
+        runtime.set_runtime_object_parent(second, parent)?;
+        assert_eq!(runtime.runtime_object_parent(second), parent.as_u64());
+        let graph = runtime.scene_graph().ok_or("missing graph")?;
+        assert_eq!(graph.children(parent), &[first, second, third][..]);
+        assert_eq!(graph.world_version(second), Some(version_before));
+
+        runtime.set_runtime_object_parent(second, EntityId::new(0))?;
+        assert_eq!(runtime.runtime_object_parent(second), 0);
 
         let unknown = EntityId::new(999_999);
         assert!(runtime.set_runtime_object_parent(unknown, parent).is_err());

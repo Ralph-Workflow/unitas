@@ -214,6 +214,34 @@ namespace UnityEngine
             Matrix4x4 oldWorldMatrix = localToWorldMatrix;
             Quaternion oldWorldRotation = rotation;
 
+            GameObject? owner = gameObject;
+            bool syncRuntime =
+                owner != null && !owner.IsDestroyed && owner.NativeEntityId != 0;
+            IRuntimeObjectProvider? runtimeProvider =
+                syncRuntime ? RuntimeObjectProvider.Current : null;
+            if (runtimeProvider != null)
+            {
+                ulong parentId = 0;
+                if (newParent != null)
+                {
+                    GameObject? parentOwner = newParent.gameObject;
+                    if (parentOwner != null && !parentOwner.IsDestroyed)
+                    {
+                        parentId = parentOwner.NativeEntityId;
+                    }
+
+                    if (parentId == 0)
+                    {
+                        return;
+                    }
+                }
+
+                if (!runtimeProvider.SetRuntimeParent(owner!.NativeEntityId, parentId))
+                {
+                    return;
+                }
+            }
+
             if (_parent != null)
             {
                 _parent._children.Remove(this);
@@ -246,24 +274,9 @@ namespace UnityEngine
                 }
             }
 
-            GameObject? owner = gameObject;
-            if (owner != null && !owner.IsDestroyed && owner.NativeEntityId != 0)
+            if (runtimeProvider != null)
             {
-                IRuntimeObjectProvider? runtimeProvider = RuntimeObjectProvider.Current;
-                if (runtimeProvider != null)
-                {
-                    ulong parentId = 0;
-                    if (_parent != null)
-                    {
-                        GameObject? parentOwner = _parent.gameObject;
-                        if (parentOwner != null && !parentOwner.IsDestroyed)
-                        {
-                            parentId = parentOwner.NativeEntityId;
-                        }
-                    }
-
-                    runtimeProvider.SetRuntimeParent(owner.NativeEntityId, parentId);
-                }
+                PushRuntimeTransformToNative();
             }
 
             MarkChanged();

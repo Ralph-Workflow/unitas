@@ -600,6 +600,42 @@ fn runtime_object_set_parent_attaches_detaches_and_rejects_unknown() -> Result<(
 }
 
 #[test]
+fn runtime_object_set_parent_same_parent_preserves_sibling_order_and_world_version()
+-> Result<(), Box<dyn Error>> {
+    let mut runtime = Runtime::new()?;
+    let parent = runtime.create_runtime_object("Parent")?;
+    let first = runtime.create_runtime_object("First")?;
+    let second = runtime.create_runtime_object("Second")?;
+    let third = runtime.create_runtime_object("Third")?;
+
+    runtime.set_runtime_object_parent(first, parent)?;
+    runtime.set_runtime_object_parent(second, parent)?;
+    runtime.set_runtime_object_parent(third, parent)?;
+
+    let graph = runtime.scene_graph().ok_or("missing graph")?;
+    assert_eq!(graph.children(parent), &[first, second, third][..]);
+    let version_before = graph
+        .world_version(second)
+        .ok_or("missing world version before same-parent set")?;
+
+    runtime.set_runtime_object_parent(second, parent)?;
+    assert_eq!(runtime.runtime_object_parent(second), parent.as_u64());
+
+    let graph = runtime.scene_graph().ok_or("missing graph")?;
+    assert_eq!(
+        graph.children(parent),
+        &[first, second, third][..],
+        "same-parent set_parent must not reorder siblings"
+    );
+    assert_eq!(
+        graph.world_version(second),
+        Some(version_before),
+        "same-parent set_parent must not bump world version / dirty churn"
+    );
+    Ok(())
+}
+
+#[test]
 fn runtime_object_parent_abi_attaches_detaches_and_rejects_unknown() -> Result<(), Box<dyn Error>> {
     let handle = unitas_runtime_new();
     assert_ne!(handle, 0);
