@@ -10,8 +10,8 @@ use unitas_core::EntityId;
 use unitas_render::Rgba8;
 use unitas_render::glyphs::{
     FontLibrary, Rect, TextLayoutBox, TextStyle, layout_rich_text, layout_rich_text_in_box,
-    layout_text, parse_rich_spans, register_project_font, set_active_font_family, strip_rich_tags,
-    with_item_font_family,
+    layout_text, layout_text_in_box, parse_rich_spans, register_project_font,
+    set_active_font_family, strip_rich_tags, with_item_font_family,
 };
 use unitas_runtime::canvas::{
     CanvasRect, CanvasState, HorizontalWrapMode, InputFieldEndEditEvent,
@@ -1157,5 +1157,132 @@ fn rich_text_preferred_size_matches_the_boxed_draw_layout() {
         "rich preferred size must match boxed draw layout with wrapping and line spacing; measured={measured:?} expected={expected:?}"
     );
     assert!(expected[1] > font_size * 3.0, "the fixture must wrap");
+    set_active_font_family("");
+}
+
+#[test]
+fn rich_text_preferred_size_uses_the_stretched_anchor_width() {
+    const FAMILY: &str = "Arial";
+    assert!(load_regular_and_bold_faces(FAMILY));
+    set_active_font_family(FAMILY);
+
+    let canvas_id = EntityId::new(21);
+    let text_id = EntityId::new(22);
+    let markup =
+        "Wrap <b>MMMMMMMMMMMMMMMM wide bold measure probe</b> across the stretched anchor";
+    let font_size = 20.0;
+    let color = [1.0, 1.0, 1.0, 1.0];
+    let layout = TextLayoutConfig {
+        alignment: TextAnchor::UpperLeft,
+        horizontal_overflow: HorizontalWrapMode::Wrap,
+        vertical_overflow: VerticalWrapMode::Overflow,
+        line_spacing: 1.5,
+    };
+    let screen = [800.0, 600.0];
+    let anchor_width = 0.15;
+    let effective_width = screen[0] * anchor_width;
+
+    let mut canvas_transform =
+        rect_transform([0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0], [0.5, 0.5]);
+    canvas_transform.entity = canvas_id;
+    canvas_transform.parent = None;
+    let mut text_transform = rect_transform(
+        [0.0, 0.0],
+        [anchor_width, 0.0],
+        [0.0, 0.0],
+        [0.0, 0.0],
+        [0.0, 1.0],
+    );
+    text_transform.entity = text_id;
+    text_transform.parent = Some(canvas_id);
+    let binding = UiBinding {
+        canvases: vec![CanvasComponent {
+            entity: canvas_id,
+            render_mode: CanvasRenderMode::ScreenSpaceOverlay,
+            sorting_order: 0,
+            scaler: None,
+        }],
+        rect_transforms: vec![canvas_transform, text_transform],
+        elements: vec![UiElementComponent::Text(UiTextComponent {
+            entity: text_id,
+            text: markup.to_string(),
+            color,
+            font_size,
+            enabled: true,
+        })],
+        layout_groups: Vec::new(),
+        content_size_fitters: vec![UiContentSizeFitterComponent {
+            entity: text_id,
+            horizontal_fit: ContentSizeFitMode::PreferredSize,
+            vertical_fit: ContentSizeFitMode::PreferredSize,
+            enabled: true,
+        }],
+    };
+    let mut canvas = CanvasState::new(binding);
+    assert!(canvas.set_text_font(text_id, FAMILY));
+    assert!(canvas.set_text_rich(text_id, true));
+    let overrides = HashMap::from([(
+        text_id,
+        TextOverride {
+            text: markup.to_string(),
+            font_size,
+            color,
+            layout,
+        },
+    )]);
+
+    let measured = canvas
+        .element_rect_with(text_id, screen, &overrides)
+        .map_or([0.0, 0.0], |(rect, _)| [rect[2], rect[3]]);
+
+    let mut fonts = FontLibrary::new();
+    assert!(fonts.load_bundled_font());
+    fonts.resolve_family(FAMILY);
+    let style = TextStyle::new(font_size, font_size, color);
+    let layout_box = TextLayoutBox {
+        rect: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: effective_width,
+            height: 0.0,
+        },
+        horizontal_align: layout.alignment.horizontal(),
+        vertical_align: layout.alignment.vertical(),
+        wrap: true,
+        max_width: Some(effective_width),
+        line_spacing: layout.line_spacing,
+    };
+    let expected = with_item_font_family(&mut fonts, Some(FAMILY), |fonts| {
+        let shaped = layout_rich_text_in_box(fonts, &parse_rich_spans(markup), &layout_box, &style);
+        [shaped.width, shaped.height.max(font_size)]
+    });
+    let unwrapped = with_item_font_family(&mut fonts, Some(FAMILY), |fonts| {
+        let mut box_layout = layout_box;
+        box_layout.wrap = false;
+        box_layout.max_width = None;
+        let shaped = layout_rich_text_in_box(fonts, &parse_rich_spans(markup), &box_layout, &style);
+        [shaped.width, shaped.height.max(font_size)]
+    });
+    let stripped = with_item_font_family(&mut fonts, Some(FAMILY), |fonts| {
+        let shaped = layout_text_in_box(fonts, &strip_rich_tags(markup), &layout_box, &style);
+        [shaped.width, shaped.height.max(font_size)]
+    });
+
+    assert!(
+        (measured[0] - expected[0]).abs() < 0.5 && (measured[1] - expected[1]).abs() < 0.5,
+        "a stretched anchor must measure the rich text in the anchor width; measured={measured:?} expected={expected:?}"
+    );
+    assert!(
+        expected[1] > unwrapped[1] + 0.5,
+        "the fixture must wrap at the anchor width; wrapped={expected:?} unwrapped={unwrapped:?}"
+    );
+    assert!(
+        (expected[0] - stripped[0]).abs() > 0.5 || (expected[1] - stripped[1]).abs() > 0.5,
+        "the fixture must diverge rich vs stripped under the stretch; expected={expected:?} stripped={stripped:?}"
+    );
+    assert!(
+        (measured[0] - stripped[0]).abs() > 0.5 || (measured[1] - stripped[1]).abs() > 0.5,
+        "the stretched preferred size must reflect the rich layout, not the stripped plain text; measured={measured:?} stripped={stripped:?}"
+    );
     set_active_font_family("");
 }

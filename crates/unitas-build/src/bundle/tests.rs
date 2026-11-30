@@ -476,3 +476,46 @@ fn stable_payload_set_rejects_content_change_across_pause() -> Result<(), Box<dy
     fs::remove_dir_all(&dir)?;
     Ok(())
 }
+
+#[test]
+fn an_abandoned_script_compile_lock_does_not_block_the_next_acquirer(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("abandoned_lock")?;
+    // A compile that was killed leaves the lock file behind without a
+    // published cache entry. The next staging must take the lock at once
+    // instead of waiting out the stale timeout.
+    fs::write(dir.join(SCRIPT_COMPILE_LOCK_FILENAME), b"999999")?;
+    let started = Instant::now();
+    let lock = ScriptCompileLock::acquire(&dir)?;
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "an abandoned lock file must not block the next acquirer"
+    );
+    drop(lock);
+    fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+#[test]
+fn a_held_script_compile_lock_keeps_a_second_acquirer_out() -> Result<(), Box<dyn std::error::Error>>
+{
+    let dir = temp_dir("held_lock")?;
+    let held = ScriptCompileLock::acquire(&dir)?;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let waiter_dir = dir.clone();
+    let waiter = std::thread::spawn(move || {
+        let _ = sender.send(ScriptCompileLock::acquire(&waiter_dir).is_ok());
+    });
+    assert!(
+        receiver.recv_timeout(Duration::from_millis(500)).is_err(),
+        "a second acquirer must not take a lock that is already held"
+    );
+    drop(held);
+    assert!(
+        receiver.recv_timeout(Duration::from_secs(10)).is_ok(),
+        "the second acquirer must take the lock once the owner releases it"
+    );
+    waiter.join().map_err(|_| "the waiter thread panicked")?;
+    fs::remove_dir_all(&dir)?;
+    Ok(())
+}

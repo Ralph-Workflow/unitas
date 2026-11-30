@@ -1140,16 +1140,13 @@ impl CanvasState {
         ])
     }
 
-    /// Resolves the scrollable range per axis for a scroll rect.
     fn scroll_rect_ranges(
         &self,
         scroll: &UiScrollRectComponent,
         screen_size: [f32; 2],
     ) -> Option<[f32; 2]> {
         let resolved = self.resolve_all_element_rects(screen_size, &HashMap::new());
-        let pref_sizes = self.compute_preferred_sizes(&HashMap::new());
-        // shortcut: ranges ignore live text overrides; layout-group content is
-        // measured from rects, which is what ScrollRect content uses in practice.
+        let pref_sizes = self.compute_preferred_sizes_for_screen(&HashMap::new(), screen_size);
         self.scroll_geometry(scroll, &resolved, &pref_sizes)
     }
 
@@ -2229,7 +2226,6 @@ impl CanvasState {
         if screen_size[0] <= 0.0 || screen_size[1] <= 0.0 {
             return results;
         }
-        let pref_sizes = self.compute_preferred_sizes(texts);
         for canvas in &self.binding.canvases {
             if canvas.render_mode != CanvasRenderMode::ScreenSpaceOverlay {
                 continue;
@@ -2239,6 +2235,7 @@ impl CanvasState {
                 continue;
             }
             let canvas_size = [screen_size[0] / scale, screen_size[1] / scale];
+            let pref_sizes = self.compute_preferred_sizes(texts, canvas_size);
             let root_rect = CanvasRect {
                 min: [0.0, 0.0],
                 size: canvas_size,
@@ -2313,17 +2310,39 @@ impl CanvasState {
         }
     }
 
+    fn compute_preferred_sizes_for_screen(
+        &self,
+        texts: &HashMap<EntityId, TextOverride>,
+        screen_size: [f32; 2],
+    ) -> HashMap<EntityId, [f32; 2]> {
+        for canvas in &self.binding.canvases {
+            if canvas.render_mode != CanvasRenderMode::ScreenSpaceOverlay {
+                continue;
+            }
+            let scale = self.active_scaler_scale(canvas, screen_size);
+            if scale <= 0.0 {
+                continue;
+            }
+            return self.compute_preferred_sizes(
+                texts,
+                [screen_size[0] / scale, screen_size[1] / scale],
+            );
+        }
+        self.compute_preferred_sizes(texts, screen_size)
+    }
+
     fn compute_preferred_sizes(
         &self,
         texts: &HashMap<EntityId, TextOverride>,
+        canvas_size: [f32; 2],
     ) -> HashMap<EntityId, [f32; 2]> {
         let mut sizes = HashMap::new();
         for canvas in &self.binding.canvases {
-            self.compute_node_preferred_size(canvas.entity, texts, &mut sizes, 0);
+            self.compute_node_preferred_size(canvas.entity, texts, canvas_size, &mut sizes, 0);
         }
         for rect in &self.binding.rect_transforms {
             if !sizes.contains_key(&rect.entity) {
-                self.compute_node_preferred_size(rect.entity, texts, &mut sizes, 0);
+                self.compute_node_preferred_size(rect.entity, texts, canvas_size, &mut sizes, 0);
             }
         }
         sizes
@@ -2333,6 +2352,7 @@ impl CanvasState {
         &self,
         entity: EntityId,
         texts: &HashMap<EntityId, TextOverride>,
+        canvas_size: [f32; 2],
         sizes: &mut HashMap<EntityId, [f32; 2]>,
         depth: usize,
     ) -> [f32; 2] {
@@ -2345,11 +2365,17 @@ impl CanvasState {
         let children = self.active_children_of(entity);
         let mut child_prefs = Vec::with_capacity(children.len());
         for &child in &children {
-            child_prefs.push(self.compute_node_preferred_size(child, texts, sizes, depth + 1));
+            child_prefs.push(self.compute_node_preferred_size(
+                child,
+                texts,
+                canvas_size,
+                sizes,
+                depth + 1,
+            ));
         }
         let size = if let Some(group) = self.active_layout_group(entity) {
             layout_group_preferred_size(&group, &child_prefs)
-        } else if let Some(text_pref) = self.text_preferred_size(entity, texts) {
+        } else if let Some(text_pref) = self.text_preferred_size(entity, texts, canvas_size) {
             text_pref
         } else {
             self.rects.get(&entity).map_or([0.0, 0.0], |r| {
@@ -2360,10 +2386,34 @@ impl CanvasState {
         size
     }
 
+    fn raw_rect_size(&self, entity: EntityId, root_size: [f32; 2], depth: usize) -> [f32; 2] {
+        if depth >= MAX_HIERARCHY_DEPTH {
+            return [0.0, 0.0];
+        }
+        let Some(transform) = self.rects.get(&entity) else {
+            return [0.0, 0.0];
+        };
+        let parent_size = match transform.parent {
+            Some(parent) if self.rects.contains_key(&parent) => {
+                self.raw_rect_size(parent, root_size, depth + 1)
+            }
+            _ => root_size,
+        };
+        [
+            ((transform.anchor_max[0] - transform.anchor_min[0]) * parent_size[0]
+                + transform.size_delta[0])
+                .max(0.0),
+            ((transform.anchor_max[1] - transform.anchor_min[1]) * parent_size[1]
+                + transform.size_delta[1])
+                .max(0.0),
+        ]
+    }
+
     fn text_preferred_size(
         &self,
         entity: EntityId,
         texts: &HashMap<EntityId, TextOverride>,
+        canvas_size: [f32; 2],
     ) -> Option<[f32; 2]> {
         for element in &self.binding.elements {
             let UiElementComponent::Text(text) = element else {
@@ -2379,10 +2429,7 @@ impl CanvasState {
             let color = state.map_or(text.color, |s| s.color);
             let family = self.text_fonts.get(&entity).map(String::as_str);
             let layout = state.map_or_else(TextLayoutConfig::default, |state| state.layout);
-            let box_size = self
-                .rects
-                .get(&entity)
-                .map_or([0.0, 0.0], |rect| rect.size_delta);
+            let box_size = self.raw_rect_size(entity, canvas_size, 0);
             return Some(measure_text_preferred(
                 content, font_size, color, family, rich_text, layout, box_size,
             ));

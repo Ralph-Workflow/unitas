@@ -203,6 +203,23 @@ fn mixing_into_a_caller_buffer_matches_the_allocating_mix() {
 }
 
 #[test]
+fn the_reused_scratch_mix_matches_the_reference_mix_sample_for_sample() {
+    let (mut reference, _) = world_with_sfx_lowpass_tone();
+    let (mut writing, _) = world_with_sfx_lowpass_tone();
+
+    let mut buffer = vec![0.0f32; 16];
+    writing.mix_into(&mut buffer);
+    assert_eq!(buffer, reference.mix(8));
+
+    writing.mix_into(&mut buffer);
+    assert_eq!(buffer, reference.mix(8));
+
+    let mut short = vec![9.0f32; 8];
+    writing.mix_into(&mut short);
+    assert_eq!(short, reference.mix(4));
+}
+
+#[test]
 fn transport_mix_reuses_its_output_buffer() {
     let (mut world, _) = world_with_sfx_lowpass_tone();
     world.mix_transport(8);
@@ -215,43 +232,60 @@ fn transport_mix_reuses_its_output_buffer() {
 }
 
 #[test]
-fn lowpass_bus_mix_into_reuses_scratch_across_equal_blocks() {
+fn the_first_lowpass_mix_allocates_bus_scratch() {
     let (mut world, _) = world_with_sfx_lowpass_tone();
     let mut buffer = vec![0.0f32; 16];
     world.mix_into(&mut buffer);
-    let groups = world.lowpass_group_scratch_address();
-    let buses = world.lowpass_bus_scratch_addresses();
-    assert_ne!(groups, 0, "filtered mix must retain group scratch");
     assert!(
-        !buses.is_empty() && buses.iter().all(|address| *address != 0),
-        "filtered mix must retain bus scratch"
-    );
-    world.mix_into(&mut buffer);
-    assert_eq!(world.lowpass_group_scratch_address(), groups);
-    assert_eq!(
-        world.lowpass_bus_scratch_addresses(),
-        buses,
-        "equal-sized filtered mixes must reuse the same bus scratch buffers"
+        world.bus_scratch_allocations() > 0,
+        "the first filtered mix must allocate bus scratch"
     );
 }
 
 #[test]
-fn lowpass_bus_mix_into_clears_a_shorter_reused_block() {
+fn a_warmed_equal_lowpass_mix_into_allocates_no_bus_scratch() {
+    let (mut world, _) = world_with_sfx_lowpass_tone();
+    let mut buffer = vec![0.0f32; 16];
+    world.mix_into(&mut buffer);
+    assert!(
+        !world.lowpass_bus_scratch_addresses().is_empty(),
+        "the warmed mix must run the lowpass bus path"
+    );
+    assert!(
+        buffer.iter().any(|sample| *sample != 0.0),
+        "the warmed mix must emit audio"
+    );
+    let allocations = world.bus_scratch_allocations();
+    world.mix_into(&mut buffer);
+    assert_eq!(
+        world.bus_scratch_allocations(),
+        allocations,
+        "a warmed equal lowpass mix_into must not allocate bus scratch"
+    );
+}
+
+#[test]
+fn a_warmed_short_lowpass_mix_into_allocates_no_bus_scratch() {
     let (mut continuous, _) = world_with_sfx_lowpass_tone();
     let expected = continuous.mix(12);
 
-    let (mut split, _) = world_with_sfx_lowpass_tone();
+    let (mut world, _) = world_with_sfx_lowpass_tone();
     let mut long = vec![0.0f32; 16];
-    split.mix_into(&mut long);
-    let groups = split.lowpass_group_scratch_address();
-    let buses = split.lowpass_bus_scratch_addresses();
+    world.mix_into(&mut long);
+    assert!(
+        !world.lowpass_bus_scratch_addresses().is_empty(),
+        "the warmed mix must run the lowpass bus path"
+    );
 
     let mut short = vec![9.0f32; 8];
-    split.mix_into(&mut short);
-
+    let allocations = world.bus_scratch_allocations();
+    world.mix_into(&mut short);
     assert_eq!(short, expected[16..]);
-    assert_eq!(split.lowpass_group_scratch_address(), groups);
-    assert_eq!(split.lowpass_bus_scratch_addresses(), buses);
+    assert_eq!(
+        world.bus_scratch_allocations(),
+        allocations,
+        "a warmed short lowpass mix_into must not allocate bus scratch"
+    );
 }
 
 fn tone_energy(samples: &[f32], sample_rate: u32, frequency_hz: f32) -> f32 {

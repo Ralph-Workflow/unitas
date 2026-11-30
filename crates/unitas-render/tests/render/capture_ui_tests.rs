@@ -729,3 +729,94 @@ mod per_item_font_family {
         Ok(())
     }
 }
+
+mod rich_text_capture_surface_parity {
+    use super::*;
+
+    const MARKUP: &str = "ab <b>cd</b> <color=#00FF00>ef</color>";
+    const ITEM_COLOR: [f32; 4] = [1.0, 0.95, 0.2, 1.0];
+    const TEXT_RECT: [f32; 4] = [4.0, 8.0, 88.0, 40.0];
+
+    fn rich_item() -> TextOverlayItem {
+        TextOverlayItem {
+            text: MARKUP.to_string(),
+            x: TEXT_RECT[0],
+            y: TEXT_RECT[1],
+            size_px: 18.0,
+            color: ITEM_COLOR,
+            rect: TEXT_RECT,
+            horizontal_align: HorizontalAlign::Left,
+            vertical_align: unitas_render::glyphs::VerticalAlign::Top,
+            wrap: false,
+            max_width: None,
+            line_spacing: 1.0,
+            clip_rect: None,
+            rich_text: true,
+            font_family: None,
+        }
+    }
+
+    fn ink_bounds(
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+        predicate: impl Fn([u8; 3]) -> bool,
+    ) -> Option<(u32, u32, u32, u32)> {
+        let mut bounds: Option<(u32, u32, u32, u32)> = None;
+        for y in 0..height {
+            for x in 0..width {
+                let idx = ((y * width + x) * 4) as usize;
+                let rgb = [pixels[idx], pixels[idx + 1], pixels[idx + 2]];
+                if !predicate(rgb) {
+                    continue;
+                }
+                bounds = Some(match bounds {
+                    Some((min_x, min_y, max_x, max_y)) => {
+                        (min_x.min(x), min_y.min(y), max_x.max(x), max_y.max(y))
+                    }
+                    None => (x, y, x, y),
+                });
+            }
+        }
+        bounds
+    }
+
+    #[test]
+    fn capture_and_surface_agree_on_bold_color_rich_text_ink_extents(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let Ok(renderer) = shared_renderer() else {
+            return Ok(());
+        };
+        let mesh = cube(1.0);
+        let camera = Camera::perspective(60.0, 1.0, 0.1, 100.0);
+        let light = light();
+        let (instances, scene) = scene(&mesh, &camera, &light);
+        let texts = [rich_item()];
+        let (frame, surface_pixels) = capture_ui_pixels(&renderer, &instances, scene, &[], &texts)?;
+        let capture_pixels = &frame.image.pixels;
+        let green = |rgb: [u8; 3]| rgb[1] > 180 && rgb[0] < 80 && rgb[2] < 80;
+        let yellow = |rgb: [u8; 3]| rgb[0] > 200 && rgb[1] > 150 && rgb[2] < 120;
+        let any_ink = |rgb: [u8; 3]| green(rgb) || yellow(rgb);
+        let surface_all = ink_bounds(SIZE.0, SIZE.1, &surface_pixels, any_ink);
+        let capture_all = ink_bounds(frame.image.width, frame.image.height, capture_pixels, any_ink);
+        let surface_green = ink_bounds(SIZE.0, SIZE.1, &surface_pixels, green);
+        let capture_green = ink_bounds(frame.image.width, frame.image.height, capture_pixels, green);
+        assert!(
+            surface_all.is_some() && capture_all.is_some(),
+            "bold+color rich text must leave ink on both paths; surface={surface_all:?} capture={capture_all:?}"
+        );
+        assert_eq!(
+            surface_all, capture_all,
+            "capture and surface must agree on bold+color glyph extents"
+        );
+        assert!(
+            surface_green.is_some() && capture_green.is_some(),
+            "both paths must keep the green span ink; surface={surface_green:?} capture={capture_green:?}"
+        );
+        assert_eq!(
+            surface_green, capture_green,
+            "capture and surface must agree on the colored span extents"
+        );
+        Ok(())
+    }
+}

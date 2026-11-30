@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -45,7 +46,6 @@ pub use crate::sha256::content_hash_hex;
 const SCRIPT_COMPILE_LOCK_FILENAME: &str = ".compile.lock";
 const SCRIPT_COMPILE_LOCK_POLL: Duration = Duration::from_millis(20);
 const SCRIPT_COMPILE_LOCK_DEADLINE: Duration = Duration::from_secs(180);
-const SCRIPT_COMPILE_LOCK_STALE_AFTER: Duration = Duration::from_secs(180);
 const PAYLOAD_SNAPSHOT_ATTEMPTS: usize = 30;
 const PAYLOAD_SNAPSHOT_PAUSE: Duration = Duration::from_millis(100);
 
@@ -1332,8 +1332,13 @@ fn compile_project_scripts(
 /// Holds the script compile of a cache entry. The first process takes the
 /// lock and compiles; the concurrent ones wait for it and take the published
 /// assemblies instead of compiling the same scripts again.
+///
+/// The lock is an operating system advisory lock on the lock file, so a
+/// process that dies mid-compile releases it at once. A sentinel file left
+/// behind by a killed compile used to block every later waiter for the whole
+/// stale timeout, which is longer than the test gate's runner budget.
 struct ScriptCompileLock {
-    path: Option<PathBuf>,
+    file: Option<fs::File>,
 }
 
 impl ScriptCompileLock {
@@ -1342,28 +1347,29 @@ impl ScriptCompileLock {
         let lock_path = cache_dir.join(SCRIPT_COMPILE_LOCK_FILENAME);
         let deadline = Instant::now() + SCRIPT_COMPILE_LOCK_DEADLINE;
         loop {
-            match fs::OpenOptions::new()
+            let mut file = fs::OpenOptions::new()
+                .read(true)
                 .write(true)
-                .create_new(true)
+                .create(true)
+                .truncate(true)
                 .open(&lock_path)
-            {
-                Ok(_) => {
-                    return Ok(Self {
-                        path: Some(lock_path),
-                    })
+                .map_err(|error| error.to_string())?;
+            match file.try_lock() {
+                Ok(()) => {
+                    // The owner pid is written for diagnosis only; the
+                    // advisory lock, not the file contents, grants the lock.
+                    let _ = file.set_len(0);
+                    let _ = write!(file, "{}", std::process::id());
+                    return Ok(Self { file: Some(file) });
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(error.to_string()),
+                Err(std::fs::TryLockError::WouldBlock) => {}
+                Err(std::fs::TryLockError::Error(error)) => return Err(error.to_string()),
             }
             if cache_dir.join(".complete").is_file() {
-                return Ok(Self { path: None });
-            }
-            if script_compile_lock_is_stale(&lock_path) {
-                let _ = fs::remove_file(&lock_path);
-                continue;
+                return Ok(Self { file: None });
             }
             if Instant::now() >= deadline {
-                return Ok(Self { path: None });
+                return Ok(Self { file: None });
             }
             std::thread::sleep(SCRIPT_COMPILE_LOCK_POLL);
         }
@@ -1372,23 +1378,13 @@ impl ScriptCompileLock {
 
 impl Drop for ScriptCompileLock {
     fn drop(&mut self) {
-        if let Some(path) = self.path.take() {
-            let _ = fs::remove_file(path);
+        if let Some(file) = self.file.take() {
+            // The lock file itself is left in place: removing it while other
+            // waiters hold it open would let a second owner lock a new file
+            // with the same name and compile the same scripts twice.
+            let _ = file.unlock();
         }
     }
-}
-
-fn script_compile_lock_is_stale(lock_path: &Path) -> bool {
-    let Ok(metadata) = fs::metadata(lock_path) else {
-        return false;
-    };
-    let Ok(modified) = metadata.modified() else {
-        return false;
-    };
-    let Ok(elapsed) = modified.elapsed() else {
-        return false;
-    };
-    elapsed > SCRIPT_COMPILE_LOCK_STALE_AFTER
 }
 
 fn script_cache_dir(workspace_root: &Path, project_root: &Path, script_debugging: bool) -> PathBuf {

@@ -558,6 +558,7 @@ pub struct AudioWorld {
     lowpass_group_scratch: Vec<usize>,
     lowpass_bus_scratch: Vec<Vec<f32>>,
     transport_scratch: Vec<f32>,
+    bus_scratch_allocations: u64,
 }
 
 impl Default for AudioWorld {
@@ -598,6 +599,7 @@ impl AudioWorld {
             lowpass_group_scratch: Vec::new(),
             lowpass_bus_scratch: Vec::new(),
             transport_scratch: Vec::new(),
+            bus_scratch_allocations: 0,
         }
     }
 
@@ -614,6 +616,13 @@ impl AudioWorld {
 
     pub fn transport_scratch_address(&self) -> usize {
         self.transport_scratch.as_ptr() as usize
+    }
+
+    /// Number of bus scratch allocations this world has made since it was
+    /// created. A warmed `mix_into` must not raise the count: the bus
+    /// scratch buffers are reused across blocks instead of reallocated.
+    pub fn bus_scratch_allocations(&self) -> u64 {
+        self.bus_scratch_allocations
     }
 
     pub fn register_clip(&mut self, clip: AudioClip) -> AudioClipId {
@@ -1579,9 +1588,13 @@ impl AudioWorld {
             let needed = n_frames * OUTPUT_CHANNELS;
             while buses.len() < filtered.len() {
                 buses.push(Vec::new());
+                self.bus_scratch_allocations += 1;
             }
             for bus in buses.iter_mut().take(filtered.len()) {
                 bus.clear();
+                if bus.capacity() < needed {
+                    self.bus_scratch_allocations += 1;
+                }
                 bus.resize(needed, 0.0);
             }
             for index in 0..self.source_order.len() {

@@ -558,9 +558,7 @@ impl Renderer {
         }
     }
 
-    /// Batches the overlay text for the surface pass; public so the rich-text
-    /// regression guard can assert the layout choice without a GPU device.
-    pub fn build_text_batches(
+    fn build_text_batches(
         fonts: &mut FontLibrary,
         cache: &mut SwashCache,
         atlas: &mut GlyphAtlas,
@@ -809,5 +807,197 @@ pub(super) fn resolve_ui_clip_rect(width: u32, height: u32, clip_rect: Option<[f
         y: y0,
         width: x1 - x0,
         height: y1 - y0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::glyphs::{HorizontalAlign, VerticalAlign};
+
+    const MARKUP: &str = "ab <b>cd</b> <color=#00FF00>ef</color>";
+    const ITEM_COLOR: [f32; 4] = [1.0, 0.95, 0.2, 1.0];
+    const TEXT_RECT: [f32; 4] = [4.0, 8.0, 88.0, 40.0];
+    const SIZE: (u32, u32) = (96, 96);
+    const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
+
+    fn rich_item(rich_text: bool) -> TextOverlayItem {
+        TextOverlayItem {
+            text: MARKUP.to_string(),
+            x: TEXT_RECT[0],
+            y: TEXT_RECT[1],
+            size_px: 18.0,
+            color: ITEM_COLOR,
+            rect: TEXT_RECT,
+            horizontal_align: HorizontalAlign::Left,
+            vertical_align: VerticalAlign::Top,
+            wrap: false,
+            max_width: None,
+            line_spacing: 1.0,
+            clip_rect: None,
+            rich_text,
+            font_family: None,
+        }
+    }
+
+    fn font_library() -> FontLibrary {
+        let mut fonts = FontLibrary::new();
+        assert!(fonts.load_bundled_font());
+        fonts
+    }
+
+    fn capture_path_quads(
+        fonts: &mut FontLibrary,
+        cache: &mut SwashCache,
+        atlas: &mut GlyphAtlas,
+        item: &TextOverlayItem,
+    ) -> Vec<TexturedQuad> {
+        fonts.sync_active_family();
+        let style = TextStyle::new(item.size_px, item.size_px, item.color);
+        let layout_box = TextLayoutBox {
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: item.rect[2],
+                height: item.rect[3],
+            },
+            horizontal_align: item.horizontal_align,
+            vertical_align: item.vertical_align,
+            wrap: item.wrap,
+            max_width: item.max_width,
+            line_spacing: item.line_spacing,
+        };
+        let layout = if item.rich_text {
+            let spans = parse_rich_spans(&item.text);
+            with_item_font_family(fonts, item.font_family.as_deref(), |fonts| {
+                layout_rich_text_in_box(fonts, &spans, &layout_box, &style)
+            })
+        } else {
+            with_item_font_family(fonts, item.font_family.as_deref(), |fonts| {
+                layout_text_in_box(fonts, &item.text, &layout_box, &style)
+            })
+        };
+        let mut quads = shape_glyph_quads(fonts, cache, atlas, &layout);
+        for quad in &mut quads {
+            quad.x += item.x;
+            quad.y += item.y;
+        }
+        quads
+    }
+
+    fn surface_path_quads(
+        fonts: &mut FontLibrary,
+        cache: &mut SwashCache,
+        atlas: &mut GlyphAtlas,
+        item: &TextOverlayItem,
+    ) -> Vec<TexturedQuad> {
+        Renderer::build_text_batches(
+            fonts,
+            cache,
+            atlas,
+            SIZE,
+            1.0,
+            std::slice::from_ref(item),
+        )
+        .into_iter()
+        .flat_map(|(_, quads)| quads)
+        .collect()
+    }
+
+    fn extents(quads: &[TexturedQuad]) -> (f32, f32, f32, f32) {
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for quad in quads {
+            min_x = min_x.min(quad.x);
+            min_y = min_y.min(quad.y);
+            max_x = max_x.max(quad.x + quad.width);
+            max_y = max_y.max(quad.y + quad.height);
+        }
+        (min_x, min_y, max_x, max_y)
+    }
+
+    #[test]
+    fn surface_rich_text_batches_use_the_rich_layout_path() {
+        let mut fonts = font_library();
+        let mut cache = SwashCache::new();
+        let mut atlas = GlyphAtlas::new(256, 256);
+        let item = rich_item(true);
+        let rich = surface_path_quads(&mut fonts, &mut cache, &mut atlas, &item);
+        let plain = surface_path_quads(
+            &mut fonts,
+            &mut cache,
+            &mut atlas,
+            &rich_item(false),
+        );
+        assert!(!rich.is_empty() && !plain.is_empty());
+        assert!(
+            rich.iter().any(|quad| quad.color == GREEN),
+            "surface rich_text batches must keep the green span color; colors={:?}",
+            rich.iter().map(|quad| quad.color).collect::<Vec<_>>()
+        );
+        assert!(
+            !plain.iter().any(|quad| quad.color == GREEN),
+            "plain markup must not invent green span color"
+        );
+        let right_edge = |quads: &[TexturedQuad]| {
+            quads
+                .iter()
+                .map(|quad| quad.x + quad.width)
+                .fold(0.0, f32::max)
+        };
+        assert!(
+            right_edge(&rich) < right_edge(&plain),
+            "surface rich_text batches must omit markup glyph extents; rich={} plain={}",
+            right_edge(&rich),
+            right_edge(&plain)
+        );
+    }
+
+    #[test]
+    fn capture_and_surface_rich_text_paths_agree_on_glyph_extents() {
+        let mut fonts = font_library();
+        let mut cache = SwashCache::new();
+        let mut atlas = GlyphAtlas::new(256, 256);
+        let item = rich_item(true);
+        let capture = capture_path_quads(&mut fonts, &mut cache, &mut atlas, &item);
+        let surface = surface_path_quads(&mut fonts, &mut cache, &mut atlas, &item);
+        assert!(
+            !capture.is_empty(),
+            "the bold+color fixture must shape glyphs in both paths"
+        );
+        assert_eq!(
+            capture.len(),
+            surface.len(),
+            "the capture and surface paths must shape the same glyph count"
+        );
+        for (index, (capture_quad, surface_quad)) in capture.iter().zip(&surface).enumerate() {
+            assert!(
+                (capture_quad.x - surface_quad.x).abs() < 1e-3
+                    && (capture_quad.y - surface_quad.y).abs() < 1e-3
+                    && (capture_quad.width - surface_quad.width).abs() < 1e-3
+                    && (capture_quad.height - surface_quad.height).abs() < 1e-3,
+                "glyph {index} extents disagree; capture={capture_quad:?} surface={surface_quad:?}"
+            );
+        }
+        let capture_extents = extents(&capture);
+        let surface_extents = extents(&surface);
+        let edges = [
+            (capture_extents.0, surface_extents.0),
+            (capture_extents.1, surface_extents.1),
+            (capture_extents.2, surface_extents.2),
+            (capture_extents.3, surface_extents.3),
+        ];
+        for (index, (capture_edge, surface_edge)) in edges.into_iter().enumerate() {
+            assert!(
+                (capture_edge - surface_edge).abs() < 1e-3,
+                "ink edge {index} disagrees; capture={capture_extents:?} surface={surface_extents:?}"
+            );
+        }
+        assert!(
+            surface.iter().any(|quad| quad.color == GREEN),
+            "the surface path must keep the colored span of the bold+color fixture"
+        );
     }
 }

@@ -217,6 +217,15 @@ pub extern "C" fn unitas_runtime_audio_set_device_sample_rate(
 }
 }
 ffi_export! {
+pub extern "C" fn unitas_runtime_audio_get_device_sample_rate(handle: u64) -> u32 {
+    with_runtime_state(handle, |state| {
+        state.clear_error();
+        state.runtime.audio().transport_sample_rate()
+    })
+    .unwrap_or(0)
+}
+}
+ffi_export! {
 pub extern "C" fn unitas_runtime_audio_pause(handle: u64, entity: u64) -> i32 {
     if entity == 0 {
         return -2;
@@ -1596,6 +1605,17 @@ mod tests {
         );
         assert_eq!(unitas_runtime_destroy(handle), 0);
         Ok(())
+    }
+    #[test]
+    fn the_device_sample_rate_getter_reports_the_live_transport_rate() {
+        let handle = unitas_runtime_new();
+        assert_ne!(handle, 0);
+        assert_ne!(unitas_runtime_audio_get_device_sample_rate(handle), 0);
+        assert_eq!(unitas_runtime_audio_set_device_sample_rate(handle, 48000), 0);
+        assert_eq!(unitas_runtime_audio_get_device_sample_rate(handle), 48000);
+        assert_eq!(unitas_runtime_audio_set_device_sample_rate(handle, 44100), 0);
+        assert_eq!(unitas_runtime_audio_get_device_sample_rate(handle), 44100);
+        assert_eq!(unitas_runtime_destroy(handle), 0);
     }
     fn runtime_error(code: i32) -> Box<dyn std::error::Error> {
         Box::new(std::io::Error::other(format!("runtime state error {code}")))

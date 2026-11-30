@@ -47,7 +47,7 @@ namespace Unitas.Bridge
             ulong startSample = 0UL;
             if (!double.IsNaN(dspTime) && !double.IsInfinity(dspTime) && dspTime > 0.0)
             {
-                startSample = (ulong)Math.Round(dspTime * AudioOutputSampleRate);
+                startSample = (ulong)Math.Round(dspTime * GetTransportSampleRate());
             }
             RuntimeInterop.unitas_runtime_audio_play_scheduled(_runtimeHandle, entityId, 0U, startSample);
         }
@@ -834,6 +834,17 @@ namespace Unitas.Bridge
         // (output rate / clip rate) times too fast and finishes immediately.
         private const uint AudioOutputSampleRate = 44100;
 
+        private uint GetTransportSampleRate()
+        {
+            if (_isDisposed || _runtimeHandle == 0)
+            {
+                return AudioOutputSampleRate;
+            }
+
+            uint rate = RuntimeInterop.unitas_runtime_audio_get_device_sample_rate(_runtimeHandle);
+            return rate == 0U ? AudioOutputSampleRate : rate;
+        }
+
         private bool _audioOutputSampleRateDeclared;
 
         private void DeclareAudioOutputSampleRate()
@@ -844,6 +855,11 @@ namespace Unitas.Bridge
             }
 
             _audioOutputSampleRateDeclared = true;
+            uint transportRate = RuntimeInterop.unitas_runtime_audio_get_device_sample_rate(_runtimeHandle);
+            if (transportRate != 0U && transportRate != AudioOutputSampleRate)
+            {
+                return;
+            }
             RuntimeInterop.unitas_runtime_audio_set_device_sample_rate(_runtimeHandle, AudioOutputSampleRate);
         }
 
@@ -1133,6 +1149,8 @@ namespace Unitas.Bridge
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int unitas_runtime_audio_set_device_sample_rate(ulong handle, uint sampleRate);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern uint unitas_runtime_audio_get_device_sample_rate(ulong handle);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int unitas_runtime_audio_mixer_load(ulong handle, ulong pathPtr, ulong pathLen);

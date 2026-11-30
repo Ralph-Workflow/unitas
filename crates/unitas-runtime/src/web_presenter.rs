@@ -15,6 +15,21 @@ pub const WEB_AUDIO_UNSUPPORTED: i32 = -6;
 pub const WEB_AUDIO_FAILED: i32 = -7;
 pub const WEB_AUDIO_NO_RUNTIME: i32 = -8;
 
+/// Mixes one produced frame into the browser producer's reused output buffer.
+///
+/// The browser producer keeps one output buffer across frames and mixes every
+/// produced frame into it, so a steady frame budget performs no allocator
+/// event per produced frame.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn mix_web_frame_into_reused_buffer(
+    buffer: &mut Vec<f32>,
+    sample_count: usize,
+    runtime: &mut Runtime,
+) {
+    buffer.resize(sample_count, 0.0);
+    runtime.audio_mut().mix_into(buffer);
+}
+
 pub const CANVAS_ID_CAPACITY: usize = 64;
 
 /// The frames the web mixer renders for one frame before the ring drops them.
@@ -198,8 +213,7 @@ fn mix_and_push_audio_output(runtime: &mut Runtime, delta_seconds: f64) -> i32 {
         let frames =
             ((delta * f64::from(output.sample_rate())).round() as usize).clamp(1, MAX_AUDIO_FRAMES);
         let sample_count = frames * unitas_audio::OUTPUT_CHANNELS;
-        state.mixed_samples.resize(sample_count, 0.0);
-        runtime.audio_mut().mix_into(&mut state.mixed_samples);
+        mix_web_frame_into_reused_buffer(&mut state.mixed_samples, sample_count, runtime);
         if let Some(output) = state.audio.as_ref() {
             output.push_mixed(&state.mixed_samples);
         }
@@ -330,7 +344,6 @@ pub fn web_frame_audio(runtime_handle: u64, delta_seconds: f64) -> i32 {
             return WEB_AUDIO_FAILED;
         };
         let sample_count = frames * unitas_audio::OUTPUT_CHANNELS;
-        state.mixed_samples.resize(sample_count, 0.0);
         // This producer owns the frame budget: release the UpdateAudio
         // deferral, mix once at the browser rate, and re-defer for the next
         // frame's runtime tick.
@@ -341,7 +354,7 @@ pub fn web_frame_audio(runtime_handle: u64, delta_seconds: f64) -> i32 {
                 .audio_mut()
                 .set_device_sample_rate(rate);
             runtime_state.runtime.audio_mut().set_audio_deferred(false);
-            runtime_state.runtime.audio_mut().mix_into(mixed);
+            mix_web_frame_into_reused_buffer(mixed, sample_count, &mut runtime_state.runtime);
             runtime_state.runtime.defer_audio_to_producer();
         });
         if claimed.is_err() {
