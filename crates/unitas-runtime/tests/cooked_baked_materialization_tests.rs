@@ -128,7 +128,7 @@ fn solid_pixel(rgba: [u8; 4]) -> CookedTextureBlob {
 
 fn textured_material() -> CookedMaterial {
     CookedMaterial {
-        color: [0.2, 0.4, 0.6],
+        color: [0.2, 0.4, 0.6, 0.9],
         metallic: Some(0.25),
         smoothness: Some(0.75),
         emission_color: Some([1.0, 0.5, 0.0, 1.0]),
@@ -175,7 +175,7 @@ fn cooked_baked_render_mesh_draws_after_load_cooked_scene_bytes() -> Result<(), 
         entity: 1,
         mesh: triangle_render_mesh(),
         material: CookedMaterial {
-            color: [1.0, 1.0, 1.0],
+            color: [1.0, 1.0, 1.0, 1.0],
             metallic: None,
             smoothness: None,
             emission_color: None,
@@ -351,8 +351,9 @@ fn cooked_material_texture_blobs_bind_after_load_cooked_scene_bytes() -> Result<
     assert!(
         (material.color[0] - 0.2).abs() < 1e-6
             && (material.color[1] - 0.4).abs() < 1e-6
-            && (material.color[2] - 0.6).abs() < 1e-6,
-        "material color must come from the cooked scalars: {:?}",
+            && (material.color[2] - 0.6).abs() < 1e-6
+            && (material.color[3] - 0.9).abs() < 1e-6,
+        "material RGBA must come from the cooked scalars: {:?}",
         material.color
     );
     assert!((material.metallic - 0.25).abs() < 1e-6);

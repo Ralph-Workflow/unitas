@@ -130,7 +130,7 @@ namespace Unitas.Bridge.Tests
 
                 host.MixAudio(Rate44100);
                 Check.That(
-                    "PlayScheduled(1.0) at 44100 stays Scheduled when mixer reaches sample 44100",
+                    "PlayScheduled(1.0) at 44100 stays Scheduled after MixAudio(44100)",
                     source.state == AudioSourceState.Scheduled);
 
                 host.MixAudio(1);
@@ -173,7 +173,7 @@ namespace Unitas.Bridge.Tests
 
                 host.MixAudio(Rate48000 - Rate44100);
                 Check.That(
-                    "PlayScheduled(1.0) at 48000 stays Scheduled when mixer reaches sample 48000",
+                    "PlayScheduled(1.0) at 48000 stays Scheduled after MixAudio through sample 48000",
                     source.state == AudioSourceState.Scheduled);
 
                 host.MixAudio(1);

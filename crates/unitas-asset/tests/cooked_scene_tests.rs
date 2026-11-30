@@ -317,6 +317,7 @@ fn presentation_section_mutations() -> Vec<(&'static str, Mutation)> {
                         sample_rate: 8_000,
                         samples: vec![0, 100, -100, 1_000],
                     },
+                    clip_guid: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string()),
                     clip_diagnostic: None,
                     volume: 1.0,
                     pitch: 1.0,
@@ -925,5 +926,75 @@ fn cooks_tilemap_with_cells_when_tiles_are_unresolved() -> Result<(), Box<dyn st
     assert_eq!(decoded.tilemaps[0].cells, cooked.tilemaps[0].cells);
 
     let _ = std::fs::remove_dir_all(&root);
+    Ok(())
+}
+
+const AUDIO_CLIP_GUID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+const AUDIO_CLIP_SCENE: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &10
+GameObject:
+  m_Name: Speaker
+--- !u!4 &11
+Transform:
+  m_GameObject: {fileID: 10}
+  m_Father: {fileID: 0}
+--- !u!82 &12
+AudioSource:
+  m_GameObject: {fileID: 10}
+  m_Enabled: 1
+  m_audioClip: {fileID: 8300000, guid: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, type: 3}
+  m_PlayOnAwake: 0
+  m_Volume: 1
+  m_Pitch: 1
+  Loop: 0
+";
+
+#[test]
+fn cooked_audio_carries_clip_guid() -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir().join(format!(
+        "unitas_cooked_audio_clip_guid_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("Assets"))?;
+    let scene = root.join("Assets/Speaker.unity");
+    std::fs::write(&scene, AUDIO_CLIP_SCENE)?;
+
+    let cooked = cook_scene_file(&scene, None)?;
+    assert_eq!(cooked.audio.len(), 1);
+    assert_eq!(
+        cooked.audio[0].clip_guid.as_deref(),
+        Some(AUDIO_CLIP_GUID),
+        "assemble clip_guid must reach the cooked audio record"
+    );
+
+    let encoded = cooked.encode()?;
+    let decoded = CookedScene::decode(&encoded)?;
+    assert_eq!(decoded.audio[0].clip_guid.as_deref(), Some(AUDIO_CLIP_GUID));
+
+    let _ = std::fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
+fn cooked_material_carries_rgba_color() -> Result<(), Box<dyn std::error::Error>> {
+    let scene_path = fixture_scene_path();
+    let index = fixture_index();
+    let cooked = cook_scene_file(&scene_path, index.as_ref())?;
+    let renderer = cooked
+        .mesh_renderers
+        .iter()
+        .find(|renderer| {
+            renderer
+                .material
+                .color
+                .iter()
+                .zip([0.11886791_f32, 0.34062618, 0.8962264, 1.0])
+                .all(|(got, want)| (got - want).abs() < 1e-5)
+        })
+        .ok_or("fixture Player material RGBA must reach a cooked mesh renderer")?;
+    assert_eq!(renderer.material.color[3], 1.0);
     Ok(())
 }

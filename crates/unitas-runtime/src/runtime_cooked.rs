@@ -561,7 +561,7 @@ pub(crate) fn audio_from_cooked(audio: &[CookedAudio]) -> Vec<AudioBinding> {
                 entity(source.entity),
                 AudioSourceComponent {
                     enabled: source.enabled,
-                    clip_guid: None,
+                    clip_guid: source.clip_guid.clone(),
                     clip_path,
                     clip_diagnostic,
                     volume: source.volume,
@@ -1172,7 +1172,7 @@ mod baked_side_map_tests {
                     indices: vec![0],
                 },
                 material: CookedMaterial {
-                    color: [1.0, 0.0, 0.0],
+                    color: [1.0, 0.0, 0.0, 1.0],
                     metallic: None,
                     smoothness: None,
                     emission_color: None,

@@ -655,9 +655,8 @@ impl Runtime {
         // unresolved-reference diagnostics keep working for hosts that cook
         // from a live project path.
         self.register_sprite_asset_root(path);
-        // Cooking drops clip GUIDs and base-color alpha; re-read the source
-        // tree beside the payload so hosts that cook from a live project keep
-        // those authored bindings on the materialized world.
+        // Pipeline assets (quality/graphics) may be absent from a freshly
+        // cooked payload; merge any still missing from the project tree.
         self.enrich_cooked_load_from_source(path);
         Ok(loaded)
     }
@@ -886,8 +885,8 @@ impl Runtime {
         character_controllers
     }
 
-    /// Restore source-only bindings the cooked payload does not carry yet:
-    /// audio clip GUIDs and full material base-color (including alpha).
+    /// Merge pipeline assets still missing after cook-from-project materialization.
+    /// Clip GUIDs and material RGBA travel in the cooked payload (v2+).
     fn enrich_cooked_load_from_source(&mut self, path: &Path) {
         merge_missing_pipeline_assets(
             &mut self.pipeline_assets,
@@ -895,42 +894,6 @@ impl Runtime {
             self.graphics_settings.as_ref(),
             path,
         );
-        let Ok(assembled) = unitas_asset::assemble_scene_file_bundle(path) else {
-            return;
-        };
-        let entity_base = match self.scenes.last() {
-            Some(scene) => scene.entity_base,
-            None => return,
-        };
-        if let Some(scene) = self.scenes.last_mut() {
-            for (entity, source) in &assembled.audio_bindings {
-                let shifted = EntityId::new(entity_base + entity.as_u64());
-                if let Some((_, config)) = scene
-                    .audio_sources
-                    .iter_mut()
-                    .find(|(bound, _)| *bound == shifted)
-                    && config.clip_guid.is_none()
-                {
-                    config.clip_guid = source.clip_guid.clone();
-                }
-            }
-        }
-        let material_updates: Vec<(EntityId, [f32; 4])> = assembled
-            .render
-            .renderers
-            .iter()
-            .filter_map(|renderer| {
-                let path = renderer.material_path.as_deref()?;
-                let material = unitas_asset::material::parse_material(path).ok()?;
-                Some((
-                    EntityId::new(entity_base + renderer.entity.as_u64()),
-                    material.color,
-                ))
-            })
-            .collect();
-        for (entity, color) in material_updates {
-            self.apply_source_material_color(entity, color);
-        }
     }
 
     /// Hand every baked audio clip to the audio world, so a cooked scene

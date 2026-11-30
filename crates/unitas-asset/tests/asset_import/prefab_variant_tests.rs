@@ -2400,7 +2400,7 @@ fn variant_expansion_in_scene_applies_material_and_mono_field_overrides() -> Tes
         .ok_or("gold material path missing")?;
     assert!(material_path.ends_with("Assets/Materials/Gold.mat"));
     assert!(renderer.material_diagnostic.is_none());
-    assert_eq!(renderer.material_color, [1.0, 0.84, 0.0]);
+    assert_eq!(renderer.material_color, [1.0, 0.84, 0.0, 1.0]);
 
     let script = scene
         .scripts

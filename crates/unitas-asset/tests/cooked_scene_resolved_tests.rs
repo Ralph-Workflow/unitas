@@ -538,7 +538,7 @@ fn encode_and_decode_fail_closed_on_out_of_bounds_references(
                 indices: vec![0, 7, 1],
             },
             material: unitas_asset::cooked_scene::CookedMaterial {
-                color: [1.0; 3],
+                color: [1.0; 4],
                 metallic: None,
                 smoothness: None,
                 emission_color: None,

@@ -509,19 +509,6 @@ impl Runtime {
         true
     }
 
-    pub(crate) fn apply_source_material_color(&mut self, entity: EntityId, color: [f32; 4]) {
-        let handle = self
-            .render
-            .renderers
-            .values()
-            .find(|renderer| renderer.entity == Some(entity))
-            .and_then(|renderer| renderer.material);
-        let Some(handle) = handle else {
-            return;
-        };
-        self.set_render_material_color(handle, color);
-    }
-
     pub(crate) fn create_render_camera(&mut self, entity: Option<EntityId>) -> u64 {
         let handle = self.render.allocate();
         let params = entity
@@ -2179,12 +2166,7 @@ fn render_material_for(renderer: &MeshRendererComponent) -> RenderMaterial {
     let blob_image =
         |blob: Option<&CookedTextureBlob>| blob.and_then(crate::runtime_cooked::image_from_blob);
     RenderMaterial {
-        color: [
-            renderer.material_color[0],
-            renderer.material_color[1],
-            renderer.material_color[2],
-            1.0,
-        ],
+        color: renderer.material_color,
         albedo: load_texture_image(renderer.albedo_tex_path.as_deref())
             .or_else(|| blob_image(baked.and_then(|baked| baked.albedo.as_ref()))),
         normal: load_texture_image(renderer.normal_tex_path.as_deref())
@@ -2586,8 +2568,7 @@ mod tests {
         let scene_path = write_urp_lit_material_assets(&dir)?;
 
         let mut runtime = Runtime::new()?;
-        // Load through the cook-from-project path so base-color alpha the
-        // cooked RGB triple does not yet carry is restored from the .mat.
+        // Cook-from-project: base-color RGBA travels in the cooked material.
         runtime.load_cooked_scene_file(&scene_path)?;
         let _ = std::fs::remove_dir_all(&dir);
 

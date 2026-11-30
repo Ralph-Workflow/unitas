@@ -25,7 +25,7 @@ use crate::texture::artifact::{load_or_cook_texture, CookedTexture};
 use unitas_animation::{AnimationClip, AnimatorController, PropertyCurve, StateMotion};
 
 pub const COOKED_SCENE_MAGIC: [u8; 4] = *b"UCSN";
-pub const COOKED_SCENE_VERSION: u32 = 1;
+pub const COOKED_SCENE_VERSION: u32 = 2;
 const HEADER_SIZE: usize = 4 + 4 + 8 + 32;
 const MAX_PAYLOAD_BYTES: usize = 512 * 1024 * 1024;
 const MAX_RECORDS: usize = 1_000_000;
@@ -415,6 +415,7 @@ pub struct CookedAudio {
     pub entity: u64,
     pub enabled: bool,
     pub clip: CookedAudioClip,
+    pub clip_guid: Option<String>,
     pub clip_diagnostic: Option<String>,
     pub volume: f32,
     pub pitch: f32,
@@ -489,7 +490,7 @@ pub enum CookedRenderMesh {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CookedMaterial {
-    pub color: [f32; 3],
+    pub color: [f32; 4],
     pub metallic: Option<f32>,
     pub smoothness: Option<f32>,
     pub emission_color: Option<[f32; 4]>,
@@ -1657,6 +1658,7 @@ fn cook_audio(
             entity: entity.as_u64(),
             enabled: component.enabled,
             clip,
+            clip_guid: component.clip_guid.clone(),
             clip_diagnostic: component.clip_diagnostic.clone(),
             volume: component.volume,
             pitch: component.pitch,

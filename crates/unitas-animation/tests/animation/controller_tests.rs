@@ -1649,3 +1649,93 @@ fn animate_physics_ignores_a_render_sized_scaled_delta() {
         sampled_x(&step)
     );
 }
+
+fn constant_clip(name: &str, value: f32) -> AnimationClip {
+    AnimationClip::new(
+        name,
+        1.0,
+        60.0,
+        WrapMode::Loop,
+        vec![CurveBinding::float(
+            CurveBindingTarget::new("", "Transform", "localPosition.x"),
+            FloatCurve::new(vec![
+                Keyframe::linear(0.0, value),
+                Keyframe::linear(1.0, value),
+            ]),
+        )],
+        Vec::new(),
+    )
+}
+
+fn blend_tree_2d_mode_sample(mode: BlendTree2DMode, px: f32, py: f32) -> f32 {
+    let children = vec![
+        ([0.0, 0.0], constant_clip("Center", 0.0)),
+        ([1.0, 0.0], constant_clip("Right", 100.0)),
+        ([0.0, 1.0], constant_clip("Up", 10.0)),
+    ];
+    let controller = AnimatorController::new(
+        "BlendTree2DModes",
+        vec![
+            ParameterDef::float("vel_x", px),
+            ParameterDef::float("vel_y", py),
+        ],
+        vec![AnimatorState::new(
+            "Locomotion",
+            StateMotion::BlendTree2D {
+                mode,
+                parameter_x: "vel_x".to_string(),
+                parameter_y: "vel_y".to_string(),
+                children,
+            },
+        )],
+        0,
+        Vec::new(),
+    );
+    let mut animator = Animator::new(controller);
+    let step = animator.step(0.0);
+    let AnimatedValue::Float(v) = step.bindings[0].value else {
+        assert_eq!(step.bindings[0].value, AnimatedValue::Float(0.0));
+        return 0.0;
+    };
+    v
+}
+
+#[test]
+fn blend_tree_2d_modes_yield_distinct_weights_for_identical_children() {
+    let px = 0.5;
+    let py = 0.5;
+    let simple = blend_tree_2d_mode_sample(BlendTree2DMode::SimpleDirectional, px, py);
+    let free_dir = blend_tree_2d_mode_sample(BlendTree2DMode::FreeformDirectional, px, py);
+    let free_cart = blend_tree_2d_mode_sample(BlendTree2DMode::FreeformCartesian, px, py);
+
+    assert!(
+        (simple - 55.0).abs() < 1e-3,
+        "SimpleDirectional at (0.5,0.5) blends Right/Up equally (no center): {simple}"
+    );
+    assert!(
+        (free_cart - (110.0 / 3.0)).abs() < 1e-3,
+        "FreeformCartesian at (0.5,0.5) equal gradient-band thirds: {free_cart}"
+    );
+    assert!(
+        (simple - free_dir).abs() > 1e-3,
+        "SimpleDirectional and FreeformDirectional must differ: {simple} vs {free_dir}"
+    );
+    assert!(
+        (simple - free_cart).abs() > 1e-3,
+        "SimpleDirectional and FreeformCartesian must differ: {simple} vs {free_cart}"
+    );
+    assert!(
+        (free_dir - free_cart).abs() > 1e-3,
+        "FreeformDirectional and FreeformCartesian must differ: {free_dir} vs {free_cart}"
+    );
+}
+
+#[test]
+fn blend_tree_2d_freeform_cartesian_uses_gradient_band_not_inverse_distance() {
+    let sample = blend_tree_2d_mode_sample(BlendTree2DMode::FreeformCartesian, 0.25, 0.1);
+    let expected = 100.0 * (0.25 / 1.1) + 10.0 * (0.1 / 1.1);
+    assert!(
+        (sample - expected).abs() < 1e-3,
+        "FreeformCartesian gradient-band at (0.25,0.1): got {sample}, expected {expected}"
+    );
+}

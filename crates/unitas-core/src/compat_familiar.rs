@@ -18,7 +18,7 @@ pub const FAMILIAR_BEHAVIOR_DIFFERENCES: &[FamiliarBehaviorDifferenceEntry] = &[
         differences: &[
             "AnimationClip::sample caps event firing across multi-cycle steps in a single frame to at most 64 loop/ping-pong cycles (max_cycles = 64), whereas Unity 2022.3 LTS does not specify a 64-cycle cap.",
             "PropertyCurve::Quaternion evaluation and pose blending use shortest-path component-aligned Hermite/Linear interpolation followed by unit normalization (nlerp_shortest) rather than Unity's internal slerp/squad curve resampling.",
-            "StateMotion::BlendTree2D computes child blend weights via inverse-squared Euclidean distance in (parameter_x, parameter_y) space across SimpleDirectional, FreeformDirectional, and FreeformCartesian modes rather than polar-angle/gradient-band Delaunay triangulation.",
+            "StateMotion::BlendTree2D honors BlendTree2DMode with SimpleDirectional sector barycentric, FreeformDirectional polar gradient-band, and FreeformCartesian Cartesian gradient-band weights (Johansen thesis / Unity Manual) but does not guarantee bit-identical weights to Unity 2022.3 LTS BlendTreePreviewUtility for every freeform layout.",
             "Within a single frame, animation events across different animators fire in deterministic ascending EntityId evaluation order rather than native job-thread completion order.",
             "Controller default property values for Write Defaults are captured from the controller's curves evaluated at t = 0.0 upon binding rather than snapshotting live scene values at OnEnable.",
         ],

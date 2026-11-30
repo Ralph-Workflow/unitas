@@ -1627,6 +1627,7 @@ fn render_fixture_parses_mesh_renderer() -> TestResult {
     assert!((renderer.material_color[0] as f64 - 0.5).abs() < 1e-6);
     assert!((renderer.material_color[1] as f64 - 0.5).abs() < 1e-6);
     assert!((renderer.material_color[2] as f64 - 0.5).abs() < 1e-6);
+    assert!((renderer.material_color[3] as f64 - 1.0).abs() < 1e-6);
     Ok(())
 }
 
@@ -1755,6 +1756,7 @@ fn renderer_material_color_comes_from_the_project_material() -> TestResult {
     assert!((renderer.material_color[0] as f64 - 1.0).abs() < 1e-6);
     assert!((renderer.material_color[1] as f64 - 0.5).abs() < 1e-6);
     assert!((renderer.material_color[2] as f64 - 0.25).abs() < 1e-6);
+    assert!((renderer.material_color[3] as f64 - 1.0).abs() < 1e-6);
     Ok(())
 }
 

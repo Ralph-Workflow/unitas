@@ -275,7 +275,7 @@ impl Backend {
         let mut builder = builder
             .pose(pose_of(desc.position, desc.rotation))
             .gravity_scale(if desc.use_gravity { 1.0 } else { 0.0 })
-            .can_sleep(false)
+            .can_sleep(role == BodyRole::Dynamic)
             .ccd_enabled(desc.collision_detection_mode.uses_dynamic_ccd());
         if role == BodyRole::Dynamic {
             builder = builder.linvel(vector3(desc.velocity)).lock_rotations();

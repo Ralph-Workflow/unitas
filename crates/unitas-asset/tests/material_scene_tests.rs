@@ -55,6 +55,6 @@ fn scene_renderer_carries_the_resolved_material_properties() -> TestResult {
     assert_eq!(renderer.metallic, Some(0.0));
     assert_eq!(renderer.smoothness, Some(0.6));
     assert_eq!(renderer.emission_color, Some([0.25, 1.0, 0.9, 1.0]));
-    assert_eq!(renderer.material_color, [0.18, 0.77, 0.71]);
+    assert_eq!(renderer.material_color, [0.18, 0.77, 0.71, 1.0]);
     Ok(())
 }

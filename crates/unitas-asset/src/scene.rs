@@ -122,7 +122,7 @@ const DEFAULT_CAMERA_FAR_CLIP_PLANE: f32 = 1000.0;
 const DEFAULT_CAMERA_ORTHOGRAPHIC_SIZE: f32 = 5.0;
 const DEFAULT_CAMERA_BACKGROUND_COLOR: [f32; 3] = [0.19215687, 0.3019608, 0.4745098];
 const DEFAULT_RENDERER_ENABLED: bool = true;
-const DEFAULT_MATERIAL_COLOR: [f32; 3] = [0.5, 0.5, 0.5];
+const DEFAULT_MATERIAL_COLOR: [f32; 4] = [0.5, 0.5, 0.5, 1.0];
 const DEFAULT_LIGHT_INTENSITY: f32 = 1.0;
 const DEFAULT_LIGHT_COLOR: [f32; 3] = [1.0, 1.0, 1.0];
 const DEFAULT_SPRITE_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
@@ -489,7 +489,7 @@ pub struct MeshRendererComponent {
     pub material_guid: Option<AssetGuid>,
     pub material_path: Option<PathBuf>,
     pub material_diagnostic: Option<String>,
-    pub material_color: [f32; 3],
+    pub material_color: [f32; 4],
     pub albedo_tex_path: Option<PathBuf>,
     pub normal_tex_path: Option<PathBuf>,
     pub emission_tex_path: Option<PathBuf>,
@@ -1927,7 +1927,7 @@ fn camera_component(entity: EntityId, body: &Node) -> CameraComponent {
 
 #[derive(Debug, Clone, PartialEq)]
 struct MaterialProperties {
-    color: [f32; 3],
+    color: [f32; 4],
     albedo_tex_path: Option<PathBuf>,
     normal_tex_path: Option<PathBuf>,
     emission_tex_path: Option<PathBuf>,
@@ -1953,7 +1953,7 @@ impl Default for MaterialProperties {
 impl MaterialProperties {
     fn from_material(material: &Material, index: &GuidIndex) -> MaterialProperties {
         MaterialProperties {
-            color: [material.color[0], material.color[1], material.color[2]],
+            color: material.color,
             albedo_tex_path: texture_path(material.main_tex_guid.as_deref(), index),
             normal_tex_path: texture_path(material.bump_tex_guid.as_deref(), index),
             emission_tex_path: texture_path(material.emission_tex_guid.as_deref(), index),
