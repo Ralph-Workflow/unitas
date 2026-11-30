@@ -784,9 +784,9 @@ mod rich_text_capture_surface_parity {
     #[test]
     fn capture_and_surface_agree_on_bold_color_rich_text_ink_extents(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let Ok(renderer) = shared_renderer() else {
-            return Ok(());
-        };
+        let renderer = shared_renderer().map_err(|error| {
+            format!("GPU/capture required for capture parity; shared_renderer failed: {error}")
+        })?;
         let mesh = cube(1.0);
         let camera = Camera::perspective(60.0, 1.0, 0.1, 100.0);
         let light = light();
@@ -822,6 +822,9 @@ mod rich_text_capture_surface_parity {
         assert_eq!(
             surface_green, capture_green,
             "capture and surface must agree on the colored span extents"
+        );
+        eprintln!(
+            "capture parity both-sides ink bounds: surface_all={surface_all:?} capture_all={capture_all:?} surface_green={surface_green:?} capture_green={capture_green:?}"
         );
         Ok(())
     }

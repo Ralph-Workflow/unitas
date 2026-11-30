@@ -865,13 +865,14 @@ impl World {
             }
             body.previous_position = body.position;
             body.previous_rotation = body.rotation;
-            // The manager's sleep rule owns the sleep decision: Rapier freezes a
-            // body at the start of a step, before the solver integrates it, so a
-            // body the manager still considers awake would lose the step's work
-            // (gravity, queued forces). Hold the backend's auto-sleep while the
-            // manager has not yet seen the body at rest.
+            // Rapier freezes a body at the start of a step, before the solver
+            // integrates it. Hold auto-sleep until the body has already been
+            // resting and this step would satisfy the manager timer — never
+            // release on sleep_timer == 0 alone (a long dt must not look "ready").
+            let manager_ready_to_sleep = body.sleep_timer > 0.0
+                && body.sleep_timer + delta_seconds >= self.time_to_sleep;
             self.backend
-                .set_sleep_hold(body.handles, body.sleep_timer <= 0.0);
+                .set_sleep_hold(body.handles, !manager_ready_to_sleep);
             if body.sleeping {
                 continue;
             }

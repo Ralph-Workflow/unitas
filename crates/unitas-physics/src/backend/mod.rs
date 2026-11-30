@@ -276,9 +276,9 @@ impl Backend {
         let mut builder = builder
             .pose(pose_of(desc.position, desc.rotation))
             .gravity_scale(if desc.use_gravity { 1.0 } else { 0.0 })
-            // The world owns sleeping (Unity semantics): Rapier's own auto-sleep is
-            // drift-based and fires inside a step, which contradicts `World::update_sleeping`.
-            .can_sleep(false)
+            // Dynamic bodies keep Rapier auto-sleep; the manager holds activation via
+            // `set_sleep_hold` until its own rest timer permits sleep.
+            .can_sleep(role == BodyRole::Dynamic)
             .ccd_enabled(desc.collision_detection_mode.uses_dynamic_ccd());
         if role == BodyRole::Dynamic {
             builder = builder.linvel(vector3(desc.velocity)).lock_rotations();
@@ -808,5 +808,43 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    #[test]
+    fn dynamic_body_is_built_with_rapier_auto_sleep_enabled() {
+        let mut backend = super::Backend::new();
+        let handles = backend
+            .add_body(
+                EntityId::new(1),
+                &BodyDesc {
+                    position: [0.0, 0.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    mass: 1.0,
+                    velocity: [0.0; 3],
+                    use_gravity: false,
+                    is_trigger: false,
+                    collider_shape: ColliderShape::Primitive(Shape::Box {
+                        half_extents: [0.5, 0.5, 0.5],
+                    }),
+                    layer: 0,
+                    role: BodyRole::Dynamic,
+                    friction: 0.6,
+                    restitution: 0.0,
+                    collision_detection_mode: CollisionDetectionMode3D::Discrete,
+                },
+                BodyRole::Dynamic,
+            )
+            .expect("dynamic body");
+        let activation = backend.bodies[handles.body].activation();
+        assert!(
+            activation.normalized_linear_threshold >= 0.0,
+            "Dynamic can_sleep must leave Rapier linear activation enabled; got {}",
+            activation.normalized_linear_threshold
+        );
+        assert!(
+            activation.angular_threshold >= 0.0,
+            "Dynamic can_sleep must leave Rapier angular activation enabled; got {}",
+            activation.angular_threshold
+        );
     }
 }

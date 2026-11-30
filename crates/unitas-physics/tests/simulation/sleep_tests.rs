@@ -331,6 +331,58 @@ fn the_world_sleeps_a_resting_body_once_its_own_rest_timer_expires() -> Result<(
 }
 
 #[test]
+fn dynamic_auto_sleep_remains_available_under_manager_hold_without_long_step_velocity_loss(
+) -> Result<(), PhysicsError> {
+    let mut world = World::with_gravity([0.0, 0.0, 0.0]);
+    world.set_sleep_threshold(0.05, 1.0);
+    let body = EntityId::new(1);
+    world.add_body(
+        body,
+        BodyDesc {
+            use_gravity: false,
+            ..dynamic_box([0.0, 0.0, 0.0])
+        },
+    )?;
+
+    world.step(0.2)?;
+    assert!(
+        !world.is_sleeping(body),
+        "auto-sleep must stay held while the manager rest timer has not matured"
+    );
+
+    world.step(0.5)?;
+    assert!(
+        !world.is_sleeping(body),
+        "a long step before the manager timer expires must not freeze the body via backend auto-sleep"
+    );
+
+    world.set_velocity(body, [4.0, 0.0, 0.0])?;
+    world.step(0.5)?;
+    assert_eq!(
+        world.velocity(body),
+        Some([4.0, 0.0, 0.0]),
+        "waking a dynamic body after held auto-sleep must keep integrated velocity on a long step"
+    );
+    assert_eq!(world.position(body), Some([2.0, 0.0, 0.0]));
+
+    world.set_velocity(body, [0.0, 0.0, 0.0])?;
+    let mut asleep = false;
+    for _ in 0..20 {
+        world.step(0.1)?;
+        if world.is_sleeping(body) {
+            asleep = true;
+            break;
+        }
+    }
+    assert!(
+        asleep,
+        "dynamic auto-sleep must still put a resting body to sleep once the manager timer allows it"
+    );
+    assert_eq!(world.velocity(body), Some([0.0, 0.0, 0.0]));
+    Ok(())
+}
+
+#[test]
 fn phy_001_story_1_dynamic_box_on_static_floor_receives_enter_once_stay_while_resting_sleeps_wakes_on_force_and_exits_when_lifted(
 ) -> Result<(), PhysicsError> {
     let mut world = World::new();
