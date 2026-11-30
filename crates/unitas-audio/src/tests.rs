@@ -700,23 +700,25 @@ fn scheduled_playback_promotes_when_the_block_reaches_the_scheduled_sample() {
     world.ensure_source(entity);
     world.set_source_clip(entity, Some(clip_id));
 
-    // One second ahead at the transport rate: the bridge maps dspTime=1.0
-    // to sample 8 here. Blocks are half-open [start, end); promotion uses
-    // scheduled < end_sample, so the block that starts at sample 8 promotes.
+    // Bridge maps dspTime=1.0 to sample 8 at this transport rate. Mix ranges
+    // are half-open [start, end): a block ending on the scheduled sample still
+    // leaves the voice Scheduled; the block that contains sample 8 promotes
+    // and renders it (same contract as AudioSchedulingTests).
     world.play_scheduled(entity, false, 8);
     assert_eq!(world.source_state(entity), AudioSourceState::Scheduled);
     let first = world.mix(8);
     assert_eq!(world.source_state(entity), AudioSourceState::Scheduled);
+    assert!(first[6 * 2] == 0.0, "stays silent through sample 6");
     assert!(first[7 * 2] == 0.0, "stays silent through sample 7");
     let second = world.mix(1);
     assert_eq!(
         world.source_state(entity),
         AudioSourceState::Playing,
-        "promotion happens in the block that starts at sample 8"
+        "promotion happens in the block that contains sample 8"
     );
     assert_eq!(
         second[0], 1.0,
-        "sample 8 renders as the promoting block's first frame"
+        "sample 8 renders in the promoting block's first frame"
     );
 }
 
