@@ -665,7 +665,10 @@ fn wait_until(timeout: Duration, mut condition: impl FnMut() -> bool) -> bool {
 }
 
 fn stale_worker_test_dir(name: &str) -> Result<std::path::PathBuf, Box<dyn Error>> {
-    let dir = std::env::temp_dir().join(format!("unitas_runtime_video_{name}"));
+    let dir = std::env::temp_dir().join(format!(
+        "unitas_runtime_video_{name}_{}",
+        std::process::id()
+    ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir)?;
     Ok(dir)
@@ -759,7 +762,7 @@ fn stale_video_prepare_worker_cannot_publish_into_stopped_player() -> TestResult
 }
 
 #[test]
-fn stale_video_prepare_worker_cannot_publish_into_destroyed_player() -> TestResult {
+fn a_destroyed_video_player_is_not_resurrected_by_a_late_decode_worker() -> TestResult {
     let temp = stale_worker_test_dir("stale_destroyed")?;
     let clip_a = temp.join("clip_a.uvid");
     write_cooked_clip(&clip_a, b"clip-a")?;
@@ -776,7 +779,10 @@ fn stale_video_prepare_worker_cannot_publish_into_destroyed_player() -> TestResu
     worker.release(b"clip-a")?;
     std::thread::sleep(Duration::from_millis(200));
 
+    // The destroyed player left the runtime, and the late decode result does
+    // not bring it back.
     assert!(runtime.video_player_current_frame_rgba(player).is_none());
+    assert!(runtime.video_player_snapshot(player).is_none());
     assert!(runtime.take_video_player_snapshot(player).is_none());
     assert!(!runtime.destroy_video_player(player));
     let _ = fs::remove_dir_all(&temp);

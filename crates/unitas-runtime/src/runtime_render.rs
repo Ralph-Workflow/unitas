@@ -352,14 +352,14 @@ impl Runtime {
     }
 
     /// The generation that changes when any material changes.
-    pub(crate) fn material_generation(&self) -> u64 {
+    pub fn material_generation(&self) -> u64 {
         self.render.material_generation
     }
 
     /// The revision of a material. The revision changes whenever the
     /// material changes, so a reader that kept the material can tell that
     /// it went stale.
-    pub(crate) fn material_revision(&self, handle: u64) -> u64 {
+    pub fn material_revision(&self, handle: u64) -> u64 {
         self.render
             .material_revisions
             .get(&handle)

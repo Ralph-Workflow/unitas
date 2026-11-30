@@ -240,11 +240,11 @@ namespace Unitas.Bridge
 
         // The browser producer's per-frame audio push (see Host.Tick).
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_web_frame_audio")]
-        internal static extern int UnitasWebFrameAudio(ulong runtimeHandle, double deltaSeconds);
+        public static extern int UnitasWebFrameAudio(ulong runtimeHandle, double deltaSeconds);
 
         // Claims the browser AudioContext/worklet output for this session.
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_web_attach_audio")]
-        internal static extern int UnitasWebAttachAudio(ulong runtimeHandle);
+        public static extern int UnitasWebAttachAudio();
 
         // deltaSeconds is the unscaled wall delta; the runtime applies its own time scale.
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]

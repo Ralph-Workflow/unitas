@@ -39,6 +39,12 @@ namespace Unitas.Editor.Mcp
         public const string PlayerBinaryEnvVar = "UNITAS_PLAYER_BINARY";
         public const string BundleDirectoryEnvVar = "UNITAS_PLAYER_BUNDLE_DIR";
 
+        // The Unity project the worker stages a bundle from when no bundle is
+        // named. The player CLI takes a bundle directory or a project, so a
+        // worker without either refuses to start and the session ends with an
+        // exit code instead of a reason.
+        private const string FallbackProjectRelativePath = "samples/marble-rush";
+
         // A worker command that does not answer in this window means the
         // worker is wedged; the session ends with a report instead of the
         // editor waiting on a line that never comes. The window must clear a
@@ -173,12 +179,7 @@ namespace Unitas.Editor.Mcp
         {
             string executable = ResolvePlayerBinaryPath();
             List<string> arguments = new List<string>();
-            string? bundle = ResolveBundleDirectory(bundleDirectory);
-            if (!string.IsNullOrWhiteSpace(bundle))
-            {
-                arguments.Add(bundle!);
-            }
-
+            AddPlayerInput(arguments, bundleDirectory);
             arguments.Add("--control-stdio");
             IReadOnlyDictionary<string, string>? environment = null;
             if (dapPort.HasValue)
@@ -209,6 +210,24 @@ namespace Unitas.Editor.Mcp
             }
         }
 
+        /// The player CLI takes a bundle directory or a project it stages one
+        /// from. A caller-supplied bundle wins; otherwise the staged bundle the
+        /// environment points at is reused, so a worker start does not re-stage
+        /// the project for every play session. Without either the player
+        /// refuses to start, so the worker names the project it stages from.
+        private static void AddPlayerInput(List<string> arguments, string? requested)
+        {
+            string? bundle = ResolveBundleDirectory(requested);
+            if (!string.IsNullOrWhiteSpace(bundle))
+            {
+                arguments.Add(bundle!);
+                return;
+            }
+
+            arguments.Add("--project");
+            arguments.Add(ResolveProjectDirectory());
+        }
+
         /// The bundle a play worker runs against. A caller-supplied bundle wins;
         /// otherwise the staged bundle the environment points at is reused, so a
         /// worker start does not re-stage the project for every play session.
@@ -226,6 +245,24 @@ namespace Unitas.Editor.Mcp
             }
 
             return null;
+        }
+
+        /// The Unity project the player stages a bundle from when no bundle is
+        /// named. It ships with the repository, so an editor outside the
+        /// repository has to name a bundle instead.
+        private static string ResolveProjectDirectory()
+        {
+            string? root = FindRepositoryRoot();
+            string? project = root == null
+                ? null
+                : Path.Combine(root, FallbackProjectRelativePath.Replace('/', Path.DirectorySeparatorChar));
+            if (project != null && Directory.Exists(Path.Combine(project, "ProjectSettings")))
+            {
+                return project;
+            }
+
+            throw new McpError.InvalidRequest(
+                "no play bundle is available; set " + BundleDirectoryEnvVar + " or name a bundle directory");
         }
 
         public static string ResolvePlayerBinaryPath()

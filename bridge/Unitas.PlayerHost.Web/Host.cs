@@ -80,7 +80,7 @@ namespace Unitas.PlayerHost.Web
             // Claim the browser audio output early: the first frames already
             // push mixed audio, and a later user gesture still resumes a
             // suspended context through the existing worklet path.
-            _ = RuntimeInterop.UnitasWebAttachAudio(runtime);
+            _ = RuntimeInterop.UnitasWebAttachAudio();
             IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(runtime, (ulong)sceneBytes.Length);
             if (buffer == IntPtr.Zero)
             {

@@ -5,6 +5,7 @@ import io
 import json
 import math
 import struct
+import subprocess
 import wave
 from typing import TYPE_CHECKING
 from unittest import mock
@@ -293,12 +294,10 @@ def run_fake_device_lane(
 
 
 def test_the_device_lane_runs_the_player_with_an_explicit_bundle(tmp_path: Path) -> None:
-    commands: list[tuple[str, ...]] = []
+    steps: list[tuple[str, tuple[str, ...], float]] = []
 
-    def record(
-        label: str, command: Sequence[str], budget_seconds: float
-    ) -> tuple[int, str]:
-        commands.append(tuple(command))
+    def record(label: str, command: Sequence[str], budget_seconds: float) -> tuple[int, str]:
+        steps.append((label, tuple(command), budget_seconds))
         return (0, DEVICE_LANE_OUTPUT)
 
     audio_path = tmp_path / "device_audio.wav"
@@ -318,9 +317,14 @@ def test_the_device_lane_runs_the_player_with_an_explicit_bundle(tmp_path: Path)
         contextlib.redirect_stdout(io.StringIO()),
     ):
         assert verify_device.run_device_lane() == 0
-    assert commands
-    for command in commands:
+    assert steps
+    labels: set[str] = set()
+    for label, command, budget_seconds in steps:
         assert "--sample" not in command
+        assert budget_seconds > 0
+        labels.add(label)
+    assert {"stage-bundle", "capture-gpu-frame", "device-verify"} <= labels
+    commands = [command for _label, command, _budget_seconds in steps]
     assert any("--capture-reference" in command for command in commands)
     assert any("--verify-device" in command for command in commands)
     assert any(str(verify_device.DEVICE_BUNDLE_DIR) in command for command in commands)
@@ -331,19 +335,21 @@ def test_the_device_lane_runs_the_player_with_an_explicit_bundle(tmp_path: Path)
 
 
 def test_the_control_session_starts_from_the_staged_bundle() -> None:
-    spawned: list[tuple[str, ...]] = []
+    spawned: list[tuple[tuple[str, ...], dict[str, object]]] = []
 
     def fake_popen(command: list[str], **kwargs: object) -> object:
-        spawned.append(tuple(command))
+        spawned.append((tuple(command), kwargs))
         return mock.MagicMock()
 
-    with mock.patch.object(verify_device.subprocess, "Popen", side_effect=fake_popen):
+    with mock.patch.object(subprocess, "Popen", side_effect=fake_popen):
         verify_device.start_control_process()
     assert spawned
-    command = spawned[0]
+    command, options = spawned[0]
     assert "--control-stdio" in command
     assert str(verify_device.DEVICE_BUNDLE_DIR) in command
     assert "--sample" not in command
+    assert options["cwd"] == verify_device.REPO_ROOT
+    assert options["text"] is True
 
 
 def test_the_device_lane_writes_a_report_with_a_line_for_every_check(tmp_path: Path) -> None:

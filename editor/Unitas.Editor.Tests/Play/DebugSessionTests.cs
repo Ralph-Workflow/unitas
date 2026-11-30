@@ -39,6 +39,8 @@ namespace Unitas.Editor.Tests.Play
                 return;
             }
 
+            PlaySessionStartsWithoutANamedBundle();
+
             string scriptPath = Path.Combine(
                 repositoryRoot!,
                 SampleScriptRelativePath.Replace('/', Path.DirectorySeparatorChar));
@@ -61,6 +63,40 @@ namespace Unitas.Editor.Tests.Play
             finally
             {
                 TryDeleteDirectory(stageDirectory);
+            }
+        }
+
+        /// A play session that names no bundle must still come up: the worker
+        /// names the project it stages a bundle from, so the session no longer
+        /// ends on the player refusing a worker without an input.
+        private static void PlaySessionStartsWithoutANamedBundle()
+        {
+            string? configured = Environment.GetEnvironmentVariable(WorkerProcess.BundleDirectoryEnvVar);
+            Environment.SetEnvironmentVariable(WorkerProcess.BundleDirectoryEnvVar, null);
+            try
+            {
+                using McpHost host = BuiltinDefaults.CreateHostWithDefaults();
+                using PlaySessionManager manager = new PlaySessionManager();
+                PlayTools.Register(host, manager);
+
+                string agentSession = host.CreateSession(new SessionIdentity("agent-worker", "http", "person-1"));
+                host.GrantScope(agentSession, Scope.ExecuteProjectCode, GrantAuthority.Person);
+
+                JsonObject enter = (JsonObject)host.CallTool(agentSession, "play.enter", new JsonObject());
+                JsonObject entered = (JsonObject)enter["content"]!;
+                Check.Equal(
+                    "debug_session: a play session without a named bundle reaches playing state",
+                    PlaySession.StatePlaying,
+                    ReadString(entered["state"]));
+
+                host.CallTool(agentSession, "play.exit", new JsonObject
+                {
+                    ["playSessionId"] = entered["playSessionId"]!.GetValue<string>(),
+                });
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(WorkerProcess.BundleDirectoryEnvVar, configured);
             }
         }
 

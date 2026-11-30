@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use unitas_render::{BlendMode, cube};
+use unitas_render::{BlendMode, Material, cube};
 use unitas_runtime::{
     EffectiveRenderPipeline, FrameInfo, GpuFramePresenter, PipelineSource, Runtime,
     UnsupportedRenderFeature, effective_render_pipeline, test_read_error_message,
@@ -694,6 +694,10 @@ Transform:
 /// instance colour, the opacity and whether the instance blends.
 type PresentedMaterials = Vec<(Vec<f32>, f32, bool)>;
 
+/// The instance colour and metallic value the presenter bound for one
+/// presented frame.
+type PresentedOverrides = Vec<(Vec<f32>, f32)>;
+
 #[test]
 fn a_live_material_change_refreshes_only_the_slots_that_draw_it() -> Result<(), Box<dyn Error>> {
     let root = temp_project("material")?;
@@ -844,6 +848,174 @@ fn a_live_material_change_refreshes_only_the_slots_that_draw_it() -> Result<(), 
         presenter.material_refreshes(),
         2,
         "an equal write refreshes no slot"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
+fn a_material_revision_bumps_on_a_change_and_holds_on_an_equal_write() -> Result<(), Box<dyn Error>>
+{
+    let mut runtime = Runtime::new()?;
+    let handle = runtime.register_render_material([0.2, 0.4, 0.8, 1.0]);
+    let revision = runtime.material_revision(handle);
+    let generation = runtime.material_generation();
+
+    assert!(runtime.update_render_material_color(handle, [0.2, 0.4, 0.8, 1.0]));
+    assert_eq!(
+        runtime.material_revision(handle),
+        revision,
+        "writing the same material again bumps no revision"
+    );
+    assert_eq!(
+        runtime.material_generation(),
+        generation,
+        "writing the same material again bumps no generation"
+    );
+
+    assert!(runtime.update_render_material_color(handle, [0.1, 0.9, 0.3, 1.0]));
+    assert!(
+        runtime.material_revision(handle) > revision,
+        "a changed material bumps its revision"
+    );
+    assert!(
+        runtime.material_generation() > generation,
+        "a changed material bumps the generation"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_binding_override_survives_the_material_refresh() -> Result<(), Box<dyn Error>> {
+    let root = temp_project("material_override")?;
+    let scene = write_scene(&root, "MaterialOverrideScene.unity", MATERIAL_SCENE_YAML)?;
+    let mut runtime = Runtime::new()?;
+    runtime.load_scene(&scene)?;
+    let first = runtime
+        .find_entity_by_name("First")
+        .ok_or("scene entity First not found")?;
+    let second = runtime
+        .find_entity_by_name("Second")
+        .ok_or("scene entity Second not found")?;
+    let third = runtime
+        .find_entity_by_name("Third")
+        .ok_or("scene entity Third not found")?;
+    let mesh = cube(1.0);
+    let mesh_handle = runtime.register_render_mesh(
+        mesh.positions.clone(),
+        mesh.normals.clone(),
+        mesh.indices.clone(),
+    );
+    let shared = runtime.register_render_material([0.2, 0.4, 0.8, 1.0]);
+    let own = runtime.register_render_material([0.9, 0.1, 0.1, 1.0]);
+    runtime.register_render_renderer(Some(first), Some(mesh_handle), Some(shared));
+    runtime.register_render_renderer(Some(second), Some(mesh_handle), Some(shared));
+    runtime.register_render_renderer(Some(third), Some(mesh_handle), Some(own));
+
+    let Ok(mut presenter) = GpuFramePresenter::from_new_renderer() else {
+        eprintln!("skipping the binding override test, no GPU device available");
+        let _ = std::fs::remove_dir_all(&root);
+        return Ok(());
+    };
+    presenter.bind_scene(&runtime);
+
+    // The caller overrides the material of one renderer, the way a property
+    // block overrides the properties of that renderer alone.
+    let override_material = Material {
+        metallic: 0.75,
+        ..Material::plain()
+    };
+    for binding in presenter.meshes_mut() {
+        if binding.entity == Some(first) {
+            binding.material = Some(override_material.clone());
+        }
+    }
+
+    let frames: Arc<Mutex<Vec<PresentedOverrides>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&frames);
+    presenter.set_surface_render_hook(Box::new(move |_renderer, frame| {
+        let mut guard = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.push(
+            frame
+                .instances
+                .iter()
+                .map(|instance| (instance.color.to_vec(), instance.material.metallic))
+                .collect(),
+        );
+        Ok(())
+    }));
+
+    let info = FrameInfo {
+        frame_index: 1,
+        width: 64,
+        height: 64,
+        delta_seconds: 1.0 / 60.0,
+    };
+    presenter.present_window_frame(&runtime, &info);
+
+    // The shared material changes: the overridden renderer keeps the caller's
+    // material, the other renderer of the same material takes the new one.
+    assert!(runtime.update_render_material_color(shared, [0.1, 0.9, 0.3, 1.0]));
+    presenter.present_window_frame(
+        &runtime,
+        &FrameInfo {
+            frame_index: 2,
+            ..info
+        },
+    );
+    let after = frames
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .last()
+        .cloned()
+        .ok_or("the changed frame presented no material")?;
+    assert_eq!(after.len(), 3, "the scene binds one slot per mesh");
+    let overridden: Vec<_> = after.iter().filter(|entry| entry.1 == 0.75).collect();
+    assert_eq!(
+        overridden.len(),
+        1,
+        "the overridden renderer keeps the caller's material"
+    );
+    assert_eq!(
+        overridden[0].0,
+        vec![0.2, 0.4, 0.8],
+        "the overridden renderer keeps the colour it carried"
+    );
+    let refreshed: Vec<_> = after
+        .iter()
+        .filter(|entry| entry.0 == vec![0.1, 0.9, 0.3])
+        .collect();
+    assert_eq!(
+        refreshed.len(),
+        1,
+        "the renderer without an override takes the changed material"
+    );
+    assert_eq!(
+        refreshed[0].1, 0.0,
+        "the refreshed renderer draws the shared material"
+    );
+
+    // A change to another material leaves the override alone.
+    assert!(runtime.update_render_material_color(own, [0.3, 0.6, 0.1, 1.0]));
+    presenter.present_window_frame(
+        &runtime,
+        &FrameInfo {
+            frame_index: 3,
+            ..info
+        },
+    );
+    let after = frames
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .last()
+        .cloned()
+        .ok_or("the last frame presented no material")?;
+    let overridden: Vec<_> = after.iter().filter(|entry| entry.1 == 0.75).collect();
+    assert_eq!(
+        overridden.len(),
+        1,
+        "the caller's override survives the change of another material"
     );
 
     let _ = std::fs::remove_dir_all(&root);

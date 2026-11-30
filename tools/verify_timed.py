@@ -25,8 +25,10 @@ CONTENTION_SAMPLE_SECONDS = 1.0
 CONTENTION_MAX_EXTENSION_FACTOR = 3.0
 CPU_TIME_FIELD_PARTS = 3
 CPU_TIME_MINUTE_PARTS = 2
-PROCESS_TABLE_FIELD_PARTS = 4
+PROCESS_TABLE_FIELD_PARTS = 5
 ZOMBIE_STATE_PREFIX = "Z"
+PS_COMMAND_TIMEOUT_SECONDS = 5.0
+TIMED_DESCENDANT_SAMPLE_SECONDS = 0.5
 CONTENTION_SAMPLE_ARGS = 3
 CONTENTION_CHECK_ARGS = 5
 RUN_ONCE_COMMAND_MIN_ARGS = 4
@@ -64,12 +66,20 @@ def parse_process_cpu_time(value: str) -> float:
 
 
 def read_process_cpu() -> dict[int, tuple[int, float]]:
-    result = subprocess.run(
-        ["/bin/ps", "-A", "-o", "pid=,ppid=,time="],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            ["/bin/ps", "-A", "-o", "pid=,ppid=,time="],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=PS_COMMAND_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        sys.stderr.write(
+            f"the process table read timed out after {PS_COMMAND_TIMEOUT_SECONDS:g}s; "
+            "the gate cannot measure the host it runs on\n"
+        )
+        return {}
     processes: dict[int, tuple[int, float]] = {}
     for line in result.stdout.splitlines():
         fields = line.split(None, 2)
@@ -88,18 +98,27 @@ class ProcessState(NamedTuple):
     ppid: int
     pgid: int
     state: str
+    start: str
 
 
 def read_process_states() -> dict[int, ProcessState]:
-    result = subprocess.run(
-        ["/bin/ps", "-A", "-o", "pid=,ppid=,pgid=,stat="],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            ["/bin/ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,lstart="],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=PS_COMMAND_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        sys.stderr.write(
+            f"the process table read timed out after {PS_COMMAND_TIMEOUT_SECONDS:g}s; "
+            "the gate cannot prove which processes are its own\n"
+        )
+        return {}
     states: dict[int, ProcessState] = {}
     for line in result.stdout.splitlines():
-        fields = line.split(None, 3)
+        fields = line.split(None, 4)
         if len(fields) != PROCESS_TABLE_FIELD_PARTS:
             continue
         try:
@@ -108,7 +127,7 @@ def read_process_states() -> dict[int, ProcessState]:
             pgid = int(fields[2])
         except ValueError:
             continue
-        states[pid] = ProcessState(ppid, pgid, fields[3].strip())
+        states[pid] = ProcessState(ppid, pgid, fields[3].strip(), fields[4].strip())
     return states
 
 
@@ -139,6 +158,58 @@ def live_descendant_pids(root: int, states: dict[int, ProcessState]) -> set[int]
         for pid, entry in states.items()
         if pid != root and (pid in descendants or entry.pgid == root) and is_running(entry.state)
     }
+
+
+def record_identities(
+    identities: dict[int, str], pids: set[int], states: dict[int, ProcessState]
+) -> None:
+    for pid in pids:
+        entry = states.get(pid)
+        if entry is not None:
+            identities[pid] = entry.start
+
+
+def matching_identities(identities: dict[int, str], states: dict[int, ProcessState]) -> set[int]:
+    return {
+        pid
+        for pid, start in identities.items()
+        if pid in states and states[pid].start == start and is_running(states[pid].state)
+    }
+
+
+def group_is_ours(root_pid: int, states: dict[int, ProcessState]) -> bool:
+    entry = states.get(root_pid)
+    return entry is not None and entry.pgid == root_pid and is_running(entry.state)
+
+
+class DescendantTracker:
+    def __init__(self, root_pid: int) -> None:
+        self.root_pid = root_pid
+        self.identities: dict[int, str] = {}
+
+    def record(self, states: dict[int, ProcessState]) -> None:
+        record_identities(self.identities, live_descendant_pids(self.root_pid, states), states)
+
+
+class DescendantSampler:
+    def __init__(
+        self,
+        window: ContentionWindow,
+        tracker: DescendantTracker,
+        interval: float = TIMED_DESCENDANT_SAMPLE_SECONDS,
+    ) -> None:
+        self.window = window
+        self.tracker = tracker
+        self.interval = interval
+        self.sampled_at = 0.0
+
+    def __call__(self) -> None:
+        self.window.refresh()
+        now = time.monotonic()
+        if now - self.sampled_at < self.interval:
+            return
+        self.sampled_at = now
+        self.tracker.record(read_process_states())
 
 
 def gate_root_pid() -> int | None:
@@ -218,12 +289,16 @@ class ContentionWindow:
         return share, adjusted_seconds(elapsed, share)
 
 
-def kill_timed_gate_group(process: subprocess.Popen[bytes]) -> None:
+def kill_timed_gate_group(
+    process: subprocess.Popen[bytes], tracker: DescendantTracker | None = None
+) -> None:
     deadline = time.monotonic() + TIMED_TERMINATION_GRACE_SECONDS
-    tracked = live_descendant_pids(process.pid, read_process_states())
+    identities = tracker.identities if tracker is not None else {}
+    states = read_process_states()
+    record_identities(identities, live_descendant_pids(process.pid, states), states)
     for _sweep in range(TIMED_KILL_SWEEP_LIMIT):
         group_killed = False
-        if hasattr(os, "killpg"):
+        if hasattr(os, "killpg") and group_is_ours(process.pid, states):
             try:
                 os.killpg(process.pid, signal.SIGKILL)
                 group_killed = True
@@ -231,11 +306,11 @@ def kill_timed_gate_group(process: subprocess.Popen[bytes]) -> None:
                 pass
         states = read_process_states()
         alive = live_descendant_pids(process.pid, states)
-        alive |= {pid for pid in tracked if pid in states and is_running(states[pid].state)}
+        alive |= matching_identities(identities, states)
         for pid in alive:
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.kill(pid, signal.SIGKILL)
-        tracked |= alive
+        record_identities(identities, alive, states)
         with contextlib.suppress(ProcessLookupError):
             process.kill()
         process.poll()
@@ -246,8 +321,10 @@ def kill_timed_gate_group(process: subprocess.Popen[bytes]) -> None:
         time.sleep(TIMED_GROUP_KILL_POLL_SECONDS)
 
 
-def terminate_timed_gate(process: subprocess.Popen[bytes]) -> None:
-    kill_timed_gate_group(process)
+def terminate_timed_gate(
+    process: subprocess.Popen[bytes], tracker: DescendantTracker | None = None
+) -> None:
+    kill_timed_gate_group(process, tracker)
     with contextlib.suppress(subprocess.TimeoutExpired):
         process.wait(timeout=TIMED_TERMINATION_GRACE_SECONDS)
 
@@ -317,6 +394,7 @@ def run_timed_attempt(
 
     signal.signal(signal.SIGTERM, handler)
     process: subprocess.Popen[bytes] | None = None
+    tracker: DescendantTracker | None = None
     previous_mask: set[int | signal.Signals] | None = None
     window = ContentionWindow(budget, clock)
     try:
@@ -326,17 +404,20 @@ def run_timed_attempt(
         except OSError as error:
             sys.stderr.write(f"gate {label} could not start {command[0]!r}: {error}\n")
             return None
+        tracker = DescendantTracker(process.pid)
+        sampler = DescendantSampler(window, tracker)
+
         try:
             returncode = wait_for_timed_gate(
-                process, lambda: window.deadline, pending, clock, window.refresh
+                process, lambda: window.deadline, pending, clock, sampler
             )
         except KeyboardInterrupt:
-            terminate_timed_gate(process)
+            terminate_timed_gate(process, tracker)
             raise
         if returncode is None:
             finished = process.poll()
             if finished is None:
-                terminate_timed_gate(process)
+                terminate_timed_gate(process, tracker)
                 sys.stdout.write(
                     f"gate {label} exceeded the {budget:g}s budget and was terminated\n"
                 )
@@ -359,8 +440,8 @@ def run_timed_attempt(
         return False, False, returncode
     finally:
         active = False
-        if process is not None and process.poll() is None:
-            terminate_timed_gate(process)
+        if process is not None:
+            terminate_timed_gate(process, tracker)
         restore_signal_mask(previous_mask)
 
 
@@ -443,9 +524,12 @@ def run_once_attempt(label: str, budget: float, command: Sequence[str]) -> int:
     started = time.monotonic()
     window = ContentionWindow(budget, time.monotonic)
     process = subprocess.Popen(command, cwd=REPO_ROOT, start_new_session=True)
+    tracker = DescendantTracker(process.pid)
+    sampler = DescendantSampler(window, tracker)
+
     try:
         returncode = wait_for_timed_gate(
-            process, lambda: window.deadline, [], time.monotonic, window.refresh
+            process, lambda: window.deadline, [], time.monotonic, sampler
         )
         if returncode is None:
             finished = process.poll()
@@ -476,8 +560,7 @@ def run_once_attempt(label: str, budget: float, command: Sequence[str]) -> int:
             )
         return returncode
     finally:
-        if process.poll() is None:
-            kill_timed_gate_group(process)
+        kill_timed_gate_group(process, tracker)
 
 
 def run_once(argv: Sequence[str]) -> int:

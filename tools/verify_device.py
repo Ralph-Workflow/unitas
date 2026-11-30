@@ -908,6 +908,42 @@ def run_build_gates() -> int:
     return 0
 
 
+def capture_and_compare_frame(
+    checks: list[dict[str, object]],
+    actual_capture: Path | None,
+    budget_seconds: float,
+) -> tuple[int, str] | None:
+    rc, actual = prepare_actual_capture(actual_capture, budget_seconds)
+    checks.append(
+        check_line(
+            "capture-gpu-frame",
+            ok=rc == 0,
+            detail="" if rc == 0 else f"the GPU frame capture exited {rc}",
+        )
+    )
+    if rc != 0:
+        return (rc, f"the GPU frame capture exited {rc}")
+    ok, mean, _max, summary = compare_bmp_files(
+        actual,
+        DEFAULT_REFERENCE_BMP,
+        DEFAULT_TOLERANCE,
+    )
+    checks.append(
+        check_line(
+            "reference-compare",
+            ok=ok,
+            value=mean,
+            threshold=DEFAULT_TOLERANCE,
+            detail=summary,
+        )
+    )
+    if not ok:
+        sys.stderr.write(f"FAIL verify-device (reference-compare): {summary} ({POLICY_CITATION})\n")
+        return (1, summary)
+    sys.stdout.write(f"OK verify-device reference-compare: {summary}\n")
+    return None
+
+
 def run_device_lane(
     actual_capture: Path | None = None,
     budget_seconds: float = DEFAULT_BUDGET_SECONDS,
@@ -938,37 +974,11 @@ def run_device_lane(
         write_report(build_report(checks, f"the bundle staging step exited {rc}", ok=False))
         return rc
 
-    rc, actual = prepare_actual_capture(actual_capture, budget_seconds)
-    checks.append(
-        check_line(
-            "capture-gpu-frame",
-            ok=rc == 0,
-            detail="" if rc == 0 else f"the GPU frame capture exited {rc}",
-        )
-    )
-    if rc != 0:
-        write_report(build_report(checks, f"the GPU frame capture exited {rc}", ok=False))
+    failure = capture_and_compare_frame(checks, actual_capture, budget_seconds)
+    if failure is not None:
+        rc, failure_reason = failure
+        write_report(build_report(checks, failure_reason, ok=False))
         return rc
-
-    ok, mean, _max, summary = compare_bmp_files(
-        actual,
-        DEFAULT_REFERENCE_BMP,
-        DEFAULT_TOLERANCE,
-    )
-    checks.append(
-        check_line(
-            "reference-compare",
-            ok=ok,
-            value=mean,
-            threshold=DEFAULT_TOLERANCE,
-            detail=summary,
-        )
-    )
-    if not ok:
-        sys.stderr.write(f"FAIL verify-device (reference-compare): {summary} ({POLICY_CITATION})\n")
-        write_report(build_report(checks, summary, ok=False))
-        return 1
-    sys.stdout.write(f"OK verify-device reference-compare: {summary}\n")
 
     rc, output = run_step(
         "device-verify",

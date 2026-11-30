@@ -700,6 +700,10 @@ struct SceneState {
     /// The revision of every material the presenter applied, so a settled
     /// frame refreshes nothing.
     material_revisions: HashMap<u64, u64>,
+    /// The material and colour the runtime last supplied for each material,
+    /// so a caller's binding override is not mistaken for the runtime's
+    /// values.
+    material_bases: HashMap<u64, (Option<Material>, [f32; 3])>,
     material_generation: Option<u64>,
 }
 
@@ -946,6 +950,7 @@ impl<'a> GpuFramePresenter<'a> {
             .collect();
         self.state.material_slots.clear();
         self.state.material_revisions.clear();
+        self.state.material_bases.clear();
         for (index, binding) in self.meshes.iter().enumerate() {
             if let Some(handle) = binding.material_handle {
                 self.state
@@ -953,6 +958,10 @@ impl<'a> GpuFramePresenter<'a> {
                     .entry(handle)
                     .or_default()
                     .push(index);
+                self.state
+                    .material_bases
+                    .entry(handle)
+                    .or_insert_with(|| (binding.material.clone(), binding.color));
             }
         }
     }
@@ -1030,10 +1039,18 @@ impl<'a> GpuFramePresenter<'a> {
                 .cloned()
                 .unwrap_or_default();
             self.state.material_revisions.insert(handle, revision);
+            let base = self.state.material_bases.get(&handle);
             for slot in slots {
                 let Some(binding) = self.meshes.get_mut(slot) else {
                     continue;
                 };
+                // A caller's binding override lives beside the shared
+                // material, so the refresh leaves the overridden slot alone.
+                if base.is_some_and(|(base_material, base_color)| {
+                    binding.material != *base_material || binding.color != *base_color
+                }) {
+                    continue;
+                }
                 if binding.material.as_ref() == Some(&gpu) && binding.color == color {
                     continue;
                 }
@@ -1041,6 +1058,9 @@ impl<'a> GpuFramePresenter<'a> {
                 binding.color = color;
                 self.material_refreshes = self.material_refreshes.saturating_add(1);
             }
+            self.state
+                .material_bases
+                .insert(handle, (Some(gpu.clone()), color));
         }
     }
 
@@ -1150,12 +1170,6 @@ impl<'a> GpuFramePresenter<'a> {
                 self.lights_2d = lights.into_iter().map(|(_, light)| light).collect();
             }
         }
-    }
-
-    pub fn add_mesh(&mut self, binding: GpuMeshBinding) -> usize {
-        let index = self.meshes.len();
-        self.meshes.push(binding);
-        index
     }
 
     pub fn meshes(&self) -> &[GpuMeshBinding] {
