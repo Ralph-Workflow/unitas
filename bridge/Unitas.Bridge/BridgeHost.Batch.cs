@@ -109,8 +109,6 @@ namespace Unitas.Bridge
             _scriptBatchHandles = new long[Math.Max(count, _scriptBatchHandles.Length * 2)];
         }
 
-        // Managed-only construction for batch-dispatch unit tests; never boots the native
-        // runtime, so the native-wired fields stay unused on this path.
         private BridgeHost(bool managedOnly)
         {
             _ = managedOnly;
@@ -126,6 +124,7 @@ namespace Unitas.Bridge
             _spriteProvider = new RuntimeSpriteProvider(ManagedOnlyRuntimeHandle, () => DataPath);
             _scriptableObjectProvider = new ScriptableObjectProvider(ManagedOnlyRuntimeHandle);
             _cinemachineProvider = new RuntimeCinemachineProvider();
+            _navigationProvider = new RuntimeNavigationProvider(ManagedOnlyRuntimeHandle);
             _sceneProvider = _defaultSceneProvider;
             _sceneBackend = _defaultSceneBackend;
 

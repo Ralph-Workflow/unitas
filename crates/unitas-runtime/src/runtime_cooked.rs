@@ -225,11 +225,20 @@ pub fn image_from_blob(blob: &CookedTextureBlob) -> Option<Image> {
     if blob.rgba.len() != expected {
         return None;
     }
-    Some(Image::from_rgba8(Rgba8 {
+    let mut image = Image::from_rgba8(Rgba8 {
         width: blob.width,
         height: blob.height,
         pixels: blob.rgba.clone(),
-    }))
+    });
+    if blob.srgb {
+        for pixel in &mut image.pixels {
+            for channel in pixel.iter_mut() {
+                let linear = unitas_asset::texture::import::srgb_to_linear(*channel);
+                *channel = (linear * 255.0).round() as u8;
+            }
+        }
+    }
+    Some(image)
 }
 
 pub(crate) fn graph_from_cooked(scene: &CookedScene) -> Result<SceneGraph, RuntimeError> {

@@ -79,6 +79,7 @@ namespace Unitas.Bridge
         private readonly RuntimeSpriteProvider _spriteProvider;
         private readonly ScriptableObjectProvider _scriptableObjectProvider;
         private readonly RuntimeCinemachineProvider _cinemachineProvider;
+        private readonly RuntimeNavigationProvider _navigationProvider;
         private ISceneProvider _sceneProvider;
         private ISceneBackend _sceneBackend;
         private static int _nextSceneHandle = 1;
@@ -154,6 +155,7 @@ namespace Unitas.Bridge
             _spriteProvider = new RuntimeSpriteProvider(runtimeHandle, () => DataPath);
             _scriptableObjectProvider = new ScriptableObjectProvider(runtimeHandle);
             _cinemachineProvider = new RuntimeCinemachineProvider();
+            _navigationProvider = new RuntimeNavigationProvider(runtimeHandle);
             _sceneProvider = _defaultSceneProvider;
             _sceneBackend = _defaultSceneBackend;
 
@@ -224,6 +226,7 @@ namespace Unitas.Bridge
             TrailRenderer.Provider = _trailProvider;
             ParticleSystem.Provider = _particleSystemProvider;
             SpriteRenderer.Provider = _spriteProvider;
+            NavMesh.Provider = _navigationProvider;
             UnityEngine.Rendering.SortingGroup.RegisterDefaultProviderFactory(
                 () => RuntimeInterop.ActiveSortingGroupRuntime != 0UL
                     ? RuntimeInterop.SortingGroupHost
@@ -620,6 +623,10 @@ namespace Unitas.Bridge
                 if (ReferenceEquals(SpriteRenderer.Provider, _spriteProvider))
                 {
                     SpriteRenderer.Provider = null;
+                }
+                if (ReferenceEquals(NavMesh.Provider, _navigationProvider))
+                {
+                    NavMesh.Provider = null;
                 }
                 if (result != 0)
                 {
@@ -1314,7 +1321,7 @@ namespace Unitas.Bridge
             NavMeshAgent[] agents = UnityEngine.Object.FindObjectsOfType<NavMeshAgent>();
             for (int i = 0; i < agents.Length; i++)
             {
-                agents[i].PullSimulatedPosition();
+                agents[i].ApplySimulatedPositionToTransform();
             }
         }
 

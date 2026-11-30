@@ -7,6 +7,7 @@ namespace UnityEngine.AI
         private Vector3 _destination;
         private bool _hasDestination;
         private bool _isStopped;
+        private bool _updatePosition = true;
         private float _speed = 3.5f;
         private float _acceleration = 8f;
         private float _angularSpeed = 120f;
@@ -17,6 +18,12 @@ namespace UnityEngine.AI
         private Vector3 _velocity = Vector3.zero;
         private Vector3 _nextPosition;
         private bool _hasNextPosition;
+
+        public bool updatePosition
+        {
+            get => _updatePosition;
+            set => _updatePosition = value;
+        }
 
         public Vector3 destination
         {
@@ -324,23 +331,24 @@ namespace UnityEngine.AI
             transform.SeedPositionFromNative(next);
         }
 
-        internal void PullSimulatedPosition()
+        internal void ApplySimulatedPositionToTransform()
         {
+            if (!_updatePosition || !enabled)
+            {
+                return;
+            }
+            INavigationProvider? provider = NavMesh.Provider;
             GameObject? owner = gameObject;
-            if (owner == null || owner.IsDestroyed)
+            if (provider == null || owner == null || owner.IsDestroyed)
             {
                 return;
             }
             ulong entity = owner.NativeEntityId;
-            INavigationProvider? provider = NavMesh.Provider;
-            if (provider == null || entity == 0UL || !provider.HasAgent(entity))
+            if (entity == 0UL || !provider.HasAgent(entity))
             {
                 return;
             }
-            if (provider.TryGetPosition(entity, out Vector3 pos))
-            {
-                owner.transform.SeedPositionFromNative(pos);
-            }
+            SyncNativePositionToTransform(entity);
         }
 
         private void SyncNativePositionToTransform(ulong entity)

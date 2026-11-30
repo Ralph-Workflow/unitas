@@ -505,6 +505,8 @@ fn screen_point_to_ray_points_from_the_camera() -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn renderer_without_mesh_reports_diagnostic() -> Result<(), Box<dyn Error>> {
+    // The builtin cube mesh (fileID 10202) cooks successfully, so this
+    // fixture keeps a mesh GUID that cannot resolve to cover the diagnostic.
     let dir = std::env::temp_dir().join(format!("unitas_render_diag_{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     let scene = dir.join("missing_mesh.unity");
@@ -838,6 +840,8 @@ fn write_tilemap_project(name: &str) -> Result<PathBuf, Box<dyn Error>> {
     let scenes = assets.join("Scenes");
     let tiles = assets.join("Tiles");
     let sprites = assets.join("Sprites");
+    // GUID resolution walks ancestors for ProjectSettings; without it the
+    // tile sprite and tile asset metas under Assets/ never enter the index.
     std::fs::create_dir_all(root.join("ProjectSettings"))?;
     std::fs::create_dir_all(&scenes)?;
     std::fs::create_dir_all(&tiles)?;

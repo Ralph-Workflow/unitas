@@ -497,8 +497,7 @@ fn a_ray_hit_on_the_far_face_of_a_box_reports_the_outward_normal() -> Result<(),
 }
 
 #[test]
-fn triggers_are_excluded_from_raycast_when_queries_hit_triggers_is_off() -> Result<(), PhysicsError>
-{
+fn triggers_are_excluded_from_raycast_when_requested() -> Result<(), PhysicsError> {
     let mut world = World::new();
     world.set_queries_hit_triggers(false);
     world.add_body(
@@ -506,15 +505,20 @@ fn triggers_are_excluded_from_raycast_when_queries_hit_triggers_is_off() -> Resu
         trigger_sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE),
     )?;
 
-    let hits = world.raycast([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0, LAYER_ONE_MASK);
+    let hits = world.raycast_with_triggers(
+        [-5.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        100.0,
+        LAYER_ONE_MASK,
+        false,
+    );
 
     assert!(hits.is_empty());
     Ok(())
 }
 
 #[test]
-fn triggers_are_excluded_from_overlap_sphere_when_queries_hit_triggers_is_off(
-) -> Result<(), PhysicsError> {
+fn triggers_are_excluded_from_overlap_sphere_when_requested() -> Result<(), PhysicsError> {
     let mut world = World::new();
     world.set_queries_hit_triggers(false);
     world.add_body(
@@ -522,7 +526,8 @@ fn triggers_are_excluded_from_overlap_sphere_when_queries_hit_triggers_is_off(
         trigger_sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE),
     )?;
 
-    let overlapping = world.overlap_sphere([0.0, 0.0, 0.0], 0.5, LAYER_ONE_MASK);
+    let overlapping =
+        world.overlap_sphere_with_triggers([0.0, 0.0, 0.0], 0.5, LAYER_ONE_MASK, false);
 
     assert!(overlapping.is_empty());
     Ok(())
@@ -1341,12 +1346,12 @@ fn overlap_sphere_returns_entities_sorted_by_ascending_entity_id() -> Result<(),
     world.add_body(first, sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
     world.add_body(second, trigger_sphere([0.0, 0.0, 0.0], 1.0, LAYER_ONE))?;
 
-    let non_trigger =
+    let without_triggers =
         world.overlap_sphere_with_triggers([0.0, 0.0, 0.0], 0.5, LAYER_ONE_MASK, false);
     let with_triggers =
         world.overlap_sphere_with_triggers([0.0, 0.0, 0.0], 0.5, LAYER_ONE_MASK, true);
 
-    assert_eq!(non_trigger, vec![first, third]);
+    assert_eq!(without_triggers, vec![first, third]);
     assert_eq!(with_triggers, vec![first, second, third]);
     Ok(())
 }

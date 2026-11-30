@@ -1,21 +1,27 @@
 //! Free project-settings discovery and helper functions split out of
 //! `runtime.rs` to keep that file under the size gate.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use unitas_asset::ProjectIdentity;
+use unitas_asset::audio_import::{AudioImportSettings, import_audio};
 use unitas_asset::cooked_project::{
     CookedGraphicsSettings, CookedInputAxis, CookedPipelineAsset, CookedPipelineAssetKind,
-    CookedProjectSettings,
+    CookedProjectSettings, discover_project_index,
 };
+use unitas_asset::cooked_scene::{CookedScene, cook_scene_from_stream};
+use unitas_asset::meta::GuidIndex;
 use unitas_asset::mixer_import::{MixerAsset, MixerExposedParameterAsset};
 use unitas_asset::project_settings::{
     ColorSpaceSetting, GraphicsSettings, Physics2DProjectSettings, PhysicsProjectSettings,
     QualityLevel, QualitySettings,
 };
-use unitas_asset::scene::{BounceCombine, FrictionCombine, MaterialValues, ScriptBinding};
+use unitas_asset::scene::{
+    BounceCombine, FrictionCombine, MaterialValues, ScriptBinding, assemble_scene_file_bundle,
+    assemble_scene_file_with_index,
+};
 use unitas_asset::urp_pipeline::{
     ImportedRenderPipelineAsset, PipelineAssetKind, UrpPipelineAsset, UrpRendererData,
-    UrpRenderingMode,
+    UrpRenderingMode, import_render_pipeline_asset,
 };
 use unitas_audio::mixer::{
     MixExposedParamDesc, MixGraphDesc, MixGroupDesc, MixParameter, MixSnapshotDesc,
@@ -344,6 +350,101 @@ pub(crate) fn world_to_local_translation(
             unrotated[2]
         },
     ]
+}
+
+/// Cook a live project scene for the runtime: clips that fail import become
+/// `Failed` audio records instead of aborting the whole cook, so unsupported
+/// or truncated sources still load with diagnostics.
+pub(crate) fn cook_scene_file_for_runtime(path: &Path) -> Result<CookedScene, RuntimeError> {
+    let discovered = discover_project_index(path).or_else(|| {
+        path.parent()
+            .and_then(|parent| GuidIndex::build(parent).ok())
+    });
+    let mut assembled = match discovered.as_ref() {
+        Some(index) => assemble_scene_file_with_index(path, index),
+        None => assemble_scene_file_bundle(path),
+    }
+    .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
+    mark_unimportable_audio_clips(&mut assembled.audio_bindings);
+    let stream = unitas_asset::unity_yaml::parse_file(path)
+        .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
+    let scene_name = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("scene");
+    cook_scene_from_stream(scene_name, &stream, &assembled, path, discovered.as_ref())
+        .map_err(|error| RuntimeError::CookedScene(error.to_string()))
+}
+
+fn mark_unimportable_audio_clips(
+    bindings: &mut [(
+        unitas_core::EntityId,
+        unitas_asset::scene::AudioSourceComponent,
+    )],
+) {
+    let settings = AudioImportSettings::default();
+    for (_, component) in bindings.iter_mut() {
+        if component.clip_diagnostic.is_some() {
+            continue;
+        }
+        let Some(clip_path) = component.clip_path.as_ref() else {
+            continue;
+        };
+        let Ok(bytes) = std::fs::read(clip_path) else {
+            component.clip_diagnostic = Some(format!(
+                "clip {}: audio file could not be read",
+                clip_path.display()
+            ));
+            continue;
+        };
+        let file_name = clip_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("audio");
+        if let Err(error) = import_audio(&bytes, file_name, &settings) {
+            component.clip_diagnostic = Some(format!("clip {}: {error}", clip_path.display()));
+        }
+    }
+}
+
+/// Import quality-override (and any still-missing) URP assets the cooked
+/// project settings named but did not bake into `pipeline_assets`.
+pub(crate) fn merge_missing_pipeline_assets(
+    pipeline_assets: &mut Vec<ImportedRenderPipelineAsset>,
+    quality: &QualitySettings,
+    graphics: Option<&GraphicsSettings>,
+    scene_path: &Path,
+) {
+    let Some(index) = discover_project_index(scene_path) else {
+        return;
+    };
+    let mut queue: Vec<String> = quality
+        .levels
+        .iter()
+        .filter_map(|level| level.custom_render_pipeline_guid.clone())
+        .collect();
+    if let Some(guid) = graphics.and_then(|settings| settings.custom_render_pipeline_guid()) {
+        queue.push(guid);
+    }
+    while let Some(guid) = queue.pop() {
+        let trimmed = guid.trim().to_string();
+        if trimmed.is_empty() || pipeline_assets.iter().any(|asset| asset.guid == trimmed) {
+            continue;
+        }
+        let Some(asset_path) = index
+            .get(&trimmed)
+            .or_else(|| index.get(&trimmed.to_ascii_lowercase()))
+        else {
+            continue;
+        };
+        let Ok(imported) = import_render_pipeline_asset(&trimmed, asset_path) else {
+            continue;
+        };
+        if let PipelineAssetKind::UrpPipelineAsset(pipeline) = &imported.kind {
+            queue.extend(pipeline.renderer_data_guids.iter().flatten().cloned());
+        }
+        pipeline_assets.push(imported);
+    }
 }
 
 pub(crate) fn mixer_desc_from_asset(asset: &MixerAsset) -> MixGraphDesc {

@@ -1449,6 +1449,10 @@ impl AnimationWorld {
                     guid,
                     file_id: applied.reference.file_id,
                 });
+            } else {
+                // Without a sprite asset source the binding is an intentional
+                // empty sprite, not an unresolved reference.
+                self.resolved_sprites.insert((entity, applied.target), None);
             }
         }
     }

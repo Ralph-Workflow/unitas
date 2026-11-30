@@ -3,8 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 use unitas_asset::cooked_scene::{
-    COOKED_SCENE_MAGIC, CookedAudio, CookedAudioClip, CookedScene, cook_scene_file,
-    cook_scene_from_stream,
+    COOKED_SCENE_MAGIC, CookedAudio, CookedAudioClip, CookedScene, cook_scene_from_stream,
 };
 use unitas_asset::dependencies::ImportDiagnostic;
 use unitas_asset::meta::GuidIndex;
@@ -646,8 +645,7 @@ impl Runtime {
         if file_bytes.starts_with(&COOKED_SCENE_MAGIC) {
             return self.load_cooked_scene_bytes_with_hook(&file_bytes, mode, hook);
         }
-        let cooked = cook_scene_file(path, None)
-            .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
+        let cooked = cook_scene_file_for_runtime(path)?;
         let bytes = cooked
             .encode()
             .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
@@ -891,6 +889,12 @@ impl Runtime {
     /// Restore source-only bindings the cooked payload does not carry yet:
     /// audio clip GUIDs and full material base-color (including alpha).
     fn enrich_cooked_load_from_source(&mut self, path: &Path) {
+        merge_missing_pipeline_assets(
+            &mut self.pipeline_assets,
+            &self.quality_settings,
+            self.graphics_settings.as_ref(),
+            path,
+        );
         let Ok(assembled) = unitas_asset::assemble_scene_file_bundle(path) else {
             return;
         };
@@ -2955,8 +2959,9 @@ impl Runtime {
 mod runtime_project;
 
 pub(crate) use runtime_project::{
-    DiscoveredProject, build_script_instances, cooked_project_settings, mixer_desc_from_asset,
-    particle_seed, shift_scene_scripts, teardown_handles, world_to_local_translation,
+    DiscoveredProject, build_script_instances, cook_scene_file_for_runtime,
+    cooked_project_settings, merge_missing_pipeline_assets, mixer_desc_from_asset, particle_seed,
+    shift_scene_scripts, teardown_handles, world_to_local_translation,
 };
 #[cfg(test)]
 #[path = "runtime_tests.rs"]
