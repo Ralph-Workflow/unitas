@@ -39,11 +39,14 @@ pub fn resolve_font_family(family: &str) -> Option<FontResolution> {
     } else {
         family
     };
+    let previous = fonts.family().map(str::to_string);
     fonts.resolve_family(requested);
-    Some(FontResolution {
+    let resolution = FontResolution {
         family: fonts.family().unwrap_or(BUNDLED_FONT_FAMILY).to_string(),
         diagnostic: fonts.diagnostic().map(str::to_string),
-    })
+    };
+    fonts.set_family(previous.as_deref());
+    Some(resolution)
 }
 
 impl Runtime {

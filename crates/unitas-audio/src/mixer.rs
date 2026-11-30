@@ -642,16 +642,7 @@ impl MixGraph {
     }
 
     pub fn effective_state_at(&self, group: usize, sample: u64) -> MixGroupState {
-        let own = self.own_state_at(group, sample);
-        let Some(parent) = self.groups.get(group).and_then(|entry| entry.parent) else {
-            return own;
-        };
-        let parent_state = self.effective_state_at(parent, sample);
-        MixGroupState {
-            volume: own.volume * parent_state.volume,
-            pitch: own.pitch * parent_state.pitch,
-            lowpass_cutoff_hz: own.lowpass_cutoff_hz.or(parent_state.lowpass_cutoff_hz),
-        }
+        self.effective_state(group, sample)
     }
 
     pub fn groups_with_lowpass_into(
@@ -748,10 +739,9 @@ impl MixGraph {
     }
 
     fn recompute_effective(&mut self) {
-        let own = self.current_own_states();
-        let mut memo: Vec<Option<MixGroupState>> = vec![None; own.len()];
-        for group in 0..own.len() {
-            let state = self.effective_state(group, &own, &mut memo);
+        let sample = self.sample;
+        for group in 0..self.groups.len() {
+            let state = self.effective_state(group, sample);
             let entry = &mut self.groups[group];
             entry.effective_volume = state.volume;
             entry.effective_pitch = state.pitch;
@@ -759,26 +749,19 @@ impl MixGraph {
         }
     }
 
-    fn effective_state(
-        &self,
-        group: usize,
-        own: &[MixGroupState],
-        memo: &mut [Option<MixGroupState>],
-    ) -> MixGroupState {
-        if let Some(state) = memo[group] {
-            return state;
+    /// Effective state of one group at a sample: its own state combined with
+    /// its parent chain.
+    fn effective_state(&self, group: usize, sample: u64) -> MixGroupState {
+        let own = self.own_state_at(group, sample);
+        let Some(parent) = self.groups.get(group).and_then(|entry| entry.parent) else {
+            return own;
+        };
+        let parent_state = self.effective_state(parent, sample);
+        MixGroupState {
+            volume: own.volume * parent_state.volume,
+            pitch: own.pitch * parent_state.pitch,
+            lowpass_cutoff_hz: own.lowpass_cutoff_hz.or(parent_state.lowpass_cutoff_hz),
         }
-        let mut state = own[group];
-        if let Some(parent) = self.groups[group].parent {
-            let parent_state = self.effective_state(parent, own, memo);
-            state.volume *= parent_state.volume;
-            state.pitch *= parent_state.pitch;
-            if state.lowpass_cutoff_hz.is_none() {
-                state.lowpass_cutoff_hz = parent_state.lowpass_cutoff_hz;
-            }
-        }
-        memo[group] = Some(state);
-        state
     }
 }
 

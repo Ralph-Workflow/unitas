@@ -2914,3 +2914,59 @@ fn sort_query_hits(hits: &mut [QueryHit]) {
             .then(first.entity.cmp(&second.entity))
     });
 }
+
+#[cfg(test)]
+mod debug_probe {
+    use unitas_core::EntityId;
+
+    use crate::body::{BodyDesc, BodyRole, CollisionDetectionMode3D, Shape};
+    use crate::ColliderShape;
+    use crate::world::World;
+
+    fn probe(entity: EntityId, dt: f64, steps: usize) {
+        let mut world = World::with_gravity([0.0, 0.0, 0.0]);
+        world
+            .add_body(
+                entity,
+                BodyDesc {
+                    position: [0.0, 0.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    mass: 2.0,
+                    velocity: [2.0, 0.0, 0.0],
+                    use_gravity: false,
+                    is_trigger: false,
+                    collider_shape: ColliderShape::Primitive(Shape::Box {
+                        half_extents: [0.5, 0.5, 0.5],
+                    }),
+                    layer: 0,
+                    role: BodyRole::Dynamic,
+                    friction: 0.6,
+                    restitution: 0.0,
+                    collision_detection_mode: CollisionDetectionMode3D::Discrete,
+                },
+            )
+            .unwrap();
+        for index in 0..steps {
+            world.step(dt).unwrap();
+            let body = &world.bodies[0];
+            println!(
+                "step {index}: manager_sleeping={} backend_sleeping={} pos={:?} vel={:?} sleep_timer={}",
+                body.sleeping,
+                world.backend.is_sleeping(body.handles),
+                body.position,
+                body.velocity,
+                body.sleep_timer
+            );
+        }
+    }
+
+    #[test]
+    fn debug_sleep_probe() {
+        println!("--- dt 0.5 ---");
+        probe(EntityId::new(1), 0.5, 3);
+        println!("--- dt 0.1 ---");
+        probe(EntityId::new(2), 0.1, 8);
+        println!("--- dt 0.016 ---");
+        probe(EntityId::new(3), 0.016, 40);
+    }
+}

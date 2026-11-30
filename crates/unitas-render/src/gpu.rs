@@ -6,8 +6,9 @@ use crate::camera::Camera;
 use crate::capture::CaptureInstance;
 use crate::cull::{visible, Aabb, Frustum};
 use crate::glyphs::{
-    FontLibrary, GlyphAtlas, GlyphResources, HorizontalAlign, Rect, SwashCache, TextFrame,
-    TextPipeline, TexturedQuad, VerticalAlign,
+    layout_rich_text_in_box, layout_text_in_box, parse_rich_spans, shape_glyph_quads,
+    with_item_font_family, FontLibrary, GlyphAtlas, GlyphResources, HorizontalAlign, Rect,
+    SwashCache, TextFrame, TextLayoutBox, TextPipeline, TextStyle, TexturedQuad, VerticalAlign,
 };
 use crate::image::{Image, Rgba8};
 use crate::light_2d::{create_lights_2d_buffer, pack_lights_2d, LIGHTS_2D_BYTES};
@@ -209,6 +210,56 @@ impl Default for TextOverlayItem {
             font_family: None,
         }
     }
+}
+
+/// Shapes one text item into atlas quads placed at the item origin.
+///
+/// The surface and capture composition paths both render text, so they share
+/// this routine: a second shaping copy let the capture path paint rich-text
+/// spans with the item color instead of the span color.
+pub(super) fn text_item_quads(
+    fonts: &mut FontLibrary,
+    cache: &mut SwashCache,
+    atlas: &mut GlyphAtlas,
+    item: &TextOverlayItem,
+    scale: f32,
+) -> Vec<TexturedQuad> {
+    if item.text.is_empty() || item.size_px <= 0.0 {
+        return Vec::new();
+    }
+    let scaled = item.size_px * scale;
+    let style = TextStyle::new(scaled, scaled, item.color);
+    let layout_box = TextLayoutBox {
+        rect: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: item.rect[2] * scale,
+            height: item.rect[3] * scale,
+        },
+        horizontal_align: item.horizontal_align,
+        vertical_align: item.vertical_align,
+        wrap: item.wrap,
+        max_width: item.max_width.map(|width| width * scale),
+        line_spacing: item.line_spacing,
+    };
+    let layout = if item.rich_text {
+        let spans = parse_rich_spans(&item.text);
+        with_item_font_family(fonts, item.font_family.as_deref(), |fonts| {
+            layout_rich_text_in_box(fonts, &spans, &layout_box, &style)
+        })
+    } else {
+        with_item_font_family(fonts, item.font_family.as_deref(), |fonts| {
+            layout_text_in_box(fonts, &item.text, &layout_box, &style)
+        })
+    };
+    let mut quads = shape_glyph_quads(fonts, cache, atlas, &layout);
+    let dx = item.x * scale;
+    let dy = item.y * scale;
+    for quad in &mut quads {
+        quad.x += dx;
+        quad.y += dy;
+    }
+    quads
 }
 
 #[derive(Debug, Clone, PartialEq)]

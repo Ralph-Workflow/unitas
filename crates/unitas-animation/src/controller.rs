@@ -2732,6 +2732,20 @@ fn simple_directional_2d_weights(px: f32, py: f32, positions: &[[f32; 2]]) -> Ve
                 rhs_cos = cos_angle;
                 i_sector_start = Some(i);
             }
+        } else if sign < 0.0 {
+            if cos_angle >= lhs_cos {
+                lhs_cos = cos_angle;
+                i_sector_end = Some(i);
+            }
+        } else if cos_angle > 0.0 {
+            if cos_angle >= rhs_cos {
+                rhs_cos = cos_angle;
+                i_sector_start = Some(i);
+            }
+            if cos_angle >= lhs_cos {
+                lhs_cos = cos_angle;
+                i_sector_end = Some(i);
+            }
         } else if cos_angle >= lhs_cos {
             lhs_cos = cos_angle;
             i_sector_end = Some(i);
@@ -2741,6 +2755,19 @@ fn simple_directional_2d_weights(px: f32, py: f32, positions: &[[f32; 2]]) -> Ve
     match (i_sector_start, i_sector_end) {
         (None, _) | (_, None) => {
             center_weight = 1.0;
+        }
+        (Some(i_a), Some(i_b)) if i_a == i_b => {
+            let sample = positions[i_a];
+            let sample_len = vec2_len(sample);
+            if sample_len <= 1e-8 {
+                center_weight = 1.0;
+            } else if i_center.is_none() {
+                weights[i_a] = 1.0;
+            } else {
+                let ratio = (vec2_len(input) / sample_len).clamp(0.0, 1.0);
+                weights[i_a] = ratio;
+                center_weight = 1.0 - ratio;
+            }
         }
         (Some(i_a), Some(i_b)) => {
             let a = positions[i_a];
@@ -2975,4 +3002,31 @@ pub fn blend_sampled_bindings(
         }
     }
     result
+}
+
+#[cfg(test)]
+mod blend_tree_2d_weight_tests {
+    use super::simple_directional_2d_weights;
+
+    #[test]
+    fn an_on_axis_sample_shares_its_weight_with_the_center() {
+        let weights = simple_directional_2d_weights(0.5, 0.0, &[[0.0, 0.0], [1.0, 0.0]]);
+        assert!((weights[0] - 0.5).abs() < 1e-5, "{weights:?}");
+        assert!((weights[1] - 0.5).abs() < 1e-5, "{weights:?}");
+    }
+
+    #[test]
+    fn an_on_axis_sample_without_a_center_takes_the_full_weight() {
+        let weights = simple_directional_2d_weights(0.5, 0.0, &[[1.0, 0.0], [-1.0, 0.0]]);
+        assert!((weights[0] - 1.0).abs() < 1e-5, "{weights:?}");
+        assert!(weights[1].abs() < 1e-5, "{weights:?}");
+    }
+
+    #[test]
+    fn a_mirrored_pair_blends_towards_the_aimed_sample() {
+        let weights = simple_directional_2d_weights(0.0, 0.5, &[[0.0, 0.0], [0.0, 1.0], [0.0, -1.0]]);
+        assert!((weights[0] - 0.5).abs() < 1e-5, "{weights:?}");
+        assert!((weights[1] - 0.5).abs() < 1e-5, "{weights:?}");
+        assert!(weights[2].abs() < 1e-5, "{weights:?}");
+    }
 }

@@ -1,8 +1,7 @@
 use crate::camera::Camera;
 use crate::glyphs::{
-    layout_rich_text_in_box, layout_text_in_box, parse_rich_spans, shape_glyph_quads,
-    with_item_font_family, FontLibrary, GlyphAtlas, GlyphResources, Rect, SwashCache, TextFrame,
-    TextLayoutBox, TextPipeline, TextStyle, TexturedQuad,
+    FontLibrary, GlyphAtlas, GlyphResources, Rect, SwashCache, TextFrame, TextPipeline,
+    TexturedQuad,
 };
 use crate::image::Rgba8;
 use crate::math::Mat4;
@@ -11,10 +10,10 @@ use crate::render_graph::{RenderGraph, RenderPassKind};
 
 use super::gpu_pipelines::create_pipelines;
 use super::{
-    background_color, lock, material_draw_items, opaque_order, plain_draw_items, transparent_order,
-    CanvasRect, CanvasUiItem, DrawItem, GpuInstance, GpuMaterialInstance, ImageTarget, Pipelines,
-    PreparedDraw, PreparedSprite, RenderError, RenderScene, Renderer, SurfaceState,
-    TextOverlayItem, TextState, TextTarget,
+    background_color, lock, material_draw_items, opaque_order, plain_draw_items, text_item_quads,
+    transparent_order, CanvasRect, CanvasUiItem, DrawItem, GpuInstance, GpuMaterialInstance,
+    ImageTarget, Pipelines, PreparedDraw, PreparedSprite, RenderError, RenderScene, Renderer,
+    SurfaceState, TextOverlayItem, TextState, TextTarget,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -542,22 +541,6 @@ impl Renderer {
         }
     }
 
-    fn text_layout_box(item: &TextOverlayItem, scale: f32) -> TextLayoutBox {
-        TextLayoutBox {
-            rect: Rect {
-                x: 0.0,
-                y: 0.0,
-                width: item.rect[2] * scale,
-                height: item.rect[3] * scale,
-            },
-            horizontal_align: item.horizontal_align,
-            vertical_align: item.vertical_align,
-            wrap: item.wrap,
-            max_width: item.max_width.map(|w| w * scale),
-            line_spacing: item.line_spacing,
-        }
-    }
-
     fn build_text_batches(
         fonts: &mut FontLibrary,
         cache: &mut SwashCache,
@@ -568,31 +551,9 @@ impl Renderer {
     ) -> Vec<(Rect, Vec<TexturedQuad>)> {
         let mut batches: Vec<(Rect, Vec<TexturedQuad>)> = Vec::new();
         for item in overlay {
-            if item.text.is_empty() || item.size_px <= 0.0 {
-                continue;
-            }
-            let scaled = item.size_px * scale;
-            let style = TextStyle::new(scaled, scaled, item.color);
-            let layout_box = Self::text_layout_box(item, scale);
-            let layout = if item.rich_text {
-                let spans = parse_rich_spans(&item.text);
-                with_item_font_family(fonts, item.font_family.as_deref(), |fonts| {
-                    layout_rich_text_in_box(fonts, &spans, &layout_box, &style)
-                })
-            } else {
-                with_item_font_family(fonts, item.font_family.as_deref(), |fonts| {
-                    layout_text_in_box(fonts, &item.text, &layout_box, &style)
-                })
-            };
-            let mut item_quads = shape_glyph_quads(fonts, cache, atlas, &layout);
+            let item_quads = text_item_quads(fonts, cache, atlas, item, scale);
             if item_quads.is_empty() {
                 continue;
-            }
-            let dx = item.x * scale;
-            let dy = item.y * scale;
-            for quad in &mut item_quads {
-                quad.x += dx;
-                quad.y += dy;
             }
             let clip = resolve_ui_clip_rect(
                 size.0,
@@ -853,36 +814,7 @@ mod tests {
         item: &TextOverlayItem,
     ) -> Vec<TexturedQuad> {
         fonts.sync_active_family();
-        let style = TextStyle::new(item.size_px, item.size_px, item.color);
-        let layout_box = TextLayoutBox {
-            rect: Rect {
-                x: 0.0,
-                y: 0.0,
-                width: item.rect[2],
-                height: item.rect[3],
-            },
-            horizontal_align: item.horizontal_align,
-            vertical_align: item.vertical_align,
-            wrap: item.wrap,
-            max_width: item.max_width,
-            line_spacing: item.line_spacing,
-        };
-        let layout = if item.rich_text {
-            let spans = parse_rich_spans(&item.text);
-            with_item_font_family(fonts, item.font_family.as_deref(), |fonts| {
-                layout_rich_text_in_box(fonts, &spans, &layout_box, &style)
-            })
-        } else {
-            with_item_font_family(fonts, item.font_family.as_deref(), |fonts| {
-                layout_text_in_box(fonts, &item.text, &layout_box, &style)
-            })
-        };
-        let mut quads = shape_glyph_quads(fonts, cache, atlas, &layout);
-        for quad in &mut quads {
-            quad.x += item.x;
-            quad.y += item.y;
-        }
-        quads
+        text_item_quads(fonts, cache, atlas, item, 1.0)
     }
 
     fn surface_path_quads(
@@ -986,6 +918,11 @@ mod tests {
         assert!(
             surface.iter().any(|quad| quad.color == GREEN),
             "the surface path must keep the colored span of the bold+color fixture"
+        );
+        assert!(
+            capture.iter().any(|quad| quad.color == GREEN),
+            "the capture path must keep the colored span of the bold+color fixture; colors={:?}",
+            capture.iter().map(|quad| quad.color).collect::<Vec<_>>()
         );
     }
 }

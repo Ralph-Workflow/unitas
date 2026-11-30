@@ -1,14 +1,12 @@
 use super::{
     align_up, background_color, capture_draw_items, lock, opaque_order, resolve_ui_clip_rect,
-    transparent_order, ui_rect_bounds, CanvasRect, CanvasUiItem, DrawItem, PreparedDraw,
-    PreparedSprite, RenderError, RenderScene, Renderer, TextOverlayItem, TextState,
+    text_item_quads, transparent_order, ui_rect_bounds, CanvasRect, CanvasUiItem, DrawItem,
+    PreparedDraw, PreparedSprite, RenderError, RenderScene, Renderer, TextOverlayItem, TextState,
     COPY_ROW_ALIGNMENT, ID_FORMAT, OFFSCREEN_FORMAT,
 };
 use crate::camera::Camera;
 use crate::capture::{CaptureFrame, CaptureInstance, CaptureObject, ScreenBounds};
-use crate::glyphs::{
-    layout_text_in_box, shape_glyph_quads, with_item_font_family, Rect, TextLayoutBox, TextStyle,
-};
+use crate::glyphs::Rect;
 use crate::image::Rgba8;
 use crate::math::Mat4;
 use crate::model::DirectionalLight;
@@ -387,39 +385,15 @@ impl Renderer {
         // A project font can activate after the renderer builds its text
         // state; adopt it before shaping this capture.
         fonts.sync_active_family();
-        let style = TextStyle::new(item.size_px, item.size_px, item.color);
-        let layout_box = TextLayoutBox {
-            rect: Rect {
-                x: 0.0,
-                y: 0.0,
-                width: item.rect[2],
-                height: item.rect[3],
-            },
-            horizontal_align: item.horizontal_align,
-            vertical_align: item.vertical_align,
-            wrap: item.wrap,
-            max_width: item.max_width,
-            line_spacing: item.line_spacing,
-        };
-        let layout = if item.rich_text {
-            let spans = crate::glyphs::parse_rich_spans(&item.text);
-            with_item_font_family(fonts, item.font_family.as_deref(), |fonts| {
-                crate::glyphs::layout_rich_text_in_box(fonts, &spans, &layout_box, &style)
-            })
-        } else {
-            with_item_font_family(fonts, item.font_family.as_deref(), |fonts| {
-                layout_text_in_box(fonts, &item.text, &layout_box, &style)
-            })
-        };
-        shape_glyph_quads(fonts, cache, atlas, &layout)
+        text_item_quads(fonts, cache, atlas, item, 1.0)
             .into_iter()
             .map(|quad| UiIdQuad {
-                x: quad.x + item.x,
-                y: quad.y + item.y,
+                x: quad.x,
+                y: quad.y,
                 width: quad.width,
                 height: quad.height,
                 uv: quad.uv,
-                color: item.color,
+                color: quad.color,
                 object_id,
             })
             .collect()

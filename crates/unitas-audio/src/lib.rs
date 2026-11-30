@@ -560,6 +560,8 @@ pub struct AudioWorld {
     lowpass_group_scratch: Vec<usize>,
     lowpass_bus_scratch: Vec<Vec<f32>>,
     transport_scratch: Vec<f32>,
+    virtualization_scratch: Vec<(u8, EntityId)>,
+    finished_source_scratch: Vec<EntityId>,
     bus_scratch_allocations: u64,
 }
 
@@ -601,6 +603,8 @@ impl AudioWorld {
             lowpass_group_scratch: Vec::new(),
             lowpass_bus_scratch: Vec::new(),
             transport_scratch: Vec::new(),
+            virtualization_scratch: Vec::new(),
+            finished_source_scratch: Vec::new(),
             bus_scratch_allocations: 0,
         }
     }
@@ -1663,24 +1667,27 @@ impl AudioWorld {
     }
 
     fn remove_completed_temporary_sources(&mut self) {
-        let finished: Vec<EntityId> = self
-            .sources
-            .iter()
-            .filter(|(_, source)| {
-                source.temporary
-                    && !source.wants_play
-                    && matches!(
-                        source.state,
-                        AudioSourceState::Completed
-                            | AudioSourceState::Failed
-                            | AudioSourceState::Stopped
-                    )
-            })
-            .map(|(entity, _)| *entity)
-            .collect();
-        for entity in finished {
+        let mut finished = std::mem::take(&mut self.finished_source_scratch);
+        finished.clear();
+        finished.extend(self.sources.iter().filter_map(|(entity, source)| {
+            if source.temporary
+                && !source.wants_play
+                && matches!(
+                    source.state,
+                    AudioSourceState::Completed
+                        | AudioSourceState::Failed
+                        | AudioSourceState::Stopped
+                )
+            {
+                Some(*entity)
+            } else {
+                None
+            }
+        }));
+        for entity in finished.drain(..) {
             self.remove_source(entity);
         }
+        self.finished_source_scratch = finished;
     }
 
     /// Transport advancement for voices that emitted no PCM this block
@@ -2108,24 +2115,22 @@ impl AudioWorld {
     }
 
     fn recompute_virtualization(&mut self) {
-        let mut active: Vec<(u8, EntityId)> = self
-            .sources
-            .iter()
-            .filter_map(|(entity, source)| {
-                if source.wants_play
-                    && (source.state == AudioSourceState::Playing
-                        || source.state == AudioSourceState::Virtualized)
-                {
-                    Some((source.priority, *entity))
-                } else {
-                    None
-                }
-            })
-            .collect();
+        let mut active = std::mem::take(&mut self.virtualization_scratch);
+        active.clear();
+        active.extend(self.sources.iter().filter_map(|(entity, source)| {
+            if source.wants_play
+                && (source.state == AudioSourceState::Playing
+                    || source.state == AudioSourceState::Virtualized)
+            {
+                Some((source.priority, *entity))
+            } else {
+                None
+            }
+        }));
 
         active.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
 
-        for (idx, (_, entity)) in active.into_iter().enumerate() {
+        for (idx, &(_, entity)) in active.iter().enumerate() {
             if let Some(source) = self.sources.get_mut(&entity) {
                 if idx < self.max_real_voices {
                     source.state = AudioSourceState::Playing;
@@ -2134,6 +2139,7 @@ impl AudioWorld {
                 }
             }
         }
+        self.virtualization_scratch = active;
     }
 }
 
