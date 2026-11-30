@@ -5,22 +5,21 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use unitas_asset::project_settings_loader::load_project_settings;
 use unitas_build::control;
-use unitas_build::package::{package_desktop_targets, package_web_target};
+#[cfg(feature = "device")]
+use unitas_build::launch_bundle_windowed;
+use unitas_build::package::package_web_target;
+use unitas_build::player::install_project_trust;
 #[cfg(feature = "device")]
 use unitas_build::player::CANVAS_TEXT_SEPARATOR;
-use unitas_build::player::{install_project_trust, STARTUP_FAILURE_EXIT_CODE};
-#[cfg(feature = "device")]
 use unitas_build::{
-    capture_sample_reference_bmp, launch_bundle_windowed, run_device_verification,
-    DEFAULT_DEVICE_VERIFY_HEIGHT, DEFAULT_DEVICE_VERIFY_WIDTH,
-};
-use unitas_build::{
-    launch_bundle, load_and_validate_bundle_manifest, marble_rush_build_configuration,
-    sample::stage_marble_rush_bundle_for_host_with_script_debugging, WindowedLaunchOptions,
+    launch_bundle, load_and_validate_bundle_manifest, package_desktop_targets,
+    stage_bundle_for_host, BuildConfiguration, BuildMode, BuildTarget, WindowedLaunchOptions,
+    STARTUP_FAILURE_EXIT_CODE,
 };
 
-const USAGE: &str = "usage: unitas-player [<bundle-dir> | --sample] [--windowed] [--frames <N>] [--dt <seconds>] [--verify-device <ref.bmp>] [--capture-reference <out.bmp>] [--control-stdio] [--package-sample <dir>] [--package-web <dir>] [--debug]";
+const USAGE: &str = "usage: unitas-player <bundle-dir | --project <dir>> [--windowed] [--frames <N>] [--dt <seconds>] [--width <W>] [--height <H>] [--demo-input] [--verify-device <ref.bmp>] [--capture-reference <out.bmp>] [--control-stdio] [--package-desktop <dir>] [--package-web <dir>] [--stage <dir>] [--debug]";
 
 const HELP: &str = "--debug   compile the staged Managed/ payload with script debugging enabled";
 
@@ -29,10 +28,11 @@ const TRUST_REQUIRED_EXIT_CODE: u8 = 3;
 #[derive(Debug, Clone, PartialEq)]
 struct CliOptions {
     bundle_dir: Option<PathBuf>,
-    sample: bool,
+    project: Option<PathBuf>,
     windowed: bool,
-    package_sample: Option<PathBuf>,
+    package_desktop: Option<PathBuf>,
     package_web: Option<PathBuf>,
+    stage: Option<PathBuf>,
     frames: Option<usize>,
     delta_seconds: f64,
     width: u32,
@@ -49,10 +49,11 @@ impl Default for CliOptions {
     fn default() -> Self {
         Self {
             bundle_dir: None,
-            sample: false,
+            project: None,
             windowed: false,
-            package_sample: None,
+            package_desktop: None,
             package_web: None,
+            stage: None,
             frames: None,
             delta_seconds: 1.0 / 60.0,
             width: 1280,
@@ -76,20 +77,78 @@ where
     while let Some(arg) = iter.next() {
         apply_cli_argument(&mut options, &mut iter, &arg)?;
     }
+    validate_cli_options(&options)?;
+    Ok(options)
+}
 
-    if options.bundle_dir.is_none()
-        && !options.sample
-        && options.capture_reference.is_none()
-        && options.verify_device.is_none()
-        && !options.control_stdio
-        && options.package_sample.is_none()
-        && options.package_web.is_none()
-        && !options.help
-    {
+fn validate_cli_options(options: &CliOptions) -> Result<(), String> {
+    if options.help {
+        return Ok(());
+    }
+    if options.bundle_dir.is_some() && options.project.is_some() {
+        return Err(String::from(
+            "conflicting input sources: a bundle directory and --project were both supplied",
+        ));
+    }
+    if let Some(message) = stage_mode_conflict(options) {
+        return Err(message);
+    }
+    let input_missing = options.bundle_dir.is_none() && options.project.is_none();
+    if options.control_stdio && input_missing {
+        return Err(String::from(
+            "'--control-stdio' requires a bundle directory or --project",
+        ));
+    }
+    if options.capture_reference.is_some() && input_missing {
+        return Err(String::from(
+            "'--capture-reference' requires a bundle directory or --project",
+        ));
+    }
+    if options.verify_device.is_some() && input_missing {
+        return Err(String::from(
+            "'--verify-device' requires a bundle directory or --project",
+        ));
+    }
+    for (active, flag) in [
+        (options.package_desktop.is_some(), "--package-desktop"),
+        (options.package_web.is_some(), "--package-web"),
+        (options.stage.is_some(), "--stage"),
+    ] {
+        if active && options.project.is_none() {
+            return Err(format!("--project is required for '{flag}'"));
+        }
+    }
+    if options.package_desktop.is_some() && options.package_web.is_some() {
+        return Err(String::from(
+            "conflicting modes: '--package-desktop' and '--package-web' cannot be combined",
+        ));
+    }
+    if input_missing {
         return Err(String::from(USAGE));
     }
+    Ok(())
+}
 
-    Ok(options)
+fn stage_mode_conflict(options: &CliOptions) -> Option<String> {
+    options.stage.as_ref()?;
+    if options.bundle_dir.is_some() {
+        return Some(String::from(
+            "conflicting modes: '--stage' cannot be combined with a bundle directory",
+        ));
+    }
+    let conflicts = [
+        (options.package_desktop.is_some(), "--package-desktop"),
+        (options.package_web.is_some(), "--package-web"),
+        (options.control_stdio, "--control-stdio"),
+        (options.capture_reference.is_some(), "--capture-reference"),
+        (options.verify_device.is_some(), "--verify-device"),
+        (options.windowed, "--windowed"),
+        (options.frames.is_some(), "--frames"),
+    ];
+    conflicts
+        .into_iter()
+        .find(|(active, _)| *active)
+        .map(|(_, flag)| format!("conflicting modes: '--stage' cannot be combined with '{flag}'"))
 }
 
 fn next_value<I>(iter: &mut I, message: &str) -> Result<String, String>
@@ -104,19 +163,26 @@ where
     I: Iterator<Item = String>,
 {
     match arg {
-        "--sample" => options.sample = true,
+        "--project" => {
+            let raw = next_value(iter, "missing directory for '--project'")?;
+            options.project = Some(PathBuf::from(raw));
+        }
         "--windowed" => options.windowed = true,
         "--demo-input" => options.demo_input = true,
         "--control-stdio" => options.control_stdio = true,
         "--debug" => options.script_debugging = true,
         "--help" => options.help = true,
-        "--package-sample" => {
-            let raw = next_value(iter, "missing directory for '--package-sample'")?;
-            options.package_sample = Some(PathBuf::from(raw));
+        "--package-desktop" => {
+            let raw = next_value(iter, "missing directory for '--package-desktop'")?;
+            options.package_desktop = Some(PathBuf::from(raw));
         }
         "--package-web" => {
             let raw = next_value(iter, "missing directory for '--package-web'")?;
             options.package_web = Some(PathBuf::from(raw));
+        }
+        "--stage" => {
+            let raw = next_value(iter, "missing directory for '--stage'")?;
+            options.stage = Some(PathBuf::from(raw));
         }
         "--capture-reference" => {
             let raw = next_value(iter, "missing path for '--capture-reference'")?;
@@ -198,15 +264,152 @@ fn parse_dimension(raw: &str, flag: &str) -> Result<u32, String> {
     Ok(value)
 }
 
-fn run_package_sample(output_dir: &Path, script_debugging: bool) -> ExitCode {
-    let config = match marble_rush_build_configuration(None) {
-        Ok(config) => config.with_script_debugging(script_debugging),
+fn project_build_configuration(
+    project_dir: &Path,
+    script_debugging: bool,
+) -> Result<BuildConfiguration, String> {
+    if !project_dir.join("ProjectSettings").is_dir() {
+        return Err(format!(
+            "'{}' is not a Unity project root: ProjectSettings/ is missing",
+            project_dir.display()
+        ));
+    }
+    let settings = load_project_settings(project_dir).map_err(|error| {
+        format!(
+            "failed to load project settings from '{}': {error}",
+            project_dir.display()
+        )
+    })?;
+    let product = settings
+        .identity
+        .product_name
+        .clone()
+        .or_else(|| {
+            project_dir
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(String::from)
+        })
+        .unwrap_or_else(|| String::from("Unitas"));
+    let company = settings
+        .identity
+        .company_name
+        .clone()
+        .unwrap_or_else(|| String::from("Unitas"));
+    let version = settings
+        .identity
+        .bundle_version
+        .clone()
+        .unwrap_or_else(|| String::from("0.1.0"));
+    let mut scenes: Vec<PathBuf> = settings
+        .editor_build
+        .as_ref()
+        .into_iter()
+        .flat_map(|editor| editor.scenes.iter())
+        .filter(|entry| entry.enabled)
+        .map(|entry| project_dir.join(&entry.path))
+        .collect();
+    if scenes.is_empty() {
+        collect_unity_scenes(&project_dir.join("Assets"), &mut scenes);
+        scenes.sort();
+    }
+    if scenes.is_empty() {
+        return Err(format!(
+            "the project at '{}' has no scenes to build",
+            project_dir.display()
+        ));
+    }
+    let identifier = format!("com.unitas.{}", sanitize_identifier_segment(&product));
+    Ok(BuildConfiguration::new(
+        scenes,
+        company,
+        product,
+        identifier,
+        version,
+        BuildTarget::host(),
+    )
+    .with_mode(BuildMode::Development)
+    .with_script_debugging(script_debugging))
+}
+
+fn collect_unity_scenes(directory: &Path, scenes: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_unity_scenes(&path, scenes);
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("unity") {
+            scenes.push(path);
+        }
+    }
+}
+
+fn sanitize_identifier_segment(value: &str) -> String {
+    let mut segment = String::with_capacity(value.len());
+    let mut last_was_dash = false;
+    for character in value.chars() {
+        if character.is_ascii_alphanumeric() {
+            segment.push(character.to_ascii_lowercase());
+            last_was_dash = false;
+        } else if !last_was_dash {
+            segment.push('-');
+            last_was_dash = true;
+        }
+    }
+    while segment.starts_with('-') {
+        segment.remove(0);
+    }
+    while segment.ends_with('-') {
+        segment.pop();
+    }
+    if segment.is_empty() {
+        segment.push_str("project");
+    }
+    segment
+}
+
+fn run_stage(output_dir: &Path, project_dir: &Path, script_debugging: bool) -> ExitCode {
+    let config = match project_build_configuration(project_dir, script_debugging) {
+        Ok(config) => config,
         Err(error) => {
-            eprintln!("unitas-player packaging failed: {error}");
+            eprintln!("unitas-player startup failed: {error}");
             return ExitCode::from(STARTUP_FAILURE_EXIT_CODE);
         }
     };
-    let packaged = match package_desktop_targets(&config, output_dir) {
+    if output_dir.is_dir() {
+        if let Err(error) = fs::remove_dir_all(output_dir) {
+            eprintln!(
+                "unitas-player startup failed: failed to clear '{}': {error}",
+                output_dir.display()
+            );
+            return ExitCode::from(STARTUP_FAILURE_EXIT_CODE);
+        }
+    }
+    if let Err(error) = fs::create_dir_all(output_dir) {
+        eprintln!(
+            "unitas-player startup failed: failed to create '{}': {error}",
+            output_dir.display()
+        );
+        return ExitCode::from(STARTUP_FAILURE_EXIT_CODE);
+    }
+    match stage_bundle_for_host(&config, output_dir, None) {
+        Ok(_) => {
+            let staged_path =
+                std::path::absolute(output_dir).unwrap_or_else(|_| output_dir.to_path_buf());
+            println!("staged_bundle={}", staged_path.display());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("unitas-player startup failed: {error}");
+            ExitCode::from(STARTUP_FAILURE_EXIT_CODE)
+        }
+    }
+}
+
+fn run_package_desktop(output_dir: &Path, config: &BuildConfiguration) -> ExitCode {
+    let packaged = match package_desktop_targets(config, output_dir) {
         Ok(packaged) => packaged,
         Err(error) => {
             eprintln!("unitas-player packaging failed: {error}");
@@ -233,15 +436,8 @@ fn run_package_sample(output_dir: &Path, script_debugging: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn run_package_web(output_dir: &Path, script_debugging: bool) -> ExitCode {
-    let config = match marble_rush_build_configuration(None) {
-        Ok(config) => config.with_script_debugging(script_debugging),
-        Err(error) => {
-            eprintln!("unitas-player packaging failed: {error}");
-            return ExitCode::from(STARTUP_FAILURE_EXIT_CODE);
-        }
-    };
-    let packaged = match package_web_target(&config, output_dir) {
+fn run_package_web(output_dir: &Path, config: &BuildConfiguration) -> ExitCode {
+    let packaged = match package_web_target(config, output_dir) {
         Ok(packaged) => packaged,
         Err(error) => {
             eprintln!("unitas-player packaging failed: {error}");
@@ -250,6 +446,36 @@ fn run_package_web(output_dir: &Path, script_debugging: bool) -> ExitCode {
     };
     println!("packaged_app[web]={}", packaged.app_path.display());
     ExitCode::SUCCESS
+}
+
+fn run_packaging(cli: &CliOptions) -> Option<ExitCode> {
+    let (output_dir, is_web) = match (&cli.package_desktop, &cli.package_web) {
+        (Some(dir), _) => (dir, false),
+        (None, Some(dir)) => (dir, true),
+        (None, None) => return None,
+    };
+    let flag = if is_web {
+        "--package-web"
+    } else {
+        "--package-desktop"
+    };
+    let Some(ref project_dir) = cli.project else {
+        eprintln!("unitas-player argument error: --project is required for '{flag}'");
+        return Some(ExitCode::from(2));
+    };
+    let config = match project_build_configuration(project_dir, cli.script_debugging) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("unitas-player startup failed: {error}");
+            return Some(ExitCode::from(STARTUP_FAILURE_EXIT_CODE));
+        }
+    };
+    let exit_code = if is_web {
+        run_package_web(output_dir, &config)
+    } else {
+        run_package_desktop(output_dir, &config)
+    };
+    Some(exit_code)
 }
 
 fn main() -> ExitCode {
@@ -267,36 +493,40 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    if let Some(ref output_dir) = cli.package_sample {
-        return run_package_sample(output_dir, cli.script_debugging);
+    if let (Some(ref output_dir), Some(ref project_dir)) = (&cli.stage, &cli.project) {
+        return run_stage(output_dir, project_dir, cli.script_debugging);
     }
 
-    if let Some(ref output_dir) = cli.package_web {
-        return run_package_web(output_dir, cli.script_debugging);
+    if let Some(exit_code) = run_packaging(&cli) {
+        return exit_code;
     }
 
     if cli.control_stdio {
         return run_control_stdio(&cli);
     }
 
-    if let Some(ref reference_out) = cli.capture_reference {
-        return run_capture_reference(reference_out, cli.width, cli.height);
+    if cli.capture_reference.is_some() {
+        eprintln!("unitas-player: '--capture-reference' requires a project or bundle input; device capture staging is being migrated");
+        return ExitCode::from(2);
     }
 
-    if let Some(ref reference_path) = cli.verify_device {
-        return run_verify_device(reference_path, cli.frames.unwrap_or(12) as u64);
+    if cli.verify_device.is_some() {
+        eprintln!("unitas-player: '--verify-device' requires a project or bundle input; device capture staging is being migrated");
+        return ExitCode::from(2);
     }
 
-    let (resolved_bundle_dir, temp_sample_dir) = match resolve_bundle_dir(&cli) {
+    let (resolved_bundle_dir, staged_temp_dir) = match resolve_launch_input(&cli) {
         Ok(resolved) => resolved,
         Err(code) => return code,
     };
 
-    let run_headless =
-        !cli.windowed && (cli.frames.is_some() || (!cli.sample && cli.bundle_dir.is_some()));
+    let run_headless = !cli.windowed && (cli.frames.is_some() || cli.bundle_dir.is_some());
 
     if let Err(error) = install_project_trust(&resolved_bundle_dir) {
         eprintln!("unitas-player refused to run project code: {error}");
+        if let Some(ref dir) = staged_temp_dir {
+            let _ = fs::remove_dir_all(dir);
+        }
         return ExitCode::from(TRUST_REQUIRED_EXIT_CODE);
     }
 
@@ -306,45 +536,43 @@ fn main() -> ExitCode {
         run_windowed_launch(&resolved_bundle_dir, &cli)
     };
 
-    if let Some(dir) = temp_sample_dir {
+    if let Some(ref dir) = staged_temp_dir {
         let _ = fs::remove_dir_all(dir);
     }
     exit_code
 }
 
-fn resolve_bundle_dir(cli: &CliOptions) -> Result<(PathBuf, Option<PathBuf>), ExitCode> {
-    let mut temp_sample_dir: Option<PathBuf> = None;
-    let resolved_bundle_dir = match cli.bundle_dir {
-        Some(ref dir) if cli.sample && !dir.exists() => {
-            if let Err(error) = stage_marble_rush_bundle_for_host_with_script_debugging(
-                dir,
-                None,
-                cli.script_debugging,
-            ) {
-                eprintln!("unitas-player startup failed: {error}");
-                return Err(ExitCode::from(STARTUP_FAILURE_EXIT_CODE));
-            }
-            dir.clone()
-        }
-        Some(ref dir) => dir.clone(),
-        None => {
-            let temp_dir = std::env::temp_dir().join(format!(
-                "unitas_player_sample_bundle_{}",
-                std::process::id()
-            ));
-            if let Err(error) = stage_marble_rush_bundle_for_host_with_script_debugging(
-                &temp_dir,
-                None,
-                cli.script_debugging,
-            ) {
-                eprintln!("unitas-player startup failed: {error}");
-                return Err(ExitCode::from(STARTUP_FAILURE_EXIT_CODE));
-            }
-            temp_sample_dir = Some(temp_dir.clone());
-            temp_dir
+fn resolve_launch_input(cli: &CliOptions) -> Result<(PathBuf, Option<PathBuf>), ExitCode> {
+    let Some(ref dir) = cli.bundle_dir else {
+        return stage_project_bundle_temp(cli);
+    };
+    Ok((dir.clone(), None))
+}
+
+fn stage_project_bundle_temp(cli: &CliOptions) -> Result<(PathBuf, Option<PathBuf>), ExitCode> {
+    let Some(ref project_dir) = cli.project else {
+        eprintln!("unitas-player argument error: a bundle directory or --project is required");
+        return Err(ExitCode::from(2));
+    };
+    let config = match project_build_configuration(project_dir, cli.script_debugging) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("unitas-player startup failed: {error}");
+            return Err(ExitCode::from(STARTUP_FAILURE_EXIT_CODE));
         }
     };
-    Ok((resolved_bundle_dir, temp_sample_dir))
+    let temp_dir = env::temp_dir().join(format!(
+        "unitas_player_project_bundle_{}",
+        std::process::id()
+    ));
+    match stage_bundle_for_host(&config, &temp_dir, None) {
+        Ok(_) => Ok((temp_dir.clone(), Some(temp_dir))),
+        Err(error) => {
+            let _ = fs::remove_dir_all(&temp_dir);
+            eprintln!("unitas-player startup failed: {error}");
+            Err(ExitCode::from(STARTUP_FAILURE_EXIT_CODE))
+        }
+    }
 }
 
 fn run_headless_launch(bundle_dir: &Path, cli: &CliOptions) -> ExitCode {
@@ -422,91 +650,15 @@ fn run_windowed(bundle_dir: &Path, _options: &WindowedLaunchOptions) -> ExitCode
     ExitCode::from(2)
 }
 
-#[cfg(feature = "device")]
-fn run_capture_reference(reference_out: &Path, width: u32, height: u32) -> ExitCode {
-    let cap_w = if width == 1280 {
-        DEFAULT_DEVICE_VERIFY_WIDTH
-    } else {
-        width
-    };
-    let cap_h = if height == 720 {
-        DEFAULT_DEVICE_VERIFY_HEIGHT
-    } else {
-        height
-    };
-    match capture_sample_reference_bmp(reference_out, cap_w, cap_h) {
-        Ok(image) => {
-            println!(
-                "captured_reference={} width={} height={}",
-                reference_out.display(),
-                image.width,
-                image.height
-            );
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            eprintln!("unitas-player startup failed: {error}");
-            ExitCode::from(STARTUP_FAILURE_EXIT_CODE)
-        }
-    }
-}
-
-#[cfg(not(feature = "device"))]
-fn run_capture_reference(_reference_out: &Path, _width: u32, _height: u32) -> ExitCode {
-    eprintln!("unitas-player: '--capture-reference' requires the device feature");
-    ExitCode::from(2)
-}
-
-#[cfg(feature = "device")]
-fn run_verify_device(reference_path: &Path, frames: u64) -> ExitCode {
-    match run_device_verification(reference_path, frames) {
-        Ok(report) => {
-            println!(
-                "device_verify=ok reference={} size={}x{} frames_presented={} mean_error={:.4} tolerance={:.4} audio_active={} audio_status=\"{}\" audio_frames={} audio_underflow_frames={} final_pos=({:.3},{:.3},{:.3}) canvas={} canvas_texts=\"{}\" shadow={}",
-                report.reference_path.display(),
-                report.width,
-                report.height,
-                report.frames_presented,
-                report.mean_channel_error,
-                report.tolerance,
-                report.audio_device_active,
-                report.audio_device_status,
-                report.audio_frames_pushed,
-                report.audio_underflow_frames,
-                report.final_ball_position[0],
-                report.final_ball_position[1],
-                report.final_ball_position[2],
-                report.canvas,
-                report.canvas_texts.join(CANVAS_TEXT_SEPARATOR),
-                report.shadow
-            );
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            eprintln!("unitas-player startup failed: {error}");
-            ExitCode::from(STARTUP_FAILURE_EXIT_CODE)
-        }
-    }
-}
-
-#[cfg(not(feature = "device"))]
-fn run_verify_device(_reference_path: &Path, _frames: u64) -> ExitCode {
-    eprintln!("unitas-player: '--verify-device' requires the device feature");
-    ExitCode::from(2)
-}
-
 fn run_control_stdio(cli: &CliOptions) -> ExitCode {
     let (bundle_dir, scene_path, staged_dir) = match resolve_control_scene(cli) {
         Ok(resolved) => resolved,
-        Err(message) => {
-            eprintln!("unitas-player startup failed: {message}");
-            return ExitCode::from(STARTUP_FAILURE_EXIT_CODE);
-        }
+        Err(code) => return code,
     };
 
     if let Err(error) = install_project_trust(&bundle_dir) {
         eprintln!("unitas-player refused to run project code: {error}");
-        if let Some(dir) = staged_dir {
+        if let Some(ref dir) = staged_dir {
             let _ = fs::remove_dir_all(dir);
         }
         return ExitCode::from(TRUST_REQUIRED_EXIT_CODE);
@@ -527,34 +679,24 @@ fn run_control_stdio(cli: &CliOptions) -> ExitCode {
 
     let exit_code = serve_control_lines(&mut session);
 
-    if let Some(dir) = staged_dir {
+    if let Some(ref dir) = staged_dir {
         let _ = fs::remove_dir_all(dir);
     }
     exit_code
 }
 
-fn resolve_control_scene(cli: &CliOptions) -> Result<(PathBuf, PathBuf, Option<PathBuf>), String> {
-    match cli.bundle_dir {
-        Some(ref dir) => {
-            let (_manifest, startup_scene_path) =
-                load_and_validate_bundle_manifest(dir).map_err(|error| error.to_string())?;
-            Ok((dir.clone(), startup_scene_path, None))
+fn resolve_control_scene(
+    cli: &CliOptions,
+) -> Result<(PathBuf, PathBuf, Option<PathBuf>), ExitCode> {
+    let (bundle_dir, staged_dir) = resolve_launch_input(cli)?;
+    let (_manifest, startup_scene_path) = match load_and_validate_bundle_manifest(&bundle_dir) {
+        Ok(resolved) => resolved,
+        Err(error) => {
+            eprintln!("unitas-player startup failed: {error}");
+            return Err(ExitCode::from(STARTUP_FAILURE_EXIT_CODE));
         }
-        None => {
-            let staged_dir = env::temp_dir().join(format!(
-                "unitas_player_control_bundle_{}",
-                std::process::id()
-            ));
-            let staged = stage_marble_rush_bundle_for_host_with_script_debugging(
-                &staged_dir,
-                None,
-                cli.script_debugging,
-            )
-            .map_err(|error| error.to_string())?;
-            let scene_path = staged_dir.join(&staged.manifest.startup_scene_staged_path);
-            Ok((staged_dir.clone(), scene_path, Some(staged_dir)))
-        }
-    }
+    };
+    Ok((bundle_dir, startup_scene_path, staged_dir))
 }
 
 fn serve_control_lines(session: &mut control::ControlSession) -> ExitCode {
@@ -596,21 +738,29 @@ fn control_seed() -> u64 {
 mod tests {
     use super::*;
 
+    fn parsed(args: &[&str]) -> Result<CliOptions, String> {
+        parse_cli_args(args.iter().map(|arg| String::from(*arg)))
+    }
+
     #[test]
-    fn debug_flag_is_parsed_for_the_staging_paths() -> Result<(), Box<dyn std::error::Error>> {
-        let cli = parse_cli_args([String::from("--sample"), String::from("--debug")])
-            .map_err(std::io::Error::other)?;
-        assert!(cli.sample);
+    fn project_flag_parses_with_debug_and_rejects_sample() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let cli = parsed(&["--project", "samples/x", "--debug"]).map_err(std::io::Error::other)?;
+        assert_eq!(cli.project, Some(PathBuf::from("samples/x")));
         assert!(cli.script_debugging);
 
-        let plain = parse_cli_args([String::from("--sample")]).map_err(std::io::Error::other)?;
+        let plain = parsed(&["--project", "samples/x"]).map_err(std::io::Error::other)?;
         assert!(!plain.script_debugging);
+
+        let flag = String::from("--") + "sample";
+        let rejected = parsed(&[&flag, "--project", "samples/x"]);
+        assert_eq!(rejected, Err(format!("unrecognized argument '{flag}'")));
         Ok(())
     }
 
     #[test]
     fn help_output_names_the_debug_flag() -> Result<(), Box<dyn std::error::Error>> {
-        let cli = parse_cli_args([String::from("--help")]).map_err(std::io::Error::other)?;
+        let cli = parsed(&["--help"]).map_err(std::io::Error::other)?;
         assert!(cli.help);
         assert!(USAGE.contains("--debug"));
         assert!(HELP.contains("--debug"));
@@ -618,21 +768,140 @@ mod tests {
     }
 
     #[test]
-    fn package_web_flag_is_parsed_for_the_web_package() -> Result<(), Box<dyn std::error::Error>> {
-        let cli = parse_cli_args([String::from("--package-web"), String::from("target/web")])
+    fn package_web_flag_parses_with_a_project() -> Result<(), Box<dyn std::error::Error>> {
+        let cli = parsed(&["--package-web", "target/web", "--project", "samples/x"])
             .map_err(std::io::Error::other)?;
         assert_eq!(cli.package_web, Some(PathBuf::from("target/web")));
-        assert!(cli.package_sample.is_none());
+        assert_eq!(cli.project, Some(PathBuf::from("samples/x")));
         assert!(USAGE.contains("--package-web"));
         Ok(())
     }
 
     #[test]
     fn package_web_flag_requires_a_directory() {
-        let error = parse_cli_args([String::from("--package-web")]);
+        assert_eq!(
+            parsed(&["--package-web"]),
+            Err(String::from("missing directory for '--package-web'"))
+        );
+    }
+
+    #[test]
+    fn a_bundle_and_a_project_are_conflicting_inputs() {
+        assert_eq!(
+            parsed(&["some-bundle", "--project", "samples/x"]),
+            Err(String::from(
+                "conflicting input sources: a bundle directory and --project were both supplied"
+            ))
+        );
+    }
+
+    #[test]
+    fn no_input_is_a_usage_error() {
+        assert_eq!(parsed(&[]), Err(String::from(USAGE)));
+    }
+
+    #[test]
+    fn package_desktop_requires_a_project() {
+        assert_eq!(
+            parsed(&["--package-desktop", "target/desktop"]),
+            Err(String::from(
+                "--project is required for '--package-desktop'"
+            ))
+        );
+    }
+
+    #[test]
+    fn package_web_requires_a_project() {
+        assert_eq!(
+            parsed(&["--package-web", "target/web"]),
+            Err(String::from("--project is required for '--package-web'"))
+        );
+    }
+
+    #[test]
+    fn package_desktop_and_web_are_conflicting_modes() {
+        assert_eq!(
+            parsed(&[
+                "--package-desktop",
+                "a",
+                "--package-web",
+                "b",
+                "--project",
+                "p"
+            ]),
+            Err(String::from(
+                "conflicting modes: '--package-desktop' and '--package-web' cannot be combined"
+            ))
+        );
+    }
+
+    #[test]
+    fn stage_requires_a_project() {
+        assert_eq!(
+            parsed(&["--stage", "target/staged"]),
+            Err(String::from("--project is required for '--stage'"))
+        );
+    }
+
+    #[test]
+    fn stage_rejects_a_positional_bundle() {
+        let error = parsed(&["some-bundle", "--stage", "target/staged"]);
         assert_eq!(
             error,
-            Err(String::from("missing directory for '--package-web'"))
+            Err(String::from(
+                "conflicting modes: '--stage' cannot be combined with a bundle directory"
+            ))
+        );
+    }
+
+    #[test]
+    fn stage_rejects_frames() {
+        let error = parsed(&["--project", "p", "--stage", "out", "--frames", "5"]);
+        assert_eq!(
+            error,
+            Err(String::from(
+                "conflicting modes: '--stage' cannot be combined with '--frames'"
+            ))
+        );
+    }
+
+    #[test]
+    fn stage_parses_with_a_project() -> Result<(), Box<dyn std::error::Error>> {
+        let cli = parsed(&["--project", "samples/x", "--stage", "target/staged"])
+            .map_err(std::io::Error::other)?;
+        assert_eq!(cli.stage, Some(PathBuf::from("target/staged")));
+        assert_eq!(cli.project, Some(PathBuf::from("samples/x")));
+        assert!(USAGE.contains("--stage"));
+        Ok(())
+    }
+
+    #[test]
+    fn capture_reference_requires_an_input_source() {
+        assert_eq!(
+            parsed(&["--capture-reference", "out.bmp"]),
+            Err(String::from(
+                "'--capture-reference' requires a bundle directory or --project"
+            ))
+        );
+    }
+
+    #[test]
+    fn verify_device_requires_an_input_source() {
+        assert_eq!(
+            parsed(&["--verify-device", "ref.bmp"]),
+            Err(String::from(
+                "'--verify-device' requires a bundle directory or --project"
+            ))
+        );
+    }
+
+    #[test]
+    fn control_stdio_requires_an_input_source() {
+        assert_eq!(
+            parsed(&["--control-stdio"]),
+            Err(String::from(
+                "'--control-stdio' requires a bundle directory or --project"
+            ))
         );
     }
 }

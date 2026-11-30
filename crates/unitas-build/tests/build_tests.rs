@@ -6,6 +6,8 @@ mod content_catalog;
 mod cooked_scene_bundle;
 #[path = "build/managed_payload.rs"]
 mod managed_payload;
+#[path = "build/player_contract.rs"]
+mod player_contract;
 #[path = "build/project_settings_bundle.rs"]
 mod project_settings_bundle;
 #[path = "build/report_tests.rs"]
