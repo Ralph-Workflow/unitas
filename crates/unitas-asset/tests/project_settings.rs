@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use unitas_asset::project_settings::{
-    load_project_settings, parse_audio_manager, parse_color_space, parse_editor_build_settings,
+    parse_audio_manager, parse_color_space, parse_editor_build_settings,
     parse_editor_settings, parse_graphics_settings, parse_mono_manager, parse_nav_mesh_areas,
     parse_package_manager_settings, parse_physics2d_settings, parse_physics2d_settings_stream,
     parse_physics_manager, parse_physics_manager_stream, parse_preset_manager,
@@ -14,9 +14,9 @@ use unitas_asset::project_settings::{
     EditorBuildSettings, EditorSettings, GraphicsSettings, MonoManagerSettings, NavMeshAreaEntry,
     NavMeshAreaSettings, PackageManagerSettings, Physics2DProjectSettings, PhysicsProjectSettings,
     PhysicsSettingGap, PhysicsSolverType, PlayerSettings, PresetManagerSettings, QualityLevel,
-    QualitySettings, SettingBoundary, SettingValueSource, SortingLayerEntry, TagManagerSettings,
-    VersionControlSettings,
+    QualitySettings, SortingLayerEntry, TagManagerSettings, VersionControlSettings,
 };
+use unitas_asset::project_settings_loader::{SettingBoundary, SettingValueSource, load_project_settings};
 use unitas_asset::scene::{
     parse_physic_material, BounceCombine, FrictionCombine, RigidbodyCollisionDetection,
     RigidbodyInterpolation,
@@ -698,7 +698,7 @@ fn prj007_outcome10_per_target_scripting_defines_collision_matrix_and_fixed_time
         Some("retained_verbatim")
     );
 
-    let typed_settings = unitas_asset::project_settings::load_project_settings(&root)?;
+    let typed_settings = unitas_asset::project_settings_loader::load_project_settings(&root)?;
     assert_eq!(
         typed_settings.fixed_timestep(),
         0.008333334,
@@ -706,7 +706,7 @@ fn prj007_outcome10_per_target_scripting_defines_collision_matrix_and_fixed_time
     );
     assert_eq!(
         typed_settings.fixed_timestep_boundary(),
-        unitas_asset::project_settings::SettingBoundary::NextPlaySession,
+        unitas_asset::project_settings_loader::SettingBoundary::NextPlaySession,
         "PRJ-007 Outcome 10: fixed timestep declares next play session boundary (RUN-004)"
     );
     assert!(
@@ -719,7 +719,7 @@ fn prj007_outcome10_per_target_scripting_defines_collision_matrix_and_fixed_time
     );
     assert_eq!(
         typed_settings.collision_matrix_boundary(),
-        unitas_asset::project_settings::SettingBoundary::NextPhysicsStep,
+        unitas_asset::project_settings_loader::SettingBoundary::NextPhysicsStep,
         "PRJ-007 Outcome 10: layer collision matrix declares physics simulation boundary (PHY-001)"
     );
     let android_effective = typed_settings.effective_scripting_defines("7", "Android");
@@ -729,12 +729,12 @@ fn prj007_outcome10_per_target_scripting_defines_collision_matrix_and_fixed_time
     );
     assert_eq!(
         android_effective.source,
-        unitas_asset::project_settings::SettingValueSource::TargetOverride,
+        unitas_asset::project_settings_loader::SettingValueSource::TargetOverride,
         "PRJ-007 Outcome 10: Android scripting define source is TargetOverride"
     );
     assert_eq!(
         android_effective.boundary,
-        unitas_asset::project_settings::SettingBoundary::NextRecompilation,
+        unitas_asset::project_settings_loader::SettingBoundary::NextRecompilation,
         "PRJ-007 Outcome 10: scripting defines take effect at next recompilation (RUN-007)"
     );
     let webgl_effective = typed_settings.effective_scripting_defines("13", "WebGL");
@@ -744,7 +744,7 @@ fn prj007_outcome10_per_target_scripting_defines_collision_matrix_and_fixed_time
     );
     assert_eq!(
         webgl_effective.source,
-        unitas_asset::project_settings::SettingValueSource::Default
+        unitas_asset::project_settings_loader::SettingValueSource::Default
     );
 
     fs::remove_dir_all(&root)?;
@@ -770,7 +770,7 @@ fn prj007_outcome10_fixed_timestep_collision_matrix_and_scripting_defines_change
     fs::write(&physics2d_path, initial_physics2d)?;
     fs::write(&player_path, initial_player)?;
 
-    let baseline_settings = unitas_asset::project_settings::load_project_settings(&root)?;
+    let baseline_settings = unitas_asset::project_settings_loader::load_project_settings(&root)?;
     let baseline_time_eval = baseline_settings.evaluate_fixed_step_boundary(0.10);
     assert_eq!(baseline_time_eval.fixed_timestep, 0.02);
     assert_eq!(baseline_time_eval.fixed_steps_executed, 5);
@@ -792,7 +792,7 @@ fn prj007_outcome10_fixed_timestep_collision_matrix_and_scripting_defines_change
     );
     assert_eq!(
         baseline_android_recompile.source,
-        unitas_asset::project_settings::SettingValueSource::TargetOverride
+        unitas_asset::project_settings_loader::SettingValueSource::TargetOverride
     );
 
     let mut time_stream = unity_yaml::parse_file(&time_path)?;
@@ -807,7 +807,7 @@ fn prj007_outcome10_fixed_timestep_collision_matrix_and_scripting_defines_change
     updated_matrix_3d[0] &= !(1u32 << 1);
     updated_matrix_3d[1] &= !(1u32 << 0);
     let updated_hex_3d =
-        unitas_asset::project_settings::format_layer_collision_matrix(&updated_matrix_3d);
+        unitas_asset::project_settings_loader::format_layer_collision_matrix(&updated_matrix_3d);
     let mut dynamics_stream = unity_yaml::parse_file(&dynamics_path)?;
     assert!(set_settings_scalar(
         &mut dynamics_stream.documents[0].root,
@@ -820,7 +820,7 @@ fn prj007_outcome10_fixed_timestep_collision_matrix_and_scripting_defines_change
     updated_matrix_2d[2] &= !(1u32 << 3);
     updated_matrix_2d[3] &= !(1u32 << 2);
     let updated_hex_2d =
-        unitas_asset::project_settings::format_layer_collision_matrix(&updated_matrix_2d);
+        unitas_asset::project_settings_loader::format_layer_collision_matrix(&updated_matrix_2d);
     let mut physics2d_stream = unity_yaml::parse_file(&physics2d_path)?;
     assert!(set_settings_scalar(
         &mut physics2d_stream.documents[0].root,
@@ -843,10 +843,10 @@ fn prj007_outcome10_fixed_timestep_collision_matrix_and_scripting_defines_change
         "PRJ-007 Outcome 10: active play session keeps prior fixed timestep until NextPlaySession boundary"
     );
 
-    let reloaded_settings = unitas_asset::project_settings::load_project_settings(&root)?;
+    let reloaded_settings = unitas_asset::project_settings_loader::load_project_settings(&root)?;
     assert_eq!(
         reloaded_settings.fixed_timestep_boundary(),
-        unitas_asset::project_settings::SettingBoundary::NextPlaySession
+        unitas_asset::project_settings_loader::SettingBoundary::NextPlaySession
     );
     let next_session_eval = reloaded_settings.evaluate_fixed_step_boundary(0.10);
     assert_eq!(next_session_eval.fixed_timestep, 0.01);
@@ -867,7 +867,7 @@ fn prj007_outcome10_fixed_timestep_collision_matrix_and_scripting_defines_change
 
     assert_eq!(
         reloaded_settings.collision_matrix_boundary(),
-        unitas_asset::project_settings::SettingBoundary::NextPhysicsStep
+        unitas_asset::project_settings_loader::SettingBoundary::NextPhysicsStep
     );
     let updated_collision_0_1 = reloaded_settings.evaluate_collision_boundary(0, 1);
     assert!(!updated_collision_0_1.collides_3d);
@@ -1137,7 +1137,7 @@ fn prj007_quality_settings_round_trips_byte_exactly_and_preserves_unknown_keys()
     );
 
     let reloaded_stream = unity_yaml::parse_file(&path)?;
-    let aggregate = unitas_asset::project_settings::load_project_settings(&root)?;
+    let aggregate = unitas_asset::project_settings_loader::load_project_settings(&root)?;
     assert_eq!(
         aggregate
             .effective_quality("Standalone", "Standalone")
@@ -1257,7 +1257,7 @@ fn malformed_quality_settings_file_reports_a_diagnostic_naming_the_file() -> Tes
         &path,
         "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!47 &1\nQualitySettingsTypo:\n  m_CurrentQuality: 0\n  m_QualitySettings:\n  - name: Low\n",
     )?;
-    let error = unitas_asset::project_settings::load_project_settings(&root)
+    let error = unitas_asset::project_settings_loader::load_project_settings(&root)
         .err()
         .ok_or("expected a diagnostic for a malformed QualitySettings file")?;
     assert!(
@@ -1277,7 +1277,7 @@ fn malformed_quality_settings_file_reports_a_diagnostic_naming_the_file() -> Tes
         &path,
         "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!47 &1\nQualitySettings:\n  m_CurrentQuality: 9\n  m_QualitySettings:\n  - name: Low\n",
     )?;
-    let error = unitas_asset::project_settings::load_project_settings(&root)
+    let error = unitas_asset::project_settings_loader::load_project_settings(&root)
         .err()
         .ok_or("expected a diagnostic for an out of range quality index")?;
     assert!(
@@ -1288,7 +1288,7 @@ fn malformed_quality_settings_file_reports_a_diagnostic_naming_the_file() -> Tes
     );
 
     fs::write(&path, "%YAML 1.1\nnot a unity settings document\n")?;
-    let error = unitas_asset::project_settings::load_project_settings(&root)
+    let error = unitas_asset::project_settings_loader::load_project_settings(&root)
         .err()
         .ok_or("expected a diagnostic for an unparseable QualitySettings file")?;
     assert_eq!(
@@ -1301,7 +1301,7 @@ fn malformed_quality_settings_file_reports_a_diagnostic_naming_the_file() -> Tes
     );
 
     fs::remove_file(&path)?;
-    let settings = unitas_asset::project_settings::load_project_settings(&root)?;
+    let settings = unitas_asset::project_settings_loader::load_project_settings(&root)?;
     assert_eq!(
         settings.quality,
         QualitySettings::default(),

@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use unitas_asset::project::{
     build_compatibility_report, MigrationStatus, Project, BASELINE_UNITY_VERSION,
 };
-use unitas_asset::project_settings::load_project_settings;
+use unitas_asset::project_settings_loader::load_project_settings;
 use unitas_asset::scene;
 use unitas_asset::scene_save::emit_stream;
 use unitas_asset::texture::import::{

@@ -8,7 +8,7 @@ use unitas_asset::audio_import::{
     AudioImportError, AudioImportSettings, AudioImportState, AudioLoadType,
 };
 use unitas_asset::project::{AssetEntry, GuidLookup, OpenReport, Project};
-use unitas_asset::project_settings::load_project_settings;
+use unitas_asset::project_settings_loader::load_project_settings;
 use unitas_asset::texture::import::{import_texture, TextureImportSettings, TextureImporterType};
 use unitas_asset::trust::TrustStore;
 use unitas_asset::unity_yaml::{self, Node};

@@ -48,11 +48,6 @@ use self::runtime_physics::{
     collect_scene_rigidbodies, contact_phase_code, controller_from_component, normalized,
     ordered_pair, rotations_equivalent, shift_scene_bodies, validate_bodies,
 };
-use self::runtime_project_discovery::{
-    DiscoveredProject, build_script_instances, cooked_project_settings, discover_project_settings,
-    empty_discovered_project, particle_seed, scene_name_from_path, shift_scene_scripts,
-    teardown_handles,
-};
 use self::ui_components::UiComponents;
 use crate::animation::{AnimationWorld, TwoBoneIkSkeletonChain};
 use crate::error::RuntimeError;
@@ -86,8 +81,6 @@ mod runtime_input;
 mod runtime_navigation;
 #[path = "runtime_physics.rs"]
 mod runtime_physics;
-#[path = "runtime_project_discovery.rs"]
-mod runtime_project_discovery;
 #[path = "runtime_render.rs"]
 mod runtime_render;
 #[path = "runtime_terrain.rs"]
@@ -98,8 +91,6 @@ mod runtime_tilemap;
 mod runtime_ui;
 
 pub use runtime_physics::*;
-pub use runtime_project_discovery::mixer_desc_from_asset;
-pub(crate) use runtime_project_discovery::world_to_local_translation;
 pub use runtime_render::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2873,6 +2864,14 @@ impl Runtime {
     }
 }
 
+#[path = "runtime_project.rs"]
+mod runtime_project;
+
+pub(crate) use runtime_project::{
+    DiscoveredProject, build_script_instances, cooked_project_settings, discover_project_settings,
+    empty_discovered_project, mixer_desc_from_asset, particle_seed, scene_name_from_path,
+    shift_scene_scripts, teardown_handles, world_to_local_translation,
+};
 #[cfg(test)]
 #[path = "runtime_tests.rs"]
 mod tests;

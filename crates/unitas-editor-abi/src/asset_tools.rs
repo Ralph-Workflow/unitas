@@ -429,7 +429,7 @@ fn dependencies(args: &Value) -> Result<Value, String> {
 
 fn inspect_settings(args: &Value) -> Result<Value, String> {
     let root = required_string(args, "projectPath")?;
-    let settings = unitas_asset::project_settings::load_project_settings(Path::new(&root))
+    let settings = unitas_asset::project_settings_loader::load_project_settings(Path::new(&root))
         .map_err(|error| error.to_string())?;
     let sorting_layers: Vec<String> =
         settings

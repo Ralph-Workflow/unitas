@@ -134,7 +134,7 @@ fn capture_profile(args: &Value) -> Result<Value, String> {
     let graph = DependencyGraph::build(&project).map_err(|error| error.to_string())?;
     let graph_micros = elapsed_micros(graph_started);
     let settings_started = Instant::now();
-    let settings = project_settings::load_project_settings(Path::new(&root))
+    let settings = unitas_asset::project_settings_loader::load_project_settings(Path::new(&root))
         .map_err(|error| error.to_string())?;
     let settings_micros = elapsed_micros(settings_started);
     let cycles = graph.cycles();
@@ -157,7 +157,7 @@ fn inspect_accessibility(args: &Value) -> Result<Value, String> {
     let root = required_string(args, "projectPath")?;
     let (project, _report) = open_project(args)?;
     let (fonts, text_assets) = collect_accessibility_assets(&project);
-    let settings = project_settings::load_project_settings(Path::new(&root))
+    let settings = unitas_asset::project_settings_loader::load_project_settings(Path::new(&root))
         .map_err(|error| error.to_string())?;
     let sorting_layers = collect_sorting_layers(&settings);
     let input = project_settings::parse_input_manager(
@@ -202,7 +202,7 @@ fn collect_accessibility_assets(project: &Project) -> (Vec<String>, Vec<String>)
     (fonts, text_assets)
 }
 
-fn collect_sorting_layers(settings: &project_settings::LoadedProjectSettings) -> Vec<String> {
+fn collect_sorting_layers(settings: &unitas_asset::project_settings_loader::LoadedProjectSettings) -> Vec<String> {
     settings
         .tag_manager
         .as_ref()
