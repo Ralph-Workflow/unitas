@@ -1295,36 +1295,6 @@ namespace Unitas.Bridge
             }
         }
 
-
-        private void SyncNavigationAgentTransforms()
-        {
-            UnityEngine.AI.INavigationProvider? provider = UnityEngine.AI.NavMesh.Provider;
-            if (provider == null || _entityGameObjects.Count == 0)
-            {
-                return;
-            }
-
-            foreach (KeyValuePair<ulong, GameObject> entry in _entityGameObjects)
-            {
-                GameObject? owner = entry.Value;
-                if (owner == null || owner.IsDestroyed || owner.NativeEntityId == 0)
-                {
-                    continue;
-                }
-
-                if (owner.GetComponent<UnityEngine.AI.NavMeshAgent>() == null)
-                {
-                    continue;
-                }
-
-                if (provider.HasAgent(owner.NativeEntityId)
-                    && provider.TryGetPosition(owner.NativeEntityId, out Vector3 pos))
-                {
-                    owner.transform.SeedPositionFromNative(pos);
-                }
-            }
-        }
-
         private void SyncSimulatedTransforms()
         {
             foreach (KeyValuePair<ulong, MonoBehaviour> entry in _scripts)
@@ -1336,7 +1306,7 @@ namespace Unitas.Bridge
                     SyncSimulatedTransform(owner);
                 }
             }
-            SyncNavigationAgentTransforms();
+            SyncNavigationTransforms();
         }
 
         private void SyncNavigationAgentTransforms()
@@ -1345,6 +1315,36 @@ namespace Unitas.Bridge
             for (int i = 0; i < agents.Length; i++)
             {
                 agents[i].PullSimulatedPosition();
+            }
+        }
+
+        private void SyncNavigationTransforms()
+        {
+            INavigationProvider? provider = NavMesh.Provider;
+            if (_isDisposed || provider == null)
+            {
+                return;
+            }
+
+            NavMeshAgent[] agents = UnityEngine.Object.FindObjectsOfType<NavMeshAgent>();
+            for (int index = 0; index < agents.Length; index++)
+            {
+                NavMeshAgent agent = agents[index];
+                if (agent == null || !agent.isActiveAndEnabled)
+                {
+                    continue;
+                }
+
+                GameObject? owner = agent.gameObject;
+                if (owner == null || owner.IsDestroyed || owner.NativeEntityId == 0)
+                {
+                    continue;
+                }
+
+                if (provider.TryGetPosition(owner.NativeEntityId, out Vector3 position))
+                {
+                    owner.transform.SeedPositionFromNative(position);
+                }
             }
         }
 
