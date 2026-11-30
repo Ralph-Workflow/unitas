@@ -1199,6 +1199,14 @@ pub fn cook_scene_file(
                         }
                     })
                 })
+            })
+            // A scene outside a Unity project still resolves the assets that
+            // sit beside it, which is how a single-file fixture keeps its
+            // terrain data and sprites.
+            .or_else(|| {
+                scene_path
+                    .parent()
+                    .and_then(|parent| GuidIndex::build(parent).ok())
             }),
     };
     let index = index.or(discovered.as_ref());

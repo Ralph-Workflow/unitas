@@ -6,7 +6,6 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Unitas.Bridge.Scripting;
 using UnityEngine;
-using UnityEngine.AI;
 using UnityEngine.SceneManagement;
 
 namespace Unitas.Bridge
@@ -226,7 +225,7 @@ namespace Unitas.Bridge
             TrailRenderer.Provider = _trailProvider;
             ParticleSystem.Provider = _particleSystemProvider;
             SpriteRenderer.Provider = _spriteProvider;
-            NavMesh.Provider = _navigationProvider;
+            UnityEngine.AI.NavMesh.Provider = _navigationProvider;
             UnityEngine.Rendering.SortingGroup.RegisterDefaultProviderFactory(
                 () => RuntimeInterop.ActiveSortingGroupRuntime != 0UL
                     ? RuntimeInterop.SortingGroupHost
@@ -431,7 +430,6 @@ namespace Unitas.Bridge
 
             FlushDestroyedObjects();
             SyncSimulatedTransforms();
-            SyncNavigationAgentTransforms();
             SyncAudioSourceTransforms();
             // The first frame renders no audio (the runtime opens its player
             // loop on the second tick), so the output rate is declared once
@@ -624,9 +622,9 @@ namespace Unitas.Bridge
                 {
                     SpriteRenderer.Provider = null;
                 }
-                if (ReferenceEquals(NavMesh.Provider, _navigationProvider))
+                if (ReferenceEquals(UnityEngine.AI.NavMesh.Provider, _navigationProvider))
                 {
-                    NavMesh.Provider = null;
+                    UnityEngine.AI.NavMesh.Provider = null;
                 }
                 if (result != 0)
                 {
@@ -1302,6 +1300,30 @@ namespace Unitas.Bridge
             }
         }
 
+
+        private void SyncNavigationAgentTransforms()
+        {
+            if (UnityEngine.AI.NavMesh.Provider == null || _entityGameObjects.Count == 0)
+            {
+                return;
+            }
+
+            foreach (KeyValuePair<ulong, GameObject> entry in _entityGameObjects)
+            {
+                GameObject? owner = entry.Value;
+                if (owner == null || owner.IsDestroyed || owner.NativeEntityId == 0)
+                {
+                    continue;
+                }
+
+                UnityEngine.AI.NavMeshAgent? agent = owner.GetComponent<UnityEngine.AI.NavMeshAgent>();
+                if (agent != null)
+                {
+                    agent.ApplySimulatedPositionToTransform();
+                }
+            }
+        }
+
         private void SyncSimulatedTransforms()
         {
             foreach (KeyValuePair<ulong, MonoBehaviour> entry in _scripts)
@@ -1313,46 +1335,7 @@ namespace Unitas.Bridge
                     SyncSimulatedTransform(owner);
                 }
             }
-            SyncNavigationTransforms();
-        }
-
-        private void SyncNavigationAgentTransforms()
-        {
-            NavMeshAgent[] agents = UnityEngine.Object.FindObjectsOfType<NavMeshAgent>();
-            for (int i = 0; i < agents.Length; i++)
-            {
-                agents[i].ApplySimulatedPositionToTransform();
-            }
-        }
-
-        private void SyncNavigationTransforms()
-        {
-            INavigationProvider? provider = NavMesh.Provider;
-            if (_isDisposed || provider == null)
-            {
-                return;
-            }
-
-            NavMeshAgent[] agents = UnityEngine.Object.FindObjectsOfType<NavMeshAgent>();
-            for (int index = 0; index < agents.Length; index++)
-            {
-                NavMeshAgent agent = agents[index];
-                if (agent == null || !agent.isActiveAndEnabled)
-                {
-                    continue;
-                }
-
-                GameObject? owner = agent.gameObject;
-                if (owner == null || owner.IsDestroyed || owner.NativeEntityId == 0)
-                {
-                    continue;
-                }
-
-                if (provider.TryGetPosition(owner.NativeEntityId, out Vector3 position))
-                {
-                    owner.transform.SeedPositionFromNative(position);
-                }
-            }
+            SyncNavigationAgentTransforms();
         }
 
         private void SyncSimulatedTransform(GameObject owner)
