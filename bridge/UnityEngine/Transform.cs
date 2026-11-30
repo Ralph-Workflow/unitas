@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace UnityEngine
 {
@@ -222,22 +223,38 @@ namespace UnityEngine
             if (runtimeProvider != null)
             {
                 ulong parentId = 0;
+                GameObject? parentOwner = null;
                 if (newParent != null)
                 {
-                    GameObject? parentOwner = newParent.gameObject;
-                    if (parentOwner != null && !parentOwner.IsDestroyed)
+                    parentOwner = newParent.gameObject;
+                    if (ReferenceEquals(parentOwner, null) || parentOwner.IsDestroyed)
                     {
-                        parentId = parentOwner.NativeEntityId;
-                    }
-
-                    if (parentId == 0)
-                    {
+                        Debug.LogError(
+                            "SetParent rejected: the parent GameObject '"
+                            + DescribeGameObject(parentOwner)
+                            + "' of '"
+                            + owner!.name
+                            + "' is destroyed, so the child keeps its current parent.",
+                            owner);
                         return;
                     }
+
+                    // A parent without a native identity has no native counterpart to
+                    // attach to, so the native side detaches the child to a root while the
+                    // managed hierarchy keeps the new parent.
+                    parentId = parentOwner.NativeEntityId;
                 }
 
                 if (!runtimeProvider.SetRuntimeParent(owner!.NativeEntityId, parentId))
                 {
+                    string refusal = parentOwner != null
+                        ? "attach '" + owner!.name + "' to '" + DescribeGameObject(parentOwner) + "'"
+                        : "detach '" + owner!.name + "' from its parent";
+                    Debug.LogError(
+                        "SetParent rejected: the runtime refused to "
+                        + refusal
+                        + ", so the child keeps its current parent.",
+                        owner);
                     return;
                 }
             }
@@ -280,6 +297,24 @@ namespace UnityEngine
             }
 
             MarkChanged();
+        }
+
+        private static string DescribeGameObject(GameObject? candidate)
+        {
+            if (ReferenceEquals(candidate, null))
+            {
+                return "<missing>";
+            }
+
+            try
+            {
+                return candidate.name;
+            }
+            catch (MissingReferenceException)
+            {
+                return "GameObject#"
+                    + candidate.GetInstanceID().ToString(CultureInfo.InvariantCulture);
+            }
         }
 
         private void ApplyWorldMatrixUnderParent(Matrix4x4 oldWorldMatrix, Quaternion oldWorldRotation, Transform parentTransform)

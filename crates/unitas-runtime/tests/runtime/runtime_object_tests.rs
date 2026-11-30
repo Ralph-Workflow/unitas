@@ -636,6 +636,108 @@ fn runtime_object_set_parent_same_parent_preserves_sibling_order_and_world_versi
 }
 
 #[test]
+fn runtime_object_set_parent_self_parent_reports_hierarchy_cycle() -> Result<(), Box<dyn Error>> {
+    let mut runtime = Runtime::new()?;
+    let entity = runtime.create_runtime_object("SelfParent")?;
+
+    let error = runtime
+        .set_runtime_object_parent(entity, entity)
+        .err()
+        .ok_or("self-parent must be rejected")?;
+    let message = error.to_string();
+    assert!(
+        matches!(
+            &error,
+            RuntimeError::HierarchyCycle { child, parent } if *child == entity && *parent == entity
+        ),
+        "expected HierarchyCycle for the self-parent, got {error:?}"
+    );
+    assert!(
+        !message.contains("entity not found"),
+        "self-parent must not report entity not found: {message}"
+    );
+    assert_eq!(runtime.runtime_object_parent(entity), 0);
+    Ok(())
+}
+
+#[test]
+fn runtime_object_set_parent_ancestor_cycle_reports_hierarchy_cycle() -> Result<(), Box<dyn Error>>
+{
+    let mut runtime = Runtime::new()?;
+    let ancestor = runtime.create_runtime_object("CycleAncestor")?;
+    let middle = runtime.create_runtime_object("CycleMiddle")?;
+    let descendant = runtime.create_runtime_object("CycleDescendant")?;
+
+    runtime.set_runtime_object_parent(middle, ancestor)?;
+    runtime.set_runtime_object_parent(descendant, middle)?;
+
+    let error = runtime
+        .set_runtime_object_parent(ancestor, descendant)
+        .err()
+        .ok_or("attaching an entity under its own descendant must be rejected")?;
+    assert!(
+        matches!(
+            &error,
+            RuntimeError::HierarchyCycle { child, parent }
+                if *child == ancestor && *parent == descendant
+        ),
+        "expected HierarchyCycle for the ancestor cycle, got {error:?}"
+    );
+    assert_eq!(runtime.runtime_object_parent(ancestor), 0);
+    Ok(())
+}
+
+#[test]
+fn runtime_object_set_parent_unknown_parent_reports_entity_not_found() -> Result<(), Box<dyn Error>>
+{
+    let mut runtime = Runtime::new()?;
+    let child = runtime.create_runtime_object("UnknownParentChild")?;
+    let unknown = EntityId::new(999_999);
+
+    let error = runtime
+        .set_runtime_object_parent(child, unknown)
+        .err()
+        .ok_or("an unknown parent must be rejected")?;
+    assert!(
+        matches!(&error, RuntimeError::EntityNotFound(entity) if *entity == unknown),
+        "expected EntityNotFound for the unknown parent, got {error:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn runtime_object_set_parent_parent_in_other_scene_reports_hierarchy_error()
+-> Result<(), Box<dyn Error>> {
+    let mut runtime = Runtime::new()?;
+    runtime.load_cooked_scene_file(Path::new(TRIGGER_FIXTURE))?;
+    let child = runtime.create_runtime_object("CrossSceneChild")?;
+    runtime.load_cooked_scene_file_with_mode(
+        Path::new(TRIGGER_SCENE_FIXTURE),
+        LoadSceneMode::Additive,
+    )?;
+    runtime.set_active_scene(1)?;
+    let parent = runtime.create_runtime_object("CrossSceneParent")?;
+
+    let error = runtime
+        .set_runtime_object_parent(child, parent)
+        .err()
+        .ok_or("a parent that lives in another scene must be rejected")?;
+    assert!(
+        matches!(
+            &error,
+            RuntimeError::HierarchyParentNotInScene { child: reported_child, parent: reported_parent }
+                if *reported_child == child && *reported_parent == parent
+        ),
+        "expected HierarchyParentNotInScene, got {error:?}"
+    );
+    assert!(
+        !matches!(&error, RuntimeError::EntityNotFound(_)),
+        "a parent that lives in another scene must not report entity not found: {error:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn runtime_object_parent_abi_attaches_detaches_and_rejects_unknown() -> Result<(), Box<dyn Error>> {
     let handle = unitas_runtime_new();
     assert_ne!(handle, 0);

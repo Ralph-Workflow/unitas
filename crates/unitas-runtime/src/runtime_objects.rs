@@ -187,7 +187,9 @@ impl Runtime {
     fn map_hierarchy_error(err: CoreError) -> RuntimeError {
         match err {
             CoreError::UnknownEntity(id) => RuntimeError::EntityNotFound(id),
-            CoreError::AttachCycle { child, .. } => RuntimeError::EntityNotFound(child),
+            CoreError::AttachCycle { child, parent } => {
+                RuntimeError::HierarchyCycle { child, parent }
+            }
         }
     }
 
@@ -206,15 +208,25 @@ impl Runtime {
         let Some(index) = scene_index else {
             return Err(RuntimeError::EntityNotFound(child));
         };
+        if parent.as_u64() == 0 {
+            let Some(scene) = self.scenes.get_mut(index) else {
+                return Err(RuntimeError::EntityNotFound(child));
+            };
+            return scene.graph.detach(child).map_err(Self::map_hierarchy_error);
+        }
+        let parent_scene = self
+            .scenes
+            .iter()
+            .position(|scene| scene.graph.contains(parent));
+        let Some(parent_index) = parent_scene else {
+            return Err(RuntimeError::EntityNotFound(parent));
+        };
+        if parent_index != index {
+            return Err(RuntimeError::HierarchyParentNotInScene { child, parent });
+        }
         let Some(scene) = self.scenes.get_mut(index) else {
             return Err(RuntimeError::EntityNotFound(child));
         };
-        if parent.as_u64() == 0 {
-            return scene.graph.detach(child).map_err(Self::map_hierarchy_error);
-        }
-        if !scene.graph.contains(parent) {
-            return Err(RuntimeError::EntityNotFound(parent));
-        }
         if scene.graph.parent(child) == Some(parent) {
             return Ok(());
         }

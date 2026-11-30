@@ -22,6 +22,8 @@ pub enum RuntimeError {
     SceneNotFound(String),
     InvalidSceneIndex(usize),
     EntityNotFound(EntityId),
+    HierarchyCycle { child: EntityId, parent: EntityId },
+    HierarchyParentNotInScene { child: EntityId, parent: EntityId },
     DuplicateEntityId(EntityId),
     CookedScene(String),
 }
@@ -45,6 +47,18 @@ impl fmt::Display for RuntimeError {
                 write!(formatter, "invalid scene index: {index}")
             }
             RuntimeError::EntityNotFound(entity) => write!(formatter, "entity not found: {entity}"),
+            RuntimeError::HierarchyCycle { child, parent } => {
+                write!(
+                    formatter,
+                    "hierarchy cycle: cannot attach {child} under {parent}"
+                )
+            }
+            RuntimeError::HierarchyParentNotInScene { child, parent } => {
+                write!(
+                    formatter,
+                    "hierarchy error: parent {parent} is not in the scene of child {child}"
+                )
+            }
             RuntimeError::DuplicateEntityId(entity) => {
                 write!(formatter, "duplicate entity id: {entity}")
             }

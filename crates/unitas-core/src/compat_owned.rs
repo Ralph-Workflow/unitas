@@ -1282,13 +1282,18 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 location: "crates/unitas-runtime/src/runtime_objects.rs",
                 evidence: &[
                     "bridge/Unitas.Bridge.Tests/RuntimeObjectTests.cs::TestRuntimeSetParentAndInstantiateNativeHierarchy",
+                    "bridge/Unitas.Bridge.Tests/RuntimeObjectTests.cs::AssertManagedOnlyParentKeepsManagedReparent",
                     "crates/unitas-runtime/tests/runtime/runtime_object_tests.rs::runtime_object_set_parent_attaches_detaches_and_rejects_unknown",
                     "crates/unitas-runtime/tests/runtime/runtime_object_tests.rs::runtime_object_set_parent_same_parent_preserves_sibling_order_and_world_version",
+                    "crates/unitas-runtime/tests/runtime/runtime_object_tests.rs::runtime_object_set_parent_self_parent_reports_hierarchy_cycle",
+                    "crates/unitas-runtime/tests/runtime/runtime_object_tests.rs::runtime_object_set_parent_ancestor_cycle_reports_hierarchy_cycle",
+                    "crates/unitas-runtime/tests/runtime/runtime_object_tests.rs::runtime_object_set_parent_unknown_parent_reports_entity_not_found",
+                    "crates/unitas-runtime/tests/runtime/runtime_object_tests.rs::runtime_object_set_parent_parent_in_other_scene_reports_hierarchy_error",
                     "crates/unitas-runtime/tests/runtime/runtime_object_tests.rs::runtime_object_parent_abi_attaches_detaches_and_rejects_unknown",
                     "crates/unitas-runtime/src/runtime_objects.rs::set_parent_attaches_detaches_idempotent_and_rejects_unknown",
                 ],
                 missing: Some(
-                    "the managed Transform still keeps a separate hierarchy mirror rather than converging wholesale onto the native transform hierarchy, and Object.Instantiate does not remap serialized object references inside the cloned hierarchy to their clones",
+                    "the managed Transform still keeps a separate hierarchy mirror rather than converging wholesale onto the native transform hierarchy, a reparent under a parent without a native identity keeps the child a native root, and Object.Instantiate does not remap serialized object references inside the cloned hierarchy to their clones",
                 ),
             },
             OwnedCapabilityPart {

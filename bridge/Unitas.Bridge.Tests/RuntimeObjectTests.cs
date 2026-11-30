@@ -208,6 +208,7 @@ namespace Unitas.Bridge.Tests
 
                 AssertNonIdentityParentAttachAndDetach(host);
                 AssertRejectedParentKeepsManagedAndNativeConsistent(host);
+                AssertManagedOnlyParentKeepsManagedReparent(host);
                 AssertInstantiateCloneHierarchy(host);
 
                 host.Shutdown();
@@ -392,6 +393,28 @@ namespace Unitas.Bridge.Tests
                 "Rejected reparent keeps local scale z under good parent",
                 underGoodLocalScale.z,
                 child.transform.localScale.z);
+        }
+
+        private static void AssertManagedOnlyParentKeepsManagedReparent(BridgeHost host)
+        {
+            GameObject child = new GameObject("ManagedOnlyParentChild");
+            Check.That("Managed-only parent child has non-zero native entity id", child.NativeEntityId != 0UL);
+
+            GameObject managedOnlyParent;
+            using (GameObject.SuppressRuntimeCreation())
+            {
+                managedOnlyParent = new GameObject("ManagedOnlyParent");
+            }
+
+            Check.That("Managed-only parent has zero native entity id", managedOnlyParent.NativeEntityId == 0UL);
+
+            child.transform.SetParent(managedOnlyParent.transform, false);
+            Check.That(
+                "Managed-only SetParent attaches the managed child",
+                ReferenceEquals(child.transform.parent, managedOnlyParent.transform));
+            Check.That(
+                "Managed-only SetParent detaches the native child",
+                0UL == host.GetRuntimeParent(child.NativeEntityId));
         }
 
         private static void AssertInstantiateCloneHierarchy(BridgeHost host)

@@ -594,3 +594,51 @@ fn assets_index(scene_path: &Path) -> Option<GuidIndex> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn set_render_tilemap_tile_linearises_the_sprite_colour()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!(
+            "unitas_runtime_tilemap_tile_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        let texture_path = dir.join("Tile.tga");
+        let mut tga = vec![0u8; 21];
+        tga[2] = 2;
+        tga[12..14].copy_from_slice(&1u16.to_le_bytes());
+        tga[14..16].copy_from_slice(&1u16.to_le_bytes());
+        tga[16] = 24;
+        tga[17] = 0x20;
+        tga[18..21].copy_from_slice(&[200, 90, 40]);
+        std::fs::write(&texture_path, tga)?;
+        std::fs::write(
+            dir.join("Tile.tga.meta"),
+            "fileFormatVersion: 2\nguid: dddddddddddddddddddddddddddddddd\nTextureImporter:\n  sRGBTexture: 1\n",
+        )?;
+
+        let mut runtime = Runtime::new()?;
+        let handle = runtime.create_render_tilemap(None);
+        assert!(
+            runtime.set_render_tilemap_tile(handle, [0, 0, 0], 1, &texture_path),
+            "the runtime tile must accept the sprite"
+        );
+        let texture = runtime
+            .render
+            .tilemaps
+            .get(&handle)
+            .and_then(|tilemap| tilemap.palette.first())
+            .and_then(|entry| entry.tile.as_ref())
+            .map(|tile| Arc::clone(&tile.texture))
+            .ok_or_else(|| std::io::Error::other("the runtime tile must own a texture"))?;
+        assert_eq!(texture.pixels[0], [5, 26, 147]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+}

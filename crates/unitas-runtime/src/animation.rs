@@ -22,6 +22,7 @@ pub use crate::animation_ik::{
 };
 
 use crate::animation_math::{blend_quaternion, blend_vector, rotation_delta, subtract_vectors};
+use crate::runtime::runtime_render::load_texture_image;
 
 /// Every animator update mode, used by the whole-world tick entry points.
 const ALL_UPDATE_MODES: [AnimatorUpdateMode; 3] = [
@@ -1424,7 +1425,7 @@ impl AnimationWorld {
                 Some(ref asset_path) => {
                     if let Some(cached) = self.sprite_textures.get(asset_path) {
                         Some(Arc::clone(cached))
-                    } else if let Some(loaded) = load_sprite_texture_image(asset_path) {
+                    } else if let Some(loaded) = load_texture_image(Some(asset_path)) {
                         let arc = Arc::new(loaded);
                         self.sprite_textures
                             .insert(asset_path.clone(), Arc::clone(&arc));
@@ -1456,26 +1457,6 @@ impl AnimationWorld {
             }
         }
     }
-}
-
-fn load_sprite_texture_image(path: &Path) -> Option<Image> {
-    let cooked = unitas_asset::texture::load_or_cook_texture(path)?;
-    let mut image = Image::new(cooked.width, cooked.height);
-    for (index, pixel) in image.pixels.iter_mut().enumerate() {
-        let offset = index * 4;
-        pixel[0] = cooked.rgba.get(offset).copied().unwrap_or(0);
-        pixel[1] = cooked.rgba.get(offset + 1).copied().unwrap_or(0);
-        pixel[2] = cooked.rgba.get(offset + 2).copied().unwrap_or(0);
-    }
-    if cooked.srgb {
-        for pixel in &mut image.pixels {
-            for channel in pixel.iter_mut() {
-                let linear = unitas_asset::texture::import::srgb_to_linear(*channel);
-                *channel = (linear * 255.0).round() as u8;
-            }
-        }
-    }
-    Some(image)
 }
 
 pub(crate) fn apply_bindings_to_transform(

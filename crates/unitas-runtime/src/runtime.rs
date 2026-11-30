@@ -81,7 +81,7 @@ mod runtime_navigation;
 #[path = "runtime_physics.rs"]
 mod runtime_physics;
 #[path = "runtime_render.rs"]
-mod runtime_render;
+pub(crate) mod runtime_render;
 #[path = "runtime_terrain.rs"]
 mod runtime_terrain;
 #[path = "runtime_tilemap.rs"]
