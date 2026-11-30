@@ -10,9 +10,8 @@ use unitas_core::EntityId;
 use unitas_physics::ColliderShape;
 use unitas_runtime::Runtime;
 
-const RENDER_STUB: &str =
-    "cooked mesh geometry has no runtime mesh input; the renderer draws nothing";
-const COLLIDER_STUB: &str = "cooked mesh collider geometry has no runtime mesh input";
+const DRAWS_NOTHING_STUB: &str = "draws nothing";
+const NO_RUNTIME_MESH_INPUT_STUB: &str = "no runtime mesh input";
 
 fn empty_scene(name: &str) -> CookedScene {
     CookedScene {
@@ -193,17 +192,19 @@ fn cooked_baked_render_mesh_draws_after_load_cooked_scene_bytes() -> Result<(), 
     runtime.load_cooked_scene_bytes(&bytes)?;
 
     assert!(
-        !diagnostics_contain(&runtime, RENDER_STUB),
-        "successful baked render materialization must not emit the stub diagnostic"
+        !diagnostics_contain(&runtime, DRAWS_NOTHING_STUB)
+            && !diagnostics_contain(&runtime, NO_RUNTIME_MESH_INPUT_STUB),
+        "successful baked render materialization must not emit stub diagnostics"
     );
+    let baked = entity_named(&runtime, "BakedMesh")?;
     let renderables = runtime.scene_renderables();
-    assert_eq!(
-        renderables.len(),
-        1,
-        "the baked render mesh must register a drawable renderable"
-    );
-    let mesh = renderables[0].mesh;
+    let renderable = renderables
+        .iter()
+        .find(|entry| entry.entity == baked)
+        .ok_or("the baked render mesh must register a drawable renderable for BakedMesh")?;
+    let mesh = renderable.mesh;
     assert_eq!(mesh.positions.len(), 3);
+    assert_eq!(mesh.normals.len(), 3);
     assert_eq!(mesh.indices, vec![0, 1, 2]);
     assert_eq!(
         (
@@ -211,7 +212,7 @@ fn cooked_baked_render_mesh_draws_after_load_cooked_scene_bytes() -> Result<(), 
             mesh.positions[0].y,
             mesh.positions[0].z
         ),
-        (0.0, 0.0, 0.0)
+        (0.0_f32, 0.0_f32, 0.0_f32)
     );
     assert_eq!(
         (
@@ -219,7 +220,7 @@ fn cooked_baked_render_mesh_draws_after_load_cooked_scene_bytes() -> Result<(), 
             mesh.positions[1].y,
             mesh.positions[1].z
         ),
-        (1.0, 0.0, 0.0)
+        (1.0_f32, 0.0_f32, 0.0_f32)
     );
     assert_eq!(
         (
@@ -227,10 +228,14 @@ fn cooked_baked_render_mesh_draws_after_load_cooked_scene_bytes() -> Result<(), 
             mesh.positions[2].y,
             mesh.positions[2].z
         ),
-        (0.0, 1.0, 0.0)
+        (0.0_f32, 1.0_f32, 0.0_f32)
     );
     assert_eq!(
-        renderables[0].attributes.uvs,
+        (mesh.normals[0].x, mesh.normals[0].y, mesh.normals[0].z),
+        (0.0_f32, 0.0_f32, 1.0_f32)
+    );
+    assert_eq!(
+        renderable.attributes.uvs,
         vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]
     );
     Ok(())
@@ -268,7 +273,7 @@ fn cooked_baked_mesh_collider_collides_after_load_cooked_scene_bytes() -> Result
     runtime.load_cooked_scene_bytes(&bytes)?;
 
     assert!(
-        !diagnostics_contain(&runtime, COLLIDER_STUB),
+        !diagnostics_contain(&runtime, NO_RUNTIME_MESH_INPUT_STUB),
         "successful baked collider materialization must not emit the stub diagnostic"
     );
     let floor = entity_named(&runtime, "BakedCollider")?;
@@ -286,7 +291,15 @@ fn cooked_baked_mesh_collider_collides_after_load_cooked_scene_bytes() -> Result
     let (vertices, indices, convex) =
         mesh.ok_or("the baked mesh collider must materialize as ColliderShape::Mesh")?;
     assert!(!convex);
-    assert_eq!(vertices.len(), 4);
+    assert_eq!(
+        vertices,
+        &[
+            [-1.0_f64, 0.0_f64, -1.0_f64],
+            [1.0_f64, 0.0_f64, -1.0_f64],
+            [1.0_f64, 0.0_f64, 1.0_f64],
+            [-1.0_f64, 0.0_f64, 1.0_f64],
+        ]
+    );
     assert_eq!(indices, &[0, 2, 1, 0, 3, 2]);
     assert!(
         runtime.physics_mut().world_3d().is_body_simulated(floor),
@@ -324,12 +337,17 @@ fn cooked_material_texture_blobs_bind_after_load_cooked_scene_bytes() -> Result<
     runtime.load_cooked_scene_bytes(&bytes)?;
 
     assert!(
-        !diagnostics_contain(&runtime, RENDER_STUB),
-        "successful baked material binding must not emit the render stub diagnostic"
+        !diagnostics_contain(&runtime, DRAWS_NOTHING_STUB)
+            && !diagnostics_contain(&runtime, NO_RUNTIME_MESH_INPUT_STUB),
+        "successful baked material binding must not emit stub diagnostics"
     );
+    let textured = entity_named(&runtime, "TexturedMesh")?;
     let renderables = runtime.scene_renderables();
-    assert_eq!(renderables.len(), 1);
-    let material = renderables[0].material;
+    let renderable = renderables
+        .iter()
+        .find(|entry| entry.entity == textured)
+        .ok_or("the textured baked mesh must register a renderable for TexturedMesh")?;
+    let material = renderable.material;
     assert!(
         (material.color[0] - 0.2).abs() < 1e-6
             && (material.color[1] - 0.4).abs() < 1e-6

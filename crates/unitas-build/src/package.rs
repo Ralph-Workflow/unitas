@@ -368,12 +368,18 @@ fn web_scene_url(manifest: &BundleManifest, staged_dir: &Path) -> Result<String,
     }
     let payload_path = staged_dir.join(&manifest.startup_scene_staged_path);
     if !payload_path.is_file() {
+        let startup_scene = manifest
+            .entries
+            .iter()
+            .find(|entry| entry.staged_path == manifest.startup_scene_staged_path)
+            .map(|entry| entry.source_path.as_str())
+            .unwrap_or(manifest.startup_scene_staged_path.as_str());
         return Err(PackageError::BuildFailed {
             path: payload_path.clone(),
             message: format!(
                 "the cooked payload '{}' of the startup scene '{}' is missing from disk",
                 payload_path.display(),
-                manifest.startup_scene_staged_path
+                startup_scene
             ),
         });
     }
@@ -916,6 +922,10 @@ fn copy_staged_bundle(staged_dir: &Path, resources_dir: &Path) -> Result<(), Pac
     if managed.is_dir() {
         copy_directory(&managed, &resources_dir.join(MANAGED_DIR_NAME))?;
     }
+    let cooked = staged_dir.join(COOKED_DIR_NAME);
+    if cooked.is_dir() {
+        copy_directory(&cooked, &resources_dir.join(COOKED_DIR_NAME))?;
+    }
     let marker = staged_dir.join(DEVELOPMENT_DIAGNOSTICS_MARKER_FILENAME);
     if marker.is_file() {
         copy_file(
@@ -1062,6 +1072,24 @@ mod tests {
         }
     }
 
+    fn assert_packaged_cooked_startup_payload(
+        data_or_resources: &Path,
+    ) -> Result<(), Box<dyn Error>> {
+        let manifest = BundleManifest::load_from_dir(data_or_resources)?;
+        assert!(
+            manifest.startup_scene_staged_path.ends_with(".ucsn"),
+            "startup_scene_staged_path must name a cooked payload: {}",
+            manifest.startup_scene_staged_path
+        );
+        let payload = data_or_resources.join(&manifest.startup_scene_staged_path);
+        assert!(
+            payload.is_file(),
+            "the cooked startup payload must ship in the package: {}",
+            payload.display()
+        );
+        Ok(())
+    }
+
     #[test]
     fn packaged_macos_app_carries_the_player_bundle_and_launches_windowed(
     ) -> Result<(), Box<dyn Error>> {
@@ -1108,10 +1136,7 @@ mod tests {
         assert!(is_executable(executable)?);
         assert!(macos.join(PLAYER_BINARY_FILENAME).is_file());
         assert!(resources.join(BUNDLE_MANIFEST_FILENAME).is_file());
-        assert!(resources
-            .join(STAGED_ASSETS_DIR_NAME)
-            .join("scene_000_scene_alpha.unity")
-            .is_file());
+        assert_packaged_cooked_startup_payload(resources)?;
         assert!(resources.join(THIRD_PARTY_NOTICES_FILENAME).is_file());
         let info_plist = fs::read_to_string(&info_plist_path)?;
         assert!(info_plist.contains("<key>CFBundleExecutable</key>"));
@@ -1227,11 +1252,7 @@ mod tests {
             packaged.data_dir.join(BUNDLE_MANIFEST_FILENAME)
         );
         assert!(packaged.manifest_path.is_file());
-        assert!(packaged
-            .data_dir
-            .join(STAGED_ASSETS_DIR_NAME)
-            .join("scene_000_scene_alpha.unity")
-            .is_file());
+        assert_packaged_cooked_startup_payload(&packaged.data_dir)?;
         assert!(packaged
             .data_dir
             .join(THIRD_PARTY_NOTICES_FILENAME)
@@ -1278,11 +1299,7 @@ mod tests {
             packaged.app_dir.join("PackagedGame_Data")
         );
         assert!(packaged.manifest_path.is_file());
-        assert!(packaged
-            .data_dir
-            .join(STAGED_ASSETS_DIR_NAME)
-            .join("scene_000_scene_alpha.unity")
-            .is_file());
+        assert_packaged_cooked_startup_payload(&packaged.data_dir)?;
         assert!(packaged
             .data_dir
             .join(THIRD_PARTY_NOTICES_FILENAME)
@@ -1540,11 +1557,7 @@ mod tests {
             "the cooked payload {} must ship in the package",
             payload_path.display()
         );
-        assert!(packaged
-            .data_dir
-            .join(STAGED_ASSETS_DIR_NAME)
-            .join("scene_000_scene_alpha.unity")
-            .is_file());
+        assert_packaged_cooked_startup_payload(&packaged.data_dir)?;
         assert!(packaged
             .data_dir
             .join(THIRD_PARTY_NOTICES_FILENAME)
@@ -1634,12 +1647,17 @@ mod tests {
         };
         let message = error.to_string();
         assert!(
-            message.contains("scene_alpha.unity"),
-            "the failure must name the startup scene: {message}"
+            message.contains(&staged.manifest.startup_scene_staged_path),
+            "the failure must name the cooked startup path: {message}"
         );
         assert!(
-            message.contains("cooked"),
-            "the failure must name the cooked artifact: {message}"
+            staged.manifest.startup_scene_staged_path.ends_with(".ucsn"),
+            "the staged startup path must be cooked: {}",
+            staged.manifest.startup_scene_staged_path
+        );
+        assert!(
+            message.contains("cooked") && message.contains("missing from disk"),
+            "the failure must name the missing cooked artifact: {message}"
         );
         let _ = fs::remove_dir_all(&output_dir);
         Ok(())
@@ -1719,19 +1737,28 @@ mod tests {
             BuildTarget::WEB_WASM32,
         );
         let staged = stage_bundle_for_host(&config, &output_dir, Some(BuildTarget::WEB_WASM32))?;
-        // The cooked manifest maps only the second scene: the startup scene
-        // has no cooked payload to package.
+        // Drop the cooked mapping for the startup scene and rewrite the bundle
+        // manifest so packaging still claims that scene as startup without a
+        // payload on disk.
         let cooked_dir = output_dir.join(COOKED_DIR_NAME);
         let mut cooked = CookedSceneManifest::load_from_dir(&cooked_dir)
             .ok_or("the bundle staged a cooked scene manifest")?;
+        let alpha_payload = cooked
+            .get_by_scene_path("scene_alpha.unity")
+            .ok_or("the cooked manifest holds the startup scene")?
+            .payload_path
+            .clone();
         cooked
             .entries
             .retain(|entry| entry.scene_path != "scene_alpha.unity");
         cooked.save_to_dir(&cooked_dir)?;
+        fs::remove_file(cooked_dir.join(&alpha_payload))?;
+        let mut manifest = staged.manifest.clone();
+        manifest.startup_scene_staged_path = format!("{COOKED_DIR_NAME}/{alpha_payload}");
         let licensing = licensing_record("com.unitas.packaged");
         let host_dir = fake_managed_host_dir(&output_dir)?;
         let result = package_web_app(
-            &staged.manifest,
+            &manifest,
             &output_dir,
             &output_dir.join("web-layout"),
             &host_dir,
@@ -1745,12 +1772,16 @@ mod tests {
             }
         };
         assert!(
-            message.contains("scene_alpha.unity"),
-            "the failure must name the startup scene: {message}"
+            message.contains(&manifest.startup_scene_staged_path),
+            "the failure must name the cooked startup path: {message}"
         );
         assert!(
-            message.contains(&cooked_dir.display().to_string()),
-            "the failure must name the cooked artifact: {message}"
+            message.contains(&alpha_payload),
+            "the failure must name the missing cooked payload: {message}"
+        );
+        assert!(
+            message.contains("missing from disk"),
+            "the failure must name the missing artifact: {message}"
         );
         let _ = fs::remove_dir_all(&output_dir);
         Ok(())
@@ -1797,8 +1828,8 @@ mod tests {
             }
         };
         assert!(
-            message.contains("scene_alpha.unity"),
-            "the failure must name the startup scene: {message}"
+            message.contains(&staged.manifest.startup_scene_staged_path),
+            "the failure must name the cooked startup path: {message}"
         );
         assert!(
             message.contains(&payload),

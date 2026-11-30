@@ -7,10 +7,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 use unitas_build::bundle::{MANAGED_DIR_NAME, PLAYER_HOST_ASSEMBLY_FILENAME};
-use unitas_build::config::BuildConfiguration;
 use unitas_build::report::BuildReport;
-use unitas_build::targets::BuildTarget;
-use unitas_build::{BundleManifest, BUILD_REPORT_FILENAME, BUNDLE_MANIFEST_FILENAME};
+use unitas_build::{
+    marble_rush_build_configuration, BundleManifest, BUILD_REPORT_FILENAME,
+    BUNDLE_MANIFEST_FILENAME,
+};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -227,14 +228,7 @@ fn an_untrusted_project_is_refused_on_the_control_path() -> TestResult {
     fs::create_dir_all(scene.parent().ok_or("the startup scene has no parent")?)?;
     fs::copy(bundle.join(&manifest.startup_scene_staged_path), &scene)?;
 
-    let config = BuildConfiguration::new(
-        vec![scene],
-        "Unitas",
-        "ScriptedControl",
-        "com.unitas.scriptedcontrol",
-        "1.0.0",
-        BuildTarget::host(),
-    );
+    let config = marble_rush_build_configuration(None)?;
     let report = BuildReport::succeeded(
         &config,
         0,

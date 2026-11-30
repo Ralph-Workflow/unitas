@@ -110,8 +110,6 @@ def test_timed_gate_reaps_a_descendant_that_forks_during_the_kill_sweep(
     forked = tmp_path / "forked.txt"
     release = tmp_path / "release.txt"
     descendant = tmp_path / "descendant.py"
-    # Sleep longer than the gate budget so a reaped child cannot write the
-    # marker before the kill sweep finishes, even under contention stretch.
     descendant_record_delay_seconds = 2.0
     descendant.write_text(
         "import pathlib\n"
@@ -148,9 +146,6 @@ def test_timed_gate_reaps_a_descendant_that_forks_during_the_kill_sweep(
             return
         real_killpg(pgid, sig)
 
-    # One attempt only: run_timed re-runs on overrun and the shared release
-    # file would make the leader fork immediately on attempt two, racing the
-    # marker write against a contention-stretched budget.
     with mock.patch.object(os, "killpg", killpg):
         outcome = verify_timed.run_timed_attempt(
             "forking-gate",

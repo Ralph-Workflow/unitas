@@ -929,7 +929,7 @@ fn remove_staged_dir(staged_dir: Option<PathBuf>) {
 }
 
 fn run_control_stdio(cli: &CliOptions) -> ExitCode {
-    let (bundle_dir, scene_path, staged_dir) = match resolve_control_scene(cli) {
+    let (bundle_dir, staged_dir) = match resolve_launch_input(cli) {
         Ok(resolved) => resolved,
         Err(code) => return code,
     };
@@ -942,6 +942,16 @@ fn run_control_stdio(cli: &CliOptions) -> ExitCode {
         return ExitCode::from(TRUST_REQUIRED_EXIT_CODE);
     }
 
+    let scene_path = match resolve_control_scene(&bundle_dir) {
+        Ok(path) => path,
+        Err(code) => {
+            if let Some(ref dir) = staged_dir {
+                let _ = fs::remove_dir_all(dir);
+            }
+            return code;
+        }
+    };
+
     let mut session = match control::ControlSession::start(
         &bundle_dir,
         &scene_path,
@@ -951,6 +961,9 @@ fn run_control_stdio(cli: &CliOptions) -> ExitCode {
         Ok(session) => session,
         Err(error) => {
             eprintln!("unitas-player startup failed: {}", error.outcome());
+            if let Some(ref dir) = staged_dir {
+                let _ = fs::remove_dir_all(dir);
+            }
             return ExitCode::from(STARTUP_FAILURE_EXIT_CODE);
         }
     };
@@ -963,18 +976,15 @@ fn run_control_stdio(cli: &CliOptions) -> ExitCode {
     exit_code
 }
 
-fn resolve_control_scene(
-    cli: &CliOptions,
-) -> Result<(PathBuf, PathBuf, Option<PathBuf>), ExitCode> {
-    let (bundle_dir, staged_dir) = resolve_launch_input(cli)?;
-    let (_manifest, startup_scene_path) = match load_and_validate_bundle_manifest(&bundle_dir) {
+fn resolve_control_scene(bundle_dir: &Path) -> Result<PathBuf, ExitCode> {
+    let (_manifest, startup_scene_path) = match load_and_validate_bundle_manifest(bundle_dir) {
         Ok(resolved) => resolved,
         Err(error) => {
             eprintln!("unitas-player startup failed: {error}");
             return Err(ExitCode::from(STARTUP_FAILURE_EXIT_CODE));
         }
     };
-    Ok((bundle_dir, startup_scene_path, staged_dir))
+    Ok(startup_scene_path)
 }
 
 fn serve_control_lines(session: &mut control::ControlSession) -> ExitCode {
