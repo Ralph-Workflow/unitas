@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use unitas_asset::cooked_scene::CookedTilemap;
 use unitas_asset::database::tilemap::scene::{SceneTilemap, parse_scene_tilemaps};
 use unitas_asset::meta::GuidIndex;
 use unitas_asset::scene::SpriteDrawMode;
@@ -104,6 +105,56 @@ impl Runtime {
         };
         for map in &maps {
             diagnostics.extend(self.populate_tilemap_sprites(map, entity_base));
+        }
+        diagnostics
+    }
+
+    /// Register the tilemaps a cooked payload carries: the tile sprites are
+    /// baked pixels, so no source texture file is resolved.
+    pub(crate) fn populate_cooked_tilemaps(
+        &mut self,
+        tilemaps: &[CookedTilemap],
+        entity_base: u64,
+    ) -> Vec<(EntityId, String)> {
+        let mut diagnostics = Vec::new();
+        for map in tilemaps {
+            if map.cells.is_empty() {
+                continue;
+            }
+            let entity = EntityId::new(entity_base + map.ordinal);
+            let mut palette = Vec::with_capacity(map.tiles.len());
+            for (index, tile) in map.tiles.iter().enumerate() {
+                let id = SCENE_TILE_ID_BASE + index as u64;
+                let texture = tile
+                    .sprite
+                    .as_ref()
+                    .and_then(crate::runtime_cooked::image_from_blob)
+                    .map(Arc::new);
+                palette.push(TilemapPaletteEntry {
+                    id,
+                    sprite_guid: None,
+                    tile: texture.map(|texture| TilemapTile {
+                        id,
+                        texture,
+                        color: tile.color,
+                    }),
+                });
+            }
+            let handle = self.install_render_tilemap(
+                Some(entity),
+                palette,
+                map.sorting_layer,
+                map.sorting_order,
+                map.tile_anchor,
+            );
+            for cell in &map.cells {
+                let position = [cell.position[0], cell.position[1], cell.position[2]];
+                if let Some(diagnostic) =
+                    self.add_tilemap_cell(handle, position, cell.tile_index as usize)
+                {
+                    diagnostics.push((entity, diagnostic));
+                }
+            }
         }
         diagnostics
     }

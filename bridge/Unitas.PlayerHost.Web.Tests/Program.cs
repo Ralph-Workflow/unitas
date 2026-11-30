@@ -7,6 +7,7 @@ namespace Unitas.PlayerHost.Web.Tests
         public static int Main()
         {
             SceneFactsTests.Run();
+            InputProbeTests.Run();
             return Check.FailureCount == 0 ? 0 : 1;
         }
     }

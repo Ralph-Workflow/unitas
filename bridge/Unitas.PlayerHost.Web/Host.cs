@@ -91,9 +91,19 @@ namespace Unitas.PlayerHost.Web
             }
 
             int sceneCount = RuntimeInterop.unitas_runtime_scene_count(runtime);
-            double inputStateBefore = RuntimeInterop.unitas_runtime_input_key_state(runtime, InputKey);
-            RuntimeInterop.unitas_runtime_input_key_event(runtime, InputKey, 1U);
-            double inputStateAfter = RuntimeInterop.unitas_runtime_input_key_state(runtime, InputKey);
+            double inputStateBefore;
+            double inputStateAfter;
+            bool framed = InputProbe.Observe(
+                () => RuntimeInterop.unitas_runtime_input_key_event(runtime, InputKey, 1U),
+                () => Tick(0.0) >= 0,
+                () => RuntimeInterop.unitas_runtime_input_key_state(runtime, InputKey),
+                out inputStateBefore,
+                out inputStateAfter);
+            if (!framed)
+            {
+                Console.Error.WriteLine("The browser player could not advance a frame.");
+                return (int)PlayerHostStage.BootFailed;
+            }
 
             string facts = SceneFacts.Build(
                 sceneCount,

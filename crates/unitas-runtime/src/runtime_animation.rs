@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use unitas_animation::curve::PropertyCurve;
 use unitas_animation::{
@@ -7,6 +8,7 @@ use unitas_animation::{
     AnimatorUpdateMode, SampledBinding, StateMotion,
 };
 use unitas_asset::anim_import::import_animator_controller;
+use unitas_asset::cooked_scene::{CookedAnimator, CookedController, CookedSpriteAsset};
 use unitas_asset::meta::GuidIndex;
 use unitas_asset::scene::AnimatorBinding;
 use unitas_core::{EntityId, SceneGraph, Transform};
@@ -73,11 +75,55 @@ impl Runtime {
         scene_path: &Path,
         diagnostics: &mut Vec<(EntityId, String)>,
     ) -> Vec<EntityId> {
+        let index = project_guid_index(scene_path);
+        self.register_animators(
+            bindings,
+            entity_base,
+            graph,
+            diagnostics,
+            |runtime, entity, binding, out| {
+                runtime.bind_scene_animator_controller(entity, binding, index.as_ref(), out);
+            },
+        )
+    }
+
+    /// Register the animators of a cooked scene: the payload carries the
+    /// controller bytes, so the runtime decodes them instead of resolving a
+    /// controller asset by GUID.
+    pub(crate) fn register_cooked_scene_animators(
+        &mut self,
+        bindings: &[AnimatorBinding],
+        cooked: &[CookedAnimator],
+        entity_base: u64,
+        graph: &SceneGraph,
+        diagnostics: &mut Vec<(EntityId, String)>,
+    ) -> Vec<EntityId> {
+        self.register_animators(
+            bindings,
+            entity_base,
+            graph,
+            diagnostics,
+            |runtime, entity, binding, out| {
+                runtime.bind_cooked_animator_controller(entity, binding, cooked, out);
+            },
+        )
+    }
+
+    fn register_animators<F>(
+        &mut self,
+        bindings: &[AnimatorBinding],
+        entity_base: u64,
+        graph: &SceneGraph,
+        diagnostics: &mut Vec<(EntityId, String)>,
+        mut bind: F,
+    ) -> Vec<EntityId>
+    where
+        F: FnMut(&mut Runtime, EntityId, &AnimatorBinding, &mut Vec<(EntityId, String)>),
+    {
         let mut animator_entities = Vec::with_capacity(bindings.len());
         if bindings.is_empty() {
             return animator_entities;
         }
-        let index = project_guid_index(scene_path);
         for binding in bindings {
             let entity = EntityId::new(entity_base + binding.entity.as_u64());
             let transform = graph.transform(entity).cloned().unwrap_or_default();
@@ -92,9 +138,77 @@ impl Runtime {
                 let _ = self.animation.disable_animator(entity);
             }
             animator_entities.push(entity);
-            self.bind_scene_animator_controller(entity, binding, index.as_ref(), diagnostics);
+        }
+        for (entity, binding) in animator_entities.iter().zip(bindings.iter()) {
+            bind(self, *entity, binding, diagnostics);
         }
         animator_entities
+    }
+
+    /// Bind the controller the payload baked for this animator.
+    fn bind_cooked_animator_controller(
+        &mut self,
+        entity: EntityId,
+        binding: &AnimatorBinding,
+        cooked: &[CookedAnimator],
+        diagnostics: &mut Vec<(EntityId, String)>,
+    ) {
+        let Some(animator) = cooked
+            .iter()
+            .find(|animator| animator.entity == binding.entity.as_u64())
+        else {
+            diagnostics.push((
+                entity,
+                format!(
+                    "Animator on entity {} names no baked controller",
+                    entity.as_u64()
+                ),
+            ));
+            return;
+        };
+        let CookedController::Baked { uanc, sprite_assets } = &animator.controller else {
+            if let CookedController::Failed { diagnostic } = &animator.controller {
+                diagnostics.push((entity, diagnostic.clone()));
+            }
+            return;
+        };
+        let controller = match AnimatorController::decode_binary(uanc) {
+            Ok(controller) => controller,
+            Err(error) => {
+                diagnostics.push((
+                    entity,
+                    format!(
+                        "Animator on entity {} could not decode its baked controller: {error}",
+                        entity.as_u64()
+                    ),
+                ));
+                return;
+            }
+        };
+        self.register_baked_sprite_assets(sprite_assets);
+        let handle = self.animation.register_controller(controller);
+        if let Err(error) = self.animation.set_controller(entity, handle) {
+            diagnostics.push((
+                entity,
+                format!(
+                    "Animator on entity {} could not bind its controller: {error}",
+                    entity.as_u64()
+                ),
+            ));
+        }
+    }
+
+    /// Register the sprite textures the payload baked, under the path the
+    /// animation world keys its sprite assets by.
+    fn register_baked_sprite_assets(&mut self, assets: &[CookedSpriteAsset]) {
+        for asset in assets {
+            let Some(texture) = crate::runtime_cooked::image_from_blob(&asset.texture) else {
+                continue;
+            };
+            let path = PathBuf::from(format!("cooked-sprite://{}.png", asset.guid));
+            self.animation
+                .register_sprite_texture(&asset.guid, &path, Arc::new(texture));
+        }
     }
 
     pub fn ensure_animator(&mut self, entity: u64) -> EntityId {

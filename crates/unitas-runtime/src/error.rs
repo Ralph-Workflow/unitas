@@ -23,6 +23,7 @@ pub enum RuntimeError {
     InvalidSceneIndex(usize),
     EntityNotFound(EntityId),
     DuplicateEntityId(EntityId),
+    CookedScene(String),
 }
 
 impl fmt::Display for RuntimeError {
@@ -46,6 +47,9 @@ impl fmt::Display for RuntimeError {
             RuntimeError::EntityNotFound(entity) => write!(formatter, "entity not found: {entity}"),
             RuntimeError::DuplicateEntityId(entity) => {
                 write!(formatter, "duplicate entity id: {entity}")
+            }
+            RuntimeError::CookedScene(message) => {
+                write!(formatter, "cooked scene error: {message}")
             }
         }
     }

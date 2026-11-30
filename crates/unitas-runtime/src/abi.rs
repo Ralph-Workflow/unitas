@@ -352,6 +352,26 @@ pub extern "C" fn unitas_runtime_load_scene_bytes(handle: u64, address: usize, l
 }
 
 ffi_export! {
+pub extern "C" fn unitas_runtime_load_cooked_scene_bytes(handle: u64, address: usize, length: u64) -> i32 {
+    let len = match usize::try_from(length) {
+        Ok(l) => l,
+        Err(_) => return -2,
+    };
+    // The caller passes the cooked payload itself: the decoder validates the
+    // artifact and the runtime materializes the world from it.
+    let bytes = match read_scene_bytes(handle, address, len) {
+        Ok(bytes) => bytes,
+        Err(code) => return code,
+    };
+    run_scene_operation(handle, |runtime, hook| {
+        runtime
+            .load_cooked_scene_bytes_with_hook(&bytes, LoadSceneMode::Single, hook)
+            .map(|_| ())
+    })
+}
+}
+
+ffi_export! {
 pub extern "C" fn unitas_runtime_load_scene_mode(
     handle: u64,
     address:  usize,

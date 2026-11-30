@@ -57,6 +57,8 @@ if (exitCode !== 0) {
 }
 
 let previous = null
+let frameCount = 0
+let failure = null
 const frame = (timestamp) => {
   let delta = 0
   if (previous !== null) {
@@ -69,12 +71,19 @@ const frame = (timestamp) => {
   if (delta > MAX_DELTA_SECONDS) {
     delta = MAX_DELTA_SECONDS
   }
-  const frameCount = exports.Unitas.PlayerHost.Web.Host.Tick(delta)
-  if (frameCount < 0) {
-    publishState(false, 0, 'the engine tick failed')
-    return
+  try {
+    const ticked = exports.Unitas.PlayerHost.Web.Host.Tick(delta)
+    if (ticked < 0) {
+      failure = 'the engine tick failed'
+    } else {
+      frameCount = ticked
+    }
+  } catch (thrown) {
+    // One bad frame must not end the session: keep the animation-frame chain
+    // alive and report the failure through the published state.
+    failure = 'the engine tick threw: ' + thrown
   }
-  window.__unitas.frameCount = frameCount
+  publishState(window.__unitas.booted, frameCount, failure)
   window.requestAnimationFrame(frame)
 }
 window.requestAnimationFrame(frame)

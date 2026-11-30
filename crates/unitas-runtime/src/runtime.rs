@@ -2,24 +2,32 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+use unitas_asset::cooked_project::{
+    CookedGraphicsSettings, CookedInputAxis, CookedPipelineAsset, CookedPipelineAssetKind,
+    CookedProjectSettings,
+};
+use unitas_asset::cooked_scene::{
+    CookedAnimator, CookedAudio, CookedAudioClip, CookedScene, CookedTilemap,
+};
 use unitas_asset::meta::GuidIndex;
 use unitas_asset::mixer_import::{MixerAsset, MixerExposedParameterAsset, parse_mixer};
 use unitas_asset::particle::ParticleSystemBinding;
 use unitas_asset::project_settings::{
-    GraphicsSettings, Physics2DProjectSettings, PhysicsProjectSettings, QualityLevel,
-    QualitySettings, parse_graphics_settings, parse_physics_manager, parse_physics2d_settings,
-    parse_quality_settings,
+    ColorSpaceSetting, GraphicsSettings, Physics2DProjectSettings, PhysicsProjectSettings,
+    QualityLevel, QualitySettings, parse_graphics_settings, parse_physics_manager,
+    parse_physics2d_settings, parse_quality_settings,
 };
 use unitas_asset::scene::{
-    AssembledScene, AudioSourceComponent, CharacterControllerComponent, ParticleBinding,
-    PhysicsBinding, RenderBinding, SceneError, ScriptBinding, TrailBinding, assemble_scene_bundle,
-    assemble_scene_file_bundle,
+    AnimatorBinding, AssembledScene, AudioSourceComponent, CharacterControllerComponent,
+    ParticleBinding, PhysicsBinding, RenderBinding, SceneError, ScriptBinding, TrailBinding,
+    assemble_scene_bundle, assemble_scene_file_bundle,
 };
+use unitas_asset::scene_terrain::TerrainBinding;
 use unitas_asset::trail::TrailRendererBinding;
 use unitas_asset::unity_yaml;
 use unitas_asset::urp_pipeline::{
-    ImportedRenderPipelineAsset, PipelineAssetKind, UrpPipelineAsset, UrpRenderingMode,
-    import_render_pipeline_asset,
+    ImportedRenderPipelineAsset, PipelineAssetKind, UrpPipelineAsset, UrpRendererData,
+    UrpRenderingMode, import_render_pipeline_asset,
 };
 use unitas_asset::{
     DEFAULT_FIXED_TIMESTEP, DEFAULT_GRAVITY, InputAxis, ProjectIdentity, parse_dynamics_manager,
@@ -29,7 +37,7 @@ use unitas_audio::mixer::{
     MixExposedParamDesc, MixGraph, MixGraphDesc, MixGroupDesc, MixParameter, MixSnapshotDesc,
     MixSnapshotEntryDesc,
 };
-use unitas_audio::{AudioSourceState, AudioWorld};
+use unitas_audio::{AudioClip, AudioSourceState, AudioWorld};
 use unitas_core::{
     ChangeReaderId, EntityId, SceneChange, SceneGraph, Transform,
     compat::URP_ADDITIONAL_CAMERA_DATA_SCRIPT_GUID, multiply_rotation, normalize_rotation,
@@ -45,6 +53,7 @@ use unitas_physics::{
 use unitas_render::Renderer;
 
 use crate::presenter::{EffectiveRenderPipeline, effective_render_pipeline};
+use crate::runtime_cooked::BakedSprite;
 
 use self::runtime_physics::{
     BodySpec, body_descs, collect_character_controllers, collect_material_diagnostics,
@@ -99,6 +108,36 @@ pub use runtime_render::*;
 pub enum LoadSceneMode {
     Single,
     Additive,
+}
+
+/// Where a scene's resolved inputs come from: a source scene file the
+/// runtime reads, or a cooked payload that already carries them.
+enum SceneSource<'a> {
+    File { path: &'a Path },
+    Cooked {
+        name: &'a str,
+        terrains: &'a [TerrainBinding],
+        animators: &'a [CookedAnimator],
+        audio: &'a [CookedAudio],
+        tilemaps: &'a [CookedTilemap],
+        sprites: &'a BTreeMap<u64, BakedSprite>,
+    },
+}
+
+impl SceneSource<'_> {
+    fn path(&self) -> Option<&Path> {
+        match self {
+            SceneSource::File { path } => Some(path),
+            SceneSource::Cooked { .. } => None,
+        }
+    }
+
+    fn baked_sprites(&self) -> Option<&BTreeMap<u64, BakedSprite>> {
+        match self {
+            SceneSource::File { .. } => None,
+            SceneSource::Cooked { sprites, .. } => Some(sprites),
+        }
+    }
 }
 
 const BYTES_SCENE_PATH: &str = "unitas-web-scene-bytes/scene.unity";
@@ -602,8 +641,55 @@ impl Runtime {
         validate_bodies(&descs)?;
         self.prepare_scene_load(mode, &settings, &mut hook);
         let entity_base = self.next_entity_base();
+        let source = SceneSource::File { path };
         let loaded = self.build_loaded_scene(
-            path,
+            &source,
+            entity_base,
+            assembled,
+            scripts,
+            &descs,
+            collider_diagnostics,
+        )?;
+        self.finish_scene_load(loaded)
+    }
+
+    /// Load a scene from a cooked payload: the decoder validates the
+    /// artifact, the adapter maps it onto the source loader's inputs, and
+    /// the world materializes through the same path a source scene takes.
+    pub fn load_cooked_scene_bytes(&mut self, bytes: &[u8]) -> Result<usize, RuntimeError> {
+        self.load_cooked_scene_bytes_with_hook(bytes, LoadSceneMode::Single, |_, f| f())
+    }
+
+    pub fn load_cooked_scene_bytes_with_hook<H>(
+        &mut self,
+        bytes: &[u8],
+        mode: LoadSceneMode,
+        mut hook: H,
+    ) -> Result<usize, RuntimeError>
+    where
+        H: FnMut(&mut Self, &mut dyn FnMut()),
+    {
+        let cooked = CookedScene::decode(bytes)
+            .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
+        let assembled = crate::runtime_cooked::assembled_scene_from_cooked(&cooked)?;
+        let settings = cooked_project_settings(&cooked.project_settings);
+        let scripts = build_script_instances(&assembled.scripts)?;
+        let (descs, collider_diagnostics) = body_descs(&assembled.graph, &assembled.physics);
+        validate_bodies(&descs)?;
+        self.prepare_scene_load(mode, &settings, &mut hook);
+        let entity_base = self.next_entity_base();
+        let terrains = crate::runtime_cooked::terrain_bindings_from_cooked(&cooked);
+        let sprites = crate::runtime_cooked::baked_sprites_from_cooked(&cooked);
+        let source = SceneSource::Cooked {
+            name: &cooked.scene_name,
+            terrains: &terrains,
+            animators: &cooked.animators,
+            audio: &cooked.audio,
+            tilemaps: &cooked.tilemaps,
+            sprites: &sprites,
+        };
+        let loaded = self.build_loaded_scene(
+            &source,
             entity_base,
             assembled,
             scripts,
@@ -632,8 +718,11 @@ impl Runtime {
         validate_bodies(&descs)?;
         self.prepare_scene_load(mode, &settings, &mut hook);
         let entity_base = self.next_entity_base();
+        let source = SceneSource::File {
+            path: Path::new(BYTES_SCENE_PATH),
+        };
         let loaded = self.build_loaded_scene(
-            Path::new(BYTES_SCENE_PATH),
+            &source,
             entity_base,
             assembled,
             scripts,
@@ -645,7 +734,7 @@ impl Runtime {
 
     fn build_loaded_scene(
         &mut self,
-        path: &Path,
+        source: &SceneSource<'_>,
         entity_base: u64,
         assembled: AssembledScene,
         scripts: Vec<ScriptInstance>,
@@ -667,7 +756,7 @@ impl Runtime {
             &assembled.render,
             entity_base,
             &graph,
-            path,
+            source,
         );
         let audio_sources = self.register_scene_audio_sources(
             assembled.audio_bindings,
@@ -675,10 +764,11 @@ impl Runtime {
             &graph,
             &mut diagnostics,
         );
+        self.register_cooked_audio_clips(source, entity_base);
         let rigidbodies = collect_scene_rigidbodies(&assembled.physics, entity_base);
         self.register_scene_bodies(&bodies, descs, &rigidbodies)?;
         self.register_scene_navigation(&assembled.navigation, entity_base, &graph);
-        self.register_scene_terrains_from_path(path, entity_base, &graph, &mut diagnostics);
+        self.register_scene_terrains_from_source(source, entity_base, &graph, &mut diagnostics);
         attach_scene_physics_2d(
             &mut self.physics,
             &graph,
@@ -687,13 +777,14 @@ impl Runtime {
         );
         let particles = self.register_scene_particles(&assembled.particles, entity_base);
         let trails = self.register_scene_trails(&assembled.trails, entity_base);
-        let animators = self.register_scene_animators(
+        let animators = self.register_scene_animators_from_source(
+            source,
             &assembled.animators,
             entity_base,
             &graph,
-            path,
             &mut diagnostics,
         );
+        diagnostics.extend(self.register_cooked_tilemaps(source, entity_base));
         let entity_count = graph.len() as u64;
         let rigid_bodies = rigidbodies.keys().copied().collect();
         let cameras = assembled
@@ -714,7 +805,10 @@ impl Runtime {
             })
             .map(|binding| EntityId::new(entity_base + binding.entity.as_u64()))
             .collect();
-        let name = scene_name_from_path(path);
+        let name = match source {
+            SceneSource::File { path } => scene_name_from_path(path),
+            SceneSource::Cooked { name, .. } => (*name).to_string(),
+        };
         let change_readers = SceneChangeReaders::register(&mut graph);
         Ok(LoadedScene {
             name,
@@ -752,6 +846,75 @@ impl Runtime {
         character_controllers
     }
 
+    fn register_scene_terrains_from_source(
+        &mut self,
+        source: &SceneSource<'_>,
+        entity_base: u64,
+        graph: &SceneGraph,
+        diagnostics: &mut Vec<(EntityId, String)>,
+    ) {
+        match source {
+            SceneSource::File { path } => {
+                self.register_scene_terrains_from_path(path, entity_base, graph, diagnostics);
+            }
+            SceneSource::Cooked { terrains, .. } => {
+                self.register_scene_terrains(terrains, entity_base, graph, diagnostics);
+            }
+        }
+    }
+
+    fn register_scene_animators_from_source(
+        &mut self,
+        source: &SceneSource<'_>,
+        bindings: &[AnimatorBinding],
+        entity_base: u64,
+        graph: &SceneGraph,
+        diagnostics: &mut Vec<(EntityId, String)>,
+    ) -> Vec<EntityId> {
+        match source {
+            SceneSource::File { path } => {
+                self.register_scene_animators(bindings, entity_base, graph, path, diagnostics)
+            }
+            SceneSource::Cooked { animators, .. } => self.register_cooked_scene_animators(
+                bindings,
+                animators,
+                entity_base,
+                graph,
+                diagnostics,
+            ),
+        }
+    }
+
+    /// Hand every baked audio clip to the audio world, so a cooked scene
+    /// plays the samples the payload carries instead of resolving a source
+    /// audio file.
+    fn register_cooked_audio_clips(&mut self, source: &SceneSource<'_>, entity_base: u64) {
+        let SceneSource::Cooked { audio, .. } = source else {
+            return;
+        };
+        for source in audio.iter() {
+            let CookedAudioClip::Baked {
+                channels,
+                sample_rate,
+                samples,
+            } = &source.clip
+            else {
+                continue;
+            };
+            let clip = AudioClip::new(
+                *channels,
+                *sample_rate,
+                samples
+                    .iter()
+                    .map(|sample| f32::from(*sample) / 32768.0)
+                    .collect(),
+            );
+            let clip_id = self.audio.register_clip(clip);
+            let entity = EntityId::new(entity_base + source.entity);
+            self.audio.set_source_clip(entity, Some(clip_id));
+        }
+    }
+
     fn collect_initial_scene_diagnostics(
         &mut self,
         physics: &[PhysicsBinding],
@@ -759,7 +922,7 @@ impl Runtime {
         render: &RenderBinding,
         entity_base: u64,
         graph: &SceneGraph,
-        path: &Path,
+        source: &SceneSource<'_>,
     ) -> Vec<(EntityId, String)> {
         let mut diagnostics = collect_material_diagnostics(physics, entity_base);
         diagnostics.extend(
@@ -767,8 +930,28 @@ impl Runtime {
                 .into_iter()
                 .map(|(entity, text)| (EntityId::new(entity_base + entity.as_u64()), text)),
         );
-        diagnostics.extend(self.populate_render_world(render, entity_base, graph, path));
+        diagnostics.extend(self.populate_render_world(
+            render,
+            entity_base,
+            graph,
+            source.path(),
+            source.baked_sprites(),
+        ));
         diagnostics
+    }
+
+    /// Register the tilemaps a cooked payload carries.
+    fn register_cooked_tilemaps(
+        &mut self,
+        source: &SceneSource<'_>,
+        entity_base: u64,
+    ) -> Vec<(EntityId, String)> {
+        match source {
+            SceneSource::File { .. } => Vec::new(),
+            SceneSource::Cooked { tilemaps, .. } => {
+                self.populate_cooked_tilemaps(tilemaps, entity_base)
+            }
+        }
     }
 
     fn finish_scene_load(&mut self, scene: LoadedScene) -> Result<usize, RuntimeError> {
@@ -2674,6 +2857,147 @@ fn empty_discovered_project() -> DiscoveredProject {
         quality: QualitySettings::default(),
         graphics: None,
         pipeline_assets: Vec::new(),
+    }
+}
+
+/// The project settings the payload baked, in the shape the runtime applies.
+fn cooked_project_settings(settings: &CookedProjectSettings) -> DiscoveredProject {
+    DiscoveredProject {
+        fixed_timestep: settings.fixed_timestep,
+        gravity: settings.gravity,
+        axes: settings.axes.iter().map(cooked_input_axis).collect(),
+        identity: ProjectIdentity {
+            company_name: settings.identity.company_name.clone(),
+            product_name: settings.identity.product_name.clone(),
+            bundle_version: settings.identity.bundle_version.clone(),
+            active_color_space: ColorSpaceSetting::from_code(i64::from(
+                settings.identity.active_color_space,
+            ))
+            .unwrap_or_default(),
+        },
+        physics: settings.physics.as_ref().map(|physics| PhysicsProjectSettings {
+            gravity: physics.gravity,
+            default_solver_iterations: physics.default_solver_iterations,
+            default_solver_velocity_iterations: physics.default_solver_velocity_iterations,
+            bounce_threshold: physics.bounce_threshold,
+            default_contact_offset: physics.default_contact_offset,
+            sleep_threshold: physics.sleep_threshold,
+            sleep_angular_threshold: physics.sleep_angular_threshold,
+            solver_type: match physics.solver_type {
+                1 => unitas_asset::project_settings::PhysicsSolverType::Tgs,
+                2 => unitas_asset::project_settings::PhysicsSolverType::TgsSoft,
+                _ => unitas_asset::project_settings::PhysicsSolverType::Default,
+            },
+            enhanced_determinism: physics.enhanced_determinism,
+            layer_collision_matrix: physics.layer_collision_matrix,
+        }),
+        physics_2d: settings.physics_2d.as_ref().map(|physics| Physics2DProjectSettings {
+            gravity: physics.gravity,
+            velocity_iterations: physics.velocity_iterations,
+            position_iterations: physics.position_iterations,
+            queries_hit_triggers: physics.queries_hit_triggers,
+            queries_start_in_colliders: physics.queries_start_in_colliders,
+            callbacks_on_disable: physics.callbacks_on_disable,
+            auto_sync_transforms: physics.auto_sync_transforms,
+            layer_collision_matrix: physics.layer_collision_matrix,
+        }),
+        quality: QualitySettings {
+            current_quality: settings.quality.current_quality,
+            levels: settings
+                .quality
+                .levels
+                .iter()
+                .map(|level| QualityLevel {
+                    name: level.name.clone(),
+                    pixel_light_count: level.pixel_light_count,
+                    shadows: level.shadows,
+                    shadow_resolution: level.shadow_resolution,
+                    shadow_distance: level.shadow_distance,
+                    texture_quality: level.texture_quality,
+                    anisotropic_textures: level.anisotropic_textures,
+                    anti_aliasing: level.anti_aliasing,
+                    v_sync_count: level.v_sync_count,
+                    lod_bias: level.lod_bias,
+                    custom_render_pipeline_guid: level.custom_render_pipeline_guid.clone(),
+                })
+                .collect(),
+            per_platform_default_quality: settings.quality.per_platform_default_quality.clone(),
+        },
+        graphics: settings.graphics.as_ref().map(cooked_graphics_settings),
+        pipeline_assets: settings
+            .pipeline_assets
+            .iter()
+            .map(cooked_pipeline_asset)
+            .collect(),
+    }
+}
+
+fn cooked_graphics_settings(graphics: &CookedGraphicsSettings) -> GraphicsSettings {
+    let mut settings = GraphicsSettings::default();
+    settings.custom_render_pipeline_guid = graphics.custom_render_pipeline_guid.clone();
+    settings.transparency_sort_mode = graphics.transparency_sort_mode;
+    settings.always_included_shader_count = graphics.always_included_shader_count;
+    settings.tier_settings_count = graphics.tier_settings_count;
+    settings
+}
+
+fn cooked_input_axis(axis: &CookedInputAxis) -> AxisConfig {
+    AxisConfig {
+        name: axis.name.clone(),
+        negative_button: axis.negative_button.clone(),
+        positive_button: axis.positive_button.clone(),
+        alt_negative_button: axis.alt_negative_button.clone(),
+        alt_positive_button: axis.alt_positive_button.clone(),
+        gravity: axis.gravity,
+        dead: axis.dead,
+        sensitivity: axis.sensitivity,
+        snap: axis.snap,
+        invert: axis.invert,
+        axis_type: axis.axis_type,
+        axis: axis.axis,
+    }
+}
+
+fn cooked_pipeline_asset(asset: &CookedPipelineAsset) -> ImportedRenderPipelineAsset {
+    let kind = match &asset.kind {
+        CookedPipelineAssetKind::UrpPipeline {
+            script_guid,
+            default_renderer_index,
+            renderer_data_guids,
+            supports_hdr,
+            msaa_sample_count,
+            render_scale,
+            require_depth_texture,
+            require_opaque_texture,
+            additional_lights_per_object_limit,
+            shadow_distance,
+        } => PipelineAssetKind::UrpPipelineAsset(UrpPipelineAsset {
+            script_guid: script_guid.clone(),
+            default_renderer_index: *default_renderer_index,
+            renderer_data_guids: renderer_data_guids.clone(),
+            supports_hdr: *supports_hdr,
+            msaa_sample_count: *msaa_sample_count,
+            render_scale: *render_scale,
+            require_depth_texture: *require_depth_texture,
+            require_opaque_texture: *require_opaque_texture,
+            additional_lights_per_object_limit: *additional_lights_per_object_limit,
+            shadow_distance: *shadow_distance,
+        }),
+        CookedPipelineAssetKind::UrpRenderer {
+            script_guid,
+            rendering_mode,
+            renderer_feature_guids,
+        } => PipelineAssetKind::UrpRendererData(UrpRendererData {
+            script_guid: script_guid.clone(),
+            rendering_mode: UrpRenderingMode::from_code(*rendering_mode),
+            renderer_feature_guids: renderer_feature_guids.clone(),
+        }),
+        CookedPipelineAssetKind::Other => PipelineAssetKind::Other,
+    };
+    ImportedRenderPipelineAsset {
+        guid: asset.guid.clone(),
+        path: PathBuf::new(),
+        kind,
     }
 }
 

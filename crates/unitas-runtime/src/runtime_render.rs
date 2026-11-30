@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -26,6 +26,7 @@ use super::{LoadedScene, Runtime};
 use crate::animation::is_sprite_renderer_sprite_binding;
 use crate::error::RenderError;
 use crate::presenter::{GpuCameraBinding, PresentationStats, scene_gpu_meshes};
+use crate::runtime_cooked::BakedSprite;
 
 pub const DEFAULT_MATERIAL_COLOR: [f32; 4] = [0.5, 0.5, 0.5, 1.0];
 const SPRITE_PIXELS_PER_UNIT: f32 = 100.0;
@@ -726,14 +727,17 @@ impl Runtime {
         binding: &RenderBinding,
         entity_base: u64,
         graph: &SceneGraph,
-        scene_path: &Path,
+        scene_path: Option<&Path>,
+        baked_sprites: Option<&BTreeMap<u64, BakedSprite>>,
     ) -> Vec<(EntityId, String)> {
         let mut diagnostics = Vec::new();
         self.populate_scene_cameras(&binding.cameras, entity_base);
         self.populate_scene_renderers(&binding.renderers, entity_base, &mut diagnostics);
-        self.populate_scene_sprites(&binding.sprites, entity_base, &mut diagnostics);
+        self.populate_scene_sprites(&binding.sprites, entity_base, &mut diagnostics, baked_sprites);
         self.populate_scene_lights(&binding.lights, entity_base, graph, &mut diagnostics);
-        diagnostics.extend(self.populate_scene_tilemaps(scene_path, entity_base));
+        if let Some(scene_path) = scene_path {
+            diagnostics.extend(self.populate_scene_tilemaps(scene_path, entity_base));
+        }
         diagnostics
     }
 
@@ -804,6 +808,7 @@ impl Runtime {
         sprites: &[SpriteRendererComponent],
         entity_base: u64,
         diagnostics: &mut Vec<(EntityId, String)>,
+        baked_sprites: Option<&BTreeMap<u64, BakedSprite>>,
     ) {
         for sprite in sprites {
             let entity = EntityId::new(entity_base + sprite.entity.as_u64());
@@ -814,7 +819,10 @@ impl Runtime {
                     .insert(guid.to_ascii_lowercase(), path.clone());
                 self.animation.register_sprite_asset(guid, path);
             }
-            let texture = self.load_cached_sprite_texture(sprite.sprite_path.as_deref());
+            let baked = baked_sprites.and_then(|map| map.get(&sprite.entity.as_u64()));
+            let texture = baked
+                .map(|baked| Arc::clone(&baked.texture))
+                .or_else(|| self.load_cached_sprite_texture(sprite.sprite_path.as_deref()));
             if let (Some(path), Some(tex)) = (&sprite.sprite_path, &texture) {
                 self.render
                     .sprite_texture_cache
@@ -840,6 +848,10 @@ impl Runtime {
                     image.height as f32 / SPRITE_PIXELS_PER_UNIT,
                 ]
             });
+            let border = baked.map_or_else(
+                || sprite_border_from_meta(sprite.sprite_path.as_deref()),
+                |baked| baked.border,
+            );
             self.render.sprites.push(RenderSprite {
                 entity,
                 texture,
@@ -851,7 +863,7 @@ impl Runtime {
                 flip_y: sprite.flip_y,
                 enabled: sprite.enabled,
                 draw_mode: sprite.draw_mode,
-                border: sprite_border_from_meta(sprite.sprite_path.as_deref()),
+                border,
                 local_offset: [0.0, 0.0],
                 world_size: None,
                 slices: RefCell::new(None),
