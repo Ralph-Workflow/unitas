@@ -386,7 +386,7 @@ namespace UnityEngine
         /// answering hit tests and its subtree hides with it.
         internal void PushActiveToNative()
         {
-            if (_nativeEntityId == 0 || !IsRuntimeObject)
+            if (_nativeEntityId == 0)
             {
                 return;
             }
