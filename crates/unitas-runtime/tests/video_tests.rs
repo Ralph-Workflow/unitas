@@ -2,6 +2,8 @@ use std::error::Error;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use unitas_asset::video_import::{
@@ -9,6 +11,7 @@ use unitas_asset::video_import::{
 };
 use unitas_audio::AudioSourceState;
 use unitas_core::EntityId;
+use unitas_runtime::video::{DecodedVideoClip, VideoDecodeError, VideoDecodeHook};
 use unitas_runtime::{
     Runtime, VIDEO_STATE_BLOB_BYTES, decode_cooked_video, ffmpeg_libraries_available,
     test_read_path_buffer, test_write_path_buffer, unitas_runtime_audio_mix,
@@ -569,6 +572,213 @@ fn abi_video_audio_volume_mute_roundtrip_and_mixer_clock_position() -> TestResul
     assert_eq!(unitas_runtime_video_stop(handle, player), 0);
     assert_eq!(unitas_runtime_video_destroy(handle, player), 0);
     assert_eq!(unitas_runtime_destroy(handle), 0);
+    let _ = fs::remove_dir_all(&temp);
+    Ok(())
+}
+
+struct ControlledWorker {
+    hook: VideoDecodeHook,
+    entered: mpsc::Receiver<Vec<u8>>,
+    release: mpsc::Sender<Vec<u8>>,
+}
+
+impl ControlledWorker {
+    fn new() -> Self {
+        let (entered_tx, entered_rx) = mpsc::channel::<Vec<u8>>();
+        let (release_tx, release_rx) = mpsc::channel::<Vec<u8>>();
+        let release_rx = Arc::new(Mutex::new(release_rx));
+        let hook: VideoDecodeHook = Arc::new(
+            move |cooked: &CookedVideo| -> Result<DecodedVideoClip, VideoDecodeError> {
+                let tag = cooked.payload.clone();
+                let _ = entered_tx.send(tag.clone());
+                let released = release_rx.lock().ok().and_then(|rx| rx.recv().ok());
+                if released.as_deref() != Some(tag.as_slice()) {
+                    return Err(VideoDecodeError::IoError(format!(
+                        "unexpected release tag {released:?}"
+                    )));
+                }
+                Ok(clip_for_tag(&tag))
+            },
+        );
+        Self {
+            hook,
+            entered: entered_rx,
+            release: release_tx,
+        }
+    }
+
+    fn await_entered(&self) -> Result<Vec<u8>, Box<dyn Error>> {
+        Ok(self.entered.recv_timeout(Duration::from_secs(10))?)
+    }
+
+    fn release(&self, tag: &[u8]) -> Result<(), Box<dyn Error>> {
+        self.release.send(tag.to_vec())?;
+        Ok(())
+    }
+}
+
+fn clip_for_tag(tag: &[u8]) -> DecodedVideoClip {
+    let pixel = if tag == b"clip-a" {
+        vec![255, 0, 0, 255]
+    } else {
+        vec![0, 0, 255, 255]
+    };
+    DecodedVideoClip {
+        width: 1,
+        height: 1,
+        fps_num: 15,
+        fps_den: 1,
+        duration_micros: 66_666,
+        frames_rgba: vec![pixel],
+        audio: None,
+    }
+}
+
+fn write_cooked_clip(path: &Path, tag: &[u8]) -> TestResult {
+    let cooked = CookedVideo {
+        format_version: COOKED_VIDEO_FORMAT_VERSION,
+        container: VideoContainerFormat::Mp4,
+        codec_tag: *b"mp4v",
+        width: 1,
+        height: 1,
+        fps_num: 15,
+        fps_den: 1,
+        frame_count: 1,
+        duration_micros: 66_666,
+        payload: tag.to_vec(),
+    };
+    fs::write(path, cooked.encode())?;
+    Ok(())
+}
+
+fn wait_until(timeout: Duration, mut condition: impl FnMut() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if condition() {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn stale_worker_test_dir(name: &str) -> Result<std::path::PathBuf, Box<dyn Error>> {
+    let dir = std::env::temp_dir().join(format!("unitas_runtime_video_{name}"));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+#[test]
+fn stale_video_prepare_worker_cannot_publish_into_replacement_player() -> TestResult {
+    let temp = stale_worker_test_dir("stale_replacement")?;
+    let clip_a = temp.join("clip_a.uvid");
+    let clip_b = temp.join("clip_b.uvid");
+    write_cooked_clip(&clip_a, b"clip-a")?;
+    write_cooked_clip(&clip_b, b"clip-b")?;
+
+    let worker = ControlledWorker::new();
+    let mut runtime = Runtime::new()?;
+    let player = runtime.create_video_player(EntityId::new(31));
+    assert!(runtime.set_video_test_decode_hook(player, Some(worker.hook.clone())));
+    assert!(runtime.load_video_clip(player, &clip_a));
+    assert!(runtime.prepare_video_player(player));
+    assert_eq!(worker.await_entered()?, b"clip-a".to_vec());
+
+    assert!(runtime.load_video_clip(player, &clip_b));
+    worker.release(b"clip-a")?;
+
+    let stale_published = wait_until(Duration::from_secs(2), || {
+        runtime.video_player_current_frame_rgba(player).is_some()
+    });
+    assert!(
+        !stale_published,
+        "stale clip A was published into the replacement player"
+    );
+    let stale_snapshot = runtime
+        .take_video_player_snapshot(player)
+        .ok_or("missing snapshot after replacement")?;
+    assert!(!stale_snapshot.is_prepared);
+    assert!(!stale_snapshot.events.prepare_completed);
+
+    assert!(runtime.prepare_video_player(player));
+    assert_eq!(worker.await_entered()?, b"clip-b".to_vec());
+    worker.release(b"clip-b")?;
+    assert!(runtime.wait_video_player_prepared(player, Duration::from_secs(10)));
+    let published = runtime
+        .video_player_current_frame_rgba(player)
+        .ok_or("replacement clip B was not published")?;
+    assert_eq!(published, vec![0, 0, 255, 255]);
+    let ready_snapshot = runtime
+        .take_video_player_snapshot(player)
+        .ok_or("missing snapshot after replacement prepare")?;
+    assert!(ready_snapshot.is_prepared);
+    assert!(ready_snapshot.events.prepare_completed);
+
+    assert!(runtime.destroy_video_player(player));
+    let _ = fs::remove_dir_all(&temp);
+    Ok(())
+}
+
+#[test]
+fn stale_video_prepare_worker_cannot_publish_into_stopped_player() -> TestResult {
+    let temp = stale_worker_test_dir("stale_stopped")?;
+    let clip_a = temp.join("clip_a.uvid");
+    write_cooked_clip(&clip_a, b"clip-a")?;
+
+    let worker = ControlledWorker::new();
+    let mut runtime = Runtime::new()?;
+    let player = runtime.create_video_player(EntityId::new(32));
+    assert!(runtime.set_video_test_decode_hook(player, Some(worker.hook.clone())));
+    assert!(runtime.load_video_clip(player, &clip_a));
+    assert!(runtime.prepare_video_player(player));
+    assert_eq!(worker.await_entered()?, b"clip-a".to_vec());
+
+    assert!(runtime.stop_video_player(player));
+    worker.release(b"clip-a")?;
+
+    let stale_published = wait_until(Duration::from_secs(2), || {
+        runtime.video_player_current_frame_rgba(player).is_some()
+    });
+    assert!(
+        !stale_published,
+        "stale clip A was published into the stopped player"
+    );
+    let stopped_snapshot = runtime
+        .take_video_player_snapshot(player)
+        .ok_or("missing snapshot after stop")?;
+    assert!(!stopped_snapshot.is_prepared);
+    assert!(!stopped_snapshot.is_playing);
+    assert!(!stopped_snapshot.events.prepare_completed);
+
+    assert!(runtime.destroy_video_player(player));
+    let _ = fs::remove_dir_all(&temp);
+    Ok(())
+}
+
+#[test]
+fn stale_video_prepare_worker_cannot_publish_into_destroyed_player() -> TestResult {
+    let temp = stale_worker_test_dir("stale_destroyed")?;
+    let clip_a = temp.join("clip_a.uvid");
+    write_cooked_clip(&clip_a, b"clip-a")?;
+
+    let worker = ControlledWorker::new();
+    let mut runtime = Runtime::new()?;
+    let player = runtime.create_video_player(EntityId::new(33));
+    assert!(runtime.set_video_test_decode_hook(player, Some(worker.hook.clone())));
+    assert!(runtime.load_video_clip(player, &clip_a));
+    assert!(runtime.prepare_video_player(player));
+    assert_eq!(worker.await_entered()?, b"clip-a".to_vec());
+
+    assert!(runtime.destroy_video_player(player));
+    worker.release(b"clip-a")?;
+    std::thread::sleep(Duration::from_millis(200));
+
+    assert!(runtime.video_player_current_frame_rgba(player).is_none());
+    assert!(runtime.take_video_player_snapshot(player).is_none());
+    assert!(!runtime.destroy_video_player(player));
     let _ = fs::remove_dir_all(&temp);
     Ok(())
 }

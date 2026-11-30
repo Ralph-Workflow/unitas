@@ -26,7 +26,6 @@ mod runtime;
 mod runtime_audio;
 mod runtime_cooked;
 mod runtime_objects;
-mod runtime_project;
 mod runtime_script;
 mod scene_query;
 pub mod scriptable_object;

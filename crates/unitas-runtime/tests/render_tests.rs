@@ -1,12 +1,13 @@
 use std::error::Error;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use unitas_render::cube;
+use unitas_render::{BlendMode, cube};
 use unitas_runtime::{
-    EffectiveRenderPipeline, PipelineSource, Runtime, UnsupportedRenderFeature,
-    effective_render_pipeline, test_read_error_message, test_read_render_buffer,
-    test_write_path_buffer, unitas_runtime_load_scene, unitas_runtime_new,
+    EffectiveRenderPipeline, FrameInfo, GpuFramePresenter, PipelineSource, Runtime,
+    UnsupportedRenderFeature, effective_render_pipeline, test_read_error_message,
+    test_read_render_buffer, test_write_path_buffer, unitas_runtime_load_scene, unitas_runtime_new,
     unitas_runtime_path_buffer, unitas_runtime_render_buffer, unitas_runtime_render_camera_create,
     unitas_runtime_render_camera_update, unitas_runtime_render_frame,
     unitas_runtime_render_light_create, unitas_runtime_render_light_update,
@@ -637,6 +638,212 @@ fn urp_forward_project_renders_scene_geometry_through_the_lit_path() -> Result<(
     assert!(
         lit_pixel_bounds(&bytes).is_some(),
         "the URP Forward project must render scene geometry through the lit path"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+    Ok(())
+}
+
+const MATERIAL_SCENE_YAML: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1000
+GameObject:
+  m_ObjectHideFlags: 0
+  m_Name: First
+--- !u!4 &1001
+Transform:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 1000}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: -4, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!1 &2000
+GameObject:
+  m_ObjectHideFlags: 0
+  m_Name: Second
+--- !u!4 &2001
+Transform:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 2000}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!1 &3000
+GameObject:
+  m_ObjectHideFlags: 0
+  m_Name: Third
+--- !u!4 &3001
+Transform:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 3000}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 4, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+";
+
+/// The material state the presenter bound for one presented frame: the
+/// instance colour, the opacity and whether the instance blends.
+type PresentedMaterials = Vec<(Vec<f32>, f32, bool)>;
+
+#[test]
+fn a_live_material_change_refreshes_only_the_slots_that_draw_it() -> Result<(), Box<dyn Error>> {
+    let root = temp_project("material")?;
+    let scene = write_scene(&root, "MaterialScene.unity", MATERIAL_SCENE_YAML)?;
+    let mut runtime = Runtime::new()?;
+    runtime.load_scene(&scene)?;
+    let first = runtime
+        .find_entity_by_name("First")
+        .ok_or("scene entity First not found")?;
+    let second = runtime
+        .find_entity_by_name("Second")
+        .ok_or("scene entity Second not found")?;
+    let third = runtime
+        .find_entity_by_name("Third")
+        .ok_or("scene entity Third not found")?;
+    let mesh = cube(1.0);
+    let mesh_handle = runtime.register_render_mesh(
+        mesh.positions.clone(),
+        mesh.normals.clone(),
+        mesh.indices.clone(),
+    );
+    // Two meshes share one material, the third draws a material of its own.
+    let shared = runtime.register_render_material([0.2, 0.4, 0.8, 1.0]);
+    let own = runtime.register_render_material([0.9, 0.1, 0.1, 1.0]);
+    runtime.register_render_renderer(Some(first), Some(mesh_handle), Some(shared));
+    runtime.register_render_renderer(Some(second), Some(mesh_handle), Some(shared));
+    runtime.register_render_renderer(Some(third), Some(mesh_handle), Some(own));
+
+    let Ok(mut presenter) = GpuFramePresenter::from_new_renderer() else {
+        eprintln!("skipping the material refresh test, no GPU device available");
+        let _ = std::fs::remove_dir_all(&root);
+        return Ok(());
+    };
+    presenter.bind_scene(&runtime);
+    let frames: Arc<Mutex<Vec<PresentedMaterials>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&frames);
+    presenter.set_surface_render_hook(Box::new(move |_renderer, frame| {
+        let mut guard = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.push(
+            frame
+                .instances
+                .iter()
+                .map(|instance| {
+                    (
+                        instance.color.to_vec(),
+                        instance.material.alpha,
+                        instance.material.blend == BlendMode::Blend,
+                    )
+                })
+                .collect(),
+        );
+        Ok(())
+    }));
+
+    let info = FrameInfo {
+        frame_index: 1,
+        width: 64,
+        height: 64,
+        delta_seconds: 1.0 / 60.0,
+    };
+    presenter.present_window_frame(&runtime, &info);
+    let before = frames
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .last()
+        .cloned()
+        .ok_or("the first frame presented no material")?;
+    assert_eq!(before.len(), 3, "the scene binds one slot per mesh");
+    let shared_before: Vec<_> = before
+        .iter()
+        .filter(|entry| entry.0 == vec![0.2, 0.4, 0.8])
+        .collect();
+    assert_eq!(
+        shared_before.len(),
+        2,
+        "two meshes draw the shared material"
+    );
+    for entry in shared_before {
+        assert_eq!(entry.1, 1.0, "the shared material starts opaque");
+        assert!(!entry.2, "the shared material starts without blending");
+    }
+
+    // The live change of the shared material: a new colour and a new
+    // opacity that makes the material transparent.
+    assert!(runtime.update_render_material_color(shared, [0.1, 0.9, 0.3, 0.5]));
+    presenter.present_window_frame(
+        &runtime,
+        &FrameInfo {
+            frame_index: 2,
+            ..info
+        },
+    );
+    let after = frames
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .last()
+        .cloned()
+        .ok_or("the changed frame presented no material")?;
+    let shared_after: Vec<_> = after
+        .iter()
+        .filter(|entry| entry.0 == vec![0.1, 0.9, 0.3])
+        .collect();
+    assert_eq!(
+        shared_after.len(),
+        2,
+        "both meshes that share the material draw it in the new colour"
+    );
+    for entry in shared_after {
+        assert_eq!(entry.1, 0.5, "the changed material became transparent");
+        assert!(entry.2, "the changed material blends");
+    }
+    let untouched: Vec<_> = after
+        .iter()
+        .filter(|entry| entry.0 == vec![0.9, 0.1, 0.1])
+        .collect();
+    assert_eq!(
+        untouched.len(),
+        1,
+        "the mesh that draws another material keeps its colour"
+    );
+    assert_eq!(untouched[0].1, 1.0, "the untouched material stays opaque");
+    assert_eq!(
+        presenter.material_refreshes(),
+        2,
+        "the refresh reached the two slots of the changed material alone"
+    );
+
+    // The same colour written again changes nothing, so no slot moves.
+    assert!(runtime.update_render_material_color(shared, [0.1, 0.9, 0.3, 0.5]));
+    presenter.present_window_frame(
+        &runtime,
+        &FrameInfo {
+            frame_index: 3,
+            ..info
+        },
+    );
+    let repeated = frames
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .last()
+        .cloned()
+        .ok_or("the repeated frame presented no material")?;
+    assert_eq!(
+        repeated, after,
+        "writing the same material again changes no bound state"
+    );
+    assert_eq!(
+        presenter.material_refreshes(),
+        2,
+        "an equal write refreshes no slot"
     );
 
     let _ = std::fs::remove_dir_all(&root);

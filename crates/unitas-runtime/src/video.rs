@@ -48,6 +48,7 @@ const AV_PIX_FMT_RGBA: c_int = 26;
 const SWS_BILINEAR: c_int = 2;
 
 static VIDEO_PLAYER_ID_SEQ: AtomicU64 = AtomicU64::new(1);
+static VIDEO_GENERATION_SEQ: AtomicU64 = AtomicU64::new(1);
 #[cfg(not(target_arch = "wasm32"))]
 static VIDEO_TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 static VIDEO_PLAYERS: OnceLock<Mutex<BTreeMap<u64, Arc<Mutex<VideoPlayerInternal>>>>> =
@@ -254,10 +255,31 @@ pub enum VideoPlayerState {
 }
 
 enum WorkerStatus {
-    Idle,
-    Decoding,
-    Ready(Arc<DecodedVideoClip>),
-    Failed(String),
+    Idle {
+        generation: u64,
+    },
+    Decoding {
+        generation: u64,
+    },
+    Ready {
+        generation: u64,
+        clip: Arc<DecodedVideoClip>,
+    },
+    Failed {
+        generation: u64,
+        message: String,
+    },
+}
+
+impl WorkerStatus {
+    fn generation(&self) -> u64 {
+        match self {
+            WorkerStatus::Idle { generation }
+            | WorkerStatus::Decoding { generation }
+            | WorkerStatus::Ready { generation, .. }
+            | WorkerStatus::Failed { generation, .. } => *generation,
+        }
+    }
 }
 
 struct VideoPlayerInternal {
@@ -267,6 +289,9 @@ struct VideoPlayerInternal {
     cooked: Option<CookedVideo>,
     decoded: Option<Arc<DecodedVideoClip>>,
     worker_state: Arc<Mutex<WorkerStatus>>,
+    generation: u64,
+    alive: bool,
+    test_decode_hook: Option<VideoDecodeHook>,
     state: VideoPlayerState,
     current_time: f64,
     current_frame: i64,
@@ -286,6 +311,66 @@ struct VideoPlayerInternal {
 
 fn video_players_map() -> &'static Mutex<BTreeMap<u64, Arc<Mutex<VideoPlayerInternal>>>> {
     VIDEO_PLAYERS.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+pub type VideoDecodeHook =
+    Arc<dyn Fn(&CookedVideo) -> Result<DecodedVideoClip, VideoDecodeError> + Send + Sync>;
+
+fn next_video_generation() -> u64 {
+    VIDEO_GENERATION_SEQ.fetch_add(1, Ordering::Relaxed)
+}
+
+fn invalidate_video_preparation(player: &mut VideoPlayerInternal) {
+    player.generation = next_video_generation();
+    let generation = player.generation;
+    if let Ok(mut ws) = player.worker_state.lock() {
+        *ws = WorkerStatus::Idle { generation };
+    }
+}
+
+fn retire_video_player(player_id: u64) {
+    let Some(player_arc) = get_player_arc(player_id) else {
+        return;
+    };
+    let Ok(mut player) = player_arc.lock() else {
+        return;
+    };
+    player.alive = false;
+    invalidate_video_preparation(&mut player);
+}
+
+fn spawn_prepare_worker(
+    cooked: CookedVideo,
+    generation: u64,
+    worker_state: Arc<Mutex<WorkerStatus>>,
+    hook: Option<VideoDecodeHook>,
+) {
+    std::thread::spawn(move || {
+        let decoded = match hook {
+            Some(hook) => hook(&cooked),
+            None => decode_cooked_video(&cooked),
+        };
+        let Ok(mut ws) = worker_state.lock() else {
+            return;
+        };
+        if ws.generation() > generation {
+            return;
+        }
+        match decoded {
+            Ok(clip) => {
+                *ws = WorkerStatus::Ready {
+                    generation,
+                    clip: Arc::new(clip),
+                }
+            }
+            Err(err) => {
+                *ws = WorkerStatus::Failed {
+                    generation,
+                    message: err.to_string(),
+                }
+            }
+        }
+    });
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -1284,7 +1369,10 @@ impl Runtime {
             clip_path: None,
             cooked: None,
             decoded: None,
-            worker_state: Arc::new(Mutex::new(WorkerStatus::Idle)),
+            worker_state: Arc::new(Mutex::new(WorkerStatus::Idle { generation: 0 })),
+            generation: 0,
+            alive: true,
+            test_decode_hook: None,
             state: VideoPlayerState::Idle,
             current_time: 0.0,
             current_frame: -1,
@@ -1310,6 +1398,7 @@ impl Runtime {
     pub fn destroy_video_player(&mut self, player_id: u64) -> bool {
         let owner = get_player_arc(player_id)
             .and_then(|player_arc| player_arc.lock().ok().map(|player| player.owner_entity));
+        retire_video_player(player_id);
         let Ok(mut map) = video_players_map().lock() else {
             return false;
         };
@@ -1336,13 +1425,11 @@ impl Runtime {
         player.audio_clip_id = None;
         player.audio_attached = false;
         self.audio.stop(player.owner_entity);
+        invalidate_video_preparation(&mut player);
         if let Some(cooked_clip) = cooked {
             player.cooked = Some(cooked_clip);
             player.state = VideoPlayerState::Idle;
             player.last_error = None;
-            if let Ok(mut ws) = player.worker_state.lock() {
-                *ws = WorkerStatus::Idle;
-            }
             true
         } else {
             let msg = format!("failed to load or cook video clip '{}'", path.display());
@@ -1375,19 +1462,29 @@ impl Runtime {
             return false;
         };
         player.state = VideoPlayerState::Preparing;
+        invalidate_video_preparation(&mut player);
+        let generation = player.generation;
+        let hook = player.test_decode_hook.clone();
         let worker_state = Arc::clone(&player.worker_state);
         if let Ok(mut ws) = worker_state.lock() {
-            *ws = WorkerStatus::Decoding;
+            *ws = WorkerStatus::Decoding { generation };
         }
-        std::thread::spawn(move || {
-            let decoded = decode_cooked_video(&cooked);
-            if let Ok(mut ws) = worker_state.lock() {
-                match decoded {
-                    Ok(clip) => *ws = WorkerStatus::Ready(Arc::new(clip)),
-                    Err(err) => *ws = WorkerStatus::Failed(err.to_string()),
-                }
-            }
-        });
+        spawn_prepare_worker(cooked, generation, worker_state, hook);
+        true
+    }
+
+    pub fn set_video_test_decode_hook(
+        &mut self,
+        player_id: u64,
+        hook: Option<VideoDecodeHook>,
+    ) -> bool {
+        let Some(player_arc) = get_player_arc(player_id) else {
+            return false;
+        };
+        let Ok(mut player) = player_arc.lock() else {
+            return false;
+        };
+        player.test_decode_hook = hook;
         true
     }
 
@@ -1474,9 +1571,7 @@ impl Runtime {
         player.presented_frame = -1;
         player.audio_attached = false;
         self.audio.stop(player.owner_entity);
-        if let Ok(mut ws) = player.worker_state.lock() {
-            *ws = WorkerStatus::Idle;
-        }
+        invalidate_video_preparation(&mut player);
         true
     }
 
@@ -1823,16 +1918,36 @@ fn sync_worker_into_player(player: &mut VideoPlayerInternal) -> Option<String> {
     if player.decoded.is_some() {
         return None;
     }
+    if !player.alive {
+        return None;
+    }
+    let current_generation = player.generation;
     let taken = {
         let Ok(mut ws) = player.worker_state.lock() else {
             return None;
         };
         match &*ws {
-            WorkerStatus::Ready(clip) => Some(Ok(Arc::clone(clip))),
-            WorkerStatus::Failed(msg) => {
-                let cloned = msg.clone();
-                *ws = WorkerStatus::Idle;
-                Some(Err(cloned))
+            WorkerStatus::Ready { generation, clip } => {
+                if *generation == current_generation {
+                    Some(Ok(Arc::clone(clip)))
+                } else {
+                    None
+                }
+            }
+            WorkerStatus::Failed {
+                generation,
+                message,
+            } => {
+                if *generation == current_generation {
+                    let cloned = message.clone();
+                    let failed_generation = *generation;
+                    *ws = WorkerStatus::Idle {
+                        generation: failed_generation,
+                    };
+                    Some(Err(cloned))
+                } else {
+                    None
+                }
             }
             _ => None,
         }
@@ -2254,7 +2369,10 @@ pub(crate) fn create_video_player_by_id(entity: EntityId) -> u64 {
         clip_path: None,
         cooked: None,
         decoded: None,
-        worker_state: Arc::new(Mutex::new(WorkerStatus::Idle)),
+        worker_state: Arc::new(Mutex::new(WorkerStatus::Idle { generation: 0 })),
+        generation: 0,
+        alive: true,
+        test_decode_hook: None,
         state: VideoPlayerState::Idle,
         current_time: 0.0,
         current_frame: -1,
@@ -2280,6 +2398,7 @@ pub(crate) fn create_video_player_by_id(entity: EntityId) -> u64 {
 pub(crate) fn destroy_video_player_by_id(handle: u64, player_id: u64) -> bool {
     let owner = get_player_arc(player_id)
         .and_then(|player_arc| player_arc.lock().ok().map(|player| player.owner_entity));
+    retire_video_player(player_id);
     let Ok(mut map) = video_players_map().lock() else {
         return false;
     };
@@ -2308,13 +2427,11 @@ pub(crate) fn load_video_clip_by_id(handle: u64, player_id: u64, path: &Path) ->
     player.audio_attached = false;
     let mut sink = AbiAudioSink { handle };
     sink.stop(player.owner_entity);
+    invalidate_video_preparation(&mut player);
     if let Some(cooked_clip) = cooked {
         player.cooked = Some(cooked_clip);
         player.state = VideoPlayerState::Idle;
         player.last_error = None;
-        if let Ok(mut ws) = player.worker_state.lock() {
-            *ws = WorkerStatus::Idle;
-        }
         true
     } else {
         let msg = format!("failed to load or cook video clip '{}'", path.display());
@@ -2345,19 +2462,14 @@ pub(crate) fn prepare_video_player_by_id(player_id: u64) -> bool {
         return false;
     };
     player.state = VideoPlayerState::Preparing;
+    invalidate_video_preparation(&mut player);
+    let generation = player.generation;
+    let hook = player.test_decode_hook.clone();
     let worker_state = Arc::clone(&player.worker_state);
     if let Ok(mut ws) = worker_state.lock() {
-        *ws = WorkerStatus::Decoding;
+        *ws = WorkerStatus::Decoding { generation };
     }
-    std::thread::spawn(move || {
-        let decoded = decode_cooked_video(&cooked);
-        if let Ok(mut ws) = worker_state.lock() {
-            match decoded {
-                Ok(clip) => *ws = WorkerStatus::Ready(Arc::new(clip)),
-                Err(err) => *ws = WorkerStatus::Failed(err.to_string()),
-            }
-        }
-    });
+    spawn_prepare_worker(cooked, generation, worker_state, hook);
     true
 }
 
@@ -2451,9 +2563,7 @@ pub(crate) fn stop_video_player_by_id(handle: u64, player_id: u64) -> bool {
     player.audio_attached = false;
     let mut sink = AbiAudioSink { handle };
     sink.stop(player.owner_entity);
-    if let Ok(mut ws) = player.worker_state.lock() {
-        *ws = WorkerStatus::Idle;
-    }
+    invalidate_video_preparation(&mut player);
     true
 }
 

@@ -2263,6 +2263,17 @@ subprocess.Popen([sys.executable, sys.argv[1], sys.argv[2]])
 time.sleep(30)
 """
 
+_TIMED_GATE_ESCAPED_CHILD_SOURCE = """import os
+import pathlib
+import sys
+import time
+
+os.setsid()
+with pathlib.Path(sys.argv[1]).open("a", encoding="utf-8") as handle:
+    handle.write(f"{os.getpid()}\\n")
+time.sleep(30)
+"""
+
 
 _TIMED_GATE_BOUND_SECONDS = 10
 _TIMED_GATE_ATTEMPTS = 2
@@ -2462,6 +2473,25 @@ def test_timed_gate_kills_the_process_tree_it_started(tmp_path: Path) -> None:
     for pid in pids:
         gone = _wait_for_process_exit(pid, _TIMED_GATE_EXIT_WAIT_SECONDS)
         assert gone, f"the timed gate left the grandchild {pid} alive"
+
+
+def test_timed_gate_kills_a_descendant_that_leaves_the_process_group(tmp_path: Path) -> None:
+    child = tmp_path / "escaped.py"
+    parent = tmp_path / "parent.py"
+    published = tmp_path / "escaped.pids"
+    child.write_text(_TIMED_GATE_ESCAPED_CHILD_SOURCE, encoding="utf-8")
+    parent.write_text(_TIMED_GATE_PARENT_SOURCE, encoding="utf-8")
+    clock = _ReadyBudgetClock(lambda: bool(_published_pids(published)))
+    status, _output = _run_timed(
+        ["timed", "escaped-gate", "1", sys.executable, str(parent), str(child), str(published)],
+        clock,
+    )
+    assert status == 1
+    pids = _published_pids(published)
+    assert pids, "the timed gate never started the descendant it had to kill"
+    for pid in pids:
+        gone = _wait_for_process_exit(pid, _TIMED_GATE_EXIT_WAIT_SECONDS)
+        assert gone, f"the timed gate left the escaped descendant {pid} alive"
 
 
 def test_size_gate_reports_file_exceeding_max_lines(tmp_path: Path) -> None:

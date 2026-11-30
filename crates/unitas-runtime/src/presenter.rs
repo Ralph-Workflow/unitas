@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -529,6 +530,9 @@ pub struct GpuMeshBinding {
     pub model: Mat4,
     pub color: [f32; 3],
     pub material: Option<Material>,
+    /// The handle of the runtime material this binding draws, so a change
+    /// of that material refreshes this slot alone.
+    pub material_handle: Option<u64>,
     pub lit: bool,
     pub enabled: bool,
 }
@@ -542,6 +546,7 @@ impl GpuMeshBinding {
             model: Mat4::identity(),
             color,
             material: None,
+            material_handle: None,
             lit,
             enabled: true,
         }
@@ -555,6 +560,7 @@ impl GpuMeshBinding {
             model,
             color,
             material: None,
+            material_handle: None,
             lit,
             enabled: true,
         }
@@ -568,6 +574,7 @@ impl GpuMeshBinding {
         attributes: MeshAttributes,
         color: [f32; 3],
         material: Material,
+        material_handle: Option<u64>,
     ) -> Self {
         Self {
             entity: Some(entity),
@@ -576,6 +583,7 @@ impl GpuMeshBinding {
             model: Mat4::identity(),
             color,
             material: Some(material),
+            material_handle,
             lit: true,
             enabled: true,
         }
@@ -686,6 +694,13 @@ struct SceneState {
     light_2d_tracks: Vec<TrackedTransform>,
     light_generation: Option<u64>,
     camera: TrackedTransform,
+    /// The material handles the retained slots draw, and the slots each of
+    /// them fills.
+    material_slots: HashMap<u64, Vec<usize>>,
+    /// The revision of every material the presenter applied, so a settled
+    /// frame refreshes nothing.
+    material_revisions: HashMap<u64, u64>,
+    material_generation: Option<u64>,
 }
 
 pub fn collect_gpu_material_instances_from<'b>(
@@ -805,6 +820,7 @@ pub fn scene_gpu_meshes(runtime: &Runtime) -> Vec<GpuMeshBinding> {
                 renderable.attributes.clone(),
                 renderable.color,
                 gpu_material_for(renderable.material),
+                renderable.material_handle,
             )
         })
         .collect()
@@ -866,6 +882,7 @@ pub struct GpuFramePresenter<'a> {
     frames_presented: u64,
     surface_render: Option<SurfaceRender>,
     scene_generation: Option<u64>,
+    material_refreshes: u64,
     state: SceneState,
     overlay: Vec<TextOverlayItem>,
     overlay_source: Option<Arc<Mutex<Vec<TextOverlayItem>>>>,
@@ -900,6 +917,7 @@ impl<'a> GpuFramePresenter<'a> {
             frames_presented: 0,
             surface_render: None,
             scene_generation: None,
+            material_refreshes: 0,
             state: SceneState::default(),
             overlay: Vec::new(),
             overlay_source: None,
@@ -926,6 +944,23 @@ impl<'a> GpuFramePresenter<'a> {
             .iter()
             .map(|binding| TrackedTransform::unread(binding.entity))
             .collect();
+        self.state.material_slots.clear();
+        self.state.material_revisions.clear();
+        for (index, binding) in self.meshes.iter().enumerate() {
+            if let Some(handle) = binding.material_handle {
+                self.state
+                    .material_slots
+                    .entry(handle)
+                    .or_default()
+                    .push(index);
+            }
+        }
+    }
+
+    /// The number of retained slots the presenter refreshed for a material
+    /// change, so a caller can measure that only the affected slots moved.
+    pub fn material_refreshes(&self) -> u64 {
+        self.material_refreshes
     }
 
     pub fn set_surface_render_hook(&mut self, hook: SurfaceRender) {
@@ -935,6 +970,7 @@ impl<'a> GpuFramePresenter<'a> {
     pub fn bind_scene(&mut self, runtime: &Runtime) {
         self.set_meshes(scene_gpu_meshes(runtime));
         self.scene_generation = Some(runtime.renderer_set_generation());
+        self.seed_material_revisions(runtime);
         if let Some(camera) = runtime.scene_camera() {
             let default = GpuCameraBinding::default();
             self.set_camera_binding(GpuCameraBinding {
@@ -958,6 +994,54 @@ impl<'a> GpuFramePresenter<'a> {
             display.pending_quality_level = None;
         });
         self.refresh_scene(runtime);
+    }
+
+    /// Records the revision of every material the retained slots draw, so a
+    /// settled frame refreshes nothing.
+    fn seed_material_revisions(&mut self, runtime: &Runtime) {
+        self.state.material_generation = Some(runtime.material_generation());
+        let handles: Vec<u64> = self.state.material_slots.keys().copied().collect();
+        for handle in handles {
+            self.state
+                .material_revisions
+                .insert(handle, runtime.material_revision(handle));
+        }
+    }
+
+    /// Refreshes the retained slots of the materials that changed, so a live
+    /// material change reaches the frame without a scene rebuild. The slots
+    /// of the materials that did not change keep their bindings.
+    fn refresh_materials(&mut self, runtime: &Runtime) {
+        let handles: Vec<u64> = self.state.material_slots.keys().copied().collect();
+        for handle in handles {
+            let revision = runtime.material_revision(handle);
+            if self.state.material_revisions.get(&handle) == Some(&revision) {
+                continue;
+            }
+            let Some(material) = runtime.render_material(handle) else {
+                continue;
+            };
+            let gpu = gpu_material_for(material);
+            let color = [material.color[0], material.color[1], material.color[2]];
+            let slots = self
+                .state
+                .material_slots
+                .get(&handle)
+                .cloned()
+                .unwrap_or_default();
+            self.state.material_revisions.insert(handle, revision);
+            for slot in slots {
+                let Some(binding) = self.meshes.get_mut(slot) else {
+                    continue;
+                };
+                if binding.material.as_ref() == Some(&gpu) && binding.color == color {
+                    continue;
+                }
+                binding.material = Some(gpu.clone());
+                binding.color = color;
+                self.material_refreshes = self.material_refreshes.saturating_add(1);
+            }
+        }
     }
 
     /// Reads the parts of the scene the runtime reports as changed and keeps
@@ -991,6 +1075,7 @@ impl<'a> GpuFramePresenter<'a> {
         if self.scene_generation != Some(generation) {
             self.set_meshes(scene_gpu_meshes(runtime));
             self.scene_generation = Some(generation);
+            self.seed_material_revisions(runtime);
         }
         for index in 0..self.meshes.len() {
             let entity = self.meshes[index].entity;
@@ -1280,6 +1365,15 @@ impl<'a> GpuFramePresenter<'a> {
         width: u32,
         height: u32,
     ) -> (Camera, Mat4, [f32; 3]) {
+        // A material changed without a scene rebuild: the runtime publishes
+        // the revision of the material, and only the slots that draw it are
+        // refreshed. The refresh happens where the frame is resolved, so
+        // every presentation path encodes the current material.
+        let material_generation = runtime.material_generation();
+        if self.state.material_generation != Some(material_generation) {
+            self.state.material_generation = Some(material_generation);
+            self.refresh_materials(runtime);
+        }
         let aspect = if height > 0 {
             width.max(1) as f32 / height as f32
         } else {

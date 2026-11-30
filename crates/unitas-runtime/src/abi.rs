@@ -1073,13 +1073,14 @@ fn with_active_runtime<T>(action: impl Fn(&mut Runtime) -> Option<T>) -> Option<
     ACTIVE_STATES.with(|cell| {
         let mut stack = cell.borrow_mut();
         for (_, state) in stack.iter_mut().rev() {
-            // SAFETY (registered unitas-runtime unsafe zone): the entry points
-            // at the caller-frame RuntimeState owned by run_reentrant_operation,
-            // which outlives this access and is not moved while the entry is
-            // active; only the callback path derives this &mut, and the
-            // operation's own borrow of the same state is not used while a
-            // callback runs, so at most one live alias exists at any moment.
-            if let Some(value) = action(&mut unsafe { &mut **state }.runtime) {
+            // SAFETY: the entry points at the caller-frame RuntimeState owned
+            // by run_reentrant_operation, which outlives this access and is
+            // not moved while the entry is active; only the callback path
+            // derives this &mut, and the operation's own borrow of the same
+            // state is not used while a callback runs, so at most one live
+            // alias exists at any moment.
+            let state = unsafe { &mut **state };
+            if let Some(value) = action(&mut state.runtime) {
                 return Some(value);
             }
         }
@@ -1300,12 +1301,12 @@ fn with_active_state<T>(handle: u64, action: impl FnOnce(&mut RuntimeState) -> T
         let mut stack = cell.borrow_mut();
         for (active_handle, state) in stack.iter_mut().rev() {
             if *active_handle == handle {
-                // SAFETY (registered unitas-runtime unsafe zone): see the
-                // aliasing invariants on run_reentrant_operation; the entry
-                // points at the caller-frame state, which outlives this
-                // access, and this &mut is the only live alias while it is
-                // held.
-                return Some(action(unsafe { &mut **state }));
+                // SAFETY: see the aliasing invariants on run_reentrant_operation;
+                // the entry points at the caller-frame state, which outlives
+                // this access, and this &mut is the only live alias while it
+                // is held.
+                let state_ref = unsafe { &mut **state };
+                return Some(action(state_ref));
             }
         }
         None
@@ -1427,12 +1428,12 @@ pub(crate) fn with_runtime_state<T>(
             if *active_handle == handle
                 && let Some(f) = action_opt.take()
             {
-                // SAFETY (registered unitas-runtime unsafe zone): see the
-                // aliasing invariants on run_reentrant_operation; the entry
-                // points at the caller-frame state, which outlives this
-                // access, and this &mut is the only live alias while it is
-                // held.
-                return Some(f(unsafe { &mut **state }));
+                // SAFETY: see the aliasing invariants on run_reentrant_operation;
+                // the entry points at the caller-frame state, which outlives
+                // this access, and this &mut is the only live alias while it
+                // is held.
+                let state_ref = unsafe { &mut **state };
+                return Some(f(state_ref));
             }
         }
         None
@@ -1464,12 +1465,12 @@ fn with_runtime_state_err<T>(
             if *active_handle == handle
                 && let Some(f) = action_opt.take()
             {
-                // SAFETY (registered unitas-runtime unsafe zone): see the
-                // aliasing invariants on run_reentrant_operation; the entry
-                // points at the caller-frame state, which outlives this
-                // access, and this &mut is the only live alias while it is
-                // held.
-                return Some(f(unsafe { &mut **state }));
+                // SAFETY: see the aliasing invariants on run_reentrant_operation;
+                // the entry points at the caller-frame state, which outlives
+                // this access, and this &mut is the only live alias while it
+                // is held.
+                let state_ref = unsafe { &mut **state };
+                return Some(f(state_ref));
             }
         }
         None

@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -19,11 +19,14 @@ TIMED_TERMINATION_GRACE_SECONDS = 5.0
 TIMED_RE_RUN_ATTEMPT = 2
 TIMED_POLL_SECONDS = 0.05
 TIMED_GROUP_KILL_POLL_SECONDS = 0.01
+TIMED_KILL_SWEEP_LIMIT = 5
 GATE_ROOT_PID_ENV = "UNITAS_GATE_ROOT_PID"
 CONTENTION_SAMPLE_SECONDS = 1.0
 CONTENTION_MAX_EXTENSION_FACTOR = 3.0
 CPU_TIME_FIELD_PARTS = 3
 CPU_TIME_MINUTE_PARTS = 2
+PROCESS_TABLE_FIELD_PARTS = 4
+ZOMBIE_STATE_PREFIX = "Z"
 CONTENTION_SAMPLE_ARGS = 3
 CONTENTION_CHECK_ARGS = 5
 RUN_ONCE_COMMAND_MIN_ARGS = 4
@@ -81,6 +84,38 @@ def read_process_cpu() -> dict[int, tuple[int, float]]:
     return processes
 
 
+class ProcessState(NamedTuple):
+    ppid: int
+    pgid: int
+    state: str
+
+
+def read_process_states() -> dict[int, ProcessState]:
+    result = subprocess.run(
+        ["/bin/ps", "-A", "-o", "pid=,ppid=,pgid=,stat="],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    states: dict[int, ProcessState] = {}
+    for line in result.stdout.splitlines():
+        fields = line.split(None, 3)
+        if len(fields) != PROCESS_TABLE_FIELD_PARTS:
+            continue
+        try:
+            pid = int(fields[0])
+            ppid = int(fields[1])
+            pgid = int(fields[2])
+        except ValueError:
+            continue
+        states[pid] = ProcessState(ppid, pgid, fields[3].strip())
+    return states
+
+
+def is_running(state: str) -> bool:
+    return not state.startswith(ZOMBIE_STATE_PREFIX)
+
+
 def descendant_pids(root: int, parent_of: dict[int, int]) -> set[int]:
     children: dict[int, list[int]] = {}
     for pid, ppid in parent_of.items():
@@ -94,6 +129,16 @@ def descendant_pids(root: int, parent_of: dict[int, int]) -> set[int]:
         found.add(pid)
         stack.extend(children.get(pid, ()))
     return found
+
+
+def live_descendant_pids(root: int, states: dict[int, ProcessState]) -> set[int]:
+    parents = {pid: entry.ppid for pid, entry in states.items()}
+    descendants = descendant_pids(root, parents)
+    return {
+        pid
+        for pid, entry in states.items()
+        if pid != root and (pid in descendants or entry.pgid == root) and is_running(entry.state)
+    }
 
 
 def gate_root_pid() -> int | None:
@@ -175,7 +220,8 @@ class ContentionWindow:
 
 def kill_timed_gate_group(process: subprocess.Popen[bytes]) -> None:
     deadline = time.monotonic() + TIMED_TERMINATION_GRACE_SECONDS
-    while True:
+    tracked = live_descendant_pids(process.pid, read_process_states())
+    for _sweep in range(TIMED_KILL_SWEEP_LIMIT):
         group_killed = False
         if hasattr(os, "killpg"):
             try:
@@ -183,10 +229,19 @@ def kill_timed_gate_group(process: subprocess.Popen[bytes]) -> None:
                 group_killed = True
             except (ProcessLookupError, PermissionError):
                 pass
+        states = read_process_states()
+        alive = live_descendant_pids(process.pid, states)
+        alive |= {pid for pid in tracked if pid in states and is_running(states[pid].state)}
+        for pid in alive:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(pid, signal.SIGKILL)
+        tracked |= alive
         with contextlib.suppress(ProcessLookupError):
             process.kill()
         process.poll()
-        if not group_killed or time.monotonic() >= deadline:
+        if not alive and not group_killed:
+            break
+        if time.monotonic() >= deadline:
             break
         time.sleep(TIMED_GROUP_KILL_POLL_SECONDS)
 

@@ -100,6 +100,8 @@ pub struct SceneRenderable<'a> {
     pub mesh: &'a Mesh,
     pub attributes: &'a MeshAttributes,
     pub material: &'a RenderMaterial,
+    /// The handle of the material, so a reader can tell that it changed.
+    pub material_handle: Option<u64>,
     pub color: [f32; 3],
 }
 
@@ -230,6 +232,7 @@ struct CameraBasis {
 pub struct RenderWorld {
     meshes: HashMap<u64, RenderMesh>,
     materials: HashMap<u64, RenderMaterial>,
+    material_revisions: HashMap<u64, u64>,
     plain_material: RenderMaterial,
     cameras: HashMap<u64, RenderCamera>,
     renderers: HashMap<u64, RenderRenderer>,
@@ -246,6 +249,7 @@ pub struct RenderWorld {
     effect_mesh: Mesh,
     next_handle: u64,
     renderer_set_generation: u64,
+    material_generation: u64,
     sprite_generation: u64,
     light_generation: u64,
     sprite_rebuilds: AtomicU64,
@@ -257,6 +261,7 @@ impl Default for RenderWorld {
         Self {
             meshes: HashMap::new(),
             materials: HashMap::new(),
+            material_revisions: HashMap::new(),
             plain_material: RenderMaterial::plain(),
             cameras: HashMap::new(),
             renderers: HashMap::new(),
@@ -273,6 +278,7 @@ impl Default for RenderWorld {
             effect_mesh: cube(1.0),
             next_handle: 0,
             renderer_set_generation: 0,
+            material_generation: 0,
             sprite_generation: 0,
             light_generation: 0,
             sprite_rebuilds: AtomicU64::new(0),
@@ -297,6 +303,14 @@ impl RenderWorld {
 
     fn bump_light_generation(&mut self) {
         self.light_generation = self.light_generation.wrapping_add(1);
+    }
+
+    /// Records that a material changed, so a reader that kept it can tell
+    /// that it went stale.
+    fn bump_material_revision(&mut self, handle: u64) {
+        let revision = self.material_revisions.entry(handle).or_insert(0);
+        *revision = revision.wrapping_add(1);
+        self.material_generation = self.material_generation.wrapping_add(1);
     }
 }
 
@@ -335,6 +349,27 @@ impl Runtime {
     /// The generation that changes when the light set changes.
     pub(crate) fn light_generation(&self) -> u64 {
         self.render.light_generation
+    }
+
+    /// The generation that changes when any material changes.
+    pub(crate) fn material_generation(&self) -> u64 {
+        self.render.material_generation
+    }
+
+    /// The revision of a material. The revision changes whenever the
+    /// material changes, so a reader that kept the material can tell that
+    /// it went stale.
+    pub(crate) fn material_revision(&self, handle: u64) -> u64 {
+        self.render
+            .material_revisions
+            .get(&handle)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// The material behind a handle, for the presenter to rebuild a binding.
+    pub(crate) fn render_material(&self, handle: u64) -> Option<&RenderMaterial> {
+        self.render.materials.get(&handle)
     }
 
     /// The version of the entity's world transform. The version changes
@@ -450,23 +485,27 @@ impl Runtime {
     }
 
     pub(crate) fn set_render_material(&mut self, handle: u64, material: RenderMaterial) -> bool {
-        match self.render.materials.get_mut(&handle) {
-            Some(slot) => {
-                *slot = material;
-                true
-            }
-            None => false,
+        let Some(slot) = self.render.materials.get_mut(&handle) else {
+            return false;
+        };
+        if *slot == material {
+            return true;
         }
+        *slot = material;
+        self.render.bump_material_revision(handle);
+        true
     }
 
     pub(crate) fn set_render_material_color(&mut self, handle: u64, color: [f32; 4]) -> bool {
-        match self.render.materials.get_mut(&handle) {
-            Some(material) => {
-                material.color = color;
-                true
-            }
-            None => false,
+        let Some(material) = self.render.materials.get_mut(&handle) else {
+            return false;
+        };
+        if material.color == color {
+            return true;
         }
+        material.color = color;
+        self.render.bump_material_revision(handle);
+        true
     }
 
     pub(crate) fn create_render_camera(&mut self, entity: Option<EntityId>) -> u64 {
@@ -1189,9 +1228,11 @@ impl Runtime {
                 let render_mesh = renderer
                     .mesh
                     .and_then(|mesh| self.render.meshes.get(&mesh))?;
-                let material = renderer
+                let material_handle = renderer
                     .material
-                    .and_then(|material| self.render.materials.get(&material))
+                    .filter(|handle| self.render.materials.contains_key(handle));
+                let material = material_handle
+                    .and_then(|handle| self.render.materials.get(&handle))
                     .unwrap_or(&self.render.plain_material);
                 let color = [material.color[0], material.color[1], material.color[2]];
                 Some(SceneRenderable {
@@ -1199,6 +1240,7 @@ impl Runtime {
                     mesh: &render_mesh.mesh,
                     attributes: &render_mesh.attributes,
                     material,
+                    material_handle,
                     color,
                 })
             })

@@ -16,21 +16,21 @@ use unitas_asset::project_settings::{
 use unitas_asset::scene::scene_physics::resolve_default_material;
 use unitas_asset::scene::{BounceCombine, FrictionCombine, MaterialValues, ScriptBinding};
 use unitas_asset::urp_pipeline::{
-    import_render_pipeline_asset, ImportedRenderPipelineAsset, PipelineAssetKind, UrpPipelineAsset,
-    UrpRendererData, UrpRenderingMode,
+    ImportedRenderPipelineAsset, PipelineAssetKind, UrpPipelineAsset, UrpRendererData,
+    UrpRenderingMode, import_render_pipeline_asset,
 };
 use unitas_asset::{
-    parse_dynamics_manager, parse_input_manager, parse_player_settings, parse_time_manager,
-    InputAxis, ProjectIdentity, DEFAULT_FIXED_TIMESTEP, DEFAULT_GRAVITY,
+    DEFAULT_FIXED_TIMESTEP, DEFAULT_GRAVITY, InputAxis, ProjectIdentity, parse_dynamics_manager,
+    parse_input_manager, parse_player_settings, parse_time_manager,
 };
 use unitas_audio::mixer::{
     MixExposedParamDesc, MixGraphDesc, MixGroupDesc, MixParameter, MixSnapshotDesc,
     MixSnapshotEntryDesc,
 };
-use unitas_core::{normalize_rotation, rotate_vector, EntityId};
+use unitas_core::{EntityId, normalize_rotation, rotate_vector};
 
 use crate::error::RuntimeError;
-use crate::input::{default_axis_configs, AxisConfig};
+use crate::input::{AxisConfig, default_axis_configs};
 use crate::runtime::ScriptInstance;
 
 pub(crate) fn empty_discovered_project() -> DiscoveredProject {
