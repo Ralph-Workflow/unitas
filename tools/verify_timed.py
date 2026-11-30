@@ -194,17 +194,14 @@ class DescendantTracker:
 class DescendantSampler:
     def __init__(
         self,
-        window: ContentionWindow,
         tracker: DescendantTracker,
         interval: float = TIMED_DESCENDANT_SAMPLE_SECONDS,
     ) -> None:
-        self.window = window
         self.tracker = tracker
         self.interval = interval
         self.sampled_at = 0.0
 
     def __call__(self) -> None:
-        self.window.refresh()
         now = time.monotonic()
         if now - self.sampled_at < self.interval:
             return
@@ -282,6 +279,10 @@ class ContentionWindow:
         extended = self.budget / max(1e-6, 1.0 - self.peak_share)
         self.deadline = self.started + min(extended, self.budget * CONTENTION_MAX_EXTENSION_FACTOR)
 
+    def current_deadline(self) -> float:
+        self.refresh()
+        return self.deadline
+
     def report(self) -> tuple[float, float]:
         elapsed = self.clock() - self.started
         self.contention.sample()
@@ -352,14 +353,14 @@ def wait_for_timed_gate(
         if pending:
             terminate_timed_gate(process)
             raise SystemExit(128 + pending[0])
-        if on_poll is not None:
-            on_poll()
         remaining = deadline() - clock()
         if remaining <= 0:
             return None
         try:
             return process.wait(timeout=min(remaining, TIMED_POLL_SECONDS))
         except subprocess.TimeoutExpired:
+            if on_poll is not None:
+                on_poll()
             continue
 
 
@@ -405,11 +406,11 @@ def run_timed_attempt(
             sys.stderr.write(f"gate {label} could not start {command[0]!r}: {error}\n")
             return None
         tracker = DescendantTracker(process.pid)
-        sampler = DescendantSampler(window, tracker)
+        sampler = DescendantSampler(tracker)
 
         try:
             returncode = wait_for_timed_gate(
-                process, lambda: window.deadline, pending, clock, sampler
+                process, window.current_deadline, pending, clock, sampler
             )
         except KeyboardInterrupt:
             terminate_timed_gate(process, tracker)
@@ -525,11 +526,11 @@ def run_once_attempt(label: str, budget: float, command: Sequence[str]) -> int:
     window = ContentionWindow(budget, time.monotonic)
     process = subprocess.Popen(command, cwd=REPO_ROOT, start_new_session=True)
     tracker = DescendantTracker(process.pid)
-    sampler = DescendantSampler(window, tracker)
+    sampler = DescendantSampler(tracker)
 
     try:
         returncode = wait_for_timed_gate(
-            process, lambda: window.deadline, [], time.monotonic, sampler
+            process, window.current_deadline, [], time.monotonic, sampler
         )
         if returncode is None:
             finished = process.poll()

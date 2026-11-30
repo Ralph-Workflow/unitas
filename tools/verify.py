@@ -437,8 +437,8 @@ SUITE_BUDGET_RE = re.compile(r"(?m)^SUITE_BUDGET_SECONDS\s*:?=\s*(\d+)")
 RUST_TEST_GATE_RUNNER = "verify.py cargo-test"
 MONOLITHIC_RUST_TEST_PATTERN = re.compile(r"cargo test --workspace")
 CARGO_TEST_TARGETS = ("--workspace", "--lib", "--tests", "--bins")
-RUST_TEST_CONCURRENCY = max(2, (os.cpu_count() or 4) // 2)
-RUST_TEST_PACKAGE_CONCURRENCY = 6
+RUST_TEST_CONCURRENCY = max(8, (os.cpu_count() or 4) // 2)
+RUST_TEST_PACKAGE_CONCURRENCY = 8
 RUST_TEST_BINARY_TIMEOUT_SECONDS = 60
 RUST_TEST_BINARY_TIMEOUT_EXIT_CODE = 124
 RUST_TEST_HEAVIEST_PACKAGE_BINARIES = 5

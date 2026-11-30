@@ -382,10 +382,12 @@ def test_timed_gate_records_the_contention_share_beside_its_timing() -> None:
 
 
 def test_timed_gate_accepts_an_overrun_a_contended_host_caused() -> None:
+    clock = _ScriptedClock([0.0, 0.0, 2.0])
     with mock.patch.object(verify_timed, "HostContention") as contention:
         contention.return_value.share.return_value = 0.9
         status, output = _run_timed(
-            ["timed", "starved-gate", "1", sys.executable, "-c", "import time; time.sleep(2)"]
+            ["timed", "starved-gate", "1", sys.executable, "-c", "print('starved')"],
+            clock,
         )
     assert status == 0
     assert "crossed the 1s budget on a contended host" in output
@@ -417,10 +419,12 @@ def test_contention_adjusted_seconds_removes_the_share_the_host_was_busy() -> No
 
 def test_timed_gate_reruns_once_and_passes_when_the_re_run_fits_the_budget() -> None:
     clock = _ScriptedClock([0.0, 0.0, 2.0])
-    status, output = _run_timed(
-        ["timed", "contended-gate", "1", sys.executable, "-c", "print('second')"],
-        clock,
-    )
+    with mock.patch.object(verify_timed, "HostContention") as contention:
+        contention.return_value.share.return_value = 0.0
+        status, output = _run_timed(
+            ["timed", "contended-gate", "1", sys.executable, "-c", "print('second')"],
+            clock,
+        )
     assert status == 0
     assert "gate contended-gate exceeded the 1s budget" in output
     assert "gate contended-gate is re-run once with the same 1s budget" in output

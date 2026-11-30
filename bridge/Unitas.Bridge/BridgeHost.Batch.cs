@@ -125,6 +125,7 @@ namespace Unitas.Bridge
             _scriptableObjectProvider = new ScriptableObjectProvider(ManagedOnlyRuntimeHandle);
             _cinemachineProvider = new RuntimeCinemachineProvider();
             _navigationProvider = new RuntimeNavigationProvider(ManagedOnlyRuntimeHandle);
+            _terrainProvider = new RuntimeTerrainProvider(ManagedOnlyRuntimeHandle);
             _sceneProvider = _defaultSceneProvider;
             _sceneBackend = _defaultSceneBackend;
 

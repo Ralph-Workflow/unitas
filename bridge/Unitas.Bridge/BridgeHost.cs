@@ -79,6 +79,7 @@ namespace Unitas.Bridge
         private readonly ScriptableObjectProvider _scriptableObjectProvider;
         private readonly RuntimeCinemachineProvider _cinemachineProvider;
         private readonly RuntimeNavigationProvider _navigationProvider;
+        private readonly RuntimeTerrainProvider _terrainProvider;
         private ISceneProvider _sceneProvider;
         private ISceneBackend _sceneBackend;
         private static int _nextSceneHandle = 1;
@@ -155,6 +156,7 @@ namespace Unitas.Bridge
             _scriptableObjectProvider = new ScriptableObjectProvider(runtimeHandle);
             _cinemachineProvider = new RuntimeCinemachineProvider();
             _navigationProvider = new RuntimeNavigationProvider(runtimeHandle);
+            _terrainProvider = new RuntimeTerrainProvider(runtimeHandle);
             _sceneProvider = _defaultSceneProvider;
             _sceneBackend = _defaultSceneBackend;
 
@@ -226,6 +228,7 @@ namespace Unitas.Bridge
             ParticleSystem.Provider = _particleSystemProvider;
             SpriteRenderer.Provider = _spriteProvider;
             UnityEngine.AI.NavMesh.Provider = _navigationProvider;
+            Terrain.Provider = _terrainProvider;
             UnityEngine.Rendering.SortingGroup.RegisterDefaultProviderFactory(
                 () => RuntimeInterop.ActiveSortingGroupRuntime != 0UL
                     ? RuntimeInterop.SortingGroupHost
@@ -625,6 +628,10 @@ namespace Unitas.Bridge
                 if (ReferenceEquals(UnityEngine.AI.NavMesh.Provider, _navigationProvider))
                 {
                     UnityEngine.AI.NavMesh.Provider = null;
+                }
+                if (ReferenceEquals(Terrain.Provider, _terrainProvider))
+                {
+                    Terrain.Provider = null;
                 }
                 if (result != 0)
                 {

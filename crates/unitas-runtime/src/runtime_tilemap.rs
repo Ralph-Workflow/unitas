@@ -10,7 +10,7 @@ use unitas_core::EntityId;
 use unitas_render::image::Image;
 
 use super::Runtime;
-use super::runtime_render::{RenderSprite, load_texture_image_authored};
+use super::runtime_render::{RenderSprite, load_texture_image};
 
 const TILE_CELL_SIZE: [f32; 2] = [1.0, 1.0];
 const SCENE_TILE_ID_BASE: u64 = 1 << 48;
@@ -508,7 +508,7 @@ impl Runtime {
         tile: u64,
         sprite_path: &Path,
     ) -> bool {
-        let Some(image) = load_texture_image_authored(Some(sprite_path)) else {
+        let Some(image) = load_texture_image(Some(sprite_path)) else {
             return false;
         };
         let texture = Arc::new(image);

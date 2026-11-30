@@ -149,6 +149,7 @@ namespace UnityEngine
             _nativeEntityId = entity;
             TrailRenderer.BindNativeTrail(this);
             Animator.BindNativeAnimator(this);
+            Terrain.BindNativeTerrain(this);
         }
 
         public GameObject() : this("New Game Object")

@@ -64,12 +64,27 @@ pub fn project_capabilities(bundle_dir: &Path) -> Option<ProjectCapabilities> {
 
 /// Installs the project's code-execution capabilities so a bundled player may
 /// boot its script host.
+///
+/// A staged content bundle without a build report has no project identity and
+/// stays unrestricted. A bundle that carries a build report must resolve to a
+/// trust decision before any script-host or managed-payload check runs: when
+/// the report is present but the project cannot be resolved, refuse rather
+/// than defaulting to an open host.
 pub fn install_project_trust(bundle_dir: &Path) -> Result<(), TrustRequiredError> {
-    let capabilities = project_capabilities(bundle_dir).unwrap_or(ProjectCapabilities {
-        may_run_code: true,
-        may_fetch: true,
-        restricted: false,
-    });
+    let report_path = bundle_dir.join(BUILD_REPORT_FILENAME);
+    let capabilities = if !report_path.is_file() {
+        ProjectCapabilities {
+            may_run_code: true,
+            may_fetch: true,
+            restricted: false,
+        }
+    } else {
+        project_capabilities(bundle_dir).unwrap_or(ProjectCapabilities {
+            may_run_code: false,
+            may_fetch: false,
+            restricted: true,
+        })
+    };
     install_code_execution_capabilities(capabilities);
     require_code_execution(capabilities, PLAYER_LAUNCH_OPERATION)
 }
