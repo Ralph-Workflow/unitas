@@ -21,6 +21,9 @@ namespace Unitas.Bridge
             uint verticalOverflow,
             float lineSpacing);
 
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_text_rich_set")]
+        public static extern int unitas_runtime_ui_text_rich_set(ulong runtime, ulong objectId, uint richText);
+
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_set_text_font")]
         public static extern int unitas_runtime_ui_set_text_font(
             ulong runtime,
@@ -64,7 +67,7 @@ namespace Unitas.Bridge
             uint enabled);
     }
 
-    internal sealed partial class RuntimeUiProvider : UnityEngine.UI.IUiProvider
+    internal sealed partial class RuntimeUiProvider : UnityEngine.UI.IUiProvider, UnityEngine.UI.IRichTextUiProvider
     {
         private readonly ulong _runtimeHandle;
 
@@ -129,6 +132,14 @@ namespace Unitas.Bridge
                 (uint)horizontalOverflow,
                 (uint)verticalOverflow,
                 lineSpacing);
+        }
+
+        public int SetTextRichText(ulong objectId, bool richText)
+        {
+            return RuntimeInterop.unitas_runtime_ui_text_rich_set(
+                _runtimeHandle,
+                objectId,
+                richText ? 1U : 0U);
         }
 
         public int SetTextFont(ulong objectId, string family)

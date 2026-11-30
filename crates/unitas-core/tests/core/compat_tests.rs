@@ -20,7 +20,8 @@ use super::compat_helpers::{
 use unitas_core::compat::{
     absence_finding, assess_package, assess_project, build_report, is_present,
     least_supported_state, lookup_catalog_feature, lookup_familiar_behavior_differences,
-    lookup_owned_feature_capability, merge_findings, package_of, presence, probe_owned_feature,
+    lookup_owned_feature_capability, lookup_package_matrix, merge_findings, package_of, presence,
+    probe_owned_feature,
     reassess, submit_finding, submit_findings, summarize_package, CompatibilityReport,
     CompatibilityState, ContentIdentity, FindingInput, Presence, Tier,
     FAMILIAR_BEHAVIOR_DIFFERENCES, OWNED_FEATURE_CAPABILITIES, RECOGNIZED_UNSUPPORTED_FAMILIES,
@@ -1014,6 +1015,23 @@ fn cmp_002_every_owned_feature_reports_a_real_state_from_assess_project() {
             );
         }
     }
+
+    let text_mesh_pro = assessment
+        .owned_feature_states
+        .iter()
+        .find(|state| state.feature_id == "TXT-001")
+        .expect("CMP-002: TXT-001 must report a state");
+    assert_eq!(
+        text_mesh_pro.state,
+        CompatibilityState::PartiallySupported,
+        "CMP-002: TXT-001 must report the split state: the demonstrated TextMeshPro slice with the rest still missing"
+    );
+    let text_mesh_pro_gap = text_mesh_pro.gap.as_deref().unwrap_or_default();
+    assert!(
+        text_mesh_pro_gap.contains("TextMeshProUGUI")
+            && text_mesh_pro_gap.contains("TMP_FontAsset"),
+        "CMP-002: the TXT-001 gap must name the demonstrated TextMeshPro slice and the parts that are still missing: {text_mesh_pro_gap}"
+    );
 }
 
 #[test]
@@ -1501,6 +1519,161 @@ fn cmp_002_ren_005_records_grid_and_tilemap_as_demonstrated_and_narrows_the_rema
         assert!(
             !gap.contains("SortingGroup"),
             "CMP-002: the remaining 2D gap must not claim SortingGroup, which REN-005 already records as demonstrated: {gap}"
+        );
+    }
+}
+
+#[test]
+fn cmp_002_txt_001_splits_the_demonstrated_textmeshpro_slice_and_never_reports_the_package_as_supported(
+) {
+    use unitas_core::compat::{PackageSource, ProjectContent, ProjectPackageEntry};
+
+    let capability = lookup_owned_feature_capability("TXT-001");
+    assert!(
+        capability.is_some(),
+        "CMP-002: TXT-001 must own a capability entry"
+    );
+    let parts = capability.map(|capability| capability.parts).unwrap_or_default();
+
+    let implemented = parts
+        .iter()
+        .find(|part| part.behavior.contains("TextMeshProUGUI renders text content"));
+    assert!(
+        implemented.is_some(),
+        "CMP-002: TXT-001 must record the demonstrated TextMeshProUGUI part"
+    );
+    if let Some(part) = implemented {
+        assert!(
+            part.missing.is_none(),
+            "CMP-002: the demonstrated TextMeshProUGUI part must not name a gap"
+        );
+        assert!(
+            part.evidence
+                .iter()
+                .any(|evidence| evidence.starts_with("bridge/Unitas.Bridge.Tests/TextMeshProTests.cs::")),
+            "CMP-002: the demonstrated TextMeshProUGUI part must cite the managed bridge TextMeshPro tests"
+        );
+        assert!(
+            part.evidence
+                .iter()
+                .any(|evidence| evidence.contains("TmpSettersReachTheProvider")),
+            "CMP-002: the demonstrated TextMeshProUGUI part must cite the test that proves the text, size, color, alignment, font, and rich-text setters reach the shared engine"
+        );
+        assert!(
+            part.evidence
+                .iter()
+                .any(|evidence| evidence.contains("LegacyAndTmpTextShareOneProvider")),
+            "CMP-002: the demonstrated TextMeshProUGUI part must cite the test that proves the legacy Text shares the engine unchanged"
+        );
+        assert!(
+            part.evidence
+                .iter()
+                .any(|evidence| evidence.contains("RichTextReachesTheNativeTextEngine")),
+            "CMP-002: the demonstrated TextMeshProUGUI part must cite the test that proves the rich-text flag reaches the native text engine"
+        );
+    }
+
+    let remaining = parts.iter().find(|part| {
+        part.missing
+            .map(|gap| gap.contains("TMP_FontAsset"))
+            .unwrap_or(false)
+    });
+    assert!(
+        remaining.is_some(),
+        "CMP-002: TXT-001 must still name the TextMeshPro parts that are missing"
+    );
+    if let Some(part) = remaining {
+        assert!(
+            part.evidence.is_empty(),
+            "CMP-002: the remaining TextMeshPro part must not cite evidence"
+        );
+        let gap = part.missing.unwrap_or_default();
+        for expected in [
+            "TMP_FontAsset",
+            "SDF shaders",
+            "TMP rich-text tag parsing",
+            "textInfo",
+            "sprite assets",
+            "ellipsis overflow",
+            "complex-script and bidirectional text layout mode selection",
+            "IME",
+        ] {
+            assert!(
+                gap.contains(expected),
+                "CMP-002: the remaining TextMeshPro gap must still name '{expected}': {gap}"
+            );
+        }
+        assert!(
+            !gap.contains("TextMeshProUGUI"),
+            "CMP-002: the remaining TextMeshPro gap must not claim the demonstrated TextMeshProUGUI slice is missing: {gap}"
+        );
+    }
+
+    let matrix = lookup_package_matrix("com.unity.textmeshpro");
+    assert!(
+        matrix.is_some(),
+        "CMP-002: the TextMeshPro package must stay listed in the package matrix"
+    );
+    if let Some(matrix) = matrix {
+        assert_ne!(
+            matrix.state,
+            CompatibilityState::Supported,
+            "CMP-002: the TextMeshPro package must not be reported Supported while TXT-001 still declares missing parts"
+        );
+        assert_eq!(
+            matrix.state,
+            CompatibilityState::PartiallySupported,
+            "CMP-002: the TextMeshPro package must report the partial state the owned registry proves"
+        );
+        assert_eq!(matrix.owning_feature_id, "TXT-001");
+    }
+
+    let assessed = assess_package("com.unity.textmeshpro", "3.0.6", false);
+    assert_ne!(
+        assessed.state,
+        CompatibilityState::Supported,
+        "CMP-002: the TextMeshPro package must not be assessed Supported while TXT-001 still declares missing parts"
+    );
+    assert_eq!(assessed.state, CompatibilityState::PartiallySupported);
+    assert_eq!(assessed.owning_feature_id.as_deref(), Some("TXT-001"));
+    assert!(
+        assessed.notes.contains("TMP_FontAsset"),
+        "CMP-002: the TextMeshPro package assessment must name what is still missing: {}",
+        assessed.notes
+    );
+
+    let assessment = assess_project(&ProjectContent {
+        unitas_version: "0.1.0".to_string(),
+        declared_unity_version: Some("2022.3.20f1".to_string()),
+        packages: vec![ProjectPackageEntry {
+            package_id: "com.unity.textmeshpro".to_string(),
+            version: "3.0.6".to_string(),
+            source: PackageSource::Registry,
+            is_locally_modified_embedded: false,
+        }],
+        assets: Vec::new(),
+        settings: Vec::new(),
+        additional_findings: Vec::new(),
+        track_absent_catalog_features: Vec::new(),
+    });
+    let package_finding = assessment.report.findings.iter().find(|finding| {
+        finding.content.asset_path.as_deref() == Some("Packages/com.unity.textmeshpro")
+    });
+    assert!(
+        package_finding.is_some(),
+        "CMP-002: the TextMeshPro package must produce a finding"
+    );
+    if let Some(finding) = package_finding {
+        assert_ne!(
+            finding.state,
+            CompatibilityState::Supported,
+            "CMP-002: the TextMeshPro package finding must not report Supported while TXT-001 still declares missing parts"
+        );
+        assert_eq!(finding.state, CompatibilityState::PartiallySupported);
+        assert!(
+            finding.observable_consequence.contains("TMP_FontAsset"),
+            "CMP-002: the TextMeshPro package finding must name the gap it carries: {}",
+            finding.observable_consequence
         );
     }
 }

@@ -2362,11 +2362,21 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 missing: None,
             },
             OwnedCapabilityPart {
-                behavior: "TextMeshPro assets, SDF shaders, rich-text tags, missing-glyph fallback diagnostics naming the fallback chain and locale, complex script and bidirectional text layout, and IME text entry are supported",
+                behavior: "TextMeshProUGUI renders text content, font size, color, alignment, font family, and the rich-text flag through the shared native text engine; legacy Text shares the engine unchanged",
+                location: "bridge/UnityEngine/TextMeshPro/TMP_Text.cs",
+                evidence: &[
+                    "bridge/Unitas.Bridge.Tests/TextMeshProTests.cs::TmpSettersReachTheProvider",
+                    "bridge/Unitas.Bridge.Tests/TextMeshProTests.cs::LegacyAndTmpTextShareOneProvider",
+                    "bridge/Unitas.Bridge.Tests/TextMeshProTests.cs::RichTextReachesTheNativeTextEngine",
+                ],
+                missing: None,
+            },
+            OwnedCapabilityPart {
+                behavior: "TextMeshPro font assets, SDF shaders, TMP rich-text tags, text info, sprite assets, ellipsis overflow, complex script and bidirectional layout mode selection, and IME text entry are supported",
                 location: "crates/unitas-render/src/glyphs.rs",
                 evidence: &[],
                 missing: Some(
-                    "TextMeshPro (TextMeshProUGUI, TMP_FontAsset, SDF shaders, rich-text tags, textInfo), explicit missing-glyph diagnostics naming the fallback chain and locale, Arabic/Indic/CJK complex script and UAX #9 bidirectional text layout mode selection, and IME/clipboard/on-screen keyboard input fields are not implemented",
+                    "TMP_FontAsset, SDF shaders, TMP rich-text tag parsing, textInfo, sprite assets, ellipsis overflow, complex-script and bidirectional text layout mode selection, and IME are not implemented",
                 ),
             },
         ],

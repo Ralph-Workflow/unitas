@@ -149,10 +149,10 @@ pub const SUPPORTED_PACKAGE_MATRIX: &[PackageMatrixEntry] = &[
         display_name: "TextMeshPro",
         version_line: "3.0.x",
         tier: Tier::Familiar,
-        state: CompatibilityState::Supported,
+        state: CompatibilityState::PartiallySupported,
         owning_spec: "ui-audio-input.md",
         owning_feature_id: "TXT-001",
-        state_notes: "Supported",
+        state_notes: "Partially supported: TextMeshProUGUI renders text content, font size, color, alignment, font family, and the rich-text flag through the shared native text engine; TMP_FontAsset, SDF shaders, TMP rich-text tag parsing, textInfo, sprite assets, ellipsis overflow, complex-script and bidirectional text layout mode selection, and IME are not implemented",
     },
     PackageMatrixEntry {
         package_id: "com.unity.inputsystem",

@@ -240,6 +240,97 @@ fn configurable_sleep_threshold_controls_when_a_slow_body_falls_asleep() -> Resu
 }
 
 #[test]
+fn a_resting_body_is_not_slept_by_the_backend_during_a_single_long_step() -> Result<(), PhysicsError>
+{
+    let mut world = World::with_gravity([0.0, 0.0, 0.0]);
+    // The world's own sleep timer is pushed past this step, so only the backend
+    // could put the body to sleep here.
+    world.set_sleep_threshold(0.05, 1.0);
+    let body = EntityId::new(1);
+    world.add_body(
+        body,
+        BodyDesc {
+            use_gravity: false,
+            ..dynamic_box([0.0, 0.0, 0.0])
+        },
+    )?;
+
+    world.step(0.5)?;
+    assert!(
+        !world.is_sleeping(body),
+        "Unity: a resting body stays awake until the world's own sleep timer fires"
+    );
+
+    world.set_velocity(body, [3.0, 0.0, 0.0])?;
+    world.step(0.5)?;
+    assert_eq!(
+        world.position(body),
+        Some([1.5, 0.0, 0.0]),
+        "Unity: a body given a velocity must integrate it over the step"
+    );
+    assert_eq!(
+        world.velocity(body),
+        Some([3.0, 0.0, 0.0]),
+        "Unity: the backend must not zero the velocity of a body it slept on its own"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_body_given_a_velocity_keeps_it_across_a_single_long_step() -> Result<(), PhysicsError> {
+    let mut world = World::with_gravity([0.0, 0.0, 0.0]);
+    let body = EntityId::new(1);
+    world.add_body(
+        body,
+        BodyDesc {
+            velocity: [3.0, 0.0, 0.0],
+            use_gravity: false,
+            ..dynamic_box([0.0, 0.0, 0.0])
+        },
+    )?;
+
+    world.step(0.5)?;
+    assert_eq!(
+        world.velocity(body),
+        Some([3.0, 0.0, 0.0]),
+        "Unity: a moving body keeps its velocity over a 0.5s step"
+    );
+    assert_eq!(
+        world.position(body),
+        Some([1.5, 0.0, 0.0]),
+        "Unity: a moving body travels velocity * time over a 0.5s step"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_world_sleeps_a_resting_body_once_its_own_rest_timer_expires() -> Result<(), PhysicsError> {
+    let mut world = World::with_gravity([0.0, 0.0, 0.0]);
+    let body = EntityId::new(1);
+    world.add_body(
+        body,
+        BodyDesc {
+            use_gravity: false,
+            ..dynamic_box([0.0, 0.0, 0.0])
+        },
+    )?;
+
+    world.step(0.25)?;
+    assert!(
+        !world.is_sleeping(body),
+        "Unity: a resting body stays awake while its rest timer is still running"
+    );
+
+    world.step(0.25)?;
+    assert!(
+        world.is_sleeping(body),
+        "Unity: the world owns sleep timing and sleeps a body that rested for 0.5s"
+    );
+    assert_eq!(world.velocity(body), Some([0.0, 0.0, 0.0]));
+    Ok(())
+}
+
+#[test]
 fn phy_001_story_1_dynamic_box_on_static_floor_receives_enter_once_stay_while_resting_sleeps_wakes_on_force_and_exits_when_lifted(
 ) -> Result<(), PhysicsError> {
     let mut world = World::new();
