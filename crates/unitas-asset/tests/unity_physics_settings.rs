@@ -101,12 +101,6 @@ fn assert_every_key_is_classified(
 
 /// A fixture must survive a parse/emit and a parse/save without a single byte
 /// changing.
-/// `assert!` with the condition first, so a failed expectation keeps its message in the
-/// failure output without using a constant-false assertion clippy denies.
-fn expect_true(condition: bool, message: &str) {
-    assert!(condition, "{message}");
-}
-
 fn assert_round_trips_byte_exactly(path: &Path) -> TestResult {
     let raw = fs::read(path)?;
     let stream = unity_yaml::parse_file(path)?;
@@ -229,7 +223,7 @@ fn unity_authored_physics_settings_round_trip_byte_exactly() -> TestResult {
 /// the documentation-derived evidence recorded in
 /// `fixtures/unity_physics_settings/PROVENANCE.md`.
 #[test]
-fn every_manifest_key_is_classified() {
+fn every_manifest_key_is_classified() -> TestResult {
     let cases = [
         (
             physics_setting_keys_3d(),
@@ -246,23 +240,24 @@ fn every_manifest_key_is_classified() {
         assert!(!manifest.is_empty(), "{file} manifest is empty");
         for key in manifest {
             let entry = registry.iter().find(|entry| entry.names.contains(key));
-            expect_true(
-                entry.is_some(),
-                &format!("{file}: manifest key {key} is missing from the physics setting registry"),
+            let Some(entry) = entry else {
+                return Err(format!(
+                    "{file}: manifest key {key} is missing from the physics setting registry"
+                )
+                .into());
+            };
+            assert_eq!(
+                entry.honoured,
+                entry.reason.is_none(),
+                "{file}: key {key} must state why it is not honoured"
             );
-            if let Some(entry) = entry {
-                assert_eq!(
-                    entry.honoured,
-                    entry.reason.is_none(),
-                    "{file}: key {key} must state why it is not honoured"
+            if let Some(reason) = entry.reason {
+                assert!(
+                    !reason.trim().is_empty(),
+                    "{file}: key {key} has an empty reason"
                 );
-                if let Some(reason) = entry.reason {
-                    assert!(
-                        !reason.trim().is_empty(),
-                        "{file}: key {key} has an empty reason"
-                    );
-                }
             }
         }
     }
+    Ok(())
 }

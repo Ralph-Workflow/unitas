@@ -171,9 +171,9 @@ fn apply_physics_setting_3d(
         }
         "m_AutoSimulation" => settings.auto_simulation = setting_bool(node, "PhysicsManager")?,
         "m_DefaultMaterial" => {
-            let (reference, diagnostic) = parse_material_reference(node);
-            settings.default_material = reference;
-            settings.default_material_diagnostic = diagnostic;
+            let (material, problem) = parse_material_reference(node);
+            settings.default_material = material;
+            settings.default_material_diagnostic = problem;
         }
         _ => {
             debug_assert!(
@@ -201,11 +201,15 @@ fn setting_bool(node: &Node, document: &'static str) -> Result<bool, ProjectSett
     parse_bool_node(node, document)
 }
 
+/// A material reference parses to a material, a valid null (silent), or a
+/// malformed reference carrying the reason it is not applied.
 fn parse_material_reference(node: &Node) -> (Option<PhysicsMaterialReference>, Option<String>) {
     let Some(entries) = node.as_mapping() else {
         return (
             None,
-            Some("the m_DefaultMaterial value must be an object reference mapping".to_string()),
+            Some(String::from(
+                "the default material must be an object reference mapping",
+            )),
         );
     };
     let file_id = entries
@@ -213,30 +217,29 @@ fn parse_material_reference(node: &Node) -> (Option<PhysicsMaterialReference>, O
         .find(|(key, _)| key == "fileID")
         .and_then(|(_, value)| value.as_i64())
         .unwrap_or_default();
-    let guid = entries
-        .iter()
-        .find(|(key, _)| key == "guid")
-        .and_then(|(_, value)| value.as_str())
-        .map(str::trim);
-    match guid {
-        Some(guid) if !guid.is_empty() => (
-            Some(PhysicsMaterialReference {
-                guid: guid.to_string(),
-                file_id,
-            }),
-            None,
-        ),
-        Some(_) if file_id == 0 => (None, None),
-        Some(_) => (
-            None,
-            Some("the m_DefaultMaterial guid is blank".to_string()),
-        ),
-        None if file_id == 0 => (None, None),
-        None => (
-            None,
-            Some("the m_DefaultMaterial mapping has no guid key".to_string()),
-        ),
+    // Unity writes a null reference as fileID 0; it stays silent.
+    if file_id == 0 {
+        return (None, None);
     }
+    let guid_key = entries.iter().find(|(key, _)| key == "guid");
+    let guid = guid_key
+        .and_then(|(_, value)| value.as_str())
+        .map(str::trim)
+        .unwrap_or_default();
+    if guid.is_empty() {
+        let problem = if guid_key.is_some() {
+            "the default material reference guid is blank"
+        } else {
+            "the default material reference has no guid key"
+        };
+        return (None, Some(String::from(problem)));
+    }
+    Some(PhysicsMaterialReference {
+        guid: guid.to_string(),
+        file_id,
+    })
+    .map(|material| (Some(material), None))
+    .unwrap_or((None, None))
 }
 
 fn physics_solver_type(node: Option<&Node>) -> PhysicsSolverType {
@@ -327,9 +330,9 @@ fn apply_physics2d_setting(
                 parse_layer_collision_matrix_node(node, "Physics2DSettings")?;
         }
         "m_DefaultMaterial" => {
-            let (reference, diagnostic) = parse_material_reference(node);
-            settings.default_material = reference;
-            settings.default_material_diagnostic = diagnostic;
+            let (material, problem) = parse_material_reference(node);
+            settings.default_material = material;
+            settings.default_material_diagnostic = problem;
         }
         _ => {
             debug_assert!(

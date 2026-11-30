@@ -35,12 +35,6 @@ use unitas_asset::{
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// `assert!` through a helper so a failed expectation keeps its message without a
-/// constant-false assertion clippy denies.
-fn expect_true(condition: bool, message: &str) {
-    assert!(condition, "{message}");
-}
-
 fn fixtures_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
@@ -2458,23 +2452,21 @@ fn open_report_names_every_gap_unknown_key_and_malformed_default_material() -> T
                     .iter()
                     .find(|d| d.issue == **expected)
             });
-        expect_true(
-            found.is_some(),
-            &format!(
+        let Some(diagnostic) = found else {
+            return Err(format!(
                 "open report must name gap {expected}: {:?}",
                 report.physics_settings
-            ),
+            )
+            .into());
+        };
+        assert!(
+            !diagnostic.consequence.trim().is_empty(),
+            "gap {expected} must name its reason"
         );
-        if let Some(diagnostic) = found {
-            assert!(
-                !diagnostic.consequence.trim().is_empty(),
-                "gap {expected} must name its reason"
-            );
-            assert!(
-                diagnostic.asset.starts_with("ProjectSettings/"),
-                "gap {expected} must name its settings file"
-            );
-        }
+        assert!(
+            diagnostic.asset.starts_with("ProjectSettings/"),
+            "gap {expected} must name its settings file"
+        );
     }
     assert_eq!(
         gaps.len(),
