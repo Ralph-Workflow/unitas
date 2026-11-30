@@ -30,7 +30,7 @@ use unitas_runtime::Runtime;
 
 const USAGE: &str = "usage: unitas-player <bundle-dir | --project <dir>> [--windowed] [--frames <N>] [--dt <seconds>] [--width <W>] [--height <H>] [--demo-input] [--verify-device <ref.bmp>] [--capture-reference <out.bmp>] [--control-stdio] [--package-desktop <dir>] [--package-web <dir> --package-web-scene <scene path...>] [--stage <dir>] [--debug]";
 
-const HELP: &str = "--debug   compile the staged Managed/ payload with script debugging enabled\n--package-web-scene <path...>   the startup scene(s) to package into the web player; the last scene is the startup scene";
+const HELP: &str = "--debug   compile the staged Managed/ payload with script debugging enabled\n--package-web-scene <path...>   the scene(s) to package into the web player; the first scene is the startup scene";
 
 const TRUST_REQUIRED_EXIT_CODE: u8 = 3;
 #[cfg(feature = "device")]
@@ -533,8 +533,10 @@ fn web_package_configuration(
     let mut config = match project_dir {
         Some(project_dir) => project_build_configuration(project_dir, script_debugging)?,
         None => {
+            // The bundle's startup scene is the first scene of the selection,
+            // so the product name follows that same scene.
             let product = scenes
-                .last()
+                .first()
                 .and_then(|scene| scene.file_stem())
                 .and_then(|stem| stem.to_str())
                 .unwrap_or("WebGame")
@@ -1018,6 +1020,13 @@ mod tests {
         parse_cli_args(args.iter().map(|arg| String::from(*arg)))
     }
 
+    fn fixture_scene(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join(name)
+    }
+
     #[test]
     fn project_flag_parses_with_debug_and_rejects_sample() -> Result<(), Box<dyn std::error::Error>>
     {
@@ -1221,5 +1230,31 @@ mod tests {
             "the failure must name the missing scene: {message}"
         );
         Ok(())
+    }
+
+    #[test]
+    fn the_web_package_names_the_product_after_the_startup_scene(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let alpha = fixture_scene("scene_alpha.unity");
+        let beta = fixture_scene("scene_beta.unity");
+        let config = web_package_configuration(None, &[alpha.clone(), beta.clone()], false)
+            .map_err(std::io::Error::other)?;
+        // The bundle starts in the first scene of the selection, so the
+        // packaged product is named after that same scene.
+        assert_eq!(config.product_name, "scene_alpha");
+        assert_eq!(config.scenes, vec![alpha, beta]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_help_names_the_first_scene_as_the_startup_scene() {
+        assert!(
+            HELP.contains("the first scene is the startup scene"),
+            "the help must document the first-scene rule: {HELP}"
+        );
+        assert!(
+            !HELP.contains("the last scene is the startup scene"),
+            "the help must not document a rule the bundle does not implement: {HELP}"
+        );
     }
 }

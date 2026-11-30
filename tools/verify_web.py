@@ -59,6 +59,8 @@ SCENE_FLAG = "--package-web-scene"
 MARBLE_RUSH_SCENE = REPO_ROOT / "samples" / "marble-rush" / "Assets" / "Scenes" / "MarbleRush.unity"
 UCSN_SUFFIX = ".ucsn"
 RAW_SCENE_SUFFIX = ".unity"
+REQUEST_LOG_SEPARATOR = " -> "
+REQUEST_LOG_METHOD_SEPARATOR = " "
 WEB_INDEX_HTML = "index.html"
 WEB_LOADER_JS = "unitas-loader.js"
 FRAMEWORK_DIR = "_framework"
@@ -425,9 +427,9 @@ def request_entries(requests: object) -> list[tuple[str, str]]:
     for line in requests:
         if not isinstance(line, str):
             continue
-        head, _, tail = line.partition(" -> ")
-        _, _, path = head.partition(" ")
-        entries.append((path or head, tail.split(" ", 1)[0]))
+        head, _, tail = line.partition(REQUEST_LOG_SEPARATOR)
+        _, _, path = head.partition(REQUEST_LOG_METHOD_SEPARATOR)
+        entries.append((path or head, tail.split(REQUEST_LOG_METHOD_SEPARATOR, 1)[0]))
     return entries
 
 
@@ -574,7 +576,10 @@ class WebRequestHandler(http.server.SimpleHTTPRequestHandler):
         return content_type_for(Path(path))
 
     def log_request(self, code: str | int = "-", size: str | int = "-") -> None:
-        self.request_log.append(f"{self.command} {self.path} -> {code} ({size} bytes)")
+        self.request_log.append(
+            f"{self.command}{REQUEST_LOG_METHOD_SEPARATOR}{self.path}"
+            f"{REQUEST_LOG_SEPARATOR}{code} ({size} bytes)"
+        )
 
 
 def start_server(root: Path) -> tuple[http.server.ThreadingHTTPServer, int, list[str]]:

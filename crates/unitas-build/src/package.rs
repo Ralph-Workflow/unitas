@@ -1040,6 +1040,13 @@ mod tests {
             .join("scene_alpha.unity")
     }
 
+    fn fixture_beta_scene() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("scene_beta.unity")
+    }
+
     fn is_executable(path: &Path) -> Result<bool, Box<dyn Error>> {
         #[cfg(unix)]
         {
@@ -1632,6 +1639,173 @@ mod tests {
         assert!(
             message.contains("cooked"),
             "the failure must name the cooked artifact: {message}"
+        );
+        let _ = fs::remove_dir_all(&output_dir);
+        Ok(())
+    }
+
+    #[test]
+    fn a_multi_scene_web_package_packs_the_first_scene_as_the_startup_scene(
+    ) -> Result<(), Box<dyn Error>> {
+        let output_dir = test_output_dir("web_app_first_scene")?;
+        let config = BuildConfiguration::new(
+            vec![fixture_scene(), fixture_beta_scene()],
+            "Unitas",
+            "FirstSceneGame",
+            "com.unitas.first",
+            "1.0.0",
+            BuildTarget::WEB_WASM32,
+        );
+        let staged = stage_bundle_for_host(&config, &output_dir, Some(BuildTarget::WEB_WASM32))?;
+        let cooked = CookedSceneManifest::load_from_dir(&output_dir.join(COOKED_DIR_NAME))
+            .ok_or("the bundle staged a cooked scene manifest")?;
+        let alpha_payload = cooked
+            .get_by_scene_path("scene_alpha.unity")
+            .ok_or("the cooked manifest holds the first scene")?
+            .payload_path
+            .clone();
+        let beta_payload = cooked
+            .get_by_scene_path("scene_beta.unity")
+            .ok_or("the cooked manifest holds the second scene")?
+            .payload_path
+            .clone();
+        assert_ne!(
+            alpha_payload, beta_payload,
+            "the two fixture scenes must cook to distinct payloads"
+        );
+        let licensing = licensing_record("com.unitas.first");
+        let host_dir = fake_managed_host_dir(&output_dir)?;
+        let packaged = package_web_app(
+            &staged.manifest,
+            &output_dir,
+            &output_dir.join("web-layout"),
+            &host_dir,
+            &licensing,
+            None,
+        )?;
+        let scene_url = fs::read_to_string(packaged.app_dir.join(WEB_SCENE_URL_FILENAME))?;
+        assert_eq!(
+            scene_url,
+            format!("FirstSceneGame_Data/Cooked/{alpha_payload}"),
+            "the package must boot the first selected scene"
+        );
+        assert!(
+            !scene_url.contains(&beta_payload),
+            "the package must never boot the last selected scene: {scene_url}"
+        );
+        assert!(
+            packaged
+                .data_dir
+                .join(COOKED_DIR_NAME)
+                .join(&alpha_payload)
+                .is_file(),
+            "the startup payload must ship in the package"
+        );
+        let _ = fs::remove_dir_all(&output_dir);
+        Ok(())
+    }
+
+    #[test]
+    fn packaged_web_app_fails_when_the_startup_scene_has_no_cooked_mapping(
+    ) -> Result<(), Box<dyn Error>> {
+        let output_dir = test_output_dir("web_app_missing_mapping")?;
+        let config = BuildConfiguration::new(
+            vec![fixture_scene(), fixture_beta_scene()],
+            "Unitas",
+            "PackagedGame",
+            "com.unitas.packaged",
+            "1.0.0",
+            BuildTarget::WEB_WASM32,
+        );
+        let staged = stage_bundle_for_host(&config, &output_dir, Some(BuildTarget::WEB_WASM32))?;
+        // The cooked manifest maps only the second scene: the startup scene
+        // has no cooked payload to package.
+        let cooked_dir = output_dir.join(COOKED_DIR_NAME);
+        let mut cooked = CookedSceneManifest::load_from_dir(&cooked_dir)
+            .ok_or("the bundle staged a cooked scene manifest")?;
+        cooked
+            .entries
+            .retain(|entry| entry.scene_path != "scene_alpha.unity");
+        cooked.save_to_dir(&cooked_dir)?;
+        let licensing = licensing_record("com.unitas.packaged");
+        let host_dir = fake_managed_host_dir(&output_dir)?;
+        let result = package_web_app(
+            &staged.manifest,
+            &output_dir,
+            &output_dir.join("web-layout"),
+            &host_dir,
+            &licensing,
+            None,
+        );
+        let message = match result {
+            Err(error) => error.to_string(),
+            Ok(packaged) => {
+                unreachable!("packaging must fail without a cooked mapping: {packaged:?}")
+            }
+        };
+        assert!(
+            message.contains("scene_alpha.unity"),
+            "the failure must name the startup scene: {message}"
+        );
+        assert!(
+            message.contains(&cooked_dir.display().to_string()),
+            "the failure must name the cooked artifact: {message}"
+        );
+        let _ = fs::remove_dir_all(&output_dir);
+        Ok(())
+    }
+
+    #[test]
+    fn packaged_web_app_fails_when_the_cooked_payload_is_missing_from_disk(
+    ) -> Result<(), Box<dyn Error>> {
+        let output_dir = test_output_dir("web_app_missing_payload")?;
+        let config = BuildConfiguration::new(
+            vec![fixture_scene()],
+            "Unitas",
+            "PackagedGame",
+            "com.unitas.packaged",
+            "1.0.0",
+            BuildTarget::WEB_WASM32,
+        );
+        let staged = stage_bundle_for_host(&config, &output_dir, Some(BuildTarget::WEB_WASM32))?;
+        // The cooked manifest maps the startup scene, but its payload is not
+        // on disk: the package would ship a dangling scene URL.
+        let cooked_dir = output_dir.join(COOKED_DIR_NAME);
+        let cooked = CookedSceneManifest::load_from_dir(&cooked_dir)
+            .ok_or("the bundle staged a cooked scene manifest")?;
+        let payload = cooked
+            .get_by_scene_path("scene_alpha.unity")
+            .ok_or("the cooked manifest holds the startup scene")?
+            .payload_path
+            .clone();
+        fs::remove_file(cooked_dir.join(&payload))?;
+        let licensing = licensing_record("com.unitas.packaged");
+        let host_dir = fake_managed_host_dir(&output_dir)?;
+        let result = package_web_app(
+            &staged.manifest,
+            &output_dir,
+            &output_dir.join("web-layout"),
+            &host_dir,
+            &licensing,
+            None,
+        );
+        let message = match result {
+            Err(error) => error.to_string(),
+            Ok(packaged) => {
+                unreachable!("packaging must fail without the payload: {packaged:?}")
+            }
+        };
+        assert!(
+            message.contains("scene_alpha.unity"),
+            "the failure must name the startup scene: {message}"
+        );
+        assert!(
+            message.contains(&payload),
+            "the failure must name the missing payload: {message}"
+        );
+        assert!(
+            message.contains("missing from disk"),
+            "the failure must name the missing artifact: {message}"
         );
         let _ = fs::remove_dir_all(&output_dir);
         Ok(())

@@ -77,10 +77,10 @@ namespace Unitas.PlayerHost.Web
             }
 
             _runtimeHandle = runtime;
-            // Claim the browser audio output early: the first frames already
-            // push mixed audio, and a later user gesture still resumes a
-            // suspended context through the existing worklet path.
-            _ = RuntimeInterop.UnitasWebAttachAudio();
+            // The merged wasm module links no-op stubs for the audio output's
+            // web-sys imports, so constructing it would abort the module; the
+            // per-frame audio push reports the missing output and leaves the
+            // clock with the runtime's own mix until real imports ship.
             IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(runtime, (ulong)sceneBytes.Length);
             if (buffer == IntPtr.Zero)
             {
@@ -104,7 +104,17 @@ namespace Unitas.PlayerHost.Web
             double inputStateAfter;
             bool framed = InputProbe.Observe(
                 () => RuntimeInterop.unitas_runtime_input_key_event(runtime, InputKey, 1U),
-                () => Tick(0.0) >= 0,
+                () =>
+                {
+                    // The runtime's first tick initializes pending scripts and
+                    // does not run the player loop, so the queued event only
+                    // synchronizes into the input state on the next tick.
+                    if (Tick(0.0) < 0)
+                    {
+                        return false;
+                    }
+                    return Tick(0.0) >= 0;
+                },
                 () => RuntimeInterop.unitas_runtime_input_key_state(runtime, InputKey),
                 out inputStateBefore,
                 out inputStateAfter);
