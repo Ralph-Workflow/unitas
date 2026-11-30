@@ -1611,9 +1611,15 @@ mod tests {
         let handle = unitas_runtime_new();
         assert_ne!(handle, 0);
         assert_ne!(unitas_runtime_audio_get_device_sample_rate(handle), 0);
-        assert_eq!(unitas_runtime_audio_set_device_sample_rate(handle, 48000), 0);
+        assert_eq!(
+            unitas_runtime_audio_set_device_sample_rate(handle, 48000),
+            0
+        );
         assert_eq!(unitas_runtime_audio_get_device_sample_rate(handle), 48000);
-        assert_eq!(unitas_runtime_audio_set_device_sample_rate(handle, 44100), 0);
+        assert_eq!(
+            unitas_runtime_audio_set_device_sample_rate(handle, 44100),
+            0
+        );
         assert_eq!(unitas_runtime_audio_get_device_sample_rate(handle), 44100);
         assert_eq!(unitas_runtime_destroy(handle), 0);
     }

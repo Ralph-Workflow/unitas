@@ -798,9 +798,15 @@ mod rich_text_capture_surface_parity {
         let yellow = |rgb: [u8; 3]| rgb[0] > 200 && rgb[1] > 150 && rgb[2] < 120;
         let any_ink = |rgb: [u8; 3]| green(rgb) || yellow(rgb);
         let surface_all = ink_bounds(SIZE.0, SIZE.1, &surface_pixels, any_ink);
-        let capture_all = ink_bounds(frame.image.width, frame.image.height, capture_pixels, any_ink);
+        let capture_all = ink_bounds(
+            frame.image.width,
+            frame.image.height,
+            capture_pixels,
+            any_ink,
+        );
         let surface_green = ink_bounds(SIZE.0, SIZE.1, &surface_pixels, green);
-        let capture_green = ink_bounds(frame.image.width, frame.image.height, capture_pixels, green);
+        let capture_green =
+            ink_bounds(frame.image.width, frame.image.height, capture_pixels, green);
         assert!(
             surface_all.is_some() && capture_all.is_some(),
             "bold+color rich text must leave ink on both paths; surface={surface_all:?} capture={capture_all:?}"

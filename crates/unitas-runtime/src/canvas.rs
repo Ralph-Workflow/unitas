@@ -2323,10 +2323,8 @@ impl CanvasState {
             if scale <= 0.0 {
                 continue;
             }
-            return self.compute_preferred_sizes(
-                texts,
-                [screen_size[0] / scale, screen_size[1] / scale],
-            );
+            return self
+                .compute_preferred_sizes(texts, [screen_size[0] / scale, screen_size[1] / scale]);
         }
         self.compute_preferred_sizes(texts, screen_size)
     }

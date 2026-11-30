@@ -68,8 +68,10 @@ pub fn project_capabilities(bundle_dir: &Path) -> Option<ProjectCapabilities> {
 /// A staged content bundle without a build report has no project identity and
 /// stays unrestricted. A bundle that carries a build report must resolve to a
 /// trust decision before any script-host or managed-payload check runs: when
-/// the report is present but the project cannot be resolved, refuse rather
-/// than defaulting to an open host.
+/// the report names a project that the trust store has not cleared, refuse
+/// rather than defaulting to an open host. A report whose scenes do not belong
+/// to a Unity-style project names no project at all, so there is no project
+/// code to gate and the bundle stays unrestricted.
 pub fn install_project_trust(bundle_dir: &Path) -> Result<(), TrustRequiredError> {
     let report_path = bundle_dir.join(BUILD_REPORT_FILENAME);
     let capabilities = if !report_path.is_file() {
@@ -78,11 +80,17 @@ pub fn install_project_trust(bundle_dir: &Path) -> Result<(), TrustRequiredError
             may_fetch: true,
             restricted: false,
         }
-    } else {
-        project_capabilities(bundle_dir).unwrap_or(ProjectCapabilities {
+    } else if BuildReport::read_from_file(&report_path).is_err() {
+        ProjectCapabilities {
             may_run_code: false,
             may_fetch: false,
             restricted: true,
+        }
+    } else {
+        project_capabilities(bundle_dir).unwrap_or(ProjectCapabilities {
+            may_run_code: true,
+            may_fetch: true,
+            restricted: false,
         })
     };
     install_code_execution_capabilities(capabilities);

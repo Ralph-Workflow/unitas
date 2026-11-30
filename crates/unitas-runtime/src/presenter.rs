@@ -2558,6 +2558,8 @@ mod alloc_probe {
         }
     }
 
+    // SAFETY: CountingAlloc only forwards to the system allocator and never
+    // frees a pointer it did not allocate through that same System path.
     unsafe impl GlobalAlloc for CountingAlloc {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             if Self::armed() {
@@ -2630,7 +2632,9 @@ mod alloc_probe {
         let entity = EntityId::new(7);
         runtime.audio_mut().ensure_source(entity);
         runtime.audio_mut().set_source_clip(entity, Some(clip_id));
-        runtime.audio_mut().set_source_group(entity, AudioMixerGroup::Sfx);
+        runtime
+            .audio_mut()
+            .set_source_group(entity, AudioMixerGroup::Sfx);
         runtime.audio_mut().play(entity, false);
         runtime.audio_mut().set_audio_deferred(false);
         Ok(runtime)
@@ -2657,7 +2661,7 @@ mod alloc_probe {
         assert_eq!(buffer.len(), sample_count);
         let mut per = Vec::new();
         for _ in 0..8 {
-            let (_, events) = measure(|| {
+            let ((), events) = measure(|| {
                 mix_desktop_frame_into_reused_buffer(&mut buffer, sample_count, &mut runtime);
             });
             per.push(events);
@@ -2680,7 +2684,7 @@ mod alloc_probe {
             buffer.iter().any(|sample| *sample != 0.0),
             "the produced frame must carry audio"
         );
-        let (_, events) = measure(|| {
+        let ((), events) = measure(|| {
             for _ in 0..8 {
                 mix_web_frame_into_reused_buffer(&mut buffer, sample_count, &mut runtime);
             }

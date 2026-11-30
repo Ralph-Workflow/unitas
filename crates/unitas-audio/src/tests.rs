@@ -688,6 +688,40 @@ fn scheduled_playback_starts_at_the_scheduled_mixer_sample() {
 }
 
 #[test]
+fn scheduled_playback_promotes_when_the_block_reaches_the_scheduled_sample() {
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 8,
+        samples: vec![1.0; 8],
+        duration: 1.0,
+    });
+    let entity = EntityId::new(56);
+    world.ensure_source(entity);
+    world.set_source_clip(entity, Some(clip_id));
+
+    // One second ahead at the transport rate: the bridge maps dspTime=1.0
+    // to sample 8 here. A block that ends exactly on the scheduled sample
+    // must promote the voice, matching the bridge boundary contract.
+    world.play_scheduled(entity, false, 8);
+    assert_eq!(world.source_state(entity), AudioSourceState::Scheduled);
+    let first = world.mix(7);
+    assert_eq!(world.source_state(entity), AudioSourceState::Scheduled);
+    assert!(first[6 * 2] == 0.0, "stays silent through sample 6");
+    let _second = world.mix(1);
+    assert_eq!(
+        world.source_state(entity),
+        AudioSourceState::Playing,
+        "promotion happens in the block that reaches sample 8"
+    );
+    let third = world.mix(1);
+    assert_eq!(
+        third[0], 1.0,
+        "sample 8 renders as the next block's first frame"
+    );
+}
+
+#[test]
 fn sources_scheduled_at_adjacent_samples_render_without_gap_or_overlap() {
     let mut world = AudioWorld::new();
     let clip_id = world.register_clip(AudioClip {

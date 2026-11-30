@@ -891,17 +891,10 @@ mod tests {
         atlas: &mut GlyphAtlas,
         item: &TextOverlayItem,
     ) -> Vec<TexturedQuad> {
-        Renderer::build_text_batches(
-            fonts,
-            cache,
-            atlas,
-            SIZE,
-            1.0,
-            std::slice::from_ref(item),
-        )
-        .into_iter()
-        .flat_map(|(_, quads)| quads)
-        .collect()
+        Renderer::build_text_batches(fonts, cache, atlas, SIZE, 1.0, std::slice::from_ref(item))
+            .into_iter()
+            .flat_map(|(_, quads)| quads)
+            .collect()
     }
 
     fn extents(quads: &[TexturedQuad]) -> (f32, f32, f32, f32) {
@@ -925,12 +918,7 @@ mod tests {
         let mut atlas = GlyphAtlas::new(256, 256);
         let item = rich_item(true);
         let rich = surface_path_quads(&mut fonts, &mut cache, &mut atlas, &item);
-        let plain = surface_path_quads(
-            &mut fonts,
-            &mut cache,
-            &mut atlas,
-            &rich_item(false),
-        );
+        let plain = surface_path_quads(&mut fonts, &mut cache, &mut atlas, &rich_item(false));
         assert!(!rich.is_empty() && !plain.is_empty());
         assert!(
             rich.iter().any(|quad| quad.color == GREEN),

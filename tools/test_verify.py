@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 import wave
-from itertools import product
+from itertools import combinations, product
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest import mock
@@ -30,10 +30,7 @@ from tools import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-SERIALIZED_EARLIEST_END_INDEX = 2
-BARRIER_DEADLINE_SECONDS = 15.0
-SERIALIZED_BARRIER_DEADLINE_SECONDS = 2.0
-BARRIER_FAILURE_EXIT_CODE = 3
+HOLD_SECONDS = 2.0
 MEASURED_VALUE = 1.0
 _SCORE_FROM_ASSERTION = 7
 MEASURED_CEILING = 8.4
@@ -66,6 +63,13 @@ def test_secret_scan_excludes_library_build_output_but_not_sources() -> None:
     )
 
 
+def test_cargo_test_uses_dedicated_target_dir() -> None:
+    assert verify.CARGO_TEST_TARGET_DIR == verify.REPO_ROOT / "target" / "cargo-test"
+    makefile = (verify.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    assert "cargo-test-compile" in makefile
+    assert "verify.py cargo-test-compile" in makefile
+
+
 def test_cargo_test_orders_heaviest_packages_first(tmp_path: Path) -> None:
     pkg_fast = tmp_path / "crates" / "unitas-core"
     pkg_heavy_build = tmp_path / "crates" / "unitas-build"
@@ -85,40 +89,43 @@ def test_cargo_test_orders_heaviest_packages_first(tmp_path: Path) -> None:
     ]
 
 
-def write_start_barrier_fake(
-    script: Path,
-    order: Path,
-    count: int,
-    deadline_seconds: float,
-) -> None:
+def write_holding_fake(script: Path, order: Path, hold_seconds: float) -> None:
     script.write_text(
         f"#!{sys.executable}\n"
         "import os\n"
-        "import sys\n"
         "import time\n"
         f"order = {str(order)!r}\n"
-        f"count = {count}\n"
-        f"deadline = time.monotonic() + {deadline_seconds!r}\n"
+        f"hold = {hold_seconds!r}\n"
         "handle = os.open(order, os.O_WRONLY | os.O_APPEND | os.O_CREAT)\n"
         "os.write(handle, b'S')\n"
-        "os.fsync(handle)\n"
         "os.close(handle)\n"
-        "while True:\n"
-        "    with open(order, 'rb') as reader:\n"
-        "        started = reader.read().count(b'S')\n"
-        "    if started >= count:\n"
-        "        break\n"
-        "    if time.monotonic() >= deadline:\n"
-        "        sys.stderr.write(f'start barrier missed: {started}/{count} started\\n')\n"
-        f"        raise SystemExit({BARRIER_FAILURE_EXIT_CODE})\n"
-        "    time.sleep(0.05)\n"
+        "time.sleep(hold)\n"
         "handle = os.open(order, os.O_WRONLY | os.O_APPEND)\n"
         "os.write(handle, b'E')\n"
-        "os.fsync(handle)\n"
         "os.close(handle)\n",
         encoding="utf-8",
     )
     script.chmod(0o755)
+
+
+def record_in_flight_spans(
+    run: Callable[[], list[tuple[str, int, float, str]]],
+) -> tuple[list[tuple[str, int, float, str]], list[tuple[float, float]]]:
+    original = verify.run_one_test_binary
+    spans: list[tuple[float, float]] = []
+
+    def recording(
+        item: tuple[str, str, str, threading.Semaphore],
+        suite_deadline: float | None = None,
+    ) -> tuple[str, int, float, str]:
+        started = time.monotonic()
+        result = original(item, suite_deadline)
+        spans.append((started, time.monotonic()))
+        return result
+
+    with mock.patch.object(verify, "run_one_test_binary", recording):
+        results = run()
+    return results, spans
 
 
 def test_rust_test_binaries_of_one_package_are_not_serialized(tmp_path: Path) -> None:
@@ -132,17 +139,18 @@ def test_rust_test_binaries_of_one_package_are_not_serialized(tmp_path: Path) ->
         verify.RUST_TEST_HEAVIEST_PACKAGE_BINARIES,
     )
     script = tmp_path / "fake_test.py"
-    write_start_barrier_fake(script, order, count, BARRIER_DEADLINE_SECONDS)
+    write_holding_fake(script, order, HOLD_SECONDS)
     binaries = [(f"fake{index}", str(script), str(package)) for index in range(count)]
-    results = verify.run_test_binaries(binaries)
+    results, spans = record_in_flight_spans(lambda: verify.run_test_binaries(binaries))
     codes = [code for _name, code, _elapsed, _output in results]
     assert codes == [0] * count, f"exit codes {codes}: " + " | ".join(
         output.strip() for _name, _code, _elapsed, output in results
     )
+    assert len(spans) == count
+    assert max(start for start, _end in spans) < min(end for _start, end in spans)
     observed = order.read_text(encoding="utf-8")
     assert observed.count("S") == count
     assert observed.count("E") == count
-    assert observed.index("E") >= SERIALIZED_EARLIEST_END_INDEX
 
 
 def test_rust_test_binaries_of_one_package_fail_when_the_harness_serializes(
@@ -154,19 +162,20 @@ def test_rust_test_binaries_of_one_package_fail_when_the_harness_serializes(
     order.touch()
     count = 2
     script = tmp_path / "fake_test.py"
-    write_start_barrier_fake(script, order, count, SERIALIZED_BARRIER_DEADLINE_SECONDS)
+    write_holding_fake(script, order, HOLD_SECONDS)
     slot = threading.Semaphore(1)
     with mock.patch.object(verify, "RUST_TEST_BINARY_TIMEOUT_SECONDS", 600):
-        results = [
-            verify.run_one_test_binary((f"fake{index}", str(script), str(package), slot))
-            for index in range(count)
-        ]
+        results, spans = record_in_flight_spans(
+            lambda: [
+                verify.run_one_test_binary((f"fake{index}", str(script), str(package), slot))
+                for index in range(count)
+            ]
+        )
     codes = [code for _name, code, _elapsed, _output in results]
-    outputs = [output for _name, _code, _elapsed, output in results]
-    assert codes != [0] * count, "a serialized harness must fail the concurrency test"
-    assert codes[0] == BARRIER_FAILURE_EXIT_CODE
-    assert all(code != verify.RUST_TEST_BINARY_TIMEOUT_EXIT_CODE for code in codes)
-    assert "start barrier missed" in outputs[0]
+    assert codes == [0] * count, f"exit codes {codes}"
+    assert all(
+        first[1] <= second[0] or second[1] <= first[0] for first, second in combinations(spans, 2)
+    )
 
 
 def test_hung_rust_test_binary_is_terminated_and_fails_the_gate(tmp_path: Path) -> None:

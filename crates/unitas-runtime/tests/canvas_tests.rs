@@ -1168,8 +1168,7 @@ fn rich_text_preferred_size_uses_the_stretched_anchor_width() {
 
     let canvas_id = EntityId::new(21);
     let text_id = EntityId::new(22);
-    let markup =
-        "Wrap <b>MMMMMMMMMMMMMMMM wide bold measure probe</b> across the stretched anchor";
+    let markup = "Wrap <b>MMMMMMMMMMMMMMMM wide bold measure probe</b> across the stretched anchor";
     let font_size = 20.0;
     let color = [1.0, 1.0, 1.0, 1.0];
     let layout = TextLayoutConfig {

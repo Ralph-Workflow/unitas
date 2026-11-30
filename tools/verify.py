@@ -437,6 +437,7 @@ SUITE_BUDGET_RE = re.compile(r"(?m)^SUITE_BUDGET_SECONDS\s*:?=\s*(\d+)")
 RUST_TEST_GATE_RUNNER = "verify.py cargo-test"
 MONOLITHIC_RUST_TEST_PATTERN = re.compile(r"cargo test --workspace")
 CARGO_TEST_TARGETS = ("--workspace", "--lib", "--tests", "--bins")
+CARGO_TEST_TARGET_DIR = REPO_ROOT / "target" / "cargo-test"
 RUST_TEST_CONCURRENCY = max(8, (os.cpu_count() or 4) // 2)
 RUST_TEST_PACKAGE_CONCURRENCY = 8
 RUST_TEST_BINARY_TIMEOUT_SECONDS = 60
@@ -2507,7 +2508,16 @@ GATES: dict[str, Callable[[], list[str]]] = {
 
 
 def cargo_test_binaries() -> tuple[int, list[tuple[str, str, str]]]:
-    command = ["cargo", "test", *CARGO_TEST_TARGETS, "--no-run", "--message-format=json"]
+    CARGO_TEST_TARGET_DIR.mkdir(parents=True, exist_ok=True)
+    command = [
+        "cargo",
+        "test",
+        *CARGO_TEST_TARGETS,
+        "--no-run",
+        "--message-format=json",
+        "--target-dir",
+        str(CARGO_TEST_TARGET_DIR),
+    ]
     completed = subprocess.run(
         command, cwd=REPO_ROOT, check=False, stdout=subprocess.PIPE, text=True
     )
@@ -2638,6 +2648,27 @@ def run_test_binaries(
     return [result for result in results if result is not None]
 
 
+def run_cargo_test_compile() -> int:
+    started = time.monotonic()
+    code, binaries = cargo_test_binaries()
+    compiled = time.monotonic() - started
+    if code != 0:
+        sys.stderr.write(
+            f"cargo test --no-run failed with exit {code}; the Rust test gate cannot run\n"
+        )
+        return code
+    if not binaries:
+        sys.stderr.write(
+            "cargo test --no-run compiled no test binary; the Rust test gate cannot run\n"
+        )
+        return 1
+    sys.stdout.write(
+        f"rust test compile: {len(binaries)} binaries ready in {compiled:.2f}s "
+        f"(target-dir {CARGO_TEST_TARGET_DIR})\n"
+    )
+    return 0
+
+
 def run_cargo_test() -> int:
     started = time.monotonic()
     code, binaries = cargo_test_binaries()
@@ -2690,6 +2721,7 @@ GATE_SUBCOMMANDS: dict[str, Callable[[Sequence[str]], int]] = {
 }
 RUN_SUBCOMMANDS: dict[str, Callable[[], int]] = {
     "cargo-test": run_cargo_test,
+    "cargo-test-compile": run_cargo_test_compile,
     "dotnet-format": run_dotnet_format,
     "pytest": run_pytest,
 }
