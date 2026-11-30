@@ -632,3 +632,40 @@ pub extern "C" fn unitas_runtime_character_controller_config(handle: u64, entity
     .unwrap_or_else(|code| code)
 }
 }
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_sync_transforms_3d(handle: u64) -> i32 {
+    with_runtime_state(handle, |state| {
+        state.runtime.physics_mut().world_3d_mut().sync_transforms();
+        state.clear_error();
+        0
+    })
+    .unwrap_or_else(|code| code)
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_physics_set_auto_sync_transforms(handle: u64, enabled: u32) -> i32 {
+    with_runtime_state(handle, |state| {
+        state
+            .runtime
+            .physics_mut()
+            .world_3d_mut()
+            .set_auto_sync_transforms(enabled != 0);
+        state.clear_error();
+        0
+    })
+    .unwrap_or_else(|code| code)
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_physics_get_auto_sync_transforms(handle: u64) -> i32 {
+    with_runtime_state(handle, |state| {
+        let enabled = state.runtime.physics.world_3d().auto_sync_transforms();
+        state.clear_error();
+        i32::from(enabled)
+    })
+    .unwrap_or_else(|code| code)
+}
+}

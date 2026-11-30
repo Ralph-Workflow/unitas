@@ -125,6 +125,21 @@ namespace UnityEngine
             contact = default;
             return false;
         }
+
+        void SyncTransforms2D()
+        {
+        }
+
+        bool TrySetAutoSyncTransforms2D(bool enabled)
+        {
+            return false;
+        }
+
+        bool TryGetAutoSyncTransforms2D(out bool enabled)
+        {
+            enabled = true;
+            return false;
+        }
     }
 
     public static partial class Physics2D
@@ -135,6 +150,7 @@ namespace UnityEngine
         private static int s_velocityIterations = 8;
         private static int s_positionIterations = 3;
         private static bool s_queriesHitTriggers = true;
+        private static bool s_autoSyncTransforms = true;
 
         public static IPhysics2DProvider? Provider { get; set; }
 
@@ -175,6 +191,42 @@ namespace UnityEngine
             {
                 s_queriesHitTriggers = value;
                 PushSettingsToProvider();
+            }
+        }
+
+        /// <summary>Applies pending transform changes to the 2D physics world on request.</summary>
+        public static void SyncTransforms()
+        {
+            IPhysics2DProvider? provider = Provider;
+            if (provider != null)
+            {
+                provider.SyncTransforms2D();
+            }
+        }
+
+        /// <summary>
+        /// Reports whether transform changes reach the 2D physics world before each query.
+        /// With it off, pending changes are applied by <see cref="SyncTransforms"/> or the next simulation step.
+        /// </summary>
+        public static bool autoSyncTransforms
+        {
+            get
+            {
+                IPhysics2DProvider? provider = Provider;
+                if (provider != null && provider.TryGetAutoSyncTransforms2D(out bool enabled))
+                {
+                    s_autoSyncTransforms = enabled;
+                }
+                return s_autoSyncTransforms;
+            }
+            set
+            {
+                s_autoSyncTransforms = value;
+                IPhysics2DProvider? provider = Provider;
+                if (provider != null)
+                {
+                    provider.TrySetAutoSyncTransforms2D(value);
+                }
             }
         }
 

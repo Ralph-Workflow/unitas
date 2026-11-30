@@ -166,7 +166,11 @@ impl Runtime {
             ));
             return;
         };
-        let CookedController::Baked { uanc, sprite_assets } = &animator.controller else {
+        let CookedController::Baked {
+            uanc,
+            sprite_assets,
+        } = &animator.controller
+        else {
             if let CookedController::Failed { diagnostic } = &animator.controller {
                 diagnostics.push((entity, diagnostic.clone()));
             }

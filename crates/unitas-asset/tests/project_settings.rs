@@ -9,11 +9,12 @@ use unitas_asset::project_settings::{
     parse_package_manager_settings, parse_physics2d_settings, parse_physics2d_settings_stream,
     parse_physics_manager, parse_physics_manager_stream, parse_preset_manager,
     parse_quality_settings, parse_quality_settings_stream, parse_tag_manager,
-    parse_version_control_settings, AudioManagerSettings, BuildSceneEntry, ColorSpaceSetting,
+    parse_version_control_settings, physics_setting_diagnostics, physics_setting_keys_2d,
+    physics_setting_keys_3d, AudioManagerSettings, BuildSceneEntry, ColorSpaceSetting,
     EditorBuildSettings, EditorSettings, GraphicsSettings, MonoManagerSettings, NavMeshAreaEntry,
     NavMeshAreaSettings, PackageManagerSettings, Physics2DProjectSettings, PhysicsProjectSettings,
-    PhysicsSolverType, PlayerSettings, PresetManagerSettings, QualityLevel, QualitySettings,
-    SettingBoundary, SettingValueSource, SortingLayerEntry, TagManagerSettings,
+    PhysicsSettingGap, PhysicsSolverType, PlayerSettings, PresetManagerSettings, QualityLevel,
+    QualitySettings, SettingBoundary, SettingValueSource, SortingLayerEntry, TagManagerSettings,
     VersionControlSettings,
 };
 use unitas_asset::scene::{
@@ -1836,6 +1837,11 @@ fn physics_manager_parses_every_setting_and_preserves_an_unknown_key() -> TestRe
             .and_then(Node::as_str),
         Some("preserved_physics")
     );
+    assert_eq!(
+        settings.unknown_keys,
+        vec!["m_UnknownPhysicsSetting".to_string()]
+    );
+    assert!(settings.gaps.is_empty());
     assert_eq!(parse_physics_manager(&path)?, Some(settings));
 
     fs::remove_dir_all(&root)?;
@@ -1947,5 +1953,311 @@ fn physics2d_settings_parses_yaml_hex_and_sequence_matrices_and_falls_back_to_un
     assert_eq!(seq_parsed.layer_collision_matrix[2], 0xFFFF_FFFF);
 
     fs::remove_dir_all(&root)?;
+    Ok(())
+}
+
+#[test]
+fn physics_manager_reports_a_gap_for_a_unity_setting_unitas_cannot_honour() -> TestResult {
+    let root = temp_settings_dir("physics_manager_gap")?;
+    let path = root.join("DynamicsManager.asset");
+    let raw = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!55 &1\nPhysicsManager:\n  m_ObjectHideFlags: 0\n  serializedVersion: 19\n  m_Gravity: {x: 0, y: -9.81, z: 0}\n  m_ContactPairsMode: 0\n  m_BroadphaseType: 0\n  m_WorldBounds:\n    m_Center: {x: 0, y: 0, z: 0}\n    m_Extent: {x: 250, y: 250, z: 250}\n";
+    fs::write(&path, raw)?;
+
+    let settings = parse_physics_manager(&path)?.ok_or("expected Some(physics settings)")?;
+    let gap = settings
+        .gaps
+        .iter()
+        .find(|gap| gap.key == "m_ContactPairsMode")
+        .ok_or("expected a gap for m_ContactPairsMode")?;
+    assert!(!gap.reason.is_empty());
+    assert!(settings
+        .gaps
+        .iter()
+        .any(|gap| gap.key == "m_BroadphaseType"));
+    assert!(settings.gaps.iter().any(|gap| gap.key == "m_WorldBounds"));
+    assert!(settings.unknown_keys.is_empty());
+
+    fs::remove_dir_all(&root)?;
+    Ok(())
+}
+
+#[test]
+fn physics_manager_reports_an_unknown_key_and_keeps_the_document_byte_exact() -> TestResult {
+    let root = temp_settings_dir("physics_manager_unknown")?;
+    let path = root.join("DynamicsManager.asset");
+    let raw = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!55 &1\nPhysicsManager:\n  m_ObjectHideFlags: 0\n  serializedVersion: 19\n  m_Gravity: {x: 0, y: -9.81, z: 0}\n  m_NotAUnityPhysicsKey: 1\n";
+    fs::write(&path, raw)?;
+
+    let settings = parse_physics_manager(&path)?.ok_or("expected Some(physics settings)")?;
+    assert_eq!(
+        settings.unknown_keys,
+        vec!["m_NotAUnityPhysicsKey".to_string()]
+    );
+    assert!(settings.gaps.is_empty());
+
+    let parsed = unity_yaml::parse(raw)?;
+    assert_eq!(scene_save::emit_stream(&parsed), raw);
+    scene_save::save_stream(&path, &parsed)?;
+    assert_eq!(fs::read_to_string(&path)?, raw);
+
+    fs::remove_dir_all(&root)?;
+    Ok(())
+}
+
+#[test]
+fn physics_manager_reads_both_solver_iteration_count_spellings_alike() -> TestResult {
+    let current = unity_yaml::parse(
+        "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!55 &1\nPhysicsManager:\n  m_DefaultSolverIterations: 12\n",
+    )?;
+    let older = unity_yaml::parse(
+        "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!55 &1\nPhysicsManager:\n  m_SolverIterationCount: 12\n",
+    )?;
+    let current_settings = parse_physics_manager_stream(&current)?;
+    let older_settings = parse_physics_manager_stream(&older)?;
+    assert_eq!(current_settings.default_solver_iterations, 12);
+    assert_eq!(
+        older_settings.default_solver_iterations,
+        current_settings.default_solver_iterations
+    );
+    Ok(())
+}
+
+#[test]
+fn physics_manager_reads_the_switches_and_the_default_material() -> TestResult {
+    let raw = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!55 &1\nPhysicsManager:\n  m_ObjectHideFlags: 0\n  serializedVersion: 19\n  m_Gravity: {x: 0, y: -9.81, z: 0}\n  m_AutoSyncTransforms: 0\n  m_QueriesHitTriggers: 1\n  m_DefaultMaxAngluarSpeed: 12.5\n  m_AutoSimulation: 0\n  m_DefaultMaterial: {fileID: 2100000, guid: 0123456789abcdef0123456789abcdef, type: 2}\n";
+    let stream = unity_yaml::parse(raw)?;
+    let settings = parse_physics_manager_stream(&stream)?;
+    assert!(!settings.auto_sync_transforms);
+    assert!(settings.queries_hit_triggers);
+    assert_eq!(settings.default_max_angular_speed, 12.5);
+    assert!(!settings.auto_simulation);
+    let material = settings
+        .default_material
+        .as_ref()
+        .ok_or("expected a default material reference")?;
+    assert_eq!(material.guid, "0123456789abcdef0123456789abcdef");
+    assert_eq!(material.file_id, 2100000);
+    Ok(())
+}
+
+#[test]
+fn physics_manager_reads_the_correctly_spelled_max_angular_speed() -> TestResult {
+    let stream = unity_yaml::parse(
+        "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!55 &1\nPhysicsManager:\n  m_DefaultMaxAngularSpeed: 9\n",
+    )?;
+    let settings = parse_physics_manager_stream(&stream)?;
+    assert_eq!(settings.default_max_angular_speed, 9.0);
+    Ok(())
+}
+
+#[test]
+fn physics_manager_without_a_default_material_has_none() -> TestResult {
+    let stream = unity_yaml::parse(
+        "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!55 &1\nPhysicsManager:\n  m_DefaultMaterial: {fileID: 0}\n",
+    )?;
+    let settings = parse_physics_manager_stream(&stream)?;
+    assert!(settings.default_material.is_none());
+    Ok(())
+}
+
+#[test]
+fn physics2d_settings_report_the_material_a_gap_and_an_unknown_key() -> TestResult {
+    let raw = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!19 &1\nPhysics2DSettings:\n  m_ObjectHideFlags: 0\n  serializedVersion: 8\n  m_Gravity: {x: 0, y: -9.81}\n  m_DefaultMaterial: {fileID: 2100000, guid: abcdef0123456789abcdef0123456789, type: 2}\n  m_BaumgarteScale: 0.2\n  m_NotAUnity2DKey: 1\n";
+    let stream = unity_yaml::parse(raw)?;
+    let settings = parse_physics2d_settings_stream(&stream)?;
+    let material = settings
+        .default_material
+        .as_ref()
+        .ok_or("expected a default material reference")?;
+    assert_eq!(material.guid, "abcdef0123456789abcdef0123456789");
+    assert_eq!(material.file_id, 2100000);
+    let gap = settings
+        .gaps
+        .iter()
+        .find(|gap| gap.key == "m_BaumgarteScale")
+        .ok_or("expected a gap for m_BaumgarteScale")?;
+    assert!(!gap.reason.is_empty());
+    assert_eq!(settings.unknown_keys, vec!["m_NotAUnity2DKey".to_string()]);
+    Ok(())
+}
+
+#[test]
+fn physics_setting_diagnostics_name_every_gap_and_unknown_key() -> TestResult {
+    let gaps = vec![PhysicsSettingGap {
+        key: "m_ContactPairsMode".to_string(),
+        reason: "Rapier's contact-pair mode is always the default pair mode.".to_string(),
+    }];
+    let unknown_keys = vec!["m_NotAUnityPhysicsKey".to_string()];
+    let diagnostics = physics_setting_diagnostics(
+        "ProjectSettings/DynamicsManager.asset",
+        &gaps,
+        &unknown_keys,
+    );
+    assert_eq!(diagnostics.len(), 2);
+    assert_eq!(
+        diagnostics[0].asset,
+        "ProjectSettings/DynamicsManager.asset"
+    );
+    assert_eq!(diagnostics[0].issue, "m_ContactPairsMode");
+    assert!(diagnostics[0].consequence.contains("Rapier"));
+    assert!(diagnostics[0].partially_usable);
+    assert_eq!(
+        diagnostics[1].asset,
+        "ProjectSettings/DynamicsManager.asset"
+    );
+    assert_eq!(diagnostics[1].issue, "m_NotAUnityPhysicsKey");
+    assert!(!diagnostics[1].partially_usable);
+    Ok(())
+}
+
+#[test]
+fn the_physics_key_registry_covers_the_unity_2022_key_set() {
+    let three_d = physics_setting_keys_3d();
+    for name in [
+        "m_DefaultMaterial",
+        "m_QueriesHitTriggers",
+        "m_QueriesHitBackfaces",
+        "m_DefaultMaxAngluarSpeed",
+        "m_AutoSimulation",
+        "m_AutoSyncTransforms",
+        "m_ReuseCollisionCallbacks",
+        "m_ContactPairsMode",
+        "m_BroadphaseType",
+        "m_WorldBounds",
+        "m_WorldSubdivisions",
+        "m_FrictionType",
+        "m_EnableAdaptiveForce",
+        "m_EnableUnifiedHeightmaps",
+        "m_ContactsGeneration",
+        "m_ClothInterCollisionDistance",
+        "m_ClothInterCollisionStiffness",
+        "m_ClothInterCollisionSettingsToggle",
+        "m_DefaultSolverIterations",
+        "m_SolverIterationCount",
+        "m_DefaultSolverVelocityIterations",
+        "m_BounceThreshold",
+        "m_ContactOffset",
+        "m_SleepThreshold",
+        "m_DefaultAngularSpeed",
+        "m_EnhancedDeterminism",
+        "m_LayerCollisionMatrix",
+        "m_Gravity",
+        "m_SolverType",
+        "m_SimulationMode",
+    ] {
+        assert!(
+            three_d.iter().any(|entry| entry.names.contains(&name)),
+            "missing 3D key {name}"
+        );
+    }
+
+    let two_d = physics_setting_keys_2d();
+    for name in [
+        "m_DefaultMaterial",
+        "m_VelocityThreshold",
+        "m_MaxLinearCorrection",
+        "m_MaxAngularCorrection",
+        "m_MaxTranslationSpeed",
+        "m_MaxRotationSpeed",
+        "m_MinPenetrationForPenalty",
+        "m_BaumgarteScale",
+        "m_BaumgarteTimeOfImpactScale",
+        "m_TimeToSleep",
+        "m_LinearSleepTolerance",
+        "m_AngularSleepTolerance",
+        "m_ChangeStopsCallbacks",
+        "m_Gravity",
+        "m_QueriesHitTriggers",
+        "m_AutoSyncTransforms",
+    ] {
+        assert!(
+            two_d.iter().any(|entry| entry.names.contains(&name)),
+            "missing 2D key {name}"
+        );
+    }
+}
+
+#[test]
+fn every_registry_entry_names_its_keys_and_explains_its_gap() {
+    for entry in physics_setting_keys_3d()
+        .iter()
+        .chain(physics_setting_keys_2d().iter())
+    {
+        assert!(!entry.names.is_empty());
+        assert_eq!(entry.honoured, entry.reason.is_none());
+        if let Some(reason) = entry.reason {
+            assert!(!reason.trim().is_empty());
+        }
+    }
+}
+
+#[test]
+fn every_key_unity_writes_in_the_real_fixtures_is_classified() -> TestResult {
+    let fixtures = fixtures_dir().join("unity_physics_settings");
+    let mut checked = 0usize;
+    for entry in fs::read_dir(&fixtures)? {
+        let path = entry?.path();
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_string();
+        if name.starts_with("DynamicsManager") {
+            let settings =
+                parse_physics_manager(&path)?.ok_or("expected Some(physics settings)")?;
+            assert!(
+                settings.unknown_keys.is_empty(),
+                "unclassified keys in {path:?}: {:?}",
+                settings.unknown_keys
+            );
+            checked += 1;
+        } else if name.starts_with("Physics2DSettings") {
+            let settings =
+                parse_physics2d_settings(&path)?.ok_or("expected Some(physics2d settings)")?;
+            assert!(
+                settings.unknown_keys.is_empty(),
+                "unclassified keys in {path:?}: {:?}",
+                settings.unknown_keys
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 0, "expected real Unity physics settings fixtures");
+    Ok(())
+}
+
+#[test]
+fn every_key_unity_writes_in_this_repository_is_classified() -> TestResult {
+    let three_d_paths = [
+        sample_root()
+            .join("ProjectSettings")
+            .join("DynamicsManager.asset"),
+        fixtures_dir()
+            .join("marble_rush_project")
+            .join("ProjectSettings")
+            .join("DynamicsManager.asset"),
+        fixtures_dir()
+            .join("project")
+            .join("ProjectSettings")
+            .join("DynamicsManager.asset"),
+    ];
+    for path in three_d_paths {
+        let settings = parse_physics_manager(&path)?.ok_or("expected Some(physics settings)")?;
+        assert!(
+            settings.unknown_keys.is_empty(),
+            "unclassified keys in {path:?}: {:?}",
+            settings.unknown_keys
+        );
+    }
+
+    let two_d_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../samples/2d-platformer/ProjectSettings/Physics2DSettings.asset");
+    let settings =
+        parse_physics2d_settings(&two_d_path)?.ok_or("expected Some(physics2d settings)")?;
+    assert!(
+        settings.unknown_keys.is_empty(),
+        "unclassified keys in {two_d_path:?}: {:?}",
+        settings.unknown_keys
+    );
     Ok(())
 }

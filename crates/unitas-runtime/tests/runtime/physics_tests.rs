@@ -4,7 +4,14 @@ use std::sync::Mutex;
 
 use unitas_core::{EntityId, normalize_rotation};
 use unitas_physics::{BodyRole, ColliderShape};
-use unitas_runtime::{Callbacks, Runtime};
+use unitas_runtime::{
+    Callbacks, Runtime, unitas_runtime_destroy, unitas_runtime_new,
+    unitas_runtime_physics_get_auto_sync_transforms,
+    unitas_runtime_physics_set_auto_sync_transforms,
+    unitas_runtime_physics2d_get_auto_sync_transforms,
+    unitas_runtime_physics2d_set_auto_sync_transforms, unitas_runtime_sync_transforms_2d,
+    unitas_runtime_sync_transforms_3d,
+};
 
 const PHYSICS_FIXTURE_PATH: &str = "tests/fixtures/scene_physics_collision.unity";
 const TRIGGER_FIXTURE_PATH: &str = "tests/fixtures/scene_physics_trigger.unity";
@@ -1248,4 +1255,169 @@ fn wheel_and_articulation_abi_create_configure_and_report_state() -> Result<(), 
         "the joint started away from rest"
     );
     Ok(())
+}
+
+const AUTO_SYNC_SCENE: &str = r"%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &100
+GameObject:
+  m_Component:
+  - component: {fileID: 101}
+  m_Layer: 0
+  m_Name: Ball
+--- !u!4 &101
+Transform:
+  m_GameObject: {fileID: 100}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+";
+
+const DYNAMICS_MANAGER_AUTO_SYNC_OFF: &str = r"%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!55 &1
+PhysicsManager:
+  m_ObjectHideFlags: 0
+  serializedVersion: 13
+  m_Gravity: {x: 0, y: -9.81, z: 0}
+  m_AutoSyncTransforms: 0
+  m_QueriesHitTriggers: 0
+  m_DefaultMaxAngluarSpeed: 7
+";
+
+const PHYSICS_2D_SETTINGS_AUTO_SYNC_OFF: &str = r"%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!196 &1
+Physics2DSettings:
+  m_ObjectHideFlags: 0
+  serializedVersion: 4
+  m_Gravity: {x: 0, y: -9.81}
+  m_AutoSyncTransforms: 0
+";
+
+const DYNAMICS_MANAGER_WITH_GAP_AND_UNKNOWN_KEY: &str = r"%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!55 &1
+PhysicsManager:
+  m_ObjectHideFlags: 0
+  serializedVersion: 13
+  m_Gravity: {x: 0, y: -9.81, z: 0}
+  m_ContactPairsMode: 0
+  m_NotAUnityKey: 1
+";
+
+fn load_temp_project(
+    name: &str,
+    dynamics_manager: &str,
+    physics_2d_settings: &str,
+    scene_yaml: &str,
+) -> Result<Runtime, Box<dyn Error>> {
+    let temp_dir =
+        std::env::temp_dir().join(format!("unitas_runtime_{name}_{}", std::process::id()));
+    let settings_dir = temp_dir.join("ProjectSettings");
+    std::fs::create_dir_all(&settings_dir)?;
+    std::fs::write(settings_dir.join("DynamicsManager.asset"), dynamics_manager)?;
+    if !physics_2d_settings.is_empty() {
+        std::fs::write(
+            settings_dir.join("Physics2DSettings.asset"),
+            physics_2d_settings,
+        )?;
+    }
+    let scenes_dir = temp_dir.join("Assets").join("Scenes");
+    std::fs::create_dir_all(&scenes_dir)?;
+    let scene_path = scenes_dir.join(format!("{name}.unity"));
+    std::fs::write(&scene_path, scene_yaml)?;
+    let mut runtime = Runtime::new()?;
+    let load_res = runtime.load_scene(&scene_path);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    load_res?;
+    Ok(runtime)
+}
+
+#[test]
+fn project_settings_reach_the_physics_worlds() -> Result<(), Box<dyn Error>> {
+    let mut runtime = load_temp_project(
+        "physics_settings_apply",
+        DYNAMICS_MANAGER_AUTO_SYNC_OFF,
+        PHYSICS_2D_SETTINGS_AUTO_SYNC_OFF,
+        AUTO_SYNC_SCENE,
+    )?;
+    let physics = runtime.physics_mut();
+    assert!(
+        !physics.world_3d().auto_sync_transforms(),
+        "m_AutoSyncTransforms: 0 must turn the 3D auto-sync off"
+    );
+    assert!(
+        !physics.world_3d().queries_hit_triggers(),
+        "m_QueriesHitTriggers: 0 must turn the 3D trigger queries off"
+    );
+    assert_eq!(
+        physics.world_3d().default_max_angular_speed(),
+        7.0,
+        "m_DefaultMaxAngluarSpeed must reach the 3D world"
+    );
+    assert!(
+        !physics.world_2d().auto_sync_transforms(),
+        "m_AutoSyncTransforms: 0 must turn the 2D auto-sync off"
+    );
+    Ok(())
+}
+
+#[test]
+fn physics_setting_diagnostics_reach_the_runtime() -> Result<(), Box<dyn Error>> {
+    let runtime = load_temp_project(
+        "physics_settings_report",
+        DYNAMICS_MANAGER_WITH_GAP_AND_UNKNOWN_KEY,
+        "",
+        AUTO_SYNC_SCENE,
+    )?;
+    let issues: Vec<&str> = runtime
+        .physics_setting_diagnostics()
+        .iter()
+        .map(|diagnostic| diagnostic.issue.as_str())
+        .collect();
+    assert!(
+        issues.contains(&"m_ContactPairsMode"),
+        "the gap key must be reported, got {issues:?}"
+    );
+    assert!(
+        issues.contains(&"m_NotAUnityKey"),
+        "the unknown key must be reported, got {issues:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn sync_transforms_and_auto_sync_exports_run() {
+    let handle = unitas_runtime_new();
+    assert_ne!(handle, 0, "the runtime handle must be allocated");
+    assert_eq!(unitas_runtime_sync_transforms_3d(handle), 0);
+    assert_eq!(unitas_runtime_sync_transforms_2d(handle), 0);
+    assert_eq!(
+        unitas_runtime_physics_set_auto_sync_transforms(handle, 0),
+        0
+    );
+    assert_eq!(unitas_runtime_physics_get_auto_sync_transforms(handle), 0);
+    assert_eq!(
+        unitas_runtime_physics_set_auto_sync_transforms(handle, 1),
+        0
+    );
+    assert_eq!(unitas_runtime_physics_get_auto_sync_transforms(handle), 1);
+    assert_eq!(
+        unitas_runtime_physics2d_set_auto_sync_transforms(handle, 0),
+        0
+    );
+    assert_eq!(unitas_runtime_physics2d_get_auto_sync_transforms(handle), 0);
+    assert_eq!(
+        unitas_runtime_physics2d_set_auto_sync_transforms(handle, 1),
+        0
+    );
+    assert_eq!(unitas_runtime_physics2d_get_auto_sync_transforms(handle), 1);
+    assert!(
+        unitas_runtime_physics_get_auto_sync_transforms(0) < 0,
+        "an unknown handle must report an error"
+    );
+    unitas_runtime_destroy(handle);
 }

@@ -153,6 +153,7 @@ namespace Unitas.Bridge.Tests
                 () => QueryBreadthTests.Run(),
                 () => Effector2DTests.Run(),
                 () => PhysicsSimulationTests.Run(),
+                () => PhysicsSettingsTests.Run(),
                 () => JointTests.Run(),
                 () => ScriptDomainReloadTests.Run(),
                 () => ProfilerTests.Run(),

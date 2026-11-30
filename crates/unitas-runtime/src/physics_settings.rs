@@ -6,10 +6,10 @@ use unitas_asset::scene::{
     RigidbodyCollisionDetection, RigidbodyInterpolation,
 };
 use unitas_physics::matrix::CollisionMatrix;
-use unitas_physics::two_d::World2D;
+use unitas_physics::two_d::{PhysicsMaterial2D, World2D};
 use unitas_physics::{
     BodyInterpolation, BounceCombine, CollisionDetectionMode3D, FrictionCombine, PhysicsMaterial3D,
-    SolverSettings, SolverType,
+    SolverSettings, SolverType, World,
 };
 
 use crate::abi::RuntimeState;
@@ -117,6 +117,22 @@ pub(crate) fn apply_physics2d_project_settings(
     world.set_callbacks_on_disable(settings.callbacks_on_disable);
     world.set_auto_sync_transforms(settings.auto_sync_transforms);
     world.set_collision_matrix(layer_matrix_2d_of(settings));
+}
+
+pub(crate) fn apply_physics3d_project_settings(
+    world: &mut World,
+    settings: &PhysicsProjectSettings,
+) {
+    world.set_auto_sync_transforms(settings.auto_sync_transforms);
+    world.set_queries_hit_triggers(settings.queries_hit_triggers);
+    world.set_default_max_angular_speed(settings.default_max_angular_speed);
+}
+
+pub(crate) fn apply_physics2d_default_material(world: &mut World2D, values: &MaterialValues) {
+    world.set_default_material(PhysicsMaterial2D::new(
+        values.friction as f32,
+        values.restitution as f32,
+    ));
 }
 
 pub(crate) fn apply_physics2d_runtime_settings(

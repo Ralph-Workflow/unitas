@@ -733,7 +733,12 @@ impl Runtime {
         let mut diagnostics = Vec::new();
         self.populate_scene_cameras(&binding.cameras, entity_base);
         self.populate_scene_renderers(&binding.renderers, entity_base, &mut diagnostics);
-        self.populate_scene_sprites(&binding.sprites, entity_base, &mut diagnostics, baked_sprites);
+        self.populate_scene_sprites(
+            &binding.sprites,
+            entity_base,
+            &mut diagnostics,
+            baked_sprites,
+        );
         self.populate_scene_lights(&binding.lights, entity_base, graph, &mut diagnostics);
         if let Some(scene_path) = scene_path {
             diagnostics.extend(self.populate_scene_tilemaps(scene_path, entity_base));

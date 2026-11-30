@@ -15,25 +15,25 @@ use unitas_asset::cooked_scene::{
     CookedTextureBlob, CookedTrail, CookedUiElement, CookedWheelFriction,
 };
 use unitas_asset::particle::{ParticleBurstBinding, ParticleSystemBinding};
-use unitas_asset::scene::{
-    AnimatorBinding, AssembledScene, AudioBinding, AudioFilterKind, AudioSourceComponent,
-    BounceCombine, BoxColliderComponent, CanvasComponent, CanvasMatchMode, CanvasRenderMode,
-    CanvasScaleMode, CanvasScalerComponent, CapsuleColliderComponent, CharacterControllerComponent,
-    ColliderComponent, CollectObjects, ContentSizeFitMode, FrictionCombine, LayoutGroupAxis,
-    LightComponent, MaterialValues, MeshColliderComponent, MeshRendererComponent,
-    NavigationBinding, NavMeshAgentComponent, NavMeshObstacleComponent, NavMeshObstacleShape,
-    NavMeshSurfaceComponent, OffMeshLinkComponent, ParticleBinding, PhysicsBinding,
-    RectTransformComponent, RenderBinding, RigidbodyCollisionDetection, RigidbodyComponent,
-    RigidbodyInterpolation, SceneNavMeshTriangle, ScriptBinding, SphereColliderComponent,
-    SpriteDrawMode, SpriteRendererComponent, TrailBinding, UiBinding, UiButtonComponent,
-    UiContentSizeFitterComponent, UiElementComponent, UiImageComponent, UiLayoutGroupComponent,
-    UiPadding, UiTextComponent,
-};
 use unitas_asset::scene::scene_physics::{
     AreaEffector2DDesc, ArticulationBodyComponent, AssembledScenePhysics, BuoyancyEffector2DDesc,
     Collider2DDesc, ColliderShape2DDesc, PlatformEffector2DDesc, PointEffector2DDesc,
     SceneEffector2DBinding, SceneEffectorKind2D, SurfaceEffector2DDesc, WheelColliderComponent,
     WheelFrictionComponent,
+};
+use unitas_asset::scene::{
+    AnimatorBinding, AssembledScene, AudioBinding, AudioFilterKind, AudioSourceComponent,
+    BounceCombine, BoxColliderComponent, CanvasComponent, CanvasMatchMode, CanvasRenderMode,
+    CanvasScaleMode, CanvasScalerComponent, CapsuleColliderComponent, CharacterControllerComponent,
+    CollectObjects, ColliderComponent, ContentSizeFitMode, FrictionCombine, LayoutGroupAxis,
+    LightComponent, MaterialValues, MeshColliderComponent, MeshRendererComponent,
+    NavMeshAgentComponent, NavMeshObstacleComponent, NavMeshObstacleShape, NavMeshSurfaceComponent,
+    NavigationBinding, OffMeshLinkComponent, ParticleBinding, PhysicsBinding,
+    RectTransformComponent, RenderBinding, RigidbodyCollisionDetection, RigidbodyComponent,
+    RigidbodyInterpolation, SceneNavMeshTriangle, ScriptBinding, SphereColliderComponent,
+    SpriteDrawMode, SpriteRendererComponent, TrailBinding, UiBinding, UiButtonComponent,
+    UiContentSizeFitterComponent, UiElementComponent, UiImageComponent, UiLayoutGroupComponent,
+    UiPadding, UiTextComponent,
 };
 use unitas_asset::scene_terrain::TerrainBinding;
 use unitas_asset::terrain_import::ImportedTerrainData;
@@ -214,7 +214,9 @@ fn bounce_combine_from_code(code: u8) -> BounceCombine {
     }
 }
 
-fn physics_from_cooked(bodies: &[unitas_asset::cooked_scene::CookedPhysicsBody]) -> Vec<PhysicsBinding> {
+fn physics_from_cooked(
+    bodies: &[unitas_asset::cooked_scene::CookedPhysicsBody],
+) -> Vec<PhysicsBinding> {
     bodies
         .iter()
         .map(|body| PhysicsBinding {
@@ -238,11 +240,7 @@ fn physics_from_cooked(bodies: &[unitas_asset::cooked_scene::CookedPhysicsBody])
                 exclude_layers: rigid.exclude_layers,
                 layer_override_priority: rigid.layer_override_priority,
             }),
-            colliders: body
-                .colliders
-                .iter()
-                .map(collider_component)
-                .collect(),
+            colliders: body.colliders.iter().map(collider_component).collect(),
             character_controller: body.character_controller.as_ref().map(|controller| {
                 CharacterControllerComponent {
                     enabled: controller.enabled,
@@ -274,19 +272,22 @@ fn physics_from_cooked(bodies: &[unitas_asset::cooked_scene::CookedPhysicsBody])
                     sideways_friction: wheel_friction(&wheel.sideways_friction),
                 })
                 .collect(),
-            articulation: body.articulation.as_ref().map(|joint| ArticulationBodyComponent {
-                joint_type: joint.joint_type,
-                anchor: joint.anchor,
-                axis: joint.axis,
-                lower_limit: joint.lower_limit,
-                upper_limit: joint.upper_limit,
-                drive_target: joint.drive_target,
-                drive_stiffness: joint.drive_stiffness,
-                drive_damping: joint.drive_damping,
-                mass: joint.mass,
-                use_gravity: joint.use_gravity,
-                immovable: joint.immovable,
-            }),
+            articulation: body
+                .articulation
+                .as_ref()
+                .map(|joint| ArticulationBodyComponent {
+                    joint_type: joint.joint_type,
+                    anchor: joint.anchor,
+                    axis: joint.axis,
+                    lower_limit: joint.lower_limit,
+                    upper_limit: joint.upper_limit,
+                    drive_target: joint.drive_target,
+                    drive_stiffness: joint.drive_stiffness,
+                    drive_damping: joint.drive_damping,
+                    mass: joint.mass,
+                    use_gravity: joint.use_gravity,
+                    immovable: joint.immovable,
+                }),
             layer: body.layer,
         })
         .collect()
@@ -557,16 +558,18 @@ fn render_from_cooked(scene: &CookedScene) -> RenderBinding {
 
 fn renderer_component(renderer: &CookedMeshRenderer) -> MeshRendererComponent {
     let (mesh_file_id, mesh_guid, mesh_diagnostic) = match &renderer.mesh {
-        CookedRenderMesh::Builtin { primitive } => {
-            match builtin_primitive_from_code(*primitive) {
-                Some(identity) => (
-                    Some(unitas_asset::primitive::builtin_file_id(identity)),
-                    Some(unitas_asset::primitive::builtin_guid(identity).to_string()),
-                    None,
-                ),
-                None => (None, None, Some(String::from("cooked primitive id is unknown"))),
-            }
-        }
+        CookedRenderMesh::Builtin { primitive } => match builtin_primitive_from_code(*primitive) {
+            Some(identity) => (
+                Some(unitas_asset::primitive::builtin_file_id(identity)),
+                Some(unitas_asset::primitive::builtin_guid(identity).to_string()),
+                None,
+            ),
+            None => (
+                None,
+                None,
+                Some(String::from("cooked primitive id is unknown")),
+            ),
+        },
         CookedRenderMesh::Baked { .. } => (
             None,
             None,
@@ -927,15 +930,13 @@ fn collision_from_code(code: u8) -> RigidbodyCollisionDetection {
 fn collider_component(collider: &CookedCollider) -> ColliderComponent {
     let material = material_values(collider);
     match &collider.kind {
-        CookedColliderKind::Box { size, center } => {
-            ColliderComponent::Box(BoxColliderComponent {
-                size: *size,
-                center: *center,
-                is_trigger: collider.is_trigger,
-                material,
-                material_diagnostic: collider.material_diagnostic.clone(),
-            })
-        }
+        CookedColliderKind::Box { size, center } => ColliderComponent::Box(BoxColliderComponent {
+            size: *size,
+            center: *center,
+            is_trigger: collider.is_trigger,
+            material,
+            material_diagnostic: collider.material_diagnostic.clone(),
+        }),
         CookedColliderKind::Sphere { radius, center } => {
             ColliderComponent::Sphere(SphereColliderComponent {
                 radius: *radius,

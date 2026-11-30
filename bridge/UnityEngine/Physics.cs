@@ -102,6 +102,21 @@ namespace UnityEngine
             return false;
         }
 
+        void SyncTransforms()
+        {
+        }
+
+        bool TrySetAutoSyncTransforms(bool enabled)
+        {
+            return false;
+        }
+
+        bool TryGetAutoSyncTransforms(out bool enabled)
+        {
+            enabled = true;
+            return false;
+        }
+
         private static int CopyHits(RaycastHit[] hits, RaycastHit[] results)
         {
             if (results == null || results.Length == 0)
@@ -119,9 +134,47 @@ namespace UnityEngine
     {
         public const int DefaultRaycastLayers = -1;
 
+        private static bool s_autoSyncTransforms = true;
+
         public static IPhysicsProvider? Provider { get; set; }
 
         public static bool queriesHitTriggers { get; set; } = true;
+
+        /// <summary>Applies pending transform changes to the physics world on request.</summary>
+        public static void SyncTransforms()
+        {
+            IPhysicsProvider? provider = Provider;
+            if (provider != null)
+            {
+                provider.SyncTransforms();
+            }
+        }
+
+        /// <summary>
+        /// Reports whether transform changes reach the physics world before each query.
+        /// With it off, pending changes are applied by <see cref="SyncTransforms"/> or the next simulation step.
+        /// </summary>
+        public static bool autoSyncTransforms
+        {
+            get
+            {
+                IPhysicsProvider? provider = Provider;
+                if (provider != null && provider.TryGetAutoSyncTransforms(out bool enabled))
+                {
+                    s_autoSyncTransforms = enabled;
+                }
+                return s_autoSyncTransforms;
+            }
+            set
+            {
+                s_autoSyncTransforms = value;
+                IPhysicsProvider? provider = Provider;
+                if (provider != null)
+                {
+                    provider.TrySetAutoSyncTransforms(value);
+                }
+            }
+        }
 
         public static bool Raycast(Vector3 origin, Vector3 direction, out RaycastHit hit, float maxDistance, int layerMask, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
         {

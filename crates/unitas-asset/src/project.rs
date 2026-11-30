@@ -4,16 +4,20 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use unitas_core::compat::{lookup_package_matrix, lookup_unsupported_family, CompatibilityState};
+use unitas_core::EntityId;
 
 use crate::binary_ser::{is_text_serialized, read_serialized_file};
-use crate::meta::parse_meta_text;
+use crate::meta::{parse_meta_text, GuidIndex};
 use crate::packages::{
     detect_package_modifications, parse_lock, parse_manifest, resolve, PackageLock,
     PackageManifest, PackageModificationFinding, PackageSource,
 };
 use crate::project_settings::{
-    parse_dynamics_manager, parse_input_manager, parse_player_settings, parse_time_manager,
+    parse_dynamics_manager, parse_input_manager, parse_physics_manager, parse_player_settings,
+    parse_time_manager, PhysicsMaterialReference,
 };
+use crate::scene::scene_physics::{apply_default_material, resolve_default_material};
+use crate::scene::{AssembledScene, MaterialValues};
 use crate::trust::{
     scan_project_vectors, InvocationTrust, ProjectCapabilities, TrustGateReport, TrustStore,
 };
@@ -147,6 +151,7 @@ pub struct Project {
     pub(crate) undo_stack: Vec<crate::database::DatabaseOperation>,
     pub(crate) redo_stack: Vec<crate::database::DatabaseOperation>,
     pub(crate) duplicate_counter: u64,
+    pub(crate) default_physics_material: Option<PhysicsMaterialReference>,
     capabilities: ProjectCapabilities,
     trust_gate: TrustGateReport,
 }
@@ -218,6 +223,7 @@ impl Project {
                 undo_stack: Vec::new(),
                 redo_stack: Vec::new(),
                 duplicate_counter: 0,
+                default_physics_material: load_default_physics_material(root),
                 capabilities,
                 trust_gate,
             },
@@ -339,6 +345,92 @@ impl Project {
     pub fn trust_gate(&self) -> &TrustGateReport {
         &self.trust_gate
     }
+
+    /// The project's default physics material reference, read from
+    /// `ProjectSettings/DynamicsManager.asset` (`m_DefaultMaterial`).
+    pub fn default_physics_material(&self) -> Option<&PhysicsMaterialReference> {
+        self.default_physics_material.as_ref()
+    }
+
+    /// Resolve the project's default physics material through the project's asset database,
+    /// exactly as a collider's own material reference is resolved.
+    ///
+    /// Returns the material values, or a diagnostic naming the reference that could not be
+    /// resolved.
+    pub fn resolve_default_physics_material(&self) -> (Option<MaterialValues>, Option<String>) {
+        let Some(reference) = self.default_physics_material.as_ref() else {
+            return (None, None);
+        };
+        let index = asset_database_index(&self.root);
+        resolve_default_material(reference, index.as_ref())
+    }
+
+    /// Apply the project's default physics material to every collider of `scene` that has no
+    /// material of its own.
+    ///
+    /// A default material that cannot be resolved is reported by name and is never
+    /// substituted with another material. The diagnostics are returned and added to the
+    /// scene's diagnostics.
+    pub fn apply_default_physics_material(
+        &self,
+        scene: &mut AssembledScene,
+    ) -> Vec<(EntityId, String)> {
+        let (values, diagnostic) = self.resolve_default_physics_material();
+        apply_default_material_to_scene(scene, values.as_ref(), diagnostic.as_deref())
+    }
+}
+
+/// Apply the project's default physics material to the colliders of an assembled scene.
+///
+/// `reference` is the project's `m_DefaultMaterial` reference and `root` the Unity project
+/// root whose asset database resolves it. Every collider that has no material of its own
+/// gets the resolved default; a default that cannot be resolved is reported by name and is
+/// never substituted with another material. The diagnostics are returned and added to the
+/// scene's diagnostics.
+pub fn apply_default_physics_material(
+    reference: Option<&PhysicsMaterialReference>,
+    root: &Path,
+    scene: &mut AssembledScene,
+) -> Vec<(EntityId, String)> {
+    let (values, diagnostic) = if let Some(reference) = reference {
+        let index = asset_database_index(root);
+        resolve_default_material(reference, index.as_ref())
+    } else {
+        (None, None)
+    };
+    apply_default_material_to_scene(scene, values.as_ref(), diagnostic.as_deref())
+}
+
+fn apply_default_material_to_scene(
+    scene: &mut AssembledScene,
+    values: Option<&MaterialValues>,
+    diagnostic: Option<&str>,
+) -> Vec<(EntityId, String)> {
+    let reported = apply_default_material(&mut scene.physics, values, diagnostic);
+    scene.diagnostics.extend(reported.iter().cloned());
+    reported
+}
+
+/// The project's default physics material reference, read from
+/// `ProjectSettings/DynamicsManager.asset` (`m_DefaultMaterial`).
+fn load_default_physics_material(root: &Path) -> Option<PhysicsMaterialReference> {
+    let path = root.join("ProjectSettings").join("DynamicsManager.asset");
+    parse_physics_manager(&path)
+        .ok()
+        .flatten()
+        .and_then(|settings| settings.default_material)
+}
+
+/// The project's asset database: the guid index over the project's `Assets` folder, the same
+/// index a collider's own material reference is resolved through.
+fn asset_database_index(root: &Path) -> Option<GuidIndex> {
+    let assets = root.join("Assets");
+    let index_root = if assets.is_dir() {
+        assets
+    } else {
+        root.to_path_buf()
+    };
+    GuidIndex::build(&index_root).ok()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -7,6 +7,7 @@ pub mod scene_joints;
 use unitas_core::EntityId;
 
 use crate::meta::GuidIndex;
+use crate::project_settings::PhysicsMaterialReference;
 use crate::unity_yaml::{self, Node, Stream};
 
 use super::{
@@ -677,13 +678,33 @@ fn resolve_collider_material(
         .map(str::trim)
         .filter(|value| !value.is_empty());
 
+    resolve_material_reference(
+        file_id,
+        guid,
+        index,
+        &format!("{collider_kind} on '{game_object_name}'"),
+        "m_Material",
+    )
+}
+
+/// Resolve a physics material reference through the asset index.
+///
+/// `subject` names what holds the reference and `key` names the setting it came from, so an
+/// unresolvable reference is reported by name instead of being silently substituted.
+fn resolve_material_reference(
+    file_id: Option<i64>,
+    guid: Option<&str>,
+    index: Option<&GuidIndex>,
+    subject: &str,
+    key: &str,
+) -> (Option<MaterialValues>, Option<String>) {
     let guid = match (file_id, guid) {
         (Some(0) | None, None) => return (None, None),
         (Some(id), None) => {
             return (
                 None,
                 Some(format!(
-                    "{collider_kind} on '{game_object_name}' references m_Material fileID {id} without a guid"
+                    "{subject} references {key} fileID {id} without a guid"
                 )),
             );
         }
@@ -696,7 +717,7 @@ fn resolve_collider_material(
             return (
                 None,
                 Some(format!(
-                    "{collider_kind} on '{game_object_name}' references unresolved PhysicMaterial guid {guid}"
+                    "{subject} references unresolved PhysicMaterial guid {guid}"
                 )),
             );
         }
@@ -707,10 +728,83 @@ fn resolve_collider_material(
         Err(reason) => (
             None,
             Some(format!(
-                "{collider_kind} on '{game_object_name}' PhysicMaterial guid {guid} ({}): {reason}",
+                "{subject} PhysicMaterial guid {guid} ({}): {reason}",
                 path.display()
             )),
         ),
+    }
+}
+
+/// The subject a diagnostic about the project's default physics material carries: it names
+/// the settings document the reference came from.
+const DEFAULT_MATERIAL_SUBJECT: &str =
+    "project default physics material (ProjectSettings/DynamicsManager.asset m_DefaultMaterial)";
+
+/// Resolve the project's default physics material reference through the asset index, exactly
+/// as a collider's own `m_Material` reference is resolved.
+///
+/// A reference that cannot be resolved comes back as a diagnostic naming the reference; the
+/// caller must never substitute another material for it.
+pub fn resolve_default_material(
+    reference: &PhysicsMaterialReference,
+    index: Option<&GuidIndex>,
+) -> (Option<MaterialValues>, Option<String>) {
+    resolve_material_reference(
+        Some(reference.file_id),
+        Some(reference.guid.as_str()),
+        index,
+        DEFAULT_MATERIAL_SUBJECT,
+        "m_DefaultMaterial",
+    )
+}
+
+/// Apply the project's default physics material to every collider that has no material of
+/// its own.
+///
+/// `diagnostic` names the default material when it could not be resolved; it is attached to
+/// each collider that needed the default so the failure is reported instead of being
+/// silently substituted. Returns one diagnostic per such collider.
+pub fn apply_default_material(
+    bindings: &mut [PhysicsBinding],
+    default: Option<&MaterialValues>,
+    diagnostic: Option<&str>,
+) -> Vec<(EntityId, String)> {
+    let mut reported = Vec::new();
+    for binding in bindings.iter_mut() {
+        for collider in &mut binding.colliders {
+            let (material, material_diagnostic) = collider_material_slots(collider);
+            if material.is_some() || material_diagnostic.is_some() {
+                continue;
+            }
+            match (default, diagnostic) {
+                (Some(values), _) => *material = Some(*values),
+                (None, Some(diagnostic)) => {
+                    *material_diagnostic = Some(diagnostic.to_string());
+                    reported.push((binding.entity, diagnostic.to_string()));
+                }
+                (None, None) => {}
+            }
+        }
+    }
+    reported
+}
+
+fn collider_material_slots(
+    collider: &mut ColliderComponent,
+) -> (&mut Option<MaterialValues>, &mut Option<String>) {
+    match collider {
+        ColliderComponent::Box(component) => {
+            (&mut component.material, &mut component.material_diagnostic)
+        }
+        ColliderComponent::Sphere(component) => {
+            (&mut component.material, &mut component.material_diagnostic)
+        }
+        ColliderComponent::Capsule(component) => {
+            (&mut component.material, &mut component.material_diagnostic)
+        }
+        ColliderComponent::Mesh(component) => {
+            (&mut component.material, &mut component.material_diagnostic)
+        }
     }
 }
 

@@ -510,6 +510,140 @@ namespace Unitas.Bridge
                 queriesHitTriggers ? 1u : 0u) == 0;
         }
 
+        public void SyncTransforms()
+        {
+            if (_isDisposed || _runtimeHandle == 0)
+            {
+                return;
+            }
+            try
+            {
+                RuntimeInterop.unitas_runtime_sync_transforms_3d(_runtimeHandle);
+            }
+            catch (EntryPointNotFoundException)
+            {
+            }
+            catch (DllNotFoundException)
+            {
+            }
+        }
+
+        public void SyncTransforms2D()
+        {
+            if (_isDisposed || _runtimeHandle == 0)
+            {
+                return;
+            }
+            try
+            {
+                RuntimeInterop.unitas_runtime_sync_transforms_2d(_runtimeHandle);
+            }
+            catch (EntryPointNotFoundException)
+            {
+            }
+            catch (DllNotFoundException)
+            {
+            }
+        }
+
+        public bool TrySetAutoSyncTransforms(bool enabled)
+        {
+            if (_isDisposed || _runtimeHandle == 0)
+            {
+                return false;
+            }
+            try
+            {
+                return RuntimeInterop.unitas_runtime_physics_set_auto_sync_transforms(
+                    _runtimeHandle,
+                    enabled ? 1u : 0u) == 0;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                return false;
+            }
+            catch (DllNotFoundException)
+            {
+                return false;
+            }
+        }
+
+        public bool TryGetAutoSyncTransforms(out bool enabled)
+        {
+            enabled = true;
+            if (_isDisposed || _runtimeHandle == 0)
+            {
+                return false;
+            }
+            try
+            {
+                int result = RuntimeInterop.unitas_runtime_physics_get_auto_sync_transforms(_runtimeHandle);
+                if (result < 0)
+                {
+                    return false;
+                }
+                enabled = result != 0;
+                return true;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                return false;
+            }
+            catch (DllNotFoundException)
+            {
+                return false;
+            }
+        }
+
+        public bool TrySetAutoSyncTransforms2D(bool enabled)
+        {
+            if (_isDisposed || _runtimeHandle == 0)
+            {
+                return false;
+            }
+            try
+            {
+                return RuntimeInterop.unitas_runtime_physics2d_set_auto_sync_transforms(
+                    _runtimeHandle,
+                    enabled ? 1u : 0u) == 0;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                return false;
+            }
+            catch (DllNotFoundException)
+            {
+                return false;
+            }
+        }
+
+        public bool TryGetAutoSyncTransforms2D(out bool enabled)
+        {
+            enabled = true;
+            if (_isDisposed || _runtimeHandle == 0)
+            {
+                return false;
+            }
+            try
+            {
+                int result = RuntimeInterop.unitas_runtime_physics2d_get_auto_sync_transforms(_runtimeHandle);
+                if (result < 0)
+                {
+                    return false;
+                }
+                enabled = result != 0;
+                return true;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                return false;
+            }
+            catch (DllNotFoundException)
+            {
+                return false;
+            }
+        }
+
         public bool TrySetLayerCollision2D(int layerA, int layerB, bool enabled)
         {
             if (_isDisposed || layerA < 0 || layerA >= 32 || layerB < 0 || layerB >= 32)

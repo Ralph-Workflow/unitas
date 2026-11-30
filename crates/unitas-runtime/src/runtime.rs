@@ -9,18 +9,21 @@ use unitas_asset::cooked_project::{
 use unitas_asset::cooked_scene::{
     CookedAnimator, CookedAudio, CookedAudioClip, CookedScene, CookedTilemap,
 };
+use unitas_asset::dependencies::ImportDiagnostic;
 use unitas_asset::meta::GuidIndex;
 use unitas_asset::mixer_import::{MixerAsset, MixerExposedParameterAsset, parse_mixer};
 use unitas_asset::particle::ParticleSystemBinding;
 use unitas_asset::project_settings::{
-    ColorSpaceSetting, GraphicsSettings, Physics2DProjectSettings, PhysicsProjectSettings,
-    QualityLevel, QualitySettings, parse_graphics_settings, parse_physics_manager,
-    parse_physics2d_settings, parse_quality_settings,
+    ColorSpaceSetting, GraphicsSettings, Physics2DProjectSettings, PhysicsMaterialReference,
+    PhysicsProjectSettings, QualityLevel, QualitySettings, parse_graphics_settings,
+    parse_physics_manager, parse_physics2d_settings, parse_quality_settings,
+    physics2d_setting_diagnostics, physics3d_setting_diagnostics,
 };
+use unitas_asset::scene::scene_physics::resolve_default_material;
 use unitas_asset::scene::{
     AnimatorBinding, AssembledScene, AudioSourceComponent, CharacterControllerComponent,
-    ParticleBinding, PhysicsBinding, RenderBinding, SceneError, ScriptBinding, TrailBinding,
-    assemble_scene_bundle, assemble_scene_file_bundle,
+    MaterialValues, ParticleBinding, PhysicsBinding, RenderBinding, SceneError, ScriptBinding,
+    TrailBinding, assemble_scene_bundle, assemble_scene_file_bundle,
 };
 use unitas_asset::scene_terrain::TerrainBinding;
 use unitas_asset::trail::TrailRendererBinding;
@@ -45,6 +48,7 @@ use unitas_core::{
 };
 use unitas_physics::navigation::NavMesh;
 use unitas_physics::particles::ParticleSystem;
+use unitas_physics::simulate::SimulationMode;
 use unitas_physics::trails::Trail;
 use unitas_physics::{
     BodyRole, CharacterController, ColliderDesc, CollisionEvent, CollisionPayload, ForceMode,
@@ -69,7 +73,8 @@ use crate::navigation::NavigationRuntimeWorld;
 use crate::particles::{ParticleDrawItem, ParticleRuntimeWorld, ParticleRuntimeWorld2D};
 use crate::physics::{CollisionPayload2D, ContactEvent, PhysicsRuntimeWorld};
 use crate::physics_settings::{
-    apply_physics2d_project_settings, layer_matrix_of, solver_settings_of,
+    apply_physics2d_default_material, apply_physics2d_project_settings,
+    apply_physics3d_project_settings, layer_matrix_of, solver_settings_of,
 };
 use crate::physics2d_colliders::attach_scene_physics_2d;
 use crate::player_loop::{
@@ -113,7 +118,9 @@ pub enum LoadSceneMode {
 /// Where a scene's resolved inputs come from: a source scene file the
 /// runtime reads, or a cooked payload that already carries them.
 enum SceneSource<'a> {
-    File { path: &'a Path },
+    File {
+        path: &'a Path,
+    },
     Cooked {
         name: &'a str,
         terrains: &'a [TerrainBinding],
@@ -505,6 +512,7 @@ pub struct Runtime {
     pub(crate) project_identity: ProjectIdentity,
     pub(crate) physics_settings: Option<PhysicsProjectSettings>,
     pub(crate) physics_2d_settings: Option<Physics2DProjectSettings>,
+    pub(crate) physics_setting_diagnostics: Vec<ImportDiagnostic>,
     pub(crate) quality_settings: QualitySettings,
     pub(crate) graphics_settings: Option<GraphicsSettings>,
     pub(crate) pipeline_assets: Vec<ImportedRenderPipelineAsset>,
@@ -575,6 +583,7 @@ impl Runtime {
             project_identity: ProjectIdentity::default(),
             physics_settings: None,
             physics_2d_settings: None,
+            physics_setting_diagnostics: Vec::new(),
             quality_settings: QualitySettings::default(),
             graphics_settings: None,
             pipeline_assets: Vec::new(),
@@ -892,7 +901,7 @@ impl Runtime {
         let SceneSource::Cooked { audio, .. } = source else {
             return;
         };
-        for source in audio.iter() {
+        for source in *audio {
             let CookedAudioClip::Baked {
                 channels,
                 sample_rate,
@@ -1244,19 +1253,40 @@ impl Runtime {
         self.input.set_axes(settings.axes.clone());
         self.input.reset();
         self.project_identity = settings.identity.clone();
-        self.physics_settings = settings.physics;
-        self.physics_2d_settings = settings.physics_2d;
+        self.physics_settings = settings.physics.clone();
+        self.physics_2d_settings = settings.physics_2d.clone();
         self.quality_settings = settings.quality.clone();
         self.graphics_settings = settings.graphics.clone();
         self.pipeline_assets = settings.pipeline_assets.clone();
+        let mut diagnostics = Vec::new();
         if let Some(physics) = settings.physics.as_ref() {
             let matrix = layer_matrix_of(physics);
             self.physics.set_layer_collision_matrix_3d(&matrix);
             let solver = solver_settings_of(physics);
             self.physics.set_solver_settings_3d(solver);
+            apply_physics3d_project_settings(self.physics.world_3d_mut(), physics);
+            if !physics.auto_simulation {
+                self.set_simulation_mode_3d(SimulationMode::Script);
+            }
+            diagnostics.extend(physics3d_setting_diagnostics(physics));
         }
-        let effective_2d = settings.physics_2d.unwrap_or_default();
+        let effective_2d = settings.physics_2d.clone().unwrap_or_default();
         apply_physics2d_project_settings(self.physics.world_2d_mut(), &effective_2d);
+        if let Some(values) = settings.physics_2d_default_material.as_ref() {
+            apply_physics2d_default_material(self.physics.world_2d_mut(), values);
+        }
+        if let Some(diagnostic) = settings.physics_2d_default_material_diagnostic.as_ref() {
+            diagnostics.push(
+                ImportDiagnostic::new(
+                    "ProjectSettings/Physics2DSettings.asset",
+                    "m_DefaultMaterial",
+                    diagnostic.clone(),
+                )
+                .partially_usable(),
+            );
+        }
+        diagnostics.extend(physics2d_setting_diagnostics(&effective_2d));
+        self.physics_setting_diagnostics = diagnostics;
     }
 
     pub fn physics_project_settings(&self) -> Option<&PhysicsProjectSettings> {
@@ -1265,6 +1295,10 @@ impl Runtime {
 
     pub fn physics_2d_project_settings(&self) -> Option<&Physics2DProjectSettings> {
         self.physics_2d_settings.as_ref()
+    }
+
+    pub fn physics_setting_diagnostics(&self) -> &[ImportDiagnostic] {
+        &self.physics_setting_diagnostics
     }
 
     pub fn quality_settings(&self) -> &QualitySettings {
@@ -2854,6 +2888,8 @@ fn empty_discovered_project() -> DiscoveredProject {
         identity: ProjectIdentity::default(),
         physics: None,
         physics_2d: None,
+        physics_2d_default_material: None,
+        physics_2d_default_material_diagnostic: None,
         quality: QualitySettings::default(),
         graphics: None,
         pipeline_assets: Vec::new(),
@@ -2875,32 +2911,50 @@ fn cooked_project_settings(settings: &CookedProjectSettings) -> DiscoveredProjec
             ))
             .unwrap_or_default(),
         },
-        physics: settings.physics.as_ref().map(|physics| PhysicsProjectSettings {
-            gravity: physics.gravity,
-            default_solver_iterations: physics.default_solver_iterations,
-            default_solver_velocity_iterations: physics.default_solver_velocity_iterations,
-            bounce_threshold: physics.bounce_threshold,
-            default_contact_offset: physics.default_contact_offset,
-            sleep_threshold: physics.sleep_threshold,
-            sleep_angular_threshold: physics.sleep_angular_threshold,
-            solver_type: match physics.solver_type {
-                1 => unitas_asset::project_settings::PhysicsSolverType::Tgs,
-                2 => unitas_asset::project_settings::PhysicsSolverType::TgsSoft,
-                _ => unitas_asset::project_settings::PhysicsSolverType::Default,
-            },
-            enhanced_determinism: physics.enhanced_determinism,
-            layer_collision_matrix: physics.layer_collision_matrix,
-        }),
-        physics_2d: settings.physics_2d.as_ref().map(|physics| Physics2DProjectSettings {
-            gravity: physics.gravity,
-            velocity_iterations: physics.velocity_iterations,
-            position_iterations: physics.position_iterations,
-            queries_hit_triggers: physics.queries_hit_triggers,
-            queries_start_in_colliders: physics.queries_start_in_colliders,
-            callbacks_on_disable: physics.callbacks_on_disable,
-            auto_sync_transforms: physics.auto_sync_transforms,
-            layer_collision_matrix: physics.layer_collision_matrix,
-        }),
+        physics: settings
+            .physics
+            .as_ref()
+            .map(|physics| PhysicsProjectSettings {
+                gravity: physics.gravity,
+                default_solver_iterations: physics.default_solver_iterations,
+                default_solver_velocity_iterations: physics.default_solver_velocity_iterations,
+                bounce_threshold: physics.bounce_threshold,
+                default_contact_offset: physics.default_contact_offset,
+                sleep_threshold: physics.sleep_threshold,
+                sleep_angular_threshold: physics.sleep_angular_threshold,
+                solver_type: match physics.solver_type {
+                    1 => unitas_asset::project_settings::PhysicsSolverType::Tgs,
+                    2 => unitas_asset::project_settings::PhysicsSolverType::TgsSoft,
+                    _ => unitas_asset::project_settings::PhysicsSolverType::Default,
+                },
+                enhanced_determinism: physics.enhanced_determinism,
+                layer_collision_matrix: physics.layer_collision_matrix,
+                auto_sync_transforms: physics.auto_sync_transforms,
+                queries_hit_triggers: physics.queries_hit_triggers,
+                default_max_angular_speed: physics.default_max_angular_speed,
+                auto_simulation: physics.auto_simulation,
+                default_material: physics.default_material.clone(),
+                gaps: physics.gaps.clone(),
+                unknown_keys: physics.unknown_keys.clone(),
+            }),
+        physics_2d: settings
+            .physics_2d
+            .as_ref()
+            .map(|physics| Physics2DProjectSettings {
+                gravity: physics.gravity,
+                velocity_iterations: physics.velocity_iterations,
+                position_iterations: physics.position_iterations,
+                queries_hit_triggers: physics.queries_hit_triggers,
+                queries_start_in_colliders: physics.queries_start_in_colliders,
+                callbacks_on_disable: physics.callbacks_on_disable,
+                auto_sync_transforms: physics.auto_sync_transforms,
+                layer_collision_matrix: physics.layer_collision_matrix,
+                default_material: physics.default_material.clone(),
+                gaps: physics.gaps.clone(),
+                unknown_keys: physics.unknown_keys.clone(),
+            }),
+        physics_2d_default_material: None,
+        physics_2d_default_material_diagnostic: None,
         quality: QualitySettings {
             current_quality: settings.quality.current_quality,
             levels: settings
@@ -3037,7 +3091,15 @@ fn discover_project_settings(scene_path: &Path) -> DiscoveredProject {
         Ok(Some(settings)) => Some(settings),
         Ok(None) | Err(_) => None,
     };
-    let pipeline_assets = resolve_pipeline_assets(&settings_dir, &graphics, &quality);
+    let index = build_project_guid_index(&settings_dir);
+    let pipeline_assets = resolve_pipeline_assets(index.as_ref(), &graphics, &quality);
+    let (physics_2d_default_material, physics_2d_default_material_diagnostic) =
+        resolve_default_physics_material_2d(
+            index.as_ref(),
+            physics_2d
+                .as_ref()
+                .and_then(|settings| settings.default_material.as_ref()),
+        );
     DiscoveredProject {
         fixed_timestep,
         gravity,
@@ -3045,17 +3107,15 @@ fn discover_project_settings(scene_path: &Path) -> DiscoveredProject {
         identity,
         physics,
         physics_2d,
+        physics_2d_default_material,
+        physics_2d_default_material_diagnostic,
         quality,
         graphics,
         pipeline_assets,
     }
 }
 
-fn resolve_pipeline_assets(
-    settings_dir: &Path,
-    graphics: &Option<GraphicsSettings>,
-    quality: &QualitySettings,
-) -> Vec<ImportedRenderPipelineAsset> {
+fn build_project_guid_index(settings_dir: &Path) -> Option<GuidIndex> {
     let root = settings_dir.parent().unwrap_or(settings_dir);
     let assets_root = root.join("Assets");
     let index_root = if assets_root.is_dir() {
@@ -3063,7 +3123,28 @@ fn resolve_pipeline_assets(
     } else {
         root.to_path_buf()
     };
-    let Ok(index) = GuidIndex::build(&index_root) else {
+    GuidIndex::build(&index_root).ok()
+}
+
+fn resolve_default_physics_material_2d(
+    index: Option<&GuidIndex>,
+    reference: Option<&PhysicsMaterialReference>,
+) -> (Option<MaterialValues>, Option<String>) {
+    let Some(reference) = reference else {
+        return (None, None);
+    };
+    let Some(index) = index else {
+        return (None, None);
+    };
+    resolve_default_material(reference, Some(index))
+}
+
+fn resolve_pipeline_assets(
+    index: Option<&GuidIndex>,
+    graphics: &Option<GraphicsSettings>,
+    quality: &QualitySettings,
+) -> Vec<ImportedRenderPipelineAsset> {
+    let Some(index) = index else {
         return Vec::new();
     };
     let mut queue: Vec<String> = graphics
@@ -3107,6 +3188,8 @@ struct DiscoveredProject {
     identity: ProjectIdentity,
     physics: Option<PhysicsProjectSettings>,
     physics_2d: Option<Physics2DProjectSettings>,
+    physics_2d_default_material: Option<MaterialValues>,
+    physics_2d_default_material_diagnostic: Option<String>,
     quality: QualitySettings,
     graphics: Option<GraphicsSettings>,
     pipeline_assets: Vec<ImportedRenderPipelineAsset>,

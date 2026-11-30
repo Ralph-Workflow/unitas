@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::project_settings::{
     parse_dynamics_manager, parse_graphics_settings, parse_input_manager, parse_physics2d_settings,
     parse_physics_manager, parse_player_settings, parse_quality_settings, parse_time_manager,
-    GraphicsSettings, Physics2DProjectSettings, PhysicsProjectSettings, ProjectIdentity,
-    QualityLevel, QualitySettings,
+    GraphicsSettings, Physics2DProjectSettings, PhysicsMaterialReference, PhysicsProjectSettings,
+    PhysicsSettingGap, ProjectIdentity, QualityLevel, QualitySettings,
 };
 use crate::urp_pipeline::{import_render_pipeline_asset, PipelineAssetKind};
 
@@ -66,6 +66,20 @@ pub struct CookedPhysicsSettings {
     pub solver_type: u8,
     pub enhanced_determinism: bool,
     pub layer_collision_matrix: [u32; 32],
+    #[serde(default = "unity_default_true")]
+    pub auto_sync_transforms: bool,
+    #[serde(default = "unity_default_true")]
+    pub queries_hit_triggers: bool,
+    #[serde(default = "unity_default_max_angular_speed")]
+    pub default_max_angular_speed: f64,
+    #[serde(default = "unity_default_true")]
+    pub auto_simulation: bool,
+    #[serde(default)]
+    pub default_material: Option<PhysicsMaterialReference>,
+    #[serde(default)]
+    pub gaps: Vec<PhysicsSettingGap>,
+    #[serde(default)]
+    pub unknown_keys: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -78,6 +92,72 @@ pub struct CookedPhysics2DSettings {
     pub callbacks_on_disable: bool,
     pub auto_sync_transforms: bool,
     pub layer_collision_matrix: [u32; 32],
+    #[serde(default)]
+    pub default_material: Option<PhysicsMaterialReference>,
+    #[serde(default)]
+    pub gaps: Vec<PhysicsSettingGap>,
+    #[serde(default)]
+    pub unknown_keys: Vec<String>,
+}
+
+const fn unity_default_true() -> bool {
+    true
+}
+
+const fn unity_default_max_angular_speed() -> f64 {
+    7.0
+}
+
+#[derive(Serialize, Deserialize)]
+struct PhysicsSettingGapWire {
+    key: String,
+    reason: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PhysicsMaterialReferenceWire {
+    guid: String,
+    file_id: i64,
+}
+
+impl Serialize for PhysicsSettingGap {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        PhysicsSettingGapWire {
+            key: self.key.clone(),
+            reason: self.reason.clone(),
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for PhysicsSettingGap {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = PhysicsSettingGapWire::deserialize(deserializer)?;
+        Ok(PhysicsSettingGap {
+            key: wire.key,
+            reason: wire.reason,
+        })
+    }
+}
+
+impl Serialize for PhysicsMaterialReference {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        PhysicsMaterialReferenceWire {
+            guid: self.guid.clone(),
+            file_id: self.file_id,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for PhysicsMaterialReference {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = PhysicsMaterialReferenceWire::deserialize(deserializer)?;
+        Ok(PhysicsMaterialReference {
+            guid: wire.guid,
+            file_id: wire.file_id,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -346,6 +426,13 @@ fn cook_physics(physics: PhysicsProjectSettings) -> CookedPhysicsSettings {
         },
         enhanced_determinism: physics.enhanced_determinism,
         layer_collision_matrix: physics.layer_collision_matrix,
+        auto_sync_transforms: physics.auto_sync_transforms,
+        queries_hit_triggers: physics.queries_hit_triggers,
+        default_max_angular_speed: physics.default_max_angular_speed,
+        auto_simulation: physics.auto_simulation,
+        default_material: physics.default_material,
+        gaps: physics.gaps,
+        unknown_keys: physics.unknown_keys,
     }
 }
 
@@ -359,6 +446,9 @@ fn cook_physics_2d(physics: Physics2DProjectSettings) -> CookedPhysics2DSettings
         callbacks_on_disable: physics.callbacks_on_disable,
         auto_sync_transforms: physics.auto_sync_transforms,
         layer_collision_matrix: physics.layer_collision_matrix,
+        default_material: physics.default_material,
+        gaps: physics.gaps,
+        unknown_keys: physics.unknown_keys,
     }
 }
 
@@ -421,5 +511,103 @@ fn cook_pipeline_asset(
     CookedPipelineAsset {
         guid: asset.guid.clone(),
         kind,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gap(key: &str, reason: &str) -> PhysicsSettingGap {
+        PhysicsSettingGap {
+            key: key.to_string(),
+            reason: reason.to_string(),
+        }
+    }
+
+    fn material(guid: &str, file_id: i64) -> PhysicsMaterialReference {
+        PhysicsMaterialReference {
+            guid: guid.to_string(),
+            file_id,
+        }
+    }
+
+    #[test]
+    fn cook_physics_carries_the_new_settings_and_the_honest_report() {
+        let cooked = cook_physics(PhysicsProjectSettings {
+            auto_sync_transforms: false,
+            queries_hit_triggers: true,
+            default_max_angular_speed: 12.5,
+            auto_simulation: false,
+            default_material: Some(material("abc", 2100000)),
+            gaps: vec![gap("m_BroadphaseType", "Rapier picks its own broad phase")],
+            unknown_keys: vec!["m_FutureSetting".to_string()],
+            ..PhysicsProjectSettings::default()
+        });
+        assert!(!cooked.auto_sync_transforms);
+        assert!(cooked.queries_hit_triggers);
+        assert_eq!(cooked.default_max_angular_speed, 12.5);
+        assert!(!cooked.auto_simulation);
+        assert_eq!(cooked.default_material, Some(material("abc", 2100000)));
+        assert_eq!(
+            cooked.gaps,
+            vec![gap("m_BroadphaseType", "Rapier picks its own broad phase")]
+        );
+        assert_eq!(cooked.unknown_keys, vec!["m_FutureSetting".to_string()]);
+    }
+
+    #[test]
+    fn cook_physics_2d_carries_the_default_material_and_the_honest_report() {
+        let cooked = cook_physics_2d(Physics2DProjectSettings {
+            default_material: Some(material("abc", 2100000)),
+            gaps: vec![gap(
+                "m_VelocityThreshold",
+                "Rapier has no velocity threshold",
+            )],
+            unknown_keys: vec!["m_FutureSetting".to_string()],
+            ..Physics2DProjectSettings::default()
+        });
+        assert_eq!(cooked.default_material, Some(material("abc", 2100000)));
+        assert_eq!(
+            cooked.gaps,
+            vec![gap(
+                "m_VelocityThreshold",
+                "Rapier has no velocity threshold"
+            )]
+        );
+        assert_eq!(cooked.unknown_keys, vec!["m_FutureSetting".to_string()]);
+    }
+
+    #[test]
+    fn the_cooked_physics_settings_survive_the_json_round_trip(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let cooked = cook_physics(PhysicsProjectSettings {
+            auto_sync_transforms: false,
+            default_max_angular_speed: 12.5,
+            auto_simulation: false,
+            default_material: Some(material("abc", 2100000)),
+            gaps: vec![gap("m_BroadphaseType", "Rapier picks its own broad phase")],
+            unknown_keys: vec!["m_FutureSetting".to_string()],
+            ..PhysicsProjectSettings::default()
+        });
+        let json = serde_json::to_string(&cooked)?;
+        let decoded: CookedPhysicsSettings = serde_json::from_str(&json)?;
+        assert_eq!(decoded, cooked);
+        Ok(())
+    }
+
+    #[test]
+    fn a_payload_cooked_before_these_settings_still_decodes(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let legacy = r#"{"gravity":[0.0,-9.81,0.0],"default_solver_iterations":6,"default_solver_velocity_iterations":2,"bounce_threshold":2.0,"default_contact_offset":0.01,"sleep_threshold":0.005,"sleep_angular_threshold":0.02,"solver_type":0,"enhanced_determinism":false,"layer_collision_matrix":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}"#;
+        let decoded: CookedPhysicsSettings = serde_json::from_str(legacy)?;
+        assert!(decoded.auto_sync_transforms);
+        assert!(decoded.queries_hit_triggers);
+        assert_eq!(decoded.default_max_angular_speed, 7.0);
+        assert!(decoded.auto_simulation);
+        assert_eq!(decoded.default_material, None);
+        assert!(decoded.gaps.is_empty());
+        assert!(decoded.unknown_keys.is_empty());
+        Ok(())
     }
 }

@@ -443,6 +443,8 @@ pub struct World {
     sleep_threshold: f64,
     time_to_sleep: f64,
     auto_sync_transforms: bool,
+    queries_hit_triggers: bool,
+    default_max_angular_speed: f64,
     default_material: PhysicsMaterial3D,
     solver_settings: SolverSettings,
     ccd_body_count: usize,
@@ -479,6 +481,8 @@ impl World {
             sleep_threshold: DEFAULT_SLEEP_THRESHOLD,
             time_to_sleep: DEFAULT_TIME_TO_SLEEP,
             auto_sync_transforms: true,
+            queries_hit_triggers: false,
+            default_max_angular_speed: f64::MAX,
             default_material: PhysicsMaterial3D::default(),
             solver_settings: SolverSettings::default(),
             ccd_body_count: 0,
@@ -532,6 +536,36 @@ impl World {
         for body in &mut self.bodies {
             body.query_position = body.position;
             body.query_rotation = body.rotation;
+        }
+    }
+
+    pub fn queries_hit_triggers(&self) -> bool {
+        self.queries_hit_triggers
+    }
+
+    pub fn set_queries_hit_triggers(&mut self, hit: bool) {
+        self.queries_hit_triggers = hit;
+    }
+
+    pub fn default_max_angular_speed(&self) -> f64 {
+        self.default_max_angular_speed
+    }
+
+    pub fn set_default_max_angular_speed(&mut self, speed: f64) {
+        let max = if speed.is_finite() {
+            speed.max(0.0)
+        } else {
+            f64::MAX
+        };
+        self.default_max_angular_speed = max;
+        for body in &mut self.bodies {
+            if body.max_angular_velocity.is_some() {
+                continue;
+            }
+            let clamped = clamp_angular_velocity(body.angular_velocity, max);
+            body.angular_velocity = clamped;
+            let handles = body.handles;
+            self.backend.set_angular_velocity(handles, clamped, false);
         }
     }
 
@@ -889,6 +923,7 @@ impl World {
     }
 
     fn pull_bodies_after_step(&mut self) {
+        let default_max = self.default_max_angular_speed;
         for body in &mut self.bodies {
             if !body.simulated {
                 continue;
@@ -904,13 +939,12 @@ impl World {
                     if !body.sleeping {
                         body.velocity = self.backend.velocity(body.handles);
                         body.angular_velocity = self.backend.angular_velocity(body.handles);
-                        if let Some(max) = body.max_angular_velocity {
-                            let clamped = clamp_angular_velocity(body.angular_velocity, max);
-                            if clamped != body.angular_velocity {
-                                body.angular_velocity = clamped;
-                                self.backend
-                                    .set_angular_velocity(body.handles, clamped, false);
-                            }
+                        let max = body.max_angular_velocity.unwrap_or(default_max);
+                        let clamped = clamp_angular_velocity(body.angular_velocity, max);
+                        if clamped != body.angular_velocity {
+                            body.angular_velocity = clamped;
+                            self.backend
+                                .set_angular_velocity(body.handles, clamped, false);
                         }
                     }
                 }
@@ -1369,11 +1403,9 @@ impl World {
         if !v.iter().all(|value| value.is_finite()) {
             return Err(PhysicsError::InvalidBody(body));
         }
+        let default_max = self.default_max_angular_speed;
         let slot = &mut self.bodies[index];
-        let v = match slot.max_angular_velocity {
-            Some(max) => clamp_angular_velocity(v, max),
-            None => v,
-        };
+        let v = clamp_angular_velocity(v, slot.max_angular_velocity.unwrap_or(default_max));
         slot.angular_velocity = v;
         let handles = slot.handles;
         if slot.role == BodyRole::Dynamic {
@@ -1669,7 +1701,13 @@ impl World {
         max_distance: f64,
         layer_mask: u32,
     ) -> Vec<QueryHit> {
-        self.raycast_with_triggers(origin, direction, max_distance, layer_mask, false)
+        self.raycast_with_triggers(
+            origin,
+            direction,
+            max_distance,
+            layer_mask,
+            self.queries_hit_triggers,
+        )
     }
 
     pub fn raycast_with_triggers(
@@ -1773,7 +1811,7 @@ impl World {
             direction,
             max_distance,
             mask,
-            false,
+            self.queries_hit_triggers,
         )
     }
 
@@ -1785,13 +1823,19 @@ impl World {
     ) -> Vec<EntityId> {
         let mask = self.layer_mask_for_layer(query_layer);
         let mut hits = Vec::new();
-        self.collect_overlaps(center, radius, mask, false, &mut hits);
+        self.collect_overlaps(center, radius, mask, self.queries_hit_triggers, &mut hits);
         hits.into_iter().map(|(entity, _)| entity).collect()
     }
 
     pub fn overlap_sphere(&self, center: [f64; 3], radius: f64, layer_mask: u32) -> Vec<EntityId> {
         let mut hits = Vec::new();
-        self.collect_overlaps(center, radius, layer_mask, false, &mut hits);
+        self.collect_overlaps(
+            center,
+            radius,
+            layer_mask,
+            self.queries_hit_triggers,
+            &mut hits,
+        );
         hits.into_iter().map(|(entity, _)| entity).collect()
     }
 
@@ -1869,7 +1913,13 @@ impl World {
         rotation: [f64; 4],
         layer_mask: u32,
     ) -> Vec<EntityId> {
-        self.overlap_box_with_triggers(center, half_extents, rotation, layer_mask, false)
+        self.overlap_box_with_triggers(
+            center,
+            half_extents,
+            rotation,
+            layer_mask,
+            self.queries_hit_triggers,
+        )
     }
 
     pub fn overlap_box_with_triggers(
@@ -1894,7 +1944,13 @@ impl World {
         radius: f64,
         layer_mask: u32,
     ) -> Vec<EntityId> {
-        self.overlap_capsule_with_triggers(point0, point1, radius, layer_mask, false)
+        self.overlap_capsule_with_triggers(
+            point0,
+            point1,
+            radius,
+            layer_mask,
+            self.queries_hit_triggers,
+        )
     }
 
     pub fn overlap_capsule_with_triggers(

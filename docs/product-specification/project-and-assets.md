@@ -659,3 +659,7 @@ Unity stores it, and is edited with the project settings.
 22. An import setting key that no Unity 2022.3 LTS importer defines is
     preserved across reimport and save and reported Unknown with the key
     named. (PRJ-004, PRJ-007)
+23. A physics settings key that Unity 2022.3 LTS defines but that unitas
+    cannot honour yet is preserved across save and reported by name with the
+    reason it is not honoured, and every physics settings key Unity 2022.3 LTS
+    defines is either honoured or reported by name. (PRJ-007)
