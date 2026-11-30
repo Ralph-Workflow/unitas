@@ -35,6 +35,12 @@ use unitas_asset::{
 
 type TestResult = Result<(), Box<dyn Error>>;
 
+/// `assert!` through a helper so a failed expectation keeps its message without a
+/// constant-false assertion clippy denies.
+fn expect_true(condition: bool, message: &str) {
+    assert!(condition, "{message}");
+}
+
 fn fixtures_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
@@ -2260,6 +2266,466 @@ fn every_key_unity_writes_in_this_repository_is_classified() -> TestResult {
         settings.unknown_keys.is_empty(),
         "unclassified keys in {two_d_path:?}: {:?}",
         settings.unknown_keys
+    );
+    Ok(())
+}
+
+// --- WU-1: project-open classification of both physics settings files ---
+
+/// A minimal openable project skeleton with `ProjectVersion.txt` declaring the
+/// baseline Unity version, so `Project::open` classifies it as current.
+fn write_openable_project(root: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(root.join("Assets"))?;
+    fs::create_dir_all(root.join("ProjectSettings"))?;
+    fs::write(
+        root.join("ProjectSettings/ProjectVersion.txt"),
+        "m_EditorVersion: 2022.3.45f1\nm_EditorVersionWithRevision: 2022.3.45f1 (1d54854c85f4)\n",
+    )
+}
+
+/// The full Unity 2022.3 `DynamicsManager.asset` key set: every manifest key
+/// (`tests/fixtures/unity_physics_settings/unity_physics_manifest.rs`) that a
+/// serialised 3D file can carry, plus a forged unknown key and a malformed
+/// default material reference.
+fn full_dynamics_manager() -> String {
+    let mut keys = String::new();
+    for key in [
+        "m_ObjectHideFlags: 0",
+        "serializedVersion: 14",
+        "m_Gravity: {x: 0, y: -9.81, z: 0}",
+        "m_DefaultMaterial: {fileID: 1090650, guid: , type: 2}",
+        "m_BounceThreshold: 2",
+        "m_DefaultMaxDepenetrationVelocity: 10",
+        "m_SleepThreshold: 0.005",
+        "m_DefaultContactOffset: 0.01",
+        "m_DefaultSolverIterations: 6",
+        "m_DefaultSolverVelocityIterations: 1",
+        "m_QueriesHitBackfaces: 0",
+        "m_QueriesHitTriggers: 1",
+        "m_EnableAdaptiveForce: 0",
+        "m_ContactsGeneration: 0",
+        "m_SimulationMode: 0",
+        "m_AutoSyncTransforms: 1",
+        "m_ReuseCollisionCallbacks: 1",
+        "m_InvokeCollisionCallbacks: 1",
+        "m_ClothGravity: {x: 0, y: -9.81, z: 0}",
+        "m_ContactPairsMode: 0",
+        "m_BroadphaseType: 0",
+        "m_WorldBounds: {m_Center: {x: 0, y: 0, z: 0}, m_Extent: {x: 250, y: 250, z: 250}}",
+        "m_WorldSubdivisions: 8",
+        "m_FrictionType: 0",
+        "m_EnableEnhancedDeterminism: 0",
+        "m_EnableUnifiedHeightmaps: 1",
+        "m_ImprovedPatchFriction: 0",
+        "m_SolverType: 1",
+        "m_DefaultMaxAngluarSpeed: 50",
+        "m_FastMotionThreshold: 0",
+        "m_LayerCollisionMatrix: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "m_ClothInterCollisionDistance: 0.1",
+        "m_ClothInterCollisionStiffness: 0.2",
+    ] {
+        keys.push_str("  ");
+        keys.push_str(key);
+        keys.push('\n');
+    }
+    keys.push_str("  m_NotAUnityPhysicsKey: 1\n");
+    format!("%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!55 &1\nDynamicsManager:\n{keys}")
+}
+
+/// The full Unity 2022.3 `Physics2DSettings.asset` key set plus a forged
+/// unknown key.
+fn full_physics2d_settings() -> String {
+    let mut keys = String::new();
+    for key in [
+        "m_ObjectHideFlags: 0",
+        "serializedVersion: 10",
+        "m_Gravity: {x: 0, y: -9.81}",
+        "m_DefaultMaterial: {fileID: 0}",
+        "m_VelocityIterations: 8",
+        "m_PositionIterations: 3",
+        "m_VelocityThreshold: 1",
+        "m_MaxLinearCorrection: 0.2",
+        "m_MaxAngularCorrection: 0.2",
+        "m_MaxTranslationSpeed: 100",
+        "m_MaxRotationSpeed: 360",
+        "m_BaumgarteScale: 0.2",
+        "m_BaumgarteTimeOfImpactScale: 0.8",
+        "m_TimeToSleep: 0.5",
+        "m_LinearSleepTolerance: 0.1",
+        "m_AngularSleepTolerance: 0.5",
+        "m_DefaultContactOffset: 0.01",
+        "m_SimulationMode: 0",
+        "m_QueriesHitTriggers: 1",
+        "m_QueriesStartInColliders: 1",
+        "m_CallbacksOnDisable: 1",
+        "m_ReuseCollisionCallbacks: 1",
+        "m_AutoSyncTransforms: 1",
+        "m_LayerCollisionMatrix: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    ] {
+        keys.push_str("  ");
+        keys.push_str(key);
+        keys.push('\n');
+    }
+    keys.push_str("  m_NotAUnity2DKey: 1\n");
+    format!("%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!19 &1\nPhysics2DSettings:\n{keys}")
+}
+
+/// Every gap the full 3D/2D key set must produce at project open, by key.
+const EXPECTED_3D_GAPS: &[&str] = &[
+    "m_QueriesHitBackfaces",
+    "m_ReuseCollisionCallbacks",
+    "m_ContactPairsMode",
+    "m_BroadphaseType",
+    "m_WorldBounds",
+    "m_WorldSubdivisions",
+    "m_FrictionType",
+    "m_EnableAdaptiveForce",
+    "m_EnableUnifiedHeightmaps",
+    "m_ContactsGeneration",
+    "m_DefaultMaxDepenetrationVelocity",
+    "m_SimulationMode",
+    "m_ClothInterCollisionDistance",
+    "m_ClothInterCollisionStiffness",
+    "m_ClothGravity",
+    "m_InvokeCollisionCallbacks",
+    "m_ImprovedPatchFriction",
+    "m_FastMotionThreshold",
+];
+const EXPECTED_2D_GAPS: &[&str] = &[
+    "m_VelocityThreshold",
+    "m_MaxLinearCorrection",
+    "m_MaxAngularCorrection",
+    "m_MaxTranslationSpeed",
+    "m_MaxRotationSpeed",
+    "m_BaumgarteScale",
+    "m_BaumgarteTimeOfImpactScale",
+    "m_TimeToSleep",
+    "m_LinearSleepTolerance",
+    "m_AngularSleepTolerance",
+    "m_DefaultContactOffset",
+    "m_ReuseCollisionCallbacks",
+    "m_SimulationMode",
+];
+
+#[test]
+fn open_report_names_every_gap_unknown_key_and_malformed_default_material() -> TestResult {
+    let root = temp_settings_dir("open_report_full_keys")?;
+    let root = root.join("project");
+    write_openable_project(&root)?;
+    fs::write(
+        root.join("ProjectSettings/DynamicsManager.asset"),
+        full_dynamics_manager(),
+    )?;
+    fs::write(
+        root.join("ProjectSettings/Physics2DSettings.asset"),
+        full_physics2d_settings(),
+    )?;
+    let store = unitas_asset::trust::TrustStore::new(temp_settings_dir("open_trust_full")?);
+    let (_project, report) = unitas_asset::project::Project::open(&root, &store)?;
+
+    // Both physics settings files must be recognized at open.
+    assert!(
+        report
+            .recognized_settings
+            .iter()
+            .any(|name| name == "DynamicsManager.asset"),
+        "DynamicsManager.asset must be recognized: {:?}",
+        report.recognized_settings
+    );
+    assert!(
+        report
+            .recognized_settings
+            .iter()
+            .any(|name| name == "Physics2DSettings.asset"),
+        "Physics2DSettings.asset must be recognized: {:?}",
+        report.recognized_settings
+    );
+
+    // Every expected gap must be named, with its reason, on the open report.
+    let gaps: Vec<&unitas_asset::dependencies::ImportDiagnostic> = report
+        .physics_settings
+        .iter()
+        .filter(|d| d.partially_usable && d.issue != "m_DefaultMaterial")
+        .collect();
+    for expected in EXPECTED_3D_GAPS.iter().chain(EXPECTED_2D_GAPS.iter()) {
+        let found = gaps
+            .iter()
+            .find(|d| d.issue == **expected)
+            .copied()
+            .or_else(|| {
+                report
+                    .physics_settings
+                    .iter()
+                    .find(|d| d.issue == **expected)
+            });
+        expect_true(
+            found.is_some(),
+            &format!("open report must name gap {expected}: {:?}", report.physics_settings),
+        );
+        let diagnostic = found.expect("gap diagnostic found");
+        assert!(
+            !diagnostic.consequence.trim().is_empty(),
+            "gap {expected} must name its reason"
+        );
+        assert!(
+            diagnostic.asset.starts_with("ProjectSettings/"),
+            "gap {expected} must name its settings file"
+        );
+    }
+    assert_eq!(
+        gaps.len(),
+        EXPECTED_3D_GAPS.len() + EXPECTED_2D_GAPS.len(),
+        "no extra or missing gap diagnostics: {:?}",
+        report.physics_settings
+    );
+
+    // Every unknown key must be named.
+    for unknown in ["m_NotAUnityPhysicsKey", "m_NotAUnity2DKey"] {
+        assert!(
+            report.physics_settings.iter().any(|d| d.issue == unknown),
+            "open report must name unknown key {unknown}: {:?}",
+            report.physics_settings
+        );
+    }
+
+    // The malformed default material reference must be named.
+    assert!(
+        report
+            .physics_settings
+            .iter()
+            .any(|d| d.issue == "m_DefaultMaterial"
+                && d.asset == "ProjectSettings/DynamicsManager.asset"
+                && d.consequence.contains("guid is blank")),
+        "open report must name the malformed default material: {:?}",
+        report.physics_settings
+    );
+    Ok(())
+}
+
+#[test]
+fn open_report_matches_parse_level_gap_and_unknown_classification() -> TestResult {
+    let root = temp_settings_dir("open_report_parity")?;
+    let root = root.join("project");
+    write_openable_project(&root)?;
+    fs::write(
+        root.join("ProjectSettings/DynamicsManager.asset"),
+        full_dynamics_manager(),
+    )?;
+    fs::write(
+        root.join("ProjectSettings/Physics2DSettings.asset"),
+        full_physics2d_settings(),
+    )?;
+    let settings3 = parse_physics_manager(&root.join("ProjectSettings/DynamicsManager.asset"))?
+        .ok_or("expected Some(3D physics settings)")?;
+    let settings2 =
+        parse_physics2d_settings(&root.join("ProjectSettings/Physics2DSettings.asset"))?
+            .ok_or("expected Some(2D physics settings)")?;
+
+    let store = unitas_asset::trust::TrustStore::new(temp_settings_dir("open_trust_parity")?);
+    let (_project, report) = unitas_asset::project::Project::open(&root, &store)?;
+
+    // The report carries exactly the parse-level gaps (plus the material
+    // diagnostic) — nothing silently dropped.
+    let report_gap_keys: Vec<&str> = report
+        .physics_settings
+        .iter()
+        .filter(|d| d.partially_usable && d.issue != "m_DefaultMaterial")
+        .map(|d| d.issue.as_str())
+        .collect();
+    let parse_gap_count = settings3.gaps.len() + settings2.gaps.len();
+    assert_eq!(report_gap_keys.len(), parse_gap_count);
+    for gap in settings3.gaps.iter().chain(settings2.gaps.iter()) {
+        assert!(
+            report_gap_keys.contains(&gap.key.as_str()),
+            "parse-level gap {} missing from the open report",
+            gap.key
+        );
+    }
+    let report_unknown: Vec<&str> = report
+        .physics_settings
+        .iter()
+        .filter(|d| !d.partially_usable)
+        .map(|d| d.issue.as_str())
+        .collect();
+    let mut parse_unknown: Vec<&str> = settings3
+        .unknown_keys
+        .iter()
+        .chain(settings2.unknown_keys.iter())
+        .map(String::as_str)
+        .collect();
+    parse_unknown.sort_unstable();
+    let mut sorted_report_unknown = report_unknown;
+    sorted_report_unknown.sort_unstable();
+    assert_eq!(sorted_report_unknown, parse_unknown);
+    Ok(())
+}
+
+#[test]
+fn open_report_reports_a_malformed_2d_default_material() -> TestResult {
+    let root = temp_settings_dir("open_report_2d_material")?;
+    let root = root.join("project");
+    write_openable_project(&root)?;
+    let raw = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!19 &1\nPhysics2DSettings:\n  m_ObjectHideFlags: 0\n  serializedVersion: 10\n  m_Gravity: {x: 0, y: -9.81}\n  m_DefaultMaterial: {fileID: 1090650, guid: , type: 2}\n";
+    fs::write(root.join("ProjectSettings/Physics2DSettings.asset"), raw)?;
+    let store = unitas_asset::trust::TrustStore::new(temp_settings_dir("open_trust_2d")?);
+    let (_project, report) = unitas_asset::project::Project::open(&root, &store)?;
+    assert!(
+        report
+            .physics_settings
+            .iter()
+            .any(|d| d.issue == "m_DefaultMaterial"
+                && d.asset == "ProjectSettings/Physics2DSettings.asset"
+                && d.consequence.contains("guid is blank")),
+        "2D malformed default material must be named: {:?}",
+        report.physics_settings
+    );
+    Ok(())
+}
+
+/// The rename parity must hold at project open too: a file using the legacy
+/// `m_SolverIterationCount` spelling yields the same report classification and
+/// the same solver iteration count as one using `m_DefaultSolverIterations`.
+#[test]
+fn open_report_reads_both_solver_iteration_spellings_alike() -> TestResult {
+    let write = |name: &str, spelling: &str| -> Result<PathBuf, Box<dyn Error>> {
+        let root = temp_settings_dir(name)?;
+        let root = root.join("project");
+        write_openable_project(&root)?;
+        let raw = format!(
+            "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!55 &1\nDynamicsManager:\n  m_ObjectHideFlags: 0\n  serializedVersion: 14\n  m_Gravity: {{x: 0, y: -9.81, z: 0}}\n  {spelling}: 12\n"
+        );
+        fs::write(root.join("ProjectSettings/DynamicsManager.asset"), raw)?;
+        Ok(root)
+    };
+    let current = write("open_solver_current", "m_DefaultSolverIterations")?;
+    let legacy = write("open_solver_legacy", "m_SolverIterationCount")?;
+    let store_current =
+        unitas_asset::trust::TrustStore::new(temp_settings_dir("open_trust_solver_a")?);
+    let store_legacy =
+        unitas_asset::trust::TrustStore::new(temp_settings_dir("open_trust_solver_b")?);
+    let (_project, report_current) =
+        unitas_asset::project::Project::open(&current, &store_current)?;
+    let (_project, report_legacy) = unitas_asset::project::Project::open(&legacy, &store_legacy)?;
+    let settings_legacy =
+        parse_physics_manager(&legacy.join("ProjectSettings/DynamicsManager.asset"))?
+            .ok_or("expected Some(physics settings)")?;
+    assert_eq!(settings_legacy.default_solver_iterations, 12);
+    // Same spelling sets, same gaps, same unknown keys on the open reports.
+    let keys = |report: &unitas_asset::project::OpenReport| -> Vec<String> {
+        let mut collected: Vec<String> = report
+            .physics_settings
+            .iter()
+            .map(|d| d.issue.clone())
+            .collect();
+        collected.sort();
+        collected
+    };
+    assert_eq!(keys(&report_current), keys(&report_legacy));
+    assert!(report_current.physics_settings.is_empty());
+    Ok(())
+}
+
+/// The misspelled on-disk key `m_DefaultMaxAngluarSpeed` and the correctly
+/// spelled `m_DefaultMaxAngularSpeed` are the same setting: each parses to the
+/// project value with an identical classification.
+#[test]
+fn open_report_reads_both_max_angular_speed_spellings_alike() -> TestResult {
+    for spelling in ["m_DefaultMaxAngluarSpeed", "m_DefaultMaxAngularSpeed"] {
+        let root = temp_settings_dir("open_angular_speed")?;
+        let root = root.join("project");
+        write_openable_project(&root)?;
+        let raw = format!(
+            "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!55 &1\nDynamicsManager:\n  m_ObjectHideFlags: 0\n  serializedVersion: 14\n  m_Gravity: {{x: 0, y: -9.81, z: 0}}\n  {spelling}: 12.5\n"
+        );
+        fs::write(root.join("ProjectSettings/DynamicsManager.asset"), raw)?;
+        let settings = parse_physics_manager(&root.join("ProjectSettings/DynamicsManager.asset"))?
+            .ok_or("expected Some(physics settings)")?;
+        assert_eq!(
+            settings.default_max_angular_speed, 12.5,
+            "spelling {spelling}"
+        );
+        assert!(
+            settings.gaps.is_empty() && settings.unknown_keys.is_empty(),
+            "spelling {spelling} must not be classified as a gap or unknown key"
+        );
+    }
+    Ok(())
+}
+
+/// A non-null `m_DefaultMaterial` reference that cannot be read must name its
+/// problem and must never yield a material; a null reference stays silent.
+#[test]
+fn physics_settings_report_malformed_default_material_references() -> TestResult {
+    let malformed_cases = [
+        // Blank guid with a nonzero fileID.
+        (
+            "m_DefaultMaterial: {fileID: 1090650, guid: , type: 2}",
+            "guid is blank",
+        ),
+        // A non-empty mapping with no guid key at all.
+        (
+            "m_DefaultMaterial: {fileID: 1090650, type: 2}",
+            "has no guid key",
+        ),
+        // A wrong node shape entirely.
+        (
+            "m_DefaultMaterial: 3",
+            "must be an object reference mapping",
+        ),
+    ];
+    for (reference, expected_problem) in malformed_cases {
+        let raw = format!(
+            "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!55 &1\nDynamicsManager:\n  m_ObjectHideFlags: 0\n  {reference}\n"
+        );
+        let stream = unity_yaml::parse(&raw)?;
+        let settings = parse_physics_manager_stream(&stream)?;
+        assert!(
+            settings.default_material.is_none(),
+            "malformed reference must not yield a material"
+        );
+        let problem = settings
+            .default_material_diagnostic
+            .as_ref()
+            .ok_or_else(|| format!("expected a diagnostic for {reference}"))?;
+        assert!(
+            problem.contains(expected_problem),
+            "diagnostic '{problem}' must name the problem ({expected_problem})"
+        );
+    }
+    // A valid null reference stays silent.
+    for reference in [
+        "m_DefaultMaterial: {fileID: 0}",
+        "m_DefaultMaterial: {guid: , fileID: 0}",
+    ] {
+        let raw = format!(
+            "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!55 &1\nDynamicsManager:\n  m_ObjectHideFlags: 0\n  {reference}\n"
+        );
+        let stream = unity_yaml::parse(&raw)?;
+        let settings = parse_physics_manager_stream(&stream)?;
+        assert!(
+            settings.default_material.is_none() && settings.default_material_diagnostic.is_none(),
+            "null reference {reference} must not be reported as malformed"
+        );
+    }
+    // A well-formed reference yields the material and no diagnostic.
+    let raw = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!55 &1\nDynamicsManager:\n  m_DefaultMaterial: {fileID: 2100000, guid: abcdefabcdefabcdefabcdefabcdefab, type: 2}\n";
+    let settings = parse_physics_manager_stream(&unity_yaml::parse(raw)?)?;
+    let material = settings
+        .default_material
+        .as_ref()
+        .ok_or("expected a default material reference")?;
+    assert_eq!(material.guid, "abcdefabcdefabcdefabcdefabcdefab");
+    assert!(settings.default_material_diagnostic.is_none());
+    // The same contract holds on the 2D side.
+    let raw2d = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!19 &1\nPhysics2DSettings:\n  m_DefaultMaterial: {fileID: 1090650, guid: , type: 2}\n";
+    let settings2d = parse_physics2d_settings_stream(&unity_yaml::parse(raw2d)?)?;
+    assert!(settings2d.default_material.is_none());
+    assert!(
+        settings2d
+            .default_material_diagnostic
+            .as_ref()
+            .is_some_and(|problem| problem.contains("guid is blank")),
+        "2D malformed reference must be named"
     );
     Ok(())
 }

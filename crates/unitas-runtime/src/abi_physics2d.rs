@@ -1065,6 +1065,34 @@ pub extern "C" fn unitas_runtime_physics2d_get_auto_sync_transforms(handle: u64)
     }
 }
 }
+ffi_export! {
+pub extern "C" fn unitas_runtime_physics2d_set_queries_hit_triggers(handle: u64, enabled: u32) -> i32 {
+    match with_runtime_state(handle, |state| {
+        state
+            .runtime
+            .physics_mut()
+            .world_2d_mut()
+            .set_queries_hit_triggers(enabled != 0);
+        state.clear_error();
+        0
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+ffi_export! {
+pub extern "C" fn unitas_runtime_physics2d_get_queries_hit_triggers(handle: u64) -> i32 {
+    match with_runtime_state(handle, |state| {
+        let enabled = state.runtime.physics.world_2d().queries_hit_triggers();
+        state.clear_error();
+        i32::from(enabled)
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
 
 fn collider_records_2d(
     state: &mut RuntimeState,

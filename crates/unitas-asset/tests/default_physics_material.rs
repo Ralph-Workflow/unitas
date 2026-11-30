@@ -134,7 +134,14 @@ fn write_project(name: &str, default_material: Option<&str>) -> Result<PathBuf, 
 fn open_project(root: &Path) -> Result<(Project, AssembledScene), Box<dyn Error>> {
     let store = TrustStore::new(root.join("trust.json"));
     let (project, _report) = Project::open(root, &store)?;
-    let scene = assemble_scene_file_bundle(&root.join("Assets/Scenes/Main.unity"))?;
+    // Assemble from the parsed stream so these tests exercise the Project
+    // API itself; file-based assembly now applies the project default on
+    // its own (covered by the assembly tests below).
+    let stream = unitas_asset::unity_yaml::parse_file(&root.join("Assets/Scenes/Main.unity"))
+        .map_err(|error| Box::new(error) as Box<dyn Error>)?;
+    let index = unitas_asset::meta::GuidIndex::build(&root.join("Assets"))
+        .map_err(|error| Box::new(error) as Box<dyn Error>)?;
+    let scene = unitas_asset::assemble_scene_bundle_with_guids(&stream, &index)?;
     Ok((project, scene))
 }
 
@@ -220,5 +227,56 @@ fn project_without_a_default_material_keeps_the_previous_behaviour() -> Result<(
     assert_eq!(ground.material_diagnostic, None);
     let bouncy = box_collider_of(&scene, "Bouncy")?;
     assert_eq!(bouncy.material, Some(OWN_MATERIAL_VALUES));
+    Ok(())
+}
+
+#[test]
+fn scene_file_assembly_applies_the_owning_project_default_material() -> Result<(), Box<dyn Error>> {
+    let root = write_project("assembly", Some(DEFAULT_MATERIAL_GUID))?;
+    let scene_path = root.join("Assets/Scenes/Main.unity");
+    let scene = assemble_scene_file_bundle(&scene_path)?;
+    assert!(
+        scene.diagnostics.is_empty(),
+        "a resolvable default produces no diagnostics: {:?}",
+        scene.diagnostics
+    );
+    let ground = box_collider_of(&scene, "Ground")?;
+    assert_eq!(ground.material, Some(DEFAULT_MATERIAL_VALUES));
+    assert_eq!(ground.material_diagnostic, None);
+    let bouncy = box_collider_of(&scene, "Bouncy")?;
+    assert_eq!(bouncy.material, Some(OWN_MATERIAL_VALUES));
+    Ok(())
+}
+
+#[test]
+fn scene_file_assembly_reports_an_unresolvable_default_material() -> Result<(), Box<dyn Error>> {
+    let root = write_project("assembly_missing", Some(MISSING_MATERIAL_GUID))?;
+    let scene_path = root.join("Assets/Scenes/Main.unity");
+    let scene = assemble_scene_file_bundle(&scene_path)?;
+    assert_eq!(scene.diagnostics.len(), 1);
+    let diagnostic = &scene.diagnostics[0].1;
+    assert!(diagnostic.contains(MISSING_MATERIAL_GUID), "{diagnostic}");
+    assert!(diagnostic.contains("m_DefaultMaterial"), "{diagnostic}");
+    let ground = box_collider_of(&scene, "Ground")?;
+    assert_eq!(ground.material, None);
+    assert_eq!(
+        ground.material_diagnostic.as_deref(),
+        Some(diagnostic.as_str())
+    );
+    let bouncy = box_collider_of(&scene, "Bouncy")?;
+    assert_eq!(bouncy.material, Some(OWN_MATERIAL_VALUES));
+    Ok(())
+}
+
+#[test]
+fn assembly_without_a_default_material_keeps_material_less_colliders_unset(
+) -> Result<(), Box<dyn Error>> {
+    let root = write_project("assembly_none", None)?;
+    let scene_path = root.join("Assets/Scenes/Main.unity");
+    let scene = assemble_scene_file_bundle(&scene_path)?;
+    assert!(scene.diagnostics.is_empty());
+    let ground = box_collider_of(&scene, "Ground")?;
+    assert_eq!(ground.material, None);
+    assert_eq!(ground.material_diagnostic, None);
     Ok(())
 }

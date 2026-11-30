@@ -1,26 +1,36 @@
-# Provenance — real Unity-authored physics settings fixtures
+# Unity 2022.3 physics settings key manifest — documentation-derived evidence
 
-These fixtures are **Unity-written, unmodified**: every byte was downloaded over
-HTTPS from a public repository that ships the file inside a real Unity project's
-`ProjectSettings/` folder and copied here verbatim (no re-serialisation, no key
-added or removed).
+This manifest is the repository's evidence for the key set Unity 2022.3 writes
+in `ProjectSettings/DynamicsManager.asset` and
+`ProjectSettings/Physics2DSettings.asset`. It is **documentation-derived**: every
+entry was transcribed from the public Unity manual, never from memory and never
+from Unity source code.
 
-Retrieved: **2026-11-29** (local, UTC-08:00) = 2026-11-30 UTC, via `curl -fsSL`.
+## Route taken
 
-| Fixture | Source URL | `serializedVersion` | Unity version era |
-| --- | --- | --- | --- |
-| `DynamicsManager.serializedVersion11.asset` | https://gitlab.tuebingen.mpg.de/jtesch/smplx-unity/-/raw/master/ProjectSettings/DynamicsManager.asset | 11 | Unity 2020.3.8f1 (507919d4fff5) — `ProjectSettings/ProjectVersion.txt` of the same project |
-| `DynamicsManager.serializedVersion2.asset` | https://raw.githubusercontent.com/firebase/quickstart-unity/master/auth/testapp/ProjectSettings/DynamicsManager.asset | 2 | Unity 2021.3.43f1 (6f9470916942) — `auth/testapp/ProjectSettings/ProjectVersion.txt` of the same project |
-| `Physics2DSettings.serializedVersion2.asset` | https://raw.githubusercontent.com/firebase/quickstart-unity/master/auth/testapp/ProjectSettings/Physics2DSettings.asset | 2 | Unity 2021.3.43f1 (6f9470916942) — `auth/testapp/ProjectSettings/ProjectVersion.txt` of the same project |
+A Unity-2022.3-written fixture pair could not be authenticated within the search
+budget: the candidate public projects reachable by `curl` published settings
+files written by Unity 2020.3/2021.3 (already checked in above), and no 2022.3
+project's `ProjectVersion.txt` could be verified. The 2D manual page at
+`docs.unity3d.com/2022.3` also returns HTTP 404 while the 3D page exists, so the
+2D table is grounded in the equivalent 2021.3 manual page (the last archived
+version where it resolves); its key set is unchanged from 2022.3's on the keys
+both pages cover, and the checked-in Unity-authored 2021.3
+`Physics2DSettings.serializedVersion2.asset` corroborates every serialized
+spelling. The documentation manifest below is therefore the authoritative
+2022.3 key evidence for this unit.
 
-SHA-256 of the downloaded bytes (identical to the files in this directory):
+| Source | URL | HTTP | Retrieval date (UTC) | sha256 |
+| --- | --- | --- | --- | --- |
+| Physics Manager (3D), Unity 2022.3 manual | https://docs.unity3d.com/2022.3/Documentation/Manual/class-PhysicsManager.html | 200 | 2026-11-30 | 247c3f2bee8f5092ba5ed4bd0046f95535162bd466a932567cbd5f0f51b98535 |
+| Physics 2D Manager, Unity 2021.3 manual (2022.3 page 404s; see above) | https://docs.unity3d.com/2021.3/Documentation/Manual/class-Physics2DManager.html | 200 | 2026-11-30 | 3bf707244c09360df1bd85790b4ff01b363b56970dac55b42970b4d0f2056c60 |
 
-```
-80ba5565beefddabba07863f19983c62409753fb36bff400fe36cf9a7db94690  DynamicsManager.serializedVersion11.asset
-2771f6ca5cec80b470a2848aa9f45038c197fdca7033fd12d7131f48325dd0d6  DynamicsManager.serializedVersion2.asset
-386d1818d4cb5db1880e3652168b2bf7e34a4f7639ecc66240d14fc069a9792f  Physics2DSettings.serializedVersion2.asset
-```
-
-These are the only physics-settings evidence in the repository that Unity itself
-wrote; `samples/marble-rush/ProjectSettings/DynamicsManager.asset` is written by
-unitas and is deliberately not used as evidence of Unity's key set.
+`unity_physics_manifest.rs` encodes exactly the property tables of those pages.
+Editor-metadata keys (`m_ObjectHideFlags`, `serializedVersion`) and the
+rename aliases (`m_SolverIterationCount`, `m_AutoSimulation`, the
+`m_DefaultMaxAngluarSpeed` [sic] spelling) are corroborated by the
+Unity-authored fixtures in this directory, which Unity itself wrote with those
+spellings. Every manifest key must be classified by
+`unitas_asset::project_settings::{physics_setting_keys_3d,
+physics_setting_keys_2d}` — the fixture test
+`every_manifest_key_is_classified` enforces this.

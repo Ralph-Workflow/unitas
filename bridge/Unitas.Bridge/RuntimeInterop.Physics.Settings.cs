@@ -21,5 +21,13 @@ namespace Unitas.Bridge
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_physics2d_get_auto_sync_transforms(ulong runtime);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_physics_set_queries_hit_triggers(ulong runtime, uint enabled);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_physics_get_queries_hit_triggers(ulong runtime);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_physics2d_set_queries_hit_triggers(ulong runtime, uint enabled);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_physics2d_get_queries_hit_triggers(ulong runtime);
     }
 }

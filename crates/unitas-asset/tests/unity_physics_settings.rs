@@ -1,5 +1,7 @@
 //! Real Unity-authored physics settings fixtures must be fully classified by the
 //! physics setting registry and must survive a byte-exact round trip.
+#[path = "fixtures/unity_physics_settings/unity_physics_manifest.rs"]
+mod unity_physics_manifest;
 
 use std::error::Error;
 use std::fs;
@@ -13,6 +15,7 @@ use unitas_asset::project_settings::{
 };
 use unitas_asset::scene_save;
 use unitas_asset::unity_yaml::{self, Node, Stream};
+use unity_physics_manifest::{PHYSICS_2D_MANAGER_2022_3_KEYS, PHYSICS_MANAGER_2022_3_KEYS};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -98,6 +101,12 @@ fn assert_every_key_is_classified(
 
 /// A fixture must survive a parse/emit and a parse/save without a single byte
 /// changing.
+/// `assert!` with the condition first, so a failed expectation keeps its message in the
+/// failure output without using a constant-false assertion clippy denies.
+fn expect_true(condition: bool, message: &str) {
+    assert!(condition, "{message}");
+}
+
 fn assert_round_trips_byte_exactly(path: &Path) -> TestResult {
     let raw = fs::read(path)?;
     let stream = unity_yaml::parse_file(path)?;
@@ -213,4 +222,48 @@ fn unity_authored_physics_settings_round_trip_byte_exactly() -> TestResult {
         assert_round_trips_byte_exactly(&fixtures_dir().join(name))?;
     }
     Ok(())
+}
+
+/// Every key the Unity 2022.3 manual manifest lists must be classified by the
+/// registry: honoured, or a declared gap with a named reason. The manifest is
+/// the documentation-derived evidence recorded in
+/// `fixtures/unity_physics_settings/PROVENANCE.md`.
+#[test]
+fn every_manifest_key_is_classified() {
+    let cases = [
+        (
+            physics_setting_keys_3d(),
+            PHYSICS_MANAGER_2022_3_KEYS,
+            "DynamicsManager.asset",
+        ),
+        (
+            physics_setting_keys_2d(),
+            PHYSICS_2D_MANAGER_2022_3_KEYS,
+            "Physics2DSettings.asset",
+        ),
+    ];
+    for (registry, manifest, file) in cases {
+        assert!(!manifest.is_empty(), "{file} manifest is empty");
+        for key in manifest {
+            let entry = registry.iter().find(|entry| entry.names.contains(key));
+            expect_true(
+                entry.is_some(),
+                &format!(
+                    "{file}: manifest key {key} is missing from the physics setting registry"
+                ),
+            );
+            let entry = entry.expect("registry key found");
+            assert_eq!(
+                entry.honoured,
+                entry.reason.is_none(),
+                "{file}: key {key} must state why it is not honoured"
+            );
+            if let Some(reason) = entry.reason {
+                assert!(
+                    !reason.trim().is_empty(),
+                    "{file}: key {key} has an empty reason"
+                );
+            }
+        }
+    }
 }

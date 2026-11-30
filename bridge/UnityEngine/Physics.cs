@@ -116,6 +116,15 @@ namespace UnityEngine
             enabled = true;
             return false;
         }
+        bool TrySetQueriesHitTriggers(bool enabled)
+        {
+            return false;
+        }
+        bool TryGetQueriesHitTriggers(out bool enabled)
+        {
+            enabled = true;
+            return false;
+        }
 
         private static int CopyHits(RaycastHit[] hits, RaycastHit[] results)
         {
@@ -137,8 +146,33 @@ namespace UnityEngine
         private static bool s_autoSyncTransforms = true;
 
         public static IPhysicsProvider? Provider { get; set; }
+        private static bool s_queriesHitTriggers = true;
 
-        public static bool queriesHitTriggers { get; set; } = true;
+        /// <summary>
+        /// Reports and overrides whether queries hit trigger colliders.
+        /// The value is the project's m_QueriesHitTriggers setting until script sets it.
+        /// </summary>
+        public static bool queriesHitTriggers
+        {
+            get
+            {
+                IPhysicsProvider? provider = Provider;
+                if (provider != null && provider.TryGetQueriesHitTriggers(out bool enabled))
+                {
+                    s_queriesHitTriggers = enabled;
+                }
+                return s_queriesHitTriggers;
+            }
+            set
+            {
+                s_queriesHitTriggers = value;
+                IPhysicsProvider? provider = Provider;
+                if (provider != null)
+                {
+                    provider.TrySetQueriesHitTriggers(value);
+                }
+            }
+        }
 
         /// <summary>Applies pending transform changes to the physics world on request.</summary>
         public static void SyncTransforms()

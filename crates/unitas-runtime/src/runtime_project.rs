@@ -9,12 +9,12 @@ use unitas_asset::cooked_project::{
 use unitas_asset::meta::GuidIndex;
 use unitas_asset::mixer_import::{MixerAsset, MixerExposedParameterAsset};
 use unitas_asset::project_settings::{
-    parse_graphics_settings, parse_physics2d_settings, parse_physics_manager,
-    parse_quality_settings, ColorSpaceSetting, GraphicsSettings, Physics2DProjectSettings,
-    PhysicsMaterialReference, PhysicsProjectSettings, QualityLevel, QualitySettings,
+    ColorSpaceSetting, GraphicsSettings, Physics2DProjectSettings, PhysicsMaterialReference,
+    PhysicsProjectSettings, QualityLevel, QualitySettings, parse_graphics_settings,
+    parse_physics_manager, parse_physics2d_settings, parse_quality_settings,
 };
 use unitas_asset::scene::scene_physics::resolve_default_material;
-use unitas_asset::scene::{MaterialValues, ScriptBinding};
+use unitas_asset::scene::{BounceCombine, FrictionCombine, MaterialValues, ScriptBinding};
 use unitas_asset::urp_pipeline::{
     import_render_pipeline_asset, ImportedRenderPipelineAsset, PipelineAssetKind, UrpPipelineAsset,
     UrpRendererData, UrpRenderingMode,
@@ -41,6 +41,8 @@ pub(crate) fn empty_discovered_project() -> DiscoveredProject {
         identity: ProjectIdentity::default(),
         physics: None,
         physics_2d: None,
+        physics_default_material: None,
+        physics_default_material_diagnostic: None,
         physics_2d_default_material: None,
         physics_2d_default_material_diagnostic: None,
         quality: QualitySettings::default(),
@@ -87,6 +89,7 @@ pub(crate) fn cooked_project_settings(settings: &CookedProjectSettings) -> Disco
                 default_max_angular_speed: physics.default_max_angular_speed,
                 auto_simulation: physics.auto_simulation,
                 default_material: physics.default_material.clone(),
+                default_material_diagnostic: None,
                 gaps: physics.gaps.clone(),
                 unknown_keys: physics.unknown_keys.clone(),
             }),
@@ -103,11 +106,40 @@ pub(crate) fn cooked_project_settings(settings: &CookedProjectSettings) -> Disco
                 auto_sync_transforms: physics.auto_sync_transforms,
                 layer_collision_matrix: physics.layer_collision_matrix,
                 default_material: physics.default_material.clone(),
+                default_material_diagnostic: None,
                 gaps: physics.gaps.clone(),
                 unknown_keys: physics.unknown_keys.clone(),
             }),
-        physics_2d_default_material: None,
-        physics_2d_default_material_diagnostic: None,
+        physics_2d_default_material: settings.physics_2d.as_ref().and_then(|physics| {
+            physics
+                .default_material_values
+                .as_ref()
+                .map(|values| MaterialValues {
+                    friction: values.friction,
+                    restitution: values.restitution,
+                    friction_combine: friction_combine_from_code(values.friction_combine),
+                    bounce_combine: bounce_combine_from_code(values.bounce_combine),
+                })
+        }),
+        physics_2d_default_material_diagnostic: settings
+            .physics_2d
+            .as_ref()
+            .and_then(|physics| physics.default_material_diagnostic.clone()),
+        physics_default_material: settings.physics.as_ref().and_then(|physics| {
+            physics
+                .default_material_values
+                .as_ref()
+                .map(|values| MaterialValues {
+                    friction: values.friction,
+                    restitution: values.restitution,
+                    friction_combine: friction_combine_from_code(values.friction_combine),
+                    bounce_combine: bounce_combine_from_code(values.bounce_combine),
+                })
+        }),
+        physics_default_material_diagnostic: settings
+            .physics
+            .as_ref()
+            .and_then(|physics| physics.default_material_diagnostic.clone()),
         quality: QualitySettings {
             current_quality: settings.quality.current_quality,
             levels: settings
@@ -136,6 +168,26 @@ pub(crate) fn cooked_project_settings(settings: &CookedProjectSettings) -> Disco
             .iter()
             .map(cooked_pipeline_asset)
             .collect(),
+    }
+}
+
+/// The friction combine a cooked default-material code restores; the codes
+/// match Unity's serialized `PhysicMaterial` combine enum.
+fn friction_combine_from_code(code: u8) -> FrictionCombine {
+    match code {
+        1 => FrictionCombine::Minimum,
+        2 => FrictionCombine::Multiply,
+        3 => FrictionCombine::Maximum,
+        _ => FrictionCombine::Average,
+    }
+}
+
+fn bounce_combine_from_code(code: u8) -> BounceCombine {
+    match code {
+        1 => BounceCombine::Minimum,
+        2 => BounceCombine::Maximum,
+        3 => BounceCombine::Multiply,
+        _ => BounceCombine::Average,
     }
 }
 
@@ -253,6 +305,13 @@ pub(crate) fn discover_project_settings(scene_path: &Path) -> DiscoveredProject 
                 .as_ref()
                 .and_then(|settings| settings.default_material.as_ref()),
         );
+    let (physics_default_material, physics_default_material_diagnostic) =
+        resolve_default_physics_material_3d(
+            index.as_ref(),
+            physics
+                .as_ref()
+                .and_then(|settings| settings.default_material.as_ref()),
+        );
     DiscoveredProject {
         fixed_timestep,
         gravity,
@@ -260,12 +319,24 @@ pub(crate) fn discover_project_settings(scene_path: &Path) -> DiscoveredProject 
         identity,
         physics,
         physics_2d,
+        physics_default_material,
+        physics_default_material_diagnostic,
         physics_2d_default_material,
         physics_2d_default_material_diagnostic,
         quality,
         graphics,
         pipeline_assets,
     }
+}
+
+pub(crate) fn resolve_default_physics_material_3d(
+    index: Option<&GuidIndex>,
+    reference: Option<&PhysicsMaterialReference>,
+) -> (Option<MaterialValues>, Option<String>) {
+    let Some(reference) = reference else {
+        return (None, None);
+    };
+    resolve_default_material(reference, index)
 }
 
 fn build_project_guid_index(settings_dir: &Path) -> Option<GuidIndex> {
@@ -341,6 +412,8 @@ pub(crate) struct DiscoveredProject {
     pub(crate) identity: ProjectIdentity,
     pub(crate) physics: Option<PhysicsProjectSettings>,
     pub(crate) physics_2d: Option<Physics2DProjectSettings>,
+    pub(crate) physics_default_material: Option<MaterialValues>,
+    pub(crate) physics_default_material_diagnostic: Option<String>,
     pub(crate) physics_2d_default_material: Option<MaterialValues>,
     pub(crate) physics_2d_default_material_diagnostic: Option<String>,
     pub(crate) quality: QualitySettings,

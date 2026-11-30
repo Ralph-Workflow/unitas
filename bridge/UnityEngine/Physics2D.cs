@@ -140,6 +140,15 @@ namespace UnityEngine
             enabled = true;
             return false;
         }
+        bool TrySetQueriesHitTriggers2D(bool enabled)
+        {
+            return false;
+        }
+        bool TryGetQueriesHitTriggers2D(out bool enabled)
+        {
+            enabled = true;
+            return false;
+        }
     }
 
     public static partial class Physics2D
@@ -184,13 +193,30 @@ namespace UnityEngine
             }
         }
 
+        /// <summary>
+        /// Reports and overrides whether 2D queries hit trigger colliders.
+        /// The value is the project's m_QueriesHitTriggers setting until script sets it.
+        /// </summary>
         public static bool queriesHitTriggers
         {
-            get => s_queriesHitTriggers;
+            get
+            {
+                IPhysics2DProvider? provider = Provider;
+                if (provider != null && provider.TryGetQueriesHitTriggers2D(out bool enabled))
+                {
+                    s_queriesHitTriggers = enabled;
+                }
+                return s_queriesHitTriggers;
+            }
             set
             {
                 s_queriesHitTriggers = value;
                 PushSettingsToProvider();
+                IPhysics2DProvider? provider = Provider;
+                if (provider != null)
+                {
+                    provider.TrySetQueriesHitTriggers2D(value);
+                }
             }
         }
 

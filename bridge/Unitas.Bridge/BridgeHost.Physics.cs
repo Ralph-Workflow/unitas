@@ -644,6 +644,104 @@ namespace Unitas.Bridge
             }
         }
 
+        public bool TrySetQueriesHitTriggers(bool enabled)
+        {
+            if (_isDisposed || _runtimeHandle == 0)
+            {
+                return false;
+            }
+            try
+            {
+                return RuntimeInterop.unitas_runtime_physics_set_queries_hit_triggers(
+                    _runtimeHandle,
+                    enabled ? 1u : 0u) == 0;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                return false;
+            }
+            catch (DllNotFoundException)
+            {
+                return false;
+            }
+        }
+
+        public bool TryGetQueriesHitTriggers(out bool enabled)
+        {
+            enabled = true;
+            if (_isDisposed || _runtimeHandle == 0)
+            {
+                return false;
+            }
+            try
+            {
+                int result = RuntimeInterop.unitas_runtime_physics_get_queries_hit_triggers(_runtimeHandle);
+                if (result < 0)
+                {
+                    return false;
+                }
+                enabled = result != 0;
+                return true;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                return false;
+            }
+            catch (DllNotFoundException)
+            {
+                return false;
+            }
+        }
+
+        public bool TrySetQueriesHitTriggers2D(bool enabled)
+        {
+            if (_isDisposed || _runtimeHandle == 0)
+            {
+                return false;
+            }
+            try
+            {
+                return RuntimeInterop.unitas_runtime_physics2d_set_queries_hit_triggers(
+                    _runtimeHandle,
+                    enabled ? 1u : 0u) == 0;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                return false;
+            }
+            catch (DllNotFoundException)
+            {
+                return false;
+            }
+        }
+
+        public bool TryGetQueriesHitTriggers2D(out bool enabled)
+        {
+            enabled = true;
+            if (_isDisposed || _runtimeHandle == 0)
+            {
+                return false;
+            }
+            try
+            {
+                int result = RuntimeInterop.unitas_runtime_physics2d_get_queries_hit_triggers(_runtimeHandle);
+                if (result < 0)
+                {
+                    return false;
+                }
+                enabled = result != 0;
+                return true;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                return false;
+            }
+            catch (DllNotFoundException)
+            {
+                return false;
+            }
+        }
+
         public bool TrySetLayerCollision2D(int layerA, int layerB, bool enabled)
         {
             if (_isDisposed || layerA < 0 || layerA >= 32 || layerB < 0 || layerB >= 32)

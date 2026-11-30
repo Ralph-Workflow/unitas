@@ -58,7 +58,7 @@ use crate::particles::{ParticleDrawItem, ParticleRuntimeWorld, ParticleRuntimeWo
 use crate::physics::{CollisionPayload2D, ContactEvent, PhysicsRuntimeWorld};
 use crate::physics_settings::{
     apply_physics2d_default_material, apply_physics2d_project_settings,
-    apply_physics3d_project_settings, layer_matrix_of, solver_settings_of,
+    apply_physics3d_project_settings, layer_matrix_of, material_of, solver_settings_of,
 };
 use crate::physics2d_colliders::attach_scene_physics_2d;
 use crate::player_loop::{
@@ -1253,6 +1253,20 @@ impl Runtime {
                 self.set_simulation_mode_3d(SimulationMode::Script);
             }
             diagnostics.extend(physics3d_setting_diagnostics(physics));
+        }
+        if let Some(values) = settings.physics_default_material.as_ref() {
+            let material = material_of(values);
+            self.physics.world_3d_mut().set_default_material(material);
+        }
+        if let Some(diagnostic) = settings.physics_default_material_diagnostic.as_ref() {
+            diagnostics.push(
+                ImportDiagnostic::new(
+                    "ProjectSettings/DynamicsManager.asset",
+                    "m_DefaultMaterial",
+                    diagnostic.clone(),
+                )
+                .partially_usable(),
+            );
         }
         let effective_2d = settings.physics_2d.clone().unwrap_or_default();
         apply_physics2d_project_settings(self.physics.world_2d_mut(), &effective_2d);

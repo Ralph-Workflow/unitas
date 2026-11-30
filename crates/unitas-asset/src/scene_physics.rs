@@ -25,8 +25,8 @@ use super::{
     DEFAULT_PHYSIC_MATERIAL_RESTITUTION, DEFAULT_RIGIDBODY_ANGULAR_DRAG, DEFAULT_RIGIDBODY_DRAG,
     DEFAULT_RIGIDBODY_MAX_ANGULAR_VELOCITY, DEFAULT_RIGIDBODY_MAX_DEPENETRATION_VELOCITY,
     DEFAULT_RIGIDBODY_SLEEP_ANGULAR_THRESHOLD, DEFAULT_RIGIDBODY_SLEEP_THRESHOLD,
-    MESH_COLLIDER_CLASS, MONO_BEHAVIOUR_CLASS, PHYSIC_MATERIAL_CLASS, RIGIDBODY_CLASS,
-    ROOT_FILE_ID, SPHERE_COLLIDER_CLASS,
+    MESH_COLLIDER_CLASS, MONO_BEHAVIOUR_CLASS, RIGIDBODY_CLASS, ROOT_FILE_ID,
+    SPHERE_COLLIDER_CLASS,
 };
 
 enum PhysicsComponent {
@@ -810,27 +810,17 @@ fn collider_material_slots(
 
 pub fn parse_physic_material(path: &Path) -> Result<MaterialValues, String> {
     let stream = unity_yaml::parse_file(path).map_err(|error| error.to_string())?;
-    let body = stream
+    let (body, friction_key) = stream
         .documents
         .iter()
         .filter(|document| !document.stripped)
-        .find_map(|document| {
-            if document.class_id == PHYSIC_MATERIAL_CLASS {
-                document.root.get("PhysicMaterial")
-            } else {
-                None
-            }
-        })
-        .or_else(|| {
-            stream
-                .documents
-                .iter()
-                .filter(|document| !document.stripped)
-                .find_map(|document| document.root.get("PhysicMaterial"))
-        })
+        .find_map(physic_material_body)
         .ok_or_else(|| String::from("missing PhysicMaterial document"))?;
 
-    let friction = match body.get("m_DynamicFriction") {
+    let friction = match body
+        .get(friction_key)
+        .or_else(|| body.get("m_DynamicFriction"))
+    {
         Some(node) => node
             .as_f64()
             .ok_or_else(|| String::from("invalid m_DynamicFriction"))?,
@@ -840,7 +830,7 @@ pub fn parse_physic_material(path: &Path) -> Result<MaterialValues, String> {
         return Err(format!("invalid m_DynamicFriction {friction}"));
     }
 
-    let restitution = match body.get("m_Bounciness") {
+    let restitution = match body.get("m_Bounciness").or_else(|| body.get("m_Bounce")) {
         Some(node) => node
             .as_f64()
             .ok_or_else(|| String::from("invalid m_Bounciness"))?,
@@ -862,6 +852,21 @@ pub fn parse_physic_material(path: &Path) -> Result<MaterialValues, String> {
                 .or_else(|| body.get("bounceCombine")),
         ),
     })
+}
+
+/// The document body of a physics material asset: Unity's 3D
+/// `PhysicMaterial` (class 134) or 2D `PhysicsMaterial2D` (class 61 in
+/// project settings, 134 in asset files), with the key its friction is
+/// stored under (`PhysicsMaterial2D` names it `m_Friction`).
+fn physic_material_body(document: &unity_yaml::Document) -> Option<(&Node, &'static str)> {
+    let root = &document.root;
+    if root.get("PhysicMaterial").is_some() {
+        Some((root.get("PhysicMaterial")?, "m_DynamicFriction"))
+    } else if root.get("PhysicsMaterial2D").is_some() {
+        Some((root.get("PhysicsMaterial2D")?, "m_Friction"))
+    } else {
+        None
+    }
 }
 
 fn friction_combine(node: Option<&Node>) -> FrictionCombine {

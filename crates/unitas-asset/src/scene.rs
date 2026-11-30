@@ -11,6 +11,8 @@ use crate::prefab;
 use crate::prefab_variant::{
     ScenePrefabInstance, SourceObjectId, StructuralOverrides, TargetedModification,
 };
+use crate::project_settings::parse_physics_manager;
+use crate::project_settings::PhysicsMaterialReference;
 use crate::script_fields::FieldRenameMap;
 use crate::trail::{trail_renderer_component, TrailRendererBinding};
 use crate::unity_yaml::{self, Document, Node, Stream, YamlError};
@@ -18,7 +20,8 @@ use crate::unity_yaml::{self, Document, Node, Stream, YamlError};
 use self::scene_audio::collect_audio;
 use self::scene_navigation::{collect_navigation, is_nav_mesh_surface, NavigationInputs};
 use self::scene_physics::{
-    collect_physics, collect_physics_2d, is_character_controller, AssembledScenePhysics,
+    apply_default_material, collect_physics, collect_physics_2d, is_character_controller,
+    resolve_default_material, AssembledScenePhysics,
 };
 pub use self::scene_physics::{ArticulationBodyComponent, WheelColliderComponent};
 use self::scene_ui::collect_ui;
@@ -749,7 +752,49 @@ fn assemble_file(
         Some(index) => Some(index),
         None => discovered.as_ref(),
     };
-    assemble_stream(&stream, index, expand)
+    let mut assembled = assemble_stream(&stream, index, expand)?;
+    apply_assembly_default_material(path, index, &mut assembled);
+    Ok(assembled)
+}
+
+/// Discover the Unity project that owns `scene_path` (nearest ancestor with
+/// `ProjectSettings/DynamicsManager.asset`), resolve its `m_DefaultMaterial`
+/// through the same asset database a collider's own reference uses, and apply
+/// it to every collider of the assembly that has no material of its own. An
+/// explicit `m_Material` always wins; a default that cannot be resolved is
+/// reported by name on the scene diagnostics and is never substituted.
+/// `index` is the assembly's own guid index, reused when one was built.
+fn apply_assembly_default_material(
+    scene_path: &Path,
+    index: Option<&GuidIndex>,
+    assembled: &mut AssembledScene,
+) {
+    let Some(reference) = owning_project_default_material(scene_path) else {
+        return;
+    };
+    let (values, diagnostic) = resolve_default_material(&reference, index);
+    let reported = apply_default_material(
+        &mut assembled.physics,
+        values.as_ref(),
+        diagnostic.as_deref(),
+    );
+    assembled.diagnostics.extend(reported);
+}
+
+fn owning_project_default_material(scene_path: &Path) -> Option<PhysicsMaterialReference> {
+    let dynamics = scene_path
+        .parent()?
+        .ancestors()
+        .map(|ancestor| {
+            ancestor
+                .join("ProjectSettings")
+                .join("DynamicsManager.asset")
+        })
+        .find(|dynamics| dynamics.is_file())?;
+    parse_physics_manager(&dynamics)
+        .ok()
+        .flatten()
+        .and_then(|settings| settings.default_material)
 }
 
 fn prefab_instance_roots(stream: &Stream) -> HashSet<i64> {

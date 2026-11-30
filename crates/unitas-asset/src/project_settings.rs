@@ -199,16 +199,27 @@ const PHYSICS_SETTING_KEYS_3D: &[PhysicsSettingKey] = &[
         "The unitas cloth solver has no inter-collision radius; the value is ignored.",
     ),
     gap(
-        &["m_ClothInterCollisionSettingsToggle"],
-        "The unitas cloth solver has no inter-collision settings toggle; the value is ignored.",
-    ),
-    gap(
-        &["m_InterCollisionSettingsToggle"],
+        &[
+            "m_ClothInterCollisionSettingsToggle",
+            "m_InterCollisionSettingsToggle",
+        ],
         "The unitas cloth solver has no inter-collision settings toggle; the value is ignored.",
     ),
     gap(
         &["m_ClothGravity"],
         "The unitas cloth solver falls with the world gravity; Unity's separate cloth gravity is not applied.",
+    ),
+    gap(
+        &["m_InvokeCollisionCallbacks"],
+        "Unitas always delivers collision callbacks to scripts; Unity's master switch is not applied.",
+    ),
+    gap(
+        &["m_ImprovedPatchFriction"],
+        "Rapier's friction model has no patch-friction optimization switch; the toggle changes no simulation result.",
+    ),
+    gap(
+        &["m_FastMotionThreshold"],
+        "Rapier's CCD runs on its own motion threshold; Unity's sweep threshold value is not applied.",
     ),
 ];
 
@@ -225,6 +236,18 @@ const PHYSICS_SETTING_KEYS_2D: &[PhysicsSettingKey] = &[
     honoured(&["m_CallbacksOnDisable"]),
     honoured(&["m_AutoSyncTransforms"]),
     honoured(&["m_LayerCollisionMatrix"]),
+    gap(
+        &["m_DefaultContactOffset"],
+        "The unitas 2D world keeps a fixed contact offset; Unity's project value is not applied.",
+    ),
+    gap(
+        &["m_ReuseCollisionCallbacks"],
+        "Rapier always works from its persistent contact graph; Unity's collision-callback reuse switch changes nothing.",
+    ),
+    gap(
+        &["m_SimulationMode"],
+        "The unitas 2D world always steps in fixed steps; Unity's simulation-mode switch is not applied.",
+    ),
     gap(
         &["m_VelocityThreshold"],
         "The unitas 2D world has no velocity threshold; slow bodies still collide.",
@@ -314,6 +337,8 @@ pub struct PhysicsProjectSettings {
     pub default_max_angular_speed: f64,
     pub auto_simulation: bool,
     pub default_material: Option<PhysicsMaterialReference>,
+    /// Named problem when `m_DefaultMaterial` is a malformed non-null reference.
+    pub default_material_diagnostic: Option<String>,
     pub gaps: Vec<PhysicsSettingGap>,
     pub unknown_keys: Vec<String>,
 }
@@ -336,6 +361,7 @@ impl Default for PhysicsProjectSettings {
             default_max_angular_speed: DEFAULT_MAX_ANGULAR_SPEED,
             auto_simulation: DEFAULT_AUTO_SIMULATION,
             default_material: None,
+            default_material_diagnostic: None,
             gaps: Vec::new(),
             unknown_keys: Vec::new(),
         }
@@ -353,6 +379,8 @@ pub struct Physics2DProjectSettings {
     pub auto_sync_transforms: bool,
     pub layer_collision_matrix: [u32; 32],
     pub default_material: Option<PhysicsMaterialReference>,
+    /// Named problem when `m_DefaultMaterial` is a malformed non-null reference.
+    pub default_material_diagnostic: Option<String>,
     pub gaps: Vec<PhysicsSettingGap>,
     pub unknown_keys: Vec<String>,
 }
@@ -369,6 +397,7 @@ impl Default for Physics2DProjectSettings {
             auto_sync_transforms: true,
             layer_collision_matrix: [0xFFFF_FFFFu32; 32],
             default_material: None,
+            default_material_diagnostic: None,
             gaps: Vec::new(),
             unknown_keys: Vec::new(),
         }

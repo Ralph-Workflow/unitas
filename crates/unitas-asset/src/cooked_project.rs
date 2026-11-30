@@ -6,12 +6,15 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::cooked_scene::CookedMaterialValues;
 use crate::project_settings::{
     parse_dynamics_manager, parse_graphics_settings, parse_input_manager, parse_physics2d_settings,
     parse_physics_manager, parse_player_settings, parse_quality_settings, parse_time_manager,
     GraphicsSettings, Physics2DProjectSettings, PhysicsMaterialReference, PhysicsProjectSettings,
     PhysicsSettingGap, ProjectIdentity, QualityLevel, QualitySettings,
 };
+use crate::scene::scene_physics::resolve_default_material;
+use crate::scene::MaterialValues;
 use crate::urp_pipeline::{import_render_pipeline_asset, PipelineAssetKind};
 
 pub const DEFAULT_FIXED_TIMESTEP: f64 = 1.0 / 60.0;
@@ -76,6 +79,14 @@ pub struct CookedPhysicsSettings {
     pub auto_simulation: bool,
     #[serde(default)]
     pub default_material: Option<PhysicsMaterialReference>,
+    /// The reference resolved to concrete values at cook time, so a packaged
+    /// player applies the same default material the source path applies.
+    #[serde(default)]
+    pub default_material_values: Option<CookedMaterialValues>,
+    /// Names an `m_DefaultMaterial` reference that could not be resolved at
+    /// cook time; absent for a valid null reference.
+    #[serde(default)]
+    pub default_material_diagnostic: Option<String>,
     #[serde(default)]
     pub gaps: Vec<PhysicsSettingGap>,
     #[serde(default)]
@@ -94,6 +105,14 @@ pub struct CookedPhysics2DSettings {
     pub layer_collision_matrix: [u32; 32],
     #[serde(default)]
     pub default_material: Option<PhysicsMaterialReference>,
+    /// The reference resolved to concrete values at cook time, so a packaged
+    /// player applies the same default material the source path applies.
+    #[serde(default)]
+    pub default_material_values: Option<CookedMaterialValues>,
+    /// Names an `m_DefaultMaterial` reference that could not be resolved at
+    /// cook time; absent for a valid null reference.
+    #[serde(default)]
+    pub default_material_diagnostic: Option<String>,
     #[serde(default)]
     pub gaps: Vec<PhysicsSettingGap>,
     #[serde(default)]
@@ -328,11 +347,19 @@ pub fn discover_project(scene_path: &Path) -> CookedProjectSettings {
     let physics = parse_physics_manager(&settings_dir.join("DynamicsManager.asset"))
         .ok()
         .flatten()
-        .map(cook_physics);
+        .map(|settings| {
+            let index = assets_index_root(project_root_of(&settings_dir).as_deref())
+                .and_then(|root| crate::meta::GuidIndex::build(&root).ok());
+            cook_physics(settings, index.as_ref())
+        });
     let physics_2d = parse_physics2d_settings(&settings_dir.join("Physics2DSettings.asset"))
         .ok()
         .flatten()
-        .map(cook_physics_2d);
+        .map(|settings| {
+            let index = assets_index_root(project_root_of(&settings_dir).as_deref())
+                .and_then(|root| crate::meta::GuidIndex::build(&root).ok());
+            cook_physics_2d(settings, index.as_ref())
+        });
     let quality = parse_quality_settings(&settings_dir.join("QualitySettings.asset"))
         .ok()
         .flatten()
@@ -410,7 +437,12 @@ fn cook_identity(identity: ProjectIdentity) -> CookedProjectIdentity {
     }
 }
 
-fn cook_physics(physics: PhysicsProjectSettings) -> CookedPhysicsSettings {
+fn cook_physics(
+    physics: PhysicsProjectSettings,
+    index: Option<&crate::meta::GuidIndex>,
+) -> CookedPhysicsSettings {
+    let (default_material_values, default_material_diagnostic) =
+        cook_default_material(physics.default_material.as_ref(), index);
     CookedPhysicsSettings {
         gravity: physics.gravity,
         default_solver_iterations: physics.default_solver_iterations,
@@ -431,12 +463,39 @@ fn cook_physics(physics: PhysicsProjectSettings) -> CookedPhysicsSettings {
         default_max_angular_speed: physics.default_max_angular_speed,
         auto_simulation: physics.auto_simulation,
         default_material: physics.default_material,
+        default_material_values,
+        default_material_diagnostic,
         gaps: physics.gaps,
         unknown_keys: physics.unknown_keys,
     }
 }
 
-fn cook_physics_2d(physics: Physics2DProjectSettings) -> CookedPhysics2DSettings {
+/// Resolve a cooked default material at cook time. A valid null reference
+/// produces neither values nor a diagnostic; a reference that cannot be
+/// resolved produces only the diagnostic naming it.
+fn cook_default_material(
+    reference: Option<&PhysicsMaterialReference>,
+    index: Option<&crate::meta::GuidIndex>,
+) -> (Option<CookedMaterialValues>, Option<String>) {
+    let Some(reference) = reference else {
+        return (None, None);
+    };
+    let Some(index) = index else {
+        return (None, None);
+    };
+    let (values, diagnostic) = resolve_default_material(reference, Some(index));
+    (
+        values.map(cooked_material_values),
+        diagnostic,
+    )
+}
+
+fn cook_physics_2d(
+    physics: Physics2DProjectSettings,
+    index: Option<&crate::meta::GuidIndex>,
+) -> CookedPhysics2DSettings {
+    let (default_material_values, default_material_diagnostic) =
+        cook_default_material_2d(physics.default_material.as_ref(), index);
     CookedPhysics2DSettings {
         gravity: physics.gravity,
         velocity_iterations: physics.velocity_iterations,
@@ -447,8 +506,27 @@ fn cook_physics_2d(physics: Physics2DProjectSettings) -> CookedPhysics2DSettings
         auto_sync_transforms: physics.auto_sync_transforms,
         layer_collision_matrix: physics.layer_collision_matrix,
         default_material: physics.default_material,
+        default_material_values,
+        default_material_diagnostic,
         gaps: physics.gaps,
         unknown_keys: physics.unknown_keys,
+    }
+}
+/// Resolve the cooked 2D default material at cook time. A valid null
+/// reference produces neither values nor a diagnostic; a reference that
+/// cannot be resolved produces only the diagnostic naming it.
+fn cook_default_material_2d(
+    reference: Option<&PhysicsMaterialReference>,
+    index: Option<&crate::meta::GuidIndex>,
+) -> (Option<CookedMaterialValues>, Option<String>) {
+    cook_default_material(reference, index)
+}
+fn cooked_material_values(values: MaterialValues) -> CookedMaterialValues {
+    CookedMaterialValues {
+        friction: values.friction,
+        restitution: values.restitution,
+        friction_combine: values.friction_combine as u8,
+        bounce_combine: values.bounce_combine as u8,
     }
 }
 
@@ -534,16 +612,19 @@ mod tests {
 
     #[test]
     fn cook_physics_carries_the_new_settings_and_the_honest_report() {
-        let cooked = cook_physics(PhysicsProjectSettings {
-            auto_sync_transforms: false,
-            queries_hit_triggers: true,
-            default_max_angular_speed: 12.5,
-            auto_simulation: false,
-            default_material: Some(material("abc", 2100000)),
-            gaps: vec![gap("m_BroadphaseType", "Rapier picks its own broad phase")],
-            unknown_keys: vec!["m_FutureSetting".to_string()],
-            ..PhysicsProjectSettings::default()
-        });
+        let cooked = cook_physics(
+            PhysicsProjectSettings {
+                auto_sync_transforms: false,
+                queries_hit_triggers: true,
+                default_max_angular_speed: 12.5,
+                auto_simulation: false,
+                default_material: Some(material("abc", 2100000)),
+                gaps: vec![gap("m_BroadphaseType", "Rapier picks its own broad phase")],
+                unknown_keys: vec!["m_FutureSetting".to_string()],
+                ..PhysicsProjectSettings::default()
+            },
+            None,
+        );
         assert!(!cooked.auto_sync_transforms);
         assert!(cooked.queries_hit_triggers);
         assert_eq!(cooked.default_max_angular_speed, 12.5);
@@ -558,15 +639,18 @@ mod tests {
 
     #[test]
     fn cook_physics_2d_carries_the_default_material_and_the_honest_report() {
-        let cooked = cook_physics_2d(Physics2DProjectSettings {
-            default_material: Some(material("abc", 2100000)),
-            gaps: vec![gap(
-                "m_VelocityThreshold",
-                "Rapier has no velocity threshold",
-            )],
-            unknown_keys: vec!["m_FutureSetting".to_string()],
-            ..Physics2DProjectSettings::default()
-        });
+        let cooked = cook_physics_2d(
+            Physics2DProjectSettings {
+                default_material: Some(material("abc", 2100000)),
+                gaps: vec![gap(
+                    "m_VelocityThreshold",
+                    "Rapier has no velocity threshold",
+                )],
+                unknown_keys: vec!["m_FutureSetting".to_string()],
+                ..Physics2DProjectSettings::default()
+            },
+            None,
+        );
         assert_eq!(cooked.default_material, Some(material("abc", 2100000)));
         assert_eq!(
             cooked.gaps,
@@ -581,15 +665,18 @@ mod tests {
     #[test]
     fn the_cooked_physics_settings_survive_the_json_round_trip(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let cooked = cook_physics(PhysicsProjectSettings {
-            auto_sync_transforms: false,
-            default_max_angular_speed: 12.5,
-            auto_simulation: false,
-            default_material: Some(material("abc", 2100000)),
-            gaps: vec![gap("m_BroadphaseType", "Rapier picks its own broad phase")],
-            unknown_keys: vec!["m_FutureSetting".to_string()],
-            ..PhysicsProjectSettings::default()
-        });
+        let cooked = cook_physics(
+            PhysicsProjectSettings {
+                auto_sync_transforms: false,
+                default_max_angular_speed: 12.5,
+                auto_simulation: false,
+                default_material: Some(material("abc", 2100000)),
+                gaps: vec![gap("m_BroadphaseType", "Rapier picks its own broad phase")],
+                unknown_keys: vec!["m_FutureSetting".to_string()],
+                ..PhysicsProjectSettings::default()
+            },
+            None,
+        );
         let json = serde_json::to_string(&cooked)?;
         let decoded: CookedPhysicsSettings = serde_json::from_str(&json)?;
         assert_eq!(decoded, cooked);

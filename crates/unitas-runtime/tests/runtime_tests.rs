@@ -6,6 +6,8 @@ mod animation_tests;
 mod animator_script_event_tests;
 #[path = "runtime/cinemachine_tests.rs"]
 mod cinemachine_tests;
+#[path = "runtime/default_material_tests.rs"]
+mod default_material_tests;
 #[path = "runtime/input_tests.rs"]
 mod input_tests;
 #[path = "runtime/jobs_tests.rs"]

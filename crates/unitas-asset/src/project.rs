@@ -7,14 +7,16 @@ use unitas_core::compat::{lookup_package_matrix, lookup_unsupported_family, Comp
 use unitas_core::EntityId;
 
 use crate::binary_ser::{is_text_serialized, read_serialized_file};
+use crate::dependencies::ImportDiagnostic;
 use crate::meta::{parse_meta_text, GuidIndex};
 use crate::packages::{
     detect_package_modifications, parse_lock, parse_manifest, resolve, PackageLock,
     PackageManifest, PackageModificationFinding, PackageSource,
 };
 use crate::project_settings::{
-    parse_dynamics_manager, parse_input_manager, parse_physics_manager, parse_player_settings,
-    parse_time_manager, PhysicsMaterialReference,
+    parse_dynamics_manager, parse_input_manager, parse_physics2d_settings, parse_physics_manager,
+    parse_player_settings, parse_time_manager, physics2d_setting_diagnostics,
+    physics3d_setting_diagnostics, PhysicsMaterialReference,
 };
 use crate::scene::scene_physics::{apply_default_material, resolve_default_material};
 use crate::scene::{AssembledScene, MaterialValues};
@@ -46,10 +48,11 @@ const MIGRATABLE_VERSIONS: [&str; 2] = ["2020.3", "2021.3"];
 
 const EARLIEST_MIGRATABLE_VERSION: &str = "2020.3";
 
-const RECOGNIZED_SETTINGS: [&str; 4] = [
+const RECOGNIZED_SETTINGS: [&str; 5] = [
     "ProjectSettings.asset",
     "TimeManager.asset",
     "DynamicsManager.asset",
+    "Physics2DSettings.asset",
     "InputManager.asset",
 ];
 
@@ -140,6 +143,8 @@ pub struct OpenReport {
     pub recognized_packages: Vec<String>,
     pub package_modifications: Vec<PackageModificationFinding>,
     pub recognized_settings: Vec<String>,
+    /// One diagnostic per gap or unknown key in the physics settings files.
+    pub physics_settings: Vec<ImportDiagnostic>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,6 +187,7 @@ impl Project {
         let declared_version = read_declared_version(root)?;
         let inventory = build_inventory(root)?;
         let recognized_settings = read_settings(root);
+        let physics_settings = read_physics_setting_diagnostics(root);
         let (manifest, lock) = load_manifest_and_lock(root)?;
         let recognized_packages = recognized_package_names(manifest.as_ref(), lock.as_ref());
         let git_packages = git_package_names(manifest.as_ref(), lock.as_ref());
@@ -213,6 +219,7 @@ impl Project {
             recognized_packages,
             package_modifications,
             recognized_settings,
+            physics_settings,
         };
         Ok((
             Project {
@@ -810,6 +817,7 @@ fn read_settings(root: &Path) -> Vec<String> {
             "ProjectSettings.asset" => parse_player_settings(&path).ok().flatten().is_some(),
             "TimeManager.asset" => parse_time_manager(&path).ok().flatten().is_some(),
             "DynamicsManager.asset" => parse_dynamics_manager(&path).ok().flatten().is_some(),
+            "Physics2DSettings.asset" => parse_physics2d_settings(&path).ok().flatten().is_some(),
             "InputManager.asset" => parse_input_manager(&path).ok().flatten().is_some(),
             _ => false,
         };
@@ -818,6 +826,67 @@ fn read_settings(root: &Path) -> Vec<String> {
         }
     }
     recognized
+}
+/// Every gap and unknown key in `DynamicsManager.asset` and
+/// `Physics2DSettings.asset`, classified through the physics setting registry.
+fn read_physics_setting_diagnostics(root: &Path) -> Vec<ImportDiagnostic> {
+    let directory = root.join("ProjectSettings");
+    let mut diagnostics = Vec::new();
+    let dynamics = directory.join("DynamicsManager.asset");
+    if dynamics.is_file() {
+        match parse_physics_manager(&dynamics) {
+            Ok(Some(settings)) => {
+                diagnostics.extend(physics3d_setting_diagnostics(&settings));
+                if let Some(problem) = &settings.default_material_diagnostic {
+                    diagnostics.push(
+                        ImportDiagnostic::new(
+                            "ProjectSettings/DynamicsManager.asset",
+                            "m_DefaultMaterial",
+                            format!("{problem}; the default material is not applied."),
+                        )
+                        .partially_usable(),
+                    );
+                }
+            }
+            Ok(None) => {}
+            Err(error) => diagnostics.push(
+                ImportDiagnostic::new(
+                    "ProjectSettings/DynamicsManager.asset",
+                    "unreadable physics settings",
+                    format!("the file cannot be parsed: {error}"),
+                )
+                .partially_usable(),
+            ),
+        }
+    }
+    let physics2d = directory.join("Physics2DSettings.asset");
+    if physics2d.is_file() {
+        match parse_physics2d_settings(&physics2d) {
+            Ok(Some(settings)) => {
+                diagnostics.extend(physics2d_setting_diagnostics(&settings));
+                if let Some(problem) = &settings.default_material_diagnostic {
+                    diagnostics.push(
+                        ImportDiagnostic::new(
+                            "ProjectSettings/Physics2DSettings.asset",
+                            "m_DefaultMaterial",
+                            format!("{problem}; the default material is not applied."),
+                        )
+                        .partially_usable(),
+                    );
+                }
+            }
+            Ok(None) => {}
+            Err(error) => diagnostics.push(
+                ImportDiagnostic::new(
+                    "ProjectSettings/Physics2DSettings.asset",
+                    "unreadable physics settings",
+                    format!("the file cannot be parsed: {error}"),
+                )
+                .partially_usable(),
+            ),
+        }
+    }
+    diagnostics
 }
 
 fn load_manifest_and_lock(
