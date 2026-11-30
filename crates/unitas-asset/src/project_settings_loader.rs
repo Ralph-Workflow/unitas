@@ -4,18 +4,16 @@
 use std::path::{Path, PathBuf};
 
 use crate::project_settings::{
-    AudioManagerSettings, ColorSpaceSetting, DEFAULT_FIXED_TIMESTEP, DEFAULT_GRAVITY,
+    parse_audio_manager_stream, parse_dynamics_manager_stream, parse_editor_build_settings_stream,
+    parse_editor_settings_stream, parse_graphics_settings_stream, parse_mono_manager_stream,
+    parse_nav_mesh_areas_stream, parse_package_manager_settings_stream,
+    parse_physics2d_settings_stream, parse_player_settings_stream, parse_preset_manager_stream,
+    parse_quality_settings_stream, parse_tag_manager_stream, parse_time_manager_stream,
+    parse_version_control_settings_stream, AudioManagerSettings, ColorSpaceSetting,
     EditorBuildSettings, EditorSettings, GraphicsSettings, MonoManagerSettings,
     NavMeshAreaSettings, PackageManagerSettings, Physics2DProjectSettings, PresetManagerSettings,
     ProjectIdentity, ProjectSettingsError, QualitySettings, TagManagerSettings,
-    VersionControlSettings, parse_audio_manager_stream, parse_dynamics_manager_stream,
-    parse_editor_build_settings_stream,
-    parse_editor_settings_stream, parse_graphics_settings_stream,
-    parse_mono_manager_stream, parse_nav_mesh_areas_stream,
-    parse_package_manager_settings_stream, parse_physics2d_settings_stream,
-    parse_player_settings_stream, parse_preset_manager_stream,
-    parse_quality_settings_stream, parse_tag_manager_stream, parse_time_manager_stream,
-    parse_version_control_settings_stream,
+    VersionControlSettings, DEFAULT_FIXED_TIMESTEP, DEFAULT_GRAVITY,
 };
 use crate::unity_yaml::{self, Node, Stream};
 

@@ -202,7 +202,9 @@ fn collect_accessibility_assets(project: &Project) -> (Vec<String>, Vec<String>)
     (fonts, text_assets)
 }
 
-fn collect_sorting_layers(settings: &unitas_asset::project_settings_loader::LoadedProjectSettings) -> Vec<String> {
+fn collect_sorting_layers(
+    settings: &unitas_asset::project_settings_loader::LoadedProjectSettings,
+) -> Vec<String> {
     settings
         .tag_manager
         .as_ref()

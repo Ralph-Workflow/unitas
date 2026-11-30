@@ -12,8 +12,8 @@ use unitas_asset::mixer_import::{MixerAsset, MixerExposedParameterAsset};
 use unitas_asset::project_settings::{
     ColorSpaceSetting, GraphicsSettings, Physics2DProjectSettings, PhysicsMaterialReference,
     PhysicsProjectSettings, QualityLevel, QualitySettings, parse_graphics_settings,
-    parse_physics_manager, parse_physics2d_settings, parse_player_settings,
-    parse_quality_settings, parse_time_manager,
+    parse_physics_manager, parse_physics2d_settings, parse_player_settings, parse_quality_settings,
+    parse_time_manager,
 };
 use unitas_asset::scene::scene_physics::resolve_default_material;
 use unitas_asset::scene::{MaterialValues, ScriptBinding};
@@ -380,7 +380,9 @@ pub(crate) fn find_project_settings_dir(scene_path: &Path) -> Option<PathBuf> {
     None
 }
 
-pub(crate) fn build_script_instances(bindings: &[ScriptBinding]) -> Result<Vec<ScriptInstance>, RuntimeError> {
+pub(crate) fn build_script_instances(
+    bindings: &[ScriptBinding],
+) -> Result<Vec<ScriptInstance>, RuntimeError> {
     let mut scripts = Vec::new();
     for binding in bindings {
         if binding.guid.len() != 32 {
@@ -408,7 +410,10 @@ pub(crate) fn build_script_instances(bindings: &[ScriptBinding]) -> Result<Vec<S
     Ok(scripts)
 }
 
-pub(crate) fn shift_scene_scripts(scripts: Vec<ScriptInstance>, entity_base: u64) -> Vec<ScriptInstance> {
+pub(crate) fn shift_scene_scripts(
+    scripts: Vec<ScriptInstance>,
+    entity_base: u64,
+) -> Vec<ScriptInstance> {
     scripts
         .into_iter()
         .map(|script| ScriptInstance {
@@ -522,4 +527,3 @@ pub fn mixer_desc_from_asset(asset: &MixerAsset) -> MixGraphDesc {
             .collect(),
     }
 }
-

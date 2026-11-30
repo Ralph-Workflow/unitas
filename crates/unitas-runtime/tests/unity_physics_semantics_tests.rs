@@ -14,6 +14,7 @@ const DRAG_SPEED: [f64; 3] = [10.0, 0.0, 0.0];
 const SPIN_SPEED: [f64; 3] = [0.0, 10.0, 0.0];
 const MASS_EXPECTED_VELOCITY: f64 = 0.5;
 const VELOCITY_TOLERANCE: f64 = 1e-6;
+const PROJECT_MAX_ANGULAR_SPEED: f64 = 7.0;
 
 static LAYER_COLLISIONS: Mutex<Vec<(u64, u64, u32)>> = Mutex::new(Vec::new());
 static PAYLOAD_COLLISIONS: Mutex<Vec<(u64, u64, u32)>> = Mutex::new(Vec::new());
@@ -248,7 +249,9 @@ fn write_physics_settings_with_matrix(dir: &Path, disabled_pairs: &[(u32, u32)])
     yaml.push_str("  m_ObjectHideFlags: 0\n");
     yaml.push_str("  serializedVersion: 13\n");
     yaml.push_str("  m_Gravity: {x: 0, y: 0, z: 0}\n");
-    yaml.push_str("  m_DefaultMaxAngularSpeed: 7\n");
+    yaml.push_str(&format!(
+        "  m_DefaultMaxAngularSpeed: {PROJECT_MAX_ANGULAR_SPEED}\n"
+    ));
     yaml.push_str(&format!(
         "  m_LayerCollisionMatrix: {}\n",
         layer_collision_matrix_hex_for(disabled_pairs)
@@ -421,14 +424,12 @@ fn scene_authored_rigidbody_reaches_the_world_with_its_physics_settings() -> Tes
         .angular_velocity(damped)
         .ok_or_else(|| String::from("damped body has no angular velocity"))?;
     assert!(
-        authored_spin[1] > 9.9,
-        "expected the body without angular drag to keep its spin, got {authored_spin:?}"
+        (authored_spin[1] - PROJECT_MAX_ANGULAR_SPEED).abs() < VELOCITY_TOLERANCE,
+        "expected the body without angular drag to hold the project max angular speed of {PROJECT_MAX_ANGULAR_SPEED}, got {authored_spin:?}"
     );
-    println!("SPIN authored {authored_spin:?} damped {damped_spin:?}");
-    println!("DRAG authored {authored_velocity:?} damped {damped_velocity:?}");
     assert!(
-        damped_spin[1] < 9.0,
-        "expected the authored angular drag to slow the spin, got {damped_spin:?}"
+        damped_spin[1] < PROJECT_MAX_ANGULAR_SPEED * 0.9,
+        "expected the authored angular drag to slow the spin below {PROJECT_MAX_ANGULAR_SPEED}, got {damped_spin:?}"
     );
     let _ = fs::remove_dir_all(&dir);
     Ok(())

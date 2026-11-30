@@ -165,7 +165,8 @@ fn physics2d_project_settings_and_abi_entry_points_configure_world_2d_and_surviv
     let mut matrix_bits = [0xFFFF_FFFFu32; 32];
     matrix_bits[0] &= !(1u32 << 2);
     matrix_bits[2] &= !(1u32 << 0);
-    let matrix_hex = unitas_asset::project_settings_loader::format_layer_collision_matrix(&matrix_bits);
+    let matrix_hex =
+        unitas_asset::project_settings_loader::format_layer_collision_matrix(&matrix_bits);
     let physics2d_yaml = format!(
         "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!19 &1\nPhysics2DSettings:\n  m_ObjectHideFlags: 0\n  serializedVersion: 5\n  m_Gravity: {{x: 2.5, y: -14.0}}\n  m_VelocityIterations: 11\n  m_PositionIterations: 6\n  m_QueriesHitTriggers: 0\n  m_QueriesStartInColliders: 0\n  m_CallbacksOnDisable: 0\n  m_AutoSyncTransforms: 0\n  m_LayerCollisionMatrix: {matrix_hex}\n"
     );

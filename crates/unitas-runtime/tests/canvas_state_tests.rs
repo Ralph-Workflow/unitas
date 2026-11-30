@@ -666,8 +666,18 @@ fn runtime_ui_and_abi_configure_layout_groups_and_content_size_fitter() {
 fn two_label_font_canvas() -> CanvasState {
     let mut transforms = sample_rect_transforms();
     transforms.extend([
-        centered_rect(FONT_LABEL_A_ID, Some(CANVAS_ID), [0.0, 160.0], [200.0, 24.0]),
-        centered_rect(FONT_LABEL_B_ID, Some(CANVAS_ID), [0.0, 200.0], [200.0, 24.0]),
+        centered_rect(
+            FONT_LABEL_A_ID,
+            Some(CANVAS_ID),
+            [0.0, 160.0],
+            [200.0, 24.0],
+        ),
+        centered_rect(
+            FONT_LABEL_B_ID,
+            Some(CANVAS_ID),
+            [0.0, 200.0],
+            [200.0, 24.0],
+        ),
     ]);
     let binding = UiBinding {
         canvases: vec![CanvasComponent {
@@ -699,11 +709,15 @@ fn two_label_font_canvas() -> CanvasState {
     CanvasState::new(binding)
 }
 
-fn text_item_family(items: &[UiDrawItem], entity: EntityId) -> Option<Option<String>> {
+fn text_item_family(items: &[UiDrawItem], entity: EntityId) -> Option<String> {
     items
         .iter()
-        .find(|item| item.text.as_ref().is_some_and(|text| text.text == label_text(entity)))
-        .map(|item| item.text_font_family.clone())
+        .find(|item| {
+            item.text
+                .as_ref()
+                .is_some_and(|text| text.text == label_text(entity))
+        })
+        .and_then(|item| item.text_font_family.clone())
 }
 
 fn label_text(entity: EntityId) -> &'static str {
@@ -733,12 +747,12 @@ fn each_text_label_carries_its_own_font_family_through_extraction() {
     let items = canvas.draw_items(SCREEN);
     assert_eq!(
         text_item_family(&items, FONT_LABEL_A_ID),
-        Some(Some(SERIF_FAMILY.to_string())),
+        Some(SERIF_FAMILY.to_string()),
         "label A must carry its own family"
     );
     assert_eq!(
         text_item_family(&items, FONT_LABEL_B_ID),
-        Some(Some(BUNDLED_FONT_FAMILY.to_string())),
+        Some(BUNDLED_FONT_FAMILY.to_string()),
         "label B must carry its own family, not label A's"
     );
 
@@ -747,11 +761,11 @@ fn each_text_label_carries_its_own_font_family_through_extraction() {
     let items = canvas.draw_items(SCREEN);
     assert_eq!(
         text_item_family(&items, FONT_LABEL_A_ID),
-        Some(Some(BUNDLED_FONT_FAMILY.to_string()))
+        Some(BUNDLED_FONT_FAMILY.to_string())
     );
     assert_eq!(
         text_item_family(&items, FONT_LABEL_B_ID),
-        Some(Some(BUNDLED_FONT_FAMILY.to_string())),
+        Some(BUNDLED_FONT_FAMILY.to_string()),
         "B keeps its own stored family"
     );
 }
@@ -768,7 +782,7 @@ fn an_unknown_font_family_is_stored_and_carried_as_the_bundled_fallback() {
     let items = canvas.draw_items(SCREEN);
     assert_eq!(
         text_item_family(&items, FONT_LABEL_A_ID),
-        Some(Some(BUNDLED_FONT_FAMILY.to_string())),
+        Some(BUNDLED_FONT_FAMILY.to_string()),
         "a set family is never dropped from the extracted item"
     );
 }
@@ -778,9 +792,15 @@ fn a_label_without_a_set_font_extracts_no_family() {
     let canvas = two_label_font_canvas();
     assert_eq!(canvas.text_font(FONT_LABEL_A_ID), None);
     let items = canvas.draw_items(SCREEN);
-    assert_eq!(
-        text_item_family(&items, FONT_LABEL_A_ID),
-        Some(None),
+    let drawn = items.iter().find(|item| {
+        item.text
+            .as_ref()
+            .is_some_and(|text| text.text == label_text(FONT_LABEL_A_ID))
+    });
+    assert!(drawn.is_some(), "the label draws into the item list");
+    let Some(item) = drawn else { return };
+    assert!(
+        item.text_font_family.is_none(),
         "the default path stays font_family: None"
     );
 }

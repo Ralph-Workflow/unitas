@@ -456,12 +456,14 @@ mod tests {
         let mut out = vec![0.0f32; 8];
         assert_eq!(handoff.fill(&mut out), 2);
         assert_eq!(handoff.underflow_frames(), 2);
-        // A pull the ring fully serves adds no silent frames.
         assert_eq!(handoff.fill(&mut out), 0);
         assert_eq!(handoff.underflow_frames(), 6);
         handoff.push(&[3.0, 3.0, 4.0, 4.0]);
-        assert_eq!(handoff.fill(&mut out), 4);
+        let mut served = vec![0.0f32; 4];
+        assert_eq!(handoff.fill(&mut served), 2);
         assert_eq!(handoff.underflow_frames(), 6);
+        assert_eq!(handoff.fill(&mut out), 0);
+        assert_eq!(handoff.underflow_frames(), 10);
     }
 
     #[test]

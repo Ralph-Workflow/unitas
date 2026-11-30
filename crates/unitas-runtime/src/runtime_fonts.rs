@@ -145,10 +145,10 @@ mod tests {
         let label_id = runtime
             .create_runtime_object("FontLabel")
             .unwrap_or_else(|_| std::process::abort());
-        runtime
-            .scenes
-            .first_mut()
-            .unwrap()
+        let Some(scene) = runtime.scenes.first_mut() else {
+            std::process::abort();
+        };
+        scene
             .ui
             .canvas_mut()
             .binding
@@ -173,14 +173,11 @@ mod tests {
             None,
             "a per-label font must not become the global default"
         );
+        let Some(scene) = runtime.scenes.first() else {
+            std::process::abort();
+        };
         assert_eq!(
-            runtime
-                .scenes
-                .first()
-                .unwrap()
-                .ui
-                .canvas()
-                .text_font(label_id),
+            scene.ui.canvas().text_font(label_id),
             Some(BUNDLED_FONT_FAMILY)
         );
     }

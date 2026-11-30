@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use unitas_asset::project_settings::{
-    parse_audio_manager, parse_color_space, parse_editor_build_settings,
-    parse_editor_settings, parse_graphics_settings, parse_mono_manager, parse_nav_mesh_areas,
+    parse_audio_manager, parse_color_space, parse_editor_build_settings, parse_editor_settings,
+    parse_graphics_settings, parse_mono_manager, parse_nav_mesh_areas,
     parse_package_manager_settings, parse_physics2d_settings, parse_physics2d_settings_stream,
     parse_physics_manager, parse_physics_manager_stream, parse_preset_manager,
     parse_quality_settings, parse_quality_settings_stream, parse_tag_manager,
@@ -16,7 +16,9 @@ use unitas_asset::project_settings::{
     PhysicsSettingGap, PhysicsSolverType, PlayerSettings, PresetManagerSettings, QualityLevel,
     QualitySettings, SortingLayerEntry, TagManagerSettings, VersionControlSettings,
 };
-use unitas_asset::project_settings_loader::{SettingBoundary, SettingValueSource, load_project_settings};
+use unitas_asset::project_settings_loader::{
+    load_project_settings, SettingBoundary, SettingValueSource,
+};
 use unitas_asset::scene::{
     parse_physic_material, BounceCombine, FrictionCombine, RigidbodyCollisionDetection,
     RigidbodyInterpolation,
