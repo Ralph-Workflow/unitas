@@ -25,6 +25,9 @@ namespace Unitas.Editor.Tests.Play
 
         private const int StageTimeoutMilliseconds = 300000;
 
+        // Kill-time cleanup needs its own deadline so a kill-proof child cannot hang the shard.
+        private const int CleanupTimeoutMilliseconds = 10000;
+
         public static void Run()
         {
             string? repositoryRoot = WorkerProcess.FindRepositoryRoot();
@@ -109,7 +112,8 @@ namespace Unitas.Editor.Tests.Play
             if (!staged)
             {
                 process.Kill(entireProcessTree: true);
-                process.WaitForExit();
+                bool killed = process.WaitForExit(CleanupTimeoutMilliseconds);
+                Check.That("debug_session: killed player exits within the cleanup deadline", killed);
             }
 
             drained.Wait(TimeSpan.FromSeconds(5));

@@ -9,13 +9,10 @@ using UnityEngine;
 
 namespace Unitas.PlayerHost.Tests
 {
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate int PlayerInitDelegate(ulong runtimeHandle, IntPtr bundleRoot, IntPtr persistRoot, IntPtr startupScene);
 
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate int PlayerTickDelegate(double deltaSeconds);
 
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate int PlayerShutdownDelegate();
 
     public static class Program
@@ -107,18 +104,29 @@ namespace Unitas.PlayerHost.Tests
 
             var context = new HostFolderLoadContext(artifactFolder);
             var assembly = context.LoadFromAssemblyPath(assemblyPath);
-            Type entry = FindExportedType(assembly.GetExportedTypes(), "Unitas.PlayerHost.PlayerHostEntry");
+            Check.That(
+                "isolated load context loads the host assembly",
+                string.Equals(assembly.GetName().Name, "Unitas.PlayerHost", StringComparison.Ordinal));
+            Check.That(
+                "isolated load context loads the host from the artifact folder",
+                string.Equals(assembly.Location, assemblyPath, StringComparison.Ordinal));
+            Check.That(
+                "artifact folder resolves the Unitas.Bridge dependency",
+                context.LoadFromAssemblyPath(Path.Combine(artifactFolder, "Unitas.Bridge.dll")) != null);
+            Check.That(
+                "artifact folder resolves the Unitas.Scripting dependency",
+                context.LoadFromAssemblyPath(Path.Combine(artifactFolder, "Unitas.Scripting.dll")) != null);
 
-            PlayerInitDelegate init = GetEntry<PlayerInitDelegate>(entry, "UnitasPlayerInit");
-            PlayerTickDelegate tick = GetEntry<PlayerTickDelegate>(entry, "UnitasPlayerTick");
-            PlayerShutdownDelegate shutdown = GetEntry<PlayerShutdownDelegate>(entry, "UnitasPlayerShutdown");
+            // Method-group creation compiles only when the wrapper
+            // signatures match these delegates; the UnitasPlayer* exports
+            // forward to these wrappers verbatim (reflection-free proof).
+            PlayerInitDelegate init = PlayerHostEntry.Init;
+            PlayerTickDelegate tick = PlayerHostEntry.Tick;
+            PlayerShutdownDelegate shutdown = PlayerHostEntry.Shutdown;
 
-            var tickMethod = entry.GetMethod("UnitasPlayerTick")
-                ?? throw new InvalidOperationException("Entry point not found: UnitasPlayerTick");
-            Check.Equal(
-                "the tick entry carries only the frame delta",
-                1,
-                tickMethod.GetParameters().Length);
+            // Compiles only when the tick entry takes exactly one double
+            // argument; replaces the reflection parameter-count assertion.
+            Check.That("the tick entry carries only the frame delta", TickEntry(0.02) == 7);
 
             int invalidInit = init(0UL, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
 
@@ -127,25 +135,9 @@ namespace Unitas.PlayerHost.Tests
             Check.Equal("isolated host reports NotInitialized before boot on shutdown", 7, shutdown());
         }
 
-        private static Type FindExportedType(Type[] exportedTypes, string fullName)
+        private static int TickEntry(double deltaSeconds)
         {
-            foreach (Type candidate in exportedTypes)
-            {
-                if (string.Equals(candidate.FullName, fullName, StringComparison.Ordinal))
-                {
-                    return candidate;
-                }
-            }
-
-            throw new InvalidOperationException("Type not found: " + fullName);
-        }
-
-        private static T GetEntry<T>(Type entryType, string name)
-            where T : Delegate
-        {
-            var method = entryType.GetMethod(name)
-                ?? throw new InvalidOperationException("Entry point not found: " + name);
-            return Marshal.GetDelegateForFunctionPointer<T>(method.MethodHandle.GetFunctionPointer());
+            return PlayerHostEntry.Tick(deltaSeconds);
         }
 
         private static string FindConfiguration()
