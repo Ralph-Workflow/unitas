@@ -3,7 +3,9 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import struct
 import urllib.request
+import zlib
 from typing import TYPE_CHECKING
 from unittest import mock
 
@@ -26,6 +28,20 @@ DRIVER_DURATION_SECONDS = 2.0
 LATE_DRIVER_DURATION_SECONDS = 31.5
 PUBLISH_SECONDS = 7.5
 WASM_FILE_BYTES = 104
+CANVAS_EDGE = 100
+CANVAS_PIXELS = CANVAS_EDGE * CANVAS_EDGE
+PAINTED_BELOW_THRESHOLD = 49
+PAINTED_AT_THRESHOLD = 50
+PAINTED_ABOVE_THRESHOLD = 400
+TINY_CANVAS_EDGE = 8
+RGBA_CHANNELS = 4
+RGB_CHANNELS = 3
+BACKGROUND = (12, 34, 56)
+PAINT = (200, 100, 50)
+FIRST_PROFILER_MS = 10.0
+SECOND_PROFILER_MS = 14.5
+PNG_FILTER_TYPES = (0, 1, 2, 3, 4)
+KEY_DOWN_STATE = 1
 
 
 def ok_verdict(frame_count: int = MIN_FRAMES) -> dict[str, object]:
@@ -70,8 +86,6 @@ def managed_scene_facts() -> dict[str, object]:
     return {
         "sceneObjectCount": NATIVE_SCENE_OBJECT_COUNT,
         "sceneReady": 1,
-        "inputStateBefore": 0.0,
-        "inputStateAfter": 1.0,
         "managedBoot": MANAGED_BOOT,
         "managedSceneObjectCount": MANAGED_SCENE_OBJECT_COUNT,
     }
@@ -520,3 +534,357 @@ def test_prepare_packaged_app_invokes_the_packaging_cli_with_the_sample_scene(
             str(verify_web.MARBLE_RUSH_SCENE),
         )
     ]
+
+
+def paeth_predictor(left: int, above: int, upper_left: int) -> int:
+    estimate = left + above - upper_left
+    distance_left = abs(estimate - left)
+    distance_above = abs(estimate - above)
+    distance_upper_left = abs(estimate - upper_left)
+    if distance_left <= distance_above and distance_left <= distance_upper_left:
+        return left
+    if distance_above <= distance_upper_left:
+        return above
+    return upper_left
+
+
+def filter_row(filter_type: int, row: bytes, previous: bytes, channels: int) -> bytes:
+    out = bytearray([filter_type])
+    for index, value in enumerate(row):
+        left = row[index - channels] if index >= channels else 0
+        above = previous[index]
+        upper_left = previous[index - channels] if index >= channels else 0
+        predictors = {
+            0: 0,
+            1: left,
+            2: above,
+            3: (left + above) // 2,
+            4: paeth_predictor(left, above, upper_left),
+        }
+        out.append((value - predictors[filter_type]) % 256)
+    return bytes(out)
+
+
+def png_chunk(kind: bytes, payload: bytes) -> bytes:
+    checksum = zlib.crc32(kind + payload) & 0xFFFFFFFF
+    return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", checksum)
+
+
+COLOR_TYPE_BY_CHANNELS = {1: 0, 2: 4, 3: 2, 4: 6}
+
+
+def png_bytes(
+    width: int,
+    height: int,
+    pixels: bytes,
+    channels: int = RGBA_CHANNELS,
+    filter_type: int = 0,
+) -> bytes:
+    stride = width * channels
+    previous = bytes(stride)
+    scanlines = bytearray()
+    for row_index in range(height):
+        row = pixels[row_index * stride : (row_index + 1) * stride]
+        scanlines += filter_row(filter_type, row, previous, channels)
+        previous = row
+    header = struct.pack(">IIBBBBB", width, height, 8, COLOR_TYPE_BY_CHANNELS[channels], 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", header)
+        + png_chunk(b"IDAT", zlib.compress(bytes(scanlines)))
+        + png_chunk(b"IEND", b"")
+    )
+
+
+def gradient_pixels(width: int, height: int, channels: int) -> bytes:
+    return bytes(
+        (x * 7 + y * 3 + channel * 11) % 256
+        for y in range(height)
+        for x in range(width)
+        for channel in range(channels)
+    )
+
+
+def painted_pixels(painted: int, channels: int = RGBA_CHANNELS) -> bytes:
+    background = bytes(BACKGROUND) + (b"\xff" if channels == RGBA_CHANNELS else b"")
+    paint = bytes(PAINT) + (b"\xff" if channels == RGBA_CHANNELS else b"")
+    return paint * painted + background * (CANVAS_PIXELS - painted)
+
+
+def painted_png(painted: int, channels: int = RGBA_CHANNELS) -> bytes:
+    return png_bytes(CANVAS_EDGE, CANVAS_EDGE, painted_pixels(painted, channels), channels)
+
+
+def test_the_png_decoder_reverses_every_scanline_filter() -> None:
+    width = 9
+    height = 6
+    for channels in (RGB_CHANNELS, RGBA_CHANNELS):
+        pixels = gradient_pixels(width, height, channels)
+        for filter_type in PNG_FILTER_TYPES:
+            decoded = verify_web.decode_png(png_bytes(width, height, pixels, channels, filter_type))
+            assert (decoded.width, decoded.height, decoded.channels) == (width, height, channels)
+            assert decoded.pixels == pixels
+
+
+def test_the_png_decoder_rejects_data_that_is_not_a_supported_png() -> None:
+    for bad in (b"", b"not a png at all", png_bytes(2, 2, bytes(16))[:-20]):
+        message: str | None = None
+        try:
+            verify_web.decode_png(bad)
+        except ValueError as err:
+            message = str(err)
+        assert message is not None
+        assert "PNG" in message
+
+
+def test_a_blank_canvas_has_no_non_dominant_pixels_and_fails_the_pixel_contract() -> None:
+    stats = verify_web.analyze_canvas_png(painted_png(0))
+    assert stats.pixel_count == CANVAS_PIXELS
+    assert stats.non_dominant_fraction == 0.0
+    report = verify_web.build_report(ok_verdict(), "u", [])
+    report.update(verify_web.canvas_fields(stats, ""))
+    reason = verify_web.pixel_failure_reason(report)
+    assert reason is not None
+    assert "non-dominant" in reason
+
+
+def test_a_painted_canvas_passes_the_pixel_contract_for_rgb_and_rgba() -> None:
+    for channels in (RGB_CHANNELS, RGBA_CHANNELS):
+        stats = verify_web.analyze_canvas_png(painted_png(PAINTED_ABOVE_THRESHOLD, channels))
+        assert stats.non_dominant_fraction == PAINTED_ABOVE_THRESHOLD / CANVAS_PIXELS
+        report = verify_web.build_report(ok_verdict(), "u", [])
+        report.update(verify_web.canvas_fields(stats, ""))
+        assert verify_web.pixel_failure_reason(report) is None
+
+
+def test_the_pixel_threshold_is_half_a_percent_of_the_canvas() -> None:
+    assert verify_web.MIN_NON_DOMINANT_FRACTION == PAINTED_AT_THRESHOLD / CANVAS_PIXELS
+    below = verify_web.analyze_canvas_png(painted_png(PAINTED_BELOW_THRESHOLD))
+    at = verify_web.analyze_canvas_png(painted_png(PAINTED_AT_THRESHOLD))
+    report = verify_web.build_report(ok_verdict(), "u", [])
+    report.update(verify_web.canvas_fields(below, ""))
+    assert verify_web.pixel_failure_reason(report) is not None
+    report.update(verify_web.canvas_fields(at, ""))
+    assert verify_web.pixel_failure_reason(report) is None
+
+
+def test_a_canvas_smaller_than_the_minimum_edge_fails_the_pixel_contract() -> None:
+    pixels = bytes(PAINT) * TINY_CANVAS_EDGE * TINY_CANVAS_EDGE
+    stats = verify_web.analyze_canvas_png(
+        png_bytes(TINY_CANVAS_EDGE, TINY_CANVAS_EDGE, pixels, RGB_CHANNELS)
+    )
+    report = verify_web.build_report(ok_verdict(), "u", [])
+    report.update(verify_web.canvas_fields(stats, ""))
+    reason = verify_web.pixel_failure_reason(report)
+    assert reason is not None
+    assert str(TINY_CANVAS_EDGE) in reason
+
+
+def test_a_report_without_canvas_analysis_fails_the_pixel_contract() -> None:
+    report = verify_web.build_report(ok_verdict(), "u", [])
+    reason = verify_web.pixel_failure_reason(report)
+    assert reason is not None
+    assert "canvas" in reason
+
+
+def test_screenshot_analysis_reads_the_png_the_driver_wrote(tmp_path: Path) -> None:
+    shot = tmp_path / "canvas.png"
+    shot.write_bytes(painted_png(PAINTED_ABOVE_THRESHOLD))
+    fields = verify_web.analyze_screenshot(shot)
+    assert fields["canvas_pixel_count"] == CANVAS_PIXELS
+    assert fields["canvas_analysis_error"] == ""
+    missing = verify_web.analyze_screenshot(tmp_path / "absent.png")
+    assert missing["canvas_pixel_count"] == 0
+    assert "absent.png" in str(missing["canvas_analysis_error"])
+    garbage = tmp_path / "garbage.png"
+    garbage.write_bytes(b"garbage")
+    assert verify_web.analyze_screenshot(garbage)["canvas_analysis_error"] != ""
+
+
+def test_a_screenshot_decode_error_is_the_pixel_failure_reason(tmp_path: Path) -> None:
+    garbage = tmp_path / "garbage.png"
+    garbage.write_bytes(b"garbage")
+    report = verify_web.build_report(ok_verdict(), "u", [])
+    report.update(verify_web.analyze_screenshot(garbage))
+    reason = verify_web.pixel_failure_reason(report)
+    assert reason is not None
+    assert str(report["canvas_analysis_error"]) in reason
+
+
+def input_verdict(
+    mode: str = "cdp-trusted",
+    before: int = 0,
+    down: int = KEY_DOWN_STATE,
+    up: int = 0,
+) -> dict[str, object]:
+    verdict = ok_verdict()
+    verdict["input_mode"] = mode
+    verdict["key_state_before"] = before
+    verdict["key_state_down"] = down
+    verdict["key_state_up"] = up
+    return verdict
+
+
+def test_a_trusted_cdp_key_flip_is_real_input_and_passes_the_input_contract() -> None:
+    report = verify_web.build_report(input_verdict(), "u", [])
+    assert report["real_input_observed"] is True
+    assert report["real_input_mode"] == "cdp-trusted"
+    assert verify_web.input_failure_reason(report) is None
+
+
+def test_a_key_state_that_never_flips_fails_the_input_contract() -> None:
+    report = verify_web.build_report(input_verdict(down=0), "u", [])
+    assert report["real_input_observed"] is False
+    reason = verify_web.input_failure_reason(report)
+    assert reason is not None
+    assert "keyState" in reason
+
+
+def test_a_key_state_that_stays_down_after_key_up_fails_the_input_contract() -> None:
+    report = verify_web.build_report(input_verdict(up=KEY_DOWN_STATE), "u", [])
+    assert report["real_input_observed"] is False
+    assert verify_web.input_failure_reason(report) is not None
+
+
+def test_a_key_state_that_starts_down_fails_the_input_contract() -> None:
+    report = verify_web.build_report(input_verdict(before=KEY_DOWN_STATE), "u", [])
+    assert verify_web.input_failure_reason(report) is not None
+
+
+def test_an_untrusted_fallback_flip_is_recorded_but_is_not_real_input() -> None:
+    report = verify_web.build_report(input_verdict(mode="synthetic-untrusted"), "u", [])
+    assert report["real_input_observed"] is False
+    assert report["real_input_mode"] == "synthetic-untrusted"
+    reason = verify_web.input_failure_reason(report)
+    assert reason is not None
+    assert "untrusted" in reason
+
+
+def test_a_report_without_input_observations_fails_the_input_contract() -> None:
+    report = verify_web.build_report(ok_verdict(), "u", [])
+    assert report["real_input_observed"] is False
+    assert report["real_input_mode"] == "none"
+    assert verify_web.input_failure_reason(report) is not None
+
+
+def clock_report(first: object, second: object) -> dict[str, object]:
+    verdict = ok_verdict()
+    verdict["native_profiler_ms_first"] = first
+    verdict["native_profiler_ms_second"] = second
+    return verify_web.build_report(verdict, "u", [])
+
+
+def test_an_advancing_native_profiler_clock_passes_the_clock_contract() -> None:
+    report = clock_report(FIRST_PROFILER_MS, SECOND_PROFILER_MS)
+    assert report["native_profiler_ms_first"] == FIRST_PROFILER_MS
+    assert report["native_profiler_ms_second"] == SECOND_PROFILER_MS
+    assert verify_web.clock_failure_reason(report) is None
+
+
+def test_a_frozen_or_regressing_native_profiler_clock_fails_the_clock_contract() -> None:
+    for first, second in (
+        (FIRST_PROFILER_MS, FIRST_PROFILER_MS),
+        (SECOND_PROFILER_MS, FIRST_PROFILER_MS),
+        (0.0, 0.0),
+        (-SECOND_PROFILER_MS, 0.0),
+    ):
+        reason = verify_web.clock_failure_reason(clock_report(first, second))
+        assert reason is not None
+        assert "nativeProfilerMs" in reason
+
+
+def test_a_missing_native_profiler_clock_fails_the_clock_contract() -> None:
+    for first, second in ((None, None), (FIRST_PROFILER_MS, None), ("fast", "faster")):
+        reason = verify_web.clock_failure_reason(clock_report(first, second))
+        assert reason is not None
+        assert "nativeProfilerMs" in reason
+
+
+def test_the_scene_contract_no_longer_reads_the_retired_input_state_facts() -> None:
+    report = facts_report(managed_scene_facts())
+    assert verify_web.scene_failure_reason(report) is None
+    assert "inputStateBefore" not in managed_scene_facts()
+
+
+def healthy_lane_report(*, packaged: bool) -> dict[str, object]:
+    verdict = input_verdict()
+    verdict["native_profiler_ms_first"] = FIRST_PROFILER_MS
+    verdict["native_profiler_ms_second"] = SECOND_PROFILER_MS
+    verdict["console"] = [f"unitas-scene-facts {json.dumps(managed_scene_facts())}"]
+    requests = [f"GET {COOKED_SCENE_PATH} -> {HTTP_OK} (4096 bytes)"] if packaged else []
+    report = verify_web.build_report(
+        verdict, "u", requests, module_bytes=MODULE_BYTES, publish_seconds=PUBLISH_SECONDS
+    )
+    stats = verify_web.analyze_canvas_png(painted_png(PAINTED_ABOVE_THRESHOLD))
+    report.update(verify_web.canvas_fields(stats, ""))
+    return report
+
+
+def test_a_healthy_packaged_report_has_no_lane_failures() -> None:
+    assert verify_web.lane_failures(healthy_lane_report(packaged=True), packaged=True) == []
+
+
+def test_the_self_check_mode_skips_the_packaged_only_checks() -> None:
+    report = healthy_lane_report(packaged=False)
+    report["native_profiler_ms_second"] = report["native_profiler_ms_first"]
+    report["console"] = []
+    assert verify_web.lane_failures(report, packaged=False) == []
+    labels = [label for label, _reason in verify_web.lane_failures(report, packaged=True)]
+    assert "web-clock" in labels
+    assert "web-scene" in labels
+
+
+def test_the_self_check_mode_still_enforces_pixels_and_real_input() -> None:
+    report = healthy_lane_report(packaged=False)
+    report.update(verify_web.canvas_fields(verify_web.analyze_canvas_png(painted_png(0)), ""))
+    report["real_input_observed"] = False
+    labels = [label for label, _reason in verify_web.lane_failures(report, packaged=False)]
+    assert labels == ["web-pixels", "web-input"]
+
+
+def test_lane_failures_are_folded_into_the_report_ok_and_reason() -> None:
+    report = healthy_lane_report(packaged=True)
+    report["native_profiler_ms_second"] = report["native_profiler_ms_first"]
+    failures = verify_web.lane_failures(report, packaged=True)
+    verify_web.fold_failures(report, failures)
+    assert report["ok"] is False
+    assert "nativeProfilerMs" in str(report["reason"])
+    healthy = healthy_lane_report(packaged=True)
+    verify_web.fold_failures(healthy, [])
+    assert healthy["ok"] is True
+    assert healthy["reason"] == ""
+
+
+def test_the_driver_failure_stays_in_the_folded_reason() -> None:
+    report = healthy_lane_report(packaged=True)
+    report["ok"] = False
+    report["reason"] = "the web player never reported a boot within 30s"
+    verify_web.fold_failures(report, verify_web.lane_failures(report, packaged=True))
+    assert report["ok"] is False
+    assert "never reported a boot" in str(report["reason"])
+
+
+def test_the_self_check_page_paints_a_canvas_and_publishes_the_key_state() -> None:
+    html = verify_web.SELF_CHECK_HTML
+    assert 'id="unitas-canvas"' in html
+    assert "keydown" in html
+    assert "keyup" in html
+    assert "keyState" in html
+
+
+def test_the_lane_report_declares_the_oracle_fields() -> None:
+    for field in (
+        "canvas_width",
+        "canvas_height",
+        "canvas_pixel_count",
+        "canvas_non_dominant_fraction",
+        "canvas_analysis_error",
+        "real_input_observed",
+        "real_input_mode",
+        "key_state_before",
+        "key_state_down",
+        "key_state_up",
+        "native_profiler_ms_first",
+        "native_profiler_ms_second",
+    ):
+        assert field in verify_web.REPORT_FIELDS

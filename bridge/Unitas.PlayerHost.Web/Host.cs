@@ -2,17 +2,27 @@ using System;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.JavaScript;
 using System.Runtime.Versioning;
+using System.Text;
 using Unitas.Bridge;
+using UnityEngine;
 
 namespace Unitas.PlayerHost.Web
 {
     [SupportedOSPlatform("browser")]
     public static partial class Host
     {
-        private const uint InputKey = 32;
+        private const uint InputKey = (uint)KeyCode.Space;
+
+        private const string CanvasId = "unitas-canvas";
+
+        // The native codes the canvas attach reports (see web_presenter.rs).
+        private const int AttachInvalidId = -4;
 
         private static ulong _runtimeHandle;
         private static int _frameCount;
+        private static int _presentStatus;
+        private static double _lastPointerX;
+        private static double _lastPointerY;
 
         public static int Main()
         {
@@ -40,8 +50,86 @@ namespace Unitas.PlayerHost.Web
             // missing output leaves the clock with the runtime's own mix.
             RuntimeInterop.UnitasWebFrameAudio(runtime, deltaSeconds);
 
+            _presentStatus = RuntimeInterop.UnitasWebPresent(runtime);
+
             _frameCount++;
             return _frameCount;
+        }
+
+        // The runtime owns the input state; the page only forwards the DOM
+        // events it observes.
+        [JSExport]
+        public static void OnKey(int code, bool pressed)
+        {
+            ulong runtime = _runtimeHandle;
+            if (runtime == 0UL)
+            {
+                return;
+            }
+
+            uint key = EngineKey(code);
+            if (key == 0U)
+            {
+                return;
+            }
+
+            RuntimeInterop.unitas_runtime_input_key_event(runtime, key, pressed ? 1U : 0U);
+        }
+
+        [JSExport]
+        public static void OnPointerMove(double x, double y)
+        {
+            ulong runtime = _runtimeHandle;
+            if (runtime == 0UL)
+            {
+                return;
+            }
+
+            _lastPointerX = x;
+            _lastPointerY = y;
+            RuntimeInterop.unitas_runtime_input_pointer_move(runtime, x, y);
+        }
+
+        [JSExport]
+        public static int KeyState()
+        {
+            ulong runtime = _runtimeHandle;
+            if (runtime == 0UL)
+            {
+                return 0;
+            }
+
+            return (int)RuntimeInterop.unitas_runtime_input_key_state(runtime, InputKey);
+        }
+
+        [JSExport]
+        public static double LastPointerX()
+        {
+            return _lastPointerX;
+        }
+
+        [JSExport]
+        public static double LastPointerY()
+        {
+            return _lastPointerY;
+        }
+
+        [JSExport]
+        public static int PresentStatus()
+        {
+            return _presentStatus;
+        }
+
+        [JSExport]
+        public static double NativeProfilerMs()
+        {
+            ulong runtime = _runtimeHandle;
+            if (runtime == 0UL)
+            {
+                return 0.0;
+            }
+
+            return RuntimeInterop.unitas_runtime_profiler_total_ms(runtime);
         }
 
         [JSExport]
@@ -77,6 +165,12 @@ namespace Unitas.PlayerHost.Web
             }
 
             _runtimeHandle = runtime;
+            RuntimeInterop.StartProfilerCapture();
+
+            // The canvas the page created is the presenter's surface; a failed
+            // attach is published and never fails the boot.
+            Console.WriteLine("unitas-canvas-attach " + AttachCanvas());
+
             // The merged wasm module links no-op stubs for the audio output's
             // web-sys imports, so constructing it would abort the module; the
             // per-frame audio push reports the missing output and leaves the
@@ -100,25 +194,11 @@ namespace Unitas.PlayerHost.Web
             }
 
             int rootCount = RuntimeInterop.unitas_runtime_root_count(runtime);
-            double inputStateBefore;
-            double inputStateAfter;
-            bool framed = InputProbe.Observe(
-                () => RuntimeInterop.unitas_runtime_input_key_event(runtime, InputKey, 1U),
-                () =>
-                {
-                    // The runtime's first tick initializes pending scripts and
-                    // does not run the player loop, so the queued event only
-                    // synchronizes into the input state on the next tick.
-                    if (Tick(0.0) < 0)
-                    {
-                        return false;
-                    }
-                    return Tick(0.0) >= 0;
-                },
-                () => RuntimeInterop.unitas_runtime_input_key_state(runtime, InputKey),
-                out inputStateBefore,
-                out inputStateAfter);
-            if (!framed)
+
+            // The runtime's first tick initializes the pending scripts and does
+            // not run the player loop, so the second tick is the first frame the
+            // loop drives.
+            if (Tick(0.0) < 0 || Tick(0.0) < 0)
             {
                 Console.Error.WriteLine("The browser player could not advance a frame.");
                 return FailBoot(runtime, (int)PlayerHostStage.BootFailed);
@@ -127,12 +207,68 @@ namespace Unitas.PlayerHost.Web
             string facts = SceneFacts.Build(
                 rootCount,
                 rootCount > 0,
-                inputStateBefore,
-                inputStateAfter,
+                KeyState(),
+                _presentStatus,
+                NativeProfilerMs(),
                 _frameCount,
                 true);
             Console.WriteLine("unitas-scene-facts " + facts);
             return (int)PlayerHostStage.Ok;
+        }
+
+        // The native presenter reads the canvas id from its own id buffer, so
+        // the id is copied there and the buffer's own address is attached.
+        private static int AttachCanvas()
+        {
+            byte[] id = Encoding.UTF8.GetBytes(CanvasId);
+            ulong capacity = RuntimeInterop.UnitasWebCanvasIdCapacity();
+            if (capacity < (ulong)id.Length)
+            {
+                return AttachInvalidId;
+            }
+
+            IntPtr buffer = RuntimeInterop.UnitasWebCanvasIdBuffer();
+            if (buffer == IntPtr.Zero)
+            {
+                return AttachInvalidId;
+            }
+
+            Marshal.Copy(id, 0, buffer, id.Length);
+            return RuntimeInterop.UnitasWebAttachCanvas(buffer, (ulong)id.Length);
+        }
+
+        // The DOM key code to the engine key number; zero is no key. The DOM
+        // reports the legacy codes and the uppercase letters, the engine keys
+        // are the Unity numbers and the lowercase letters.
+        private static uint EngineKey(int code)
+        {
+            if (code >= 65 && code <= 90)
+            {
+                return (uint)(code + 32);
+            }
+
+            if (code >= 48 && code <= 57)
+            {
+                return (uint)code;
+            }
+
+            switch (code)
+            {
+                case 8: return (uint)KeyCode.Backspace;
+                case 9: return (uint)KeyCode.Tab;
+                case 13: return (uint)KeyCode.Return;
+                case 16: return (uint)KeyCode.LeftShift;
+                case 17: return (uint)KeyCode.LeftControl;
+                case 18: return (uint)KeyCode.LeftAlt;
+                case 27: return (uint)KeyCode.Escape;
+                case 32: return (uint)KeyCode.Space;
+                case 37: return (uint)KeyCode.LeftArrow;
+                case 38: return (uint)KeyCode.UpArrow;
+                case 39: return (uint)KeyCode.RightArrow;
+                case 40: return (uint)KeyCode.DownArrow;
+                case 46: return (uint)KeyCode.Delete;
+                default: return 0U;
+            }
         }
 
         // Every failure after unitas_runtime_new succeeded must release the

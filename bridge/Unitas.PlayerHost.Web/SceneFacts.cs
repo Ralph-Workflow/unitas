@@ -8,8 +8,9 @@ namespace Unitas.PlayerHost.Web
         public static string Build(
             int sceneObjectCount,
             bool sceneReady,
-            double inputStateBefore,
-            double inputStateAfter,
+            int keyState,
+            int presentStatus,
+            double nativeProfilerMs,
             int frameCount,
             bool managedBoot)
         {
@@ -17,8 +18,9 @@ namespace Unitas.PlayerHost.Web
             {
                 ["sceneObjectCount"] = sceneObjectCount,
                 ["sceneReady"] = sceneReady ? 1 : 0,
-                ["inputStateBefore"] = inputStateBefore,
-                ["inputStateAfter"] = inputStateAfter,
+                ["keyState"] = keyState,
+                ["presentStatus"] = presentStatus,
+                ["nativeProfilerMs"] = nativeProfilerMs,
                 ["frameCount"] = frameCount,
                 ["managedBoot"] = managedBoot ? 1 : 0,
                 ["managedSceneObjectCount"] = sceneObjectCount,

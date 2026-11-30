@@ -8,20 +8,39 @@ const DEFAULT_TIMEOUT_SECONDS = 30;
 const POLL_INTERVAL_MS = 25;
 const CHROME_START_TIMEOUT_MS = 20000;
 const CHROME_STOP_TIMEOUT_MS = 2000;
+const INPUT_SETTLE_MS = 2000;
+const PROFILER_SAMPLE_GAP_MS = 250;
+const SPACE_KEY_CODE = 32;
+const CANVAS_ID = "unitas-canvas";
+const INPUT_MODE_TRUSTED = "cdp-trusted";
+const INPUT_MODE_UNTRUSTED = "synthetic-untrusted";
+const INPUT_MODE_NONE = "none";
+const EMPTY_STATE = {
+  present: false,
+  booted: false,
+  frameCount: 0,
+  error: null,
+  now: 0,
+  keyState: null,
+  nativeProfilerMs: null,
+};
 const CHROME_CANDIDATES = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"];
 const STATE_EXPRESSION = [
   "(() => {",
   "  const state = window.__unitas;",
   "  const now = typeof performance === 'undefined' ? 0 : performance.now();",
   "  if (!state) {",
-  "    return JSON.stringify({ present: false, booted: false, frameCount: 0, error: null, now });",
+  "    return JSON.stringify({ present: false, now });",
   "  }",
+  "  const number = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);",
   "  return JSON.stringify({",
   "    present: true,",
   "    booted: state.booted === true,",
   "    frameCount: Number(state.frameCount) || 0,",
   "    error: typeof state.error === 'string' ? state.error : null,",
   "    now,",
+  "    keyState: number(state.keyState),",
+  "    nativeProfilerMs: number(state.nativeProfilerMs),",
   "  });",
   "})()",
 ].join("\n");
@@ -271,7 +290,7 @@ async function readPageState(client, sessionId) {
   );
   const raw = evaluation?.result?.value;
   if (typeof raw !== "string") {
-    return { present: false, booted: false, frameCount: 0, error: null, now: 0 };
+    return { ...EMPTY_STATE };
   }
   try {
     const parsed = JSON.parse(raw);
@@ -281,10 +300,115 @@ async function readPageState(client, sessionId) {
       frameCount: Number(parsed.frameCount) || 0,
       error: typeof parsed.error === "string" ? parsed.error : null,
       now: Number(parsed.now) || 0,
+      keyState: typeof parsed.keyState === "number" ? parsed.keyState : null,
+      nativeProfilerMs:
+        typeof parsed.nativeProfilerMs === "number" ? parsed.nativeProfilerMs : null,
     };
   } catch {
-    return { present: false, booted: false, frameCount: 0, error: null, now: 0 };
+    return { ...EMPTY_STATE };
   }
+}
+
+async function waitForKeyState(client, sessionId, wanted) {
+  const deadline = Date.now() + INPUT_SETTLE_MS;
+  let state = await readPageState(client, sessionId);
+  while (state.keyState !== wanted && Date.now() < deadline) {
+    await sleep(POLL_INTERVAL_MS);
+    state = await readPageState(client, sessionId);
+  }
+  return state.keyState;
+}
+
+function dispatchTrustedSpace(client, sessionId, type) {
+  const params = {
+    type,
+    key: " ",
+    code: "Space",
+    windowsVirtualKeyCode: SPACE_KEY_CODE,
+    nativeVirtualKeyCode: SPACE_KEY_CODE,
+  };
+  if (type === "keyDown") {
+    params.text = " ";
+    params.unmodifiedText = " ";
+  }
+  return client.send("Input.dispatchKeyEvent", params, sessionId);
+}
+
+function dispatchSyntheticSpace(client, sessionId, type) {
+  const expression =
+    `window.dispatchEvent(new KeyboardEvent(${JSON.stringify(type)}, ` +
+    `{ key: " ", code: "Space", keyCode: ${SPACE_KEY_CODE}, bubbles: true }))`;
+  return client.send("Runtime.evaluate", { expression }, sessionId);
+}
+
+async function driveTrustedKey(client, sessionId) {
+  await dispatchTrustedSpace(client, sessionId, "keyDown");
+  const down = await waitForKeyState(client, sessionId, 1);
+  await dispatchTrustedSpace(client, sessionId, "keyUp");
+  const up = await waitForKeyState(client, sessionId, 0);
+  return { down, up };
+}
+
+async function driveSyntheticKey(client, sessionId) {
+  await dispatchSyntheticSpace(client, sessionId, "keydown");
+  const down = await waitForKeyState(client, sessionId, 1);
+  await dispatchSyntheticSpace(client, sessionId, "keyup");
+  const up = await waitForKeyState(client, sessionId, 0);
+  return { down, up };
+}
+
+async function driveInput(client, sessionId, observations) {
+  observations.input.before = (await readPageState(client, sessionId)).keyState;
+  try {
+    await client.send("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
+    const trusted = await driveTrustedKey(client, sessionId);
+    observations.input.mode = INPUT_MODE_TRUSTED;
+    observations.input.down = trusted.down;
+    observations.input.up = trusted.up;
+    if (trusted.down === 1 && trusted.up === 0) {
+      return;
+    }
+  } catch (error) {
+    observations.input.note = `the trusted key dispatch failed: ${error.message}`;
+  }
+  try {
+    await dispatchTrustedSpace(client, sessionId, "keyUp");
+    const synthetic = await driveSyntheticKey(client, sessionId);
+    observations.input.mode = INPUT_MODE_UNTRUSTED;
+    observations.input.down = synthetic.down;
+    observations.input.up = synthetic.up;
+  } catch (error) {
+    observations.input.note += ` the untrusted fallback failed: ${error.message}`;
+  }
+}
+
+async function sampleProfiler(client, sessionId, observations) {
+  observations.profilerFirst = (await readPageState(client, sessionId)).nativeProfilerMs;
+  await sleep(PROFILER_SAMPLE_GAP_MS);
+  observations.profilerSecond = (await readPageState(client, sessionId)).nativeProfilerMs;
+}
+
+async function readCanvasRect(client, sessionId) {
+  const expression = [
+    "(() => {",
+    `  const canvas = document.getElementById(${JSON.stringify(CANVAS_ID)});`,
+    "  if (!canvas) { return null; }",
+    "  const rect = canvas.getBoundingClientRect();",
+    "  return JSON.stringify({",
+    "    x: rect.x + window.scrollX,",
+    "    y: rect.y + window.scrollY,",
+    "    width: rect.width,",
+    "    height: rect.height,",
+    "  });",
+    "})()",
+  ].join("\n");
+  const evaluation = await client.send(
+    "Runtime.evaluate",
+    { expression, returnByValue: true },
+    sessionId,
+  );
+  const raw = evaluation?.result?.value;
+  return typeof raw === "string" ? JSON.parse(raw) : null;
 }
 
 function killChrome(chromeProcess) {
@@ -334,7 +458,7 @@ function writeConsoleLog(path, consoleMessages, exceptions, chromeOutput) {
 
 async function drivePage(options, client, sessionId, observations) {
   const deadline = Date.now() + options.timeoutSeconds * 1000;
-  let state = { present: false, booted: false, frameCount: 0, error: null, now: 0 };
+  let state = { ...EMPTY_STATE };
   while (Date.now() < deadline) {
     state = await readPageState(client, sessionId);
     if (state.frameCount > 0 && observations.firstFrameCount === null) {
@@ -381,7 +505,14 @@ async function drivePage(options, client, sessionId, observations) {
 
 async function captureScreenshot(client, sessionId, path, observations) {
   try {
-    const capture = await client.send("Page.captureScreenshot", { format: "png" }, sessionId);
+    const canvasRect = await readCanvasRect(client, sessionId);
+    observations.canvasRect = canvasRect;
+    const parameters = { format: "png" };
+    if (canvasRect !== null && canvasRect.width > 0 && canvasRect.height > 0) {
+      parameters.clip = { ...canvasRect, scale: 1 };
+      parameters.captureBeyondViewport = true;
+    }
+    const capture = await client.send("Page.captureScreenshot", parameters, sessionId);
     const data = capture?.data ?? "";
     if (!data) {
       observations.screenshotError = "the browser captured no screenshot data";
@@ -408,6 +539,10 @@ async function runDriver(options) {
     framesPerSecond: 0,
     screenshot: "",
     screenshotError: "",
+    canvasRect: null,
+    input: { mode: INPUT_MODE_NONE, before: null, down: null, up: null, note: "" },
+    profilerFirst: null,
+    profilerSecond: null,
   };
   const consoleMessages = [];
   const consoleErrors = [];
@@ -447,9 +582,16 @@ async function runDriver(options) {
     await client.send("Page.enable", {}, sessionId);
     await client.send("Page.navigate", { url: options.url }, sessionId);
     await drivePage(options, client, sessionId, observations);
+    if (observations.reason === "") {
+      await driveInput(client, sessionId, observations);
+      await sampleProfiler(client, sessionId, observations);
+    }
     await captureScreenshot(client, sessionId, options.screenshot, observations);
     if (observations.reason === "" && observations.screenshotError !== "") {
       observations.reason = observations.screenshotError;
+    }
+    if (observations.reason === "" && observations.canvasRect === null) {
+      observations.reason = `the page carries no #${CANVAS_ID} element`;
     }
     if (observations.reason === "" && consoleErrors.length > 0) {
       observations.reason =
@@ -504,6 +646,14 @@ function verdictOf(result, options) {
     console: result.consoleMessages,
     screenshot: observations.screenshot,
     screenshot_error: observations.screenshotError,
+    canvas_rect: observations.canvasRect,
+    input_mode: observations.input.mode,
+    input_note: observations.input.note,
+    key_state_before: observations.input.before,
+    key_state_down: observations.input.down,
+    key_state_up: observations.input.up,
+    native_profiler_ms_first: observations.profilerFirst,
+    native_profiler_ms_second: observations.profilerSecond,
     console_log: options.consoleLog,
     // state.now is performance.now() inside the page, already ms since navigation start;
     // subtracting the Node-side driver start would mix time bases, so the value is emitted verbatim.

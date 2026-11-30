@@ -1,11 +1,17 @@
 #[cfg(not(target_arch = "wasm32"))]
 pub type Instant = std::time::Instant;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(target_os = "emscripten")]
+pub type Instant = std::time::Instant;
+
+// The wasm32-unknown-unknown arm is an owed stub: std has no clock on that
+// target, so its Instant stays zero-valued. Emscripten links std, so its
+// Instant measures real elapsed time.
+#[cfg(all(target_arch = "wasm32", not(target_os = "emscripten")))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Instant;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(target_os = "emscripten")))]
 impl Instant {
     pub fn now() -> Self {
         Self
@@ -20,7 +26,7 @@ impl Instant {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(target_os = "emscripten")))]
 impl std::ops::Add<std::time::Duration> for Instant {
     type Output = Instant;
 

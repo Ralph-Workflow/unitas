@@ -7,7 +7,7 @@ namespace Unitas.PlayerHost.Web.Tests
     {
         public static void Run()
         {
-            string facts = SceneFacts.Build(7, true, 0.0, 3.0, 12, true);
+            string facts = SceneFacts.Build(7, true, 3, 0, 12.5, 12, true);
             JsonNode? payload = JsonNode.Parse(facts);
             Check.That("the scene facts parse as a JSON object", payload is JsonObject);
             if (payload is not JsonObject sceneFacts)
@@ -25,14 +25,16 @@ namespace Unitas.PlayerHost.Web.Tests
             Check.Equal("the scene facts carry the managed boot flag", 1, ReadInt(sceneFacts, "managedBoot"));
             Check.Equal("the scene facts carry the scene ready flag", 1, ReadInt(sceneFacts, "sceneReady"));
             Check.Equal("the scene facts carry the frame count", 12, ReadInt(sceneFacts, "frameCount"));
+            Check.Equal("the scene facts carry the engine key state", 3, ReadInt(sceneFacts, "keyState"));
+            Check.Equal("the scene facts carry the present status", 0, ReadInt(sceneFacts, "presentStatus"));
             Check.That(
-                "the scene facts carry the input state before the event",
-                ReadDouble(sceneFacts, "inputStateBefore") == 0.0);
+                "the scene facts carry the native profiler total",
+                ReadDouble(sceneFacts, "nativeProfilerMs") == 12.5);
             Check.That(
-                "the scene facts carry the input state after the event",
-                ReadDouble(sceneFacts, "inputStateAfter") == 3.0);
+                "the scene facts dropped the probe's input state",
+                sceneFacts["inputStateBefore"] is null && sceneFacts["inputStateAfter"] is null);
 
-            string failed = SceneFacts.Build(0, false, 0.0, 0.0, 0, false);
+            string failed = SceneFacts.Build(0, false, 0, -3, 0.0, 0, false);
             JsonNode? failedPayload = JsonNode.Parse(failed);
             Check.That("the failed scene facts parse as a JSON object", failedPayload is JsonObject);
             if (failedPayload is JsonObject failedFacts)
@@ -40,6 +42,7 @@ namespace Unitas.PlayerHost.Web.Tests
                 Check.Equal("the failed scene facts clear the managed boot flag", 0, ReadInt(failedFacts, "managedBoot"));
                 Check.Equal("the failed scene facts clear the scene ready flag", 0, ReadInt(failedFacts, "sceneReady"));
                 Check.Equal("the failed scene facts report no scene objects", 0, ReadInt(failedFacts, "managedSceneObjectCount"));
+                Check.Equal("the failed scene facts report the failed present", -3, ReadInt(failedFacts, "presentStatus"));
             }
         }
 

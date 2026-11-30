@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use unitas_asset::ProjectIdentity;
+#[cfg(not(target_arch = "wasm32"))]
 use unitas_asset::audio_import::{AudioImportSettings, import_audio};
 use unitas_asset::cooked_project::{
     CookedGraphicsSettings, CookedInputAxis, CookedPipelineAsset, CookedPipelineAssetKind,
@@ -376,6 +377,7 @@ pub(crate) fn cook_scene_file_for_runtime(path: &Path) -> Result<CookedScene, Ru
         .map_err(|error| RuntimeError::CookedScene(error.to_string()))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn mark_unimportable_audio_clips(
     bindings: &mut [(
         unitas_core::EntityId,
@@ -405,6 +407,15 @@ fn mark_unimportable_audio_clips(
             component.clip_diagnostic = Some(format!("clip {}: {error}", clip_path.display()));
         }
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn mark_unimportable_audio_clips(
+    _bindings: &mut [(
+        unitas_core::EntityId,
+        unitas_asset::scene::AudioSourceComponent,
+    )],
+) {
 }
 
 /// Import quality-override (and any still-missing) URP assets the cooked

@@ -10,7 +10,6 @@
 
   <ItemGroup>
     <Compile Include="..\Unitas.PlayerHost.Web\SceneFacts.cs" Link="SceneFacts.cs" />
-    <Compile Include="..\Unitas.PlayerHost.Web\InputProbe.cs" Link="InputProbe.cs" />
   </ItemGroup>
 
 </Project>

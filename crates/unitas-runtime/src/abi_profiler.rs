@@ -163,6 +163,18 @@ impl Capture {
         }
         bytes
     }
+
+    /// The completed top-level spans in milliseconds. The top-level spans do
+    /// not overlap, so their sum is the captured time.
+    fn total_ms(&self) -> f64 {
+        let nanoseconds = self
+            .root
+            .children
+            .iter()
+            .filter_map(|index| self.nodes.get(*index))
+            .fold(0u64, |total, node| total.saturating_add(node.duration_ns));
+        nanoseconds as f64 / 1_000_000.0
+    }
 }
 
 fn with_capture<T>(action: impl FnOnce(&mut Capture) -> T) -> Option<T> {
@@ -231,6 +243,12 @@ pub fn stop_capture() {
 /// The captured marker tree in the byte form the managed bridge reads.
 pub fn capture_bytes() -> Vec<u8> {
     with_capture(|capture| capture.serialize()).unwrap_or_default()
+}
+
+/// The captured time in milliseconds, summed over the completed spans the
+/// capture ABIs record.
+pub fn total_ms() -> f64 {
+    with_capture(|capture| capture.total_ms()).unwrap_or(0.0)
 }
 
 fn read_scratch(address: u64, length: u64) -> Option<String> {
@@ -334,18 +352,37 @@ pub extern "C" fn unitas_runtime_profiler_end_sample() -> i32 {
 }
 }
 
+ffi_export! {
+// The capture store is process-wide, so the handle names the runtime that
+// reads the total and the value comes from the store the capture ABIs read.
+pub extern "C" fn unitas_runtime_profiler_total_ms(_handle: u64) -> f64 {
+    total_ms()
+}
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+    use std::time::Duration;
+
     use crate::player_loop::{
         EARLY_UPDATE, FIXED_UPDATE, INITIALIZATION, POST_LATE_UPDATE, PRE_LATE_UPDATE, PRE_UPDATE,
         UPDATE,
     };
     use crate::runtime::Runtime;
 
-    use super::{capture_bytes, start_capture, stop_capture};
+    use super::{
+        MarkerNode, begin_phase, capture_bytes, end_phase, start_capture, stop_capture, total_ms,
+        with_capture,
+    };
+
+    static RUN_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn a_tick_records_the_player_loop_phases_in_order() -> Result<(), Box<dyn std::error::Error>> {
+        let _guard = RUN_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut runtime = Runtime::new()?;
         runtime.tick(0.02)?;
         start_capture();
@@ -371,6 +408,32 @@ mod tests {
         });
         assert!(recorded, "the tick recorded the Unity phases in order");
         Ok(())
+    }
+
+    #[test]
+    fn the_profiler_total_is_zero_without_completed_spans() {
+        let _guard = RUN_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        with_capture(|capture| {
+            capture.recording = false;
+            capture.root = MarkerNode::new();
+            capture.nodes.clear();
+        });
+        assert_eq!(total_ms(), 0.0);
+    }
+
+    #[test]
+    fn the_profiler_total_sums_the_completed_spans() {
+        let _guard = RUN_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        start_capture();
+        let marker = begin_phase("Span");
+        std::thread::sleep(Duration::from_millis(2));
+        end_phase(marker);
+        stop_capture();
+        assert!(total_ms() > 0.0);
     }
 
     fn parse_frames(bytes: &[u8]) -> Vec<Vec<String>> {

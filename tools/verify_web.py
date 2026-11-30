@@ -3,12 +3,15 @@ from __future__ import annotations
 import http.server
 import json
 import os
+import struct
 import subprocess
 import sys
 import threading
 import time
+import zlib
+from collections import Counter
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
 if TYPE_CHECKING:
     import socket
@@ -77,6 +80,28 @@ MODULE_BYTES_CEILING = 15728640
 COLD_FIRST_FRAME_CEILING_MS = 3000
 BAD_CLI_EXIT_CODE = 2
 VERDICT_ARG_COUNT = 2
+MIN_NON_DOMINANT_FRACTION = 0.005
+MIN_CANVAS_EDGE = 64
+INPUT_MODE_TRUSTED = "cdp-trusted"
+INPUT_MODE_UNTRUSTED = "synthetic-untrusted"
+INPUT_MODE_NONE = "none"
+KEY_STATE_UNOBSERVED = -1
+KEY_STATE_UP = 0
+KEY_STATE_DOWN = 1
+NO_CANVAS_ANALYSIS = "no canvas screenshot was analyzed"
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+PNG_HEADER_FORMAT = ">IIBBBBB"
+PNG_HEADER_LENGTH = struct.calcsize(PNG_HEADER_FORMAT)
+PNG_CHUNK_PREFIX_LENGTH = 8
+PNG_CHUNK_CHECKSUM_LENGTH = 4
+PNG_BIT_DEPTH = 8
+PNG_CHANNELS_BY_COLOR_TYPE: dict[int, int] = {0: 1, 2: 3, 4: 2, 6: 4}
+PNG_FILTER_NONE = 0
+PNG_FILTER_SUB = 1
+PNG_FILTER_UP = 2
+PNG_FILTER_AVERAGE = 3
+PNG_FILTER_PAETH = 4
+BYTE_MASK = 0xFF
 POLICY_CITATION = "docs/ralph-workflow-policy/verification-policy.md § Gate lanes"
 TIMEOUT_CITATION = "docs/ralph-workflow-policy/verification-policy.md § Default requirements"
 GATE_SCRIPT_CITATION = "docs/ralph-workflow-policy/gate-script-policy.md § Failure output"
@@ -123,6 +148,18 @@ REPORT_FIELDS: tuple[str, ...] = (
     "module_bytes_ceiling",
     "boot_milliseconds",
     "cold_first_frame_ceiling_ms",
+    "canvas_width",
+    "canvas_height",
+    "canvas_pixel_count",
+    "canvas_non_dominant_fraction",
+    "canvas_analysis_error",
+    "real_input_observed",
+    "real_input_mode",
+    "key_state_before",
+    "key_state_down",
+    "key_state_up",
+    "native_profiler_ms_first",
+    "native_profiler_ms_second",
     "reason",
 )
 
@@ -148,11 +185,30 @@ SELF_CHECK_HTML = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <title>unitas web lane self-check</title>
+<style>body { margin: 0; }</style>
 </head>
 <body>
+<canvas id="unitas-canvas" width="640" height="360"></canvas>
 <div id="unitas-status">Running</div>
 <script>
-window.__unitas = { booted: true, frameCount: 0, error: null };
+window.__unitas = { booted: true, frameCount: 0, error: null, keyState: 0 };
+const context = document.getElementById("unitas-canvas").getContext("2d");
+context.fillStyle = "#102030";
+context.fillRect(0, 0, 640, 360);
+context.fillStyle = "#e0a030";
+context.fillRect(40, 40, 200, 120);
+context.fillStyle = "#30c0a0";
+context.fillRect(320, 180, 240, 140);
+window.addEventListener("keydown", (event) => {
+  if (event.code === "Space") {
+    window.__unitas.keyState = 1;
+  }
+});
+window.addEventListener("keyup", (event) => {
+  if (event.code === "Space") {
+    window.__unitas.keyState = 0;
+  }
+});
 let frames = 0;
 setInterval(() => {
   frames += 1;
@@ -252,6 +308,266 @@ def as_float(value: object, default: float) -> float:
         except ValueError:
             return default
     return default
+
+
+class DecodedPng(NamedTuple):
+    width: int
+    height: int
+    channels: int
+    pixels: bytes
+
+
+class CanvasStats(NamedTuple):
+    width: int
+    height: int
+    pixel_count: int
+    non_dominant_fraction: float
+
+
+def png_chunks(data: bytes) -> tuple[bytes, bytes]:
+    if not data.startswith(PNG_SIGNATURE):
+        msg = "the screenshot is not a PNG"
+        raise ValueError(msg)
+    offset = len(PNG_SIGNATURE)
+    header = b""
+    compressed = bytearray()
+    while offset + PNG_CHUNK_PREFIX_LENGTH <= len(data):
+        (length,) = struct.unpack(">I", data[offset : offset + 4])
+        kind = data[offset + 4 : offset + PNG_CHUNK_PREFIX_LENGTH]
+        body_end = offset + PNG_CHUNK_PREFIX_LENGTH + length
+        if body_end + PNG_CHUNK_CHECKSUM_LENGTH > len(data):
+            break
+        body = data[offset + PNG_CHUNK_PREFIX_LENGTH : body_end]
+        if kind == b"IHDR":
+            header = body
+        elif kind == b"IDAT":
+            compressed += body
+        elif kind == b"IEND":
+            return header, bytes(compressed)
+        offset = body_end + PNG_CHUNK_CHECKSUM_LENGTH
+    msg = "the PNG is truncated before its IEND chunk"
+    raise ValueError(msg)
+
+
+def unfilter_sub(row: bytearray, _previous: bytes, channels: int) -> None:
+    for index in range(channels, len(row)):
+        row[index] = (row[index] + row[index - channels]) & BYTE_MASK
+
+
+def unfilter_up(row: bytearray, previous: bytes, _channels: int) -> None:
+    for index, above in enumerate(previous):
+        row[index] = (row[index] + above) & BYTE_MASK
+
+
+def unfilter_average(row: bytearray, previous: bytes, channels: int) -> None:
+    for index, above in enumerate(previous):
+        left = row[index - channels] if index >= channels else 0
+        row[index] = (row[index] + ((left + above) >> 1)) & BYTE_MASK
+
+
+def paeth_predictor(left: int, above: int, upper_left: int) -> int:
+    estimate = left + above - upper_left
+    distance_left = abs(estimate - left)
+    distance_above = abs(estimate - above)
+    distance_upper_left = abs(estimate - upper_left)
+    if distance_left <= distance_above and distance_left <= distance_upper_left:
+        return left
+    if distance_above <= distance_upper_left:
+        return above
+    return upper_left
+
+
+def unfilter_paeth(row: bytearray, previous: bytes, channels: int) -> None:
+    for index, above in enumerate(previous):
+        left = row[index - channels] if index >= channels else 0
+        upper_left = previous[index - channels] if index >= channels else 0
+        row[index] = (row[index] + paeth_predictor(left, above, upper_left)) & BYTE_MASK
+
+
+def unfilter_none(_row: bytearray, _previous: bytes, _channels: int) -> None:
+    return
+
+
+PNG_UNFILTERS = {
+    PNG_FILTER_NONE: unfilter_none,
+    PNG_FILTER_SUB: unfilter_sub,
+    PNG_FILTER_UP: unfilter_up,
+    PNG_FILTER_AVERAGE: unfilter_average,
+    PNG_FILTER_PAETH: unfilter_paeth,
+}
+
+
+def unfilter_scanlines(raw: bytes, width: int, height: int, channels: int) -> bytes:
+    stride = width * channels
+    if len(raw) != height * (stride + 1):
+        msg = "the PNG pixel data does not match its declared dimensions"
+        raise ValueError(msg)
+    previous = bytes(stride)
+    pixels = bytearray()
+    for row_index in range(height):
+        start = row_index * (stride + 1)
+        unfilter = PNG_UNFILTERS.get(raw[start])
+        if unfilter is None:
+            msg = f"the PNG uses the unknown scanline filter {raw[start]}"
+            raise ValueError(msg)
+        row = bytearray(raw[start + 1 : start + 1 + stride])
+        unfilter(row, previous, channels)
+        pixels += row
+        previous = bytes(row)
+    return bytes(pixels)
+
+
+def decode_png(data: bytes) -> DecodedPng:
+    header, compressed = png_chunks(data)
+    if len(header) != PNG_HEADER_LENGTH:
+        msg = "the PNG carries no IHDR chunk"
+        raise ValueError(msg)
+    width, height, bit_depth, color_type, _compression, _filter, interlace = struct.unpack(
+        PNG_HEADER_FORMAT, header
+    )
+    channels = PNG_CHANNELS_BY_COLOR_TYPE.get(color_type)
+    if channels is None or bit_depth != PNG_BIT_DEPTH or interlace != 0:
+        msg = (
+            f"the PNG is color type {color_type}, bit depth {bit_depth}, interlace "
+            f"{interlace}; only non-interlaced 8-bit gray, RGB, and RGBA are decoded"
+        )
+        raise ValueError(msg)
+    try:
+        raw = zlib.decompress(compressed)
+    except zlib.error as error:
+        msg = f"the PNG pixel data is corrupt: {error}"
+        raise ValueError(msg) from error
+    return DecodedPng(width, height, channels, unfilter_scanlines(raw, width, height, channels))
+
+
+def analyze_canvas_png(data: bytes) -> CanvasStats:
+    decoded = decode_png(data)
+    pixel_count = decoded.width * decoded.height
+    if pixel_count == 0:
+        return CanvasStats(decoded.width, decoded.height, 0, 0.0)
+    planes = [decoded.pixels[channel :: decoded.channels] for channel in range(decoded.channels)]
+    dominant = max(Counter(zip(*planes, strict=True)).values())
+    return CanvasStats(
+        decoded.width, decoded.height, pixel_count, (pixel_count - dominant) / pixel_count
+    )
+
+
+def canvas_fields(stats: CanvasStats | None, error: str) -> dict[str, object]:
+    if stats is None:
+        return {
+            "canvas_width": 0,
+            "canvas_height": 0,
+            "canvas_pixel_count": 0,
+            "canvas_non_dominant_fraction": 0.0,
+            "canvas_analysis_error": error,
+        }
+    return {
+        "canvas_width": stats.width,
+        "canvas_height": stats.height,
+        "canvas_pixel_count": stats.pixel_count,
+        "canvas_non_dominant_fraction": stats.non_dominant_fraction,
+        "canvas_analysis_error": error,
+    }
+
+
+def analyze_screenshot(path: Path) -> dict[str, object]:
+    try:
+        stats = analyze_canvas_png(path.read_bytes())
+    except OSError as error:
+        return canvas_fields(None, f"the canvas screenshot {path} is unreadable: {error}")
+    except ValueError as error:
+        return canvas_fields(None, f"the canvas screenshot {path} is not a usable PNG: {error}")
+    return canvas_fields(stats, "")
+
+
+def canvas_percent(report: dict[str, object]) -> float:
+    return as_float(report.get("canvas_non_dominant_fraction"), 0.0) * 100
+
+
+def pixel_failure_reason(report: dict[str, object]) -> str | None:
+    error = str(report.get("canvas_analysis_error", NO_CANVAS_ANALYSIS))
+    if error:
+        return error
+    width = as_int(report.get("canvas_width"), 0)
+    height = as_int(report.get("canvas_height"), 0)
+    if min(width, height) < MIN_CANVAS_EDGE:
+        return (
+            f"the canvas region is {width}x{height} pixels; each edge needs at least "
+            f"{MIN_CANVAS_EDGE} for the pixel check to mean anything"
+        )
+    fraction = as_float(report.get("canvas_non_dominant_fraction"), 0.0)
+    if fraction < MIN_NON_DOMINANT_FRACTION:
+        return (
+            f"the canvas is blank: {fraction * 100:.3f}% of its {width}x{height} pixels differ "
+            f"from the dominant color; the non-dominant fraction must reach "
+            f"{MIN_NON_DOMINANT_FRACTION * 100:.1f}%"
+        )
+    return None
+
+
+def input_failure_reason(report: dict[str, object]) -> str | None:
+    mode = report.get("real_input_mode")
+    if mode == INPUT_MODE_NONE:
+        return (
+            "the driver dispatched no Space key input to the page, so keyState was never "
+            "driven through Input.dispatchKeyEvent"
+        )
+    states = (
+        as_int(report.get("key_state_before"), KEY_STATE_UNOBSERVED),
+        as_int(report.get("key_state_down"), KEY_STATE_UNOBSERVED),
+        as_int(report.get("key_state_up"), KEY_STATE_UNOBSERVED),
+    )
+    if states != (KEY_STATE_UP, KEY_STATE_DOWN, KEY_STATE_UP):
+        return (
+            f"the Space key did not flip keyState 0 -> 1 -> 0 (observed {states[0]} before, "
+            f"{states[1]} after key down, {states[2]} after key up)"
+        )
+    if report.get("real_input_observed") is not True:
+        return (
+            f"only the {mode} fallback KeyboardEvent flipped keyState; the trusted "
+            "Input.dispatchKeyEvent did not, so real input is unproven"
+        )
+    return None
+
+
+def optional_number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
+
+
+def clock_failure_reason(report: dict[str, object]) -> str | None:
+    first = optional_number(report.get("native_profiler_ms_first"))
+    second = optional_number(report.get("native_profiler_ms_second"))
+    if first is None or second is None:
+        return (
+            "the page published no numeric nativeProfilerMs on both samples "
+            f"(first {report.get('native_profiler_ms_first')}, "
+            f"second {report.get('native_profiler_ms_second')})"
+        )
+    if second <= first or second <= 0.0:
+        return (
+            f"nativeProfilerMs did not advance between samples ({first} then {second}); "
+            "the second sample must be larger than the first and positive"
+        )
+    return None
+
+
+def input_fields(verdict: dict[str, object]) -> dict[str, object]:
+    mode = verdict.get("input_mode")
+    if mode not in (INPUT_MODE_TRUSTED, INPUT_MODE_UNTRUSTED):
+        mode = INPUT_MODE_NONE
+    before = as_int(verdict.get("key_state_before"), KEY_STATE_UNOBSERVED)
+    down = as_int(verdict.get("key_state_down"), KEY_STATE_UNOBSERVED)
+    after = as_int(verdict.get("key_state_up"), KEY_STATE_UNOBSERVED)
+    return {
+        "real_input_observed": mode == INPUT_MODE_TRUSTED
+        and (before, down, after) == (KEY_STATE_UP, KEY_STATE_DOWN, KEY_STATE_UP),
+        "real_input_mode": mode,
+        "key_state_before": before,
+        "key_state_down": down,
+        "key_state_up": after,
+    }
 
 
 def find_web_root(app_dir: Path) -> Path | None:
@@ -360,6 +676,10 @@ def build_report(
         "module_bytes_ceiling": MODULE_BYTES_CEILING,
         "boot_milliseconds": as_float(verdict.get("first_frame_milliseconds"), 0.0),
         "cold_first_frame_ceiling_ms": COLD_FIRST_FRAME_CEILING_MS,
+        **canvas_fields(None, NO_CANVAS_ANALYSIS),
+        **input_fields(verdict),
+        "native_profiler_ms_first": optional_number(verdict.get("native_profiler_ms_first")),
+        "native_profiler_ms_second": optional_number(verdict.get("native_profiler_ms_second")),
         "reason": str(verdict.get("reason", "")),
     }
 
@@ -404,13 +724,6 @@ def scene_failure_reason(report: dict[str, object]) -> str | None:
     scene_ready = as_int(facts.get("sceneReady"), 0)
     if scene_ready != 1:
         return f"the runtime reports scene_ready={scene_ready}; the lane requires 1"
-    input_before = as_float(facts.get("inputStateBefore"), 0.0)
-    input_after = as_float(facts.get("inputStateAfter"), 0.0)
-    if input_after == input_before:
-        return (
-            "injecting an input event did not change the runtime input state "
-            f"({input_before} before, {input_after} after)"
-        )
     frame_count = as_int(report.get("frame_count"), 0)
     if frame_count < as_int(report.get("min_frames"), MIN_FRAMES):
         return (
@@ -418,6 +731,13 @@ def scene_failure_reason(report: dict[str, object]) -> str | None:
             f"at least {as_int(report.get('min_frames'), MIN_FRAMES)} are required"
         )
     return None
+
+
+def analyze_verdict_screenshot(verdict: dict[str, object]) -> dict[str, object]:
+    screenshot = str(verdict.get("screenshot", ""))
+    if not screenshot:
+        return canvas_fields(None, "the driver captured no canvas screenshot")
+    return analyze_screenshot(Path(screenshot))
 
 
 def request_entries(requests: object) -> list[tuple[str, str]]:
@@ -551,6 +871,28 @@ def report_failure_reason(report: dict[str, object]) -> str | None:
         if failed:
             return reason
     return None
+
+
+def lane_failures(report: dict[str, object], *, packaged: bool) -> list[tuple[str, str]]:
+    checks: list[tuple[str, str | None]] = [
+        ("web-driver", report_failure_reason(report)),
+        ("web-pixels", pixel_failure_reason(report)),
+        ("web-input", input_failure_reason(report)),
+    ]
+    if packaged:
+        checks += [
+            ("web-scene", scene_failure_reason(report)),
+            ("web-clock", clock_failure_reason(report)),
+            ("web-cooked", cooked_failure_reason(report)),
+            ("web-managed", managed_failure_reason(report)),
+            ("web-packaged", packaged_failure_reason(report)),
+        ]
+    return [(label, reason) for label, reason in checks if reason is not None]
+
+
+def fold_failures(report: dict[str, object], failures: Sequence[tuple[str, str]]) -> None:
+    report["ok"] = not failures
+    report["reason"] = " | ".join(dict.fromkeys(reason for _label, reason in failures))
 
 
 class WebRequestHandler(http.server.SimpleHTTPRequestHandler):
@@ -695,18 +1037,19 @@ def run_web_lane(budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> int:
         module_bytes=module_size,
         publish_seconds=publish_seconds,
     )
+    report.update(analyze_verdict_screenshot(verdict))
+    failures = lane_failures(report, packaged=True)
+    fold_failures(report, failures)
     write_report(report)
-    failures = (
-        ("web-driver", report_failure_reason(report)),
-        ("web-driver", scene_failure_reason(report)),
-        ("web-cooked", cooked_failure_reason(report)),
-        ("web-managed", managed_failure_reason(report)),
-        ("web-packaged", packaged_failure_reason(report)),
-    )
     for label, reason in failures:
-        if reason is not None:
-            sys.stderr.write(f"FAIL verify-web ({label}): {reason} ({POLICY_CITATION})\n")
-            return 1
+        sys.stderr.write(f"FAIL verify-web ({label}): {reason} ({POLICY_CITATION})\n")
+    if failures:
+        return 1
+    write_lane_success(report)
+    return 0
+
+
+def write_lane_success(report: dict[str, object]) -> None:
     facts = scene_facts(report.get("console")) or {}
     sys.stdout.write(
         f"OK verify-web (web-driver): the packaged web player booted the wasm module in "
@@ -723,9 +1066,21 @@ def run_web_lane(budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> int:
     )
     sys.stdout.write(
         f"OK verify-web (web-scene): the packaged player loaded a scene with "
-        f"{facts.get('sceneObjectCount')} objects (scene_ready={facts.get('sceneReady')}) and "
-        f"an injected input event moved the runtime input state from "
-        f"{facts.get('inputStateBefore')} to {facts.get('inputStateAfter')}\n"
+        f"{facts.get('sceneObjectCount')} objects (scene_ready={facts.get('sceneReady')})\n"
+    )
+    sys.stdout.write(
+        f"OK verify-web (web-pixels): the {report['canvas_width']}x{report['canvas_height']} "
+        f"canvas screenshot carries {canvas_percent(report):.2f}% "
+        f"non-dominant pixels (at least {MIN_NON_DOMINANT_FRACTION * 100:.1f}% required)\n"
+    )
+    sys.stdout.write(
+        f"OK verify-web (web-input): a {report['real_input_mode']} Space key flipped "
+        f"keyState {report['key_state_before']} -> {report['key_state_down']} -> "
+        f"{report['key_state_up']} (real_input_observed={report['real_input_observed']})\n"
+    )
+    sys.stdout.write(
+        f"OK verify-web (web-clock): nativeProfilerMs advanced from "
+        f"{report['native_profiler_ms_first']} to {report['native_profiler_ms_second']}\n"
     )
     sys.stdout.write(
         f"OK verify-web (web-managed): the managed host booted and drove the scene load "
@@ -745,7 +1100,6 @@ def run_web_lane(budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> int:
         f"both ceilings are informational and do not gate the lane\n"
     )
     sys.stdout.write("OK verify-web\n")
-    return 0
 
 
 def run_self_check() -> int:
@@ -770,14 +1124,20 @@ def run_self_check() -> int:
         )
         return 1
     report = build_report(verdict, url, [])
-    failure = report_failure_reason(report)
-    if failure is not None:
-        sys.stderr.write(f"FAIL verify-web (self-check): {failure} ({POLICY_CITATION})\n")
+    report.update(analyze_verdict_screenshot(verdict))
+    failures = lane_failures(report, packaged=False)
+    for label, reason in failures:
+        sys.stderr.write(f"FAIL verify-web (self-check {label}): {reason} ({POLICY_CITATION})\n")
+    if failures:
         return 1
     sys.stdout.write(
         f"OK verify-web (self-check): the browser driver drove a stub page to "
         f"{report['frame_count']} frames with {report['console_error_count']} console "
-        f"error(s); the self-check proves the CDP path only, never the packaged player\n"
+        f"error(s), a {report['canvas_width']}x{report['canvas_height']} canvas with "
+        f"{canvas_percent(report):.2f}% non-dominant pixels, and a "
+        f"{report['real_input_mode']} Space key flipping keyState to "
+        f"{report['key_state_down']} and back to {report['key_state_up']}; the self-check "
+        f"proves the CDP path only, never the packaged player\n"
     )
     return 0
 

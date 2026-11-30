@@ -249,6 +249,32 @@ namespace Unitas.Bridge
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_web_attach_audio")]
         public static extern int UnitasWebAttachAudio();
 
+        // Binds the native presenter to the canvas the page created; the id
+        // travels through the native id buffer so the pointer stays inside it.
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_web_attach_canvas")]
+        public static extern int UnitasWebAttachCanvas(IntPtr canvasId, ulong canvasIdLength);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_web_canvas_id_buffer")]
+        public static extern IntPtr UnitasWebCanvasIdBuffer();
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_web_canvas_id_capacity")]
+        public static extern ulong UnitasWebCanvasIdCapacity();
+
+        // Presents the runtime's frame through the bound canvas.
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_web_present")]
+        public static extern int UnitasWebPresent(ulong runtimeHandle);
+
+        // The summed duration of the native spans the capture has completed.
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_profiler_total_ms")]
+        public static extern double unitas_runtime_profiler_total_ms(ulong runtimeHandle);
+
+        // Starts the native span capture so the profiler total accumulates.
+        // The DllImport lives in RuntimeInterop.Profiler.cs.
+        public static int StartProfilerCapture()
+        {
+            return unitas_runtime_profiler_start_capture();
+        }
+
         // deltaSeconds is the unscaled wall delta; the runtime applies its own time scale.
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_tick(ulong runtime, double deltaSeconds);

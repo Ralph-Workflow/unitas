@@ -1,6 +1,7 @@
 import { dotnet } from './_framework/dotnet.js'
 
 const MAX_DELTA_SECONDS = 0.1
+const CANVAS_ID = 'unitas-canvas'
 
 function readSceneUrl() {
   const parameters = new URLSearchParams(window.location.search)
@@ -31,11 +32,55 @@ async function readScene(url) {
   return new Uint8Array(await response.arrayBuffer())
 }
 
-function publishState(booted, frameCount, error) {
+// The emscripten EGL emulation binds the module's GL calls to the context the
+// page created, so the context exists before the module loads.
+function createCanvasContext() {
+  if (typeof document === 'undefined') {
+    return
+  }
+
+  const canvas = document.getElementById(CANVAS_ID)
+  if (!canvas) {
+    return
+  }
+
+  // Emscripten's EGL presents through Module.canvas; name the page canvas
+  // before the module loads so GLES binds the same WebGL2 context.
+  globalThis.Module = globalThis.Module || {}
+  globalThis.Module.canvas = canvas
+  canvas.getContext('webgl2', { alpha: false, antialias: true, depth: true })
+}
+
+// The runtime owns the input state; the page only forwards the DOM events.
+function attachInput(host) {
+  if (typeof window.addEventListener !== 'function') {
+    return
+  }
+
+  window.addEventListener('keydown', (event) => host.OnKey(event.keyCode, true))
+  window.addEventListener('keyup', (event) => host.OnKey(event.keyCode, false))
+
+  if (typeof document === 'undefined') {
+    return
+  }
+
+  const canvas = document.getElementById(CANVAS_ID)
+  if (canvas) {
+    canvas.addEventListener('pointermove', (event) => host.OnPointerMove(event.clientX, event.clientY))
+  }
+}
+
+function publishState(booted, frameCount, error, host) {
+  // A host without the state getters keeps the published defaults.
+  const live = Boolean(host) && typeof host.KeyState === 'function'
   window.__unitas = {
     booted: booted,
     frameCount: frameCount,
-    error: error
+    error: error,
+    keyState: live ? host.KeyState() : 0,
+    lastPointer: live ? { x: host.LastPointerX(), y: host.LastPointerY() } : { x: 0, y: 0 },
+    presentStatus: live ? host.PresentStatus() : 0,
+    nativeProfilerMs: live ? host.NativeProfilerMs() : 0
   }
 }
 
@@ -45,9 +90,11 @@ async function boot() {
     const url = await resolveSceneUrl()
     sceneBytes = await readScene(url)
   } catch (thrown) {
-    publishState(false, 0, thrown.message)
+    publishState(false, 0, thrown.message, null)
     return
   }
+
+  createCanvasContext()
 
   const runtime = await dotnet.create()
   runtime.setModuleImports('main.js', {
@@ -61,10 +108,12 @@ async function boot() {
   const config = runtime.getConfig()
   const exports = await runtime.getAssemblyExports(config.mainAssemblyName)
   const exitCode = await runtime.runMain(config.mainAssemblyName, [])
+  const host = exports.Unitas.PlayerHost.Web.Host
   if (exitCode !== 0) {
-    publishState(false, 0, 'the managed host failed to boot')
+    publishState(false, 0, 'the managed host failed to boot', host)
   } else {
-    publishState(true, 0, null)
+    publishState(true, 0, null, host)
+    attachInput(host)
   }
 
   let previous = null
@@ -83,7 +132,7 @@ async function boot() {
       delta = MAX_DELTA_SECONDS
     }
     try {
-      const ticked = exports.Unitas.PlayerHost.Web.Host.Tick(delta)
+      const ticked = host.Tick(delta)
       if (ticked < 0) {
         failure = 'the engine tick failed'
       } else {
@@ -94,7 +143,7 @@ async function boot() {
       // alive and report the failure through the published state.
       failure = 'the engine tick threw: ' + thrown
     }
-    publishState(window.__unitas.booted, frameCount, failure)
+    publishState(window.__unitas.booted, frameCount, failure, host)
     window.requestAnimationFrame(frame)
   }
   window.requestAnimationFrame(frame)

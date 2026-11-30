@@ -64,12 +64,6 @@ thread_local! {
     };
 }
 
-type PresentProvider = Box<dyn Fn() -> i32>;
-
-thread_local! {
-    static PROVIDER: RefCell<Option<PresentProvider>> = const { RefCell::new(None) };
-}
-
 pub fn canvas_id_buffer() -> *const u8 {
     CANVAS_ID_BUFFER.with(|cell| cell.as_ptr().cast::<u8>())
 }
@@ -84,14 +78,6 @@ pub fn canvas_id() -> Option<String> {
             .ok()
             .and_then(|state| state.canvas_id.clone())
     })
-}
-
-pub fn set_present_provider(provider: impl Fn() -> i32 + 'static) {
-    PROVIDER.with(|cell| {
-        if let Ok(mut slot) = cell.try_borrow_mut() {
-            *slot = Some(Box::new(provider));
-        }
-    });
 }
 
 fn read_canvas_id(canvas_id_ptr: *const u8, canvas_id_len: usize) -> Option<String> {
@@ -127,7 +113,6 @@ pub fn attach_canvas(canvas_id_ptr: *const u8, canvas_id_len: usize) -> i32 {
     if unitas_render::web::attach_canvas(&canvas_id).is_err() {
         return WEB_ATTACH_FAILED;
     }
-    let _ = attach_audio();
     WEB_PRESENT_OK
 }
 
@@ -264,16 +249,14 @@ pub fn present(runtime: &Runtime) -> i32 {
     })
 }
 
-pub fn present_current() -> i32 {
-    PROVIDER.with(|cell| {
-        let Ok(slot) = cell.try_borrow() else {
-            return WEB_PRESENT_NO_RUNTIME;
-        };
-        let Some(provider) = slot.as_ref() else {
-            return WEB_PRESENT_NO_RUNTIME;
-        };
-        provider()
-    })
+/// Presents the runtime the handle names. An unknown handle reports
+/// WEB_PRESENT_NO_RUNTIME; a runtime without a renderer reports
+/// WEB_PRESENT_NOT_READY.
+pub fn present_for_handle(handle: u64) -> i32 {
+    match crate::abi::with_runtime_state(handle, |state| present(&state.runtime)) {
+        Ok(code) => code,
+        Err(_) => WEB_PRESENT_NO_RUNTIME,
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -299,8 +282,8 @@ pub extern "C" fn unitas_web_canvas_id_capacity() -> usize {
 
 #[cfg(target_arch = "wasm32")]
 ffi_export! {
-pub extern "C" fn unitas_web_present() -> i32 {
-    present_current()
+pub extern "C" fn unitas_web_present(handle: u64) -> i32 {
+    present_for_handle(handle)
 }
 }
 
@@ -420,8 +403,20 @@ mod tests {
     }
 
     #[test]
-    fn present_without_a_runtime_provider_reports_no_runtime() {
-        assert_eq!(present_current(), WEB_PRESENT_NO_RUNTIME);
+    fn present_for_an_unknown_handle_reports_no_runtime() {
+        assert_eq!(present_for_handle(0), WEB_PRESENT_NO_RUNTIME);
+        assert_eq!(present_for_handle(u64::MAX), WEB_PRESENT_NO_RUNTIME);
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn present_for_a_live_handle_without_a_web_renderer_reports_not_ready() {
+        let handle = crate::abi::unitas_runtime_new();
+        if handle == 0 {
+            return;
+        }
+        assert_eq!(present_for_handle(handle), WEB_PRESENT_NOT_READY);
+        crate::abi::unitas_runtime_destroy(handle);
     }
 
     #[test]
