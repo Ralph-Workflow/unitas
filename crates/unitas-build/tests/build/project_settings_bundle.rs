@@ -48,7 +48,7 @@ fn bundled_player_carries_project_quality_settings() -> TestResult {
 
     let startup_scene = output_dir.join(&staged.manifest.startup_scene_staged_path);
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&startup_scene)?;
+    runtime.load_cooked_scene_bytes(&std::fs::read(&startup_scene)?)?;
 
     let level = runtime
         .quality_level_for_target(DESKTOP_QUALITY_TARGET_GROUP)
@@ -93,7 +93,7 @@ fn packaged_player_carries_project_quality_settings() -> TestResult {
         .data_dir
         .join(&staged.manifest.startup_scene_staged_path);
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&startup_scene)?;
+    runtime.load_cooked_scene_bytes(&std::fs::read(&startup_scene)?)?;
     assert!(shadow_settings_for_runtime(&runtime).enabled);
     let _ = fs::remove_dir_all(&output_dir);
     Ok(())
@@ -120,7 +120,7 @@ fn bundle_without_project_settings_keeps_the_shadow_fallback() -> TestResult {
 
     let startup_scene = output_dir.join(&staged.manifest.startup_scene_staged_path);
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&startup_scene)?;
+    runtime.load_cooked_scene_bytes(&std::fs::read(&startup_scene)?)?;
 
     assert!(runtime
         .quality_level_for_target(DESKTOP_QUALITY_TARGET_GROUP)

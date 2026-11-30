@@ -1144,6 +1144,15 @@ pub fn test_write_path_buffer(handle: u64, data: &[u8]) -> Result<(), RuntimeErr
     }
 }
 
+pub fn test_cooked_scene_bytes(handle: u64, path: &Path) -> Result<Vec<u8>, RuntimeError> {
+    let _ = handle;
+    let cooked = unitas_asset::cooked_scene::cook_scene_file(path, None)
+        .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
+    cooked
+        .encode()
+        .map_err(|error| RuntimeError::CookedScene(error.to_string()))
+}
+
 pub fn test_is_persistent_entity(handle: u64, entity: u64) -> Result<bool, RuntimeError> {
     match with_runtime_state_err(handle, |state| {
         Ok(state.runtime.is_persistent(EntityId::new(entity)))

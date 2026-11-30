@@ -2266,7 +2266,7 @@ mod tests {
         let scene_path = write_sprite_extraction_scene(&dir)?;
 
         let mut runtime = Runtime::new()?;
-        runtime.load_scene(&scene_path)?;
+        runtime.load_cooked_scene_file(&scene_path)?;
         let _ = std::fs::remove_dir_all(&dir);
 
         let sprites = runtime.sprite_instances();
@@ -2372,7 +2372,7 @@ mod tests {
         std::fs::write(&scene_path, scene_yaml)?;
 
         let mut runtime = Runtime::new()?;
-        runtime.load_scene(&scene_path)?;
+        runtime.load_cooked_scene_file(&scene_path)?;
         assert!(runtime.diagnostics().is_empty());
         let renderables = runtime.scene_renderables();
         assert_eq!(renderables.len(), 1);
@@ -2404,7 +2404,7 @@ mod tests {
         let scene_path = write_multilight_scene(&dir)?;
 
         let mut runtime = Runtime::new()?;
-        runtime.load_scene(&scene_path)?;
+        runtime.load_cooked_scene_file(&scene_path)?;
         let _ = std::fs::remove_dir_all(&dir);
 
         assert!(runtime.diagnostics().is_empty());
@@ -2487,7 +2487,7 @@ mod tests {
         let scene_path = write_urp_lit_material_assets(&dir)?;
 
         let mut runtime = Runtime::new()?;
-        runtime.load_scene(&scene_path)?;
+        runtime.load_cooked_scene_file(&scene_path)?;
         let _ = std::fs::remove_dir_all(&dir);
 
         assert!(
@@ -2611,7 +2611,7 @@ mod tests {
         )?;
 
         let mut runtime = Runtime::new()?;
-        runtime.load_scene(&scene_path)?;
+        runtime.load_cooked_scene_file(&scene_path)?;
         let entity = EntityId::new(1);
         runtime.ensure_animator(entity.as_u64());
         let handle = runtime.animation_mut().register_controller(controller);
@@ -2658,7 +2658,7 @@ mod tests {
         )?;
 
         let mut runtime = Runtime::new()?;
-        runtime.load_scene(&scene_path)?;
+        runtime.load_cooked_scene_file(&scene_path)?;
         let entity = EntityId::new(1);
         runtime.ensure_animator(entity.as_u64());
         let handle = runtime.animation_mut().register_controller(controller);

@@ -7,7 +7,7 @@ fn marble_rush_scene_binds_collect_chime_audio_source_clip()
     let mut runtime = Runtime::new()?;
     let scene_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../samples/marble-rush/Assets/Scenes/MarbleRush.unity");
-    runtime.load_scene(&scene_path)?;
+    runtime.load_cooked_scene_file(&scene_path)?;
 
     let scene_text = std::fs::read_to_string(&scene_path)?;
     let expected_guid = scene_text
@@ -182,7 +182,7 @@ fn physics2d_project_settings_and_abi_entry_points_configure_world_2d_and_surviv
     std::fs::write(&scene_path, scene_yaml)?;
 
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene_path)?;
+    runtime.load_cooked_scene_file(&scene_path)?;
 
     let world_2d = runtime.physics_mut().world_2d();
     assert_eq!(world_2d.gravity(), [2.5, -14.0]);
@@ -383,7 +383,7 @@ fn scene_load_decodes_ogg_mp3_aiff_and_wav_audio_source_clips()
     let scene_path = write_multi_audio_scene(&temp_root)?;
 
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene_path)?;
+    runtime.load_cooked_scene_file(&scene_path)?;
     assert!(runtime.diagnostics().is_empty());
     let scene = runtime.scenes.first().ok_or("scene not loaded")?;
     assert_eq!(scene.audio_sources.len(), 3);

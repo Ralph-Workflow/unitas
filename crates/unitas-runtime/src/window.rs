@@ -865,7 +865,7 @@ mod tests {
             }
         };
         let mut runtime = Runtime::new()?;
-        runtime.load_scene(&sample_scene_path())?;
+        runtime.load_cooked_scene_file(&sample_scene_path())?;
         presenter.bind_scene(&runtime);
         assert!(
             !presenter.meshes().is_empty(),

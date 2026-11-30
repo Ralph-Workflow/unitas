@@ -378,10 +378,7 @@ fn web_scene_url(manifest: &BundleManifest, staged_dir: &Path) -> Result<String,
         });
     }
     let data_dir = format!("{}{}", bundle_name(&manifest.product_name), DATA_DIR_SUFFIX);
-    Ok(format!(
-        "{data_dir}/{}",
-        manifest.startup_scene_staged_path
-    ))
+    Ok(format!("{data_dir}/{}", manifest.startup_scene_staged_path))
 }
 
 pub fn has_wasm_magic_bytes(bytes: &[u8]) -> bool {

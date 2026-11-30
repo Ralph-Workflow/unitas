@@ -22,18 +22,17 @@ use unitas_asset::scene::scene_physics::{
     WheelFrictionComponent,
 };
 use unitas_asset::scene::{
-    AnimatorBinding, AudioBinding, AudioFilterKind, AudioSourceComponent,
-    BounceCombine, BoxColliderComponent, CanvasComponent, CanvasMatchMode, CanvasRenderMode,
-    CanvasScaleMode, CanvasScalerComponent, CapsuleColliderComponent, CharacterControllerComponent,
-    CollectObjects, ColliderComponent, ContentSizeFitMode, FrictionCombine, LayoutGroupAxis,
-    LightComponent, MaterialValues, MeshColliderComponent, MeshRendererComponent,
-    NavMeshAgentComponent, NavMeshObstacleComponent, NavMeshObstacleShape, NavMeshSurfaceComponent,
-    NavigationBinding, OffMeshLinkComponent, ParticleBinding, PhysicsBinding,
-    RectTransformComponent, RenderBinding, RigidbodyCollisionDetection, RigidbodyComponent,
-    RigidbodyInterpolation, SceneNavMeshTriangle, ScriptBinding, SphereColliderComponent,
-    SpriteDrawMode, SpriteRendererComponent, TrailBinding, UiBinding, UiButtonComponent,
-    UiContentSizeFitterComponent, UiElementComponent, UiImageComponent, UiLayoutGroupComponent,
-    UiPadding, UiTextComponent,
+    AnimatorBinding, AudioBinding, AudioFilterKind, AudioSourceComponent, BounceCombine,
+    BoxColliderComponent, CanvasComponent, CanvasMatchMode, CanvasRenderMode, CanvasScaleMode,
+    CanvasScalerComponent, CapsuleColliderComponent, CharacterControllerComponent, CollectObjects,
+    ColliderComponent, ContentSizeFitMode, FrictionCombine, LayoutGroupAxis, LightComponent,
+    MaterialValues, MeshColliderComponent, MeshRendererComponent, NavMeshAgentComponent,
+    NavMeshObstacleComponent, NavMeshObstacleShape, NavMeshSurfaceComponent, NavigationBinding,
+    OffMeshLinkComponent, ParticleBinding, PhysicsBinding, RectTransformComponent, RenderBinding,
+    RigidbodyCollisionDetection, RigidbodyComponent, RigidbodyInterpolation, SceneNavMeshTriangle,
+    ScriptBinding, SphereColliderComponent, SpriteDrawMode, SpriteRendererComponent, TrailBinding,
+    UiBinding, UiButtonComponent, UiContentSizeFitterComponent, UiElementComponent,
+    UiImageComponent, UiLayoutGroupComponent, UiPadding, UiTextComponent,
 };
 use unitas_asset::scene_terrain::TerrainBinding;
 use unitas_asset::terrain_import::ImportedTerrainData;

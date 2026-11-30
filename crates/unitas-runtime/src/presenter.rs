@@ -1900,7 +1900,7 @@ mod tests {
             return;
         };
         let scene_path = sample_marble_rush_scene();
-        let Ok(_) = runtime.load_scene(&scene_path) else {
+        let Ok(_) = runtime.load_cooked_scene_file(&scene_path) else {
             return;
         };
         let Ok(renderer) = Renderer::new() else {
@@ -1941,7 +1941,7 @@ mod tests {
             return;
         };
         let scene_path = sample_marble_rush_scene();
-        let Ok(_) = runtime.load_scene(&scene_path) else {
+        let Ok(_) = runtime.load_cooked_scene_file(&scene_path) else {
             return;
         };
         let Ok(renderer) = Renderer::new() else {
@@ -2015,7 +2015,7 @@ mod tests {
             return;
         };
         let scene_path = sample_marble_rush_scene();
-        let Ok(_) = runtime.load_scene(&scene_path) else {
+        let Ok(_) = runtime.load_cooked_scene_file(&scene_path) else {
             return;
         };
         let (width, height) = (800u32, 600u32);
@@ -2158,7 +2158,7 @@ mod tests {
             return;
         };
         let scene_path = sample_marble_rush_scene();
-        let load_result = runtime.load_scene(&scene_path);
+        let load_result = runtime.load_cooked_scene_file(&scene_path);
         assert!(load_result.is_ok());
         assert_eq!(runtime.quality_settings().levels.len(), 3);
         assert_eq!(runtime.quality_settings().current_quality, 2);
@@ -2388,7 +2388,7 @@ mod tests {
         let Ok(mut runtime) = Runtime::new() else {
             return;
         };
-        if runtime.load_scene(&scene_path).is_err() {
+        if runtime.load_cooked_scene_file(&scene_path).is_err() {
             return;
         }
         let label_id = runtime

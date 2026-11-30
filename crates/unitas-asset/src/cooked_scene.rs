@@ -1175,6 +1175,21 @@ pub fn cook_scene_file(
             section: "scene",
             reason: error.to_string(),
         })?;
+    // When the caller passes no index, resolve through the same asset
+    // database the source assembly used, so cooking bakes exactly what a
+    // source load resolved: the owning project's nearest GUID index.
+    let discovered = match index {
+        Some(_) => None,
+        None => crate::scene::guid_index_for(scene_path)
+            .ok()
+            .flatten()
+            .or_else(|| {
+                scene_path
+                    .parent()
+                    .and_then(|parent| GuidIndex::build(parent).ok())
+            }),
+    };
+    let index = index.or(discovered.as_ref());
     let assembled =
         crate::scene::assemble_scene_with_index(&stream, index.unwrap_or(&GuidIndex::default()))
             .map_err(|error| CookedSceneError::Payload {

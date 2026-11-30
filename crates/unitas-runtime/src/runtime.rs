@@ -604,6 +604,34 @@ impl Runtime {
         self.load_cooked_scene_bytes_with_hook(bytes, LoadSceneMode::Single, |_, f| f())
     }
 
+    /// Cook a scene source with the production importer and load its cooked
+    /// payload: the same cook-then-materialize path a packaged player takes,
+    /// kept for tests that author a scene fixture on the fly. Production
+    /// entrypoints load staged payloads only.
+    pub fn load_cooked_scene_file(&mut self, path: &Path) -> Result<usize, RuntimeError> {
+        let cooked = unitas_asset::cooked_scene::cook_scene_file(path, None)
+            .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
+        let bytes = cooked
+            .encode()
+            .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
+        self.load_cooked_scene_bytes(&bytes)
+    }
+
+    /// Cook a scene source and load it in the given mode, mirroring
+    /// [`Runtime::load_cooked_scene_file`] for additive lifecycle tests.
+    pub fn load_cooked_scene_file_with_mode(
+        &mut self,
+        path: &Path,
+        mode: LoadSceneMode,
+    ) -> Result<usize, RuntimeError> {
+        let cooked = unitas_asset::cooked_scene::cook_scene_file(path, None)
+            .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
+        let bytes = cooked
+            .encode()
+            .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
+        self.load_cooked_scene_bytes_with_mode(&bytes, mode)
+    }
+
     /// Load a cooked payload in the given mode: `Single` replaces the
     /// loaded scene set, `Additive` keeps it and adds the payload.
     pub fn load_cooked_scene_bytes_with_mode(
@@ -659,7 +687,8 @@ impl Runtime {
         let ui = UiComponents::new(ui);
         let scripts = shift_scene_scripts(scripts, entity_base);
         let (bodies, body_offsets, body_colliders) = shift_scene_bodies(&descs, entity_base);
-        let character_controllers = self.register_scene_character_controllers(&physics, entity_base);
+        let character_controllers =
+            self.register_scene_character_controllers(&physics, entity_base);
         let render = crate::runtime_cooked::render_from_cooked(cooked);
         let sprites = crate::runtime_cooked::baked_sprites_from_cooked(cooked);
         let mut diagnostics = self.collect_initial_scene_diagnostics(
@@ -2787,9 +2816,8 @@ impl Runtime {
 mod runtime_project;
 
 pub(crate) use runtime_project::{
-    DiscoveredProject, build_script_instances, cooked_project_settings, discover_project_settings,
-    empty_discovered_project, mixer_desc_from_asset, particle_seed, scene_name_from_path,
-    shift_scene_scripts, teardown_handles, world_to_local_translation,
+    DiscoveredProject, build_script_instances, cooked_project_settings, mixer_desc_from_asset,
+    particle_seed, shift_scene_scripts, teardown_handles, world_to_local_translation,
 };
 #[cfg(test)]
 #[path = "runtime_tests.rs"]

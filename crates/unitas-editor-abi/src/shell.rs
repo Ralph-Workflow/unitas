@@ -84,7 +84,7 @@ fn run_shell_inner(
     let scene_path = resolve_shell_scene_path(Path::new(&shell_project_path))?;
     let mut runtime = Runtime::new().map_err(|err| ("runtime-init", err.to_string()))?;
     runtime
-        .load_scene(&scene_path)
+        .load_cooked_scene_file(&scene_path)
         .map_err(|err| ("scene-load", err.to_string()))?;
     runtime.set_ui_screen_size(options.width as f32, options.height as f32);
     let entities = discover_shell_entities(&runtime);
@@ -872,7 +872,7 @@ fn shell_events_pass_through_and_view_fields_render() -> Result<(), Box<dyn std:
     let scene_path = temp_dir.join("shell_view.unity");
     std::fs::write(&scene_path, SHELL_VIEW_SCENE)?;
     let mut runtime = Runtime::new()?;
-    runtime.load_scene(&scene_path)?;
+    runtime.load_cooked_scene_file(&scene_path)?;
     runtime.set_ui_screen_size(800.0, 600.0);
     let entities = discover_shell_entities(&runtime);
     assert!(entities.search_input.is_some());

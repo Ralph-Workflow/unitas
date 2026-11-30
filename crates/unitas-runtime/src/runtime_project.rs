@@ -1,27 +1,21 @@
 //! Free project-settings discovery and helper functions split out of
 //! `runtime.rs` to keep that file under the size gate.
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
+use unitas_asset::ProjectIdentity;
 use unitas_asset::cooked_project::{
     CookedGraphicsSettings, CookedInputAxis, CookedPipelineAsset, CookedPipelineAssetKind,
     CookedProjectSettings,
 };
-use unitas_asset::meta::GuidIndex;
 use unitas_asset::mixer_import::{MixerAsset, MixerExposedParameterAsset};
 use unitas_asset::project_settings::{
-    ColorSpaceSetting, GraphicsSettings, Physics2DProjectSettings, PhysicsMaterialReference,
-    PhysicsProjectSettings, QualityLevel, QualitySettings, parse_graphics_settings,
-    parse_physics_manager, parse_physics2d_settings, parse_quality_settings,
+    ColorSpaceSetting, GraphicsSettings, Physics2DProjectSettings, PhysicsProjectSettings,
+    QualityLevel, QualitySettings,
 };
-use unitas_asset::scene::scene_physics::resolve_default_material;
 use unitas_asset::scene::{BounceCombine, FrictionCombine, MaterialValues, ScriptBinding};
 use unitas_asset::urp_pipeline::{
     ImportedRenderPipelineAsset, PipelineAssetKind, UrpPipelineAsset, UrpRendererData,
-    UrpRenderingMode, import_render_pipeline_asset,
-};
-use unitas_asset::{
-    DEFAULT_FIXED_TIMESTEP, DEFAULT_GRAVITY, InputAxis, ProjectIdentity, parse_dynamics_manager,
-    parse_input_manager, parse_player_settings, parse_time_manager,
+    UrpRenderingMode,
 };
 use unitas_audio::mixer::{
     MixExposedParamDesc, MixGraphDesc, MixGroupDesc, MixParameter, MixSnapshotDesc,
@@ -30,26 +24,8 @@ use unitas_audio::mixer::{
 use unitas_core::{EntityId, normalize_rotation, rotate_vector};
 
 use crate::error::RuntimeError;
-use crate::input::{AxisConfig, default_axis_configs};
+use crate::input::AxisConfig;
 use crate::runtime::ScriptInstance;
-
-pub(crate) fn empty_discovered_project() -> DiscoveredProject {
-    DiscoveredProject {
-        fixed_timestep: DEFAULT_FIXED_TIMESTEP,
-        gravity: DEFAULT_GRAVITY,
-        axes: default_axis_configs(),
-        identity: ProjectIdentity::default(),
-        physics: None,
-        physics_2d: None,
-        physics_default_material: None,
-        physics_default_material_diagnostic: None,
-        physics_2d_default_material: None,
-        physics_2d_default_material_diagnostic: None,
-        quality: QualitySettings::default(),
-        graphics: None,
-        pipeline_assets: Vec::new(),
-    }
-}
 
 /// The project settings the payload baked, in the shape the runtime applies.
 pub(crate) fn cooked_project_settings(settings: &CookedProjectSettings) -> DiscoveredProject {
@@ -260,151 +236,6 @@ fn cooked_pipeline_asset(asset: &CookedPipelineAsset) -> ImportedRenderPipelineA
     }
 }
 
-pub(crate) fn discover_project_settings(scene_path: &Path) -> DiscoveredProject {
-    let Some(settings_dir) = find_project_settings_dir(scene_path) else {
-        return empty_discovered_project();
-    };
-    let fixed_timestep = match parse_time_manager(&settings_dir.join("TimeManager.asset")) {
-        Ok(Some(settings)) => settings.fixed_timestep,
-        Ok(None) | Err(_) => DEFAULT_FIXED_TIMESTEP,
-    };
-    let gravity = match parse_dynamics_manager(&settings_dir.join("DynamicsManager.asset")) {
-        Ok(Some(settings)) => settings.gravity,
-        Ok(None) | Err(_) => DEFAULT_GRAVITY,
-    };
-    let axes = match parse_input_manager(&settings_dir.join("InputManager.asset")) {
-        Ok(Some(settings)) => map_input_axes(settings.axes),
-        Ok(None) | Err(_) => default_axis_configs(),
-    };
-    let identity = match parse_player_settings(&settings_dir.join("ProjectSettings.asset")) {
-        Ok(Some(settings)) => settings,
-        Ok(None) | Err(_) => ProjectIdentity::default(),
-    };
-    let physics = match parse_physics_manager(&settings_dir.join("DynamicsManager.asset")) {
-        Ok(Some(settings)) => Some(settings),
-        Ok(None) | Err(_) => None,
-    };
-    let physics_2d = match parse_physics2d_settings(&settings_dir.join("Physics2DSettings.asset")) {
-        Ok(Some(settings)) => Some(settings),
-        Ok(None) | Err(_) => None,
-    };
-    let quality = match parse_quality_settings(&settings_dir.join("QualitySettings.asset")) {
-        Ok(Some(settings)) => settings,
-        Ok(None) | Err(_) => QualitySettings::default(),
-    };
-    let graphics = match parse_graphics_settings(&settings_dir.join("GraphicsSettings.asset")) {
-        Ok(Some(settings)) => Some(settings),
-        Ok(None) | Err(_) => None,
-    };
-    let index = build_project_guid_index(&settings_dir);
-    let pipeline_assets = resolve_pipeline_assets(index.as_ref(), &graphics, &quality);
-    let (physics_2d_default_material, physics_2d_default_material_diagnostic) =
-        resolve_default_physics_material_2d(
-            index.as_ref(),
-            physics_2d
-                .as_ref()
-                .and_then(|settings| settings.default_material.as_ref()),
-        );
-    let (physics_default_material, physics_default_material_diagnostic) =
-        resolve_default_physics_material_3d(
-            index.as_ref(),
-            physics
-                .as_ref()
-                .and_then(|settings| settings.default_material.as_ref()),
-        );
-    DiscoveredProject {
-        fixed_timestep,
-        gravity,
-        axes,
-        identity,
-        physics,
-        physics_2d,
-        physics_default_material,
-        physics_default_material_diagnostic,
-        physics_2d_default_material,
-        physics_2d_default_material_diagnostic,
-        quality,
-        graphics,
-        pipeline_assets,
-    }
-}
-
-pub(crate) fn resolve_default_physics_material_3d(
-    index: Option<&GuidIndex>,
-    reference: Option<&PhysicsMaterialReference>,
-) -> (Option<MaterialValues>, Option<String>) {
-    let Some(reference) = reference else {
-        return (None, None);
-    };
-    resolve_default_material(reference, index)
-}
-
-fn build_project_guid_index(settings_dir: &Path) -> Option<GuidIndex> {
-    let root = settings_dir.parent().unwrap_or(settings_dir);
-    let assets_root = root.join("Assets");
-    let index_root = if assets_root.is_dir() {
-        assets_root
-    } else {
-        root.to_path_buf()
-    };
-    GuidIndex::build(&index_root).ok()
-}
-
-fn resolve_default_physics_material_2d(
-    index: Option<&GuidIndex>,
-    reference: Option<&PhysicsMaterialReference>,
-) -> (Option<MaterialValues>, Option<String>) {
-    let Some(reference) = reference else {
-        return (None, None);
-    };
-    let Some(index) = index else {
-        return (None, None);
-    };
-    resolve_default_material(reference, Some(index))
-}
-
-fn resolve_pipeline_assets(
-    index: Option<&GuidIndex>,
-    graphics: &Option<GraphicsSettings>,
-    quality: &QualitySettings,
-) -> Vec<ImportedRenderPipelineAsset> {
-    let Some(index) = index else {
-        return Vec::new();
-    };
-    let mut queue: Vec<String> = graphics
-        .as_ref()
-        .and_then(|settings| settings.custom_render_pipeline_guid())
-        .into_iter()
-        .chain(
-            quality
-                .levels
-                .iter()
-                .filter_map(|level| level.custom_render_pipeline_guid.clone()),
-        )
-        .collect();
-    let mut imported_assets: Vec<ImportedRenderPipelineAsset> = Vec::new();
-    while let Some(guid) = queue.pop() {
-        if imported_assets.iter().any(|asset| asset.guid == guid) {
-            continue;
-        }
-        let trimmed = guid.trim();
-        let Some(path) = index
-            .get(trimmed)
-            .or_else(|| index.get(&trimmed.to_ascii_lowercase()))
-        else {
-            continue;
-        };
-        let Ok(imported) = import_render_pipeline_asset(&guid, path) else {
-            continue;
-        };
-        if let PipelineAssetKind::UrpPipelineAsset(asset) = &imported.kind {
-            queue.extend(asset.renderer_data_guids.iter().flatten().cloned());
-        }
-        imported_assets.push(imported);
-    }
-    imported_assets
-}
-
 pub(crate) struct DiscoveredProject {
     pub(crate) fixed_timestep: f64,
     pub(crate) gravity: [f64; 3],
@@ -419,36 +250,6 @@ pub(crate) struct DiscoveredProject {
     pub(crate) quality: QualitySettings,
     pub(crate) graphics: Option<GraphicsSettings>,
     pub(crate) pipeline_assets: Vec<ImportedRenderPipelineAsset>,
-}
-
-fn map_input_axes(axes: Vec<InputAxis>) -> Vec<AxisConfig> {
-    axes.into_iter()
-        .map(|axis| AxisConfig {
-            name: axis.name,
-            negative_button: axis.negative_button,
-            positive_button: axis.positive_button,
-            alt_negative_button: axis.alt_negative_button,
-            alt_positive_button: axis.alt_positive_button,
-            gravity: axis.gravity,
-            dead: axis.dead,
-            sensitivity: axis.sensitivity,
-            snap: axis.snap,
-            invert: axis.invert,
-            axis_type: axis.axis_type,
-            axis: axis.axis,
-        })
-        .collect()
-}
-
-fn find_project_settings_dir(scene_path: &Path) -> Option<PathBuf> {
-    let parent = scene_path.parent()?;
-    for ancestor in parent.ancestors() {
-        let candidate = ancestor.join("ProjectSettings");
-        if candidate.is_dir() {
-            return Some(candidate);
-        }
-    }
-    None
 }
 
 pub(crate) fn build_script_instances(
@@ -512,13 +313,6 @@ pub(crate) fn teardown_handles(scripts: &[ScriptInstance]) -> (Vec<u64>, Vec<u64
         .map(|s| s.script_handle)
         .collect();
     (disable, destroy)
-}
-
-pub(crate) fn scene_name_from_path(path: &Path) -> String {
-    match path.file_stem().and_then(|stem| stem.to_str()) {
-        Some(stem) => stem.to_string(),
-        None => String::from("scene"),
-    }
 }
 
 pub(crate) fn world_to_local_translation(

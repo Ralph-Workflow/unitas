@@ -644,12 +644,12 @@ pub fn launch_bundle_windowed(
             message: error.to_string(),
         })?;
 
-    runtime.load_cooked_scene_bytes(&read_cooked_scene_bytes(startup_scene_path)?).map_err(
-        |error| PlayerStartupError::SceneLoadFailed {
+    runtime
+        .load_cooked_scene_bytes(&read_cooked_scene_bytes(startup_scene_path)?)
+        .map_err(|error| PlayerStartupError::SceneLoadFailed {
             scene_path: startup_scene_path.clone(),
             message: error.to_string(),
-        },
-    )?;
+        })?;
 
     let mut presenter = GpuFramePresenter::from_new_renderer().map_err(render_failure)?;
     presenter.bind_scene(&runtime);

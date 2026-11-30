@@ -639,6 +639,10 @@ pub fn assemble_scene_bundle_with_guids(
     assemble_stream(stream, Some(index), false)
 }
 
+pub(crate) fn guid_index_for(scene_path: &Path) -> Result<Option<GuidIndex>, MetaError> {
+    crate::prefab::guid_index(scene_path)
+}
+
 pub fn assemble_scene_with_index(
     stream: &Stream,
     index: &GuidIndex,
