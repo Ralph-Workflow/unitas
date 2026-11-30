@@ -229,6 +229,7 @@ namespace Unitas.PlayerHost.Tests
 
                 float startZ = ball.transform.position.z;
                 int pickupsBefore = CountPickups();
+                Check.That("ScoreManager spawned the twelve runtime pickups", pickupsBefore == 12);
                 host.InjectKey(KeyCode.W, true);
                 for (int frame = 0; frame < 20; frame++)
                 {

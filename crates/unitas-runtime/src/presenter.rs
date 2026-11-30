@@ -2370,10 +2370,33 @@ mod tests {
     ) -> Option<std::path::PathBuf> {
         use std::fs;
         let _ = fs::remove_dir_all(dir);
-        let scenes_dir = dir.join("Assets").join("Scenes");
+        let assets_dir = dir.join("Assets");
+        let scenes_dir = assets_dir.join("Scenes");
         let settings_dir = dir.join("ProjectSettings");
         fs::create_dir_all(&scenes_dir).ok()?;
         fs::create_dir_all(&settings_dir).ok()?;
+        // Cooked UI images bake from the project texture; write a 2x2 TGA the
+        // cook path can resolve by GUID so the canvas keeps the sprite.
+        let mut tga = vec![0u8; 18 + 2 * 2 * 3];
+        tga[2] = 2;
+        tga[12..14].copy_from_slice(&2u16.to_le_bytes());
+        tga[14..16].copy_from_slice(&2u16.to_le_bytes());
+        tga[16] = 24;
+        tga[17] = 0x20;
+        for chunk in tga[18..].chunks_exact_mut(3) {
+            chunk[0] = 64;
+            chunk[1] = 128;
+            chunk[2] = 255;
+        }
+        let texture_path = assets_dir.join("Badge.tga");
+        fs::write(&texture_path, tga).ok()?;
+        fs::write(
+            assets_dir.join("Badge.tga.meta"),
+            format!(
+                "fileFormatVersion: 2\nguid: {sprite_guid}\nTextureImporter:\n  sRGBTexture: 1\n"
+            ),
+        )
+        .ok()?;
         let mut sprite_rgba = unitas_render::Rgba8::new(2, 2);
         sprite_rgba.pixels.copy_from_slice(&[
             255, 128, 64, 255, 255, 128, 64, 255, 255, 128, 64, 255, 255, 128, 64, 255,

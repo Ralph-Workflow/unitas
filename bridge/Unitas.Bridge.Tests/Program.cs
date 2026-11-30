@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading;
 using Unitas.Bridge.Scripting;
 using UnityEngine;
 
@@ -42,125 +43,125 @@ namespace Unitas.Bridge.Tests
                 return Check.FailureCount > 0 ? 1 : 0;
             }
 
-            Action[] suite = new Action[]
+            (string Name, Action Run)[] suite = new (string Name, Action Run)[]
             {
-                () => TestVector3(),
-                () => TestGameObjectAndTransform(),
-                () => TestMonoBehaviourLifecycleOrder(),
-                () => TestPhysicsComponentDefaults(),
-                () => TestEndToEndRustLifecycleOrder(),
-                () => TestEndToEndRustCollisionOrder(),
-                () => TestEndToEndRustTriggerOrder(),
-                () => CollisionCounterpartTests.Run(),
-                () => SceneTransformSeedTests.Run(),
-                () => PrefabInstanceSceneTests.Run(),
-                () => TestSceneReloadDropsPreviousSceneScripts(),
-                () => TestLayerMaskConversions(),
-                () => TestEndToEndRustPhysicsQuery(),
-                () => TimeDiagnosticsTests.Run(),
-                () => QuerySurfaceTests.Run(),
-                () => RandomTests.Run(),
-                () => IntegrationTests.Run(),
-                () => CoroutineTests.Run(),
-                () => TimeSemanticsTests.Run(),
-                () => LifetimeTests.Run(),
-                () => CloneTests.Run(),
-                () => ActivationTests.Run(),
-                () => ExceptionContainmentTests.Run(),
-                () => InputTests.Run(),
-                () => SceneManagementTests.Run(),
-                () => SceneManagementIntegrationTests.Run(),
-                () => SceneManagementPersistenceTests.Run(),
-                () => SceneMergeTests.Run(),
-                () => ApplicationTests.Run(),
-                () => RuntimeInitializeTests.Run(),
-                () => AdversarialSourceAnalysisTests.Run(),
-                () => PlayerPrefsTests.Run(),
-                () => ObjectDiscoveryTests.Run(),
-                () => GameObjectDiscoveryTests.Run(),
-                () => LoggingTests.Run(),
-                () => RenderTests.Run(),
-                () => PlaytestTests.Run(),
-                () => SceneCameraTests.Run(),
-                () => SceneTrailRendererTests.Run(),
-                () => ParticleSystemTests.Run(),
-                () => UiClickPumpTests.Run(),
-                () => TestCharacterControllerDefaultsAndNullProvider(),
-                () => TestEndToEndCharacterControllerMoveAndSceneLoad(),
-                () => TestAudioDefaultsAndNullProvider(),
-                () => TestEndToEndAudioPlaybackAndSceneLoad(),
-                () => TestAnimatorDefaultsAndNullProvider(),
-                () => TestAnimatorControllerBinaryEncoding(),
-                () => TestEndToEndAnimatorControllerAndTransitions(),
-                () => CoreApiTests.Run(),
-                () => ValueTypeCompletionTests.Run(),
-                () => CompilationTests.RunPart1(),
-                () => CompilationTests.RunPart2(),
-                () => CompilationTests.RunPart3(),
-                () => CompilationTests.RunPart4(),
-                () => CompilationTests.RunPart5(),
-                () => CompilationTests.RunPart6(),
-                () => EventsTests.Run(),
-                () => UnityEventArityTests.Run(),
-                () => UnityWebRequestMethodTests.Run(),
-                () => ResourcesSceneTests.Run(),
-                () => SceneAcceptanceTests.Run(),
-                () => LifecycleAcceptanceTests.Run(),
-                () => CoroutineAcceptanceTests.Run(),
-                () => PlayerPrefsPersistenceTests.Run(),
-                () => JsonUtilityTests.Run(),
-                () => AudioMixerTests.Run(),
-                () => AudioSchedulingTests.Run(),
-                () => JsonUtilityRoundTripTests.Run(),
-                () => SerializerMatrixTests.Run(),
-                () => IdeGenerationTests.RunPart1(),
-                () => IdeGenerationTests.RunPart2(),
-                () => CodeLoopTests.RunPart1(),
-                () => CodeLoopTests.RunPart2(),
-                () => AgentWorkflowTests.Run(),
-                () => AgentCodeLoopTests.Run(),
-                () => UtfRunnerTests.TestStory15EditModeAndPlayModeTestsWithCategoryFilterAndNUnit3Xml(),
-                () => UtfRunnerTests.TestStory16UnexpectedErrorLogFailsAndLogAssertExpectPasses(),
-                () => UtfRunnerTests.TestStory17CancelledTestRunReportsOnlyCompletedTests(),
-                () => UtfRunnerTests.TestCliRunCommandExitCodes(),
-                () => UtfRunnerTests.TestUnityPlatformRetryPrebuildSetupPostBuildCleanupAndNamePatterns(),
-                () => UtfRunnerTests.TestPlayModeFreshSceneIsolationAndEditStateRestoration(),
-                () => UtfRunnerTests.TestBrokenTestAssemblyReportsCompileFailure(),
-                () => UtfHardeningTests.RunAll(),
-                () => DebuggingTests.Run(),
-                () => DapSteppingTests.Run(),
-                () => EditorMenuTests.Run(),
-                () => LifecycleMessageTests.Run(),
-                () => ExecutionOrderDispatchTests.Run(),
-                () => ScriptBatchDispatchTests.Run(),
-                () => TransformPositionSetterTests.Run(),
-                () => PlayerLoopTests.Run(),
-                () => AnimatorScriptingTests.Run(),
-                () => ExecutionOrderSettingsTests.Run(),
-                () => UnityStyleMessagingTests.Run(),
-                () => JobSystemTests.Run(),
-                () => FixedStepDeterminismTests.Run(),
-                () => SaveMigrationTests.Run(),
-                () => RuntimeObjectTests.Run(),
-                () => Physics2DTests.Run(),
-                () => Physics2DMessageTests.Run(),
-                () => SceneIsolationTests.Run(),
-                () => SceneReloadMaterializationTests.Run(),
-                () => UiPointerClickTests.Run(),
-                () => ScriptableObjectTests.Run(),
-                () => CinemachineTests.Run(),
-                () => DebugCompileTests.Run(),
-                () => RigidbodyDepthTests.Run(),
-                () => QueryBreadthTests.Run(),
-                () => Effector2DTests.Run(),
-                () => PhysicsSimulationTests.Run(),
-                () => PhysicsSettingsTests.Run(),
-                () => JointTests.Run(),
-                () => ScriptDomainReloadTests.Run(),
-                () => ProfilerTests.Run(),
-                () => TilemapTests.Run(),
-                () => SortingGroupTests.Run(),
-                () => PixelPerfectCameraTests.Run(),
+                ("TestVector3", () => TestVector3()),
+                ("TestGameObjectAndTransform", () => TestGameObjectAndTransform()),
+                ("TestMonoBehaviourLifecycleOrder", () => TestMonoBehaviourLifecycleOrder()),
+                ("TestPhysicsComponentDefaults", () => TestPhysicsComponentDefaults()),
+                ("TestEndToEndRustLifecycleOrder", () => TestEndToEndRustLifecycleOrder()),
+                ("TestEndToEndRustCollisionOrder", () => TestEndToEndRustCollisionOrder()),
+                ("TestEndToEndRustTriggerOrder", () => TestEndToEndRustTriggerOrder()),
+                ("CollisionCounterpartTests.Run", () => CollisionCounterpartTests.Run()),
+                ("SceneTransformSeedTests.Run", () => SceneTransformSeedTests.Run()),
+                ("PrefabInstanceSceneTests.Run", () => PrefabInstanceSceneTests.Run()),
+                ("TestSceneReloadDropsPreviousSceneScripts", () => TestSceneReloadDropsPreviousSceneScripts()),
+                ("TestLayerMaskConversions", () => TestLayerMaskConversions()),
+                ("TestEndToEndRustPhysicsQuery", () => TestEndToEndRustPhysicsQuery()),
+                ("TimeDiagnosticsTests.Run", () => TimeDiagnosticsTests.Run()),
+                ("QuerySurfaceTests.Run", () => QuerySurfaceTests.Run()),
+                ("RandomTests.Run", () => RandomTests.Run()),
+                ("IntegrationTests.Run", () => IntegrationTests.Run()),
+                ("CoroutineTests.Run", () => CoroutineTests.Run()),
+                ("TimeSemanticsTests.Run", () => TimeSemanticsTests.Run()),
+                ("LifetimeTests.Run", () => LifetimeTests.Run()),
+                ("CloneTests.Run", () => CloneTests.Run()),
+                ("ActivationTests.Run", () => ActivationTests.Run()),
+                ("ExceptionContainmentTests.Run", () => ExceptionContainmentTests.Run()),
+                ("InputTests.Run", () => InputTests.Run()),
+                ("SceneManagementTests.Run", () => SceneManagementTests.Run()),
+                ("SceneManagementIntegrationTests.Run", () => SceneManagementIntegrationTests.Run()),
+                ("SceneManagementPersistenceTests.Run", () => SceneManagementPersistenceTests.Run()),
+                ("SceneMergeTests.Run", () => SceneMergeTests.Run()),
+                ("ApplicationTests.Run", () => ApplicationTests.Run()),
+                ("RuntimeInitializeTests.Run", () => RuntimeInitializeTests.Run()),
+                ("AdversarialSourceAnalysisTests.Run", () => AdversarialSourceAnalysisTests.Run()),
+                ("PlayerPrefsTests.Run", () => PlayerPrefsTests.Run()),
+                ("ObjectDiscoveryTests.Run", () => ObjectDiscoveryTests.Run()),
+                ("GameObjectDiscoveryTests.Run", () => GameObjectDiscoveryTests.Run()),
+                ("LoggingTests.Run", () => LoggingTests.Run()),
+                ("RenderTests.Run", () => RenderTests.Run()),
+                ("PlaytestTests.Run", () => PlaytestTests.Run()),
+                ("SceneCameraTests.Run", () => SceneCameraTests.Run()),
+                ("SceneTrailRendererTests.Run", () => SceneTrailRendererTests.Run()),
+                ("ParticleSystemTests.Run", () => ParticleSystemTests.Run()),
+                ("UiClickPumpTests.Run", () => UiClickPumpTests.Run()),
+                ("TestCharacterControllerDefaultsAndNullProvider", () => TestCharacterControllerDefaultsAndNullProvider()),
+                ("TestEndToEndCharacterControllerMoveAndSceneLoad", () => TestEndToEndCharacterControllerMoveAndSceneLoad()),
+                ("TestAudioDefaultsAndNullProvider", () => TestAudioDefaultsAndNullProvider()),
+                ("TestEndToEndAudioPlaybackAndSceneLoad", () => TestEndToEndAudioPlaybackAndSceneLoad()),
+                ("TestAnimatorDefaultsAndNullProvider", () => TestAnimatorDefaultsAndNullProvider()),
+                ("TestAnimatorControllerBinaryEncoding", () => TestAnimatorControllerBinaryEncoding()),
+                ("TestEndToEndAnimatorControllerAndTransitions", () => TestEndToEndAnimatorControllerAndTransitions()),
+                ("CoreApiTests.Run", () => CoreApiTests.Run()),
+                ("ValueTypeCompletionTests.Run", () => ValueTypeCompletionTests.Run()),
+                ("CompilationTests.RunPart1", () => CompilationTests.RunPart1()),
+                ("CompilationTests.RunPart2", () => CompilationTests.RunPart2()),
+                ("CompilationTests.RunPart3", () => CompilationTests.RunPart3()),
+                ("CompilationTests.RunPart4", () => CompilationTests.RunPart4()),
+                ("CompilationTests.RunPart5", () => CompilationTests.RunPart5()),
+                ("CompilationTests.RunPart6", () => CompilationTests.RunPart6()),
+                ("EventsTests.Run", () => EventsTests.Run()),
+                ("UnityEventArityTests.Run", () => UnityEventArityTests.Run()),
+                ("UnityWebRequestMethodTests.Run", () => UnityWebRequestMethodTests.Run()),
+                ("ResourcesSceneTests.Run", () => ResourcesSceneTests.Run()),
+                ("SceneAcceptanceTests.Run", () => SceneAcceptanceTests.Run()),
+                ("LifecycleAcceptanceTests.Run", () => LifecycleAcceptanceTests.Run()),
+                ("CoroutineAcceptanceTests.Run", () => CoroutineAcceptanceTests.Run()),
+                ("PlayerPrefsPersistenceTests.Run", () => PlayerPrefsPersistenceTests.Run()),
+                ("JsonUtilityTests.Run", () => JsonUtilityTests.Run()),
+                ("AudioMixerTests.Run", () => AudioMixerTests.Run()),
+                ("AudioSchedulingTests.Run", () => AudioSchedulingTests.Run()),
+                ("JsonUtilityRoundTripTests.Run", () => JsonUtilityRoundTripTests.Run()),
+                ("SerializerMatrixTests.Run", () => SerializerMatrixTests.Run()),
+                ("IdeGenerationTests.RunPart1", () => IdeGenerationTests.RunPart1()),
+                ("IdeGenerationTests.RunPart2", () => IdeGenerationTests.RunPart2()),
+                ("CodeLoopTests.RunPart1", () => CodeLoopTests.RunPart1()),
+                ("CodeLoopTests.RunPart2", () => CodeLoopTests.RunPart2()),
+                ("AgentWorkflowTests.Run", () => AgentWorkflowTests.Run()),
+                ("AgentCodeLoopTests.Run", () => AgentCodeLoopTests.Run()),
+                ("UtfRunnerTests.TestStory15EditModeAndPlayModeTestsWithCategoryFilterAndNUnit3Xml", () => UtfRunnerTests.TestStory15EditModeAndPlayModeTestsWithCategoryFilterAndNUnit3Xml()),
+                ("UtfRunnerTests.TestStory16UnexpectedErrorLogFailsAndLogAssertExpectPasses", () => UtfRunnerTests.TestStory16UnexpectedErrorLogFailsAndLogAssertExpectPasses()),
+                ("UtfRunnerTests.TestStory17CancelledTestRunReportsOnlyCompletedTests", () => UtfRunnerTests.TestStory17CancelledTestRunReportsOnlyCompletedTests()),
+                ("UtfRunnerTests.TestCliRunCommandExitCodes", () => UtfRunnerTests.TestCliRunCommandExitCodes()),
+                ("UtfRunnerTests.TestUnityPlatformRetryPrebuildSetupPostBuildCleanupAndNamePatterns", () => UtfRunnerTests.TestUnityPlatformRetryPrebuildSetupPostBuildCleanupAndNamePatterns()),
+                ("UtfRunnerTests.TestPlayModeFreshSceneIsolationAndEditStateRestoration", () => UtfRunnerTests.TestPlayModeFreshSceneIsolationAndEditStateRestoration()),
+                ("UtfRunnerTests.TestBrokenTestAssemblyReportsCompileFailure", () => UtfRunnerTests.TestBrokenTestAssemblyReportsCompileFailure()),
+                ("UtfHardeningTests.RunAll", () => UtfHardeningTests.RunAll()),
+                ("DebuggingTests.Run", () => DebuggingTests.Run()),
+                ("DapSteppingTests.Run", () => DapSteppingTests.Run()),
+                ("EditorMenuTests.Run", () => EditorMenuTests.Run()),
+                ("LifecycleMessageTests.Run", () => LifecycleMessageTests.Run()),
+                ("ExecutionOrderDispatchTests.Run", () => ExecutionOrderDispatchTests.Run()),
+                ("ScriptBatchDispatchTests.Run", () => ScriptBatchDispatchTests.Run()),
+                ("TransformPositionSetterTests.Run", () => TransformPositionSetterTests.Run()),
+                ("PlayerLoopTests.Run", () => PlayerLoopTests.Run()),
+                ("AnimatorScriptingTests.Run", () => AnimatorScriptingTests.Run()),
+                ("ExecutionOrderSettingsTests.Run", () => ExecutionOrderSettingsTests.Run()),
+                ("UnityStyleMessagingTests.Run", () => UnityStyleMessagingTests.Run()),
+                ("JobSystemTests.Run", () => JobSystemTests.Run()),
+                ("FixedStepDeterminismTests.Run", () => FixedStepDeterminismTests.Run()),
+                ("SaveMigrationTests.Run", () => SaveMigrationTests.Run()),
+                ("RuntimeObjectTests.Run", () => RuntimeObjectTests.Run()),
+                ("Physics2DTests.Run", () => Physics2DTests.Run()),
+                ("Physics2DMessageTests.Run", () => Physics2DMessageTests.Run()),
+                ("SceneIsolationTests.Run", () => SceneIsolationTests.Run()),
+                ("SceneReloadMaterializationTests.Run", () => SceneReloadMaterializationTests.Run()),
+                ("UiPointerClickTests.Run", () => UiPointerClickTests.Run()),
+                ("ScriptableObjectTests.Run", () => ScriptableObjectTests.Run()),
+                ("CinemachineTests.Run", () => CinemachineTests.Run()),
+                ("DebugCompileTests.Run", () => DebugCompileTests.Run()),
+                ("RigidbodyDepthTests.Run", () => RigidbodyDepthTests.Run()),
+                ("QueryBreadthTests.Run", () => QueryBreadthTests.Run()),
+                ("Effector2DTests.Run", () => Effector2DTests.Run()),
+                ("PhysicsSimulationTests.Run", () => PhysicsSimulationTests.Run()),
+                ("PhysicsSettingsTests.Run", () => PhysicsSettingsTests.Run()),
+                ("JointTests.Run", () => JointTests.Run()),
+                ("ScriptDomainReloadTests.Run", () => ScriptDomainReloadTests.Run()),
+                ("ProfilerTests.Run", () => ProfilerTests.Run()),
+                ("TilemapTests.Run", () => TilemapTests.Run()),
+                ("SortingGroupTests.Run", () => SortingGroupTests.Run()),
+                ("PixelPerfectCameraTests.Run", () => PixelPerfectCameraTests.Run()),
             };
 
             int shard = 1;
@@ -192,7 +193,7 @@ namespace Unitas.Bridge.Tests
                     continue;
                 }
 
-                suite[i]();
+                RunNamedSuite(suite[i].Name, suite[i].Run);
             }
 
             if (Check.FailureCount > 0)
@@ -203,6 +204,48 @@ namespace Unitas.Bridge.Tests
 
             Console.WriteLine((object)"All checks passed.");
             return ExitHost(0);
+        }
+
+        private const int SuiteTimeoutSeconds = 90;
+
+        private static void RunNamedSuite(string name, Action suite)
+        {
+            Console.WriteLine("SUITE BEGIN: " + name);
+            using ManualResetEventSlim done = new ManualResetEventSlim(false);
+            Thread watchdog = new Thread(() =>
+            {
+                if (!done.Wait(TimeSpan.FromSeconds(SuiteTimeoutSeconds)))
+                {
+                    Console.WriteLine(
+                        "FAIL: suite timed out after "
+                        + SuiteTimeoutSeconds.ToString(CultureInfo.InvariantCulture)
+                        + "s: "
+                        + name);
+                    Environment.Exit(1);
+                }
+            });
+            watchdog.IsBackground = true;
+            watchdog.Start();
+            try
+            {
+                suite();
+            }
+            catch (Exception ex)
+            {
+                Check.That(
+                    "suite "
+                    + name
+                    + " unhandled exception: "
+                    + ex.Message,
+                    false);
+            }
+            finally
+            {
+                done.Set();
+                watchdog.Join();
+            }
+
+            Console.WriteLine("SUITE END: " + name);
         }
 
         private static int ExitHost(int code)

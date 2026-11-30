@@ -1059,6 +1059,20 @@ impl CookedScene {
             }
         }
         record_count("ui_elements", self.ui_elements.len())?;
+        for tilemap in &self.tilemaps {
+            for cell in &tilemap.cells {
+                if cell.tile_index >= 0 && (cell.tile_index as usize) >= tilemap.tiles.len() {
+                    return Err(CookedSceneError::Payload {
+                        section: "tilemaps",
+                        reason: format!(
+                            "cell names tile {} beyond {} tiles",
+                            cell.tile_index,
+                            tilemap.tiles.len()
+                        ),
+                    });
+                }
+            }
+        }
         record_count("tilemaps", self.tilemaps.len())?;
         for animator in &self.animators {
             if let CookedController::Baked { uanc, .. } = &animator.controller {
@@ -2202,17 +2216,16 @@ fn cook_tilemaps(
                     .collect(),
             });
         }
-        let tile_count = tiles.len();
+        let cells =
+            crate::database::tilemap::scene::cells_for_resolved_tiles(&map.cells, tiles.len());
         cooked.push(CookedTilemap {
             ordinal: map.ordinal,
             sorting_layer: map.sorting_layer,
             sorting_order: map.sorting_order,
             tile_anchor: map.tile_anchor,
             tiles,
-            cells: map
-                .cells
-                .iter()
-                .filter(|cell| cell.tile_index < 0 || (cell.tile_index as usize) < tile_count)
+            cells: cells
+                .into_iter()
                 .map(|cell| CookedTileCell {
                     position: cell.position,
                     tile_index: cell.tile_index,
@@ -2361,5 +2374,135 @@ fn collider_is_trigger(collider: &crate::scene::ColliderComponent) -> bool {
         crate::scene::ColliderComponent::Sphere(component) => component.is_trigger,
         crate::scene::ColliderComponent::Capsule(component) => component.is_trigger,
         crate::scene::ColliderComponent::Mesh(component) => component.is_trigger,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cooked_project::default_project;
+
+    fn empty_cooked_scene(name: &str) -> CookedScene {
+        CookedScene {
+            scene_name: name.to_string(),
+            digest: 0,
+            nodes: Vec::new(),
+            scripts: Vec::new(),
+            bodies: Vec::new(),
+            colliders_2d: Vec::new(),
+            effectors_2d: Vec::new(),
+            audio: Vec::new(),
+            cameras: Vec::new(),
+            mesh_renderers: Vec::new(),
+            lights: Vec::new(),
+            sprites: Vec::new(),
+            particles: Vec::new(),
+            trails: Vec::new(),
+            animators: Vec::new(),
+            nav_agents: Vec::new(),
+            nav_obstacles: Vec::new(),
+            nav_links: Vec::new(),
+            nav_surfaces: Vec::new(),
+            terrains: Vec::new(),
+            canvases: Vec::new(),
+            rect_transforms: Vec::new(),
+            ui_elements: Vec::new(),
+            layout_groups: Vec::new(),
+            content_size_fitters: Vec::new(),
+            tilemaps: Vec::new(),
+            project_settings: default_project(),
+        }
+    }
+
+    #[test]
+    fn validate_rejects_cell_naming_tile_beyond_baked_tiles() {
+        let mut scene = empty_cooked_scene("probe");
+        scene.nodes.push(CookedNode {
+            id: 1,
+            name: "Root".to_string(),
+            translation: [0.0; 3],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0; 3],
+            parent: None,
+        });
+        scene.tilemaps.push(CookedTilemap {
+            ordinal: 0,
+            sorting_layer: 0,
+            sorting_order: 0,
+            tile_anchor: [0.5, 0.5],
+            tiles: Vec::new(),
+            cells: vec![CookedTileCell {
+                position: [0, 0, 0],
+                tile_index: 0,
+            }],
+        });
+        let validated = scene.validate();
+        assert!(
+            validated.is_err(),
+            "a cell naming tile 0 with zero tiles must fail validation"
+        );
+        if let Err(error) = validated {
+            assert!(
+                error
+                    .to_string()
+                    .contains("cell names tile 0 beyond 0 tiles"),
+                "unexpected validation error: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn cooks_empty_tile_asset_array_without_invalid_cell_indices(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        const SCENE: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &600
+GameObject:
+  m_Name: InlineTilemapObj
+--- !u!4 &601
+Transform:
+  m_GameObject: {fileID: 600}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+--- !u!1839735485 &602
+Tilemap:
+  m_GameObject: {fileID: 600}
+  m_Tiles:
+  - m_X: 0
+    m_Y: 0
+    m_Z: 0
+    m_TileIndex: 0
+  m_TileAssetArray: []
+";
+        let root = std::env::temp_dir().join(format!(
+            "unitas_cooked_empty_tile_asset_array_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Assets"))?;
+        let scene_path = root.join("Assets/Inline.unity");
+        std::fs::write(&scene_path, SCENE)?;
+
+        let cooked = cook_scene_file(&scene_path, None)?;
+        assert_eq!(cooked.tilemaps.len(), 1);
+        let tilemap = &cooked.tilemaps[0];
+        assert!(tilemap.tiles.is_empty());
+        assert!(
+            tilemap
+                .cells
+                .iter()
+                .all(|cell| cell.tile_index < 0
+                    || (cell.tile_index as usize) < tilemap.tiles.len()),
+            "cook must not emit a cell index it did not bake: {:?}",
+            tilemap.cells
+        );
+        assert!(
+            tilemap.cells.is_empty(),
+            "empty m_TileAssetArray leaves no resolvable tile; out-of-range cell 0 is dropped"
+        );
+        cooked.encode()?;
+        let _ = std::fs::remove_dir_all(&root);
+        Ok(())
     }
 }

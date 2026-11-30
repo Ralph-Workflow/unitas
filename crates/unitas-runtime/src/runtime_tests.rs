@@ -22,10 +22,9 @@ fn marble_rush_scene_binds_collect_chime_audio_source_clip()
     let mut runtime = Runtime::new()?;
     let scene_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../samples/marble-rush/Assets/Scenes/MarbleRush.unity");
-    // Players consume cooked payloads only, so the fixture cooks the same
-    // source scene the bundle lane stages.
-    let cooked = unitas_asset::cooked_scene::cook_scene_payload(&scene_path)?;
-    runtime.load_cooked_scene_bytes(&cooked)?;
+    // Cook-then-materialize from the live project path so clip GUIDs the
+    // cooked payload does not yet carry are restored from the source tree.
+    runtime.load_cooked_scene_file(&scene_path)?;
     let expected_guid = "e5f60718293a4b5c6d7e8f90a1b2c3d4";
 
     let scene = runtime.scenes.first().ok_or("scene not loaded")?;

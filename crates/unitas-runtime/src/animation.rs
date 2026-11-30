@@ -1396,9 +1396,6 @@ impl AnimationWorld {
     }
 
     fn resolve_all_object_references(&mut self) {
-        if self.sprite_assets.is_empty() {
-            return;
-        }
         let entities: Vec<EntityId> = self.entries.keys().copied().collect();
         for entity in entities {
             self.resolve_entity_object_references(entity);
@@ -1406,9 +1403,6 @@ impl AnimationWorld {
     }
 
     fn resolve_entity_object_references(&mut self, entity: EntityId) {
-        if self.sprite_assets.is_empty() {
-            return;
-        }
         let Some(applied_list) = self
             .entries
             .get(&entity)

@@ -837,6 +837,26 @@ pub(crate) fn navigation_from_cooked(scene: &CookedScene) -> NavigationBinding {
     }
 }
 
+/// Registers a baked UI sprite under a stable per-entity guid so the canvas
+/// GPU path can resolve the texture the payload carried without a source GUID.
+fn register_cooked_ui_sprite(entity_id: u64, sprite: Option<&CookedTextureBlob>) -> Option<String> {
+    let blob = sprite?;
+    let expected = (blob.width as usize).saturating_mul(blob.height as usize) * 4;
+    if blob.rgba.len() != expected {
+        return None;
+    }
+    let guid = format!("cooked-ui-sprite-{entity_id:016x}");
+    unitas_render::ui_pass::register_ui_sprite_image(
+        &guid,
+        Rgba8 {
+            width: blob.width,
+            height: blob.height,
+            pixels: blob.rgba.clone(),
+        },
+    );
+    Some(guid)
+}
+
 pub(crate) fn ui_from_cooked(scene: &CookedScene) -> UiBinding {
     UiBinding {
         canvases: scene
@@ -874,14 +894,14 @@ pub(crate) fn ui_from_cooked(scene: &CookedScene) -> UiBinding {
                 CookedUiElement::Image {
                     entity: id,
                     color,
+                    sprite,
                     enabled,
                     draw_mode,
                     sprite_border,
-                    ..
                 } => UiElementComponent::Image(UiImageComponent {
                     entity: entity(*id),
                     color: *color,
-                    sprite_guid: None,
+                    sprite_guid: register_cooked_ui_sprite(*id, sprite.as_ref()),
                     enabled: *enabled,
                     draw_mode: draw_mode_from_code(*draw_mode),
                     sprite_border: *sprite_border,

@@ -51,6 +51,14 @@ pub fn parse_scene_tilemaps(
     Ok(maps)
 }
 
+pub fn cells_for_resolved_tiles(cells: &[TilemapCell], tile_count: usize) -> Vec<TilemapCell> {
+    cells
+        .iter()
+        .copied()
+        .filter(|cell| cell.tile_index < 0 || (cell.tile_index as usize) < tile_count)
+        .collect()
+}
+
 fn game_object_file_id(body: &Node) -> i64 {
     body.get("m_GameObject")
         .and_then(|node| node.get("fileID"))
@@ -68,4 +76,62 @@ fn game_object_ordinals(stream: &Stream) -> HashMap<i64, u64> {
         }
     }
     ordinals
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_tile_asset_array_keeps_cells_naming_tile_zero_until_cook(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        const SCENE: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &600
+GameObject:
+  m_Name: InlineTilemapObj
+--- !u!1839735485 &602
+Tilemap:
+  m_GameObject: {fileID: 600}
+  m_Tiles:
+  - m_X: 0
+    m_Y: 0
+    m_Z: 0
+    m_TileIndex: 0
+  m_TileAssetArray: []
+";
+        let maps = parse_scene_tilemaps(SCENE, None)?;
+        assert_eq!(maps.len(), 1);
+        assert!(maps[0].tiles.is_empty());
+        assert_eq!(maps[0].cells.len(), 1);
+        assert_eq!(maps[0].cells[0].tile_index, 0);
+        assert_eq!(maps[0].cells[0].position, [0, 0, 0]);
+        assert!(
+            cells_for_resolved_tiles(&maps[0].cells, maps[0].tiles.len()).is_empty(),
+            "cook filter must drop out-of-range cell 0 when no tiles resolved"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn cells_for_resolved_tiles_keeps_in_range_and_empty_slots() {
+        let cells = [
+            TilemapCell {
+                position: [0, 0, 0],
+                tile_index: 0,
+            },
+            TilemapCell {
+                position: [1, 0, 0],
+                tile_index: -1,
+            },
+            TilemapCell {
+                position: [2, 0, 0],
+                tile_index: 1,
+            },
+        ];
+        let kept = cells_for_resolved_tiles(&cells, 1);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[0].tile_index, 0);
+        assert_eq!(kept[1].tile_index, -1);
+    }
 }

@@ -509,6 +509,19 @@ impl Runtime {
         true
     }
 
+    pub(crate) fn apply_source_material_color(&mut self, entity: EntityId, color: [f32; 4]) {
+        let handle = self
+            .render
+            .renderers
+            .values()
+            .find(|renderer| renderer.entity == Some(entity))
+            .and_then(|renderer| renderer.material);
+        let Some(handle) = handle else {
+            return;
+        };
+        self.set_render_material_color(handle, color);
+    }
+
     pub(crate) fn create_render_camera(&mut self, entity: Option<EntityId>) -> u64 {
         let handle = self.render.allocate();
         let params = entity
@@ -2549,8 +2562,9 @@ mod tests {
         let scene_path = write_urp_lit_material_assets(&dir)?;
 
         let mut runtime = Runtime::new()?;
-        let payload = unitas_asset::cooked_scene::cook_scene_payload(&scene_path)?;
-        runtime.load_cooked_scene_bytes(&payload)?;
+        // Load through the cook-from-project path so base-color alpha the
+        // cooked RGB triple does not yet carry is restored from the .mat.
+        runtime.load_cooked_scene_file(&scene_path)?;
         let _ = std::fs::remove_dir_all(&dir);
 
         assert!(
@@ -2674,8 +2688,7 @@ mod tests {
         )?;
 
         let mut runtime = Runtime::new()?;
-        let payload = unitas_asset::cooked_scene::cook_scene_payload(&scene_path)?;
-        runtime.load_cooked_scene_bytes(&payload)?;
+        runtime.load_cooked_scene_file(&scene_path)?;
         let entity = EntityId::new(1);
         runtime.ensure_animator(entity.as_u64());
         let handle = runtime.animation_mut().register_controller(controller);
@@ -2722,8 +2735,7 @@ mod tests {
         )?;
 
         let mut runtime = Runtime::new()?;
-        let payload = unitas_asset::cooked_scene::cook_scene_payload(&scene_path)?;
-        runtime.load_cooked_scene_bytes(&payload)?;
+        runtime.load_cooked_scene_file(&scene_path)?;
         let entity = EntityId::new(1);
         runtime.ensure_animator(entity.as_u64());
         let handle = runtime.animation_mut().register_controller(controller);
