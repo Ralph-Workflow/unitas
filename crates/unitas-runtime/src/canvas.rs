@@ -9,8 +9,8 @@ use unitas_asset::scene::{
 };
 use unitas_core::EntityId;
 use unitas_render::glyphs::{
-    Rect, TextLayoutBox, TextStyle, layout_rich_text_in_box, layout_text_in_box, parse_rich_spans,
-    with_item_font_family,
+    FontLibrary, Rect, TextLayoutBox, TextStyle, layout_rich_text_in_box, layout_text_in_box,
+    parse_rich_spans, project_font_families, with_item_font_family,
 };
 use unitas_render::ui_pass::{
     FOCUS_INDICATOR_COLOR, HorizontalAlign, VerticalAlign, focus_border_rects, ui_sprite_size,
@@ -2699,6 +2699,7 @@ fn measure_text_preferred(
     let style = TextStyle::new(font_size, font_size, color);
     let measured = with_item_font_family(&mut fonts, family, |fonts| {
         if rich_text {
+            ensure_rich_weight_faces(fonts, family);
             let spans = parse_rich_spans(content);
             layout_rich_text_in_box(fonts, &spans, &layout_box, &style)
         } else {
@@ -2706,6 +2707,22 @@ fn measure_text_preferred(
         }
     });
     [measured.width, measured.height.max(font_size)]
+}
+
+fn ensure_rich_weight_faces(fonts: &mut FontLibrary, family: Option<&str>) {
+    let Some(name) = family.map(str::trim).filter(|n| !n.is_empty()) else {
+        return;
+    };
+    let bold = format!("{name} Bold");
+    if !project_font_families()
+        .iter()
+        .any(|registered| registered.as_str() == bold)
+    {
+        return;
+    }
+    let previous = fonts.family().map(str::to_string);
+    let _ = fonts.resolve_family(&bold);
+    fonts.set_family(previous.as_deref().or(Some(name)));
 }
 
 fn layout_group_preferred_size(

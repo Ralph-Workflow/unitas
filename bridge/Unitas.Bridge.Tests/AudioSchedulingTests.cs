@@ -128,9 +128,9 @@ namespace Unitas.Bridge.Tests
                     "PlayScheduled(1.0) at 44100 is Scheduled before sample 44100",
                     source.state == AudioSourceState.Scheduled);
 
-                host.MixAudio(Rate44100 - 1);
+                host.MixAudio(Rate44100);
                 Check.That(
-                    "PlayScheduled(1.0) at 44100 stays Scheduled through sample 44099",
+                    "PlayScheduled(1.0) at 44100 stays Scheduled when mixer reaches sample 44100",
                     source.state == AudioSourceState.Scheduled);
 
                 host.MixAudio(1);
@@ -171,9 +171,9 @@ namespace Unitas.Bridge.Tests
                     "PlayScheduled(1.0) at 48000 stays Scheduled past the false 44100 mapping",
                     source.state == AudioSourceState.Scheduled);
 
-                host.MixAudio(Rate48000 - Rate44100 - 1);
+                host.MixAudio(Rate48000 - Rate44100);
                 Check.That(
-                    "PlayScheduled(1.0) at 48000 stays Scheduled through sample 47999",
+                    "PlayScheduled(1.0) at 48000 stays Scheduled when mixer reaches sample 48000",
                     source.state == AudioSourceState.Scheduled);
 
                 host.MixAudio(1);

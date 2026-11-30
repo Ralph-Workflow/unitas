@@ -2583,8 +2583,9 @@ mod alloc_probe {
         }
     }
 
-    // SAFETY: CountingAlloc only forwards to the system allocator and records
-    // allocation counts when armed; it does not invent pointers or layouts.
+    // SAFETY: CountingAlloc only observes allocation traffic when armed and
+    // otherwise delegates every GlobalAlloc method to the System allocator,
+    // so the contract of GlobalAlloc stays identical to System's.
     unsafe impl GlobalAlloc for CountingAlloc {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             if Self::armed() {
