@@ -2558,8 +2558,9 @@ mod alloc_probe {
         }
     }
 
-    // SAFETY: CountingAlloc only forwards to the system allocator and never
-    // frees a pointer it did not allocate through that same System path.
+    // SAFETY: CountingAlloc only instruments System and forwards every call
+    // with the same pointer, layout, and size contracts the global allocator
+    // already requires of callers.
     unsafe impl GlobalAlloc for CountingAlloc {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             if Self::armed() {

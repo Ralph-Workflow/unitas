@@ -193,6 +193,44 @@ def test_hung_rust_test_binary_is_terminated_and_fails_the_gate(tmp_path: Path) 
     assert "testing-policy.md rule 8" in output
 
 
+def test_rust_test_child_env_strips_make_jobserver_keys() -> None:
+    source = {
+        "PATH": "/usr/bin",
+        "HOME": "/var/empty",
+        "MAKEFLAGS": "--jobserver-auth=3,4",
+        "CARGO_MAKEFLAGS": "-j --jobserver-auth=3,4",
+        "MAKELEVEL": "1",
+        "MFLAGS": "-j",
+    }
+    env = verify.rust_test_child_env(source)
+    for key in verify.RUST_TEST_JOBSERVER_ENV_KEYS:
+        assert key not in env
+    assert env["PATH"] == "/usr/bin"
+    assert env["HOME"] == "/var/empty"
+
+
+def test_cargo_test_binaries_compile_into_an_isolated_target_dir() -> None:
+    captured: dict[str, object] = {}
+
+    def fake_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        captured["command"] = list(command)
+        captured["env"] = kwargs.get("env")
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    with mock.patch.object(subprocess, "run", side_effect=fake_run):
+        code, binaries = verify.cargo_test_binaries()
+    assert code == 0
+    assert binaries == []
+    command = captured["command"]
+    assert isinstance(command, list)
+    assert "--target-dir" in command
+    assert command[command.index("--target-dir") + 1] == str(verify.RUST_TEST_TARGET_DIR)
+    env = captured["env"]
+    assert isinstance(env, dict)
+    for key in verify.RUST_TEST_JOBSERVER_ENV_KEYS:
+        assert key not in env
+
+
 def test_rust_test_suite_limit_matches_the_recorded_suite_budget() -> None:
     makefile = (verify.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
     assert verify.lane_enforced_limit(makefile, "test") == str(

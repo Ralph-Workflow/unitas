@@ -443,6 +443,8 @@ RUST_TEST_PACKAGE_CONCURRENCY = 8
 RUST_TEST_BINARY_TIMEOUT_SECONDS = 60
 RUST_TEST_SUITE_TIMEOUT_SECONDS = 61
 RUST_TEST_BINARY_TIMEOUT_EXIT_CODE = 124
+RUST_TEST_JOBSERVER_ENV_KEYS = ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "CARGO_MAKEFLAGS")
+RUST_TEST_TARGET_DIR = REPO_ROOT / "target" / "test-rs"
 RUST_TEST_HEAVIEST_PACKAGE_BINARIES = 5
 RUST_TEST_HEAVY_PACKAGES = ("unitas-build", "unitas-editor-abi", "unitas-runtime", "unitas-render")
 LANE_LIMIT_FACTS = (
@@ -2508,7 +2510,7 @@ GATES: dict[str, Callable[[], list[str]]] = {
 
 
 def cargo_test_binaries() -> tuple[int, list[tuple[str, str, str]]]:
-    CARGO_TEST_TARGET_DIR.mkdir(parents=True, exist_ok=True)
+    RUST_TEST_TARGET_DIR.mkdir(parents=True, exist_ok=True)
     command = [
         "cargo",
         "test",
@@ -2516,10 +2518,15 @@ def cargo_test_binaries() -> tuple[int, list[tuple[str, str, str]]]:
         "--no-run",
         "--message-format=json",
         "--target-dir",
-        str(CARGO_TEST_TARGET_DIR),
+        str(RUST_TEST_TARGET_DIR),
     ]
     completed = subprocess.run(
-        command, cwd=REPO_ROOT, check=False, stdout=subprocess.PIPE, text=True
+        command,
+        cwd=REPO_ROOT,
+        check=False,
+        stdout=subprocess.PIPE,
+        text=True,
+        env=rust_test_child_env(),
     )
     if completed.returncode != 0:
         return completed.returncode, []
@@ -2560,6 +2567,15 @@ def rust_test_suite_timeout() -> float:
     return RUST_TEST_SUITE_TIMEOUT_SECONDS * scale
 
 
+def rust_test_child_env(
+    source: dict[str, str] | None = None,
+) -> dict[str, str]:
+    env = dict(os.environ if source is None else source)
+    for key in RUST_TEST_JOBSERVER_ENV_KEYS:
+        env.pop(key, None)
+    return env
+
+
 def run_one_test_binary(
     item: tuple[str, str, str, threading.Semaphore],
     suite_deadline: float | None = None,
@@ -2580,6 +2596,8 @@ def run_one_test_binary(
         process = subprocess.Popen(
             [executable],
             cwd=package_dir,
+            env=rust_test_child_env(),
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             start_new_session=True,
@@ -2664,7 +2682,7 @@ def run_cargo_test_compile() -> int:
         return 1
     sys.stdout.write(
         f"rust test compile: {len(binaries)} binaries ready in {compiled:.2f}s "
-        f"(target-dir {CARGO_TEST_TARGET_DIR})\n"
+        f"(target-dir {RUST_TEST_TARGET_DIR})\n"
     )
     return 0
 
