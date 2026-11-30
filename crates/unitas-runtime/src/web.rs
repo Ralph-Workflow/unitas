@@ -290,39 +290,48 @@ pub extern "C" fn unitas_web_input_state() -> f32 {
 mod tests {
     use super::*;
 
-    const SCENE_YAML: &str = concat!(
-        "%YAML 1.1\n",
-        "%TAG !u! tag:unity3d.com,2011:\n",
-        "--- !u!1 &779000001\n",
-        "GameObject:\n",
-        "  m_ObjectHideFlags: 0\n",
-        "  m_CorrespondingSourceObject: {fileID: 0}\n",
-        "  m_PrefabInstance: {fileID: 0}\n",
-        "  m_PrefabAsset: {fileID: 0}\n",
-        "  serializedVersion: 6\n",
-        "  m_Component:\n",
-        "  - component: {fileID: 779000002}\n",
-        "  m_Layer: 0\n",
-        "  m_Name: WebObject\n",
-        "  m_TagString: Untagged\n",
-        "  m_Icon: {fileID: 0}\n",
-        "  m_NavMeshLayer: 0\n",
-        "  m_StaticEditorFlags: 0\n",
-        "  m_IsActive: 1\n",
-        "--- !u!4 &779000002\n",
-        "Transform:\n",
-        "  m_ObjectHideFlags: 0\n",
-        "  m_CorrespondingSourceObject: {fileID: 0}\n",
-        "  m_PrefabInstance: {fileID: 0}\n",
-        "  m_PrefabAsset: {fileID: 0}\n",
-        "  m_GameObject: {fileID: 779000001}\n",
-        "  serializedVersion: 2\n",
-        "  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}\n",
-        "  m_LocalPosition: {x: 0, y: 0, z: 0}\n",
-        "  m_LocalScale: {x: 1, y: 1, z: 1}\n",
-        "  m_Children: []\n",
-        "  m_Father: {fileID: 0}\n",
-    );
+    fn cooked_web_scene_bytes() -> Vec<u8> {
+        use unitas_asset::cooked_project::default_project;
+        use unitas_asset::cooked_scene::{CookedNode, CookedScene, scene_digest};
+        let mut scene = CookedScene {
+            scene_name: String::from("WebObject"),
+            digest: 0,
+            nodes: vec![CookedNode {
+                id: 1,
+                name: String::from("WebObject"),
+                translation: [0.0; 3],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [1.0; 3],
+                parent: None,
+            }],
+            scripts: Vec::new(),
+            bodies: Vec::new(),
+            colliders_2d: Vec::new(),
+            effectors_2d: Vec::new(),
+            audio: Vec::new(),
+            cameras: Vec::new(),
+            mesh_renderers: Vec::new(),
+            lights: Vec::new(),
+            sprites: Vec::new(),
+            particles: Vec::new(),
+            trails: Vec::new(),
+            animators: Vec::new(),
+            nav_agents: Vec::new(),
+            nav_obstacles: Vec::new(),
+            nav_links: Vec::new(),
+            nav_surfaces: Vec::new(),
+            terrains: Vec::new(),
+            canvases: Vec::new(),
+            rect_transforms: Vec::new(),
+            ui_elements: Vec::new(),
+            layout_groups: Vec::new(),
+            content_size_fitters: Vec::new(),
+            tilemaps: Vec::new(),
+            project_settings: default_project(),
+        };
+        scene.digest = scene_digest(&scene);
+        scene.encode().unwrap_or_default()
+    }
 
     fn reset() {
         SLOT.with(|cell| {
@@ -396,11 +405,28 @@ mod tests {
     fn scene_bytes_load_into_the_runtime_and_simulate() {
         reset();
         assert_eq!(boot(), WEB_BOOT_OK);
-        assert_eq!(stage_scene(SCENE_YAML.as_bytes()), WEB_BOOT_OK);
+        let cooked = cooked_web_scene_bytes();
+        assert!(
+            !cooked.is_empty(),
+            "cooked web fixture must encode to a non-empty UCSN payload"
+        );
+        assert_eq!(stage_scene(&cooked), WEB_BOOT_OK);
         assert_eq!(scene_ready(), 1);
         assert!(scene_object_count() > 0);
         assert_eq!(tick(0.016), WEB_BOOT_OK);
         assert_eq!(frame_count(), 1.0);
+    }
+
+    #[test]
+    fn raw_unity_yaml_scene_bytes_fail_to_load() {
+        reset();
+        assert_eq!(boot(), WEB_BOOT_OK);
+        assert_eq!(
+            stage_scene(b"%YAML 1.1\n--- !u!1 &1\nGameObject:\n  m_Name: Rejected\n"),
+            WEB_SCENE_LOAD_FAILED
+        );
+        assert_eq!(scene_ready(), 0);
+        assert_eq!(scene_object_count(), 0);
     }
 
     #[test]

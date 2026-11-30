@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use unitas_asset::collision::{CollisionMesh, cook_builtin_collision_mesh, cook_collision_mesh};
@@ -17,6 +17,7 @@ use unitas_physics::{
 use super::Runtime;
 use crate::error::RuntimeError;
 use crate::physics_settings::{collision_detection_of, interpolation_of, material_of};
+use crate::runtime_cooked::BakedColliderMesh;
 
 pub(super) struct BodySpec {
     desc: BodyDesc,
@@ -81,6 +82,7 @@ pub(super) fn shift_scene_bodies(
 pub(super) fn body_descs(
     graph: &SceneGraph,
     bindings: &[PhysicsBinding],
+    mut baked_colliders: BTreeMap<u64, Vec<BakedColliderMesh>>,
 ) -> (BodySpecs, ColliderDiagnostics) {
     let rigid_entities: std::collections::BTreeSet<EntityId> = bindings
         .iter()
@@ -90,7 +92,13 @@ pub(super) fn body_descs(
     let mut descs = Vec::new();
     let mut diagnostics = Vec::new();
     for binding in bindings {
-        let spec = match body_spec(graph, binding, &rigid_entities, &mut diagnostics) {
+        let spec = match body_spec(
+            graph,
+            binding,
+            &rigid_entities,
+            &mut diagnostics,
+            &mut baked_colliders,
+        ) {
             Some(spec) => spec,
             None => continue,
         };
@@ -486,6 +494,7 @@ fn collider_plans(
     binding: &PhysicsBinding,
     scale: [f32; 3],
     diagnostics: &mut Vec<(EntityId, String)>,
+    baked_colliders: &mut BTreeMap<u64, Vec<BakedColliderMesh>>,
 ) -> Vec<ColliderPlan> {
     let mut plans = Vec::new();
     for collider in &binding.colliders {
@@ -521,7 +530,14 @@ fn collider_plans(
                 material: component.material.as_ref().map(material_of),
             },
             ColliderComponent::Mesh(component) => {
-                match mesh_shape(graph, binding.entity, component, scale, diagnostics) {
+                match mesh_shape(
+                    graph,
+                    binding.entity,
+                    component,
+                    scale,
+                    diagnostics,
+                    baked_colliders,
+                ) {
                     Some(shape) => ColliderPlan {
                         shape,
                         center: component.center,
@@ -538,13 +554,15 @@ fn collider_plans(
 }
 
 /// Cook the geometry a mesh collider names: Unity's built-in primitive mesh
-/// by identity, otherwise the referenced asset file.
+/// by identity, the referenced asset file, or the triangle soup the cooked
+/// payload already baked.
 fn mesh_shape(
     graph: &SceneGraph,
     entity: EntityId,
     component: &MeshColliderComponent,
     scale: [f32; 3],
     diagnostics: &mut Vec<(EntityId, String)>,
+    baked_colliders: &mut BTreeMap<u64, Vec<BakedColliderMesh>>,
 ) -> Option<ColliderShape> {
     let cooked = match &component.mesh_path {
         Some(path) => match cook_file_mesh(path, component.mesh_file_id) {
@@ -562,28 +580,45 @@ fn mesh_shape(
             .zip(component.mesh_guid.as_deref())
             .and_then(|(file_id, guid)| cook_builtin_collision_mesh(file_id, guid)),
     };
-    let mesh = match cooked {
-        Some(mesh) => mesh,
-        None => {
-            diagnostics.push((entity, mesh_diagnostic_text(graph, entity, component, None)));
-            return None;
-        }
-    };
-    Some(ColliderShape::Mesh {
-        vertices: mesh
-            .vertices
-            .iter()
-            .map(|vertex| {
-                [
-                    f64::from(vertex[0]) * f64::from(scale[0]),
-                    f64::from(vertex[1]) * f64::from(scale[1]),
-                    f64::from(vertex[2]) * f64::from(scale[2]),
-                ]
-            })
-            .collect(),
-        indices: mesh.indices,
-        convex: component.convex,
-    })
+    if let Some(mesh) = cooked {
+        return Some(ColliderShape::Mesh {
+            vertices: mesh
+                .vertices
+                .iter()
+                .map(|vertex| {
+                    [
+                        f64::from(vertex[0]) * f64::from(scale[0]),
+                        f64::from(vertex[1]) * f64::from(scale[1]),
+                        f64::from(vertex[2]) * f64::from(scale[2]),
+                    ]
+                })
+                .collect(),
+            indices: mesh.indices,
+            convex: component.convex,
+        });
+    }
+    if let Some(meshes) = baked_colliders.get_mut(&entity.as_u64())
+        && !meshes.is_empty()
+    {
+        let baked = meshes.remove(0);
+        return Some(ColliderShape::Mesh {
+            vertices: baked
+                .vertices
+                .iter()
+                .map(|vertex| {
+                    [
+                        vertex[0] * f64::from(scale[0]),
+                        vertex[1] * f64::from(scale[1]),
+                        vertex[2] * f64::from(scale[2]),
+                    ]
+                })
+                .collect(),
+            indices: baked.indices,
+            convex: baked.convex,
+        });
+    }
+    diagnostics.push((entity, mesh_diagnostic_text(graph, entity, component, None)));
+    None
 }
 
 fn cook_file_mesh(path: &Path, file_id: Option<i64>) -> Result<CollisionMesh, String> {
@@ -722,12 +757,13 @@ fn body_spec(
     binding: &PhysicsBinding,
     rigid_entities: &std::collections::BTreeSet<EntityId>,
     diagnostics: &mut Vec<(EntityId, String)>,
+    baked_colliders: &mut BTreeMap<u64, Vec<BakedColliderMesh>>,
 ) -> Option<BodySpec> {
     let (translation, rotation, scale) = match graph.world_transform(binding.entity) {
         Some(world) => (world.translation, world.rotation, world.scale),
         None => ([0.0f32; 3], IDENTITY_ROTATION, [1.0f32; 3]),
     };
-    let plans = collider_plans(graph, binding, scale, diagnostics);
+    let plans = collider_plans(graph, binding, scale, diagnostics, baked_colliders);
     let first_center = plans.first()?.center;
     let role_params = resolve_body_role_params(graph, binding, rigid_entities);
     let rigidbody_trigger = role_params.2;

@@ -1059,20 +1059,6 @@ impl CookedScene {
             }
         }
         record_count("ui_elements", self.ui_elements.len())?;
-        for tilemap in &self.tilemaps {
-            for cell in &tilemap.cells {
-                if cell.tile_index >= 0 && (cell.tile_index as usize) >= tilemap.tiles.len() {
-                    return Err(CookedSceneError::Payload {
-                        section: "tilemaps",
-                        reason: format!(
-                            "cell names tile {} beyond {} tiles",
-                            cell.tile_index,
-                            tilemap.tiles.len()
-                        ),
-                    });
-                }
-            }
-        }
         record_count("tilemaps", self.tilemaps.len())?;
         for animator in &self.animators {
             if let CookedController::Baked { uanc, .. } = &animator.controller {
@@ -1170,14 +1156,19 @@ pub fn cook_scene_file(
     scene_path: &Path,
     index: Option<&GuidIndex>,
 ) -> Result<CookedScene, CookedSceneError> {
+    let assembled = match index {
+        Some(index) => crate::scene::assemble_scene_file_with_index(scene_path, index),
+        None => crate::scene::assemble_scene_file_bundle(scene_path),
+    }
+    .map_err(|error| CookedSceneError::Payload {
+        section: "scene",
+        reason: error.to_string(),
+    })?;
     let stream =
         crate::unity_yaml::parse_file(scene_path).map_err(|error| CookedSceneError::Payload {
             section: "scene",
             reason: error.to_string(),
         })?;
-    // When the caller passes no index, resolve through the same asset
-    // database the source assembly used, so cooking bakes exactly what a
-    // source load resolved: the owning project's nearest GUID index.
     let discovered = match index {
         Some(_) => None,
         None => crate::scene::guid_index_for(scene_path)
@@ -1190,12 +1181,6 @@ pub fn cook_scene_file(
             }),
     };
     let index = index.or(discovered.as_ref());
-    let assembled =
-        crate::scene::assemble_scene_with_index(&stream, index.unwrap_or(&GuidIndex::default()))
-            .map_err(|error| CookedSceneError::Payload {
-                section: "scene",
-                reason: error.to_string(),
-            })?;
     let terrains = crate::scene_terrain::collect_scene_terrains(&stream, index);
     let scene_name = scene_path
         .file_stem()

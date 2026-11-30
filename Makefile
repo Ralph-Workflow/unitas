@@ -149,7 +149,7 @@ dotnet-test: runtime-build
 
 dotnet-test-run:
 	@rc=0; staging=""; \
-	if [ ! -f "$(EDITOR_TEST_BUNDLE)/bundle.manifest" ] || [ -n "$$(find samples/marble-rush/Assets bridge/Unitas.PlayerHost/bin/Release/net8.0 -type f -newer "$(EDITOR_TEST_BUNDLE)/bundle.manifest" -print -quit 2>/dev/null)" ]; then \
+	if [ ! -f "$(EDITOR_TEST_BUNDLE)/bundle.manifest" ] || [ "$(CURDIR)/target/debug/unitas-player" -nt "$(EDITOR_TEST_BUNDLE)/bundle.manifest" ] || [ -n "$$(find samples/marble-rush/Assets bridge/Unitas.PlayerHost/bin/Release/net8.0 -type f -newer "$(EDITOR_TEST_BUNDLE)/bundle.manifest" -print -quit 2>/dev/null)" ]; then \
 		rm -rf "$(EDITOR_TEST_BUNDLE)"; \
 		"$(CURDIR)/target/debug/unitas-player" --project "$(EDITOR_TEST_PROJECT)" --stage "$(EDITOR_TEST_BUNDLE)" > /dev/null 2>&1 & staging=$$!; \
 	fi; \

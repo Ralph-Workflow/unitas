@@ -23,17 +23,17 @@ use unitas_asset::scene::scene_physics::{
 };
 use unitas_asset::scene::{
     AnimatorBinding, AudioBinding, AudioFilterKind, AudioSourceComponent, BakedMaterialTextures,
-    BakedMeshGeometry, BounceCombine, BoxColliderComponent, CanvasComponent, CanvasMatchMode,
-    CanvasRenderMode, CanvasScaleMode, CanvasScalerComponent, CapsuleColliderComponent,
-    CharacterControllerComponent, CollectObjects, ColliderComponent, ContentSizeFitMode,
-    FrictionCombine, LayoutGroupAxis, LightComponent, MaterialValues, MeshColliderComponent,
-    MeshRendererComponent, NavMeshAgentComponent, NavMeshObstacleComponent, NavMeshObstacleShape,
-    NavMeshSurfaceComponent, NavigationBinding, OffMeshLinkComponent, ParticleBinding,
-    PhysicsBinding, RectTransformComponent, RenderBinding, RigidbodyCollisionDetection,
-    RigidbodyComponent, RigidbodyInterpolation, SceneNavMeshTriangle, ScriptBinding,
-    SphereColliderComponent, SpriteDrawMode, SpriteRendererComponent, TrailBinding, UiBinding,
-    UiButtonComponent, UiContentSizeFitterComponent, UiElementComponent, UiImageComponent,
-    UiLayoutGroupComponent, UiPadding, UiTextComponent,
+    BounceCombine, BoxColliderComponent, CanvasComponent, CanvasMatchMode, CanvasRenderMode,
+    CanvasScaleMode, CanvasScalerComponent, CapsuleColliderComponent, CharacterControllerComponent,
+    CollectObjects, ColliderComponent, ContentSizeFitMode, FrictionCombine, LayoutGroupAxis,
+    LightComponent, MaterialValues, MeshColliderComponent, MeshRendererComponent,
+    NavMeshAgentComponent, NavMeshObstacleComponent, NavMeshObstacleShape, NavMeshSurfaceComponent,
+    NavigationBinding, OffMeshLinkComponent, ParticleBinding, PhysicsBinding,
+    RectTransformComponent, RenderBinding, RigidbodyCollisionDetection, RigidbodyComponent,
+    RigidbodyInterpolation, SceneNavMeshTriangle, ScriptBinding, SphereColliderComponent,
+    SpriteDrawMode, SpriteRendererComponent, TrailBinding, UiBinding, UiButtonComponent,
+    UiContentSizeFitterComponent, UiElementComponent, UiImageComponent, UiLayoutGroupComponent,
+    UiPadding, UiTextComponent,
 };
 use unitas_asset::scene_terrain::TerrainBinding;
 use unitas_asset::terrain_import::ImportedTerrainData;
@@ -47,6 +47,44 @@ use crate::error::RuntimeError;
 pub struct BakedSprite {
     pub texture: Arc<Image>,
     pub border: [f32; 4],
+}
+
+/// Render-mesh geometry the payload baked for one MeshRenderer entity.
+pub struct BakedRenderMesh {
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub uvs: Vec<[f32; 2]>,
+    pub indices: Vec<u32>,
+}
+
+/// Material texture images the payload baked for one MeshRenderer entity.
+pub struct BakedRenderMaterial {
+    pub albedo: Option<Image>,
+    pub normal: Option<Image>,
+    pub emission: Option<Image>,
+}
+
+/// Collider-mesh geometry the payload baked for one physics body entity.
+pub struct BakedColliderMesh {
+    pub vertices: Vec<[f64; 3]>,
+    pub indices: Vec<u32>,
+    pub convex: bool,
+}
+
+/// Entity-keyed baked render inputs a cooked scene contributes at materialize.
+pub struct BakedRenderInputs {
+    pub sprites: BTreeMap<u64, BakedSprite>,
+    pub meshes: BTreeMap<u64, BakedRenderMesh>,
+    pub materials: BTreeMap<u64, BakedRenderMaterial>,
+}
+
+/// Collect the baked sprite, mesh, and material side maps from a cooked scene.
+pub fn baked_render_inputs_from_cooked(scene: &CookedScene) -> BakedRenderInputs {
+    BakedRenderInputs {
+        sprites: baked_sprites_from_cooked(scene),
+        meshes: baked_render_meshes_from_cooked(scene),
+        materials: baked_render_materials_from_cooked(scene),
+    }
 }
 
 fn entity(id: u64) -> EntityId {
@@ -94,6 +132,91 @@ pub fn baked_sprites_from_cooked(scene: &CookedScene) -> BTreeMap<u64, BakedSpri
         );
     }
     sprites
+}
+
+/// The render-mesh geometry the payload baked, keyed by MeshRenderer entity,
+/// so the runtime registers it instead of resolving a source mesh path.
+pub fn baked_render_meshes_from_cooked(scene: &CookedScene) -> BTreeMap<u64, BakedRenderMesh> {
+    let mut meshes = BTreeMap::new();
+    for renderer in &scene.mesh_renderers {
+        let CookedRenderMesh::Baked {
+            positions,
+            normals,
+            uvs,
+            indices,
+        } = &renderer.mesh
+        else {
+            continue;
+        };
+        meshes.insert(
+            renderer.entity,
+            BakedRenderMesh {
+                positions: positions.clone(),
+                normals: normals.clone(),
+                uvs: uvs.clone(),
+                indices: indices.clone(),
+            },
+        );
+    }
+    meshes
+}
+
+/// The material texture images the payload baked, keyed by MeshRenderer
+/// entity, so the runtime binds them instead of resolving texture paths.
+pub fn baked_render_materials_from_cooked(
+    scene: &CookedScene,
+) -> BTreeMap<u64, BakedRenderMaterial> {
+    let mut materials = BTreeMap::new();
+    for renderer in &scene.mesh_renderers {
+        let albedo = renderer.material.albedo.as_ref().and_then(image_from_blob);
+        let normal = renderer.material.normal.as_ref().and_then(image_from_blob);
+        let emission = renderer
+            .material
+            .emission
+            .as_ref()
+            .and_then(image_from_blob);
+        if albedo.is_none() && normal.is_none() && emission.is_none() {
+            continue;
+        }
+        materials.insert(
+            renderer.entity,
+            BakedRenderMaterial {
+                albedo,
+                normal,
+                emission,
+            },
+        );
+    }
+    materials
+}
+
+/// The collider-mesh geometry the payload baked, keyed by physics-body
+/// entity. Multiple MeshColliders on one body keep insertion order.
+pub fn baked_collider_meshes_from_cooked(
+    scene: &CookedScene,
+) -> BTreeMap<u64, Vec<BakedColliderMesh>> {
+    let mut meshes: BTreeMap<u64, Vec<BakedColliderMesh>> = BTreeMap::new();
+    for body in &scene.bodies {
+        for collider in &body.colliders {
+            let CookedColliderKind::Mesh {
+                convex,
+                source: CookedMeshSource::Baked { vertices, indices },
+                ..
+            } = &collider.kind
+            else {
+                continue;
+            };
+            meshes
+                .entry(body.entity)
+                .or_default()
+                .push(BakedColliderMesh {
+                    vertices: vertices.clone(),
+                    indices: indices.clone(),
+                    convex: *convex,
+                });
+        }
+    }
+    meshes
 }
 
 /// The pixels of a baked texture, when the blob carries a complete image.
@@ -526,38 +649,21 @@ pub(crate) fn render_from_cooked(scene: &CookedScene) -> RenderBinding {
 }
 
 fn renderer_component(renderer: &CookedMeshRenderer) -> MeshRendererComponent {
-    let (mesh_file_id, mesh_guid, mesh_diagnostic, baked_mesh) = match &renderer.mesh {
+    let (mesh_file_id, mesh_guid, mesh_diagnostic) = match &renderer.mesh {
         CookedRenderMesh::Builtin { primitive } => match builtin_primitive_from_code(*primitive) {
             Some(identity) => (
                 Some(unitas_asset::primitive::builtin_file_id(identity)),
                 Some(unitas_asset::primitive::builtin_guid(identity).to_string()),
-                None,
                 None,
             ),
             None => (
                 None,
                 None,
                 Some(String::from("cooked primitive id is unknown")),
-                None,
             ),
         },
-        CookedRenderMesh::Baked {
-            positions,
-            normals,
-            uvs,
-            indices,
-        } => (
-            None,
-            None,
-            None,
-            Some(BakedMeshGeometry {
-                positions: positions.clone(),
-                normals: normals.clone(),
-                uvs: uvs.clone(),
-                indices: indices.clone(),
-            }),
-        ),
-        CookedRenderMesh::Failed { diagnostic } => (None, None, Some(diagnostic.clone()), None),
+        CookedRenderMesh::Baked { .. } => (None, None, None),
+        CookedRenderMesh::Failed { diagnostic } => (None, None, Some(diagnostic.clone())),
     };
     MeshRendererComponent {
         entity: entity(renderer.entity),
@@ -576,7 +682,7 @@ fn renderer_component(renderer: &CookedMeshRenderer) -> MeshRendererComponent {
         smoothness: renderer.material.smoothness,
         emission_color: renderer.material.emission_color,
         enabled: renderer.enabled,
-        baked_mesh,
+        baked_mesh: None,
         baked_material: Some(BakedMaterialTextures {
             albedo: renderer.material.albedo.clone(),
             normal: renderer.material.normal.clone(),
@@ -956,13 +1062,7 @@ fn collider_component(collider: &CookedCollider) -> ColliderComponent {
                 CookedMeshSource::Builtin { file_id, guid } => {
                     (Some(*file_id), Some(guid.clone()), None)
                 }
-                CookedMeshSource::Baked { .. } => (
-                    None,
-                    None,
-                    Some(String::from(
-                        "cooked mesh collider geometry has no runtime mesh input",
-                    )),
-                ),
+                CookedMeshSource::Baked { .. } => (None, None, None),
                 CookedMeshSource::Failed { diagnostic } => (None, None, Some(diagnostic.clone())),
             };
             ColliderComponent::Mesh(MeshColliderComponent {
@@ -977,5 +1077,128 @@ fn collider_component(collider: &CookedCollider) -> ColliderComponent {
                 mesh_diagnostic,
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod baked_side_map_tests {
+    use super::*;
+    use unitas_asset::cooked_project::default_project;
+    use unitas_asset::cooked_scene::{
+        CookedCollider, CookedColliderKind, CookedMaterial, CookedMeshRenderer, CookedMeshSource,
+        CookedNode, CookedPhysicsBody, CookedRenderMesh, CookedTextureBlob,
+    };
+
+    fn scene_with(
+        mesh_renderers: Vec<CookedMeshRenderer>,
+        bodies: Vec<CookedPhysicsBody>,
+    ) -> CookedScene {
+        CookedScene {
+            scene_name: String::from("probe"),
+            digest: 0,
+            nodes: vec![CookedNode {
+                id: 1,
+                name: String::from("Root"),
+                translation: [0.0; 3],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [1.0; 3],
+                parent: None,
+            }],
+            scripts: Vec::new(),
+            bodies,
+            colliders_2d: Vec::new(),
+            effectors_2d: Vec::new(),
+            audio: Vec::new(),
+            cameras: Vec::new(),
+            mesh_renderers,
+            lights: Vec::new(),
+            sprites: Vec::new(),
+            particles: Vec::new(),
+            trails: Vec::new(),
+            animators: Vec::new(),
+            nav_agents: Vec::new(),
+            nav_obstacles: Vec::new(),
+            nav_links: Vec::new(),
+            nav_surfaces: Vec::new(),
+            terrains: Vec::new(),
+            canvases: Vec::new(),
+            rect_transforms: Vec::new(),
+            ui_elements: Vec::new(),
+            layout_groups: Vec::new(),
+            content_size_fitters: Vec::new(),
+            tilemaps: Vec::new(),
+            project_settings: default_project(),
+        }
+    }
+
+    #[test]
+    fn baked_render_and_material_extractors_key_by_entity() {
+        let scene = scene_with(
+            vec![CookedMeshRenderer {
+                entity: 7,
+                mesh: CookedRenderMesh::Baked {
+                    positions: vec![[0.0, 0.0, 0.0]],
+                    normals: vec![[0.0, 1.0, 0.0]],
+                    uvs: vec![[0.0, 0.0]],
+                    indices: vec![0],
+                },
+                material: CookedMaterial {
+                    color: [1.0, 0.0, 0.0],
+                    metallic: None,
+                    smoothness: None,
+                    emission_color: None,
+                    albedo: Some(CookedTextureBlob {
+                        width: 1,
+                        height: 1,
+                        srgb: true,
+                        normal_map: false,
+                        rgba: vec![10, 20, 30, 255],
+                    }),
+                    normal: None,
+                    emission: None,
+                    diagnostic: None,
+                },
+                enabled: true,
+            }],
+            Vec::new(),
+        );
+        let meshes = baked_render_meshes_from_cooked(&scene);
+        let materials = baked_render_materials_from_cooked(&scene);
+        assert!(meshes.contains_key(&7));
+        assert_eq!(meshes[&7].positions.len(), 1);
+        assert!(materials[&7].albedo.is_some());
+    }
+
+    #[test]
+    fn baked_collider_extractor_keeps_convex_and_geometry() {
+        let scene = scene_with(
+            Vec::new(),
+            vec![CookedPhysicsBody {
+                entity: 3,
+                layer: 0,
+                rigidbody: None,
+                colliders: vec![CookedCollider {
+                    kind: CookedColliderKind::Mesh {
+                        convex: true,
+                        center: [0.0; 3],
+                        source: CookedMeshSource::Baked {
+                            vertices: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                            indices: vec![0, 1, 2],
+                        },
+                    },
+                    is_trigger: false,
+                    material: None,
+                    material_diagnostic: None,
+                    geometry_diagnostic: None,
+                }],
+                character_controller: None,
+                wheels: Vec::new(),
+                articulation: None,
+            }],
+        );
+        let meshes = baked_collider_meshes_from_cooked(&scene);
+        assert_eq!(meshes[&3].len(), 1);
+        assert!(meshes[&3][0].convex);
+        assert_eq!(meshes[&3][0].indices, vec![0, 1, 2]);
     }
 }

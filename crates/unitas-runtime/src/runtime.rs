@@ -41,7 +41,7 @@ use unitas_physics::{
 use unitas_render::Renderer;
 
 use crate::presenter::{EffectiveRenderPipeline, effective_render_pipeline};
-use crate::runtime_cooked::BakedSprite;
+use crate::runtime_cooked::BakedRenderInputs;
 
 use self::runtime_physics::{
     BodySpec, body_descs, collect_character_controllers, collect_material_diagnostics,
@@ -211,7 +211,8 @@ impl CookedSceneRecords {
         let script_bindings = crate::runtime_cooked::scripts_from_cooked(&cooked.scripts);
         let scripts = build_script_instances(&script_bindings)?;
         let physics = crate::runtime_cooked::physics_from_cooked(&cooked.bodies);
-        let (bodies, collider_diagnostics) = body_descs(&graph, &physics);
+        let baked_colliders = crate::runtime_cooked::baked_collider_meshes_from_cooked(cooked);
+        let (bodies, collider_diagnostics) = body_descs(&graph, &physics, baked_colliders);
         validate_bodies(&bodies)?;
         Ok(Self {
             graph,
@@ -771,14 +772,14 @@ impl Runtime {
         let character_controllers =
             self.register_scene_character_controllers(&physics, entity_base);
         let render = crate::runtime_cooked::render_from_cooked(cooked);
-        let sprites = crate::runtime_cooked::baked_sprites_from_cooked(cooked);
+        let baked_render = crate::runtime_cooked::baked_render_inputs_from_cooked(cooked);
         let mut diagnostics = self.collect_initial_scene_diagnostics(
             &physics,
             collider_diagnostics,
             &render,
             entity_base,
             &graph,
-            &sprites,
+            &baked_render,
         );
         let audio_sources = self.register_scene_audio_sources(
             crate::runtime_cooked::audio_from_cooked(&cooked.audio),
@@ -911,7 +912,7 @@ impl Runtime {
         render: &RenderBinding,
         entity_base: u64,
         graph: &SceneGraph,
-        baked_sprites: &BTreeMap<u64, BakedSprite>,
+        baked_render: &BakedRenderInputs,
     ) -> Vec<(EntityId, String)> {
         let mut diagnostics = collect_material_diagnostics(physics, entity_base);
         diagnostics.extend(
@@ -924,7 +925,7 @@ impl Runtime {
             entity_base,
             graph,
             None,
-            Some(baked_sprites),
+            Some(baked_render),
         ));
         diagnostics
     }
@@ -1216,9 +1217,11 @@ impl Runtime {
     fn apply_project_settings(&mut self, settings: &DiscoveredProject) {
         self.physics.world_3d_mut().set_gravity(settings.gravity);
         self.fixed_timestep = settings.fixed_timestep;
-        // A project that declares no input axes keeps the runtime's built-in
-        // Unity axes; only a project with its own InputManager replaces them.
-        if !settings.axes.is_empty() {
+        // A cook without InputManager leaves axes empty; that means Unity built-in
+        // defaults; only a project with its own InputManager replaces them.
+        if settings.axes.is_empty() {
+            self.input = InputState::with_default_axes();
+        } else {
             self.input.set_axes(settings.axes.clone());
         }
         self.input.reset();

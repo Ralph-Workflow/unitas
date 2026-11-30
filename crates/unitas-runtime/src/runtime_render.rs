@@ -27,7 +27,7 @@ use super::{LoadedScene, Runtime};
 use crate::animation::is_sprite_renderer_sprite_binding;
 use crate::error::RenderError;
 use crate::presenter::{GpuCameraBinding, PresentationStats, scene_gpu_meshes};
-use crate::runtime_cooked::BakedSprite;
+use crate::runtime_cooked::{BakedRenderInputs, BakedRenderMaterial, BakedRenderMesh, BakedSprite};
 
 pub const DEFAULT_MATERIAL_COLOR: [f32; 4] = [0.5, 0.5, 0.5, 1.0];
 const SPRITE_PIXELS_PER_UNIT: f32 = 100.0;
@@ -768,16 +768,22 @@ impl Runtime {
         entity_base: u64,
         graph: &SceneGraph,
         scene_path: Option<&Path>,
-        baked_sprites: Option<&BTreeMap<u64, BakedSprite>>,
+        baked: Option<&BakedRenderInputs>,
     ) -> Vec<(EntityId, String)> {
         let mut diagnostics = Vec::new();
         self.populate_scene_cameras(&binding.cameras, entity_base);
-        self.populate_scene_renderers(&binding.renderers, entity_base, &mut diagnostics);
+        self.populate_scene_renderers(
+            &binding.renderers,
+            entity_base,
+            &mut diagnostics,
+            baked.map(|inputs| &inputs.meshes),
+            baked.map(|inputs| &inputs.materials),
+        );
         self.populate_scene_sprites(
             &binding.sprites,
             entity_base,
             &mut diagnostics,
-            baked_sprites,
+            baked.map(|inputs| &inputs.sprites),
         );
         self.populate_scene_lights(&binding.lights, entity_base, graph, &mut diagnostics);
         if let Some(scene_path) = scene_path {
@@ -808,12 +814,19 @@ impl Runtime {
         renderers: &[MeshRendererComponent],
         entity_base: u64,
         diagnostics: &mut Vec<(EntityId, String)>,
+        baked_meshes: Option<&BTreeMap<u64, BakedRenderMesh>>,
+        baked_materials: Option<&BTreeMap<u64, BakedRenderMaterial>>,
     ) {
         for renderer in renderers {
             let entity = EntityId::new(entity_base + renderer.entity.as_u64());
+            let baked_material = baked_materials.and_then(|map| map.get(&renderer.entity.as_u64()));
             let material = self.create_render_material();
-            self.set_render_material(material, render_material_for(renderer));
-            let mesh = self.import_scene_mesh(renderer);
+            self.set_render_material(
+                material,
+                render_material_with_baked(renderer, baked_material),
+            );
+            let baked_mesh = baked_meshes.and_then(|map| map.get(&renderer.entity.as_u64()));
+            let mesh = self.import_scene_mesh(renderer, baked_mesh);
             let handle = self.create_render_renderer(Some(entity), mesh, Some(material));
             self.set_render_renderer_enabled(handle, renderer.enabled);
             if mesh.is_none() {
@@ -833,6 +846,7 @@ impl Runtime {
             if let Some(diagnostic) = &renderer.material_diagnostic {
                 diagnostics.push((entity, diagnostic.clone()));
             } else if renderer.material_path.is_none()
+                && baked_material.is_none()
                 && let Some(guid) = &renderer.material_guid
                 && !is_builtin_material_reference(guid, None)
             {
@@ -958,9 +972,12 @@ impl Runtime {
         }
     }
 
-    fn import_scene_mesh(&mut self, renderer: &MeshRendererComponent) -> Option<u64> {
-        let mesh_data = if let (Some(file_id), Some(guid)) =
-            (renderer.mesh_file_id, renderer.mesh_guid.as_deref())
+    fn import_scene_mesh(
+        &mut self,
+        renderer: &MeshRendererComponent,
+        baked: Option<&BakedRenderMesh>,
+    ) -> Option<u64> {
+        if let (Some(file_id), Some(guid)) = (renderer.mesh_file_id, renderer.mesh_guid.as_deref())
             && let Some(primitive) =
                 unitas_asset::primitive::builtin_primitive_by_identity(file_id, guid)
         {
@@ -970,40 +987,44 @@ impl Runtime {
                     *position = [position[0] * 0.5, position[1] * 0.5, position[2] * 0.5];
                 }
             }
-            Some(data)
-        } else if let Some(path) = &renderer.mesh_path {
-            unitas_asset::model::load_or_cook_mesh(path)
-                .map(unitas_asset::model::CookedMesh::into_mesh)
-        } else {
-            None
+            return Some(self.register_mesh_data(
+                &data.positions,
+                &data.normals,
+                &data.indices,
+                &data.uvs,
+            ));
         }
-        .or(renderer.baked_mesh.as_ref().map(|baked| {
-            unitas_asset::primitive::MeshData {
-                name: String::new(),
-                positions: baked.positions.clone(),
-                normals: baked.normals.clone(),
-                uvs: baked.uvs.clone(),
-                tangents: Vec::new(),
-                indices: baked.indices.clone(),
-                sub_meshes: Vec::new(),
-            }
-        }))?;
-        let positions = mesh_data
-            .positions
+        if let Some(path) = &renderer.mesh_path
+            && let Some(data) = unitas_asset::model::load_or_cook_mesh(path)
+                .map(unitas_asset::model::CookedMesh::into_mesh)
+        {
+            return Some(self.register_mesh_data(
+                &data.positions,
+                &data.normals,
+                &data.indices,
+                &data.uvs,
+            ));
+        }
+        let baked = baked?;
+        Some(self.register_mesh_data(&baked.positions, &baked.normals, &baked.indices, &baked.uvs))
+    }
+
+    fn register_mesh_data(
+        &mut self,
+        positions: &[[f32; 3]],
+        normals: &[[f32; 3]],
+        indices: &[u32],
+        uvs: &[[f32; 2]],
+    ) -> u64 {
+        let positions = positions
             .iter()
             .map(|p| Vec3::new(p[0], p[1], p[2]))
             .collect();
-        let normals = mesh_data
-            .normals
+        let normals = normals
             .iter()
             .map(|n| Vec3::new(n[0], n[1], n[2]))
             .collect();
-        Some(self.create_render_mesh_with_uvs(
-            positions,
-            normals,
-            mesh_data.indices.clone(),
-            mesh_data.uvs.clone(),
-        ))
+        self.create_render_mesh_with_uvs(positions, normals, indices.to_vec(), uvs.to_vec())
     }
 
     pub(super) fn remove_scene_render_handles(&mut self, scene: &LoadedScene) {
@@ -2137,6 +2158,26 @@ fn render_material_for(renderer: &MeshRendererComponent) -> RenderMaterial {
         smoothness: renderer.smoothness.unwrap_or(0.0),
         emission_color: renderer.emission_color,
     }
+}
+
+fn render_material_with_baked(
+    renderer: &MeshRendererComponent,
+    baked: Option<&BakedRenderMaterial>,
+) -> RenderMaterial {
+    let mut material = render_material_for(renderer);
+    let Some(baked) = baked else {
+        return material;
+    };
+    if let Some(albedo) = &baked.albedo {
+        material.albedo = Some(albedo.clone());
+    }
+    if let Some(normal) = &baked.normal {
+        material.normal = Some(normal.clone());
+    }
+    if let Some(emission) = &baked.emission {
+        material.emissive = Some(emission.clone());
+    }
+    material
 }
 
 fn sprite_model(transform: &Transform, sprite: &RenderSprite) -> Mat4 {

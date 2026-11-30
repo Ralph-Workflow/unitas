@@ -345,6 +345,9 @@ pub extern "C" fn unitas_runtime_path_buffer(handle: u64, capacity: u64) -> usiz
 }
 
 ffi_export! {
+// Cook a Unity scene path (or load a staged .ucsn path) then materialize.
+// Hosts that still hand a filesystem path use this entrypoint; packaged
+// players prefer unitas_runtime_load_cooked_scene_bytes.
 pub extern "C" fn unitas_runtime_load_scene(handle: u64, address: usize, length: u64) -> i32 {
     let len = match usize::try_from(length) {
         Ok(l) => l,
@@ -355,28 +358,54 @@ pub extern "C" fn unitas_runtime_load_scene(handle: u64, address: usize, length:
         Err(code) => return code,
     };
     run_scene_operation(handle, |runtime, hook| {
+        load_scene_path_with_hook(runtime, Path::new(&path_str), LoadSceneMode::Single, hook)
+    })
+}
+}
+
+ffi_export! {
+// Reject raw Unity YAML bytes: memory loads must be cooked UCSN payloads.
+pub extern "C" fn unitas_runtime_load_scene_bytes(handle: u64, address: usize, length: u64) -> i32 {
+    let len = match usize::try_from(length) {
+        Ok(l) => l,
+        Err(_) => return -2,
+    };
+    let bytes = match read_scene_bytes(handle, address, len) {
+        Ok(bytes) => bytes,
+        Err(code) => return code,
+    };
+    if !bytes.starts_with(&unitas_asset::cooked_scene::COOKED_SCENE_MAGIC) {
+        return match with_runtime_state(handle, |state| {
+            state.set_error("scene bytes must be a cooked UCSN payload");
+            -4
+        }) {
+            Ok(code) => code,
+            Err(code) => code,
+        };
+    }
+    run_scene_operation(handle, |runtime, hook| {
         runtime
-            .load_scene_with_hook(Path::new(&path_str), LoadSceneMode::Single, hook)
+            .load_cooked_scene_bytes_with_hook(&bytes, LoadSceneMode::Single, hook)
             .map(|_| ())
     })
 }
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_load_scene_bytes(handle: u64, address: usize, length: u64) -> i32 {
+pub extern "C" fn unitas_runtime_load_cooked_scene_bytes(handle: u64, address: usize, length: u64) -> i32 {
     let len = match usize::try_from(length) {
         Ok(l) => l,
         Err(_) => return -2,
     };
-    // Hosts without a filesystem (or tests that author YAML in memory) hand
-    // over scene text or a cooked payload; both routes materialize cooked.
+    // The caller passes the cooked payload itself: the decoder validates the
+    // artifact and the runtime materializes the world from it.
     let bytes = match read_scene_bytes(handle, address, len) {
         Ok(bytes) => bytes,
         Err(code) => return code,
     };
     run_scene_operation(handle, |runtime, hook| {
         runtime
-            .load_scene_bytes_with_hook(&bytes, LoadSceneMode::Single, hook)
+            .load_cooked_scene_bytes_with_hook(&bytes, LoadSceneMode::Single, hook)
             .map(|_| ())
     })
 }
@@ -411,29 +440,7 @@ pub extern "C" fn unitas_runtime_load_scene_mode(
         Err(code) => return code,
     };
     run_scene_operation(handle, |runtime, hook| {
-        runtime
-            .load_scene_with_hook(Path::new(&path_str), load_mode, hook)
-            .map(|_| ())
-    })
-}
-}
-
-ffi_export! {
-pub extern "C" fn unitas_runtime_load_cooked_scene_bytes(handle: u64, address: usize, length: u64) -> i32 {
-    let len = match usize::try_from(length) {
-        Ok(l) => l,
-        Err(_) => return -2,
-    };
-    // The caller passes the cooked payload itself: the decoder validates the
-    // artifact and the runtime materializes the world from it.
-    let bytes = match read_scene_bytes(handle, address, len) {
-        Ok(bytes) => bytes,
-        Err(code) => return code,
-    };
-    run_scene_operation(handle, |runtime, hook| {
-        runtime
-            .load_cooked_scene_bytes_with_hook(&bytes, LoadSceneMode::Single, hook)
-            .map(|_| ())
+        load_scene_path_with_hook(runtime, Path::new(&path_str), load_mode, hook)
     })
 }
 }
@@ -1482,6 +1489,28 @@ fn read_scene_bytes(handle: u64, address: usize, length: usize) -> Result<Vec<u8
         Ok(result) => result,
         Err(code) => Err(code),
     }
+}
+
+fn load_scene_path_with_hook(
+    runtime: &mut Runtime,
+    path: &Path,
+    mode: LoadSceneMode,
+    hook: &mut dyn FnMut(&mut Runtime, &mut dyn FnMut()),
+) -> Result<(), RuntimeError> {
+    let bytes = std::fs::read(path).map_err(RuntimeError::Io)?;
+    if bytes.starts_with(&unitas_asset::cooked_scene::COOKED_SCENE_MAGIC) {
+        return runtime
+            .load_cooked_scene_bytes_with_hook(&bytes, mode, |rt, f| hook(rt, f))
+            .map(|_| ());
+    }
+    let cooked = unitas_asset::cooked_scene::cook_scene_file(path, None)
+        .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
+    let cooked_bytes = cooked
+        .encode()
+        .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
+    runtime
+        .load_cooked_scene_bytes_with_hook(&cooked_bytes, mode, |rt, f| hook(rt, f))
+        .map(|_| ())
 }
 
 fn run_scene_operation(
