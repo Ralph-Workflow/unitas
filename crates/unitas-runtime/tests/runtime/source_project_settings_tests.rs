@@ -25,8 +25,7 @@ MonoBehaviour:
 
 const TIME_MANAGER: &str = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!5 &1\nTimeManager:\n  m_FixedTimestep: 0.05\n";
 
-const DYNAMICS_MANAGER: &str =
-    "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!55 &1\nPhysicsManager:\n  m_Gravity: {x: 0, y: -20, z: 0}\n";
+const DYNAMICS_MANAGER: &str = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!55 &1\nPhysicsManager:\n  m_Gravity: {x: 0, y: -20, z: 0}\n";
 
 const INPUT_MANAGER: &str = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!13 &1\nInputManager:\n  m_Axes:\n  - m_Name: Throttle\n    negativeButton: down\n    positiveButton: up\n    gravity: 1000\n    dead: 0.001\n    sensitivity: 1000\n    snap: 0\n    invert: 0\n    type: 0\n    axis: 0\n";
 

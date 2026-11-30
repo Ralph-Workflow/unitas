@@ -484,10 +484,12 @@ fn boot_session_hosts(
 fn load_fallback_runtime(scene_path: &Path) -> Result<Runtime, ProtocolError> {
     let mut runtime =
         Runtime::new().map_err(|error| ProtocolError::SessionStartFailed(error.to_string()))?;
-    let bytes = crate::player::read_cooked_scene_bytes(scene_path)
-        .map_err(|error| ProtocolError::SessionStartFailed(error.to_string()))?;
+    // A control session runs a host world, so the scene path may be a staged
+    // cooked payload or a Unity source scene: the runtime cooks the source
+    // and materializes both through the same path.
     runtime
-        .load_cooked_scene_bytes(&bytes)
+        .load_cooked_scene_file(scene_path)
+        .map(|_: usize| ())
         .map_err(|error| ProtocolError::SessionStartFailed(error.to_string()))?;
     Ok(runtime)
 }

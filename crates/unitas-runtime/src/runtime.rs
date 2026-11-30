@@ -610,10 +610,9 @@ impl Runtime {
         self.load_cooked_scene_bytes_with_hook(bytes, LoadSceneMode::Single, |_, f| f())
     }
 
-    /// Cook a scene source with the production importer and load its cooked
-    /// payload: the same cook-then-materialize path a packaged player takes,
-    /// kept for tests that author a scene fixture on the fly. Production
-    /// entrypoints load staged payloads only.
+    /// Load a scene file: a staged cooked payload is materialized directly and
+    /// a Unity source scene is cooked with the production importer first, so
+    /// the live world always comes from the cooked path.
     pub fn load_cooked_scene_file(&mut self, path: &Path) -> Result<usize, RuntimeError> {
         self.load_cooked_scene_file_with_hook(path, LoadSceneMode::Single, |_, f| f())
     }
@@ -627,9 +626,10 @@ impl Runtime {
     ) -> Result<usize, RuntimeError> {
         self.load_cooked_scene_file_with_hook(path, mode, |_, f| f())
     }
-    /// Cook a scene source and load it in the given mode, running `hook`
-    /// around the scene-set change: the source is cooked and the payload
-    /// validated first, so a bad source leaves the loaded scene set untouched.
+    /// Load a scene file in the given mode, running `hook` around the
+    /// scene-set change: a staged payload is validated and a source scene is
+    /// cooked and validated first, so a bad file leaves the loaded scene set
+    /// untouched.
     pub fn load_cooked_scene_file_with_hook<H>(
         &mut self,
         path: &Path,
@@ -639,6 +639,10 @@ impl Runtime {
     where
         H: FnMut(&mut Self, &mut dyn FnMut()),
     {
+        let file_bytes = std::fs::read(path).map_err(RuntimeError::Io)?;
+        if file_bytes.starts_with(&COOKED_SCENE_MAGIC) {
+            return self.load_cooked_scene_bytes_with_hook(&file_bytes, mode, hook);
+        }
         let cooked = cook_scene_file(path, None)
             .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
         let bytes = cooked
@@ -673,16 +677,7 @@ impl Runtime {
     where
         H: FnMut(&mut Self, &mut dyn FnMut()),
     {
-        let file_bytes = std::fs::read(path).map_err(RuntimeError::Io)?;
-        if file_bytes.starts_with(&COOKED_SCENE_MAGIC) {
-            return self.load_cooked_scene_bytes_with_hook(&file_bytes, mode, hook);
-        }
-        let cooked = cook_scene_file(path, None)
-            .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
-        let bytes = cooked
-            .encode()
-            .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
-        self.load_cooked_scene_bytes_with_hook(&bytes, mode, hook)
+        self.load_cooked_scene_file_with_hook(path, mode, hook)
     }
 
     /// Load scene YAML (or a cooked payload) from memory without a filesystem
