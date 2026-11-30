@@ -18,6 +18,8 @@ namespace Unitas.Editor.ShellProject
         private Text? _playStatusText;
         private Button? _selectNextButton;
         private Button? _playToggleButton;
+        private Button? _playPauseButton;
+        private Button? _playStepButton;
         private Button? _stepUpButton;
         private Button? _stepDownButton;
         private Button? _toggleValueButton;
@@ -50,6 +52,10 @@ namespace Unitas.Editor.ShellProject
         public Button? SelectNextButton => _selectNextButton;
 
         public Button? PlayToggleButton => _playToggleButton;
+
+        public Button? PlayPauseButton => _playPauseButton;
+
+        public Button? PlayStepButton => _playStepButton;
 
         public Button? StepUpButton => _stepUpButton;
 
@@ -89,6 +95,8 @@ namespace Unitas.Editor.ShellProject
             _playStatusText = FindText("PlayStatusText");
             _selectNextButton = FindButton("SelectNextButton");
             _playToggleButton = FindButton("PlayToggleButton");
+            _playPauseButton = FindButton("PlayPauseButton");
+            _playStepButton = FindButton("PlayStepButton");
             _stepUpButton = FindButton("StepUpButton");
             _stepDownButton = FindButton("StepDownButton");
             _toggleValueButton = FindButton("ToggleValueButton");

@@ -31,6 +31,8 @@ struct ShellEntityMap {
     play_status_text: Option<EntityId>,
     select_next_button: Option<EntityId>,
     play_toggle_button: Option<EntityId>,
+    play_pause_button: Option<EntityId>,
+    play_step_button: Option<EntityId>,
     hierarchy_row_buttons: [Option<EntityId>; HIERARCHY_ROW_COUNT],
     hierarchy_row_labels: [Option<EntityId>; HIERARCHY_ROW_COUNT],
     property_row_buttons: [Option<EntityId>; PROPERTY_ROW_COUNT],
@@ -193,6 +195,8 @@ fn discover_shell_entities(runtime: &Runtime) -> ShellEntityMap {
         play_status_text: find("PlayStatusText"),
         select_next_button: find("SelectNextButton"),
         play_toggle_button: find("PlayToggleButton"),
+        play_pause_button: find("PlayPauseButton"),
+        play_step_button: find("PlayStepButton"),
         hierarchy_row_buttons: std::array::from_fn(|i| find(&format!("HierarchyRowButton{i}"))),
         hierarchy_row_labels: std::array::from_fn(|i| find(&format!("HierarchyRowLabel{i}"))),
         property_row_buttons: std::array::from_fn(|i| find(&format!("PropertyRowButton{i}"))),
@@ -379,6 +383,8 @@ fn map_clicked_entity(e: &ShellEntityMap, clicked: EntityId) -> Option<Value> {
         (e.undo_button, "editor.undo"),
         (e.redo_button, "editor.redo"),
         (e.play_toggle_button, "play.toggle"),
+        (e.play_pause_button, "play.pause"),
+        (e.play_step_button, "play.step"),
     ];
     cmds.into_iter()
         .find_map(|(b, cmd)| (b == t).then(|| json!({"type": "command", "command": cmd})))
@@ -549,6 +555,8 @@ fn click_test_entity_map() -> ShellEntityMap {
         play_status_text: f(2),
         select_next_button: f(10),
         play_toggle_button: f(11),
+        play_pause_button: f(36),
+        play_step_button: f(37),
         hierarchy_row_buttons: std::array::from_fn(|i| f(100 + i as u64)),
         hierarchy_row_labels: std::array::from_fn(|i| f(200 + i as u64)),
         property_row_buttons: std::array::from_fn(|i| f(300 + i as u64)),
@@ -596,6 +604,8 @@ fn map_clicked_entity_covers_all_rows_and_action_buttons() {
         (27, "editor.undo"),
         (28, "editor.redo"),
         (11, "play.toggle"),
+        (36, "play.pause"),
+        (37, "play.step"),
     ] {
         assert_eq!(m(id), Some(json!({"type": "command", "command": c})));
     }

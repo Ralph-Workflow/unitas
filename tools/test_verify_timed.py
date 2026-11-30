@@ -110,11 +110,14 @@ def test_timed_gate_reaps_a_descendant_that_forks_during_the_kill_sweep(
     forked = tmp_path / "forked.txt"
     release = tmp_path / "release.txt"
     descendant = tmp_path / "descendant.py"
+    # Sleep longer than the gate budget so a reaped child cannot write the
+    # marker before the kill sweep finishes, even under contention stretch.
+    descendant_record_delay_seconds = 2.0
     descendant.write_text(
         "import pathlib\n"
         "import sys\n"
         "import time\n"
-        "time.sleep(0.3)\n"
+        f"time.sleep({descendant_record_delay_seconds})\n"
         "pathlib.Path(sys.argv[1]).write_text('alive', encoding='utf-8')\n",
         encoding="utf-8",
     )
@@ -145,22 +148,24 @@ def test_timed_gate_reaps_a_descendant_that_forks_during_the_kill_sweep(
             return
         real_killpg(pgid, sig)
 
+    # One attempt only: run_timed re-runs on overrun and the shared release
+    # file would make the leader fork immediately on attempt two, racing the
+    # marker write against a contention-stretched budget.
     with mock.patch.object(os, "killpg", killpg):
-        status = verify_timed.run_timed(
+        outcome = verify_timed.run_timed_attempt(
+            "forking-gate",
+            0.3,
             [
-                "timed",
-                "forking-gate",
-                "0.3",
                 sys.executable,
                 str(leader),
                 str(release),
                 str(descendant),
                 str(marker),
                 str(forked),
-            ]
+            ],
         )
-    assert status == 1
-    time.sleep(0.6)
+    assert outcome == (True, True, 1)
+    time.sleep(descendant_record_delay_seconds + 0.6)
     assert not marker.exists()
 
 

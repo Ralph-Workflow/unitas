@@ -25,6 +25,7 @@ namespace Unitas.Editor.Tests.Play
             RegisteredToolReportsMissingScenarioFileAsMcpError();
             SubstituteCreatedFileIdReplacesAndRequiresCreate();
             HeadlessCliMapsScenarioOutcomeToExitCodes();
+            CreateEditorStepBindsTheDestroyStepToTheAppliedFileId();
         }
 
         private static void CliArgsParsesRunScenarioOption()
@@ -172,6 +173,62 @@ namespace Unitas.Editor.Tests.Play
                 arguments["other"]?.GetValue<string>() ?? string.Empty);
         }
 
+        // A create step answers with an enveloped tool result, so the fileID it
+        // applied lives in the content of that envelope; the destroy step that
+        // follows has to receive that applied id.
+        private static void CreateEditorStepBindsTheDestroyStepToTheAppliedFileId()
+        {
+            string directory = Path.Combine(
+                Path.GetTempPath(),
+                "unitas-scenario-create-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                using McpHost host = CreateSceneScenarioHost(out string sessionId);
+                string failure = string.Empty;
+                JsonObject? envelope = null;
+                try
+                {
+                    envelope = RunScenario(host, sessionId, WriteCreateDestroyScenario(directory));
+                }
+                catch (Exception error)
+                {
+                    failure = error.Message;
+                }
+
+                Check.That(
+                    failure.Length == 0
+                        ? "scenario-edit: the create and destroy editor steps run"
+                        : "scenario-edit: the create and destroy editor steps run: " + failure,
+                    failure.Length == 0 && envelope != null);
+                if (envelope == null)
+                {
+                    return;
+                }
+
+                JsonArray editorSteps = (JsonArray)envelope["content"]!["editorSteps"]!;
+                JsonNode createPayload = StepFor(editorSteps, "scene.create_object")["payload"]!;
+                Check.That(
+                    "scenario-edit: the create step answers with an enveloped payload",
+                    UntrustedContent.IsEnvelope(createPayload));
+                long createdFileId = createPayload["content"]?["fileId"]?.GetValue<long>() ?? 0;
+                Check.That(
+                    "scenario-edit: the create step reports the applied file id in its content",
+                    createdFileId != 0);
+
+                JsonNode destroyPayload = StepFor(editorSteps, "scene.destroy_object")["payload"]!;
+                long destroyedFileId = destroyPayload["content"]?["fileId"]?.GetValue<long>() ?? 0;
+                Check.Equal(
+                    "scenario-edit: the destroy step receives the created file id",
+                    createdFileId.ToString(CultureInfo.InvariantCulture),
+                    destroyedFileId.ToString(CultureInfo.InvariantCulture));
+            }
+            finally
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+
         private static void HeadlessCliMapsScenarioOutcomeToExitCodes()
         {
             string tempProject = Path.Combine(
@@ -236,6 +293,22 @@ namespace Unitas.Editor.Tests.Play
             McpHost host = BuiltinDefaults.CreateHostWithDefaults(new FixedClock(1_700_000_000_000L));
             ScenarioTools.Register(host);
             string created = host.CreateSession(new SessionIdentity("agent-a", "cli", "person-1"));
+            host.GrantScope(created, Scope.ExecuteProjectCode, GrantAuthority.Person);
+            sessionId = created;
+            return host;
+        }
+
+        // The editor steps of a scenario call the authoring tools, so the host
+        // that runs them carries the scene tools as well.
+        private static McpHost CreateSceneScenarioHost(out string sessionId)
+        {
+            McpHost host = new McpHost(new FixedClock(1_700_000_000_000L));
+            ScenarioTools.Register(host);
+            ChangeSetStore store = new ChangeSetStore(host);
+            SceneTools.Register(host, store);
+            string created = host.CreateSession(new SessionIdentity("agent-a", "cli", "person-1"));
+            host.GrantScope(created, Scope.ReadProject, GrantAuthority.Person);
+            host.GrantScope(created, Scope.EditContent, GrantAuthority.Person);
             host.GrantScope(created, Scope.ExecuteProjectCode, GrantAuthority.Person);
             sessionId = created;
             return host;
@@ -311,6 +384,74 @@ namespace Unitas.Editor.Tests.Play
             string path = Path.Combine(directory, "passing.scenario.json");
             File.WriteAllText(path, scenario.ToJsonString());
             return path;
+        }
+
+        private static string WriteCreateDestroyScenario(string directory)
+        {
+            JsonObject scenario = new JsonObject
+            {
+                ["name"] = "create-destroy-round-trip",
+                ["scene"] = ResolveRepoPath(ScenePath),
+                ["steps"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["editor_tool"] = new JsonObject
+                        {
+                            ["tool"] = "scene.open",
+                            ["arguments"] = new JsonObject
+                            {
+                                ["path"] = "Assets/Scenes/MarbleRush.unity",
+                            },
+                        },
+                    },
+                    new JsonObject
+                    {
+                        ["editor_tool"] = new JsonObject
+                        {
+                            ["tool"] = "scene.create_object",
+                            ["arguments"] = new JsonObject
+                            {
+                                ["name"] = "ScenarioCreatedProbe",
+                            },
+                        },
+                    },
+                    new JsonObject
+                    {
+                        ["editor_tool"] = new JsonObject
+                        {
+                            ["tool"] = "scene.destroy_object",
+                            ["arguments"] = new JsonObject
+                            {
+                                ["fileId"] = "$create.fileId",
+                            },
+                        },
+                    },
+                    new JsonObject
+                    {
+                        ["tick"] = new JsonObject
+                        {
+                            ["frames"] = 1,
+                            ["delta_seconds"] = 0.02,
+                        },
+                    }),
+            };
+            string path = Path.Combine(directory, "create-destroy.scenario.json");
+            File.WriteAllText(path, scenario.ToJsonString());
+            return path;
+        }
+
+        private static JsonObject StepFor(JsonArray editorSteps, string tool)
+        {
+            foreach (JsonNode? node in editorSteps)
+            {
+                JsonObject step = (JsonObject)node!;
+                if (string.Equals(step["tool"]?.GetValue<string>(), tool, StringComparison.Ordinal))
+                {
+                    return step;
+                }
+            }
+
+            throw new InvalidOperationException("editor step not found: " + tool);
         }
 
         private static string WriteFailingScenario(string directory)

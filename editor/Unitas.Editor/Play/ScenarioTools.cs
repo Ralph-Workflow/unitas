@@ -312,11 +312,11 @@ namespace Unitas.Editor.Mcp
                             JsonNode payload = host.CallTool(sessionId, tool, arguments);
                             result["tool"] = tool;
                             result["payload"] = payload.DeepClone();
-                            if (payload is JsonObject payloadObject
-                                && payloadObject["fileId"] is JsonNode applied
+                            JsonObject? applied = UnwrapContent(payload);
+                            if (applied?["fileId"] is JsonNode appliedFileId
                                 && CreatedFileIdTools.Contains(tool))
                             {
-                                createdFileId = applied.DeepClone();
+                                createdFileId = appliedFileId.DeepClone();
                             }
                             result["ok"] = true;
                             break;
@@ -405,6 +405,11 @@ namespace Unitas.Editor.Mcp
 
             return result;
         }
+
+        // A tool answers with an envelope, so the fileID a create applied lives
+        // in its content; a payload that is not enveloped keeps its own fields.
+        private static JsonObject? UnwrapContent(JsonNode? envelope) =>
+            envelope is JsonObject obj ? (obj["content"] as JsonObject ?? obj) : null;
 
         private static string RequireStepString(EditorStep step, string property)
         {

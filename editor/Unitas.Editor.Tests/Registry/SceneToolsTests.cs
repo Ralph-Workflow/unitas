@@ -23,6 +23,7 @@ namespace Unitas.Editor.Tests
             SetPropertyUndoAndRedoRoundTrip();
             MutatingCallRecordsAChangeSet();
             CreateAndDestroyObjectRoundTrip();
+            CreateThenDestroyObjectUsesTheReturnedFileId();
             UndoWithAnEmptyHistoryReturnsAStructuredError();
             InspectObjectReportsTheComponentsAndProperties();
             ReparentMovesTheObjectAndRefusesACycle();
@@ -340,6 +341,63 @@ namespace Unitas.Editor.Tests
                     "scene: the undo restores the destroyed object",
                     "Pickup_1",
                     NameOf(withPickup, PickupFileId));
+            }
+            finally
+            {
+                DeleteDirectory(project);
+            }
+        }
+
+        // The object a create made is destroyed by the fileID that create
+        // returned, so the round trip never depends on a pinned id.
+        private static void CreateThenDestroyObjectUsesTheReturnedFileId()
+        {
+            string project = CreateProjectWithSampleScene("createdestroy");
+            try
+            {
+                using McpHost host = NewHost();
+                ChangeSetStore store = new ChangeSetStore(host);
+                SceneTools.Register(host, store);
+                string session = NewEditingSession(host, store);
+
+                host.CallTool(
+                    session,
+                    "scene.open",
+                    new JsonObject
+                    {
+                        ["projectPath"] = project,
+                        ["path"] = ScenePath,
+                    });
+
+                JsonNode created = host.CallTool(
+                    session,
+                    "scene.create_object",
+                    new JsonObject
+                    {
+                        ["name"] = "U2B Created",
+                        ["parentFileId"] = ArenaFileId,
+                    });
+                long createdFileId = created["content"]?["fileId"]?.GetValue<long>() ?? 0;
+                Check.That("scene: the create reports the new file id", createdFileId != 0);
+
+                JsonNode withCreated = host.CallTool(session, "scene.hierarchy", new JsonObject());
+                Check.Equal(
+                    "scene: the hierarchy reports the created object",
+                    "U2B Created",
+                    NameOf(withCreated, createdFileId));
+
+                host.CallTool(
+                    session,
+                    "scene.destroy_object",
+                    new JsonObject
+                    {
+                        ["fileId"] = createdFileId,
+                    });
+                JsonNode withoutCreated = host.CallTool(session, "scene.hierarchy", new JsonObject());
+                Check.Equal(
+                    "scene: the destroy removes the object the create returned",
+                    string.Empty,
+                    NameOf(withoutCreated, createdFileId));
             }
             finally
             {

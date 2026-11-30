@@ -10,6 +10,7 @@ namespace Unitas.Editor.Tests
     public static class ShellSceneBindingTests
     {
         private const string SampleSceneRelative = "samples/marble-rush/Assets/Scenes/MarbleRush.unity";
+        private const string ShellSceneRelative = "editor/shell-project/Assets/Scenes/WorkspaceShell.unity";
         private const string ProjectSceneRelative = "Assets/Scenes/MarbleRush.unity";
         private const string EventsEnvironmentVariable = "UNITAS_SHELL_EVENTS";
         private const string CaptureEnvironmentVariable = "UNITAS_TEST_SHELL_CAPTURE";
@@ -21,6 +22,7 @@ namespace Unitas.Editor.Tests
             ShellEditIsVisibleThroughMcpSessionAndUndoRedoRestore();
             InitWithoutScenesShowsEmptyWorkspaceWithoutCrash();
             NativeRunSelectsPlayerBallStepsPropertyAndCapturesWhenAbiPresent();
+            ShellSceneDeclaresPlayPauseAndStepButtons();
             ShellRunAppendsEventsFromEnvironmentVariable();
         }
 
@@ -369,6 +371,73 @@ namespace Unitas.Editor.Tests
             }
         }
 
+        private static void ShellSceneDeclaresPlayPauseAndStepButtons()
+        {
+            string scene = File.ReadAllText(ResolveShellScenePath());
+            foreach (string buttonName in new[] { "PlayPauseButton", "PlayStepButton" })
+            {
+                string block = SceneGameObjectBlock(scene, buttonName);
+                Check.That(
+                    "shell-scene-play: shell scene declares " + buttonName,
+                    block.Length > 0);
+                Check.That(
+                    "shell-scene-play: " + buttonName + " carries rect, image and button components",
+                    CountOccurrences(block, "- component:") == 3);
+            }
+            Check.That(
+                "shell-scene-play: shell scene labels the pause control",
+                SceneGameObjectBlock(scene, "PlayPauseLabel").Length > 0
+                    && scene.Contains("m_Text: Pause", StringComparison.Ordinal));
+            Check.That(
+                "shell-scene-play: shell scene labels the step control",
+                SceneGameObjectBlock(scene, "PlayStepLabel").Length > 0
+                    && scene.Contains("m_Text: Step", StringComparison.Ordinal));
+        }
+
+        private static string ResolveShellScenePath()
+        {
+            DirectoryInfo? directory = new DirectoryInfo(Directory.GetCurrentDirectory());
+            for (int depth = 0; depth < 12 && directory != null; depth++)
+            {
+                string candidate = Path.Combine(directory.FullName, ShellSceneRelative);
+                if (File.Exists(candidate))
+                {
+                    return candidate;
+                }
+                directory = directory.Parent;
+            }
+            throw new DirectoryNotFoundException("could not locate " + ShellSceneRelative);
+        }
+        private static string SceneGameObjectBlock(string scene, string objectName)
+        {
+            int nameIndex = scene.IndexOf("m_Name: " + objectName, StringComparison.Ordinal);
+            if (nameIndex < 0)
+            {
+                return string.Empty;
+            }
+            int blockStart = scene.LastIndexOf("--- !u!1 &", nameIndex, StringComparison.Ordinal);
+            if (blockStart < 0)
+            {
+                return string.Empty;
+            }
+            int blockEnd = scene.IndexOf("--- !u!", nameIndex, StringComparison.Ordinal);
+            if (blockEnd < 0)
+            {
+                blockEnd = scene.Length;
+            }
+            return scene.Substring(blockStart, blockEnd - blockStart);
+        }
+        private static int CountOccurrences(string text, string needle)
+        {
+            int count = 0;
+            int index = 0;
+            while ((index = text.IndexOf(needle, index, StringComparison.Ordinal)) >= 0)
+            {
+                count++;
+                index += needle.Length;
+            }
+            return count;
+        }
         private static WorkspaceHierarchyEntry? FindEntryByName(WorkspaceState state, string name)
         {
             foreach (WorkspaceHierarchyEntry entry in state.HierarchyEntries)

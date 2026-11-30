@@ -76,7 +76,7 @@ reported with its real state, never hidden.
 | S7 input modes | partly demonstrated | `Scenarios/frame_independence.json` injects keyboard input (`W`, `A`) and sweeps 30/60/144/240 fps, and `Scenarios/gamepad_drive.scenario.json` injects the gamepad axes. `Scenarios/pointer_ui.scenario.json` drives the pointer (`inject_pointer` to the Play button at the 800x600 reference-resolution centre, then `inject_mouse_button`) and is in the `make verify-samples` scenario list: the native runtime detects the button hit and queues the clicked object id, the bridge binds the scene's uGUI buttons to their managed `UnityEngine.UI.Button` counterparts and pumps that queue every frame, so the click reaches `Button.onClick`, `HudController` logs `Title play clicked`, and the scenario's log checkpoint passes |
 | S8 visual checkpoints | partly demonstrated — see below | `Scenarios/s8_*.scenario.json`, `References/*.bmp` — all seven pass (`s8_title_checkpoint`, `s8_arena_countdown`, `s8_arena2_countdown`, `s8_arena3_countdown`, `s8_arena_x5_checkpoint`, `s8_results_gold_checkpoint`, `s8_quality_sweep`), their `render_capture` checkpoints included (`expected_non_background_pixels: 1000`, `tolerance: 0.005`), covering Arena 1, Arena 2 (`Assets/Scenes/Arena2.unity`), and Arena 3 (`Assets/Scenes/Arena3.unity`) at countdown plus quality levels Low/Medium/High. The two extra arenas' gameplay is also covered by `Scenarios/arenas_2_3.json` (11 of 11 checkpoints, in the lane). The URP 14.x Forward variant now exists as `samples/roll-a-ball-urp/` (URP asset + Universal Renderer data, URP Lit materials, quality levels pointing at the URP asset) and passes the s1 open-and-inspect scenario headless; the URP capture sweep against these references remains open |
 | S10 package | partly demonstrated | the lane packages macOS, Windows, and Linux players with a build report (`build_identifier`, `target`, `included_scenes`, `assets`, `total_size_bytes`, `major_contributors`, `compatibility_findings`, `licensing`) for each target under `target/samples-lane/packaged/{macos,windows,linux}/`, launches the macOS player on this host, and replays input in it (`packaged-player-proof` passes); Windows and Linux artifacts are cross-packaged with `package.not_launched` recorded on this macOS host |
-| S9 edit and restore | partly demonstrated — see below | `Scenarios/play_mode_edit_restore.json` proves that a play session's runtime edit is restored when the session ends (re-run 2026-11-28 in the headless editor host: exit 0); `Scenarios/scene_edit_restore.json` is **red** in the headless editor host (re-run 2026-11-28: exit 6, `TestOrScenarioFailed`) — the editor's `scene.destroy_object` answers `no GameObject with fileID 1000000534` for the GameObject the scenario's own `scene.create_object` step created, so the create-and-destroy round trip is not demonstrated on the current tree; the person-facing editor half is not demonstrated |
+| S9 edit and restore | partly demonstrated — see below | `Scenarios/play_mode_edit_restore.json` proves that a play session's runtime edit is restored when the session ends; `Scenarios/scene_edit_restore.json` passes in the headless editor host (re-run 2026-11-30, exit 0, status passed) — create, save, destroy via `$create.fileId`, byte-identical restore, property edit, undo, and the runtime position check all succeed; the person-facing editor half is not demonstrated |
 | S11 collision edge | demonstrated | `Scenarios/collision_edge.json` proves the collision edge, and `Scenarios/trigger_without_rigidbody.json` and `Scenarios/collision_payload.json` prove the trigger rule and the collision payload it rides on (see the S11 section below) |
 | S5 focus loss and recovery | partly demonstrated | the windowed player clears every held key, mouse button and axis on `WindowEvent::Focused(false)` and freezes the simulation (`time_scale` 0), and restores the time scale and clean input on focus return (`FocusPause` in `crates/unitas-runtime/src/input.rs`, wired in `crates/unitas-runtime/src/window.rs`); `Assets/Scenes/MarbleRush.unity` carries the `PausePanel` overlay (`PauseTitle`, `PauseStatus`, `ResumeButton`) driven by `Assets/Scripts/HudController.cs`. `Scenarios/pause_resume.json` proves the pause half: pausing shows the overlay, freezes simulation (`Time.timeScale == 0`), silences gameplay audio while menu sounds continue, and ignores non-Resume input while paused. The resume half is **red** (re-run 2026-11-28, `scenario . Scenarios/pause_resume.json --repeat 2`, exit 1, 12 of 16 checkpoints): the injected Resume click is routed to the quit handler instead (the run logs `Title quit clicked` where the resume click lands), so `pause_resume_clicked`, `pause_overlay_hidden`, `game_resumed` and `play_continues_after_resume` find no matching log message; that the game resumes only after an explicit Resume click is therefore not demonstrated |
 | S12 combo timing sweep | demonstrated | `Scenarios/combo_timing_sweep.json` drives the marble around the pickup ring with the same travel per leg and sweeps only the gap between consecutive pickups: 1.400 s (below the 1.5 s combo window) raises the multiplier to x4, the window then expires 1.5167 s later (`Combo expired`), the next gap of 1.600 s (above the window) resets the multiplier to x1 and awards a single point, and a further 1.400 s gap re-arms it to x2; 17 of 17 checkpoints pass with `--repeat 2` |
@@ -263,27 +263,21 @@ remains before S8 can be claimed complete.
 
 **Demonstrated.** The editor owns the scene content as a document, and the
 document is edited through the editor's own commands, not by writing files
-behind the editor's back. `Scenarios/scene_edit_restore.json` is the scenario
-that proves it, and it is **red on the current tree** (re-run 2026-11-28 in
-the headless editor host: exit 6, `TestOrScenarioFailed`): the editor's
-`scene.destroy_object` answers `no GameObject with fileID 1000000534` for the
-GameObject the scenario's own `scene.create_object` step created, so the
-create-and-destroy round trip below is the scenario's design, not a passing
-run. The scenario runs in the headless editor and does exactly that against
-the real
-`Assets/Scenes/MarbleRush.unity`: it records the scene file's digest and opens
-the scene (`scene.open`). It then creates a GameObject
+behind the editor's back. `Scenarios/scene_edit_restore.json` proves it in
+the headless editor host (re-run 2026-11-30, exit 0, status passed) against
+the real `Assets/Scenes/MarbleRush.unity`: it records the scene file's digest
+and opens the scene (`scene.open`). It then creates a GameObject
 (`scene.create_object`), saves the scene (`scene.save`) and asserts that the
 file on disk really changed; it destroys that GameObject again
-(`scene.destroy_object`), saves, and asserts that the file is **byte
-identical** to the digest recorded before the edit, so the create-and-destroy
-round trip is exact. Next it moves a pickup with `scene.set_property` on the
-pickup's `Transform`, saves, and asserts that the file changed again. It then
-undoes the edit (`editor.undo`), saves again, and asserts that the file is
-**byte identical** to the digest recorded before the edit. The scenario
-finishes by loading the restored scene in the runtime and checking the
-pickup's position, so the restored file is proved to be the playable scene it
-was, not just a matching byte sequence.
+(`scene.destroy_object` with `$create.fileId` from the create step), saves,
+and asserts that the file is **byte identical** to the digest recorded before
+the edit, so the create-and-destroy round trip is exact. Next it moves a
+pickup with `scene.set_property` on the pickup's `Transform`, saves, and
+asserts that the file changed again. It then undoes the edit (`editor.undo`),
+saves again, and asserts that the file is **byte identical** to the digest
+recorded before the edit. The scenario finishes by loading the restored scene
+in the runtime and checking the pickup's position, so the restored file is
+proved to be the playable scene it was, not just a matching byte sequence.
 
 The edit is reachable by an agent through the same registry every other
 command uses: the scene commands (`scene.open`, `scene.hierarchy`,

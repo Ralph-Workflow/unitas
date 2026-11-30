@@ -5,6 +5,9 @@ namespace Unitas.Editor.Mcp
 {
     public static class PlayTools
     {
+        public const string CommandEnter = "play.enter";
+        public const string CommandExit = "play.exit";
+        public const string CommandToggle = "play.toggle";
         public const string PlaySessionOrigin = "unitas://play/session";
         public const string PermissionGrantOrigin = "unitas://permissions/grant";
 
@@ -15,7 +18,7 @@ namespace Unitas.Editor.Mcp
 
             host.RegisterTool(
                 new ToolDefinition(
-                    "play.enter",
+                    CommandEnter,
                     "Start an isolated play-mode worker session",
                     new JsonObject
                     {
@@ -125,11 +128,19 @@ namespace Unitas.Editor.Mcp
 
             host.RegisterTool(
                 new ToolDefinition(
-                    "play.exit",
+                    CommandExit,
                     "Stop and dispose a play-mode worker session",
                     PlaySessionSchema(),
                     Scope.ExecuteProjectCode),
                 arguments => HandleExit(host, sessionManager, arguments));
+
+            host.RegisterTool(
+                new ToolDefinition(
+                    CommandToggle,
+                    "Enter play mode when no play session runs and leave play mode when one runs",
+                    ToggleSchema(),
+                    Scope.ExecuteProjectCode),
+                arguments => HandleToggle(host, sessionManager, arguments));
 
             host.RegisterTool(
                 new ToolDefinition(
@@ -185,6 +196,19 @@ namespace Unitas.Editor.Mcp
                     Scope.ReadProject,
                     PersonOnly: true),
                 arguments => HandlePersonGrant(host, arguments));
+        }
+
+        public static string ResolveEffectiveCommand(string currentPlayState, string command)
+        {
+            ArgumentNullException.ThrowIfNull(command);
+            if (!string.Equals(command, CommandToggle, StringComparison.Ordinal))
+            {
+                return command;
+            }
+
+            bool active = string.Equals(currentPlayState, PlaySession.StatePlaying, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(currentPlayState, PlaySession.StatePaused, StringComparison.OrdinalIgnoreCase);
+            return active ? CommandExit : CommandEnter;
         }
 
         private static ToolOutput HandleEnter(
@@ -315,6 +339,23 @@ namespace Unitas.Editor.Mcp
             return ToolOutput.Untrusted(PlaySessionOrigin, payload)
                 .WithAffectedIdentities(session.PlaySessionId)
                 .WithOperation(session.OperationId);
+        }
+
+        private static ToolOutput HandleToggle(
+            McpHost host,
+            PlaySessionManager manager,
+            JsonNode arguments)
+        {
+            string callerSessionId = RequireCallerSession(host);
+            PlaySession? session = manager.TryGetSession(
+                ExtractOptionalString(arguments, "playSessionId"),
+                callerSessionId);
+            string effectiveCommand = ResolveEffectiveCommand(
+                session?.State ?? PlaySession.StateStopped,
+                CommandToggle);
+            return string.Equals(effectiveCommand, CommandExit, StringComparison.Ordinal)
+                ? HandleExit(host, manager, arguments)
+                : HandleEnter(host, manager, arguments);
         }
 
         private static ToolOutput HandleRequestGrant(McpHost host, JsonNode arguments)
@@ -617,6 +658,29 @@ namespace Unitas.Editor.Mcp
                     ["playSessionId"] = new JsonObject
                     {
                         ["type"] = "string",
+                    },
+                },
+            };
+        }
+
+        private static JsonObject ToggleSchema()
+        {
+            return new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject
+                {
+                    ["playSessionId"] = new JsonObject
+                    {
+                        ["type"] = "string",
+                    },
+                    ["bundleDirectory"] = new JsonObject
+                    {
+                        ["type"] = "string",
+                    },
+                    ["debug"] = new JsonObject
+                    {
+                        ["type"] = "boolean",
                     },
                 },
             };

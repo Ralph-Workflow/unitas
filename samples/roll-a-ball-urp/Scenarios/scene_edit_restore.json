@@ -38,7 +38,7 @@
       "editor_tool": {
         "tool": "scene.destroy_object",
         "arguments": {
-          "fileId": 1000000534
+          "fileId": "$create.fileId"
         }
       }
     },

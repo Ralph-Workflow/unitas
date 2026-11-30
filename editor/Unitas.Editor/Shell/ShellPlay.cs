@@ -6,9 +6,9 @@ namespace Unitas.Editor.Shell
 {
     public sealed class ShellPlay
     {
-        public const string CommandEnter = "play.enter";
-        public const string CommandExit = "play.exit";
-        public const string CommandToggle = "play.toggle";
+        public const string CommandEnter = PlayTools.CommandEnter;
+        public const string CommandExit = PlayTools.CommandExit;
+        public const string CommandToggle = PlayTools.CommandToggle;
         public const string CommandPause = "play.pause";
         public const string CommandStep = "play.step";
         public const string CommandState = "play.state";
@@ -102,19 +102,6 @@ namespace Unitas.Editor.Shell
             ExecuteCommand(host, sessionId, state, command, arguments);
         }
 
-        public static string ResolveEffectiveCommand(string currentPlayState, string command)
-        {
-            ArgumentNullException.ThrowIfNull(command);
-            if (!string.Equals(command, CommandToggle, StringComparison.Ordinal))
-            {
-                return command;
-            }
-
-            bool active = string.Equals(currentPlayState, StatePlaying, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(currentPlayState, StatePaused, StringComparison.OrdinalIgnoreCase);
-            return active ? CommandExit : CommandEnter;
-        }
-
         public static void ExecuteCommand(
             McpHost host,
             string sessionId,
@@ -127,12 +114,11 @@ namespace Unitas.Editor.Shell
             ArgumentNullException.ThrowIfNull(state);
             ArgumentNullException.ThrowIfNull(command);
 
-            string effectiveCommand = ResolveEffectiveCommand(state.PlayState, command);
             try
             {
                 JsonObject callArgs = BuildCallArguments(state.ActivePlaySessionId, arguments);
-                JsonNode envelope = host.CallTool(sessionId, effectiveCommand, callArgs);
-                ApplyPayload(state, UnwrapContent(envelope), effectiveCommand);
+                JsonNode envelope = host.CallTool(sessionId, command, callArgs);
+                ApplyPayload(state, UnwrapContent(envelope), command);
                 state.RebuildFormattedTexts();
             }
             catch (McpError error)
@@ -143,7 +129,7 @@ namespace Unitas.Editor.Shell
             }
         }
 
-        public static void ApplyPayload(WorkspaceState state, JsonObject? content, string effectiveCommand)
+        public static void ApplyPayload(WorkspaceState state, JsonObject? content, string command)
         {
             ArgumentNullException.ThrowIfNull(state);
             if (content == null)
@@ -162,7 +148,7 @@ namespace Unitas.Editor.Shell
             {
                 state.PlayState = reportedState!;
             }
-            else if (string.Equals(effectiveCommand, CommandExit, StringComparison.Ordinal))
+            else if (string.Equals(command, CommandExit, StringComparison.Ordinal))
             {
                 state.PlayState = StateStopped;
             }

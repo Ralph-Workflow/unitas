@@ -15,6 +15,7 @@ namespace Unitas.Editor.Tests
             EnterPauseStepAndExitTransitionWorkspaceStateWithStubWorker();
             ToggleTransitionsBetweenStoppedPlayingAndPausedStates();
             ShellHostRoutesPlayCommandEventsThroughShellPlay();
+            ShellPauseAndStepEventsDispatchThroughCallTool();
             MissingScopeOrWorkerFailureTransitionsWorkspaceStateToError();
             SearchSetCaptureRendersNonUniformSearchUiWhenAbiPresent();
         }
@@ -142,6 +143,43 @@ namespace Unitas.Editor.Tests
                 "shell-host-play: second play.toggle event transitions DTO playMode to stopped",
                 ShellPlay.StateStopped,
                 exitDto?["playMode"]?.GetValue<string>() ?? string.Empty);
+        }
+
+        private static void ShellPauseAndStepEventsDispatchThroughCallTool()
+        {
+            using McpHost host = new McpHost(new FixedClock(1_700_000_000_000L));
+            BuiltinDefaults.Register(host);
+            using StubWorker worker = new StubWorker();
+            using PlaySessionManager manager = new PlaySessionManager(_ => worker);
+            PlayTools.Register(host, manager);
+            ShellHost shell = new ShellHost(host);
+            shell.ApplyEvent(ShellEvent.InvokeCommand(ShellPlay.CommandEnter));
+            Check.Equal(
+                "shell-play-pause-step: play.enter event starts play mode",
+                ShellPlay.StatePlaying,
+                shell.State.PlayState);
+            shell.ApplyEvent(ShellEvent.InvokeCommand(ShellPlay.CommandPause));
+            Check.Equal(
+                "shell-play-pause-step: play.pause event pauses play mode",
+                ShellPlay.StatePaused,
+                shell.State.PlayState);
+            Check.Equal(
+                "shell-play-pause-step: play.pause event updates the shell play state text",
+                "Play: paused",
+                shell.State.PlayStateText);
+            shell.ApplyEvent(ShellEvent.InvokeCommand(ShellPlay.CommandStep));
+            Check.Equal(
+                "shell-play-pause-step: play.step event advances the play session by one frame",
+                1,
+                (int)worker.Frames);
+            Check.Equal(
+                "shell-play-pause-step: play.step event keeps the paused play state",
+                ShellPlay.StatePaused,
+                shell.State.PlayState);
+            Check.Equal(
+                "shell-play-pause-step: play.step event keeps the shell play state text",
+                "Play: paused",
+                shell.State.PlayStateText);
         }
 
         private static void MissingScopeOrWorkerFailureTransitionsWorkspaceStateToError()
