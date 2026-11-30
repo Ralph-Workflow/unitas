@@ -826,6 +826,27 @@ namespace Unitas.Bridge
 
         private bool _hasManagedAudioListener;
 
+        // The world renders every clip at its output sample rate, so a clip
+        // loaded at another rate has to be resampled before it plays. The
+        // bridge renders at the world's default output rate and never opens
+        // an audio device, so it declares that rate itself; without it the
+        // clip's frames are consumed at the output rate and a clip plays
+        // (output rate / clip rate) times too fast and finishes immediately.
+        private const uint AudioOutputSampleRate = 44100;
+
+        private bool _audioOutputSampleRateDeclared;
+
+        private void DeclareAudioOutputSampleRate()
+        {
+            if (_audioOutputSampleRateDeclared || _isDisposed || _runtimeHandle == 0)
+            {
+                return;
+            }
+
+            _audioOutputSampleRateDeclared = true;
+            RuntimeInterop.unitas_runtime_audio_set_device_sample_rate(_runtimeHandle, AudioOutputSampleRate);
+        }
+
         private void SyncAudioBeforeTick()
         {
             if (_isDisposed || _runtimeHandle == 0)

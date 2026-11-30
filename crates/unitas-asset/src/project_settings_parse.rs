@@ -170,7 +170,11 @@ fn apply_physics_setting_3d(
             settings.default_max_angular_speed = setting_f64(node, "PhysicsManager")?;
         }
         "m_AutoSimulation" => settings.auto_simulation = setting_bool(node, "PhysicsManager")?,
-        "m_DefaultMaterial" => settings.default_material = parse_material_reference(node),
+        "m_DefaultMaterial" => {
+            let (reference, diagnostic) = parse_material_reference(node);
+            settings.default_material = reference;
+            settings.default_material_diagnostic = diagnostic;
+        }
         _ => {
             debug_assert!(
                 matches!(name, "m_ObjectHideFlags" | "serializedVersion"),
@@ -197,26 +201,42 @@ fn setting_bool(node: &Node, document: &'static str) -> Result<bool, ProjectSett
     parse_bool_node(node, document)
 }
 
-fn parse_material_reference(node: &Node) -> Option<PhysicsMaterialReference> {
-    let entries = node.as_mapping()?;
-    let guid = entries
-        .iter()
-        .find(|(key, _)| key == "guid")
-        .and_then(|(_, value)| value.as_str())
-        .map(str::trim)
-        .unwrap_or_default();
-    if guid.is_empty() {
-        return None;
-    }
+fn parse_material_reference(node: &Node) -> (Option<PhysicsMaterialReference>, Option<String>) {
+    let Some(entries) = node.as_mapping() else {
+        return (
+            None,
+            Some("the m_DefaultMaterial value must be an object reference mapping".to_string()),
+        );
+    };
     let file_id = entries
         .iter()
         .find(|(key, _)| key == "fileID")
         .and_then(|(_, value)| value.as_i64())
         .unwrap_or_default();
-    Some(PhysicsMaterialReference {
-        guid: guid.to_string(),
-        file_id,
-    })
+    let guid = entries
+        .iter()
+        .find(|(key, _)| key == "guid")
+        .and_then(|(_, value)| value.as_str())
+        .map(str::trim);
+    match guid {
+        Some(guid) if !guid.is_empty() => (
+            Some(PhysicsMaterialReference {
+                guid: guid.to_string(),
+                file_id,
+            }),
+            None,
+        ),
+        Some(_) if file_id == 0 => (None, None),
+        Some(_) => (
+            None,
+            Some("the m_DefaultMaterial guid is blank".to_string()),
+        ),
+        None if file_id == 0 => (None, None),
+        None => (
+            None,
+            Some("the m_DefaultMaterial mapping has no guid key".to_string()),
+        ),
+    }
 }
 
 fn physics_solver_type(node: Option<&Node>) -> PhysicsSolverType {
@@ -306,7 +326,11 @@ fn apply_physics2d_setting(
             settings.layer_collision_matrix =
                 parse_layer_collision_matrix_node(node, "Physics2DSettings")?;
         }
-        "m_DefaultMaterial" => settings.default_material = parse_material_reference(node),
+        "m_DefaultMaterial" => {
+            let (reference, diagnostic) = parse_material_reference(node);
+            settings.default_material = reference;
+            settings.default_material_diagnostic = diagnostic;
+        }
         _ => {
             debug_assert!(
                 matches!(name, "m_ObjectHideFlags" | "serializedVersion"),

@@ -19,6 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 RUNTIME_LIBRARY = REPO_ROOT / "target" / "debug" / "libunitas_runtime.dylib"
 PLAYER_BINARY = REPO_ROOT / "target" / "debug" / "unitas-player"
 DEVICE_PLAYER_BINARY = REPO_ROOT / "target" / "perf-lane" / "unitas-player-device"
+PLAYER_STARTUP_PROJECT = REPO_ROOT / "samples" / "marble-rush"
 REPORT_PATH = REPO_ROOT / "target" / "perf-lane" / "report.json"
 REPORT_FIELDS: tuple[str, ...] = ("lane", "ok", "checks", "reason")
 CHECK_FIELDS: tuple[str, ...] = ("name", "ok", "value", "threshold", "detail")
@@ -519,7 +520,13 @@ def measure_player_startup_command() -> int:
     with tempfile.TemporaryDirectory(prefix="unitas_perf_player_startup_") as temp_dir:
         bundle_dir = Path(temp_dir) / "bundle"
         stage_completed = subprocess.run(
-            [str(DEVICE_PLAYER_BINARY), "--sample", str(bundle_dir), "--frames", "1"],
+            [
+                str(DEVICE_PLAYER_BINARY),
+                "--project",
+                str(PLAYER_STARTUP_PROJECT),
+                "--stage",
+                str(bundle_dir),
+            ],
             cwd=REPO_ROOT,
             check=False,
             capture_output=True,

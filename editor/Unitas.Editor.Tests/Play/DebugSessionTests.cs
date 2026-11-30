@@ -19,6 +19,8 @@ namespace Unitas.Editor.Tests.Play
         private const string SampleScriptRelativePath =
             "samples/marble-rush/Assets/Scripts/PlayerController.cs";
 
+        private const string SampleProjectRelativePath = "samples/marble-rush";
+
         private const int BreakpointLine = 71;
 
         private const int WaitTimeoutMilliseconds = 60000;
@@ -47,7 +49,7 @@ namespace Unitas.Editor.Tests.Play
                 "unitas-editor-debug-session-" + Guid.NewGuid().ToString("N"));
             try
             {
-                StageInstrumentedBundle(stageDirectory);
+                StageInstrumentedBundle(stageDirectory, repositoryRoot!);
                 if (!Directory.Exists(Path.Combine(stageDirectory, "Managed")))
                 {
                     Check.That("debug_session: the staged bundle carries the managed payload", false);
@@ -62,7 +64,7 @@ namespace Unitas.Editor.Tests.Play
             }
         }
 
-        private static void StageInstrumentedBundle(string stageDirectory)
+        private static void StageInstrumentedBundle(string stageDirectory, string repositoryRoot)
         {
             string player;
             try
@@ -83,11 +85,13 @@ namespace Unitas.Editor.Tests.Play
                 RedirectStandardError = true,
                 CreateNoWindow = true,
             };
-            startInfo.ArgumentList.Add("--sample");
+            startInfo.ArgumentList.Add("--project");
+            startInfo.ArgumentList.Add(Path.Combine(
+                repositoryRoot,
+                SampleProjectRelativePath.Replace('/', Path.DirectorySeparatorChar)));
+            startInfo.ArgumentList.Add("--stage");
             startInfo.ArgumentList.Add(stageDirectory);
             startInfo.ArgumentList.Add("--debug");
-            startInfo.ArgumentList.Add("--frames");
-            startInfo.ArgumentList.Add("1");
 
             using Process process = Process.Start(startInfo)!;
             // Both streams are drained while the player runs; a blocking read

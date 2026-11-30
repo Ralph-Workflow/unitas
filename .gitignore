@@ -24,7 +24,7 @@ rustc-ice-*.txt
 #.idea/
 
 PROMPT.md
-# Staged Marble Rush sample bundle produced by `unitas-player --sample marble-rush`
+# Staged Marble Rush sample bundle produced by `unitas-player --project samples/marble-rush --stage`
 /marble-rush/
 .agent/
 .agent/ralph-explore/

@@ -484,10 +484,7 @@ fn cook_default_material(
         return (None, None);
     };
     let (values, diagnostic) = resolve_default_material(reference, Some(index));
-    (
-        values.map(cooked_material_values),
-        diagnostic,
-    )
+    (values.map(cooked_material_values), diagnostic)
 }
 
 fn cook_physics_2d(

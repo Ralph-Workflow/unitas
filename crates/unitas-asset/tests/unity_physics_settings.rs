@@ -248,21 +248,20 @@ fn every_manifest_key_is_classified() {
             let entry = registry.iter().find(|entry| entry.names.contains(key));
             expect_true(
                 entry.is_some(),
-                &format!(
-                    "{file}: manifest key {key} is missing from the physics setting registry"
-                ),
+                &format!("{file}: manifest key {key} is missing from the physics setting registry"),
             );
-            let entry = entry.expect("registry key found");
-            assert_eq!(
-                entry.honoured,
-                entry.reason.is_none(),
-                "{file}: key {key} must state why it is not honoured"
-            );
-            if let Some(reason) = entry.reason {
-                assert!(
-                    !reason.trim().is_empty(),
-                    "{file}: key {key} has an empty reason"
+            if let Some(entry) = entry {
+                assert_eq!(
+                    entry.honoured,
+                    entry.reason.is_none(),
+                    "{file}: key {key} must state why it is not honoured"
                 );
+                if let Some(reason) = entry.reason {
+                    assert!(
+                        !reason.trim().is_empty(),
+                        "{file}: key {key} has an empty reason"
+                    );
+                }
             }
         }
     }

@@ -11,6 +11,7 @@ VERIFY_START := $(shell date +%s)
 DOTNET_BUILD_COMMAND := dotnet build bridge/Unitas.sln --configuration Release
 EDITOR_TEST_BINARY := editor/Unitas.Editor.Tests/bin/Release/net8.0/Unitas.Editor.Tests.dll
 EDITOR_TEST_BUNDLE := $(CURDIR)/target/editor-test-bundle
+EDITOR_TEST_PROJECT := $(CURDIR)/samples/marble-rush
 EDITOR_TEST_SHARD_FANOUT := 12
 BRIDGE_TEST_SHARD_COUNT := 12
 BRIDGE_TEST_SHARDS := 1 2 3 4 5 6 7 8 9 10 11 12
@@ -150,7 +151,7 @@ dotnet-test-run:
 	@rc=0; staging=""; \
 	if [ ! -f "$(EDITOR_TEST_BUNDLE)/bundle.manifest" ] || [ -n "$$(find samples/marble-rush/Assets bridge/Unitas.PlayerHost/bin/Release/net8.0 -type f -newer "$(EDITOR_TEST_BUNDLE)/bundle.manifest" -print -quit 2>/dev/null)" ]; then \
 		rm -rf "$(EDITOR_TEST_BUNDLE)"; \
-		"$(CURDIR)/target/debug/unitas-player" --sample "$(EDITOR_TEST_BUNDLE)" --frames 1 > /dev/null 2>&1 & staging=$$!; \
+		"$(CURDIR)/target/debug/unitas-player" --project "$(EDITOR_TEST_PROJECT)" --stage "$(EDITOR_TEST_BUNDLE)" > /dev/null 2>&1 & staging=$$!; \
 	fi; \
 	if [ -n "$$staging" ]; then wait $$staging || rc=1; fi; \
 	python3 tools/verify.py timed dotnet-test $(VERIFY_BUDGET_SECONDS) $(MAKE) --no-print-directory bridge-test-shards || rc=1; \

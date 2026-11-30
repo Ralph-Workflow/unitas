@@ -428,6 +428,12 @@ namespace Unitas.Bridge
             FlushDestroyedObjects();
             SyncSimulatedTransforms();
             SyncAudioSourceTransforms();
+            // The first frame renders no audio (the runtime opens its player
+            // loop on the second tick), so the output rate is declared once
+            // the frame is done: the clips registered by the scene are
+            // resampled to it before the first mix, and the managed clips
+            // built for that scene keep the rate of their asset.
+            DeclareAudioOutputSampleRate();
             SceneManager.PumpAsyncOperations();
             if (_scripts.Count == 0)
             {

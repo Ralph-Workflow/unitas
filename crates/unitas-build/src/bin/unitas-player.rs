@@ -12,18 +12,33 @@ use unitas_build::launch_bundle_windowed;
 use unitas_build::package::package_web_target;
 use unitas_build::player::install_project_trust;
 #[cfg(feature = "device")]
-use unitas_build::player::CANVAS_TEXT_SEPARATOR;
+use unitas_build::player::{
+    decode_bmp_bytes, mean_image_channel_error, CANVAS_TEXT_SEPARATOR,
+    DEFAULT_DEVICE_VERIFY_HEIGHT, DEFAULT_DEVICE_VERIFY_WIDTH,
+};
 use unitas_build::{
     launch_bundle, load_and_validate_bundle_manifest, package_desktop_targets,
     stage_bundle_for_host, BuildConfiguration, BuildMode, BuildTarget, WindowedLaunchOptions,
     STARTUP_FAILURE_EXIT_CODE,
 };
+#[cfg(feature = "device")]
+use unitas_render::{Image, GPU_CPU_MEAN_ERROR_TOLERANCE};
+#[cfg(feature = "device")]
+use unitas_runtime::window::GpuFramePresenter;
+#[cfg(feature = "device")]
+use unitas_runtime::Runtime;
 
 const USAGE: &str = "usage: unitas-player <bundle-dir | --project <dir>> [--windowed] [--frames <N>] [--dt <seconds>] [--width <W>] [--height <H>] [--demo-input] [--verify-device <ref.bmp>] [--capture-reference <out.bmp>] [--control-stdio] [--package-desktop <dir>] [--package-web <dir>] [--stage <dir>] [--debug]";
 
 const HELP: &str = "--debug   compile the staged Managed/ payload with script debugging enabled";
 
 const TRUST_REQUIRED_EXIT_CODE: u8 = 3;
+#[cfg(feature = "device")]
+const DEFAULT_DEVICE_VERIFY_FRAMES: usize = 12;
+#[cfg(feature = "device")]
+const WINDOWED_CAPTURE_SECONDS: u32 = 8;
+#[cfg(feature = "device")]
+const DEVICE_AUDIO_CAPTURE_PATH: &str = "target/device-lane/device_audio.wav";
 
 #[derive(Debug, Clone, PartialEq)]
 struct CliOptions {
@@ -505,14 +520,12 @@ fn main() -> ExitCode {
         return run_control_stdio(&cli);
     }
 
-    if cli.capture_reference.is_some() {
-        eprintln!("unitas-player: '--capture-reference' requires a project or bundle input; device capture staging is being migrated");
-        return ExitCode::from(2);
+    if let Some(ref reference_out) = cli.capture_reference {
+        return run_capture_reference(&cli, reference_out);
     }
 
-    if cli.verify_device.is_some() {
-        eprintln!("unitas-player: '--verify-device' requires a project or bundle input; device capture staging is being migrated");
-        return ExitCode::from(2);
+    if let Some(ref reference_path) = cli.verify_device {
+        return run_verify_device(&cli, reference_path);
     }
 
     let (resolved_bundle_dir, staged_temp_dir) = match resolve_launch_input(&cli) {
@@ -648,6 +661,204 @@ fn run_windowed(bundle_dir: &Path, _options: &WindowedLaunchOptions) -> ExitCode
     }
     eprintln!("unitas-player: the windowed player requires the device feature");
     ExitCode::from(2)
+}
+
+#[cfg(feature = "device")]
+fn capture_dimensions(cli: &CliOptions) -> (u32, u32) {
+    let width = if cli.width == 1280 {
+        DEFAULT_DEVICE_VERIFY_WIDTH
+    } else {
+        cli.width
+    };
+    let height = if cli.height == 720 {
+        DEFAULT_DEVICE_VERIFY_HEIGHT
+    } else {
+        cli.height
+    };
+    (width, height)
+}
+
+#[cfg(feature = "device")]
+fn capture_bundle_frame(bundle_dir: &Path, width: u32, height: u32) -> Result<Image, String> {
+    let (_manifest, startup_scene_path) =
+        load_and_validate_bundle_manifest(bundle_dir).map_err(|error| error.to_string())?;
+    let mut runtime = Runtime::new().map_err(|error| error.to_string())?;
+    runtime
+        .load_scene(&startup_scene_path)
+        .map_err(|error| error.to_string())?;
+    let mut presenter =
+        GpuFramePresenter::from_new_renderer().map_err(|error| error.to_string())?;
+    presenter.bind_scene(&runtime);
+    runtime
+        .tick(1.0 / 60.0)
+        .map_err(|error| error.to_string())?;
+    let image = presenter
+        .render_offscreen(&runtime, width.max(1), height.max(1))
+        .map_err(|error| error.to_string())?;
+    let _ = runtime.shutdown();
+    Ok(image)
+}
+
+#[cfg(feature = "device")]
+fn run_capture_reference(cli: &CliOptions, reference_out: &Path) -> ExitCode {
+    let (bundle_dir, staged_dir) = match resolve_launch_input(cli) {
+        Ok(resolved) => resolved,
+        Err(code) => return code,
+    };
+    let (width, height) = capture_dimensions(cli);
+    let exit_code = match capture_bundle_frame(&bundle_dir, width, height) {
+        Ok(image) => match image.write_bmp(reference_out) {
+            Ok(()) => {
+                println!(
+                    "captured_reference={} width={} height={}",
+                    reference_out.display(),
+                    image.width,
+                    image.height
+                );
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!(
+                    "unitas-player startup failed: failed to write '{}': {error}",
+                    reference_out.display()
+                );
+                ExitCode::from(STARTUP_FAILURE_EXIT_CODE)
+            }
+        },
+        Err(error) => {
+            eprintln!("unitas-player startup failed: {error}");
+            ExitCode::from(STARTUP_FAILURE_EXIT_CODE)
+        }
+    };
+    remove_staged_dir(staged_dir);
+    exit_code
+}
+
+#[cfg(not(feature = "device"))]
+fn run_capture_reference(_cli: &CliOptions, _reference_out: &Path) -> ExitCode {
+    eprintln!("unitas-player: '--capture-reference' requires the device feature");
+    ExitCode::from(2)
+}
+
+#[cfg(feature = "device")]
+fn run_verify_device(cli: &CliOptions, reference_path: &Path) -> ExitCode {
+    let (bundle_dir, staged_dir) = match resolve_launch_input(cli) {
+        Ok(resolved) => resolved,
+        Err(code) => return code,
+    };
+    let frames = cli.frames.unwrap_or(DEFAULT_DEVICE_VERIFY_FRAMES) as u64;
+    let exit_code = verify_bundle_device(&bundle_dir, reference_path, frames);
+    remove_staged_dir(staged_dir);
+    exit_code
+}
+
+#[cfg(not(feature = "device"))]
+fn run_verify_device(_cli: &CliOptions, _reference_path: &Path) -> ExitCode {
+    eprintln!("unitas-player: '--verify-device' requires the device feature");
+    ExitCode::from(2)
+}
+
+#[cfg(feature = "device")]
+fn verify_bundle_device(bundle_dir: &Path, reference_path: &Path, frames: u64) -> ExitCode {
+    let reference_bytes = match fs::read(reference_path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!(
+                "unitas-player startup failed: failed to read the approved reference '{}': {error}",
+                reference_path.display()
+            );
+            return ExitCode::from(STARTUP_FAILURE_EXIT_CODE);
+        }
+    };
+    let reference_image = match decode_bmp_bytes(&reference_bytes) {
+        Ok(image) => image,
+        Err(message) => {
+            eprintln!(
+                "unitas-player startup failed: invalid approved reference '{}': {message}",
+                reference_path.display()
+            );
+            return ExitCode::from(STARTUP_FAILURE_EXIT_CODE);
+        }
+    };
+    let width = reference_image.width;
+    let height = reference_image.height;
+    let frame = match capture_bundle_frame(bundle_dir, width, height) {
+        Ok(image) => image,
+        Err(error) => {
+            eprintln!("unitas-player startup failed: {error}");
+            return ExitCode::from(STARTUP_FAILURE_EXIT_CODE);
+        }
+    };
+    let mean_channel_error = match mean_image_channel_error(&frame, &reference_image) {
+        Ok(error) => error,
+        Err(message) => {
+            eprintln!("unitas-player startup failed: {message}");
+            return ExitCode::from(STARTUP_FAILURE_EXIT_CODE);
+        }
+    };
+    let tolerance = GPU_CPU_MEAN_ERROR_TOLERANCE;
+    if mean_channel_error > tolerance {
+        eprintln!(
+            "unitas-player startup failed: GPU frame mean channel error {mean_channel_error:.3} exceeds tolerance {tolerance:.3} against '{}'",
+            reference_path.display()
+        );
+        return ExitCode::from(STARTUP_FAILURE_EXIT_CODE);
+    }
+    if let Err(error) = install_project_trust(bundle_dir) {
+        eprintln!("unitas-player refused to run project code: {error}");
+        return ExitCode::from(TRUST_REQUIRED_EXIT_CODE);
+    }
+    let options = WindowedLaunchOptions {
+        width,
+        height,
+        max_frames: Some(frames.max(4)),
+        fixed_delta_seconds: Some(1.0 / 60.0),
+        capture_last_frame: false,
+        start_audio_device: true,
+        inject_demo_input: true,
+        pause_audio_on_focus_loss: false,
+    };
+    let audio_capture = unitas_audio::output::arm_capture(WINDOWED_CAPTURE_SECONDS);
+    let windowed = match launch_bundle_windowed(bundle_dir, &options) {
+        Ok(result) => result,
+        Err(error) => {
+            eprintln!("unitas-player startup failed: {error}");
+            return ExitCode::from(STARTUP_FAILURE_EXIT_CODE);
+        }
+    };
+    if let Err(error) = audio_capture.write_wav(Path::new(DEVICE_AUDIO_CAPTURE_PATH)) {
+        eprintln!(
+            "unitas-player startup failed: failed to write the device audio capture '{DEVICE_AUDIO_CAPTURE_PATH}': {error}"
+        );
+        return ExitCode::from(STARTUP_FAILURE_EXIT_CODE);
+    }
+    println!(
+        "device_verify=ok reference={} size={}x{} frames_presented={} mean_error={:.4} tolerance={:.4} audio_active={} audio_status=\"{}\" audio_frames={} audio_underflow_frames={} final_pos=({:.3},{:.3},{:.3}) canvas={} canvas_texts=\"{}\" shadow={}",
+        reference_path.display(),
+        width,
+        height,
+        windowed.frames_presented,
+        mean_channel_error,
+        tolerance,
+        windowed.audio_device_active,
+        windowed.audio_device_status,
+        windowed.audio_frames_pushed,
+        windowed.audio_underflow_frames,
+        windowed.final_ball_position[0],
+        windowed.final_ball_position[1],
+        windowed.final_ball_position[2],
+        windowed.canvas,
+        windowed.canvas_texts.join(CANVAS_TEXT_SEPARATOR),
+        windowed.shadow
+    );
+    ExitCode::SUCCESS
+}
+
+#[cfg(feature = "device")]
+fn remove_staged_dir(staged_dir: Option<PathBuf>) {
+    if let Some(dir) = staged_dir {
+        let _ = fs::remove_dir_all(dir);
+    }
 }
 
 fn run_control_stdio(cli: &CliOptions) -> ExitCode {

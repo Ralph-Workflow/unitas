@@ -2460,17 +2460,21 @@ fn open_report_names_every_gap_unknown_key_and_malformed_default_material() -> T
             });
         expect_true(
             found.is_some(),
-            &format!("open report must name gap {expected}: {:?}", report.physics_settings),
+            &format!(
+                "open report must name gap {expected}: {:?}",
+                report.physics_settings
+            ),
         );
-        let diagnostic = found.expect("gap diagnostic found");
-        assert!(
-            !diagnostic.consequence.trim().is_empty(),
-            "gap {expected} must name its reason"
-        );
-        assert!(
-            diagnostic.asset.starts_with("ProjectSettings/"),
-            "gap {expected} must name its settings file"
-        );
+        if let Some(diagnostic) = found {
+            assert!(
+                !diagnostic.consequence.trim().is_empty(),
+                "gap {expected} must name its reason"
+            );
+            assert!(
+                diagnostic.asset.starts_with("ProjectSettings/"),
+                "gap {expected} must name its settings file"
+            );
+        }
     }
     assert_eq!(
         gaps.len(),

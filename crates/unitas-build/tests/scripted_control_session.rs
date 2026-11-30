@@ -81,6 +81,16 @@ fn the_control_session_reports_the_coreclr_script_host() -> TestResult {
     let Some((root, bundle)) = private_bundle("scripted-control-session")? else {
         return Ok(());
     };
+    let payload = bundle
+        .join(MANAGED_DIR_NAME)
+        .join(PLAYER_HOST_ASSEMBLY_FILENAME);
+    if !payload.is_file() {
+        return Err(format!(
+            "the staged bundle has no managed player host payload at '{}'; the .NET bridge must be built before the Rust lane stages a bundle",
+            payload.display()
+        )
+        .into());
+    }
     let (line, status, stderr) = run_control_state_query(&root, &bundle)?;
     if line.trim().is_empty() {
         return Err(format!(
@@ -137,7 +147,7 @@ fn run_control_state_query(
     let mut line = String::new();
     reader.read_line(&mut line)?;
     let status = child.wait()?;
-    let stderr = fs::read_to_string(&stderr_path).unwrap_or_default();
+    let stderr = String::from_utf8_lossy(&fs::read(&stderr_path).unwrap_or_default()).into_owned();
     Ok((line, status, stderr))
 }
 

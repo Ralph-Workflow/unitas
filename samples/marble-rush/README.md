@@ -483,8 +483,11 @@ collider of its own.
 this file. Its metadata (owner, trigger, lane, evidence, review condition) is
 declared in `tools/verify_samples.py` and in the `Makefile`.
 
-The lane also runs a **native scripted launch** (`unitas-player --sample
---frames 120`): the native player boots the project's own managed C# in
+The lane also runs a **native scripted launch** for each sample: the lane
+stages that sample's own bundle with `unitas-player --project <project>
+--stage <bundle-dir>` and then launches that exact bundle with
+`unitas-player <bundle-dir> --frames 120`. The native player boots the
+project's own managed C# in
 process through the CoreCLR host and reports `script_host=coreclr` and
 `frames_stepped=120`. That path is green.
 

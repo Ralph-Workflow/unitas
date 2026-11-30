@@ -5,6 +5,7 @@ import json
 import os
 import queue
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,8 @@ CONTROL_STDIO_CHUNK_FRAMES = 30
 CONTROL_STDIO_MAX_FRAMES = 300
 CONTROL_STDIO_STOP_TIMEOUT_SECONDS = 5.0
 CONTROL_STATE_FIELDS = ("frames", "script_host")
+NATIVE_LAUNCH_FRAMES = 120
+BUNDLE_MANIFEST_NAME = "bundle.manifest"
 
 
 class PackagedProofError(Exception):
@@ -364,14 +367,80 @@ def run_scenario(
     return check_absent_logs(scenario_path, report_path)
 
 
-def native_scripted_launch(env: dict[str, str]) -> int:
-    name = "native-scripted-launch"
-    command = [
-        str(REPO_ROOT / "target" / "debug" / "unitas-player"),
-        "--sample",
-        "--frames",
-        "120",
-    ]
+def native_launch_projects(
+    manifests: list[sample_manifest.SampleManifest], repo_root: Path
+) -> list[tuple[str, Path]]:
+    projects: list[tuple[str, Path]] = []
+    for manifest in manifests:
+        if not sample_manifest.entries_for_front_end(manifest, "scripted"):
+            continue
+        projects.append((manifest.project, project_dir_of(manifest, repo_root)))
+    return projects
+
+
+def native_stage_dir(project: str) -> Path:
+    return REPORT_DIR / f"bundle-{project}"
+
+
+def stage_command(project_dir: Path, stage_dir: Path) -> list[str]:
+    return [str(PLAYER_BINARY), "--project", str(project_dir), "--stage", str(stage_dir)]
+
+
+def native_launch_command(bundle_dir: Path) -> list[str]:
+    return [str(PLAYER_BINARY), str(bundle_dir), "--frames", str(NATIVE_LAUNCH_FRAMES)]
+
+
+def staged_bundle_path(output: str) -> Path | None:
+    for line in output.splitlines():
+        if not line.startswith("staged_bundle="):
+            continue
+        raw = line.removeprefix("staged_bundle=").strip()
+        if not raw:
+            return None
+        path = Path(raw)
+        if not path.is_absolute():
+            path = REPO_ROOT / path
+        return path.resolve()
+    return None
+
+
+def stage_project_bundle(project_dir: Path, stage_dir: Path, env: dict[str, str]) -> Path | None:
+    name = f"stage-bundle-{project_dir.name}"
+    command = stage_command(project_dir, stage_dir)
+    emit(f"step {name}: {' '.join(command)}")
+    started = time.monotonic()
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=REPO_ROOT,
+            env=env,
+            timeout=BUILD_BUDGET_SECONDS,
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+    except subprocess.TimeoutExpired:
+        emit(f"step {name}: exceeded {BUILD_BUDGET_SECONDS:.0f}s budget")
+        return None
+    elapsed = time.monotonic() - started
+    output = completed.stdout or ""
+    emit(output)
+    emit(f"step {name}: exit {completed.returncode} in {elapsed:.1f}s")
+    if completed.returncode != 0:
+        return None
+    bundle_dir = staged_bundle_path(output)
+    if bundle_dir is None:
+        emit(f"step {name}: the player reported no staged bundle")
+        return None
+    if not (bundle_dir / BUNDLE_MANIFEST_NAME).is_file():
+        emit(f"step {name}: the staged bundle at {bundle_dir} carries no {BUNDLE_MANIFEST_NAME}")
+        return None
+    return bundle_dir
+
+
+def native_scripted_launch(bundle_dir: Path, env: dict[str, str], name: str) -> int:
+    command = native_launch_command(bundle_dir)
     emit(f"step {name}: {' '.join(command)}")
     started = time.monotonic()
     try:
@@ -397,10 +466,31 @@ def native_scripted_launch(env: dict[str, str]) -> int:
     if "script_host=coreclr" not in output:
         emit(f"step {name}: the player did not report script_host=coreclr")
         return 1
-    if "frames_stepped=120" not in output:
-        emit(f"step {name}: the player did not report frames_stepped=120")
+    if f"frames_stepped={NATIVE_LAUNCH_FRAMES}" not in output:
+        emit(f"step {name}: the player did not report frames_stepped={NATIVE_LAUNCH_FRAMES}")
         return 1
     return 0
+
+
+def native_scripted_launches(
+    manifests: list[sample_manifest.SampleManifest],
+    repo_root: Path,
+    env: dict[str, str],
+) -> list[tuple[str, int]]:
+    results: list[tuple[str, int]] = []
+    for project, project_dir in native_launch_projects(manifests, repo_root):
+        name = f"native-scripted-launch:{project}"
+        stage_dir = native_stage_dir(project)
+        stage_dir.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            bundle_dir = stage_project_bundle(project_dir, stage_dir, env)
+            if bundle_dir is None:
+                results.append((name, 1))
+                continue
+            results.append((name, native_scripted_launch(bundle_dir, env, name)))
+        finally:
+            shutil.rmtree(stage_dir, ignore_errors=True)
+    return results
 
 
 def pump_control_responses(
@@ -547,6 +637,10 @@ def drive_packaged_replay(
     raise PackagedProofError(message)
 
 
+def packaged_replay_command(executable: Path) -> list[str]:
+    return [str(executable), "--control-stdio"]
+
+
 def packaged_player_replay(
     executable: Path,
     env: dict[str, str],
@@ -557,12 +651,13 @@ def packaged_player_replay(
         emit(f"step {name}: the manifest declares no packaged assertion for this contract")
         return 1
     patterns = compile_assertions(contract.assertions)
-    emit(f"step {name}: {executable} --control-stdio")
+    command = packaged_replay_command(executable)
+    emit(f"step {name}: {' '.join(command)}")
     started = time.monotonic()
     deadline = started + RUN_BUDGET_SECONDS
     responses: queue.Queue[str | None] = queue.Queue()
     process = subprocess.Popen(
-        [str(executable), "--control-stdio"],
+        command,
         cwd=REPO_ROOT,
         env=env,
         stdin=subprocess.PIPE,
@@ -673,13 +768,35 @@ def check_package_not_launched(target: str, report: dict[str, object]) -> None:
         raise PackagedProofError(message)
 
 
-def check_packaged_report(log_path: Path) -> Path:
+def packaged_bundle_dir(app_path: Path) -> Path | None:
+    manifests = sorted(app_path.rglob(BUNDLE_MANIFEST_NAME))
+    if len(manifests) != 1:
+        return None
+    return manifests[0].parent
+
+
+def read_package_report(report_path: Path) -> dict[str, object]:
+    try:
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+    except ValueError as error:
+        emit(f"build report at {report_path} does not parse: {error}")
+        message = "build report does not parse"
+        raise PackagedProofError(message) from error
+    if not isinstance(report, dict):
+        emit(f"build report at {report_path} is not a JSON object")
+        message = "build report is not an object"
+        raise PackagedProofError(message)
+    return report
+
+
+def check_packaged_report(log_path: Path) -> tuple[Path, Path]:
     if not log_path.is_file():
         emit(f"packaging log missing at {log_path}")
         message = "packaging log missing"
         raise PackagedProofError(message)
     lines = log_path.read_text(encoding="utf-8").splitlines()
     launch_artifacts: dict[str, Path] = {}
+    app_paths: dict[str, Path] = {}
     for target in PACKAGE_TARGETS:
         packaged = package_output_lines(lines, "packaged_app", target)
         reports = package_output_lines(lines, "build_report", target)
@@ -700,12 +817,7 @@ def check_packaged_report(log_path: Path) -> Path:
             emit(f"build report missing at {report_path}")
             message = "build report missing"
             raise PackagedProofError(message)
-        try:
-            report = json.loads(report_path.read_text(encoding="utf-8"))
-        except ValueError as error:
-            emit(f"build report at {report_path} does not parse: {error}")
-            message = "build report does not parse"
-            raise PackagedProofError(message) from error
+        report = read_package_report(report_path)
         check_package_report_fields(target, report)
         findings = report.get("compatibility_findings")
         if not isinstance(findings, list) or not findings:
@@ -731,29 +843,48 @@ def check_packaged_report(log_path: Path) -> Path:
                 f"on this machine)"
             )
         launch_artifacts[target] = Path(launchers[0].removeprefix(f"launch_artifact[{target}]="))
-    return launch_artifacts[LAUNCHED_PACKAGE_TARGET]
+        app_paths[target] = app_path
+    bundle_dir = packaged_bundle_dir(app_paths[LAUNCHED_PACKAGE_TARGET])
+    if bundle_dir is None:
+        emit(f"packaged artifact carries no {BUNDLE_MANIFEST_NAME}")
+        message = "packaged artifact carries no bundle manifest"
+        raise PackagedProofError(message)
+    return launch_artifacts[LAUNCHED_PACKAGE_TARGET], bundle_dir
+
+
+def package_command(project_dir: Path, output_dir: Path) -> list[str]:
+    return [
+        str(PLAYER_BINARY),
+        "--package-desktop",
+        str(output_dir),
+        "--project",
+        str(project_dir),
+    ]
 
 
 def packaged_player_proof(
     env: dict[str, str],
-    contracts: list[tuple[str, sample_manifest.ScenarioEntry]],
+    manifests: list[sample_manifest.SampleManifest],
 ) -> int:
     name = "packaged-player-proof"
+    contracts = packaged_contracts(manifests)
     if len(contracts) != 1:
         emit(
             f"step {name}: the manifests declare {len(contracts)} packaged replay contracts; "
             "the packaged player seam packages one sample, so exactly one is required"
         )
         return 1
-    _project, entry = contracts[0]
+    project, entry = contracts[0]
     entry_contract = entry.packaged
     if entry_contract is None:
         emit(f"step {name}: the packaged contract entry carries no assertion")
         return 1
+    manifest = next(item for item in manifests if item.project == project)
+    project_dir = project_dir_of(manifest, REPO_ROOT)
     rc = run_step(
         (
-            "package-sample",
-            [str(PLAYER_BINARY), "--package-sample", str(PACKAGED_DIR)],
+            f"package-{project}",
+            package_command(project_dir, PACKAGED_DIR),
             BUILD_BUDGET_SECONDS,
             REPORT_DIR / "package-sample.log",
             REPO_ROOT,
@@ -764,9 +895,10 @@ def packaged_player_proof(
         emit(f"step {name}: packaging failed (exit {rc})")
         return rc
     try:
-        executable = check_packaged_report(REPORT_DIR / "package-sample.log")
+        executable, bundle_dir = check_packaged_report(REPORT_DIR / "package-sample.log")
     except PackagedProofError:
         return 1
+    emit(f"step {name}: the packaged player launches the bundle at {bundle_dir}")
     if packaged_player_replay(executable, env, entry_contract) != 0:
         return 1
     emit(f"step {name}: passed")
@@ -784,7 +916,6 @@ def run_lane() -> int:
         return 1
     for line in coverage_lines(manifests):
         emit(line)
-    contracts = packaged_contracts(manifests)
 
     build_steps: list[tuple[str, list[str], float, Path | None, Path]] = [
         (
@@ -827,8 +958,8 @@ def run_lane() -> int:
     results.extend(
         (step[0], run_step(step, env)) for step in editor_lane_steps(manifests, REPO_ROOT)
     )
-    results.append(("native-scripted-launch", native_scripted_launch(env)))
-    results.append(("packaged-player-proof", packaged_player_proof(env, contracts)))
+    results.extend(native_scripted_launches(manifests, REPO_ROOT, env))
+    results.append(("packaged-player-proof", packaged_player_proof(env, manifests)))
 
     emit("scenario summary:")
     for line in summary_lines(results):

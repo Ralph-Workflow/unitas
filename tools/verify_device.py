@@ -46,6 +46,8 @@ GAME_SCORE_PATTERN = re.compile(r"Pickup collected score (\d+)")
 GAME_CHIME_PATTERN = re.compile(r"collect chime played pickup_frame=(\d+)")
 LANE_DIR = REPO_ROOT / "target" / "device-lane"
 REPORT_PATH = LANE_DIR / "report.json"
+DEVICE_PROJECT = REPO_ROOT / "samples" / "marble-rush"
+DEVICE_BUNDLE_DIR = LANE_DIR / "bundle"
 REPORT_FIELDS: tuple[str, ...] = ("lane", "ok", "checks", "reason")
 CHECK_FIELDS: tuple[str, ...] = ("name", "ok", "value", "threshold", "detail")
 ACTUAL_CAPTURE_PATH = LANE_DIR / "actual_gpu_frame.bmp"
@@ -492,7 +494,7 @@ def chime_capture_reason(wav_path: Path, pickup_frame: int) -> tuple[str | None,
 
 def start_control_process() -> subprocess.Popen[str]:
     return subprocess.Popen(
-        [str(PLAYER_BINARY), "--control-stdio"],
+        [str(PLAYER_BINARY), str(DEVICE_BUNDLE_DIR), "--control-stdio"],
         cwd=REPO_ROOT,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -691,12 +693,32 @@ def run_package_device_gates(budget_seconds: float) -> int:
     return 0
 
 
+def stage_device_bundle(budget_seconds: float) -> int:
+    rc, _ = run_step(
+        "stage-bundle",
+        (
+            str(PLAYER_BINARY),
+            "--project",
+            str(DEVICE_PROJECT),
+            "--stage",
+            str(DEVICE_BUNDLE_DIR),
+        ),
+        budget_seconds,
+    )
+    return rc
+
+
 def prepare_actual_capture(actual_capture: Path | None, budget_seconds: float) -> tuple[int, Path]:
     if actual_capture is not None:
         return 0, actual_capture
     rc, _ = run_step(
         "capture-gpu-frame",
-        (str(PLAYER_BINARY), "--capture-reference", str(ACTUAL_CAPTURE_PATH)),
+        (
+            str(PLAYER_BINARY),
+            str(DEVICE_BUNDLE_DIR),
+            "--capture-reference",
+            str(ACTUAL_CAPTURE_PATH),
+        ),
         budget_seconds,
     )
     return rc, ACTUAL_CAPTURE_PATH
@@ -904,6 +926,18 @@ def run_device_lane(
         write_report(build_report(checks, f"the build gates exited {rc}", ok=False))
         return rc
 
+    rc = stage_device_bundle(budget_seconds)
+    checks.append(
+        check_line(
+            "stage-bundle",
+            ok=rc == 0,
+            detail="" if rc == 0 else f"the bundle staging step exited {rc}",
+        )
+    )
+    if rc != 0:
+        write_report(build_report(checks, f"the bundle staging step exited {rc}", ok=False))
+        return rc
+
     rc, actual = prepare_actual_capture(actual_capture, budget_seconds)
     checks.append(
         check_line(
@@ -940,6 +974,7 @@ def run_device_lane(
         "device-verify",
         (
             str(PLAYER_BINARY),
+            str(DEVICE_BUNDLE_DIR),
             "--verify-device",
             str(DEFAULT_REFERENCE_BMP),
             "--frames",

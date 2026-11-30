@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::config::{BuildConfiguration, BuildMode, BuildValidationError};
 use crate::licensing;
@@ -45,6 +45,8 @@ const SCRIPT_COMPILE_LOCK_FILENAME: &str = ".compile.lock";
 const SCRIPT_COMPILE_LOCK_POLL: Duration = Duration::from_millis(20);
 const SCRIPT_COMPILE_LOCK_DEADLINE: Duration = Duration::from_secs(180);
 const SCRIPT_COMPILE_LOCK_STALE_AFTER: Duration = Duration::from_secs(180);
+const PAYLOAD_SNAPSHOT_ATTEMPTS: usize = 30;
+const PAYLOAD_SNAPSHOT_PAUSE: Duration = Duration::from_millis(100);
 
 static SCRIPT_COMPILE_COUNT: AtomicU64 = AtomicU64::new(0);
 
@@ -1032,13 +1034,10 @@ fn write_managed_payload(
         path: managed_dir.clone(),
         message: error.to_string(),
     })?;
-    for (filename, source) in sources {
-        let bytes = fs::read(source).map_err(|error| BundleError::Io {
-            path: source.clone(),
-            message: error.to_string(),
-        })?;
+    let payload = read_stable_payload_set(sources)?;
+    for (filename, source, bytes) in &payload {
         let staged_path = format!("{MANAGED_DIR_NAME}/{filename}");
-        fs::write(managed_dir.join(filename), &bytes).map_err(|error| BundleError::Io {
+        fs::write(managed_dir.join(filename), bytes).map_err(|error| BundleError::Io {
             path: managed_dir.join(filename),
             message: error.to_string(),
         })?;
@@ -1047,12 +1046,80 @@ fn write_managed_payload(
             index: entries.len(),
             source_path: source.to_string_lossy().replace('\\', "/"),
             staged_path,
-            content_hash: content_hash_hex(&bytes),
+            content_hash: content_hash_hex(bytes),
             size_bytes: bytes.len() as u64,
             root_object_count: 0,
         });
     }
     Ok(())
+}
+
+/// Reads the managed payload as one snapshot. The .NET build replaces the
+/// player host payload while the Rust lane stages a bundle, and a copy taken
+/// mid-replacement is a half-written assembly that cannot boot: every source
+/// must keep its size across the copy and a pause before the snapshot counts.
+fn read_stable_payload_set(
+    sources: &[(String, PathBuf)],
+) -> Result<Vec<(String, PathBuf, Vec<u8>)>, BundleError> {
+    let mut failure = BundleError::Io {
+        path: PathBuf::new(),
+        message: String::from("the managed payload could not be read"),
+    };
+    for _ in 0..PAYLOAD_SNAPSHOT_ATTEMPTS {
+        match read_payload_snapshot_set(sources) {
+            Ok(payload) => return Ok(payload),
+            Err(error) => {
+                failure = error;
+                std::thread::sleep(PAYLOAD_SNAPSHOT_PAUSE);
+            }
+        }
+    }
+    Err(failure)
+}
+
+fn read_payload_snapshot_set(
+    sources: &[(String, PathBuf)],
+) -> Result<Vec<(String, PathBuf, Vec<u8>)>, BundleError> {
+    let mut payload = Vec::with_capacity(sources.len());
+    for (filename, source) in sources {
+        let bytes = read_payload_snapshot(source)?;
+        payload.push((filename.clone(), source.clone(), bytes));
+    }
+    std::thread::sleep(PAYLOAD_SNAPSHOT_PAUSE);
+    for (_, source, bytes) in &payload {
+        let state = payload_file_state(source)?;
+        if state.0 != bytes.len() as u64 {
+            return Err(BundleError::Io {
+                path: source.clone(),
+                message: String::from("the managed payload is being rewritten"),
+            });
+        }
+    }
+    Ok(payload)
+}
+
+fn read_payload_snapshot(path: &Path) -> Result<Vec<u8>, BundleError> {
+    let before = payload_file_state(path)?;
+    let bytes = fs::read(path).map_err(|error| BundleError::Io {
+        path: path.to_path_buf(),
+        message: error.to_string(),
+    })?;
+    let after = payload_file_state(path)?;
+    if bytes.is_empty() || before != after {
+        return Err(BundleError::Io {
+            path: path.to_path_buf(),
+            message: String::from("the managed payload is being rewritten"),
+        });
+    }
+    Ok(bytes)
+}
+
+fn payload_file_state(path: &Path) -> Result<(u64, Option<SystemTime>), BundleError> {
+    let metadata = fs::metadata(path).map_err(|error| BundleError::Io {
+        path: path.to_path_buf(),
+        message: error.to_string(),
+    })?;
+    Ok((metadata.len(), metadata.modified().ok()))
 }
 
 /// Copies the cached game assemblies into the staging output. Returns whether

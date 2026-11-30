@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from tools import sample_manifest
+from tools import sample_manifest, verify_samples
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -205,6 +205,79 @@ def test_checked_in_manifests_declare_the_front_end_of_every_entry() -> None:
             assert set(entry.front_ends) <= set(manifest.front_ends)
             if entry.packaged is not None:
                 assert "packaged_replay" in entry.front_ends
+
+
+def test_each_manifest_project_resolves_its_own_project_directory() -> None:
+    manifests = sample_manifest.load_manifests(REPO_ROOT)
+    directories: dict[str, Path] = {}
+    for manifest in manifests:
+        project_dir = (REPO_ROOT / manifest.path).parent.parent
+        assert project_dir.name == manifest.project
+        assert project_dir not in directories.values()
+        directories[manifest.project] = project_dir
+    assert set(directories) == {"marble-rush", "2d-platformer", "roll-a-ball-urp"}
+
+
+def test_native_launch_commands_never_use_the_removed_sample_flag(tmp_path: Path) -> None:
+    manifests = sample_manifest.load_manifests(REPO_ROOT)
+    projects = verify_samples.native_launch_projects(manifests, REPO_ROOT)
+    assert projects
+    stage_dir = tmp_path / "stage"
+    for _project, project_dir in projects:
+        stage = verify_samples.stage_command(project_dir, stage_dir)
+        launch = verify_samples.native_launch_command(stage_dir)
+        for command in (stage, launch):
+            assert "--sample" not in command
+        assert stage[:2] == [str(verify_samples.PLAYER_BINARY), "--project"]
+        assert stage[2] == str(project_dir)
+        assert stage[3:5] == ["--stage", str(stage_dir)]
+        assert launch[0] == str(verify_samples.PLAYER_BINARY)
+        assert launch[1] == str(stage_dir)
+        assert launch[2:] == ["--frames", "120"]
+
+
+def test_native_launch_plan_resolves_a_distinct_bundle_per_project() -> None:
+    manifests = sample_manifest.load_manifests(REPO_ROOT)
+    projects = verify_samples.native_launch_projects(manifests, REPO_ROOT)
+    assert [project for project, _ in projects] == [
+        "2d-platformer",
+        "marble-rush",
+        "roll-a-ball-urp",
+    ]
+    stage_dirs = [verify_samples.native_stage_dir(project) for project, _ in projects]
+    assert len(set(stage_dirs)) == len(stage_dirs)
+    for (project, project_dir), stage_dir in zip(projects, stage_dirs, strict=True):
+        assert project_dir == REPO_ROOT / "samples" / project
+        command = verify_samples.stage_command(project_dir, stage_dir)
+        assert command[command.index("--project") + 1] == str(project_dir)
+        assert command[command.index("--stage") + 1] == str(stage_dir)
+
+
+def test_samples_lane_source_never_names_the_removed_sample_flag() -> None:
+    source = (REPO_ROOT / "tools" / "verify_samples.py").read_text(encoding="utf-8")
+    assert '"--sample"' not in source
+    assert "'--sample'" not in source
+
+
+def test_packaged_proof_packages_the_contract_project_own_bundle(tmp_path: Path) -> None:
+    project_dir = REPO_ROOT / "samples" / "marble-rush"
+    output_dir = tmp_path / "packaged"
+    command = verify_samples.package_command(project_dir, output_dir)
+    assert "--package-desktop" in command
+    assert "--package-sample" not in command
+    assert command[command.index("--project") + 1] == str(project_dir)
+    assert command[command.index("--package-desktop") + 1] == str(output_dir)
+
+
+def test_packaged_replay_runs_the_packaged_artifact_bundle(tmp_path: Path) -> None:
+    app = tmp_path / "Marble Rush.app"
+    resources = app / "Contents" / "Resources"
+    resources.mkdir(parents=True)
+    (resources / "bundle.manifest").write_text("{}", encoding="utf-8")
+    assert verify_samples.packaged_bundle_dir(app) == resources
+    executable = app / "Contents" / "MacOS" / "Marble Rush"
+    command = verify_samples.packaged_replay_command(executable)
+    assert command == [str(executable), "--control-stdio"]
 
 
 def test_checked_in_manifests_split_scripted_and_headless_editor_proof() -> None:
