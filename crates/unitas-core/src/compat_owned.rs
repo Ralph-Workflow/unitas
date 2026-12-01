@@ -1083,19 +1083,21 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
         capability: "CPU, frame, rendering, memory, physics, audio, and target profiling",
         parts: &[
             OwnedCapabilityPart {
-                behavior: "the editor ABI captures the timing markers and the counters of a project inspection pass",
-                location: "crates/unitas-editor-abi/src/diagnostics_tools.rs",
+                behavior: "an agent can start, stop and read the native frame profiler as structured data: the play-session control protocol answers profile.start, profile.stop and profile.read, and the editor registers the same capture for the editor instance and for worker sessions",
+                location: "editor/Unitas.Editor/Registry/ProfilerTools.cs",
                 evidence: &[
-                    "crates/unitas-editor-abi/tests/editor_tools_tests.rs::profiler_capture_reports_timing_markers_and_counters",
+                    "editor/Unitas.Editor.Tests/Registry/ProfilerToolsTests.cs::WorkerProfileRoundTripReturnsCapturedFrames",
+                    "editor/Unitas.Editor.Tests/Registry/ProfilerToolsTests.cs::EditorInstanceProfileRoundTripNamesItsCaptureContext",
+                    "crates/unitas-build/src/control.rs::the_profile_commands_capture_the_frames_of_the_fixture_session",
                 ],
                 missing: None,
             },
             OwnedCapabilityPart {
-                behavior: "a running player reports its frame, rendering, memory, physics, and audio profiling",
-                location: "crates/unitas-editor-abi/src/diagnostics_tools.rs",
+                behavior: "a running player reports its frame profiling over the play-session protocol",
+                location: "crates/unitas-build/src/control.rs",
                 evidence: &[],
                 missing: Some(
-                    "the editor ABI captures a project inspection pass and profiles no running player frame",
+                    "the play-session protocol reports the captured frame markers only; rendering, memory, physics, audio and target profiling are still not measured or reported",
                 ),
             },
         ],
@@ -2400,15 +2402,21 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 missing: None,
             },
             OwnedCapabilityPart {
-                behavior: "TextMeshPro font assets, SDF shaders, TMP rich-text tags, text info, sprite assets, ellipsis overflow, complex script and bidirectional layout mode selection, and IME text entry are supported",
+                behavior: "runtime text truncates at the largest fitting prefix, keeps a multibyte text on a character boundary, and the overflow mode reaches the provider",
                 location: "crates/unitas-render/src/glyphs.rs",
                 evidence: &[
                     "crates/unitas-runtime/src/canvas_tests.rs::ellipsis_overflow_truncates_at_the_largest_fitting_prefix",
                     "crates/unitas-runtime/src/canvas_tests.rs::ellipsis_overflow_truncates_multibyte_text_on_a_character_boundary",
                     "bridge/Unitas.Bridge.Tests/TextMeshProTests.cs::OverflowModeReachesTheProvider",
                 ],
+                missing: None,
+            },
+            OwnedCapabilityPart {
+                behavior: "TextMeshPro font assets, SDF shaders, TMP rich-text tags, text info, sprite assets, ellipsis overflow, complex script and bidirectional layout mode selection, and IME text entry are supported",
+                location: "crates/unitas-render/src/glyphs.rs",
+                evidence: &[],
                 missing: Some(
-                    "TMP_FontAsset, SDF shaders, TMP rich-text tag parsing, textInfo, sprite assets, complex-script and bidirectional text layout mode selection, and IME are not implemented",
+                    "TMP_FontAsset, SDF shaders, TMP rich-text tag parsing, textInfo, sprite assets, ellipsis overflow, complex-script and bidirectional text layout mode selection, and IME are not implemented",
                 ),
             },
         ],

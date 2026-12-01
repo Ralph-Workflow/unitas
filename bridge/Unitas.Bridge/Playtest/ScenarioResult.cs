@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -21,13 +22,14 @@ namespace Unitas.Bridge.Playtest
 
     public sealed class ScenarioStepRecord
     {
-        public ScenarioStepRecord(int index, string kind, int? frames, int frameStart, int frameEnd)
+        public ScenarioStepRecord(int index, string kind, int? frames, int frameStart, int frameEnd, double frameMs)
         {
             Index = index;
             Kind = kind;
             Frames = frames;
             FrameStart = frameStart;
             FrameEnd = frameEnd;
+            FrameMs = frameMs;
         }
 
         public int Index { get; }
@@ -39,6 +41,9 @@ namespace Unitas.Bridge.Playtest
         public int FrameStart { get; }
 
         public int FrameEnd { get; }
+
+        // The wall time of one frame of this step, in milliseconds.
+        public double FrameMs { get; }
     }
 
     public sealed class CheckpointResult
@@ -61,6 +66,10 @@ namespace Unitas.Bridge.Playtest
         public string? Observed { get; }
 
         public string? Reason { get; }
+
+        // The kind of the checkpoint this result came from, so the repeatability
+        // comparison knows which observations are wall-clock timings.
+        public CheckpointKind? Kind { get; set; }
     }
 
     public sealed class ScenarioMessage
@@ -156,6 +165,7 @@ namespace Unitas.Bridge.Playtest
 
                 step["frame_start"] = record.FrameStart;
                 step["frame_end"] = record.FrameEnd;
+                step["frame_ms"] = Math.Round(record.FrameMs, 4);
                 steps.Add(step);
             }
 

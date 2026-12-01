@@ -253,6 +253,42 @@ namespace Unitas.Editor.Tests.Play
                 });
 
             WorkerThatNeverAnswersEndsTheSession();
+            CrashedSessionCarriesTheWorkerErrorTail();
+        }
+
+        // A crashed session names the failure it died of: the tail of the
+        // worker's error output is the evidence the session ended. A healthy
+        // session carries no such tail.
+        private static void CrashedSessionCarriesTheWorkerErrorTail()
+        {
+            using CrashingWorker crashing = new CrashingWorker();
+            using PlaySessionManager crashingManager = new PlaySessionManager(_ => crashing);
+            PlaySession crashed = crashingManager.StartSession("agent-crash-tail", "operation-crash-tail");
+            JsonObject crashedState = crashed.QueryState();
+            Check.Equal(
+                "worker_crash_tail: the crashed session marks crashed=true",
+                true,
+                crashedState["crashed"]!.GetValue<bool>());
+            JsonArray errorLines = (JsonArray)crashedState["lastErrorLines"]!;
+            Check.That(
+                "worker_crash_tail: the crashed session carries the worker error tail",
+                errorLines.Count > 0);
+            Check.That(
+                "worker_crash_tail: the error tail names the failure",
+                (errorLines[0]?.GetValue<string>() ?? string.Empty)
+                    .Contains("Spawner.Update", StringComparison.Ordinal));
+
+            using HealthyWorker healthy = new HealthyWorker();
+            using PlaySessionManager healthyManager = new PlaySessionManager(_ => healthy);
+            PlaySession alive = healthyManager.StartSession("agent-healthy", "operation-healthy");
+            JsonObject aliveState = alive.QueryState();
+            Check.Equal(
+                "worker_crash_tail: the healthy session is not crashed",
+                false,
+                aliveState["crashed"]!.GetValue<bool>());
+            Check.That(
+                "worker_crash_tail: the healthy session carries no error tail",
+                aliveState["lastErrorLines"] == null);
         }
 
         // A worker that never answers must not hold the editor host open; the
@@ -632,6 +668,77 @@ namespace Unitas.Editor.Tests.Play
             public void Dispose()
             {
                 Disposed = true;
+            }
+        }
+
+        /// A worker that dies right after it started and keeps the error
+        /// output it wrote before it died.
+        private sealed class CrashingWorker : IPlayWorker, IPlayWorkerErrorLog
+        {
+            private bool crashed;
+
+            public bool HasExited => crashed;
+
+            public int? ExitCode => crashed ? 3 : null;
+
+            public int? ProcessId => null;
+
+            public IReadOnlyList<string> LastErrorLines { get; } = new List<string>
+            {
+                "unity player crashed: NullReferenceException in Spawner.Update",
+                "at Spawner.Update() in Assets/Scripts/Spawner.cs:line 42",
+            };
+
+            public JsonObject SendCommand(JsonObject command)
+            {
+                // The worker dies right after it started, so the session that
+                // owns it ends with the error output it wrote.
+                crashed = true;
+                return new JsonObject
+                {
+                    ["state"] = PlaySession.StatePlaying,
+                    ["frames"] = 0,
+                    ["delta_seconds"] = 1.0 / 60.0,
+                    ["random_seed"] = 1,
+                };
+            }
+
+            public void Kill()
+            {
+                crashed = true;
+            }
+
+            public void Dispose()
+            {
+            }
+        }
+
+        /// A worker that stays alive, so its session reports no failure.
+        private sealed class HealthyWorker : IPlayWorker
+        {
+            public bool HasExited => false;
+
+            public int? ExitCode => null;
+
+            public int? ProcessId => null;
+
+            public JsonObject SendCommand(JsonObject command)
+            {
+                return new JsonObject
+                {
+                    ["state"] = PlaySession.StatePlaying,
+                    ["frames"] = 0,
+                    ["delta_seconds"] = 1.0 / 60.0,
+                    ["random_seed"] = 1,
+                };
+            }
+
+            public void Kill()
+            {
+            }
+
+            public void Dispose()
+            {
             }
         }
     }

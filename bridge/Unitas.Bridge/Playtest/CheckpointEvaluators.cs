@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using UnityEngine;
@@ -195,6 +196,96 @@ namespace Unitas.Bridge.Playtest
             return new CheckpointResult(checkpoint.Id, CheckpointStatus.Passed, referenceExpected, referenceObserved, null);
         }
 
+        // Perf checkpoints read the wall time of every frame measured so far: the
+        // per-frame ceiling fails on a single stall, the windowed average fails
+        // on a sustained slowdown. Neither compares raw times between runs, so
+        // the repeatability check compares these checkpoints by status only.
+        internal static CheckpointResult EvaluatePerfAssert(ScenarioCheckpoint checkpoint, IReadOnlyList<double> frameWallMs)
+        {
+            double? maxFrameMs = checkpoint.MaxFrameMs;
+            if (!maxFrameMs.HasValue)
+            {
+                return new CheckpointResult(checkpoint.Id, CheckpointStatus.Unevaluable, null, null, "max_frame_ms missing");
+            }
+
+            if (frameWallMs.Count == 0)
+            {
+                return new CheckpointResult(checkpoint.Id, CheckpointStatus.Unevaluable, null, null, "no frames were measured");
+            }
+
+            double ceiling = maxFrameMs.Value;
+            double max = frameWallMs[0];
+            int maxIndex = 0;
+            for (int index = 1; index < frameWallMs.Count; index++)
+            {
+                if (frameWallMs[index] > max)
+                {
+                    max = frameWallMs[index];
+                    maxIndex = index;
+                }
+            }
+
+            int windowSize = checkpoint.AvgFrameMsOver.GetValueOrDefault();
+            double averageCeiling = checkpoint.AvgFrameMs.GetValueOrDefault();
+            bool hasAverage = checkpoint.AvgFrameMsOver.HasValue && checkpoint.AvgFrameMs.HasValue;
+            double average = 0.0;
+            if (hasAverage)
+            {
+                if (frameWallMs.Count < windowSize)
+                {
+                    return new CheckpointResult(
+                        checkpoint.Id,
+                        CheckpointStatus.Unevaluable,
+                        null,
+                        null,
+                        "the average window of " + windowSize.ToString(CultureInfo.InvariantCulture)
+                        + " frames needs more than the " + frameWallMs.Count.ToString(CultureInfo.InvariantCulture) + " measured frames");
+                }
+
+                double sum = 0.0;
+                for (int index = frameWallMs.Count - windowSize; index < frameWallMs.Count; index++)
+                {
+                    sum += frameWallMs[index];
+                }
+
+                average = sum / windowSize;
+            }
+
+            string expected = "max_frame_ms <= " + FormatMilliseconds(ceiling);
+            string observed = "max " + FormatMilliseconds(max) + " ms";
+            if (hasAverage)
+            {
+                expected += ", avg_frame_ms <= " + FormatMilliseconds(averageCeiling)
+                    + " over " + windowSize.ToString(CultureInfo.InvariantCulture) + " frames";
+                observed += ", avg " + FormatMilliseconds(average) + " ms";
+            }
+
+            if (max > ceiling)
+            {
+                return new CheckpointResult(
+                    checkpoint.Id,
+                    CheckpointStatus.Failed,
+                    expected,
+                    observed,
+                    "frame " + (maxIndex + 1).ToString(CultureInfo.InvariantCulture) + " took " + FormatMilliseconds(max)
+                    + " ms, above the max_frame_ms ceiling of " + FormatMilliseconds(ceiling) + " ms");
+            }
+
+            if (hasAverage && average > averageCeiling)
+            {
+                return new CheckpointResult(
+                    checkpoint.Id,
+                    CheckpointStatus.Failed,
+                    expected,
+                    observed,
+                    "the average frame wall time of " + FormatMilliseconds(average) + " ms over the last "
+                    + windowSize.ToString(CultureInfo.InvariantCulture) + " frames is above the avg_frame_ms ceiling of "
+                    + FormatMilliseconds(averageCeiling) + " ms");
+            }
+
+            return new CheckpointResult(checkpoint.Id, CheckpointStatus.Passed, expected, observed, null);
+        }
+
         private static string CaptureFailureDetail(Camera camera, string? errorMessage)
         {
             string? failure = camera.LastCaptureFailure;
@@ -247,6 +338,11 @@ namespace Unitas.Bridge.Playtest
         }
 
         private static string FormatFraction(double value)
+        {
+            return value.ToString("F4", CultureInfo.InvariantCulture);
+        }
+
+        private static string FormatMilliseconds(double value)
         {
             return value.ToString("F4", CultureInfo.InvariantCulture);
         }

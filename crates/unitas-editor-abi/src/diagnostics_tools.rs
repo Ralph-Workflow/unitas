@@ -3,8 +3,7 @@ use crate::descriptor::Scope;
 use crate::dispatch::{AbiError, DispatchTableBuilder, required_string, tool_descriptor};
 use serde_json::{Value, json};
 use std::path::Path;
-use std::time::Instant;
-use unitas_asset::dependencies::{AssetImportState, DependencyGraph};
+use unitas_asset::dependencies::AssetImportState;
 use unitas_asset::project::Project;
 use unitas_asset::project_settings::{self, InputManagerSettings};
 
@@ -21,19 +20,6 @@ pub fn register(builder: DispatchTableBuilder) -> Result<DispatchTableBuilder, A
             Scope::ReadProject,
         ),
         Box::new(list_diagnostics),
-    )?;
-    let builder = builder.tool(
-        tool_descriptor(
-            "profiler.capture",
-            "Capture the timing markers and counters of a project inspection pass",
-            json!({
-                "projectPath": { "type": "string" },
-                "trustStorePath": { "type": "string" },
-            }),
-            &["projectPath"],
-            Scope::ReadProject,
-        ),
-        Box::new(capture_profile),
     )?;
     let builder = builder.tool(
         tool_descriptor(
@@ -117,39 +103,6 @@ fn list_diagnostics(args: &Value) -> Result<Value, String> {
     Ok(json!({
         "diagnostics": diagnostics,
         "count": diagnostics.len(),
-    }))
-}
-
-fn elapsed_micros(started: Instant) -> u64 {
-    u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX)
-}
-
-fn capture_profile(args: &Value) -> Result<Value, String> {
-    let root = required_string(args, "projectPath")?;
-    let started = Instant::now();
-    let open_started = Instant::now();
-    let (project, _report) = open_project(args)?;
-    let open_micros = elapsed_micros(open_started);
-    let graph_started = Instant::now();
-    let graph = DependencyGraph::build(&project).map_err(|error| error.to_string())?;
-    let graph_micros = elapsed_micros(graph_started);
-    let settings_started = Instant::now();
-    let settings = unitas_asset::project_settings_loader::load_project_settings(Path::new(&root))
-        .map_err(|error| error.to_string())?;
-    let settings_micros = elapsed_micros(settings_started);
-    let cycles = graph.cycles();
-    Ok(json!({
-        "markers": [
-            { "name": "project.open", "durationMicros": open_micros },
-            { "name": "dependencyGraph.build", "durationMicros": graph_micros },
-            { "name": "projectSettings.load", "durationMicros": settings_micros },
-        ],
-        "totalMicros": elapsed_micros(started),
-        "counters": {
-            "assets": project.inventory().entries.len(),
-            "cycles": cycles.len(),
-            "qualityLevels": settings.quality.levels.len(),
-        },
     }))
 }
 

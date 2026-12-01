@@ -156,6 +156,7 @@ namespace Unitas.Bridge.Playtest
         Log,
         FrameCount,
         RenderCapture,
+        PerfAssert,
     }
 
     public sealed class ScenarioCheckpoint
@@ -174,7 +175,10 @@ namespace Unitas.Bridge.Playtest
             int width,
             int height,
             int? expectedNonBackgroundPixels,
-            string? referencePath = null)
+            string? referencePath = null,
+            double? maxFrameMs = null,
+            int? avgFrameMsOver = null,
+            double? avgFrameMs = null)
         {
             Id = id;
             AfterStep = afterStep;
@@ -190,6 +194,9 @@ namespace Unitas.Bridge.Playtest
             Height = height;
             ExpectedNonBackgroundPixels = expectedNonBackgroundPixels;
             ReferencePath = referencePath;
+            MaxFrameMs = maxFrameMs;
+            AvgFrameMsOver = avgFrameMsOver;
+            AvgFrameMs = avgFrameMs;
         }
 
         public string Id { get; }
@@ -219,5 +226,11 @@ namespace Unitas.Bridge.Playtest
         public int? ExpectedNonBackgroundPixels { get; }
 
         public string? ReferencePath { get; }
+
+        public double? MaxFrameMs { get; }
+
+        public int? AvgFrameMsOver { get; }
+
+        public double? AvgFrameMs { get; }
     }
 }

@@ -63,6 +63,11 @@ namespace Unitas.Editor.Mcp
 
         public ulong RandomSeed { get; private set; }
 
+        /// <summary>
+        /// The wall milliseconds the most recently completed worker frame took.
+        /// </summary>
+        public double FramesMs { get; private set; }
+
         public bool Crashed { get; private set; }
 
         public int? ExitCode => worker.ExitCode;
@@ -118,6 +123,75 @@ namespace Unitas.Editor.Mcp
         public JsonObject InvokeTool(string toolName, JsonNode? arguments, out string? error)
         {
             return WorkerToolInvoker.Invoke(this, toolName, arguments, out error);
+        }
+
+        /// <summary>
+        /// Starts a frame-profiler capture in the worker, so the capture holds
+        /// the frames the worker ticks from now on.
+        /// </summary>
+        public JsonObject StartProfile()
+        {
+            return SendProfileCommand("profile.start");
+        }
+
+        /// <summary>
+        /// Stops the frame-profiler capture of the worker. The capture keeps
+        /// its markers, so a read after the stop still answers the frames.
+        /// </summary>
+        public JsonObject StopProfile()
+        {
+            return SendProfileCommand("profile.stop");
+        }
+
+        /// <summary>
+        /// Reads the captured frames of the worker.
+        /// </summary>
+        public JsonObject ReadProfile()
+        {
+            return SendProfileCommand("profile.read");
+        }
+
+        private JsonObject SendProfileCommand(string command)
+        {
+            lock (sessionLock)
+            {
+                if (State == StateSessionEnded || worker.HasExited)
+                {
+                    MarkSessionEndedLocked();
+                    throw new McpError.InvalidRequest(
+                        "play session " + PlaySessionId + " ended: worker process exited");
+                }
+
+                try
+                {
+                    JsonObject response = worker.SendCommand(new JsonObject
+                    {
+                        ["cmd"] = command,
+                    });
+                    if (response["ok"] is JsonValue okValue
+                        && okValue.TryGetValue(out bool ok)
+                        && !ok)
+                    {
+                        string detail = response["error"] is JsonValue errorValue
+                            && errorValue.TryGetValue(out string? text)
+                            ? text
+                            : "the worker refused the profile command";
+                        throw new McpError.InvalidRequest(detail);
+                    }
+
+                    ApplyWorkerStateLocked(response);
+                    return response;
+                }
+                catch (McpError)
+                {
+                    if (worker.HasExited)
+                    {
+                        MarkSessionEndedLocked();
+                    }
+
+                    throw;
+                }
+            }
         }
 
         public JsonObject QueryState()
@@ -369,6 +443,12 @@ namespace Unitas.Editor.Mcp
                     RandomSeed = (ulong)parsedLong;
                 }
             }
+
+            if (response["frames_ms"] is JsonValue framesMsValue
+                && framesMsValue.TryGetValue(out double parsedFramesMs))
+            {
+                FramesMs = parsedFramesMs;
+            }
         }
 
         private void MarkSessionEndedLocked()
@@ -390,6 +470,7 @@ namespace Unitas.Editor.Mcp
                 ["random_seed"] = RandomSeed,
                 ["crashed"] = Crashed,
                 ["debug"] = DebugEnabled,
+                ["framesMs"] = FramesMs,
             };
 
             if (DebugPort.HasValue)
@@ -400,6 +481,19 @@ namespace Unitas.Editor.Mcp
             if (worker.ExitCode.HasValue)
             {
                 payload["exitCode"] = worker.ExitCode.Value;
+            }
+
+            // A crashed session names the failure it died of: the tail of the
+            // worker's error output is the evidence the session ended.
+            if (Crashed && worker is IPlayWorkerErrorLog errorLog)
+            {
+                JsonArray errorLines = new JsonArray();
+                foreach (string line in errorLog.LastErrorLines)
+                {
+                    errorLines.Add(line);
+                }
+
+                payload["lastErrorLines"] = errorLines;
             }
 
             return payload;

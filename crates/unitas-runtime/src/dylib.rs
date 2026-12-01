@@ -12,6 +12,10 @@ type PathBufferFn = extern "C" fn(u64, u64) -> u64;
 type ToolInvokeFn = extern "C" fn(u64, u64, u64, u64, u64, i32) -> i32;
 type AudioSetU32Fn = extern "C" fn(u64, u32) -> i32;
 type AudioMixFn = extern "C" fn(u64, u64, u64) -> u64;
+type ProfilerStartCaptureFn = extern "C" fn() -> i32;
+type ProfilerStopCaptureFn = extern "C" fn() -> i32;
+type ProfilerCaptureSizeFn = extern "C" fn() -> u64;
+type ProfilerCaptureBufferFn = extern "C" fn(u64) -> usize;
 
 #[derive(Debug)]
 pub enum RuntimeDylibError {
@@ -63,6 +67,10 @@ pub struct RuntimeDylib {
     audio_set_device_sample_rate: AudioSetU32Fn,
     audio_set_deferred: AudioSetU32Fn,
     audio_mix: AudioMixFn,
+    profiler_start_capture: ProfilerStartCaptureFn,
+    profiler_stop_capture: ProfilerStopCaptureFn,
+    profiler_capture_size: ProfilerCaptureSizeFn,
+    profiler_capture_buffer: ProfilerCaptureBufferFn,
 }
 
 impl RuntimeDylib {
@@ -93,6 +101,26 @@ impl RuntimeDylib {
         let audio_set_deferred =
             symbol::<AudioSetU32Fn>(&library, path, "unitas_runtime_audio_set_deferred")?;
         let audio_mix = symbol::<AudioMixFn>(&library, path, "unitas_runtime_audio_mix")?;
+        let profiler_start_capture = symbol::<ProfilerStartCaptureFn>(
+            &library,
+            path,
+            "unitas_runtime_profiler_start_capture",
+        )?;
+        let profiler_stop_capture = symbol::<ProfilerStopCaptureFn>(
+            &library,
+            path,
+            "unitas_runtime_profiler_stop_capture",
+        )?;
+        let profiler_capture_size = symbol::<ProfilerCaptureSizeFn>(
+            &library,
+            path,
+            "unitas_runtime_profiler_capture_size",
+        )?;
+        let profiler_capture_buffer = symbol::<ProfilerCaptureBufferFn>(
+            &library,
+            path,
+            "unitas_runtime_profiler_capture_buffer",
+        )?;
         Ok(Self {
             _library: library,
             new_handle,
@@ -107,11 +135,47 @@ impl RuntimeDylib {
             audio_set_device_sample_rate,
             audio_set_deferred,
             audio_mix,
+            profiler_start_capture,
+            profiler_stop_capture,
+            profiler_capture_size,
+            profiler_capture_buffer,
         })
     }
 
     pub fn new_handle(&self) -> u64 {
         (self.new_handle)()
+    }
+
+    /// Starts a frame-profiler capture in the runtime image this library
+    /// holds. The capture keeps the markers of the frames that follow until
+    /// it is stopped.
+    pub fn profiler_start_capture(&self) {
+        (self.profiler_start_capture)();
+    }
+
+    /// Stops the frame-profiler capture and keeps its markers readable.
+    pub fn profiler_stop_capture(&self) {
+        (self.profiler_stop_capture)();
+    }
+
+    /// The captured marker tree of the runtime image this library holds, in
+    /// the byte form the managed bridge reads.
+    pub fn profiler_capture_bytes(&self) -> Vec<u8> {
+        let size = (self.profiler_capture_size)();
+        let Ok(size) = usize::try_from(size) else {
+            return Vec::new();
+        };
+        if size == 0 {
+            return Vec::new();
+        }
+        let address = (self.profiler_capture_buffer)(size as u64);
+        if address == 0 {
+            return Vec::new();
+        }
+        // SAFETY: the address comes from the runtime library's own capture
+        // buffer export, which holds the byte count the capture size export
+        // reported for this capture.
+        unsafe { std::slice::from_raw_parts(address as *const u8, size).to_vec() }
     }
 
     pub fn scene_count(&self, handle: u64) -> Result<usize, RuntimeDylibError> {

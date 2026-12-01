@@ -335,6 +335,8 @@ namespace Unitas.Bridge.Playtest
                     return ParseFrameCountCheckpoint(element, path, id, afterStep);
                 case "render_capture":
                     return ParseRenderCaptureCheckpoint(element, path, id, afterStep, referenceBase);
+                case "perf_assert":
+                    return ParsePerfAssertCheckpoint(element, path, id, afterStep);
                 default:
                     throw Fail(path + ".kind", "unknown checkpoint kind '" + kind + "'");
             }
@@ -512,6 +514,61 @@ namespace Unitas.Bridge.Playtest
                 height,
                 expectedNonBackgroundPixels,
                 referencePath);
+        }
+
+        private static ScenarioCheckpoint ParsePerfAssertCheckpoint(JsonElement element, string path, string id, int afterStep)
+        {
+            RejectUnknownProperties(element, path, "id", "after_step", "kind", "max_frame_ms", "avg_frame_ms_over", "avg_frame_ms");
+            double maxFrameMs = ReadRequiredNumber(element, "max_frame_ms", path + ".max_frame_ms");
+            if (maxFrameMs <= 0)
+            {
+                throw Fail(path + ".max_frame_ms", "'max_frame_ms' must be > 0");
+            }
+
+            bool hasWindow = element.TryGetProperty("avg_frame_ms_over", out JsonElement windowElement);
+            bool hasAverage = element.TryGetProperty("avg_frame_ms", out JsonElement averageElement);
+            if (hasWindow != hasAverage)
+            {
+                throw Fail(
+                    path + (hasWindow ? ".avg_frame_ms_over" : ".avg_frame_ms"),
+                    "'avg_frame_ms_over' and 'avg_frame_ms' must be given together");
+            }
+
+            int? avgFrameMsOver = null;
+            double? avgFrameMs = null;
+            if (hasWindow)
+            {
+                avgFrameMsOver = ReadInt(windowElement, "avg_frame_ms_over", path + ".avg_frame_ms_over");
+                if (avgFrameMsOver.Value < 1)
+                {
+                    throw Fail(path + ".avg_frame_ms_over", "'avg_frame_ms_over' must be >= 1");
+                }
+
+                avgFrameMs = ReadNumber(averageElement, "avg_frame_ms", path + ".avg_frame_ms");
+                if (avgFrameMs.Value <= 0)
+                {
+                    throw Fail(path + ".avg_frame_ms", "'avg_frame_ms' must be > 0");
+                }
+            }
+
+            return new ScenarioCheckpoint(
+                id,
+                afterStep,
+                CheckpointKind.PerfAssert,
+                null,
+                null,
+                DefaultTolerance,
+                null,
+                null,
+                null,
+                null,
+                0,
+                0,
+                null,
+                null,
+                maxFrameMs,
+                avgFrameMsOver,
+                avgFrameMs);
         }
 
         private static string ResolveReferencePath(string reference, string referenceBase)

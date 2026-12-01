@@ -22,6 +22,7 @@ namespace Unitas.Editor.Tests.Play
             EnsureSampleProjectScriptsCompiled();
             RegisteredToolRunsCollectAllPickupsWithAllCheckpointsPassed();
             RegisteredToolRunsRestartRecoveryWithExpectedObservations();
+            RegisteredToolRunsPerfAssertCheckpoint();
             RegisteredToolReportsMissingScenarioFileAsMcpError();
             SubstituteCreatedFileIdReplacesAndRequiresCreate();
             HeadlessCliMapsScenarioOutcomeToExitCodes();
@@ -120,6 +121,64 @@ namespace Unitas.Editor.Tests.Play
                 "scenario-run: restart retry log checkpoint passed",
                 "passed",
                 retryLog["status"]?.GetValue<string>() ?? string.Empty);
+        }
+
+        private static void RegisteredToolRunsPerfAssertCheckpoint()
+        {
+            using McpHost host = CreateScenarioHost(out string sessionId);
+            string directory = Path.Combine(
+                Path.GetTempPath(),
+                "unitas-scenario-perf-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                JsonObject passingEnvelope = RunScenario(host, sessionId, WritePerfScenario(directory, "perf-passing", 100000.0));
+                JsonObject passing = (JsonObject)passingEnvelope["content"]!;
+                Check.Equal(
+                    "scenario-run: perf scenario status is passed",
+                    "passed",
+                    passing["status"]?.GetValue<string>() ?? string.Empty);
+
+                JsonArray steps = (JsonArray)passing["steps"]!;
+                Check.That("scenario-run: perf scenario reports steps", steps.Count > 0);
+                if (steps.Count > 0)
+                {
+                    JsonObject step = (JsonObject)steps[0]!;
+                    double frameMs = step["frame_ms"]?.GetValue<double>() ?? -1.0;
+                    Check.That("scenario-run: perf scenario step carries frame_ms", frameMs >= 0.0);
+                }
+
+                JsonObject passingCheckpoint = FindCheckpoint(passing, "frame_budget");
+                Check.Equal(
+                    "scenario-run: perf checkpoint passed",
+                    "passed",
+                    passingCheckpoint["status"]?.GetValue<string>() ?? string.Empty);
+                Check.That(
+                    "scenario-run: perf checkpoint states the expected ceiling",
+                    (passingCheckpoint["expected"]?.GetValue<string>() ?? string.Empty).Contains("max_frame_ms", StringComparison.Ordinal));
+                Check.That(
+                    "scenario-run: perf checkpoint states the observed wall time",
+                    (passingCheckpoint["observed"]?.GetValue<string>() ?? string.Empty).Contains("ms", StringComparison.Ordinal));
+
+                JsonObject failingEnvelope = RunScenario(host, sessionId, WritePerfScenario(directory, "perf-failing", 0.0001));
+                JsonObject failing = (JsonObject)failingEnvelope["content"]!;
+                Check.Equal(
+                    "scenario-run: perf scenario with a tight ceiling fails",
+                    "failed",
+                    failing["status"]?.GetValue<string>() ?? string.Empty);
+                JsonObject failingCheckpoint = FindCheckpoint(failing, "frame_budget");
+                Check.Equal(
+                    "scenario-run: perf checkpoint with a tight ceiling fails",
+                    "failed",
+                    failingCheckpoint["status"]?.GetValue<string>() ?? string.Empty);
+                Check.That(
+                    "scenario-run: perf failure states the reason",
+                    (failingCheckpoint["reason"]?.GetValue<string>() ?? string.Empty).Length > 0);
+            }
+            finally
+            {
+                Directory.Delete(directory, recursive: true);
+            }
         }
 
         private static void RegisteredToolReportsMissingScenarioFileAsMcpError()
@@ -382,6 +441,35 @@ namespace Unitas.Editor.Tests.Play
                     }),
             };
             string path = Path.Combine(directory, "passing.scenario.json");
+            File.WriteAllText(path, scenario.ToJsonString());
+            return path;
+        }
+
+        private static string WritePerfScenario(string directory, string name, double maxFrameMs)
+        {
+            JsonObject scenario = new JsonObject
+            {
+                ["name"] = name,
+                ["scene"] = ResolveRepoPath(ScenePath),
+                ["steps"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["tick"] = new JsonObject
+                        {
+                            ["frames"] = 4,
+                            ["delta_seconds"] = 0.02,
+                        },
+                    }),
+                ["checkpoints"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["id"] = "frame_budget",
+                        ["after_step"] = 1,
+                        ["kind"] = "perf_assert",
+                        ["max_frame_ms"] = maxFrameMs,
+                    }),
+            };
+            string path = Path.Combine(directory, name + ".scenario.json");
             File.WriteAllText(path, scenario.ToJsonString());
             return path;
         }

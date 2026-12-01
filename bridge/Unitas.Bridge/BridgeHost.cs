@@ -144,6 +144,9 @@ namespace Unitas.Bridge
             }
             _runtimeHandle = runtimeHandle;
             RuntimeInterop.AttachPlayerLoopHost(runtimeHandle);
+            // Routes UnityEngine.Profiling capture calls to the live runtime image this host
+            // ticks; without it every capture is empty by construction.
+            RuntimeInterop.InstallProfilerHost();
 
             _defaultSceneProvider = new LoadedSceneFileProvider();
             _defaultSceneBackend = new NativeSceneBackend(runtimeHandle);

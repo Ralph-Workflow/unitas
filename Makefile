@@ -27,6 +27,7 @@ EDITOR_TEST_SHARDS := AuditTests,BuildToolsTests,BuiltinDefaultsTests,ChangeRevi
 	PlaySessionLifecycleTests \
 	PlayWorkerCrashTests \
 	PlayToolsTests \
+	ProfilerToolsTests \
 	PlayLiveCaptureTests,PlayPersonOnlyGrantTests,PlayRuntimeDisposalTests,PersonOnlyRequestTests \
 	AuthoringToolsTests,AssetToolsTests \
 	DebugToolsTests,DebugSessionTests \

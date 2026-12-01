@@ -836,6 +836,33 @@
       "front_ends": [
         "headless_editor"
       ]
+    },
+    {
+      "id": "agent_authoring_perf",
+      "scenario": "Scenarios/agent_authoring_perf.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "reason": "frame-time measurement: the lane drives the player across the sample's pickup fixtures, the collection edits their score and multiplier state (asserted by the log checkpoints), and the perf_assert ceiling fails the run when a measured frame exceeds it",
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
+      "id": "editor_agent_authoring_perf",
+      "scenario": "Scenarios/agent_authoring_perf.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "reason": "frame-time measurement: the headless editor host runs the same pickup-fixture workload and enforces the same perf_assert ceiling, so the frame-time budget is proved in the editor front end too",
+      "front_ends": [
+        "headless_editor"
+      ]
     }
   ]
 }

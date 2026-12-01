@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
@@ -152,6 +153,13 @@ namespace Unitas.Bridge.Tests
                 UnevaluableCheckpointScenario();
                 SetupFailureScenario();
                 RepeatabilityScenario();
+                PerfAssertDocumentParsesThresholds();
+                PerfAssertCheckpointFailsWhenAFrameExceedsTheCeiling();
+                PerfAssertCheckpointPassesWithAGenerousCeiling();
+                PerfAssertAverageOverTheWindowFailsWhenTheAverageExceedsTheCeiling();
+                PerfAssertDocumentRejectsMalformedCheckpoints();
+                PerfReportCarriesPerStepFrameMilliseconds();
+                RepeatabilityComparesPerfCheckpointsByStatusOnly();
                 ReloadedSceneKeepsCameraRenderable();
                 SetQualityStepParsesRequestedLevel();
                 VisualReferenceTests.Run();
@@ -320,6 +328,157 @@ namespace Unitas.Bridge.Tests
             second.Repeatable = true;
             JsonNode report = ParseReport(second);
             Check.Equal("Repeatability report marks the run repeatable", true, GetBool(report, "repeatable"));
+        }
+
+        private static void PerfAssertDocumentParsesThresholds()
+        {
+            ScenarioDocument document = ScenarioDocument.Parse(
+                ResolveScenePaths(PerfScenarioJson("perf-parse", ", \"max_frame_ms\": 16, \"avg_frame_ms_over\": 30, \"avg_frame_ms\": 12")));
+
+            Check.Equal("Perf document parses one checkpoint", 1, document.Checkpoints.Count);
+            ScenarioCheckpoint checkpoint = document.Checkpoints[0];
+            Check.That("Perf checkpoint parses as a perf_assert", checkpoint.Kind == CheckpointKind.PerfAssert);
+            Check.Equal("Perf checkpoint carries the max frame ceiling", 16.0, checkpoint.MaxFrameMs ?? -1.0);
+            Check.Equal("Perf checkpoint carries the average window", 30, checkpoint.AvgFrameMsOver ?? -1);
+            Check.Equal("Perf checkpoint carries the average ceiling", 12.0, checkpoint.AvgFrameMs ?? -1.0);
+        }
+
+        private static void PerfAssertCheckpointFailsWhenAFrameExceedsTheCeiling()
+        {
+            ScenarioDocument document = ScenarioDocument.Parse(
+                ResolveScenePaths(PerfScenarioJson("perf-fail", ", \"max_frame_ms\": 0.0001")));
+            ScenarioResult result = new ScenarioRunner().Run(document);
+            JsonNode report = ParseReport(result);
+
+            Check.Equal("Perf failure scenario status is failed", "failed", GetString(report, "status"));
+            JsonNode checkpoint = FindCheckpoint(report, "frame_budget");
+            Check.Equal("Perf failure checkpoint is reported as failed", "failed", GetString(checkpoint, "status"));
+            string expected = GetString(checkpoint, "expected");
+            string observed = GetString(checkpoint, "observed");
+            string reason = GetString(checkpoint, "reason");
+            Check.That("Perf failure checkpoint states the expected ceiling", expected.Contains("max_frame_ms", StringComparison.Ordinal));
+            Check.That("Perf failure checkpoint states the observed wall time", observed.Contains("ms", StringComparison.Ordinal));
+            Check.That("Perf failure checkpoint states the reason", reason.Contains("max_frame_ms", StringComparison.Ordinal));
+            Check.That("Perf failure checkpoint expected and observed differ", expected != observed);
+        }
+
+        private static void PerfAssertCheckpointPassesWithAGenerousCeiling()
+        {
+            ScenarioDocument document = ScenarioDocument.Parse(
+                ResolveScenePaths(PerfScenarioJson("perf-pass", ", \"max_frame_ms\": 100000")));
+            ScenarioResult result = new ScenarioRunner().Run(document);
+            JsonNode report = ParseReport(result);
+
+            Check.Equal("Perf pass scenario status is passed", "passed", GetString(report, "status"));
+            JsonNode checkpoint = FindCheckpoint(report, "frame_budget");
+            Check.Equal("Perf pass checkpoint is reported as passed", "passed", GetString(checkpoint, "status"));
+            Check.That("Perf pass checkpoint states the expected ceiling", GetString(checkpoint, "expected").Contains("max_frame_ms", StringComparison.Ordinal));
+            Check.That("Perf pass checkpoint states the observed wall time", GetString(checkpoint, "observed").Contains("ms", StringComparison.Ordinal));
+        }
+
+        private static void PerfAssertAverageOverTheWindowFailsWhenTheAverageExceedsTheCeiling()
+        {
+            ScenarioDocument document = ScenarioDocument.Parse(
+                ResolveScenePaths(PerfScenarioJson("perf-average", ", \"max_frame_ms\": 100000, \"avg_frame_ms_over\": 4, \"avg_frame_ms\": 0.0001")));
+            ScenarioResult result = new ScenarioRunner().Run(document);
+            JsonNode report = ParseReport(result);
+
+            Check.Equal("Perf average scenario status is failed", "failed", GetString(report, "status"));
+            JsonNode checkpoint = FindCheckpoint(report, "frame_budget");
+            Check.Equal("Perf average checkpoint is reported as failed", "failed", GetString(checkpoint, "status"));
+            Check.That("Perf average checkpoint states the average window", GetString(checkpoint, "expected").Contains("avg_frame_ms", StringComparison.Ordinal));
+            Check.That("Perf average checkpoint states the reason", GetString(checkpoint, "reason").Contains("avg_frame_ms", StringComparison.Ordinal));
+        }
+
+        private static void PerfAssertDocumentRejectsMalformedCheckpoints()
+        {
+            Check.That("Perf checkpoint without max_frame_ms is rejected", ParseFails(PerfScenarioJson("perf-no-max", "")));
+            Check.That("Perf checkpoint with an unknown property is rejected", ParseFails(PerfScenarioJson("perf-unknown", ", \"max_frame_ms\": 16, \"max_frames_ms\": 16")));
+            Check.That("Perf checkpoint with a non-numeric ceiling is rejected", ParseFails(PerfScenarioJson("perf-text", ", \"max_frame_ms\": \"fast\"")));
+            Check.That("Perf checkpoint with a zero ceiling is rejected", ParseFails(PerfScenarioJson("perf-zero", ", \"max_frame_ms\": 0")));
+            Check.That("Perf checkpoint with an average ceiling but no window is rejected", ParseFails(PerfScenarioJson("perf-no-window", ", \"max_frame_ms\": 16, \"avg_frame_ms\": 12")));
+            Check.That("Perf checkpoint with a window but no average ceiling is rejected", ParseFails(PerfScenarioJson("perf-no-average", ", \"max_frame_ms\": 16, \"avg_frame_ms_over\": 30")));
+            Check.That("Perf checkpoint with an empty window is rejected", ParseFails(PerfScenarioJson("perf-empty-window", ", \"max_frame_ms\": 16, \"avg_frame_ms_over\": 0, \"avg_frame_ms\": 12")));
+        }
+
+        private static void PerfReportCarriesPerStepFrameMilliseconds()
+        {
+            ScenarioDocument document = ScenarioDocument.Parse(
+                ResolveScenePaths(PerfScenarioJson("perf-report", ", \"max_frame_ms\": 100000")));
+            ScenarioResult result = new ScenarioRunner().Run(document);
+            JsonNode report = ParseReport(result);
+
+            JsonArray steps = GetArray(report, "steps");
+            Check.Equal("Perf report lists one step", 1, steps.Count);
+            if (steps.Count != 1)
+            {
+                return;
+            }
+
+            JsonNode step = steps[0]!;
+            Check.That("Perf report step carries frame_ms", step["frame_ms"] != null);
+            double frameMs = step["frame_ms"]?.GetValue<double>() ?? -1.0;
+            Check.That("Perf report step frame_ms is not negative", frameMs >= 0.0);
+            Check.That("Perf report step frame_ms is finite", !double.IsNaN(frameMs) && !double.IsInfinity(frameMs));
+        }
+
+        private static void RepeatabilityComparesPerfCheckpointsByStatusOnly()
+        {
+            ScenarioResult perfFirst = ResultWithCheckpoint(CheckpointStatus.Passed, "max 1.0000 ms", CheckpointKind.PerfAssert);
+            ScenarioResult perfSecond = ResultWithCheckpoint(CheckpointStatus.Passed, "max 2.0000 ms", CheckpointKind.PerfAssert);
+            bool repeatable = ScenarioRunner.CompareForRepeatability(perfFirst, perfSecond, out string? difference);
+            Check.That("Repeatability ignores differing perf timings", repeatable);
+            Check.That("Repeatability reports no difference for differing perf timings", difference == null);
+
+            ScenarioResult observedFirst = ResultWithCheckpoint(CheckpointStatus.Passed, "observed-a", CheckpointKind.FrameCount);
+            ScenarioResult observedSecond = ResultWithCheckpoint(CheckpointStatus.Passed, "observed-b", CheckpointKind.FrameCount);
+            bool observedRepeatable = ScenarioRunner.CompareForRepeatability(observedFirst, observedSecond, out string? observedDifference);
+            Check.That("Repeatability still compares non-perf observations", !observedRepeatable);
+            Check.That("Repeatability names the differing observation", observedDifference != null);
+        }
+
+        private static string PerfScenarioJson(string name, string checkpointFields)
+        {
+            string scene = "\"" + FixtureDirectory + SceneFileName + "\"";
+            return "{"
+                + "\"name\": \"" + name + "\","
+                + "\"scene\": " + scene + ","
+                + "\"steps\": [ { \"tick\": { \"frames\": 4, \"delta_seconds\": 0.02 } } ],"
+                + "\"checkpoints\": [ { \"id\": \"frame_budget\", \"after_step\": 1, \"kind\": \"perf_assert\"" + checkpointFields + " } ]"
+                + "}";
+        }
+
+        private static bool ParseFails(string json)
+        {
+            try
+            {
+                ScenarioDocument.Parse(ResolveScenePaths(json));
+            }
+            catch (ScenarioFormatException)
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        private static ScenarioResult ResultWithCheckpoint(CheckpointStatus status, string observed, CheckpointKind kind)
+        {
+            CheckpointResult checkpoint = new CheckpointResult("frame_budget", status, "expected", observed, null)
+            {
+                Kind = kind,
+            };
+            return new ScenarioResult(
+                "perf",
+                ScenarioStatus.Passed,
+                true,
+                "scene",
+                null,
+                new List<ScenarioStepRecord>(),
+                new List<CheckpointResult> { checkpoint },
+                new List<ScenarioMessage>(),
+                new List<string>(),
+                null);
         }
 
         private static string LoadScenarioJson(string fileName)

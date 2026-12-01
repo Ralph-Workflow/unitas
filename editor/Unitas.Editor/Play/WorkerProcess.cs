@@ -29,12 +29,22 @@ namespace Unitas.Editor.Mcp
     public delegate IPlayWorker PlayWorkerFactory(string? bundleDirectory);
 
     /// <summary>
+    /// A worker that keeps the tail of the worker's error output. The editor
+    /// surfaces the tail when a play session crashes, so the failure names
+    /// itself instead of reporting a boolean.
+    /// </summary>
+    public interface IPlayWorkerErrorLog
+    {
+        IReadOnlyList<string> LastErrorLines { get; }
+    }
+
+    /// <summary>
     /// A worker factory that also receives the loopback port the worker exposes its
     /// debug adapter on. The port is null when the session runs without debugging.
     /// </summary>
     public delegate IPlayWorker PlayWorkerFactoryWithDebugPort(string? bundleDirectory, int? dapPort);
 
-    public sealed class WorkerProcess : IPlayWorker
+    public sealed class WorkerProcess : IPlayWorker, IPlayWorkerErrorLog
     {
         public const string PlayerBinaryEnvVar = "UNITAS_PLAYER_BINARY";
         public const string BundleDirectoryEnvVar = "UNITAS_PLAYER_BUNDLE_DIR";
@@ -53,9 +63,15 @@ namespace Unitas.Editor.Mcp
         // machine's answer time before its first line arrives.
         public static readonly TimeSpan DefaultCommandTimeout = TimeSpan.FromSeconds(120);
 
+        // The tail of the worker's error output the editor keeps. The ring
+        // bounds the memory a chatty worker can cost, and the tail is what
+        // names the failure of a crashed session.
+        public const int ErrorLineRingCapacity = 40;
+
         private readonly Process process;
         private readonly TimeSpan commandTimeout;
         private readonly object syncLock = new object();
+        private readonly Queue<string> errorLines = new Queue<string>();
         private bool disposed;
         private bool exitedObserved;
         private int? observedExitCode;
@@ -127,6 +143,8 @@ namespace Unitas.Editor.Mcp
             }
 
             process = started;
+            process.ErrorDataReceived += OnErrorDataReceived;
+            process.BeginErrorReadLine();
         }
 
         public bool HasExited
@@ -171,6 +189,37 @@ namespace Unitas.Editor.Mcp
                     {
                         return null;
                     }
+                }
+            }
+        }
+
+        /// <summary>
+        /// The last lines the worker wrote to its error output, oldest first.
+        /// </summary>
+        public IReadOnlyList<string> LastErrorLines
+        {
+            get
+            {
+                lock (syncLock)
+                {
+                    return new List<string>(errorLines);
+                }
+            }
+        }
+
+        private void OnErrorDataReceived(object? sender, DataReceivedEventArgs e)
+        {
+            if (e.Data == null)
+            {
+                return;
+            }
+
+            lock (syncLock)
+            {
+                errorLines.Enqueue(e.Data);
+                while (errorLines.Count > ErrorLineRingCapacity)
+                {
+                    errorLines.Dequeue();
                 }
             }
         }

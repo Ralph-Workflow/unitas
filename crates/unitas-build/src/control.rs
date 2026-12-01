@@ -90,6 +90,9 @@ enum Request {
         repeat: u32,
         frame_rates: Option<Vec<f64>>,
     },
+    ProfileStart,
+    ProfileStop,
+    ProfileRead,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,6 +113,7 @@ pub enum ProtocolError {
     FrameFailed(String),
     SessionStartFailed(String),
     ScenarioFailed(String),
+    ProfileFailed(String),
 }
 
 impl ProtocolError {
@@ -133,6 +137,7 @@ impl ProtocolError {
                 format!("session start failed: {message}")
             }
             ProtocolError::ScenarioFailed(message) => format!("scenario failed: {message}"),
+            ProtocolError::ProfileFailed(message) => format!("profile failed: {message}"),
         }
     }
 }
@@ -151,6 +156,10 @@ pub struct ControlSession {
     delta_seconds: f64,
     random_seed: u64,
     scenario_runs: u64,
+    /// The wall milliseconds the most recently completed frame took.
+    frame_millis: f64,
+    /// Whether this session started a frame-profiler capture.
+    profile_started: bool,
 }
 
 impl ControlSession {
@@ -174,6 +183,8 @@ impl ControlSession {
             delta_seconds,
             random_seed,
             scenario_runs: 0,
+            frame_millis: 0.0,
+            profile_started: false,
         })
     }
 
@@ -221,6 +232,15 @@ impl ControlSession {
                 repeat,
                 frame_rates,
             } => self.run_scenario(path, *repeat, frame_rates.as_deref()),
+            Request::ProfileStart => {
+                self.start_profile()?;
+                Ok(json!({ "ok": true }))
+            }
+            Request::ProfileStop => {
+                self.stop_profile()?;
+                Ok(json!({ "ok": true }))
+            }
+            Request::ProfileRead => self.read_profile(),
         }
     }
 
@@ -369,6 +389,7 @@ impl ControlSession {
             return Err(ProtocolError::NotPlaying);
         }
         for _ in 0..frames {
+            let started = std::time::Instant::now();
             if let Some(player) = self.player.as_mut() {
                 player
                     .tick(self.delta_seconds)
@@ -379,6 +400,7 @@ impl ControlSession {
                     .map_err(|error| ProtocolError::FrameFailed(error.to_string()))?;
             }
             self.frames += 1;
+            self.frame_millis = started.elapsed().as_secs_f64() * 1000.0;
         }
         Ok(())
     }
@@ -503,10 +525,162 @@ impl ControlSession {
             "delta_seconds": self.delta_seconds,
             "random_seed": self.random_seed,
             "script_host": script_host,
+            "frames_ms": self.frame_millis,
         })
+    }
+    /// Starts a frame-profiler capture in the runtime image the session
+    /// ticks, so the capture holds the markers of the frames that follow.
+    fn start_profile(&mut self) -> Result<(), ProtocolError> {
+        if self.state == SessionState::Stopped {
+            return Err(ProtocolError::NotPlaying);
+        }
+        if let Some(player) = self.player.as_ref() {
+            player.profiler_start_capture();
+        } else if self.fallback_runtime.is_some() {
+            Runtime::profiler_start_capture();
+        } else {
+            return Err(ProtocolError::NotPlaying);
+        }
+        self.profile_started = true;
+        Ok(())
+    }
+    /// Stops the frame-profiler capture. The capture keeps its markers, so a
+    /// read after the stop still answers the frames it recorded.
+    fn stop_profile(&mut self) -> Result<(), ProtocolError> {
+        if self.state == SessionState::Stopped {
+            return Err(ProtocolError::NotPlaying);
+        }
+        if let Some(player) = self.player.as_ref() {
+            player.profiler_stop_capture();
+        } else if self.fallback_runtime.is_some() {
+            Runtime::profiler_stop_capture();
+        } else {
+            return Err(ProtocolError::NotPlaying);
+        }
+        Ok(())
+    }
+    /// Reads the captured frames of the runtime image the session ticks.
+    fn read_profile(&mut self) -> Result<Value, ProtocolError> {
+        if self.state == SessionState::Stopped {
+            return Err(ProtocolError::NotPlaying);
+        }
+        if !self.profile_started {
+            return Err(ProtocolError::ProfileFailed(String::from(
+                "no capture was started; call profile.start first",
+            )));
+        }
+        let bytes = if let Some(player) = self.player.as_ref() {
+            player.profiler_capture_bytes()
+        } else if self.fallback_runtime.is_some() {
+            Runtime::profiler_capture_bytes()
+        } else {
+            return Err(ProtocolError::NotPlaying);
+        };
+        let frames = decode_capture_frames(&bytes).map_err(ProtocolError::ProfileFailed)?;
+        Ok(json!({
+            "ok": true,
+            "frames": frames,
+            "frames_ms": self.frame_millis,
+        }))
     }
 }
 
+/// The magic the runtime profiler writes at the head of a capture.
+const CAPTURE_MAGIC: u32 = 0x5052_4643;
+/// The capture layout the runtime profiler writes.
+const CAPTURE_VERSION: u32 = 1;
+/// One marker of a capture, in the order the runtime wrote it.
+struct CaptureNode {
+    name: String,
+    duration_ns: u64,
+    depth: u32,
+}
+/// Decodes the capture bytes the runtime profiler wrote into the frame tree
+/// the control protocol answers with. The layout is the runtime's own: a
+/// magic, a version, the marker count, and then the markers in the order
+/// they were written, each carrying its depth in the tree.
+fn decode_capture_frames(bytes: &[u8]) -> Result<Value, String> {
+    let mut cursor = 0usize;
+    let magic = read_capture_u32(bytes, &mut cursor)?;
+    if magic != CAPTURE_MAGIC {
+        return Err(format!(
+            "the capture carries the unknown magic {magic:#010x}"
+        ));
+    }
+    let version = read_capture_u32(bytes, &mut cursor)?;
+    if version != CAPTURE_VERSION {
+        return Err(format!(
+            "the capture carries the unsupported version {version}"
+        ));
+    }
+    let _marker_count = read_capture_u32(bytes, &mut cursor)?;
+    let mut nodes = Vec::new();
+    while cursor < bytes.len() {
+        let depth = read_capture_u32(bytes, &mut cursor)?;
+        let duration_ns = read_capture_u64(bytes, &mut cursor)?;
+        let name_length = read_capture_u32(bytes, &mut cursor)? as usize;
+        let end = cursor
+            .checked_add(name_length)
+            .ok_or("the capture marker name length overflows")?;
+        if end > bytes.len() {
+            return Err(String::from(
+                "the capture marker name runs past the end of the capture",
+            ));
+        }
+        let name = std::str::from_utf8(&bytes[cursor..end])
+            .map_err(|error| format!("the capture marker name is not valid UTF-8: {error}"))?
+            .to_string();
+        cursor = end;
+        nodes.push(CaptureNode {
+            name,
+            duration_ns,
+            depth,
+        });
+    }
+    // The first marker is the capture root; the frames hang below it.
+    let mut index = usize::from(!nodes.is_empty() && nodes[0].depth == 0);
+    let frames = collect_capture_children(&nodes, &mut index, 1);
+    Ok(Value::Array(frames))
+}
+/// Collects the markers at one depth and the markers nested below them.
+fn collect_capture_children(nodes: &[CaptureNode], index: &mut usize, depth: u32) -> Vec<Value> {
+    let mut children = Vec::new();
+    while *index < nodes.len() && nodes[*index].depth == depth {
+        let node = &nodes[*index];
+        *index += 1;
+        let nested = collect_capture_children(nodes, index, depth + 1);
+        children.push(json!({
+            "name": node.name,
+            "durationNs": node.duration_ns,
+            "children": nested,
+        }));
+    }
+    children
+}
+fn read_capture_u32(bytes: &[u8], cursor: &mut usize) -> Result<u32, String> {
+    let end = cursor
+        .checked_add(4)
+        .ok_or("the capture cursor overflows")?;
+    if end > bytes.len() {
+        return Err(String::from("the capture ends before its header does"));
+    }
+    let mut raw = [0u8; 4];
+    raw.copy_from_slice(&bytes[*cursor..end]);
+    *cursor = end;
+    Ok(u32::from_le_bytes(raw))
+}
+fn read_capture_u64(bytes: &[u8], cursor: &mut usize) -> Result<u64, String> {
+    let end = cursor
+        .checked_add(8)
+        .ok_or("the capture cursor overflows")?;
+    if end > bytes.len() {
+        return Err(String::from("the capture ends before its marker does"));
+    }
+    let mut raw = [0u8; 8];
+    raw.copy_from_slice(&bytes[*cursor..end]);
+    *cursor = end;
+    Ok(u64::from_le_bytes(raw))
+}
 fn parse_tool_payload(name: &str, payload: &str) -> Result<Value, ProtocolError> {
     let parsed: Value = match serde_json::from_str(payload) {
         Ok(value) => value,
@@ -722,6 +896,9 @@ fn parse_request(line: &str) -> Result<Request, ProtocolError> {
         "tools_describe" => Ok(Request::ToolsDescribe),
         "tool_invoke" => parse_tool_invoke_request(object),
         "scenario" => parse_scenario_request(object),
+        "profile.start" => Ok(Request::ProfileStart),
+        "profile.stop" => Ok(Request::ProfileStop),
+        "profile.read" => Ok(Request::ProfileRead),
         _ => Err(ProtocolError::UnknownCommand),
     }
 }
@@ -1229,6 +1406,85 @@ mod tests {
             parse_request("{\"cmd\":\"logs\",\"severity\":\"debug\"}"),
             Err(ProtocolError::InvalidLogs)
         );
+        assert_eq!(
+            parse_request("{\"cmd\":\"profile.start\"}"),
+            Ok(Request::ProfileStart)
+        );
+        assert_eq!(
+            parse_request("{\"cmd\":\"profile.stop\"}"),
+            Ok(Request::ProfileStop)
+        );
+        assert_eq!(
+            parse_request("{\"cmd\":\"profile.read\"}"),
+            Ok(Request::ProfileRead)
+        );
+    }
+    #[test]
+    fn the_profile_commands_capture_the_frames_of_the_fixture_session() -> Result<(), String> {
+        let mut session = session(83)?;
+        // A read before a start answers a clean error instead of crashing.
+        let response: Value =
+            serde_json::from_str(&handle_line(&mut session, "{\"cmd\":\"profile.read\"}"))
+                .map_err(|error| error.to_string())?;
+        assert_eq!(response["ok"], json!(false));
+        assert!(
+            response["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("profile.start"),
+            "the refusal does not name the command that starts a capture: {response}"
+        );
+        session
+            .dispatch(&Request::ProfileStart)
+            .map_err(|error| error.outcome())?;
+        session
+            .dispatch(&Request::Step { frames: 3 })
+            .map_err(|error| error.outcome())?;
+        session
+            .dispatch(&Request::ProfileStop)
+            .map_err(|error| error.outcome())?;
+        let payload = session
+            .dispatch(&Request::ProfileRead)
+            .map_err(|error| error.outcome())?;
+        assert_eq!(payload["ok"], json!(true));
+        let frames = payload["frames"]
+            .as_array()
+            .ok_or("the capture carries no frame list")?;
+        assert!(
+            !frames.is_empty(),
+            "the capture carries no frames: {payload}"
+        );
+        assert_eq!(frames[0]["name"], json!("Frame"));
+        let phases = frames[0]["children"]
+            .as_array()
+            .ok_or("the captured frame carries no phase list")?;
+        assert!(
+            !phases.is_empty(),
+            "the captured frame carries no phases: {payload}"
+        );
+        assert!(
+            phases[0]["name"].as_str().is_some(),
+            "the captured phase carries no name: {payload}"
+        );
+        Ok(())
+    }
+    #[test]
+    fn the_state_carries_the_wall_time_of_the_last_frame() -> Result<(), String> {
+        let mut session = session(89)?;
+        session
+            .dispatch(&Request::Step { frames: 2 })
+            .map_err(|error| error.outcome())?;
+        let payload = session
+            .dispatch(&Request::State)
+            .map_err(|error| error.outcome())?;
+        let frames_ms = payload["frames_ms"]
+            .as_f64()
+            .ok_or("the state carries no frame wall time")?;
+        assert!(
+            frames_ms >= 0.0,
+            "the frame wall time is negative: {frames_ms}"
+        );
+        Ok(())
     }
 
     #[test]

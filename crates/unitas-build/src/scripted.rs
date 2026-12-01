@@ -335,6 +335,22 @@ impl ScriptedPlayer {
         self.handle
     }
 
+    /// Starts a frame-profiler capture in the runtime image this player
+    /// ticks, so the capture holds the markers of the frames that follow.
+    pub fn profiler_start_capture(&self) {
+        self.runtime.profiler_start_capture();
+    }
+
+    /// Stops the frame-profiler capture and keeps its markers readable.
+    pub fn profiler_stop_capture(&self) {
+        self.runtime.profiler_stop_capture();
+    }
+
+    /// The captured marker tree of the runtime image this player ticks.
+    pub fn profiler_capture_bytes(&self) -> Vec<u8> {
+        self.runtime.profiler_capture_bytes()
+    }
+
     pub fn defer_audio_to_producer(&self) -> Result<(), RuntimeDylibError> {
         self.runtime.audio_set_deferred(self.handle, true)
     }

@@ -42,7 +42,13 @@ namespace Unitas.Bridge.Playtest
                 {
                     return "checkpoint '" + firstCheckpoint.Id + "' status differs: expected '" + firstCheckpoint.Status + "', got '" + secondCheckpoint.Status + "'";
                 }
-                if (!string.Equals(firstCheckpoint.Observed, secondCheckpoint.Observed, StringComparison.Ordinal))
+
+                // A perf checkpoint observes wall-clock timings, which differ
+                // between two runs of the same scenario; only its status is
+                // comparable.
+                bool timingDependent = firstCheckpoint.Kind == CheckpointKind.PerfAssert
+                    || secondCheckpoint.Kind == CheckpointKind.PerfAssert;
+                if (!timingDependent && !string.Equals(firstCheckpoint.Observed, secondCheckpoint.Observed, StringComparison.Ordinal))
                 {
                     return "checkpoint '" + firstCheckpoint.Id + "' observed differs: expected " + RepeatabilityText(firstCheckpoint.Observed) + ", got " + RepeatabilityText(secondCheckpoint.Observed);
                 }

@@ -473,22 +473,6 @@ fn diagnostics_list_reports_the_trust_blocked_script() -> TestResult {
 }
 
 #[test]
-fn profiler_capture_reports_timing_markers_and_counters() -> TestResult {
-    let root = temp_dir("profiler")?;
-    build_project(&root)?;
-    let table = table()?;
-
-    let capture = table.invoke("profiler.capture", &project_args(&root));
-    assert_eq!(capture["error"], json!(null));
-    let markers = capture["markers"].as_array().cloned().unwrap_or_default();
-    assert_eq!(markers.len(), 3);
-    assert_eq!(markers[0]["name"], json!("project.open"));
-    assert!(capture["totalMicros"].as_u64().is_some());
-    assert_eq!(capture["counters"]["assets"], json!(4));
-    Ok(())
-}
-
-#[test]
 fn accessibility_inspect_reports_fonts_text_assets_and_input_axes() -> TestResult {
     let root = temp_dir("accessibility")?;
     build_project(&root)?;

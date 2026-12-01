@@ -356,6 +356,7 @@ namespace Unitas.Editor.Mcp
             DebugTools.Register(host, playSessions);
             CaptureTool.Register(host, playSessions);
             LogsTools.Register(host, playSessions);
+            ProfilerTools.Register(host, playSessions);
             ScenarioTools.Register(host);
             ChangeSetStore changeSets = new ChangeSetStore(host);
             ChangeReviewTools.Register(host, changeSets);

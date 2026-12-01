@@ -1,0 +1,80 @@
+{
+  "name": "agent_authoring_perf",
+  "absent_logs": [
+    "triggered twice",
+    "collect chime missing source"
+  ],
+  "steps": [
+    {
+      "load_scene": {
+        "path": "Assets/Scenes/MarbleRush.unity"
+      }
+    },
+    {
+      "tick": {
+        "frames": 4,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_key": {
+        "key": "W",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 20,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_key": {
+        "key": "W",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 6,
+        "delta_seconds": 0.016666666666666666
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "pickup_fixture_at_its_authored_spot",
+      "after_step": 2,
+      "kind": "transform_position",
+      "object": "Pickup_1",
+      "expected": [
+        0,
+        0.75,
+        2.25
+      ],
+      "tolerance": 0.25
+    },
+    {
+      "id": "fixture_property_edited_by_the_workload",
+      "after_step": 6,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Pickup collected score 1"
+    },
+    {
+      "id": "score_property_edited_by_the_workload",
+      "after_step": 6,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Score +1 total 1"
+    },
+    {
+      "id": "authoring_workload_frame_budget",
+      "after_step": 6,
+      "kind": "perf_assert",
+      "max_frame_ms": 1050,
+      "avg_frame_ms_over": 20,
+      "avg_frame_ms": 20
+    }
+  ]
+}

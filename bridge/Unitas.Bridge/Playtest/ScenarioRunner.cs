@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -25,6 +26,7 @@ namespace Unitas.Bridge.Playtest
             List<ScenarioStepRecord> stepRecords = new List<ScenarioStepRecord>();
             List<ScenarioMessage> messages = new List<ScenarioMessage>();
             List<string> captures = new List<string>();
+            List<double> frameWallMs = new List<double>();
             CheckpointResult?[] checkpointResults = new CheckpointResult?[scenario.Checkpoints.Count];
             LogRecorder.Clear();
             // Each scenario run starts on a fresh clock so repeated runs observe identical values.
@@ -62,14 +64,16 @@ namespace Unitas.Bridge.Playtest
 
                 int frameCounter = 0;
                 int executedSteps = 0;
-                EvaluateCheckpoints(scenario, checkpointResults, executedSteps, frameCounter, captures);
+                EvaluateCheckpoints(scenario, checkpointResults, executedSteps, frameCounter, captures, frameWallMs);
                 foreach (ScenarioStep step in scenario.Steps)
                 {
                     int frameStart = frameCounter;
+                    int measuredBefore = frameWallMs.Count;
                     int? frames;
+                    Stopwatch stepWatch = Stopwatch.StartNew();
                     try
                     {
-                        frames = ExecuteStep(host, step, ref frameCounter);
+                        frames = ExecuteStep(host, step, ref frameCounter, frameWallMs);
                     }
                     catch (Exception ex)
                     {
@@ -77,9 +81,16 @@ namespace Unitas.Bridge.Playtest
                         break;
                     }
 
-                    stepRecords.Add(new ScenarioStepRecord(executedSteps, StepKindName(step.Kind), frames, frameStart, frameCounter));
+                    stepWatch.Stop();
+                    stepRecords.Add(new ScenarioStepRecord(
+                        executedSteps,
+                        StepKindName(step.Kind),
+                        frames,
+                        frameStart,
+                        frameCounter,
+                        StepFrameMs(stepWatch.Elapsed.TotalMilliseconds, frameWallMs, measuredBefore)));
                     executedSteps++;
-                    EvaluateCheckpoints(scenario, checkpointResults, executedSteps, frameCounter, captures);
+                    EvaluateCheckpoints(scenario, checkpointResults, executedSteps, frameCounter, captures, frameWallMs);
                 }
 
                 for (int index = 0; index < checkpointResults.Length; index++)
@@ -114,7 +125,7 @@ namespace Unitas.Bridge.Playtest
             }
         }
 
-        private static int? ExecuteStep(BridgeHost host, ScenarioStep step, ref int frameCounter)
+        private static int? ExecuteStep(BridgeHost host, ScenarioStep step, ref int frameCounter, List<double> frameWallMs)
         {
             if (step is LoadSceneStep loadSceneStep)
             {
@@ -125,9 +136,13 @@ namespace Unitas.Bridge.Playtest
 
             if (step is TickStep tickStep)
             {
+                Stopwatch frameWatch = new Stopwatch();
                 for (int frame = 0; frame < tickStep.Frames; frame++)
                 {
+                    frameWatch.Restart();
                     host.Tick(tickStep.DeltaSeconds);
+                    frameWatch.Stop();
+                    frameWallMs.Add(frameWatch.Elapsed.TotalMilliseconds);
                 }
 
                 frameCounter += tickStep.Frames;
@@ -184,7 +199,34 @@ namespace Unitas.Bridge.Playtest
             throw new InvalidOperationException("unsupported scenario step: " + step.Kind);
         }
 
-        private static void EvaluateCheckpoints(ScenarioDocument scenario, CheckpointResult?[] results, int executedSteps, int frameCounter, List<string> captures)
+        // The report's per-step frame_ms is the wall time of one frame of that
+        // step: the mean of the frames the step measured. A step that measured
+        // no frame (an injection, a quality change) reports the wall time the
+        // step itself took.
+        private static double StepFrameMs(double stepElapsedMs, List<double> frameWallMs, int measuredBefore)
+        {
+            int measured = frameWallMs.Count - measuredBefore;
+            if (measured <= 0)
+            {
+                return stepElapsedMs;
+            }
+
+            double sum = 0.0;
+            for (int index = measuredBefore; index < frameWallMs.Count; index++)
+            {
+                sum += frameWallMs[index];
+            }
+
+            return sum / measured;
+        }
+
+        private static void EvaluateCheckpoints(
+            ScenarioDocument scenario,
+            CheckpointResult?[] results,
+            int executedSteps,
+            int frameCounter,
+            List<string> captures,
+            List<double> frameWallMs)
         {
             for (int index = 0; index < scenario.Checkpoints.Count; index++)
             {
@@ -199,32 +241,49 @@ namespace Unitas.Bridge.Playtest
                     continue;
                 }
 
-                results[index] = EvaluateCheckpoint(scenario.Name, checkpoint, frameCounter, captures);
+                results[index] = EvaluateCheckpoint(scenario.Name, checkpoint, frameCounter, captures, frameWallMs);
             }
         }
 
-        private static CheckpointResult EvaluateCheckpoint(string scenarioName, ScenarioCheckpoint checkpoint, int frameCounter, List<string> captures)
+        private static CheckpointResult EvaluateCheckpoint(
+            string scenarioName,
+            ScenarioCheckpoint checkpoint,
+            int frameCounter,
+            List<string> captures,
+            List<double> frameWallMs)
         {
+            CheckpointResult result;
             try
             {
                 switch (checkpoint.Kind)
                 {
                     case CheckpointKind.TransformPosition:
-                        return CheckpointEvaluators.EvaluateTransformPosition(checkpoint);
+                        result = CheckpointEvaluators.EvaluateTransformPosition(checkpoint);
+                        break;
                     case CheckpointKind.Log:
-                        return CheckpointEvaluators.EvaluateLog(checkpoint);
+                        result = CheckpointEvaluators.EvaluateLog(checkpoint);
+                        break;
                     case CheckpointKind.FrameCount:
-                        return CheckpointEvaluators.EvaluateFrameCount(checkpoint, frameCounter);
+                        result = CheckpointEvaluators.EvaluateFrameCount(checkpoint, frameCounter);
+                        break;
                     case CheckpointKind.RenderCapture:
-                        return EvaluateRenderCapture(scenarioName, checkpoint, captures);
+                        result = EvaluateRenderCapture(scenarioName, checkpoint, captures);
+                        break;
+                    case CheckpointKind.PerfAssert:
+                        result = CheckpointEvaluators.EvaluatePerfAssert(checkpoint, frameWallMs);
+                        break;
                     default:
-                        return new CheckpointResult(checkpoint.Id, CheckpointStatus.Unevaluable, null, null, "unsupported checkpoint kind: " + checkpoint.Kind);
+                        result = new CheckpointResult(checkpoint.Id, CheckpointStatus.Unevaluable, null, null, "unsupported checkpoint kind: " + checkpoint.Kind);
+                        break;
                 }
             }
             catch (Exception ex)
             {
-                return new CheckpointResult(checkpoint.Id, CheckpointStatus.Unevaluable, null, null, "checkpoint evaluation failed: " + ex.Message);
+                result = new CheckpointResult(checkpoint.Id, CheckpointStatus.Unevaluable, null, null, "checkpoint evaluation failed: " + ex.Message);
             }
+
+            result.Kind = checkpoint.Kind;
+            return result;
         }
 
         private static CheckpointResult EvaluateRenderCapture(string scenarioName, ScenarioCheckpoint checkpoint, List<string> captures)

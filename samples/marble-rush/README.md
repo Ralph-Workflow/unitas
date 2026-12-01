@@ -503,13 +503,14 @@ project's own managed C# in
 process through the CoreCLR host and reports `script_host=coreclr` and
 `frames_stepped=120`. That path is green.
 
-**Current lane state (honest).** The lane runs 86 run steps: the 61
-scripted scenario runs and the 21 headless editor runs the three samples'
+**Current lane state (honest).** The lane runs 91 run steps: the 64
+scripted scenario runs and the 23 headless editor runs the three samples'
 `Scenarios/sample-proof.json` manifests declare (marble-rush alone
-contributes 48 scripted runs and 15 headless editor runs, including
+contributes 49 scripted runs and 16 headless editor runs, including
 `frame_independence`, `pointer_ui`,
 `restart_recovery`, `combo_timing_sweep`, `pause_resume`, `settings_rows`,
 `camera_shake`, the arena scenario `arenas_2_3`,
+the frame-time scenario `agent_authoring_perf`,
 the seven `s8_*` visual checkpoints,
 the audio scenarios `music_loop` and `spatial_audio_physics_lab`,
 the platformer render checkpoint `rootway_render`,
@@ -536,6 +537,20 @@ pass on its own.
 
 The steps this note owns are recorded here rather than left implicit:
 
+- `agent_authoring_perf`: the lane runs this scenario in both front ends —
+  the scripted step with `--repeat 2` and the headless editor step once — so
+  frame-time measurement now runs in the scenario lane. The scenario drives
+  the player across the sample's pickup fixtures; the collection edits the
+  score and multiplier state and the log checkpoints assert it, and the
+  `perf_assert` checkpoint fails the run when a measured frame exceeds the
+  ceiling. The ceiling is pinned from a local run of this scenario in the
+  lane's own runner: the slowest single frame measured 523.43 ms (the first
+  tick of a cold player, which loads the scene and compiles the sample's
+  scripts), so `max_frame_ms` is 1050 — twice that measurement. The steady
+  frames of the workload are far below it (the 20-frame step measured 8.81 ms
+  of wall time in total), so a sustained slowdown is caught by the second
+  ceiling instead: the average over the last 20 measured frames must stay
+  under 20 ms.
 - `frame_independence`: every frame rate sweeps green
   (`sweep rate 30/60/144/240: pass`) and the sweep verdict passes
   (`sweep: pass`), so the gameplay message order is frame-rate independent.
