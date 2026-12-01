@@ -385,3 +385,27 @@ The arena2 hash restores the sha256 already recorded in the earlier
 approval relative to `e3e195a0…`. Capture size `196662` bytes (256x256).
 Approving verification: each scenario with `--repeat 2` exited 0,
 `repeatable: true`, `0/65536` against the new references.
+
+## What the 2026-12-01 Arena 3 countdown re-approval changed
+The two samples' Arena 2 and Arena 3 countdown frames used to differ from
+each other in one localised region, because the samples' Arena scenes differ
+only in `OutputAudioMixerGroup`. That difference no longer reaches the
+rendered checkpoint: a fresh capture of this sample's own
+`s8_arena3_countdown.scenario.json` is now byte-identical to the
+`roll-a-ball-urp` variant's approved Arena 3 frame, while the two Arena 3
+scene files still differ only in `OutputAudioMixerGroup`. This sample's
+per-variant baseline therefore no longer matched its own frame and its
+checkpoint went red at the unchanged `0.005` tolerance
+(`471/65536` (`0.72 %`) differing pixels, bbox `x=161..201`, `y=135..158`).
+The reference was re-approved with this sample's own fresh capture.
+| Reference | Scenario | Differing pixels vs prior on-disk | sha256 (three-run identity) |
+|---|---|---|---|
+| `s8_arena3_countdown.bmp` | `s8_arena3_countdown.scenario.json` | `471/65536` (`0.72 %`) | `e3e195a07f88e6eff19ec214d52aa1d653d9f8dc75cf805c62126b93ef119824` |
+Fresh 256x256 `Main Camera` captures from this project's own scenario on
+macOS Apple Silicon (`UNITAS_RUNTIME_LIBRARY=$PWD/target/debug/libunitas_runtime.dylib`,
+hosted via `unitas-player` staged bundle) were byte-identical across three
+consecutive runs (the samples-lane run and two focused scenario runs).
+Diffs against the prior on-disk file were localized to bbox `x=161..201`,
+`y=135..158`. Capture size `196662` bytes (256x256). Approving verification:
+the scenario compares `0/65536` differing pixels against the new reference at
+the unchanged `0.005` tolerance. The other eight references are untouched.

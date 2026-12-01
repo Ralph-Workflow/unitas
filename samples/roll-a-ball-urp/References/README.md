@@ -335,3 +335,27 @@ The approved file is this project's own capture and is not byte-identical
 to the Built-in sample's matching `s8_arena2_countdown.bmp`
 (`890/65536` between the two fresh captures). Approving verification: the
 scenario with `--repeat 2` exited 0 with `0/65536` against the new reference.
+
+## What the 2026-12-01 arena2 countdown re-approval changed (second approval)
+This variant's Arena 2 and Arena 3 countdown frames used to differ from the
+Built-in variant's in one localised region, because the samples' Arena scenes
+differ only in `OutputAudioMixerGroup`. That difference no longer reaches the
+rendered checkpoint: a fresh capture of this project's own
+`s8_arena2_countdown.scenario.json` is now byte-identical to the
+`marble-rush` variant's Arena 2 frame, while the two Arena 2 scene files still
+differ only in `OutputAudioMixerGroup`. This project's per-variant baseline
+therefore no longer matched its own frame and its checkpoint went red at the
+unchanged `0.005` tolerance (`890/65536` (`1.36 %`) differing pixels, bbox
+`x=160..243`, `y=125..195`).
+The reference was re-approved with this project's own fresh capture.
+| Reference | Scenario | Differing pixels vs prior on-disk | sha256 (three-run identity) |
+|---|---|---|---|
+| `s8_arena2_countdown.bmp` | `s8_arena2_countdown.scenario.json` | `890/65536` (`1.36 %`) | `5fc1216423d2a5246d68c701bccac3f5a10b986a3fbaab7998d2121eee44ca3d` |
+Fresh 256x256 `Main Camera` captures from this project's own scenario on
+macOS Apple Silicon (`UNITAS_RUNTIME_LIBRARY=$PWD/target/debug/libunitas_runtime.dylib`,
+hosted via `unitas-player` staged bundle) were byte-identical across three
+consecutive runs (the samples-lane run and two focused scenario runs).
+Diffs against the prior on-disk file were localized to bbox `x=160..243`,
+`y=125..195`. Capture size `196662` bytes (256x256). Approving verification:
+the scenario compares `0/65536` differing pixels against the new reference at
+the unchanged `0.005` tolerance. The other eight references are untouched.
