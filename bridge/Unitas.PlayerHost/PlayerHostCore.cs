@@ -133,6 +133,7 @@ namespace Unitas.PlayerHost
                     host.LoadScene(fullScenePath);
                     _host = host;
                     _loadContext = loadContext;
+                    ScriptDomainReload.AdoptContext(loadContext);
                     _bundleRoot = fullBundleRoot;
                     _managedDir = managedDir;
                     _lastWatchedStamp = PlayerHostHotReloadWatcher.ComputeQuickFileStamp(fullBundleRoot);
@@ -152,6 +153,14 @@ namespace Unitas.PlayerHost
                     if (loadContext != null)
                     {
                         ScriptGlueRegistry.ClearSession();
+                        ScriptGlueRegistry.ReleaseLoadContext(loadContext);
+                        EditorMethodRegistry.ReleaseLoadContext(loadContext);
+                        ScriptRuntimeInitializeRegistry.ReleaseLoadContext(loadContext);
+                        if (ReferenceEquals(ScriptDomainReload.CurrentContext, loadContext))
+                        {
+                            ScriptDomainReload.AdoptContext(null);
+                        }
+
                         loadContext.Unload();
                     }
                 }
@@ -216,7 +225,15 @@ namespace Unitas.PlayerHost
                 finally
                 {
                     ScriptGlueRegistry.ClearSession();
-                    loadContext?.Unload();
+                    AssemblyLoadContext? domainContext = ScriptDomainReload.CurrentContext;
+                    ScriptDomainReload.ReleaseCurrentContext();
+                    if (loadContext != null && !ReferenceEquals(loadContext, domainContext))
+                    {
+                        ScriptGlueRegistry.ReleaseLoadContext(loadContext);
+                        EditorMethodRegistry.ReleaseLoadContext(loadContext);
+                        ScriptRuntimeInitializeRegistry.ReleaseLoadContext(loadContext);
+                        loadContext.Unload();
+                    }
                 }
             }
         }
@@ -496,6 +513,7 @@ namespace Unitas.PlayerHost
             if (result.Succeeded)
             {
                 _loadContext = result.Context;
+                ScriptDomainReload.AdoptContext(result.Context);
                 _lastWatchedStamp = stamp;
             }
             else if (!string.IsNullOrEmpty(result.Error))
@@ -522,6 +540,7 @@ namespace Unitas.PlayerHost
             }
 
             _loadContext = reloadResult.Context;
+            ScriptDomainReload.AdoptContext(reloadResult.Context);
             _lastWatchedStamp = stamp;
         }
 

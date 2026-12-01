@@ -372,6 +372,52 @@ namespace UnityEngine.SceneManagement
             _callbackDepth = 0;
         }
 
+        internal static int ReleaseHandlersWhere(Func<Type, bool> shouldReleaseDeclaringType)
+        {
+            if (shouldReleaseDeclaringType == null)
+            {
+                throw new ArgumentNullException(nameof(shouldReleaseDeclaringType));
+            }
+
+            int released = 0;
+            sceneLoaded = FilterHandlers(sceneLoaded, shouldReleaseDeclaringType, out int loadedReleased) as Action<Scene, LoadSceneMode>;
+            released += loadedReleased;
+            sceneUnloaded = FilterHandlers(sceneUnloaded, shouldReleaseDeclaringType, out int unloadedReleased) as Action<Scene>;
+            released += unloadedReleased;
+            activeSceneChanged = FilterHandlers(activeSceneChanged, shouldReleaseDeclaringType, out int activeReleased) as Action<Scene, Scene>;
+            released += activeReleased;
+            return released;
+        }
+
+        private static Delegate? FilterHandlers(
+            Delegate? current,
+            Func<Type, bool> shouldReleaseDeclaringType,
+            out int released)
+        {
+            released = 0;
+            if (current == null)
+            {
+                return null;
+            }
+
+            Delegate? kept = null;
+            Delegate[] invocationList = current.GetInvocationList();
+            for (int i = 0; i < invocationList.Length; i++)
+            {
+                Delegate handler = invocationList[i];
+                Type? declaringType = handler.Method.DeclaringType;
+                if (declaringType != null && shouldReleaseDeclaringType(declaringType))
+                {
+                    released++;
+                    continue;
+                }
+
+                kept = Delegate.Combine(kept, handler);
+            }
+
+            return kept;
+        }
+
         public static void EnterCallbackScope()
         {
             _callbackDepth++;

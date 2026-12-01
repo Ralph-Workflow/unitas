@@ -168,6 +168,33 @@ namespace Unitas.Scripting
 
         public static AssemblyLoadContext? CurrentContext => s_currentContext;
 
+        /// Tracks the active game-script load context created outside Reload
+        /// (for example the player-host boot path) so shutdown can release it.
+        public static void AdoptContext(AssemblyLoadContext? context)
+        {
+            s_currentContext = context;
+        }
+
+        /// Releases the current game-script load context.
+        ///
+        /// The game scripts live in a collectible context that references the
+        /// host context, so the host context stays reachable until the game
+        /// context is released and unloaded.
+        public static void ReleaseCurrentContext()
+        {
+            AssemblyLoadContext? context = s_currentContext;
+            if (context == null)
+            {
+                return;
+            }
+
+            s_currentContext = null;
+            ScriptGlueRegistry.ReleaseLoadContext(context);
+            EditorMethodRegistry.ReleaseLoadContext(context);
+            ScriptRuntimeInitializeRegistry.ReleaseLoadContext(context);
+            context.Unload();
+        }
+
         private static ScriptCompilationOptions CopyOptions(ScriptCompilationOptions? source)
         {
             ScriptCompilationOptions copy = new ScriptCompilationOptions();

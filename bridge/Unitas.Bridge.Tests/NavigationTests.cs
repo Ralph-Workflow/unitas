@@ -36,6 +36,7 @@ MonoBehaviour:
   m_AgentTypeID: 0
   m_CollectObjects: 0
   m_DefaultArea: 0
+  m_UseGeometry: 0
 --- !u!1 &110
 GameObject:
   m_Name: FloorMid
@@ -310,7 +311,7 @@ NavMeshObstacle:
                     Check.Equal("NavMesh.CalculatePath succeeds", true, calcOk);
                     Check.That("NavMesh.CalculatePath status is PathComplete", path.status == NavMeshPathStatus.PathComplete);
                     Check.That("NavMesh.CalculatePath produces >= 2 corners", path.corners.Length >= 2);
-                    Vector3[] buffer = new Vector3[8];
+                    Vector3[] buffer = new Vector3[path.corners.Length];
                     int nonAllocCount = path.GetCornersNonAlloc(buffer);
                     Check.Equal("NavMeshPath.GetCornersNonAlloc copies corner count", path.corners.Length, nonAllocCount);
 

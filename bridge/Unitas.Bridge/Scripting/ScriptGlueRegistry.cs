@@ -644,6 +644,8 @@ namespace Unitas.Bridge.Scripting
 
             released += TypeResolvers.RemoveAll(
                 entry => AssemblyLoadContext.GetLoadContext(entry.ScriptType.Assembly) == context);
+            released += UnityEngine.SceneManagement.SceneManager.ReleaseHandlersWhere(
+                declaringType => AssemblyLoadContext.GetLoadContext(declaringType.Assembly) == context);
             return released;
         }
 
@@ -768,6 +770,27 @@ namespace Unitas.Bridge.Scripting
 
         public static void Clear()
         {
+            List<Action> unregisterars = new List<Action>();
+            foreach (KeyValuePair<(ulong, ulong), GlueEntry> entry in Entries)
+            {
+                Action? typeUnregistrar = entry.Value.TypeUnregistrar;
+                if (typeUnregistrar != null)
+                {
+                    unregisterars.Add(typeUnregistrar);
+                }
+            }
+
+            for (int i = 0; i < unregisterars.Count; i++)
+            {
+                try
+                {
+                    unregisterars[i]();
+                }
+                catch (Exception ex) when (!(ex is OutOfMemoryException))
+                {
+                }
+            }
+
             Entries.Clear();
             Handlers.Clear();
             InstanceGuids.Clear();

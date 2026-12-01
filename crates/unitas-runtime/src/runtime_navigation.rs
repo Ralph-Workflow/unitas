@@ -146,16 +146,16 @@ impl Runtime {
         };
         let collected = self.collect_scene_navmesh_source(scene_index, use_geometry);
         let entity_layers = entity_layers_from_scene(&self.scenes[scene_index]);
-        let (source, contributors) = collect_surface_source(
-            entity,
+        let collection = SurfaceCollection {
             collect_objects,
             center,
             size,
             layer_mask,
-            &entity_layers,
-            &collected,
-            &self.scenes[scene_index].graph,
-        );
+            entity_layers: &entity_layers,
+            collected: &collected,
+            graph: &self.scenes[scene_index].graph,
+        };
+        let (source, contributors) = collect_surface_source(entity, &collection);
         if source.is_empty() {
             if authored.is_empty() {
                 return false;
@@ -779,31 +779,28 @@ fn layer_allowed(layer_mask: u32, layer: u32) -> bool {
     layer >= 32 || (layer_mask & (1u32 << layer)) != 0
 }
 
-fn collect_surface_source(
-    surface_entity: EntityId,
+struct SurfaceCollection<'a> {
     collect_objects: CollectObjects,
     center: [f64; 3],
     size: [f64; 3],
     layer_mask: u32,
-    entity_layers: &std::collections::HashMap<EntityId, u32>,
-    collected: &[(EntityId, Vec<[[f64; 3]; 3]>)],
-    graph: &SceneGraph,
+    entity_layers: &'a std::collections::HashMap<EntityId, u32>,
+    collected: &'a [(EntityId, Vec<[[f64; 3]; 3]>)],
+    graph: &'a SceneGraph,
+}
+
+fn collect_surface_source(
+    surface_entity: EntityId,
+    collection: &SurfaceCollection<'_>,
 ) -> (Vec<[[f64; 3]; 3]>, Vec<EntityId>) {
     let mut source = Vec::new();
     let mut contributors = Vec::new();
-    for (entity, triangles) in collected {
-        let layer = entity_layers.get(entity).copied().unwrap_or(0);
-        if !layer_allowed(layer_mask, layer) {
+    for (entity, triangles) in collection.collected {
+        let layer = collection.entity_layers.get(entity).copied().unwrap_or(0);
+        if !layer_allowed(collection.layer_mask, layer) {
             continue;
         }
-        if !surface_collects(
-            surface_entity,
-            collect_objects,
-            center,
-            size,
-            *entity,
-            graph,
-        ) {
+        if !surface_collects(surface_entity, *entity, collection) {
             continue;
         }
         source.extend_from_slice(triangles);
@@ -814,22 +811,23 @@ fn collect_surface_source(
 
 fn surface_collects(
     surface_entity: EntityId,
-    collect_objects: CollectObjects,
-    center: [f64; 3],
-    size: [f64; 3],
     candidate: EntityId,
-    graph: &SceneGraph,
+    collection: &SurfaceCollection<'_>,
 ) -> bool {
-    match collect_objects {
+    match collection.collect_objects {
         CollectObjects::All => true,
-        CollectObjects::Children => is_self_or_descendant(graph, candidate, surface_entity),
+        CollectObjects::Children => {
+            is_self_or_descendant(collection.graph, candidate, surface_entity)
+        }
         CollectObjects::Volume => {
-            let Some(surface_world) = graph.world_transform(surface_entity) else {
+            let Some(surface_world) = collection.graph.world_transform(surface_entity) else {
                 return false;
             };
-            let Some(candidate_world) = graph.world_transform(candidate) else {
+            let Some(candidate_world) = collection.graph.world_transform(candidate) else {
                 return false;
             };
+            let center = collection.center;
+            let size = collection.size;
             let volume_center = [
                 f64::from(surface_world.translation[0]) + center[0],
                 f64::from(surface_world.translation[1]) + center[1],

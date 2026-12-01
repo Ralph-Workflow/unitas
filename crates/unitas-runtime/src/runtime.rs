@@ -2548,19 +2548,15 @@ impl Runtime {
         entity: EntityId,
         position: [f64; 3],
     ) -> Result<(), RuntimeError> {
-        let kinematic_snap = self.physics.world_3d().body_role(entity) == Some(BodyRole::Kinematic)
-            && self
-                .physics
-                .world_3d()
-                .position(entity)
-                .is_some_and(|current| {
-                    let dx = position[0] - current[0];
-                    let dy = position[1] - current[1];
-                    let dz = position[2] - current[2];
-                    (dx * dx + dy * dy + dz * dz).sqrt() > KINEMATIC_TRANSFORM_SNAP_LIMIT
-                });
-        if kinematic_snap {
-            return Ok(());
+        if self.physics.world_3d().body_role(entity) == Some(BodyRole::Kinematic)
+            && let Some(current) = self.physics.world_3d().position(entity)
+        {
+            let dx = position[0] - current[0];
+            let dy = position[1] - current[1];
+            let dz = position[2] - current[2];
+            if (dx * dx + dy * dy + dz * dz).sqrt() > KINEMATIC_TRANSFORM_SNAP_LIMIT {
+                return Ok(());
+            }
         }
         self.physics.world_3d_mut().set_position(entity, position)?;
         let applied = self.physics.world_3d().position(entity).unwrap_or(position);
