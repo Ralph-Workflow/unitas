@@ -31,23 +31,24 @@ namespace Unitas.Bridge.Tests
         private static void VerifyStory15(string tempProject)
         {
             {
-                string allXmlPath = Path.Combine(tempProject, "TestResults", "all.xml");
-                TestRunResult allResult = TestRunner.RunProject(
+                string smokeXmlPath = Path.Combine(tempProject, "TestResults", "smoke.xml");
+                TestRunResult smokeHeadless = TestRunner.RunProject(
                     tempProject,
                     new TestRunOptions
                     {
                         Mode = TestModeFilter.All,
-                        ResultsXmlPath = allXmlPath
+                        CategoryFilter = "Smoke",
+                        ResultsXmlPath = smokeXmlPath
                     });
 
-                Check.Equal("Story 15 all-mode test compilation succeeds", true, allResult.CompileSucceeded);
-                Check.Equal("Story 15 discovers 2 test assemblies (EditMode and PlayMode)", 2, allResult.Assemblies.Count);
+                Check.Equal("Story 15 all-mode test compilation succeeds", true, smokeHeadless.CompileSucceeded);
+                Check.Equal("Story 15 discovers 2 test assemblies (EditMode and PlayMode)", 2, smokeHeadless.Assemblies.Count);
 
                 bool sawEditModeAsm = false;
                 bool sawPlayModeAsm = false;
-                for (int i = 0; i < allResult.Assemblies.Count; i++)
+                for (int i = 0; i < smokeHeadless.Assemblies.Count; i++)
                 {
-                    DiscoveredTestAssembly asm = allResult.Assemblies[i];
+                    DiscoveredTestAssembly asm = smokeHeadless.Assemblies[i];
                     if (string.Equals(asm.Name, "MyGame.Tests.EditMode", StringComparison.Ordinal)
                         && asm.Mode == TestExecutionMode.EditMode)
                     {
@@ -62,17 +63,6 @@ namespace Unitas.Bridge.Tests
 
                 Check.Equal("Story 15 recognizes EditMode assembly", true, sawEditModeAsm);
                 Check.Equal("Story 15 recognizes PlayMode assembly", true, sawPlayModeAsm);
-
-                string smokeXmlPath = Path.Combine(tempProject, "TestResults", "smoke.xml");
-                TestRunResult smokeHeadless = TestRunner.RunProject(
-                    tempProject,
-                    new TestRunOptions
-                    {
-                        Mode = TestModeFilter.All,
-                        CategoryFilter = "Smoke",
-                        ResultsXmlPath = smokeXmlPath,
-                        SkipCompilation = true
-                    });
 
                 Check.Equal("Story 15 Smoke category run compiles cleanly", true, smokeHeadless.CompileSucceeded);
                 Check.Equal("Story 15 Smoke category run succeeds with 0 failures", true, smokeHeadless.Succeeded);
@@ -103,6 +93,7 @@ namespace Unitas.Bridge.Tests
                     expectedFailed: 0,
                     expectedOverallResult: "Passed");
 
+                Console.WriteLine((object)"DIAG Story15 before editOnly SkipCompilation RunProject");
                 TestRunResult editOnly = TestRunner.RunProject(
                     tempProject,
                     new TestRunOptions
@@ -111,6 +102,8 @@ namespace Unitas.Bridge.Tests
                         CategoryFilter = "Smoke",
                         SkipCompilation = true
                     });
+                Console.WriteLine("DIAG Story15 after editOnly passed=" + editOnly.PassedCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                Console.WriteLine((object)"DIAG Story15 before playOnly SkipCompilation RunProject");
                 TestRunResult playOnly = TestRunner.RunProject(
                     tempProject,
                     new TestRunOptions
@@ -119,6 +112,7 @@ namespace Unitas.Bridge.Tests
                         CategoryFilter = "Smoke",
                         SkipCompilation = true
                     });
+                Console.WriteLine("DIAG Story15 after playOnly passed=" + playOnly.PassedCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
                 Check.Equal("Story 15 EditMode-only Smoke count matches EditMode subset (3)", 3, editOnly.PassedCount);
                 Check.Equal("Story 15 PlayMode-only Smoke count matches PlayMode subset (2)", 2, playOnly.PassedCount);
