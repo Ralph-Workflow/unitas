@@ -202,6 +202,57 @@ Transform:
   m_Father: {fileID: 0}
 ";
 
+/// A scene whose directional light is rotated a quarter turn about the
+/// vertical axis, so the sun it casts does not sit straight overhead.
+const ROTATED_SUN_SCENE: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!104 &9000
+RenderSettings:
+  m_ObjectHideFlags: 0
+  serializedVersion: 9
+  m_Fog: 0
+  m_AmbientSkyColor: {r: 0.2, g: 0.4, b: 0.9, a: 1}
+  m_AmbientEquatorColor: {r: 0.1, g: 0.2, b: 0.3, a: 1}
+  m_AmbientGroundColor: {r: 0.05, g: 0.05, b: 0.02, a: 1}
+  m_AmbientMode: 1
+  m_SkyboxMaterial: {fileID: 0}
+--- !u!1 &2000
+GameObject:
+  m_ObjectHideFlags: 0
+  m_Name: Sun
+--- !u!4 &2001
+Transform:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 2000}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0.7071068, w: 0.7071068}
+  m_LocalPosition: {x: 0, y: 5, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!108 &2002
+Light:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 2000}
+  m_Enabled: 1
+  m_Type: 1
+  m_Color: {r: 1, g: 1, b: 1, a: 1}
+  m_Intensity: 1.5
+";
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn assert_direction(actual: [f32; 3], expected: [f32; 3], what: &str) {
+    for (index, (got, want)) in actual.iter().zip(expected.iter()).enumerate() {
+        assert!(
+            (got - want).abs() < 1e-4,
+            "{what}: component {index} is {got}, expected {want}"
+        );
+    }
+}
+
 fn write_scene(name: &str, yaml: &str) -> Result<PathBuf, Box<dyn Error>> {
     let dir = std::env::temp_dir().join(format!(
         "unitas_environment_{}_{}",
@@ -236,6 +287,17 @@ fn authored_environment_and_light_parameters_survive_the_cooked_load() -> Result
     assert!(
         environment.skybox.sun_disc_intensity > 0.0,
         "the directional light gives the sky its sun"
+    );
+    let sun = runtime.directional_light().direction;
+    assert_direction(
+        [sun.x, sun.y, sun.z],
+        [0.0, 1.0, 0.0],
+        "the unrotated sun lights the surfaces above it",
+    );
+    assert_direction(
+        environment.skybox.sun_direction,
+        [0.0, 1.0, 0.0],
+        "the sky sun sits where the light comes from",
     );
 
     let lights = runtime.lights();
@@ -310,6 +372,68 @@ fn a_scene_naming_a_skybox_material_reports_the_material_guid() -> Result<(), Bo
     assert_eq!(
         diagnostic,
         "the scene names the skybox material 0123012301230123012301230123 that unitas cannot render; the background keeps the clear colour"
+    );
+    assert_eq!(
+        environment.skybox.sun_direction,
+        [0.0, 1.0, 0.0],
+        "a scene without a directional light keeps the fallback sun direction"
+    );
+    assert_eq!(
+        environment.skybox.sun_disc_intensity, 0.0,
+        "a scene without a directional light has no sun disc"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_sun_disc_sits_on_the_hemisphere_the_directional_light_lights() -> Result<(), Box<dyn Error>>
+{
+    let path = write_scene("rotated_sun", ROTATED_SUN_SCENE)?;
+    let mut runtime = Runtime::new()?;
+    runtime.load_cooked_scene_file(&path)?;
+
+    // The scene's light travels downwards; the quarter turn about the
+    // vertical axis sends that travel along +X, so the light itself sits
+    // towards -X and lights the surfaces that face -X.
+    let light = runtime.directional_light().direction.normalize();
+    let light_vector = [light.x, light.y, light.z];
+    assert_direction(
+        light_vector,
+        [-1.0, 0.0, 0.0],
+        "the light vector points from the scene towards the light source",
+    );
+
+    let sun = runtime.environment_settings().skybox.sun_direction;
+    assert_direction(
+        sun,
+        [-1.0, 0.0, 0.0],
+        "the sun disc sits on the side the light comes from",
+    );
+    assert!(
+        dot(sun, light_vector) > 0.999,
+        "the sky sun vector and the shading light vector point the same way"
+    );
+
+    let sun_length = dot(sun, sun).sqrt();
+    assert!(
+        (sun_length - 1.0).abs() < 1e-4,
+        "the sun vector is a unit vector"
+    );
+    let light_length = dot(light_vector, light_vector).sqrt();
+    assert!(
+        (light_length - 1.0).abs() < 1e-4,
+        "the light vector is a unit vector"
+    );
+
+    // A surface whose normal is the toward-light vector faces the light, so
+    // the shading term the shader computes for it is positive.
+    let normal = light_vector;
+    let lambert = dot(normal, light_vector).max(0.0);
+    assert!(lambert > 0.0, "a surface facing the light is lit");
+    // The sky draws its disc where the view ray points along the sun vector.
+    assert!(
+        dot(sun, normal) > 0.0,
+        "the sun disc sits on the hemisphere the light illuminates"
     );
     Ok(())
 }

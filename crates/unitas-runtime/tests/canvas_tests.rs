@@ -1335,3 +1335,86 @@ fn rich_text_preferred_size_uses_the_stretched_anchor_width() {
     );
     set_active_font_family("");
 }
+
+const ELLIPSIS_LABEL_ID: EntityId = EntityId::new(560);
+const ELLIPSIS_CANVAS_ID: EntityId = EntityId::new(570);
+
+fn ellipsis_label_binding(size: [f32; 2], text: &str) -> UiBinding {
+    UiBinding {
+        canvases: vec![CanvasComponent {
+            entity: ELLIPSIS_CANVAS_ID,
+            render_mode: CanvasRenderMode::ScreenSpaceOverlay,
+            sorting_order: 0,
+            scaler: None,
+        }],
+        rect_transforms: vec![
+            centered_transform(ELLIPSIS_CANVAS_ID, None, [0.0, 0.0], [800.0, 600.0]),
+            centered_transform(
+                ELLIPSIS_LABEL_ID,
+                Some(ELLIPSIS_CANVAS_ID),
+                [0.0, 0.0],
+                size,
+            ),
+        ],
+        elements: vec![UiElementComponent::Text(UiTextComponent {
+            entity: ELLIPSIS_LABEL_ID,
+            text: text.to_string(),
+            font_size: 14.0,
+            color: [1.0, 1.0, 1.0, 1.0],
+            enabled: true,
+        })],
+        layout_groups: Vec::new(),
+        content_size_fitters: Vec::new(),
+    }
+}
+
+fn ellipsis_label_drawn_text(binding: UiBinding, text: &str) -> String {
+    let canvas = CanvasState::new(binding);
+    let overrides = HashMap::from([(
+        ELLIPSIS_LABEL_ID,
+        TextOverride {
+            text: text.to_string(),
+            font_size: 14.0,
+            color: [1.0, 1.0, 1.0, 1.0],
+            layout: TextLayoutConfig {
+                alignment: TextAnchor::UpperLeft,
+                horizontal_overflow: HorizontalWrapMode::Overflow,
+                vertical_overflow: VerticalWrapMode::Ellipsis,
+                line_spacing: 1.0,
+            },
+        },
+    )]);
+    canvas
+        .draw_items_with([800.0, 600.0], &overrides)
+        .into_iter()
+        .find_map(|item| item.text.map(|text| text.text))
+        .unwrap_or_default()
+}
+
+#[test]
+fn ellipsis_overflow_narrow_rect_does_not_restore_the_overflowing_text() {
+    let text = "The quick brown fox jumps over the lazy dog";
+    let binding = ellipsis_label_binding([4.0, 30.0], text);
+    let drawn = ellipsis_label_drawn_text(binding, text);
+    assert_eq!(drawn, "\u{2026}");
+    assert_ne!(drawn, text);
+}
+
+#[test]
+fn ellipsis_overflow_height_keeps_only_the_lines_that_fit() {
+    let text = "Alpha\nBravo\nCharlie";
+    let binding = ellipsis_label_binding([100.0, 20.0], text);
+    let drawn = ellipsis_label_drawn_text(binding, text);
+    assert!(
+        drawn.starts_with("Alpha"),
+        "the first line must be kept: {drawn}"
+    );
+    assert!(
+        drawn.ends_with('\u{2026}'),
+        "the last kept line must end with the ellipsis: {drawn}"
+    );
+    assert!(
+        !drawn.contains("Bravo") && !drawn.contains("Charlie"),
+        "the lines that do not fit the height must be dropped: {drawn}"
+    );
+}

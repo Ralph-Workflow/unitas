@@ -1146,7 +1146,11 @@ impl Renderer {
     }
 
     /// Draws the procedural sky over the cleared target, before the geometry.
-    fn draw_skybox_background(&self, pass: &mut wgpu::RenderPass<'_>, format: wgpu::TextureFormat) {
+    pub(crate) fn draw_skybox_background(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        format: wgpu::TextureFormat,
+    ) {
         if !lock(&self.lighting).environment.skybox.enabled {
             return;
         }

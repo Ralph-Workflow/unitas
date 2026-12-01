@@ -285,6 +285,8 @@ mod prefab_variant_tests;
 mod primitive_tests;
 #[path = "asset_import/project_tests.rs"]
 mod project_tests;
+#[path = "asset_import/render_environment_project_tests.rs"]
+mod render_environment_project_tests;
 #[path = "asset_import/scene_particle_trail_tests.rs"]
 mod scene_particle_trail_tests;
 #[path = "asset_import/scene_save_tests.rs"]

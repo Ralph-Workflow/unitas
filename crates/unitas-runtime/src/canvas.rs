@@ -10,8 +10,7 @@ use unitas_asset::scene::{
 use unitas_core::EntityId;
 use unitas_render::glyphs::{
     FontLibrary, Rect, TextLayoutBox, TextStyle, layout_rich_text_in_box, layout_text,
-    layout_text_in_box, parse_rich_spans, project_font_families, strip_rich_tags,
-    with_item_font_family,
+    layout_text_in_box, parse_rich_spans, project_font_families, with_item_font_family,
 };
 use unitas_render::ui_pass::{
     FOCUS_INDICATOR_COLOR, HorizontalAlign, VerticalAlign, focus_border_rects, ui_sprite_size,
@@ -35,6 +34,7 @@ use self::helpers::{
 #[path = "runtime_fonts.rs"]
 pub(crate) mod runtime_fonts;
 
+pub use self::canvas_ellipsis::ELLIPSIS;
 pub use unitas_render::ui_pass::SpriteRef;
 
 pub const KEY_HOME: u32 = 278;
@@ -215,8 +215,6 @@ impl Default for TextLayoutConfig {
     }
 }
 
-pub const ELLIPSIS: &str = "\u{2026}";
-
 pub(crate) fn measure_text_line_width(content: &str, font_size: f32, family: Option<&str>) -> f32 {
     if content.is_empty() || font_size <= 0.0 {
         return 0.0;
@@ -229,75 +227,6 @@ pub(crate) fn measure_text_line_width(content: &str, font_size: f32, family: Opt
     with_item_font_family(&mut fonts, family, |fonts| {
         layout_text(fonts, content, None, &style).width
     })
-}
-
-pub(crate) fn truncate_with_ellipsis(
-    content: &str,
-    font_size: f32,
-    family: Option<&str>,
-    rich_text: bool,
-    available_width: f32,
-) -> Option<String> {
-    if content.is_empty() || available_width <= 0.0 {
-        return None;
-    }
-    let ellipsis_width = measure_text_line_width(ELLIPSIS, font_size, family);
-    let budget = available_width - ellipsis_width;
-    if budget <= 0.0 {
-        return None;
-    }
-    if visible_width(content, rich_text, font_size, family) <= available_width {
-        return None;
-    }
-    let boundaries = ellipsis_boundaries(content, rich_text);
-    let mut low = 0usize;
-    let mut high = boundaries.len();
-    while low + 1 < high {
-        let mid = (low + high) / 2;
-        let prefix = &content[..boundaries[mid]];
-        if visible_width(prefix, rich_text, font_size, family) <= budget {
-            low = mid;
-        } else {
-            high = mid;
-        }
-    }
-    let cut = &content[..boundaries[low]];
-    Some(format!("{cut}{ELLIPSIS}"))
-}
-
-fn visible_width(content: &str, rich_text: bool, font_size: f32, family: Option<&str>) -> f32 {
-    if rich_text {
-        measure_text_line_width(&strip_rich_tags(content), font_size, family)
-    } else {
-        measure_text_line_width(content, font_size, family)
-    }
-}
-
-fn ellipsis_boundaries(content: &str, rich_text: bool) -> Vec<usize> {
-    if !rich_text {
-        let mut boundaries = Vec::with_capacity(content.chars().count() + 1);
-        boundaries.push(0);
-        boundaries.extend(
-            content
-                .char_indices()
-                .map(|(index, ch)| index + ch.len_utf8()),
-        );
-        return boundaries;
-    }
-    let mut boundaries = Vec::with_capacity(content.chars().count() + 1);
-    let mut in_tag = false;
-    for (index, ch) in content.char_indices() {
-        if !in_tag {
-            boundaries.push(index);
-        }
-        if ch == '<' {
-            in_tag = true;
-        } else if ch == '>' {
-            in_tag = false;
-        }
-    }
-    boundaries.push(content.len());
-    boundaries
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2144,13 +2073,13 @@ impl CanvasState {
         .then_some(rect_px);
         let text_clip_rect = intersect_clip(truncate_clip, modifiers.clip);
         let text_content = if text_layout.vertical_overflow == VerticalWrapMode::Ellipsis {
-            self.ellipsis_content(
+            canvas_ellipsis::ellipsize_text(
                 content,
-                font_size,
-                scale,
-                rich_text,
+                font_size * scale,
                 font_family.as_deref(),
+                rich_text,
                 rect_px,
+                &text_layout,
             )
         } else {
             content.to_string()
@@ -2172,19 +2101,6 @@ impl CanvasState {
             clip_rect: modifiers.clip,
             rich_text,
         });
-    }
-
-    fn ellipsis_content(
-        &self,
-        content: &str,
-        font_size: f32,
-        scale: f32,
-        rich_text: bool,
-        family: Option<&str>,
-        rect_px: [f32; 4],
-    ) -> String {
-        truncate_with_ellipsis(content, font_size * scale, family, rich_text, rect_px[2])
-            .unwrap_or_else(|| content.to_string())
     }
 
     fn push_focus_border_items(
@@ -2749,6 +2665,9 @@ impl CanvasState {
 }
 
 mod helpers;
+
+#[path = "canvas_ellipsis.rs"]
+mod canvas_ellipsis;
 
 #[cfg(test)]
 #[path = "canvas_tests.rs"]

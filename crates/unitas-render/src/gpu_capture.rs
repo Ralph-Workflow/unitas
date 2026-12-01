@@ -610,6 +610,10 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
         targets: &CaptureTargets<'_>,
     ) {
+        let sky = self.skybox_settings().enabled;
+        if sky {
+            self.encode_capture_sky(encoder, targets);
+        }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("capture-opaque"),
             color_attachments: &[
@@ -618,7 +622,11 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(background_color(targets.background)),
+                        load: if sky {
+                            wgpu::LoadOp::Load
+                        } else {
+                            wgpu::LoadOp::Clear(background_color(targets.background))
+                        },
                         store: wgpu::StoreOp::Store,
                     },
                 }),
@@ -635,7 +643,11 @@ impl Renderer {
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &targets.depth_view,
                 depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
+                    load: if sky {
+                        wgpu::LoadOp::Load
+                    } else {
+                        wgpu::LoadOp::Clear(1.0)
+                    },
                     store: wgpu::StoreOp::Store,
                 }),
                 stencil_ops: None,
@@ -651,6 +663,32 @@ impl Renderer {
             &targets.prepared,
             &opaque_order(&targets.items),
         );
+    }
+    fn encode_capture_sky(&self, encoder: &mut wgpu::CommandEncoder, targets: &CaptureTargets<'_>) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("capture-sky"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &targets.color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(background_color(targets.background)),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &targets.depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        self.draw_skybox_background(&mut pass, OFFSCREEN_FORMAT);
     }
     fn encode_capture_transparent(
         &self,
@@ -1184,5 +1222,288 @@ mod tests {
         assert_eq!(vertices[8], 5.0);
         assert_eq!(vertices[UI_ID_VERTEX_FLOATS + 8], 5.0);
         assert_eq!(indices, [0, 1, 2, 0, 2, 3]);
+    }
+}
+
+#[cfg(test)]
+mod sky_tests {
+    use super::*;
+    use crate::camera::look_at;
+    use crate::gpu::SurfaceFrame;
+    use crate::math::Vec3;
+    use crate::mesh::cube;
+    use crate::skybox::SkyboxSettings;
+
+    const SIZE: (u32, u32) = (128, 128);
+    const BACKGROUND: [f32; 3] = [0.05, 0.05, 0.08];
+    /// The bytes the surface and capture paths wrote before the sky was drawn
+    /// in them, measured from the pre-change code: the flat clear colour.
+    const DISABLED_SKY_BYTES: u64 = 0x7dd1_d8a8_41a1_a325;
+
+    fn camera() -> Camera {
+        Camera::perspective(60.0, 1.0, 0.1, 100.0)
+    }
+
+    fn light() -> DirectionalLight {
+        DirectionalLight {
+            direction: Vec3::new(0.4, 0.7, 0.6),
+            color: [1.0, 1.0, 1.0],
+            intensity: 0.8,
+        }
+    }
+
+    fn view() -> Mat4 {
+        look_at(
+            Vec3::new(0.0, 0.0, -5.0),
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        )
+    }
+
+    fn sky_settings() -> SkyboxSettings {
+        SkyboxSettings {
+            enabled: true,
+            zenith_color: [0.0, 0.0, 0.8, 1.0],
+            horizon_color: [0.3, 0.35, 0.4, 1.0],
+            sun_direction: [0.0, 0.0, 1.0],
+            sun_color: [1.0, 0.95, 0.8, 1.0],
+            sun_disc_intensity: 1.0,
+        }
+    }
+
+    fn renderer_or_skip() -> Option<Renderer> {
+        match Renderer::new() {
+            Ok(renderer) => Some(renderer),
+            Err(error) => {
+                eprintln!("skipping GPU test, no GPU device available: {error}");
+                None
+            }
+        }
+    }
+
+    fn scene<'a>(camera: &'a Camera, light: &'a DirectionalLight) -> RenderScene<'a> {
+        RenderScene {
+            camera,
+            view: view(),
+            light,
+            background: BACKGROUND,
+        }
+    }
+
+    fn offscreen_pixels(
+        renderer: &Renderer,
+        scene: RenderScene<'_>,
+    ) -> Result<Vec<u8>, RenderError> {
+        Ok(renderer
+            .render_offscreen_rgba_with_overlay(&[], scene, SIZE, &[])?
+            .pixels)
+    }
+
+    fn surface_pixels(renderer: &Renderer, scene: RenderScene<'_>) -> Result<Vec<u8>, RenderError> {
+        let texture = renderer.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sky-surface"),
+            size: wgpu::Extent3d {
+                width: SIZE.0,
+                height: SIZE.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: OFFSCREEN_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let frame = SurfaceFrame {
+            instances: &[],
+            scene,
+            size: SIZE,
+            overlay: &[],
+            canvas: &[],
+        };
+        renderer.render_frame_to_view(&view, OFFSCREEN_FORMAT, &frame)?;
+        read_pixels(renderer, &texture)
+    }
+
+    fn read_pixels(renderer: &Renderer, texture: &wgpu::Texture) -> Result<Vec<u8>, RenderError> {
+        let bytes_per_row = align_up(u64::from(SIZE.0) * 4, COPY_ROW_ALIGNMENT);
+        let readback = renderer.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sky-readback"),
+            size: bytes_per_row * u64::from(SIZE.1),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = renderer
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("sky-readback"),
+            });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bytes_per_row as u32),
+                    rows_per_image: Some(SIZE.1),
+                },
+            },
+            wgpu::Extent3d {
+                width: SIZE.0,
+                height: SIZE.1,
+                depth_or_array_layers: 1,
+            },
+        );
+        renderer.queue.submit(Some(encoder.finish()));
+        renderer.read_buffer(&readback)
+    }
+
+    fn pixel(pixels: &[u8], x: u32, y: u32) -> [u8; 4] {
+        let offset = ((y as usize) * (SIZE.0 as usize) + (x as usize)) * 4;
+        [
+            pixels[offset],
+            pixels[offset + 1],
+            pixels[offset + 2],
+            pixels[offset + 3],
+        ]
+    }
+
+    #[test]
+    fn the_surface_and_capture_paths_draw_the_sky_the_offscreen_path_draws()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let Some(renderer) = renderer_or_skip() else {
+            return Ok(());
+        };
+        renderer.set_skybox_settings(sky_settings());
+        let camera = camera();
+        let light = light();
+        let scene = scene(&camera, &light);
+        let offscreen = offscreen_pixels(&renderer, scene)?;
+        let surface = surface_pixels(&renderer, scene)?;
+        let capture =
+            renderer.render_offscreen_with_ids(&[], &camera, view(), &light, BACKGROUND, SIZE)?;
+        assert_eq!(
+            fnv1a(&surface),
+            fnv1a(&offscreen),
+            "the surface path must draw the sky the offscreen path draws"
+        );
+        assert_eq!(
+            fnv1a(&capture.image.pixels),
+            fnv1a(&offscreen),
+            "the capture path must draw the sky the offscreen path draws"
+        );
+        assert_eq!(surface, offscreen);
+        assert_eq!(capture.image.pixels, offscreen);
+        assert_ne!(
+            fnv1a(&surface),
+            DISABLED_SKY_BYTES,
+            "the sky must reach the surface path"
+        );
+        assert_ne!(
+            fnv1a(&capture.image.pixels),
+            DISABLED_SKY_BYTES,
+            "the sky must reach the capture path"
+        );
+        renderer.set_skybox_settings(SkyboxSettings::default());
+        Ok(())
+    }
+
+    #[test]
+    fn the_surface_and_capture_paths_keep_the_disabled_sky_output()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let Some(renderer) = renderer_or_skip() else {
+            return Ok(());
+        };
+        renderer.set_skybox_settings(SkyboxSettings::default());
+        let camera = camera();
+        let light = light();
+        let scene = scene(&camera, &light);
+        let offscreen = offscreen_pixels(&renderer, scene)?;
+        let surface = surface_pixels(&renderer, scene)?;
+        let capture =
+            renderer.render_offscreen_with_ids(&[], &camera, view(), &light, BACKGROUND, SIZE)?;
+        assert_eq!(
+            fnv1a(&surface),
+            DISABLED_SKY_BYTES,
+            "the surface path changed while the skybox stayed disabled"
+        );
+        assert_eq!(
+            fnv1a(&capture.image.pixels),
+            DISABLED_SKY_BYTES,
+            "the capture path changed while the skybox stayed disabled"
+        );
+        assert_eq!(
+            fnv1a(&surface),
+            fnv1a(&offscreen),
+            "the surface path must match the offscreen path without a sky"
+        );
+        assert_eq!(
+            fnv1a(&capture.image.pixels),
+            fnv1a(&offscreen),
+            "the capture path must match the offscreen path without a sky"
+        );
+        assert_eq!(surface, offscreen);
+        assert_eq!(capture.image.pixels, offscreen);
+        Ok(())
+    }
+
+    #[test]
+    fn the_capture_path_keeps_the_background_object_id_at_zero_under_the_sky()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let Some(renderer) = renderer_or_skip() else {
+            return Ok(());
+        };
+        renderer.set_skybox_settings(sky_settings());
+        let camera = camera();
+        let light = light();
+        let mesh = cube(1.0);
+        let instances = [CaptureInstance {
+            name: "cube",
+            mesh: &mesh,
+            model: Mat4::identity(),
+            color: [1.0, 1.0, 1.0],
+            lit: true,
+        }];
+        let frame = renderer.render_offscreen_with_ids(
+            &instances,
+            &camera,
+            view(),
+            &light,
+            BACKGROUND,
+            SIZE,
+        )?;
+        let sky = pixel(&frame.image.pixels, 64, 0);
+        assert!(
+            sky[2] as i32 - sky[0] as i32 >= 60,
+            "the capture path must draw the sky, got {sky:?}"
+        );
+        for (x, y) in [(0, 0), (127, 0), (0, 127), (127, 127), (64, 0)] {
+            assert_eq!(
+                frame.id_map[(y * SIZE.0 + x) as usize],
+                0,
+                "the sky at {x},{y} must keep the zero object id"
+            );
+        }
+        assert!(
+            frame.id_map.contains(&1),
+            "the cube must keep its own object id"
+        );
+        renderer.set_skybox_settings(SkyboxSettings::default());
+        Ok(())
+    }
+
+    fn fnv1a(bytes: &[u8]) -> u64 {
+        let mut hash: u64 = 0xcbf29ce484222325;
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash
     }
 }

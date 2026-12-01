@@ -361,12 +361,31 @@ impl ScriptedPlayer {
         frames: usize,
         output: &mut [f32],
     ) -> Result<(), RuntimeDylibError> {
+        if self.runtime.scene_count(self.handle).is_err() {
+            // The script host disposes its runtime when the session ends, and
+            // the audio device keeps asking for frames: a mix against a
+            // runtime that is gone has nothing to mix, so the frame stays
+            // silent instead of failing the session.
+            output.fill(0.0);
+            return Ok(());
+        }
         self.runtime
             .audio_set_device_sample_rate(self.handle, sample_rate)?;
         self.runtime.audio_set_deferred(self.handle, false)?;
-        self.runtime.audio_mix_into(self.handle, frames, output)?;
+        let mixed = self.runtime.audio_mix_into(self.handle, frames, output);
         self.runtime.audio_set_deferred(self.handle, true)?;
-        Ok(())
+        match mixed {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                if self.runtime.scene_count(self.handle).is_err() {
+                    // The runtime went away between the check and the mix.
+                    output.fill(0.0);
+                    Ok(())
+                } else {
+                    Err(error)
+                }
+            }
+        }
     }
 
     pub fn invoke_tool(

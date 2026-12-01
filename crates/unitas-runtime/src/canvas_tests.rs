@@ -1,4 +1,6 @@
+use super::canvas_ellipsis::truncate_with_ellipsis;
 use super::*;
+use unitas_render::glyphs::strip_rich_tags;
 
 const SCREEN: [f32; 2] = [800.0, 600.0];
 const CANVAS_ID: EntityId = EntityId::new(100);
@@ -173,6 +175,9 @@ fn rich_text_flag_reaches_draw_items() {
 #[test]
 fn ellipsis_overflow_leaves_fitting_text_unchanged() {
     assert!(truncate_with_ellipsis("label", 14.0, None, false, 500.0).is_none());
+    let canvas = label_canvas([100.0, 30.0]);
+    let overrides = HashMap::from([(LABEL_ID, ellipsis_override("Short"))]);
+    assert_eq!(drawn_label_text(&canvas, &overrides), "Short");
 }
 
 #[test]
@@ -254,4 +259,207 @@ fn ellipsis_overflow_truncates_draw_item_text_inside_the_rect() {
         .unwrap_or((0.0, 0.0, String::new()));
     assert!(label.2.ends_with(ELLIPSIS));
     assert!(measure_text_line_width(&label.2, label.1, None) <= label.0);
+}
+
+fn label_canvas(label_size: [f32; 2]) -> CanvasState {
+    CanvasState::new(UiBinding {
+        canvases: vec![CanvasComponent {
+            entity: CANVAS_ID,
+            render_mode: CanvasRenderMode::ScreenSpaceOverlay,
+            sorting_order: 0,
+            scaler: None,
+        }],
+        rect_transforms: vec![
+            centered(CANVAS_ID, None, SCREEN),
+            centered(LABEL_ID, Some(CANVAS_ID), label_size),
+        ],
+        elements: vec![UiElementComponent::Text(UiTextComponent {
+            entity: LABEL_ID,
+            enabled: true,
+            text: "label".to_string(),
+            font_size: 14.0,
+            color: [1.0, 1.0, 1.0, 1.0],
+        })],
+        layout_groups: Vec::new(),
+        content_size_fitters: Vec::new(),
+    })
+}
+
+fn ellipsis_override(text: &str) -> TextOverride {
+    TextOverride {
+        text: text.to_string(),
+        font_size: 14.0,
+        color: [1.0, 1.0, 1.0, 1.0],
+        layout: TextLayoutConfig {
+            alignment: TextAnchor::UpperLeft,
+            horizontal_overflow: HorizontalWrapMode::Overflow,
+            vertical_overflow: VerticalWrapMode::Ellipsis,
+            line_spacing: 1.0,
+        },
+    }
+}
+
+fn drawn_label_text(canvas: &CanvasState, overrides: &HashMap<EntityId, TextOverride>) -> String {
+    canvas
+        .draw_items_with(SCREEN, overrides)
+        .into_iter()
+        .find_map(|item| item.text.map(|text| text.text))
+        .unwrap_or_default()
+}
+
+#[test]
+fn ellipsis_overflow_truncates_the_width_to_the_rect_edge() {
+    let canvas = label_canvas([100.0, 30.0]);
+    let text = "The quick brown fox jumps over the lazy dog";
+    let overrides = HashMap::from([(LABEL_ID, ellipsis_override(text))]);
+    let drawn = drawn_label_text(&canvas, &overrides);
+    assert!(
+        drawn.ends_with(ELLIPSIS),
+        "the overflowing text must end with the ellipsis: {drawn}"
+    );
+    assert!(drawn.len() < text.len());
+    assert!(measure_text_line_width(&drawn, 14.0, None) <= 100.0);
+}
+
+#[test]
+fn ellipsis_overflow_rect_wide_as_the_ellipsis_keeps_the_ellipsis_only() {
+    let ellipsis_width = measure_text_line_width(ELLIPSIS, 14.0, None);
+    let canvas = label_canvas([ellipsis_width, 30.0]);
+    let text = "The quick brown fox jumps over the lazy dog";
+    let overrides = HashMap::from([(LABEL_ID, ellipsis_override(text))]);
+    let drawn = drawn_label_text(&canvas, &overrides);
+    assert_eq!(drawn, ELLIPSIS);
+    assert_ne!(drawn, text);
+}
+
+#[test]
+fn ellipsis_overflow_rect_narrower_than_the_ellipsis_keeps_the_ellipsis() {
+    let ellipsis_width = measure_text_line_width(ELLIPSIS, 14.0, None);
+    let canvas = label_canvas([ellipsis_width * 0.5, 30.0]);
+    let text = "The quick brown fox jumps over the lazy dog";
+    let overrides = HashMap::from([(LABEL_ID, ellipsis_override(text))]);
+    let drawn = drawn_label_text(&canvas, &overrides);
+    assert_eq!(drawn, ELLIPSIS);
+    assert_ne!(drawn, text);
+}
+
+#[test]
+fn ellipsis_overflow_keeps_the_lines_that_fit_the_rect_height() {
+    let canvas = label_canvas([100.0, 20.0]);
+    let overrides = HashMap::from([(LABEL_ID, ellipsis_override("Alpha\nBravo\nCharlie"))]);
+    let drawn = drawn_label_text(&canvas, &overrides);
+    assert!(
+        drawn.starts_with("Alpha"),
+        "the first line must be kept: {drawn}"
+    );
+    assert!(
+        drawn.ends_with(ELLIPSIS),
+        "the last kept line must end with the ellipsis: {drawn}"
+    );
+    assert!(
+        !drawn.contains("Bravo") && !drawn.contains("Charlie"),
+        "the lines that do not fit the height must be dropped: {drawn}"
+    );
+}
+
+#[test]
+fn ellipsis_overflow_keeps_rich_text_tags_outside_the_ellipsis() {
+    let mut canvas = label_canvas([100.0, 30.0]);
+    assert!(canvas.set_text_rich(LABEL_ID, true));
+    let text = "<b>Bold</b> tail that overflows the rect";
+    let overrides = HashMap::from([(LABEL_ID, ellipsis_override(text))]);
+    let drawn = drawn_label_text(&canvas, &overrides);
+    assert!(
+        drawn.ends_with(ELLIPSIS),
+        "the overflowing text must end with the ellipsis: {drawn}"
+    );
+    assert!(
+        drawn.contains("<b>") && drawn.contains("</b>"),
+        "the rich text tags must survive the truncation: {drawn}"
+    );
+    let last_tag_end = drawn.rfind('>').unwrap_or(0);
+    let ellipsis_at = drawn.rfind(ELLIPSIS).unwrap_or(0);
+    assert!(
+        last_tag_end < ellipsis_at,
+        "the ellipsis must not sit inside a tag: {drawn}"
+    );
+    assert!(measure_text_line_width(&strip_rich_tags(&drawn), 14.0, None) <= 100.0);
+}
+
+#[test]
+fn ellipsis_overflow_keeps_the_wrapped_lines_that_fit_the_rect_height() {
+    let canvas = label_canvas([100.0, 30.0]);
+    let text = "The quick brown fox jumps over the lazy dog";
+    let layout = TextLayoutConfig {
+        alignment: TextAnchor::UpperLeft,
+        horizontal_overflow: HorizontalWrapMode::Wrap,
+        vertical_overflow: VerticalWrapMode::Ellipsis,
+        line_spacing: 1.0,
+    };
+    let overrides = HashMap::from([(
+        LABEL_ID,
+        TextOverride {
+            text: text.to_string(),
+            font_size: 14.0,
+            color: [1.0, 1.0, 1.0, 1.0],
+            layout,
+        },
+    )]);
+    let drawn = drawn_label_text(&canvas, &overrides);
+    assert!(
+        drawn.ends_with(ELLIPSIS),
+        "the wrapped text must end with the ellipsis: {drawn}"
+    );
+    assert!(drawn.len() < text.len());
+    let measured = super::helpers::measure_text_preferred(
+        &drawn,
+        14.0,
+        [1.0, 1.0, 1.0, 1.0],
+        None,
+        false,
+        layout,
+        [100.0, 30.0],
+    );
+    assert!(
+        measured[1] <= 30.0,
+        "the kept lines must fit the rect height: {measured:?} drawn={drawn:?}"
+    );
+    assert!(
+        measured[0] <= 100.0,
+        "the kept lines must fit the rect width: {measured:?} drawn={drawn:?}"
+    );
+}
+
+#[test]
+fn ellipsis_overflow_drops_the_wrapped_lines_that_do_not_fit_the_rect_height() {
+    let canvas = label_canvas([100.0, 30.0]);
+    let text = "The quick brown fox jumps over the lazy dog";
+    let layout = TextLayoutConfig {
+        alignment: TextAnchor::UpperLeft,
+        horizontal_overflow: HorizontalWrapMode::Wrap,
+        vertical_overflow: VerticalWrapMode::Ellipsis,
+        line_spacing: 1.0,
+    };
+    let overrides = HashMap::from([(
+        LABEL_ID,
+        TextOverride {
+            text: text.to_string(),
+            font_size: 14.0,
+            color: [1.0, 1.0, 1.0, 1.0],
+            layout,
+        },
+    )]);
+    let drawn = drawn_label_text(&canvas, &overrides);
+    assert!(
+        drawn.starts_with("The quick"),
+        "the lines that fit must be kept: {drawn}"
+    );
+    assert!(
+        !drawn.contains("jumps"),
+        "the lines that do not fit must be dropped: {drawn}"
+    );
+    assert!(
+        drawn.ends_with(ELLIPSIS),
+        "the last kept line must end with the ellipsis: {drawn}"
+    );
 }

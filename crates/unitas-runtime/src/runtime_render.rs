@@ -25,6 +25,7 @@ use unitas_render::{
 use super::runtime_tilemap::RenderTilemap;
 use super::{LoadedScene, Runtime};
 use crate::animation::is_sprite_renderer_sprite_binding;
+use crate::animation_math::normalize_vector;
 use crate::error::RenderError;
 use crate::presenter::{GpuCameraBinding, PresentationStats, scene_gpu_meshes};
 use crate::runtime_cooked::{BakedRenderInputs, BakedRenderMaterial, BakedRenderMesh, BakedSprite};
@@ -318,6 +319,8 @@ impl RenderWorld {
     }
 }
 
+// Convention: the toward-light vector points from the scene towards the light
+// source; it is the vector the shading uses and the vector the sky's sun sits on.
 fn toward_light_direction(rotation: [f32; 4], travel: [f32; 3]) -> [f32; 3] {
     let rotated = rotate_vector(rotation, travel);
     [-rotated[0], -rotated[1], -rotated[2]]
@@ -843,15 +846,11 @@ impl Runtime {
             start: environment.fog_start,
             end: environment.fog_end,
         };
-        // The sun sits against the direction the light travels.
+        // The sun disc sits on the same toward-light vector the shading uses.
         let (sun_direction, sun_color, sun_disc_intensity) = match self.primary_directional_handle()
         {
             Some((_, light)) => (
-                [
-                    -light.direction[0],
-                    -light.direction[1],
-                    -light.direction[2],
-                ],
+                normalize_vector(light.direction, [0.0, 1.0, 0.0]),
                 light.color,
                 light.intensity.max(0.0),
             ),

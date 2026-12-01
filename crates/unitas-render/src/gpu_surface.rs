@@ -385,6 +385,7 @@ impl Renderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        self.draw_skybox_background(&mut pass, target.format);
         let indices = opaque_order(items);
         self.draw_pass_indices(&mut pass, target.pipelines, items, prepared, &indices);
     }
