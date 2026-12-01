@@ -30,6 +30,16 @@ namespace Unitas.Bridge.Tests
         private const double ButtonCenterX = 510.0;
         private const double ButtonCenterY = 340.0;
 
+        private const string PausePanelObjectName = "PausePanel";
+        private const string QuitButtonObjectName = "QuitButton";
+        private const string ResumeButtonObjectName = "ResumeButton";
+
+        // The centre of the resume button of the pause overlay, in screen
+        // pixels. The quit button of the title panel covers the same point, so
+        // the overlay owns the click only while it is open.
+        private const double ResumePointX = 400.0;
+        private const double ResumePointY = 370.0;
+
         public static void Run()
         {
             string tempDir = Path.Combine(
@@ -43,6 +53,7 @@ namespace Unitas.Bridge.Tests
                 ScriptGlueRegistry.Clear();
                 PointerClickReachesTheButton(scenePath);
                 SecondSceneTakesTheClick(scenePath);
+                OpenedPauseOverlayTakesTheClick(scenePath);
             }
             finally
             {
@@ -134,9 +145,61 @@ namespace Unitas.Bridge.Tests
             }
         }
 
+        private static void OpenedPauseOverlayTakesTheClick(string scenePath)
+        {
+            int quitClicks = 0;
+            int resumeClicks = 0;
+            using (BridgeHost host = new BridgeHost())
+            {
+                host.LoadScene(scenePath);
+                host.Tick(FrameSeconds);
+
+                GameObject? pausePanel = GameObject.Find(PausePanelObjectName);
+                Check.That("The pause panel object exists once the scene loads", pausePanel != null);
+                Button? quit = GameObject.Find(QuitButtonObjectName)?.GetComponent<Button>();
+                Check.That("The quit button exists once the scene loads", quit != null);
+                Button? resume = GameObject.Find(ResumeButtonObjectName)?.GetComponent<Button>();
+                Check.That("The resume button exists once the scene loads", resume != null);
+                if (pausePanel == null || quit == null || resume == null)
+                {
+                    return;
+                }
+
+                quit.onClick.AddListener(() => quitClicks++);
+                resume.onClick.AddListener(() => resumeClicks++);
+
+                // The overlay starts closed so the title quit button owns the
+                // shared screen point until the panel is opened.
+                pausePanel.SetActive(false);
+                host.Tick(FrameSeconds);
+
+                host.InjectPointerPosition(ResumePointX, ResumePointY);
+                host.Tick(FrameSeconds);
+                host.InjectMouseButton(0, true);
+                host.Tick(FrameSeconds);
+                host.InjectMouseButton(0, false);
+                host.Tick(FrameSeconds);
+                Check.Equal("With the pause overlay closed the quit button takes the click", 1, quitClicks);
+                Check.Equal("With the pause overlay closed the resume button takes no click", 0, resumeClicks);
+
+                pausePanel.SetActive(true);
+                host.Tick(FrameSeconds);
+
+                host.InjectPointerPosition(ResumePointX, ResumePointY);
+                host.Tick(FrameSeconds);
+                host.InjectMouseButton(0, true);
+                host.Tick(FrameSeconds);
+                host.InjectMouseButton(0, false);
+                host.Tick(FrameSeconds);
+                Check.Equal("With the pause overlay open the resume button takes the click", 1, resumeClicks);
+                Check.Equal("With the pause overlay open the quit button takes no further click", 1, quitClicks);
+            }
+        }
+
         // A canvas of 800 by 600 reference pixels that holds a panel off the
         // middle of the canvas and a button off the middle of the panel: the
-        // shape the title screen of the marble-rush sample states.
+        // shape the title screen of the marble-rush sample states. Quit and
+        // Resume share ResumePoint so only an open PausePanel steals that click.
         private const string TitleScreenSceneYaml = @"%YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
 --- !u!1 &1
@@ -235,6 +298,101 @@ MonoBehaviour:
   m_Enabled: 1
   m_Script: {fileID: 11500000, guid: 4e29b1a8efbd4b44bb3f3716e73f07ff, type: 3}
   m_TargetGraphic: {fileID: 33}
+  m_Interactable: 1
+--- !u!1 &40
+GameObject:
+  m_Name: QuitButton
+  m_Layer: 5
+--- !u!4 &41
+Transform:
+  m_GameObject: {fileID: 40}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 21}
+--- !u!224 &42
+RectTransform:
+  m_GameObject: {fileID: 40}
+  m_Father: {fileID: 22}
+  m_AnchorMin: {x: 0.5, y: 0.5}
+  m_AnchorMax: {x: 0.5, y: 0.5}
+  m_AnchoredPosition: {x: -100, y: -20}
+  m_SizeDelta: {x: 200, y: 48}
+  m_Pivot: {x: 0.5, y: 0.5}
+--- !u!114 &43
+MonoBehaviour:
+  m_GameObject: {fileID: 40}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}
+  m_Color: {r: 0.9, g: 0.3, b: 0.2, a: 1}
+--- !u!114 &44
+MonoBehaviour:
+  m_GameObject: {fileID: 40}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: 4e29b1a8efbd4b44bb3f3716e73f07ff, type: 3}
+  m_TargetGraphic: {fileID: 43}
+  m_Interactable: 1
+--- !u!1 &50
+GameObject:
+  m_Name: PausePanel
+  m_Layer: 5
+--- !u!4 &51
+Transform:
+  m_GameObject: {fileID: 50}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 2}
+--- !u!224 &52
+RectTransform:
+  m_GameObject: {fileID: 50}
+  m_Father: {fileID: 3}
+  m_AnchorMin: {x: 0.5, y: 0.5}
+  m_AnchorMax: {x: 0.5, y: 0.5}
+  m_AnchoredPosition: {x: 0, y: 0}
+  m_SizeDelta: {x: 360, y: 220}
+  m_Pivot: {x: 0.5, y: 0.5}
+--- !u!114 &53
+MonoBehaviour:
+  m_GameObject: {fileID: 50}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}
+  m_Color: {r: 0, g: 0, b: 0, a: 0.8}
+--- !u!1 &60
+GameObject:
+  m_Name: ResumeButton
+  m_Layer: 5
+--- !u!4 &61
+Transform:
+  m_GameObject: {fileID: 60}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 51}
+--- !u!224 &62
+RectTransform:
+  m_GameObject: {fileID: 60}
+  m_Father: {fileID: 52}
+  m_AnchorMin: {x: 0.5, y: 0.5}
+  m_AnchorMax: {x: 0.5, y: 0.5}
+  m_AnchoredPosition: {x: 0, y: -70}
+  m_SizeDelta: {x: 160, y: 44}
+  m_Pivot: {x: 0.5, y: 0.5}
+--- !u!114 &63
+MonoBehaviour:
+  m_GameObject: {fileID: 60}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}
+  m_Color: {r: 0.2, g: 0.5, b: 0.9, a: 1}
+--- !u!114 &64
+MonoBehaviour:
+  m_GameObject: {fileID: 60}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: 4e29b1a8efbd4b44bb3f3716e73f07ff, type: 3}
+  m_TargetGraphic: {fileID: 63}
   m_Interactable: 1
 ";
     }

@@ -1019,7 +1019,10 @@ fn cmp_002_every_owned_feature_reports_a_real_state_from_assess_project() {
         .owned_feature_states
         .iter()
         .find(|state| state.feature_id == "TXT-001");
-    assert!(text_mesh_pro.is_some());
+    assert!(
+        text_mesh_pro.is_some(),
+        "CMP-002: TXT-001 must report a state"
+    );
     if let Some(text_mesh_pro) = text_mesh_pro {
         assert_eq!(
             text_mesh_pro.state,
