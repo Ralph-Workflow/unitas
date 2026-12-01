@@ -710,8 +710,8 @@ mod tests {
     }
 
     #[test]
-    fn failed_bake_keeps_the_previous_geometry_and_the_stale_flags(
-    ) -> Result<(), NavigationRuntimeError> {
+    fn failed_bake_keeps_the_previous_geometry_and_the_stale_flags()
+    -> Result<(), NavigationRuntimeError> {
         let mut world = NavigationRuntimeWorld::new(NavMesh::default());
         let good = EntityId::new(1);
         world.register_navmesh_surface(good, floor_source(4.0), NavMeshBuildSettings::default());
@@ -748,8 +748,8 @@ mod tests {
     }
 
     #[test]
-    fn source_replacement_keeps_the_retained_baked_triangle_count(
-    ) -> Result<(), NavigationRuntimeError> {
+    fn source_replacement_keeps_the_retained_baked_triangle_count()
+    -> Result<(), NavigationRuntimeError> {
         let mut world = NavigationRuntimeWorld::new(NavMesh::default());
         let entity = EntityId::new(1);
         world.register_navmesh_surface(entity, floor_source(4.0), NavMeshBuildSettings::default());

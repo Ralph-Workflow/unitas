@@ -189,7 +189,11 @@ impl Capture {
     /// that the capture dropped its retained tree, so a reader can tell a
     /// complete capture from a truncated one.
     fn flags(&self) -> u32 {
-        if self.truncated { CAPTURE_FLAG_TRUNCATED } else { 0 }
+        if self.truncated {
+            CAPTURE_FLAG_TRUNCATED
+        } else {
+            0
+        }
     }
 
     fn serialize(&self) -> Vec<u8> {
@@ -601,7 +605,17 @@ mod tests {
     }
 
     fn parse_frames(bytes: &[u8]) -> Vec<Vec<String>> {
-        let mut cursor = 12usize;
+        // The capture header carries the magic, the version, the retained
+        // marker count, the retention flags, the dropped time, the root
+        // duration and the root name before the markers begin.
+        let mut cursor = 0usize;
+        let _magic = read_u32(bytes, &mut cursor).unwrap_or(0);
+        let _version = read_u32(bytes, &mut cursor).unwrap_or(0);
+        let _retained_nodes = read_u32(bytes, &mut cursor).unwrap_or(0);
+        let _flags = read_u32(bytes, &mut cursor).unwrap_or(0);
+        let _dropped_ns = read_u64(bytes, &mut cursor).unwrap_or(0);
+        let _root_duration_ns = read_u64(bytes, &mut cursor).unwrap_or(0);
+        let _root_name = read_string(bytes, &mut cursor);
         let mut frames: Vec<Vec<String>> = Vec::new();
         while cursor < bytes.len() {
             let Some(depth) = read_u32(bytes, &mut cursor) else {

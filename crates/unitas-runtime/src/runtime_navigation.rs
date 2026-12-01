@@ -236,8 +236,11 @@ impl Runtime {
                 );
                 return false;
             }
-            self.navigation
-                .set_navmesh_surface_source(snapshot.query.surface_entity, Vec::new(), Vec::new());
+            self.navigation.set_navmesh_surface_source(
+                snapshot.query.surface_entity,
+                Vec::new(),
+                Vec::new(),
+            );
             return false;
         }
         self.navigation.set_navmesh_surface_source(
@@ -245,7 +248,10 @@ impl Runtime {
             source,
             contributors,
         );
-        if let Some(surface) = self.navigation.navmesh_surface_mut(snapshot.query.surface_entity) {
+        if let Some(surface) = self
+            .navigation
+            .navmesh_surface_mut(snapshot.query.surface_entity)
+        {
             surface.collected = true;
         }
         true

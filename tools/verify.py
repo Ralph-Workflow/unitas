@@ -476,11 +476,6 @@ def rust_test_stage_cache_dir(root: Path | None = None) -> Path:
 RUST_TEST_TARGET_DIR = rust_test_cache_dir()
 CARGO_TEST_TARGET_DIR = RUST_TEST_TARGET_DIR
 RUST_TEST_BINARIES_MANIFEST_NAME = "unitas-rust-test-binaries.json"
-# The heavy integration binaries spend most of their wall time waiting (a
-# build lock, a child process, a file), so they overlap instead of queueing
-# behind each other: at four at a time the suite needed far longer than its
-# own window and left a third of the binaries unstarted. The caps stay below
-# the light-package default, which the repository's own policy test asserts.
 RUST_TEST_HEAVY_PACKAGE_CONCURRENCY = 7
 RUST_TEST_HEAVY_GLOBAL_CONCURRENCY = 12
 RUST_TEST_HEAVIEST_PACKAGE_BINARIES = 5

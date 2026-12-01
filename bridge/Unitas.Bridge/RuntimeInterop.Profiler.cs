@@ -10,7 +10,7 @@ namespace Unitas.Bridge
     public static partial class RuntimeInterop
     {
         private const uint ProfilerCaptureMagic = 0x50524643;
-        private const uint ProfilerCaptureVersion = 1;
+        private const uint ProfilerCaptureVersion = 2;
 
         private static readonly ProfilerHostImpl ProfilerHostInstance = new ProfilerHostImpl();
         private static bool _profilerRecording;
@@ -110,7 +110,7 @@ namespace Unitas.Bridge
             using (MemoryStream stream = new MemoryStream(bytes))
             using (BinaryReader reader = new BinaryReader(stream))
             {
-                if (stream.Length < 12)
+                if (stream.Length < 36)
                 {
                     return ProfilerCapture.Empty;
                 }
@@ -126,9 +126,15 @@ namespace Unitas.Bridge
                 }
 
                 _ = reader.ReadUInt32();
-                List<ProfilerMarkerNode> allNodes = new List<ProfilerMarkerNode>();
-                List<ProfilerMarkerNode> stack = new List<ProfilerMarkerNode>();
-                ProfilerMarkerNode? root = null;
+                _ = reader.ReadUInt32();
+                _ = reader.ReadUInt64();
+                ulong rootDurationNs = reader.ReadUInt64();
+                uint rootNameLength = reader.ReadUInt32();
+                byte[] rootNameBytes = reader.ReadBytes((int)rootNameLength);
+                string rootName = Encoding.UTF8.GetString(rootNameBytes);
+                ProfilerMarkerNode root = new ProfilerMarkerNode(rootName, rootDurationNs, 0);
+                List<ProfilerMarkerNode> allNodes = new List<ProfilerMarkerNode> { root };
+                List<ProfilerMarkerNode> stack = new List<ProfilerMarkerNode> { root };
 
                 while (stream.Position < stream.Length)
                 {
@@ -139,14 +145,6 @@ namespace Unitas.Bridge
                     string name = Encoding.UTF8.GetString(nameBytes);
                     ProfilerMarkerNode node = new ProfilerMarkerNode(name, durationNs, depth);
                     allNodes.Add(node);
-
-                    if (depth == 0 && root == null)
-                    {
-                        root = node;
-                        stack.Clear();
-                        stack.Add(node);
-                        continue;
-                    }
 
                     while (stack.Count > depth && stack.Count > 1)
                     {
@@ -161,9 +159,7 @@ namespace Unitas.Bridge
                     stack.Add(node);
                 }
 
-                return root != null
-                    ? new ProfilerCapture(root, allNodes)
-                    : ProfilerCapture.Empty;
+                return new ProfilerCapture(root, allNodes);
             }
         }
     }

@@ -145,8 +145,7 @@ fn navmesh_capsule_tessellation_spans_the_authored_unity_height() -> Result<(), 
         .filter(|triangle| {
             triangle.iter().all(|vertex| {
                 (vertex[0] - CAPSULE_POSITION[0]).abs() <= CAPSULE_RADIUS + CAPSULE_TOLERANCE
-                    && (vertex[2] - CAPSULE_POSITION[2]).abs()
-                        <= CAPSULE_RADIUS + CAPSULE_TOLERANCE
+                    && (vertex[2] - CAPSULE_POSITION[2]).abs() <= CAPSULE_RADIUS + CAPSULE_TOLERANCE
             })
         })
         .collect();

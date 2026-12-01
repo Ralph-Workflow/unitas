@@ -682,7 +682,8 @@ fn collect_capture_children(nodes: &[CaptureNode], index: &mut usize, depth: u32
     }
     children
 }
-fn read_capture_u32(bytes: &[u8], cursor: &mut usize) -> Result<u32, String> {    let end = cursor
+fn read_capture_u32(bytes: &[u8], cursor: &mut usize) -> Result<u32, String> {
+    let end = cursor
         .checked_add(4)
         .ok_or("the capture cursor overflows")?;
     if end > bytes.len() {
@@ -711,9 +712,7 @@ fn skip_capture_bytes(bytes: &[u8], cursor: &mut usize, length: usize) -> Result
         .checked_add(length)
         .ok_or("the capture cursor overflows")?;
     if end > bytes.len() {
-        return Err(String::from(
-            "the capture ends before its root name does",
-        ));
+        return Err(String::from("the capture ends before its root name does"));
     }
     *cursor = end;
     Ok(())
@@ -1363,6 +1362,10 @@ pub fn handle_line(session: &mut ControlSession, line: &str) -> String {
 mod tests {
     use super::*;
 
+    /// The capture store the runtime keeps is process-wide, so the tests that
+    /// start a capture run one at a time and never read each other's tree.
+    static CAPTURE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn fixture_scene() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests")
@@ -1458,6 +1461,9 @@ mod tests {
     }
     #[test]
     fn the_profile_commands_capture_the_frames_of_the_fixture_session() -> Result<(), String> {
+        let _guard = CAPTURE_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut session = session(83)?;
         // A read before a start answers a clean error instead of crashing.
         let response: Value =
@@ -1510,6 +1516,9 @@ mod tests {
         // The runtime keeps at most 1024 markers in a capture, so a capture
         // that runs this many frames outgrows its bound and is truncated.
         const RETAINED_NODE_BOUND: u64 = 1024;
+        let _guard = CAPTURE_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut session = session(91)?;
         session
             .dispatch(&Request::ProfileStart)
@@ -1524,7 +1533,8 @@ mod tests {
             .dispatch(&Request::ProfileRead)
             .map_err(|error| error.outcome())?;
         assert_eq!(
-            payload["truncated"], json!(true),
+            payload["truncated"],
+            json!(true),
             "the read discloses that the capture dropped its retained tree: {payload}"
         );
         let retained_nodes = payload["retained_nodes"]
