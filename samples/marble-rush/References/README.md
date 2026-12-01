@@ -323,3 +323,15 @@ exited 0 with `repeatable: true` and `0/65536` against the new references
 (verify-run captures matched the same sha256 values). Capture size `196662`
 bytes (256x256). Tolerance `0.005` unchanged.
 
+The drift's mechanism is the mipmap-sampled material texture change
+(`feat(presentation): measure web audio and mipmap sampled textures`,
+`b3e66e6`): it populated the GPU mip chains for sampled material textures
+(`crates/unitas-render/src/gpu.rs` `mip_level_count` / material upload path,
+sampler `mipmap_filter: Linear`), so the minified textured surfaces (arena
+walls, floor tiles, pickups, marble albedo) moved while the HUD text stayed
+unchanged (`hud_corner` diffs `0` in every pair). `s8_title_checkpoint.bmp`
+stayed green (`2/65536` still within tolerance `0.005`) and was not
+re-approved. Quality levels still separate as before (fresh Low vs Medium
+`4378/65536`, Low vs High `62693/65536`). The eight approved files are
+byte-identical to the URP variant's matching references.
+

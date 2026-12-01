@@ -2330,19 +2330,19 @@ fn draw_canvas(
     )
 }
 
-fn sprite_rect(x: f32, sprite: &Rgba8) -> CanvasUiItem {
+fn sprite_rect(x: f32, sprite: &std::sync::Arc<Rgba8>) -> CanvasUiItem {
     CanvasUiItem::Rect(CanvasRect {
         rect: [x, 0.0, 12.0, 12.0],
         color: [1.0, 1.0, 1.0, 1.0],
-        sprite: Some(sprite.clone()),
+        sprite: Some(std::sync::Arc::clone(sprite)),
         ..CanvasRect::default()
     })
 }
 
 #[test]
 fn canvas_items_with_one_texture_group_into_one_run() {
-    let red = sprite_image([255, 0, 0]);
-    let blue = sprite_image([0, 0, 255]);
+    let red = std::sync::Arc::new(sprite_image([255, 0, 0]));
+    let blue = std::sync::Arc::new(sprite_image([0, 0, 255]));
     let items = vec![
         sprite_rect(0.0, &red),
         sprite_rect(16.0, &red),
@@ -2356,7 +2356,7 @@ fn canvas_items_with_one_texture_group_into_one_run() {
     );
     assert_eq!(runs[0].start, 0);
     assert_eq!(runs[0].end, 3);
-    assert_eq!(runs[0].source, UiTextureSource::Sprite(&red));
+    assert_eq!(runs[0].source, UiTextureSource::Sprite(red.as_ref()));
     let mixed = vec![
         sprite_rect(0.0, &red),
         sprite_rect(16.0, &red),
@@ -2380,7 +2380,7 @@ fn canvas_items_with_one_texture_draw_in_one_call() -> Result<(), Box<dyn std::e
         None => return Ok(()),
     };
     let (target, view) = canvas_target(&renderer, WIDTH, HEIGHT);
-    let red = sprite_image([255, 0, 0]);
+    let red = std::sync::Arc::new(sprite_image([255, 0, 0]));
     let items: Vec<CanvasUiItem> = (0..6)
         .map(|index| sprite_rect(index as f32 * 16.0, &red))
         .collect();
@@ -2427,8 +2427,8 @@ fn canvas_texture_change_breaks_the_draw_run() -> Result<(), Box<dyn std::error:
         None => return Ok(()),
     };
     let (_target, view) = canvas_target(&renderer, WIDTH, HEIGHT);
-    let red = sprite_image([255, 0, 0]);
-    let blue = sprite_image([0, 0, 255]);
+    let red = std::sync::Arc::new(sprite_image([255, 0, 0]));
+    let blue = std::sync::Arc::new(sprite_image([0, 0, 255]));
     let items = vec![
         sprite_rect(0.0, &red),
         sprite_rect(16.0, &red),
@@ -2443,6 +2443,33 @@ fn canvas_texture_change_breaks_the_draw_run() -> Result<(), Box<dyn std::error:
     assert_eq!(
         calls, 3,
         "the draw calls must follow the texture changes of the sequence"
+    );
+    Ok(())
+}
+
+#[test]
+fn canvas_sprite_upload_is_retained_across_frames() -> Result<(), Box<dyn std::error::Error>> {
+    let renderer = match renderer_or_skip() {
+        Some(renderer) => renderer,
+        None => return Ok(()),
+    };
+    let (_target, view) = canvas_target(&renderer, WIDTH, HEIGHT);
+    let red = std::sync::Arc::new(sprite_image([255, 0, 0]));
+    let items = vec![sprite_rect(0.0, &red), sprite_rect(16.0, &red)];
+    let before = renderer.ui_sprite_upload_count();
+    draw_canvas(&renderer, &view, (WIDTH, HEIGHT), &items)?;
+    let after_first = renderer.ui_sprite_upload_count();
+    assert_eq!(
+        after_first.saturating_sub(before),
+        1,
+        "the first canvas frame must upload the sprite once"
+    );
+    draw_canvas(&renderer, &view, (WIDTH, HEIGHT), &items)?;
+    draw_canvas(&renderer, &view, (WIDTH, HEIGHT), &items)?;
+    assert_eq!(
+        renderer.ui_sprite_upload_count(),
+        after_first,
+        "a settled canvas sprite must not re-upload on later frames"
     );
     Ok(())
 }

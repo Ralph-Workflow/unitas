@@ -1,7 +1,6 @@
 use crate::camera::Camera;
 use crate::glyphs::{
-    FontLibrary, GlyphAtlas, GlyphResources, Rect, SwashCache, TextFrame, TextPipeline,
-    TexturedQuad,
+    FontLibrary, GlyphAtlas, Rect, SwashCache, TextFrame, TextPipeline, TexturedQuad,
 };
 use crate::image::Rgba8;
 use crate::math::Mat4;
@@ -666,52 +665,6 @@ impl Renderer {
         })
     }
 
-    fn draw_ui_rect(
-        &self,
-        target: &ImageTarget,
-        solid_resources: &GlyphResources,
-        encoder: &mut wgpu::CommandEncoder,
-        view: &wgpu::TextureView,
-        size: (u32, u32),
-        rect: &CanvasRect,
-    ) {
-        let Some(bounds) = ui_rect_bounds(rect.rect, size.0, size.1) else {
-            return;
-        };
-        let quad = Self::ui_rect_quad(rect, bounds);
-        let clip = resolve_ui_clip_rect(size.0, size.1, rect.clip_rect);
-        let mut target_frame = TextFrame {
-            encoder,
-            view,
-            frame: Self::frame_rect(size),
-            clip,
-        };
-        if let Some(sprite) = rect
-            .sprite
-            .as_ref()
-            .filter(|img| img.width > 0 && img.height > 0)
-        {
-            let sprite_resources = target
-                .pipeline
-                .upload_image(&self.device, &self.queue, sprite);
-            target.pipeline.draw(
-                &self.device,
-                &self.queue,
-                &sprite_resources,
-                &mut target_frame,
-                std::slice::from_ref(&quad),
-            );
-        } else {
-            target.pipeline.draw(
-                &self.device,
-                &self.queue,
-                solid_resources,
-                &mut target_frame,
-                std::slice::from_ref(&quad),
-            );
-        }
-    }
-
     pub(super) fn draw_ui_rects(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -724,12 +677,45 @@ impl Renderer {
             return;
         }
         let mut text = lock(&self.text);
-        let target = self.solid_image_target(&mut text, format);
-        let Some(solid_resources) = &target.resources else {
-            return;
-        };
         for rect in rects {
-            self.draw_ui_rect(target, solid_resources, encoder, view, size, rect);
+            let Some(bounds) = ui_rect_bounds(rect.rect, size.0, size.1) else {
+                continue;
+            };
+            let quad = Self::ui_rect_quad(rect, bounds);
+            let clip = resolve_ui_clip_rect(size.0, size.1, rect.clip_rect);
+            let mut target_frame = TextFrame {
+                encoder,
+                view,
+                frame: Self::frame_rect(size),
+                clip,
+            };
+            if let Some(sprite) = rect
+                .sprite
+                .as_ref()
+                .filter(|img| img.width > 0 && img.height > 0)
+            {
+                let sprite_resources = self.retained_ui_sprite(&mut text, format, sprite.as_ref());
+                let target = self.solid_image_target(&mut text, format);
+                target.pipeline.draw(
+                    &self.device,
+                    &self.queue,
+                    sprite_resources.as_ref(),
+                    &mut target_frame,
+                    std::slice::from_ref(&quad),
+                );
+                continue;
+            }
+            let target = self.solid_image_target(&mut text, format);
+            let Some(resources) = &target.resources else {
+                continue;
+            };
+            target.pipeline.draw(
+                &self.device,
+                &self.queue,
+                resources,
+                &mut target_frame,
+                std::slice::from_ref(&quad),
+            );
         }
     }
 }

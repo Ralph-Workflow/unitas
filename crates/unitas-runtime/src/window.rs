@@ -112,6 +112,10 @@ pub trait FramePresenter {
     }
 
     fn present(&mut self, window: &Window, runtime: &Runtime, frame: &FrameInfo);
+
+    /// Stops session-owned devices before the event loop tears down so a live
+    /// audio callback cannot drain an unfed ring and count false starvation.
+    fn end_session(&mut self) {}
 }
 
 #[derive(Debug, Default)]
@@ -140,6 +144,11 @@ impl FramePresenter for GpuFramePresenter<'_> {
 
     fn present(&mut self, _window: &Window, runtime: &Runtime, frame: &FrameInfo) {
         self.present_window_frame(runtime, frame);
+    }
+
+    fn end_session(&mut self) {
+        #[cfg(feature = "device")]
+        self.stop_audio_output();
     }
 }
 
@@ -470,6 +479,7 @@ impl<'a> WindowApp<'a> {
             return;
         }
         if should_exit_window_loop(self.runtime, &self.config, self.frame_index) {
+            self.presenter.end_session();
             with_display_settings(|display| display.clear_quit_request());
             event_loop.exit();
             return;
@@ -487,6 +497,7 @@ impl<'a> WindowApp<'a> {
         self.last_frame = Some(now);
         if let Err(error) = self.runtime.tick(delta_seconds) {
             self.error = Some(WindowError::Runtime(error.to_string()));
+            self.presenter.end_session();
             event_loop.exit();
             return;
         }
@@ -512,6 +523,7 @@ impl<'a> WindowApp<'a> {
         };
         if let Err(error) = self.presenter.update(self.runtime, &frame) {
             self.error = Some(error);
+            self.presenter.end_session();
             event_loop.exit();
             return;
         }
@@ -522,6 +534,7 @@ impl<'a> WindowApp<'a> {
             apply_window_resolution(&window, self.presenter, req_w, req_h, req_fs);
         }
         if should_exit_window_loop(self.runtime, &self.config, 0) {
+            self.presenter.end_session();
             with_display_settings(|display| display.clear_quit_request());
             event_loop.exit();
             return;
@@ -542,6 +555,7 @@ impl<'a> WindowApp<'a> {
         }
         window.request_redraw();
         if should_exit_window_loop(self.runtime, &self.config, self.frame_index) {
+            self.presenter.end_session();
             with_display_settings(|display| display.clear_quit_request());
             event_loop.exit();
         }

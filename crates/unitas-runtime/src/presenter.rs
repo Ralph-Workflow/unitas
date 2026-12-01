@@ -1545,7 +1545,25 @@ impl<'a> GpuFramePresenter<'a> {
         // whenever the window runs slower than the authored tick rate, and the
         // device keeps consuming in realtime. Mix the larger of the frame's own
         // dt and the wall-clock debt (capped per call).
-        let frames = owed.max(dt_frames as u64).min(4096) as usize;
+        //
+        // Never submit more frames than the handoff can accept without
+        // waiting. SampleRing::push spins up to 250ms for drain space when
+        // full; doing that on the present thread stacks behind vsync and
+        // collapses sustained FPS under load. Leave one frame of headroom,
+        // re-check free space after the mix (the device drains during it),
+        // and push only what still fits.
+        let (capacity, free) = match self.audio_output.as_ref() {
+            Some(output) => {
+                let capacity = output.handoff().capacity_frames();
+                let pending = output.pending_frames();
+                (capacity, capacity.saturating_sub(pending).saturating_sub(1))
+            }
+            None => (4096, 4096),
+        };
+        if free == 0 {
+            return;
+        }
+        let frames = owed.max(dt_frames as u64).min(4096).min(free as u64) as usize;
         let sample_count = frames * unitas_audio::OUTPUT_CHANNELS;
         if let Some(hook) = self.audio_mix_hook.take() {
             self.last_mixed_samples.resize(sample_count, 0.0);
@@ -1565,10 +1583,19 @@ impl<'a> GpuFramePresenter<'a> {
                 runtime,
             );
         }
-        if let Some(output) = &self.audio_output {
-            let report = output.push_mixed(&self.last_mixed_samples);
-            self.total_audio_frames_pushed += report.accepted_frames;
+        let Some(output) = self.audio_output.as_ref() else {
+            return;
+        };
+        let free_now = capacity
+            .saturating_sub(output.pending_frames())
+            .saturating_sub(1);
+        let push_frames = frames.min(free_now);
+        if push_frames == 0 {
+            return;
         }
+        let push_samples = push_frames * unitas_audio::OUTPUT_CHANNELS;
+        let report = output.push_mixed(&self.last_mixed_samples[..push_samples]);
+        self.total_audio_frames_pushed += report.accepted_frames;
     }
 
     #[cfg(feature = "device")]

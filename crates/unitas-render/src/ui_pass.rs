@@ -102,6 +102,7 @@ fn rect_texture(rect: &CanvasRect) -> UiTextureSource<'_> {
     match rect
         .sprite
         .as_ref()
+        .map(|image| image.as_ref())
         .filter(|image| image.width > 0 && image.height > 0)
     {
         Some(image) => UiTextureSource::Sprite(image),

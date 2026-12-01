@@ -267,7 +267,7 @@ pub(super) fn text_item_quads(
 pub struct CanvasRect {
     pub rect: [f32; 4],
     pub color: [f32; 4],
-    pub sprite: Option<Rgba8>,
+    pub sprite: Option<Arc<Rgba8>>,
     pub uv_rect: [f32; 4],
     pub clip_rect: Option<[f32; 4]>,
 }
@@ -345,6 +345,8 @@ struct TextState {
     targets: HashMap<wgpu::TextureFormat, TextTarget>,
     image_targets: HashMap<wgpu::TextureFormat, ImageTarget>,
     solid_targets: HashMap<wgpu::TextureFormat, ImageTarget>,
+    ui_sprite_resources: HashMap<ImageKey, Arc<GlyphResources>>,
+    ui_sprite_uploads: u32,
 }
 
 struct ImageTarget {
@@ -627,6 +629,8 @@ impl Renderer {
             targets: HashMap::new(),
             image_targets: HashMap::new(),
             solid_targets: HashMap::new(),
+            ui_sprite_resources: HashMap::new(),
+            ui_sprite_uploads: 0,
         }
     }
 
@@ -743,6 +747,8 @@ impl Renderer {
         cache.materials.clear();
         cache.sprite_textures.clear();
         cache.sprite_runs.clear();
+        let mut text = lock(&self.text);
+        text.ui_sprite_resources.clear();
     }
 
     pub fn set_sprites(&self, sprites: Vec<Sprite>) {
@@ -785,6 +791,10 @@ impl Renderer {
 
     pub fn sprite_run_upload_count(&self) -> u32 {
         lock(&self.cache).sprite_run_uploads
+    }
+
+    pub fn ui_sprite_upload_count(&self) -> u32 {
+        lock(&self.text).ui_sprite_uploads
     }
 
     pub fn object_upload_count(&self) -> u32 {
@@ -1308,6 +1318,8 @@ impl Renderer {
             return;
         }
         let mut text = lock(&self.text);
+        let sprite_resources =
+            sprite.map(|image| self.retained_ui_sprite(&mut text, format, image));
         let target = self.solid_ui_target(&mut text, format);
         let mut frame = TextFrame {
             encoder,
@@ -1315,14 +1327,15 @@ impl Renderer {
             frame: ui_frame_rect(size),
             clip,
         };
-        match sprite {
-            Some(image) => {
-                let resources = target
-                    .pipeline
-                    .upload_image(&self.device, &self.queue, image);
-                target
-                    .pipeline
-                    .draw(&self.device, &self.queue, &resources, &mut frame, &quads);
+        match sprite_resources {
+            Some(resources) => {
+                target.pipeline.draw(
+                    &self.device,
+                    &self.queue,
+                    resources.as_ref(),
+                    &mut frame,
+                    &quads,
+                );
             }
             None => {
                 let Some(resources) = &target.resources else {
@@ -1334,6 +1347,31 @@ impl Renderer {
             }
         }
         self.ui_draw_calls.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn retained_ui_sprite(
+        &self,
+        text: &mut TextState,
+        format: wgpu::TextureFormat,
+        image: &Rgba8,
+    ) -> Arc<GlyphResources> {
+        let key = rgba8_image_key(image);
+        if let Some(cached) = text.ui_sprite_resources.get(&key) {
+            return Arc::clone(cached);
+        }
+        let uploaded = {
+            let target = self.solid_ui_target(text, format);
+            target
+                .pipeline
+                .upload_image(&self.device, &self.queue, image)
+        };
+        let resources = Arc::new(uploaded);
+        if text.ui_sprite_resources.len() >= MAX_CACHED_RESOURCES {
+            text.ui_sprite_resources.clear();
+        }
+        text.ui_sprite_resources.insert(key, Arc::clone(&resources));
+        text.ui_sprite_uploads += 1;
+        resources
     }
 
     fn draw_ui_text_run(
@@ -2446,6 +2484,15 @@ struct ResourceCache {
 }
 
 fn image_key(image: &Image) -> ImageKey {
+    ImageKey {
+        width: image.width,
+        height: image.height,
+        pixels: image.pixels.as_ptr() as usize,
+        len: image.pixels.len(),
+    }
+}
+
+fn rgba8_image_key(image: &Rgba8) -> ImageKey {
     ImageKey {
         width: image.width,
         height: image.height,

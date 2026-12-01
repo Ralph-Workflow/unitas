@@ -459,7 +459,7 @@ def run_timed_attempt(
         share, adjusted = window.report()
         sys.stdout.write(
             f"gate {label} took {elapsed:.2f}s (exit {returncode}); contention share "
-            f"{share:.2f}, contention-adjusted {adjusted:.2f}s\n"
+            f"{share:.2f}, recorded {adjusted:.2f}s\n"
         )
         if returncode != 0:
             sys.stderr.write(
@@ -518,16 +518,12 @@ def check_contention(path: Path, elapsed: float, budget: float) -> int:
     except (OSError, ValueError, KeyError, TypeError) as error:
         sys.stderr.write(f"verify could not read the contention record at {path}: {error}\n")
         return 1
-    adjusted = adjusted_seconds(elapsed, share)
     sys.stdout.write(
-        f"verify contention share {share:.2f}, contention-adjusted {adjusted:.2f}s of "
-        f"{budget:g}s budget (wall {elapsed:.0f}s)\n"
+        f"verify contention share {share:.2f}, wall {elapsed:.0f}s of {budget:g}s fixed budget\n"
     )
-    if adjusted <= budget:
+    if elapsed <= budget:
         return 0
-    sys.stdout.write(
-        f"verify exceeded the {budget:g}s enforced limit on contention-adjusted time\n"
-    )
+    sys.stdout.write(f"verify exceeded the {budget:g}s enforced limit\n")
     return 1
 
 
@@ -567,13 +563,12 @@ def run_once_attempt(label: str, budget: float, command: Sequence[str]) -> int:
         if returncode is None:
             finished = process.poll()
             if finished is None:
-                effective = window.deadline - window.started
                 kill_timed_gate_group(process, None, child_start)
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     process.wait(timeout=TIMED_TERMINATION_GRACE_SECONDS)
                 sys.stderr.write(
-                    f"gate {label} exceeded its {effective:.0f}s contention-adjusted runner "
-                    f"limit (nominal {budget:g}s, host share {window.peak_share:.2f}) and was "
+                    f"gate {label} exceeded its {budget:g}s runner limit "
+                    f"(host share {window.peak_share:.2f}) and was "
                     "terminated; a hung or crash-looping step is a defect to repair, never a "
                     "budget to raise (docs/ralph-workflow-policy/testing-policy.md rule 8; "
                     "docs/ralph-workflow-policy/gate-script-policy.md Failure output)\n"
@@ -584,7 +579,7 @@ def run_once_attempt(label: str, budget: float, command: Sequence[str]) -> int:
         share, adjusted = window.report()
         sys.stdout.write(
             f"gate {label} took {elapsed:.2f}s (exit {returncode}); contention share "
-            f"{share:.2f}, contention-adjusted {adjusted:.2f}s\n"
+            f"{share:.2f}, recorded {adjusted:.2f}s\n"
         )
         if returncode != 0:
             sys.stderr.write(

@@ -41,8 +41,9 @@ this directory was copied from the Built-in sample's `References/`.
 
 Three consecutive runs of `Scenarios/s8_quality_sweep.scenario.json` produced
 byte-identical captures (sha256 of the capture file, 196 662 bytes each). The
-hashes below are the 2026-12-01 re-approval after canvas/UI drift past the
-2026-11-30 rich-text approval; the prior 2026-11-30 hashes (`1a0d9f97…`,
+hashes below are the 2026-12-01 re-approval after the mipmap-sampled
+material textures (`b3e66e6`) and the canvas/UI drift past the 2026-11-30
+rich-text approval; the prior 2026-11-30 rich-text hashes (`1a0d9f97…`,
 `73220e04…`, `a930c404…`) no longer reproduce:
 
 | Capture | Run 1 | Run 2 | Run 3 |
@@ -264,3 +265,31 @@ requirements after rich-text bold-face metrics changed the HUD glyphs
 (`3682/65536`, `3682/65536`, `3679/65536` vs the prior files, all in the
 text band; sha256 `1a0d9f97…`, `73220e04…`, `a930c404…`). The six checkpoint
 references and the tolerance `0.005` are unchanged.
+
+## What the 2026-12-01 mipmap-filter re-approval changed
+
+Eight references were re-approved on 2026-12-01 after
+`feat(presentation): measure web audio and mipmap sampled textures`
+(`b3e66e6`) populated GPU mip chains for sampled material textures. Fresh
+256x256 `Main Camera` captures from this project's own scenarios on macOS
+Apple Silicon differed from the 2026-11-30 approvals on minified textured
+geometry (arena walls/floor/pickups/marble) with HUD text unchanged; the
+files are byte-identical to the Built-in sample's matching fresh captures.
+`s8_title_checkpoint.bmp` was not touched (`2/65536` within tolerance).
+
+| Reference | Differing pixels vs prior | sha256 (new) |
+|---|---|---|
+| `s8_arena_countdown.bmp` | `5652/65536` (`8.62 %`) | `e5f9b1745c8378e2…` |
+| `s8_arena2_countdown.bmp` | `588/65536` (`0.90 %`) | `5fc1216423d2a524…` |
+| `s8_arena3_countdown.bmp` | `5954/65536` (`9.09 %`) | `e3e195a07f88e6ef…` |
+| `s8_arena_x5_checkpoint.bmp` | `5558/65536` (`8.48 %`) | `b0348367a70423d3…` |
+| `s8_results_gold_checkpoint.bmp` | `5578/65536` (`8.51 %`) | `188b06a3335545c0…` |
+| `s8_quality_low.bmp` | `8957/65536` (`13.67 %`) | `bd541abb17b6f126…` |
+| `s8_quality_medium.bmp` | `8958/65536` (`13.67 %`) | `755dafd481245c91…` |
+| `s8_quality_high.bmp` | `5558/65536` (`8.48 %`) | `97e9c61a62c777ab…` |
+
+Approving run: each affected scenario with
+`dotnet bridge/Unitas.Scripting/bin/Release/net8.0/Unitas.Scripting.dll scenario . <scenario.json> --repeat 2`,
+`UNITAS_RUNTIME_LIBRARY=$PWD/target/debug/libunitas_runtime.dylib`, cwd =
+`samples/roll-a-ball-urp`, status `passed` with `0/65536` differing pixels.
+Capture size `196662` bytes (256x256). Tolerance `0.005` unchanged.

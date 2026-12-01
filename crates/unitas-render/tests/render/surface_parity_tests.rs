@@ -350,7 +350,7 @@ fn parity_gpu_rects(sprite_img: Rgba8) -> [CanvasRect; 2] {
         CanvasRect {
             rect: PARITY_SPRITE_RECT,
             color: PARITY_SPRITE_TINT,
-            sprite: Some(sprite_img),
+            sprite: Some(std::sync::Arc::new(sprite_img)),
             uv_rect: [0.0, 0.0, 1.0, 1.0],
             clip_rect: Some(PARITY_SPRITE_CLIP),
         },

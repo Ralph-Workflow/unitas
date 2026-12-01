@@ -1206,36 +1206,43 @@ fn one_shot_chime_stays_audible_against_streaming_music_under_ring_pressure(
     world.set_volume(sfx, 0.8);
     world.set_spatial_blend(sfx, 0.0);
 
-    // Small handoff ring with a live consumer: the producer must keep feeding
-    // under pressure the way the device callback drains the output ring.
     let handoff = Arc::new(SampleRing::new(512));
     let consumer = Arc::clone(&handoff);
+    let delivered = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let delivered_consumer = Arc::clone(&delivered);
     let drain = std::thread::spawn(move || {
         let mut out = vec![0.0f32; 128 * OUTPUT_CHANNELS];
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while std::time::Instant::now() < deadline {
-            consumer.fill(&mut out);
+            let frames = consumer.fill(&mut out);
+            if frames > 0 {
+                let mut captured = delivered_consumer
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                for index in 0..frames {
+                    let left = out[index * OUTPUT_CHANNELS];
+                    let right = out[index * OUTPUT_CHANNELS + 1];
+                    captured.push((left + right) * 0.5);
+                }
+            }
             std::thread::yield_now();
         }
     });
 
-    let mut captured = Vec::new();
     let block = 800usize;
     for frame in 0..120usize {
         if frame == 30 {
             world.play(sfx, true);
         }
         let mixed = world.mix(block);
-        let report = handoff.push(&mixed);
-        let accepted = report.accepted_frames as usize;
-        for index in 0..accepted {
-            let left = mixed[index * OUTPUT_CHANNELS];
-            let right = mixed[index * OUTPUT_CHANNELS + 1];
-            captured.push((left + right) * 0.5);
-        }
+        let _report = handoff.push(&mixed);
     }
     drop(handoff);
     let _ = drain.join();
+    let captured = delivered
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
 
     let sample_rate = 48_000.0f32;
     let omega = 2.0 * std::f32::consts::PI * 875.0 / sample_rate;
@@ -1578,6 +1585,8 @@ fn looping_music_reaches_the_device_capture_without_a_seam_gap() -> Result<(), A
         world.mix_into(&mut mixed);
         let report = handoff.push(&mixed);
         assert_eq!(report.dropped_frames, 0);
+        let mut drained = vec![0.0f32; chunk * OUTPUT_CHANNELS];
+        assert_eq!(handoff.fill(&mut drained), chunk);
         total += chunk;
     }
     assert!(total > frame_count && total < frame_count * 2);

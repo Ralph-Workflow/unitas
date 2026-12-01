@@ -33,7 +33,7 @@ pub(crate) fn canvas_ui_items(runtime: &Runtime, width: u32, height: u32) -> Vec
             None => {
                 let (sprite, uv_rect) = match item.sprite.as_ref() {
                     Some(sprite_ref) => (
-                        unitas_render::ui_pass::ui_sprite_image(&sprite_ref.texture_guid),
+                        unitas_render::ui_pass::ui_sprite_texture(&sprite_ref.texture_guid),
                         sprite_ref.uv_rect,
                     ),
                     None => (None, [0.0, 0.0, 1.0, 1.0]),

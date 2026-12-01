@@ -1,10 +1,9 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
-use std::collections::VecDeque;
 use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::ring::SampleRing;
@@ -13,45 +12,42 @@ use crate::{AudioError, AudioWorld};
 pub use crate::ring::PushReport;
 pub use crate::OUTPUT_CHANNELS;
 
-/// Holds several hundred milliseconds of mixed audio so a slow rendered frame
-/// cannot empty the device handoff before the next mix rebuilds it.
 const DEFAULT_CAPACITY_FRAMES: usize = 16384;
 const MAX_CALLBACK_FRAMES: usize = 4096;
 const STREAM_TIMEOUT: Duration = Duration::from_secs(2);
-/// The audio the handoff must hold before the device starts. The device
-/// callback drains the ring as fast as the hardware consumes it while the
-/// producer only pushes once per rendered frame (~17 ms at 56 FPS). A few
-/// tens of milliseconds of slack is a single game frame; under host load the
-/// ring empties before the next mix and real starvation is counted. Hold
-/// several frame intervals of audio before `play()` so the handoff survives
-/// jitter between mixes without weakening underflow accounting.
 const START_BUFFER_MILLIS: u32 = 200;
 
-/// The samples the device output accepted, kept for the device lane's audio proof.
 #[derive(Clone, Debug)]
 pub struct DeviceCapture {
-    state: Arc<Mutex<CaptureState>>,
+    state: Arc<CaptureState>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct CaptureState {
     seconds: u32,
-    sample_rate: u32,
-    capacity_samples: usize,
-    samples: VecDeque<f32>,
+    sample_rate: AtomicU32,
+    capacity_samples: AtomicUsize,
+    write_samples: AtomicUsize,
+    slots: OnceLock<Box<[AtomicU32]>>,
 }
 
-/// The capture the device lane arms before the player starts the device.
+impl CaptureState {
+    fn new(seconds: u32) -> Self {
+        Self {
+            seconds,
+            sample_rate: AtomicU32::new(0),
+            capacity_samples: AtomicUsize::new(0),
+            write_samples: AtomicUsize::new(0),
+            slots: OnceLock::new(),
+        }
+    }
+}
+
 static ARMED_CAPTURE: Mutex<Option<DeviceCapture>> = Mutex::new(None);
 
-/// Arms a capture of the samples the device output accepts; the device lane
-/// reads the captured audio after the run.
 pub fn arm_capture(seconds: u32) -> DeviceCapture {
     let capture = DeviceCapture {
-        state: Arc::new(Mutex::new(CaptureState {
-            seconds,
-            ..CaptureState::default()
-        })),
+        state: Arc::new(CaptureState::new(seconds)),
     };
     let mut armed = match ARMED_CAPTURE.lock() {
         Ok(guard) => guard,
@@ -67,10 +63,7 @@ fn take_armed_capture() -> Option<DeviceCapture> {
         Err(poisoned) => poisoned.into_inner(),
     };
     match armed.take() {
-        // A capture whose sample rate is already set was claimed by a
-        // FrameHandoff (enable_capture); it belongs to that handoff and must
-        // not be re-armed at the device rate.
-        Some(capture) if capture.lock().sample_rate != 0 => None,
+        Some(capture) if capture.sample_rate() != 0 => None,
         other => other,
     }
 }
@@ -79,23 +72,18 @@ fn take_armed_capture() -> Option<DeviceCapture> {
 pub(crate) static CAPTURE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 impl DeviceCapture {
-    /// The mix sample rate the capture recorded at.
     pub fn sample_rate(&self) -> u32 {
-        self.lock().sample_rate
+        self.state.sample_rate.load(Ordering::Acquire)
     }
 
-    /// The captured samples as mono, the interleaved pairs averaged.
     pub fn mono_samples(&self) -> Vec<f32> {
-        let captured = self.lock();
-        let samples: Vec<f32> = captured.samples.iter().copied().collect();
-        drop(captured);
+        let samples = self.delivered_samples();
         samples
             .chunks_exact(OUTPUT_CHANNELS)
             .map(|frame| (frame[0] + frame[1]) * 0.5)
             .collect()
     }
 
-    /// Writes the captured audio as a 16-bit PCM mono WAV file.
     pub fn write_wav(&self, path: &Path) -> Result<(), io::Error> {
         let mono = self.mono_samples();
         let sample_rate = self.sample_rate();
@@ -124,11 +112,52 @@ impl DeviceCapture {
         std::fs::write(path, bytes)
     }
 
-    fn lock(&self) -> MutexGuard<'_, CaptureState> {
-        match self.state.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
+    fn prepare(&self, sample_rate: u32, capacity_samples: usize) {
+        self.state.sample_rate.store(sample_rate, Ordering::Release);
+        self.state
+            .capacity_samples
+            .store(capacity_samples, Ordering::Release);
+        if capacity_samples == 0 {
+            return;
         }
+        let slots = (0..capacity_samples)
+            .map(|_| AtomicU32::new(0))
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+        let _ = self.state.slots.set(slots);
+    }
+
+    fn record_delivered(&self, interleaved: &[f32]) {
+        let Some(slots) = self.state.slots.get() else {
+            return;
+        };
+        let capacity = self.state.capacity_samples.load(Ordering::Relaxed);
+        if capacity == 0 {
+            return;
+        }
+        for &sample in interleaved {
+            let index = self.state.write_samples.fetch_add(1, Ordering::Relaxed);
+            slots[index % capacity].store(sample.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    fn delivered_samples(&self) -> Vec<f32> {
+        let Some(slots) = self.state.slots.get() else {
+            return Vec::new();
+        };
+        let capacity = self.state.capacity_samples.load(Ordering::Acquire);
+        if capacity == 0 {
+            return Vec::new();
+        }
+        let written = self.state.write_samples.load(Ordering::Acquire);
+        let count = written.min(capacity);
+        let start = written.saturating_sub(count);
+        let mut samples = Vec::with_capacity(count);
+        for offset in 0..count {
+            let bits = slots[(start + offset) % capacity].load(Ordering::Relaxed);
+            samples.push(f32::from_bits(bits));
+        }
+        samples
     }
 }
 
@@ -155,31 +184,22 @@ impl FrameHandoff {
 
     pub fn enable_capture(&self, capture: DeviceCapture, sample_rate: u32) {
         let capacity_samples =
-            capture.lock().seconds as usize * sample_rate as usize * OUTPUT_CHANNELS;
+            capture.state.seconds as usize * sample_rate as usize * OUTPUT_CHANNELS;
         let stored = self.capture.get_or_init(|| capture);
-        let mut captured = stored.lock();
-        captured.sample_rate = sample_rate;
-        captured.capacity_samples = capacity_samples;
+        stored.prepare(sample_rate, capacity_samples);
     }
 
     pub fn push(&self, interleaved: &[f32]) -> PushReport {
-        let report = self.ring.push(interleaved);
-        if let Some(capture) = self.capture.get() {
-            let accepted = (report.accepted_frames as usize) * OUTPUT_CHANNELS;
-            let accepted = accepted.min(interleaved.len());
-            let mut captured = capture.lock();
-            captured
-                .samples
-                .extend(interleaved[..accepted].iter().copied());
-            while captured.samples.len() > captured.capacity_samples {
-                captured.samples.pop_front();
-            }
-        }
-        report
+        self.ring.push(interleaved)
     }
 
     pub fn fill(&self, out: &mut [f32]) -> usize {
-        self.ring.fill(out)
+        let frames = self.ring.fill(out);
+        if let Some(capture) = self.capture.get() {
+            let delivered = frames.saturating_mul(OUTPUT_CHANNELS);
+            capture.record_delivered(&out[..delivered.min(out.len())]);
+        }
+        frames
     }
 
     pub fn pending_frames(&self) -> usize {
@@ -209,9 +229,6 @@ pub struct DeviceOutput {
     sample_rate: u32,
     channels: u16,
     paused: bool,
-    /// Whether the device playback has been started. The device starts with
-    /// the producer's first frames, so a callback never drains a ring the
-    /// producer has not filled yet.
     started: AtomicBool,
 }
 
@@ -268,13 +285,6 @@ impl DeviceOutput {
         report
     }
 
-    /// Starts the device playback the first time the producer hands over
-    /// enough frames.
-    ///
-    /// The device callback drains the handoff ring as fast as the hardware
-    /// consumes it, so a device that runs before the producer has buffered
-    /// audio finds an empty ring and synthesizes silence the producer never
-    /// starved. The device therefore starts with the producer's buffer.
     fn start_playback(&self) {
         if self.started.load(Ordering::Acquire) {
             return;
@@ -288,14 +298,12 @@ impl DeviceOutput {
         if self.started.swap(true, Ordering::AcqRel) {
             return;
         }
-        if let Err(error) = self.stream.play() {
-            // A device that refuses to start leaves the frames queued; the
-            // producer keeps pushing and the handoff keeps the overflow.
-            eprintln!("audio device playback failed to start: {error}");
-        }
+        finish_stream_start(
+            &self.started,
+            self.stream.play().map_err(|error| error.to_string()),
+        );
     }
 
-    /// The frames the handoff must hold before the device starts.
     fn start_threshold_frames(&self) -> usize {
         let rate = usize::try_from(self.sample_rate).unwrap_or(1);
         (rate * START_BUFFER_MILLIS as usize / 1000)
@@ -303,7 +311,6 @@ impl DeviceOutput {
             .min(self.handoff.capacity_frames())
     }
 
-    /// Whether the device playback has been started.
     pub fn started(&self) -> bool {
         self.started.load(Ordering::Acquire)
     }
@@ -374,6 +381,13 @@ impl DeviceOutput {
         }
         self.paused = paused;
         Ok(())
+    }
+}
+
+fn finish_stream_start(started: &AtomicBool, play: Result<(), String>) {
+    if let Err(error) = play {
+        started.store(false, Ordering::Release);
+        eprintln!("audio device playback failed to start: {error}");
     }
 }
 
@@ -667,47 +681,53 @@ mod tests {
         assert_eq!(scratch.len(), MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS);
     }
 
+    fn test_capture(seconds: u32) -> DeviceCapture {
+        DeviceCapture {
+            state: Arc::new(CaptureState::new(seconds)),
+        }
+    }
+
+    fn drain_delivered(handoff: &FrameHandoff, frames: usize) {
+        let mut scratch = vec![0.0f32; MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS];
+        let mut output = vec![0.0f32; frames * OUTPUT_CHANNELS];
+        serve_output(&mut scratch, handoff, &mut output, OUTPUT_CHANNELS);
+    }
+
     #[test]
-    fn capture_records_the_accepted_samples_as_mono() {
+    fn capture_ignores_producer_accepted_samples_until_the_callback_delivers() {
         let handoff = FrameHandoff::new(8);
-        let capture = DeviceCapture {
-            state: Arc::new(Mutex::new(CaptureState {
-                seconds: 1,
-                ..CaptureState::default()
-            })),
-        };
+        let capture = test_capture(1);
         handoff.enable_capture(capture.clone(), 48000);
         handoff.push(&[0.5, -0.5, 1.0, 1.0]);
         assert_eq!(capture.sample_rate(), 48000);
+        assert!(
+            capture.mono_samples().is_empty(),
+            "producer-accepted samples must not populate the device proof capture"
+        );
+        drain_delivered(&handoff, 2);
         assert_eq!(capture.mono_samples(), vec![0.0, 1.0]);
     }
 
     #[test]
-    fn capture_keeps_the_newest_samples_within_its_bound() {
+    fn capture_keeps_the_newest_callback_delivered_samples_within_its_bound() {
         let handoff = FrameHandoff::new(8);
-        let capture = DeviceCapture {
-            state: Arc::new(Mutex::new(CaptureState {
-                seconds: 1,
-                ..CaptureState::default()
-            })),
-        };
+        let capture = test_capture(1);
         handoff.enable_capture(capture.clone(), 2);
         handoff.push(&[0.1, 0.1, 0.2, 0.2]);
+        drain_delivered(&handoff, 2);
         handoff.push(&[0.3, 0.3, 0.4, 0.4]);
+        drain_delivered(&handoff, 2);
         assert_eq!(capture.mono_samples(), vec![0.3, 0.4]);
     }
 
     #[test]
-    fn capture_writes_a_16_bit_mono_wav() -> Result<(), Box<dyn std::error::Error>> {
+    fn capture_writes_a_16_bit_mono_wav_of_callback_delivered_samples(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let handoff = FrameHandoff::new(8);
-        let capture = DeviceCapture {
-            state: Arc::new(Mutex::new(CaptureState {
-                seconds: 1,
-                ..CaptureState::default()
-            })),
-        };
+        let capture = test_capture(1);
         handoff.enable_capture(capture.clone(), 48000);
         handoff.push(&[0.5, 0.5]);
+        drain_delivered(&handoff, 1);
         let path =
             std::env::temp_dir().join(format!("unitas_capture_test_{}.wav", std::process::id()));
         capture.write_wav(&path)?;
@@ -724,6 +744,20 @@ mod tests {
         assert_eq!(u16::from_le_bytes([bytes[34], bytes[35]]), 16);
         assert_eq!(bytes.len(), 46);
         Ok(())
+    }
+
+    #[test]
+    fn a_failed_stream_play_clears_the_started_claim() {
+        let started = AtomicBool::new(false);
+        assert!(!started.swap(true, Ordering::AcqRel));
+        finish_stream_start(&started, Err("refused".to_string()));
+        assert!(
+            !started.load(Ordering::Acquire),
+            "a failed stream.play must leave started false so a later push can retry"
+        );
+        assert!(!started.swap(true, Ordering::AcqRel));
+        finish_stream_start(&started, Ok(()));
+        assert!(started.load(Ordering::Acquire));
     }
 
     #[test]
@@ -758,29 +792,28 @@ mod tests {
         world.set_source_group(menu, crate::AudioMixerGroup::Menu);
 
         let handoff = FrameHandoff::new(32);
-        let capture = DeviceCapture {
-            state: Arc::new(Mutex::new(CaptureState {
-                seconds: 2,
-                ..CaptureState::default()
-            })),
-        };
+        let capture = test_capture(2);
         handoff.enable_capture(capture.clone(), 8);
 
         let lead_in = world.mix(2);
         handoff.push(&lead_in);
+        drain_delivered(&handoff, 2);
 
         world.play(gameplay, true);
         let gameplay_active = world.mix(2);
         handoff.push(&gameplay_active);
+        drain_delivered(&handoff, 2);
 
         world.set_gameplay_paused(true);
         world.play(gameplay, true);
         let gameplay_paused = world.mix(2);
         handoff.push(&gameplay_paused);
+        drain_delivered(&handoff, 2);
 
         world.play(menu, true);
         let menu_paused = world.mix(2);
         handoff.push(&menu_paused);
+        drain_delivered(&handoff, 2);
 
         assert_eq!(
             capture.mono_samples(),

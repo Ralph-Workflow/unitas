@@ -34,7 +34,7 @@ def test_run_once_reports_the_host_contention_behind_its_shard_limit() -> None:
     assert code == 0
     reported = stdout.getvalue()
     assert "contention share" in reported
-    assert "contention-adjusted" in reported
+    assert "recorded" in reported
 
 
 def test_hung_dotnet_suite_is_terminated_named_and_fails_the_gate() -> None:
@@ -378,7 +378,7 @@ def test_timed_gate_records_the_contention_share_beside_its_timing() -> None:
         )
     assert status == 0
     assert "contention share 0.50" in output
-    assert "contention-adjusted" in output
+    assert "recorded" in output
 
 
 def test_timed_gate_accepts_an_overrun_a_contended_host_caused() -> None:
