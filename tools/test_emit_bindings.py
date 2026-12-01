@@ -87,10 +87,9 @@ def test_checked_in_file_has_no_hand_written_duplicate_imports() -> None:
 
 
 def test_unknown_rust_type_is_rejected() -> None:
-    message: str | None = None
+    raised = ""
     try:
         cs_type("u128")
-    except ValueError as error:
-        message = str(error)
-    assert message is not None
-    assert "unsupported Rust type" in message
+    except ValueError as caught:
+        raised = str(caught)
+    assert "unsupported Rust type" in raised

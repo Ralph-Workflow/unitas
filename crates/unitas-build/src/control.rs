@@ -1093,7 +1093,9 @@ mod tests {
             Ok(Request::Step { frames: 3 })
         );
         assert_eq!(
-            parse_request("{\"cmd\":\"inject_input\",\"events\":[{\"kind\":\"key\",\"key\":97,\"pressed\":true}]}"),
+            parse_request(
+                "{\"cmd\":\"inject_input\",\"events\":[{\"kind\":\"key\",\"key\":97,\"pressed\":true}]}"
+            ),
             Ok(Request::InjectInput {
                 events: vec![InjectedInput::Key {
                     key: 97,

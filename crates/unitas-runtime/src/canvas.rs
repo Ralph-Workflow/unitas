@@ -2628,7 +2628,6 @@ impl CanvasState {
     }
 }
 
-#[path = "canvas_helpers.rs"]
 mod helpers;
 
 #[cfg(test)]

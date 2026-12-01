@@ -78,6 +78,36 @@
       ]
     },
     {
+      "id": "ember_chime",
+      "scenario": "Scenarios/ember_chime.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
+      "id": "hud_render",
+      "scenario": "Scenarios/hud_render.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [
+        "References/hud_render.bmp"
+      ],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
       "id": "editor_animator_smoke",
       "scenario": "Scenarios/animator_smoke.json",
       "arguments": [],
@@ -124,6 +154,17 @@
     {
       "id": "editor_sim_queries",
       "scenario": "Scenarios/sim_queries.scenario.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
+    },
+    {
+      "id": "editor_ember_chime",
+      "scenario": "Scenarios/ember_chime.json",
       "arguments": [],
       "persistence": null,
       "references": [],

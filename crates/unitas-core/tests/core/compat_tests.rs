@@ -1390,8 +1390,7 @@ fn cmp_002_the_texture_import_capability_cites_tests_that_decode_psd_and_hdr() {
         })
         .unwrap_or_default();
 
-    let dispatch =
-        "crates/unitas-asset/tests/texture_decoders_tests.rs::u4_psd_and_hdr_dispatch_through_the_shared_texture_decoder";
+    let dispatch = "crates/unitas-asset/tests/texture_decoders_tests.rs::u4_psd_and_hdr_dispatch_through_the_shared_texture_decoder";
     assert!(
         evidence.contains(&dispatch),
         "CMP-002: the texture import capability must cite the test that decodes PSD and HDR through the shared decoder"
@@ -1557,7 +1556,8 @@ fn cmp_002_txt_001_splits_the_demonstrated_textmeshpro_slice_and_never_reports_t
         assert!(
             part.evidence
                 .iter()
-                .any(|evidence| evidence.starts_with("bridge/Unitas.Bridge.Tests/TextMeshProTests.cs::")),
+                .any(|evidence| evidence
+                    .starts_with("bridge/Unitas.Bridge.Tests/TextMeshProTests.cs::")),
             "CMP-002: the demonstrated TextMeshProUGUI part must cite the managed bridge TextMeshPro tests"
         );
         assert!(

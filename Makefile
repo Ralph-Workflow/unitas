@@ -38,6 +38,7 @@ EDITOR_TEST_SHARDS := AuditTests,BuildToolsTests,BuiltinDefaultsTests,ChangeRevi
 verify:
 	@export UNITAS_GATE_ROOT_PID=$$PPID; \
 	mkdir -p "$(CURDIR)/target"; rm -f "$(VERIFY_CONTENTION_FILE)"; \
+	$(MAKE) --no-print-directory runtime-build || exit 1; \
 	python3 tools/verify.py contention sample "$(VERIFY_CONTENTION_FILE)" & cs=$$!; \
 	$(MAKE) --no-print-directory verify-scan-gates & p1=$$!; \
 	$(MAKE) --no-print-directory verify-static-gates & p2=$$!; \

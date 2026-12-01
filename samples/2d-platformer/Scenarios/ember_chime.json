@@ -1,0 +1,76 @@
+{
+  "name": "ember_chime",
+  "steps": [
+    {
+      "load_scene": {
+        "path": "samples/2d-platformer/Assets/Scenes/Rootway.unity"
+      }
+    },
+    {
+      "tick": {
+        "frames": 25,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "D",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 35,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "D",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 5,
+        "delta_seconds": 0.02
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "ember_chime_binds_the_imported_clip",
+      "after_step": 1,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[scene-audio] source=EmberChime clip=EmberChime binding=scene native_clip_id="
+    },
+    {
+      "id": "ember_chime_routes_through_the_effects_mixer_group",
+      "after_step": 1,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[scene-audio] source=EmberChime mixer_group=Effects binding=scene"
+    },
+    {
+      "id": "music_loop_routes_through_the_music_mixer_group",
+      "after_step": 1,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[scene-audio] source=MusicLoop mixer_group=Music binding=scene"
+    },
+    {
+      "id": "ember_collected_plays_the_chime",
+      "after_step": 4,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Ember collected: 1 glow 100 chain x1"
+    },
+    {
+      "id": "frame_count_sanity",
+      "after_step": 6,
+      "kind": "frame_count",
+      "expected": 66
+    }
+  ]
+}
