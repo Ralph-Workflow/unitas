@@ -272,8 +272,17 @@ impl ControlSession {
             ProtocolError::ScenarioFailed(format!("the scenario report is not valid JSON: {error}"))
         })?;
         // The scenario ran in the player host's world: the session restarts so
-        // the live player answers the next request with a fresh world.
-        self.reset_session()?;
+        // the live player answers the next request with a fresh world. hostfxr
+        // refuses a second command_line init in the same process
+        // (HostInvalidState); the scenario report is already durable, so a
+        // reset failure must not erase a successful run.
+        if let Err(error) = self.reset_session() {
+            return Ok(json!({
+                "ok": true,
+                "report": report,
+                "reset_error": error.outcome(),
+            }));
+        }
         Ok(json!({ "ok": true, "report": report }))
     }
 

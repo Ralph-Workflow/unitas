@@ -13,15 +13,19 @@ use crate::{AudioError, AudioWorld};
 pub use crate::ring::PushReport;
 pub use crate::OUTPUT_CHANNELS;
 
-const DEFAULT_CAPACITY_FRAMES: usize = 4096;
+/// Holds several hundred milliseconds of mixed audio so a slow rendered frame
+/// cannot empty the device handoff before the next mix rebuilds it.
+const DEFAULT_CAPACITY_FRAMES: usize = 16384;
 const MAX_CALLBACK_FRAMES: usize = 4096;
 const STREAM_TIMEOUT: Duration = Duration::from_secs(2);
 /// The audio the handoff must hold before the device starts. The device
-/// callback drains the ring as fast as the hardware consumes it, so a device
-/// that starts on the producer's first frame can outrun the producer between
-/// two frames. This much buffered audio covers one callback and the
-/// producer's next frame.
-const START_BUFFER_MILLIS: u32 = 25;
+/// callback drains the ring as fast as the hardware consumes it while the
+/// producer only pushes once per rendered frame (~17 ms at 56 FPS). A few
+/// tens of milliseconds of slack is a single game frame; under host load the
+/// ring empties before the next mix and real starvation is counted. Hold
+/// several frame intervals of audio before `play()` so the handoff survives
+/// jitter between mixes without weakening underflow accounting.
+const START_BUFFER_MILLIS: u32 = 200;
 
 /// The samples the device output accepted, kept for the device lane's audio proof.
 #[derive(Clone, Debug)]
@@ -809,17 +813,66 @@ mod tests {
         );
     }
 
+    fn start_threshold_frames_for_rate(sample_rate: u32, capacity_frames: usize) -> usize {
+        let rate = usize::try_from(sample_rate).unwrap_or(1);
+        (rate * START_BUFFER_MILLIS as usize / 1000)
+            .max(1)
+            .min(capacity_frames)
+    }
+
+    /// Names the wall-clock slack the handoff must hold before `play()`; keep
+    /// aligned with [`START_BUFFER_MILLIS`].
+    const NAMED_START_BUFFER_MILLIS: u32 = 200;
+
+    #[test]
+    fn device_does_not_start_until_start_buffer_millis_threshold() {
+        assert_eq!(
+            START_BUFFER_MILLIS, NAMED_START_BUFFER_MILLIS,
+            "regression test names the start-buffer threshold in milliseconds"
+        );
+        let Ok(output) = DeviceOutput::start() else {
+            return;
+        };
+        let threshold = start_threshold_frames_for_rate(
+            output.sample_rate(),
+            output.handoff().capacity_frames(),
+        );
+        assert!(
+            threshold > 1,
+            "threshold must require more than one frame of slack at typical sample rates"
+        );
+        let below = threshold.saturating_sub(1);
+        let samples = vec![0.0f32; below * OUTPUT_CHANNELS];
+        output.push_mixed(&samples);
+        assert!(
+            !output.started(),
+            "device must not start with {below} pending frames when threshold is {threshold}"
+        );
+        output.push_mixed(&[0.0, 0.0]);
+        assert!(
+            output.started(),
+            "device must start once pending frames reach {threshold}"
+        );
+        assert_eq!(output.underflow_frames(), 0);
+        let mut stopped = output;
+        stopped.stop();
+    }
+
     #[test]
     fn a_device_starts_once_the_producer_buffered_audio() {
         let Ok(output) = DeviceOutput::start() else {
             return;
         };
-        let frames = (output.sample_rate() as usize * 50 / 1000) + 64;
+        let threshold = start_threshold_frames_for_rate(
+            output.sample_rate(),
+            output.handoff().capacity_frames(),
+        );
+        let frames = threshold + 1;
         let samples = vec![0.0f32; frames * OUTPUT_CHANNELS];
         output.push_mixed(&samples);
         assert!(
             output.started(),
-            "the device must start once the producer buffered a frame period"
+            "the device must start once the producer reached the start-buffer threshold"
         );
         assert_eq!(
             output.underflow_frames(),

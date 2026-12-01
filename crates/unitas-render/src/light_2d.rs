@@ -56,7 +56,7 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    use crate::camera::{look_at, Camera};
+    use crate::camera::{Camera, look_at};
     use crate::gpu::Renderer;
     use crate::image::Image;
     use crate::math::{Mat4, Vec3};

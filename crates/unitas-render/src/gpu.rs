@@ -4,35 +4,36 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::camera::Camera;
 use crate::capture::CaptureInstance;
-use crate::cull::{visible, Aabb, Frustum};
+use crate::cull::{Aabb, Frustum, visible};
 use crate::glyphs::{
-    layout_rich_text_in_box, layout_text_in_box, parse_rich_spans, shape_glyph_quads,
-    with_item_font_family, FontLibrary, GlyphAtlas, GlyphResources, HorizontalAlign, Rect,
-    SwashCache, TextFrame, TextLayoutBox, TextPipeline, TextStyle, TexturedQuad, VerticalAlign,
+    FontLibrary, GlyphAtlas, GlyphResources, HorizontalAlign, Rect, SwashCache, TextFrame,
+    TextLayoutBox, TextPipeline, TextStyle, TexturedQuad, VerticalAlign, layout_rich_text_in_box,
+    layout_text_in_box, parse_rich_spans, shape_glyph_quads, with_item_font_family,
 };
 use crate::image::{Image, Rgba8};
-use crate::light_2d::{create_lights_2d_buffer, pack_lights_2d, LIGHTS_2D_BYTES};
+use crate::light_2d::{LIGHTS_2D_BYTES, create_lights_2d_buffer, pack_lights_2d};
 use crate::math::{Mat4, Vec3};
 use crate::mesh::{Mesh, MeshAttributes};
 use crate::model::{
-    effective_alpha, BlendMode, DirectionalLight, Light2D, Material, MaterialInstance,
-    MeshInstance, MAX_LIGHTS_2D,
+    BlendMode, DirectionalLight, Light2D, MAX_LIGHTS_2D, Material, MaterialInstance, MeshInstance,
+    effective_alpha,
 };
 use crate::render_graph::{PostChain, RenderGraph, RenderPassKind};
-use crate::shadow::{light_view_projection, shadow_map_size, ShadowSettings};
-use crate::sprite::{sprite_quad, texture_runs, Sprite};
-use crate::ui_pass::{ui_draw_runs, UiTextureSource};
+use crate::shadow::{ShadowSettings, light_view_projection, shadow_map_size};
+use crate::sprite::{Sprite, sprite_quad, texture_runs};
+use crate::ui_pass::{UiTextureSource, ui_draw_runs};
 
 use gpu_pipelines::{
-    build_instanced_shadow_pipeline, create_capture_pipelines, create_default_material_bind,
-    create_global_layout, create_instance_layout, create_material_layout, create_material_sampler,
-    create_pipelines, create_scene_pipeline_layout, create_scene_shader, create_shadow_layout,
+    InstancedPipelines, build_instanced_shadow_pipeline, create_capture_pipelines,
+    create_default_material_bind, create_global_layout, create_instance_layout,
+    create_material_layout, create_material_sampler, create_pipelines,
+    create_scene_pipeline_layout, create_scene_shader, create_shadow_layout,
     create_shadow_pipeline_layout, create_shadow_resources, create_shadow_sampler,
-    InstancedPipelines, MipmapResources,
+    MipmapResources,
 };
-use mesh_instancing::{plan_opaque_batches, InstanceArena, MaterialId, OpaqueBatch};
-use retained::{object_constants, RetainedSlots, SlotRange, SLOT_FLOATS};
+use mesh_instancing::{InstanceArena, MaterialId, OpaqueBatch, plan_opaque_batches};
 pub use retained::{RetainedObjectUpdate, RetainedUploadStats};
+use retained::{RetainedSlots, SLOT_FLOATS, SlotRange, object_constants};
 
 #[path = "gpu_capture.rs"]
 mod gpu_capture;
@@ -51,7 +52,7 @@ mod retained;
 
 pub use crate::model::{GpuLight, GpuLightKind, MAX_GPU_LIGHTS};
 pub use gpu_capture::CaptureUiOverlay;
-pub use gpu_surface::{present_mode_for_v_sync_count, SurfaceFrame};
+pub use gpu_surface::{SurfaceFrame, present_mode_for_v_sync_count};
 use gpu_surface::{resolve_ui_clip_rect, ui_rect_bounds};
 
 const VERTEX_FLOATS: usize = 15;

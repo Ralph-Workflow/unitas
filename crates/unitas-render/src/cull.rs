@@ -145,7 +145,7 @@ pub fn visible(bounds: Option<&Aabb>, model: &Mat4, frustum: &Frustum) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::camera::{look_at, Camera};
+    use crate::camera::{Camera, look_at};
     use crate::math::Vec3;
 
     fn identity_frustum() -> Frustum {

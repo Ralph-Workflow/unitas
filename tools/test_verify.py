@@ -2192,6 +2192,40 @@ def test_verify_benchmark_entry_point_passes_and_fails(tmp_path: Path) -> None:
     assert "verify-benchmark failed: inputs-present" in stdout.getvalue()
 
 
+def test_verify_benchmark_run_benchmark_deletes_a_stale_report(tmp_path: Path) -> None:
+    report_path = tmp_path / "benchmark-report.json"
+    report_path.write_text('{"stale": true}', encoding="utf-8")
+    criteria: list[verify_benchmark.Criterion] = []
+
+    def fake_run_command(
+        command: list[str],
+        cwd: Path,
+        env: dict[str, str],
+        budget: float,
+    ) -> tuple[int, str]:
+        del command, cwd, env, budget
+        assert not report_path.exists()
+        return 1, "benchmark failed before writing a report"
+
+    with (
+        mock.patch.object(verify_benchmark, "BENCHMARK_REPORT", report_path),
+        mock.patch.object(verify_benchmark, "BENCHMARK_DLL", tmp_path / "Unitas.Benchmark.dll"),
+        mock.patch.object(verify_benchmark, "EDITOR_DLL", tmp_path / "Unitas.Editor.dll"),
+        mock.patch.object(verify_benchmark, "WORKSPACE_ROOT", tmp_path / "workspace"),
+        mock.patch.object(
+            verify_benchmark,
+            "WORKSPACE_DATA_DIR",
+            tmp_path / "workspace" / "data",
+        ),
+        mock.patch.object(verify_benchmark, "run_command", fake_run_command),
+        mock.patch.object(verify_benchmark, "emit", return_value=None),
+    ):
+        report = verify_benchmark.run_benchmark(criteria, {})
+    assert report is None
+    assert not report_path.exists()
+    assert any(item.name == "benchmark-report" and item.ok is False for item in criteria)
+
+
 def test_verify_benchmark_rerun_sample_scenarios_cleans_and_isolates_persist(
     tmp_path: Path,
 ) -> None:

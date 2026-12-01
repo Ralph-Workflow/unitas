@@ -494,7 +494,7 @@ def chime_capture_reason(wav_path: Path, pickup_frame: int) -> tuple[str | None,
 
 def start_control_process() -> subprocess.Popen[str]:
     return subprocess.Popen(
-        [str(PLAYER_BINARY), str(DEVICE_BUNDLE_DIR), "--control-stdio"],
+        [str(player_binary()), str(DEVICE_BUNDLE_DIR), "--control-stdio"],
         cwd=REPO_ROOT,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -697,7 +697,7 @@ def stage_device_bundle(budget_seconds: float) -> int:
     rc, _ = run_step(
         "stage-bundle",
         (
-            str(PLAYER_BINARY),
+            str(player_binary()),
             "--project",
             str(DEVICE_PROJECT),
             "--stage",
@@ -714,7 +714,7 @@ def prepare_actual_capture(actual_capture: Path | None, budget_seconds: float) -
     rc, _ = run_step(
         "capture-gpu-frame",
         (
-            str(PLAYER_BINARY),
+            str(player_binary()),
             str(DEVICE_BUNDLE_DIR),
             "--capture-reference",
             str(ACTUAL_CAPTURE_PATH),
@@ -868,6 +868,24 @@ def ensure_web_target() -> int:
     return rc
 
 
+def stage_device_player_binary() -> None:
+    """Keep the lane's own copy of the device-feature player.
+
+    The default gate's runtime-build writes the same binary without the device
+    feature into the shared target directory, so a gate running beside this
+    lane replaces it and the capture steps lose the device feature.
+    """
+    staged = LANE_DIR / "unitas-player"
+    staged.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(PLAYER_BINARY, staged)
+
+
+def player_binary() -> Path:
+    """Return the lane's own device-feature player once the lane has staged it."""
+    staged = LANE_DIR / "unitas-player"
+    return staged if staged.is_file() else PLAYER_BINARY
+
+
 def run_build_gates() -> int:
     rc, _ = run_step(
         "build-player",
@@ -899,6 +917,7 @@ def run_build_gates() -> int:
     )
     if rc != 0:
         return rc
+    stage_device_player_binary()
     rc = ensure_web_target()
     if rc != 0:
         return rc
@@ -965,7 +984,7 @@ def run_device_checks(
     rc, output = run_step(
         "device-verify",
         (
-            str(PLAYER_BINARY),
+            str(player_binary()),
             str(DEVICE_BUNDLE_DIR),
             "--verify-device",
             str(DEFAULT_REFERENCE_BMP),

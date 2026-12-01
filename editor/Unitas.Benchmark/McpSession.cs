@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -162,7 +163,8 @@ namespace Unitas.Benchmark
             catch (Exception error) when (error is McpException
                 || error is JsonException
                 || error is InvalidOperationException
-                || error is IOException)
+                || error is IOException
+                || error is HttpRequestException)
             {
                 return new ToolCallOutcome(false, error.Message, null);
             }

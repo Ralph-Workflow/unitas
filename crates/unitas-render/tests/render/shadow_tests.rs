@@ -1,11 +1,11 @@
 use super::render_tests::shared_renderer;
-use unitas_render::camera::{look_at, Camera};
+use unitas_render::camera::{Camera, look_at};
 use unitas_render::gpu::{RenderError, Renderer};
 use unitas_render::image::Image;
 use unitas_render::math::{Mat4, Vec3};
-use unitas_render::mesh::{cube, Mesh};
+use unitas_render::mesh::{Mesh, cube};
 use unitas_render::model::{DirectionalLight, MeshInstance};
-use unitas_render::shadow::{shadow_map_size, ShadowSettings};
+use unitas_render::shadow::{ShadowSettings, shadow_map_size};
 
 fn floor_quad(half_extent: f32) -> Mesh {
     Mesh {
@@ -163,8 +163,8 @@ fn assert_unshadowed_matches_lit(
 }
 
 #[test]
-fn directional_shadow_caster_darkens_receiver_when_enabled_and_matches_when_disabled(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn directional_shadow_caster_darkens_receiver_when_enabled_and_matches_when_disabled()
+-> Result<(), Box<dyn std::error::Error>> {
     let renderer = shared_renderer()?;
     let (floor, caster) = (floor_quad(8.0), cube(1.0));
     let (camera, view, light) = (shadow_camera(), shadow_view(), shadow_light());
@@ -263,8 +263,8 @@ fn assert_full_distance_shadows_receiver(
 }
 
 #[test]
-fn shadow_map_texel_size_and_distance_follow_quality_level_settings(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn shadow_map_texel_size_and_distance_follow_quality_level_settings()
+-> Result<(), Box<dyn std::error::Error>> {
     let renderer = shared_renderer()?;
     let (floor, caster) = (floor_quad(8.0), cube(1.0));
     let (camera, view, light) = (shadow_camera(), shadow_view(), shadow_light());

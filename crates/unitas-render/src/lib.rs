@@ -14,28 +14,28 @@ pub mod sprite;
 pub mod ui_pass;
 pub mod web;
 
-pub use camera::{look_at, Camera};
+pub use camera::{Camera, look_at};
 pub use capture::{
-    render_offscreen_with_ids, CaptureFrame, CaptureInstance, CaptureObject, ScreenBounds,
+    CaptureFrame, CaptureInstance, CaptureObject, ScreenBounds, render_offscreen_with_ids,
 };
 pub use gpu::post::{
-    aces_fit, bright_pass, luminance, tonemap, PostSettings, BLOOM_INTENSITY, BLOOM_THRESHOLD,
-    BLUR_WEIGHTS, EXPOSURE,
+    BLOOM_INTENSITY, BLOOM_THRESHOLD, BLUR_WEIGHTS, EXPOSURE, PostSettings, aces_fit, bright_pass,
+    luminance, tonemap,
 };
 pub use gpu::{
-    CanvasRect, CanvasUiItem, GpuInstance, GpuMaterialInstance, GpuRenderer, RenderError,
-    RenderScene, Renderer, SurfaceFrame, TextOverlayItem, GPU_CPU_MEAN_ERROR_TOLERANCE,
+    CanvasRect, CanvasUiItem, GPU_CPU_MEAN_ERROR_TOLERANCE, GpuInstance, GpuMaterialInstance,
+    GpuRenderer, RenderError, RenderScene, Renderer, SurfaceFrame, TextOverlayItem,
 };
 pub use image::{Image, Rgba8};
 pub use math::{Mat4, Vec3, Vec4};
-pub use mesh::{cube, uv_sphere, Mesh, MeshAttributes};
+pub use mesh::{Mesh, MeshAttributes, cube, uv_sphere};
 pub use model::{
-    effective_alpha, BlendMode, DirectionalLight, Light2D, Light2DKind, Material, MaterialInstance,
-    MeshInstance, DEFAULT_MATERIAL, MAX_LIGHTS_2D,
+    BlendMode, DEFAULT_MATERIAL, DirectionalLight, Light2D, Light2DKind, MAX_LIGHTS_2D, Material,
+    MaterialInstance, MeshInstance, effective_alpha,
 };
 pub use render_graph::{
     PostChain, PostPassKind, RenderGraph, RenderGraphPass, RenderPassKind, RenderTargetKind,
 };
-pub use shadow::{light_view_projection, next_power_of_two, shadow_map_size, ShadowSettings};
-pub use sprite::{sort_sprites, sprite_quad, Sprite};
+pub use shadow::{ShadowSettings, light_view_projection, next_power_of_two, shadow_map_size};
+pub use sprite::{Sprite, sort_sprites, sprite_quad};
 pub use ui_pass::SpriteRef;

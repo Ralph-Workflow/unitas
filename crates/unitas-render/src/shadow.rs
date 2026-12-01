@@ -1,4 +1,4 @@
-use crate::camera::{look_at, Camera};
+use crate::camera::{Camera, look_at};
 use crate::math::{Mat4, Vec3};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -84,7 +84,7 @@ pub fn light_view_projection(light_dir: Vec3, camera_position: Vec3, distance: f
 
 #[cfg(test)]
 mod tests {
-    use super::{light_view_projection, next_power_of_two, shadow_map_size, ShadowSettings};
+    use super::{ShadowSettings, light_view_projection, next_power_of_two, shadow_map_size};
     use crate::math::Vec3;
 
     #[test]

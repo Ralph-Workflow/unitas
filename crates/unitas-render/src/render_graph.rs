@@ -250,10 +250,12 @@ mod tests {
                 .collect::<Vec<_>>(),
             without_shadows.pass_order()
         );
-        assert!(without_shadows
-            .passes()
-            .iter()
-            .all(|pass| pass.target == RenderTargetKind::OffscreenColorDepth));
+        assert!(
+            without_shadows
+                .passes()
+                .iter()
+                .all(|pass| pass.target == RenderTargetKind::OffscreenColorDepth)
+        );
 
         let with_overlay_and_shadows = RenderGraph::offscreen(true, true);
         assert_eq!(
@@ -272,9 +274,11 @@ mod tests {
                 target: RenderTargetKind::ShadowDepth,
             }
         );
-        assert!(with_overlay_and_shadows.passes()[1..]
-            .iter()
-            .all(|pass| pass.target == RenderTargetKind::OffscreenColorDepth));
+        assert!(
+            with_overlay_and_shadows.passes()[1..]
+                .iter()
+                .all(|pass| pass.target == RenderTargetKind::OffscreenColorDepth)
+        );
         assert_eq!(
             with_overlay_and_shadows
                 .passes()
@@ -296,10 +300,12 @@ mod tests {
                 RenderPassKind::UiOverlay,
             ]
         );
-        assert!(without_shadows
-            .passes()
-            .iter()
-            .all(|pass| pass.target == RenderTargetKind::SurfaceColorDepth));
+        assert!(
+            without_shadows
+                .passes()
+                .iter()
+                .all(|pass| pass.target == RenderTargetKind::SurfaceColorDepth)
+        );
         assert_eq!(
             without_shadows
                 .passes()
@@ -325,9 +331,11 @@ mod tests {
                 target: RenderTargetKind::ShadowDepth,
             }
         );
-        assert!(with_shadows.passes()[1..]
-            .iter()
-            .all(|pass| pass.target == RenderTargetKind::SurfaceColorDepth));
+        assert!(
+            with_shadows.passes()[1..]
+                .iter()
+                .all(|pass| pass.target == RenderTargetKind::SurfaceColorDepth)
+        );
         assert_eq!(
             with_shadows
                 .passes()
@@ -349,10 +357,12 @@ mod tests {
                 RenderPassKind::CaptureIds,
             ]
         );
-        assert!(without_shadows
-            .passes()
-            .iter()
-            .all(|pass| pass.target == RenderTargetKind::CaptureColorIdDepth));
+        assert!(
+            without_shadows
+                .passes()
+                .iter()
+                .all(|pass| pass.target == RenderTargetKind::CaptureColorIdDepth)
+        );
         assert_eq!(
             without_shadows
                 .passes()
@@ -379,9 +389,11 @@ mod tests {
                 target: RenderTargetKind::ShadowDepth,
             }
         );
-        assert!(with_shadows.passes()[1..]
-            .iter()
-            .all(|pass| pass.target == RenderTargetKind::CaptureColorIdDepth));
+        assert!(
+            with_shadows.passes()[1..]
+                .iter()
+                .all(|pass| pass.target == RenderTargetKind::CaptureColorIdDepth)
+        );
         assert_eq!(
             with_shadows
                 .passes()

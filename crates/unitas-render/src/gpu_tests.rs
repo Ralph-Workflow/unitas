@@ -396,9 +396,9 @@ fn text_overlay_renders_letterforms_not_solid_blocks() -> Result<(), Box<dyn std
     assert!(ink.changed > 0, "the HUD phrase produced no changed pixels");
     let coverage = ink_coverage(&ink);
     assert!(
-            coverage < 0.7,
-            "the HUD phrase fills {coverage} of its bounds, which means solid blocks instead of letterforms"
-        );
+        coverage < 0.7,
+        "the HUD phrase fills {coverage} of its bounds, which means solid blocks instead of letterforms"
+    );
     let columns = &ink.columns[ink.min_x as usize..=ink.max_x as usize];
     assert!(
         columns.iter().any(|column| *column),
@@ -661,10 +661,12 @@ fn assert_offscreen_graph_order() {
             RenderPassKind::UiOverlay,
         ]
     );
-    assert!(offscreen_graph
-        .passes()
-        .iter()
-        .all(|pass| pass.target == RenderTargetKind::OffscreenColorDepth));
+    assert!(
+        offscreen_graph
+            .passes()
+            .iter()
+            .all(|pass| pass.target == RenderTargetKind::OffscreenColorDepth)
+    );
 }
 
 fn assert_surface_graph_order() {
@@ -673,10 +675,12 @@ fn assert_surface_graph_order() {
         surface_graph.pass_order(),
         vec![RenderPassKind::Opaque, RenderPassKind::Transparent]
     );
-    assert!(surface_graph
-        .passes()
-        .iter()
-        .all(|pass| pass.target == RenderTargetKind::SurfaceColorDepth));
+    assert!(
+        surface_graph
+            .passes()
+            .iter()
+            .all(|pass| pass.target == RenderTargetKind::SurfaceColorDepth)
+    );
 }
 
 fn assert_capture_graph_order() {
@@ -689,10 +693,12 @@ fn assert_capture_graph_order() {
             RenderPassKind::CaptureIds,
         ]
     );
-    assert!(capture_graph
-        .passes()
-        .iter()
-        .all(|pass| pass.target == RenderTargetKind::CaptureColorIdDepth));
+    assert!(
+        capture_graph
+            .passes()
+            .iter()
+            .all(|pass| pass.target == RenderTargetKind::CaptureColorIdDepth)
+    );
 }
 
 fn blended_center_pixel(renderer: &Renderer) -> Result<[u8; 3], Box<dyn std::error::Error>> {
@@ -744,8 +750,8 @@ fn blended_center_pixel(renderer: &Renderer) -> Result<[u8; 3], Box<dyn std::err
 }
 
 #[test]
-fn render_graph_executes_passes_in_order_and_produces_expected_frame(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn render_graph_executes_passes_in_order_and_produces_expected_frame()
+-> Result<(), Box<dyn std::error::Error>> {
     assert_offscreen_graph_order();
     assert_surface_graph_order();
     assert_capture_graph_order();
@@ -802,8 +808,8 @@ fn render_with_shadows(
 }
 
 #[test]
-fn directional_shadow_darkens_occluded_surface_and_tracks_map_size(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn directional_shadow_darkens_occluded_surface_and_tracks_map_size()
+-> Result<(), Box<dyn std::error::Error>> {
     let renderer = match renderer_or_skip() {
         Some(renderer) => renderer,
         None => return Ok(()),
@@ -1021,8 +1027,8 @@ fn assert_scene_light_accumulation(
 }
 
 #[test]
-fn point_spot_and_ambient_lights_accumulate_and_empty_matches_single_directional(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn point_spot_and_ambient_lights_accumulate_and_empty_matches_single_directional()
+-> Result<(), Box<dyn std::error::Error>> {
     let renderer = match renderer_or_skip() {
         Some(renderer) => renderer,
         None => return Ok(()),
@@ -1058,8 +1064,8 @@ fn point_spot_and_ambient_lights_accumulate_and_empty_matches_single_directional
 }
 
 #[test]
-fn same_texture_sprites_batch_into_one_draw_and_texture_change_breaks_the_run(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn same_texture_sprites_batch_into_one_draw_and_texture_change_breaks_the_run()
+-> Result<(), Box<dyn std::error::Error>> {
     use std::sync::Arc;
     let renderer = match renderer_or_skip() {
         Some(renderer) => renderer,
@@ -1303,8 +1309,8 @@ fn changed_sprite_reuploads_only_its_own_run() -> Result<(), Box<dyn std::error:
 }
 
 #[test]
-fn invalidating_the_resource_cache_uploads_retained_runs_again(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn invalidating_the_resource_cache_uploads_retained_runs_again()
+-> Result<(), Box<dyn std::error::Error>> {
     let renderer = match renderer_or_skip() {
         Some(renderer) => renderer,
         None => return Ok(()),
@@ -1457,9 +1463,11 @@ fn retained_slots_clear_removed_slots_and_rewrite_reused_slots() {
     assert!(slots.remove_slot(1));
     let start = retained::SLOT_FLOATS;
     let staged = slots.staging();
-    assert!(staged[start..start + retained::CONSTANT_FLOATS]
-        .iter()
-        .all(|value| *value == 0.0));
+    assert!(
+        staged[start..start + retained::CONSTANT_FLOATS]
+            .iter()
+            .all(|value| *value == 0.0)
+    );
     let ranges = slots.pending_ranges();
     assert_eq!(ranges.len(), 1);
     assert_eq!(ranges[0].first, 1);
@@ -1564,9 +1572,11 @@ fn retained_removal_and_slot_reuse_plan_only_the_new_constants() {
     assert_eq!(writes.len(), 1);
     assert_eq!(writes[0].range.first, 1);
     assert_eq!(writes[0].range.count, 1);
-    assert!(retained_slot_constants(&slots, 1)
-        .iter()
-        .all(|value| *value == 0.0));
+    assert!(
+        retained_slot_constants(&slots, 1)
+            .iter()
+            .all(|value| *value == 0.0)
+    );
     flush_pending(&mut slots);
     let reused = retained::object_constants(retained_model(42.0), [1.0, 1.0, 1.0], 1.0, 99);
     assert!(slots.set_constants(1, &reused));
@@ -1630,8 +1640,8 @@ fn retained_draw_items_keep_their_slot_and_object_id() {
 }
 
 #[test]
-fn renderer_retained_updates_report_queue_facing_upload_counts(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn renderer_retained_updates_report_queue_facing_upload_counts()
+-> Result<(), Box<dyn std::error::Error>> {
     let Some(renderer) = renderer_or_skip() else {
         return Ok(());
     };
@@ -1772,8 +1782,8 @@ fn changed_pixels(without: &Image, with: &Image) -> Vec<(u32, u32)> {
 }
 
 #[test]
-fn opaque_objects_sharing_a_key_render_as_one_instanced_batch(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn opaque_objects_sharing_a_key_render_as_one_instanced_batch()
+-> Result<(), Box<dyn std::error::Error>> {
     let Some(renderer) = renderer_or_skip() else {
         return Ok(());
     };
@@ -2027,8 +2037,8 @@ fn opaque_batches_split_on_lit_state_and_material_binding() -> Result<(), Box<dy
 }
 
 #[test]
-fn blended_and_shadow_casting_objects_keep_their_render_paths(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn blended_and_shadow_casting_objects_keep_their_render_paths()
+-> Result<(), Box<dyn std::error::Error>> {
     let Some(renderer) = renderer_or_skip() else {
         return Ok(());
     };
@@ -2145,8 +2155,8 @@ fn blended_and_shadow_casting_objects_keep_their_render_paths(
 }
 
 #[test]
-fn repeated_frames_upload_no_instance_data_and_one_change_uploads_one_object(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn repeated_frames_upload_no_instance_data_and_one_change_uploads_one_object()
+-> Result<(), Box<dyn std::error::Error>> {
     let Some(renderer) = renderer_or_skip() else {
         return Ok(());
     };
@@ -2297,7 +2307,7 @@ fn canvas_target(
 
 fn draw_canvas(
     renderer: &Renderer,
-    texture_view: &wgpu::TextureView,
+    target_view: &wgpu::TextureView,
     size: (u32, u32),
     canvas: &[CanvasUiItem],
 ) -> Result<(), RenderError> {
@@ -2308,7 +2318,7 @@ fn draw_canvas(
         background: BACKGROUND,
     };
     renderer.render_frame_to_view(
-        texture_view,
+        target_view,
         wgpu::TextureFormat::Rgba8Unorm,
         &SurfaceFrame {
             instances: &[],

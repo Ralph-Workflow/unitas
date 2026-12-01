@@ -1,10 +1,10 @@
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use unitas_render::camera::{look_at, Camera};
+use unitas_render::camera::{Camera, look_at};
 use unitas_render::gpu::{GpuMaterialInstance, Renderer};
 use unitas_render::math::{Mat4, Vec3};
-use unitas_render::mesh::{cube, Mesh};
+use unitas_render::mesh::{Mesh, cube};
 use unitas_render::model::{
-    effective_alpha, BlendMode, DirectionalLight, Material, MaterialInstance, MeshInstance,
+    BlendMode, DirectionalLight, Material, MaterialInstance, MeshInstance, effective_alpha,
 };
 use unitas_render::render_graph::{RenderGraph, RenderPassKind};
 
@@ -66,8 +66,8 @@ fn quad(extent: f32) -> Mesh {
 }
 
 #[test]
-fn opaque_cube_renders_shaded_center_and_background_deterministically(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn opaque_cube_renders_shaded_center_and_background_deterministically()
+-> Result<(), Box<dyn std::error::Error>> {
     let renderer = shared_renderer()?;
     let mesh = cube(1.0);
     let instances = [MeshInstance {
@@ -244,8 +244,8 @@ fn translucent_and_opaque_instances<'a>(
 }
 
 #[test]
-fn nearer_opaque_occludes_farther_translucent_and_alpha_boundaries_hold(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn nearer_opaque_occludes_farther_translucent_and_alpha_boundaries_hold()
+-> Result<(), Box<dyn std::error::Error>> {
     let renderer = shared_renderer()?;
     let mesh = quad(2.0);
     let opaque = Material::plain();

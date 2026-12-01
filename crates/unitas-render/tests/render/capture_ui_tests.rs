@@ -1,7 +1,9 @@
 use std::sync::mpsc;
 
 use crate::render_tests::shared_renderer;
-use unitas_render::camera::{look_at, Camera};
+use unitas_render::CanvasUiItem;
+use unitas_render::Rgba8;
+use unitas_render::camera::{Camera, look_at};
 use unitas_render::capture::CaptureFrame;
 use unitas_render::glyphs::HorizontalAlign;
 use unitas_render::gpu::{
@@ -9,10 +11,8 @@ use unitas_render::gpu::{
     TextOverlayItem,
 };
 use unitas_render::math::{Mat4, Vec3};
-use unitas_render::mesh::{cube, Mesh};
+use unitas_render::mesh::{Mesh, cube};
 use unitas_render::model::DirectionalLight;
-use unitas_render::CanvasUiItem;
-use unitas_render::Rgba8;
 
 const SIZE: (u32, u32) = (96, 96);
 const BACKGROUND: [f32; 3] = [0.02, 0.02, 0.03];
@@ -229,8 +229,8 @@ fn capture_instances<'a>(
 }
 
 #[test]
-fn capture_draws_ui_rect_pixels_at_bounds_and_clips_on_gpu(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn capture_draws_ui_rect_pixels_at_bounds_and_clips_on_gpu()
+-> Result<(), Box<dyn std::error::Error>> {
     let renderer = match shared_renderer() {
         Ok(renderer) => renderer,
         Err(message) => {
@@ -293,8 +293,8 @@ fn capture_draws_ui_rect_pixels_at_bounds_and_clips_on_gpu(
 }
 
 #[test]
-fn capture_draws_text_pixels_and_reports_object_to_id_map_agreement(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn capture_draws_text_pixels_and_reports_object_to_id_map_agreement()
+-> Result<(), Box<dyn std::error::Error>> {
     let Ok(renderer) = shared_renderer() else {
         return Ok(());
     };
@@ -359,8 +359,8 @@ fn capture_draws_text_pixels_and_reports_object_to_id_map_agreement(
 }
 
 #[test]
-fn capture_ids_and_scene_objects_agree_across_id_map_and_object_table(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn capture_ids_and_scene_objects_agree_across_id_map_and_object_table()
+-> Result<(), Box<dyn std::error::Error>> {
     let Ok(renderer) = shared_renderer() else {
         return Ok(());
     };
@@ -435,8 +435,8 @@ mod interleaved_canvas_order {
     }
 
     #[test]
-    fn capture_keeps_the_canvas_draw_order_of_interleaved_items(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    fn capture_keeps_the_canvas_draw_order_of_interleaved_items()
+    -> Result<(), Box<dyn std::error::Error>> {
         let Ok(renderer) = shared_renderer() else {
             return Ok(());
         };
@@ -485,7 +485,7 @@ mod per_item_font_family {
     use super::*;
     use std::ops::Range;
     use unitas_render::glyphs::{
-        layout_text_in_box, with_item_font_family, FontLibrary, TextLayoutBox, TextStyle,
+        FontLibrary, TextLayoutBox, TextStyle, layout_text_in_box, with_item_font_family,
     };
 
     const SANS_FAMILY: &str = "Noto Sans";
@@ -614,8 +614,8 @@ mod per_item_font_family {
     }
 
     #[test]
-    fn surface_and_capture_agree_on_mixed_font_family_bounds_and_order(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    fn surface_and_capture_agree_on_mixed_font_family_bounds_and_order()
+    -> Result<(), Box<dyn std::error::Error>> {
         let Ok(renderer) = shared_renderer() else {
             return Ok(());
         };
@@ -671,8 +671,8 @@ mod per_item_font_family {
     }
 
     #[test]
-    fn changing_one_items_font_family_leaves_the_other_item_unchanged(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    fn changing_one_items_font_family_leaves_the_other_item_unchanged()
+    -> Result<(), Box<dyn std::error::Error>> {
         let Ok(renderer) = shared_renderer() else {
             return Ok(());
         };
@@ -782,8 +782,8 @@ mod rich_text_capture_surface_parity {
     }
 
     #[test]
-    fn capture_and_surface_agree_on_bold_color_rich_text_ink_extents(
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    fn capture_and_surface_agree_on_bold_color_rich_text_ink_extents()
+    -> Result<(), Box<dyn std::error::Error>> {
         let renderer = shared_renderer().map_err(|error| {
             format!("GPU/capture required for capture parity; shared_renderer failed: {error}")
         })?;

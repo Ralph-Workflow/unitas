@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use super::gpu_shader::{MESH_INSTANCE_LAYOUT, POST_SHADER_SOURCE, SHADER_SOURCE, VERTEX_LAYOUT};
 use super::post::POST_PARAMS_SIZE;
 use super::solid_texture;
-use super::{lock, Pipelines, DEPTH_FORMAT, GLOBAL_FLOATS, INSTANCE_FLOATS};
+use super::{DEPTH_FORMAT, GLOBAL_FLOATS, INSTANCE_FLOATS, Pipelines, lock};
 use crate::light_2d::LIGHTS_2D_BYTES;
 
 /// The anisotropy cap of the samplers that filter mipmapped color textures.

@@ -62,7 +62,7 @@ concrete rules each one carries. Surfaces are added, amended, and
 retired as the project evolves; an out-of-date surface list is a policy
 violation, reviewed under "Maintenance triggers" below.
 
-RALPH-FACT: active_threat_surfaces: subprocess and shell execution, filesystem access, deserialization and parsing of Unity scene and prefab files, and the AI/agent execution surface; the web and cryptography surfaces stay closed — the Rust crates reach no network; the memory-unsafe surface opens only through the three unsafe zones registered in tools/unsafe-zones.toml under clean-code-policy.md "Unsafe code zones" — crates/unitas-editor-abi, crates/unitas-runtime and crates/unitas-dotnet — and the zone gate reports every unsafe construct outside those zones
+RALPH-FACT: active_threat_surfaces: subprocess and shell execution, filesystem access, deserialization and parsing of Unity scene and prefab files, and the AI/agent execution surface; the web and cryptography surfaces stay closed — the Rust crates reach no network; the memory-unsafe surface opens only through the four unsafe zones registered in tools/unsafe-zones.toml under clean-code-policy.md "Unsafe code zones" — crates/unitas-editor-abi, crates/unitas-runtime, crates/unitas-dotnet and crates/unitas-render — and the zone gate reports every unsafe construct outside those zones
 
 Each surface in the catalog below is evaluated against the project's
 actual stack and code whenever the stack changes: surfaces that apply

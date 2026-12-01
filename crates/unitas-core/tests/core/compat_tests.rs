@@ -1772,7 +1772,7 @@ fn cmp_002_ui_001_records_the_runtime_rect_transform_slice() {
         assert!(
             part.evidence.iter().any(|evidence| {
                 evidence.contains(
-                    "crates/unitas-runtime/src/canvas.rs::rect_transform_set_and_corners_round_trip_the_unity_anchor_math",
+                    "crates/unitas-runtime/src/canvas_tests.rs::rect_transform_set_and_corners_round_trip_the_unity_anchor_math",
                 )
             }),
             "CMP-002: the demonstrated RectTransform runtime slice must cite the native test that proves the anchor, pivot, and size maths round-trips"

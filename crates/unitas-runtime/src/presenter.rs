@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+#[cfg(feature = "device")]
+use std::time::Instant;
 
 macro_rules! ffi_export {
     (pub extern "C" fn $name:ident($($arg:ident : $arg_ty:ty),* $(,)?) $(-> $ret:ty)? $body:block) => {
@@ -903,6 +905,8 @@ pub struct GpuFramePresenter<'a> {
     last_captured_frame: Option<Image>,
     last_mixed_samples: Vec<f32>,
     total_audio_frames_pushed: u64,
+    #[cfg(feature = "device")]
+    audio_wall_origin: Option<Instant>,
     frames_presented: u64,
     surface_render: Option<SurfaceRender>,
     scene_generation: Option<u64>,
@@ -940,6 +944,8 @@ impl<'a> GpuFramePresenter<'a> {
             last_captured_frame: None,
             last_mixed_samples: Vec::new(),
             total_audio_frames_pushed: 0,
+            #[cfg(feature = "device")]
+            audio_wall_origin: None,
             frames_presented: 0,
             surface_render: None,
             scene_generation: None,
@@ -1521,7 +1527,25 @@ impl<'a> GpuFramePresenter<'a> {
             .as_ref()
             .map(|output| output.sample_rate())
             .unwrap_or(DEFAULT_AUDIO_SAMPLE_RATE);
-        let frames = ((dt * f64::from(sample_rate)).round() as usize).clamp(1, 4096);
+        let rate = f64::from(sample_rate);
+        if self.audio_paused {
+            // Freeze the wall-clock debt while the mix is paused so a focus
+            // pause does not accumulate starvation the producer never owed.
+            let kept = self.total_audio_frames_pushed as f64 / rate;
+            self.audio_wall_origin = Instant::now()
+                .checked_sub(Duration::from_secs_f64(kept))
+                .or_else(|| Some(Instant::now()));
+            return;
+        }
+        let origin = *self.audio_wall_origin.get_or_insert_with(Instant::now);
+        let wall_target = (origin.elapsed().as_secs_f64() * rate).ceil() as u64;
+        let owed = wall_target.saturating_sub(self.total_audio_frames_pushed);
+        let dt_frames = ((dt * rate).round() as usize).clamp(1, 4096);
+        // Pace the device from the wall clock: fixed frame deltas underproduce
+        // whenever the window runs slower than the authored tick rate, and the
+        // device keeps consuming in realtime. Mix the larger of the frame's own
+        // dt and the wall-clock debt (capped per call).
+        let frames = owed.max(dt_frames as u64).min(4096) as usize;
         let sample_count = frames * unitas_audio::OUTPUT_CHANNELS;
         if let Some(hook) = self.audio_mix_hook.take() {
             self.last_mixed_samples.resize(sample_count, 0.0);
@@ -1541,9 +1565,7 @@ impl<'a> GpuFramePresenter<'a> {
                 runtime,
             );
         }
-        if !self.audio_paused
-            && let Some(output) = &self.audio_output
-        {
+        if let Some(output) = &self.audio_output {
             let report = output.push_mixed(&self.last_mixed_samples);
             self.total_audio_frames_pushed += report.accepted_frames;
         }

@@ -3,10 +3,10 @@ use std::collections::HashMap;
 use crate::render_graph::PostPassKind;
 
 use super::gpu_pipelines::{
-    create_post_layout, create_post_pipelines, create_post_sampler, create_post_shader,
-    PostPipelines,
+    PostPipelines, create_post_layout, create_post_pipelines, create_post_sampler,
+    create_post_shader,
 };
-use super::{lock, Pipelines, RenderError, Renderer, SurfaceFrame};
+use super::{Pipelines, RenderError, Renderer, SurfaceFrame, lock};
 
 pub const POST_SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub const POST_PARAMS_SIZE: u64 = 32;
@@ -168,10 +168,10 @@ impl PostState {
         if size.0 == 0 || size.1 == 0 {
             return Err(RenderError::InvalidSize(size.0, size.1));
         }
-        if let Some(targets) = &self.targets {
-            if targets.size == size {
-                return Ok(targets.clone());
-            }
+        if let Some(targets) = &self.targets
+            && targets.size == size
+        {
+            return Ok(targets.clone());
         }
         let bloom_size = (
             (size.0 / BLOOM_DIVISOR).max(1),

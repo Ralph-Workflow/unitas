@@ -444,6 +444,8 @@ def run_benchmark(criteria: list[Criterion], env: dict[str, str]) -> dict[str, o
         str(BENCHMARK_REPORT),
     ]
     emit("step benchmark: " + " ".join(command))
+    if BENCHMARK_REPORT.is_file():
+        BENCHMARK_REPORT.unlink()
     benchmark_rc, benchmark_output = run_command(
         command,
         WORKSPACE_ROOT,

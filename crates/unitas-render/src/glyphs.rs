@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use cosmic_text::fontdb;
 pub use cosmic_text::SwashCache;
+use cosmic_text::fontdb;
 use cosmic_text::{Attrs, Buffer, CacheKey, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
 
 use crate::image::Rgba8;

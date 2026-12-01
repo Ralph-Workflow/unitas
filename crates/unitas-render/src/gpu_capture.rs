@@ -1,8 +1,8 @@
 use super::{
-    align_up, background_color, capture_draw_items, lock, opaque_order, resolve_ui_clip_rect,
-    text_item_quads, transparent_order, ui_rect_bounds, CanvasRect, CanvasUiItem, DrawItem,
+    COPY_ROW_ALIGNMENT, CanvasRect, CanvasUiItem, DrawItem, ID_FORMAT, OFFSCREEN_FORMAT,
     PreparedDraw, PreparedSprite, RenderError, RenderScene, Renderer, TextOverlayItem, TextState,
-    COPY_ROW_ALIGNMENT, ID_FORMAT, OFFSCREEN_FORMAT,
+    align_up, background_color, capture_draw_items, lock, opaque_order, resolve_ui_clip_rect,
+    text_item_quads, transparent_order, ui_rect_bounds,
 };
 use crate::camera::Camera;
 use crate::capture::{CaptureFrame, CaptureInstance, CaptureObject, ScreenBounds};
@@ -512,10 +512,10 @@ impl Renderer {
             (text.atlas.region_count(), text.atlas.image.clone())
         };
         let cached = lock(&self.capture_ui_state).atlas.clone();
-        if let Some((count, resources)) = cached {
-            if count == region_count {
-                return resources;
-            }
+        if let Some((count, resources)) = cached
+            && count == region_count
+        {
+            return resources;
         }
         let resources = self.ui_id_resources(&image);
         lock(&self.capture_ui_state).atlas = Some((region_count, resources.clone()));

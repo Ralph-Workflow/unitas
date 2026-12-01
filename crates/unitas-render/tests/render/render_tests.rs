@@ -1,13 +1,13 @@
 use std::ops::{Add, Sub};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use unitas_render::camera::{look_at, Camera};
+use unitas_render::camera::{Camera, look_at};
 use unitas_render::gpu::{GpuMaterialInstance, RenderScene, Renderer};
 use unitas_render::image::Image;
 use unitas_render::math::{Mat4, Vec3, Vec4};
-use unitas_render::mesh::{cube, uv_sphere, Mesh, MeshAttributes};
+use unitas_render::mesh::{Mesh, MeshAttributes, cube, uv_sphere};
 use unitas_render::model::{DirectionalLight, Material, MeshInstance};
-use unitas_render::sprite::{sort_sprites, Sprite, SpriteDraw};
+use unitas_render::sprite::{Sprite, SpriteDraw, sort_sprites};
 
 pub(crate) fn shared_renderer() -> Result<MutexGuard<'static, Renderer>, String> {
     static RENDERER: OnceLock<Result<Mutex<Renderer>, String>> = OnceLock::new();
@@ -226,8 +226,8 @@ fn uv_sphere_mesh_has_exact_vertex_and_index_counts_and_unit_normals() {
 }
 
 #[test]
-fn render_offscreen_centered_cube_fills_center_pixel_and_is_deterministic(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn render_offscreen_centered_cube_fills_center_pixel_and_is_deterministic()
+-> Result<(), Box<dyn std::error::Error>> {
     let renderer = shared_renderer()?;
     let mesh = cube(1.0);
     let cam = Camera::perspective(60.0, 1.0, 0.1, 100.0);
@@ -605,8 +605,8 @@ fn assert_material_instance_pixels(image: &Image) -> Result<(), Box<dyn std::err
 }
 
 #[test]
-fn material_instances_upload_one_mesh_and_one_bind_group_per_material(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn material_instances_upload_one_mesh_and_one_bind_group_per_material()
+-> Result<(), Box<dyn std::error::Error>> {
     let renderer = shared_renderer()?;
     let (mesh, attributes) = uv_quad(0.5);
     let mut albedo = Image::new(2, 2);
@@ -694,8 +694,8 @@ fn overlapping_sprites() -> Vec<Sprite> {
 }
 
 #[test]
-fn overlapping_sprites_render_sorted_and_textured_offscreen(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn overlapping_sprites_render_sorted_and_textured_offscreen()
+-> Result<(), Box<dyn std::error::Error>> {
     let renderer = shared_renderer()?;
     let camera = Camera::orthographic(2.0, 1.0, 0.1, 100.0);
     let view = look_at(

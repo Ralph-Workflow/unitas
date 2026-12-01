@@ -2263,7 +2263,7 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 behavior: "RectTransform anchors, pivot, sizeDelta, and anchoredPosition are settable at runtime, and the resolved world corners are readable from the same native rect model that composites the UI quads",
                 location: "crates/unitas-runtime/src/canvas.rs",
                 evidence: &[
-                    "crates/unitas-runtime/src/canvas.rs::rect_transform_set_and_corners_round_trip_the_unity_anchor_math",
+                    "crates/unitas-runtime/src/canvas_tests.rs::rect_transform_set_and_corners_round_trip_the_unity_anchor_math",
                 ],
                 missing: None,
             },

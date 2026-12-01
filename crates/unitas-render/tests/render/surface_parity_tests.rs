@@ -1,16 +1,16 @@
 use std::sync::mpsc;
 
-use unitas_render::camera::{look_at, Camera};
-use unitas_render::glyphs::{HorizontalAlign, VerticalAlign};
-use unitas_render::gpu::{
-    CanvasRect, GpuMaterialInstance, RenderScene, Renderer, SurfaceFrame, TextOverlayItem,
-    GPU_CPU_MEAN_ERROR_TOLERANCE,
-};
-use unitas_render::math::{Mat4, Vec3};
-use unitas_render::mesh::{cube, Mesh};
-use unitas_render::model::{DirectionalLight, DEFAULT_MATERIAL};
 use unitas_render::CanvasUiItem;
 use unitas_render::Rgba8;
+use unitas_render::camera::{Camera, look_at};
+use unitas_render::glyphs::{HorizontalAlign, VerticalAlign};
+use unitas_render::gpu::{
+    CanvasRect, GPU_CPU_MEAN_ERROR_TOLERANCE, GpuMaterialInstance, RenderScene, Renderer,
+    SurfaceFrame, TextOverlayItem,
+};
+use unitas_render::math::{Mat4, Vec3};
+use unitas_render::mesh::{Mesh, cube};
+use unitas_render::model::{DEFAULT_MATERIAL, DirectionalLight};
 
 fn canvas_items(rects: &[CanvasRect], texts: &[TextOverlayItem]) -> Vec<CanvasUiItem> {
     rects
@@ -539,8 +539,8 @@ fn surface_ui_canvas_text_pixels_match_semantic_expectations() {
 mod rich_text_surface {
     use super::*;
     use unitas_render::glyphs::{
-        layout_rich_text_in_box, layout_text_in_box, parse_rich_spans, FontLibrary, Rect,
-        TextLayoutBox, TextStyle,
+        FontLibrary, Rect, TextLayoutBox, TextStyle, layout_rich_text_in_box, layout_text_in_box,
+        parse_rich_spans,
     };
 
     const MARKUP: &str = "ab <b>cd</b> <color=#00FF00>ef</color>";

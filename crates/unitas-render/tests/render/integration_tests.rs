@@ -2,11 +2,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use unitas_asset::meta;
 use unitas_asset::{
-    parse_material, parse_material_with_guids, GuidIndex, Material, MaterialError, MetaError,
+    GuidIndex, Material, MaterialError, MetaError, parse_material, parse_material_with_guids,
 };
 use unitas_render::gpu::Renderer;
 use unitas_render::{
-    cube, look_at, Camera, DirectionalLight, Image, Mat4, MeshInstance, RenderScene, Vec3,
+    Camera, DirectionalLight, Image, Mat4, MeshInstance, RenderScene, Vec3, cube, look_at,
 };
 
 use super::render_tests::shared_renderer;

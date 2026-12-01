@@ -10,10 +10,10 @@ use crate::render_graph::{RenderGraph, RenderPassKind};
 
 use super::gpu_pipelines::create_pipelines;
 use super::{
-    background_color, lock, material_draw_items, opaque_order, plain_draw_items, text_item_quads,
-    transparent_order, CanvasRect, CanvasUiItem, DrawItem, GpuInstance, GpuMaterialInstance,
-    ImageTarget, Pipelines, PreparedDraw, PreparedSprite, RenderError, RenderScene, Renderer,
-    SurfaceState, TextOverlayItem, TextState, TextTarget,
+    CanvasRect, CanvasUiItem, DrawItem, GpuInstance, GpuMaterialInstance, ImageTarget, Pipelines,
+    PreparedDraw, PreparedSprite, RenderError, RenderScene, Renderer, SurfaceState,
+    TextOverlayItem, TextState, TextTarget, background_color, lock, material_draw_items,
+    opaque_order, plain_draw_items, text_item_quads, transparent_order,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -102,7 +102,7 @@ impl Renderer {
             None => {
                 return Err(RenderError::SurfaceUnavailable(
                     "no supported surface configuration".to_string(),
-                ))
+                ));
             }
         };
         self.set_v_sync_count(v_sync_count);
@@ -561,11 +561,11 @@ impl Renderer {
                 item.clip_rect
                     .map(|c| [c[0] * scale, c[1] * scale, c[2] * scale, c[3] * scale]),
             );
-            if let Some((last_clip, last_quads)) = batches.last_mut() {
-                if *last_clip == clip {
-                    last_quads.extend(item_quads);
-                    continue;
-                }
+            if let Some((last_clip, last_quads)) = batches.last_mut()
+                && *last_clip == clip
+            {
+                last_quads.extend(item_quads);
+                continue;
             }
             batches.push((clip, item_quads));
         }
