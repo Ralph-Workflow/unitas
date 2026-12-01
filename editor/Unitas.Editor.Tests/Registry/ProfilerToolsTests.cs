@@ -16,10 +16,35 @@ namespace Unitas.Editor.Tests
     {
         public static void Run()
         {
+            EditorProfileReadRefusesBeforeACaptureStarts();
             WorkerProfileRoundTripReturnsCapturedFrames();
             EditorInstanceProfileRoundTripNamesItsCaptureContext();
             PlaySessionStateCarriesTheFrameWallTime();
             ProfileToolsRefuseASessionWithoutTheScope();
+        }
+
+        /// A read before the editor instance started a capture answers an
+        /// honest error, the way the worker family refuses a read before its
+        /// capture starts, instead of an empty frame list.
+        private static void EditorProfileReadRefusesBeforeACaptureStarts()
+        {
+            using McpHost host = new McpHost(new FixedClock(1_700_000_000_000L));
+            using PlaySessionManager manager = new PlaySessionManager();
+            BuiltinDefaults.RegisterAll(host, manager);
+            string session = host.CreateSession(new SessionIdentity("agent-1", "stdio", "stdio-local"));
+            host.GrantScope(session, Scope.ExecuteProjectCode, GrantAuthority.Person);
+
+            bool refused = false;
+            try
+            {
+                host.CallTool(session, "profile.read", new JsonObject());
+            }
+            catch (McpError.InvalidRequest invalid)
+            {
+                refused = invalid.Message.Contains("profile.start", StringComparison.Ordinal);
+            }
+
+            Check.That("profiler: profile.read refuses a read before a capture starts", refused);
         }
 
         /// The worker round trip runs on a real play worker, so it proves the
@@ -85,6 +110,20 @@ namespace Unitas.Editor.Tests
                 "profiler: the captured frame carries its phases",
                 (firstFrame["children"] as JsonArray)?.Count > 0);
 
+            Check.That(
+                "profiler: play.profile.read discloses the retention of its capture",
+                readContent["truncated"] is JsonValue);
+            Check.Equal(
+                "profiler: play.profile.read says the capture is complete",
+                false,
+                readContent["truncated"]!.GetValue<bool>());
+            Check.That(
+                "profiler: play.profile.read answers the retained marker count",
+                readContent["retainedNodes"]!.GetValue<long>() > 0);
+            Check.That(
+                "profiler: play.profile.read answers the measured time the capture dropped",
+                readContent["droppedMs"]!.GetValue<double>() == 0.0);
+
             host.CallTool(
                 session,
                 "play.exit",
@@ -134,7 +173,7 @@ namespace Unitas.Editor.Tests
                 readContent["frames"] is JsonArray);
             Check.That(
                 "profiler: profile.read answers the captured time",
-                readContent["framesMs"] is JsonValue);
+                readContent["capturedMs"] is JsonValue);
 
             JsonArray frames = (JsonArray)readContent["frames"]!;
             Check.That(
@@ -148,6 +187,20 @@ namespace Unitas.Editor.Tests
             Check.That(
                 "profiler: the captured frame carries its phases",
                 (firstFrame["children"] as JsonArray)?.Count > 0);
+
+            Check.That(
+                "profiler: profile.read discloses the retention of its capture",
+                readContent["truncated"] is JsonValue);
+            Check.Equal(
+                "profiler: profile.read says the capture is complete",
+                false,
+                readContent["truncated"]!.GetValue<bool>());
+            Check.That(
+                "profiler: profile.read answers the retained marker count",
+                readContent["retainedNodes"]!.GetValue<long>() > 0);
+            Check.That(
+                "profiler: profile.read answers the measured time the capture dropped",
+                readContent["droppedMs"]!.GetValue<double>() == 0.0);
 
             runtime.Shutdown();
         }

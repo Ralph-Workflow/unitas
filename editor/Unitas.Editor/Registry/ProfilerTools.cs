@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text.Json.Nodes;
 using Unitas.Bridge;
 using UnityEngine.Profiling;
@@ -18,6 +19,12 @@ namespace Unitas.Editor.Mcp
         public const string PlayProfileOrigin = "unitas://play/profile";
         public const string EditorProfileOrigin = "unitas://profile";
         public const string EditorCaptureContext = "editor-instance";
+
+        /// Whether the editor instance started a capture. The capture lives in
+        /// the live runtime image, so a read before the first start has
+        /// nothing to answer and says so instead of reporting an empty
+        /// capture.
+        private static bool _editorCaptureStarted;
 
         public static void Register(McpHost host, PlaySessionManager sessionManager)
         {
@@ -104,6 +111,11 @@ namespace Unitas.Editor.Mcp
             JsonObject response = session.ReadProfile();
             JsonObject payload = PlayPayload(session);
             payload["frames"] = response["frames"]?.DeepClone();
+            // The worker answers the retention metadata of its capture; the
+            // editor answer names the same fields the same way.
+            CopyCaptureField(payload, response, "truncated", "truncated");
+            CopyCaptureField(payload, response, "retained_nodes", "retainedNodes");
+            CopyCaptureField(payload, response, "dropped_ms", "droppedMs");
             return ToolOutput.Untrusted(PlayProfileOrigin, payload)
                 .WithAffectedIdentities(session.PlaySessionId);
         }
@@ -111,11 +123,12 @@ namespace Unitas.Editor.Mcp
         private static ToolOutput HandleEditorProfileStart(JsonNode arguments)
         {
             StartEditorCapture();
+            _editorCaptureStarted = true;
             JsonObject payload = new JsonObject
             {
                 ["captureContext"] = EditorCaptureContext,
                 ["state"] = "recording",
-                ["framesMs"] = 0.0,
+                ["capturedMs"] = 0.0,
             };
             return ToolOutput.Untrusted(EditorProfileOrigin, payload);
         }
@@ -127,13 +140,14 @@ namespace Unitas.Editor.Mcp
             {
                 ["captureContext"] = EditorCaptureContext,
                 ["state"] = "stopped",
-                ["framesMs"] = 0.0,
+                ["capturedMs"] = 0.0,
             };
             return ToolOutput.Untrusted(EditorProfileOrigin, payload);
         }
 
         private static ToolOutput HandleEditorProfileRead(JsonNode arguments)
         {
+            RequireEditorCapture();
             ProfilerCapture capture = ReadEditorCapture();
             JsonArray frames = new JsonArray();
             double capturedMs = 0.0;
@@ -147,9 +161,23 @@ namespace Unitas.Editor.Mcp
             {
                 ["captureContext"] = EditorCaptureContext,
                 ["frames"] = frames,
-                ["framesMs"] = capturedMs,
+                ["capturedMs"] = capturedMs,
+                ["truncated"] = capture.Truncated,
+                ["retainedNodes"] = (long)capture.RetainedNodes,
+                ["droppedMs"] = capture.DroppedNanoseconds / 1_000_000.0,
             };
             return ToolOutput.Untrusted(EditorProfileOrigin, payload);
+        }
+
+        /// Refuses a read that no capture answers, the way the worker family
+        /// refuses a read before its capture starts.
+        private static void RequireEditorCapture()
+        {
+            if (!_editorCaptureStarted)
+            {
+                throw new McpError.InvalidRequest(
+                    "no capture was started; call profile.start first");
+            }
         }
 
         /// The payload every play-session answer carries. It names the capture
@@ -163,6 +191,21 @@ namespace Unitas.Editor.Mcp
                 ["state"] = session.State,
                 ["framesMs"] = session.FramesMs,
             };
+        }
+
+        /// Copies a capture field of a worker answer into an editor answer,
+        /// under the name the editor family uses.
+        private static void CopyCaptureField(
+            JsonObject payload,
+            JsonObject response,
+            string workerName,
+            string editorName)
+        {
+            JsonNode? value = response[workerName];
+            if (value != null)
+            {
+                payload[editorName] = value.DeepClone();
+            }
         }
 
         private static JsonObject FrameJson(ProfilerMarkerNode node)
@@ -229,6 +272,11 @@ namespace Unitas.Editor.Mcp
             {
                 throw new McpError.InvalidRequest(
                     "the editor instance runtime library is not loaded: " + error.Message);
+            }
+            catch (InvalidDataException error)
+            {
+                throw new McpError.InvalidRequest(
+                    "the editor instance capture could not be read: " + error.Message);
             }
         }
 

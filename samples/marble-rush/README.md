@@ -503,15 +503,15 @@ project's own managed C# in
 process through the CoreCLR host and reports `script_host=coreclr` and
 `frames_stepped=120`. That path is green.
 
-**Current lane state (honest).** The lane runs 90 run steps: the 63
+**Current lane state (honest).** The lane runs 91 run steps: the 64
 scripted scenario runs and the 23 headless editor runs the three samples'
 `Scenarios/sample-proof.json` manifests declare (marble-rush alone
-contributes 48 scripted runs and 16 headless editor runs, including
+contributes 49 scripted runs and 16 headless editor runs, including
 `frame_independence`, `pointer_ui`,
 `restart_recovery`, `combo_timing_sweep`, `pause_resume`, `settings_rows`,
 `camera_shake`, the arena scenario `arenas_2_3`,
-the frame-time scenario `agent_authoring_perf` (headless editor front end
-only),
+the two frame-time scenarios `agent_authoring_perf` (headless editor front
+end only) and `agent_authoring_perf_scripted` (scripted front end only),
 the seven `s8_*` visual checkpoints,
 the audio scenarios `music_loop` and `spatial_audio_physics_lab`,
 the platformer render checkpoint `rootway_render`,
@@ -569,9 +569,40 @@ The steps this note owns are recorded here rather than left implicit:
   `frame_ms` (338 ms to 16.6 s over the same runs) is the step's wall time
   rather than a frame, so it is reported but not compared against the frame
   ceiling. The document's `absent_logs` list the
-  error signatures the workload must not produce; the lane checks that list
-  in its scripted step, which does not run this document, so in the editor
-  front end the run is judged by its exit status and its checkpoints.
+  error signatures the workload must not produce, and the lane enforces that
+  list on every step that runs a scenario: the headless editor step captures
+  the editor host's own report into
+  `target/samples-lane/editor-scenario-<project>:<entry>.log` and fails the
+  step when one of those lines is in it, so this document's list is judged in
+  the editor front end as well, not only on the scripted path.
+- `agent_authoring_perf_scripted`: the lane runs this scenario in the
+  scripted front end (manifest entry `agent_authoring_perf_scripted`), which
+  is the player host's own route, because the authoring half of
+  `agent_authoring_perf` needs the editor's `editor_tool` steps and the
+  scripted player host does not understand them. The workload is a real
+  traversal of the sample's pickup fixtures in the shared `load_scene` /
+  `tick` / `inject_key` vocabulary: the scenario loads
+  `Assets/Scenes/MarbleRush.unity`, drives the marble north, west and south
+  through the fixture field and collects five pickups, and those collections
+  edit the sample's score and multiplier state, which the log checkpoints
+  assert (`Pickup collected score 1`, `Pickup collected score 2` and
+  `Pickup collected score 5`,
+  `Combo multiplier x2` and `Combo multiplier x5`, `Score +2 total 3` and
+  `Score +5 total 15`); the `workload-frame-count` checkpoint pins the
+  distance at 190 frames. The `perf_assert` checkpoint fails the run when a
+  measured frame exceeds its ceiling, and the document's `absent_logs` are
+  enforced by the same lane check the headless editor step now runs. The
+  ceiling is pinned from thirteen runs of this workload through the lane's own
+  runner against the staged marble-rush bundle on this host, not guessed: the
+  slowest single frame measured 1009.53 ms (a host stall on the first tick
+  after the scene load; that run's scene load took 1447 ms against the usual
+  225 ms), so `max_frame_ms` is 2019.06 - twice that measurement - and the
+  sustained average over the last 20 measured frames must stay under 10.3 ms,
+  twice the worst 20-frame average observed (5.15 ms); the other runs
+  measured single frames of 25.55 ms to 46.20 ms and 20-frame averages of
+  3.84 ms to 4.73 ms. As in the headless editor entry, the per-frame ceiling
+  is the guard that keeps a loaded machine from reddening the lane and the
+  sustained average is the guard that catches a real per-frame slowdown.
 - `frame_independence`: every frame rate sweeps green
   (`sweep rate 30/60/144/240: pass`) and the sweep verdict passes
   (`sweep: pass`), so the gameplay message order is frame-rate independent.

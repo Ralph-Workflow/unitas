@@ -1,0 +1,170 @@
+{
+  "name": "agent_authoring_perf_scripted",
+  "absent_logs": [
+    "triggered twice",
+    "collect chime missing source",
+    "Pickup destroyed null False"
+  ],
+  "steps": [
+    {
+      "load_scene": {
+        "path": "Assets/Scenes/MarbleRush.unity"
+      }
+    },
+    {
+      "inject_key": {
+        "key": "W",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 26,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_key": {
+        "key": "W",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 25,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_key": {
+        "key": "A",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 12,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "tick": {
+        "frames": 14,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_key": {
+        "key": "A",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 25,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_key": {
+        "key": "S",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 24,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "tick": {
+        "frames": 24,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "tick": {
+        "frames": 14,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_key": {
+        "key": "S",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 25,
+        "delta_seconds": 0.016666666666666666
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "pickup-1-collected",
+      "after_step": 3,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Pickup collected score 1"
+    },
+    {
+      "id": "pickup-2-collected",
+      "after_step": 8,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Pickup collected score 2"
+    },
+    {
+      "id": "combo-multiplier-rises-to-two",
+      "after_step": 8,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Combo multiplier x2"
+    },
+    {
+      "id": "score-total-tracks-the-multiplier",
+      "after_step": 8,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Score +2 total 3"
+    },
+    {
+      "id": "pickup-5-collected",
+      "after_step": 14,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Pickup collected score 5"
+    },
+    {
+      "id": "combo-multiplier-reaches-five",
+      "after_step": 14,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Combo multiplier x5"
+    },
+    {
+      "id": "score-total-reaches-fifteen",
+      "after_step": 14,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Score +5 total 15"
+    },
+    {
+      "id": "authoring-workload-frame-budget",
+      "after_step": 16,
+      "kind": "perf_assert",
+      "max_frame_ms": 2019.06,
+      "avg_frame_ms_over": 20,
+      "avg_frame_ms": 10.3
+    },
+    {
+      "id": "workload-frame-count",
+      "after_step": 16,
+      "kind": "frame_count",
+      "expected": 190
+    }
+  ]
+}

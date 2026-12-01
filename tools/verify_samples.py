@@ -13,7 +13,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from tools import sample_manifest
 
@@ -118,17 +118,26 @@ def scenario_environments(
     return environments
 
 
+class EditorStep(NamedTuple):
+    name: str
+    command: list[str]
+    budget: float
+    capture_path: Path
+    cwd: Path
+
+
 def editor_lane_steps(
     manifests: list[sample_manifest.SampleManifest], repo_root: Path
-) -> list[tuple[str, list[str], float, Path | None, Path]]:
-    steps: list[tuple[str, list[str], float, Path | None, Path]] = []
+) -> list[EditorStep]:
+    steps: list[EditorStep] = []
     for manifest in manifests:
         project_dir = project_dir_of(manifest, repo_root)
         for entry in sample_manifest.entries_for_front_end(manifest, "headless_editor"):
             scenario_path = (project_dir / entry.scenario).resolve()
+            name = f"editor-scenario-{manifest.project}:{entry.id}"
             steps.append(
-                (
-                    f"editor-scenario-{manifest.project}:{entry.id}",
+                EditorStep(
+                    name,
                     [
                         "dotnet",
                         str(EDITOR_CLI),
@@ -139,11 +148,15 @@ def editor_lane_steps(
                         str(scenario_path),
                     ],
                     RUN_BUDGET_SECONDS,
-                    None,
+                    REPORT_DIR / f"{name}.log",
                     project_dir,
                 )
             )
     return steps
+
+
+def editor_scenario_path(step: EditorStep) -> Path:
+    return Path(step.command[step.command.index("-runScenario") + 1])
 
 
 def coverage_lines(manifests: list[sample_manifest.SampleManifest]) -> list[str]:
@@ -245,18 +258,53 @@ def run_step(
     return completed.returncode
 
 
-def read_report(report_path: Path) -> dict[str, object] | None:
-    report_text = report_path.read_text(encoding="utf-8")
+def run_editor_steps(steps: list[EditorStep], env: dict[str, str]) -> list[tuple[str, int]]:
+    results: list[tuple[str, int]] = []
+    for step in steps:
+        rc = run_step(step, env)
+        if rc == 0:
+            rc = check_absent_logs(editor_scenario_path(step), step.capture_path)
+        results.append((step.name, rc))
+    return results
+
+
+def scenario_report_in(node: object) -> dict[str, object] | None:
+    if isinstance(node, dict):
+        if "status" in node and "messages" in node:
+            return node
+        for value in node.values():
+            found = scenario_report_in(value)
+            if found is not None:
+                return found
+    elif isinstance(node, list):
+        for item in node:
+            found = scenario_report_in(item)
+            if found is not None:
+                return found
+    return None
+
+
+def read_report_text(text: str) -> dict[str, object] | None:
     decoder = json.JSONDecoder()
     report: dict[str, object] | None = None
-    for match in re.finditer(r"^\{", report_text, re.MULTILINE):
+    for match in re.finditer(r"\{", text):
         try:
-            parsed, _ = decoder.raw_decode(report_text[match.start() :])
+            parsed, _ = decoder.raw_decode(text[match.start() :])
         except json.JSONDecodeError:
             continue
-        if isinstance(parsed, dict) and "status" in parsed:
+        if not isinstance(parsed, dict):
+            continue
+        found = scenario_report_in(parsed)
+        if found is not None:
+            report = found
+        elif "status" in parsed and report is None:
             report = parsed
     return report
+
+
+def read_report(report_path: Path) -> dict[str, object] | None:
+    report_text = report_path.read_text(encoding="utf-8")
+    return read_report_text(report_text)
 
 
 def report_messages(report: dict[str, object]) -> list[str]:
@@ -308,6 +356,9 @@ def check_absent_logs(scenario_path: Path, report_path: Path) -> int:
     forbidden = scenario_absent_logs(scenario_path)
     if not forbidden:
         return 0
+    if not report_path.is_file():
+        emit(f"{scenario_path.stem}: no run report to check for absent logs at {report_path}")
+        return 1
     report = read_report(report_path)
     if report is None:
         emit(f"{scenario_path.stem}: the report carries no result to check for absent logs")
@@ -1165,9 +1216,7 @@ def run_lane() -> int:
             bundle_dir=project_bundles[record.project],
         )
         results.append((record_key(record), rc))
-    results.extend(
-        (step[0], run_step(step, env)) for step in editor_lane_steps(manifests, REPO_ROOT)
-    )
+    results.extend(run_editor_steps(editor_lane_steps(manifests, REPO_ROOT), env))
     results.extend(native_scripted_launches(manifests, REPO_ROOT, env))
     results.append(("packaged-player-proof", packaged_player_proof(env, manifests)))
 

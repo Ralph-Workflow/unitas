@@ -848,6 +848,21 @@
       "front_ends": [
         "headless_editor"
       ]
+    },
+    {
+      "id": "agent_authoring_perf_scripted",
+      "scenario": "Scenarios/agent_authoring_perf_scripted.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "reason": "frame-time measurement over the same sample in the scripted front end, the player host's own route: the scenario loads the sample's scene and drives the marble across the sample's pickup fixtures with the shared load_scene/tick/inject_key vocabulary (the editor-only authoring half stays in the headless editor document), and those collections edit the sample's score and multiplier state, which the log checkpoints assert (pickups 1 to 5 collected, the multiplier rising to x5, the score total reaching 15). The perf_assert ceiling fails the run when a measured frame exceeds it. The ceiling is pinned from thirteen runs of this workload through the lane's own runner against the staged marble-rush bundle on this host, not guessed: the slowest single frame measured 1009.53 ms (a host stall on the first tick after the scene load, whose scene load took 1447 ms against the usual 225 ms), so max_frame_ms is 2019.06, twice that measurement, and the sustained average over the last 20 measured frames must stay under 10.3 ms, twice the worst 20-frame average observed (5.15 ms); the other runs measured single frames of 25.55 ms to 46.20 ms. The document's absent_logs list the error signatures the workload must not produce, and the lane enforces that list on this scripted step and on the headless editor step alike",
+      "front_ends": [
+        "scripted"
+      ]
     }
   ]
 }

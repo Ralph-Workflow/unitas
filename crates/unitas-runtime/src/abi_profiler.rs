@@ -425,8 +425,9 @@ mod tests {
     use crate::runtime::Runtime;
 
     use super::{
-        Capture, MAX_RETAINED_NODES, MarkerNode, begin_phase, capture_bytes, end_phase,
-        retained_nodes, start_capture, stop_capture, total_ms, with_capture,
+        CAPTURE_MAGIC, CAPTURE_VERSION, Capture, MAX_RETAINED_NODES, MarkerNode, begin_phase,
+        capture_bytes, end_phase, retained_nodes, start_capture, stop_capture, total_ms,
+        with_capture,
     };
 
     /// The header flag bit that tells the reader the capture dropped its tree.
@@ -594,8 +595,10 @@ mod tests {
     /// Reads the header of a capture the way the readers of the capture do.
     fn read_capture_header(bytes: &[u8]) -> CaptureHeader {
         let mut cursor = 0usize;
-        let _magic = read_u32(bytes, &mut cursor).unwrap_or(0);
-        let _version = read_u32(bytes, &mut cursor).unwrap_or(0);
+        // A capture carries a magic and a version: a reader refuses a buffer
+        // that is not one of ours instead of reading it as markers.
+        assert_eq!(read_u32(bytes, &mut cursor), Some(CAPTURE_MAGIC));
+        assert_eq!(read_u32(bytes, &mut cursor), Some(CAPTURE_VERSION));
         let retained_nodes = read_u32(bytes, &mut cursor).unwrap_or(0) as usize;
         let flags = read_u32(bytes, &mut cursor).unwrap_or(0);
         let dropped_ns = read_u64(bytes, &mut cursor).unwrap_or(0);

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -11,6 +12,7 @@ namespace Unitas.Bridge
     {
         private const uint ProfilerCaptureMagic = 0x50524643;
         private const uint ProfilerCaptureVersion = 2;
+        private const uint ProfilerCaptureFlagTruncated = 1;
 
         private static readonly ProfilerHostImpl ProfilerHostInstance = new ProfilerHostImpl();
         private static bool _profilerRecording;
@@ -105,86 +107,115 @@ namespace Unitas.Bridge
             }
         }
 
-        private static ProfilerCapture DeserializeProfilerCapture(byte[] bytes)
+        /// Decodes the capture bytes the runtime profiler wrote. The layout is
+        /// the runtime's own: a magic, a version, the number of markers the
+        /// capture retains, the retention flags, the measured time the
+        /// retained tree no longer holds, the root duration and name, and
+        /// then the markers in the order they were written, each carrying its
+        /// depth in the tree. A capture of another version is refused with an
+        /// error, so a reader never mistakes it for an empty capture.
+        internal static ProfilerCapture DeserializeProfilerCapture(byte[] bytes)
         {
             using (MemoryStream stream = new MemoryStream(bytes))
             using (BinaryReader reader = new BinaryReader(stream))
             {
-                try
+                uint magic = reader.ReadUInt32();
+                if (magic != ProfilerCaptureMagic)
                 {
-                    return ReadProfilerCapture(reader);
+                    throw new InvalidDataException(
+                        "the capture carries the unknown magic 0x"
+                        + magic.ToString("x8", CultureInfo.InvariantCulture));
                 }
-                catch (EndOfStreamException)
+
+                uint version = reader.ReadUInt32();
+                if (version != ProfilerCaptureVersion)
                 {
-                    return ProfilerCapture.Empty;
+                    throw new InvalidDataException(
+                        "the capture carries the unsupported version "
+                        + version.ToString(CultureInfo.InvariantCulture));
                 }
+
+                uint retainedNodes = reader.ReadUInt32();
+                uint flags = reader.ReadUInt32();
+                ulong droppedNanoseconds = reader.ReadUInt64();
+                ulong rootDurationNanoseconds = reader.ReadUInt64();
+                string rootName = ReadCaptureString(reader);
+
+                List<CaptureMarker> markers = new List<CaptureMarker>();
+                while (stream.Position < stream.Length)
+                {
+                    int depth = (int)reader.ReadUInt32();
+                    ulong durationNanoseconds = reader.ReadUInt64();
+                    string name = ReadCaptureString(reader);
+                    markers.Add(new CaptureMarker(name, durationNanoseconds, depth));
+                }
+
+                // The first marker is the capture root when the runtime wrote
+                // one; the frames hang below it.
+                int index = markers.Count > 0 && markers[0].Depth == 0 ? 1 : 0;
+                ProfilerMarkerNode root = new ProfilerMarkerNode(rootName, rootDurationNanoseconds, 0);
+                List<ProfilerMarkerNode> allNodes = new List<ProfilerMarkerNode> { root };
+                CollectCaptureChildren(markers, ref index, 1, root, allNodes);
+
+                return new ProfilerCapture(
+                    root,
+                    allNodes,
+                    (flags & ProfilerCaptureFlagTruncated) != 0,
+                    retainedNodes,
+                    droppedNanoseconds);
             }
         }
 
-        private static ProfilerCapture ReadProfilerCapture(BinaryReader reader)
-        {
-            if (reader.ReadUInt32() != ProfilerCaptureMagic)
-            {
-                return ProfilerCapture.Empty;
-            }
-
-            if (reader.ReadUInt32() != ProfilerCaptureVersion)
-            {
-                return ProfilerCapture.Empty;
-            }
-
-            _ = reader.ReadUInt32();
-            _ = reader.ReadUInt32();
-            _ = reader.ReadUInt64();
-            ulong rootDurationNs = reader.ReadUInt64();
-            string? rootName = ReadProfilerName(reader);
-            if (rootName == null)
-            {
-                return ProfilerCapture.Empty;
-            }
-
-            ProfilerMarkerNode root = new ProfilerMarkerNode(rootName, rootDurationNs, 0);
-            List<ProfilerMarkerNode> allNodes = new List<ProfilerMarkerNode> { root };
-            List<ProfilerMarkerNode> ancestors = new List<ProfilerMarkerNode> { root };
-
-            while (reader.BaseStream.Position < reader.BaseStream.Length)
-            {
-                int depth = (int)reader.ReadUInt32();
-                ulong durationNs = reader.ReadUInt64();
-                string? name = ReadProfilerName(reader);
-                if (name == null)
-                {
-                    return ProfilerCapture.Empty;
-                }
-
-                ProfilerMarkerNode node = new ProfilerMarkerNode(name, durationNs, depth);
-                allNodes.Add(node);
-
-                while (ancestors.Count > depth)
-                {
-                    ancestors.RemoveAt(ancestors.Count - 1);
-                }
-
-                if (ancestors.Count > 0 && ancestors.Count == depth)
-                {
-                    ancestors[ancestors.Count - 1].AddChild(node);
-                }
-
-                ancestors.Add(node);
-            }
-
-            return new ProfilerCapture(root, allNodes);
-        }
-
-        private static string? ReadProfilerName(BinaryReader reader)
+        /// Reads a name the capture wrote: its length and then its bytes.
+        private static string ReadCaptureString(BinaryReader reader)
         {
             uint length = reader.ReadUInt32();
-            if (length > (uint)(reader.BaseStream.Length - reader.BaseStream.Position))
+            if (length > reader.BaseStream.Length - reader.BaseStream.Position)
             {
-                return null;
+                throw new InvalidDataException(
+                    "the capture marker name runs past the end of the capture");
             }
 
-            return Encoding.UTF8.GetString(reader.ReadBytes((int)length));
+            byte[] nameBytes = reader.ReadBytes((int)length);
+            return Encoding.UTF8.GetString(nameBytes);
+        }
+
+        /// Collects the markers at one depth and the markers nested below
+        /// them, the way the capture wrote them.
+        private static void CollectCaptureChildren(
+            List<CaptureMarker> markers,
+            ref int index,
+            int depth,
+            ProfilerMarkerNode parent,
+            List<ProfilerMarkerNode> allNodes)
+        {
+            while (index < markers.Count && markers[index].Depth == depth)
+            {
+                CaptureMarker marker = markers[index];
+                index++;
+                ProfilerMarkerNode node = new ProfilerMarkerNode(
+                    marker.Name, marker.DurationNanoseconds, marker.Depth);
+                allNodes.Add(node);
+                CollectCaptureChildren(markers, ref index, depth + 1, node, allNodes);
+                parent.AddChild(node);
+            }
+        }
+
+        /// One marker of a capture, in the order the runtime wrote it.
+        private sealed class CaptureMarker
+        {
+            public CaptureMarker(string name, ulong durationNanoseconds, int depth)
+            {
+                Name = name;
+                DurationNanoseconds = durationNanoseconds;
+                Depth = depth;
+            }
+
+            public string Name { get; }
+
+            public ulong DurationNanoseconds { get; }
+
+            public int Depth { get; }
         }
     }
 }

@@ -95,10 +95,18 @@ namespace UnityEngine.Profiling
             new ProfilerMarkerNode("Capture", 0, 0),
             Array.Empty<ProfilerMarkerNode>());
 
-        public ProfilerCapture(ProfilerMarkerNode root, IReadOnlyList<ProfilerMarkerNode> nodes)
+        public ProfilerCapture(
+            ProfilerMarkerNode root,
+            IReadOnlyList<ProfilerMarkerNode> nodes,
+            bool truncated = false,
+            uint retainedNodes = 0,
+            ulong droppedNanoseconds = 0)
         {
             Root = root ?? new ProfilerMarkerNode("Capture", 0, 0);
             Nodes = nodes ?? Array.Empty<ProfilerMarkerNode>();
+            Truncated = truncated;
+            RetainedNodes = retainedNodes;
+            DroppedNanoseconds = droppedNanoseconds;
         }
 
         public ProfilerMarkerNode Root { get; }
@@ -106,6 +114,16 @@ namespace UnityEngine.Profiling
         public IReadOnlyList<ProfilerMarkerNode> Nodes { get; }
 
         public IReadOnlyList<ProfilerMarkerNode> Frames => Root.Children;
+
+        /// Whether the capture dropped its retained tree at least once, so a
+        /// reader can tell a bounded capture from a complete one.
+        public bool Truncated { get; }
+
+        /// The markers the capture still holds.
+        public uint RetainedNodes { get; }
+
+        /// The measured time the retained tree no longer holds.
+        public ulong DroppedNanoseconds { get; }
     }
 
     public static class Profiler

@@ -1360,11 +1360,21 @@ pub fn handle_line(session: &mut ControlSession, line: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
 
-    /// The capture store the runtime keeps is process-wide, so the tests that
-    /// start a capture run one at a time and never read each other's tree.
-    static CAPTURE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    /// The frame-profiler capture lives in the process-global state of the
+    /// runtime image, so two sessions that capture at the same time read each
+    /// other's markers. The tests that capture take this lock so that each one
+    /// owns the capture while it runs.
+    static PROFILE_CAPTURE_LOCK: Mutex<()> = Mutex::new(());
+
+    fn profile_capture_guard() -> std::sync::MutexGuard<'static, ()> {
+        PROFILE_CAPTURE_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 
     fn fixture_scene() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -1461,9 +1471,7 @@ mod tests {
     }
     #[test]
     fn the_profile_commands_capture_the_frames_of_the_fixture_session() -> Result<(), String> {
-        let _guard = CAPTURE_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _capture = profile_capture_guard();
         let mut session = session(83)?;
         // A read before a start answers a clean error instead of crashing.
         let response: Value =
@@ -1516,9 +1524,7 @@ mod tests {
         // The runtime keeps at most 1024 markers in a capture, so a capture
         // that runs this many frames outgrows its bound and is truncated.
         const RETAINED_NODE_BOUND: u64 = 1024;
-        let _guard = CAPTURE_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _capture = profile_capture_guard();
         let mut session = session(91)?;
         session
             .dispatch(&Request::ProfileStart)
