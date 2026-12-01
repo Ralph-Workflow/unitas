@@ -1,10 +1,14 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::body::{closest_point_on_segment, distance, dot, subtract, vector_length};
 use crate::navigation::path::NavMeshHit;
 use crate::navigation::NavigationError;
 
 const VERTEX_EPSILON: f64 = 1e-6;
+/// Cell size of the vertex neighborhood index used to link polygons: matching
+/// vertices differ by at most `VERTEX_EPSILON` in x and z, so a 1 mm cell plus
+/// its 3x3 neighborhood keeps every match inside the lookup.
+const VERTEX_CELL_SIZE: f64 = 1e-3;
 const AREA_EPSILON: f64 = 1e-9;
 const HEIGHT_TOLERANCE: f64 = 0.25;
 const POINT_EPSILON: f64 = 1e-9;
@@ -660,9 +664,44 @@ impl NavMesh {
     }
 
     fn link_neighbors(&mut self) {
+        let mut buckets: HashMap<(i64, i64), Vec<(usize, usize)>> = HashMap::new();
+        for (index, polygon) in self.polygons.iter().enumerate() {
+            for (vertex_index, vertex) in polygon.vertices.iter().enumerate() {
+                buckets
+                    .entry(vertex_bucket(*vertex))
+                    .or_default()
+                    .push((index, vertex_index));
+            }
+        }
         let mut pairs = Vec::new();
         for first in 0..self.polygons.len() {
-            for second in (first + 1)..self.polygons.len() {
+            let mut candidates: Vec<usize> = Vec::new();
+            for vertex in self.polygons[first].vertices {
+                let (cell_x, cell_z) = vertex_bucket(vertex);
+                for offset_x in -1..=1 {
+                    for offset_z in -1..=1 {
+                        let Some(entries) = buckets.get(&(cell_x + offset_x, cell_z + offset_z))
+                        else {
+                            continue;
+                        };
+                        for (second, second_vertex) in entries {
+                            if *second == first {
+                                continue;
+                            }
+                            let other = self.polygons[*second].vertices[*second_vertex];
+                            if step_vertices_match(vertex, other) {
+                                candidates.push(*second);
+                            }
+                        }
+                    }
+                }
+            }
+            candidates.sort_unstable();
+            candidates.dedup();
+            for second in candidates {
+                if second <= first {
+                    continue;
+                }
                 let shared = shared_edge(
                     &self.polygons[first].vertices,
                     &self.polygons[second].vertices,
@@ -885,20 +924,31 @@ fn midpoint(first: [f64; 3], second: [f64; 3]) -> [f64; 3] {
 }
 
 fn shared_edge(first: &[[f64; 3]; 3], second: &[[f64; 3]; 3]) -> Option<([f64; 3], [f64; 3])> {
-    let mut shared = Vec::new();
+    let mut shared = [[0.0; 3]; 3];
+    let mut shared_count = 0usize;
     for vertex in first {
         if second
             .iter()
             .any(|other| step_vertices_match(*vertex, *other))
         {
-            shared.push(*vertex);
+            if shared_count < shared.len() {
+                shared[shared_count] = *vertex;
+            }
+            shared_count += 1;
         }
     }
-    if shared.len() == 2 {
+    if shared_count == 2 {
         Some((shared[0], shared[1]))
     } else {
         None
     }
+}
+
+fn vertex_bucket(vertex: [f64; 3]) -> (i64, i64) {
+    (
+        (vertex[0] / VERTEX_CELL_SIZE).floor() as i64,
+        (vertex[2] / VERTEX_CELL_SIZE).floor() as i64,
+    )
 }
 
 fn step_vertices_match(first: [f64; 3], second: [f64; 3]) -> bool {

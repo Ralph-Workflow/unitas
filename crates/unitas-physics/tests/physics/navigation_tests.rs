@@ -50,6 +50,37 @@ fn navigation_navmesh_builds_one_polygon_per_walkable_triangle() -> Result<(), N
 }
 
 #[test]
+fn navigation_links_a_large_grid_of_triangles() -> Result<(), NavigationError> {
+    const CELLS: usize = 160;
+    let mut triangles = Vec::with_capacity(CELLS * CELLS * 2);
+    for z in 0..CELLS {
+        for x in 0..CELLS {
+            triangles.extend(cell([x as f64, 0.0, z as f64], 1.0, 0));
+        }
+    }
+    let navmesh = NavMesh::build(&triangles, &[])?;
+
+    assert_eq!(navmesh.polygon_count(), CELLS * CELLS * 2);
+    assert!(
+        navmesh
+            .polygons()
+            .iter()
+            .all(|polygon| !polygon.neighbors.is_empty()),
+        "every triangle of a filled grid shares an edge with a neighbour"
+    );
+    let path = navmesh.find_path(
+        [0.5, 0.0, 0.5],
+        [CELLS as f64 - 0.5, 0.0, CELLS as f64 - 0.5],
+    );
+    assert_eq!(
+        path.status,
+        PathQueryStatus::Complete,
+        "linked grid must stay traversable corner to corner"
+    );
+    Ok(())
+}
+
+#[test]
 fn navigation_navmesh_build_rejects_a_degenerate_triangle() {
     let triangles = vec![NavMeshTriangle::new(
         [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
