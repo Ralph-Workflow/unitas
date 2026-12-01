@@ -542,14 +542,27 @@ impl Renderer {
             .request_adapter(&wgpu::RequestAdapterOptions::default())
             .await
             .map_err(|error| RenderError::AdapterUnavailable(error.to_string()))?;
+        let required_limits = match adapter.get_info().backend {
+            wgpu::Backend::Gl => {
+                wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
+            }
+            _ => wgpu::Limits::default(),
+        };
         let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor::default())
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits,
+                ..wgpu::DeviceDescriptor::default()
+            })
             .await
             .map_err(|error| RenderError::DeviceRequestFailed(error.to_string()))?;
         Self::from_parts(instance, adapter, device, queue)
     }
 
-    fn create_scene_resources(device: &wgpu::Device) -> SceneResources {
+    fn create_scene_resources(device: &wgpu::Device, adapter: &wgpu::Adapter) -> SceneResources {
+        let independent_blend = adapter
+            .get_downlevel_capabilities()
+            .flags
+            .contains(wgpu::DownlevelFlags::INDEPENDENT_BLEND);
         let shader = create_scene_shader(device);
         let global_layout = create_global_layout(device);
         let instance_layout = create_instance_layout(device);
@@ -572,6 +585,7 @@ impl Renderer {
             &shader,
             OFFSCREEN_FORMAT,
             ID_FORMAT,
+            independent_blend,
         );
         let shadow_pipeline =
             build_instanced_shadow_pipeline(device, &shadow_pipeline_layout, &shader);
@@ -639,7 +653,7 @@ impl Renderer {
         device: wgpu::Device,
         queue: wgpu::Queue,
     ) -> Result<Self, RenderError> {
-        let scene = Self::create_scene_resources(&device);
+        let scene = Self::create_scene_resources(&device, &adapter);
         let shadow =
             Self::create_shadow_state(&device, &scene.shadow_layout, &scene.shadow_sampler);
         let material_sampler = create_material_sampler(&device);

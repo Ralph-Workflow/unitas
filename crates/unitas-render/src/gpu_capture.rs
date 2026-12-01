@@ -107,6 +107,7 @@ struct UiIdQuad {
 const UI_ID_SHADER_SOURCE: &str = r"
 struct FrameUniform {
     resolution: vec2<f32>,
+    _pad: vec2<f32>,
 };
 @group(0) @binding(0) var source_tex: texture_2d<f32>;
 @group(0) @binding(1) var source_sampler: sampler;
@@ -457,7 +458,7 @@ impl Renderer {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let uniform = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("capture-ui-id-uniform"),
-            size: 8,
+            size: 16,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -778,7 +779,7 @@ fn create_ui_id_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayou
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(8),
+                    min_binding_size: wgpu::BufferSize::new(16),
                 },
                 count: None,
             },

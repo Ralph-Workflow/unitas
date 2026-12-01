@@ -117,11 +117,53 @@ pub fn attach_canvas(canvas_id_ptr: *const u8, canvas_id_len: usize) -> i32 {
 }
 
 fn attach_render_canvas(canvas_id: &str) -> Result<(), unitas_render::gpu::RenderError> {
+    let result = attach_render_canvas_inner(canvas_id);
+    if let Err(error) = &result {
+        eprintln!("unitas-canvas-attach-error {error}");
+    }
+    result
+}
+
+#[cfg(target_os = "emscripten")]
+fn attach_render_canvas_inner(canvas_id: &str) -> Result<(), unitas_render::gpu::RenderError> {
+    unitas_render::web::attach_canvas_with_surface_builder(canvas_id, |instance| {
+        create_emscripten_surface(instance)
+    })
+}
+
+#[cfg(not(target_os = "emscripten"))]
+fn attach_render_canvas_inner(canvas_id: &str) -> Result<(), unitas_render::gpu::RenderError> {
     unitas_render::web::attach_canvas(canvas_id)
 }
 
-/// Starts the browser audio output. The output is started once and kept for
-/// the session.
+#[cfg(target_os = "emscripten")]
+struct EmscriptenSurface;
+
+#[cfg(target_os = "emscripten")]
+impl wgpu::rwh::HasWindowHandle for EmscriptenSurface {
+    fn window_handle(&self) -> Result<wgpu::rwh::WindowHandle<'_>, wgpu::rwh::HandleError> {
+        let handle = wgpu::rwh::RawWindowHandle::Web(wgpu::rwh::WebWindowHandle::new(0));
+        // SAFETY: the web window handle carries only canvas id 0 and owns no pointer data, so the borrow cannot dangle.
+        Ok(unsafe { wgpu::rwh::WindowHandle::borrow_raw(handle) })
+    }
+}
+
+#[cfg(target_os = "emscripten")]
+impl wgpu::rwh::HasDisplayHandle for EmscriptenSurface {
+    fn display_handle(&self) -> Result<wgpu::rwh::DisplayHandle<'_>, wgpu::rwh::HandleError> {
+        Ok(wgpu::rwh::DisplayHandle::web())
+    }
+}
+
+#[cfg(target_os = "emscripten")]
+fn create_emscripten_surface(
+    instance: &wgpu::Instance,
+) -> Result<wgpu::Surface<'static>, unitas_render::gpu::RenderError> {
+    instance
+        .create_surface(EmscriptenSurface)
+        .map_err(|error| unitas_render::gpu::RenderError::SurfaceUnavailable(error.to_string()))
+}
+
 pub fn attach_audio() -> i32 {
     attach_audio_output()
 }

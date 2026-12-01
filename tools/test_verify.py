@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import math
+import os
 import re
 import struct
 import subprocess
@@ -74,16 +75,79 @@ def test_heavy_rust_packages_cap_concurrent_binaries_below_the_default() -> None
 
 
 def test_cargo_test_uses_dedicated_target_dir() -> None:
-    assert Path.home() / ".cache" / "unitas" / "test-rs" == verify.CARGO_TEST_TARGET_DIR
+    key = verify.worktree_cache_key()
+    assert Path.home() / ".cache" / "unitas" / f"test-rs-{key}" == verify.CARGO_TEST_TARGET_DIR
     assert verify.CARGO_TEST_TARGET_DIR == verify.RUST_TEST_TARGET_DIR
+    stage = Path.home() / ".cache" / "unitas" / f"rust-test-stage-{key}"
+    assert verify.rust_test_stage_dir() == stage
     makefile = (verify.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
     assert "cargo-test-compile" in makefile
     assert "verify.py cargo-test-compile" in makefile
 
 
+def test_rust_test_target_dir_is_keyed_per_worktree(tmp_path: Path) -> None:
+    other = tmp_path / "other-worktree"
+    other.mkdir()
+    first = verify.rust_test_cache_dir(verify.REPO_ROOT)
+    second = verify.rust_test_cache_dir(other)
+    assert first != second
+    assert first.parent == verify.GATE_CACHE_ROOT
+    assert second.parent == verify.GATE_CACHE_ROOT
+    assert first.name == f"test-rs-{verify.worktree_cache_key(verify.REPO_ROOT)}"
+    assert second.name == f"test-rs-{verify.worktree_cache_key(other)}"
+    assert len(verify.worktree_cache_key(other)) == verify.WORKTREE_CACHE_KEY_LEN
+    assert verify.rust_test_stage_cache_dir(other).name == (
+        f"rust-test-stage-{verify.worktree_cache_key(other)}"
+    )
+
+
+def test_load_rust_test_binaries_manifest_rejects_foreign_package_dirs(
+    tmp_path: Path,
+) -> None:
+    foreign_package = tmp_path / "other-worktree" / "crates" / "unitas-runtime"
+    foreign_package.mkdir(parents=True)
+    executable = tmp_path / "scene_navigation_terrain_registration"
+    executable.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    executable.chmod(0o755)
+    local_package = verify.REPO_ROOT / "crates" / "unitas-runtime"
+    payload = [
+        {
+            "name": "foreign",
+            "executable": str(executable),
+            "package_dir": str(foreign_package),
+        },
+        {
+            "name": "local",
+            "executable": str(executable),
+            "package_dir": str(local_package),
+        },
+    ]
+    manifest = tmp_path / "unitas-rust-test-binaries.json"
+    manifest.write_text(json.dumps(payload), encoding="utf-8")
+    with mock.patch.object(verify, "rust_test_binaries_manifest_path", return_value=manifest):
+        loaded = verify.load_rust_test_binaries_manifest()
+    assert loaded == [("local", str(executable), str(local_package))]
+
+
+def test_replace_stale_runtime_cdylib_from_deps_prefers_newer_deps(tmp_path: Path) -> None:
+    profile = tmp_path / "debug"
+    deps = profile / "deps"
+    deps.mkdir(parents=True)
+    name = "libunitas_runtime.dylib"
+    top = profile / name
+    deps_lib = deps / name
+    top.write_bytes(b"stale")
+    deps_lib.write_bytes(b"fresh-from-deps")
+    older = time.time() - 60
+    newer = time.time()
+    os.utime(top, (older, older))
+    os.utime(deps_lib, (newer, newer))
+    assert verify.replace_stale_runtime_cdylib_from_deps(tmp_path) is True
+    assert top.read_bytes() == b"fresh-from-deps"
+
+
 def test_cargo_test_compile_writes_a_reuse_manifest(tmp_path: Path) -> None:
-    package = tmp_path / "pkg"
-    package.mkdir()
+    package = verify.REPO_ROOT / "crates" / "unitas-core"
     binary = tmp_path / "fake_test"
     binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     binary.chmod(0o755)
@@ -97,6 +161,7 @@ def test_cargo_test_compile_writes_a_reuse_manifest(tmp_path: Path) -> None:
         mock.patch.object(verify, "RUST_TEST_TARGET_DIR", tmp_path),
         mock.patch.object(verify, "rust_test_stage_dir", return_value=stage),
         mock.patch.object(verify, "cargo_test_binaries", side_effect=fake_compile),
+        mock.patch.object(verify, "refresh_runtime_cdylib", return_value=0),
         contextlib.redirect_stdout(io.StringIO()),
     ):
         code = verify.run_cargo_test_compile()
@@ -133,8 +198,7 @@ def test_rust_test_binaries_are_staged_on_local_storage(tmp_path: Path) -> None:
 
 
 def test_cargo_test_reuses_compile_manifest_without_recompiling(tmp_path: Path) -> None:
-    package = tmp_path / "pkg"
-    package.mkdir()
+    package = verify.REPO_ROOT / "crates" / "unitas-core"
     binary = tmp_path / "fake_test"
     binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     binary.chmod(0o755)

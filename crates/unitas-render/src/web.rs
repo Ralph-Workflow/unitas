@@ -5,10 +5,10 @@ use crate::gpu::{RenderError, Renderer, SurfaceFrame};
 #[cfg(target_arch = "wasm32")]
 use std::cell::RefCell;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(target_os = "emscripten")))]
 use wasm_bindgen::JsCast;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(target_os = "emscripten")))]
 use web_sys::HtmlCanvasElement;
 
 #[cfg(target_arch = "wasm32")]
@@ -44,7 +44,7 @@ pub fn web_instance() -> wgpu::Instance {
     wgpu::Instance::new(descriptor)
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(target_os = "emscripten")))]
 pub fn canvas_element(canvas_id: &str) -> Option<HtmlCanvasElement> {
     let document = web_sys::window()?.document()?;
     let element = document.get_element_by_id(canvas_id)?;
@@ -82,13 +82,16 @@ pub fn attach_canvas(canvas_id: &str) -> Result<(), RenderError> {
 }
 
 #[cfg(target_os = "emscripten")]
-pub fn attach_canvas(canvas_id: &str) -> Result<(), RenderError> {
-    let canvas = canvas_element(canvas_id).ok_or_else(|| {
-        RenderError::SurfaceUnavailable(format!("the canvas {canvas_id} is not in the document"))
-    })?;
-    let size = (canvas.width(), canvas.height());
+pub fn attach_canvas_with_surface_builder<F>(
+    _canvas_id: &str,
+    mut build_surface: F,
+) -> Result<(), RenderError>
+where
+    F: FnMut(&wgpu::Instance) -> Result<wgpu::Surface<'static>, RenderError>,
+{
+    let size = (1280, 720);
     let instance = web_instance();
-    let surface = create_emscripten_surface(&instance)?;
+    let surface = build_surface(&instance)?;
     let renderer = pollster::block_on(Renderer::create(instance))?;
     STATE.with(|cell| {
         if let Ok(mut state) = cell.try_borrow_mut() {
@@ -99,34 +102,6 @@ pub fn attach_canvas(canvas_id: &str) -> Result<(), RenderError> {
         }
     });
     Ok(())
-}
-
-#[cfg(target_os = "emscripten")]
-struct EmscriptenSurface;
-
-#[cfg(target_os = "emscripten")]
-impl wgpu::rwh::HasWindowHandle for EmscriptenSurface {
-    fn window_handle(&self) -> Result<wgpu::rwh::WindowHandle<'_>, wgpu::rwh::HandleError> {
-        let handle = wgpu::rwh::RawWindowHandle::Web(wgpu::rwh::WebWindowHandle::new(0));
-        // The web window handle carries only canvas id 0 and owns no pointer data.
-        Ok(wgpu::rwh::WindowHandle::new(handle))
-    }
-}
-
-#[cfg(target_os = "emscripten")]
-impl wgpu::rwh::HasDisplayHandle for EmscriptenSurface {
-    fn display_handle(&self) -> Result<wgpu::rwh::DisplayHandle<'_>, wgpu::rwh::HandleError> {
-        Ok(wgpu::rwh::DisplayHandle::web())
-    }
-}
-
-#[cfg(target_os = "emscripten")]
-fn create_emscripten_surface(
-    instance: &wgpu::Instance,
-) -> Result<wgpu::Surface<'static>, RenderError> {
-    instance
-        .create_surface(EmscriptenSurface)
-        .map_err(|error| RenderError::SurfaceUnavailable(error.to_string()))
 }
 
 #[cfg(target_arch = "wasm32")]

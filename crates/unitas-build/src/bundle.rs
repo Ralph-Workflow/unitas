@@ -901,8 +901,6 @@ fn link_runtime_library(source: &Path, destination: &Path) -> Result<(), std::io
     Ok(())
 }
 
-/// The runtime library of the local build: next to the running binary, in the
-/// build dependency directory, or in the workspace target directory.
 fn locate_runtime_library() -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Ok(executable) = std::env::current_exe() {
@@ -920,7 +918,35 @@ fn locate_runtime_library() -> Option<PathBuf> {
             );
         }
     }
-    candidates.into_iter().find(|candidate| candidate.is_file())
+    select_newest_existing_file(&candidates)
+}
+
+fn file_modified(path: &Path) -> Option<std::time::SystemTime> {
+    fs::metadata(path)
+        .ok()
+        .and_then(|metadata| metadata.modified().ok())
+}
+
+fn select_newest_existing_file(candidates: &[PathBuf]) -> Option<PathBuf> {
+    let mut best: Option<(PathBuf, std::time::SystemTime, usize)> = None;
+    for (index, candidate) in candidates.iter().enumerate() {
+        if !candidate.is_file() {
+            continue;
+        }
+        let Some(modified) = file_modified(candidate) else {
+            continue;
+        };
+        let replace = match &best {
+            None => true,
+            Some((_, best_modified, best_index)) => {
+                modified > *best_modified || (modified == *best_modified && index < *best_index)
+            }
+        };
+        if replace {
+            best = Some((candidate.clone(), modified, index));
+        }
+    }
+    best.map(|(path, _, _)| path)
 }
 
 fn stage_managed_payload(

@@ -519,3 +519,28 @@ fn a_held_script_compile_lock_keeps_a_second_acquirer_out() -> Result<(), Box<dy
     fs::remove_dir_all(&dir)?;
     Ok(())
 }
+
+#[test]
+fn locate_runtime_library_prefers_the_newer_deps_candidate(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("runtime_library_mtime")?;
+    let stale = dir.join(RUNTIME_LIBRARY_FILENAME);
+    let deps_dir = dir.join("deps");
+    fs::create_dir_all(&deps_dir)?;
+    let fresh = deps_dir.join(RUNTIME_LIBRARY_FILENAME);
+    fs::write(&stale, b"stale")?;
+    fs::write(&fresh, b"fresh")?;
+    let older = SystemTime::now() - Duration::from_secs(60);
+    let newer = SystemTime::now();
+    filetime_set(&stale, older)?;
+    filetime_set(&fresh, newer)?;
+    let selected = select_newest_existing_file(&[stale.clone(), fresh.clone()]);
+    assert_eq!(selected.as_deref(), Some(fresh.as_path()));
+    fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+fn filetime_set(path: &Path, modified: SystemTime) -> std::io::Result<()> {
+    let file = fs::File::options().write(true).open(path)?;
+    file.set_modified(modified)
+}

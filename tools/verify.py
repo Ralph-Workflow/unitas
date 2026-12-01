@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from tools import verify_rust_cache
 from tools.verify_timed import (
     CONTENTION_MAX_EXTENSION_FACTOR,
     GATE_ROOT_PID_ENV,
@@ -454,8 +455,25 @@ RUST_TEST_BINARY_TIMEOUT_SECONDS = 60
 RUST_TEST_SUITE_TIMEOUT_SECONDS = 61
 RUST_TEST_BINARY_TIMEOUT_EXIT_CODE = 124
 RUST_TEST_JOBSERVER_ENV_KEYS = ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "CARGO_MAKEFLAGS")
-GATE_CACHE_ROOT = Path.home() / ".cache" / "unitas"
-RUST_TEST_TARGET_DIR = GATE_CACHE_ROOT / "test-rs"
+GATE_CACHE_ROOT = verify_rust_cache.GATE_CACHE_ROOT
+RUNTIME_CDYLIB_PACKAGE = verify_rust_cache.RUNTIME_CDYLIB_PACKAGE
+RUNTIME_CDYLIB_FILENAMES = verify_rust_cache.RUNTIME_CDYLIB_FILENAMES
+WORKTREE_CACHE_KEY_LEN = verify_rust_cache.WORKTREE_CACHE_KEY_LEN
+
+
+def worktree_cache_key(root: Path | None = None) -> str:
+    return verify_rust_cache.worktree_cache_key(root or REPO_ROOT)
+
+
+def rust_test_cache_dir(root: Path | None = None) -> Path:
+    return verify_rust_cache.rust_test_cache_dir(root or REPO_ROOT)
+
+
+def rust_test_stage_cache_dir(root: Path | None = None) -> Path:
+    return verify_rust_cache.rust_test_stage_cache_dir(root or REPO_ROOT)
+
+
+RUST_TEST_TARGET_DIR = rust_test_cache_dir()
 CARGO_TEST_TARGET_DIR = RUST_TEST_TARGET_DIR
 RUST_TEST_BINARIES_MANIFEST_NAME = "unitas-rust-test-binaries.json"
 RUST_TEST_HEAVY_PACKAGE_CONCURRENCY = 4
@@ -471,6 +489,8 @@ LANE_LIMIT_FACTS = (
 PYTEST_WORKERS = 4
 SECRET_SCAN_EXCLUDES = (
     r"^\.agent/",
+    r"^\.venv/",
+    r"(^|/)venv/",
     r"^\.omo/",
     r"^\.opencode/",
     r"^\.mypy_cache/",
@@ -2770,7 +2790,14 @@ def rust_test_binaries_manifest_path() -> Path:
 
 
 def rust_test_stage_dir() -> Path:
-    return GATE_CACHE_ROOT / "rust-test-stage"
+    return rust_test_stage_cache_dir()
+
+
+def refresh_runtime_cdylib(target_dir: Path | None = None) -> int:
+    root = target_dir or RUST_TEST_TARGET_DIR
+    return verify_rust_cache.refresh_runtime_cdylib(
+        root, repo_root=REPO_ROOT, env=rust_test_compile_env()
+    )
 
 
 def stage_rust_test_binaries(
@@ -2825,34 +2852,19 @@ def write_rust_test_binaries_manifest(
     )
 
 
+def package_dir_belongs_to_repo(package_dir: str, root: Path | None = None) -> bool:
+    return verify_rust_cache.package_dir_belongs_to_repo(package_dir, root or REPO_ROOT)
+
+
+def replace_stale_runtime_cdylib_from_deps(target_dir: Path | None = None) -> bool:
+    return verify_rust_cache.replace_stale_runtime_cdylib_from_deps(
+        target_dir or RUST_TEST_TARGET_DIR
+    )
+
+
 def load_rust_test_binaries_manifest() -> list[tuple[str, str, str]] | None:
     path = rust_test_binaries_manifest_path()
-    if not path.is_file():
-        return None
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(payload, list) or not payload:
-        return None
-    binaries: list[tuple[str, str, str]] = []
-    for item in payload:
-        if not isinstance(item, dict):
-            binaries = []
-            break
-        name = item.get("name")
-        executable = item.get("executable")
-        package_dir = item.get("package_dir")
-        if not (
-            isinstance(name, str)
-            and isinstance(executable, str)
-            and isinstance(package_dir, str)
-            and Path(executable).is_file()
-        ):
-            binaries = []
-            break
-        binaries.append((name, executable, package_dir))
-    return binaries or None
+    return verify_rust_cache.parse_rust_test_binaries_manifest(path, REPO_ROOT)
 
 
 def run_cargo_test_compile() -> int:
@@ -2869,6 +2881,13 @@ def run_cargo_test_compile() -> int:
             "cargo test --no-run compiled no test binary; the Rust test gate cannot run\n"
         )
         return 1
+    cdylib_code = refresh_runtime_cdylib()
+    if cdylib_code != 0:
+        sys.stderr.write(
+            f"cargo build -p {RUNTIME_CDYLIB_PACKAGE} failed with exit {cdylib_code}; "
+            "the Rust test gate cannot refresh the runtime cdylib\n"
+        )
+        return cdylib_code
     staged = stage_rust_test_binaries(binaries)
     write_rust_test_binaries_manifest(staged)
     sys.stdout.write(

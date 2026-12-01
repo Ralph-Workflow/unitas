@@ -174,10 +174,7 @@ fn sample_pose_set_rotation_at_bumper_speed_carries_marble() -> Result<(), Physi
     for tick in 1..=TICKS {
         let angle = SAMPLE_ROTATION_SPEED_DEGREES * TICK * tick as f64;
         world.set_rotation(platform_entity, rotation_around_y(angle))?;
-        world.set_position(
-            platform_entity,
-            [PLATFORM_CENTER_X, PLATFORM_CENTER_Y, 0.0],
-        )?;
+        world.set_position(platform_entity, [PLATFORM_CENTER_X, PLATFORM_CENTER_Y, 0.0])?;
         world.step(TICK)?;
     }
 

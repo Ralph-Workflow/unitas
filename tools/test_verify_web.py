@@ -516,10 +516,16 @@ def test_prepare_packaged_app_invokes_the_packaging_cli_with_the_sample_scene(
     (root / verify_web.WEB_INDEX_HTML).write_text("<html></html>", encoding="utf-8")
     (root / verify_web.FRAMEWORK_DIR / verify_web.DOTNET_NATIVE_WASM).write_bytes(b"\0asm")
     commands: list[tuple[str, ...]] = []
+    stale = root / verify_web.FRAMEWORK_DIR / "Microsoft.CodeAnalysis.CSharp.wasm"
+    stale.write_bytes(b"\0asm")
 
     def record_run_step(label: str, command: tuple[str, ...], budget: float) -> tuple[int, str]:
         del label, budget
         commands.append(tuple(command))
+        assert not stale.exists()
+        (root / verify_web.FRAMEWORK_DIR).mkdir(parents=True, exist_ok=True)
+        (root / verify_web.WEB_INDEX_HTML).write_text("<html></html>", encoding="utf-8")
+        (root / verify_web.FRAMEWORK_DIR / verify_web.DOTNET_NATIVE_WASM).write_bytes(b"\0asm")
         return (0, "")
 
     with (
@@ -825,9 +831,9 @@ def audio_verdict(ticks: list[tuple[int, float]] | None = None) -> dict[str, obj
                 "t": at,
                 "peak": peak,
                 "rms": peak / 2.0,
+                "tone": 0.02 if peak > 0.0 else 0.0,
+                "wrong_tone": 0.001 if peak > 0.0 else 0.0,
                 "state": "running",
-                "tone": peak * 0.5,
-                "wrong_tone": peak * 0.1,
             }
             for at, peak in measured
         ],
@@ -1106,9 +1112,20 @@ def test_a_page_without_the_audio_oracle_fails_the_audio_contract() -> None:
 
 def test_a_long_silent_window_in_the_measured_output_fails_the_audio_contract() -> None:
     report = healthy_lane_report(packaged=True)
-    ticks = [(index * 50, 0.4) for index in range(24)]
-    for index in range(4, 20):
-        ticks[index] = (index * 50, 0.0)
+    ticks = [
+        (0, 0.4),
+        (50, 0.4),
+        (100, 0.4),
+        (900, 0.4),
+        (950, 0.4),
+        (1000, 0.4),
+        (1050, 0.4),
+        (1100, 0.4),
+        (1150, 0.4),
+        (1200, 0.4),
+        (1250, 0.4),
+        (1300, 0.4),
+    ]
     report["audio"] = audio_verdict(ticks)
     reason = verify_web.audio_failure_reason(report)
     assert reason is not None

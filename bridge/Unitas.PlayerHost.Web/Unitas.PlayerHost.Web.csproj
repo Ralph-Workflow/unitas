@@ -17,10 +17,12 @@
          archive used to land in the project directory; pin it under obj/ with an absolute path. -->
     <StagedRuntimeArchivePath>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)obj/unitas_runtime.a'))</StagedRuntimeArchivePath>
     <WasmImportStubsPath>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)obj/unitas_wasm_import_stubs.js'))</WasmImportStubsPath>
+    <EglPlatformStubsPath>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../tools/emscripten_egl_platform_stubs.js'))</EglPlatformStubsPath>
     <!-- The staged archive carries wasm-bindgen placeholder imports (wgpu/web-sys) that no
          browser module provides; link no-op stubs so instantiation succeeds while browser
-         rendering is not wired. -->
-    <EmccExtraLDFlags>--js-library &quot;$(WasmImportStubsPath)&quot;</EmccExtraLDFlags>
+         rendering is not wired. GLES-on-Emscripten also needs WebGL2 plus EGL 1.5 platform
+         entry points that forward to Emscripten's EGL 1.4 display/window surface path. -->
+    <EmccExtraLDFlags>-sMAX_WEBGL_VERSION=2 -sFULL_ES3=1 --js-library &quot;$(WasmImportStubsPath)&quot; --js-library &quot;$(EglPlatformStubsPath)&quot;</EmccExtraLDFlags>
   </PropertyGroup>
 
   <ItemGroup>
@@ -47,6 +49,12 @@
     <Copy SourceFiles="$(UnitasRuntimeArchivePath)" DestinationFiles="$(StagedRuntimeArchivePath)" SkipUnchangedFiles="true" />
     <Exec Command="python3 &quot;$(MSBuildThisFileDirectory)../../tools/strip_wasm_link_features.py&quot; &quot;$(StagedRuntimeArchivePath)&quot;" />
     <Exec Command="cd &quot;$(MSBuildThisFileDirectory)../..&quot; &amp;&amp; python3 -m tools.gen_wasm_import_stubs &quot;$(StagedRuntimeArchivePath)&quot; &quot;$(WasmImportStubsPath)&quot;" />
+  </Target>
+
+  <!-- UnitasWebHost=true drops the Roslyn-backed PlayerHost graph, but incremental publish
+       leaves stale Microsoft.CodeAnalysis*.wasm / Unitas.PlayerHost*.wasm under wwwroot. -->
+  <Target Name="CleanStaleWebPublishOutput" BeforeTargets="PrepareForPublish" Condition="'$(UnitasWebHost)' == 'true'">
+    <RemoveDir Directories="$(PublishDir)" Condition="'$(PublishDir)' != '' and Exists('$(PublishDir)')" />
   </Target>
 
 </Project>

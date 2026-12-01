@@ -2759,6 +2759,7 @@ dependencies = [
  "unitas-jobs",
  "unitas-physics",
  "unitas-render",
+ "wgpu",
  "winit",
 ]
 

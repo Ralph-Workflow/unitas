@@ -42,6 +42,29 @@ fn id_target(format: wgpu::TextureFormat) -> wgpu::ColorTargetState {
     }
 }
 
+/// Capture color+ID MRT targets that stay valid on downlevel adapters.
+///
+/// WebGL2 lacks `INDEPENDENT_BLEND`, so every color target must share one blend
+/// state. Integer ID formats (R32Uint) reject any blend enablement, so the only
+/// legal shared state is `blend: None` on both attachments.
+fn capture_mrt_targets(
+    color_format: wgpu::TextureFormat,
+    id_format: wgpu::TextureFormat,
+    independent_blend: bool,
+    alpha_blend: bool,
+) -> [Option<wgpu::ColorTargetState>; 2] {
+    if independent_blend {
+        let color = if alpha_blend {
+            blend_color_target(color_format)
+        } else {
+            color_target(color_format)
+        };
+        [Some(color), Some(id_target(id_format))]
+    } else {
+        [Some(id_target(color_format)), Some(id_target(id_format))]
+    }
+}
+
 struct PipelineEntryPoints<'a> {
     lit: &'a str,
     unlit: &'a str,
@@ -78,14 +101,18 @@ pub(super) fn create_capture_pipelines(
     shader: &wgpu::ShaderModule,
     color_format: wgpu::TextureFormat,
     id_format: wgpu::TextureFormat,
+    independent_blend: bool,
 ) -> Pipelines {
-    let targets = [Some(color_target(color_format)), Some(id_target(id_format))];
-    let blend_targets = [
-        Some(blend_color_target(color_format)),
-        Some(id_target(id_format)),
-    ];
-    let instanced =
-        create_instanced_capture_pipelines(device, layout, shader, color_format, id_format);
+    let targets = capture_mrt_targets(color_format, id_format, independent_blend, false);
+    let blend_targets = capture_mrt_targets(color_format, id_format, independent_blend, true);
+    let instanced = create_instanced_capture_pipelines(
+        device,
+        layout,
+        shader,
+        color_format,
+        id_format,
+        independent_blend,
+    );
     build_pipelines(
         device,
         layout,
@@ -772,8 +799,9 @@ pub(super) fn create_instanced_capture_pipelines(
     shader: &wgpu::ShaderModule,
     color_format: wgpu::TextureFormat,
     id_format: wgpu::TextureFormat,
+    independent_blend: bool,
 ) -> InstancedPipelines {
-    let targets = [Some(color_target(color_format)), Some(id_target(id_format))];
+    let targets = capture_mrt_targets(color_format, id_format, independent_blend, false);
     let entry_points = InstancedEntryPoints {
         vertex: "vs_main_instanced",
         lit: "fs_capture_lit_instanced",
@@ -806,4 +834,49 @@ pub(super) fn build_instanced_shadow_pipeline(
             },
         },
     )
+}
+
+#[cfg(test)]
+mod capture_mrt_tests {
+    use super::capture_mrt_targets;
+
+    #[test]
+    fn downlevel_capture_mrt_targets_disable_blend_on_both_attachments() {
+        let targets = capture_mrt_targets(
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            wgpu::TextureFormat::R32Uint,
+            false,
+            true,
+        );
+        assert!(matches!(
+            targets[0].as_ref().map(|target| target.blend.is_none()),
+            Some(true)
+        ));
+        assert!(matches!(
+            targets[1].as_ref().map(|target| target.blend.is_none()),
+            Some(true)
+        ));
+        assert!(matches!(
+            targets[1].as_ref().map(|target| target.format),
+            Some(wgpu::TextureFormat::R32Uint)
+        ));
+    }
+
+    #[test]
+    fn independent_capture_mrt_keeps_color_blend_and_unblended_id() {
+        let targets = capture_mrt_targets(
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            wgpu::TextureFormat::R32Uint,
+            true,
+            false,
+        );
+        assert!(matches!(
+            targets[0].as_ref().map(|target| target.blend.is_some()),
+            Some(true)
+        ));
+        assert!(matches!(
+            targets[1].as_ref().map(|target| target.blend.is_none()),
+            Some(true)
+        ));
+    }
 }

@@ -995,6 +995,7 @@ pub fn draw_image_quads(frame: &mut Rgba8, image: &Rgba8, quads: &[TexturedQuad]
 const TEXT_SHADER_SOURCE: &str = r"
 struct Globals {
     resolution: vec2<f32>,
+    _pad: vec2<f32>,
 };
 
 @group(0) @binding(0) var atlas: texture_2d<f32>;
@@ -1316,7 +1317,7 @@ impl TextPipeline {
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
-                        min_binding_size: None,
+                        min_binding_size: wgpu::BufferSize::new(16),
                     },
                     count: None,
                 },
@@ -1476,7 +1477,7 @@ impl TextPipeline {
         let sampler = device.create_sampler(&sampler_desc);
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("image_globals"),
-            size: 8,
+            size: 16,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1571,7 +1572,7 @@ impl TextPipeline {
     fn create_atlas_uniform(device: &wgpu::Device) -> wgpu::Buffer {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("text_globals"),
-            size: 8,
+            size: 16,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         })

@@ -42,19 +42,25 @@ async function fetchBytes(url) {
   return new Uint8Array(await response.arrayBuffer())
 }
 
-function createCanvasContext() {
+function bytesToBase64(bytes) {
+  let binary = ''
+  const chunk = 0x8000
+  for (let index = 0; index < bytes.length; index += chunk) {
+    const slice = bytes.subarray(index, Math.min(index + chunk, bytes.length))
+    binary += String.fromCharCode.apply(null, slice)
+  }
+  return btoa(binary)
+}
+
+async function fetchBytesBase64(url) {
+  return bytesToBase64(await fetchBytes(url))
+}
+
+function resolveCanvas() {
   if (typeof document === 'undefined') {
-    return
+    return null
   }
-
-  const canvas = document.getElementById(CANVAS_ID)
-  if (!canvas) {
-    return
-  }
-
-  globalThis.Module = globalThis.Module || {}
-  globalThis.Module.canvas = canvas
-  canvas.getContext('webgl2', { alpha: false, antialias: true, depth: true })
+  return document.getElementById(CANVAS_ID)
 }
 
 function attachInput(host) {
@@ -281,15 +287,16 @@ async function boot() {
     return
   }
 
-  createCanvasContext()
-
-  const runtime = await dotnet.create()
+  const canvas = resolveCanvas()
+  const runtime = await (canvas
+    ? dotnet.withModuleConfig({ canvas }).create()
+    : dotnet.create())
   runtime.setModuleImports('main.js', {
     UnitasWeb: {
       host: {
         sceneBytes: () => sceneBytes,
         sceneUrl: () => sceneUrl,
-        fetchBytes: (url) => fetchBytes(url),
+        fetchBytesBase64: (url) => fetchBytesBase64(url),
         audioSilentFrames: () => (globalThis.__unitasAudioWbg ? globalThis.__unitasAudioWbg.counters.silentFrames : 0),
         audioUnderflow: () => (globalThis.__unitasAudioWbg ? globalThis.__unitasAudioWbg.counters.audioUnderflow : 0),
         drainedFrames: () => (globalThis.__unitasAudioWbg ? globalThis.__unitasAudioWbg.counters.drainedFrames : 0),

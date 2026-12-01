@@ -59,12 +59,12 @@ namespace Unitas.PlayerHost.Web
         }
 
         [JSExport]
-        public static float[] MixAudio(int frames)
+        public static double[] MixAudio(int frames)
         {
             ulong runtime = _runtimeHandle;
             if (runtime == 0UL || frames <= 0)
             {
-                return Array.Empty<float>();
+                return Array.Empty<double>();
             }
 
             int samples = frames * OutputChannels;
@@ -73,18 +73,24 @@ namespace Unitas.PlayerHost.Web
                 (ulong)(samples * sizeof(float)));
             if (buffer == IntPtr.Zero)
             {
-                return new float[samples];
+                return new double[samples];
             }
 
             ulong mixed = unitas_runtime_audio_mix(
                 runtime,
                 (ulong)frames,
                 (ulong)buffer.ToInt64());
-            float[] output = new float[samples];
+            float[] interleaved = new float[samples];
             int copy = (int)Math.Min(mixed * (ulong)OutputChannels, (ulong)samples);
             if (copy > 0)
             {
-                Marshal.Copy(buffer, output, 0, copy);
+                Marshal.Copy(buffer, interleaved, 0, copy);
+            }
+
+            double[] output = new double[samples];
+            for (int index = 0; index < copy; index++)
+            {
+                output[index] = interleaved[index];
             }
 
             return output;
@@ -188,8 +194,8 @@ namespace Unitas.PlayerHost.Web
         [JSImport("UnitasWeb.host.sceneUrl", "main.js")]
         private static partial string GetSceneUrl();
 
-        [JSImport("UnitasWeb.host.fetchBytes", "main.js")]
-        private static partial Task<byte[]> FetchBytes(string url);
+        [JSImport("UnitasWeb.host.fetchBytesBase64", "main.js")]
+        private static partial Task<string> FetchBytesBase64(string url);
 
         [JSImport("UnitasWeb.host.audioSilentFrames", "main.js")]
         private static partial double AudioSilentFrames();
@@ -232,14 +238,14 @@ namespace Unitas.PlayerHost.Web
             byte[] sceneBytes = GetSceneBytes();
             if (sceneBytes.Length == 0)
             {
-                Console.Error.WriteLine("the browser player received no cooked scene bytes");
+                await Console.Error.WriteLineAsync("the browser player received no cooked scene bytes").ConfigureAwait(true);
                 return (int)PlayerHostStage.InvalidArgument;
             }
 
             ulong runtime = RuntimeInterop.unitas_runtime_new();
             if (runtime == 0UL)
             {
-                Console.Error.WriteLine("The browser player could not create the engine runtime.");
+                await Console.Error.WriteLineAsync("The browser player could not create the engine runtime.").ConfigureAwait(true);
                 return (int)PlayerHostStage.BootFailed;
             }
 
@@ -250,7 +256,7 @@ namespace Unitas.PlayerHost.Web
             IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(runtime, (ulong)sceneBytes.Length);
             if (buffer == IntPtr.Zero)
             {
-                Console.Error.WriteLine("The browser player could not allocate the native scene buffer.");
+                await Console.Error.WriteLineAsync("The browser player could not allocate the native scene buffer.").ConfigureAwait(true);
                 return FailBoot(runtime, (int)PlayerHostStage.BootFailed);
             }
 
@@ -261,7 +267,7 @@ namespace Unitas.PlayerHost.Web
                 (ulong)sceneBytes.Length);
             if (loadResult != 0)
             {
-                Console.Error.WriteLine("the browser player could not load the cooked scene: " + ErrorMessage(runtime));
+                await Console.Error.WriteLineAsync("the browser player could not load the cooked scene: " + ErrorMessage(runtime)).ConfigureAwait(true);
                 return FailBoot(runtime, (int)PlayerHostStage.BootFailed);
             }
 
@@ -271,7 +277,7 @@ namespace Unitas.PlayerHost.Web
             int rootCount = RuntimeInterop.unitas_runtime_root_count(runtime);
             if (Tick(0.0) < 0 || Tick(0.0) < 0)
             {
-                Console.Error.WriteLine("The browser player could not advance a frame.");
+                await Console.Error.WriteLineAsync("The browser player could not advance a frame.").ConfigureAwait(true);
                 return FailBoot(runtime, (int)PlayerHostStage.BootFailed);
             }
 
@@ -317,11 +323,15 @@ namespace Unitas.PlayerHost.Web
             byte[] bytes;
             try
             {
-                bytes = await FetchBytes(url).ConfigureAwait(true);
+                string encoded = await FetchBytesBase64(url).ConfigureAwait(true);
+                bytes = string.IsNullOrEmpty(encoded)
+                    ? Array.Empty<byte>()
+                    : Convert.FromBase64String(encoded);
             }
             catch (Exception thrown)
             {
-                Console.Error.WriteLine("the browser player could not fetch streamed audio " + url + ": " + thrown.Message);
+                await Console.Error.WriteLineAsync(
+                    "the browser player could not fetch streamed audio " + url + ": " + thrown.Message).ConfigureAwait(true);
                 return;
             }
 
@@ -343,13 +353,13 @@ namespace Unitas.PlayerHost.Web
                 (ulong)bytes.Length);
             if (stream == 0UL)
             {
-                Console.Error.WriteLine("the browser player could not load streamed audio bytes for " + name);
+                await Console.Error.WriteLineAsync("the browser player could not load streamed audio bytes for " + name).ConfigureAwait(true);
                 return;
             }
 
             if (unitas_runtime_audio_set_music(runtime, entity, stream) != 0)
             {
-                Console.Error.WriteLine("the browser player could not bind streamed audio " + name);
+                await Console.Error.WriteLineAsync("the browser player could not bind streamed audio " + name).ConfigureAwait(true);
                 return;
             }
 

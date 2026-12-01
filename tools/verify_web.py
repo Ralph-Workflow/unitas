@@ -4,6 +4,7 @@ import http.server
 import itertools
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -18,6 +19,10 @@ if TYPE_CHECKING:
     import socket
     import socketserver
     from collections.abc import Sequence
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from tools.wasm_opt_filter import REAL_WASM_OPT_ENV, prepare_binaryen_compat
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 LANE_DIR = REPO_ROOT / "target" / "web-lane"
@@ -46,6 +51,9 @@ EMSDK_PATH = ":".join(
         str(EMSDK_PYTHON_TOOLS),
     ]
 )
+BINARYEN_REAL_BIN = EMSDK_TOOLS / "bin-inner" / "bin"
+BINARYEN_COMPAT_ROOT = LANE_DIR / "binaryen-compat"
+WASM_OPT_FILTER = REPO_ROOT / "tools" / "wasm_opt_filter.py"
 EMSCRIPTEN_ENV = {
     **os.environ,
     "PATH": EMSDK_PATH + ":" + os.environ.get("PATH", ""),
@@ -1252,6 +1260,19 @@ def write_report(report: dict[str, object]) -> None:
     REPORT_PATH.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 
+def emscripten_build_env() -> dict[str, str]:
+    compat_root = prepare_binaryen_compat(
+        BINARYEN_COMPAT_ROOT,
+        BINARYEN_REAL_BIN,
+        WASM_OPT_FILTER,
+    )
+    return {
+        **EMSCRIPTEN_ENV,
+        "EM_BINARYEN_ROOT": str(compat_root),
+        REAL_WASM_OPT_ENV: str(BINARYEN_REAL_BIN / "wasm-opt"),
+    }
+
+
 def run_build_gates() -> int:
     rc, _ = run_step(
         "build-wasm-module",
@@ -1265,7 +1286,7 @@ def run_build_gates() -> int:
             WEB_TARGET,
         ),
         BUILD_BUDGET_SECONDS,
-        env=EMSCRIPTEN_ENV,
+        env=emscripten_build_env(),
     )
     if rc != 0:
         return rc
@@ -1301,6 +1322,8 @@ def run_driver(url: str, screenshot: Path, console_log: Path) -> tuple[int, str]
 
 def prepare_packaged_app(budget_seconds: float) -> tuple[Path | None, float]:
     publish_started = time.monotonic()
+    shutil.rmtree(APP_DIR, ignore_errors=True)
+    APP_DIR.mkdir(parents=True, exist_ok=True)
     rc, _ = run_step(
         "package-web",
         (
