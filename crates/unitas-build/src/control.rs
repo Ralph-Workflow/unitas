@@ -11,7 +11,9 @@ use crate::bundle::{
     BundleManifest, BUNDLE_MANIFEST_FILENAME, MANAGED_DIR_NAME, PLAYER_HOST_ASSEMBLY_FILENAME,
 };
 use crate::player::{PlayerStartupError, ScriptHost};
-use crate::scripted::{EditTaskExecutor, ScriptedPlayer};
+use crate::scripted::{boot_script_host, EditTaskExecutor, ScriptedPlayer};
+
+use unitas_dotnet::DotnetHost;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SessionState {
@@ -139,6 +141,10 @@ pub struct ControlSession {
     startup_scene_path: PathBuf,
     player: Option<ScriptedPlayer>,
     fallback_runtime: Option<Runtime>,
+    /// The CoreCLR host this session booted. The CLR runtime is process-wide
+    /// and cannot be initialized twice, so the session keeps the host across
+    /// the world restarts it performs.
+    host: Option<DotnetHost>,
     state: SessionState,
     frames: u64,
     delta_seconds: f64,
@@ -154,12 +160,14 @@ impl ControlSession {
         random_seed: u64,
     ) -> Result<Self, ProtocolError> {
         std::env::set_var("UNITAS_MANAGED_LOG_TO_STDERR", "1");
-        let (player, fallback_runtime) = boot_session_hosts(bundle_dir, startup_scene_path)?;
+        let (player, fallback_runtime, host) =
+            boot_session_hosts(bundle_dir, startup_scene_path, None)?;
         Ok(Self {
             bundle_dir: bundle_dir.to_path_buf(),
             startup_scene_path: startup_scene_path.to_path_buf(),
             player,
             fallback_runtime,
+            host,
             state: SessionState::Paused,
             frames: 0,
             delta_seconds,
@@ -331,10 +339,11 @@ impl ControlSession {
     }
 
     fn restart(&mut self) -> Result<(), ProtocolError> {
-        let (player, fallback_runtime) =
-            boot_session_hosts(&self.bundle_dir, &self.startup_scene_path)?;
+        let (player, fallback_runtime, host) =
+            boot_session_hosts(&self.bundle_dir, &self.startup_scene_path, self.host.take())?;
         self.player = player;
         self.fallback_runtime = fallback_runtime;
+        self.host = host;
         self.frames = 0;
         Ok(())
     }
@@ -519,10 +528,33 @@ fn described_tools() -> Vec<Value> {
         .collect()
 }
 
+/// The failure a session reports when the bundle carries no managed player
+/// host payload: the managed world cannot start without it.
+fn script_payload_missing(bundle_dir: &Path) -> ProtocolError {
+    ProtocolError::SessionStartFailed(
+        PlayerStartupError::ScriptPayloadMissing {
+            bundle_dir: bundle_dir.to_path_buf(),
+            expected_path: bundle_dir
+                .join(MANAGED_DIR_NAME)
+                .join(PLAYER_HOST_ASSEMBLY_FILENAME),
+        }
+        .to_string(),
+    )
+}
+
+/// The hosts a session runs: the scripted player, the fallback runtime for a
+/// bundle without a managed host, and the CoreCLR host the session keeps
+/// across its world restarts.
+type SessionHosts = (Option<ScriptedPlayer>, Option<Runtime>, Option<DotnetHost>);
+
+/// Boots the session's hosts. The CoreCLR host is process-wide: the caller
+/// passes the host it already booted and the session keeps it, so a world
+/// restart never initializes the CLR runtime a second time.
 fn boot_session_hosts(
     bundle_dir: &Path,
     startup_scene_path: &Path,
-) -> Result<(Option<ScriptedPlayer>, Option<Runtime>), ProtocolError> {
+    host: Option<DotnetHost>,
+) -> Result<SessionHosts, ProtocolError> {
     let manifest_path = bundle_dir.join(BUNDLE_MANIFEST_FILENAME);
     let required_host = if manifest_path.is_file() {
         Some(
@@ -544,31 +576,37 @@ fn boot_session_hosts(
 
     match required_host {
         Some(ScriptHost::CoreClr) => {
-            let player = ScriptedPlayer::boot(bundle_dir, startup_scene_path)
+            let host = match host {
+                Some(host) => host,
+                None => boot_script_host(bundle_dir)
+                    .map_err(|error| ProtocolError::SessionStartFailed(error.to_string()))?
+                    .ok_or_else(|| script_payload_missing(bundle_dir))?,
+            };
+            let player = ScriptedPlayer::boot_with_host(bundle_dir, startup_scene_path, &host)
                 .map_err(|error| ProtocolError::SessionStartFailed(error.to_string()))?
-                .ok_or_else(|| {
-                    ProtocolError::SessionStartFailed(
-                        PlayerStartupError::ScriptPayloadMissing {
-                            bundle_dir: bundle_dir.to_path_buf(),
-                            expected_path: bundle_dir
-                                .join(MANAGED_DIR_NAME)
-                                .join(PLAYER_HOST_ASSEMBLY_FILENAME),
-                        }
-                        .to_string(),
-                    )
-                })?;
-            Ok((Some(player), None))
+                .ok_or_else(|| script_payload_missing(bundle_dir))?;
+            Ok((Some(player), None, Some(host)))
         }
-        Some(ScriptHost::None) => Ok((None, Some(load_fallback_runtime(startup_scene_path)?))),
+        Some(ScriptHost::None) => {
+            Ok((None, Some(load_fallback_runtime(startup_scene_path)?), host))
+        }
         None => {
-            let player = ScriptedPlayer::boot(bundle_dir, startup_scene_path)
-                .map_err(|error| ProtocolError::SessionStartFailed(error.to_string()))?;
+            let host = match host {
+                Some(host) => Some(host),
+                None => boot_script_host(bundle_dir)
+                    .map_err(|error| ProtocolError::SessionStartFailed(error.to_string()))?,
+            };
+            let player = match host.as_ref() {
+                Some(host) => ScriptedPlayer::boot_with_host(bundle_dir, startup_scene_path, host)
+                    .map_err(|error| ProtocolError::SessionStartFailed(error.to_string()))?,
+                None => None,
+            };
             let fallback_runtime = if player.is_none() {
                 Some(load_fallback_runtime(startup_scene_path)?)
             } else {
                 None
             };
-            Ok((player, fallback_runtime))
+            Ok((player, fallback_runtime, host))
         }
     }
 }

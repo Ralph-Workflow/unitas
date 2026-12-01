@@ -62,6 +62,20 @@ fn boot_dotnet_host(runtime_config_path: &Path) -> Result<DotnetHost, PlayerStar
     })
 }
 
+/// Boots the CoreCLR host for the bundle's managed payload. The CLR runtime
+/// is process-wide and can be initialized only once per process, so the
+/// caller keeps this host and hands it to every later session boot instead
+/// of initializing the runtime again.
+pub fn boot_script_host(bundle_dir: &Path) -> Result<Option<DotnetHost>, PlayerStartupError> {
+    let runtime_config_path = bundle_dir
+        .join(MANAGED_DIR_NAME)
+        .join(PLAYER_HOST_RUNTIME_CONFIG_FILENAME);
+    if !runtime_config_path.is_file() {
+        return Ok(None);
+    }
+    Ok(Some(boot_dotnet_host(&runtime_config_path)?))
+}
+
 fn prepare_persist_root() -> Result<PathBuf, PlayerStartupError> {
     let persist_root = persist_root_directory();
     fs::create_dir_all(&persist_root).map_err(|error| {
@@ -182,6 +196,10 @@ pub struct ScriptedLaunch {
 }
 
 impl ScriptedPlayer {
+    /// Boots the scripted player and initializes the CLR runtime for this
+    /// process. A process that already holds a CoreCLR host boots through
+    /// [`ScriptedPlayer::boot_with_host`] instead: the CLR runtime cannot be
+    /// initialized twice.
     pub fn boot(
         bundle_dir: &Path,
         startup_scene_path: &Path,
@@ -190,6 +208,23 @@ impl ScriptedPlayer {
         let assembly_path = managed_dir.join(PLAYER_HOST_ASSEMBLY_FILENAME);
         let runtime_config_path = managed_dir.join(PLAYER_HOST_RUNTIME_CONFIG_FILENAME);
         if !assembly_path.is_file() || !runtime_config_path.is_file() {
+            return Ok(None);
+        }
+        let host = boot_dotnet_host(&runtime_config_path)?;
+        ScriptedPlayer::boot_with_host(bundle_dir, startup_scene_path, &host)
+    }
+
+    /// Boots the scripted player against an already initialized CoreCLR host.
+    /// The CLR runtime cannot be initialized twice in one process, so a
+    /// session that restarts its world reuses the host it already booted.
+    pub fn boot_with_host(
+        bundle_dir: &Path,
+        startup_scene_path: &Path,
+        host: &DotnetHost,
+    ) -> Result<Option<Self>, PlayerStartupError> {
+        let managed_dir = bundle_dir.join(MANAGED_DIR_NAME);
+        let assembly_path = managed_dir.join(PLAYER_HOST_ASSEMBLY_FILENAME);
+        if !assembly_path.is_file() {
             return Ok(None);
         }
 
@@ -203,7 +238,6 @@ impl ScriptedPlayer {
             });
         }
 
-        let host = boot_dotnet_host(&runtime_config_path)?;
         let ScriptHostEntries {
             init,
             tick,
@@ -211,7 +245,7 @@ impl ScriptedPlayer {
             inject_input,
             collect_logs,
             edit_task,
-        } = load_script_host_entries(&host, &assembly_path)?;
+        } = load_script_host_entries(host, &assembly_path)?;
         let persist_root = prepare_persist_root()?;
         let bundle_root_argument = nul_terminated(&bundle_root)?;
         let persist_root_argument = nul_terminated(&persist_root)?;
