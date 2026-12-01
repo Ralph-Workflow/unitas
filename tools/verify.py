@@ -35,6 +35,7 @@ from tools.verify_timed import (
     host_contention_share,
     kill_timed_gate_group,
     parse_process_cpu_time,
+    process_start_time,
     run_contention,
     run_once,
     run_timed,
@@ -49,6 +50,7 @@ __all__ = [
     "host_contention_share",
     "kill_timed_gate_group",
     "parse_process_cpu_time",
+    "process_start_time",
     "run_contention",
     "run_once",
     "run_timed",
@@ -2664,10 +2666,11 @@ def run_one_test_binary(
             stderr=subprocess.STDOUT,
             start_new_session=True,
         )
+        child_start = process_start_time(process.pid)
         try:
             timed_out, timeout, raw = wait_for_rust_test_binary(process, started, window)
             if timed_out:
-                kill_timed_gate_group(process)
+                kill_timed_gate_group(process, None, child_start)
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     drained = process.communicate(timeout=1.0)[0]
                     if drained:
@@ -2687,7 +2690,7 @@ def run_one_test_binary(
                 output = (raw or b"").decode("utf-8", errors="replace")
         finally:
             if process.poll() is None:
-                kill_timed_gate_group(process)
+                kill_timed_gate_group(process, None, child_start)
         elapsed = time.monotonic() - started
         return name, code, elapsed, output
 

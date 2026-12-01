@@ -511,6 +511,25 @@ def _process_readings(
     return fake_states
 
 
+def test_timed_gate_does_not_signal_a_process_that_recycled_the_gate_pid() -> None:
+    root_pid = 4242
+    readings = [
+        {
+            root_pid: verify_timed.ProcessState(1, root_pid, "S", "bystander-start"),
+        },
+    ]
+    with (
+        mock.patch.object(
+            verify_timed, "read_process_states", side_effect=_process_readings(readings)
+        ),
+        mock.patch.object(os, "killpg") as killpg,
+        mock.patch.object(os, "kill") as kill,
+    ):
+        verify_timed.kill_timed_gate_group(_gate_process(root_pid), None, "gate-start")
+    assert killpg.call_args_list == []
+    assert kill.call_args_list == []
+
+
 def test_timed_gate_does_not_kill_a_pid_a_recycled_process_owns() -> None:
     root_pid = 4242
     recycled_pid = 5151

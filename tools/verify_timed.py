@@ -298,23 +298,43 @@ class ContentionWindow:
         return share, adjusted_seconds(elapsed, share)
 
 
+def process_start_time(pid: int) -> str | None:
+    entry = read_process_states().get(pid)
+    return entry.start if entry is not None else None
+
+
+def live_gate_pid(pid: int, child_start: str | None, states: dict[int, ProcessState]) -> int | None:
+    entry = states.get(pid)
+    if entry is None:
+        return pid
+    if child_start is not None and entry.start != child_start:
+        return None
+    return pid
+
+
 def kill_timed_gate_group(
-    process: subprocess.Popen[bytes], tracker: DescendantTracker | None = None
+    process: subprocess.Popen[bytes],
+    tracker: DescendantTracker | None = None,
+    child_start: str | None = None,
 ) -> None:
     deadline = time.monotonic() + TIMED_TERMINATION_GRACE_SECONDS
     identities = tracker.identities if tracker is not None else {}
     states = read_process_states()
-    record_identities(identities, live_descendant_pids(process.pid, states), states)
+    root = live_gate_pid(process.pid, child_start, states)
+    if root is not None:
+        record_identities(identities, live_descendant_pids(root, states), states)
     for _sweep in range(TIMED_KILL_SWEEP_LIMIT):
         group_killed = False
-        if hasattr(os, "killpg") and group_is_ours(process.pid, states):
+        root = live_gate_pid(process.pid, child_start, states)
+        if root is not None and hasattr(os, "killpg") and group_is_ours(root, states):
             try:
-                os.killpg(process.pid, signal.SIGKILL)
+                os.killpg(root, signal.SIGKILL)
                 group_killed = True
             except (ProcessLookupError, PermissionError):
                 pass
         states = read_process_states()
-        alive = live_descendant_pids(process.pid, states)
+        root = live_gate_pid(process.pid, child_start, states)
+        alive = live_descendant_pids(root, states) if root is not None else set()
         alive |= matching_identities(identities, states)
         for pid in alive:
             with contextlib.suppress(ProcessLookupError, PermissionError):
@@ -331,9 +351,11 @@ def kill_timed_gate_group(
 
 
 def terminate_timed_gate(
-    process: subprocess.Popen[bytes], tracker: DescendantTracker | None = None
+    process: subprocess.Popen[bytes],
+    tracker: DescendantTracker | None = None,
+    child_start: str | None = None,
 ) -> None:
-    kill_timed_gate_group(process, tracker)
+    kill_timed_gate_group(process, tracker, child_start)
     with contextlib.suppress(subprocess.TimeoutExpired):
         process.wait(timeout=TIMED_TERMINATION_GRACE_SECONDS)
 
@@ -413,6 +435,7 @@ def run_timed_attempt(
         except OSError as error:
             sys.stderr.write(f"gate {label} could not start {command[0]!r}: {error}\n")
             return None
+        child_start = process_start_time(process.pid)
         tracker = DescendantTracker(process.pid)
         sampler = DescendantSampler(tracker)
 
@@ -421,12 +444,12 @@ def run_timed_attempt(
                 process, window.current_deadline, pending, clock, sampler
             )
         except KeyboardInterrupt:
-            terminate_timed_gate(process, tracker)
+            terminate_timed_gate(process, tracker, child_start)
             raise
         if returncode is None:
             finished = process.poll()
             if finished is None:
-                terminate_timed_gate(process, tracker)
+                terminate_timed_gate(process, tracker, child_start)
                 sys.stdout.write(
                     f"gate {label} exceeded the {budget:g}s budget and was terminated\n"
                 )
@@ -533,6 +556,7 @@ def run_once_attempt(label: str, budget: float, command: Sequence[str]) -> int:
     started = time.monotonic()
     window = ContentionWindow(budget, time.monotonic)
     process = subprocess.Popen(command, cwd=REPO_ROOT, start_new_session=True)
+    child_start = process_start_time(process.pid)
     tracker = DescendantTracker(process.pid)
     sampler = DescendantSampler(tracker)
 
@@ -544,7 +568,7 @@ def run_once_attempt(label: str, budget: float, command: Sequence[str]) -> int:
             finished = process.poll()
             if finished is None:
                 effective = window.deadline - window.started
-                kill_timed_gate_group(process)
+                kill_timed_gate_group(process, None, child_start)
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     process.wait(timeout=TIMED_TERMINATION_GRACE_SECONDS)
                 sys.stderr.write(
@@ -569,7 +593,7 @@ def run_once_attempt(label: str, budget: float, command: Sequence[str]) -> int:
             )
         return returncode
     finally:
-        kill_timed_gate_group(process, tracker)
+        kill_timed_gate_group(process, tracker, child_start)
 
 
 def run_once(argv: Sequence[str]) -> int:
