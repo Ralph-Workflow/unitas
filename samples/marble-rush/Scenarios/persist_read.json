@@ -7,6 +7,221 @@
       }
     },
     {
+      "inject_key": {
+        "key": "Return",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_key": {
+        "key": "Return",
+        "pressed": false
+      }
+    },
+    {
+      "inject_key": {
+        "key": "W",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 26,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_key": {
+        "key": "W",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 25,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_key": {
+        "key": "A",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 12,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "tick": {
+        "frames": 14,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_key": {
+        "key": "A",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 25,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_key": {
+        "key": "S",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 24,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "tick": {
+        "frames": 24,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "tick": {
+        "frames": 14,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_key": {
+        "key": "S",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 25,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_key": {
+        "key": "D",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 24,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "tick": {
+        "frames": 24,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "tick": {
+        "frames": 14,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_key": {
+        "key": "D",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 25,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_key": {
+        "key": "W",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 24,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "tick": {
+        "frames": 24,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "tick": {
+        "frames": 14,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_key": {
+        "key": "W",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 25,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_key": {
+        "key": "A",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 24,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_key": {
+        "key": "A",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 25,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "tick": {
+        "frames": 20,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "load_scene": {
+        "path": "Assets/Scenes/MarbleRush.unity"
+      }
+    },
+    {
       "tick": {
         "frames": 5,
         "delta_seconds": 0.016666666666666666
@@ -16,7 +231,7 @@
   "checkpoints": [
     {
       "id": "records_restored",
-      "after_step": 1,
+      "after_step": 38,
       "kind": "log",
       "severity": "log",
       "contains": "Records loaded medals arena1=gold bestTime 3.400 bestScore 50 arenas arena1,arena2 quality high bytes 166"

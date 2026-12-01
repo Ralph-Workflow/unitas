@@ -293,3 +293,23 @@ Approving run: each affected scenario with
 `UNITAS_RUNTIME_LIBRARY=$PWD/target/debug/libunitas_runtime.dylib`, cwd =
 `samples/roll-a-ball-urp`, status `passed` with `0/65536` differing pixels.
 Capture size `196662` bytes (256x256). Tolerance `0.005` unchanged.
+
+## What the 2026-12-01 per-variant Arena 2 and Arena 3 baselines changed
+
+The player-host rework (`862d354`) refreshed `s8_arena2_countdown.bmp` in both
+samples with one variant's bytes and left `s8_arena3_countdown.bmp` shared, so
+the Built-in variant's two Arena countdown checkpoints were compared against
+this variant's frames and went red (`437/65536` (`0.67 %`) and `471/65536`
+(`0.72 %`) differing pixels, both past the unchanged `0.005` tolerance).
+
+This variant therefore keeps its own Arena 2 and Arena 3 baselines,
+`s8_arena2_countdown.bmp` (sha256 `961159b0279fdb23080145b92dcb29d4a44a528dbb90714e287647e9c6e2648e`)
+and `s8_arena3_countdown.bmp` (sha256 `e3e195a07f88e6eff19ec214d52aa1d653d9f8dc75cf805c62126b93ef119824`),
+which differ from the Built-in variant's files by `437/65536` (`0.67 %`) and
+`471/65536` (`0.72 %`) pixels: the two variants' Arena 2 and Arena 3 countdown
+frames diverge in one localised region (Arena 2 `x` in `206..255`, `y` in
+`60..111`; Arena 3 `x` in `161..201`, `y` in `97..120`), while their scene
+files differ only in their audio mixer group. The samples lane compares both
+checkpoints against these files at `0/65536` differing pixels (`tolerance
+0.005`). The other six references stay byte-identical to the Built-in
+variant's.

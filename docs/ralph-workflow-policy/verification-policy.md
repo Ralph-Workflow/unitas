@@ -405,14 +405,25 @@ The named non-default profiles, each with the five required fields:
   whether the flip came from the trusted path or only from the untrusted
   fallback event), and a clock oracle (two `nativeProfilerMs` samples where
   the second is larger than the first and positive); fails hard when run;
-  last run 2026-11-30 recorded the corrected oracle via unit tests and
-  `--self-check` (canvas rect, presentStatus, pointer observation, pixel,
-  input, and clock oracles), then a packaged GLES/WebGL2 attempt that linked
-  with `-sMAX_WEBGL_VERSION=2 -lEGL -lGL` and Rust EGL platform stubs for
-  `eglGetPlatformDisplay` / `eglCreatePlatformWindowSurface`, yet aborted at
-  boot with `RuntimeError: function signature mismatch` before any frame;
-  the emscripten GLES changes were reverted to wgpu noop and that measured
-  blocker is the next-phase render work; staleness horizon one milestone.
+  last run 2026-12-01 on the current tree: the boot oracles are green — the
+  lane report at `target/web-lane/report.json` records `booted` true, 60
+  frames against the 60-frame floor, zero console errors and zero uncaught
+  exceptions, the trusted-CDP input and pointer oracles observed, the clock
+  oracle's second profiler sample larger than the first, and the
+  `unitas-scene-facts` console line carrying `managedBoot` 1 — while the
+  lane still exits non-zero because three oracles remain red: the pixel
+  oracle (the canvas is blank), `presentStatus` `-2`, and the browser audio
+  oracle (the page installs the measurement hook and finds the
+  `AudioContext` constructor, but the engine creates no context);
+  the render blocker is unchanged and already measured: the emscripten
+  backend stays on the wgpu noop path, the earlier packaged GLES/WebGL2
+  attempt that linked with `-sMAX_WEBGL_VERSION=2 -lEGL -lGL` and Rust EGL
+  platform stubs for `eglGetPlatformDisplay` / `eglCreatePlatformWindowSurface`
+  aborted at boot with `RuntimeError: function signature mismatch`, and those
+  emscripten GLES changes were reverted; a working WebGL2/EGL bind that does
+  not trap, and a browser audio output path that creates a context and
+  produces measurable energy, are the next-phase render and platform work;
+  staleness horizon one milestone.
 - Lane, ownership, and policy records name subsystems or areas, never
   worktrees, branches, or agents.
 

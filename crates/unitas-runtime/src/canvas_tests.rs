@@ -215,13 +215,16 @@ fn panel(
 #[test]
 fn rect_transform_set_and_corners_round_trip_the_unity_anchor_math() {
     let mut state = canvas();
+    // The canvas model materializes a runtime-created object on demand; the
+    // setter itself never invents a rect for an entity it does not own.
+    state.ensure_canvas_and_rect(PANEL_ID, RECT_SCREEN);
     assert!(
         state.set_rect_transform(
             PANEL_ID,
             panel([0.0, 1.0], [0.0, 1.0], [120.0, 40.0], [30.0, -20.0]),
             RECT_SCREEN,
         ),
-        "a runtime-created object takes the rect the setter pushes"
+        "an owned object takes the rect the setter pushes"
     );
     assert_eq!(
         state.rect_transform_corners(PANEL_ID, RECT_SCREEN),

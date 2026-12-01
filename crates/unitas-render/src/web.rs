@@ -108,8 +108,8 @@ struct EmscriptenSurface;
 impl wgpu::rwh::HasWindowHandle for EmscriptenSurface {
     fn window_handle(&self) -> Result<wgpu::rwh::WindowHandle<'_>, wgpu::rwh::HandleError> {
         let handle = wgpu::rwh::RawWindowHandle::Web(wgpu::rwh::WebWindowHandle::new(0));
-        // SAFETY: the web window handle carries only canvas id 0 and owns no pointer data, so the borrow cannot dangle.
-        Ok(unsafe { wgpu::rwh::WindowHandle::borrow_raw(handle) })
+        // The web window handle carries only canvas id 0 and owns no pointer data.
+        Ok(wgpu::rwh::WindowHandle::new(handle))
     }
 }
 

@@ -47,10 +47,13 @@ namespace Unitas.Samples.MarbleRush
         /// <summary>
         /// Awards a finished run: it keeps the arena's best time and score,
         /// earns the medal the run's duration earns and unlocks the next arena.
+        /// The store reports the records it holds before the run overwrites
+        /// them, so a session always shows what it restored and what it saved.
         /// </summary>
         /// <returns>True when the run is the arena's best run so far.</returns>
         public static bool SaveRun(float seconds, int score)
         {
+            Restore();
             float previousBest = BestTime;
             bool isBest = previousBest <= 0f || seconds <= previousBest;
             string earned = MedalFor(seconds);

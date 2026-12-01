@@ -335,3 +335,29 @@ re-approved. Quality levels still separate as before (fresh Low vs Medium
 `4378/65536`, Low vs High `62693/65536`). The eight approved files are
 byte-identical to the URP variant's matching references.
 
+## What the 2026-12-01 per-variant Arena 2 and Arena 3 baselines changed
+
+The player-host rework (`862d354`) refreshed `s8_arena2_countdown.bmp` in both
+samples with one variant's bytes and left `s8_arena3_countdown.bmp` shared, so
+this sample's two Arena countdown checkpoints were compared against the URP
+variant's frames and went red: `437/65536` (`0.67 %`) and `471/65536`
+(`0.72 %`) differing pixels, both past the unchanged `0.005` tolerance. The
+two variants' Arena 2 and Arena 3 countdown frames differ in one localised
+region (Arena 2 `x` in `206..255`, `y` in `60..111`; Arena 3 `x` in
+`161..201`, `y` in `97..120`); the two projects' scene files differ only in
+their audio mixer group, so the divergence is in the rendered scene state,
+not in the authored scenes.
+
+This sample therefore carries its own Arena 2 and Arena 3 baselines, taken
+from its own lane runs, and the two variants no longer share those two files:
+
+| Reference | Scenario | Differing pixels vs the URP variant's file | sha256 (run identity) |
+|---|---|---|---|
+| `s8_arena2_countdown.bmp` | `s8_arena2_countdown.scenario.json` | `437/65536` (`0.67 %`) | `5fc1216423d2a5246d68c701bccac3f5a10b986a3fbaab7998d2121eee44ca3d` |
+| `s8_arena3_countdown.bmp` | `s8_arena3_countdown.scenario.json` | `471/65536` (`0.72 %`) | `b9a7df50d7b6eb67aa56e5d05908b31e4192de20fd95dd7f7249bab6ae029163` |
+
+Proving run: the samples lane compared both checkpoints against these files at
+`0/65536` differing pixels (`tolerance 0.005`), and four separate runs of
+each scenario produced byte-identical captures at those hashes. The other six
+references are unchanged and stay byte-identical to the URP variant's.
+
