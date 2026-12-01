@@ -5,7 +5,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::time::Instant;
 
 const CAPTURE_MAGIC: u32 = 0x5052_4643;
-const CAPTURE_VERSION: u32 = 1;
+/// The capture layout the runtime writes: a magic, a version, the number of
+/// markers the capture retains, the retention flags, the measured time the
+/// retained tree no longer holds, the root duration and name, and then the
+/// markers themselves.
+const CAPTURE_VERSION: u32 = 2;
+/// The header flag that tells the reader the capture dropped its retained
+/// tree at least once.
+const CAPTURE_FLAG_TRUNCATED: u32 = 1;
 const ROOT_NAME: &str = "Capture";
 const FRAME_NAME: &str = "Frame";
 
@@ -60,6 +67,7 @@ struct Capture {
     scratch: Vec<u8>,
     bytes: Vec<u8>,
     accumulated_ns: u64,
+    truncated: bool,
 }
 
 impl Capture {
@@ -71,6 +79,7 @@ impl Capture {
             scratch: Vec::new(),
             bytes: Vec::new(),
             accumulated_ns: 0,
+            truncated: false,
         }
     }
 
@@ -151,6 +160,7 @@ impl Capture {
             return;
         }
         self.accumulated_ns = self.accumulated_ns.saturating_add(self.retained_total_ns());
+        self.truncated = true;
         self.root = MarkerNode::new();
         self.root.name = ROOT_NAME.to_string();
         self.nodes.clear();
@@ -159,16 +169,6 @@ impl Capture {
 
     fn no_open_marker() -> bool {
         STACK.with(|stack| stack.borrow().is_empty())
-    }
-
-    fn count(&self, index: usize) -> u32 {
-        let mut total = 1u32;
-        if let Some(marker) = self.nodes.get(index) {
-            for child in &marker.children {
-                total += self.count(*child);
-            }
-        }
-        total
     }
 
     fn write(&self, index: usize, depth: u32, bytes: &mut Vec<u8>) {
@@ -185,12 +185,20 @@ impl Capture {
         }
     }
 
+    /// The header flags of the capture. The truncation flag tells the reader
+    /// that the capture dropped its retained tree, so a reader can tell a
+    /// complete capture from a truncated one.
+    fn flags(&self) -> u32 {
+        if self.truncated { CAPTURE_FLAG_TRUNCATED } else { 0 }
+    }
+
     fn serialize(&self) -> Vec<u8> {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&CAPTURE_MAGIC.to_le_bytes());
         bytes.extend_from_slice(&CAPTURE_VERSION.to_le_bytes());
-        bytes.extend_from_slice(&self.count(0).to_le_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&u32::try_from(self.nodes.len()).unwrap_or(0).to_le_bytes());
+        bytes.extend_from_slice(&self.flags().to_le_bytes());
+        bytes.extend_from_slice(&self.accumulated_ns.to_le_bytes());
         bytes.extend_from_slice(&self.root.duration_ns.to_le_bytes());
         let name = self.root.name.as_bytes();
         bytes.extend_from_slice(&u32::try_from(name.len()).unwrap_or(0).to_le_bytes());
@@ -262,6 +270,7 @@ pub fn start_capture() {
         capture.scratch.clear();
         capture.bytes.clear();
         capture.accumulated_ns = 0;
+        capture.truncated = false;
     });
     RECORDING.store(true, Ordering::Relaxed);
 }
@@ -416,6 +425,9 @@ mod tests {
         retained_nodes, start_capture, stop_capture, total_ms, with_capture,
     };
 
+    /// The header flag bit that tells the reader the capture dropped its tree.
+    const TRUNCATED_FLAG: u32 = 1;
+
     static RUN_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
@@ -497,6 +509,34 @@ mod tests {
     }
 
     #[test]
+    fn a_long_capture_discloses_the_truncation_of_its_retained_tree() {
+        let mut capture = Capture::new();
+        capture.recording = true;
+        for _ in 0..(MAX_RETAINED_NODES + 64) {
+            let marker = capture.begin("Span");
+            std::thread::sleep(Duration::from_micros(1));
+            capture.end(marker.unwrap_or(0));
+        }
+        let header = read_capture_header(&capture.serialize());
+        assert!(
+            header.truncated,
+            "a capture that dropped its retained tree says so"
+        );
+        assert_eq!(
+            header.retained_nodes, 64,
+            "the capture reports the markers it still holds"
+        );
+        assert!(
+            header.retained_nodes < MAX_RETAINED_NODES,
+            "the retained tree stays smaller than its bound"
+        );
+        assert!(
+            header.dropped_ns > 0,
+            "the capture reports the measured time its tree no longer holds"
+        );
+    }
+
+    #[test]
     fn repeated_ticks_keep_a_monotonic_total_and_a_bounded_tree()
     -> Result<(), Box<dyn std::error::Error>> {
         let _guard = RUN_LOCK
@@ -536,6 +576,28 @@ mod tests {
         end_phase(marker);
         stop_capture();
         assert!(total_ms() > 0.0);
+    }
+
+    /// The header a capture carries about its own retention.
+    struct CaptureHeader {
+        truncated: bool,
+        retained_nodes: usize,
+        dropped_ns: u64,
+    }
+
+    /// Reads the header of a capture the way the readers of the capture do.
+    fn read_capture_header(bytes: &[u8]) -> CaptureHeader {
+        let mut cursor = 0usize;
+        let _magic = read_u32(bytes, &mut cursor).unwrap_or(0);
+        let _version = read_u32(bytes, &mut cursor).unwrap_or(0);
+        let retained_nodes = read_u32(bytes, &mut cursor).unwrap_or(0) as usize;
+        let flags = read_u32(bytes, &mut cursor).unwrap_or(0);
+        let dropped_ns = read_u64(bytes, &mut cursor).unwrap_or(0);
+        CaptureHeader {
+            truncated: flags & TRUNCATED_FLAG != 0,
+            retained_nodes,
+            dropped_ns,
+        }
     }
 
     fn parse_frames(bytes: &[u8]) -> Vec<Vec<String>> {

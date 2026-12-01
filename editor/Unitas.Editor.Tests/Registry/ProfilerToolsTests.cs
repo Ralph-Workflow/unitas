@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text.Json.Nodes;
+using Unitas.Bridge;
 using Unitas.Editor.Mcp;
 
 namespace Unitas.Editor.Tests
@@ -90,6 +91,8 @@ namespace Unitas.Editor.Tests
                 new JsonObject { ["playSessionId"] = playSessionId });
         }
 
+        /// The editor instance round trip runs against a live runtime image,
+        /// so the capture it reads holds the frames that runtime ticked.
         private static void EditorInstanceProfileRoundTripNamesItsCaptureContext()
         {
             using McpHost host = new McpHost(new FixedClock(1_700_000_000_000L));
@@ -97,6 +100,9 @@ namespace Unitas.Editor.Tests
             BuiltinDefaults.RegisterAll(host, manager);
             string session = host.CreateSession(new SessionIdentity("agent-1", "stdio", "stdio-local"));
             host.GrantScope(session, Scope.ExecuteProjectCode, GrantAuthority.Person);
+
+            using BridgeHost runtime = new BridgeHost();
+            runtime.Tick(0.02);
 
             JsonObject start = (JsonObject)host.CallTool(session, "profile.start", new JsonObject());
             Check.That(
@@ -106,6 +112,8 @@ namespace Unitas.Editor.Tests
                 "profiler: profile.start names the editor capture context",
                 "editor-instance",
                 ((JsonObject)start["content"]!)["captureContext"]!.GetValue<string>());
+
+            runtime.Tick(0.02);
 
             JsonObject stop = (JsonObject)host.CallTool(session, "profile.stop", new JsonObject());
             Check.That(
@@ -127,6 +135,21 @@ namespace Unitas.Editor.Tests
             Check.That(
                 "profiler: profile.read answers the captured time",
                 readContent["framesMs"] is JsonValue);
+
+            JsonArray frames = (JsonArray)readContent["frames"]!;
+            Check.That(
+                "profiler: the editor capture holds the frames it ticked",
+                frames.Count > 0);
+            JsonObject firstFrame = (JsonObject)frames[0]!;
+            Check.Equal(
+                "profiler: the captured frame names itself",
+                "Frame",
+                firstFrame["name"]!.GetValue<string>());
+            Check.That(
+                "profiler: the captured frame carries its phases",
+                (firstFrame["children"] as JsonArray)?.Count > 0);
+
+            runtime.Shutdown();
         }
 
         private static void PlaySessionStateCarriesTheFrameWallTime()

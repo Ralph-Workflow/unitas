@@ -1,80 +1,157 @@
 {
   "name": "agent_authoring_perf",
+  "scene": "samples/marble-rush/Assets/Scenes/MarbleRush.unity",
   "absent_logs": [
     "triggered twice",
-    "collect chime missing source"
+    "collect chime missing source",
+    "Pickup destroyed null False"
   ],
   "steps": [
     {
+      "editor_file_digest": {
+        "path": "samples/marble-rush/Assets/Scenes/MarbleRush.unity"
+      }
+    },
+    {
+      "editor_tool": {
+        "tool": "scene.open",
+        "arguments": {
+          "path": "Assets/Scenes/MarbleRush.unity"
+        }
+      }
+    },
+    {
+      "editor_tool": {
+        "tool": "scene.create_object",
+        "arguments": {
+          "name": "BonusPickup",
+          "parentFileId": 1000000081
+        }
+      }
+    },
+    {
+      "editor_tool": {
+        "tool": "scene.set_property",
+        "arguments": {
+          "fileId": "$create.fileId",
+          "path": "m_Name",
+          "value": "BonusPickup_1"
+        }
+      }
+    },
+    {
+      "editor_tool": {
+        "tool": "scene.save",
+        "arguments": {}
+      }
+    },
+    {
+      "editor_assert_file_changed": {
+        "path": "samples/marble-rush/Assets/Scenes/MarbleRush.unity"
+      }
+    },
+    {
+      "editor_tool": {
+        "tool": "scene.destroy_object",
+        "arguments": {
+          "fileId": "$create.fileId"
+        }
+      }
+    },
+    {
+      "editor_tool": {
+        "tool": "scene.save",
+        "arguments": {}
+      }
+    },
+    {
+      "editor_assert_file_unchanged": {
+        "path": "samples/marble-rush/Assets/Scenes/MarbleRush.unity"
+      }
+    },
+    {
+      "editor_tool": {
+        "tool": "scene.set_property",
+        "arguments": {
+          "fileId": 1000000092,
+          "path": "m_LocalPosition.x",
+          "value": "3.5"
+        }
+      }
+    },
+    {
+      "editor_tool": {
+        "tool": "scene.save",
+        "arguments": {}
+      }
+    },
+    {
+      "editor_assert_file_changed": {
+        "path": "samples/marble-rush/Assets/Scenes/MarbleRush.unity"
+      }
+    },
+    {
+      "editor_tool": {
+        "tool": "editor.undo",
+        "arguments": {}
+      }
+    },
+    {
+      "editor_tool": {
+        "tool": "scene.save",
+        "arguments": {}
+      }
+    },
+    {
+      "editor_assert_file_unchanged": {
+        "path": "samples/marble-rush/Assets/Scenes/MarbleRush.unity"
+      }
+    },
+    {
       "load_scene": {
-        "path": "Assets/Scenes/MarbleRush.unity"
+        "path": "samples/marble-rush/Assets/Scenes/MarbleRush.unity",
+        "mode": "single"
       }
     },
     {
       "tick": {
-        "frames": 4,
-        "delta_seconds": 0.016666666666666666
-      }
-    },
-    {
-      "inject_key": {
-        "key": "W",
-        "pressed": true
-      }
-    },
-    {
-      "tick": {
-        "frames": 20,
-        "delta_seconds": 0.016666666666666666
-      }
-    },
-    {
-      "inject_key": {
-        "key": "W",
-        "pressed": false
-      }
-    },
-    {
-      "tick": {
-        "frames": 6,
+        "frames": 60,
         "delta_seconds": 0.016666666666666666
       }
     }
   ],
   "checkpoints": [
     {
-      "id": "pickup_fixture_at_its_authored_spot",
-      "after_step": 2,
+      "id": "pickup-restored-to-its-authored-position",
+      "after_step": 1,
       "kind": "transform_position",
       "object": "Pickup_1",
       "expected": [
-        0,
+        3,
         0.75,
-        2.25
+        3
       ],
-      "tolerance": 0.25
+      "tolerance": 0.05
     },
     {
-      "id": "fixture_property_edited_by_the_workload",
-      "after_step": 6,
-      "kind": "log",
-      "severity": "log",
-      "contains": "Pickup collected score 1"
+      "id": "pickups-root-intact-after-the-authoring-round-trip",
+      "after_step": 1,
+      "kind": "transform_position",
+      "object": "Pickups",
+      "expected": [
+        0,
+        0,
+        0
+      ],
+      "tolerance": 0.05
     },
     {
-      "id": "score_property_edited_by_the_workload",
-      "after_step": 6,
-      "kind": "log",
-      "severity": "log",
-      "contains": "Score +1 total 1"
-    },
-    {
-      "id": "authoring_workload_frame_budget",
-      "after_step": 6,
+      "id": "authoring-workload-frame-budget",
+      "after_step": 2,
       "kind": "perf_assert",
-      "max_frame_ms": 1050,
+      "max_frame_ms": 3740.34,
       "avg_frame_ms_over": 20,
-      "avg_frame_ms": 20
+      "avg_frame_ms": 126.36
     }
   ]
 }

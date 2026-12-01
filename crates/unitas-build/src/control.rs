@@ -576,11 +576,14 @@ impl ControlSession {
         } else {
             return Err(ProtocolError::NotPlaying);
         };
-        let frames = decode_capture_frames(&bytes).map_err(ProtocolError::ProfileFailed)?;
+        let capture = decode_capture(&bytes).map_err(ProtocolError::ProfileFailed)?;
         Ok(json!({
             "ok": true,
-            "frames": frames,
+            "frames": capture.frames,
             "frames_ms": self.frame_millis,
+            "truncated": capture.truncated,
+            "retained_nodes": capture.retained_nodes,
+            "dropped_ms": capture.dropped_ns as f64 / 1_000_000.0,
         }))
     }
 }
@@ -588,18 +591,30 @@ impl ControlSession {
 /// The magic the runtime profiler writes at the head of a capture.
 const CAPTURE_MAGIC: u32 = 0x5052_4643;
 /// The capture layout the runtime profiler writes.
-const CAPTURE_VERSION: u32 = 1;
+const CAPTURE_VERSION: u32 = 2;
+/// The header flag that tells the reader the capture dropped its tree.
+const CAPTURE_FLAG_TRUNCATED: u32 = 1;
 /// One marker of a capture, in the order the runtime wrote it.
 struct CaptureNode {
     name: String,
     duration_ns: u64,
     depth: u32,
 }
+/// A capture the runtime profiler wrote: the frame tree it holds and the
+/// retention metadata the capture carries about itself.
+struct DecodedCapture {
+    frames: Value,
+    truncated: bool,
+    retained_nodes: u64,
+    dropped_ns: u64,
+}
 /// Decodes the capture bytes the runtime profiler wrote into the frame tree
-/// the control protocol answers with. The layout is the runtime's own: a
-/// magic, a version, the marker count, and then the markers in the order
-/// they were written, each carrying its depth in the tree.
-fn decode_capture_frames(bytes: &[u8]) -> Result<Value, String> {
+/// and the retention metadata the control protocol answers with. The layout
+/// is the runtime's own: a magic, a version, the number of markers the
+/// capture retains, the retention flags, the measured time the retained tree
+/// no longer holds, the root duration and name, and then the markers in the
+/// order they were written, each carrying its depth in the tree.
+fn decode_capture(bytes: &[u8]) -> Result<DecodedCapture, String> {
     let mut cursor = 0usize;
     let magic = read_capture_u32(bytes, &mut cursor)?;
     if magic != CAPTURE_MAGIC {
@@ -613,7 +628,12 @@ fn decode_capture_frames(bytes: &[u8]) -> Result<Value, String> {
             "the capture carries the unsupported version {version}"
         ));
     }
-    let _marker_count = read_capture_u32(bytes, &mut cursor)?;
+    let retained_nodes = u64::from(read_capture_u32(bytes, &mut cursor)?);
+    let flags = read_capture_u32(bytes, &mut cursor)?;
+    let dropped_ns = read_capture_u64(bytes, &mut cursor)?;
+    let _root_duration_ns = read_capture_u64(bytes, &mut cursor)?;
+    let root_name_length = read_capture_u32(bytes, &mut cursor)? as usize;
+    skip_capture_bytes(bytes, &mut cursor, root_name_length)?;
     let mut nodes = Vec::new();
     while cursor < bytes.len() {
         let depth = read_capture_u32(bytes, &mut cursor)?;
@@ -640,7 +660,12 @@ fn decode_capture_frames(bytes: &[u8]) -> Result<Value, String> {
     // The first marker is the capture root; the frames hang below it.
     let mut index = usize::from(!nodes.is_empty() && nodes[0].depth == 0);
     let frames = collect_capture_children(&nodes, &mut index, 1);
-    Ok(Value::Array(frames))
+    Ok(DecodedCapture {
+        frames: Value::Array(frames),
+        truncated: flags & CAPTURE_FLAG_TRUNCATED != 0,
+        retained_nodes,
+        dropped_ns,
+    })
 }
 /// Collects the markers at one depth and the markers nested below them.
 fn collect_capture_children(nodes: &[CaptureNode], index: &mut usize, depth: u32) -> Vec<Value> {
@@ -657,8 +682,7 @@ fn collect_capture_children(nodes: &[CaptureNode], index: &mut usize, depth: u32
     }
     children
 }
-fn read_capture_u32(bytes: &[u8], cursor: &mut usize) -> Result<u32, String> {
-    let end = cursor
+fn read_capture_u32(bytes: &[u8], cursor: &mut usize) -> Result<u32, String> {    let end = cursor
         .checked_add(4)
         .ok_or("the capture cursor overflows")?;
     if end > bytes.len() {
@@ -680,6 +704,19 @@ fn read_capture_u64(bytes: &[u8], cursor: &mut usize) -> Result<u64, String> {
     raw.copy_from_slice(&bytes[*cursor..end]);
     *cursor = end;
     Ok(u64::from_le_bytes(raw))
+}
+/// Skips the bytes of the capture the reader does not need.
+fn skip_capture_bytes(bytes: &[u8], cursor: &mut usize, length: usize) -> Result<(), String> {
+    let end = cursor
+        .checked_add(length)
+        .ok_or("the capture cursor overflows")?;
+    if end > bytes.len() {
+        return Err(String::from(
+            "the capture ends before its root name does",
+        ));
+    }
+    *cursor = end;
+    Ok(())
 }
 fn parse_tool_payload(name: &str, payload: &str) -> Result<Value, ProtocolError> {
     let parsed: Value = match serde_json::from_str(payload) {
@@ -1465,6 +1502,37 @@ mod tests {
         assert!(
             phases[0]["name"].as_str().is_some(),
             "the captured phase carries no name: {payload}"
+        );
+        Ok(())
+    }
+    #[test]
+    fn a_long_profile_read_discloses_the_truncation_of_the_capture() -> Result<(), String> {
+        // The runtime keeps at most 1024 markers in a capture, so a capture
+        // that runs this many frames outgrows its bound and is truncated.
+        const RETAINED_NODE_BOUND: u64 = 1024;
+        let mut session = session(91)?;
+        session
+            .dispatch(&Request::ProfileStart)
+            .map_err(|error| error.outcome())?;
+        session
+            .dispatch(&Request::Step { frames: 200 })
+            .map_err(|error| error.outcome())?;
+        session
+            .dispatch(&Request::ProfileStop)
+            .map_err(|error| error.outcome())?;
+        let payload = session
+            .dispatch(&Request::ProfileRead)
+            .map_err(|error| error.outcome())?;
+        assert_eq!(
+            payload["truncated"], json!(true),
+            "the read discloses that the capture dropped its retained tree: {payload}"
+        );
+        let retained_nodes = payload["retained_nodes"]
+            .as_u64()
+            .ok_or("the read carries no retained node count")?;
+        assert!(
+            retained_nodes < RETAINED_NODE_BOUND,
+            "the retained tree stays smaller than its bound: {payload}"
         );
         Ok(())
     }
