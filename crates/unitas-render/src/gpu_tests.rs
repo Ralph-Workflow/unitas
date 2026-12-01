@@ -2297,7 +2297,7 @@ fn canvas_target(
 
 fn draw_canvas(
     renderer: &Renderer,
-    target_view: &wgpu::TextureView,
+    texture_view: &wgpu::TextureView,
     size: (u32, u32),
     canvas: &[CanvasUiItem],
 ) -> Result<(), RenderError> {
@@ -2308,7 +2308,7 @@ fn draw_canvas(
         background: BACKGROUND,
     };
     renderer.render_frame_to_view(
-        target_view,
+        texture_view,
         wgpu::TextureFormat::Rgba8Unorm,
         &SurfaceFrame {
             instances: &[],

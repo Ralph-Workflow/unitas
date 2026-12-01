@@ -637,7 +637,7 @@
         "--repeat",
         "2"
       ],
-      "persistence": null,
+      "persistence": "isolated",
       "references": [],
       "enabled": true,
       "front_ends": [

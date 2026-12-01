@@ -1,6 +1,14 @@
 {
   "name": "speed_trail",
   "steps": [
+    { "load_scene": { "path": "Assets/Scenes/Title.unity" } },
+    { "tick": { "frames": 2, "delta_seconds": 0.016666666666666666 } },
+    { "inject_pointer": { "x": 708, "y": 348 } },
+    { "tick": { "frames": 2, "delta_seconds": 0.016666666666666666 } },
+    { "inject_mouse_button": { "button": 0, "pressed": true } },
+    { "tick": { "frames": 2, "delta_seconds": 0.016666666666666666 } },
+    { "inject_mouse_button": { "button": 0, "pressed": false } },
+    { "tick": { "frames": 2, "delta_seconds": 0.016666666666666666 } },
     { "load_scene": { "path": "Assets/Scenes/MarbleRush.unity" } },
     { "tick": { "frames": 2, "delta_seconds": 0.016666666666666666 } },
     { "inject_key": { "key": "W", "pressed": true } },
@@ -21,22 +29,29 @@
   ],
   "checkpoints": [
     {
+      "id": "reduced_motion_cleared_before_trail",
+      "after_step": 8,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Settings reduced_motion 0"
+    },
+    {
       "id": "trail_off_below_threshold",
-      "after_step": 4,
+      "after_step": 12,
       "kind": "log",
       "severity": "log",
       "contains": "Trail emitting False"
     },
     {
       "id": "trail_emits_above_threshold",
-      "after_step": 6,
+      "after_step": 14,
       "kind": "log",
       "severity": "log",
       "contains": "Trail emitting True"
     },
     {
       "id": "marble_advanced_with_boost_trail",
-      "after_step": 6,
+      "after_step": 14,
       "kind": "transform_position",
       "object": "PlayerBall",
       "expected": [0.0, 0.499931, 5.505125],
@@ -44,7 +59,7 @@
     },
     {
       "id": "reset_stops_trail_and_returns_marble_to_origin",
-      "after_step": 13,
+      "after_step": 21,
       "kind": "transform_position",
       "object": "PlayerBall",
       "expected": [0.0, 0.5, 0.0],
@@ -52,7 +67,7 @@
     },
     {
       "id": "dash_fired_from_origin",
-      "after_step": 17,
+      "after_step": 25,
       "kind": "log",
       "severity": "log",
       "contains": "Dash fired 1"

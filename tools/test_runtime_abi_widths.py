@@ -76,3 +76,34 @@ def test_runtime_bridge_and_exports_agree_on_abi_widths() -> None:
     assert shared, "no shared unitas_runtime entry points to compare"
     mismatches = collect_mismatches(csharp_paths, rust_paths)
     assert mismatches == [], "ABI width mismatches:\n" + "\n".join(mismatches)
+
+
+def test_checker_rejects_ulong_web_canvas_capacity_against_usize(tmp_path: Path) -> None:
+    csharp = tmp_path / "RuntimeInterop.cs"
+    rust = tmp_path / "web_presenter.rs"
+    csharp.write_text(
+        """
+        [DllImport(LibraryName, EntryPoint = "unitas_web_canvas_id_capacity")]
+        public static extern ulong UnitasWebCanvasIdCapacity();
+        [DllImport(LibraryName, EntryPoint = "unitas_web_attach_canvas")]
+        public static extern int UnitasWebAttachCanvas(IntPtr canvasId, ulong canvasIdLength);
+        """,
+        encoding="utf-8",
+    )
+    rust.write_text(
+        """
+        pub extern "C" fn unitas_web_canvas_id_capacity() -> usize {
+            0
+        }
+        pub extern "C" fn unitas_web_attach_canvas(
+            canvas_id_ptr: *const u8,
+            canvas_id_len: usize,
+        ) -> i32 {
+            0
+        }
+        """,
+        encoding="utf-8",
+    )
+    mismatches = collect_mismatches([csharp], [rust])
+    assert "unitas_web_canvas_id_capacity return: C# width 8 vs Rust width PTR" in mismatches
+    assert "unitas_web_attach_canvas param 1: C# width 8 vs Rust width PTR" in mismatches

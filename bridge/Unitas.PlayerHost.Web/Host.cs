@@ -249,8 +249,8 @@ namespace Unitas.PlayerHost.Web
         private static int AttachCanvas()
         {
             byte[] id = Encoding.UTF8.GetBytes(CanvasId);
-            ulong capacity = RuntimeInterop.UnitasWebCanvasIdCapacity();
-            if (capacity < (ulong)id.Length)
+            UIntPtr capacity = RuntimeInterop.UnitasWebCanvasIdCapacity();
+            if (capacity.ToUInt64() < (ulong)id.Length)
             {
                 return AttachInvalidId;
             }
@@ -262,7 +262,7 @@ namespace Unitas.PlayerHost.Web
             }
 
             Marshal.Copy(id, 0, buffer, id.Length);
-            return RuntimeInterop.UnitasWebAttachCanvas(buffer, (ulong)id.Length);
+            return RuntimeInterop.UnitasWebAttachCanvas(buffer, (UIntPtr)(nuint)id.Length);
         }
 
         // The DOM key code to the engine key number; zero is no key. The DOM

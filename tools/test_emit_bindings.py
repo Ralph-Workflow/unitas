@@ -90,7 +90,7 @@ def test_unknown_rust_type_is_rejected() -> None:
     message: str | None = None
     try:
         cs_type("u128")
-    except ValueError as err:
-        message = str(err)
+    except ValueError as error:
+        message = str(error)
     assert message is not None
     assert "unsupported Rust type" in message

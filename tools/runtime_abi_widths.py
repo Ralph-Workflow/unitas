@@ -95,7 +95,7 @@ def parse_csharp_sources(paths: list[Path]) -> dict[str, Signature]:
         for match in EXTERN_RE.finditer(text):
             entry = ENTRY_POINT_RE.search(match.group("attr"))
             name = entry.group(1) if entry else match.group("name")
-            if not name.startswith("unitas_runtime"):
+            if not name.startswith(("unitas_runtime", "unitas_web")):
                 continue
             params = tuple(
                 _cs_width(param.rsplit(None, 1)[0]) if len(param.rsplit(None, 1)) == _TWO else None
@@ -128,7 +128,7 @@ def parse_rust_sources(paths: list[Path]) -> dict[str, Signature]:
         text = path.read_text(encoding="utf-8")
         for match in RUST_FN_RE.finditer(text):
             name = match.group("name")
-            if not name.startswith("unitas_runtime"):
+            if not name.startswith(("unitas_runtime", "unitas_web")):
                 continue
             params_text, after = _balanced_params(text, match.end() - 1)
             rest = text[after:]

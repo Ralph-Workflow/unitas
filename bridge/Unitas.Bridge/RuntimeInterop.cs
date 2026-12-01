@@ -252,13 +252,13 @@ namespace Unitas.Bridge
         // Binds the native presenter to the canvas the page created; the id
         // travels through the native id buffer so the pointer stays inside it.
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_web_attach_canvas")]
-        public static extern int UnitasWebAttachCanvas(IntPtr canvasId, ulong canvasIdLength);
+        public static extern int UnitasWebAttachCanvas(IntPtr canvasId, UIntPtr canvasIdLength);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_web_canvas_id_buffer")]
         public static extern IntPtr UnitasWebCanvasIdBuffer();
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_web_canvas_id_capacity")]
-        public static extern ulong UnitasWebCanvasIdCapacity();
+        public static extern UIntPtr UnitasWebCanvasIdCapacity();
 
         // Presents the runtime's frame through the bound canvas.
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_web_present")]

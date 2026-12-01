@@ -357,6 +357,41 @@ fn reset_package_dir(dir: &Path) -> Result<(), PackageError> {
     Ok(())
 }
 
+/// The staged cooked payload of the bundle's startup scene. A bundle that
+/// declares no startup scene, or one whose payload is not on disk, fails the
+/// package; the web player never falls back to a raw `.unity` source scene.
+fn startup_cooked_payload_path(
+    manifest: &BundleManifest,
+    staged_dir: &Path,
+) -> Result<PathBuf, PackageError> {
+    if manifest.startup_scene_staged_path.is_empty() {
+        return Err(PackageError::BuildFailed {
+            path: staged_dir.to_path_buf(),
+            message: String::from(
+                "the bundle declares no startup scene; a web package must carry one",
+            ),
+        });
+    }
+    let payload_path = staged_dir.join(&manifest.startup_scene_staged_path);
+    if !payload_path.is_file() {
+        let startup_scene = manifest
+            .entries
+            .iter()
+            .find(|entry| entry.staged_path == manifest.startup_scene_staged_path)
+            .map(|entry| entry.source_path.as_str())
+            .unwrap_or(manifest.startup_scene_staged_path.as_str());
+        return Err(PackageError::BuildFailed {
+            path: payload_path.clone(),
+            message: format!(
+                "the cooked payload '{}' of the startup scene '{}' is missing from disk",
+                payload_path.display(),
+                startup_scene
+            ),
+        });
+    }
+    Ok(payload_path)
+}
+
 /// The streamed audio artifacts the startup scene's cooked payload names.
 /// The web player fetches them over HTTP, so the package must carry every
 /// one of them under its `Cooked/` name.
@@ -364,7 +399,7 @@ fn startup_streamed_audio_artifacts(
     manifest: &BundleManifest,
     staged_dir: &Path,
 ) -> Result<Vec<String>, PackageError> {
-    let payload_path = staged_dir.join(&manifest.startup_scene_staged_path);
+    let payload_path = startup_cooked_payload_path(manifest, staged_dir)?;
     let bytes = fs::read(&payload_path).map_err(|error| PackageError::BuildFailed {
         path: payload_path.clone(),
         message: format!("the cooked startup payload is missing from disk: {error}"),
@@ -419,31 +454,7 @@ fn ensure_streamed_audio_artifacts(
 /// declares no startup scene, or one whose payload is not on disk, fails the
 /// package; the web player never falls back to a raw `.unity` source scene.
 fn web_scene_url(manifest: &BundleManifest, staged_dir: &Path) -> Result<String, PackageError> {
-    if manifest.startup_scene_staged_path.is_empty() {
-        return Err(PackageError::BuildFailed {
-            path: staged_dir.to_path_buf(),
-            message: String::from(
-                "the bundle declares no startup scene; a web package must carry one",
-            ),
-        });
-    }
-    let payload_path = staged_dir.join(&manifest.startup_scene_staged_path);
-    if !payload_path.is_file() {
-        let startup_scene = manifest
-            .entries
-            .iter()
-            .find(|entry| entry.staged_path == manifest.startup_scene_staged_path)
-            .map(|entry| entry.source_path.as_str())
-            .unwrap_or(manifest.startup_scene_staged_path.as_str());
-        return Err(PackageError::BuildFailed {
-            path: payload_path.clone(),
-            message: format!(
-                "the cooked payload '{}' of the startup scene '{}' is missing from disk",
-                payload_path.display(),
-                startup_scene
-            ),
-        });
-    }
+    startup_cooked_payload_path(manifest, staged_dir)?;
     let data_dir = format!("{}{}", bundle_name(&manifest.product_name), DATA_DIR_SUFFIX);
     Ok(format!("{data_dir}/{}", manifest.startup_scene_staged_path))
 }
