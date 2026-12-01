@@ -25,7 +25,6 @@ SAMPLES_DIR = REPO_ROOT / "samples"
 EDITOR_CLI = (
     REPO_ROOT / "editor" / "Unitas.Editor" / "bin" / "Release" / "net8.0" / "Unitas.Editor.dll"
 )
-SCRIPTING_PROJECT = REPO_ROOT / "bridge" / "Unitas.Scripting"
 RUNTIME_LIBRARY = REPO_ROOT / "target" / "debug" / "libunitas_runtime.dylib"
 PLAYER_BINARY = REPO_ROOT / "target" / "debug" / "unitas-player"
 REPORT_DIR = REPO_ROOT / "target" / "samples-lane"
@@ -35,6 +34,7 @@ RUN_BUDGET_SECONDS = 300.0
 CONTROL_STDIO_CHUNK_FRAMES = 30
 CONTROL_STDIO_MAX_FRAMES = 300
 CONTROL_STDIO_STOP_TIMEOUT_SECONDS = 5.0
+SCENARIO_CONTROL_STOP_TIMEOUT_SECONDS = 20.0
 CONTROL_STATE_FIELDS = ("frames", "script_host")
 NATIVE_LAUNCH_FRAMES = 120
 BUNDLE_MANIFEST_NAME = "bundle.manifest"
@@ -42,6 +42,10 @@ RUNTIME_LIBRARY_FILENAME = RUNTIME_LIBRARY.name
 
 
 class PackagedProofError(Exception):
+    pass
+
+
+class ScenarioControlError(Exception):
     pass
 
 
@@ -333,39 +337,137 @@ def check_report(report_path: Path, captured_path: Path | None = None) -> int:
     return 0
 
 
+def parse_scenario_cli_arguments(
+    arguments: Sequence[str],
+) -> tuple[int, list[float] | None]:
+    repeat = 1
+    frame_rates: list[float] | None = None
+    index = 0
+    while index < len(arguments):
+        item = arguments[index]
+        if item == "--repeat" and index + 1 < len(arguments):
+            repeat = int(arguments[index + 1])
+            index += 2
+            continue
+        if item == "--frame-rates" and index + 1 < len(arguments):
+            frame_rates = [float(part) for part in arguments[index + 1].split(",") if part.strip()]
+            if not frame_rates:
+                message = "scenario --frame-rates requires at least one positive rate"
+                raise ScenarioControlError(message)
+            index += 2
+            continue
+        index += 1
+    return repeat, frame_rates
+
+
+def scenario_control_command(bundle_dir: Path) -> list[str]:
+    return [str(PLAYER_BINARY), str(bundle_dir), "--control-stdio"]
+
+
+def scenario_control_request(record: ScenarioRecord) -> dict[str, object]:
+    repeat, frame_rates = parse_scenario_cli_arguments(record.arguments)
+    request: dict[str, object] = {
+        "cmd": "scenario",
+        "path": str(record.scenario_path),
+        "repeat": repeat,
+    }
+    if frame_rates is not None:
+        request["frame_rates"] = frame_rates
+    return request
+
+
+def write_scenario_report(
+    report_path: Path,
+    payload: dict[str, object],
+    *,
+    expect_sweep: bool,
+) -> None:
+    report = payload.get("report")
+    if not isinstance(report, dict):
+        message = "control-stdio scenario response lacks a report object"
+        raise ScenarioControlError(message)
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    body = json.dumps(report, indent=2, sort_keys=True)
+    if expect_sweep:
+        sweep = payload.get("sweep")
+        if sweep not in ("pass", "fail"):
+            message = "control-stdio scenario response lacks a sweep verdict"
+            raise ScenarioControlError(message)
+        body = f"{body}\nsweep: {sweep}\n"
+    report_path.write_text(body, encoding="utf-8")
+
+
+def run_hosted_scenario(
+    record: ScenarioRecord,
+    env: dict[str, str],
+    bundle_dir: Path,
+    report_path: Path,
+) -> int:
+    name = f"scenario-{record_key(record)}"
+    cwd = scenario_working_directory(record.scenario_path, record.sample_root)
+    command = scenario_control_command(bundle_dir)
+    emit(f"step {name}: {' '.join(command)}")
+    started = time.monotonic()
+    deadline = started + RUN_BUDGET_SECONDS
+    responses: queue.Queue[str | None] = queue.Queue()
+    process = subprocess.Popen(
+        command,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    threading.Thread(
+        target=pump_control_responses,
+        args=(process, responses),
+        daemon=True,
+    ).start()
+    errors: list[str] = []
+    threading.Thread(
+        target=pump_control_errors,
+        args=(process, errors),
+        daemon=True,
+    ).start()
+    expect_sweep = "--frame-rates" in record.arguments
+    try:
+        request = scenario_control_request(record)
+        payload = control_request(process, responses, deadline, request)
+        write_scenario_report(report_path, payload, expect_sweep=expect_sweep)
+    except (PackagedProofError, ScenarioControlError, ValueError) as error:
+        emit(f"step {name}: {error}")
+        if errors:
+            emit("".join(errors))
+        stop_control_process(process, SCENARIO_CONTROL_STOP_TIMEOUT_SECONDS)
+        return 1
+    stop_control_process(process, SCENARIO_CONTROL_STOP_TIMEOUT_SECONDS)
+    elapsed = time.monotonic() - started
+    emit(f"step {name}: exit 0 in {elapsed:.1f}s")
+    if errors:
+        emit("".join(errors))
+    captured_path = report_path if expect_sweep else None
+    status = check_report(report_path, captured_path)
+    if status != 0:
+        return status
+    return check_absent_logs(record.scenario_path, report_path)
+
+
 def run_scenario(
     record: ScenarioRecord,
     env: dict[str, str],
     report_dir: Path = REPORT_DIR,
+    bundle_dir: Path | None = None,
 ) -> int:
-    scenario_path = record.scenario_path
-    cwd = scenario_working_directory(scenario_path, record.sample_root)
     report_path = report_dir / f"{record_key(record)}_report.json"
-    command = [
-        "dotnet",
-        "run",
-        "--project",
-        str(SCRIPTING_PROJECT),
-        "--configuration",
-        "Release",
-        "--no-build",
-        "--",
-        "scenario",
-        str(record.sample_root),
-        str(scenario_path),
-        *record.arguments,
-    ]
-    rc = run_step(
-        (f"scenario-{record_key(record)}", command, RUN_BUDGET_SECONDS, report_path, cwd),
-        env,
-    )
-    if rc != 0:
-        return rc
-    captured_path = report_path if "--frame-rates" in record.arguments else None
-    status = check_report(report_path, captured_path)
-    if status != 0:
-        return status
-    return check_absent_logs(scenario_path, report_path)
+    staged = bundle_dir
+    if staged is None:
+        stage_dir = native_stage_dir(record.project)
+        staged = stage_project_bundle(record.sample_root, stage_dir, env)
+        if staged is None:
+            emit(f"scenario-{record_key(record)}: staging the sample bundle failed")
+            return 1
+    return run_hosted_scenario(record, env, staged, report_path)
 
 
 def native_launch_projects(
@@ -509,13 +611,16 @@ def pump_control_errors(process: subprocess.Popen[str], errors: list[str]) -> No
         errors.extend(process.stderr)
 
 
-def stop_control_process(process: subprocess.Popen[str]) -> None:
+def stop_control_process(
+    process: subprocess.Popen[str],
+    timeout_seconds: float = CONTROL_STDIO_STOP_TIMEOUT_SECONDS,
+) -> None:
     if process.stdin is not None:
         with contextlib.suppress(OSError):
             process.stdin.close()
     if process.poll() is None:
         try:
-            process.wait(timeout=CONTROL_STDIO_STOP_TIMEOUT_SECONDS)
+            process.wait(timeout=timeout_seconds)
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
@@ -925,19 +1030,8 @@ def packaged_player_proof(
     return 0
 
 
-def run_lane() -> int:
-    emit(metadata_text())
-    env = dict(os.environ)
-    env["UNITAS_RUNTIME_LIBRARY"] = str(RUNTIME_LIBRARY)
-    env.pop("UNITAS_PERSISTENT_DATA_PATH", None)
-
-    manifests = load_lane_manifests()
-    if manifests is None:
-        return 1
-    for line in coverage_lines(manifests):
-        emit(line)
-
-    build_steps: list[tuple[str, list[str], float, Path | None, Path]] = [
+def lane_build_steps() -> list[tuple[str, list[str], float, Path | None, Path]]:
+    return [
         (
             "runtime-build",
             ["cargo", "build", "-p", "unitas-runtime"],
@@ -960,7 +1054,37 @@ def run_lane() -> int:
             REPO_ROOT,
         ),
     ]
-    for step in build_steps:
+
+
+def stage_scenario_bundles(
+    records: Sequence[ScenarioRecord],
+    env: dict[str, str],
+) -> dict[str, Path] | None:
+    project_bundles: dict[str, Path] = {}
+    for record in records:
+        if record.project in project_bundles:
+            continue
+        staged = stage_project_bundle(record.sample_root, native_stage_dir(record.project), env)
+        if staged is None:
+            emit(f"verify-samples failed while staging {record.project}")
+            return None
+        project_bundles[record.project] = staged
+    return project_bundles
+
+
+def run_lane() -> int:
+    emit(metadata_text())
+    env = dict(os.environ)
+    env["UNITAS_RUNTIME_LIBRARY"] = str(RUNTIME_LIBRARY)
+    env.pop("UNITAS_PERSISTENT_DATA_PATH", None)
+
+    manifests = load_lane_manifests()
+    if manifests is None:
+        return 1
+    for line in coverage_lines(manifests):
+        emit(line)
+
+    for step in lane_build_steps():
         rc = run_step(step, env)
         if rc != 0:
             emit(f"verify-samples failed at step {step[0]} (exit {rc})")
@@ -970,10 +1094,17 @@ def run_lane() -> int:
     persist_dir = Path(tempfile.mkdtemp(prefix="prefs-", dir=REPORT_DIR))
     records = scripted_records(manifests, REPO_ROOT)
     environments = scenario_environments(records, env, persist_dir)
+    project_bundles = stage_scenario_bundles(records, env)
+    if project_bundles is None:
+        return 1
 
     results: list[tuple[str, int]] = []
     for record in records:
-        rc = run_scenario(record, environments[record_key(record)])
+        rc = run_scenario(
+            record,
+            environments[record_key(record)],
+            bundle_dir=project_bundles[record.project],
+        )
         results.append((record_key(record), rc))
     results.extend(
         (step[0], run_step(step, env)) for step in editor_lane_steps(manifests, REPO_ROOT)

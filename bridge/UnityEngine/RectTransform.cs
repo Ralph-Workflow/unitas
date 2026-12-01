@@ -17,14 +17,27 @@ namespace UnityEngine
             Vector2 sizeDelta,
             Vector2 pivot);
 
-        int GetRectTransformCorners(ulong objectId, Vector3[] corners);
+        int GetRectTransform(
+            ulong objectId,
+            out Vector2 anchorMin,
+            out Vector2 anchorMax,
+            out Vector2 anchoredPosition,
+            out Vector2 sizeDelta,
+            out Vector2 pivot);
+
+        int GetRectTransformCorners(
+            ulong objectId,
+            out Vector2 bottomLeft,
+            out Vector2 topLeft,
+            out Vector2 topRight,
+            out Vector2 bottomRight);
     }
 
     /// <summary>
-    /// The managed RectTransform of the bounded uGUI slice. The anchors, pivot,
-    /// size delta, and anchored position live in the managed component and are
-    /// pushed onto the native canvas rect through the UI provider, and
-    /// GetWorldCorners reads the resolved corners back from that same layout.
+    /// The managed RectTransform of the bounded uGUI slice. Native canvas rect
+    /// state is the authority; properties read and write through the UI
+    /// provider get/set ABI, and GetWorldCorners reads the resolved corners
+    /// from that same layout.
     ///
     /// RECORDED BOUNDARY: this slice carries no LayoutGroup, no
     /// ContentSizeFitter, and no nested canvas. The native canvas resolves a
@@ -36,99 +49,133 @@ namespace UnityEngine
     {
         private const int CornerCount = 4;
 
-        private Vector2 _anchorMin = new Vector2(0.5f, 0.5f);
-        private Vector2 _anchorMax = new Vector2(0.5f, 0.5f);
-        private Vector2 _anchoredPosition = Vector2.zero;
-        private Vector2 _sizeDelta = Vector2.zero;
-        private Vector2 _pivot = new Vector2(0.5f, 0.5f);
+        private static readonly Vector2 DefaultAnchor = new Vector2(0.5f, 0.5f);
+        private static readonly Vector2 DefaultPivot = new Vector2(0.5f, 0.5f);
 
         public Vector2 anchorMin
         {
-            get => _anchorMin;
+            get => ReadOrDefault().AnchorMin;
             set
             {
-                _anchorMin = value;
-                PushNativeState();
+                RectState state = ReadOrDefault();
+                TryWriteState(value, state.AnchorMax, state.AnchoredPosition, state.SizeDelta, state.Pivot);
             }
         }
 
         public Vector2 anchorMax
         {
-            get => _anchorMax;
+            get => ReadOrDefault().AnchorMax;
             set
             {
-                _anchorMax = value;
-                PushNativeState();
+                RectState state = ReadOrDefault();
+                TryWriteState(state.AnchorMin, value, state.AnchoredPosition, state.SizeDelta, state.Pivot);
             }
         }
 
         public Vector2 anchoredPosition
         {
-            get => _anchoredPosition;
+            get => ReadOrDefault().AnchoredPosition;
             set
             {
-                _anchoredPosition = value;
-                PushNativeState();
+                RectState state = ReadOrDefault();
+                TryWriteState(state.AnchorMin, state.AnchorMax, value, state.SizeDelta, state.Pivot);
             }
         }
 
         public Vector2 sizeDelta
         {
-            get => _sizeDelta;
+            get => ReadOrDefault().SizeDelta;
             set
             {
-                _sizeDelta = value;
-                PushNativeState();
+                RectState state = ReadOrDefault();
+                TryWriteState(state.AnchorMin, state.AnchorMax, state.AnchoredPosition, value, state.Pivot);
             }
         }
 
         public Vector2 pivot
         {
-            get => _pivot;
+            get => ReadOrDefault().Pivot;
             set
             {
-                _pivot = value;
-                PushNativeState();
+                RectState state = ReadOrDefault();
+                TryWriteState(state.AnchorMin, state.AnchorMax, state.AnchoredPosition, state.SizeDelta, value);
             }
         }
 
         /// <summary>
-        /// The lower left corner of the rect relative to the lower left corner
-        /// of the parent rect, as Unity documents it.
+        /// The offset of the lower left corner of the rectangle relative to the
+        /// lower left anchor, as Unity documents it.
         /// </summary>
         public Vector2 offsetMin
         {
-            get => ResolveOffsets().Min;
+            get
+            {
+                if (!TryReadState(out RectState state))
+                {
+                    return Vector2.zero;
+                }
+
+                return state.AnchoredPosition - Scale(state.SizeDelta, state.Pivot);
+            }
             set
             {
-                RectOffsets offsets = ResolveOffsets();
-                ApplyOffsets(value, offsets.Max);
+                if (!TryReadState(out RectState state))
+                {
+                    return;
+                }
+
+                Vector2 offsetMax = state.AnchoredPosition + Scale(state.SizeDelta, Vector2.one - state.Pivot);
+                Vector2 sizeDelta = offsetMax - value;
+                Vector2 anchoredPosition = value + Scale(sizeDelta, state.Pivot);
+                TryWriteState(state.AnchorMin, state.AnchorMax, anchoredPosition, sizeDelta, state.Pivot);
             }
         }
 
         /// <summary>
-        /// The upper right corner of the rect relative to the upper right
-        /// corner of the parent rect, as Unity documents it.
+        /// The offset of the upper right corner of the rectangle relative to the
+        /// upper right anchor, as Unity documents it.
         /// </summary>
         public Vector2 offsetMax
         {
-            get => ResolveOffsets().Max;
+            get
+            {
+                if (!TryReadState(out RectState state))
+                {
+                    return Vector2.zero;
+                }
+
+                return state.AnchoredPosition + Scale(state.SizeDelta, Vector2.one - state.Pivot);
+            }
             set
             {
-                RectOffsets offsets = ResolveOffsets();
-                ApplyOffsets(offsets.Min, value);
+                if (!TryReadState(out RectState state))
+                {
+                    return;
+                }
+
+                Vector2 offsetMin = state.AnchoredPosition - Scale(state.SizeDelta, state.Pivot);
+                Vector2 sizeDelta = value - offsetMin;
+                Vector2 anchoredPosition = offsetMin + Scale(sizeDelta, state.Pivot);
+                TryWriteState(state.AnchorMin, state.AnchorMax, anchoredPosition, sizeDelta, state.Pivot);
             }
         }
 
         /// <summary>
-        /// The rect in the space of the parent rect.
+        /// The calculated rectangle in the local space of the Transform.
         /// </summary>
         public Rect rect
         {
             get
             {
-                RectOffsets offsets = ResolveOffsets();
-                return new Rect(offsets.Min.x, offsets.Min.y, offsets.Size.x, offsets.Size.y);
+                if (!TryReadState(out RectState state)
+                    || !TryReadCorners(out Vector2 bottomLeft, out Vector2 topLeft, out Vector2 topRight, out _))
+                {
+                    return default;
+                }
+
+                float width = topRight.x - bottomLeft.x;
+                float height = topLeft.y - bottomLeft.y;
+                return new Rect(-state.Pivot.x * width, -state.Pivot.y * height, width, height);
             }
         }
 
@@ -159,95 +206,40 @@ namespace UnityEngine
                 throw new ArgumentException("The array needs four corners.", nameof(fourCorners));
             }
 
-            IRectTransformProvider? provider = Ui.Provider as IRectTransformProvider;
-            ulong objectId = NativeObjectId;
-            if (provider == null || objectId == 0UL)
+            if (!TryReadCorners(out Vector2 bottomLeft, out Vector2 topLeft, out Vector2 topRight, out Vector2 bottomRight))
             {
                 return;
             }
 
-            Vector3[] corners = new Vector3[CornerCount];
-            if (provider.GetRectTransformCorners(objectId, corners) != 0)
-            {
-                return;
-            }
-
-            for (int index = 0; index < CornerCount; index++)
-            {
-                fourCorners[index] = corners[index];
-            }
-        }
-
-        /// <summary>
-        /// Binds the rect of a GameObject whose entity owns a native canvas
-        /// rect, so a scene that authored a rect exposes the managed state.
-        /// </summary>
-        internal static void BindNativeRectTransform(GameObject owner)
-        {
-            RectTransform? rect = owner.GetComponent<RectTransform>();
-            rect?.PushNativeState();
+            fourCorners[0] = new Vector3(bottomLeft.x, bottomLeft.y, 0f);
+            fourCorners[1] = new Vector3(topLeft.x, topLeft.y, 0f);
+            fourCorners[2] = new Vector3(topRight.x, topRight.y, 0f);
+            fourCorners[3] = new Vector3(bottomRight.x, bottomRight.y, 0f);
         }
 
         internal void PushNativeState()
         {
-            IRectTransformProvider? provider = Ui.Provider as IRectTransformProvider;
-            ulong objectId = NativeObjectId;
-            if (provider == null || objectId == 0UL)
-            {
-                return;
-            }
-
-            provider.SetRectTransform(
-                objectId,
-                _anchorMin,
-                _anchorMax,
-                _anchoredPosition,
-                _sizeDelta,
-                _pivot);
+            RectState state = ReadOrDefault();
+            TryWriteState(
+                state.AnchorMin,
+                state.AnchorMax,
+                state.AnchoredPosition,
+                state.SizeDelta,
+                state.Pivot);
         }
 
-        private void ApplyOffsets(Vector2 offsetMin, Vector2 offsetMax)
+        private RectState ReadOrDefault()
         {
-            if (!TryResolveParentSize(out Vector2 parentSize))
-            {
-                return;
-            }
-
-            Vector2 anchorSize = (_anchorMax - _anchorMin) * parentSize;
-            Vector2 rectMin = offsetMin;
-            Vector2 rectMax = parentSize + offsetMax;
-            Vector2 size = rectMax - rectMin;
-            _sizeDelta = size - anchorSize;
-            _anchoredPosition = rectMin
-                + (_pivot * size)
-                - (_anchorMin * parentSize)
-                - (anchorSize * _pivot);
-            PushNativeState();
+            return TryReadState(out RectState state) ? state : RectState.Default;
         }
 
-        private RectOffsets ResolveOffsets()
+        private bool TryWriteState(
+            Vector2 anchorMinValue,
+            Vector2 anchorMaxValue,
+            Vector2 anchoredPositionValue,
+            Vector2 sizeDeltaValue,
+            Vector2 pivotValue)
         {
-            if (!TryResolveParentSize(out Vector2 parentSize))
-            {
-                return default;
-            }
-
-            Vector2 anchorSize = (_anchorMax - _anchorMin) * parentSize;
-            Vector2 size = anchorSize + _sizeDelta;
-            Vector2 pivotPosition = (_anchorMin * parentSize) + (anchorSize * _pivot) + _anchoredPosition;
-            Vector2 rectMin = pivotPosition - (_pivot * size);
-            Vector2 rectMax = rectMin + size;
-            return new RectOffsets(rectMin, rectMax - parentSize, size);
-        }
-
-        /// <summary>
-        /// The parent rect size is the size a stretched rect with no size delta
-        /// resolves to, so the probe stretches the anchors across the parent,
-        /// reads the resolved size, and restores the pushed state.
-        /// </summary>
-        private bool TryResolveParentSize(out Vector2 parentSize)
-        {
-            parentSize = Vector2.zero;
             IRectTransformProvider? provider = Ui.Provider as IRectTransformProvider;
             ulong objectId = NativeObjectId;
             if (provider == null || objectId == 0UL)
@@ -255,59 +247,104 @@ namespace UnityEngine
                 return false;
             }
 
-            Vector2 anchorMin = _anchorMin;
-            Vector2 anchorMax = _anchorMax;
-            Vector2 sizeDelta = _sizeDelta;
-            try
-            {
-                if (provider.SetRectTransform(
-                        objectId,
-                        Vector2.zero,
-                        Vector2.one,
-                        _anchoredPosition,
-                        Vector2.zero,
-                        _pivot) != 0)
-                {
-                    return false;
-                }
-
-                Vector3[] corners = new Vector3[CornerCount];
-                if (provider.GetRectTransformCorners(objectId, corners) != 0)
-                {
-                    return false;
-                }
-
-                parentSize = new Vector2(
-                    corners[2].x - corners[0].x,
-                    corners[1].y - corners[0].y);
-                return true;
-            }
-            finally
-            {
-                provider.SetRectTransform(
-                    objectId,
-                    anchorMin,
-                    anchorMax,
-                    _anchoredPosition,
-                    sizeDelta,
-                    _pivot);
-            }
+            return provider.SetRectTransform(
+                objectId,
+                anchorMinValue,
+                anchorMaxValue,
+                anchoredPositionValue,
+                sizeDeltaValue,
+                pivotValue) == 0;
         }
 
-        private readonly struct RectOffsets
+        private bool TryReadState(out RectState state)
         {
-            internal RectOffsets(Vector2 min, Vector2 max, Vector2 size)
+            state = default;
+            IRectTransformProvider? provider = Ui.Provider as IRectTransformProvider;
+            ulong objectId = NativeObjectId;
+            if (provider == null || objectId == 0UL)
             {
-                Min = min;
-                Max = max;
-                Size = size;
+                return false;
             }
 
-            internal Vector2 Min { get; }
+            if (provider.GetRectTransform(
+                    objectId,
+                    out Vector2 anchorMinValue,
+                    out Vector2 anchorMaxValue,
+                    out Vector2 anchoredPositionValue,
+                    out Vector2 sizeDeltaValue,
+                    out Vector2 pivotValue) != 0)
+            {
+                return false;
+            }
 
-            internal Vector2 Max { get; }
+            state = new RectState(
+                anchorMinValue,
+                anchorMaxValue,
+                anchoredPositionValue,
+                sizeDeltaValue,
+                pivotValue);
+            return true;
+        }
 
-            internal Vector2 Size { get; }
+        private bool TryReadCorners(
+            out Vector2 bottomLeft,
+            out Vector2 topLeft,
+            out Vector2 topRight,
+            out Vector2 bottomRight)
+        {
+            bottomLeft = default;
+            topLeft = default;
+            topRight = default;
+            bottomRight = default;
+            IRectTransformProvider? provider = Ui.Provider as IRectTransformProvider;
+            ulong objectId = NativeObjectId;
+            if (provider == null || objectId == 0UL)
+            {
+                return false;
+            }
+
+            return provider.GetRectTransformCorners(
+                objectId,
+                out bottomLeft,
+                out topLeft,
+                out topRight,
+                out bottomRight) == 0;
+        }
+
+        private static Vector2 Scale(Vector2 a, Vector2 b) => new Vector2(a.x * b.x, a.y * b.y);
+
+        private readonly struct RectState
+        {
+            internal static RectState Default { get; } = new RectState(
+                DefaultAnchor,
+                DefaultAnchor,
+                Vector2.zero,
+                Vector2.zero,
+                DefaultPivot);
+
+            internal RectState(
+                Vector2 anchorMin,
+                Vector2 anchorMax,
+                Vector2 anchoredPosition,
+                Vector2 sizeDelta,
+                Vector2 pivot)
+            {
+                AnchorMin = anchorMin;
+                AnchorMax = anchorMax;
+                AnchoredPosition = anchoredPosition;
+                SizeDelta = sizeDelta;
+                Pivot = pivot;
+            }
+
+            internal Vector2 AnchorMin { get; }
+
+            internal Vector2 AnchorMax { get; }
+
+            internal Vector2 AnchoredPosition { get; }
+
+            internal Vector2 SizeDelta { get; }
+
+            internal Vector2 Pivot { get; }
         }
     }
 }

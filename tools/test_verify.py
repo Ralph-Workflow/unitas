@@ -1985,30 +1985,59 @@ def test_run_scenario_dispatches_project_local_paths(tmp_path: Path) -> None:
         arguments=("--repeat", "2"),
         persistence=None,
     )
+    staged = tmp_path / "staged-bundle"
+    staged.mkdir()
     captured: dict[str, object] = {}
 
-    def fake_run_step(
-        step: tuple[str, list[str], float, Path | None, Path],
+    def fake_stage_project_bundle(
+        project_dir: Path,
+        stage_dir: Path,
         env: dict[str, str],
+    ) -> Path:
+        captured["project_dir"] = project_dir
+        captured["stage_dir"] = stage_dir
+        captured["stage_env"] = env
+        return staged
+
+    def fake_run_hosted_scenario(
+        hosted_record: verify_samples.ScenarioRecord,
+        env: dict[str, str],
+        bundle_dir: Path,
+        report_path: Path,
     ) -> int:
-        captured["step"] = step
-        captured["env"] = env
-        capture_path = step[3]
-        assert capture_path is not None
-        capture_path.parent.mkdir(parents=True, exist_ok=True)
-        capture_path.write_text('{"status": "passed"}\n', encoding="utf-8")
+        captured["record"] = hosted_record
+        captured["hosted_env"] = env
+        captured["bundle_dir"] = bundle_dir
+        captured["report_path"] = report_path
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text('{"status": "passed"}\n', encoding="utf-8")
         return 0
 
-    with mock.patch.object(verify_samples, "run_step", fake_run_step):
+    with (
+        mock.patch.object(verify_samples, "stage_project_bundle", fake_stage_project_bundle),
+        mock.patch.object(verify_samples, "run_hosted_scenario", fake_run_hosted_scenario),
+    ):
         assert verify_samples.run_scenario(record, {"BASE": "1"}, tmp_path) == 0
-    step = captured["step"]
-    assert isinstance(step, tuple)
-    command = step[1]
-    assert command[command.index("scenario") + 1] == str(marble)
-    assert str(marble / "Scenarios/collect_all.json") in command
-    assert command[-2:] == ["--repeat", "2"]
-    assert step[4] == marble
-    assert captured["env"] == {"BASE": "1"}
+
+    assert captured["project_dir"] == marble
+    assert captured["bundle_dir"] == staged
+    assert captured["hosted_env"] == {"BASE": "1"}
+    assert captured["report_path"] == tmp_path / "marble-rush:collect_all_report.json"
+    hosted_record = captured["record"]
+    assert isinstance(hosted_record, verify_samples.ScenarioRecord)
+    assert hosted_record.scenario_path == marble / "Scenarios/collect_all.json"
+    assert hosted_record.arguments == ("--repeat", "2")
+    request = verify_samples.scenario_control_request(record)
+    assert request["cmd"] == "scenario"
+    assert request["path"] == str(marble / "Scenarios/collect_all.json")
+    expected_repeat = 2
+    assert request["repeat"] == expected_repeat
+    command = verify_samples.scenario_control_command(staged)
+    assert command == [
+        str(verify_samples.PLAYER_BINARY),
+        str(staged),
+        "--control-stdio",
+    ]
 
 
 def test_invalid_manifest_data_fails_before_any_process_runs(tmp_path: Path) -> None:

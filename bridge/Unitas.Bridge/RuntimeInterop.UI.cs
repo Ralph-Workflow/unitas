@@ -81,6 +81,12 @@ namespace Unitas.Bridge
             float pivotX,
             float pivotY);
 
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_rect_transform_get")]
+        public static extern int unitas_runtime_ui_rect_transform_get(
+            ulong runtime,
+            ulong objectId,
+            ulong outPointer);
+
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_rect_transform_corners_get")]
         public static extern int unitas_runtime_ui_rect_transform_corners_get(
             ulong runtime,
@@ -90,7 +96,12 @@ namespace Unitas.Bridge
 
     internal sealed partial class RuntimeUiProvider : UnityEngine.UI.IUiProvider, UnityEngine.UI.IRichTextUiProvider, UnityEngine.IRectTransformProvider
     {
+        private const int RectValueCount = 10;
+        private const int CornerValueCount = 8;
+
         private readonly ulong _runtimeHandle;
+        private readonly float[] _rectValues = new float[RectValueCount];
+        private readonly float[] _cornerValues = new float[CornerValueCount];
 
         internal RuntimeUiProvider(ulong runtimeHandle)
         {
@@ -256,14 +267,59 @@ namespace Unitas.Bridge
                 pivot.y);
         }
 
-        public int GetRectTransformCorners(ulong objectId, UnityEngine.Vector3[] corners)
+        public int GetRectTransform(
+            ulong objectId,
+            out UnityEngine.Vector2 anchorMin,
+            out UnityEngine.Vector2 anchorMax,
+            out UnityEngine.Vector2 anchoredPosition,
+            out UnityEngine.Vector2 sizeDelta,
+            out UnityEngine.Vector2 pivot)
         {
-            if (corners == null || corners.Length < 4)
+            anchorMin = default;
+            anchorMax = default;
+            anchoredPosition = default;
+            sizeDelta = default;
+            pivot = default;
+
+            const int RectBytes = RectValueCount * sizeof(float);
+            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, RectBytes);
+            if (buffer == IntPtr.Zero)
             {
                 return -1;
             }
 
-            const int CornerBytes = 8 * sizeof(float);
+            int status = RuntimeInterop.unitas_runtime_ui_rect_transform_get(
+                _runtimeHandle,
+                objectId,
+                (ulong)buffer.ToInt64());
+            if (status != 0)
+            {
+                return status;
+            }
+
+            Marshal.Copy(buffer, _rectValues, 0, RectValueCount);
+            anchorMin = new UnityEngine.Vector2(_rectValues[0], _rectValues[1]);
+            anchorMax = new UnityEngine.Vector2(_rectValues[2], _rectValues[3]);
+            anchoredPosition = new UnityEngine.Vector2(_rectValues[4], _rectValues[5]);
+            sizeDelta = new UnityEngine.Vector2(_rectValues[6], _rectValues[7]);
+            pivot = new UnityEngine.Vector2(_rectValues[8], _rectValues[9]);
+
+            return 0;
+        }
+
+        public int GetRectTransformCorners(
+            ulong objectId,
+            out UnityEngine.Vector2 bottomLeft,
+            out UnityEngine.Vector2 topLeft,
+            out UnityEngine.Vector2 topRight,
+            out UnityEngine.Vector2 bottomRight)
+        {
+            bottomLeft = default;
+            topLeft = default;
+            topRight = default;
+            bottomRight = default;
+
+            const int CornerBytes = CornerValueCount * sizeof(float);
             IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, CornerBytes);
             if (buffer == IntPtr.Zero)
             {
@@ -279,12 +335,11 @@ namespace Unitas.Bridge
                 return status;
             }
 
-            float[] values = new float[8];
-            Marshal.Copy(buffer, values, 0, values.Length);
-            for (int index = 0; index < 4; index++)
-            {
-                corners[index] = new UnityEngine.Vector3(values[index * 2], values[(index * 2) + 1], 0f);
-            }
+            Marshal.Copy(buffer, _cornerValues, 0, CornerValueCount);
+            bottomLeft = new UnityEngine.Vector2(_cornerValues[0], _cornerValues[1]);
+            topLeft = new UnityEngine.Vector2(_cornerValues[2], _cornerValues[3]);
+            topRight = new UnityEngine.Vector2(_cornerValues[4], _cornerValues[5]);
+            bottomRight = new UnityEngine.Vector2(_cornerValues[6], _cornerValues[7]);
 
             return 0;
         }

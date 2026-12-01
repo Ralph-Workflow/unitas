@@ -423,6 +423,16 @@ namespace Unitas.Samples.MarbleRush
             _movedWhilePausedLogged = false;
             PlayerController? player = _player;
             _pausedPosition = player != null ? player.transform.position : Vector3.zero;
+            if (player != null)
+            {
+                Rigidbody body = player.GetComponent<Rigidbody>();
+                if (body != null)
+                {
+                    body.velocity = Vector3.zero;
+                    body.angularVelocity = Vector3.zero;
+                    body.Sleep();
+                }
+            }
             Time.timeScale = 0f;
             Debug.Log("Game paused");
             StartCoroutine(MenuTimerRoutine());

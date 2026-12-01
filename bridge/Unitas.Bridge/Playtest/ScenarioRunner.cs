@@ -15,7 +15,10 @@ namespace Unitas.Bridge.Playtest
         private static readonly string CaptureFolderName =
             "unitas-playtest-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
 
-        public ScenarioResult Run(ScenarioDocument scenario, Func<BridgeHost>? hostFactory = null)
+        public ScenarioResult Run(
+            ScenarioDocument scenario,
+            Func<BridgeHost>? hostFactory = null,
+            bool disposeHost = true)
         {
             ArgumentNullException.ThrowIfNull(scenario);
             Func<BridgeHost> factory = hostFactory ?? (() => new BridgeHost());
@@ -104,7 +107,10 @@ namespace Unitas.Bridge.Playtest
             }
             finally
             {
-                host.Dispose();
+                if (disposeHost)
+                {
+                    host.Dispose();
+                }
             }
         }
 

@@ -224,9 +224,10 @@ namespace Unitas.PlayerHost
         /// Runs one scenario document inside the player host and writes the
         /// scenario report to the path the request names. The request carries
         /// the parsed document, the base directory its relative references
-        /// resolve against, the repeat count, and the report path. The
-        /// response only reports success: the report travels through the
-        /// file so a long report does not outgrow the caller's buffer.
+        /// resolve against, the repeat count, optional frame rates, and the
+        /// report path. The response only reports success: the report travels
+        /// through the file so a long report does not outgrow the caller's
+        /// buffer. Frame-rate sweeps also return a `sweep` verdict string.
         public static byte[] RunScenario(string requestJson)
         {
             try
@@ -258,12 +259,46 @@ namespace Unitas.PlayerHost
                 string? baseDirectory = request["base_directory"]?.GetValue<string>();
                 int repeat = request["repeat"]?.GetValue<int>() ?? 1;
                 ScenarioDocument scenario = ScenarioDocument.Parse(document.ToJsonString(), baseDirectory);
+                double[]? frameRates = ReadFrameRates(request["frame_rates"]);
+                BridgeHost? liveHost;
+                lock (Gate)
+                {
+                    liveHost = _host;
+                }
+
+                if (liveHost == null)
+                {
+                    return PlayerHostEditTask.Failure(
+                        "not_initialized",
+                        "the player host is not initialized for a scenario run");
+                }
+
+                // The scenario runs on the live player host — never a second
+                // BridgeHost in this process — and the runner must leave that
+                // host alive for the Rust-owned runtime and the session reset.
+                Func<BridgeHost> liveFactory = () => liveHost;
+                if (frameRates != null)
+                {
+                    ScenarioFrameRateSweep.SweepResult sweep = ScenarioFrameRateSweep.RunHosted(
+                        scenario,
+                        frameRates,
+                        repeat,
+                        liveFactory,
+                        disposeHost: false);
+                    File.WriteAllText(reportPath!, sweep.LastResult.ToReportJson());
+                    JsonObject sweepResponse = new JsonObject
+                    {
+                        ["ok"] = true,
+                        ["sweep"] = sweep.Passed ? "pass" : "fail",
+                    };
+                    return Encoding.UTF8.GetBytes(sweepResponse.ToJsonString());
+                }
 
                 ScenarioRunner runner = new ScenarioRunner();
-                ScenarioResult first = runner.Run(scenario, () => new BridgeHost());
+                ScenarioResult first = runner.Run(scenario, liveFactory, disposeHost: false);
                 if (repeat >= 2)
                 {
-                    ScenarioResult second = runner.Run(scenario, () => new BridgeHost());
+                    ScenarioResult second = runner.Run(scenario, liveFactory, disposeHost: false);
                     ScenarioRunner.CompareForRepeatability(first, second, out _);
                 }
 
@@ -279,6 +314,31 @@ namespace Unitas.PlayerHost
             {
                 return PlayerHostEditTask.Failure("task_failed", error.Message);
             }
+        }
+
+        private static double[]? ReadFrameRates(JsonNode? node)
+        {
+            if (node is not JsonArray rates || rates.Count == 0)
+            {
+                return null;
+            }
+
+            double[] values = new double[rates.Count];
+            for (int index = 0; index < rates.Count; index++)
+            {
+                double rate = rates[index]?.GetValue<double>()
+                    ?? throw new ScenarioFormatException(
+                        "the scenario request frame_rates entries must be numbers");
+                if (!(rate > 0.0) || double.IsNaN(rate) || double.IsInfinity(rate))
+                {
+                    throw new ScenarioFormatException(
+                        "the scenario request frame_rates entries must be positive finite numbers");
+                }
+
+                values[index] = rate;
+            }
+
+            return values;
         }
 
         /// Serialize the recorded runtime log lines the filters select as a JSON

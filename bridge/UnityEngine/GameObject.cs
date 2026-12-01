@@ -107,7 +107,9 @@ namespace UnityEngine
             }
         }
 
-        public Transform transform { get; }
+        private Transform _transform = null!;
+
+        public Transform transform => _transform;
 
         public bool activeSelf { get; set; }
 
@@ -150,7 +152,6 @@ namespace UnityEngine
             TrailRenderer.BindNativeTrail(this);
             Animator.BindNativeAnimator(this);
             Terrain.BindNativeTerrain(this);
-            RectTransform.BindNativeRectTransform(this);
         }
 
         public GameObject() : this("New Game Object")
@@ -165,7 +166,7 @@ namespace UnityEngine
             scene = SceneManager.GetActiveScene();
             Transform t = new Transform();
             AttachComponent(t, typeof(Transform));
-            transform = t;
+            _transform = t;
             if (!_isScriptedPlaceholder && s_suppressRuntimeCreationDepth == 0)
             {
                 IRuntimeObjectProvider? runtimeProvider = RuntimeObjectProvider.Current;
@@ -741,6 +742,16 @@ namespace UnityEngine
 
         private bool TryAttachWithRules(Component component, Type componentType, out string? refusalReason)
         {
+            if (component is RectTransform && _transform is RectTransform)
+            {
+                refusalReason =
+                    "Can't add component 'RectTransform' to "
+                    + name
+                    + " because such a component is already added to the game object!";
+                Debug.LogError(refusalReason, this);
+                return false;
+            }
+
             if (!TryValidateAndAddRequirements(component, componentType, out refusalReason))
             {
                 return false;
@@ -833,8 +844,52 @@ namespace UnityEngine
             _components.Add(component);
             if (component is RectTransform rect)
             {
+                ReplaceTransformWithRectTransform(rect);
                 rect.PushNativeState();
             }
+        }
+
+        private void ReplaceTransformWithRectTransform(RectTransform rect)
+        {
+            Transform previous = _transform;
+            if (previous == null || ReferenceEquals(previous, rect))
+            {
+                _transform = rect;
+                return;
+            }
+
+            int childCount = previous.childCount;
+            Transform[] children = childCount > 0 ? new Transform[childCount] : Array.Empty<Transform>();
+            for (int i = 0; i < childCount; i++)
+            {
+                children[i] = previous.GetChild(i);
+            }
+
+            Transform? parent = previous.parent;
+            int siblingIndex = previous.GetSiblingIndex();
+            Vector3 localPosition = previous.localPosition;
+            Quaternion localRotation = previous.localRotation;
+            Vector3 localScale = previous.localScale;
+
+            _transform = rect;
+            previous.SetParent(null, false);
+
+            rect.localPosition = localPosition;
+            rect.localRotation = localRotation;
+            rect.localScale = localScale;
+            if (parent != null)
+            {
+                rect.SetParent(parent, false);
+                rect.SetSiblingIndex(siblingIndex);
+            }
+
+            for (int i = 0; i < children.Length; i++)
+            {
+                children[i].SetParent(rect, false);
+            }
+
+            _components.Remove(previous);
+            Object.DestroyImmediate(previous);
         }
 
         public T? GetComponent<T>() where T : class

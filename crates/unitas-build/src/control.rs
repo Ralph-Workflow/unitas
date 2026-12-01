@@ -88,6 +88,7 @@ enum Request {
     Scenario {
         path: String,
         repeat: u32,
+        frame_rates: Option<Vec<f64>>,
     },
 }
 
@@ -215,14 +216,23 @@ impl ControlSession {
             }
             Request::ToolsDescribe => Ok(json!({ "ok": true, "tools": described_tools() })),
             Request::ToolInvoke { name, arguments } => self.run_tool(name, arguments),
-            Request::Scenario { path, repeat } => self.run_scenario(path, *repeat),
+            Request::Scenario {
+                path,
+                repeat,
+                frame_rates,
+            } => self.run_scenario(path, *repeat, frame_rates.as_ref()),
         }
     }
 
     /// Runs one scenario document inside the player host and answers with the
     /// scenario report. The document runs in the managed player host, so the
     /// lane never drives an engine process of its own.
-    fn run_scenario(&mut self, path: &str, repeat: u32) -> Result<Value, ProtocolError> {
+    fn run_scenario(
+        &mut self,
+        path: &str,
+        repeat: u32,
+        frame_rates: Option<&Vec<f64>>,
+    ) -> Result<Value, ProtocolError> {
         let scenario_path = PathBuf::from(path);
         let document_text = std::fs::read_to_string(&scenario_path).map_err(|error| {
             ProtocolError::ScenarioFailed(format!(
@@ -249,13 +259,16 @@ impl ControlSession {
             std::process::id(),
             self.scenario_runs
         ));
-        let request = json!({
+        let mut request = json!({
             "kind": "scenario",
             "document": document,
             "base_directory": base_directory,
             "repeat": repeat,
             "report_path": report_path.to_string_lossy(),
         });
+        if let Some(rates) = frame_rates {
+            request["frame_rates"] = json!(rates);
+        }
         let response = executor
             .execute_edit_task(&request)
             .map_err(ProtocolError::ScenarioFailed)?;
@@ -279,19 +292,22 @@ impl ControlSession {
         let report: Value = serde_json::from_str(&report_text).map_err(|error| {
             ProtocolError::ScenarioFailed(format!("the scenario report is not valid JSON: {error}"))
         })?;
-        // The scenario ran in the player host's world: the session restarts so
-        // the live player answers the next request with a fresh world. hostfxr
-        // refuses a second command_line init in the same process
-        // (HostInvalidState); the scenario report is already durable, so a
-        // reset failure must not erase a successful run.
-        if let Err(error) = self.reset_session() {
-            return Ok(json!({
-                "ok": true,
-                "report": report,
-                "reset_error": error.outcome(),
-            }));
+        let mut answer = json!({ "ok": true, "report": report });
+        if let Some(sweep) = response.get("sweep") {
+            answer["sweep"] = sweep.clone();
         }
-        Ok(json!({ "ok": true, "report": report }))
+        // The scenario mutates the hosted world. Refresh is best-effort: CoreCLR
+        // may refuse a same-process hostfxr re-init after the managed run, and
+        // the samples lane boots a fresh player per scenario anyway. A failed
+        // refresh must not discard a completed report.
+        if let Err(error) = self.reset_session() {
+            self.stop();
+            answer["session_reset"] = json!({
+                "ok": false,
+                "error": error.outcome(),
+            });
+        }
+        Ok(answer)
     }
 
     /// Restarts the hosted world after a scenario run: the managed host is
@@ -705,25 +721,46 @@ fn parse_request(line: &str) -> Result<Request, ProtocolError> {
         }
         "tools_describe" => Ok(Request::ToolsDescribe),
         "tool_invoke" => parse_tool_invoke_request(object),
-        "scenario" => {
-            let path = object
-                .get("path")
-                .and_then(Value::as_str)
-                .ok_or(ProtocolError::InvalidRequest)?;
-            let repeat = match object.get("repeat") {
-                None => 1,
-                Some(value) => {
-                    let raw = value.as_u64().ok_or(ProtocolError::InvalidRequest)?;
-                    u32::try_from(raw).map_err(|_| ProtocolError::InvalidRequest)?
-                }
-            };
-            Ok(Request::Scenario {
-                path: String::from(path),
-                repeat,
-            })
-        }
+        "scenario" => parse_scenario_request(object),
         _ => Err(ProtocolError::UnknownCommand),
     }
+}
+
+fn parse_scenario_request(object: &Map<String, Value>) -> Result<Request, ProtocolError> {
+    let path = object
+        .get("path")
+        .and_then(Value::as_str)
+        .ok_or(ProtocolError::InvalidRequest)?;
+    let repeat = match object.get("repeat") {
+        None => 1,
+        Some(value) => {
+            let raw = value.as_u64().ok_or(ProtocolError::InvalidRequest)?;
+            u32::try_from(raw).map_err(|_| ProtocolError::InvalidRequest)?
+        }
+    };
+    let frame_rates = match object.get("frame_rates") {
+        None => None,
+        Some(Value::Array(entries)) => {
+            let mut rates = Vec::with_capacity(entries.len());
+            for entry in entries {
+                let rate = entry.as_f64().ok_or(ProtocolError::InvalidRequest)?;
+                if !(rate.is_finite() && rate > 0.0) {
+                    return Err(ProtocolError::InvalidRequest);
+                }
+                rates.push(rate);
+            }
+            if rates.is_empty() {
+                return Err(ProtocolError::InvalidRequest);
+            }
+            Some(rates)
+        }
+        Some(_) => return Err(ProtocolError::InvalidRequest),
+    };
+    Ok(Request::Scenario {
+        path: String::from(path),
+        repeat,
+        frame_rates,
+    })
 }
 
 fn parse_inject_input_request(object: &Map<String, Value>) -> Result<Request, ProtocolError> {

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 
 namespace Unitas.Scripting
 {
@@ -10,7 +9,7 @@ namespace Unitas.Scripting
         {
             if (args == null || args.Length == 0)
             {
-                Console.Error.WriteLine("Usage: Unitas.Scripting <compile|reload|generate-ide|diagnose|symbols|usages|attach-component|play|loop|scenario> <projectRoot> [--player] [--development] [--debug] [--target <platform>] [--arch <arch>] [--define <SYMBOL>] [--type <TypeName>] [--script <ScriptOrGuid>] [--prefab <PrefabPath>] [--object <ObjectName>] [--field <Name=Value>] [--usages <ScriptOrGuid>] [--play [<SceneOrPrefabPath>]] [--ticks <N>] | scenario <projectRoot> <scenario.json> [--repeat 2] [--frame-rates 30,60,144,240]");
+                Console.Error.WriteLine("Usage: Unitas.Scripting <compile|reload|generate-ide|diagnose|symbols|usages|attach-component> <projectRoot> [--player] [--development] [--debug] [--target <platform>] [--arch <arch>] [--define <SYMBOL>] [--type <TypeName>] [--script <ScriptOrGuid>] [--prefab <PrefabPath>] [--object <ObjectName>] [--field <Name=Value>] [--usages <ScriptOrGuid>]");
                 return 1;
             }
 
@@ -22,9 +21,6 @@ namespace Unitas.Scripting
             bool isSymbols = string.Equals(command, "symbols", StringComparison.OrdinalIgnoreCase);
             bool isUsages = string.Equals(command, "usages", StringComparison.OrdinalIgnoreCase);
             bool isAttachComponent = string.Equals(command, "attach-component", StringComparison.OrdinalIgnoreCase);
-            bool isPlay = string.Equals(command, "play", StringComparison.OrdinalIgnoreCase);
-            bool isLoop = string.Equals(command, "loop", StringComparison.OrdinalIgnoreCase);
-            bool isScenario = string.Equals(command, "scenario", StringComparison.OrdinalIgnoreCase);
 
             if (!isCompile
                 && !isReload
@@ -32,12 +28,9 @@ namespace Unitas.Scripting
                 && !isDiagnose
                 && !isSymbols
                 && !isUsages
-                && !isAttachComponent
-                && !isPlay
-                && !isLoop
-                && !isScenario)
+                && !isAttachComponent)
             {
-                Console.Error.WriteLine("Unknown command '" + command + "'. Expected 'compile', 'reload', 'generate-ide', 'diagnose', 'symbols', 'usages', 'attach-component', 'play', 'loop', or 'scenario'.");
+                Console.Error.WriteLine("Unknown command '" + command + "'. Expected 'compile', 'reload', 'generate-ide', 'diagnose', 'symbols', 'usages', or 'attach-component'.");
                 return 1;
             }
 
@@ -49,23 +42,14 @@ namespace Unitas.Scripting
 
             string projectRoot = args[1];
 
-            if (isScenario)
-            {
-                return RunScenarioCommand(projectRoot, args);
-            }
-
             ParseCliOptions(
                 args,
-                isPlay,
                 out ScriptCompilationOptions options,
                 out string? typeFilter,
                 out string? scriptTarget,
                 out string? prefabTarget,
                 out string? targetObjectName,
                 out string? usageQuery,
-                out bool enterPlayMode,
-                out string? playTarget,
-                out int playTicks,
                 out Dictionary<string, string> serializedFields,
                 out bool debuggingEnabled);
 
@@ -82,16 +66,11 @@ namespace Unitas.Scripting
                 isSymbols,
                 isUsages,
                 isAttachComponent,
-                isPlay,
-                isLoop,
                 typeFilter,
                 scriptTarget,
                 prefabTarget,
                 targetObjectName,
                 usageQuery,
-                enterPlayMode,
-                playTarget,
-                playTicks,
                 serializedFields,
                 debuggingEnabled);
         }
@@ -117,43 +96,14 @@ namespace Unitas.Scripting
             return reloadResult.Succeeded ? 0 : 1;
         }
 
-        private static int RunScenarioCommand(string projectRoot, string[] args)
-        {
-            if (args.Length < 3 || string.IsNullOrWhiteSpace(args[2]))
-            {
-                Console.Error.WriteLine("Missing <scenario.json> argument for 'scenario'.");
-                return 1;
-            }
-
-            int repeat = 1;
-            for (int i = 3; i < args.Length; i++)
-            {
-                if (string.Equals(args[i], "--repeat", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
-                {
-                    i++;
-                    if (!int.TryParse(args[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out repeat) || repeat < 1)
-                    {
-                        Console.Error.WriteLine("Invalid --repeat value '" + args[i] + "' for 'scenario'.");
-                        return 1;
-                    }
-                }
-            }
-
-            return ScenarioCommand.Run(projectRoot, args[2], repeat);
-        }
-
         private static void ParseCliOptions(
             string[] args,
-            bool isPlay,
             out ScriptCompilationOptions options,
             out string? typeFilter,
             out string? scriptTarget,
             out string? prefabTarget,
             out string? targetObjectName,
             out string? usageQuery,
-            out bool enterPlayMode,
-            out string? playTarget,
-            out int playTicks,
             out Dictionary<string, string> serializedFields,
             out bool debuggingEnabled)
         {
@@ -163,9 +113,6 @@ namespace Unitas.Scripting
             prefabTarget = null;
             targetObjectName = null;
             usageQuery = null;
-            enterPlayMode = isPlay;
-            playTarget = null;
-            playTicks = 2;
             serializedFields = new Dictionary<string, string>(StringComparer.Ordinal);
             debuggingEnabled = false;
 
@@ -252,29 +199,6 @@ namespace Unitas.Scripting
                     i++;
                     usageQuery = args[i];
                 }
-                else if (string.Equals(arg, "--play", StringComparison.OrdinalIgnoreCase))
-                {
-                    enterPlayMode = true;
-                    if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
-                    {
-                        i++;
-                        playTarget = args[i];
-                    }
-                }
-                else if (string.Equals(arg, "--scene", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
-                {
-                    i++;
-                    playTarget = args[i];
-                }
-                else if (string.Equals(arg, "--ticks", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
-                {
-                    i++;
-                    if (int.TryParse(args[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedTicks)
-                        && parsedTicks > 0)
-                    {
-                        playTicks = parsedTicks;
-                    }
-                }
             }
         }
 
@@ -286,16 +210,11 @@ namespace Unitas.Scripting
             bool isSymbols,
             bool isUsages,
             bool isAttachComponent,
-            bool isPlay,
-            bool isLoop,
             string? typeFilter,
             string? scriptTarget,
             string? prefabTarget,
             string? targetObjectName,
             string? usageQuery,
-            bool enterPlayMode,
-            string? playTarget,
-            int playTicks,
             Dictionary<string, string> serializedFields,
             bool debuggingEnabled)
         {
@@ -355,33 +274,6 @@ namespace Unitas.Scripting
                     serializedFields);
                 Console.WriteLine(attachment.ToJson());
                 return 0;
-            }
-
-            if (isPlay)
-            {
-                PlayModeExecutionReport playReport = CodeLoop.EnterPlayMode(
-                    projectRoot,
-                    playTarget ?? prefabTarget,
-                    playTicks,
-                    0.02,
-                    options);
-                Console.WriteLine(playReport.ToJson());
-                return playReport.Succeeded ? 0 : 1;
-            }
-
-            if (isLoop)
-            {
-                CodeLoopReport loopReport = CodeLoop.Run(
-                    projectRoot,
-                    options,
-                    typeFilter,
-                    testRunner: null,
-                    usageQuery: usageQuery ?? scriptTarget,
-                    enterPlayMode: enterPlayMode,
-                    playSceneOrPrefabPath: playTarget,
-                    playTickCount: playTicks);
-                Console.WriteLine(loopReport.ToJson());
-                return loopReport.Succeeded ? 0 : 1;
             }
 
             ScriptCompilationResult result = ScriptCompilation.CompileProject(projectRoot, options, debuggingEnabled);

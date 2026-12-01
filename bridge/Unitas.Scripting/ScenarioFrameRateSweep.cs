@@ -1,90 +1,81 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
 using Unitas.Bridge;
 using Unitas.Bridge.Playtest;
 
 namespace Unitas.Scripting
 {
-    // Frame-rate sweep for the 'scenario' verb: retimes tick steps to each target
-    // rate, runs the scenario once per rate, and emits a sweep verdict.
+    // Frame-rate sweep for hosted scenario runs: retimes tick steps to each
+    // target rate, runs the scenario once per rate, and emits a sweep verdict.
     public static class ScenarioFrameRateSweep
     {
         // One fixed step of the default 50 Hz simulation; the contract's final-time tolerance.
         private const double FinalTimeToleranceSeconds = 0.02;
 
-        // Program.cs owns argv parsing for the 'scenario' verb and silently skips unknown
-        // flags; reading the raw command line here keeps the --frame-rates surface inside
-        // this unit's declared paths instead of widening Program.cs.
-        public static bool TryGetFrameRates(out double[]? frameRates, out string? error)
+        public readonly struct SweepResult
         {
-            frameRates = null;
-            error = null;
-            string[] args = Environment.GetCommandLineArgs();
-            for (int i = 0; i < args.Length; i++)
+            public SweepResult(bool passed, ScenarioResult lastResult, string captureText)
             {
-                if (!string.Equals(args[i], "--frame-rates", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                if (i + 1 >= args.Length)
-                {
-                    error = "Missing value for --frame-rates (expected e.g. 30,60,144,240).";
-                    return false;
-                }
-
-                string[] parts = args[i + 1].Split(',');
-                List<double> rates = new List<double>(parts.Length);
-                foreach (string part in parts)
-                {
-                    if (!double.TryParse(part.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double rate) || rate <= 0)
-                    {
-                        error = "Invalid --frame-rates entry '" + part + "'.";
-                        return false;
-                    }
-
-                    rates.Add(rate);
-                }
-
-                if (rates.Count == 0)
-                {
-                    error = "Missing value for --frame-rates (expected e.g. 30,60,144,240).";
-                    return false;
-                }
-
-                frameRates = rates.ToArray();
-                return true;
+                Passed = passed;
+                LastResult = lastResult;
+                CaptureText = captureText;
             }
 
-            return true;
+            public bool Passed { get; }
+
+            public ScenarioResult LastResult { get; }
+
+            public string CaptureText { get; }
         }
 
-        public static int Run(ScenarioDocument scenario, double[] frameRates, int repeat)
+        public static SweepResult RunHosted(
+            ScenarioDocument scenario,
+            double[] frameRates,
+            int repeat,
+            Func<BridgeHost> hostFactory,
+            bool disposeHost = true)
         {
+            ArgumentNullException.ThrowIfNull(scenario);
+            ArgumentNullException.ThrowIfNull(frameRates);
+            ArgumentNullException.ThrowIfNull(hostFactory);
+            if (frameRates.Length == 0)
+            {
+                throw new ArgumentException("frame rates must not be empty.", nameof(frameRates));
+            }
+
             ScenarioRunner runner = new ScenarioRunner();
             List<double> finalTimes = new List<double>(frameRates.Length);
             List<List<string>> eventOrders = new List<List<string>>(frameRates.Length);
+            StringBuilder capture = new StringBuilder();
+            StringBuilder errors = new StringBuilder();
             bool allPassed = true;
+            ScenarioResult? lastResult = null;
 
             foreach (double rate in frameRates)
             {
                 ScenarioDocument retimed = Retime(scenario, rate);
-                ScenarioResult result = runner.Run(retimed, () => new BridgeHost());
+                ScenarioResult result = runner.Run(retimed, hostFactory, disposeHost);
+                lastResult = result;
                 bool ratePassed = result.Status == ScenarioStatus.Passed;
                 if (repeat >= 2)
                 {
-                    ScenarioResult second = runner.Run(retimed, () => new BridgeHost());
+                    ScenarioResult second = runner.Run(retimed, hostFactory, disposeHost);
                     bool repeatable = ScenarioRunner.CompareForRepeatability(result, second, out string? difference);
                     result.Repeatable = repeatable;
                     if (!repeatable)
                     {
-                        Console.Error.WriteLine("Rate " + rate.ToString(CultureInfo.InvariantCulture) + " is not repeatable: " + difference);
+                        errors.Append("Rate ")
+                            .Append(rate.ToString(CultureInfo.InvariantCulture))
+                            .Append(" is not repeatable: ")
+                            .Append(difference)
+                            .Append('\n');
                         ratePassed = false;
                     }
                 }
 
-                Console.WriteLine(result.ToReportJson());
+                capture.Append(result.ToReportJson()).Append('\n');
                 double finalTime = FinalTime(retimed);
                 finalTimes.Add(finalTime);
                 eventOrders.Add(GameplayEventOrder(retimed, result));
@@ -92,8 +83,11 @@ namespace Unitas.Scripting
                 foreach (string failure in EventCountFailures(retimed, result))
                 {
                     ratePassed = false;
-                    Console.Error.WriteLine(
-                        "sweep rate " + rate.ToString(CultureInfo.InvariantCulture) + ": " + failure);
+                    errors.Append("sweep rate ")
+                        .Append(rate.ToString(CultureInfo.InvariantCulture))
+                        .Append(": ")
+                        .Append(failure)
+                        .Append('\n');
                 }
 
                 if (!ratePassed)
@@ -101,10 +95,13 @@ namespace Unitas.Scripting
                     allPassed = false;
                 }
 
-                Console.WriteLine(
-                    "sweep rate " + rate.ToString(CultureInfo.InvariantCulture)
-                    + ": " + (ratePassed ? "pass" : "fail")
-                    + " final_time " + finalTime.ToString("0.######", CultureInfo.InvariantCulture));
+                capture.Append("sweep rate ")
+                    .Append(rate.ToString(CultureInfo.InvariantCulture))
+                    .Append(": ")
+                    .Append(ratePassed ? "pass" : "fail")
+                    .Append(" final_time ")
+                    .Append(finalTime.ToString("0.######", CultureInfo.InvariantCulture))
+                    .Append('\n');
             }
 
             // The cross-rate verdict compares the gameplay events the scenario
@@ -122,9 +119,11 @@ namespace Unitas.Scripting
                 if (!SameOrder(eventOrders[0], eventOrders[i]))
                 {
                     allPassed = false;
-                    Console.Error.WriteLine(
-                        "sweep: gameplay event order differs between rate " + frameRates[0].ToString(CultureInfo.InvariantCulture)
-                        + " and rate " + frameRates[i].ToString(CultureInfo.InvariantCulture));
+                    errors.Append("sweep: gameplay event order differs between rate ")
+                        .Append(frameRates[0].ToString(CultureInfo.InvariantCulture))
+                        .Append(" and rate ")
+                        .Append(frameRates[i].ToString(CultureInfo.InvariantCulture))
+                        .Append('\n');
                 }
             }
 
@@ -139,14 +138,21 @@ namespace Unitas.Scripting
             if (max - min > FinalTimeToleranceSeconds + 1e-9)
             {
                 allPassed = false;
-                Console.Error.WriteLine(
-                    "sweep: final-time spread "
-                    + (max - min).ToString("0.######", CultureInfo.InvariantCulture)
-                    + "s exceeds one fixed step (" + FinalTimeToleranceSeconds.ToString(CultureInfo.InvariantCulture) + "s)");
+                errors.Append("sweep: final-time spread ")
+                    .Append((max - min).ToString("0.######", CultureInfo.InvariantCulture))
+                    .Append("s exceeds one fixed step (")
+                    .Append(FinalTimeToleranceSeconds.ToString(CultureInfo.InvariantCulture))
+                    .Append("s)\n");
             }
 
-            Console.WriteLine("sweep: " + VerdictText(allPassed));
-            return allPassed ? 0 : 1;
+            if (errors.Length > 0)
+            {
+                Console.Error.Write(errors.ToString());
+                capture.Append(errors);
+            }
+
+            capture.Append("sweep: ").Append(VerdictText(allPassed)).Append('\n');
+            return new SweepResult(allPassed, lastResult!, capture.ToString());
         }
 
         // Rebuilds the document at the target rate: each tick keeps its cumulative

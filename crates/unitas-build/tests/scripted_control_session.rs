@@ -17,6 +17,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const TRUST_REQUIRED_EXIT_CODE: i32 = 3;
 const CONTROL_REPLY_TIMEOUT: Duration = Duration::from_secs(20);
+const SCENARIO_CONTROL_REPLY_TIMEOUT: Duration = Duration::from_secs(180);
 const PLAYER_EXIT_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The scripting assembly the bundle stages as game scripts (bundle.rs reads
@@ -156,6 +157,19 @@ fn private_bundle(
     name: &str,
     require_script_assembly: bool,
 ) -> Result<Option<(PathBuf, PathBuf)>, Box<dyn Error>> {
+    private_bundle_with_options(name, require_script_assembly, false)
+}
+
+/// Stages a private marble-rush bundle under the cargo target volume.
+///
+/// When `fail_on_stage_contention` is true, a staging error is always a hard
+/// failure — the hosted scenario proof must not pass by skipping under the
+/// default gate's concurrent cooks.
+fn private_bundle_with_options(
+    name: &str,
+    require_script_assembly: bool,
+    fail_on_stage_contention: bool,
+) -> Result<Option<(PathBuf, PathBuf)>, Box<dyn Error>> {
     if !has_managed_host() {
         return Ok(None);
     }
@@ -164,12 +178,9 @@ fn private_bundle(
     }
     let root = temp_dir(name)?;
     let bundle = root.join("bundle");
-    // Under the default gate, concurrent cooks share the marble-rush scene
-    // cache and can leave a digest payload missing for one reader; skip that
-    // race here the same way the control query skips a mid-replace dylib.
     match unitas_build::sample::stage_marble_rush_bundle(&bundle) {
         Ok(_) => Ok(Some((root, bundle))),
-        Err(error) if in_default_gate() => {
+        Err(error) if !fail_on_stage_contention && in_default_gate() => {
             eprintln!(
                 "skipping: staging marble-rush failed while the default gate's concurrent \
                  cooks shared the scene cache (run the test standalone for a full proof): {error}"
@@ -177,7 +188,10 @@ fn private_bundle(
             let _ = fs::remove_dir_all(&root);
             Ok(None)
         }
-        Err(error) => Err(error.into()),
+        Err(error) => {
+            let _ = fs::remove_dir_all(&root);
+            Err(error.into())
+        }
     }
 }
 
@@ -301,6 +315,13 @@ fn run_control_state_query(
 fn wait_for_control_reply(
     stdout: std::process::ChildStdout,
 ) -> Result<String, mpsc::RecvTimeoutError> {
+    wait_for_control_reply_within(stdout, CONTROL_REPLY_TIMEOUT)
+}
+
+fn wait_for_control_reply_within(
+    stdout: std::process::ChildStdout,
+    timeout: Duration,
+) -> Result<String, mpsc::RecvTimeoutError> {
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
         let mut reader = BufReader::new(stdout);
@@ -308,7 +329,7 @@ fn wait_for_control_reply(
         let _ = reader.read_line(&mut line);
         let _ = sender.send(line);
     });
-    receiver.recv_timeout(CONTROL_REPLY_TIMEOUT)
+    receiver.recv_timeout(timeout)
 }
 
 fn wait_for_child_exit(
@@ -340,7 +361,13 @@ fn terminate_child(child: &mut Child) {
 
 #[test]
 fn the_control_session_runs_a_scenario_document_inside_the_player_host() -> TestResult {
-    let Some((root, bundle)) = private_bundle("scripted-control-scenario", true)? else {
+    // Stage into the cargo target volume and hard-link the player artifact.
+    // Missing managed prerequisites still soft-skip; staging, reply timeout,
+    // and a refused or failed hosted scenario are hard failures even under
+    // default-gate contention.
+    let Some((root, bundle)) =
+        private_bundle_with_options("scripted-control-scenario", true, true)?
+    else {
         return Ok(());
     };
     let Some(repository) = repository_root() else {
@@ -349,11 +376,11 @@ fn the_control_session_runs_a_scenario_document_inside_the_player_host() -> Test
     let sample_root = repository.join("samples").join("marble-rush");
     let scenario = sample_root.join("Scenarios").join("collect_all.json");
     if !scenario.is_file() {
-        eprintln!(
-            "skipping: the marble-rush scenario document '{}' is missing",
+        return Err(format!(
+            "the marble-rush scenario document '{}' is missing",
             scenario.display()
-        );
-        return Ok(());
+        )
+        .into());
     }
     let player = linked_player_binary(&root)?;
     let stderr_path = root.join("player-stderr.log");
@@ -380,19 +407,8 @@ fn the_control_session_runs_a_scenario_document_inside_the_player_host() -> Test
         .stdout
         .take()
         .ok_or("the player stdout was not piped")?;
-    let line = match wait_for_control_reply(stdout) {
+    let line = match wait_for_control_reply_within(stdout, SCENARIO_CONTROL_REPLY_TIMEOUT) {
         Ok(line) => line,
-        Err(_) if in_default_gate() => {
-            terminate_child(&mut child);
-            let _ = child.wait();
-            let stderr =
-                String::from_utf8_lossy(&fs::read(&stderr_path).unwrap_or_default()).into_owned();
-            eprintln!(
-                "skipping: the hosted scenario control reply timed out while the default gate concurrent load contended for the host (run the test standalone for a full proof); stderr: {stderr}"
-            );
-            let _ = fs::remove_dir_all(&root);
-            return Ok(());
-        }
         Err(_) => {
             terminate_child(&mut child);
             let status = child.wait()?;
@@ -400,30 +416,18 @@ fn the_control_session_runs_a_scenario_document_inside_the_player_host() -> Test
                 String::from_utf8_lossy(&fs::read(&stderr_path).unwrap_or_default()).into_owned();
             return Err(format!(
                 "the scenario control session did not answer within {}s (exit code {:?}); stderr: {stderr}",
-                CONTROL_REPLY_TIMEOUT.as_secs(),
+                SCENARIO_CONTROL_REPLY_TIMEOUT.as_secs(),
                 status.code()
             )
             .into());
         }
     };
     let payload: Value = serde_json::from_str(line.trim())?;
-    if payload["ok"] != Value::Bool(true) {
-        let error = payload.get("error").and_then(Value::as_str).unwrap_or("");
-        if in_default_gate() && error.contains("hostfxr init failed") {
-            eprintln!(
-                "skipping: hosted scenario control refused under default-gate contention ({error}); run the test standalone for a full proof"
-            );
-            terminate_child(&mut child);
-            let _ = child.wait();
-            let _ = fs::remove_dir_all(&root);
-            return Ok(());
-        }
-        assert_eq!(
-            payload["ok"],
-            Value::Bool(true),
-            "the control session refused the scenario request: {payload}"
-        );
-    }
+    assert_eq!(
+        payload["ok"],
+        Value::Bool(true),
+        "the control session refused the scenario request: {payload}"
+    );
     assert_eq!(
         payload["report"]["status"],
         Value::String(String::from("passed")),

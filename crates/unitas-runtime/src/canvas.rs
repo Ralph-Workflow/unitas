@@ -766,20 +766,23 @@ impl CanvasState {
         }
     }
 
-    /// Applies a managed RectTransform mutation onto the live canvas rect so
-    /// the next layout pass resolves the new anchors, pivot, size, and
-    /// anchored position. A runtime-created object takes the rect the setter
-    /// pushes because the canvas model materializes one on demand.
+    pub fn has_rect_transform(&self, entity: EntityId) -> bool {
+        self.rects.contains_key(&entity)
+    }
+
+    pub fn rect_transform(&self, entity: EntityId) -> Option<&RectTransformComponent> {
+        self.rects.get(&entity)
+    }
+
     pub fn set_rect_transform(
         &mut self,
         entity: EntityId,
         rect: RectTransformComponent,
-        screen_size: [f32; 2],
+        _screen_size: [f32; 2],
     ) -> bool {
         if entity.as_u64() == 0 {
             return false;
         }
-        self.ensure_canvas_and_rect(entity, screen_size);
         let Some(existing) = self.rects.get(&entity) else {
             return false;
         };
