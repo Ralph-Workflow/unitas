@@ -335,7 +335,7 @@ re-approved. Quality levels still separate as before (fresh Low vs Medium
 `4378/65536`, Low vs High `62693/65536`). The eight approved files are
 byte-identical to the URP variant's matching references.
 
-## What the 2026-12-01 per-variant Arena 2 and Arena 3 baselines changed
+## What the 2026-12-01 per-variant Arena 2 and Arena 3 countdown re-approval changed
 
 The player-host rework (`862d354`) refreshed `s8_arena2_countdown.bmp` in both
 samples with one variant's bytes and left `s8_arena3_countdown.bmp` shared, so
@@ -348,10 +348,20 @@ region (Arena 2 `x` in `206..255`, `y` in `60..111`; Arena 3 `x` in
 their audio mixer group, so the divergence is in the rendered scene state,
 not in the authored scenes.
 
+Re-approved `s8_arena2_countdown.bmp` and `s8_arena3_countdown.bmp` on
+2026-12-01 after focused `verify_samples` runs of
+`s8_arena2_countdown.scenario.json` and `s8_arena3_countdown.scenario.json`
+failed the `render_capture` checkpoints at tolerance `0.005`
+(`437/65536` = `0.67 %` and `471/65536` = `0.72 %` against the prior
+on-disk files). Sibling S8 checkpoints
+(`s8_title_checkpoint`, `s8_arena_countdown`, `s8_arena_x5_checkpoint`,
+`s8_results_gold_checkpoint`, `s8_quality_sweep`) stayed green and were
+not touched. Tolerance `0.005` is unchanged.
+
 This sample therefore carries its own Arena 2 and Arena 3 baselines, taken
 from its own lane runs, and the two variants no longer share those two files:
 
-| Reference | Scenario | Differing pixels vs the URP variant's file | sha256 (run identity) |
+| Reference | Scenario | Differing pixels vs prior on-disk | sha256 (three-run identity) |
 |---|---|---|---|
 | `s8_arena2_countdown.bmp` | `s8_arena2_countdown.scenario.json` | `437/65536` (`0.67 %`) | `5fc1216423d2a5246d68c701bccac3f5a10b986a3fbaab7998d2121eee44ca3d` |
 | `s8_arena3_countdown.bmp` | `s8_arena3_countdown.scenario.json` | `471/65536` (`0.72 %`) | `b9a7df50d7b6eb67aa56e5d05908b31e4192de20fd95dd7f7249bab6ae029163` |
@@ -361,3 +371,17 @@ Proving run: the samples lane compared both checkpoints against these files at
 each scenario produced byte-identical captures at those hashes. The other six
 references are unchanged and stay byte-identical to the URP variant's.
 
+Fresh 256x256 `Main Camera` captures from each scenario's own run on macOS
+Apple Silicon (`UNITAS_RUNTIME_LIBRARY=$PWD/target/debug/libunitas_runtime.dylib`,
+hosted via `unitas-player` staged bundle, cwd = repo root / sample staging)
+were byte-identical across three consecutive bare runs (`0/65536` across the
+three captures). Diffs against the prior on-disk files were localized:
+arena2 to bbox `x=206..255`, `y=144..195` (bottom-right lit geometry);
+arena3 to bbox `x=161..201`, `y=135..158` (cyan-lit moving geometry near the
+kinematic sweeper). HUD glyphs and the rest of the arena were unchanged.
+The arena2 hash restores the sha256 already recorded in the earlier
+2026-12-01 mipmap re-approval row for this file; the on-disk prior
+(`961159b0…`) did not match that documented approval. Arena3 is a new
+approval relative to `e3e195a0…`. Capture size `196662` bytes (256x256).
+Approving verification: each scenario with `--repeat 2` exited 0,
+`repeatable: true`, `0/65536` against the new references.

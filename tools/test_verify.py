@@ -1990,12 +1990,13 @@ def test_hosted_scenario_command_uses_the_native_player_project_route() -> None:
 
 def test_hosted_scenario_request_carries_the_scenario_path_and_repeat() -> None:
     scenario = verify_samples.REPO_ROOT / "samples/marble-rush/Scenarios/collect_all.json"
-    assert verify_samples.scenario_repeat(("--repeat", "2")) == 2
+    expected_repeat = 2
+    assert verify_samples.scenario_repeat(("--repeat", "2")) == expected_repeat
     assert verify_samples.scenario_repeat(()) == 1
-    assert verify_samples.hosted_scenario_request(scenario, 2) == {
+    assert verify_samples.hosted_scenario_request(scenario, expected_repeat) == {
         "cmd": "scenario",
         "path": str(scenario),
-        "repeat": 2,
+        "repeat": expected_repeat,
     }
 
 
@@ -2081,16 +2082,16 @@ def test_run_scenario_passes_frame_rate_sweeps_to_the_hosted_player(
     captured: dict[str, object] = {}
 
     def fake_stage_project_bundle(
-        project_dir: Path,
-        stage_dir: Path,
-        env: dict[str, str],
+        _project_dir: Path,
+        _stage_dir: Path,
+        _env: dict[str, str],
     ) -> Path:
         return staged
 
     def fake_run_hosted_scenario(
         hosted_record: verify_samples.ScenarioRecord,
-        env: dict[str, str],
-        bundle_dir: Path,
+        _env: dict[str, str],
+        _bundle_dir: Path,
         report_path: Path,
     ) -> int:
         captured["request"] = verify_samples.scenario_control_request(hosted_record)

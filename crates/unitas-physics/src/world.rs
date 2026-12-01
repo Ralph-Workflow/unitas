@@ -1578,12 +1578,17 @@ impl World {
         if self.bodies[index].role == BodyRole::Dynamic {
             return Err(PhysicsError::InvalidBody(body));
         }
+        if self.bodies[index].role == BodyRole::Kinematic {
+            self.bodies[index].pending_move_position = Some(p);
+            self.bodies[index].position = p;
+            if self.auto_sync_transforms {
+                self.bodies[index].query_position = p;
+            }
+            return Ok(());
+        }
         self.bodies[index].position = p;
         if self.auto_sync_transforms {
             self.bodies[index].query_position = p;
-        }
-        if self.bodies[index].role == BodyRole::Kinematic {
-            return Ok(());
         }
         let handles = self.bodies[index].handles;
         self.backend.set_translation(handles, p, false);
@@ -1600,12 +1605,17 @@ impl World {
         if self.bodies[index].role == BodyRole::Dynamic {
             return Err(PhysicsError::InvalidBody(body));
         }
+        if self.bodies[index].role == BodyRole::Kinematic {
+            self.bodies[index].pending_move_rotation = Some(rotation);
+            self.bodies[index].rotation = rotation;
+            if self.auto_sync_transforms {
+                self.bodies[index].query_rotation = rotation;
+            }
+            return Ok(());
+        }
         self.bodies[index].rotation = rotation;
         if self.auto_sync_transforms {
             self.bodies[index].query_rotation = rotation;
-        }
-        if self.bodies[index].role == BodyRole::Kinematic {
-            return Ok(());
         }
         let handles = self.bodies[index].handles;
         self.backend.set_rotation(handles, rotation, false);

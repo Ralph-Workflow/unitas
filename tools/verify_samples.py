@@ -344,12 +344,12 @@ def scenario_repeat(arguments: Sequence[str]) -> int:
     index = 0
     repeat = 1
     while index < len(values):
-        token = values[index]
-        if token == "--repeat" and index + 1 < len(values):
+        argument = values[index]
+        if argument == "--repeat" and index + 1 < len(values):
             repeat = int(values[index + 1])
             index += 2
             continue
-        if token == "--frame-rates" and index + 1 < len(values):
+        if argument == "--frame-rates" and index + 1 < len(values):
             index += 2
             continue
         index += 1
@@ -360,16 +360,18 @@ def scenario_frame_rates(arguments: Sequence[str]) -> list[float] | None:
     values = list(arguments)
     index = 0
     while index < len(values):
-        token = values[index]
-        if token == "--frame-rates" and index + 1 < len(values):
+        argument = values[index]
+        if argument == "--frame-rates" and index + 1 < len(values):
             rates: list[float] = []
             for part in values[index + 1].split(","):
                 rate = float(part.strip())
                 if rate <= 0:
-                    raise ValueError(f"invalid --frame-rates entry {part!r}")
+                    message = f"invalid --frame-rates entry {part!r}"
+                    raise ValueError(message)
                 rates.append(rate)
             if not rates:
-                raise ValueError("--frame-rates requires at least one rate")
+                message = "--frame-rates requires at least one rate"
+                raise ValueError(message)
             return rates
         index += 1
     return None
@@ -392,68 +394,6 @@ def hosted_scenario_request(
     if frame_rates is not None:
         request["frame_rates"] = list(frame_rates)
     return request
-
-
-def write_scenario_report(report_path: Path, report: object) -> None:
-    report_path.parent.mkdir(parents=True, exist_ok=True)
-    report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-
-
-def drive_hosted_scenario(
-    command: list[str],
-    cwd: Path,
-    env: dict[str, str],
-    request: dict[str, object],
-    report_path: Path,
-    budget_seconds: float,
-    name: str,
-) -> int:
-    emit(f"step {name}: {' '.join(command)}")
-    started = time.monotonic()
-    deadline = started + budget_seconds
-    responses: queue.Queue[str | None] = queue.Queue()
-    process = subprocess.Popen(
-        command,
-        cwd=cwd,
-        env=env,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    threading.Thread(
-        target=pump_control_responses,
-        args=(process, responses),
-        daemon=True,
-    ).start()
-    errors: list[str] = []
-    threading.Thread(
-        target=pump_control_errors,
-        args=(process, errors),
-        daemon=True,
-    ).start()
-    try:
-        payload = control_request(process, responses, deadline, request)
-    except PackagedProofError as error:
-        emit(f"step {name}: {error}")
-        if errors:
-            emit("".join(errors))
-        stop_control_process(process)
-        return 1
-    stop_control_process(process)
-    elapsed = time.monotonic() - started
-    report = payload.get("report")
-    if not isinstance(report, dict):
-        emit(f"step {name}: the hosted player returned no scenario report")
-        if errors:
-            emit("".join(errors))
-        return 1
-    write_scenario_report(report_path, report)
-    reset_error = payload.get("reset_error")
-    if isinstance(reset_error, str) and reset_error:
-        emit(f"step {name}: session reset after scenario reported: {reset_error}")
-    emit(f"step {name}: exit 0 in {elapsed:.1f}s")
-    return 0
 
 
 def parse_scenario_cli_arguments(

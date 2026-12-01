@@ -224,7 +224,7 @@ fn rect_transform_set_and_corners_round_trip_the_unity_anchor_math() {
             panel([0.0, 1.0], [0.0, 1.0], [120.0, 40.0], [30.0, -20.0]),
             RECT_SCREEN,
         ),
-        "an owned object takes the rect the setter pushes"
+        "an owned rect accepts the setter values"
     );
     assert_eq!(
         state.rect_transform_corners(PANEL_ID, RECT_SCREEN),

@@ -283,14 +283,22 @@ impl Runtime {
                 f64::from(norm_rot[2]),
                 f64::from(norm_rot[3]),
             ];
-            let _ = self
-                .physics
-                .world_3d_mut()
-                .teleport_position(entity, body_pos);
-            let _ = self
-                .physics
-                .world_3d_mut()
-                .teleport_rotation(entity, body_rot);
+            // Kinematic Transform writes must sweep, and position goes through
+            // set_position so the snap limit rejects stale origin writes that
+            // would yank a rotating platform out from under a resting marble.
+            if self.physics.world_3d().body_role(entity) == Some(BodyRole::Kinematic) {
+                let _ = self.physics.world_3d_mut().set_position(entity, body_pos);
+                let _ = self.physics.world_3d_mut().move_rotation(entity, body_rot);
+            } else {
+                let _ = self
+                    .physics
+                    .world_3d_mut()
+                    .teleport_position(entity, body_pos);
+                let _ = self
+                    .physics
+                    .world_3d_mut()
+                    .teleport_rotation(entity, body_rot);
+            }
         }
         Ok(())
     }

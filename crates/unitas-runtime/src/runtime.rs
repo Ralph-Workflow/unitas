@@ -42,6 +42,8 @@ use unitas_render::Renderer;
 use crate::presenter::{EffectiveRenderPipeline, effective_render_pipeline};
 use crate::runtime_cooked::BakedRenderInputs;
 
+const KINEMATIC_TRANSFORM_SNAP_LIMIT: f64 = 2.0;
+
 use self::runtime_physics::{
     BodySpec, body_descs, collect_character_controllers, collect_material_diagnostics,
     collect_scene_rigidbodies, contact_phase_code, controller_from_component, normalized,
@@ -2542,8 +2544,19 @@ impl Runtime {
         entity: EntityId,
         position: [f64; 3],
     ) -> Result<(), RuntimeError> {
+        if self.physics.world_3d().body_role(entity) == Some(BodyRole::Kinematic) {
+            if let Some(current) = self.physics.world_3d().position(entity) {
+                let dx = position[0] - current[0];
+                let dy = position[1] - current[1];
+                let dz = position[2] - current[2];
+                if (dx * dx + dy * dy + dz * dz).sqrt() > KINEMATIC_TRANSFORM_SNAP_LIMIT {
+                    return Ok(());
+                }
+            }
+        }
         self.physics.world_3d_mut().set_position(entity, position)?;
-        self.write_back_body_transform(entity, position);
+        let applied = self.physics.world_3d().position(entity).unwrap_or(position);
+        self.write_back_body_transform(entity, applied);
         Ok(())
     }
 
@@ -2595,7 +2608,13 @@ impl Runtime {
         entity: EntityId,
         rotation: [f64; 4],
     ) -> Result<(), RuntimeError> {
-        self.physics.world_3d_mut().set_rotation(entity, rotation)?;
+        if self.physics.world_3d().body_role(entity) == Some(BodyRole::Kinematic) {
+            self.physics
+                .world_3d_mut()
+                .move_rotation(entity, rotation)?;
+        } else {
+            self.physics.world_3d_mut().set_rotation(entity, rotation)?;
+        }
         self.write_back_body_rotation(entity, rotation);
         Ok(())
     }

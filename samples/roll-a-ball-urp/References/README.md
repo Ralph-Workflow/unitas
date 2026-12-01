@@ -313,3 +313,25 @@ files differ only in their audio mixer group. The samples lane compares both
 checkpoints against these files at `0/65536` differing pixels (`tolerance
 0.005`). The other six references stay byte-identical to the Built-in
 variant's.
+
+## What the 2026-12-01 arena2 countdown re-approval changed
+
+Re-approved `s8_arena2_countdown.bmp` on 2026-12-01 after the focused
+`s8_arena2_countdown.scenario.json` run failed at tolerance `0.005`
+(`564/65536` = `0.86 %` against the prior on-disk file `961159b0…`).
+`s8_arena3_countdown.bmp` and the other URP S8 checkpoints stayed green
+and were not touched. Tolerance `0.005` is unchanged.
+
+| Reference | Scenario | Differing pixels vs prior on-disk | sha256 (three-run identity) |
+|---|---|---|---|
+| `s8_arena2_countdown.bmp` | `s8_arena2_countdown.scenario.json` | `564/65536` (`0.86 %`) | `a65ffc761ca079f86e3faff52bccb92bd50c13e0986ca548ae2577a001f157ed` |
+
+Fresh 256x256 `Main Camera` captures from this project's own scenario on
+macOS Apple Silicon (`UNITAS_RUNTIME_LIBRARY=$PWD/target/debug/libunitas_runtime.dylib`,
+hosted via `unitas-player` staged bundle) were byte-identical across three
+consecutive bare runs. Diffs against the prior on-disk file were localized
+to bbox `x=160..255`, `y=125..195`. Capture size `196662` bytes (256x256).
+The approved file is this project's own capture and is not byte-identical
+to the Built-in sample's matching `s8_arena2_countdown.bmp`
+(`890/65536` between the two fresh captures). Approving verification: the
+scenario with `--repeat 2` exited 0 with `0/65536` against the new reference.

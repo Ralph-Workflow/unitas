@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace Unitas.Samples.RollABall
 {
@@ -31,6 +32,26 @@ namespace Unitas.Samples.RollABall
             get { return Path.Combine(Application.persistentDataPath, GhostFolder, GhostArena + ".ghost"); }
         }
 
+        /// <summary>
+        /// RuntimeInitializeOnLoad AfterSceneLoad runs once per play session, so a
+        /// hosted scenario that clears logs and then load_scene's the arena would
+        /// never see Records loaded again. Subscribe to sceneLoaded once so every
+        /// scene load — including the scenario's — restores the armed prefs.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        public static void RegisterSceneRestore()
+        {
+            SceneManager.sceneLoaded -= RestoreOnSceneLoaded;
+            SceneManager.sceneLoaded += RestoreOnSceneLoaded;
+        }
+
+        private static void RestoreOnSceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            RestoreAndSave();
+        }
+
+        // Also registered as AfterSceneLoad so BridgeHost.LoadScene keeps the
+        // zero-delta tick / deferred-Start path the countdown timing depends on.
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         public static void RestoreAndSave()
         {
