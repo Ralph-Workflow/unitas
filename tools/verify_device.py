@@ -869,19 +869,12 @@ def ensure_web_target() -> int:
 
 
 def stage_device_player_binary() -> None:
-    """Keep the lane's own copy of the device-feature player.
-
-    The default gate's runtime-build writes the same binary without the device
-    feature into the shared target directory, so a gate running beside this
-    lane replaces it and the capture steps lose the device feature.
-    """
     staged = LANE_DIR / "unitas-player"
     staged.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(PLAYER_BINARY, staged)
 
 
 def player_binary() -> Path:
-    """Return the lane's own device-feature player once the lane has staged it."""
     staged = LANE_DIR / "unitas-player"
     return staged if staged.is_file() else PLAYER_BINARY
 

@@ -291,3 +291,35 @@ Eight references were re-approved on 2026-11-30 after `fix(canvas): measure rich
 
 No mid-arena mesh, shadow, pickup, marble, ghost, or background delta was present outside that band. The five arena/x5/gold captures are byte-identical to the URP variant's already-current checkpoint references; the three quality captures are byte-identical across both samples' fresh runs. Approving run: each affected scenario with `dotnet bridge/Unitas.Scripting/bin/Release/net8.0/Unitas.Scripting.dll scenario <sample-root> <scenario.json> --repeat 2`, `UNITAS_RUNTIME_LIBRARY=$PWD/target/debug/libunitas_runtime.dylib`, cwd = `samples/marble-rush`, exited 0 with `0/65536` differing pixels against the new files. Capture size `196662` bytes (256x256). Tolerance `0.005` unchanged.
 
+## What the 2026-12-01 Built-in canvas/UI drift re-approval changed
+
+Eight Built-in references were re-approved on 2026-12-01 after fresh
+`wgpu` offscreen captures drifted from the 2026-11-30 rich-text approvals.
+The drift follows canvas/UI commits after that re-approval (`66c90a5`,
+`b3e66e6`, `8dcd328`). Fresh 256x256 `Main Camera` captures from each
+scenario's own run on macOS Apple Silicon (`UNITAS_RUNTIME_LIBRARY` =
+`$PWD/target/debug/libunitas_runtime.dylib`, cwd =
+`samples/marble-rush`) differed from the prior approvals by the measured
+counts below; `s8_title_checkpoint.bmp` was already green and was not
+touched.
+
+| Reference | Scenario | Differing pixels vs prior | sha256 (three-run identity) |
+|---|---|---|---|
+| `s8_arena_countdown.bmp` | `s8_arena_countdown.scenario.json` | `5652/65536` (`8.62 %`) | `e5f9b1745c8378e21f5c43ef2da8ae27666243c16b92db7565af07d8ed874595` |
+| `s8_arena2_countdown.bmp` | `s8_arena2_countdown.scenario.json` | `588/65536` (`0.90 %`) | `5fc1216423d2a5246d68c701bccac3f5a10b986a3fbaab7998d2121eee44ca3d` |
+| `s8_arena3_countdown.bmp` | `s8_arena3_countdown.scenario.json` | `5954/65536` (`9.09 %`) | `e3e195a07f88e6eff19ec214d52aa1d653d9f8dc75cf805c62126b93ef119824` |
+| `s8_arena_x5_checkpoint.bmp` | `s8_arena_x5_checkpoint.scenario.json` | `5558/65536` (`8.48 %`) | `b0348367a70423d33455bd1bbd8986e3a200cd8067aa3c4daeae1a38e64c53f7` |
+| `s8_results_gold_checkpoint.bmp` | `s8_results_gold_checkpoint.scenario.json` | `5578/65536` (`8.51 %`) | `188b06a3335545c0c47c9c770271a8fee7760920ead122773d3c50158a91d639` |
+| `s8_quality_low.bmp` | `s8_quality_sweep.scenario.json` | `8957/65536` (`13.67 %`) | `bd541abb17b6f126807fe2a586659953fafea8fd100cdf9747dd178af19ae1f7` |
+| `s8_quality_medium.bmp` | `s8_quality_sweep.scenario.json` | `8958/65536` (`13.67 %`) | `755dafd481245c91d209172054da3c3d6efcd1005ee40b00a2b23508439fabe8` |
+| `s8_quality_high.bmp` | `s8_quality_sweep.scenario.json` | `5558/65536` (`8.48 %`) | `97e9c61a62c777ab60eeba530fca51a0aad4cda7d20a5d188b25bd7c9bf7c3ab` |
+
+Three consecutive bare runs of every affected scenario produced byte-identical
+captures at those hashes (`0/65536` differing pixels across the three runs).
+After installing the approved files, each scenario with
+`dotnet run --project ../../bridge/Unitas.Scripting --configuration Release
+--no-build -- scenario . Scenarios/<scenario>.scenario.json --repeat 2`
+exited 0 with `repeatable: true` and `0/65536` against the new references
+(verify-run captures matched the same sha256 values). Capture size `196662`
+bytes (256x256). Tolerance `0.005` unchanged.
+

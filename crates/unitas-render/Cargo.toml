@@ -5,8 +5,8 @@ version = "0.1.0"
 edition = "2024"
 
 # Registered unsafe zone (tools/unsafe-zones.toml): the workspace lint table copied
-# verbatim per clean-code-policy.md, except unsafe_code permitted for the single
-# unsafe block that lends wgpu the emscripten surface's borrowed window handle,
+# verbatim per clean-code-policy.md, except unsafe_code permitted for the
+# emscripten surface window-handle path (currently zero unsafe blocks),
 # plus the zone-required denies.
 [lints.rust]
 warnings = "deny"

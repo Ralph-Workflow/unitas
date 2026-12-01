@@ -24,12 +24,11 @@ use crate::sprite::{Sprite, sprite_quad, texture_runs};
 use crate::ui_pass::{UiTextureSource, ui_draw_runs};
 
 use gpu_pipelines::{
-    InstancedPipelines, build_instanced_shadow_pipeline, create_capture_pipelines,
+    InstancedPipelines, MipmapResources, build_instanced_shadow_pipeline, create_capture_pipelines,
     create_default_material_bind, create_global_layout, create_instance_layout,
     create_material_layout, create_material_sampler, create_pipelines,
     create_scene_pipeline_layout, create_scene_shader, create_shadow_layout,
     create_shadow_pipeline_layout, create_shadow_resources, create_shadow_sampler,
-    MipmapResources,
 };
 use mesh_instancing::{InstanceArena, MaterialId, OpaqueBatch, plan_opaque_batches};
 pub use retained::{RetainedObjectUpdate, RetainedUploadStats};

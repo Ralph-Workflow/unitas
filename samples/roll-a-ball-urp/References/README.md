@@ -41,32 +41,34 @@ this directory was copied from the Built-in sample's `References/`.
 
 Three consecutive runs of `Scenarios/s8_quality_sweep.scenario.json` produced
 byte-identical captures (sha256 of the capture file, 196 662 bytes each). The
-hashes below are the 2026-11-30 re-approval after rich-text bold-face metrics
-(`95dc6c2`); the prior 2026-11-28 hashes (`a88b079c…`, `03755626…`,
-`55f597f5…`) no longer reproduce:
+hashes below are the 2026-12-01 re-approval after canvas/UI drift past the
+2026-11-30 rich-text approval; the prior 2026-11-30 hashes (`1a0d9f97…`,
+`73220e04…`, `a930c404…`) no longer reproduce:
 
 | Capture | Run 1 | Run 2 | Run 3 |
 |---|---|---|---|
-| `s8_quality_low.bmp` | `1a0d9f97318a9ec9b458749cf8b134f96594090f2e3dcfa52f06e46273bff3f4` | `1a0d9f97318a9ec9b458749cf8b134f96594090f2e3dcfa52f06e46273bff3f4` | `1a0d9f97318a9ec9b458749cf8b134f96594090f2e3dcfa52f06e46273bff3f4` |
-| `s8_quality_medium.bmp` | `73220e04ee3406f5f064702372dd591adadfa04ab1df5558d2f646e28ee95e96` | `73220e04ee3406f5f064702372dd591adadfa04ab1df5558d2f646e28ee95e96` | `73220e04ee3406f5f064702372dd591adadfa04ab1df5558d2f646e28ee95e96` |
-| `s8_quality_high.bmp` | `a930c404eb8fbaffd0efcf7b493ae7020a080714e02f73b56c002a01b758aea5` | `a930c404eb8fbaffd0efcf7b493ae7020a080714e02f73b56c002a01b758aea5` | `a930c404eb8fbaffd0efcf7b493ae7020a080714e02f73b56c002a01b758aea5` |
+| `s8_quality_low.bmp` | `bd541abb17b6f126807fe2a586659953fafea8fd100cdf9747dd178af19ae1f7` | `bd541abb17b6f126807fe2a586659953fafea8fd100cdf9747dd178af19ae1f7` | `bd541abb17b6f126807fe2a586659953fafea8fd100cdf9747dd178af19ae1f7` |
+| `s8_quality_medium.bmp` | `755dafd481245c91d209172054da3c3d6efcd1005ee40b00a2b23508439fabe8` | `755dafd481245c91d209172054da3c3d6efcd1005ee40b00a2b23508439fabe8` | `755dafd481245c91d209172054da3c3d6efcd1005ee40b00a2b23508439fabe8` |
+| `s8_quality_high.bmp` | `97e9c61a62c777ab60eeba530fca51a0aad4cda7d20a5d188b25bd7c9bf7c3ab` | `97e9c61a62c777ab60eeba530fca51a0aad4cda7d20a5d188b25bd7c9bf7c3ab` | `97e9c61a62c777ab60eeba530fca51a0aad4cda7d20a5d188b25bd7c9bf7c3ab` |
 
 The six checkpoint captures were produced the same way: three consecutive
 runs of each scenario on the same host (macOS 26.5.1, arm64) — one bare run,
 a second bare run and one `--repeat 2` run, which repeats the scenario
 inside the process and compares the two results — produced byte-identical
-captures (196 662 bytes each):
+captures (196 662 bytes each). `s8_title_checkpoint.bmp` was already green
+on 2026-12-01 and was not re-approved; its 2026-11-30 hash still holds. The
+other five checkpoint hashes below are the 2026-12-01 re-approval:
 
 | Capture | Run 1 | Run 2 | Run 3 |
 |---|---|---|---|
 | `s8_title_checkpoint.bmp` | `4339d9b697203806b1843ac063925aad54050f1124c535d8839a4475b104ea46` | `4339d9b697203806b1843ac063925aad54050f1124c535d8839a4475b104ea46` | `4339d9b697203806b1843ac063925aad54050f1124c535d8839a4475b104ea46` |
-| `s8_arena_countdown.bmp` | `cb646139bc2d2d294247b4efe5fe2627600b78b060fe5c595239de16536e26c5` | `cb646139bc2d2d294247b4efe5fe2627600b78b060fe5c595239de16536e26c5` | `cb646139bc2d2d294247b4efe5fe2627600b78b060fe5c595239de16536e26c5` |
-| `s8_arena2_countdown.bmp` | `7f61d6121680ab6bf49401a5ea1b8b879509a4d5de9fd3fbd6134e4f1fa2ef28` | `7f61d6121680ab6bf49401a5ea1b8b879509a4d5de9fd3fbd6134e4f1fa2ef28` | `7f61d6121680ab6bf49401a5ea1b8b879509a4d5de9fd3fbd6134e4f1fa2ef28` |
-| `s8_arena3_countdown.bmp` | `9b915db67e4f0360a86146e1ff6db76e1b8a9ea9d9b53c664ff7e0e3e8951920` | `9b915db67e4f0360a86146e1ff6db76e1b8a9ea9d9b53c664ff7e0e3e8951920` | `9b915db67e4f0360a86146e1ff6db76e1b8a9ea9d9b53c664ff7e0e3e8951920` |
-| `s8_arena_x5_checkpoint.bmp` | `ee797b2f035ced5847abf8d3e03d3405b470a00f33beeacee8148c2d155aecc7` | `ee797b2f035ced5847abf8d3e03d3405b470a00f33beeacee8148c2d155aecc7` | `ee797b2f035ced5847abf8d3e03d3405b470a00f33beeacee8148c2d155aecc7` |
-| `s8_results_gold_checkpoint.bmp` | `e644d0be7a1c5ccbd3de0f3df837b0461d6a6491861fe807cff9d51e206bc5b5` | `e644d0be7a1c5ccbd3de0f3df837b0461d6a6491861fe807cff9d51e206bc5b5` | `e644d0be7a1c5ccbd3de0f3df837b0461d6a6491861fe807cff9d51e206bc5b5` |
+| `s8_arena_countdown.bmp` | `e5f9b1745c8378e21f5c43ef2da8ae27666243c16b92db7565af07d8ed874595` | `e5f9b1745c8378e21f5c43ef2da8ae27666243c16b92db7565af07d8ed874595` | `e5f9b1745c8378e21f5c43ef2da8ae27666243c16b92db7565af07d8ed874595` |
+| `s8_arena2_countdown.bmp` | `5fc1216423d2a5246d68c701bccac3f5a10b986a3fbaab7998d2121eee44ca3d` | `5fc1216423d2a5246d68c701bccac3f5a10b986a3fbaab7998d2121eee44ca3d` | `5fc1216423d2a5246d68c701bccac3f5a10b986a3fbaab7998d2121eee44ca3d` |
+| `s8_arena3_countdown.bmp` | `e3e195a07f88e6eff19ec214d52aa1d653d9f8dc75cf805c62126b93ef119824` | `e3e195a07f88e6eff19ec214d52aa1d653d9f8dc75cf805c62126b93ef119824` | `e3e195a07f88e6eff19ec214d52aa1d653d9f8dc75cf805c62126b93ef119824` |
+| `s8_arena_x5_checkpoint.bmp` | `b0348367a70423d33455bd1bbd8986e3a200cd8067aa3c4daeae1a38e64c53f7` | `b0348367a70423d33455bd1bbd8986e3a200cd8067aa3c4daeae1a38e64c53f7` | `b0348367a70423d33455bd1bbd8986e3a200cd8067aa3c4daeae1a38e64c53f7` |
+| `s8_results_gold_checkpoint.bmp` | `188b06a3335545c0c47c9c770271a8fee7760920ead122773d3c50158a91d639` | `188b06a3335545c0c47c9c770271a8fee7760920ead122773d3c50158a91d639` | `188b06a3335545c0c47c9c770271a8fee7760920ead122773d3c50158a91d639` |
 
-With the reference in place, the sixth run of each scenario (`--repeat 2`)
+With the reference in place, the verify run of each scenario (`--repeat 2`)
 compared 0 of 65 536 pixels against it and exited 0 with every checkpoint
 passed.
 
@@ -83,22 +85,22 @@ image and measured against the other two.
   green marble at the bottom centre of the frame, the pickups' teal glow
   around the arena, the teal-lit arena walls and the tiled floor, and the HUD
   text `Score 0`, `Combos 1`, `Time 0.0` at the top left. The floor carries
-  no cast shadow. 33 619 of 65 536 pixels (51.30 %) are not the background
+  no cast shadow. 33 805 of 65 536 pixels (51.58 %) are not the background
   colour `(20, 28, 41)`.
 - **`s8_quality_medium.bmp`** (Medium: `shadows: 1`, the hard shadow map,
   `antiAliasing: 0`) — the same view with the arena casters' shadow on the
-  floor. 4377 of 65 536 pixels (6.68 %) differ from the Low capture and every
-  one of them lies inside the arena region `x` in `9..217`, `y` in `60..176`;
-  the HUD, the title panel and the background are untouched, which is what
-  the shadow map is expected to change.
+  floor. 4378 of 65 536 pixels (6.68 %) differ from the Low capture; every
+  differing pixel lies inside the arena region `x` in `9..217`, `y` in
+  `79..195`. The HUD, the title panel and the background are untouched, which
+  is what the shadow map is expected to change.
 - **`s8_quality_high.bmp`** (High: `shadows: 2`, the soft shadow map,
   `shadowCascades: 4`, `antiAliasing: 2`) — the same view through the High
   level's post-processing path, which the engine enables when
   `antiAliasing >= 2` (`post_settings_for_quality` in
   `crates/unitas-runtime/src/presenter.rs`). The whole frame is re-mapped:
-  62 671 of 65 536 pixels (95.63 %) differ from the Low capture and 62 630
-  (95.57 %) from the Medium capture, over the entire frame, and the mean
-  channel sum drops from 31.3 to 17.4. Visually, the soft shadow map puts
+  62 693 of 65 536 pixels (95.66 %) differ from the Low capture and 62 652
+  (95.60 %) from the Medium capture, over the entire frame, and the mean
+  channel sum drops from 31.5 to 17.6. Visually, the soft shadow map puts
   most of the arena floor in shadow (the left half of the frame is black, the
   right wall stays lit), and the background splits along a diagonal between
   black and the dark navy `(12, 20, 36)`.
@@ -139,28 +141,23 @@ its scenario's `expected_non_background_pixels: 1000` threshold.
   the gold pickup: the HUD reads `Score 40`, `Combo x5`, `Time 0.0`.
 
 Each capture was also compared, pixel by pixel, with the Built-in sample's
-committed capture of the same checkpoint:
+committed capture of the same checkpoint after the 2026-12-01 re-approval
+on both sides:
 
 | Capture | pixels differing from the Built-in sample's committed reference |
 |---|---|
 | `s8_title_checkpoint.bmp` | 0 of 65 536 (0.00 %) |
-| `s8_arena_countdown.bmp` | 7 157 of 65 536 (10.92 %) |
-| `s8_arena2_countdown.bmp` | 6 907 of 65 536 (10.54 %) |
-| `s8_arena3_countdown.bmp` | 4 710 of 65 536 (7.19 %) |
-| `s8_arena_x5_checkpoint.bmp` | 3 700 of 65 536 (5.65 %) |
-| `s8_results_gold_checkpoint.bmp` | 3 700 of 65 536 (5.65 %) |
+| `s8_arena_countdown.bmp` | 0 of 65 536 (0.00 %) |
+| `s8_arena2_countdown.bmp` | 0 of 65 536 (0.00 %) |
+| `s8_arena3_countdown.bmp` | 0 of 65 536 (0.00 %) |
+| `s8_arena_x5_checkpoint.bmp` | 0 of 65 536 (0.00 %) |
+| `s8_results_gold_checkpoint.bmp` | 0 of 65 536 (0.00 %) |
 
-The difference is the Built-in sample's committed references being stale,
-not this variant's captures being different. A fresh run of the Built-in
-sample's own `Scenarios/s8_arena_countdown.scenario.json` (and of the other
-four arena scenarios) reproduces exactly the same numbers against the
-Built-in sample's committed references — 7 157, 6 907, 4 710, 3 700 and
-3 700 pixels — and differs from the capture approved here by 0 of 65 536
-pixels. The difference sits in the `MARBLE RUSH` title panel region of the
-frame: the Built-in sample's references were approved against an earlier
-engine build and no longer reproduce. The Built-in sample re-approves its
-own references; the six files here are this project's own current-engine
-captures, produced by this project's own runs.
+The six files here remain this project's own current-engine captures,
+produced by this project's own runs of its own scenarios; the measured
+byte-identity with the Built-in sample's committed references after both
+variants' 2026-12-01 re-approvals is a consequence of the shared `wgpu`
+render graph, not a copy from `samples/marble-rush/References/`.
 
 ## What these references do not prove
 
@@ -210,6 +207,40 @@ scenario samples/roll-a-ball-urp Scenarios/s8_quality_sweep.scenario.json
 cwd = `samples/roll-a-ball-urp`, exited 0 with `0/65536` differing pixels.
 Capture size `196662` bytes (256x256). Tolerance `0.005` unchanged. The six
 checkpoint references were already current and were not touched.
+
+## What the 2026-12-01 URP canvas/UI drift re-approval changed
+
+Eight URP references were re-approved on 2026-12-01 after fresh `wgpu`
+offscreen captures drifted from the 2026-11-30 rich-text approvals. The
+drift follows canvas/UI commits after that re-approval (`66c90a5`,
+`b3e66e6`, `8dcd328`). Fresh 256x256 `Main Camera` captures from each
+scenario's own run on macOS Apple Silicon (`UNITAS_RUNTIME_LIBRARY` =
+`$PWD/target/debug/libunitas_runtime.dylib`, cwd =
+`samples/roll-a-ball-urp`) differed from the prior approvals by the measured
+counts below; `s8_title_checkpoint.bmp` was already green and was not
+touched.
+
+| Reference | Scenario | Differing pixels vs prior | sha256 (three-run identity) |
+|---|---|---|---|
+| `s8_arena_countdown.bmp` | `s8_arena_countdown.scenario.json` | `5652/65536` (`8.62 %`) | `e5f9b1745c8378e21f5c43ef2da8ae27666243c16b92db7565af07d8ed874595` |
+| `s8_arena2_countdown.bmp` | `s8_arena2_countdown.scenario.json` | `588/65536` (`0.90 %`) | `5fc1216423d2a5246d68c701bccac3f5a10b986a3fbaab7998d2121eee44ca3d` |
+| `s8_arena3_countdown.bmp` | `s8_arena3_countdown.scenario.json` | `5954/65536` (`9.09 %`) | `e3e195a07f88e6eff19ec214d52aa1d653d9f8dc75cf805c62126b93ef119824` |
+| `s8_arena_x5_checkpoint.bmp` | `s8_arena_x5_checkpoint.scenario.json` | `5558/65536` (`8.48 %`) | `b0348367a70423d33455bd1bbd8986e3a200cd8067aa3c4daeae1a38e64c53f7` |
+| `s8_results_gold_checkpoint.bmp` | `s8_results_gold_checkpoint.scenario.json` | `5578/65536` (`8.51 %`) | `188b06a3335545c0c47c9c770271a8fee7760920ead122773d3c50158a91d639` |
+| `s8_quality_low.bmp` | `s8_quality_sweep.scenario.json` | `8957/65536` (`13.67 %`) | `bd541abb17b6f126807fe2a586659953fafea8fd100cdf9747dd178af19ae1f7` |
+| `s8_quality_medium.bmp` | `s8_quality_sweep.scenario.json` | `8958/65536` (`13.67 %`) | `755dafd481245c91d209172054da3c3d6efcd1005ee40b00a2b23508439fabe8` |
+| `s8_quality_high.bmp` | `s8_quality_sweep.scenario.json` | `5558/65536` (`8.48 %`) | `97e9c61a62c777ab60eeba530fca51a0aad4cda7d20a5d188b25bd7c9bf7c3ab` |
+
+Three consecutive bare runs of every affected scenario produced byte-identical
+captures at those hashes (`0/65536` differing pixels across the three runs).
+After installing the approved files, each scenario with
+`dotnet run --project ../../bridge/Unitas.Scripting --configuration Release
+--no-build -- scenario . Scenarios/<scenario>.scenario.json --repeat 2`
+exited 0 with `0/65536` against the new references. Capture size `196662`
+bytes (256x256). Tolerance `0.005` unchanged. Measured against the Built-in
+sample's committed references after both variants' 2026-12-01 re-approvals:
+0 of 65 536 pixels differ for every pair above and for
+`s8_title_checkpoint.bmp`.
 
 ## Approval
 

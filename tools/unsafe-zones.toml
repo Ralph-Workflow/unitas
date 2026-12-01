@@ -49,12 +49,12 @@ unsafe_block_count = 7
 [[zones]]
 path = "crates/unitas-render"
 language = "rust"
-purpose = "The emscripten surface lends wgpu a borrowed raw-window-handle web window handle, and the raw-window-handle 0.6 API exposes that borrow only through an unsafe constructor"
+purpose = "Registered render-surface zone retained for the emscripten wgpu window-handle path; the crate currently holds no unsafe blocks after the safe DisplayHandle::web / window-handle path"
 invariants = [
-  "the crate contains one unsafe block: the borrow_raw call in the emscripten surface's window_handle that lends wgpu the web window handle carrying canvas id 0",
-  "the borrowed handle owns no pointer data and only carries the canvas id the surface presents to, so the borrow cannot dangle and the lifetime is the caller's own",
-  "the display handle needs no unsafe block because DisplayHandle::web borrows nothing, and both handles keep the same canvas id, error type, and lifetimes as before the raw-window-handle 0.6 migration",
+  "the crate contains zero unsafe blocks: the emscripten surface no longer calls borrow_raw, and DisplayHandle::web plus the window handle path stay on the safe API",
+  "the borrowed handle path owns no pointer data and only carries the canvas id the surface presents to, so a future borrow cannot dangle and the lifetime stays the caller's own",
+  "both handles keep the same canvas id, error type, and lifetimes as before the raw-window-handle 0.6 migration",
 ]
-unsafe_block_count = 1
+unsafe_block_count = 0
 
 
