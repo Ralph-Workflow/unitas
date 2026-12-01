@@ -12,6 +12,32 @@ namespace Unitas.Bridge.Tests
             PresentRigidbodyStillNotifiedOnEverySet();
             RigidbodyAddedLaterIsPickedUp();
             DestroyedRigidbodyStopsNotifications();
+            KinematicTransformPositionStillPushesThroughProvider();
+        }
+
+        private static void KinematicTransformPositionStillPushesThroughProvider()
+        {
+            RecordingPhysicsProvider provider = new RecordingPhysicsProvider();
+            IPhysicsProvider? previous = Physics.Provider;
+            Physics.Provider = provider;
+            try
+            {
+                GameObject owner = new GameObject("setter-kinematic");
+                owner.AssignNativeEntityId(11);
+                Rigidbody body = owner.AddComponent<Rigidbody>();
+                body.isKinematic = true;
+                Transform transform = owner.transform;
+
+                transform.position = new Vector3(-10f, 0.25f, 0f);
+                transform.position = new Vector3(-70f, 0.25f, 0f);
+
+                Check.Equal("kinematic Transform.position still pushes through TrySetBodyPosition", 2, provider.SetBodyPositionCalls.Count);
+                Check.Equal("last kinematic push carries the diverged pose for provider recovery", "11:-70,0.25,0", provider.SetBodyPositionCalls[1].Call);
+            }
+            finally
+            {
+                Physics.Provider = previous;
+            }
         }
 
         private static void PresentRigidbodyStillNotifiedOnEverySet()

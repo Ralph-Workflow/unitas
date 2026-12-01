@@ -11,6 +11,7 @@ pub mod fx;
 pub mod mixer;
 #[cfg(feature = "device")]
 pub mod output;
+pub mod producer;
 pub mod ring;
 #[cfg(target_arch = "wasm32")]
 pub mod web_output;
@@ -31,6 +32,7 @@ const DEFAULT_SAMPLE_RATE: u32 = 44100;
 pub mod stream;
 
 pub use mixer::AudioMixerGroup;
+pub use producer::{device_producer_frames, start_buffer_frames, DEFAULT_CAPACITY_FRAMES};
 pub use stream::{MusicStream, ReadSeek};
 
 #[derive(Clone, Debug, PartialEq, Eq)]

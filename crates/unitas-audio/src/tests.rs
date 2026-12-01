@@ -924,9 +924,15 @@ fn storage_music_artifact(frames: usize, channels: u16, sample_rate: u32) -> Vec
     .encode()
 }
 
-/// Writes a cooked artifact to the process' temp directory.
+/// Writes a cooked artifact to a unique temp directory.
 fn write_storage_artifact(name: &str, bytes: &[u8]) -> Result<std::path::PathBuf, AudioError> {
-    let dir = std::env::temp_dir().join(format!("unitas_audio_storage_{}", std::process::id()));
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let stamp = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "unitas_audio_storage_{}_{stamp}",
+        std::process::id()
+    ));
     std::fs::create_dir_all(&dir).map_err(|err| AudioError::Io(err.to_string()))?;
     let path = dir.join(name);
     std::fs::write(&path, bytes).map_err(|err| AudioError::Io(err.to_string()))?;
@@ -1170,15 +1176,34 @@ fn streaming_top_up_feeds_the_ring_ahead_instead_of_one_frame_at_a_time() -> Res
     Ok(())
 }
 
-#[test]
-fn one_shot_chime_stays_audible_against_streaming_music_under_ring_pressure(
-) -> Result<(), AudioError> {
-    use crate::ring::SampleRing;
+fn goertzel_875_peak(samples: &[f32], sample_rate: f32) -> f32 {
+    let omega = 2.0 * std::f32::consts::PI * 875.0 / sample_rate;
+    let coefficient = 2.0 * omega.cos();
+    let window = 2_400usize;
+    let mut peak = 0.0f32;
+    let mut at = 0usize;
+    while at + window <= samples.len() {
+        let (mut s1, mut s2) = (0.0f32, 0.0f32);
+        for sample in &samples[at..at + window] {
+            let next = sample + coefficient * s1 - s2;
+            s2 = s1;
+            s1 = next;
+        }
+        let power = s2 * s2 + s1 * s1 - coefficient * s1 * s2;
+        let energy = power.max(0.0).sqrt() / window as f32;
+        if energy > peak {
+            peak = energy;
+        }
+        at += 48;
+    }
+    peak
+}
+
+fn streaming_music_and_chime_world(label: &str) -> Result<(AudioWorld, EntityId), AudioError> {
     use crate::stream::MUSIC_RING_CAPACITY_FRAMES;
-    use std::sync::Arc;
 
     let music_bytes = storage_music_artifact(MUSIC_RING_CAPACITY_FRAMES * 8, 2, 48_000);
-    let path = write_storage_artifact("chime_bed.uaud", &music_bytes)?;
+    let path = write_storage_artifact(&format!("{label}_chime_bed.uaud"), &music_bytes)?;
 
     let chime_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../samples/marble-rush/Assets/Audio/PickupChime.wav");
@@ -1205,68 +1230,111 @@ fn one_shot_chime_stays_audible_against_streaming_music_under_ring_pressure(
     world.set_source_group(sfx, AudioMixerGroup::Sfx);
     world.set_volume(sfx, 0.8);
     world.set_spatial_blend(sfx, 0.0);
+    Ok((world, sfx))
+}
 
-    let handoff = Arc::new(SampleRing::new(512));
-    let consumer = Arc::clone(&handoff);
-    let delivered = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let delivered_consumer = Arc::clone(&delivered);
-    let drain = std::thread::spawn(move || {
-        let mut out = vec![0.0f32; 128 * OUTPUT_CHANNELS];
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while std::time::Instant::now() < deadline {
-            let frames = consumer.fill(&mut out);
-            if frames > 0 {
-                let mut captured = delivered_consumer
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                for index in 0..frames {
-                    let left = out[index * OUTPUT_CHANNELS];
-                    let right = out[index * OUTPUT_CHANNELS + 1];
-                    captured.push((left + right) * 0.5);
-                }
-            }
-            std::thread::yield_now();
-        }
-    });
+#[test]
+fn one_shot_chime_stays_audible_against_streaming_music_under_ring_pressure(
+) -> Result<(), AudioError> {
+    use crate::producer::device_producer_frames;
+    use crate::ring::SampleRing;
 
-    let block = 800usize;
+    let (mut world, sfx) = streaming_music_and_chime_world("ring_pressure")?;
+
+    let capacity = 4_096usize;
+    let handoff = SampleRing::new(capacity);
+    // Prime the handoff near-full so every mix runs under free-space pressure.
+    handoff.push(&vec![0.01f32; (capacity - 256) * OUTPUT_CHANNELS]);
+
+    let sample_rate = 48_000u32;
+    let fixed_dt = 1.0 / 60.0;
+    let mut pushed = 0u64;
+    let mut wall = 0.0f64;
+    let mut dropped = 0u64;
+    let mut delivered = Vec::new();
+    let mut scratch = vec![0.0f32; 512 * OUTPUT_CHANNELS];
     for frame in 0..120usize {
+        wall += 1.0 / 56.7;
         if frame == 30 {
             world.play(sfx, true);
         }
+        let pending = handoff.pending_frames();
+        let block = device_producer_frames(sample_rate, fixed_dt, wall, pushed, pending, capacity);
+        if block == 0 {
+            // Device callback drains a quantum so the next producer turn has room.
+            handoff.fill(&mut scratch[..256 * OUTPUT_CHANNELS]);
+            continue;
+        }
         let mixed = world.mix(block);
-        let _report = handoff.push(&mixed);
+        let report = handoff.push(&mixed);
+        assert_eq!(
+            report.dropped_frames, 0,
+            "free-space-capped producer must not overflow the handoff"
+        );
+        dropped += report.dropped_frames;
+        let accepted = report.accepted_frames as usize;
+        for index in 0..accepted {
+            let left = mixed[index * OUTPUT_CHANNELS];
+            let right = mixed[index * OUTPUT_CHANNELS + 1];
+            delivered.push((left + right) * 0.5);
+        }
+        pushed += report.accepted_frames;
+        // Drain about one device callback quantum per video frame.
+        handoff.fill(&mut scratch[..512 * OUTPUT_CHANNELS]);
     }
-    drop(handoff);
-    let _ = drain.join();
-    let captured = delivered
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
 
-    let sample_rate = 48_000.0f32;
-    let omega = 2.0 * std::f32::consts::PI * 875.0 / sample_rate;
-    let coefficient = 2.0 * omega.cos();
-    let window = 2_400usize;
-    let mut peak = 0.0f32;
-    let mut at = 0usize;
-    while at + window <= captured.len() {
-        let (mut s1, mut s2) = (0.0f32, 0.0f32);
-        for sample in &captured[at..at + window] {
-            let next = sample + coefficient * s1 - s2;
-            s2 = s1;
-            s1 = next;
-        }
-        let power = s2 * s2 + s1 * s1 - coefficient * s1 * s2;
-        let energy = power.max(0.0).sqrt() / window as f32;
-        if energy > peak {
-            peak = energy;
-        }
-        at += 48;
-    }
+    let peak = goertzel_875_peak(&delivered, sample_rate as f32);
     assert!(
         peak > 0.004,
         "one-shot chime against a streaming music bed under ring pressure must clear the device-lane floor: peak {peak}"
+    );
+    assert_eq!(
+        dropped, 0,
+        "producer must not drop frames under free-space pressure"
+    );
+    Ok(())
+}
+
+#[test]
+fn oversized_uncapped_mix_truncation_drops_the_collect_chime_tone() -> Result<(), AudioError> {
+    use crate::ring::SampleRing;
+
+    let (mut world, sfx) = streaming_music_and_chime_world("truncation_repro")?;
+    let capacity = 1_024usize;
+    let handoff = SampleRing::new(capacity);
+    handoff.push(&vec![0.01f32; (capacity - 64) * OUTPUT_CHANNELS]);
+    let free = capacity
+        .saturating_sub(handoff.pending_frames())
+        .saturating_sub(1);
+    assert!(
+        free < 800,
+        "fixture must leave less free space than one game-frame mix"
+    );
+
+    // Schedule the one-shot past the free-space window so a truncated push
+    // keeps only music lead-in and discards the chime — the device-lane miss.
+    let start = world.mixer_sample() + free as u64 + 64;
+    world.play_scheduled(sfx, true, start);
+    let oversized = 8_000usize;
+    let mixed = world.mix(oversized);
+    let push_samples = free * OUTPUT_CHANNELS;
+    let report = handoff.push(&mixed[..push_samples]);
+    assert_eq!(report.accepted_frames, free as u64);
+
+    let mut captured = Vec::new();
+    let mut out = vec![0.0f32; 256 * OUTPUT_CHANNELS];
+    while handoff.pending_frames() > 0 {
+        let frames = handoff.fill(&mut out);
+        for index in 0..frames {
+            let left = out[index * OUTPUT_CHANNELS];
+            let right = out[index * OUTPUT_CHANNELS + 1];
+            captured.push((left + right) * 0.5);
+        }
+    }
+    let peak = goertzel_875_peak(&captured, 48_000.0);
+    assert!(
+        peak <= 0.004,
+        "truncating an oversized mix must drop the authored chime tone (repro of the device-lane miss): peak {peak}"
     );
     Ok(())
 }

@@ -9,55 +9,12 @@ use std::time::Duration;
 use crate::ring::SampleRing;
 use crate::{AudioError, AudioWorld};
 
+pub use crate::producer::{device_producer_frames, start_buffer_frames, DEFAULT_CAPACITY_FRAMES};
 pub use crate::ring::PushReport;
 pub use crate::OUTPUT_CHANNELS;
 
-/// Holds several hundred milliseconds of mixed audio so a slow rendered frame
-/// cannot empty the device handoff before the next mix rebuilds it.
-pub const DEFAULT_CAPACITY_FRAMES: usize = 96000;
 const MAX_CALLBACK_FRAMES: usize = 4096;
 const STREAM_TIMEOUT: Duration = Duration::from_secs(2);
-/// The audio the handoff must hold before the device starts. The device
-/// callback drains the ring as fast as the hardware consumes it while the
-/// producer only pushes once per rendered frame (~17 ms at 56 FPS). A few
-/// tens of milliseconds of slack is a single game frame; under host load the
-/// ring empties before the next mix and real starvation is counted. Hold
-/// several frame intervals of audio before `play()` so the handoff survives
-/// jitter between mixes without weakening underflow accounting.
-const START_BUFFER_MILLIS: u32 = 1000;
-
-pub fn start_buffer_frames(sample_rate: u32) -> usize {
-    let rate = usize::try_from(sample_rate).unwrap_or(1);
-    (rate * START_BUFFER_MILLIS as usize / 1000).max(1)
-}
-
-pub fn device_producer_frames(
-    sample_rate: u32,
-    delta_seconds: f64,
-    wall_elapsed_seconds: f64,
-    frames_pushed: u64,
-    pending_frames: usize,
-    capacity_frames: usize,
-) -> usize {
-    let capacity_frames = capacity_frames.max(1);
-    let rate = f64::from(sample_rate.max(1));
-    let dt = if delta_seconds.is_finite() && delta_seconds > 0.0 {
-        delta_seconds
-    } else {
-        1.0 / 60.0
-    };
-    let wall_elapsed = if wall_elapsed_seconds.is_finite() && wall_elapsed_seconds > 0.0 {
-        wall_elapsed_seconds
-    } else {
-        0.0
-    };
-    let wall_target = (wall_elapsed * rate).ceil() as u64;
-    let owed = wall_target.saturating_sub(frames_pushed);
-    let dt_frames = ((dt * rate).round() as u64).clamp(1, capacity_frames as u64);
-    let lead = start_buffer_frames(sample_rate).min(capacity_frames) as u64;
-    let refill = lead.saturating_sub(pending_frames as u64);
-    owed.max(dt_frames).max(refill).min(capacity_frames as u64) as usize
-}
 
 #[derive(Clone, Debug)]
 pub struct DeviceCapture {
@@ -892,55 +849,6 @@ mod tests {
     const NAMED_START_BUFFER_MILLIS: u32 = 1000;
 
     #[test]
-    fn device_producer_frames_pays_wall_clock_debt_beyond_fixed_dt() {
-        let sample_rate = 48_000u32;
-        let fixed_dt = 1.0 / 60.0;
-        let wall_fps = 56.7f64;
-        let video_frames = 57u64;
-        let wall = video_frames as f64 / wall_fps;
-        let dt_frames = ((fixed_dt * f64::from(sample_rate)).round() as u64).max(1);
-        let pushed = video_frames * dt_frames;
-        let wall_target = (wall * f64::from(sample_rate)).ceil() as u64;
-        let owed = wall_target.saturating_sub(pushed);
-        assert!(
-            owed > dt_frames,
-            "device-lane fixed dt under realtime wall must leave catch-up debt beyond one dt, owed={owed}"
-        );
-        let frames = device_producer_frames(
-            sample_rate,
-            fixed_dt,
-            wall,
-            pushed,
-            start_buffer_frames(sample_rate),
-            DEFAULT_CAPACITY_FRAMES,
-        );
-        assert_eq!(
-            frames as u64,
-            owed.min(DEFAULT_CAPACITY_FRAMES as u64),
-            "producer must pay wall-clock debt {owed}"
-        );
-    }
-
-    #[test]
-    fn device_producer_frames_refills_the_start_buffer_watermark() {
-        let sample_rate = 48_000u32;
-        let lead = start_buffer_frames(sample_rate);
-        let pending = lead / 4;
-        let frames = device_producer_frames(
-            sample_rate,
-            1.0 / 60.0,
-            1.0,
-            u64::from(sample_rate),
-            pending,
-            DEFAULT_CAPACITY_FRAMES,
-        );
-        assert!(
-            frames >= lead - pending,
-            "producer must refill the start-buffer watermark, lead={lead} pending={pending} frames={frames}"
-        );
-    }
-
-    #[test]
     fn device_lane_callback_cadence_does_not_synthesize_silence() {
         const SAMPLE_RATE: u32 = 48_000;
         const FIXED_DT: f64 = 1.0 / 60.0;
@@ -1053,7 +961,8 @@ mod tests {
     #[test]
     fn device_does_not_start_until_start_buffer_millis_threshold() {
         assert_eq!(
-            START_BUFFER_MILLIS, NAMED_START_BUFFER_MILLIS,
+            crate::producer::START_BUFFER_MILLIS,
+            NAMED_START_BUFFER_MILLIS,
             "regression test names the start-buffer threshold in milliseconds"
         );
         let Ok(output) = DeviceOutput::start() else {

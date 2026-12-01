@@ -44,6 +44,13 @@ use crate::runtime_cooked::BakedRenderInputs;
 
 const KINEMATIC_TRANSFORM_SNAP_LIMIT: f64 = 2.0;
 
+fn distance3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let dx = a[0] - b[0];
+    let dy = a[1] - b[1];
+    let dz = a[2] - b[2];
+    (dx * dx + dy * dy + dz * dz).sqrt()
+}
+
 use self::runtime_physics::{
     BodySpec, body_descs, collect_character_controllers, collect_material_diagnostics,
     collect_scene_rigidbodies, contact_phase_code, controller_from_component, normalized,
@@ -2551,11 +2558,22 @@ impl Runtime {
         if self.physics.world_3d().body_role(entity) == Some(BodyRole::Kinematic)
             && let Some(current) = self.physics.world_3d().position(entity)
         {
-            let dx = position[0] - current[0];
-            let dy = position[1] - current[1];
-            let dz = position[2] - current[2];
-            if (dx * dx + dy * dy + dz * dz).sqrt() > KINEMATIC_TRANSFORM_SNAP_LIMIT {
-                return Ok(());
+            let body_delta = distance3(position, current);
+            if body_delta > KINEMATIC_TRANSFORM_SNAP_LIMIT {
+                let restores_graph = self.entity_transform(entity).is_some_and(|world| {
+                    let graph = [
+                        f64::from(world.translation[0]),
+                        f64::from(world.translation[1]),
+                        f64::from(world.translation[2]),
+                    ];
+                    let request_error = distance3(position, graph);
+                    let current_error = distance3(current, graph);
+                    request_error <= KINEMATIC_TRANSFORM_SNAP_LIMIT && request_error < current_error
+                });
+                if !restores_graph {
+                    return Ok(());
+                }
+                return self.teleport_body_position(entity, position);
             }
         }
         self.physics.world_3d_mut().set_position(entity, position)?;
