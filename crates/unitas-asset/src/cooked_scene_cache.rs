@@ -283,7 +283,10 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), CookedSceneCacheError> 
         path: temp.clone(),
         message: error.to_string(),
     })?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    // `sync_data` flushes the file without the device-wide barrier `sync_all`
+    // adds on Apple platforms (F_FULLFSYNC): every cache write would wait for
+    // the whole volume, so concurrent writers serialize on the disk.
+    let written = file.write_all(bytes).and_then(|()| file.sync_data());
     drop(file);
     if let Err(error) = written {
         let _ = fs::remove_file(&temp);
