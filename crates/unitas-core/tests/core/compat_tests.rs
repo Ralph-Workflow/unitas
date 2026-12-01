@@ -1624,12 +1624,12 @@ fn cmp_002_txt_001_splits_the_demonstrated_textmeshpro_slice_and_never_reports_t
             );
         }
         assert!(
-            !gap.contains("TextMeshProUGUI"),
-            "CMP-002: the remaining TextMeshPro gap must not claim the demonstrated TextMeshProUGUI slice is missing: {gap}"
+            !gap.contains("ellipsis overflow"),
+            "CMP-002: the remaining TextMeshPro gap must not claim ellipsis overflow, which TXT-001 now records as demonstrated: {gap}"
         );
         assert!(
-            !gap.contains("ellipsis overflow"),
-            "CMP-002: the remaining TextMeshPro gap must not claim ellipsis overflow is missing: {gap}"
+            !gap.contains("TextMeshProUGUI"),
+            "CMP-002: the remaining TextMeshPro gap must not claim the demonstrated TextMeshProUGUI slice is missing: {gap}"
         );
     }
 

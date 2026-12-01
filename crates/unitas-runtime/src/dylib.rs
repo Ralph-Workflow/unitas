@@ -240,20 +240,7 @@ impl RuntimeDylib {
         handle: u64,
         capacity: usize,
     ) -> Result<u64, RuntimeDylibError> {
-        let Ok(cap) = u64::try_from(capacity) else {
-            return Err(RuntimeDylibError::OperationFailed {
-                operation,
-                code: -1,
-            });
-        };
-        let address = export(handle, cap);
-        if address == 0 {
-            return Err(RuntimeDylibError::OperationFailed {
-                operation,
-                code: -1,
-            });
-        }
-        Ok(address)
+        buffer_address(operation, export, handle, capacity)
     }
 
     pub fn invoke_tool(
@@ -358,51 +345,83 @@ impl RuntimeDylib {
         frames: usize,
         output: &mut [f32],
     ) -> Result<(), RuntimeDylibError> {
-        // A device producer that has no free handoff space asks for zero
-        // frames. The ABI reserves no buffer for a zero capacity, so mixing
-        // nothing must not ask for one: the request is a no-op, not a failure.
-        if frames == 0 {
-            return Ok(());
-        }
-        let sample_count = frames.checked_mul(unitas_audio::OUTPUT_CHANNELS).ok_or(
-            RuntimeDylibError::OperationFailed {
-                operation: "unitas_runtime_audio_mix",
-                code: -1,
-            },
-        )?;
-        if output.len() < sample_count {
-            return Err(RuntimeDylibError::OperationFailed {
-                operation: "unitas_runtime_audio_mix",
-                code: -1,
-            });
-        }
-        let byte_len = sample_count.checked_mul(std::mem::size_of::<f32>()).ok_or(
-            RuntimeDylibError::OperationFailed {
-                operation: "unitas_runtime_audio_mix",
-                code: -1,
-            },
-        )?;
-        let address = self.path_buffer(handle, byte_len)?;
-        let mixed = (self.audio_mix)(handle, frames as u64, address);
-        if mixed != frames as u64 {
-            return Err(RuntimeDylibError::OperationFailed {
-                operation: "unitas_runtime_audio_mix",
-                code: -1,
-            });
-        }
-        // SAFETY: address is the path_buffer export for this handle, sized to
-        // hold `sample_count` little-endian f32 samples that audio_mix just wrote.
-        unsafe {
-            let src = std::slice::from_raw_parts(address as *const u8, byte_len);
-            for (index, sample) in output[..sample_count].iter_mut().enumerate() {
-                let start = index * 4;
-                let mut raw = [0u8; 4];
-                raw.copy_from_slice(&src[start..start + 4]);
-                *sample = f32::from_le_bytes(raw);
-            }
-        }
-        Ok(())
+        audio_mix_into_with(self.path_buffer, self.audio_mix, handle, frames, output)
     }
+}
+
+fn buffer_address(
+    operation: &'static str,
+    export: PathBufferFn,
+    handle: u64,
+    capacity: usize,
+) -> Result<u64, RuntimeDylibError> {
+    let Ok(cap) = u64::try_from(capacity) else {
+        return Err(RuntimeDylibError::OperationFailed {
+            operation,
+            code: -1,
+        });
+    };
+    let address = export(handle, cap);
+    if address == 0 {
+        return Err(RuntimeDylibError::OperationFailed {
+            operation,
+            code: -1,
+        });
+    }
+    Ok(address)
+}
+
+fn audio_mix_into_with(
+    path_buffer: PathBufferFn,
+    audio_mix: AudioMixFn,
+    handle: u64,
+    frames: usize,
+    output: &mut [f32],
+) -> Result<(), RuntimeDylibError> {
+    let sample_count = frames.checked_mul(unitas_audio::OUTPUT_CHANNELS).ok_or(
+        RuntimeDylibError::OperationFailed {
+            operation: "unitas_runtime_audio_mix",
+            code: -1,
+        },
+    )?;
+    if output.len() < sample_count {
+        return Err(RuntimeDylibError::OperationFailed {
+            operation: "unitas_runtime_audio_mix",
+            code: -1,
+        });
+    }
+    if sample_count == 0 {
+        // A zero-frame mix is a no-op, and the path buffer export hands out
+        // no buffer for a zero capacity, so mixing nothing must not ask
+        // the runtime for one.
+        return Ok(());
+    }
+    let byte_len = sample_count.checked_mul(std::mem::size_of::<f32>()).ok_or(
+        RuntimeDylibError::OperationFailed {
+            operation: "unitas_runtime_audio_mix",
+            code: -1,
+        },
+    )?;
+    let address = buffer_address("unitas_runtime_path_buffer", path_buffer, handle, byte_len)?;
+    let mixed = audio_mix(handle, frames as u64, address);
+    if mixed != frames as u64 {
+        return Err(RuntimeDylibError::OperationFailed {
+            operation: "unitas_runtime_audio_mix",
+            code: -1,
+        });
+    }
+    // SAFETY: address is the path_buffer export for this handle, sized to
+    // hold `sample_count` little-endian f32 samples that audio_mix just wrote.
+    unsafe {
+        let src = std::slice::from_raw_parts(address as *const u8, byte_len);
+        for (index, sample) in output[..sample_count].iter_mut().enumerate() {
+            let start = index * 4;
+            let mut raw = [0u8; 4];
+            raw.copy_from_slice(&src[start..start + 4]);
+            *sample = f32::from_le_bytes(raw);
+        }
+    }
+    Ok(())
 }
 
 fn decode_capture_objects(
@@ -508,4 +527,26 @@ fn symbol<T: Copy>(library: &Library, path: &Path, name: &str) -> Result<T, Runt
         symbol: name.to_string(),
     })?;
     Ok(*symbol)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::audio_mix_into_with;
+
+    extern "C" fn hands_out_no_buffer(_handle: u64, _capacity: u64) -> u64 {
+        // The runtime's path buffer export hands out no buffer for a zero
+        // capacity, so a mix that asks for one never gets one.
+        0
+    }
+
+    extern "C" fn mixes_nothing(_handle: u64, frames: u64, _buffer: u64) -> u64 {
+        frames
+    }
+
+    #[test]
+    fn a_zero_frame_mix_asks_the_runtime_for_no_buffer() {
+        // Mixing nothing is a no-op, and asking the runtime for a zero
+        // capacity buffer would fail, so a zero-frame mix must not ask.
+        assert!(audio_mix_into_with(hands_out_no_buffer, mixes_nothing, 1, 0, &mut [],).is_ok());
+    }
 }
