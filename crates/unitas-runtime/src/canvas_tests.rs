@@ -169,3 +169,89 @@ fn rich_text_flag_reaches_draw_items() {
     let label = items.iter().find(|item| item.text.is_some());
     assert_eq!(label.map(|item| item.rich_text), Some(true));
 }
+
+#[test]
+fn ellipsis_overflow_leaves_fitting_text_unchanged() {
+    assert!(truncate_with_ellipsis("label", 14.0, None, false, 500.0).is_none());
+}
+
+#[test]
+fn ellipsis_overflow_truncates_at_the_largest_fitting_prefix() {
+    let font_size = 14.0;
+    let width = 60.0;
+    let text = "The quick brown fox jumps over the lazy dog";
+    let truncated = truncate_with_ellipsis(text, font_size, None, false, width);
+    assert!(truncated.is_some());
+    let truncated = truncated.unwrap_or_default();
+    assert!(truncated.ends_with(ELLIPSIS));
+    assert!(truncated.len() < text.len());
+    assert!(measure_text_line_width(&truncated, font_size, None) <= width);
+}
+
+#[test]
+fn ellipsis_overflow_reserves_the_ellipsis_advance() {
+    let font_size = 14.0;
+    let width = 60.0;
+    let truncated = truncate_with_ellipsis(
+        "The quick brown fox jumps over the lazy dog",
+        font_size,
+        None,
+        false,
+        width,
+    );
+    assert!(truncated.is_some());
+    let truncated = truncated.unwrap_or_default();
+    assert!(truncated.ends_with(ELLIPSIS));
+    let prefix = truncated.strip_suffix(ELLIPSIS).unwrap_or_default();
+    let ellipsis_width = measure_text_line_width(ELLIPSIS, font_size, None);
+    assert!(measure_text_line_width(prefix, font_size, None) + ellipsis_width <= width);
+    let longer = format!("{prefix}x");
+    assert!(measure_text_line_width(&longer, font_size, None) + ellipsis_width > width);
+}
+
+#[test]
+fn ellipsis_overflow_truncates_multibyte_text_on_a_character_boundary() {
+    let font_size = 14.0;
+    let width = 60.0;
+    let text = "Grüße aus München — 日本語のテキストもここにあります";
+    let truncated = truncate_with_ellipsis(text, font_size, None, false, width);
+    assert!(truncated.is_some());
+    let truncated = truncated.unwrap_or_default();
+    assert!(truncated.ends_with(ELLIPSIS));
+    assert!(truncated.len() < text.len());
+    assert!(measure_text_line_width(&truncated, font_size, None) <= width);
+}
+
+#[test]
+fn ellipsis_overflow_truncates_draw_item_text_inside_the_rect() {
+    let canvas = scroll_canvas();
+    let overrides = HashMap::from([(
+        LABEL_ID,
+        TextOverride {
+            text: "The quick brown fox jumps over the lazy dog".to_string(),
+            font_size: 14.0,
+            color: [1.0, 1.0, 1.0, 1.0],
+            layout: TextLayoutConfig {
+                alignment: TextAnchor::UpperLeft,
+                horizontal_overflow: HorizontalWrapMode::Overflow,
+                vertical_overflow: VerticalWrapMode::Ellipsis,
+                line_spacing: 1.0,
+            },
+        },
+    )]);
+    let items = canvas.draw_items_with(SCREEN, &overrides);
+    let label = items
+        .iter()
+        .find(|item| item.text.is_some())
+        .map(|item| {
+            let text = item.text.as_ref();
+            (
+                item.rect_px[2],
+                text.map(|value| value.size_px).unwrap_or(0.0),
+                text.map(|value| value.text.clone()).unwrap_or_default(),
+            )
+        })
+        .unwrap_or((0.0, 0.0, String::new()));
+    assert!(label.2.ends_with(ELLIPSIS));
+    assert!(measure_text_line_width(&label.2, label.1, None) <= label.0);
+}

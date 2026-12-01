@@ -9,15 +9,15 @@ use unitas_animation::curve::AssetReference;
 use unitas_asset::cooked_scene::CookedTextureBlob;
 use unitas_asset::meta::GuidIndex;
 use unitas_asset::scene::{
-    CameraComponent, LightComponent, MeshRendererComponent, RenderBinding, SpriteDrawMode,
-    SpriteRendererComponent,
+    AmbientMode, CameraComponent, FogKind as SceneFogKind, LightComponent, MeshRendererComponent,
+    RenderBinding, SceneEnvironment, SceneLightKind, SpriteDrawMode, SpriteRendererComponent,
 };
 use unitas_asset::texture::import::TextureImportSettings;
 use unitas_core::{EntityId, IDENTITY_ROTATION, SceneChange, SceneGraph, Transform, rotate_vector};
 use unitas_render::image::{Image, Rgba8};
 use unitas_render::{
-    Camera, DirectionalLight, Light2D, Light2DKind, MAX_LIGHTS_2D, Mat4, Mesh, MeshAttributes,
-    Renderer, Vec3, cube,
+    AmbientSettings, Camera, DirectionalLight, EnvironmentSettings, FogKind, FogSettings, Light2D,
+    Light2DKind, MAX_LIGHTS_2D, Mat4, Mesh, MeshAttributes, Renderer, SkyboxSettings, Vec3, cube,
     gpu::{GpuLight, GpuLightKind, MAX_GPU_LIGHTS},
     look_at,
 };
@@ -242,6 +242,7 @@ pub struct RenderWorld {
     lights_2d: HashMap<u64, RenderLight2D>,
     pub(crate) tilemaps: HashMap<u64, RenderTilemap>,
     ambient: [f32; 3],
+    environment: Option<SceneEnvironment>,
     pub(crate) sprites: Vec<RenderSprite>,
     sorting_groups: HashMap<EntityId, RenderSortingGroup>,
     pub(crate) sprite_asset_paths: HashMap<String, PathBuf>,
@@ -271,6 +272,7 @@ impl Default for RenderWorld {
             lights_2d: HashMap::new(),
             tilemaps: HashMap::new(),
             ambient: [0.0; 3],
+            environment: None,
             sprites: Vec::new(),
             sorting_groups: HashMap::new(),
             sprite_asset_paths: HashMap::new(),
@@ -810,6 +812,68 @@ impl Runtime {
         self.render.ambient
     }
 
+    /// The scene's authored environment mapped onto the renderer's ambient,
+    /// fog, and skybox settings. A scene without one keeps every setting
+    /// disabled, so its pixels do not move.
+    pub fn environment_settings(&self) -> EnvironmentSettings {
+        let Some(environment) = self.render.environment.as_ref() else {
+            return EnvironmentSettings::default();
+        };
+        // Trilight and skybox ambient blend the three colours by the surface
+        // normal; flat and custom ambient light every surface with one
+        // colour, which the flat ambient seam carries instead.
+        let ambient = AmbientSettings {
+            enabled: matches!(
+                environment.ambient_mode,
+                AmbientMode::Trilight | AmbientMode::Skybox
+            ),
+            sky_color: color4(environment.ambient_sky_color),
+            equator_color: color4(environment.ambient_equator_color),
+            ground_color: color4(environment.ambient_ground_color),
+        };
+        let fog = FogSettings {
+            enabled: environment.fog_enabled,
+            kind: match environment.fog_kind {
+                SceneFogKind::Linear => FogKind::Linear,
+                SceneFogKind::Exp => FogKind::Exp,
+                SceneFogKind::Exp2 => FogKind::Exp2,
+            },
+            color: color4(environment.fog_color),
+            density: environment.fog_density,
+            start: environment.fog_start,
+            end: environment.fog_end,
+        };
+        // The sun sits against the direction the light travels.
+        let (sun_direction, sun_color, sun_disc_intensity) = match self.primary_directional_handle()
+        {
+            Some((_, light)) => (
+                [
+                    -light.direction[0],
+                    -light.direction[1],
+                    -light.direction[2],
+                ],
+                light.color,
+                light.intensity.max(0.0),
+            ),
+            None => ([0.0, 1.0, 0.0], [1.0, 1.0, 1.0], 0.0),
+        };
+        let skybox = SkyboxSettings {
+            // A scene that names a cubemap skybox material keeps the clear
+            // colour: unitas renders only the procedural gradient sky.
+            enabled: environment.skybox_material_guid.is_none(),
+            zenith_color: color4(environment.ambient_sky_color),
+            horizon_color: color4(environment.ambient_equator_color),
+            sun_direction,
+            sun_color: color4(sun_color),
+            sun_disc_intensity,
+        };
+        EnvironmentSettings {
+            ambient,
+            fog,
+            skybox,
+        }
+    }
+
     pub(super) fn populate_render_world(
         &mut self,
         binding: &RenderBinding,
@@ -834,6 +898,7 @@ impl Runtime {
             baked.map(|inputs| &inputs.sprites),
         );
         self.populate_scene_lights(&binding.lights, entity_base, graph, &mut diagnostics);
+        self.apply_scene_environment(binding.environment.as_ref(), &mut diagnostics);
         if let Some(scene_path) = scene_path {
             diagnostics.extend(self.populate_scene_tilemaps(scene_path, entity_base));
         }
@@ -988,11 +1053,16 @@ impl Runtime {
     ) {
         for light in lights {
             let entity = EntityId::new(entity_base + light.entity.as_u64());
-            let Some(kind) = scene_light_kind(light) else {
-                if let Some(diagnostic) = &light.unsupported_diagnostic {
-                    diagnostics.push((entity, diagnostic.clone()));
+            let kind = match light.kind {
+                SceneLightKind::Directional => GpuLightKind::Directional,
+                SceneLightKind::Point => GpuLightKind::Point,
+                SceneLightKind::Spot => GpuLightKind::Spot,
+                SceneLightKind::Unsupported => {
+                    if let Some(diagnostic) = &light.unsupported_diagnostic {
+                        diagnostics.push((entity, diagnostic.clone()));
+                    }
+                    continue;
                 }
-                continue;
             };
             let (position, rotation) = graph
                 .world_transform(entity)
@@ -1010,13 +1080,41 @@ impl Runtime {
                 direction,
                 color: light.color,
                 intensity: light.intensity,
-                range: 10.0,
-                inner_spot_angle_deg: 21.80208,
-                spot_angle_deg: 30.0,
+                range: light.range,
+                inner_spot_angle_deg: light.inner_spot_angle_deg,
+                spot_angle_deg: light.spot_angle_deg,
             };
             self.render.light_defaults.insert(entity, render_light);
             let handle = self.create_render_light(Some(entity));
             self.update_render_light_full(handle, render_light);
+        }
+    }
+
+    /// Stores the scene's authored environment. A flat or custom ambient
+    /// lights every surface with one colour, which the flat ambient seam
+    /// carries; the tri-light ambient replaces it otherwise.
+    fn apply_scene_environment(
+        &mut self,
+        environment: Option<&SceneEnvironment>,
+        diagnostics: &mut Vec<(EntityId, String)>,
+    ) {
+        self.render.environment = environment.cloned();
+        let Some(environment) = environment else {
+            return;
+        };
+        if matches!(
+            environment.ambient_mode,
+            AmbientMode::Flat | AmbientMode::Custom
+        ) {
+            self.set_ambient_light(environment.ambient_sky_color);
+        }
+        if let Some(guid) = environment.skybox_material_guid.as_deref() {
+            diagnostics.push((
+                EntityId::new(0),
+                format!(
+                    "the scene names the skybox material {guid} that unitas cannot render; the background keeps the clear colour"
+                ),
+            ));
         }
     }
 
@@ -2158,18 +2256,9 @@ impl Runtime {
     }
 }
 
-fn scene_light_kind(light: &LightComponent) -> Option<GpuLightKind> {
-    if light.directional {
-        return Some(GpuLightKind::Directional);
-    }
-    let diagnostic = light.unsupported_diagnostic.as_deref().unwrap_or("");
-    if diagnostic.starts_with("point light") {
-        Some(GpuLightKind::Point)
-    } else if diagnostic.starts_with("spot light") {
-        Some(GpuLightKind::Spot)
-    } else {
-        None
-    }
+/// A colour with the opaque alpha the environment settings carry.
+fn color4(color: [f32; 3]) -> [f32; 4] {
+    [color[0], color[1], color[2], 1.0]
 }
 
 fn is_builtin_material_reference(guid: &str, file_id: Option<i64>) -> bool {

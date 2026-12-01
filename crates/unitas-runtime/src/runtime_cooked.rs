@@ -11,8 +11,8 @@ use std::sync::Arc;
 use unitas_asset::cooked_scene::{
     CookedAudio, CookedAudioClip, CookedCollider, CookedCollider2D, CookedColliderKind,
     CookedColliderShape2D, CookedEffector2D, CookedEffectorKind2D, CookedMeshRenderer,
-    CookedMeshSource, CookedParticle, CookedRenderMesh, CookedScene, CookedScript,
-    CookedTextureBlob, CookedTrail, CookedUiElement, CookedWheelFriction,
+    CookedMeshSource, CookedParticle, CookedRenderMesh, CookedScene, CookedSceneEnvironment,
+    CookedScript, CookedTextureBlob, CookedTrail, CookedUiElement, CookedWheelFriction,
 };
 use unitas_asset::particle::{ParticleBurstBinding, ParticleSystemBinding};
 use unitas_asset::scene::scene_physics::{
@@ -22,16 +22,17 @@ use unitas_asset::scene::scene_physics::{
     WheelFrictionComponent,
 };
 use unitas_asset::scene::{
-    AnimatorBinding, AudioBinding, AudioFilterKind, AudioSourceComponent, BakedMaterialTextures,
-    BounceCombine, BoxColliderComponent, CanvasComponent, CanvasMatchMode, CanvasRenderMode,
-    CanvasScaleMode, CanvasScalerComponent, CapsuleColliderComponent, CharacterControllerComponent,
-    CollectObjects, ColliderComponent, ContentSizeFitMode, FrictionCombine, LayoutGroupAxis,
-    LightComponent, MaterialValues, MeshColliderComponent, MeshRendererComponent,
-    NavMeshAgentComponent, NavMeshObstacleComponent, NavMeshObstacleShape, NavMeshSurfaceComponent,
-    NavigationBinding, OffMeshLinkComponent, ParticleBinding, PhysicsBinding,
-    RectTransformComponent, RenderBinding, RigidbodyCollisionDetection, RigidbodyComponent,
-    RigidbodyInterpolation, SceneNavMeshTriangle, ScriptBinding, SphereColliderComponent,
-    SpriteDrawMode, SpriteRendererComponent, TrailBinding, UiBinding, UiButtonComponent,
+    AmbientMode, AnimatorBinding, AudioBinding, AudioFilterKind, AudioSourceComponent,
+    BakedMaterialTextures, BounceCombine, BoxColliderComponent, CanvasComponent, CanvasMatchMode,
+    CanvasRenderMode, CanvasScaleMode, CanvasScalerComponent, CapsuleColliderComponent,
+    CharacterControllerComponent, CollectObjects, ColliderComponent, ContentSizeFitMode, FogKind,
+    FrictionCombine, LayoutGroupAxis, LightComponent, MaterialValues, MeshColliderComponent,
+    MeshRendererComponent, NavMeshAgentComponent, NavMeshObstacleComponent, NavMeshObstacleShape,
+    NavMeshSurfaceComponent, NavigationBinding, OffMeshLinkComponent, ParticleBinding,
+    PhysicsBinding, RectTransformComponent, RenderBinding, RigidbodyCollisionDetection,
+    RigidbodyComponent, RigidbodyInterpolation, SceneEnvironment, SceneLightKind,
+    SceneNavMeshTriangle, ScriptBinding, SphereColliderComponent, SpriteDrawMode,
+    SpriteRendererComponent, TrailBinding, UiBinding, UiButtonComponent,
     UiContentSizeFitterComponent, UiElementComponent, UiImageComponent, UiLayoutGroupComponent,
     UiPadding, UiTextComponent,
 };
@@ -648,10 +649,13 @@ pub(crate) fn render_from_cooked(scene: &CookedScene) -> RenderBinding {
         .iter()
         .map(|light| LightComponent {
             entity: entity(light.entity),
-            directional: light.directional,
+            kind: scene_light_kind(light.kind),
             color: light.color,
             intensity: light.intensity,
             direction: light.direction,
+            range: light.range,
+            spot_angle_deg: light.spot_angle_deg,
+            inner_spot_angle_deg: light.inner_spot_angle_deg,
             unsupported_diagnostic: light.unsupported_diagnostic.clone(),
         })
         .collect();
@@ -677,6 +681,55 @@ pub(crate) fn render_from_cooked(scene: &CookedScene) -> RenderBinding {
         renderers,
         lights,
         sprites,
+        environment: environment_from_cooked(scene.environment.as_ref()),
+    }
+}
+
+/// The cooked light kind is the scene-side `SceneLightKind` discriminant.
+fn scene_light_kind(code: u8) -> SceneLightKind {
+    match code {
+        0 => SceneLightKind::Directional,
+        1 => SceneLightKind::Point,
+        2 => SceneLightKind::Spot,
+        _ => SceneLightKind::Unsupported,
+    }
+}
+
+/// Rebuilds the scene-side environment from its cooked record.
+fn environment_from_cooked(
+    environment: Option<&CookedSceneEnvironment>,
+) -> Option<SceneEnvironment> {
+    environment.map(|environment| SceneEnvironment {
+        ambient_mode: ambient_mode(environment.ambient_mode),
+        ambient_sky_color: environment.ambient_sky_color,
+        ambient_equator_color: environment.ambient_equator_color,
+        ambient_ground_color: environment.ambient_ground_color,
+        fog_enabled: environment.fog_enabled,
+        fog_kind: fog_kind(environment.fog_kind),
+        fog_color: environment.fog_color,
+        fog_density: environment.fog_density,
+        fog_start: environment.fog_start,
+        fog_end: environment.fog_end,
+        skybox_material_guid: environment.skybox_material_guid.clone(),
+    })
+}
+
+/// The cooked ambient mode is the scene-side `AmbientMode` discriminant.
+fn ambient_mode(code: u8) -> AmbientMode {
+    match code {
+        1 => AmbientMode::Flat,
+        2 => AmbientMode::Trilight,
+        3 => AmbientMode::Custom,
+        _ => AmbientMode::Skybox,
+    }
+}
+
+/// The cooked fog kind is the scene-side `FogKind` discriminant.
+fn fog_kind(code: u8) -> FogKind {
+    match code {
+        1 => FogKind::Exp,
+        2 => FogKind::Exp2,
+        _ => FogKind::Linear,
     }
 }
 
@@ -1164,6 +1217,7 @@ mod baked_side_map_tests {
             cameras: Vec::new(),
             mesh_renderers,
             lights: Vec::new(),
+            environment: None,
             sprites: Vec::new(),
             particles: Vec::new(),
             trails: Vec::new(),

@@ -32,7 +32,7 @@ namespace UnityEngine
 
         ulong CreateLight(ulong entityId);
 
-        void UpdateLight(ulong lightHandle, Vector3 direction, Color color, float intensity);
+        void UpdateLight(ulong lightHandle, LightType kind, Vector3 direction, Color color, float intensity, float range, float spotAngle, float innerSpotAngle);
 
         byte[] RenderFrame(ulong cameraHandle, uint width, uint height);
 

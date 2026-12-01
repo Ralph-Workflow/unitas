@@ -10,6 +10,7 @@ pub mod mesh;
 pub mod model;
 pub mod render_graph;
 pub mod shadow;
+pub mod skybox;
 pub mod sprite;
 pub mod ui_pass;
 pub mod web;
@@ -37,5 +38,6 @@ pub use render_graph::{
     PostChain, PostPassKind, RenderGraph, RenderGraphPass, RenderPassKind, RenderTargetKind,
 };
 pub use shadow::{ShadowSettings, light_view_projection, next_power_of_two, shadow_map_size};
+pub use skybox::{AmbientSettings, EnvironmentSettings, FogKind, FogSettings, SkyboxSettings};
 pub use sprite::{Sprite, sort_sprites, sprite_quad};
 pub use ui_pass::SpriteRef;

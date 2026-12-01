@@ -25,7 +25,7 @@ use crate::texture::artifact::{load_or_cook_texture, CookedTexture};
 use unitas_animation::{AnimationClip, AnimatorController, PropertyCurve, StateMotion};
 
 pub const COOKED_SCENE_MAGIC: [u8; 4] = *b"UCSN";
-pub const COOKED_SCENE_VERSION: u32 = 3;
+pub const COOKED_SCENE_VERSION: u32 = 4;
 const HEADER_SIZE: usize = 4 + 4 + 8 + 32;
 const MAX_PAYLOAD_BYTES: usize = 512 * 1024 * 1024;
 const MAX_RECORDS: usize = 1_000_000;
@@ -527,11 +527,37 @@ impl CookedTextureBlob {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CookedLight {
     pub entity: u64,
-    pub directional: bool,
+    /// The scene-side `SceneLightKind` discriminant: 0 directional,
+    /// 1 point, 2 spot, 3 a kind unitas cannot render.
+    pub kind: u8,
     pub color: [f32; 3],
     pub intensity: f32,
     pub direction: [f32; 3],
+    pub range: f32,
+    pub spot_angle_deg: f32,
+    pub inner_spot_angle_deg: f32,
     pub unsupported_diagnostic: Option<String>,
+}
+
+/// The scene's authored environment: ambient light, fog, and the skybox
+/// material the scene names.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CookedSceneEnvironment {
+    /// The scene-side `AmbientMode` discriminant: 0 skybox, 1 flat,
+    /// 2 trilight, 3 custom.
+    pub ambient_mode: u8,
+    pub ambient_sky_color: [f32; 3],
+    pub ambient_equator_color: [f32; 3],
+    pub ambient_ground_color: [f32; 3],
+    pub fog_enabled: bool,
+    /// The scene-side `FogKind` discriminant: 0 linear, 1 exponential,
+    /// 2 exponential squared.
+    pub fog_kind: u8,
+    pub fog_color: [f32; 3],
+    pub fog_density: f32,
+    pub fog_start: f32,
+    pub fog_end: f32,
+    pub skybox_material_guid: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -839,6 +865,7 @@ pub struct CookedScene {
     pub cameras: Vec<CookedCamera>,
     pub mesh_renderers: Vec<CookedMeshRenderer>,
     pub lights: Vec<CookedLight>,
+    pub environment: Option<CookedSceneEnvironment>,
     pub sprites: Vec<CookedSprite>,
     pub particles: Vec<CookedParticle>,
     pub trails: Vec<CookedTrail>,
@@ -982,6 +1009,28 @@ impl CookedScene {
             }
         }
         record_count("bodies", self.bodies.len())?;
+        for light in &self.lights {
+            if light.kind > crate::scene::SceneLightKind::Unsupported as u8 {
+                return Err(CookedSceneError::Payload {
+                    section: "lights",
+                    reason: format!("light {} names unknown kind {}", light.entity, light.kind),
+                });
+            }
+        }
+        if let Some(environment) = &self.environment {
+            if environment.ambient_mode > crate::scene::AmbientMode::Custom as u8 {
+                return Err(CookedSceneError::Payload {
+                    section: "environment",
+                    reason: format!("unknown ambient mode {}", environment.ambient_mode),
+                });
+            }
+            if environment.fog_kind > crate::scene::FogKind::Exp2 as u8 {
+                return Err(CookedSceneError::Payload {
+                    section: "environment",
+                    reason: format!("unknown fog kind {}", environment.fog_kind),
+                });
+            }
+        }
         for record in &self.colliders_2d {
             if !ids.contains(&record.entity) {
                 return Err(CookedSceneError::Payload {
@@ -1259,6 +1308,7 @@ fn cook_scene(
     let cameras = cook_cameras(&assembled.render.cameras);
     let mesh_renderers = cook_mesh_renderers(&assembled.render.renderers)?;
     let lights = cook_lights(&assembled.render.lights);
+    let environment = cook_environment(assembled.render.environment.as_ref());
     let sprites = cook_sprites(&assembled.render.sprites)?;
     let particles = cook_particles(&assembled.particles);
     let trails = cook_trails(&assembled.trails);
@@ -1287,6 +1337,7 @@ fn cook_scene(
         cameras,
         mesh_renderers,
         lights,
+        environment,
         sprites,
         particles,
         trails,
@@ -1825,13 +1876,34 @@ fn cook_lights(lights: &[crate::scene::LightComponent]) -> Vec<CookedLight> {
         .iter()
         .map(|light| CookedLight {
             entity: light.entity.as_u64(),
-            directional: light.directional,
+            kind: light.kind as u8,
             color: light.color,
             intensity: light.intensity,
             direction: light.direction,
+            range: light.range,
+            spot_angle_deg: light.spot_angle_deg,
+            inner_spot_angle_deg: light.inner_spot_angle_deg,
             unsupported_diagnostic: light.unsupported_diagnostic.clone(),
         })
         .collect()
+}
+
+fn cook_environment(
+    environment: Option<&crate::scene::SceneEnvironment>,
+) -> Option<CookedSceneEnvironment> {
+    environment.map(|environment| CookedSceneEnvironment {
+        ambient_mode: environment.ambient_mode as u8,
+        ambient_sky_color: environment.ambient_sky_color,
+        ambient_equator_color: environment.ambient_equator_color,
+        ambient_ground_color: environment.ambient_ground_color,
+        fog_enabled: environment.fog_enabled,
+        fog_kind: environment.fog_kind as u8,
+        fog_color: environment.fog_color,
+        fog_density: environment.fog_density,
+        fog_start: environment.fog_start,
+        fog_end: environment.fog_end,
+        skybox_material_guid: environment.skybox_material_guid.clone(),
+    })
 }
 
 fn cook_sprites(
@@ -2459,6 +2531,7 @@ mod tests {
             cameras: Vec::new(),
             mesh_renderers: Vec::new(),
             lights: Vec::new(),
+            environment: None,
             sprites: Vec::new(),
             particles: Vec::new(),
             trails: Vec::new(),

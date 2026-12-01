@@ -626,7 +626,9 @@ fn urp_forward_project_renders_scene_geometry_through_the_lit_path() -> Result<(
     let light = unitas_runtime_render_light_create(handle, light_entity);
     assert_ne!(light, 0);
     assert_eq!(
-        unitas_runtime_render_light_update(handle, light, 0.0, 0.3, -1.0, 1.0, 1.0, 1.0, 1.0),
+        unitas_runtime_render_light_update(
+            handle, light, 0, 0.0, 0.3, -1.0, 1.0, 1.0, 1.0, 1.0, 10.0, 30.0, 21.80208
+        ),
         0
     );
     let count = unitas_runtime_render_frame(handle, camera, FRAME_SIZE, FRAME_SIZE);

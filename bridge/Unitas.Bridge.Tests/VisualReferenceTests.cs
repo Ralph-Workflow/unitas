@@ -356,7 +356,7 @@ namespace Unitas.Bridge.Tests
                 return 19UL;
             }
 
-            public void UpdateLight(ulong lightHandle, Vector3 direction, Color color, float intensity)
+            public void UpdateLight(ulong lightHandle, LightType kind, Vector3 direction, Color color, float intensity, float range, float spotAngle, float innerSpotAngle)
             {
             }
 

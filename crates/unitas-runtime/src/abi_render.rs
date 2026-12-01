@@ -2,11 +2,13 @@ use std::path::{Path, PathBuf};
 
 use unitas_asset::scene::SpriteDrawMode;
 use unitas_render::Light2DKind;
+use unitas_render::gpu::GpuLightKind;
 
 use super::{
     CAMERA_BLOB_FLOATS, CAMERA_BLOB_SIZE, EntityId, RenderCameraParams, Vec3, path_buffer_offset,
     read_f32_le, read_u32_le, with_runtime_state,
 };
+use crate::runtime::RenderLight;
 
 const SPRITE_STATE_FLOATS: usize = 12;
 const SPRITE_STATE_BYTES: usize = SPRITE_STATE_FLOATS * 4;
@@ -406,6 +408,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_render_light_update(
     handle: u64,
     light: u64,
+    kind: u32,
     direction_x: f32,
     direction_y: f32,
     direction_z: f32,
@@ -413,14 +416,43 @@ pub extern "C" fn unitas_runtime_render_light_update(
     color_green: f32,
     color_blue: f32,
     intensity: f32,
+    range: f32,
+    spot_angle_deg: f32,
+    inner_spot_angle_deg: f32,
 ) -> i32 {
+    let Some(light_kind) = light_kind_from_abi(kind) else {
+        return with_runtime_state(handle, |state| {
+            state.set_error("-2 invalid argument: light kind is not supported");
+            -2
+        })
+        .unwrap_or(-2);
+    };
+    if !range.is_finite()
+        || range < 0.0
+        || !spot_angle_deg.is_finite()
+        || !(0.0..=180.0).contains(&spot_angle_deg)
+        || !inner_spot_angle_deg.is_finite()
+        || !(0.0..=180.0).contains(&inner_spot_angle_deg)
+    {
+        return with_runtime_state(handle, |state| {
+            state.set_error("-2 invalid argument: light range or spot angle is out of range");
+            -2
+        })
+        .unwrap_or(-2);
+    }
     match with_runtime_state(handle, |state| {
-        if state.runtime.update_render_light(
-            light,
-            [direction_x, direction_y, direction_z],
-            [color_red, color_green, color_blue],
+        let updated = RenderLight {
+            entity: None,
+            kind: light_kind,
+            position: [0.0, 0.0, 0.0],
+            direction: [direction_x, direction_y, direction_z],
+            color: [color_red, color_green, color_blue],
             intensity,
-        ) {
+            range,
+            spot_angle_deg,
+            inner_spot_angle_deg,
+        };
+        if state.runtime.update_render_light_full(light, updated) {
             state.clear_error();
             0
         } else {
@@ -432,6 +464,17 @@ pub extern "C" fn unitas_runtime_render_light_update(
         Err(code) => code,
     }
 }
+}
+
+/// Maps the ABI light kind onto the render light kinds; the codes match
+/// `UnityEngine.LightType` (directional, point, spot).
+fn light_kind_from_abi(kind: u32) -> Option<GpuLightKind> {
+    match kind {
+        0 => Some(GpuLightKind::Directional),
+        1 => Some(GpuLightKind::Point),
+        2 => Some(GpuLightKind::Spot),
+        _ => None,
+    }
 }
 
 ffi_export! {
@@ -1479,4 +1522,76 @@ pub extern "C" fn unitas_runtime_render_tilemap_get_cell_bounds(
         Err(code) => code,
     }
 }
+}
+
+#[cfg(test)]
+mod light_update_tests {
+    use super::*;
+    use crate::{unitas_runtime_destroy, unitas_runtime_new};
+
+    #[test]
+    fn render_light_update_abi_carries_kind_range_and_angles()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let handle = unitas_runtime_new();
+        assert_ne!(handle, 0);
+        let light = unitas_runtime_render_light_create(handle, 42);
+        assert_ne!(light, 0);
+
+        assert_eq!(
+            unitas_runtime_render_light_update(
+                handle, light, 2, 0.0, -1.0, 0.0, 1.0, 0.5, 0.25, 2.5, 45.0, 45.0, 20.0,
+            ),
+            0
+        );
+
+        let lights = crate::abi::with_runtime_state(handle, |state| state.runtime.lights())
+            .map_err(|code| format!("runtime state is not reachable: {code}"))?;
+        assert_eq!(lights.len(), 1);
+        let spot = lights[0];
+        assert_eq!(spot.kind, GpuLightKind::Spot);
+        assert_eq!(
+            [spot.direction.x, spot.direction.y, spot.direction.z],
+            [0.0, -1.0, 0.0]
+        );
+        assert_eq!(spot.color, [1.0, 0.5, 0.25]);
+        assert_eq!(spot.intensity, 2.5);
+        assert_eq!(spot.range, 45.0);
+        assert_eq!(spot.spot_angle_deg, 45.0);
+        assert_eq!(spot.inner_spot_angle_deg, 20.0);
+        assert_eq!(unitas_runtime_destroy(handle), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn render_light_update_abi_rejects_bad_kind_range_and_handle() {
+        let handle = unitas_runtime_new();
+        let light = unitas_runtime_render_light_create(handle, 43);
+        assert_ne!(light, 0);
+
+        assert_eq!(
+            unitas_runtime_render_light_update(
+                handle, light, 3, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 10.0, 30.0, 20.0,
+            ),
+            -2
+        );
+        assert_eq!(
+            unitas_runtime_render_light_update(
+                handle, light, 1, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, -1.0, 30.0, 20.0,
+            ),
+            -2
+        );
+        assert_eq!(
+            unitas_runtime_render_light_update(
+                handle, light, 1, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 10.0, 200.0, 20.0,
+            ),
+            -2
+        );
+        assert_eq!(
+            unitas_runtime_render_light_update(
+                handle, 0, 1, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 10.0, 30.0, 20.0,
+            ),
+            -1
+        );
+        assert_eq!(unitas_runtime_destroy(handle), 0);
+    }
 }

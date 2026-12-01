@@ -1015,6 +1015,7 @@ impl<'a> GpuFramePresenter<'a> {
         }
         self.set_light(runtime.directional_light());
         self.set_ambient(runtime.ambient());
+        self.apply_environment(runtime);
         self.set_shadow_settings(shadow_settings_for_runtime(runtime));
         self.set_post_settings(post_settings_for_runtime(runtime));
         let vsync = v_sync_count_for_runtime(runtime);
@@ -1267,6 +1268,15 @@ impl<'a> GpuFramePresenter<'a> {
         self.ambient = ambient;
     }
 
+    /// Pushes the scene's authored environment onto the renderer: the
+    /// tri-light ambient, the fog, and the procedural sky.
+    fn apply_environment(&self, runtime: &Runtime) {
+        let environment = runtime.environment_settings();
+        self.renderer.set_ambient_settings(environment.ambient);
+        self.renderer.set_fog_settings(environment.fog);
+        self.renderer.set_skybox_settings(environment.skybox);
+    }
+
     pub fn ambient(&self) -> [f32; 3] {
         self.ambient
     }
@@ -1498,6 +1508,7 @@ impl<'a> GpuFramePresenter<'a> {
         };
         self.renderer.set_scene_lighting(&self.lights, ambient);
         self.renderer.set_lights_2d(&self.lights_2d);
+        self.apply_environment(runtime);
         let scene = RenderScene {
             camera: &camera,
             view,
@@ -1664,6 +1675,7 @@ impl<'a> GpuFramePresenter<'a> {
         let canvas = canvas_ui_items(runtime, width, height);
         self.renderer.set_scene_lighting(&self.lights, ambient);
         self.renderer.set_lights_2d(&self.lights_2d);
+        self.apply_environment(runtime);
         let scene = RenderScene {
             camera: &camera,
             view,

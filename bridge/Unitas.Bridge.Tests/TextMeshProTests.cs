@@ -33,6 +33,7 @@ Transform:
             LegacyAndTmpTextShareOneProvider();
             RichTextReachesTheNativeTextEngine();
             AttachedTmpBindsNativeTextItem();
+            OverflowModeReachesTheProvider();
         }
 
         private static void TmpSettersReachTheProvider()
@@ -203,6 +204,56 @@ Transform:
             finally
             {
                 Directory.Delete(tempDir, true);
+            }
+        }
+
+        private static void OverflowModeReachesTheProvider()
+        {
+            IUiProvider? previous = Ui.Provider;
+            CapturingUiProvider provider = new CapturingUiProvider();
+            GameObject owner = new GameObject("TmpOverflowLabel");
+            try
+            {
+                Ui.Provider = null;
+                owner.AssignNativeEntityId(TmpObjectId);
+                TextMeshProUGUI label = owner.AddComponent<TextMeshProUGUI>();
+                Check.That("The TextMeshPro component attaches to its game object", label != null);
+                if (label == null)
+                {
+                    return;
+                }
+
+                label.overflowMode = TextOverflowModes.Ellipsis;
+                Check.That(
+                    "The TMP overflow mode caches without a provider",
+                    label.overflowMode == TextOverflowModes.Ellipsis);
+                Check.Equal(
+                    "The TMP overflow mode without a provider sends no layout",
+                    0,
+                    provider.LayoutCallCount);
+
+                Ui.Provider = provider;
+                label.overflowMode = TextOverflowModes.Ellipsis;
+                Check.Equal("The TMP overflow mode reaches the provider once", 1, provider.LayoutCallCount);
+                Check.Equal(
+                    "The TMP overflow mode carries the ellipsis transport value",
+                    2,
+                    (int)provider.ObservedVerticalOverflow);
+                Check.That(
+                    "The TMP overflow mode carries the native object id",
+                    provider.ObservedLayoutObjectId == TmpObjectId);
+
+                label.overflowMode = TextOverflowModes.Truncate;
+                Check.Equal("The TMP overflow mode reaches the provider again", 2, provider.LayoutCallCount);
+                Check.Equal(
+                    "The TMP truncate overflow mode carries the truncate transport value",
+                    0,
+                    (int)provider.ObservedVerticalOverflow);
+            }
+            finally
+            {
+                Ui.Provider = previous;
+                UnityEngine.Object.DestroyImmediate(owner);
             }
         }
 

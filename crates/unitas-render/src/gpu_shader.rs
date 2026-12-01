@@ -17,6 +17,17 @@ struct Globals {
     shadow_params: vec4<f32>,
     ambient: vec4<f32>,
     lights: array<GpuLightUniform, 8>,
+    ambient_sky: vec4<f32>,
+    ambient_equator: vec4<f32>,
+    ambient_ground: vec4<f32>,
+    fog_params: vec4<f32>,
+    fog_color: vec4<f32>,
+    fog_range: vec4<f32>,
+    sky_zenith: vec4<f32>,
+    sky_horizon: vec4<f32>,
+    sky_sun: vec4<f32>,
+    sky_sun_color: vec4<f32>,
+    inv_view_proj: mat4x4<f32>,
 };
 
 struct InstanceData {
@@ -175,6 +186,36 @@ fn shadow_visibility(world_pos: vec3<f32>, normal: vec3<f32>) -> f32 {
     return select(center, sum / 9.0, globals.shadow_params.y >= 0.5);
 }
 
+fn ambient_color(n: vec3<f32>) -> vec3<f32> {
+    if (globals.ambient_sky.w < 0.5) {
+        return globals.ambient.rgb;
+    }
+    let t = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+    let lower = mix(globals.ambient_ground.rgb, globals.ambient_equator.rgb, clamp(t * 2.0, 0.0, 1.0));
+    let upper = mix(globals.ambient_equator.rgb, globals.ambient_sky.rgb, clamp(t * 2.0 - 1.0, 0.0, 1.0));
+    return mix(lower, upper, step(0.5, t));
+}
+
+fn apply_fog(color: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
+    if (globals.fog_params.x < 0.5) {
+        return color;
+    }
+    let dist = length(world_pos - globals.camera_pos.xyz);
+    let kind = globals.fog_params.y;
+    var factor = 1.0;
+    if (kind < 0.5) {
+        let start = globals.fog_range.x;
+        let end = globals.fog_range.y;
+        factor = clamp((end - dist) / max(end - start, 1e-5), 0.0, 1.0);
+    } else if (kind < 1.5) {
+        factor = exp(-globals.fog_params.z * dist);
+    } else {
+        let scaled = globals.fog_params.z * dist;
+        factor = exp(-scaled * scaled);
+    }
+    return mix(globals.fog_color.rgb, color, factor);
+}
+
 fn surface_color(vs_out: VertexOut) -> vec3<f32> {
     let n_len = length(vs_out.normal);
     var n = select(vec3<f32>(0.0, 0.0, 0.0), vs_out.normal / n_len, n_len > 1e-8);
@@ -197,7 +238,7 @@ fn surface_color(vs_out: VertexOut) -> vec3<f32> {
     let specular = pow(max(dot(n, half_dir), 0.0), shininess) * metallic * smoothness;
     let diffuse = albedo * (1.0 - metallic);
     let shadow = shadow_visibility(vs_out.world_pos, n);
-    var shade = (globals.light_color.w + globals.ambient.rgb) * albedo
+    var shade = (globals.light_color.w + ambient_color(n)) * albedo
         + globals.light_color.rgb * (lambert * diffuse + specular) * globals.light_dir.w * shadow;
     let light_count = u32(round(globals.ambient.w));
     for (var i: u32 = 0u; i < 8u; i = i + 1u) {
@@ -235,7 +276,7 @@ fn surface_color(vs_out: VertexOut) -> vec3<f32> {
             shade = shade + gl.color_intensity.rgb * (l_lambert * diffuse + l_spec) * gl.color_intensity.w * atten;
         }
     }
-    return shade + emissive;
+    return apply_fog(shade + emissive, vs_out.world_pos);
 }
 
 @fragment
@@ -245,7 +286,7 @@ fn fs_lit(vs_out: VertexOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_unlit(vs_out: VertexOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(vs_out.color, vs_out.alpha);
+    return vec4<f32>(apply_fog(vs_out.color, vs_out.world_pos), vs_out.alpha);
 }
 
 @fragment
@@ -255,7 +296,7 @@ fn fs_lit_instanced(vs_out: VertexOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_unlit_instanced(vs_out: VertexOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(vs_out.color, vs_out.alpha);
+    return vec4<f32>(apply_fog(vs_out.color, vs_out.world_pos), vs_out.alpha);
 }
 
 fn sprite_light(world_xy: vec2<f32>) -> vec3<f32> {
@@ -324,7 +365,7 @@ fn fs_capture_lit(vs_out: VertexOut) -> CaptureOut {
 @fragment
 fn fs_capture_unlit(vs_out: VertexOut) -> CaptureOut {
     var out: CaptureOut;
-    out.color = vec4<f32>(vs_out.color, 1.0);
+    out.color = vec4<f32>(apply_fog(vs_out.color, vs_out.world_pos), 1.0);
     out.id = u32(round(inst.flags.x));
     return out;
 }
@@ -340,7 +381,7 @@ fn fs_capture_lit_instanced(vs_out: VertexOut) -> CaptureOut {
 @fragment
 fn fs_capture_unlit_instanced(vs_out: VertexOut) -> CaptureOut {
     var out: CaptureOut;
-    out.color = vec4<f32>(vs_out.color, 1.0);
+    out.color = vec4<f32>(apply_fog(vs_out.color, vs_out.world_pos), 1.0);
     out.id = vs_out.instance_object_id;
     return out;
 }
@@ -353,6 +394,33 @@ fn fs_capture_sprite(vs_out: VertexOut) -> CaptureOut {
     out.color = vec4<f32>(texel.rgb * vs_out.color * (vec3<f32>(1.0) + light), texel.a * vs_out.alpha);
     out.id = 0u;
     return out;
+}
+
+struct SkyboxOut {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) ray: vec3<f32>,
+};
+
+@vertex
+fn vs_skybox(@builtin(vertex_index) index: u32) -> SkyboxOut {
+    var out: SkyboxOut;
+    let x = f32((index << 1u) & 2u) * 2.0 - 1.0;
+    let y = f32(index & 2u) * 2.0 - 1.0;
+    out.clip_position = vec4<f32>(x, y, 1.0, 1.0);
+    let far = globals.inv_view_proj * vec4<f32>(x, y, 1.0, 1.0);
+    out.ray = far.xyz / far.w - globals.camera_pos.xyz;
+    return out;
+}
+
+@fragment
+fn fs_skybox(sky: SkyboxOut) -> @location(0) vec4<f32> {
+    let dir = normalize(sky.ray);
+    let height = clamp(dir.y, -1.0, 1.0);
+    var color = mix(globals.sky_horizon.rgb, globals.sky_zenith.rgb, clamp(height, 0.0, 1.0));
+    color = mix(color, globals.sky_horizon.rgb * 0.5, clamp(-height, 0.0, 1.0));
+    let disc = pow(max(dot(dir, globals.sky_sun.xyz), 0.0), 900.0);
+    color = color + globals.sky_sun_color.rgb * (disc * globals.sky_sun.w);
+    return vec4<f32>(color, 1.0);
 }
 ";
 

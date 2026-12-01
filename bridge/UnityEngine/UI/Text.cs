@@ -25,6 +25,7 @@ namespace UnityEngine
     {
         Truncate = 0,
         Overflow = 1,
+        Ellipsis = 2,
     }
 }
 

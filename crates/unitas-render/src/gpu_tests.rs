@@ -1,9 +1,11 @@
+use super::gpu_lights::PackGlobalsUniformParams;
 use super::*;
 use crate::camera::look_at;
 use crate::capture::CaptureInstance;
 use crate::mesh::cube;
 use crate::model::{BlendMode, Material};
 use crate::render_graph::RenderTargetKind;
+use crate::skybox::FogKind;
 
 const WIDTH: u32 = 128;
 const HEIGHT: u32 = 128;
@@ -839,7 +841,6 @@ fn directional_shadow_darkens_occluded_surface_and_tracks_map_size()
         (64, 64),
     )?;
     assert_eq!(renderer.shadow_map_size(), 0);
-
     let with_shadows = render_with_shadows(&renderer, &instances, shadow_view, &sun)?;
     assert_eq!(renderer.shadow_map_size(), shadow_map_size(64, 2, 2048));
 
@@ -932,15 +933,16 @@ fn pack_globals_uniform_fits_slot_budget_and_caps_lights_at_max() {
     assert_eq!(GLOBAL_SLOT % UNIFORM_SLOT, 0);
     let dir_light = light();
     let many_lights = [GpuLight::point(Vec3::new(1.0, 2.0, 3.0), [0.5, 0.6, 0.7], 2.0, 10.0); 10];
-    let packed = pack_globals_uniform(
-        Mat4::identity(),
-        Vec3::new(0.0, 1.0, -5.0),
-        &dir_light,
-        &many_lights,
-        [0.1, 0.2, 0.3],
-        ShadowSettings::disabled(),
-        0,
-    );
+    let packed = pack_globals_uniform(&PackGlobalsUniformParams {
+        view_proj: Mat4::identity(),
+        camera_pos: Vec3::new(0.0, 1.0, -5.0),
+        light: &dir_light,
+        lights: &many_lights,
+        ambient: [0.1, 0.2, 0.3],
+        shadow_settings: ShadowSettings::disabled(),
+        shadow_size: 0,
+        environment: &EnvironmentSettings::default(),
+    });
     assert!((packed[48] - 0.1).abs() < 1e-6);
     assert!((packed[49] - 0.2).abs() < 1e-6);
     assert!((packed[50] - 0.3).abs() < 1e-6);
@@ -1059,6 +1061,100 @@ fn point_spot_and_ambient_lights_accumulate_and_empty_matches_single_directional
         background: [0.0, 0.0, 0.0],
     };
     assert_scene_light_accumulation(&renderer, &instances, zero_scene)?;
+    renderer.set_scene_lighting(&[], [0.0, 0.0, 0.0]);
+    Ok(())
+}
+
+#[test]
+fn point_and_spot_lights_attenuate_by_range_and_cone() -> Result<(), Box<dyn std::error::Error>> {
+    let renderer = match renderer_or_skip() {
+        Some(renderer) => renderer,
+        None => return Ok(()),
+    };
+    let cube_mesh = cube(2.0);
+    let instances = [MeshInstance {
+        mesh: &cube_mesh,
+        model: Mat4::identity(),
+        color: [1.0, 1.0, 1.0],
+    }];
+    let cam = camera();
+    let cam_view = view();
+    let zero_dir = DirectionalLight {
+        direction: Vec3::new(0.0, 1.0, 0.0),
+        color: [0.0, 0.0, 0.0],
+        intensity: 1.0,
+    };
+    let scene = RenderScene {
+        camera: &cam,
+        view: cam_view,
+        light: &zero_dir,
+        background: [0.0, 0.0, 0.0],
+    };
+    let center = (32u32, 32u32);
+    let in_range_min = 80u8;
+    let out_max = 8u8;
+    let channel_delta_min = 60u8;
+
+    let point_near = GpuLight::point(Vec3::new(0.0, 0.0, -3.0), [0.0, 1.0, 0.0], 0.8, 4.0);
+    let near_img =
+        render_with_scene_lights(&renderer, &instances, scene, &[point_near], [0.0, 0.0, 0.0])?;
+    let near_px = near_img.get_pixel(center.0, center.1);
+    assert!(
+        near_px[1] >= in_range_min,
+        "point light inside range must light the center pixel, got {near_px:?}"
+    );
+
+    let point_far = GpuLight::point(Vec3::new(0.0, 0.0, -3.0), [0.0, 1.0, 0.0], 0.8, 1.0);
+    let far_img =
+        render_with_scene_lights(&renderer, &instances, scene, &[point_far], [0.0, 0.0, 0.0])?;
+    let far_px = far_img.get_pixel(center.0, center.1);
+    assert!(
+        far_px[1] <= out_max,
+        "point light out of range must leave the center pixel dark, got {far_px:?}"
+    );
+    assert!(
+        near_px[1].saturating_sub(far_px[1]) >= channel_delta_min,
+        "in-range point light must be clearly brighter than out-of-range, near={near_px:?} far={far_px:?}"
+    );
+
+    let spot_in = GpuLight::spot(
+        Vec3::new(0.0, 0.0, -3.0),
+        Vec3::new(0.0, 0.0, -1.0),
+        [0.0, 0.0, 1.0],
+        0.8,
+        10.0,
+        5.0,
+        12.0,
+    );
+    let in_cone_img =
+        render_with_scene_lights(&renderer, &instances, scene, &[spot_in], [0.0, 0.0, 0.0])?;
+    let in_cone_px = in_cone_img.get_pixel(center.0, center.1);
+    assert!(
+        in_cone_px[2] >= in_range_min,
+        "spot light in cone must light the center pixel, got {in_cone_px:?}"
+    );
+
+    let spot_out = GpuLight::spot(
+        Vec3::new(0.0, 0.0, -3.0),
+        Vec3::new(1.0, 0.0, 0.0),
+        [0.0, 0.0, 1.0],
+        0.8,
+        10.0,
+        5.0,
+        12.0,
+    );
+    let out_cone_img =
+        render_with_scene_lights(&renderer, &instances, scene, &[spot_out], [0.0, 0.0, 0.0])?;
+    let out_cone_px = out_cone_img.get_pixel(center.0, center.1);
+    assert!(
+        out_cone_px[2] <= out_max,
+        "spot light out of cone must leave the center pixel dark, got {out_cone_px:?}"
+    );
+    assert!(
+        in_cone_px[2].saturating_sub(out_cone_px[2]) >= channel_delta_min,
+        "in-cone spot light must be clearly brighter than out-of-cone, in={in_cone_px:?} out={out_cone_px:?}"
+    );
+
     renderer.set_scene_lighting(&[], [0.0, 0.0, 0.0]);
     Ok(())
 }
@@ -2668,5 +2764,237 @@ fn same_identity_ui_sprites_do_not_reupload_each_run() -> Result<(), Box<dyn std
     let draws = renderer.ui_draw_call_count();
     eprintln!("UI draw calls after those runs: {draws}");
     assert!(draws >= 8, "each run must still submit the batched draw");
+    Ok(())
+}
+
+#[test]
+fn disabled_environment_settings_leave_the_frame_unchanged()
+-> Result<(), Box<dyn std::error::Error>> {
+    let renderer = match renderer_or_skip() {
+        Some(renderer) => renderer,
+        None => return Ok(()),
+    };
+    let cube_mesh = cube(2.0);
+    let instances = [MeshInstance {
+        mesh: &cube_mesh,
+        model: Mat4::identity(),
+        color: [1.0, 1.0, 1.0],
+    }];
+    let default_frame = renderer.render_offscreen(
+        &instances,
+        &camera(),
+        view(),
+        &light(),
+        BACKGROUND,
+        (WIDTH, HEIGHT),
+    )?;
+    renderer.set_skybox_settings(SkyboxSettings::default());
+    renderer.set_fog_settings(FogSettings::default());
+    renderer.set_ambient_settings(AmbientSettings::default());
+    let disabled_frame = renderer.render_offscreen(
+        &instances,
+        &camera(),
+        view(),
+        &light(),
+        BACKGROUND,
+        (WIDTH, HEIGHT),
+    )?;
+    assert_eq!(
+        default_frame.pixels, disabled_frame.pixels,
+        "the disabled skybox, fog, and ambient settings changed the frame"
+    );
+    Ok(())
+}
+
+#[test]
+fn skybox_draws_a_zenith_gradient_and_a_sun_disc() -> Result<(), Box<dyn std::error::Error>> {
+    let renderer = match renderer_or_skip() {
+        Some(renderer) => renderer,
+        None => return Ok(()),
+    };
+    let instances: [MeshInstance; 0] = [];
+    let settings = SkyboxSettings {
+        enabled: true,
+        zenith_color: [0.0, 0.0, 0.8, 1.0],
+        horizon_color: [0.3, 0.35, 0.4, 1.0],
+        sun_direction: [0.0, 0.0, 1.0],
+        sun_color: [1.0, 0.95, 0.8, 1.0],
+        sun_disc_intensity: 1.0,
+    };
+    renderer.set_skybox_settings(settings);
+    let frame = renderer.render_offscreen(
+        &instances,
+        &camera(),
+        view(),
+        &light(),
+        BACKGROUND,
+        (WIDTH, HEIGHT),
+    )?;
+    let top = frame.get_pixel(64, 0);
+    let bottom = frame.get_pixel(64, HEIGHT - 1);
+    assert!(
+        top[2] as i32 - top[0] as i32 >= 60,
+        "the top of the sky must carry the zenith colour, got {top:?}"
+    );
+    assert!(
+        bottom[2] as i32 - bottom[0] as i32 <= 30,
+        "below the horizon the sky must stay horizon coloured, got {bottom:?}"
+    );
+    let sun_pixel = frame.get_pixel(64, 64);
+    assert!(
+        sun_pixel[0] >= 250,
+        "the sun disc must light the centre pixel, got {sun_pixel:?}"
+    );
+    renderer.set_skybox_settings(SkyboxSettings {
+        sun_disc_intensity: 0.0,
+        ..settings
+    });
+    let control = renderer.render_offscreen(
+        &instances,
+        &camera(),
+        view(),
+        &light(),
+        BACKGROUND,
+        (WIDTH, HEIGHT),
+    )?;
+    let control_pixel = control.get_pixel(64, 64);
+    assert!(
+        control_pixel[0] <= 120,
+        "without the sun the centre must stay sky coloured, got {control_pixel:?}"
+    );
+    renderer.set_skybox_settings(SkyboxSettings::default());
+    Ok(())
+}
+
+#[test]
+fn trilight_ambient_lights_a_shadowed_surface() -> Result<(), Box<dyn std::error::Error>> {
+    let renderer = match renderer_or_skip() {
+        Some(renderer) => renderer,
+        None => return Ok(()),
+    };
+    let mesh = cube(1.0);
+    let instances = [
+        MeshInstance {
+            mesh: &mesh,
+            model: model(Vec3::new(0.0, 0.0, 0.0), 4.0),
+            color: [1.0, 1.0, 1.0],
+        },
+        MeshInstance {
+            mesh: &mesh,
+            model: model(Vec3::new(0.0, 3.0, 0.0), 1.5),
+            color: [1.0, 1.0, 1.0],
+        },
+    ];
+    renderer.set_ambient_settings(AmbientSettings {
+        enabled: true,
+        sky_color: [1.0, 0.0, 0.0, 1.0],
+        equator_color: [0.0, 1.0, 0.0, 1.0],
+        ground_color: [0.0, 0.0, 1.0, 1.0],
+    });
+    let with_shadows =
+        render_with_shadows(&renderer, &instances, shadow_camera_view(), &shadow_sun())?;
+    renderer.set_shadow_settings(ShadowSettings::disabled());
+    let shadowed = with_shadows.get_pixel(32, 32);
+    assert!(
+        shadowed[0] > 0,
+        "the shadowed surface must not be black, got {shadowed:?}"
+    );
+    assert!(
+        shadowed[0] > shadowed[1] && shadowed[0] > shadowed[2],
+        "the up-facing shadowed surface must take the sky ambient colour, got {shadowed:?}"
+    );
+    renderer.set_ambient_settings(AmbientSettings::default());
+    Ok(())
+}
+
+#[test]
+fn fog_tints_far_surfaces_more_and_exp2_is_denser_than_exp()
+-> Result<(), Box<dyn std::error::Error>> {
+    let renderer = match renderer_or_skip() {
+        Some(renderer) => renderer,
+        None => return Ok(()),
+    };
+    let mesh = cube(2.0);
+    let near = MeshInstance {
+        mesh: &mesh,
+        model: model(Vec3::new(0.0, 0.0, -3.0), 1.0),
+        color: [1.0, 1.0, 1.0],
+    };
+    let far = MeshInstance {
+        mesh: &mesh,
+        model: model(Vec3::new(0.0, 0.0, 3.0), 1.0),
+        color: [1.0, 1.0, 1.0],
+    };
+    renderer.set_scene_lighting(&[], [0.2, 0.2, 0.2]);
+    renderer.set_fog_settings(FogSettings {
+        enabled: true,
+        kind: FogKind::Linear,
+        color: [1.0, 0.0, 0.0, 1.0],
+        density: 0.0,
+        start: 0.0,
+        end: 10.0,
+    });
+    let near_frame = renderer.render_offscreen(
+        &[near],
+        &camera(),
+        view(),
+        &light(),
+        BACKGROUND,
+        (WIDTH, HEIGHT),
+    )?;
+    let far_frame = renderer.render_offscreen(
+        &[far],
+        &camera(),
+        view(),
+        &light(),
+        BACKGROUND,
+        (WIDTH, HEIGHT),
+    )?;
+    let near_pixel = near_frame.get_pixel(64, 64);
+    let far_pixel = far_frame.get_pixel(64, 64);
+    assert!(
+        near_pixel[1] as i32 - far_pixel[1] as i32 >= 40,
+        "linear fog must tint the far surface more, near {near_pixel:?} far {far_pixel:?}"
+    );
+    renderer.set_fog_settings(FogSettings {
+        enabled: true,
+        kind: FogKind::Exp,
+        color: [1.0, 0.0, 0.0, 1.0],
+        density: 0.2,
+        start: 0.0,
+        end: 10.0,
+    });
+    let exp_frame = renderer.render_offscreen(
+        &[far],
+        &camera(),
+        view(),
+        &light(),
+        BACKGROUND,
+        (WIDTH, HEIGHT),
+    )?;
+    renderer.set_fog_settings(FogSettings {
+        enabled: true,
+        kind: FogKind::Exp2,
+        color: [1.0, 0.0, 0.0, 1.0],
+        density: 0.2,
+        start: 0.0,
+        end: 10.0,
+    });
+    let exp2_frame = renderer.render_offscreen(
+        &[far],
+        &camera(),
+        view(),
+        &light(),
+        BACKGROUND,
+        (WIDTH, HEIGHT),
+    )?;
+    let exp_pixel = exp_frame.get_pixel(64, 64);
+    let exp2_pixel = exp2_frame.get_pixel(64, 64);
+    assert!(
+        exp2_pixel[1] < exp_pixel[1],
+        "exp2 fog must be denser than exp, exp {exp_pixel:?} exp2 {exp2_pixel:?}"
+    );
+    renderer.set_fog_settings(FogSettings::default());
+    renderer.set_scene_lighting(&[], [0.0, 0.0, 0.0]);
     Ok(())
 }

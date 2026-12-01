@@ -11,8 +11,8 @@ use unitas_asset::scene::{
     AssembledScene, AudioBinding, AudioSourceComponent, BounceCombine, BoxColliderComponent,
     CameraComponent, CapsuleColliderComponent, CharacterControllerComponent, ColliderComponent,
     FrictionCombine, LightComponent, MaterialValues, MeshRendererComponent, PhysicsBinding,
-    RenderBinding, SceneError, SphereColliderComponent, AUDIO_CLIP_CLASS, AUDIO_SOURCE_CLASS,
-    CAMERA_CLASS, LIGHT_CLASS, MESH_FILTER_CLASS, MESH_RENDERER_CLASS,
+    RenderBinding, SceneError, SceneLightKind, SphereColliderComponent, AUDIO_CLIP_CLASS,
+    AUDIO_SOURCE_CLASS, CAMERA_CLASS, LIGHT_CLASS, MESH_FILTER_CLASS, MESH_RENDERER_CLASS,
 };
 use unitas_asset::unity_yaml;
 use unitas_core::{EntityId, SceneGraph};
@@ -27,6 +27,11 @@ const PHYSICS_LAYER_FIXTURE: &str = "tests/fixtures/physics_layer.unity";
 const RENDER_FIXTURE: &str = "tests/fixtures/render.unity";
 const RENDER_UNSUPPORTED_FIXTURE: &str = "tests/fixtures/render_unsupported.unity";
 const RENDER_MATERIAL_FIXTURE: &str = "tests/fixtures/render_material.unity";
+const RENDER_ENVIRONMENT_FIXTURE: &str = "tests/fixtures/render_environment.unity";
+const RENDER_ENVIRONMENT_BUILTIN_SKYBOX_FIXTURE: &str =
+    "tests/fixtures/render_environment_builtin_skybox.unity";
+const RENDER_ENVIRONMENT_NO_SKYBOX_FIXTURE: &str =
+    "tests/fixtures/render_environment_no_skybox.unity";
 const BUILTIN_MESH_GUID: &str = "0000000000000000e000000000000000";
 const BUILTIN_MATERIAL_GUID: &str = "0000000000000000f000000000000000";
 const PROJECT_MATERIAL_GUID: &str = "1a2b3c4d5e6f708192a3b4c5d6e7f809";
@@ -1591,7 +1596,7 @@ fn render_fixture_parses_directional_light() -> TestResult {
         .map(|entity| entity.name.clone())
         .ok_or("missing light entity")?;
     assert_eq!(name, "KeyLight");
-    assert!(light.directional);
+    assert_eq!(light.kind, SceneLightKind::Directional);
     assert!((light.intensity as f64 - 1.0).abs() < 1e-6);
     assert!((light.color[0] as f64 - 1.0).abs() < 1e-6);
     assert!((light.color[1] as f64 - 0.95686275).abs() < 1e-6);
@@ -1632,38 +1637,19 @@ fn render_fixture_parses_mesh_renderer() -> TestResult {
 }
 
 #[test]
-fn unsupported_lights_produce_diagnostics() -> TestResult {
+fn point_and_spot_lights_are_supported_kinds() -> TestResult {
     let assembled = assemble_scene_file_bundle(Path::new(RENDER_UNSUPPORTED_FIXTURE))?;
     assert_eq!(assembled.render.lights.len(), 2);
     let point = &assembled.render.lights[0];
     let spot = &assembled.render.lights[1];
-    assert!(!point.directional);
-    assert!(!spot.directional);
-    let point_message = point
-        .unsupported_diagnostic
-        .as_deref()
-        .ok_or("missing point light diagnostic")?;
-    assert!(
-        point_message.contains("point light on entity 0"),
-        "{point_message}"
-    );
-    let spot_message = spot
-        .unsupported_diagnostic
-        .as_deref()
-        .ok_or("missing spot light diagnostic")?;
-    assert!(
-        spot_message.contains("spot light on entity 1"),
-        "{spot_message}"
-    );
-    assert!(assembled
+    assert_eq!(point.kind, SceneLightKind::Point);
+    assert_eq!(spot.kind, SceneLightKind::Spot);
+    assert_eq!(point.unsupported_diagnostic, None);
+    assert_eq!(spot.unsupported_diagnostic, None);
+    assert!(!assembled
         .diagnostics
         .iter()
-        .any(|(_, message)| message.contains("point light on entity 0")));
-    assert!(assembled
-        .diagnostics
-        .iter()
-        .any(|(_, message)| message.contains("spot light on entity 1")));
-    assert_eq!(assembled.diagnostics.len(), 3);
+        .any(|(_, message)| message.contains("light on entity")));
     Ok(())
 }
 
@@ -1909,6 +1895,50 @@ fn a_mesh_collider_naming_an_unknown_mesh_reports_a_diagnostic() -> TestResult {
         messages[0].contains("cccccccccccccccccccccccccccccccc"),
         "the diagnostic must name the asset: {}",
         messages[0]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_scene_naming_a_skybox_material_carries_its_guid() -> Result<(), Box<dyn Error>> {
+    let assembled = assemble_scene_file_bundle(Path::new(RENDER_ENVIRONMENT_FIXTURE))?;
+    let environment = assembled
+        .render
+        .environment
+        .ok_or("the scene environment was not imported")?;
+    assert_eq!(
+        environment.skybox_material_guid.as_deref(),
+        Some("0123012301230123012301230123"),
+        "the scene names the skybox material by its guid"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_scene_naming_the_built_in_default_skybox_names_no_material() -> Result<(), Box<dyn Error>> {
+    let assembled =
+        assemble_scene_file_bundle(Path::new(RENDER_ENVIRONMENT_BUILTIN_SKYBOX_FIXTURE))?;
+    let environment = assembled
+        .render
+        .environment
+        .ok_or("the scene environment was not imported")?;
+    assert_eq!(
+        environment.skybox_material_guid, None,
+        "the built-in default skybox wants the procedural sky, not a diagnostic"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_scene_without_a_skybox_material_names_no_material() -> Result<(), Box<dyn Error>> {
+    let assembled = assemble_scene_file_bundle(Path::new(RENDER_ENVIRONMENT_NO_SKYBOX_FIXTURE))?;
+    let environment = assembled
+        .render
+        .environment
+        .ok_or("the scene environment was not imported")?;
+    assert_eq!(
+        environment.skybox_material_guid, None,
+        "a scene that names no skybox material has nothing to report"
     );
     Ok(())
 }

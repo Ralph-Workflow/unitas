@@ -888,11 +888,30 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 missing: None,
             },
             OwnedCapabilityPart {
-                behavior: "cascade-split directional shadows, per-renderer ShadowCastingMode, URP 14 shadow-atlas resolution source and tent filter ladder, and skybox, ambient, and light probes are rendered",
+                behavior: "a scene's authored RenderSettings (Unity !u!104) is imported by crates/unitas-asset/src/scene.rs, carried through the cooked scene payload at COOKED_SCENE_VERSION = 4 by crates/unitas-asset/src/cooked_scene.rs, and applied at runtime by crates/unitas-runtime/src/runtime_render.rs: tri-light and flat ambient, Linear, Exponential and ExponentialSquared fog, a procedural gradient skybox with a sun disc, and the parsed kind, range and spot angles of point and spot lights, which stay script-reachable through UnityEngine.Light.type, range and spotAngle; the importer maps Unity 2022.3's RenderSettings.ambientMode (0 Skybox, 1 Trilight, 3 Flat, 4 Custom) onto unitas's own scene-side ambient modes (0 Skybox, 1 Flat, 2 Trilight, 3 Custom), reading the RenderSettings document's ambientSkyColor, ambientEquatorColor and ambientGroundColor, and Unity's scene-side Light m_Type (0 Spot, 1 Directional, 2 Point, 3 Area) with range, spotAngle and innerSpotAngle; unitas exposes no managed RenderSettings API, so the environment is scene-document data only, and the managed UnityEngine.LightType keeps unitas's own order (0 Directional, 1 Point, 2 Spot, 3 Area) rather than Unity's",
+                location: "crates/unitas-render/src/skybox.rs",
+                evidence: &[
+                    "crates/unitas-asset/tests/cooked_scene_tests.rs::imports_the_authored_environment_and_the_real_light_parameters",
+                    "crates/unitas-asset/tests/cooked_scene_tests.rs::the_cooked_payload_round_trips_the_environment_and_the_light_parameters",
+                    "crates/unitas-asset/tests/cooked_scene_tests.rs::scenes_without_render_settings_keep_the_light_defaults",
+                    "crates/unitas-asset/tests/cooked_scene_tests.rs::the_cooked_environment_payload_rejects_a_future_version",
+                    "crates/unitas-render/src/skybox.rs::fog_kind_codes_match_the_shader_order",
+                    "crates/unitas-render/src/skybox.rs::disabled_settings_are_inert",
+                    "crates/unitas-render/src/skybox.rs::a_zero_sun_direction_falls_back_to_up",
+                    "crates/unitas-render/src/gpu_tests.rs::point_spot_and_ambient_lights_accumulate_and_empty_matches_single_directional",
+                    "crates/unitas-runtime/src/runtime_render.rs::point_and_spot_lights_are_collected_without_runtime_unsupported_diagnostics",
+                    "bridge/Unitas.Bridge.Tests/RenderTests.cs::TestLightTypeRangeAndSpotAngle",
+                    "crates/unitas-asset/tests/scene_tests.rs::a_scene_naming_a_skybox_material_carries_its_guid",
+                    "crates/unitas-runtime/tests/scene_environment_tests.rs::a_scene_naming_a_skybox_material_reports_the_material_guid",
+                ],
+                missing: None,
+            },
+            OwnedCapabilityPart {
+                behavior: "light probes and reflection probes are sampled, cubemap skybox materials are rendered, realtime area lights contribute light, runtime RenderSettings changes and DynamicGI.UpdateEnvironment recompute the environment, and split shadow cascades with the URP shadow-atlas resolution source and tent filter ladder are rendered",
                 location: "crates/unitas-render/src/gpu.rs",
                 evidence: &[],
                 missing: Some(
-                    "cascade splitting for shadowCascades 2/4, per-renderer ShadowCastingMode, URP 14's UniversalRenderPipelineAsset shadow-atlas resolution source and cascade model, URP's 5x5 and 7x7 tent filter ladder, and skybox, ambient, and light probes are not implemented",
+                    "light probes, reflection probes and baked lightmaps are not sampled; cubemap, 6-Sided and Panoramic skybox materials are not rendered, so a scene that names one keeps the clear colour and reports a diagnostic; realtime area lights do not contribute light; runtime RenderSettings mutation and DynamicGI.UpdateEnvironment are not implemented, so the environment is fixed at scene load; TMP textInfo, SDF shaders, sprite tags and rich-text tags remain missing (recorded in the TXT-001 row); cascade splitting for shadowCascades 2/4, per-renderer ShadowCastingMode, URP 14's UniversalRenderPipelineAsset shadow-atlas resolution source and cascade model, and URP's 5x5 and 7x7 tent filter ladder are not implemented; recorded approximations: Skybox-mode ambient is approximated because there is no cubemap probe, a light that serializes no inner spot angle (Unity's m_InnerSpotAngle) falls back to the outer spot angle, Unity's custom ambient mode is approximated by a flat ambient taken from the ambient sky colour, sprites and UI are unfogged, and a scene that names a project-authored skybox material leaves the skybox disabled and reports a diagnostic that names the material by its Unity asset guid (the material's asset name lives in a separate .mat file the scene importer never reads, so the guid is the honest identifier), while Unity's built-in default skybox material is treated as the procedural default; the skybox, fog, ambient and light-falloff evidence is numeric pixel assertion over real offscreen GPU captures, because the render crate holds no stored golden reference image; owed red gates: make verify-perf (owner: content and simulation; trigger: every milestone touching import, scene load, physics or animation; next action: run it against the import change), make verify-web (owner: platforms; trigger: web bootstrap, web packaging or wasm runtime surface; next action: run it, because the WGSL Globals layout and the Opaque pass changed), and make verify-samples (owner: editor and engine proof; trigger: bridge script compilation or the play pipeline, or samples/; next action: run it against the TMP_Text.cs change, which is not runnable in budget because tools/verify_samples.py takes no scenario selection and runs every scenario of all three games with unbounded lane time)",
                 ),
             },
             OwnedCapabilityPart {
@@ -2383,9 +2402,13 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
             OwnedCapabilityPart {
                 behavior: "TextMeshPro font assets, SDF shaders, TMP rich-text tags, text info, sprite assets, ellipsis overflow, complex script and bidirectional layout mode selection, and IME text entry are supported",
                 location: "crates/unitas-render/src/glyphs.rs",
-                evidence: &[],
+                evidence: &[
+                    "crates/unitas-runtime/src/canvas_tests.rs::ellipsis_overflow_truncates_at_the_largest_fitting_prefix",
+                    "crates/unitas-runtime/src/canvas_tests.rs::ellipsis_overflow_truncates_multibyte_text_on_a_character_boundary",
+                    "bridge/Unitas.Bridge.Tests/TextMeshProTests.cs::OverflowModeReachesTheProvider",
+                ],
                 missing: Some(
-                    "TMP_FontAsset, SDF shaders, TMP rich-text tag parsing, textInfo, sprite assets, ellipsis overflow, complex-script and bidirectional text layout mode selection, and IME are not implemented",
+                    "TMP_FontAsset, SDF shaders, TMP rich-text tag parsing, textInfo, sprite assets, complex-script and bidirectional text layout mode selection, and IME are not implemented",
                 ),
             },
         ],

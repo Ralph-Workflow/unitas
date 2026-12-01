@@ -90,7 +90,7 @@ MonoBehaviour:
             TestNullProviderSafety();
             TestSharedMaterialAliasing();
             TestMaterialPropertyBlockSharedMaterialDivergence();
-            TestUnsupportedLightType();
+            TestLightTypeRangeAndSpotAngle();
             TestEndToEndRender();
         }
 
@@ -323,26 +323,64 @@ MonoBehaviour:
             }
         }
 
-        private static void TestUnsupportedLightType()
+        private static void TestLightTypeRangeAndSpotAngle()
         {
             IRenderProvider? savedLight = Light.Provider;
-            Light.Provider = null;
+            RecordingRenderProvider provider = new RecordingRenderProvider();
+            Light.Provider = provider;
             try
             {
-                GameObject lightObject = new GameObject("UnsupportedLight");
+                GameObject lightObject = new GameObject("PointLight");
                 Light light = lightObject.AddComponent<Light>();
+                light.type = LightType.Point;
+                Check.That("Point light type is accepted", light.type == LightType.Point);
+                Check.Equal("Point light kind reaches the provider", (int)LightType.Point, provider.LastLightKind);
+                Check.Equal("Point light range reaches the provider", 10f, provider.LastLightRange);
+                Check.Equal("Point light spot angle reaches the provider", 30f, provider.LastLightSpotAngle);
+
+                light.type = LightType.Spot;
+                Check.That("Spot light type is accepted", light.type == LightType.Spot);
+                Check.Equal("Spot light kind reaches the provider", (int)LightType.Spot, provider.LastLightKind);
+
+                light.range = 25f;
+                Check.Equal("Light range reaches the provider", 25f, provider.LastLightRange);
+                light.spotAngle = 45f;
+                Check.Equal("Light spot angle reaches the provider", 45f, provider.LastLightSpotAngle);
+                light.innerSpotAngle = 20f;
+                Check.Equal("Light inner spot angle reaches the provider", 20f, provider.LastLightInnerSpotAngle);
+
                 try
                 {
-                    light.type = LightType.Point;
-                    Check.That("Point light type is rejected", false);
+                    light.type = LightType.Area;
+                    Check.That("Area light type is rejected", false);
                 }
                 catch (NotSupportedException exception)
                 {
-                    Check.That("Unsupported light message names the type", exception.Message.Contains("Point", StringComparison.Ordinal));
-                    Check.That("Unsupported light message names the renderer", exception.Message.Contains("directional", StringComparison.Ordinal));
+                    Check.That("Unsupported light message names the type", exception.Message.Contains("Area", StringComparison.Ordinal));
+                    Check.That("Unsupported light message names the renderer", exception.Message.Contains("not supported", StringComparison.Ordinal));
                 }
 
-                Check.That("Light keeps the directional type after a rejected change", light.type == LightType.Directional);
+                Check.That("Light keeps the spot type after a rejected change", light.type == LightType.Spot);
+
+                try
+                {
+                    light.range = -1f;
+                    Check.That("Negative light range is rejected", false);
+                }
+                catch (ArgumentOutOfRangeException)
+                {
+                    Check.That("Negative light range is rejected", true);
+                }
+
+                try
+                {
+                    light.spotAngle = 181f;
+                    Check.That("Out of range spot angle is rejected", false);
+                }
+                catch (ArgumentOutOfRangeException)
+                {
+                    Check.That("Out of range spot angle is rejected", true);
+                }
             }
             finally
             {
@@ -569,6 +607,22 @@ MonoBehaviour:
 
             public List<Color> PropertyBlockColors { get; } = new List<Color>();
 
+            public List<int> LightKinds { get; } = new List<int>();
+
+            public List<float> LightRanges { get; } = new List<float>();
+
+            public List<float> LightSpotAngles { get; } = new List<float>();
+
+            public List<float> LightInnerSpotAngles { get; } = new List<float>();
+
+            public int LastLightKind => LightKinds.Count > 0 ? LightKinds[LightKinds.Count - 1] : -1;
+
+            public float LastLightRange => LightRanges.Count > 0 ? LightRanges[LightRanges.Count - 1] : -1f;
+
+            public float LastLightSpotAngle => LightSpotAngles.Count > 0 ? LightSpotAngles[LightSpotAngles.Count - 1] : -1f;
+
+            public float LastLightInnerSpotAngle => LightInnerSpotAngles.Count > 0 ? LightInnerSpotAngles[LightInnerSpotAngles.Count - 1] : -1f;
+
             private ulong _nextRendererHandle = 17UL;
 
             public ulong CreateMesh(Vector3[] vertices, Vector3[] normals, int[] triangles)
@@ -635,8 +689,12 @@ MonoBehaviour:
                 return 19UL;
             }
 
-            public void UpdateLight(ulong lightHandle, Vector3 direction, Color color, float intensity)
+            public void UpdateLight(ulong lightHandle, LightType kind, Vector3 direction, Color color, float intensity, float range, float spotAngle, float innerSpotAngle)
             {
+                LightKinds.Add((int)kind);
+                LightRanges.Add(range);
+                LightSpotAngles.Add(spotAngle);
+                LightInnerSpotAngles.Add(innerSpotAngle);
             }
 
             public byte[] RenderFrame(ulong cameraHandle, uint width, uint height)

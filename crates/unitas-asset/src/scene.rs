@@ -67,6 +67,7 @@ pub const MESH_COLLIDER_CLASS: u32 = 64;
 pub const ANIMATOR_CLASS: u32 = 95;
 pub const LIGHT_CLASS: u32 = 108;
 pub const SPRITE_RENDERER_CLASS: u32 = 212;
+pub const RENDER_SETTINGS_CLASS: u32 = 104;
 pub const IMAGE_SCRIPT_GUID: &str = "fe87c0e1cc204ed48ad3b37840f39efc";
 pub const TEXT_SCRIPT_GUID: &str = "5f7201a12d95ffc409449d95f23cf332";
 /// Unity 2022.3 TextMeshPro 3.0.6 `TextMeshProUGUI.cs.meta` guid.
@@ -129,7 +130,20 @@ const DEFAULT_LIGHT_INTENSITY: f32 = 1.0;
 const DEFAULT_LIGHT_COLOR: [f32; 3] = [1.0, 1.0, 1.0];
 const DEFAULT_SPRITE_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const DEFAULT_LIGHT_DIRECTION: [f32; 3] = [0.0, -1.0, 0.0];
+const DEFAULT_LIGHT_RANGE: f32 = 10.0;
+const DEFAULT_LIGHT_SPOT_ANGLE_DEG: f32 = 30.0;
+const DEFAULT_LIGHT_INNER_SPOT_ANGLE_DEG: f32 = 21.80208;
+const DEFAULT_AMBIENT_SKY_COLOR: [f32; 3] = [0.212, 0.227, 0.259];
+const DEFAULT_AMBIENT_EQUATOR_COLOR: [f32; 3] = [0.114, 0.125, 0.133];
+const DEFAULT_AMBIENT_GROUND_COLOR: [f32; 3] = [0.047, 0.043, 0.035];
+const DEFAULT_FOG_COLOR: [f32; 3] = [0.5, 0.5, 0.5];
+const DEFAULT_FOG_DENSITY: f32 = 0.01;
+const DEFAULT_FOG_START: f32 = 0.0;
+const DEFAULT_FOG_END: f32 = 300.0;
 const DIRECTIONAL_LIGHT_TYPE: i64 = 1;
+const POINT_LIGHT_TYPE: i64 = 2;
+const SPOT_LIGHT_TYPE: i64 = 0;
+const UNITY_BUILTIN_GUID_PREFIX: &str = "0000000000000000";
 const CHARACTER_CONTROLLER_SCRIPT_NAME: &str = "CharacterController";
 const CHARACTER_CONTROLLER_FIELD_KEYS: [&str; 4] = [
     "m_SlopeLimit",
@@ -523,13 +537,76 @@ pub struct BakedMaterialTextures {
     pub emission: Option<CookedTextureBlob>,
 }
 
+/// The light kinds unitas renders. The discriminants are the codes the
+/// cooked payload carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SceneLightKind {
+    /// Unity `m_Type` 1.
+    Directional = 0,
+    /// Unity `m_Type` 2.
+    Point = 1,
+    /// Unity `m_Type` 0.
+    Spot = 2,
+    /// A kind unitas cannot render (Area, Disc, unknown): the light keeps
+    /// its diagnostic and contributes no light state.
+    Unsupported = 3,
+}
+
+/// How a scene's ambient light is computed, from `m_AmbientMode`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AmbientMode {
+    /// The skybox approximation Unity applies when the skybox is the
+    /// ambient source.
+    Skybox = 0,
+    /// One flat ambient color.
+    Flat = 1,
+    /// Sky, equator, and ground colors blended by the surface normal.
+    Trilight = 2,
+    /// An authored ambient probe color.
+    Custom = 3,
+}
+
+/// How fog density grows with distance, from `m_FogMode`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FogKind {
+    /// `m_FogMode` 1: fog between the start and end distances.
+    Linear = 0,
+    /// `m_FogMode` 2: exponential density.
+    Exp = 1,
+    /// `m_FogMode` 3: squared exponential density.
+    Exp2 = 2,
+}
+
+/// The scene's authored environment: ambient light, fog, and the skybox
+/// material the scene names.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneEnvironment {
+    pub ambient_mode: AmbientMode,
+    pub ambient_sky_color: [f32; 3],
+    pub ambient_equator_color: [f32; 3],
+    pub ambient_ground_color: [f32; 3],
+    pub fog_enabled: bool,
+    pub fog_kind: FogKind,
+    pub fog_color: [f32; 3],
+    pub fog_density: f32,
+    pub fog_start: f32,
+    pub fog_end: f32,
+    /// The guid of the skybox material the scene names, when it names one
+    /// unitas cannot render. unitas renders only the procedural sky, so the
+    /// guid drives an honest diagnostic that names the material.
+    pub skybox_material_guid: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct LightComponent {
     pub entity: EntityId,
-    pub directional: bool,
+    pub kind: SceneLightKind,
     pub color: [f32; 3],
     pub intensity: f32,
     pub direction: [f32; 3],
+    pub range: f32,
+    pub spot_angle_deg: f32,
+    pub inner_spot_angle_deg: f32,
     pub unsupported_diagnostic: Option<String>,
 }
 
@@ -561,6 +638,7 @@ pub struct RenderBinding {
     pub renderers: Vec<MeshRendererComponent>,
     pub lights: Vec<LightComponent>,
     pub sprites: Vec<SpriteRendererComponent>,
+    pub environment: Option<SceneEnvironment>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1653,7 +1731,10 @@ fn collect_render(
     index: Option<&GuidIndex>,
     material_properties: &mut HashMap<PathBuf, MaterialProperties>,
 ) -> Result<RenderBinding, SceneError> {
-    let mut binding = RenderBinding::default();
+    let mut binding = RenderBinding {
+        environment: collect_environment(stream),
+        ..RenderBinding::default()
+    };
     let mut mesh_filters: HashMap<EntityId, &Node> = HashMap::new();
     let mut components: Vec<(u32, EntityId, &Node)> = Vec::new();
     for document in &stream.documents {
@@ -2158,26 +2239,138 @@ fn resolve_material_properties(
     properties
 }
 
+/// The scene's authored environment, read from its `!u!104`
+/// `RenderSettings` document. A scene without that document has none.
+fn collect_environment(stream: &Stream) -> Option<SceneEnvironment> {
+    for document in &stream.documents {
+        if document.stripped || document.class_id != RENDER_SETTINGS_CLASS {
+            continue;
+        }
+        let body = match document.root.get("RenderSettings") {
+            Some(body) => body,
+            None => continue,
+        };
+        return Some(environment_component(body));
+    }
+    None
+}
+
+fn environment_component(body: &Node) -> SceneEnvironment {
+    SceneEnvironment {
+        ambient_mode: ambient_mode(body.get("m_AmbientMode").and_then(Node::as_i64)),
+        ambient_sky_color: color3_or(body.get("m_AmbientSkyColor"), DEFAULT_AMBIENT_SKY_COLOR),
+        ambient_equator_color: color3_or(
+            body.get("m_AmbientEquatorColor"),
+            DEFAULT_AMBIENT_EQUATOR_COLOR,
+        ),
+        ambient_ground_color: color3_or(
+            body.get("m_AmbientGroundColor"),
+            DEFAULT_AMBIENT_GROUND_COLOR,
+        ),
+        fog_enabled: yaml_bool(body.get("m_Fog"), false),
+        fog_kind: fog_kind(body.get("m_FogMode").and_then(Node::as_i64)),
+        fog_color: color3_or(body.get("m_FogColor"), DEFAULT_FOG_COLOR),
+        fog_density: yaml_f32(body.get("m_FogDensity"), DEFAULT_FOG_DENSITY, |value| {
+            value >= 0.0
+        }),
+        fog_start: yaml_f32(body.get("m_LinearFogStart"), DEFAULT_FOG_START, |value| {
+            value.is_finite()
+        }),
+        fog_end: yaml_f32(body.get("m_LinearFogEnd"), DEFAULT_FOG_END, |value| {
+            value.is_finite()
+        }),
+        skybox_material_guid: skybox_material_guid(body),
+    }
+}
+
+/// Unity's `AmbientMode` values are Skybox 0, Trilight 1, Flat 3, and
+/// Custom 4; Unity also writes 2 for the Trilight spelling, which reads as
+/// Trilight here as well.
+fn ambient_mode(value: Option<i64>) -> AmbientMode {
+    match value {
+        Some(1 | 2) => AmbientMode::Trilight,
+        Some(3) => AmbientMode::Flat,
+        Some(4) => AmbientMode::Custom,
+        _ => AmbientMode::Skybox,
+    }
+}
+
+/// Unity's `FogMode` values are Linear 1, Exponential 2, and
+/// ExponentialSquared 3.
+fn fog_kind(value: Option<i64>) -> FogKind {
+    match value {
+        Some(2) => FogKind::Exp,
+        Some(3) => FogKind::Exp2,
+        _ => FogKind::Linear,
+    }
+}
+
+fn skybox_material_guid(body: &Node) -> Option<String> {
+    let guid = body
+        .get("m_SkyboxMaterial")
+        .and_then(|material| material.get("guid"))
+        .and_then(Node::as_str)?
+        .trim();
+    // Unity's built-in default skybox is a built-in resource whose guid
+    // starts with the all-zero built-in prefix; a scene that names it wants
+    // the procedural default sky, not a diagnostic.
+    if guid.is_empty() || guid.starts_with(UNITY_BUILTIN_GUID_PREFIX) {
+        return None;
+    }
+    Some(guid.to_string())
+}
+
 fn light_component(entity: EntityId, body: &Node) -> LightComponent {
-    let light_type = body.get("m_Type").and_then(Node::as_i64).unwrap_or(0);
-    let directional = light_type == DIRECTIONAL_LIGHT_TYPE;
-    let unsupported_diagnostic = if directional {
-        None
-    } else {
-        Some(format!(
+    // An absent `m_Type` stays unsupported: unitas dropped such a light
+    // before, and dropping it keeps scenes without the field unchanged.
+    let light_type = body.get("m_Type").and_then(Node::as_i64);
+    let kind = match light_type {
+        Some(DIRECTIONAL_LIGHT_TYPE) => SceneLightKind::Directional,
+        Some(POINT_LIGHT_TYPE) => SceneLightKind::Point,
+        Some(SPOT_LIGHT_TYPE) => SceneLightKind::Spot,
+        _ => SceneLightKind::Unsupported,
+    };
+    let unsupported_diagnostic = match kind {
+        SceneLightKind::Unsupported => Some(format!(
             "{} light on entity {} is not supported by the renderer",
-            light_type_name(light_type),
+            light_type_name(light_type.unwrap_or(0)),
             entity.as_u64()
-        ))
+        )),
+        _ => None,
+    };
+    let spot_angle_deg = yaml_f32(
+        body.get("m_SpotAngle"),
+        DEFAULT_LIGHT_SPOT_ANGLE_DEG,
+        |value| value >= 0.0,
+    );
+    // Recorded assumption: a light that serializes an outer cone but no
+    // inner cone falls back to the outer angle; a light that serializes
+    // neither keeps the values unitas used before the fields were read.
+    // Unity 2022.3 serializes the inner cone as `m_InnerSpotAngle`;
+    // `m_InnerSpot` is kept as an accepted alias.
+    let inner_spot_node = body
+        .get("m_InnerSpotAngle")
+        .or_else(|| body.get("m_InnerSpot"));
+    let inner_spot_angle_deg = if inner_spot_node.is_some() {
+        yaml_f32(inner_spot_node, spot_angle_deg, |value| value >= 0.0)
+    } else if body.get("m_SpotAngle").is_some() {
+        spot_angle_deg
+    } else {
+        DEFAULT_LIGHT_INNER_SPOT_ANGLE_DEG
     };
     LightComponent {
         entity,
-        directional,
+        kind,
         color: color3_or(body.get("m_Color"), DEFAULT_LIGHT_COLOR),
         intensity: yaml_f32(body.get("m_Intensity"), DEFAULT_LIGHT_INTENSITY, |value| {
             value.is_finite()
         }),
         direction: DEFAULT_LIGHT_DIRECTION,
+        range: yaml_f32(body.get("m_Range"), DEFAULT_LIGHT_RANGE, |value| {
+            value >= 0.0
+        }),
+        spot_angle_deg,
+        inner_spot_angle_deg,
         unsupported_diagnostic,
     }
 }

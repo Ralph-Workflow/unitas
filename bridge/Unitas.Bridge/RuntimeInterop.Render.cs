@@ -33,7 +33,7 @@ namespace Unitas.Bridge
         internal static extern ulong unitas_runtime_light_create(ulong handle, ulong entity);
 
         [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_light_update", CallingConvention = CallingConvention.Cdecl)]
-        internal static extern int unitas_runtime_light_update(ulong handle, ulong light, float directionX, float directionY, float directionZ, float colorR, float colorG, float colorB, float intensity);
+        internal static extern int unitas_runtime_light_update(ulong handle, ulong light, uint kind, float directionX, float directionY, float directionZ, float colorR, float colorG, float colorB, float intensity, float range, float spotAngle, float innerSpotAngle);
 
         [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_frame", CallingConvention = CallingConvention.Cdecl)]
         internal static extern int unitas_runtime_render_frame(ulong handle, ulong camera, uint width, uint height);

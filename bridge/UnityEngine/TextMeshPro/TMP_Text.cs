@@ -4,12 +4,20 @@ using UnityEngine.UI;
 
 namespace TMPro
 {
+    public enum TextOverflowModes
+    {
+        Truncate = 0,
+        Overflow = 1,
+        Ellipsis = 2,
+    }
+
     public class TMP_Text : MonoBehaviour
     {
         private string _text = string.Empty;
         private float _fontSize = 14f;
         private Color _color = Color.white;
         private TextAnchor _alignment = TextAnchor.UpperLeft;
+        private TextOverflowModes _overflowMode = TextOverflowModes.Overflow;
         private bool _richText;
         private Font? _font;
 
@@ -54,6 +62,16 @@ namespace TMPro
             set
             {
                 _alignment = value;
+                ApplyLayout();
+            }
+        }
+
+        public TextOverflowModes overflowMode
+        {
+            get => _overflowMode;
+            set
+            {
+                _overflowMode = value;
                 ApplyLayout();
             }
         }
@@ -154,7 +172,7 @@ namespace TMPro
                 objectId,
                 _alignment,
                 HorizontalWrapMode.Overflow,
-                VerticalWrapMode.Overflow,
+                (VerticalWrapMode)(int)_overflowMode,
                 1f);
         }
 

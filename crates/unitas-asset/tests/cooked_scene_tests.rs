@@ -15,9 +15,20 @@ use unitas_asset::cooked_scene::{
     COOKED_SCENE_VERSION,
 };
 use unitas_asset::meta::GuidIndex;
+use unitas_asset::scene::{assemble_scene_file_bundle, AmbientMode, FogKind, SceneLightKind};
 
 const FIXTURE_SCENE: &str = "tests/fixtures/marble_rush_project/Assets/Scenes/Main.unity";
 const FIXTURE_ROOT: &str = "tests/fixtures/marble_rush_project";
+const FIXTURE_ENVIRONMENT_SCENE: &str = "tests/fixtures/render_environment.unity";
+const FIXTURE_ENVIRONMENT_MINIMAL_SCENE: &str = "tests/fixtures/render_environment_minimal.unity";
+
+fn environment_scene_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(FIXTURE_ENVIRONMENT_SCENE)
+}
+
+fn environment_minimal_scene_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(FIXTURE_ENVIRONMENT_MINIMAL_SCENE)
+}
 
 fn fixture_scene_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(FIXTURE_SCENE)
@@ -1099,8 +1110,8 @@ fn a_streamed_clip_round_trips_through_encode_decode() -> Result<(), Box<dyn std
         "the header carries the payload version"
     );
     assert_eq!(
-        COOKED_SCENE_VERSION, 3,
-        "the streamed audio variant landed with the version bump"
+        COOKED_SCENE_VERSION, 4,
+        "the payload version carries every schema bump to date"
     );
     let _ = std::fs::remove_dir_all(&root);
     Ok(())
@@ -1118,5 +1129,139 @@ fn a_payload_cooked_before_the_streamed_variant_fails_to_decode(
     };
     assert_eq!(version, previous_version);
     let _ = std::fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
+fn imports_the_authored_environment_and_the_real_light_parameters(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let assembled = assemble_scene_file_bundle(&environment_scene_path())?;
+    let environment = assembled
+        .render
+        .environment
+        .ok_or("the scene environment was not imported")?;
+    assert_eq!(environment.ambient_mode, AmbientMode::Trilight);
+    assert_eq!(environment.ambient_sky_color, [0.25, 0.35, 0.45]);
+    assert_eq!(environment.ambient_equator_color, [0.2, 0.2, 0.2]);
+    assert_eq!(environment.ambient_ground_color, [0.1, 0.09, 0.08]);
+    assert!(environment.fog_enabled);
+    assert_eq!(environment.fog_kind, FogKind::Exp2);
+    assert_eq!(environment.fog_color, [0.5, 0.5, 0.5]);
+    assert_eq!(environment.fog_density, 0.02);
+    assert_eq!(environment.fog_start, 10.0);
+    assert_eq!(environment.fog_end, 200.0);
+    assert_eq!(
+        environment.skybox_material_guid.as_deref(),
+        Some("0123012301230123012301230123"),
+        "the scene names the skybox material by its guid"
+    );
+
+    let lights = &assembled.render.lights;
+    assert_eq!(lights.len(), 3);
+    assert_eq!(lights[0].kind, SceneLightKind::Directional);
+    assert_eq!(lights[1].kind, SceneLightKind::Point);
+    assert_eq!(lights[1].range, 20.0);
+    assert_eq!(lights[2].kind, SceneLightKind::Spot);
+    assert_eq!(lights[2].range, 30.0);
+    assert_eq!(lights[2].spot_angle_deg, 45.0);
+    assert_eq!(lights[2].inner_spot_angle_deg, 22.5);
+    assert!(lights
+        .iter()
+        .all(|light| light.unsupported_diagnostic.is_none()));
+    Ok(())
+}
+
+#[test]
+fn scenes_without_render_settings_keep_the_light_defaults() -> Result<(), Box<dyn std::error::Error>>
+{
+    let assembled = assemble_scene_file_bundle(&environment_minimal_scene_path())?;
+    assert!(
+        assembled.render.environment.is_none(),
+        "a scene without a RenderSettings document has no environment"
+    );
+    let lights = &assembled.render.lights;
+    assert_eq!(lights.len(), 2);
+    let spot = &lights[0];
+    assert_eq!(spot.kind, SceneLightKind::Spot);
+    assert_eq!(spot.range, 10.0);
+    assert_eq!(spot.spot_angle_deg, 60.0);
+    // Recorded assumption: a light that serializes no inner cone falls back
+    // to the outer angle.
+    assert_eq!(spot.inner_spot_angle_deg, 60.0);
+    let area = &lights[1];
+    assert_eq!(area.kind, SceneLightKind::Unsupported);
+    let diagnostic = area
+        .unsupported_diagnostic
+        .as_deref()
+        .ok_or("missing area light diagnostic")?;
+    assert!(diagnostic.contains("area light"), "{diagnostic}");
+    assert!(assembled
+        .diagnostics
+        .iter()
+        .any(|(_, message)| message.contains("area light")));
+    Ok(())
+}
+
+#[test]
+fn the_cooked_payload_round_trips_the_environment_and_the_light_parameters(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let cooked = cook_scene_file(&environment_scene_path(), None)?;
+    let environment = cooked
+        .environment
+        .as_ref()
+        .ok_or("the cooked payload carries no environment")?;
+    assert_eq!(environment.ambient_mode, AmbientMode::Trilight as u8);
+    assert_eq!(environment.fog_kind, FogKind::Exp2 as u8);
+    assert!(environment.fog_enabled);
+    assert_eq!(
+        environment.skybox_material_guid.as_deref(),
+        Some("0123012301230123012301230123"),
+        "the cooked payload carries the skybox material guid"
+    );
+    assert_eq!(environment.ambient_sky_color, [0.25, 0.35, 0.45]);
+    assert_eq!(environment.fog_density, 0.02);
+    assert_eq!(cooked.lights.len(), 3);
+    assert_eq!(cooked.lights[1].kind, SceneLightKind::Point as u8);
+    assert_eq!(cooked.lights[1].range, 20.0);
+    assert_eq!(cooked.lights[2].kind, SceneLightKind::Spot as u8);
+    assert_eq!(cooked.lights[2].range, 30.0);
+    assert_eq!(cooked.lights[2].spot_angle_deg, 45.0);
+    assert_eq!(cooked.lights[2].inner_spot_angle_deg, 22.5);
+
+    let encoded = cooked.encode()?;
+    let decoded = CookedScene::decode(&encoded)?;
+    assert_eq!(decoded, cooked);
+    assert_eq!(
+        decoded
+            .environment
+            .as_ref()
+            .and_then(|environment| environment.skybox_material_guid.as_deref()),
+        Some("0123012301230123012301230123"),
+        "the skybox material guid survives the encode/decode round-trip"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_cooked_environment_payload_rejects_a_future_version(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let cooked = cook_scene_file(&environment_scene_path(), None)?;
+    let mut encoded = cooked.encode()?;
+    let next_version = COOKED_SCENE_VERSION + 1;
+    encoded[4..8].copy_from_slice(&next_version.to_le_bytes());
+    let Err(CookedSceneError::UnsupportedVersion(version)) = CookedScene::decode(&encoded) else {
+        return Err("a newer payload must fail decode".into());
+    };
+    assert_eq!(version, next_version);
+    Ok(())
+}
+
+#[test]
+fn changing_a_light_range_perturbs_the_content_digest() -> Result<(), Box<dyn std::error::Error>> {
+    let mut cooked = cook_scene_file(&environment_scene_path(), None)?;
+    let original = cooked.digest;
+    cooked.lights[1].range = 21.0;
+    cooked.digest = scene_digest(&cooked);
+    assert_ne!(cooked.digest, original);
     Ok(())
 }

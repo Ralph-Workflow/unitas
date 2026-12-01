@@ -7,7 +7,7 @@ use unitas_asset::binary_ser::{
     SerializedFileMetadata, TypedValue, SUPPORTED_VERSION,
 };
 use unitas_asset::meta::GuidIndex;
-use unitas_asset::scene::{assemble_scene_bundle_with_guids, assemble_scene_file};
+use unitas_asset::scene::{assemble_scene_bundle_with_guids, assemble_scene_file, SceneLightKind};
 use unitas_asset::scene_save::{self, SceneFile, SceneSaveError};
 use unitas_asset::script_fields::{self, FieldRenameMap};
 use unitas_asset::unity_yaml::{self, Node};
@@ -157,21 +157,24 @@ fn ser001_outcome5_unsupported_or_missing_values_surface_as_reported_states_and_
     let text_path = root.join("ReportedStateScene.unity");
     let binary_path = root.join("ReportedStateAsset.asset");
 
-    let scene_yaml = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!1 &100\nGameObject:\n  m_ObjectHideFlags: 0\n  m_Name: EmitterHost\n--- !u!4 &101\nTransform:\n  m_ObjectHideFlags: 0\n  m_GameObject: {fileID: 100}\n  serializedVersion: 2\n  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}\n  m_LocalPosition: {x: 0, y: 0, z: 0}\n  m_LocalScale: {x: 1, y: 1, z: 1}\n  m_Children: []\n  m_Father: {fileID: 0}\n--- !u!108 &102\nLight:\n  m_ObjectHideFlags: 0\n  m_GameObject: {fileID: 100}\n  m_Type: 2\n  m_Color: {r: 0.25, g: 0.75, b: 0.5, a: 1}\n  m_Intensity: 3.5\n--- !u!82 &103\nAudioSource:\n  m_ObjectHideFlags: 0\n  m_GameObject: {fileID: 100}\n  m_Enabled: 1\n  m_audioClip: {fileID: 8300000, guid: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee, type: 3}\n  m_Volume: 0.8\n";
+    let scene_yaml = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!1 &100\nGameObject:\n  m_ObjectHideFlags: 0\n  m_Name: EmitterHost\n--- !u!4 &101\nTransform:\n  m_ObjectHideFlags: 0\n  m_GameObject: {fileID: 100}\n  serializedVersion: 2\n  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}\n  m_LocalPosition: {x: 0, y: 0, z: 0}\n  m_LocalScale: {x: 1, y: 1, z: 1}\n  m_Children: []\n  m_Father: {fileID: 0}\n--- !u!108 &102\nLight:\n  m_ObjectHideFlags: 0\n  m_GameObject: {fileID: 100}\n  m_Type: 3\n  m_Color: {r: 0.25, g: 0.75, b: 0.5, a: 1}\n  m_Intensity: 3.5\n--- !u!82 &103\nAudioSource:\n  m_ObjectHideFlags: 0\n  m_GameObject: {fileID: 100}\n  m_Enabled: 1\n  m_audioClip: {fileID: 8300000, guid: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee, type: 3}\n  m_Volume: 0.8\n";
     fs::write(&text_path, scene_yaml)?;
 
     let empty_guids = GuidIndex::default();
     let mut stream = unity_yaml::parse_file(&text_path)?;
     let initial_bundle = assemble_scene_bundle_with_guids(&stream, &empty_guids)?;
     assert_eq!(initial_bundle.render.lights.len(), 1);
-    assert!(!initial_bundle.render.lights[0].directional);
+    assert_eq!(
+        initial_bundle.render.lights[0].kind,
+        SceneLightKind::Unsupported
+    );
     assert!(
         initial_bundle.render.lights[0]
             .unsupported_diagnostic
             .as_deref()
-            .map(|d| d.contains("point light") && d.contains("not supported"))
+            .map(|d| d.contains("area light") && d.contains("not supported"))
             .unwrap_or(false),
-        "unsupported point light did not surface a reported diagnostic"
+        "unsupported area light did not surface a reported diagnostic"
     );
     assert_eq!(initial_bundle.audio_bindings.len(), 1);
     assert_eq!(
@@ -234,7 +237,7 @@ fn ser001_outcome5_unsupported_or_missing_values_surface_as_reported_states_and_
         .ok_or("missing Light document after save")?;
     assert_eq!(
         reloaded_light.get("m_Type").and_then(Node::as_i64),
-        Some(2),
+        Some(3),
         "unsupported light m_Type silently became a default"
     );
     assert_eq!(
@@ -260,7 +263,10 @@ fn ser001_outcome5_unsupported_or_missing_values_surface_as_reported_states_and_
     );
 
     let reloaded_bundle = assemble_scene_bundle_with_guids(&reloaded_stream, &empty_guids)?;
-    assert!(!reloaded_bundle.render.lights[0].directional);
+    assert_eq!(
+        reloaded_bundle.render.lights[0].kind,
+        SceneLightKind::Unsupported
+    );
     assert!(reloaded_bundle.render.lights[0]
         .unsupported_diagnostic
         .is_some());

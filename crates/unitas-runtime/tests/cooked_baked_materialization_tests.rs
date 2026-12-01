@@ -26,6 +26,7 @@ fn empty_scene(name: &str) -> CookedScene {
         cameras: Vec::new(),
         mesh_renderers: Vec::new(),
         lights: Vec::new(),
+        environment: None,
         sprites: Vec::new(),
         particles: Vec::new(),
         trails: Vec::new(),

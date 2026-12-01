@@ -20,7 +20,11 @@ use crate::model::{
     effective_alpha,
 };
 use crate::render_graph::{PostChain, RenderGraph, RenderPassKind};
-use crate::shadow::{ShadowSettings, light_view_projection, shadow_map_size};
+use crate::shadow::{ShadowSettings, shadow_map_size};
+use crate::skybox::{
+    AmbientSettings, EnvironmentSettings, FogSettings, SkyboxSettings, create_skybox_pipeline,
+    draw_skybox,
+};
 use crate::sprite::{Sprite, sprite_quad, texture_runs};
 use crate::ui_pass::{UiTextureSource, ui_draw_runs};
 
@@ -37,6 +41,8 @@ use retained::{RetainedSlots, SLOT_FLOATS, SlotRange, object_constants};
 
 #[path = "gpu_capture.rs"]
 mod gpu_capture;
+#[path = "gpu_lights.rs"]
+mod gpu_lights;
 #[path = "gpu_pipelines.rs"]
 mod gpu_pipelines;
 #[path = "gpu_shader.rs"]
@@ -52,6 +58,7 @@ mod retained;
 
 pub use crate::model::{GpuLight, GpuLightKind, MAX_GPU_LIGHTS};
 pub use gpu_capture::CaptureUiOverlay;
+use gpu_lights::{PackGlobalsUniformParams, background_color, pack_globals_uniform};
 pub use gpu_surface::{SurfaceFrame, present_mode_for_v_sync_count};
 use gpu_surface::{resolve_ui_clip_rect, ui_rect_bounds};
 
@@ -59,7 +66,7 @@ const VERTEX_FLOATS: usize = 15;
 const VERTEX_STRIDE: u64 = 60;
 const UNIFORM_SLOT: u64 = 256;
 const GLOBAL_SLOT: u64 = 1024;
-const GLOBAL_FLOATS: usize = 180;
+const GLOBAL_FLOATS: usize = 236;
 const INSTANCE_FLOATS: usize = 24;
 const _: () = assert!(SLOT_FLOATS * 4 == UNIFORM_SLOT as usize);
 const COPY_ROW_ALIGNMENT: u64 = 256;
@@ -367,6 +374,7 @@ struct ShadowState {
 struct SceneLightingState {
     lights: Vec<GpuLight>,
     ambient: [f32; 3],
+    environment: EnvironmentSettings,
 }
 
 /// The instance buffer and the opaque batches of the frame being drawn.
@@ -398,6 +406,7 @@ pub struct Renderer {
     mipmaps: MipmapResources,
     surface: Mutex<Option<SurfaceState>>,
     view_pipelines: Mutex<HashMap<wgpu::TextureFormat, Pipelines>>,
+    skybox_pipelines: Mutex<HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>>,
     view_depth: Mutex<Option<(u32, u32, wgpu::Texture)>>,
     text: Mutex<TextState>,
     capture_ui_state: Mutex<gpu_capture::CaptureUiState>,
@@ -513,6 +522,7 @@ struct OffscreenTarget {
     color_view: wgpu::TextureView,
     depth_view: wgpu::TextureView,
     scene_view: wgpu::TextureView,
+    scene_format: wgpu::TextureFormat,
     pipelines: Pipelines,
     background: [f32; 3],
     size: (u32, u32),
@@ -644,6 +654,7 @@ impl Renderer {
         SceneLightingState {
             lights: Vec::new(),
             ambient: [0.0, 0.0, 0.0],
+            environment: EnvironmentSettings::default(),
         }
     }
 
@@ -700,6 +711,7 @@ impl Renderer {
             mipmaps,
             surface: Mutex::new(None),
             view_pipelines: Mutex::new(HashMap::new()),
+            skybox_pipelines: Mutex::new(HashMap::new()),
             view_depth: Mutex::new(None),
             text: Mutex::new(text),
             capture_ui_state: Mutex::new(gpu_capture::CaptureUiState::default()),
@@ -774,6 +786,36 @@ impl Renderer {
         state.lights.clear();
         state.lights.extend_from_slice(lights);
         state.ambient = ambient;
+    }
+
+    /// Sets the procedural sky drawn behind the scene.
+    pub fn set_skybox_settings(&self, settings: SkyboxSettings) {
+        let mut state = lock(&self.lighting);
+        state.environment.skybox = settings;
+    }
+
+    /// Sets the fog applied to lit 3D surfaces.
+    pub fn set_fog_settings(&self, settings: FogSettings) {
+        let mut state = lock(&self.lighting);
+        state.environment.fog = settings;
+    }
+
+    /// Sets the tri-light ambient that replaces the flat ambient colour.
+    pub fn set_ambient_settings(&self, settings: AmbientSettings) {
+        let mut state = lock(&self.lighting);
+        state.environment.ambient = settings;
+    }
+
+    pub fn skybox_settings(&self) -> SkyboxSettings {
+        lock(&self.lighting).environment.skybox
+    }
+
+    pub fn fog_settings(&self) -> FogSettings {
+        lock(&self.lighting).environment.fog
+    }
+
+    pub fn ambient_settings(&self) -> AmbientSettings {
+        lock(&self.lighting).environment.ambient
     }
 
     pub fn set_lights_2d(&self, lights: &[Light2D]) {
@@ -1051,11 +1093,17 @@ impl Renderer {
         let color_view = color_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let depth_view = depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let (scene_view, pipelines) = self.post_scene_target((width, height), &color_view)?;
+        let scene_format = if self.post_settings().enabled {
+            post::POST_SCENE_FORMAT
+        } else {
+            OFFSCREEN_FORMAT
+        };
         Ok(OffscreenTarget {
             color_texture,
             color_view,
             depth_view,
             scene_view,
+            scene_format,
             pipelines,
             background,
             size: (width, height),
@@ -1092,8 +1140,33 @@ impl Renderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        self.draw_skybox_background(&mut pass, target.scene_format);
         let indices = opaque_order(items);
         self.draw_pass_indices(&mut pass, &target.pipelines, items, prepared, &indices);
+    }
+
+    /// Draws the procedural sky over the cleared target, before the geometry.
+    fn draw_skybox_background(&self, pass: &mut wgpu::RenderPass<'_>, format: wgpu::TextureFormat) {
+        if !lock(&self.lighting).environment.skybox.enabled {
+            return;
+        }
+        let pipeline = {
+            let mut pipelines = lock(&self.skybox_pipelines);
+            pipelines
+                .entry(format)
+                .or_insert_with(|| {
+                    create_skybox_pipeline(
+                        &self.device,
+                        &self.global_layout,
+                        &self.shader,
+                        format,
+                        DEPTH_FORMAT,
+                    )
+                })
+                .clone()
+        };
+        let state = lock(&self.uniforms);
+        draw_skybox(pass, &pipeline, &state.global_bind_group);
     }
 
     fn encode_offscreen_transparent_pass(
@@ -2012,19 +2085,24 @@ impl Renderer {
             let shadow = lock(&self.shadow);
             (shadow.settings, shadow.current_size)
         };
-        let (lights, ambient) = {
+        let (lights, ambient, environment) = {
             let lighting = lock(&self.lighting);
-            (lighting.lights.clone(), lighting.ambient)
+            (
+                lighting.lights.clone(),
+                lighting.ambient,
+                lighting.environment,
+            )
         };
-        pack_globals_uniform(
+        pack_globals_uniform(&PackGlobalsUniformParams {
             view_proj,
-            camera_world_position(view),
+            camera_pos: camera_world_position(view),
             light,
-            &lights,
+            lights: &lights,
             ambient,
             shadow_settings,
             shadow_size,
-        )
+            environment: &environment,
+        })
     }
 
     fn write_globals(
@@ -2738,82 +2816,6 @@ fn transparent_order(items: &[DrawItem<'_>], view: Mat4) -> Vec<usize> {
     translucent
 }
 
-fn pack_light_uniforms(globals: &mut [f32; GLOBAL_FLOATS], lights: &[GpuLight]) {
-    for (index, item) in lights.iter().take(MAX_GPU_LIGHTS).enumerate() {
-        let base = 52 + index * 16;
-        globals[base] = item.position.x;
-        globals[base + 1] = item.position.y;
-        globals[base + 2] = item.position.z;
-        globals[base + 3] = item.range.max(0.0);
-        let dir = item.direction.normalize();
-        globals[base + 4] = dir.x;
-        globals[base + 5] = dir.y;
-        globals[base + 6] = dir.z;
-        globals[base + 7] = match item.kind {
-            GpuLightKind::Directional => 0.0,
-            GpuLightKind::Point => 1.0,
-            GpuLightKind::Spot => 2.0,
-        };
-        globals[base + 8] = item.color[0];
-        globals[base + 9] = item.color[1];
-        globals[base + 10] = item.color[2];
-        globals[base + 11] = item.intensity.max(0.0);
-        let outer_half = (item.spot_angle_deg.clamp(1.0, 179.0) * 0.5).to_radians();
-        let inner_half = (item
-            .inner_spot_angle_deg
-            .clamp(0.0, item.spot_angle_deg.clamp(1.0, 179.0))
-            * 0.5)
-            .to_radians();
-        let cos_outer = outer_half.cos();
-        let cos_inner = inner_half.cos().max(cos_outer + 1e-4);
-        globals[base + 12] = cos_outer;
-        globals[base + 13] = cos_inner;
-    }
-}
-
-fn pack_globals_uniform(
-    view_proj: Mat4,
-    camera_pos: Vec3,
-    light: &DirectionalLight,
-    lights: &[GpuLight],
-    ambient: [f32; 3],
-    shadow_settings: ShadowSettings,
-    shadow_size: u32,
-) -> [f32; GLOBAL_FLOATS] {
-    let mut globals = [0.0f32; GLOBAL_FLOATS];
-    globals[0..16].copy_from_slice(view_proj.as_array());
-    let direction = light.direction.normalize();
-    let light_vp = light_view_projection(direction, camera_pos, shadow_settings.distance);
-    globals[16..32].copy_from_slice(light_vp.as_array());
-    globals[32] = direction.x;
-    globals[33] = direction.y;
-    globals[34] = direction.z;
-    globals[35] = light.intensity.clamp(0.0, 1.0);
-    globals[36] = light.color[0];
-    globals[37] = light.color[1];
-    globals[38] = light.color[2];
-    globals[39] = 1.0 - globals[35];
-    globals[40] = camera_pos.x;
-    globals[41] = camera_pos.y;
-    globals[42] = camera_pos.z;
-    let shadow_active = shadow_settings.enabled && shadow_size > 0 && globals[35] > 0.0;
-    globals[44] = if shadow_active { 1.0 } else { 0.0 };
-    globals[45] = if shadow_settings.soft { 1.0 } else { 0.0 };
-    globals[46] = if shadow_size > 0 {
-        1.0 / (shadow_size as f32)
-    } else {
-        0.0
-    };
-    globals[47] = 0.0015;
-    let count = lights.len().min(MAX_GPU_LIGHTS);
-    globals[48] = ambient[0].max(0.0);
-    globals[49] = ambient[1].max(0.0);
-    globals[50] = ambient[2].max(0.0);
-    globals[51] = count as f32;
-    pack_light_uniforms(&mut globals, lights);
-    globals
-}
-
 fn create_uniforms(
     device: &wgpu::Device,
     global_layout: &wgpu::BindGroupLayout,
@@ -2869,15 +2871,6 @@ fn create_uniforms(
         instance_bind_group,
         lights_2d_buffer,
         retained,
-    }
-}
-
-fn background_color(background: [f32; 3]) -> wgpu::Color {
-    wgpu::Color {
-        r: f64::from(background[0]),
-        g: f64::from(background[1]),
-        b: f64::from(background[2]),
-        a: 1.0,
     }
 }
 

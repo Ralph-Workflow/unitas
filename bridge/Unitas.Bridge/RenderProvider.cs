@@ -200,7 +200,7 @@ namespace Unitas.Bridge
             return RuntimeInterop.unitas_runtime_light_create(_runtimeHandle, entityId);
         }
 
-        public void UpdateLight(ulong lightHandle, Vector3 direction, Color color, float intensity)
+        public void UpdateLight(ulong lightHandle, LightType kind, Vector3 direction, Color color, float intensity, float range, float spotAngle, float innerSpotAngle)
         {
             if (_runtimeHandle == 0UL || lightHandle == 0UL)
             {
@@ -210,13 +210,17 @@ namespace Unitas.Bridge
             int result = RuntimeInterop.unitas_runtime_light_update(
                 _runtimeHandle,
                 lightHandle,
+                (uint)kind,
                 direction.x,
                 direction.y,
                 direction.z,
                 color.r,
                 color.g,
                 color.b,
-                intensity);
+                intensity,
+                range,
+                spotAngle,
+                innerSpotAngle);
             ThrowIfFailed(result, "Failed to update native light");
         }
 

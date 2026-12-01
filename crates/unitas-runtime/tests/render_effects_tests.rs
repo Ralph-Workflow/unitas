@@ -88,7 +88,9 @@ fn setup_light(handle: u64) -> Result<(), Box<dyn Error>> {
     if light == 0 {
         return Err(String::from("light creation failed").into());
     }
-    let code = unitas_runtime_render_light_update(handle, light, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0);
+    let code = unitas_runtime_render_light_update(
+        handle, light, 0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0, 10.0, 30.0, 21.80208,
+    );
     if code != 0 {
         return Err(format!("light update failed with code {code}").into());
     }

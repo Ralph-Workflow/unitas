@@ -353,7 +353,9 @@ fn render_frame_produces_bmp_for_scene_with_camera_and_renderer() -> Result<(), 
     let light = unitas_runtime_render_light_create(handle, light_entity);
     assert_ne!(light, 0);
     assert_eq!(
-        unitas_runtime_render_light_update(handle, light, 0.0, 0.3, -1.0, 1.0, 1.0, 1.0, 1.0),
+        unitas_runtime_render_light_update(
+            handle, light, 0, 0.0, 0.3, -1.0, 1.0, 1.0, 1.0, 1.0, 10.0, 30.0, 21.80208
+        ),
         0
     );
     let count = unitas_runtime_render_frame(handle, camera, FRAME_SIZE, FRAME_SIZE);
