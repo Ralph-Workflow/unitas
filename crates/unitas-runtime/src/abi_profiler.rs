@@ -587,6 +587,8 @@ mod tests {
         truncated: bool,
         retained_nodes: usize,
         dropped_ns: u64,
+        /// The offset the markers start at, after the root name.
+        markers_at: usize,
     }
 
     /// Reads the header of a capture the way the readers of the capture do.
@@ -597,25 +599,18 @@ mod tests {
         let retained_nodes = read_u32(bytes, &mut cursor).unwrap_or(0) as usize;
         let flags = read_u32(bytes, &mut cursor).unwrap_or(0);
         let dropped_ns = read_u64(bytes, &mut cursor).unwrap_or(0);
+        let _root_duration = read_u64(bytes, &mut cursor).unwrap_or(0);
+        let _root_name = read_string(bytes, &mut cursor).unwrap_or_default();
         CaptureHeader {
             truncated: flags & TRUNCATED_FLAG != 0,
             retained_nodes,
             dropped_ns,
+            markers_at: cursor,
         }
     }
 
     fn parse_frames(bytes: &[u8]) -> Vec<Vec<String>> {
-        // The capture header carries the magic, the version, the retained
-        // marker count, the retention flags, the dropped time, the root
-        // duration and the root name before the markers begin.
-        let mut cursor = 0usize;
-        let _magic = read_u32(bytes, &mut cursor).unwrap_or(0);
-        let _version = read_u32(bytes, &mut cursor).unwrap_or(0);
-        let _retained_nodes = read_u32(bytes, &mut cursor).unwrap_or(0);
-        let _flags = read_u32(bytes, &mut cursor).unwrap_or(0);
-        let _dropped_ns = read_u64(bytes, &mut cursor).unwrap_or(0);
-        let _root_duration_ns = read_u64(bytes, &mut cursor).unwrap_or(0);
-        let _root_name = read_string(bytes, &mut cursor);
+        let mut cursor = read_capture_header(bytes).markers_at;
         let mut frames: Vec<Vec<String>> = Vec::new();
         while cursor < bytes.len() {
             let Some(depth) = read_u32(bytes, &mut cursor) else {

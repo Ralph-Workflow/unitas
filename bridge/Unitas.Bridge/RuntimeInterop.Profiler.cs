@@ -110,57 +110,81 @@ namespace Unitas.Bridge
             using (MemoryStream stream = new MemoryStream(bytes))
             using (BinaryReader reader = new BinaryReader(stream))
             {
-                if (stream.Length < 36)
+                try
+                {
+                    return ReadProfilerCapture(reader);
+                }
+                catch (EndOfStreamException)
                 {
                     return ProfilerCapture.Empty;
                 }
-
-                if (reader.ReadUInt32() != ProfilerCaptureMagic)
-                {
-                    return ProfilerCapture.Empty;
-                }
-
-                if (reader.ReadUInt32() != ProfilerCaptureVersion)
-                {
-                    return ProfilerCapture.Empty;
-                }
-
-                _ = reader.ReadUInt32();
-                _ = reader.ReadUInt32();
-                _ = reader.ReadUInt64();
-                ulong rootDurationNs = reader.ReadUInt64();
-                uint rootNameLength = reader.ReadUInt32();
-                byte[] rootNameBytes = reader.ReadBytes((int)rootNameLength);
-                string rootName = Encoding.UTF8.GetString(rootNameBytes);
-                ProfilerMarkerNode root = new ProfilerMarkerNode(rootName, rootDurationNs, 0);
-                List<ProfilerMarkerNode> allNodes = new List<ProfilerMarkerNode> { root };
-                List<ProfilerMarkerNode> stack = new List<ProfilerMarkerNode> { root };
-
-                while (stream.Position < stream.Length)
-                {
-                    int depth = (int)reader.ReadUInt32();
-                    ulong durationNs = reader.ReadUInt64();
-                    uint nameLength = reader.ReadUInt32();
-                    byte[] nameBytes = reader.ReadBytes((int)nameLength);
-                    string name = Encoding.UTF8.GetString(nameBytes);
-                    ProfilerMarkerNode node = new ProfilerMarkerNode(name, durationNs, depth);
-                    allNodes.Add(node);
-
-                    while (stack.Count > depth && stack.Count > 1)
-                    {
-                        stack.RemoveAt(stack.Count - 1);
-                    }
-
-                    if (stack.Count > 0)
-                    {
-                        stack[stack.Count - 1].AddChild(node);
-                    }
-
-                    stack.Add(node);
-                }
-
-                return new ProfilerCapture(root, allNodes);
             }
+        }
+
+        private static ProfilerCapture ReadProfilerCapture(BinaryReader reader)
+        {
+            if (reader.ReadUInt32() != ProfilerCaptureMagic)
+            {
+                return ProfilerCapture.Empty;
+            }
+
+            if (reader.ReadUInt32() != ProfilerCaptureVersion)
+            {
+                return ProfilerCapture.Empty;
+            }
+
+            _ = reader.ReadUInt32();
+            _ = reader.ReadUInt32();
+            _ = reader.ReadUInt64();
+            ulong rootDurationNs = reader.ReadUInt64();
+            string? rootName = ReadProfilerName(reader);
+            if (rootName == null)
+            {
+                return ProfilerCapture.Empty;
+            }
+
+            ProfilerMarkerNode root = new ProfilerMarkerNode(rootName, rootDurationNs, 0);
+            List<ProfilerMarkerNode> allNodes = new List<ProfilerMarkerNode> { root };
+            List<ProfilerMarkerNode> ancestors = new List<ProfilerMarkerNode> { root };
+
+            while (reader.BaseStream.Position < reader.BaseStream.Length)
+            {
+                int depth = (int)reader.ReadUInt32();
+                ulong durationNs = reader.ReadUInt64();
+                string? name = ReadProfilerName(reader);
+                if (name == null)
+                {
+                    return ProfilerCapture.Empty;
+                }
+
+                ProfilerMarkerNode node = new ProfilerMarkerNode(name, durationNs, depth);
+                allNodes.Add(node);
+
+                while (ancestors.Count > depth)
+                {
+                    ancestors.RemoveAt(ancestors.Count - 1);
+                }
+
+                if (ancestors.Count > 0 && ancestors.Count == depth)
+                {
+                    ancestors[ancestors.Count - 1].AddChild(node);
+                }
+
+                ancestors.Add(node);
+            }
+
+            return new ProfilerCapture(root, allNodes);
+        }
+
+        private static string? ReadProfilerName(BinaryReader reader)
+        {
+            uint length = reader.ReadUInt32();
+            if (length > (uint)(reader.BaseStream.Length - reader.BaseStream.Position))
+            {
+                return null;
+            }
+
+            return Encoding.UTF8.GetString(reader.ReadBytes((int)length));
         }
     }
 }
