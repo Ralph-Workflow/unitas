@@ -20,7 +20,7 @@ pub const WEB_AUDIO_NO_RUNTIME: i32 = -8;
 /// The browser producer keeps one output buffer across frames and mixes every
 /// produced frame into it, so a steady frame budget performs no allocator
 /// event per produced frame.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, target_arch = "wasm32", target_os = "emscripten"))]
 pub(crate) fn mix_web_frame_into_reused_buffer(
     buffer: &mut Vec<f32>,
     sample_count: usize,
@@ -33,7 +33,7 @@ pub(crate) fn mix_web_frame_into_reused_buffer(
 pub const CANVAS_ID_CAPACITY: usize = 64;
 
 /// The frames the web mixer renders for one frame before the ring drops them.
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "emscripten"))]
 const MAX_AUDIO_FRAMES: usize = 4096;
 
 thread_local! {
@@ -45,9 +45,9 @@ thread_local! {
 struct WebState {
     canvas_id: Option<String>,
     presenter: Option<GpuFramePresenter<'static>>,
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "emscripten"))]
     audio: Option<unitas_audio::web_output::WebAudioOutput>,
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "emscripten"))]
     mixed_samples: Vec<f32>,
 }
 
@@ -56,9 +56,9 @@ thread_local! {
         RefCell::new(WebState {
             canvas_id: None,
             presenter: None,
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(any(target_arch = "wasm32", target_os = "emscripten"))]
             audio: None,
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(any(target_arch = "wasm32", target_os = "emscripten"))]
             mixed_samples: Vec::new(),
         })
     };
@@ -126,7 +126,7 @@ pub fn attach_audio() -> i32 {
     attach_audio_output()
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "emscripten"))]
 fn attach_audio_output() -> i32 {
     STATE.with(|cell| {
         let Ok(mut state) = cell.try_borrow_mut() else {
@@ -142,7 +142,7 @@ fn attach_audio_output() -> i32 {
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "emscripten")))]
 fn attach_audio_output() -> i32 {
     WEB_AUDIO_UNSUPPORTED
 }
@@ -160,7 +160,7 @@ pub fn start_audio_output(runtime: &mut Runtime) -> i32 {
     WEB_AUDIO_OK
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "emscripten"))]
 fn audio_sample_rate() -> Option<u32> {
     STATE.with(|cell| {
         cell.try_borrow()
@@ -169,7 +169,7 @@ fn audio_sample_rate() -> Option<u32> {
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "emscripten")))]
 fn audio_sample_rate() -> Option<u32> {
     None
 }
@@ -179,7 +179,7 @@ pub fn mix_and_push_audio(runtime: &mut Runtime, delta_seconds: f64) -> i32 {
     mix_and_push_audio_output(runtime, delta_seconds)
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "emscripten"))]
 fn mix_and_push_audio_output(runtime: &mut Runtime, delta_seconds: f64) -> i32 {
     let delta = if delta_seconds.is_finite() && delta_seconds > 0.0 {
         delta_seconds
@@ -210,7 +210,7 @@ fn mix_and_push_audio_output(runtime: &mut Runtime, delta_seconds: f64) -> i32 {
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "emscripten")))]
 fn mix_and_push_audio_output(_runtime: &mut Runtime, _delta_seconds: f64) -> i32 {
     WEB_AUDIO_UNSUPPORTED
 }
@@ -291,7 +291,7 @@ pub extern "C" fn unitas_web_present(handle: u64) -> i32 {
 }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "emscripten"))]
 ffi_export! {
 pub extern "C" fn unitas_web_attach_audio() -> i32 {
     attach_audio()
@@ -304,7 +304,7 @@ pub extern "C" fn unitas_web_attach_audio() -> i32 {
 /// `unitas_runtime_new` handle the managed host already owns. Returns one of
 /// the WEB_AUDIO_* codes; a suspended context or absent output mixes nothing
 /// and leaves the runtime's own UpdateAudio mix in charge of the clock.
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "emscripten"))]
 pub fn web_frame_audio(runtime_handle: u64, delta_seconds: f64) -> i32 {
     let delta = if delta_seconds.is_finite() && delta_seconds > 0.0 {
         delta_seconds
@@ -354,7 +354,7 @@ pub fn web_frame_audio(runtime_handle: u64, delta_seconds: f64) -> i32 {
     })
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "emscripten"))]
 ffi_export! {
 pub extern "C" fn unitas_web_frame_audio(runtime_handle: u64, delta_seconds: f64) -> i32 {
     web_frame_audio(runtime_handle, delta_seconds)

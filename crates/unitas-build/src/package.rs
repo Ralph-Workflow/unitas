@@ -23,6 +23,7 @@ use crate::report::{
 };
 use crate::targets::{BuildTarget, TargetOs};
 use crate::toolchain::{probe_target_availability, target_availability_report};
+use unitas_asset::cooked_scene::{CookedAudio, CookedAudioClip, CookedScene};
 
 pub const APP_BUNDLE_EXTENSION: &str = "app";
 pub const CONTENTS_DIR_NAME: &str = "Contents";
@@ -312,6 +313,7 @@ pub fn package_web_app(
     if cooked_dir.is_dir() {
         copy_directory(&cooked_dir, &data_dir.join(COOKED_DIR_NAME))?;
     }
+    ensure_streamed_audio_artifacts(manifest, staged_dir, &data_dir)?;
     let host_project_dir = managed_host_dir
         .parent()
         .and_then(Path::parent)
@@ -349,6 +351,63 @@ fn reset_package_dir(dir: &Path) -> Result<(), PackageError> {
             path: dir.to_path_buf(),
             message: format!("could not clear the previous package output: {error}"),
         })?;
+    }
+    Ok(())
+}
+
+/// The streamed audio artifacts the startup scene's cooked payload names.
+/// The web player fetches them over HTTP, so the package must carry every
+/// one of them under its `Cooked/` name.
+fn startup_streamed_audio_artifacts(
+    manifest: &BundleManifest,
+    staged_dir: &Path,
+) -> Result<Vec<String>, PackageError> {
+    let payload_path = staged_dir.join(&manifest.startup_scene_staged_path);
+    let bytes = fs::read(&payload_path).map_err(|error| PackageError::Io {
+        path: payload_path.clone(),
+        message: error.to_string(),
+    })?;
+    let scene = CookedScene::decode(&bytes).map_err(|error| PackageError::BuildFailed {
+        path: payload_path,
+        message: format!("the cooked startup payload could not be read: {error}"),
+    })?;
+    Ok(scene
+        .audio
+        .iter()
+        .filter_map(|record| match &record.clip {
+            CookedAudioClip::Streamed { artifact_path } => Some(artifact_path.clone()),
+            _ => None,
+        })
+        .collect())
+}
+
+/// The web player fetches the streamed audio artifacts of the startup scene
+/// over HTTP, so every artifact the payload names must ship in the package
+/// under its `Cooked/` name.
+fn ensure_streamed_audio_artifacts(
+    manifest: &BundleManifest,
+    staged_dir: &Path,
+    data_dir: &Path,
+) -> Result<(), PackageError> {
+    let prefix = format!("{COOKED_DIR_NAME}/");
+    for artifact in startup_streamed_audio_artifacts(manifest, staged_dir)? {
+        if !artifact.starts_with(&prefix) || artifact.contains("..") {
+            return Err(PackageError::BuildFailed {
+                path: data_dir.join(&artifact),
+                message: format!(
+                    "the streamed audio artifact '{artifact}' names a path outside the package"
+                ),
+            });
+        }
+        let packaged = data_dir.join(&artifact);
+        if !packaged.is_file() {
+            return Err(PackageError::BuildFailed {
+                path: packaged,
+                message: format!(
+                    "the streamed audio artifact '{artifact}' of the startup scene is missing from the package"
+                ),
+            });
+        }
     }
     Ok(())
 }
@@ -1685,6 +1744,81 @@ mod tests {
             .join("Cooked")
             .join(payload_name)
             .is_file());
+        let _ = fs::remove_dir_all(&output_dir);
+        Ok(())
+    }
+
+    #[test]
+    fn the_web_package_carries_the_startup_scene_streamed_audio_artifact()
+    -> Result<(), Box<dyn Error>> {
+        let output_dir = test_output_dir("web_app_streamed_audio")?;
+        let config = BuildConfiguration::new(
+            vec![fixture_scene()],
+            "Unitas",
+            "PackagedGame",
+            "com.unitas.packaged",
+            "1.0.0",
+            BuildTarget::WEB_WASM32,
+        );
+        let staged = stage_bundle_for_host(&config, &output_dir, Some(BuildTarget::WEB_WASM32))?;
+        let artifact_name = "streamed_clip_ab12cd34.uaud";
+        let payload_path = output_dir.join(&staged.manifest.startup_scene_staged_path);
+        let mut scene = CookedScene::decode(&fs::read(&payload_path)?)?;
+        let entity = scene
+            .nodes
+            .first()
+            .map(|node| node.id)
+            .ok_or("the fixture scene has no nodes")?;
+        scene.audio.push(CookedAudio {
+            entity,
+            enabled: true,
+            clip: CookedAudioClip::Streamed {
+                artifact_path: format!("{COOKED_DIR_NAME}/{artifact_name}"),
+            },
+            clip_guid: None,
+            clip_diagnostic: None,
+            volume: 1.0,
+            pitch: 1.0,
+            looping: true,
+            play_on_awake: true,
+            priority: 128,
+            spatial_blend: 0.0,
+            min_distance: 1.0,
+            max_distance: 500.0,
+            mute: false,
+            filters: Vec::new(),
+        });
+        fs::write(&payload_path, scene.encode()?)?;
+        let mut artifact = crate::cooked::COOKED_AUDIO_MAGIC.to_vec();
+        artifact.extend_from_slice(b"streamed fixture");
+        fs::write(output_dir.join(COOKED_DIR_NAME).join(artifact_name), artifact)?;
+
+        let licensing = licensing_record("com.unitas.packaged");
+        let host_dir = fake_managed_host_dir(&output_dir)?;
+        let packaged = package_web_app(
+            &staged.manifest,
+            &output_dir,
+            &output_dir.join("web-layout"),
+            &host_dir,
+            &licensing,
+            None,
+        )?;
+        let packaged_artifact = packaged.data_dir.join(COOKED_DIR_NAME).join(artifact_name);
+        assert!(
+            packaged_artifact.is_file(),
+            "the streamed audio artifact must ship in the package: {}",
+            packaged_artifact.display()
+        );
+        let scene_url = fs::read_to_string(packaged.app_dir.join(WEB_SCENE_URL_FILENAME))?;
+        let data_dir_url = scene_url
+            .split("/Cooked/")
+            .next()
+            .ok_or_else(|| format!("scene.url is not package-relative: {scene_url}"))?;
+        assert_eq!(
+            format!("{data_dir_url}/Cooked/{artifact_name}"),
+            format!("PackagedGame_Data/Cooked/{artifact_name}"),
+            "the streamed artifact's URL follows the Cooked/ layout of the scene URL"
+        );
         let _ = fs::remove_dir_all(&output_dir);
         Ok(())
     }

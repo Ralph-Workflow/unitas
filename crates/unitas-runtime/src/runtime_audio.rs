@@ -25,6 +25,7 @@ pub(crate) fn cooked_audio_roots(path: &Path) -> Vec<PathBuf> {
 /// The artifact path is bundle relative, so it is probed against every
 /// known root and against the working directory that the bytes route
 /// falls back to.
+#[cfg(not(target_arch = "wasm32"))]
 fn resolve_streamed_artifact(roots: &[PathBuf], artifact_path: &str) -> Option<PathBuf> {
     let relative = Path::new(artifact_path);
     let file_name = relative.file_name()?;
@@ -90,11 +91,28 @@ fn append_staged_bundle_candidates(
 }
 
 impl Runtime {
+    /// Registers a streamed cooked audio artifact of a cooked scene. The
+    /// wasm targets have no filesystem to open the artifact from, so the
+    /// record stays pending until the host binds the bytes it fetched.
+    pub(crate) fn register_cooked_streamed_audio(
+        &mut self,
+        entity: EntityId,
+        artifact_path: &str,
+        diagnostics: &mut Vec<(EntityId, String)>,
+    ) {
+        self.register_pending_audio_stream(entity, artifact_path);
+        #[cfg(target_arch = "wasm32")]
+        let _ = diagnostics;
+        #[cfg(not(target_arch = "wasm32"))]
+        self.bind_streamed_audio_artifact(entity, artifact_path, diagnostics);
+    }
+
     /// Binds a streamed cooked audio artifact to its source through the
     /// storage-backed music stream, so the track's samples never become
     /// resident. A missing or unreadable artifact is reported through the
     /// unsupported-clip diagnostic channel.
-    pub(crate) fn bind_streamed_audio_artifact(
+    #[cfg(not(target_arch = "wasm32"))]
+    fn bind_streamed_audio_artifact(
         &mut self,
         entity: EntityId,
         artifact_path: &str,
@@ -132,6 +150,7 @@ impl Runtime {
         match self.audio.load_music_storage(reader) {
             Ok(stream) => {
                 self.audio.set_source_music(entity, Some(stream));
+                self.remove_pending_audio_stream(entity);
             }
             Err(error) => {
                 self.report_unsupported_stream(
@@ -144,8 +163,22 @@ impl Runtime {
         }
     }
 
+    /// Registers a streamed cooked audio artifact the runtime still has to
+    /// bind. The host fetches the artifact's bytes and binds them itself.
+    pub(crate) fn register_pending_audio_stream(&mut self, entity: EntityId, artifact_path: &str) {
+        self.pending_audio_streams
+            .push((entity, artifact_path.to_string()));
+    }
+
+    /// Drops the pending record of an artifact the runtime bound.
+    pub(crate) fn remove_pending_audio_stream(&mut self, entity: EntityId) {
+        self.pending_audio_streams
+            .retain(|(pending, _)| *pending != entity);
+    }
+
     /// Reports a streamed audio artifact the runtime could not bind, the
     /// way an unsupported clip is reported today.
+    #[cfg(not(target_arch = "wasm32"))]
     fn report_unsupported_stream(
         &mut self,
         entity: EntityId,
@@ -220,5 +253,45 @@ impl Runtime {
             [0.0, 0.0, 1.0]
         };
         self.audio.set_listener(transform.translation, forward);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Runtime;
+
+    #[test]
+    fn a_pending_streamed_audio_record_registers_without_an_unsupported_clip_diagnostic() {
+        let Ok(mut runtime) = Runtime::new() else {
+            return;
+        };
+        let entity = EntityId::new(7);
+        let artifact = "Cooked/music_ab12cd34.uaud";
+        runtime.register_pending_audio_stream(entity, artifact);
+        assert_eq!(
+            runtime.pending_audio_streams,
+            vec![(entity, artifact.to_string())]
+        );
+        let failed = runtime
+            .audio()
+            .source(entity)
+            .map(|source| source.unsupported_clip)
+            .unwrap_or(false);
+        assert!(
+            !failed,
+            "a pending streamed artifact must not fail its audio source"
+        );
+    }
+
+    #[test]
+    fn binding_a_streamed_artifact_drops_its_pending_record() {
+        let Ok(mut runtime) = Runtime::new() else {
+            return;
+        };
+        let entity = EntityId::new(9);
+        runtime.register_pending_audio_stream(entity, "Cooked/music_ab12cd34.uaud");
+        runtime.remove_pending_audio_stream(entity);
+        assert!(runtime.pending_audio_streams.is_empty());
     }
 }

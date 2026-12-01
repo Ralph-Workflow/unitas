@@ -116,6 +116,114 @@ fn load_music_artifact(audio: &mut AudioWorld, path: &Path) -> Result<MusicStrea
 }
 
 ffi_export! {
+pub extern "C" fn unitas_runtime_audio_load_music_bytes(
+    handle: u64,
+    address: u64,
+    length: u64,
+) -> u64 {
+    let Ok(len) = usize::try_from(length) else {
+        return 0;
+    };
+    with_runtime_state(handle, |state| {
+        let Some(bytes) = read_bytes_argument(state, address, len) else {
+            return 0;
+        };
+        match state.runtime.audio_mut().load_music_bytes(&bytes) {
+            Ok(stream_id) => {
+                state.clear_error();
+                stream_id
+            }
+            Err(error) => {
+                state.set_error(&error.to_string());
+                0
+            }
+        }
+    })
+    .unwrap_or_default()
+}
+}
+
+/// Reads the bytes a caller wrote into the runtime's path buffer. The
+/// buffer's own address and capacity bound the read, the same way every
+/// other buffer consumer bounds its own.
+fn read_bytes_argument(
+    state: &mut RuntimeState,
+    address: u64,
+    length: usize,
+) -> Option<Vec<u8>> {
+    if address == 0 || address != state.path_buffer.as_ptr() as usize as u64 {
+        state.set_error("buffer address mismatch");
+        return None;
+    }
+    if length > state.path_buffer.len() {
+        state.set_error("buffer length exceeds capacity");
+        return None;
+    }
+    Some(state.path_buffer[..length].to_vec())
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_audio_pending_stream_count(handle: u64) -> u64 {
+    with_runtime_state(handle, |state| {
+        state.clear_error();
+        state.runtime.pending_audio_streams.len() as u64
+    })
+    .unwrap_or_default()
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_audio_pending_stream_entity(handle: u64, index: u64) -> u64 {
+    with_runtime_state(handle, |state| {
+        let Ok(position) = usize::try_from(index) else {
+            state.set_error("pending audio stream index is out of range");
+            return 0;
+        };
+        let Some((entity, _)) = state.runtime.pending_audio_streams.get(position) else {
+            state.set_error("pending audio stream not found");
+            return 0;
+        };
+        state.clear_error();
+        entity.as_u64()
+    })
+    .unwrap_or_default()
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_audio_pending_stream_name(
+    handle: u64,
+    index: u64,
+    out_buffer: u64,
+) -> i32 {
+    with_runtime_state(handle, |state| {
+        let Ok(position) = usize::try_from(index) else {
+            state.set_error("pending audio stream index is out of range");
+            return -2;
+        };
+        let Some((_, name)) = state.runtime.pending_audio_streams.get(position) else {
+            state.set_error("pending audio stream not found");
+            return -4;
+        };
+        let bytes = name.as_bytes();
+        if out_buffer == 0 || out_buffer != state.path_buffer.as_ptr() as usize as u64 {
+            state.set_error("buffer address mismatch");
+            return -2;
+        }
+        if state.path_buffer.len() < bytes.len() + 1 {
+            state.set_error("buffer length exceeds capacity");
+            return -2;
+        }
+        state.path_buffer[..bytes.len()].copy_from_slice(bytes);
+        state.path_buffer[bytes.len()] = 0;
+        state.clear_error();
+        0
+    })
+    .unwrap_or(-1)
+}
+}
+
+ffi_export! {
 pub extern "C" fn unitas_runtime_audio_set_music(handle: u64, entity: u64, stream: u64) -> i32 {
     if entity == 0 {
         return -2;
@@ -130,6 +238,7 @@ pub extern "C" fn unitas_runtime_audio_set_music(handle: u64, entity: u64, strea
             .runtime
             .audio_mut()
             .set_source_music(EntityId::new(entity), stream);
+        state.runtime.remove_pending_audio_stream(EntityId::new(entity));
         state.clear_error();
         0
     }) {
@@ -1513,7 +1622,7 @@ fn apply_scene_filters(state: &mut RuntimeState, entity: EntityId) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{unitas_runtime_destroy, unitas_runtime_new};
+    use crate::{unitas_runtime_destroy, unitas_runtime_new, unitas_runtime_path_buffer};
     use unitas_audio::AudioSourceState;
 
     #[test]
@@ -1800,6 +1909,73 @@ mod tests {
         );
         assert_eq!(unitas_runtime_destroy(handle), 0);
     }
+    #[test]
+    fn the_pending_stream_name_abi_returns_the_artifact_name() {
+        let handle = unitas_runtime_new();
+        assert_ne!(handle, 0);
+        assert_eq!(unitas_runtime_audio_pending_stream_count(handle), 0);
+        with_runtime_state(handle, |state| {
+            state.runtime.register_pending_audio_stream(
+                EntityId::new(5),
+                "Cooked/music_ab12cd34.uaud",
+            );
+        })
+        .map_err(runtime_error)?;
+        assert_eq!(unitas_runtime_audio_pending_stream_count(handle), 1);
+        assert_eq!(unitas_runtime_audio_pending_stream_entity(handle, 0), 5);
+        let address = unitas_runtime_path_buffer(handle, 64) as u64;
+        assert_ne!(address, 0);
+        assert_eq!(
+            unitas_runtime_audio_pending_stream_name(handle, 0, address),
+            0
+        );
+        let name = with_runtime_state(handle, |state| {
+            let end = state
+                .path_buffer
+                .iter()
+                .position(|byte| *byte == 0)
+                .unwrap_or(state.path_buffer.len());
+            String::from_utf8(state.path_buffer[..end].to_vec()).unwrap_or_default()
+        })
+        .map_err(runtime_error)?;
+        assert_eq!(name, "Cooked/music_ab12cd34.uaud");
+        assert_eq!(unitas_runtime_audio_pending_stream_entity(handle, 1), 0);
+        assert_eq!(unitas_runtime_destroy(handle), 0);
+    }
+
+    #[test]
+    fn the_bytes_abi_loads_a_cooked_audio_payload_as_a_music_stream() {
+        let handle = unitas_runtime_new();
+        assert_ne!(handle, 0);
+        let cooked = unitas_asset::audio_import::CookedAudio {
+            format_version: unitas_asset::audio_import::COOKED_AUDIO_FORMAT_VERSION,
+            channels: 1,
+            sample_rate: 44100,
+            samples: vec![0, 8000, -8000, 12000, -12000, 0],
+        };
+        let bytes = cooked.encode();
+        let address = unitas_runtime_path_buffer(handle, bytes.len() as u64) as u64;
+        assert_ne!(address, 0);
+        with_runtime_state(handle, |state| {
+            state.path_buffer[..bytes.len()].copy_from_slice(&bytes);
+        })
+        .map_err(runtime_error)?;
+        let stream = unitas_runtime_audio_load_music_bytes(handle, address, bytes.len() as u64);
+        assert_ne!(
+            stream, 0,
+            "the cooked payload must load as a music stream"
+        );
+        let entity = unitas_runtime_audio_create(handle, 0);
+        assert_eq!(unitas_runtime_audio_set_music(handle, entity, stream), 0);
+        assert_eq!(unitas_runtime_audio_mix(handle, 8, 0), 8);
+        assert_eq!(
+            unitas_runtime_audio_load_music_bytes(handle, address + 8, 4),
+            0,
+            "a buffer the runtime does not own must be refused"
+        );
+        assert_eq!(unitas_runtime_destroy(handle), 0);
+    }
+
     fn runtime_error(code: i32) -> Box<dyn std::error::Error> {
         Box::new(std::io::Error::other(format!("runtime state error {code}")))
     }

@@ -483,6 +483,7 @@ pub struct Runtime {
     pub(crate) terrain: TerrainWorld,
     pub(crate) audio: AudioWorld,
     pub(crate) cooked_audio_roots: Vec<PathBuf>,
+    pub(crate) pending_audio_streams: Vec<(EntityId, String)>,
     pub(crate) animation: AnimationWorld,
     pub(crate) input: InputState,
     pub(crate) render: RenderWorld,
@@ -552,6 +553,7 @@ impl Runtime {
             terrain: TerrainWorld::new(),
             audio: AudioWorld::new(),
             cooked_audio_roots: Vec::new(),
+            pending_audio_streams: Vec::new(),
             animation: AnimationWorld::new(),
             animator_child_bindings: BTreeMap::new(),
             skeleton_ik_chains: BTreeMap::new(),
@@ -909,7 +911,7 @@ impl Runtime {
         for source in audio {
             let entity = EntityId::new(entity_base + source.entity);
             if let Some(artifact) = crate::runtime_cooked::streamed_audio_artifact(source) {
-                self.bind_streamed_audio_artifact(entity, artifact, diagnostics);
+                self.register_cooked_streamed_audio(entity, artifact, diagnostics);
                 continue;
             }
             let CookedAudioClip::Baked {

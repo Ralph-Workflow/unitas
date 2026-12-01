@@ -23,9 +23,9 @@ wgpu = "30"
 cosmic-text = { version = "0.12", default-features = false, features = ["no_std", "swash"] }
 
 [target.'cfg(target_os = "emscripten")'.dependencies]
-# Browser rendering is a declared non-goal; the emscripten staticlib links wgpu's
-# noop backend so the wasm module carries no GL/EGL surface dependencies.
-wgpu = { version = "30", default-features = false, features = ["std", "noop", "wgsl"] }
+# The browser player presents through the WebGL2 context the page creates, so the
+# emscripten staticlib links wgpu's GLES backend; the noop backend renders nothing.
+wgpu = { version = "30", default-features = false, features = ["std", "gles", "wgsl"] }
 # The emscripten staticlib runs where rayon's global thread pool cannot spawn
 # OS threads, and cosmic-text's default `std` feature forces one even for an
 # empty font list; the no_std build keeps swash shaping and iterates fonts

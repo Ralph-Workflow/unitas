@@ -2215,3 +2215,176 @@ fn instance_arena_survives_a_frame_without_opaque_meshes() {
     arena.update(device, queue, &[]);
     arena.update(device, queue, &[record]);
 }
+
+fn sprite_image(rgb: [u8; 3]) -> Rgba8 {
+    let mut pixels = Vec::with_capacity(16);
+    for _ in 0..4 {
+        pixels.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+    }
+    Rgba8 {
+        width: 2,
+        height: 2,
+        pixels,
+    }
+}
+
+fn canvas_target(renderer: &Renderer, width: u32, height: u32) -> (wgpu::Texture, wgpu::TextureView) {
+    let texture = renderer.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("canvas-target"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
+}
+
+fn draw_canvas(
+    renderer: &Renderer,
+    view: &wgpu::TextureView,
+    size: (u32, u32),
+    canvas: &[CanvasUiItem],
+) -> Result<(), RenderError> {
+    let scene = RenderScene {
+        camera: &camera(),
+        view: view(),
+        light: &light(),
+        background: BACKGROUND,
+    };
+    renderer.render_frame_to_view(
+        view,
+        wgpu::TextureFormat::Rgba8Unorm,
+        &SurfaceFrame {
+            instances: &[],
+            scene,
+            size,
+            overlay: &[],
+            canvas,
+        },
+    )
+}
+
+fn sprite_rect(x: f32, sprite: &Rgba8) -> CanvasUiItem {
+    CanvasUiItem::Rect(CanvasRect {
+        rect: [x, 0.0, 12.0, 12.0],
+        color: [1.0, 1.0, 1.0, 1.0],
+        sprite: Some(sprite.clone()),
+        ..CanvasRect::default()
+    })
+}
+
+#[test]
+fn canvas_items_with_one_texture_group_into_one_run() {
+    let red = sprite_image([255, 0, 0]);
+    let blue = sprite_image([0, 0, 255]);
+    let items = vec![
+        sprite_rect(0.0, &red),
+        sprite_rect(16.0, &red),
+        sprite_rect(32.0, &red),
+    ];
+    let runs = ui_draw_runs(&items);
+    assert_eq!(
+        runs.len(),
+        1,
+        "the items of one texture must group into one run"
+    );
+    assert_eq!(runs[0].start, 0);
+    assert_eq!(runs[0].end, 3);
+    assert_eq!(runs[0].source, UiTextureSource::Sprite(&red));
+    let mixed = vec![
+        sprite_rect(0.0, &red),
+        sprite_rect(16.0, &red),
+        sprite_rect(32.0, &blue),
+        sprite_rect(48.0, &red),
+    ];
+    let runs = ui_draw_runs(&mixed);
+    assert_eq!(
+        runs.len(),
+        3,
+        "a texture change must break the run"
+    );
+    assert_eq!(runs[0].start, 0);
+    assert_eq!(runs[0].end, 2);
+    assert_eq!(runs[1].start, 2);
+    assert_eq!(runs[1].end, 3);
+    assert_eq!(runs[2].start, 3);
+    assert_eq!(runs[2].end, 4);
+}
+
+#[test]
+fn canvas_items_with_one_texture_draw_in_one_call() -> Result<(), Box<dyn std::error::Error>> {
+    let renderer = match renderer_or_skip() {
+        Some(renderer) => renderer,
+        None => return Ok(()),
+    };
+    let (target, view) = canvas_target(&renderer, WIDTH, HEIGHT);
+    let red = sprite_image([255, 0, 0]);
+    let items: Vec<CanvasUiItem> = (0..6).map(|index| sprite_rect(index as f32 * 16.0, &red)).collect();
+    let baseline = renderer.ui_draw_call_count();
+    for item in &items {
+        draw_canvas(&renderer, &view, (WIDTH, HEIGHT), std::slice::from_ref(item))?;
+    }
+    let unbatched = renderer.ui_draw_call_count() - baseline;
+    let baseline = renderer.ui_draw_call_count();
+    draw_canvas(&renderer, &view, (WIDTH, HEIGHT), &items)?;
+    let batched = renderer.ui_draw_call_count() - baseline;
+    eprintln!(
+        "canvas draw calls for {} items of one texture: {unbatched} one item per frame, {batched} batched",
+        items.len()
+    );
+    assert_eq!(
+        unbatched, 6,
+        "one item per frame must draw one call per item"
+    );
+    assert_eq!(
+        batched, 1,
+        "the items of one texture must draw as one call"
+    );
+    let data = read_texture_pixels(&renderer, &target, WIDTH, HEIGHT)?;
+    let bytes_per_row = align_up(u64::from(WIDTH) * 4, COPY_ROW_ALIGNMENT);
+    for index in 0..items.len() {
+        let x = index * 16 + 6;
+        let offset = 6 * bytes_per_row as usize + x as usize * 4;
+        assert_eq!(
+            &data[offset..offset + 4],
+            &[255, 0, 0, 255],
+            "the batched run must draw the item at {index}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn canvas_texture_change_breaks_the_draw_run() -> Result<(), Box<dyn std::error::Error>> {
+    let renderer = match renderer_or_skip() {
+        Some(renderer) => renderer,
+        None => return Ok(()),
+    };
+    let (_target, view) = canvas_target(&renderer, WIDTH, HEIGHT);
+    let red = sprite_image([255, 0, 0]);
+    let blue = sprite_image([0, 0, 255]);
+    let items = vec![
+        sprite_rect(0.0, &red),
+        sprite_rect(16.0, &red),
+        sprite_rect(32.0, &blue),
+        sprite_rect(48.0, &blue),
+        sprite_rect(64.0, &red),
+    ];
+    let baseline = renderer.ui_draw_call_count();
+    draw_canvas(&renderer, &view, (WIDTH, HEIGHT), &items)?;
+    let calls = renderer.ui_draw_call_count() - baseline;
+    eprintln!("canvas draw calls for a mixed texture sequence: {calls}");
+    assert_eq!(
+        calls, 3,
+        "the draw calls must follow the texture changes of the sequence"
+    );
+    Ok(())
+}

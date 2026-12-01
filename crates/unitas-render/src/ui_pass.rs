@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub use crate::glyphs::{HorizontalAlign, VerticalAlign};
+use crate::gpu::{CanvasRect, CanvasUiItem};
 use crate::image::Rgba8;
 
 static UI_SPRITE_REGISTRY: OnceLock<Mutex<HashMap<String, Arc<Rgba8>>>> = OnceLock::new();
@@ -60,4 +61,50 @@ pub fn focus_border_rects(rect: [f32; 4], thickness: f32) -> [[f32; 4]; 4] {
 pub struct SpriteRef {
     pub texture_guid: String,
     pub uv_rect: [f32; 4],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum UiTextureSource<'a> {
+    Solid,
+    Sprite(&'a Rgba8),
+    Atlas,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UiDrawRun<'a> {
+    pub start: usize,
+    pub end: usize,
+    pub source: UiTextureSource<'a>,
+    pub clip: Option<[f32; 4]>,
+}
+
+pub fn ui_draw_runs(items: &[CanvasUiItem]) -> Vec<UiDrawRun<'_>> {
+    let mut runs: Vec<UiDrawRun<'_>> = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let (source, clip) = match item {
+            CanvasUiItem::Rect(rect) => (rect_texture(rect), rect.clip_rect),
+            CanvasUiItem::Text(text) => (UiTextureSource::Atlas, text.clip_rect),
+        };
+        match runs.last_mut() {
+            Some(run) if run.source == source && run.clip == clip => run.end = index + 1,
+            _ => runs.push(UiDrawRun {
+                start: index,
+                end: index + 1,
+                source,
+                clip,
+            }),
+        }
+    }
+    runs
+}
+
+fn rect_texture(rect: &CanvasRect) -> UiTextureSource<'_> {
+    match rect
+        .sprite
+        .as_ref()
+        .filter(|image| image.width > 0 && image.height > 0)
+    {
+        Some(image) => UiTextureSource::Sprite(image),
+        None => UiTextureSource::Solid,
+    }
 }
