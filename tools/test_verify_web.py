@@ -826,8 +826,8 @@ def audio_verdict(ticks: list[tuple[int, float]] | None = None) -> dict[str, obj
                 "peak": peak,
                 "rms": peak / 2.0,
                 "state": "running",
-                "tone": peak,
-                "wrong_tone": peak / 1000.0,
+                "tone": peak * 0.5,
+                "wrong_tone": peak * 0.1,
             }
             for at, peak in measured
         ],
@@ -988,6 +988,90 @@ def test_a_measured_audio_output_passes_the_audio_contract() -> None:
     assert verify_web.audio_failure_reason(report) is None
     labels = [label for label, _reason in verify_web.lane_failures(report, packaged=True)]
     assert "web-audio" not in labels
+
+
+def test_a_wrong_tone_in_the_measured_output_fails_the_audio_contract() -> None:
+    report = healthy_lane_report(packaged=True)
+    audio = report["audio"]
+    assert isinstance(audio, dict)
+    ticks = audio.get("ticks")
+    assert isinstance(ticks, list)
+    for tick in ticks:
+        assert isinstance(tick, dict)
+        tick["tone"] = 0.01
+        tick["wrong_tone"] = 0.4
+    reason = verify_web.audio_failure_reason(report)
+    assert reason is not None
+    assert "wrong tone" in reason
+
+
+def test_too_few_energy_ticks_fail_the_audio_contract() -> None:
+    report = healthy_lane_report(packaged=True)
+    report["audio"] = audio_verdict([(index * 50, 0.4) for index in range(4)])
+    reason = verify_web.audio_failure_reason(report)
+    assert reason is not None
+    assert "energy tick(s)" in reason
+
+
+def test_a_silent_start_fails_the_audio_contract() -> None:
+    report = healthy_lane_report(packaged=True)
+    ticks = [(index * 50, 0.4) for index in range(12)]
+    ticks[0] = (0, 0.0)
+    report["audio"] = audio_verdict(ticks)
+    reason = verify_web.audio_failure_reason(report)
+    assert reason is not None
+    assert "began with silence" in reason
+
+
+def test_a_silent_end_fails_the_audio_contract() -> None:
+    report = healthy_lane_report(packaged=True)
+    ticks = [(index * 50, 0.4) for index in range(12)]
+    ticks[-1] = ((len(ticks) - 1) * 50, 0.0)
+    report["audio"] = audio_verdict(ticks)
+    reason = verify_web.audio_failure_reason(report)
+    assert reason is not None
+    assert "ended with silence" in reason
+
+
+def test_a_window_without_tone_identity_samples_fails_the_audio_contract() -> None:
+    report = healthy_lane_report(packaged=True)
+    audio = report["audio"]
+    assert isinstance(audio, dict)
+    ticks = audio.get("ticks")
+    assert isinstance(ticks, list)
+    for tick in ticks:
+        assert isinstance(tick, dict)
+        tick.pop("tone")
+        tick.pop("wrong_tone")
+    reason = verify_web.audio_failure_reason(report)
+    assert reason is not None
+    assert "tone-identity" in reason
+
+
+def test_a_tone_below_the_floor_fails_the_audio_contract() -> None:
+    report = healthy_lane_report(packaged=True)
+    audio = report["audio"]
+    assert isinstance(audio, dict)
+    ticks = audio.get("ticks")
+    assert isinstance(ticks, list)
+    for tick in ticks:
+        assert isinstance(tick, dict)
+        tick["tone"] = 0.0
+        tick["wrong_tone"] = 0.0
+    reason = verify_web.audio_failure_reason(report)
+    assert reason is not None
+    assert "tone floor" in reason
+
+
+def test_a_window_that_is_mostly_silent_fails_the_audio_contract() -> None:
+    report = healthy_lane_report(packaged=True)
+    ticks = [(index * 50, 0.4) for index in range(12)]
+    for index in (2, 3, 8, 9):
+        ticks[index] = (index * 50, 0.0)
+    report["audio"] = audio_verdict(ticks)
+    reason = verify_web.audio_failure_reason(report)
+    assert reason is not None
+    assert "carried audible energy" in reason
 
 
 def test_a_silent_engine_fails_the_audio_contract() -> None:

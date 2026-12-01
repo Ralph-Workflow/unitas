@@ -1025,7 +1025,7 @@ def audio_tone_samples(report: dict[str, object]) -> list[tuple[float, float, fl
     return measured
 
 
-def audio_failure_reason(report: dict[str, object]) -> str | None:
+def _audio_oracle_reason(report: dict[str, object]) -> str | None:
     audio = report.get("audio")
     errors = audio.get("errors") if isinstance(audio, dict) else None
     detail = "; ".join(str(entry) for entry in errors) if isinstance(errors, list) else ""
@@ -1034,17 +1034,18 @@ def audio_failure_reason(report: dict[str, object]) -> str | None:
             "the page published no audio oracle; the browser never installed the "
             f"measurement hook{f': {detail}' if detail else ''}"
         )
-    contexts = audio.get("contexts")
-    if isinstance(contexts, int) and contexts < 1:
-        return (
-            "the page created no AudioContext; the browser never started an audio "
-            "context for the player"
-        )
-    return audio_energy_failure_reason(report) or audio_tone_failure_reason(report)
+    return None
 
 
-def audio_energy_failure_reason(report: dict[str, object]) -> str | None:
-    measured = audio_ticks(report)
+def _audio_context_reason(report: dict[str, object]) -> str | None:
+    audio = report.get("audio")
+    contexts = audio.get("contexts") if isinstance(audio, dict) else None
+    if isinstance(contexts, int) and contexts <= 0:
+        return "the page created no AudioContext; the engine never opened the browser audio graph"
+    return None
+
+
+def _audio_measurement_reason(measured: list[tuple[float, float]]) -> str | None:
     if len(measured) < AUDIO_MIN_TICKS:
         return (
             f"the audio oracle recorded {len(measured)} energy tick(s) inside the "
@@ -1057,6 +1058,10 @@ def audio_energy_failure_reason(report: dict[str, object]) -> str | None:
             f"the measured audio peak is {peak:.6f} at or below the energy floor "
             f"{AUDIO_ENERGY_FLOOR:.6f}; the engine produced no audible output"
         )
+    return None
+
+
+def _audio_edge_reason(measured: list[tuple[float, float]]) -> str | None:
     leading = measured[:AUDIO_EDGE_SILENCE_TICKS]
     if any(value <= AUDIO_ENERGY_FLOOR for _at, value in leading):
         return (
@@ -1069,10 +1074,12 @@ def audio_energy_failure_reason(report: dict[str, object]) -> str | None:
             "the engine's output ended with silence inside the observation window; "
             "the cooked clip must stay audible through the end of the measured window"
         )
-    return audio_continuity_failure_reason(measured)
+    return None
 
 
-def audio_continuity_failure_reason(measured: list[tuple[float, float]]) -> str | None:
+def _audio_continuity_reason(measured: list[tuple[float, float]]) -> str | None:
+    if not measured:
+        return None
     sounding = [at for at, value in measured if value > AUDIO_ENERGY_FLOOR]
     gaps = [later - earlier for earlier, later in itertools.pairwise(sounding)]
     longest = max(gaps, default=0.0)
@@ -1091,7 +1098,7 @@ def audio_continuity_failure_reason(measured: list[tuple[float, float]]) -> str 
     return None
 
 
-def audio_tone_failure_reason(report: dict[str, object]) -> str | None:
+def _audio_tone_reason(report: dict[str, object]) -> str | None:
     tones = audio_tone_samples(report)
     if not tones:
         return (
@@ -1112,6 +1119,22 @@ def audio_tone_failure_reason(report: dict[str, object]) -> str | None:
             f"energy {tone_peak:.6f} does not dominate {AUDIO_WRONG_TONE_FREQUENCY_HZ:.0f} Hz "
             f"energy {wrong_peak:.6f} by the required ratio {AUDIO_TONE_RATIO_MIN:.2f}"
         )
+    return None
+
+
+def audio_failure_reason(report: dict[str, object]) -> str | None:
+    measured = audio_ticks(report)
+    reasons = (
+        _audio_oracle_reason(report),
+        _audio_context_reason(report),
+        _audio_measurement_reason(measured),
+        _audio_edge_reason(measured),
+        _audio_continuity_reason(measured),
+        _audio_tone_reason(report),
+    )
+    for reason in reasons:
+        if reason is not None:
+            return reason
     return None
 
 
