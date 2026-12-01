@@ -574,14 +574,15 @@ fn collect_relative_files(
 #[test]
 fn ser005_outcome17_project_open_and_build_to_named_output_folder_writes_only_sln_csproj_and_named_build_output(
 ) -> Result<(), Box<dyn std::error::Error>> {
+    use unitas_asset::project::{MigrationStatus, Project};
+    use unitas_asset::trust::{TrustOrigin, TrustStore};
+
     if in_default_gate() {
         eprintln!(
             "skipping: stage/cook proof under the default gate; run standalone for the full proof"
         );
         return Ok(());
     }
-    use unitas_asset::project::{MigrationStatus, Project};
-    use unitas_asset::trust::{TrustOrigin, TrustStore};
 
     let workspace = temp_dir("ser005_outcome17_build_footprint")?;
     let project_root = workspace.join("project_2022");

@@ -823,9 +823,6 @@ mod rich_text_capture_surface_parity {
             surface_green, capture_green,
             "capture and surface must agree on the colored span extents"
         );
-        eprintln!(
-            "capture parity both-sides ink bounds: surface_all={surface_all:?} capture_all={capture_all:?} surface_green={surface_green:?} capture_green={capture_green:?}"
-        );
         Ok(())
     }
 }
