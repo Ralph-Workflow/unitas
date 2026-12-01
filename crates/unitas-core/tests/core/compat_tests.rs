@@ -1751,7 +1751,9 @@ fn cmp_002_ui_001_records_the_runtime_rect_transform_slice() {
         capability.is_some(),
         "CMP-002: UI-001 must own a capability entry"
     );
-    let parts = capability.map(|capability| capability.parts).unwrap_or_default();
+    let parts = capability
+        .map(|capability| capability.parts)
+        .unwrap_or_default();
 
     let implemented = parts.iter().find(|part| {
         part.behavior.contains(

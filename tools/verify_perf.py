@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tools.verify_timed import HostContention, adjusted_seconds
+from tools.verify_timed import HostContention
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RUNTIME_LIBRARY = REPO_ROOT / "target" / "debug" / "libunitas_runtime.dylib"
@@ -38,6 +38,7 @@ CHECK_FIELDS: tuple[str, ...] = (
 NON_DEVICE_PLAYER_MARKER = b"the windowed player requires the device feature"
 POLICY_CITATION = "docs/ralph-workflow-policy/verification-policy.md § Gate lanes"
 STEP_BUDGET_SECONDS = 300.0
+MAX_CONTENTION_DISCOUNT = 0.75
 LANE_BUDGET_SECONDS = 600.0
 CONTENTION_SAMPLE_INTERVAL_SECONDS = 0.25
 IMPORT_MEASUREMENT = "import_throughput"
@@ -343,7 +344,8 @@ def help_text() -> str:
             "scale floor, editor property edit and undo, and editor MCP round trip) and fails",
             "hard when any value breaches its ceiling. A time-valued measurement is judged on",
             "contention-adjusted time, so a host kept busy by processes outside the lane cannot",
-            "fail a measurement, and one re-measure settles a breach.",
+            "fail a measurement, and one re-measure settles a breach. The contention discount",
+            "is capped at 0.75, so no measurement is judged below a quarter of its measured time.",
             "lane metadata:",
             *metadata_lines,
         ]
@@ -554,7 +556,7 @@ def measurement_values(measurement: tuple[float, ...]) -> tuple[float, float, fl
 def judged_value(measured: float, share: float, unit: str) -> float:
     if unit == "bytes":
         return measured
-    return adjusted_seconds(measured, share)
+    return measured * (1.0 - min(MAX_CONTENTION_DISCOUNT, max(0.0, share)))
 
 
 def measurement_detail(

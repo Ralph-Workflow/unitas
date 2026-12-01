@@ -26,6 +26,11 @@ ALLOCATION_VALUE = 1024.0
 ALLOCATION_CEILING = 512.0
 ALLOCATION_SHARE = 0.9
 NO_MEASUREMENT_REASON = "the test printed no parseable measurement line"
+DISCOUNT_MEASURED = 400.0
+DISCOUNT_SHARE = 0.75
+DISCOUNT_QUARTER = 100.0
+DISCOUNT_HALF = 200.0
+DISCOUNT_FULL = 400.0
 RE_MEASURE_CALLS = 2
 SINGLE_CALL = 1
 CEILING_EXIT_CODE = 101.0
@@ -58,6 +63,14 @@ def test_a_breach_on_an_uncontended_host_fails_the_measurement() -> None:
     assert check["value"] == QUIET_VALUE
     assert check["threshold"] == CONTENDED_CEILING
     assert "breaches" in str(check["detail"])
+
+
+def test_the_contention_discount_cannot_discount_a_measurement_below_a_quarter() -> None:
+    assert verify_perf.MAX_CONTENTION_DISCOUNT == DISCOUNT_SHARE
+    assert verify_perf.judged_value(DISCOUNT_MEASURED, 1.0, "ms") == DISCOUNT_QUARTER
+    assert verify_perf.judged_value(DISCOUNT_MEASURED, DISCOUNT_SHARE, "ms") == DISCOUNT_QUARTER
+    assert verify_perf.judged_value(DISCOUNT_MEASURED, 0.5, "ms") == DISCOUNT_HALF
+    assert verify_perf.judged_value(DISCOUNT_MEASURED, 0.0, "ms") == DISCOUNT_FULL
 
 
 def test_a_breach_explained_by_host_contention_passes_and_records_the_share() -> None:

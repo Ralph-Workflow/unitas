@@ -376,7 +376,10 @@ fn the_control_session_runs_a_scenario_document_inside_the_player_host() -> Test
         stdin.flush()?;
     }
 
-    let stdout = child.stdout.take().ok_or("the player stdout was not piped")?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or("the player stdout was not piped")?;
     let line = wait_for_control_reply(stdout)?;
     let payload: Value = serde_json::from_str(line.trim())?;
     assert_eq!(
@@ -394,7 +397,7 @@ fn the_control_session_runs_a_scenario_document_inside_the_player_host() -> Test
         Value::Bool(true),
         "the scenario report does not report a set-up scene: {payload}"
     );
-    let _ = terminate_child(&mut child);
+    terminate_child(&mut child);
     let _ = child.wait();
     fs::remove_dir_all(&root)?;
     Ok(())

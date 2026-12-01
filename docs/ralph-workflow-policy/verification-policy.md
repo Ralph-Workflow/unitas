@@ -360,7 +360,10 @@ The named non-default profiles, each with the five required fields:
   PlayerLoop per-frame allocation measurement; a time-valued measurement is
   judged on contention-adjusted time, so a host kept busy by processes outside
   the lane cannot fail it, and the host contention share each value was judged
-  against is recorded beside the value; fails hard when run; last run
+  against is recorded beside the value; the contention discount is capped at
+  0.75, so a measurement is judged at no less than a quarter of its measured
+  time and a busy host can dampen noise but never mask a regression; fails
+  hard when run; last run
   2026-11-26, recorded in the gate-lane review entry below; staleness horizon
   one milestone. The lane reports nineteen measurements: import throughput,
   scene load, physics step, 2D physics step (`physics2d_step`), particle eval, animation eval, the

@@ -313,7 +313,6 @@ pub fn package_web_app(
     if cooked_dir.is_dir() {
         copy_directory(&cooked_dir, &data_dir.join(COOKED_DIR_NAME))?;
     }
-    ensure_streamed_audio_artifacts(manifest, staged_dir, &data_dir)?;
     let host_project_dir = managed_host_dir
         .parent()
         .and_then(Path::parent)
@@ -333,6 +332,9 @@ pub fn package_web_app(
     let executable_path = package_dir.join(WEB_MANAGED_MODULE_RELATIVE_PATH);
     validate_wasm_binary(&executable_path)?;
     let scene_url = web_scene_url(manifest, staged_dir)?;
+    // The startup payload is resolved first: a bundle whose cooked payload is
+    // missing must fail with the descriptive diagnostic, not the artifact read.
+    ensure_streamed_audio_artifacts(manifest, staged_dir, &data_dir)?;
     write_file(
         &package_dir.join(WEB_SCENE_URL_FILENAME),
         scene_url.as_bytes(),

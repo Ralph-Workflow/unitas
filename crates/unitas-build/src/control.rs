@@ -269,9 +269,7 @@ impl ControlSession {
         })?;
         let _ = std::fs::remove_file(&report_path);
         let report: Value = serde_json::from_str(&report_text).map_err(|error| {
-            ProtocolError::ScenarioFailed(format!(
-                "the scenario report is not valid JSON: {error}"
-            ))
+            ProtocolError::ScenarioFailed(format!("the scenario report is not valid JSON: {error}"))
         })?;
         // The scenario ran in the player host's world: the session restarts so
         // the live player answers the next request with a fresh world.

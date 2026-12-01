@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import pytest
-
 from tools.emit_bindings import (
     DESCRIPTION_PATH,
     TARGET_PATH,
@@ -89,5 +87,10 @@ def test_checked_in_file_has_no_hand_written_duplicate_imports() -> None:
 
 
 def test_unknown_rust_type_is_rejected() -> None:
-    with pytest.raises(ValueError, match="unsupported Rust type"):
+    message: str | None = None
+    try:
         cs_type("u128")
+    except ValueError as err:
+        message = str(err)
+    assert message is not None
+    assert "unsupported Rust type" in message
