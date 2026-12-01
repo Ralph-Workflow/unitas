@@ -869,8 +869,8 @@ impl World {
             // integrates it. Hold auto-sleep until the body has already been
             // resting and this step would satisfy the manager timer — never
             // release on sleep_timer == 0 alone (a long dt must not look "ready").
-            let manager_ready_to_sleep = body.sleep_timer > 0.0
-                && body.sleep_timer + delta_seconds >= self.time_to_sleep;
+            let manager_ready_to_sleep =
+                body.sleep_timer > 0.0 && body.sleep_timer + delta_seconds >= self.time_to_sleep;
             self.backend
                 .set_sleep_hold(body.handles, !manager_ready_to_sleep);
             if body.sleeping {

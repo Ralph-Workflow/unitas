@@ -9,6 +9,8 @@ const POLL_INTERVAL_MS = 25;
 const CHROME_START_TIMEOUT_MS = 20000;
 const CHROME_STOP_TIMEOUT_MS = 2000;
 const INPUT_SETTLE_MS = 2000;
+const POINTER_SETTLE_MS = 2000;
+const POINTER_TOLERANCE_PIXELS = 4;
 const PROFILER_SAMPLE_GAP_MS = 250;
 const SPACE_KEY_CODE = 32;
 const CANVAS_ID = "unitas-canvas";
@@ -23,6 +25,8 @@ const EMPTY_STATE = {
   now: 0,
   keyState: null,
   nativeProfilerMs: null,
+  presentStatus: null,
+  lastPointer: null,
 };
 const CHROME_CANDIDATES = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"];
 const STATE_EXPRESSION = [
@@ -33,6 +37,10 @@ const STATE_EXPRESSION = [
   "    return JSON.stringify({ present: false, now });",
   "  }",
   "  const number = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);",
+  "  const pointer = state.lastPointer;",
+  "  const pointerPoint = pointer && typeof pointer === 'object' && number(pointer.x) !== null && number(pointer.y) !== null",
+  "    ? { x: number(pointer.x), y: number(pointer.y) }",
+  "    : null;",
   "  return JSON.stringify({",
   "    present: true,",
   "    booted: state.booted === true,",
@@ -41,6 +49,8 @@ const STATE_EXPRESSION = [
   "    now,",
   "    keyState: number(state.keyState),",
   "    nativeProfilerMs: number(state.nativeProfilerMs),",
+  "    presentStatus: number(state.presentStatus),",
+  "    lastPointer: pointerPoint,",
   "  });",
   "})()",
 ].join("\n");
@@ -303,6 +313,13 @@ async function readPageState(client, sessionId) {
       keyState: typeof parsed.keyState === "number" ? parsed.keyState : null,
       nativeProfilerMs:
         typeof parsed.nativeProfilerMs === "number" ? parsed.nativeProfilerMs : null,
+      presentStatus: typeof parsed.presentStatus === "number" ? parsed.presentStatus : null,
+      lastPointer:
+        parsed.lastPointer &&
+        typeof parsed.lastPointer.x === "number" &&
+        typeof parsed.lastPointer.y === "number"
+          ? { x: parsed.lastPointer.x, y: parsed.lastPointer.y }
+          : null,
     };
   } catch {
     return { ...EMPTY_STATE };
@@ -388,17 +405,168 @@ async function sampleProfiler(client, sessionId, observations) {
   observations.profilerSecond = (await readPageState(client, sessionId)).nativeProfilerMs;
 }
 
-async function readCanvasRect(client, sessionId) {
+function pointerTarget(geometry) {
+  const left = Math.max(geometry.viewport.x, 0);
+  const right = Math.min(
+    geometry.viewport.x + geometry.viewport.width,
+    geometry.viewportWidth,
+  );
+  const top = Math.max(geometry.viewport.y, 0);
+  const bottom = Math.min(
+    geometry.viewport.y + geometry.viewport.height,
+    geometry.viewportHeight,
+  );
+  if (right <= left || bottom <= top) {
+    return null;
+  }
+  return { x: (left + right) / 2, y: (top + bottom) / 2 };
+}
+
+function pointerCandidates(geometry, target) {
+  const localX = target.x - geometry.viewport.x;
+  const localY = target.y - geometry.viewport.y;
+  const scaleX =
+    geometry.viewport.width > 0 ? geometry.backingWidth / geometry.viewport.width : 1;
+  const scaleY =
+    geometry.viewport.height > 0 ? geometry.backingHeight / geometry.viewport.height : 1;
+  return [
+    { x: target.x, y: target.y },
+    { x: localX, y: localY },
+    { x: target.x + geometry.scrollX, y: target.y + geometry.scrollY },
+    { x: localX * scaleX, y: localY * scaleY },
+  ];
+}
+
+function pointerMatches(pointer, candidates) {
+  if (!pointer) {
+    return false;
+  }
+  return candidates.some(
+    (candidate) =>
+      Math.abs(pointer.x - candidate.x) <= POINTER_TOLERANCE_PIXELS &&
+      Math.abs(pointer.y - candidate.y) <= POINTER_TOLERANCE_PIXELS,
+  );
+}
+
+function pointerSettled(before, after, candidates) {
+  if (!pointerMatches(after, candidates)) {
+    return false;
+  }
+  if (before === null) {
+    return true;
+  }
+  return (
+    before.x !== after.x || before.y !== after.y || pointerMatches(before, candidates)
+  );
+}
+
+async function pollPointer(client, sessionId, candidates, observations) {
+  const deadline = Date.now() + POINTER_SETTLE_MS;
+  let last = null;
+  while (Date.now() < deadline) {
+    const state = await readPageState(client, sessionId);
+    observations.presentStatus = state.presentStatus;
+    if (state.lastPointer !== null) {
+      last = state.lastPointer;
+      observations.pointer.x = state.lastPointer.x;
+      observations.pointer.y = state.lastPointer.y;
+    }
+    if (pointerMatches(state.lastPointer, candidates)) {
+      return { matched: true, pointer: state.lastPointer };
+    }
+    await sleep(POLL_INTERVAL_MS);
+  }
+  return { matched: false, pointer: last };
+}
+
+async function dispatchTrustedPointer(client, sessionId, target) {
+  return client.send(
+    "Input.dispatchMouseEvent",
+    {
+      type: "mouseMoved",
+      x: target.x,
+      y: target.y,
+      button: "none",
+      buttons: 0,
+      pointerType: "mouse",
+    },
+    sessionId,
+  );
+}
+
+function dispatchSyntheticPointer(client, sessionId, target) {
+  const expression = [
+    "(() => {",
+    `  const canvas = document.getElementById(${JSON.stringify(CANVAS_ID)});`,
+    "  if (!canvas) { return false; }",
+    "  canvas.dispatchEvent(new PointerEvent('pointermove', {",
+    `    clientX: ${target.x}, clientY: ${target.y},`,
+    "    bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse',",
+    "  }));",
+    "  return true;",
+    "})()",
+  ].join("\n");
+  return client.send("Runtime.evaluate", { expression, returnByValue: true }, sessionId);
+}
+
+async function drivePointer(client, sessionId, observations) {
+  const geometry = await readCanvasGeometry(client, sessionId);
+  if (geometry === null) {
+    observations.pointer.note = `the page carries no #${CANVAS_ID} element to move the pointer over`;
+    return;
+  }
+  const target = pointerTarget(geometry);
+  if (target === null) {
+    observations.pointer.note =
+      "the canvas has no visible region inside the browser viewport";
+    return;
+  }
+  const candidates = pointerCandidates(geometry, target);
+  try {
+    const before = (await readPageState(client, sessionId)).lastPointer;
+    await dispatchTrustedPointer(client, sessionId, target);
+    const observed = await pollPointer(client, sessionId, candidates, observations);
+    if (observed.matched && pointerSettled(before, observed.pointer, candidates)) {
+      observations.pointer.mode = INPUT_MODE_TRUSTED;
+      observations.pointer.observed = true;
+      return;
+    }
+    observations.pointer.note =
+      "the trusted Input.dispatchMouseEvent did not move the published pointer";
+  } catch (error) {
+    observations.pointer.note = `the trusted pointer dispatch failed: ${error.message}`;
+  }
+  try {
+    const before = (await readPageState(client, sessionId)).lastPointer;
+    await dispatchSyntheticPointer(client, sessionId, target);
+    const observed = await pollPointer(client, sessionId, candidates, observations);
+    if (observed.matched && pointerSettled(before, observed.pointer, candidates)) {
+      observations.pointer.mode = INPUT_MODE_UNTRUSTED;
+      observations.pointer.observed = true;
+      return;
+    }
+    observations.pointer.note += " the untrusted fallback did not move the published pointer";
+  } catch (error) {
+    observations.pointer.note += ` the untrusted fallback failed: ${error.message}`;
+  }
+}
+
+async function readCanvasGeometry(client, sessionId) {
   const expression = [
     "(() => {",
     `  const canvas = document.getElementById(${JSON.stringify(CANVAS_ID)});`,
     "  if (!canvas) { return null; }",
+    "  canvas.scrollIntoView({ block: 'center', inline: 'center' });",
     "  const rect = canvas.getBoundingClientRect();",
     "  return JSON.stringify({",
-    "    x: rect.x + window.scrollX,",
-    "    y: rect.y + window.scrollY,",
-    "    width: rect.width,",
-    "    height: rect.height,",
+    "    rect: { x: rect.x + window.scrollX, y: rect.y + window.scrollY, width: rect.width, height: rect.height },",
+    "    viewport: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },",
+    "    scrollX: window.scrollX,",
+    "    scrollY: window.scrollY,",
+    "    viewportWidth: window.innerWidth,",
+    "    viewportHeight: window.innerHeight,",
+    "    backingWidth: canvas.width,",
+    "    backingHeight: canvas.height,",
     "  });",
     "})()",
   ].join("\n");
@@ -408,7 +576,15 @@ async function readCanvasRect(client, sessionId) {
     sessionId,
   );
   const raw = evaluation?.result?.value;
-  return typeof raw === "string" ? JSON.parse(raw) : null;
+  if (typeof raw !== "string") {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 function killChrome(chromeProcess) {
@@ -477,6 +653,7 @@ async function drivePage(options, client, sessionId, observations) {
   observations.frameCount = state.frameCount;
   observations.booted = state.booted;
   observations.error = state.error;
+  observations.presentStatus = state.presentStatus;
   if (observations.reason === "" && observations.firstFrameCount === null) {
     observations.reason =
       `the page exposed no advancing frame counter within ${options.timeoutSeconds}s`;
@@ -505,13 +682,22 @@ async function drivePage(options, client, sessionId, observations) {
 
 async function captureScreenshot(client, sessionId, path, observations) {
   try {
-    const canvasRect = await readCanvasRect(client, sessionId);
-    observations.canvasRect = canvasRect;
-    const parameters = { format: "png" };
-    if (canvasRect !== null && canvasRect.width > 0 && canvasRect.height > 0) {
-      parameters.clip = { ...canvasRect, scale: 1 };
-      parameters.captureBeyondViewport = true;
+    const geometry = await readCanvasGeometry(client, sessionId);
+    observations.canvasRect = geometry === null ? null : geometry.rect;
+    if (geometry === null) {
+      observations.screenshotError = `the page carries no #${CANVAS_ID} element`;
+      return;
     }
+    if (geometry.rect.width <= 0 || geometry.rect.height <= 0) {
+      observations.screenshotError =
+        "the canvas has no visible region; the pixel oracle refuses a full-page screenshot";
+      return;
+    }
+    const parameters = {
+      format: "png",
+      clip: { ...geometry.rect, scale: 1 },
+      captureBeyondViewport: true,
+    };
     const capture = await client.send("Page.captureScreenshot", parameters, sessionId);
     const data = capture?.data ?? "";
     if (!data) {
@@ -540,6 +726,8 @@ async function runDriver(options) {
     screenshot: "",
     screenshotError: "",
     canvasRect: null,
+    presentStatus: null,
+    pointer: { mode: INPUT_MODE_NONE, observed: false, x: null, y: null, note: "" },
     input: { mode: INPUT_MODE_NONE, before: null, down: null, up: null, note: "" },
     profilerFirst: null,
     profilerSecond: null,
@@ -585,6 +773,7 @@ async function runDriver(options) {
     if (observations.reason === "") {
       await driveInput(client, sessionId, observations);
       await sampleProfiler(client, sessionId, observations);
+      await drivePointer(client, sessionId, observations);
     }
     await captureScreenshot(client, sessionId, options.screenshot, observations);
     if (observations.reason === "" && observations.screenshotError !== "") {
@@ -647,6 +836,12 @@ function verdictOf(result, options) {
     screenshot: observations.screenshot,
     screenshot_error: observations.screenshotError,
     canvas_rect: observations.canvasRect,
+    present_status: observations.presentStatus,
+    pointer_observed: observations.pointer.observed,
+    pointer_mode: observations.pointer.mode,
+    pointer_x: observations.pointer.x,
+    pointer_y: observations.pointer.y,
+    pointer_note: observations.pointer.note,
     input_mode: observations.input.mode,
     input_note: observations.input.note,
     key_state_before: observations.input.before,

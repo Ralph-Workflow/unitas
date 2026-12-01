@@ -110,10 +110,14 @@ pub fn attach_canvas(canvas_id_ptr: *const u8, canvas_id_len: usize) -> i32 {
             state.canvas_id = Some(canvas_id.clone());
         }
     });
-    if unitas_render::web::attach_canvas(&canvas_id).is_err() {
+    if attach_render_canvas(&canvas_id).is_err() {
         return WEB_ATTACH_FAILED;
     }
     WEB_PRESENT_OK
+}
+
+fn attach_render_canvas(canvas_id: &str) -> Result<(), unitas_render::gpu::RenderError> {
+    unitas_render::web::attach_canvas(canvas_id)
 }
 
 /// Starts the browser audio output. The output is started once and kept for

@@ -813,28 +813,34 @@ mod tests {
     #[test]
     fn dynamic_body_is_built_with_rapier_auto_sleep_enabled() {
         let mut backend = super::Backend::new();
-        let handles = backend
-            .add_body(
-                EntityId::new(1),
-                &BodyDesc {
-                    position: [0.0, 0.0, 0.0],
-                    rotation: [0.0, 0.0, 0.0, 1.0],
-                    mass: 1.0,
-                    velocity: [0.0; 3],
-                    use_gravity: false,
-                    is_trigger: false,
-                    collider_shape: ColliderShape::Primitive(Shape::Box {
-                        half_extents: [0.5, 0.5, 0.5],
-                    }),
-                    layer: 0,
-                    role: BodyRole::Dynamic,
-                    friction: 0.6,
-                    restitution: 0.0,
-                    collision_detection_mode: CollisionDetectionMode3D::Discrete,
-                },
-                BodyRole::Dynamic,
-            )
-            .expect("dynamic body");
+        let handles = backend.add_body(
+            EntityId::new(1),
+            &BodyDesc {
+                position: [0.0, 0.0, 0.0],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                mass: 1.0,
+                velocity: [0.0; 3],
+                use_gravity: false,
+                is_trigger: false,
+                collider_shape: ColliderShape::Primitive(Shape::Box {
+                    half_extents: [0.5, 0.5, 0.5],
+                }),
+                layer: 0,
+                role: BodyRole::Dynamic,
+                friction: 0.6,
+                restitution: 0.0,
+                collision_detection_mode: CollisionDetectionMode3D::Discrete,
+            },
+            BodyRole::Dynamic,
+        );
+        assert!(
+            handles.is_some(),
+            "dynamic body must be created for the auto-sleep check"
+        );
+        let handles = match handles {
+            Some(handles) => handles,
+            None => return,
+        };
         let activation = backend.bodies[handles.body].activation();
         assert!(
             activation.normalized_linear_threshold >= 0.0,

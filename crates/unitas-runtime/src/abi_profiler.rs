@@ -9,6 +9,11 @@ const CAPTURE_VERSION: u32 = 1;
 const ROOT_NAME: &str = "Capture";
 const FRAME_NAME: &str = "Frame";
 
+/// The markers a capture keeps before the retained tree is retired. The
+/// retired spans stay in the accumulated total, so the measured time never
+/// falls back when the tree is dropped.
+pub const MAX_RETAINED_NODES: usize = 1024;
+
 static RECORDING: AtomicBool = AtomicBool::new(false);
 static CAPTURE: Mutex<Capture> = Mutex::new(Capture::new());
 
@@ -54,6 +59,7 @@ struct Capture {
     nodes: Vec<MarkerNode>,
     scratch: Vec<u8>,
     bytes: Vec<u8>,
+    accumulated_ns: u64,
 }
 
 impl Capture {
@@ -64,6 +70,7 @@ impl Capture {
             nodes: Vec::new(),
             scratch: Vec::new(),
             bytes: Vec::new(),
+            accumulated_ns: 0,
         }
     }
 
@@ -71,6 +78,7 @@ impl Capture {
         if !self.recording {
             return None;
         }
+        self.retire_if_needed();
         let index = self.nodes.len();
         self.nodes.push(MarkerNode {
             name: name.to_string(),
@@ -108,6 +116,7 @@ impl Capture {
         {
             node.duration_ns = u64::try_from(elapsed).unwrap_or(u64::MAX);
         }
+        self.retire_if_needed();
     }
 
     fn end_top(&mut self) {
@@ -122,6 +131,34 @@ impl Capture {
         {
             node.duration_ns = u64::try_from(elapsed).unwrap_or(u64::MAX);
         }
+        self.retire_if_needed();
+    }
+
+    /// The markers still held by the capture.
+    fn retained_total_ns(&self) -> u64 {
+        self.root
+            .children
+            .iter()
+            .filter_map(|index| self.nodes.get(*index))
+            .fold(0u64, |total, node| total.saturating_add(node.duration_ns))
+    }
+
+    /// Drops the retained tree when it outgrows its bound and keeps the
+    /// measured time in the accumulated total. The tree is only dropped
+    /// while no marker is open, so an open span never loses its timing.
+    fn retire_if_needed(&mut self) {
+        if self.nodes.len() < MAX_RETAINED_NODES || !Self::no_open_marker() {
+            return;
+        }
+        self.accumulated_ns = self.accumulated_ns.saturating_add(self.retained_total_ns());
+        self.root = MarkerNode::new();
+        self.root.name = ROOT_NAME.to_string();
+        self.nodes.clear();
+        self.bytes.clear();
+    }
+
+    fn no_open_marker() -> bool {
+        STACK.with(|stack| stack.borrow().is_empty())
     }
 
     fn count(&self, index: usize) -> u32 {
@@ -167,12 +204,7 @@ impl Capture {
     /// The completed top-level spans in milliseconds. The top-level spans do
     /// not overlap, so their sum is the captured time.
     fn total_ms(&self) -> f64 {
-        let nanoseconds = self
-            .root
-            .children
-            .iter()
-            .filter_map(|index| self.nodes.get(*index))
-            .fold(0u64, |total, node| total.saturating_add(node.duration_ns));
+        let nanoseconds = self.accumulated_ns.saturating_add(self.retained_total_ns());
         nanoseconds as f64 / 1_000_000.0
     }
 }
@@ -219,7 +251,8 @@ pub fn end_phase(marker: Option<usize>) {
     with_capture(|capture| capture.end(index));
 }
 
-/// Starts a capture, dropping the markers of an earlier one.
+/// Starts a capture, dropping the markers of an earlier one. The capture
+/// starts a new measurement, so the accumulated total begins at zero.
 pub fn start_capture() {
     with_capture(|capture| {
         capture.recording = true;
@@ -228,6 +261,7 @@ pub fn start_capture() {
         capture.nodes.clear();
         capture.scratch.clear();
         capture.bytes.clear();
+        capture.accumulated_ns = 0;
     });
     RECORDING.store(true, Ordering::Relaxed);
 }
@@ -249,6 +283,12 @@ pub fn capture_bytes() -> Vec<u8> {
 /// capture ABIs record.
 pub fn total_ms() -> f64 {
     with_capture(|capture| capture.total_ms()).unwrap_or(0.0)
+}
+
+/// The markers the capture still holds.
+#[cfg(test)]
+pub fn retained_nodes() -> usize {
+    with_capture(|capture| capture.nodes.len()).unwrap_or(0)
 }
 
 fn read_scratch(address: u64, length: u64) -> Option<String> {
@@ -372,8 +412,8 @@ mod tests {
     use crate::runtime::Runtime;
 
     use super::{
-        MarkerNode, begin_phase, capture_bytes, end_phase, start_capture, stop_capture, total_ms,
-        with_capture,
+        Capture, MAX_RETAINED_NODES, MarkerNode, begin_phase, capture_bytes, end_phase,
+        retained_nodes, start_capture, stop_capture, total_ms, with_capture,
     };
 
     static RUN_LOCK: Mutex<()> = Mutex::new(());
@@ -419,8 +459,70 @@ mod tests {
             capture.recording = false;
             capture.root = MarkerNode::new();
             capture.nodes.clear();
+            capture.accumulated_ns = 0;
         });
         assert_eq!(total_ms(), 0.0);
+    }
+
+    #[test]
+    fn a_capture_without_spans_reports_no_measured_time() {
+        let capture = Capture::new();
+        assert_eq!(capture.total_ms(), 0.0);
+        assert!(capture.nodes.is_empty());
+    }
+
+    #[test]
+    fn the_capture_keeps_its_total_while_its_retained_tree_stays_bounded() {
+        let mut capture = Capture::new();
+        capture.recording = true;
+        let mut previous = capture.total_ms();
+        assert_eq!(previous, 0.0);
+        for _ in 0..(MAX_RETAINED_NODES + 64) {
+            let marker = capture.begin("Span");
+            std::thread::sleep(Duration::from_micros(20));
+            capture.end(marker.unwrap_or(0));
+            let current = capture.total_ms();
+            assert!(
+                current >= previous,
+                "the measured total stays monotonic across completed spans"
+            );
+            previous = current;
+        }
+        assert!(previous > 0.0);
+        assert!(capture.nodes.len() <= MAX_RETAINED_NODES);
+        assert!(
+            capture.accumulated_ns > 0,
+            "the retired tree kept its measured time in the accumulated total"
+        );
+    }
+
+    #[test]
+    fn repeated_ticks_keep_a_monotonic_total_and_a_bounded_tree()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let _guard = RUN_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut runtime = Runtime::new()?;
+        start_capture();
+        let mut previous = total_ms();
+        // Enough ticks that the retained tree must retire at least once.
+        for _ in 0..200 {
+            runtime.tick(0.02)?;
+            let current = total_ms();
+            assert!(
+                current >= previous,
+                "nativeProfilerMs stays monotonic across ticks"
+            );
+            previous = current;
+            assert!(
+                retained_nodes() <= MAX_RETAINED_NODES,
+                "retained capture detail stays bounded while recording"
+            );
+        }
+        stop_capture();
+        assert!(previous > 0.0);
+        assert!(retained_nodes() <= MAX_RETAINED_NODES);
+        Ok(())
     }
 
     #[test]

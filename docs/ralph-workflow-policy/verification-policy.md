@@ -397,12 +397,13 @@ The named non-default profiles, each with the five required fields:
   fallback event), and a clock oracle (two `nativeProfilerMs` samples where
   the second is larger than the first and positive); fails hard when run;
   last run 2026-11-30 recorded the corrected oracle via unit tests and
-  `--self-check`, then a packaged GLES/WebGL2 attempt that linked with
-  undefined `eglGetPlatformDisplay` / `eglCreatePlatformWindowSurface` and
-  aborted at boot with `RuntimeError: function signature mismatch`; the
-  emscripten GLES changes were reverted to wgpu noop and that measured
-  blocker is the next-phase render work; staleness
-  horizon one milestone.
+  `--self-check` (canvas rect, presentStatus, pointer observation, pixel,
+  input, and clock oracles), then a packaged GLES/WebGL2 attempt that linked
+  with `-sMAX_WEBGL_VERSION=2 -lEGL -lGL` and Rust EGL platform stubs for
+  `eglGetPlatformDisplay` / `eglCreatePlatformWindowSurface`, yet aborted at
+  boot with `RuntimeError: function signature mismatch` before any frame;
+  the emscripten GLES changes were reverted to wgpu noop and that measured
+  blocker is the next-phase render work; staleness horizon one milestone.
 - Lane, ownership, and policy records name subsystems or areas, never
   worktrees, branches, or agents.
 
@@ -413,7 +414,7 @@ The named non-default profiles, each with the five required fields:
 | `make verify-samples` | 2026-11-26 | the re-approved directional-shadow S8 reference baselines under `samples/marble-rush/References/` |
 | `make verify-benchmark` | 2026-11-26 | this gate-lane review entry and the benchmark inputs under `samples/marble-rush/Benchmarks/agent-authoring/bonus-pickup/` |
 | `make verify-device` | 2026-11-26 | this gate-lane review entry; `tools/approved_gpu_reference.bmp` was re-approved on 2026-11-26 against the real shadowed device frame: the staged player's bundle now carries the project's `ProjectSettings/` directory next to `Assets/`, so the runtime resolves the `Standalone` quality level and the device frame carries the directional shadow instead of the shadows-off fallback; the approved file is the exact capture the lane produces today (two consecutive captures differ in 0 of 76 800 pixels; the fresh capture matches the approved file with max_diff=0), and against the prior pre-shadow baseline the shadowed capture differs in 3 834 of 76 800 pixels (4.99 %); the lane also asserts that the presented window frame carries the scene's uGUI canvas and the project shadows |
-| `make verify-web` | 2026-11-30 (measured GLES blocker) | this gate-lane review entry; the lane runner `tools/verify_web.py` and its zero-dependency CDP driver `tools/web_lane_driver.mjs` assert a non-blank canvas (non-dominant pixel fraction of at least 0.5 %), a trusted CDP Space key flip of `keyState`, and an advancing `nativeProfilerMs`; the `--self-check` stub page proves the pixel and input oracles; the packaged GLES/WebGL2 attempt aborted with undefined EGL platform symbols at link and `RuntimeError: function signature mismatch` at boot, so the emscripten backend remains wgpu noop pending a working WebGL2 surface bind |
+| `make verify-web` | 2026-11-30 (measured GLES blocker) | this gate-lane review entry; the lane runner `tools/verify_web.py` and its zero-dependency CDP driver `tools/web_lane_driver.mjs` assert canvas-rect provenance, `presentStatus == 0`, CDP pointer observation, a non-blank canvas (non-dominant pixel fraction of at least 0.5 %), a trusted CDP Space key flip of `keyState`, and an advancing `nativeProfilerMs`; the `--self-check` stub page proves those oracles; the packaged GLES/WebGL2 attempt linked with WebGL2/EGL flags and platform stubs then aborted at boot with `RuntimeError: function signature mismatch` (no frames), so the emscripten backend remains wgpu noop pending a working WebGL2/EGL proc bind that does not trap |
 | `make verify-perf` | 2026-11-26 | this gate-lane review entry |
 | `make verify-unsafe` | 2026-11-26 | this gate-lane review entry; the zone-test stage passed and the miri stage reported that the miri toolchain is not installed |
 RALPH-FACT: verification_time_budget: 26.24 seconds wall for `make verify` on an Apple Silicon host on 2026-11-25, of which 22.37 seconds is controllable time above the recorded 3.87-second full-gate cost floor; the full .NET formatter took 21.49s of that run. This is the measurement each re-measurement is compared against, not a limit the gate fails on

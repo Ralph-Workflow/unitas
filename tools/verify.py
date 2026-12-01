@@ -93,7 +93,9 @@ SOURCE_SUFFIXES = (
     ".ts",
     ".tsx",
 )
-SKIP_DIR_NAMES = frozenset({"__pycache__", "dist", "node_modules", "obj", "target", "venv"})
+SKIP_DIR_NAMES = frozenset(
+    {"__pycache__", ".venv", "dist", "node_modules", "obj", "target", "venv"}
+)
 SOURCE_PARENT_DIR_NAMES = frozenset({"src"})
 APPLICABILITY_PATH = POLICY_DIR / "applicability.toml"
 CONDITIONAL_DOMAINS = (

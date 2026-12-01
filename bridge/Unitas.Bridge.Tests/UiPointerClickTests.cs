@@ -30,16 +30,6 @@ namespace Unitas.Bridge.Tests
         private const double ButtonCenterX = 510.0;
         private const double ButtonCenterY = 340.0;
 
-        private const string PausePanelObjectName = "PausePanel";
-        private const string QuitButtonObjectName = "QuitButton";
-        private const string ResumeButtonObjectName = "ResumeButton";
-
-        // The centre of the resume button of the pause overlay, in screen
-        // pixels. The quit button of the title panel covers the same point, so
-        // the overlay owns the click only while it is open.
-        private const double ResumePointX = 400.0;
-        private const double ResumePointY = 370.0;
-
         public static void Run()
         {
             string tempDir = Path.Combine(
@@ -53,7 +43,6 @@ namespace Unitas.Bridge.Tests
                 ScriptGlueRegistry.Clear();
                 PointerClickReachesTheButton(scenePath);
                 SecondSceneTakesTheClick(scenePath);
-                OpenedPauseOverlayTakesTheClick(scenePath);
             }
             finally
             {

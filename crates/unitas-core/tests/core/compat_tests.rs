@@ -21,9 +21,8 @@ use unitas_core::compat::{
     absence_finding, assess_package, assess_project, build_report, is_present,
     least_supported_state, lookup_catalog_feature, lookup_familiar_behavior_differences,
     lookup_owned_feature_capability, lookup_package_matrix, merge_findings, package_of, presence,
-    probe_owned_feature,
-    reassess, submit_finding, submit_findings, summarize_package, CompatibilityReport,
-    CompatibilityState, ContentIdentity, FindingInput, Presence, Tier,
+    probe_owned_feature, reassess, submit_finding, submit_findings, summarize_package,
+    CompatibilityReport, CompatibilityState, ContentIdentity, FindingInput, Presence, Tier,
     FAMILIAR_BEHAVIOR_DIFFERENCES, OWNED_FEATURE_CAPABILITIES, RECOGNIZED_UNSUPPORTED_FAMILIES,
 };
 
@@ -1019,19 +1018,21 @@ fn cmp_002_every_owned_feature_reports_a_real_state_from_assess_project() {
     let text_mesh_pro = assessment
         .owned_feature_states
         .iter()
-        .find(|state| state.feature_id == "TXT-001")
-        .expect("CMP-002: TXT-001 must report a state");
-    assert_eq!(
-        text_mesh_pro.state,
-        CompatibilityState::PartiallySupported,
-        "CMP-002: TXT-001 must report the split state: the demonstrated TextMeshPro slice with the rest still missing"
-    );
-    let text_mesh_pro_gap = text_mesh_pro.gap.as_deref().unwrap_or_default();
-    assert!(
-        text_mesh_pro_gap.contains("TextMeshProUGUI")
-            && text_mesh_pro_gap.contains("TMP_FontAsset"),
-        "CMP-002: the TXT-001 gap must name the demonstrated TextMeshPro slice and the parts that are still missing: {text_mesh_pro_gap}"
-    );
+        .find(|state| state.feature_id == "TXT-001");
+    assert!(text_mesh_pro.is_some());
+    if let Some(text_mesh_pro) = text_mesh_pro {
+        assert_eq!(
+            text_mesh_pro.state,
+            CompatibilityState::PartiallySupported,
+            "CMP-002: TXT-001 must report the split state: the demonstrated TextMeshPro slice with the rest still missing"
+        );
+        let text_mesh_pro_gap = text_mesh_pro.gap.as_deref().unwrap_or_default();
+        assert!(
+            text_mesh_pro_gap.contains("TextMeshProUGUI")
+                && text_mesh_pro_gap.contains("TMP_FontAsset"),
+            "CMP-002: the TXT-001 gap must name the demonstrated TextMeshPro slice and the parts that are still missing: {text_mesh_pro_gap}"
+        );
+    }
 }
 
 #[test]
@@ -1533,11 +1534,14 @@ fn cmp_002_txt_001_splits_the_demonstrated_textmeshpro_slice_and_never_reports_t
         capability.is_some(),
         "CMP-002: TXT-001 must own a capability entry"
     );
-    let parts = capability.map(|capability| capability.parts).unwrap_or_default();
+    let parts = capability
+        .map(|capability| capability.parts)
+        .unwrap_or_default();
 
-    let implemented = parts
-        .iter()
-        .find(|part| part.behavior.contains("TextMeshProUGUI renders text content"));
+    let implemented = parts.iter().find(|part| {
+        part.behavior
+            .contains("TextMeshProUGUI renders text content")
+    });
     assert!(
         implemented.is_some(),
         "CMP-002: TXT-001 must record the demonstrated TextMeshProUGUI part"

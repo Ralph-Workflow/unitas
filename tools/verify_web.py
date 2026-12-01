@@ -89,6 +89,10 @@ KEY_STATE_UNOBSERVED = -1
 KEY_STATE_UP = 0
 KEY_STATE_DOWN = 1
 NO_CANVAS_ANALYSIS = "no canvas screenshot was analyzed"
+NO_CANVAS_REGION = (
+    "the page exposed no canvas rect; the pixel oracle never falls back to a full-page screenshot"
+)
+CANVAS_REGION_TOLERANCE = 2
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PNG_HEADER_FORMAT = ">IIBBBBB"
 PNG_HEADER_LENGTH = struct.calcsize(PNG_HEADER_FORMAT)
@@ -148,6 +152,7 @@ REPORT_FIELDS: tuple[str, ...] = (
     "module_bytes_ceiling",
     "boot_milliseconds",
     "cold_first_frame_ceiling_ms",
+    "canvas_rect",
     "canvas_width",
     "canvas_height",
     "canvas_pixel_count",
@@ -158,6 +163,11 @@ REPORT_FIELDS: tuple[str, ...] = (
     "key_state_before",
     "key_state_down",
     "key_state_up",
+    "present_status",
+    "pointer_observed",
+    "pointer_mode",
+    "pointer_x",
+    "pointer_y",
     "native_profiler_ms_first",
     "native_profiler_ms_second",
     "reason",
@@ -191,14 +201,27 @@ SELF_CHECK_HTML = """<!DOCTYPE html>
 <canvas id="unitas-canvas" width="640" height="360"></canvas>
 <div id="unitas-status">Running</div>
 <script>
-window.__unitas = { booted: true, frameCount: 0, error: null, keyState: 0 };
-const context = document.getElementById("unitas-canvas").getContext("2d");
-context.fillStyle = "#102030";
-context.fillRect(0, 0, 640, 360);
-context.fillStyle = "#e0a030";
-context.fillRect(40, 40, 200, 120);
-context.fillStyle = "#30c0a0";
-context.fillRect(320, 180, 240, 140);
+window.__unitas = {
+  booted: true,
+  frameCount: 0,
+  error: null,
+  keyState: 0,
+  presentStatus: 0,
+  lastPointer: null,
+};
+const canvas = document.getElementById("unitas-canvas");
+const context = canvas.getContext("2d");
+const paint = (frame) => {
+  context.fillStyle = "#102030";
+  context.fillRect(0, 0, 640, 360);
+  context.fillStyle = "#e0a030";
+  context.fillRect(40, 40, 200, 120);
+  context.fillStyle = "#30c0a0";
+  context.fillRect(320, 180, 240, 140);
+  context.fillStyle = "#f0f0f0";
+  context.fillRect((frame * 7) % 620, 0, 20, 360);
+};
+paint(0);
 window.addEventListener("keydown", (event) => {
   if (event.code === "Space") {
     window.__unitas.keyState = 1;
@@ -209,10 +232,18 @@ window.addEventListener("keyup", (event) => {
     window.__unitas.keyState = 0;
   }
 });
+canvas.addEventListener("pointermove", (event) => {
+  const rect = canvas.getBoundingClientRect();
+  window.__unitas.lastPointer = {
+    x: event.clientX - rect.left,
+    y: event.clientY - rect.top,
+  };
+});
 let frames = 0;
 setInterval(() => {
   frames += 1;
   window.__unitas.frameCount = frames;
+  paint(frames);
 }, 16);
 </script>
 </body>
@@ -536,6 +567,29 @@ def optional_number(value: object) -> float | None:
     return float(value)
 
 
+def canvas_rect_field(value: object) -> dict[str, float] | None:
+    if not isinstance(value, dict):
+        return None
+    rect: dict[str, float] = {}
+    for key in ("x", "y", "width", "height"):
+        number = optional_number(value.get(key))
+        if number is None:
+            return None
+        rect[key] = number
+    return rect
+
+
+def present_status_field(value: object) -> int | None:
+    number = optional_number(value)
+    return None if number is None else int(number)
+
+
+def pointer_mode_field(value: object) -> str:
+    if value in (INPUT_MODE_TRUSTED, INPUT_MODE_UNTRUSTED):
+        return str(value)
+    return INPUT_MODE_NONE
+
+
 def clock_failure_reason(report: dict[str, object]) -> str | None:
     first = optional_number(report.get("native_profiler_ms_first"))
     second = optional_number(report.get("native_profiler_ms_second"))
@@ -678,6 +732,12 @@ def build_report(
         "cold_first_frame_ceiling_ms": COLD_FIRST_FRAME_CEILING_MS,
         **canvas_fields(None, NO_CANVAS_ANALYSIS),
         **input_fields(verdict),
+        "canvas_rect": canvas_rect_field(verdict.get("canvas_rect")),
+        "present_status": present_status_field(verdict.get("present_status")),
+        "pointer_observed": verdict.get("pointer_observed") is True,
+        "pointer_mode": pointer_mode_field(verdict.get("pointer_mode")),
+        "pointer_x": optional_number(verdict.get("pointer_x")),
+        "pointer_y": optional_number(verdict.get("pointer_y")),
         "native_profiler_ms_first": optional_number(verdict.get("native_profiler_ms_first")),
         "native_profiler_ms_second": optional_number(verdict.get("native_profiler_ms_second")),
         "reason": str(verdict.get("reason", "")),
@@ -737,7 +797,24 @@ def analyze_verdict_screenshot(verdict: dict[str, object]) -> dict[str, object]:
     screenshot = str(verdict.get("screenshot", ""))
     if not screenshot:
         return canvas_fields(None, "the driver captured no canvas screenshot")
-    return analyze_screenshot(Path(screenshot))
+    rect = canvas_rect_field(verdict.get("canvas_rect"))
+    if rect is None:
+        return canvas_fields(None, NO_CANVAS_REGION)
+    fields = analyze_screenshot(Path(screenshot))
+    if str(fields["canvas_analysis_error"]):
+        return fields
+    width = as_int(fields["canvas_width"], 0)
+    height = as_int(fields["canvas_height"], 0)
+    if (
+        abs(width - rect["width"]) > CANVAS_REGION_TOLERANCE
+        or abs(height - rect["height"]) > CANVAS_REGION_TOLERANCE
+    ):
+        return canvas_fields(
+            None,
+            f"the captured image is {width}x{height} pixels; the canvas region is "
+            f"{rect['width']:g}x{rect['height']:g} pixels, so the capture is not the canvas",
+        )
+    return fields
 
 
 def request_entries(requests: object) -> list[tuple[str, str]]:
@@ -833,6 +910,43 @@ def packaged_failure_reason(report: dict[str, object]) -> str | None:
     return None
 
 
+def canvas_rect_failure_reason(report: dict[str, object]) -> str | None:
+    rect = report.get("canvas_rect")
+    if not isinstance(rect, dict):
+        return NO_CANVAS_REGION
+    width = as_float(rect.get("width"), 0.0)
+    height = as_float(rect.get("height"), 0.0)
+    if width <= 0.0 or height <= 0.0:
+        return (
+            f"the canvas rect is {width:g}x{height:g} pixels; the lane requires a visible "
+            "canvas region with a positive width and height"
+        )
+    return None
+
+
+def present_failure_reason(report: dict[str, object]) -> str | None:
+    status = report.get("present_status")
+    if status is None:
+        return (
+            "the page published no presentStatus; the presentation status of the last "
+            "frame is unproven"
+        )
+    if as_int(status, -1) != 0:
+        return f"the page reports presentStatus={status}; the lane requires 0"
+    return None
+
+
+def pointer_failure_reason(report: dict[str, object]) -> str | None:
+    if report.get("pointer_observed") is not True:
+        return (
+            "the dispatched pointer was never observed on the page "
+            f"(pointer_mode={report.get('pointer_mode')}, pointer=("
+            f"{report.get('pointer_x')}, {report.get('pointer_y')})); the pointer delivery "
+            "is unproven"
+        )
+    return None
+
+
 def report_failure_reason(report: dict[str, object]) -> str | None:
     missing = [name for name in REPORT_FIELDS if name not in report]
     if missing:
@@ -886,6 +1000,9 @@ def lane_failures(report: dict[str, object], *, packaged: bool) -> list[tuple[st
             ("web-cooked", cooked_failure_reason(report)),
             ("web-managed", managed_failure_reason(report)),
             ("web-packaged", packaged_failure_reason(report)),
+            ("web-canvas-rect", canvas_rect_failure_reason(report)),
+            ("web-present", present_failure_reason(report)),
+            ("web-pointer", pointer_failure_reason(report)),
         ]
     return [(label, reason) for label, reason in checks if reason is not None]
 
@@ -1051,6 +1168,8 @@ def run_web_lane(budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> int:
 
 def write_lane_success(report: dict[str, object]) -> None:
     facts = scene_facts(report.get("console")) or {}
+    rect = report.get("canvas_rect")
+    rect_size = f"{rect.get('width')}x{rect.get('height')}" if isinstance(rect, dict) else "unknown"
     sys.stdout.write(
         f"OK verify-web (web-driver): the packaged web player booted the wasm module in "
         f"headless Chrome and advanced {report['frame_count']} frames "
@@ -1081,6 +1200,17 @@ def write_lane_success(report: dict[str, object]) -> None:
     sys.stdout.write(
         f"OK verify-web (web-clock): nativeProfilerMs advanced from "
         f"{report['native_profiler_ms_first']} to {report['native_profiler_ms_second']}\n"
+    )
+    sys.stdout.write(
+        f"OK verify-web (web-canvas-rect): the page exposed a "
+        f"{rect_size} canvas region and the pixel capture is that region alone\n"
+    )
+    sys.stdout.write(
+        f"OK verify-web (web-present): the page reports presentStatus={report['present_status']}\n"
+    )
+    sys.stdout.write(
+        f"OK verify-web (web-pointer): a {report['pointer_mode']} pointer move was observed "
+        f"at ({report['pointer_x']}, {report['pointer_y']})\n"
     )
     sys.stdout.write(
         f"OK verify-web (web-managed): the managed host booted and drove the scene load "
@@ -1134,10 +1264,12 @@ def run_self_check() -> int:
         f"OK verify-web (self-check): the browser driver drove a stub page to "
         f"{report['frame_count']} frames with {report['console_error_count']} console "
         f"error(s), a {report['canvas_width']}x{report['canvas_height']} canvas with "
-        f"{canvas_percent(report):.2f}% non-dominant pixels, and a "
+        f"{canvas_percent(report):.2f}% non-dominant pixels, a "
         f"{report['real_input_mode']} Space key flipping keyState to "
-        f"{report['key_state_down']} and back to {report['key_state_up']}; the self-check "
-        f"proves the CDP path only, never the packaged player\n"
+        f"{report['key_state_down']} and back to {report['key_state_up']}, presentStatus="
+        f"{report['present_status']}, and a {report['pointer_mode']} pointer move observed at "
+        f"({report['pointer_x']}, {report['pointer_y']}); the self-check proves the CDP path "
+        f"only, never the packaged player\n"
     )
     return 0
 

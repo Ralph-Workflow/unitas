@@ -18,11 +18,16 @@ namespace Unitas.PlayerHost.Web
         // The native codes the canvas attach reports (see web_presenter.rs).
         private const int AttachInvalidId = -4;
 
+        // The pointer readback ABI writes four doubles into the runtime's path
+        // buffer: x, y, dx, dy.
+        private const int PointerStateBytes = 32;
+
         private static ulong _runtimeHandle;
         private static int _frameCount;
         private static int _presentStatus;
         private static double _lastPointerX;
         private static double _lastPointerY;
+        private static readonly byte[] PointerStateBuffer = new byte[PointerStateBytes];
 
         public static int Main()
         {
@@ -51,6 +56,10 @@ namespace Unitas.PlayerHost.Web
             RuntimeInterop.UnitasWebFrameAudio(runtime, deltaSeconds);
 
             _presentStatus = RuntimeInterop.UnitasWebPresent(runtime);
+
+            // The engine applies the queued pointer move in the tick, so the
+            // published pointer is the state the runtime holds after the frame.
+            ReadNativePointer(runtime);
 
             _frameCount++;
             return _frameCount;
@@ -85,9 +94,8 @@ namespace Unitas.PlayerHost.Web
                 return;
             }
 
-            _lastPointerX = x;
-            _lastPointerY = y;
             RuntimeInterop.unitas_runtime_input_pointer_move(runtime, x, y);
+            ReadNativePointer(runtime);
         }
 
         [JSExport]
@@ -214,6 +222,26 @@ namespace Unitas.PlayerHost.Web
                 true);
             Console.WriteLine("unitas-scene-facts " + facts);
             return (int)PlayerHostStage.Ok;
+        }
+
+        // The published pointer is the engine's own state: the runtime writes
+        // it into its path buffer and the page reads that buffer back.
+        private static void ReadNativePointer(ulong runtime)
+        {
+            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(runtime, PointerStateBytes);
+            if (buffer == IntPtr.Zero)
+            {
+                return;
+            }
+
+            if (RuntimeInterop.unitas_runtime_input_pointer(runtime, buffer) != 0)
+            {
+                return;
+            }
+
+            Marshal.Copy(buffer, PointerStateBuffer, 0, PointerStateBytes);
+            _lastPointerX = BitConverter.ToDouble(PointerStateBuffer, 0);
+            _lastPointerY = BitConverter.ToDouble(PointerStateBuffer, 8);
         }
 
         // The native presenter reads the canvas id from its own id buffer, so

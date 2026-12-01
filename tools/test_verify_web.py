@@ -42,6 +42,9 @@ FIRST_PROFILER_MS = 10.0
 SECOND_PROFILER_MS = 14.5
 PNG_FILTER_TYPES = (0, 1, 2, 3, 4)
 KEY_DOWN_STATE = 1
+CANVAS_RECT = {"x": 0.0, "y": 0.0, "width": 100.0, "height": 100.0}
+PRESENT_STATUS_OK = 0
+POINTER_MODE_TRUSTED = "cdp-trusted"
 
 
 def ok_verdict(frame_count: int = MIN_FRAMES) -> dict[str, object]:
@@ -811,6 +814,12 @@ def healthy_lane_report(*, packaged: bool) -> dict[str, object]:
     verdict["native_profiler_ms_first"] = FIRST_PROFILER_MS
     verdict["native_profiler_ms_second"] = SECOND_PROFILER_MS
     verdict["console"] = [f"unitas-scene-facts {json.dumps(managed_scene_facts())}"]
+    verdict["canvas_rect"] = dict(CANVAS_RECT)
+    verdict["present_status"] = PRESENT_STATUS_OK
+    verdict["pointer_observed"] = True
+    verdict["pointer_mode"] = POINTER_MODE_TRUSTED
+    verdict["pointer_x"] = 50.0
+    verdict["pointer_y"] = 50.0
     requests = [f"GET {COOKED_SCENE_PATH} -> {HTTP_OK} (4096 bytes)"] if packaged else []
     report = verify_web.build_report(
         verdict, "u", requests, module_bytes=MODULE_BYTES, publish_seconds=PUBLISH_SECONDS
@@ -872,8 +881,118 @@ def test_the_self_check_page_paints_a_canvas_and_publishes_the_key_state() -> No
     assert "keyState" in html
 
 
+def test_the_self_check_page_publishes_the_present_status_and_the_pointer() -> None:
+    html = verify_web.SELF_CHECK_HTML
+    assert "presentStatus" in html
+    assert "pointermove" in html
+    assert "lastPointer" in html
+
+
+def test_a_canvas_rect_a_zero_present_status_and_an_observed_pointer_pass_their_contracts() -> None:
+    report = healthy_lane_report(packaged=True)
+    assert verify_web.canvas_rect_failure_reason(report) is None
+    assert verify_web.present_failure_reason(report) is None
+    assert verify_web.pointer_failure_reason(report) is None
+
+
+def test_a_packaged_report_without_a_canvas_rect_fails_the_canvas_rect_contract() -> None:
+    report = healthy_lane_report(packaged=True)
+    report["canvas_rect"] = None
+    reason = verify_web.canvas_rect_failure_reason(report)
+    assert reason is not None
+    assert "canvas rect" in reason
+    labels = [label for label, _reason in verify_web.lane_failures(report, packaged=True)]
+    assert labels == ["web-canvas-rect"]
+
+
+def test_a_packaged_report_with_a_zero_area_canvas_rect_fails_the_canvas_rect_contract() -> None:
+    report = healthy_lane_report(packaged=True)
+    report["canvas_rect"] = {**CANVAS_RECT, "width": 0.0}
+    reason = verify_web.canvas_rect_failure_reason(report)
+    assert reason is not None
+    assert "positive width and height" in reason
+    labels = [label for label, _reason in verify_web.lane_failures(report, packaged=True)]
+    assert labels == ["web-canvas-rect"]
+
+
+def test_a_packaged_report_without_a_present_status_fails_the_present_contract() -> None:
+    report = healthy_lane_report(packaged=True)
+    report["present_status"] = None
+    reason = verify_web.present_failure_reason(report)
+    assert reason is not None
+    assert "presentStatus" in reason
+    labels = [label for label, _reason in verify_web.lane_failures(report, packaged=True)]
+    assert labels == ["web-present"]
+
+
+def test_a_packaged_report_with_a_nonzero_present_status_fails_the_present_contract() -> None:
+    report = healthy_lane_report(packaged=True)
+    report["present_status"] = -3
+    reason = verify_web.present_failure_reason(report)
+    assert reason is not None
+    assert "presentStatus=-3" in reason
+    labels = [label for label, _reason in verify_web.lane_failures(report, packaged=True)]
+    assert labels == ["web-present"]
+
+
+def test_a_packaged_report_without_an_observed_pointer_fails_the_pointer_contract() -> None:
+    report = healthy_lane_report(packaged=True)
+    report["pointer_observed"] = False
+    reason = verify_web.pointer_failure_reason(report)
+    assert reason is not None
+    assert "pointer" in reason
+    labels = [label for label, _reason in verify_web.lane_failures(report, packaged=True)]
+    assert labels == ["web-pointer"]
+
+
+def test_the_self_check_mode_skips_the_canvas_rect_the_present_and_the_pointer_checks() -> None:
+    report = healthy_lane_report(packaged=False)
+    report["canvas_rect"] = None
+    report["present_status"] = None
+    report["pointer_observed"] = False
+    assert verify_web.lane_failures(report, packaged=False) == []
+
+
+def test_the_pixel_oracle_analyses_the_canvas_region_capture(tmp_path: Path) -> None:
+    shot = tmp_path / "canvas.png"
+    shot.write_bytes(painted_png(PAINTED_ABOVE_THRESHOLD))
+    verdict = ok_verdict()
+    verdict["screenshot"] = str(shot)
+    verdict["canvas_rect"] = dict(CANVAS_RECT)
+    fields = verify_web.analyze_verdict_screenshot(verdict)
+    assert fields["canvas_analysis_error"] == ""
+    assert fields["canvas_pixel_count"] == CANVAS_PIXELS
+
+
+def test_the_pixel_oracle_fails_closed_without_a_canvas_rect(tmp_path: Path) -> None:
+    shot = tmp_path / "canvas.png"
+    shot.write_bytes(painted_png(PAINTED_ABOVE_THRESHOLD))
+    verdict = ok_verdict()
+    verdict["screenshot"] = str(shot)
+    verdict["canvas_rect"] = None
+    fields = verify_web.analyze_verdict_screenshot(verdict)
+    assert fields["canvas_analysis_error"] == verify_web.NO_CANVAS_REGION
+    report = verify_web.build_report(verdict, "u", [])
+    report.update(fields)
+    reason = verify_web.pixel_failure_reason(report)
+    assert reason is not None
+    assert "canvas rect" in reason
+
+
+def test_the_pixel_oracle_rejects_a_capture_that_is_not_the_canvas_region(tmp_path: Path) -> None:
+    shot = tmp_path / "canvas.png"
+    shot.write_bytes(painted_png(PAINTED_ABOVE_THRESHOLD))
+    verdict = ok_verdict()
+    verdict["screenshot"] = str(shot)
+    verdict["canvas_rect"] = {**CANVAS_RECT, "width": 640.0, "height": 360.0}
+    fields = verify_web.analyze_verdict_screenshot(verdict)
+    assert fields["canvas_analysis_error"] != ""
+    assert "not the canvas" in str(fields["canvas_analysis_error"])
+
+
 def test_the_lane_report_declares_the_oracle_fields() -> None:
     for field in (
+        "canvas_rect",
         "canvas_width",
         "canvas_height",
         "canvas_pixel_count",
@@ -884,6 +1003,11 @@ def test_the_lane_report_declares_the_oracle_fields() -> None:
         "key_state_before",
         "key_state_down",
         "key_state_up",
+        "present_status",
+        "pointer_observed",
+        "pointer_mode",
+        "pointer_x",
+        "pointer_y",
         "native_profiler_ms_first",
         "native_profiler_ms_second",
     ):
