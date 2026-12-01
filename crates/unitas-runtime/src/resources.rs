@@ -204,7 +204,7 @@ fn collect_resources_dirs(
             message: error.to_string(),
         })?;
         let path = entry.path();
-        if path.is_dir() {
+        if path.is_dir() && !is_build_output_dir(&path) {
             subdirs.push(path);
         }
     }
@@ -259,6 +259,29 @@ fn collect_resource_files(
         }
     }
     Ok(())
+}
+
+// Build output and version-control directories hold no game content and can
+// hold hundreds of thousands of files, so the resource scan skips them.
+fn is_build_output_dir(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    matches!(
+        name,
+        "bin"
+            | "obj"
+            | "target"
+            | "node_modules"
+            | ".git"
+            | ".svn"
+            | ".hg"
+            | "Library"
+            | "Temp"
+            | "Logs"
+            | "Build"
+            | "Builds"
+    )
 }
 
 fn is_ignored_file(path: &Path) -> bool {

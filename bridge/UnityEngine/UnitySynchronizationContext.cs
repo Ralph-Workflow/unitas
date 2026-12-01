@@ -41,6 +41,7 @@ namespace UnityEngine
         }
 
         private static readonly object QueueLock = new object();
+        private static readonly TimeSpan SendWaitTimeout = TimeSpan.FromSeconds(20);
         private static readonly List<QueuedContinuation> Pending = new List<QueuedContinuation>();
         private static readonly List<TrackedTaskEntry> TrackedTasks = new List<TrackedTaskEntry>();
         private static readonly UnitySynchronizationContext SharedInstance = new UnitySynchronizationContext();
@@ -202,24 +203,42 @@ namespace UnityEngine
 
             using ManualResetEventSlim done = new ManualResetEventSlim(false);
             Exception? capturedException = null;
-            Post(
-                s =>
+            int executed = 0;
+
+            void RunOnce()
+            {
+                if (Interlocked.Exchange(ref executed, 1) != 0)
                 {
-                    try
-                    {
-                        d(s);
-                    }
-                    catch (Exception ex) when (!(ex is OutOfMemoryException))
-                    {
-                        capturedException = ex;
-                    }
-                    finally
-                    {
-                        done.Set();
-                    }
-                },
-                state);
-            done.Wait();
+                    return;
+                }
+
+                try
+                {
+                    d(state);
+                }
+                catch (Exception ex) when (!(ex is OutOfMemoryException))
+                {
+                    capturedException = ex;
+                }
+                finally
+                {
+                    done.Set();
+                }
+            }
+
+            Post(_ => RunOnce(), state);
+            if (!done.Wait(SendWaitTimeout))
+            {
+                // The main thread pumps continuations only inside BridgeHost.Tick,
+                // so a background caller waits forever while the main thread is
+                // busy elsewhere (runtime teardown). Waiting without a bound
+                // deadlocks the caller and the suite that owns the main thread
+                // until the suite watchdog kills the process; run the callback
+                // on the calling thread instead so the caller makes progress.
+                RunOnce();
+                done.Wait();
+            }
+
             if (capturedException != null)
             {
                 throw new InvalidOperationException("SynchronizationContext.Send callback faulted.", capturedException);

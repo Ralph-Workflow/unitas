@@ -210,9 +210,10 @@ namespace Unitas.Bridge
                 return;
             }
 
-            string[] files = Directory.GetFiles(directory, "*.unity", SearchOption.AllDirectories);
-            Array.Sort(files, StringComparer.Ordinal);
-            for (int index = 0; index < files.Length; index++)
+            List<string> files = new List<string>();
+            UnityEngine.DirectoryScan.CollectFiles(directory, "*.unity", files);
+            files.Sort(StringComparer.Ordinal);
+            for (int index = 0; index < files.Count; index++)
             {
                 _scenePaths.Add(files[index]);
             }

@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using Unitas.Editor.Scene;
+using UnityEngine;
 
 namespace Unitas.Editor.Tests
 {
@@ -328,7 +329,9 @@ namespace Unitas.Editor.Tests
         private static List<string> FindSceneAssets()
         {
             List<string> paths = new List<string>();
-            foreach (string path in Directory.GetFiles(ResolveRepoRoot(), "*", SearchOption.AllDirectories))
+            List<string> candidates = new List<string>();
+            UnityEngine.DirectoryScan.CollectFiles(ResolveRepoRoot(), "*", candidates);
+            foreach (string path in candidates)
             {
                 if (IsBuildOutput(path))
                 {

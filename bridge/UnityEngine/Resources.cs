@@ -955,9 +955,10 @@ namespace UnityEngine
                 for (int d = 0; d < resourcesDirs.Count; d++)
                 {
                     string resDir = resourcesDirs[d];
-                    string[] files = Directory.GetFiles(resDir, "*", SearchOption.AllDirectories);
-                    Array.Sort(files, StringComparer.Ordinal);
-                    for (int f = 0; f < files.Length; f++)
+                    List<string> files = new List<string>();
+                    DirectoryScan.CollectFiles(resDir, "*", files);
+                    files.Sort(StringComparer.Ordinal);
+                    for (int f = 0; f < files.Count; f++)
                     {
                         string file = files[f];
                         if (IsIgnoredResourceFile(file))
@@ -1020,9 +1021,10 @@ namespace UnityEngine
                 collected.Add(root);
             }
 
-            string[] subdirs = Directory.GetDirectories(root, "*", SearchOption.AllDirectories);
-            Array.Sort(subdirs, StringComparer.Ordinal);
-            for (int i = 0; i < subdirs.Length; i++)
+            List<string> subdirs = new List<string>();
+            DirectoryScan.CollectDirectories(root, subdirs);
+            subdirs.Sort(StringComparer.Ordinal);
+            for (int i = 0; i < subdirs.Count; i++)
             {
                 string dirName = Path.GetFileName(subdirs[i]);
                 if (string.Equals(dirName, "Resources", StringComparison.OrdinalIgnoreCase))
@@ -1034,9 +1036,10 @@ namespace UnityEngine
 
         private static string? FindMatchingResourceFile(string resourcesDir, string normalizedKey)
         {
-            string[] files = Directory.GetFiles(resourcesDir, "*", SearchOption.AllDirectories);
-            Array.Sort(files, StringComparer.Ordinal);
-            for (int i = 0; i < files.Length; i++)
+            List<string> files = new List<string>();
+            DirectoryScan.CollectFiles(resourcesDir, "*", files);
+            files.Sort(StringComparer.Ordinal);
+            for (int i = 0; i < files.Count; i++)
             {
                 if (IsIgnoredResourceFile(files[i]))
                 {

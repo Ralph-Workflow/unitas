@@ -1316,10 +1316,11 @@ namespace Unitas.Bridge
             {
                 return null;
             }
-            string[] metaFiles = Directory.GetFiles(sceneDir, "*.meta", SearchOption.AllDirectories);
-            for (int i = 0; i < metaFiles.Length; i++)
+            List<string> metaFileList = new List<string>();
+            UnityEngine.DirectoryScan.CollectFiles(sceneDir, "*.meta", metaFileList);
+            for (int i = 0; i < metaFileList.Count; i++)
             {
-                string[] lines = File.ReadAllLines(metaFiles[i]);
+                string[] lines = File.ReadAllLines(metaFileList[i]);
                 for (int j = 0; j < lines.Length; j++)
                 {
                     string line = lines[j].Trim();
@@ -1328,7 +1329,7 @@ namespace Unitas.Bridge
                         string candidateGuid = line.Substring(5).Trim();
                         if (string.Equals(candidateGuid, guid, StringComparison.Ordinal))
                         {
-                            return metaFiles[i].Substring(0, metaFiles[i].Length - ".meta".Length);
+                            return metaFileList[i].Substring(0, metaFileList[i].Length - ".meta".Length);
                         }
                     }
                 }
@@ -1943,17 +1944,18 @@ namespace Unitas.Bridge
                     assets = projectRoot;
                 }
 
-                string[] metaFiles = Directory.GetFiles(assets, "*.meta", SearchOption.AllDirectories);
-                Array.Sort(metaFiles, StringComparer.Ordinal);
-                for (int metaIndex = 0; metaIndex < metaFiles.Length; metaIndex++)
+                List<string> metaFileList = new List<string>();
+                UnityEngine.DirectoryScan.CollectFiles(assets, "*.meta", metaFileList);
+                metaFileList.Sort(StringComparer.Ordinal);
+                for (int metaIndex = 0; metaIndex < metaFileList.Count; metaIndex++)
                 {
-                    string? guid = ReadMetaGuid(metaFiles[metaIndex]);
+                    string? guid = ReadMetaGuid(metaFileList[metaIndex]);
                     if (guid == null)
                     {
                         continue;
                     }
 
-                    index._assetPaths[guid] = metaFiles[metaIndex].Substring(0, metaFiles[metaIndex].Length - ".meta".Length);
+                    index._assetPaths[guid] = metaFileList[metaIndex].Substring(0, metaFileList[metaIndex].Length - ".meta".Length);
                 }
 
                 return index;
