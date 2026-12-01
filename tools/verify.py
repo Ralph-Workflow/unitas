@@ -451,11 +451,12 @@ RUST_TEST_BINARY_TIMEOUT_SECONDS = 60
 RUST_TEST_SUITE_TIMEOUT_SECONDS = 61
 RUST_TEST_BINARY_TIMEOUT_EXIT_CODE = 124
 RUST_TEST_JOBSERVER_ENV_KEYS = ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "CARGO_MAKEFLAGS")
-RUST_TEST_TARGET_DIR = REPO_ROOT / "target" / "test-rs"
+GATE_CACHE_ROOT = Path.home() / ".cache" / "unitas"
+RUST_TEST_TARGET_DIR = GATE_CACHE_ROOT / "test-rs"
 CARGO_TEST_TARGET_DIR = RUST_TEST_TARGET_DIR
 RUST_TEST_BINARIES_MANIFEST_NAME = "unitas-rust-test-binaries.json"
 RUST_TEST_HEAVY_PACKAGE_CONCURRENCY = 4
-RUST_TEST_HEAVY_GLOBAL_CONCURRENCY = 8
+RUST_TEST_HEAVY_GLOBAL_CONCURRENCY = 4
 RUST_TEST_HEAVIEST_PACKAGE_BINARIES = 5
 RUST_TEST_HEAVY_PACKAGES = ("unitas-build", "unitas-editor-abi", "unitas-runtime", "unitas-render")
 NO_LIVE_WINDOW: ContentionWindow | None = None
@@ -2731,16 +2732,42 @@ def rust_test_binaries_manifest_path() -> Path:
     return RUST_TEST_TARGET_DIR / RUST_TEST_BINARIES_MANIFEST_NAME
 
 
-def warm_rust_test_binaries(binaries: Sequence[tuple[str, str, str]]) -> None:
-    chunk = 8 * 1024 * 1024
-    for _name, executable, _package_dir in binaries:
-        path = Path(executable)
+def rust_test_stage_dir() -> Path:
+    return GATE_CACHE_ROOT / "rust-test-stage"
+
+
+def stage_rust_test_binaries(
+    binaries: Sequence[tuple[str, str, str]],
+) -> list[tuple[str, str, str]]:
+    directory = rust_test_stage_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+
+    def stage(item: tuple[str, str, str]) -> tuple[str, str, str]:
+        name, executable, package_dir = item
+        source = Path(executable)
+        target = directory / source.name
         try:
-            with path.open("rb") as handle:
-                while handle.read(chunk):
-                    pass
+            source_stat = source.stat()
+            target_stat = target.stat() if target.is_file() else None
+            if (
+                target_stat is None
+                or target_stat.st_ino != source_stat.st_ino
+                or target_stat.st_dev != source_stat.st_dev
+                or target_stat.st_size != source_stat.st_size
+                or target_stat.st_mtime < source_stat.st_mtime
+            ):
+                if target.exists() or target.is_symlink():
+                    target.unlink()
+                try:
+                    os.link(source, target)
+                except OSError:
+                    shutil.copy2(source, target)
         except OSError:
-            continue
+            return item
+        return (name, str(target), package_dir)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return list(pool.map(stage, binaries))
 
 
 def write_rust_test_binaries_manifest(
@@ -2805,10 +2832,10 @@ def run_cargo_test_compile() -> int:
             "cargo test --no-run compiled no test binary; the Rust test gate cannot run\n"
         )
         return 1
-    write_rust_test_binaries_manifest(binaries)
-    warm_rust_test_binaries(binaries)
+    staged = stage_rust_test_binaries(binaries)
+    write_rust_test_binaries_manifest(staged)
     sys.stdout.write(
-        f"rust test compile: {len(binaries)} binaries ready in {compiled:.2f}s "
+        f"rust test compile: {len(staged)} binaries ready in {compiled:.2f}s "
         f"(target-dir {RUST_TEST_TARGET_DIR})\n"
     )
     return 0
@@ -2840,7 +2867,7 @@ def run_cargo_test() -> int:
     reset_rust_test_timeout_scale()
     sample_rust_test_timeout_scale()
     window = ContentionWindow(RUST_TEST_SUITE_TIMEOUT_SECONDS, time.monotonic)
-    results = run_test_binaries(binaries, window)
+    results = run_test_binaries(stage_rust_test_binaries(binaries), window)
     executed = time.monotonic() - started - compiled
     package_count = len({package_dir for _name, _executable, package_dir in binaries})
     failures = 0

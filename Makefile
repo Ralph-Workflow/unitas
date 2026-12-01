@@ -15,6 +15,10 @@ EDITOR_TEST_PROJECT := $(CURDIR)/samples/marble-rush
 EDITOR_TEST_SHARD_FANOUT := 12
 BRIDGE_TEST_SHARD_COUNT := 12
 BRIDGE_TEST_SHARDS := 1 2 3 4 5 6 7 8 9 10 11 12
+BRIDGE_TEST_SHARD_FANOUT := 4
+DOTNET_TEST_NATIVE_DIR := $(HOME)/.cache/unitas/gate-native
+DOTNET_TEST_NATIVE_LIB := $(DOTNET_TEST_NATIVE_DIR)/libunitas_runtime.dylib
+DOTNET_TEST_EDITOR_ABI_LIB := $(DOTNET_TEST_NATIVE_DIR)/libunitas_editor_abi.dylib
 CLIPPY_TARGET_DIR := $(CURDIR)/target/clippy
 EDITOR_TEST_SHARDS := AuditTests,BuildToolsTests,BuiltinDefaultsTests,ChangeReviewTests,ChangeReviewToolSurfaceTests,ReviewPolicyToolsTests,ClockTests,HeadlessCliTests,KnowledgeResourceTests,NativeToolBridgeTests,OperationStoreTests,OperationToolsTests,PersonRequestStoreTests,RegistryTests,ControlToolSeamTests,ControlToolArgumentTests,ScopeTests,SessionTests,ShellWorkspaceTests,ShellPlayTests,ShellSceneBindingTests,UntrustedContentTests \
 	ExecuteMethodToolsTests,ScenarioGlueDiscoveryTests \
@@ -151,6 +155,9 @@ dotnet-test: runtime-build
 	@$(MAKE) --no-print-directory dotnet-test-run
 
 dotnet-test-run:
+	@mkdir -p "$(DOTNET_TEST_NATIVE_DIR)"
+	@cp "$(CURDIR)/target/debug/libunitas_runtime.dylib" "$(DOTNET_TEST_NATIVE_LIB)"
+	@cp "$(CURDIR)/target/debug/libunitas_editor_abi.dylib" "$(DOTNET_TEST_EDITOR_ABI_LIB)"
 	@rc=0; staging=""; \
 	if [ ! -f "$(EDITOR_TEST_BUNDLE)/bundle.manifest" ] || [ "$(CURDIR)/target/debug/unitas-player" -nt "$(EDITOR_TEST_BUNDLE)/bundle.manifest" ] || [ -n "$$(find samples/marble-rush/Assets bridge/Unitas.PlayerHost/bin/Release/net8.0 -type f -newer "$(EDITOR_TEST_BUNDLE)/bundle.manifest" -print -quit 2>/dev/null)" ]; then \
 		rm -rf "$(EDITOR_TEST_BUNDLE)"; \
@@ -158,27 +165,31 @@ dotnet-test-run:
 	fi; \
 	if [ -n "$$staging" ]; then wait $$staging || rc=1; fi; \
 	python3 tools/verify.py timed dotnet-test $(VERIFY_BUDGET_SECONDS) $(MAKE) --no-print-directory bridge-test-shards || rc=1; \
-	python3 tools/verify.py timed dotnet-test-playerhost $(VERIFY_BUDGET_SECONDS) env "UNITAS_RUNTIME_LIBRARY=$(CURDIR)/target/debug/libunitas_runtime.dylib" bridge/Unitas.PlayerHost.Tests/bin/Release/net8.0/Unitas.PlayerHost.Tests || rc=1; \
+	python3 tools/verify.py timed dotnet-test-playerhost $(VERIFY_BUDGET_SECONDS) env "UNITAS_RUNTIME_LIBRARY=$(DOTNET_TEST_NATIVE_LIB)" bridge/Unitas.PlayerHost.Tests/bin/Release/net8.0/Unitas.PlayerHost.Tests || rc=1; \
 	python3 tools/verify.py timed dotnet-test-editor $(VERIFY_BUDGET_SECONDS) $(MAKE) --no-print-directory editor-test-shards || rc=1; \
 	exit $$rc
 
 bridge-test-shards:
-	@export UNITAS_GATE_ROOT_PID=$${UNITAS_GATE_ROOT_PID:-$$PPID}; rc=0; pids=""; \
+	@export UNITAS_GATE_ROOT_PID=$${UNITAS_GATE_ROOT_PID:-$$PPID}; rc=0; pids=""; running=0; \
 	for shard in $(BRIDGE_TEST_SHARDS); do \
-		python3 tools/verify.py run-once dotnet-test-bridge-shard$$shard $(DOTNET_SHARD_TIMEOUT_SECONDS) env "UNITAS_RUNTIME_LIBRARY=$(CURDIR)/target/debug/libunitas_runtime.dylib" bridge/Unitas.Bridge.Tests/bin/Release/net8.0/Unitas.Bridge.Tests --shard $$shard/$(BRIDGE_TEST_SHARD_COUNT) & pids="$$pids $$!"; \
+		python3 tools/verify.py run-once dotnet-test-bridge-shard$$shard $(DOTNET_SHARD_TIMEOUT_SECONDS) env "UNITAS_RUNTIME_LIBRARY=$(DOTNET_TEST_NATIVE_LIB)" bridge/Unitas.Bridge.Tests/bin/Release/net8.0/Unitas.Bridge.Tests --shard $$shard/$(BRIDGE_TEST_SHARD_COUNT) & pids="$$pids $$!"; \
+		running=$$((running+1)); \
+		if [ $$running -ge $(BRIDGE_TEST_SHARD_FANOUT) ]; then \
+			for pid in $$pids; do wait $$pid || rc=1; done; pids=""; running=0; \
+		fi; \
 	done; \
 	for pid in $$pids; do wait $$pid || rc=1; done; \
 	exit $$rc
 
 editor-test-shards:
 	@export UNITAS_GATE_ROOT_PID=$${UNITAS_GATE_ROOT_PID:-$$PPID}; rc=0; \
-	python3 tools/verify.py run-once dotnet-test-editor-ScenarioToolsTests $(DOTNET_SHARD_TIMEOUT_SECONDS) env UNITAS_PLAYER_BUNDLE_DIR="$(EDITOR_TEST_BUNDLE)" UNITAS_RUNTIME_LIBRARY="$(CURDIR)/target/debug/libunitas_runtime.dylib" dotnet $(EDITOR_TEST_BINARY) ScenarioToolsTests & ps=$$!; \
-	python3 tools/verify.py run-once dotnet-test-editor-StdioTransportTests $(DOTNET_SHARD_TIMEOUT_SECONDS) env UNITAS_PLAYER_BUNDLE_DIR="$(EDITOR_TEST_BUNDLE)" UNITAS_RUNTIME_LIBRARY="$(CURDIR)/target/debug/libunitas_runtime.dylib" dotnet $(EDITOR_TEST_BINARY) StdioTransportTests || rc=1; \
+	python3 tools/verify.py run-once dotnet-test-editor-ScenarioToolsTests $(DOTNET_SHARD_TIMEOUT_SECONDS) env UNITAS_PLAYER_BUNDLE_DIR="$(EDITOR_TEST_BUNDLE)" UNITAS_RUNTIME_LIBRARY="$(DOTNET_TEST_NATIVE_LIB)" UNITAS_EDITOR_ABI_LIBRARY="$(DOTNET_TEST_EDITOR_ABI_LIB)" dotnet $(EDITOR_TEST_BINARY) ScenarioToolsTests & ps=$$!; \
+	python3 tools/verify.py run-once dotnet-test-editor-StdioTransportTests $(DOTNET_SHARD_TIMEOUT_SECONDS) env UNITAS_PLAYER_BUNDLE_DIR="$(EDITOR_TEST_BUNDLE)" UNITAS_RUNTIME_LIBRARY="$(DOTNET_TEST_NATIVE_LIB)" UNITAS_EDITOR_ABI_LIBRARY="$(DOTNET_TEST_EDITOR_ABI_LIB)" dotnet $(EDITOR_TEST_BINARY) StdioTransportTests || rc=1; \
 	pids="$$ps"; running=1; \
 	for shard in $(EDITOR_TEST_SHARDS); do \
 		[ "$$shard" = "StdioTransportTests" ] && continue; \
 		[ "$$shard" = "ScenarioToolsTests" ] && continue; \
-		python3 tools/verify.py run-once dotnet-test-editor-$$shard $(DOTNET_SHARD_TIMEOUT_SECONDS) env UNITAS_PLAYER_BUNDLE_DIR="$(EDITOR_TEST_BUNDLE)" UNITAS_RUNTIME_LIBRARY="$(CURDIR)/target/debug/libunitas_runtime.dylib" dotnet $(EDITOR_TEST_BINARY) $$shard & pids="$$pids $$!"; \
+		python3 tools/verify.py run-once dotnet-test-editor-$$shard $(DOTNET_SHARD_TIMEOUT_SECONDS) env UNITAS_PLAYER_BUNDLE_DIR="$(EDITOR_TEST_BUNDLE)" UNITAS_RUNTIME_LIBRARY="$(DOTNET_TEST_NATIVE_LIB)" UNITAS_EDITOR_ABI_LIBRARY="$(DOTNET_TEST_EDITOR_ABI_LIB)" dotnet $(EDITOR_TEST_BINARY) $$shard & pids="$$pids $$!"; \
 		running=$$((running+1)); \
 		if [ $$running -ge $(EDITOR_TEST_SHARD_FANOUT) ]; then \
 			for pid in $$pids; do wait $$pid || rc=1; done; pids=""; running=0; \

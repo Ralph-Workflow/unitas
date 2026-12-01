@@ -74,7 +74,7 @@ def test_heavy_rust_packages_cap_concurrent_binaries_below_the_default() -> None
 
 
 def test_cargo_test_uses_dedicated_target_dir() -> None:
-    assert verify.CARGO_TEST_TARGET_DIR == verify.REPO_ROOT / "target" / "test-rs"
+    assert Path.home() / ".cache" / "unitas" / "test-rs" == verify.CARGO_TEST_TARGET_DIR
     assert verify.CARGO_TEST_TARGET_DIR == verify.RUST_TEST_TARGET_DIR
     makefile = (verify.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
     assert "cargo-test-compile" in makefile
@@ -88,19 +88,48 @@ def test_cargo_test_compile_writes_a_reuse_manifest(tmp_path: Path) -> None:
     binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     binary.chmod(0o755)
     binaries = [("fake", str(binary), str(package))]
+    stage = tmp_path / "stage"
 
     def fake_compile() -> tuple[int, list[tuple[str, str, str]]]:
         return 0, binaries
 
     with (
         mock.patch.object(verify, "RUST_TEST_TARGET_DIR", tmp_path),
+        mock.patch.object(verify, "rust_test_stage_dir", return_value=stage),
         mock.patch.object(verify, "cargo_test_binaries", side_effect=fake_compile),
         contextlib.redirect_stdout(io.StringIO()),
     ):
         code = verify.run_cargo_test_compile()
         loaded = verify.load_rust_test_binaries_manifest()
     assert code == 0
-    assert loaded == binaries
+    assert loaded is not None
+    assert len(loaded) == 1
+    name, executable, package_dir = loaded[0]
+    assert name == "fake"
+    assert package_dir == str(package)
+    assert Path(executable).parent == stage
+    assert Path(executable).is_file()
+
+
+def test_rust_test_binaries_are_staged_on_local_storage(tmp_path: Path) -> None:
+    package = tmp_path / "pkg"
+    package.mkdir()
+    binary = tmp_path / "fake_test"
+    binary.write_text("a", encoding="utf-8")
+    binary.chmod(0o755)
+    stage = tmp_path / "stage"
+    with mock.patch.object(verify, "rust_test_stage_dir", return_value=stage):
+        staged = verify.stage_rust_test_binaries([("fake", str(binary), str(package))])
+    assert len(staged) == 1
+    name, executable, package_dir = staged[0]
+    assert name == "fake"
+    assert package_dir == str(package)
+    assert Path(executable).parent == stage
+    assert Path(executable).read_text(encoding="utf-8") == "a"
+    binary.write_text("bb", encoding="utf-8")
+    with mock.patch.object(verify, "rust_test_stage_dir", return_value=stage):
+        staged = verify.stage_rust_test_binaries([("fake", str(binary), str(package))])
+    assert Path(staged[0][1]).read_text(encoding="utf-8") == "bb"
 
 
 def test_cargo_test_reuses_compile_manifest_without_recompiling(tmp_path: Path) -> None:
