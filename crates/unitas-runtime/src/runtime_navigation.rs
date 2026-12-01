@@ -147,7 +147,7 @@ impl Runtime {
         let collected = self.collect_scene_navmesh_source(scene_index, use_geometry);
         let entity_layers = entity_layers_from_scene(&self.scenes[scene_index]);
         let (source, contributors) = collect_surface_source(
-            &SurfaceCollectFilter {
+            &SurfaceCollectQuery {
                 surface_entity: entity,
                 collect_objects,
                 center,
@@ -781,7 +781,7 @@ fn layer_allowed(layer_mask: u32, layer: u32) -> bool {
     layer >= 32 || (layer_mask & (1u32 << layer)) != 0
 }
 
-struct SurfaceCollectFilter {
+struct SurfaceCollectQuery {
     surface_entity: EntityId,
     collect_objects: CollectObjects,
     center: [f64; 3],
@@ -790,7 +790,7 @@ struct SurfaceCollectFilter {
 }
 
 fn collect_surface_source(
-    filter: &SurfaceCollectFilter,
+    query: &SurfaceCollectQuery,
     entity_layers: &std::collections::HashMap<EntityId, u32>,
     collected: &[(EntityId, Vec<[[f64; 3]; 3]>)],
     graph: &SceneGraph,
@@ -799,10 +799,10 @@ fn collect_surface_source(
     let mut contributors = Vec::new();
     for (entity, triangles) in collected {
         let layer = entity_layers.get(entity).copied().unwrap_or(0);
-        if !layer_allowed(filter.layer_mask, layer) {
+        if !layer_allowed(query.layer_mask, layer) {
             continue;
         }
-        if !surface_collects(filter, *entity, graph) {
+        if !surface_collects(query, *entity, graph) {
             continue;
         }
         source.extend_from_slice(triangles);
@@ -811,34 +811,30 @@ fn collect_surface_source(
     (source, contributors)
 }
 
-fn surface_collects(
-    filter: &SurfaceCollectFilter,
-    candidate: EntityId,
-    graph: &SceneGraph,
-) -> bool {
-    match filter.collect_objects {
+fn surface_collects(query: &SurfaceCollectQuery, candidate: EntityId, graph: &SceneGraph) -> bool {
+    match query.collect_objects {
         CollectObjects::All => true,
-        CollectObjects::Children => is_self_or_descendant(graph, candidate, filter.surface_entity),
+        CollectObjects::Children => is_self_or_descendant(graph, candidate, query.surface_entity),
         CollectObjects::Volume => {
-            let Some(surface_world) = graph.world_transform(filter.surface_entity) else {
+            let Some(surface_world) = graph.world_transform(query.surface_entity) else {
                 return false;
             };
             let Some(candidate_world) = graph.world_transform(candidate) else {
                 return false;
             };
             let volume_center = [
-                f64::from(surface_world.translation[0]) + filter.center[0],
-                f64::from(surface_world.translation[1]) + filter.center[1],
-                f64::from(surface_world.translation[2]) + filter.center[2],
+                f64::from(surface_world.translation[0]) + query.center[0],
+                f64::from(surface_world.translation[1]) + query.center[1],
+                f64::from(surface_world.translation[2]) + query.center[2],
             ];
             let position = [
                 f64::from(candidate_world.translation[0]),
                 f64::from(candidate_world.translation[1]),
                 f64::from(candidate_world.translation[2]),
             ];
-            (position[0] - volume_center[0]).abs() <= filter.size[0] * 0.5
-                && (position[1] - volume_center[1]).abs() <= filter.size[1] * 0.5
-                && (position[2] - volume_center[2]).abs() <= filter.size[2] * 0.5
+            (position[0] - volume_center[0]).abs() <= query.size[0] * 0.5
+                && (position[1] - volume_center[1]).abs() <= query.size[1] * 0.5
+                && (position[2] - volume_center[2]).abs() <= query.size[2] * 0.5
         }
     }
 }

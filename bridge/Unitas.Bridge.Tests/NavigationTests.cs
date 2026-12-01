@@ -314,6 +314,12 @@ NavMeshObstacle:
                     Vector3[] buffer = new Vector3[path.corners.Length];
                     int nonAllocCount = path.GetCornersNonAlloc(buffer);
                     Check.Equal("NavMeshPath.GetCornersNonAlloc copies corner count", path.corners.Length, nonAllocCount);
+                    Vector3[] truncated = new Vector3[Math.Min(8, path.corners.Length)];
+                    int truncatedCount = path.GetCornersNonAlloc(truncated);
+                    Check.Equal(
+                        "NavMeshPath.GetCornersNonAlloc respects buffer capacity",
+                        truncated.Length,
+                        truncatedCount);
 
                     Vector3 target = new Vector3(1.2f, 0f, -0.2f);
                     bool setOk = agent.SetDestination(target);

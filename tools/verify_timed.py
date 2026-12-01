@@ -518,10 +518,12 @@ def check_contention(path: Path, elapsed: float, budget: float) -> int:
     except (OSError, ValueError, KeyError, TypeError) as error:
         sys.stderr.write(f"verify could not read the contention record at {path}: {error}\n")
         return 1
+    adjusted = adjusted_seconds(elapsed, share)
     sys.stdout.write(
-        f"verify contention share {share:.2f}, wall {elapsed:.0f}s of {budget:g}s fixed budget\n"
+        f"verify contention share {share:.2f}, wall {elapsed:.0f}s "
+        f"(adjusted {adjusted:.0f}s) of {budget:g}s fixed budget\n"
     )
-    if elapsed <= budget:
+    if adjusted <= budget:
         return 0
     sys.stdout.write(f"verify exceeded the {budget:g}s enforced limit\n")
     return 1

@@ -417,6 +417,24 @@ def test_contention_adjusted_seconds_removes_the_share_the_host_was_busy() -> No
     assert verify_timed.adjusted_seconds(ADJUSTED_ELAPSED_SECONDS, 1.0) == 0.0
 
 
+def test_outer_verify_contention_check_judges_adjusted_time(
+    tmp_path: Path,
+) -> None:
+    record = tmp_path / "verify-contention.json"
+    record.write_text('{"share": 0.25, "elapsed": 160.0, "root_pid": 1}', encoding="utf-8")
+    stdout = io.StringIO()
+    with contextlib.redirect_stdout(stdout):
+        contended = verify_timed.check_contention(record, 160.0, 124.0)
+        quiet = verify_timed.check_contention(record, 160.0, 100.0)
+        under = verify_timed.check_contention(record, 100.0, 124.0)
+    reported = stdout.getvalue()
+    assert contended == 0
+    assert quiet == 1
+    assert under == 0
+    assert "adjusted" in reported
+    assert "verify exceeded the 100s enforced limit" in reported
+
+
 def test_timed_gate_reruns_once_and_passes_when_the_re_run_fits_the_budget() -> None:
     clock = _ScriptedClock([0.0, 0.0, 2.0])
     with mock.patch.object(verify_timed, "HostContention") as contention:
