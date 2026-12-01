@@ -283,6 +283,14 @@ class ContentionWindow:
         self.refresh()
         return self.deadline
 
+    def current_share(self) -> float:
+        self.refresh()
+        return self.contention.share(self.clock() - self.started)
+
+    def peak_contention_share(self) -> float:
+        self.refresh()
+        return self.peak_share
+
     def report(self) -> tuple[float, float]:
         elapsed = self.clock() - self.started
         self.contention.sample()

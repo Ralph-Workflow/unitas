@@ -25,6 +25,7 @@ from tools import (
     verify_device,
     verify_perf,
     verify_samples,
+    verify_timed,
 )
 
 if TYPE_CHECKING:
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
 
 HOLD_SECONDS = 2.0
 MEASURED_VALUE = 1.0
+HOST_CONTENTION_SHARE = 0.5
 _SCORE_FROM_ASSERTION = 7
 MEASURED_CEILING = 8.4
 
@@ -147,6 +149,14 @@ def test_cargo_test_orders_heaviest_packages_first(tmp_path: Path) -> None:
     ]
 
 
+class FakeClock:
+    def __init__(self, now: float) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+
 def write_holding_fake(script: Path, order: Path, hold_seconds: float) -> None:
     script.write_text(
         f"#!{sys.executable}\n"
@@ -174,10 +184,10 @@ def record_in_flight_spans(
 
     def recording(
         item: tuple[str, str, str, threading.Semaphore, threading.Semaphore | None],
-        suite_deadline: float | None = None,
+        window: verify.ContentionWindow | None = verify.NO_LIVE_WINDOW,
     ) -> tuple[str, int, float, str]:
         started = time.monotonic()
-        result = original(item, suite_deadline)
+        result = original(item, window)
         spans.append((started, time.monotonic()))
         return result
 
@@ -311,9 +321,12 @@ def test_hung_rust_test_binary_is_killed_when_the_suite_budget_is_spent(
     script = tmp_path / "ok_test.sh"
     script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     script.chmod(0o755)
+    clock = FakeClock(time.monotonic() - verify.RUST_TEST_SUITE_TIMEOUT_SECONDS * 4)
+    with mock.patch.object(verify_timed, "HostContention"):
+        window = verify.ContentionWindow(verify.RUST_TEST_SUITE_TIMEOUT_SECONDS, clock)
     results = verify.run_test_binaries(
         [("skipped", str(script), str(package))],
-        suite_deadline=time.monotonic() - 1,
+        window=window,
     )
     name, code, _elapsed, output = results[0]
     assert name == "skipped"
@@ -329,9 +342,9 @@ def test_rust_test_gate_streams_each_binary_result(tmp_path: Path) -> None:
 
     def fake_run(
         item: tuple[str, str, str, threading.Semaphore, threading.Semaphore | None],
-        suite_deadline: float | None = None,
+        window: verify.ContentionWindow | None = verify.NO_LIVE_WINDOW,
     ) -> tuple[str, int, float, str]:
-        del suite_deadline
+        del window
         name, _executable, _package_dir, package_slot, _heavy_slot = item
         with package_slot:
             return name, 0, 0.01, ""
@@ -347,6 +360,20 @@ def test_rust_test_gate_streams_each_binary_result(tmp_path: Path) -> None:
     streamed = stream.getvalue()
     assert "rust test alpha: exit 0" in streamed
     assert "rust test beta: exit 0" in streamed
+
+
+def test_rust_test_suite_deadline_extends_with_the_host_contention() -> None:
+    clock = FakeClock(time.monotonic())
+    with mock.patch.object(verify_timed, "HostContention") as contention:
+        contention.return_value.share.return_value = HOST_CONTENTION_SHARE
+        window = verify.ContentionWindow(verify.RUST_TEST_SUITE_TIMEOUT_SECONDS, clock)
+        clock.now += verify_timed.CONTENTION_SAMPLE_SECONDS * 2
+        share = window.current_share()
+        deadline = window.current_deadline()
+        timeout = verify.rust_test_binary_timeout(window)
+    assert share == HOST_CONTENTION_SHARE
+    assert deadline == window.started + verify.RUST_TEST_SUITE_TIMEOUT_SECONDS * 2.0
+    assert timeout == verify.RUST_TEST_BINARY_TIMEOUT_SECONDS * 2.0
 
 
 def test_rust_test_binary_timeout_scales_with_host_contention() -> None:

@@ -4,7 +4,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use unitas_asset::project::{
-    build_compatibility_report, MigrationStatus, Project, BASELINE_UNITY_VERSION,
+    build_compatibility_report, CompatibilityFinding, MigrationStatus, Project,
+    BASELINE_UNITY_VERSION,
 };
 use unitas_asset::project_settings_loader::load_project_settings;
 use unitas_asset::scene;
@@ -14,6 +15,9 @@ use unitas_asset::texture::import::{
 };
 use unitas_asset::trust::TrustStore;
 use unitas_asset::unity_yaml;
+
+const ALLOWED_COMPATIBILITY_STATES: [&str; 2] = ["Supported", "Partially_Supported"];
+const EXPECTED_PARTIALLY_SUPPORTED: [&str; 1] = ["com.unity.textmeshpro"];
 
 fn platformer_2d_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples/2d-platformer")
@@ -30,6 +34,50 @@ fn temp_trust_store(name: &str) -> std::io::Result<TrustStore> {
     ));
     fs::create_dir_all(&dir)?;
     Ok(TrustStore::new(dir.join("trust.json")))
+}
+
+fn compatibility_gaps(findings: &[&CompatibilityFinding]) -> Vec<String> {
+    findings
+        .iter()
+        .filter(|finding| !ALLOWED_COMPATIBILITY_STATES.contains(&finding.state.as_str()))
+        .map(|finding| format!("{}: {}", finding.identity, finding.state))
+        .collect()
+}
+
+fn partially_supported_identities<'a>(findings: &[&'a CompatibilityFinding]) -> BTreeSet<&'a str> {
+    findings
+        .iter()
+        .filter(|finding| finding.state == "Partially_Supported")
+        .map(|finding| finding.identity.as_str())
+        .collect()
+}
+
+#[test]
+fn a_state_below_partially_supported_is_reported_as_a_gap() {
+    for state in [
+        "Unsupported",
+        "Unknown",
+        "Platform_Limited",
+        "Externally_Unavailable",
+    ] {
+        let finding = CompatibilityFinding {
+            identity: "com.unity.example".to_string(),
+            category: "package".to_string(),
+            catalog_id: "com.unity.example".to_string(),
+            tier: "Semantic".to_string(),
+            state: state.to_string(),
+            notes: String::new(),
+        };
+        assert_eq!(
+            compatibility_gaps(&[&finding]),
+            vec![format!("com.unity.example: {state}")],
+            "the {state} state must be a gap that names the identity and the state"
+        );
+        assert!(
+            partially_supported_identities(&[&finding]).is_empty(),
+            "the {state} state must not pass for a Partially_Supported feature"
+        );
+    }
 }
 
 #[test]
@@ -83,17 +131,21 @@ fn platformer_2d_project_opens_current_with_supported_compatibility_and_2d_setti
         compatibility.accounts_for_all(&report),
         "compatibility report must account for every asset, package, and setting"
     );
-    let unsupported: Vec<String> = compatibility
+    let findings: Vec<_> = compatibility
         .asset_findings
         .iter()
         .chain(compatibility.package_findings.iter())
         .chain(compatibility.setting_findings.iter())
-        .filter(|finding| finding.state != "Supported")
-        .map(|finding| format!("{}: {}", finding.identity, finding.state))
         .collect();
+    let gaps = compatibility_gaps(&findings);
     assert!(
-        unsupported.is_empty(),
-        "every feature the 2d-platformer sample uses must be Supported: {unsupported:?}"
+        gaps.is_empty(),
+        "every feature the 2d-platformer sample uses must be Supported or Partially_Supported: {gaps:?}"
+    );
+    assert_eq!(
+        partially_supported_identities(&findings),
+        BTreeSet::from(EXPECTED_PARTIALLY_SUPPORTED),
+        "TextMeshPro is the only feature the 2d-platformer sample carries as Partially_Supported"
     );
 
     let settings = load_project_settings(&root)?;

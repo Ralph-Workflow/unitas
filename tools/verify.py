@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from tools.verify_timed import (
     CONTENTION_MAX_EXTENSION_FACTOR,
     GATE_ROOT_PID_ENV,
+    ContentionWindow,
     adjusted_seconds,
     descendant_pids,
     host_contention_share,
@@ -42,6 +43,7 @@ from tools.verify_timed import (
 __all__ = [
     "CONTENTION_MAX_EXTENSION_FACTOR",
     "GATE_ROOT_PID_ENV",
+    "ContentionWindow",
     "adjusted_seconds",
     "descendant_pids",
     "host_contention_share",
@@ -452,6 +454,7 @@ RUST_TEST_HEAVY_PACKAGE_CONCURRENCY = 1
 RUST_TEST_HEAVY_GLOBAL_CONCURRENCY = 4
 RUST_TEST_HEAVIEST_PACKAGE_BINARIES = 5
 RUST_TEST_HEAVY_PACKAGES = ("unitas-build", "unitas-editor-abi", "unitas-runtime", "unitas-render")
+NO_LIVE_WINDOW: ContentionWindow | None = None
 LANE_LIMIT_FACTS = (
     ("verification-policy.md", "authoritative_verify_command", "verification_enforced_limit"),
     ("verification-policy.md", "fast_path_command", "fast_path_enforced_limit"),
@@ -2562,14 +2565,17 @@ def rust_test_timeout_scale() -> tuple[float, float]:
     return scale, share
 
 
-def rust_test_binary_timeout() -> float:
-    scale, _share = rust_test_timeout_scale()
+def rust_test_window_scale(window: ContentionWindow | None) -> tuple[float, float]:
+    if window is None:
+        return rust_test_timeout_scale()
+    share = window.peak_contention_share()
+    scale = min(CONTENTION_MAX_EXTENSION_FACTOR, 1.0 / max(1e-6, 1.0 - share))
+    return scale, share
+
+
+def rust_test_binary_timeout(window: ContentionWindow | None = NO_LIVE_WINDOW) -> float:
+    scale, _share = rust_test_window_scale(window)
     return RUST_TEST_BINARY_TIMEOUT_SECONDS * scale
-
-
-def rust_test_suite_timeout() -> float:
-    scale, _share = rust_test_timeout_scale()
-    return RUST_TEST_SUITE_TIMEOUT_SECONDS * scale
 
 
 def rust_test_child_env(
@@ -2583,14 +2589,14 @@ def rust_test_child_env(
 
 def run_one_test_binary(
     item: tuple[str, str, str, threading.Semaphore, threading.Semaphore | None],
-    suite_deadline: float | None = None,
+    window: ContentionWindow | None = NO_LIVE_WINDOW,
 ) -> tuple[str, int, float, str]:
     name, executable, package_dir, package_slot, heavy_slot = item
 
     def execute() -> tuple[str, int, float, str]:
         started = time.monotonic()
-        if suite_deadline is not None and started >= suite_deadline:
-            _scale, share = rust_test_timeout_scale()
+        if window is not None and started >= window.current_deadline():
+            _scale, share = rust_test_window_scale(window)
             output = (
                 f"rust test binary {name} was not started: the Rust suite runner limit of "
                 f"{RUST_TEST_SUITE_TIMEOUT_SECONDS:g}s was already spent (host share {share:.2f}); "
@@ -2598,7 +2604,7 @@ def run_one_test_binary(
                 "(docs/ralph-workflow-policy/testing-policy.md rule 8)" + chr(10)
             )
             return name, RUST_TEST_BINARY_TIMEOUT_EXIT_CODE, 0.0, output
-        timeout = rust_test_binary_timeout()
+        timeout = rust_test_binary_timeout(window)
         process = subprocess.Popen(
             [executable],
             cwd=package_dir,
@@ -2616,7 +2622,7 @@ def run_one_test_binary(
             kill_timed_gate_group(process)
             raw = expired.output
             code = RUST_TEST_BINARY_TIMEOUT_EXIT_CODE
-            _scale, share = rust_test_timeout_scale()
+            _scale, share = rust_test_window_scale(window)
             output = (raw or b"").decode("utf-8", errors="replace") + (
                 f"rust test binary {name} exceeded its {timeout:.0f}s contention-adjusted "
                 f"runner limit (nominal {RUST_TEST_BINARY_TIMEOUT_SECONDS:g}s, host share "
@@ -2651,7 +2657,7 @@ def order_test_binaries(
 
 def run_test_binaries(
     binaries: list[tuple[str, str, str]],
-    suite_deadline: float | None = None,
+    window: ContentionWindow | None = NO_LIVE_WINDOW,
 ) -> list[tuple[str, int, float, str]]:
     ordered = order_test_binaries(binaries)
     package_slots: dict[str, threading.Semaphore] = {}
@@ -2678,7 +2684,7 @@ def run_test_binaries(
     results: list[tuple[str, int, float, str] | None] = [None] * len(tasks)
     with ThreadPoolExecutor(max_workers=min(RUST_TEST_CONCURRENCY, len(tasks))) as pool:
         futures = {
-            pool.submit(run_one_test_binary, task, suite_deadline): index
+            pool.submit(run_one_test_binary, task, window): index
             for index, task in enumerate(tasks)
         }
         for future in as_completed(futures):
@@ -2788,8 +2794,8 @@ def run_cargo_test() -> int:
         )
         return 1
     write_rust_test_binaries_manifest(binaries)
-    suite_deadline = time.monotonic() + rust_test_suite_timeout()
-    results = run_test_binaries(binaries, suite_deadline)
+    window = ContentionWindow(RUST_TEST_SUITE_TIMEOUT_SECONDS, time.monotonic)
+    results = run_test_binaries(binaries, window)
     executed = time.monotonic() - started - compiled
     package_count = len({package_dir for _name, _executable, package_dir in binaries})
     failures = 0
