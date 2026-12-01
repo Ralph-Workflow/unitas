@@ -222,6 +222,67 @@ fn sample_scene_kinematic_platform_keeps_serialized_transform_and_body_pose()
 }
 
 #[test]
+fn hosted_style_scaled_parent_must_not_displace_the_sample_kinematic_platform()
+-> Result<(), Box<dyn Error>> {
+    const BUMPER_FLOOR_POSITION: [f64; 3] = [10.0, -0.25, 0.0];
+    const BUMPER_FLOOR_SCALE: [f32; 3] = [8.0, 0.5, 12.0];
+    const DISPLACED_WORLD_X: f64 = -70.0;
+
+    let scene_path = match sample_scene_path() {
+        Some(path) => path,
+        None => return Ok(()),
+    };
+    let mut runtime = Runtime::new()?;
+    runtime.load_cooked_scene_file(&scene_path)?;
+    let platform = EntityId::new(entity_handle(&runtime, SAMPLE_KINEMATIC_NAME)?);
+    let floor = EntityId::new(entity_handle(&runtime, "BumperFloor")?);
+
+    let floor_world = graph_translation(&runtime, floor)?;
+    assert_vector_close(
+        floor_world,
+        BUMPER_FLOOR_POSITION,
+        "BumperFloor authored world pose",
+        TOLERANCE,
+    );
+    let platform_world = graph_translation(&runtime, platform)?;
+    assert_vector_close(
+        platform_world,
+        KINEMATIC_POSITION,
+        "RotatingPlatform must stay at its authored world pose after load",
+        TOLERANCE,
+    );
+    assert!(
+        (platform_world[0] - DISPLACED_WORLD_X).abs() > 1.0,
+        "RotatingPlatform world.x must not be the BumperFloor-scaled displacement {DISPLACED_WORLD_X}, got {platform_world:?}"
+    );
+
+    let floor_scale = {
+        let graph = runtime
+            .scene_graph()
+            .ok_or("runtime exposes no scene graph after load")?;
+        graph
+            .transform(floor)
+            .map(|transform| transform.scale)
+            .ok_or("BumperFloor has no transform")?
+    };
+    assert_vector_close(
+        [
+            f64::from(floor_scale[0]),
+            f64::from(floor_scale[1]),
+            f64::from(floor_scale[2]),
+        ],
+        [
+            f64::from(BUMPER_FLOOR_SCALE[0]),
+            f64::from(BUMPER_FLOOR_SCALE[1]),
+            f64::from(BUMPER_FLOOR_SCALE[2]),
+        ],
+        "BumperFloor authored scale",
+        TOLERANCE,
+    );
+    Ok(())
+}
+
+#[test]
 fn kinematic_platform_at_its_serialized_pose_supports_the_dynamic_marble()
 -> Result<(), Box<dyn Error>> {
     let (temp_dir, scene_path) = write_scene("dynamic_marble")?;

@@ -33,6 +33,8 @@ namespace Unitas.Bridge
                 throw new InvalidDataException("The cooked scene body length is invalid.");
             }
 
+            _sceneParentEntities.Clear();
+
             using JsonDocument document = JsonDocument.Parse(payload.AsMemory(48, (int)jsonLength));
             JsonElement root = document.RootElement;
             JsonElement nodes = RequiredCookedArray(root, "nodes");

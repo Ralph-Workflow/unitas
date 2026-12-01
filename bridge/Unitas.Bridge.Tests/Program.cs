@@ -54,6 +54,7 @@ namespace Unitas.Bridge.Tests
                 ("TestEndToEndRustTriggerOrder", () => TestEndToEndRustTriggerOrder()),
                 ("CollisionCounterpartTests.Run", () => CollisionCounterpartTests.Run()),
                 ("SceneTransformSeedTests.Run", () => SceneTransformSeedTests.Run()),
+                ("SceneParentReloadTests.Run", () => SceneParentReloadTests.Run()),
                 ("PrefabInstanceSceneTests.Run", () => PrefabInstanceSceneTests.Run()),
                 ("TestSceneReloadDropsPreviousSceneScripts", () => TestSceneReloadDropsPreviousSceneScripts()),
                 ("TestLayerMaskConversions", () => TestLayerMaskConversions()),
@@ -170,6 +171,11 @@ namespace Unitas.Bridge.Tests
                 ("TerrainTests.Run", () => TerrainTests.Run()),
             };
 
+            if (TryRunSingleNamedSuite(args, suite, out int namedExit))
+            {
+                return namedExit;
+            }
+
             int shard = 1;
             int shardCount = 1;
             for (int i = 0; i < args.Length - 1; i++)
@@ -213,6 +219,44 @@ namespace Unitas.Bridge.Tests
         }
 
         private const int SuiteTimeoutSeconds = 90;
+
+        private static bool TryRunSingleNamedSuite(
+            string[] args,
+            (string Name, Action Run)[] suite,
+            out int exitCode)
+        {
+            exitCode = 0;
+            if (args.Length != 1
+                || string.Equals(args[0], "--perf", StringComparison.Ordinal)
+                || args[0].StartsWith('-'))
+            {
+                return false;
+            }
+
+            for (int i = 0; i < suite.Length; i++)
+            {
+                if (!string.Equals(suite[i].Name, args[0], StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                RunNamedSuite(suite[i].Name, suite[i].Run);
+                if (Check.FailureCount > 0)
+                {
+                    Console.WriteLine("Total failures: " + Check.FailureCount);
+                    exitCode = ExitHost(1);
+                    return true;
+                }
+
+                Console.WriteLine((object)"All checks passed.");
+                exitCode = ExitHost(0);
+                return true;
+            }
+
+            Console.WriteLine("unknown suite: " + args[0]);
+            exitCode = ExitHost(1);
+            return true;
+        }
 
         private static void RunNamedSuite(string name, Action suite)
         {

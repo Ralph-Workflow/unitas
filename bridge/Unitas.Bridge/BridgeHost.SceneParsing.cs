@@ -14,6 +14,11 @@ namespace Unitas.Bridge
         {
             if (mode == LoadSceneMode.Single)
             {
+                // Drop prior parent links before rebuilding. A YAML single load
+                // otherwise keeps stale entries and WireSceneParent can reattach
+                // root objects under a leftover scaled parent (RotatingPlatform
+                // under BumperFloor → world x -70).
+                _sceneParentEntities.Clear();
                 _sceneObjectNames.Clear();
                 _sceneObjectLayers.Clear();
                 _sceneRigidbodies.Clear();

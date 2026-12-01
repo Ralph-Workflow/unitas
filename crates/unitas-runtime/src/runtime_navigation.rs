@@ -146,16 +146,18 @@ impl Runtime {
         };
         let collected = self.collect_scene_navmesh_source(scene_index, use_geometry);
         let entity_layers = entity_layers_from_scene(&self.scenes[scene_index]);
-        let collection = SurfaceCollection {
-            collect_objects,
-            center,
-            size,
-            layer_mask,
-            entity_layers: &entity_layers,
-            collected: &collected,
-            graph: &self.scenes[scene_index].graph,
-        };
-        let (source, contributors) = collect_surface_source(entity, &collection);
+        let (source, contributors) = collect_surface_source(
+            &SurfaceCollectFilter {
+                surface_entity: entity,
+                collect_objects,
+                center,
+                size,
+                layer_mask,
+            },
+            &entity_layers,
+            &collected,
+            &self.scenes[scene_index].graph,
+        );
         if source.is_empty() {
             if authored.is_empty() {
                 return false;
@@ -779,28 +781,28 @@ fn layer_allowed(layer_mask: u32, layer: u32) -> bool {
     layer >= 32 || (layer_mask & (1u32 << layer)) != 0
 }
 
-struct SurfaceCollection<'a> {
+struct SurfaceCollectFilter {
+    surface_entity: EntityId,
     collect_objects: CollectObjects,
     center: [f64; 3],
     size: [f64; 3],
     layer_mask: u32,
-    entity_layers: &'a std::collections::HashMap<EntityId, u32>,
-    collected: &'a [(EntityId, Vec<[[f64; 3]; 3]>)],
-    graph: &'a SceneGraph,
 }
 
 fn collect_surface_source(
-    surface_entity: EntityId,
-    collection: &SurfaceCollection<'_>,
+    filter: &SurfaceCollectFilter,
+    entity_layers: &std::collections::HashMap<EntityId, u32>,
+    collected: &[(EntityId, Vec<[[f64; 3]; 3]>)],
+    graph: &SceneGraph,
 ) -> (Vec<[[f64; 3]; 3]>, Vec<EntityId>) {
     let mut source = Vec::new();
     let mut contributors = Vec::new();
-    for (entity, triangles) in collection.collected {
-        let layer = collection.entity_layers.get(entity).copied().unwrap_or(0);
-        if !layer_allowed(collection.layer_mask, layer) {
+    for (entity, triangles) in collected {
+        let layer = entity_layers.get(entity).copied().unwrap_or(0);
+        if !layer_allowed(filter.layer_mask, layer) {
             continue;
         }
-        if !surface_collects(surface_entity, *entity, collection) {
+        if !surface_collects(filter, *entity, graph) {
             continue;
         }
         source.extend_from_slice(triangles);
@@ -810,37 +812,33 @@ fn collect_surface_source(
 }
 
 fn surface_collects(
-    surface_entity: EntityId,
+    filter: &SurfaceCollectFilter,
     candidate: EntityId,
-    collection: &SurfaceCollection<'_>,
+    graph: &SceneGraph,
 ) -> bool {
-    match collection.collect_objects {
+    match filter.collect_objects {
         CollectObjects::All => true,
-        CollectObjects::Children => {
-            is_self_or_descendant(collection.graph, candidate, surface_entity)
-        }
+        CollectObjects::Children => is_self_or_descendant(graph, candidate, filter.surface_entity),
         CollectObjects::Volume => {
-            let Some(surface_world) = collection.graph.world_transform(surface_entity) else {
+            let Some(surface_world) = graph.world_transform(filter.surface_entity) else {
                 return false;
             };
-            let Some(candidate_world) = collection.graph.world_transform(candidate) else {
+            let Some(candidate_world) = graph.world_transform(candidate) else {
                 return false;
             };
-            let center = collection.center;
-            let size = collection.size;
             let volume_center = [
-                f64::from(surface_world.translation[0]) + center[0],
-                f64::from(surface_world.translation[1]) + center[1],
-                f64::from(surface_world.translation[2]) + center[2],
+                f64::from(surface_world.translation[0]) + filter.center[0],
+                f64::from(surface_world.translation[1]) + filter.center[1],
+                f64::from(surface_world.translation[2]) + filter.center[2],
             ];
             let position = [
                 f64::from(candidate_world.translation[0]),
                 f64::from(candidate_world.translation[1]),
                 f64::from(candidate_world.translation[2]),
             ];
-            (position[0] - volume_center[0]).abs() <= size[0] * 0.5
-                && (position[1] - volume_center[1]).abs() <= size[1] * 0.5
-                && (position[2] - volume_center[2]).abs() <= size[2] * 0.5
+            (position[0] - volume_center[0]).abs() <= filter.size[0] * 0.5
+                && (position[1] - volume_center[1]).abs() <= filter.size[1] * 0.5
+                && (position[2] - volume_center[2]).abs() <= filter.size[2] * 0.5
         }
     }
 }
