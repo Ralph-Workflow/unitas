@@ -280,6 +280,12 @@ def test_rust_test_child_env_strips_make_jobserver_keys() -> None:
     assert env["HOME"] == "/var/empty"
 
 
+def test_rust_test_compile_env_strips_symbols_from_test_binaries() -> None:
+    env = verify.rust_test_compile_env({"PATH": "/usr/bin", "RUSTFLAGS": ""})
+    assert verify.RUST_TEST_STRIP_FLAGS == "-C strip=symbols"
+    assert "-C strip=symbols" in env["RUSTFLAGS"]
+
+
 def test_cargo_test_binaries_compile_into_an_isolated_target_dir() -> None:
     captured: dict[str, object] = {}
 
@@ -300,6 +306,7 @@ def test_cargo_test_binaries_compile_into_an_isolated_target_dir() -> None:
     assert isinstance(env, dict)
     for key in verify.RUST_TEST_JOBSERVER_ENV_KEYS:
         assert key not in env
+    assert "-C strip=symbols" in env["RUSTFLAGS"]
 
 
 def test_rust_test_suite_limit_matches_the_recorded_suite_budget() -> None:

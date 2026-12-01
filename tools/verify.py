@@ -440,10 +440,10 @@ SUITE_BUDGET_RE = re.compile(r"(?m)^SUITE_BUDGET_SECONDS\s*:?=\s*(\d+)")
 RUST_TEST_GATE_RUNNER = "verify.py cargo-test"
 MONOLITHIC_RUST_TEST_PATTERN = re.compile(r"cargo test --workspace")
 CARGO_TEST_TARGETS = ("--workspace", "--lib", "--tests", "--bins")
-RUST_TEST_CONCURRENCY = max(8, (os.cpu_count() or 4) // 2)
+RUST_TEST_CONCURRENCY = max(16, os.cpu_count() or 4)
 RUST_TEST_PACKAGE_CONCURRENCY = 8
 RUST_TEST_GLOBAL_CONCURRENCY = 32
-RUST_TEST_STRIP_FLAGS = "-C strip=debuginfo"
+RUST_TEST_STRIP_FLAGS = "-C strip=symbols"
 RustTestTask = tuple[
     str, str, str, threading.Semaphore, threading.Semaphore | None, threading.Semaphore
 ]
@@ -2731,6 +2731,18 @@ def rust_test_binaries_manifest_path() -> Path:
     return RUST_TEST_TARGET_DIR / RUST_TEST_BINARIES_MANIFEST_NAME
 
 
+def warm_rust_test_binaries(binaries: Sequence[tuple[str, str, str]]) -> None:
+    chunk = 8 * 1024 * 1024
+    for _name, executable, _package_dir in binaries:
+        path = Path(executable)
+        try:
+            with path.open("rb") as handle:
+                while handle.read(chunk):
+                    pass
+        except OSError:
+            continue
+
+
 def write_rust_test_binaries_manifest(
     binaries: Sequence[tuple[str, str, str]],
 ) -> None:
@@ -2794,6 +2806,7 @@ def run_cargo_test_compile() -> int:
         )
         return 1
     write_rust_test_binaries_manifest(binaries)
+    warm_rust_test_binaries(binaries)
     sys.stdout.write(
         f"rust test compile: {len(binaries)} binaries ready in {compiled:.2f}s "
         f"(target-dir {RUST_TEST_TARGET_DIR})\n"
