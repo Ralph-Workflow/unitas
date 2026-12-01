@@ -47,6 +47,7 @@ fn resolve_streamed_artifact(roots: &[PathBuf], artifact_path: &str) -> Option<P
 
 /// Walks a shallow set of bundle-shaped directories under `working` looking
 /// for `artifact_path` or `Cooked/<file_name>`.
+#[cfg(not(target_arch = "wasm32"))]
 fn append_staged_bundle_candidates(
     working: &Path,
     relative: &Path,

@@ -83,52 +83,14 @@ pub fn attach_canvas(canvas_id: &str) -> Result<(), RenderError> {
 
 #[cfg(target_os = "emscripten")]
 pub fn attach_canvas(canvas_id: &str) -> Result<(), RenderError> {
-    let canvas = canvas_element(canvas_id).ok_or_else(|| {
-        RenderError::SurfaceUnavailable(format!("the canvas {canvas_id} is not in the document"))
-    })?;
-    let size = (canvas.width(), canvas.height());
-    let instance = web_instance();
-    let surface = create_emscripten_surface(&instance)?;
-    let renderer = pollster::block_on(Renderer::create(instance))?;
-    STATE.with(|cell| {
-        if let Ok(mut state) = cell.try_borrow_mut() {
-            state.renderer = Some(Arc::new(renderer));
-            state.surface = Some(surface);
-            state.size = size;
-            state.configured = None;
-        }
-    });
-    Ok(())
-}
-
-#[cfg(target_os = "emscripten")]
-struct EmscriptenSurface;
-
-#[cfg(target_os = "emscripten")]
-impl wgpu::rwh::HasWindowHandle for EmscriptenSurface {
-    fn window_handle(&self) -> Result<wgpu::rwh::WindowHandle<'_>, wgpu::rwh::HandleError> {
-        Ok(wgpu::rwh::WindowHandle::new(wgpu::rwh::RawWindowHandle::Web(
-            wgpu::rwh::WebWindowHandle::new(0),
-        )))
-    }
-}
-
-#[cfg(target_os = "emscripten")]
-impl wgpu::rwh::HasDisplayHandle for EmscriptenSurface {
-    fn display_handle(&self) -> Result<wgpu::rwh::DisplayHandle<'_>, wgpu::rwh::HandleError> {
-        Ok(wgpu::rwh::DisplayHandle::new(wgpu::rwh::RawDisplayHandle::Web(
-            wgpu::rwh::WebDisplayHandle::new(),
-        )))
-    }
-}
-
-#[cfg(target_os = "emscripten")]
-fn create_emscripten_surface(instance: &wgpu::Instance) -> Result<wgpu::Surface<'static>, RenderError> {
-    instance
-        .create_surface(wgpu::SurfaceTarget::DisplayAndWindow(Box::new(
-            EmscriptenSurface,
-        )))
-        .map_err(|error| RenderError::SurfaceUnavailable(error.to_string()))
+    let _ = canvas_element(canvas_id);
+    // wgpu 30 offers no emscripten surface: its GLES backend creates no
+    // emscripten surface, and raw-window-handle 0.6 has no safe constructor for
+    // a web window handle, so the surface cannot be bound to the page's WebGL2
+    // context without unsafe code this workspace forbids.
+    Err(RenderError::SurfaceUnavailable(format!(
+        "the canvas {canvas_id} cannot back a wgpu surface on the emscripten target"
+    )))
 }
 
 #[cfg(target_arch = "wasm32")]

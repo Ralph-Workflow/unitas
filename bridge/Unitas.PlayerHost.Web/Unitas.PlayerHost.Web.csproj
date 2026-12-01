@@ -30,7 +30,13 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Unitas.Bridge\Unitas.Bridge.csproj" />
-    <ProjectReference Include="..\Unitas.PlayerHost\Unitas.PlayerHost.csproj" />
+    <!-- The web host shares only the stage enum with the managed player host; the
+         host's Roslyn dependency would ship the compiler to every browser. -->
+    <ProjectReference Include="..\Unitas.PlayerHost\Unitas.PlayerHost.csproj" Condition="'$(UnitasWebHost)' != 'true'" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(UnitasWebHost)' == 'true'">
+    <Compile Include="..\Unitas.PlayerHost\PlayerHostStage.cs" Link="PlayerHostStage.cs" />
   </ItemGroup>
 
   <Target Name="RenameUnitasWasmImportModules" AfterTargets="_WasmLinkDotNet">

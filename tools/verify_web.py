@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import http.server
+import itertools
 import json
 import os
 import struct
@@ -72,6 +73,9 @@ WEB_HOST_PROJECT = "bridge/Unitas.PlayerHost.Web"
 SERVER_HOST = "127.0.0.1"
 MIN_FRAMES = 60
 FRAME_DEADLINE_SECONDS = 30
+AUDIO_ENERGY_FLOOR = 0.0001
+AUDIO_MAX_SILENT_RUN_MS = 750.0
+AUDIO_MIN_TICKS = 8
 DEFAULT_BUDGET_SECONDS = 180.0
 BUILD_BUDGET_SECONDS = 900.0
 PUBLISH_BUDGET_SECONDS = 600.0
@@ -590,6 +594,30 @@ def pointer_mode_field(value: object) -> str:
     return INPUT_MODE_NONE
 
 
+def audio_fields(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        value = {}
+    ticks = value.get("ticks")
+    errors = value.get("errors")
+    return {
+        "present": value.get("present") is True,
+        "oracle_installed": value.get("oracle_installed") is True,
+        "constructor_found": value.get("constructor_found") is True,
+        "contexts": as_int(value.get("contexts"), 0),
+        "sample_rate": as_int(value.get("sample_rate"), 0),
+        "state": str(value.get("state", "none")),
+        "errors": [str(entry) for entry in errors] if isinstance(errors, list) else [],
+        "total_ticks": as_int(value.get("total_ticks"), 0),
+        "ticks": [tick for tick in ticks if isinstance(tick, dict)]
+        if isinstance(ticks, list)
+        else [],
+        "window_start_ms": as_float(value.get("window_start"), 0.0),
+        "window_end_ms": as_float(value.get("window_end"), 0.0),
+        "gesture": str(value.get("gesture", INPUT_MODE_NONE)),
+        "gesture_note": str(value.get("gesture_note", "")),
+    }
+
+
 def clock_failure_reason(report: dict[str, object]) -> str | None:
     first = optional_number(report.get("native_profiler_ms_first"))
     second = optional_number(report.get("native_profiler_ms_second"))
@@ -740,6 +768,7 @@ def build_report(
         "pointer_y": optional_number(verdict.get("pointer_y")),
         "native_profiler_ms_first": optional_number(verdict.get("native_profiler_ms_first")),
         "native_profiler_ms_second": optional_number(verdict.get("native_profiler_ms_second")),
+        "audio": audio_fields(verdict.get("audio")),
         "reason": str(verdict.get("reason", "")),
     }
 
@@ -947,6 +976,64 @@ def pointer_failure_reason(report: dict[str, object]) -> str | None:
     return None
 
 
+def audio_ticks(report: dict[str, object]) -> list[tuple[float, float]]:
+    audio = report.get("audio")
+    if not isinstance(audio, dict):
+        return []
+    ticks = audio.get("ticks")
+    if not isinstance(ticks, list):
+        return []
+    measured: list[tuple[float, float]] = []
+    for tick in ticks:
+        if not isinstance(tick, dict):
+            continue
+        at = optional_number(tick.get("t"))
+        peak = optional_number(tick.get("peak"))
+        if at is None or peak is None:
+            continue
+        measured.append((at, peak))
+    return measured
+
+
+def audio_failure_reason(report: dict[str, object]) -> str | None:
+    audio = report.get("audio")
+    errors = audio.get("errors") if isinstance(audio, dict) else None
+    detail = "; ".join(str(entry) for entry in errors) if isinstance(errors, list) else ""
+    if not isinstance(audio, dict) or audio.get("present") is not True:
+        return (
+            "the page published no audio oracle; the browser never installed the "
+            f"measurement hook{f': {detail}' if detail else ''}"
+        )
+    contexts = as_int(audio.get("contexts"), 0)
+    if contexts < 1:
+        return (
+            "the page created no AudioContext; the engine's browser audio output is "
+            f"unproven{f': {detail}' if detail else ''}"
+        )
+    measured = audio_ticks(report)
+    if len(measured) < AUDIO_MIN_TICKS:
+        return (
+            f"the audio oracle recorded {len(measured)} energy tick(s) inside the "
+            f"observation window; at least {AUDIO_MIN_TICKS} are required to judge "
+            "the engine's output"
+        )
+    peak = max(value for _at, value in measured)
+    if peak <= AUDIO_ENERGY_FLOOR:
+        return (
+            f"the measured audio peak is {peak:.6f} at or below the energy floor "
+            f"{AUDIO_ENERGY_FLOOR:.6f}; the engine produced no audible output"
+        )
+    sounding = [at for at, value in measured if value > AUDIO_ENERGY_FLOOR]
+    gaps = [later - earlier for earlier, later in itertools.pairwise(sounding)]
+    longest = max(gaps, default=0.0)
+    if longest > AUDIO_MAX_SILENT_RUN_MS:
+        return (
+            f"the engine's output fell silent for {longest:.0f}ms while the clip "
+            f"played; the lane allows at most {AUDIO_MAX_SILENT_RUN_MS:.0f}ms"
+        )
+    return None
+
+
 def report_failure_reason(report: dict[str, object]) -> str | None:
     missing = [name for name in REPORT_FIELDS if name not in report]
     if missing:
@@ -1003,6 +1090,7 @@ def lane_failures(report: dict[str, object], *, packaged: bool) -> list[tuple[st
             ("web-canvas-rect", canvas_rect_failure_reason(report)),
             ("web-present", present_failure_reason(report)),
             ("web-pointer", pointer_failure_reason(report)),
+            ("web-audio", audio_failure_reason(report)),
         ]
     return [(label, reason) for label, reason in checks if reason is not None]
 
@@ -1211,6 +1299,17 @@ def write_lane_success(report: dict[str, object]) -> None:
     sys.stdout.write(
         f"OK verify-web (web-pointer): a {report['pointer_mode']} pointer move was observed "
         f"at ({report['pointer_x']}, {report['pointer_y']})\n"
+    )
+    audio = report.get("audio")
+    audio = audio if isinstance(audio, dict) else {}
+    ticks = audio_ticks(report)
+    peak = max((value for _at, value in ticks), default=0.0)
+    sys.stdout.write(
+        f"OK verify-web (web-audio): the browser audio oracle measured the engine's "
+        f"mixed output at a peak of {peak:.6f} (energy floor "
+        f"{AUDIO_ENERGY_FLOOR:.6f}) over {len(ticks)} energy tick(s) after a "
+        f"{audio.get('gesture', INPUT_MODE_NONE)} gesture; the audio context reports "
+        f"state '{audio.get('state', 'none')}' (diagnostic only)\n"
     )
     sys.stdout.write(
         f"OK verify-web (web-managed): the managed host booted and drove the scene load "

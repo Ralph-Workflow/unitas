@@ -12,6 +12,8 @@ const INPUT_SETTLE_MS = 2000;
 const POINTER_SETTLE_MS = 2000;
 const POINTER_TOLERANCE_PIXELS = 4;
 const PROFILER_SAMPLE_GAP_MS = 250;
+const AUDIO_SETTLE_MS = 500;
+const AUDIO_OBSERVE_MS = 3000;
 const SPACE_KEY_CODE = 32;
 const CANVAS_ID = "unitas-canvas";
 const INPUT_MODE_TRUSTED = "cdp-trusted";
@@ -29,6 +31,99 @@ const EMPTY_STATE = {
   lastPointer: null,
 };
 const CHROME_CANDIDATES = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"];
+// The oracle measures the engine's real output: it patches the global
+// AudioContext constructor before the engine boots, taps the mixed output with
+// an AnalyserNode and publishes one energy tick every 50 ms.
+const AUDIO_TAP_SCRIPT = [
+  "(() => {",
+  "  const tickIntervalMs = 50;",
+  "  const maxTicks = 4000;",
+  "  const tap = {",
+  "    installed: true,",
+  "    constructorFound: false,",
+  "    contexts: 0,",
+  "    sampleRate: 0,",
+  "    state: 'none',",
+  "    errors: [],",
+  "    ticks: [],",
+  "  };",
+  "  window.__unitasAudioTap = tap;",
+  "  const native = window.AudioContext || window.webkitAudioContext;",
+  "  if (typeof native !== 'function') {",
+  "    tap.errors.push('the page exposes no AudioContext constructor');",
+  "    return;",
+  "  }",
+  "  tap.constructorFound = true;",
+  "  const analysers = [];",
+  "  const instrument = (context) => {",
+  "    tap.contexts += 1;",
+  "    const entry = { analyser: null, data: null };",
+  "    try {",
+  "      const analyser = context.createAnalyser();",
+  "      analyser.fftSize = 2048;",
+  "      analyser.smoothingTimeConstant = 0;",
+  "      analyser.connect(context.destination);",
+  "      Object.defineProperty(context, 'destination', {",
+  "        configurable: true,",
+  "        get: () => analyser,",
+  "      });",
+  "      entry.analyser = analyser;",
+  "      entry.data = new Float32Array(analyser.fftSize);",
+  "    } catch (error) {",
+  "      tap.errors.push('the analyser tap failed: ' + String(error));",
+  "    }",
+  "    analysers.push(entry);",
+  "  };",
+  "  const patch = (name) => {",
+  "    const original = window[name];",
+  "    if (typeof original !== 'function') {",
+  "      return;",
+  "    }",
+  "    const Patched = function (...args) {",
+  "      const context = new original(...args);",
+  "      instrument(context);",
+  "      return context;",
+  "    };",
+  "    Patched.prototype = original.prototype;",
+  "    Object.setPrototypeOf(Patched, original);",
+  "    window[name] = Patched;",
+  "  };",
+  "  patch('AudioContext');",
+  "  patch('webkitAudioContext');",
+  "  const sample = () => {",
+  "    if (tap.ticks.length >= maxTicks) {",
+  "      return;",
+  "    }",
+  "    let peak = 0;",
+  "    let sum = 0;",
+  "    let count = 0;",
+  "    for (const entry of analysers) {",
+  "      if (entry.analyser === null) {",
+  "        continue;",
+  "      }",
+  "      entry.analyser.getFloatTimeDomainData(entry.data);",
+  "      for (let index = 0; index < entry.data.length; index += 1) {",
+  "        const value = entry.data[index];",
+  "        const magnitude = value < 0 ? -value : value;",
+  "        if (magnitude > peak) {",
+  "          peak = magnitude;",
+  "        }",
+  "        sum += value * value;",
+  "        count += 1;",
+  "      }",
+  "      tap.sampleRate = entry.analyser.context.sampleRate;",
+  "      tap.state = String(entry.analyser.context.state);",
+  "    }",
+  "    tap.ticks.push({",
+  "      t: Math.round(performance.now()),",
+  "      peak: peak,",
+  "      rms: count > 0 ? Math.sqrt(sum / count) : 0,",
+  "      state: tap.state,",
+  "    });",
+  "  };",
+  "  window.setInterval(sample, tickIntervalMs);",
+  "})();",
+].join("\n");
 const STATE_EXPRESSION = [
   "(() => {",
   "  const state = window.__unitas;",
@@ -150,7 +245,6 @@ function chromeArguments(userDataDir) {
     "--disable-default-apps",
     "--disable-extensions",
     "--disable-sync",
-    "--mute-audio",
     "--window-size=1280,720",
     "about:blank",
   ];
@@ -551,6 +645,169 @@ async function drivePointer(client, sessionId, observations) {
   }
 }
 
+async function installAudioOracle(client, sessionId, observations) {
+  try {
+    await client.send(
+      "Page.addScriptToEvaluateOnNewDocument",
+      { source: AUDIO_TAP_SCRIPT },
+      sessionId,
+    );
+    observations.audio.oracle_installed = true;
+  } catch (error) {
+    observations.audio.note = `the audio oracle could not be installed: ${error.message}`;
+  }
+}
+
+async function readPageNow(client, sessionId) {
+  const evaluation = await client.send(
+    "Runtime.evaluate",
+    { expression: "performance.now()", returnByValue: true },
+    sessionId,
+  );
+  const value = evaluation?.result?.value;
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+// The autoplay policy holds the context suspended until the page sees a real
+// user gesture, so the lane dispatches a trusted one before it observes.
+async function dispatchTrustedGesture(client, sessionId) {
+  try {
+    await client.send("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
+  } catch {
+    // The gesture still reaches the page without the focus emulation.
+  }
+  const geometry = await readCanvasGeometry(client, sessionId);
+  const target = geometry === null ? null : pointerTarget(geometry);
+  if (target !== null) {
+    try {
+      await client.send(
+        "Input.dispatchMouseEvent",
+        {
+          type: "mousePressed",
+          x: target.x,
+          y: target.y,
+          button: "left",
+          buttons: 1,
+          clickCount: 1,
+          pointerType: "mouse",
+        },
+        sessionId,
+      );
+      await client.send(
+        "Input.dispatchMouseEvent",
+        {
+          type: "mouseReleased",
+          x: target.x,
+          y: target.y,
+          button: "left",
+          buttons: 0,
+          clickCount: 1,
+          pointerType: "mouse",
+        },
+        sessionId,
+      );
+      return { mode: INPUT_MODE_TRUSTED, note: "" };
+    } catch (error) {
+      try {
+        await dispatchTrustedSpace(client, sessionId, "keyDown");
+        await sleep(50);
+        await dispatchTrustedSpace(client, sessionId, "keyUp");
+        return {
+          mode: INPUT_MODE_TRUSTED,
+          note: `the trusted pointer gesture failed (${error.message}); a trusted key was used`,
+        };
+      } catch (keyError) {
+        return {
+          mode: INPUT_MODE_NONE,
+          note: `no trusted gesture could be dispatched: ${keyError.message}`,
+        };
+      }
+    }
+  }
+  try {
+    await dispatchTrustedSpace(client, sessionId, "keyDown");
+    await sleep(50);
+    await dispatchTrustedSpace(client, sessionId, "keyUp");
+    return {
+      mode: INPUT_MODE_TRUSTED,
+      note: "the page carries no visible canvas, so a trusted key was used",
+    };
+  } catch (error) {
+    return {
+      mode: INPUT_MODE_NONE,
+      note: `no trusted gesture could be dispatched: ${error.message}`,
+    };
+  }
+}
+
+async function readAudioTap(client, sessionId, start, end) {
+  const expression = [
+    "(() => {",
+    "  const tap = window.__unitasAudioTap;",
+    "  if (!tap) {",
+    "    return JSON.stringify({ present: false });",
+    "  }",
+    `  const start = ${JSON.stringify(start)};`,
+    `  const end = ${JSON.stringify(end)};`,
+    "  const ticks = tap.ticks.filter((tick) => tick.t >= start && tick.t <= end);",
+    "  return JSON.stringify({",
+    "    present: true,",
+    "    installed: tap.installed === true,",
+    "    constructor_found: tap.constructorFound === true,",
+    "    contexts: tap.contexts,",
+    "    sample_rate: tap.sampleRate,",
+    "    state: tap.state,",
+    "    errors: tap.errors,",
+    "    total_ticks: tap.ticks.length,",
+    "    ticks: ticks,",
+    "  });",
+    "})()",
+  ].join("\n");
+  const evaluation = await client.send(
+    "Runtime.evaluate",
+    { expression, returnByValue: true },
+    sessionId,
+  );
+  const raw = evaluation?.result?.value;
+  if (typeof raw !== "string") {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+// Observes the engine's mixed output for a fixed window after a real gesture.
+// The context state is recorded as a diagnostic; only the measured energy
+// decides the lane.
+async function observeAudio(client, sessionId, observations) {
+  const audio = observations.audio;
+  const gesture = await dispatchTrustedGesture(client, sessionId);
+  audio.gesture = gesture.mode;
+  audio.gesture_note = gesture.note;
+  const gestureAt = await readPageNow(client, sessionId);
+  audio.window_start = gestureAt + AUDIO_SETTLE_MS;
+  audio.window_end = audio.window_start + AUDIO_OBSERVE_MS;
+  await sleep(AUDIO_SETTLE_MS + AUDIO_OBSERVE_MS);
+  const tap = await readAudioTap(client, sessionId, audio.window_start, audio.window_end);
+  if (tap === null) {
+    audio.note = "the page published no audio oracle; the tap never installed";
+    return;
+  }
+  audio.present = tap.present === true;
+  audio.installed = tap.installed === true;
+  audio.constructor_found = tap.constructor_found === true;
+  audio.contexts = Number(tap.contexts) || 0;
+  audio.sample_rate = Number(tap.sample_rate) || 0;
+  audio.state = typeof tap.state === "string" ? tap.state : "none";
+  audio.errors = Array.isArray(tap.errors) ? tap.errors.map((entry) => String(entry)) : [];
+  audio.total_ticks = Number(tap.total_ticks) || 0;
+  audio.ticks = Array.isArray(tap.ticks) ? tap.ticks : [];
+}
+
 async function readCanvasGeometry(client, sessionId) {
   const expression = [
     "(() => {",
@@ -731,6 +988,23 @@ async function runDriver(options) {
     input: { mode: INPUT_MODE_NONE, before: null, down: null, up: null, note: "" },
     profilerFirst: null,
     profilerSecond: null,
+    audio: {
+      present: false,
+      oracle_installed: false,
+      installed: false,
+      constructor_found: false,
+      contexts: 0,
+      sample_rate: 0,
+      state: "none",
+      errors: [],
+      total_ticks: 0,
+      ticks: [],
+      window_start: 0,
+      window_end: 0,
+      gesture: INPUT_MODE_NONE,
+      gesture_note: "",
+      note: "",
+    },
   };
   const consoleMessages = [];
   const consoleErrors = [];
@@ -768,9 +1042,11 @@ async function runDriver(options) {
     });
     await client.send("Runtime.enable", {}, sessionId);
     await client.send("Page.enable", {}, sessionId);
+    await installAudioOracle(client, sessionId, observations);
     await client.send("Page.navigate", { url: options.url }, sessionId);
     await drivePage(options, client, sessionId, observations);
     if (observations.reason === "") {
+      await observeAudio(client, sessionId, observations);
       await driveInput(client, sessionId, observations);
       await sampleProfiler(client, sessionId, observations);
       await drivePointer(client, sessionId, observations);
@@ -849,6 +1125,7 @@ function verdictOf(result, options) {
     key_state_up: observations.input.up,
     native_profiler_ms_first: observations.profilerFirst,
     native_profiler_ms_second: observations.profilerSecond,
+    audio: observations.audio,
     console_log: options.consoleLog,
     // state.now is performance.now() inside the page, already ms since navigation start;
     // subtracting the Node-side driver start would mix time bases, so the value is emitted verbatim.

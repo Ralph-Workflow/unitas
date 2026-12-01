@@ -28,7 +28,7 @@ use gpu_pipelines::{
     create_global_layout, create_instance_layout, create_material_layout, create_material_sampler,
     create_pipelines, create_scene_pipeline_layout, create_scene_shader, create_shadow_layout,
     create_shadow_pipeline_layout, create_shadow_resources, create_shadow_sampler,
-    InstancedPipelines,
+    InstancedPipelines, MipmapResources,
 };
 use mesh_instancing::{plan_opaque_batches, InstanceArena, MaterialId, OpaqueBatch};
 use retained::{object_constants, RetainedSlots, SlotRange, SLOT_FLOATS};
@@ -392,6 +392,7 @@ pub struct Renderer {
     cache: Mutex<ResourceCache>,
     material_sampler: wgpu::Sampler,
     material_bind: wgpu::BindGroup,
+    mipmaps: MipmapResources,
     surface: Mutex<Option<SurfaceState>>,
     view_pipelines: Mutex<HashMap<wgpu::TextureFormat, Pipelines>>,
     view_depth: Mutex<Option<(u32, u32, wgpu::Texture)>>,
@@ -447,7 +448,7 @@ fn ui_frame_rect(size: (u32, u32)) -> Rect {
     }
 }
 
-fn solid_texture(device: &wgpu::Device, queue: &wgpu::Queue, rgba: [u8; 4]) -> wgpu::TextureView {
+fn solid_texture(device: &wgpu::Device, queue: &wgpu::Queue, rgba: [u8; 4]) -> wgpu::Texture {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("solid"),
         size: wgpu::Extent3d {
@@ -481,59 +482,16 @@ fn solid_texture(device: &wgpu::Device, queue: &wgpu::Queue, rgba: [u8; 4]) -> w
             depth_or_array_layers: 1,
         },
     );
-    texture.create_view(&wgpu::TextureViewDescriptor::default())
+    texture
 }
 
-fn image_texture(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    image: &Image,
-    fallback: [u8; 4],
-    format: wgpu::TextureFormat,
-) -> wgpu::TextureView {
-    let width = image.width;
-    let height = image.height;
-    if width == 0 || height == 0 {
-        return solid_texture(device, queue, fallback);
+/// The mip chain length a sampled texture of the given pixel size needs.
+fn mip_level_count(width: u32, height: u32) -> u32 {
+    let largest = width.max(height);
+    if largest == 0 {
+        return 1;
     }
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("material-image"),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    let mut rgba = Vec::with_capacity((width as usize) * (height as usize) * 4);
-    for &[r, g, b] in &image.pixels {
-        rgba.extend_from_slice(&[r, g, b, 255]);
-    }
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture: &texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        &rgba,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(width * 4),
-            rows_per_image: Some(height),
-        },
-        wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-    );
-    texture.create_view(&wgpu::TextureViewDescriptor::default())
+    u32::BITS - largest.leading_zeros()
 }
 
 fn camera_world_position(view: Mat4) -> Vec3 {
@@ -695,6 +653,7 @@ impl Renderer {
             &scene.material_layout,
             &material_sampler,
         );
+        let mipmaps = MipmapResources::new(&device);
         let uniforms = create_uniforms(
             &device,
             &scene.global_layout,
@@ -728,6 +687,7 @@ impl Renderer {
             cache: Mutex::new(ResourceCache::default()),
             material_sampler,
             material_bind,
+            mipmaps,
             surface: Mutex::new(None),
             view_pipelines: Mutex::new(HashMap::new()),
             view_depth: Mutex::new(None),
@@ -1357,7 +1317,9 @@ impl Renderer {
         };
         match sprite {
             Some(image) => {
-                let resources = target.pipeline.upload_image(&self.device, &self.queue, image);
+                let resources = target
+                    .pipeline
+                    .upload_image(&self.device, &self.queue, image);
                 target
                     .pipeline
                     .draw(&self.device, &self.queue, &resources, &mut frame, &quads);
@@ -1716,36 +1678,85 @@ impl Renderer {
         bind_group
     }
 
+    /// Uploads an image as a sampled texture and fills its mip chain on the GPU.
+    fn sampled_texture(
+        &self,
+        image: &Image,
+        fallback: [u8; 4],
+        format: wgpu::TextureFormat,
+    ) -> wgpu::Texture {
+        let width = image.width;
+        let height = image.height;
+        if width == 0 || height == 0 {
+            return solid_texture(&self.device, &self.queue, fallback);
+        }
+        let levels = mip_level_count(width, height);
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("material-image"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: levels,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let mut rgba = Vec::with_capacity((width as usize) * (height as usize) * 4);
+        for &[r, g, b] in &image.pixels {
+            rgba.extend_from_slice(&[r, g, b, 255]);
+        }
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.mipmaps
+            .generate(&self.device, &self.queue, &texture, format, levels);
+        texture
+    }
+
     fn create_material_bind_group(&self, material: &Material) -> wgpu::BindGroup {
         let albedo = match &material.albedo {
-            Some(image) => image_texture(
-                &self.device,
-                &self.queue,
-                image,
-                [255, 255, 255, 255],
-                wgpu::TextureFormat::Rgba8Unorm,
-            ),
-            None => solid_texture(&self.device, &self.queue, [255, 255, 255, 255]),
+            Some(image) => self
+                .sampled_texture(image, [255, 255, 255, 255], wgpu::TextureFormat::Rgba8Unorm)
+                .create_view(&wgpu::TextureViewDescriptor::default()),
+            None => solid_texture(&self.device, &self.queue, [255, 255, 255, 255])
+                .create_view(&wgpu::TextureViewDescriptor::default()),
         };
         let normal = match &material.normal {
-            Some(image) => image_texture(
-                &self.device,
-                &self.queue,
-                image,
-                [128, 128, 255, 255],
-                wgpu::TextureFormat::Rgba8Unorm,
-            ),
-            None => solid_texture(&self.device, &self.queue, [128, 128, 255, 255]),
+            Some(image) => self
+                .sampled_texture(image, [128, 128, 255, 255], wgpu::TextureFormat::Rgba8Unorm)
+                .create_view(&wgpu::TextureViewDescriptor::default()),
+            None => solid_texture(&self.device, &self.queue, [128, 128, 255, 255])
+                .create_view(&wgpu::TextureViewDescriptor::default()),
         };
         let emissive = match &material.emissive {
-            Some(image) => image_texture(
-                &self.device,
-                &self.queue,
-                image,
-                [0, 0, 0, 255],
-                wgpu::TextureFormat::Rgba8Unorm,
-            ),
-            None => solid_texture(&self.device, &self.queue, [0, 0, 0, 255]),
+            Some(image) => self
+                .sampled_texture(image, [0, 0, 0, 255], wgpu::TextureFormat::Rgba8Unorm)
+                .create_view(&wgpu::TextureViewDescriptor::default()),
+            None => solid_texture(&self.device, &self.queue, [0, 0, 0, 255])
+                .create_view(&wgpu::TextureViewDescriptor::default()),
         };
         let metallic = material.metallic.clamp(0.0, 1.0);
         let smoothness = material.smoothness.clamp(0.0, 1.0);
@@ -1768,15 +1779,13 @@ impl Renderer {
     }
 
     fn create_sprite_bind_group(&self, image: &Image) -> wgpu::BindGroup {
-        let albedo = image_texture(
-            &self.device,
-            &self.queue,
-            image,
-            [255, 255, 255, 255],
-            wgpu::TextureFormat::Rgba8Unorm,
-        );
-        let normal = solid_texture(&self.device, &self.queue, [128, 128, 255, 255]);
-        let emissive = solid_texture(&self.device, &self.queue, [0, 0, 0, 255]);
+        let albedo = self
+            .sampled_texture(image, [255, 255, 255, 255], wgpu::TextureFormat::Rgba8Unorm)
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let normal = solid_texture(&self.device, &self.queue, [128, 128, 255, 255])
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let emissive = solid_texture(&self.device, &self.queue, [0, 0, 0, 255])
+            .create_view(&wgpu::TextureViewDescriptor::default());
         self.create_texture_bind_group(albedo, normal, emissive, [0.0, 0.0, 1.0, 0.0])
     }
 

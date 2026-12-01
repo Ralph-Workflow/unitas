@@ -149,6 +149,50 @@ fn ink_coverage(ink: &OverlayInk) -> f32 {
     ink.changed as f32 / area
 }
 
+fn read_mip_pixels(
+    renderer: &Renderer,
+    target: &wgpu::Texture,
+    mip_level: u32,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, RenderError> {
+    let bytes_per_row = align_up(u64::from(width) * 4, COPY_ROW_ALIGNMENT);
+    let readback = renderer.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("mip-readback"),
+        size: bytes_per_row * u64::from(height),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = renderer
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("mip-readback"),
+        });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: target,
+            mip_level,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(bytes_per_row as u32),
+                rows_per_image: Some(height),
+            },
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    renderer.queue.submit(Some(encoder.finish()));
+    renderer.read_buffer(&readback)
+}
+
 fn read_texture_pixels(
     renderer: &Renderer,
     target: &wgpu::Texture,
@@ -2228,7 +2272,11 @@ fn sprite_image(rgb: [u8; 3]) -> Rgba8 {
     }
 }
 
-fn canvas_target(renderer: &Renderer, width: u32, height: u32) -> (wgpu::Texture, wgpu::TextureView) {
+fn canvas_target(
+    renderer: &Renderer,
+    width: u32,
+    height: u32,
+) -> (wgpu::Texture, wgpu::TextureView) {
     let texture = renderer.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("canvas-target"),
         size: wgpu::Extent3d {
@@ -2249,7 +2297,7 @@ fn canvas_target(renderer: &Renderer, width: u32, height: u32) -> (wgpu::Texture
 
 fn draw_canvas(
     renderer: &Renderer,
-    view: &wgpu::TextureView,
+    target_view: &wgpu::TextureView,
     size: (u32, u32),
     canvas: &[CanvasUiItem],
 ) -> Result<(), RenderError> {
@@ -2260,7 +2308,7 @@ fn draw_canvas(
         background: BACKGROUND,
     };
     renderer.render_frame_to_view(
-        view,
+        target_view,
         wgpu::TextureFormat::Rgba8Unorm,
         &SurfaceFrame {
             instances: &[],
@@ -2306,11 +2354,7 @@ fn canvas_items_with_one_texture_group_into_one_run() {
         sprite_rect(48.0, &red),
     ];
     let runs = ui_draw_runs(&mixed);
-    assert_eq!(
-        runs.len(),
-        3,
-        "a texture change must break the run"
-    );
+    assert_eq!(runs.len(), 3, "a texture change must break the run");
     assert_eq!(runs[0].start, 0);
     assert_eq!(runs[0].end, 2);
     assert_eq!(runs[1].start, 2);
@@ -2327,10 +2371,17 @@ fn canvas_items_with_one_texture_draw_in_one_call() -> Result<(), Box<dyn std::e
     };
     let (target, view) = canvas_target(&renderer, WIDTH, HEIGHT);
     let red = sprite_image([255, 0, 0]);
-    let items: Vec<CanvasUiItem> = (0..6).map(|index| sprite_rect(index as f32 * 16.0, &red)).collect();
+    let items: Vec<CanvasUiItem> = (0..6)
+        .map(|index| sprite_rect(index as f32 * 16.0, &red))
+        .collect();
     let baseline = renderer.ui_draw_call_count();
     for item in &items {
-        draw_canvas(&renderer, &view, (WIDTH, HEIGHT), std::slice::from_ref(item))?;
+        draw_canvas(
+            &renderer,
+            &view,
+            (WIDTH, HEIGHT),
+            std::slice::from_ref(item),
+        )?;
     }
     let unbatched = renderer.ui_draw_call_count() - baseline;
     let baseline = renderer.ui_draw_call_count();
@@ -2344,15 +2395,12 @@ fn canvas_items_with_one_texture_draw_in_one_call() -> Result<(), Box<dyn std::e
         unbatched, 6,
         "one item per frame must draw one call per item"
     );
-    assert_eq!(
-        batched, 1,
-        "the items of one texture must draw as one call"
-    );
+    assert_eq!(batched, 1, "the items of one texture must draw as one call");
     let data = read_texture_pixels(&renderer, &target, WIDTH, HEIGHT)?;
     let bytes_per_row = align_up(u64::from(WIDTH) * 4, COPY_ROW_ALIGNMENT);
     for index in 0..items.len() {
         let x = index * 16 + 6;
-        let offset = 6 * bytes_per_row as usize + x as usize * 4;
+        let offset = 6 * bytes_per_row as usize + x * 4;
         assert_eq!(
             &data[offset..offset + 4],
             &[255, 0, 0, 255],
@@ -2386,5 +2434,94 @@ fn canvas_texture_change_breaks_the_draw_run() -> Result<(), Box<dyn std::error:
         calls, 3,
         "the draw calls must follow the texture changes of the sequence"
     );
+    Ok(())
+}
+
+#[test]
+fn mip_chain_length_covers_the_largest_dimension() {
+    assert_eq!(mip_level_count(1, 1), 1);
+    assert_eq!(mip_level_count(16, 4), 5);
+    assert_eq!(mip_level_count(4, 16), 5);
+    assert_eq!(mip_level_count(3, 5), 3);
+    assert_eq!(mip_level_count(0, 0), 1);
+}
+
+#[test]
+fn material_sampler_filters_trilinearly_with_capped_anisotropy() {
+    let descriptor = super::gpu_pipelines::material_sampler_descriptor();
+    assert_eq!(
+        descriptor.mag_filter,
+        wgpu::FilterMode::Linear,
+        "magnified samples must filter linearly"
+    );
+    assert_eq!(
+        descriptor.min_filter,
+        wgpu::FilterMode::Linear,
+        "minified samples must filter linearly"
+    );
+    assert_eq!(
+        descriptor.mipmap_filter,
+        wgpu::MipmapFilterMode::Linear,
+        "minified samples must blend between mip levels"
+    );
+    assert!(
+        descriptor.anisotropy_clamp > 1,
+        "oblique surfaces need anisotropic filtering"
+    );
+    assert!(
+        descriptor.anisotropy_clamp <= 4,
+        "the anisotropy must stay capped at 4"
+    );
+}
+
+#[test]
+fn sampled_textures_get_a_full_mip_chain() -> Result<(), Box<dyn std::error::Error>> {
+    let renderer = match renderer_or_skip() {
+        Some(renderer) => renderer,
+        None => return Ok(()),
+    };
+    let image = Image::new(256, 64);
+    let texture = renderer.sampled_texture(
+        &image,
+        [255, 255, 255, 255],
+        wgpu::TextureFormat::Rgba8Unorm,
+    );
+    assert_eq!(
+        texture.mip_level_count(),
+        9,
+        "a 256x64 texture must carry a nine level mip chain"
+    );
+    Ok(())
+}
+
+#[test]
+fn mip_levels_hold_the_downsampled_texels() -> Result<(), Box<dyn std::error::Error>> {
+    let renderer = match renderer_or_skip() {
+        Some(renderer) => renderer,
+        None => return Ok(()),
+    };
+    let mut image = Image::new(4, 4);
+    for y in 0..4 {
+        for x in 0..4 {
+            image.set_pixel(x, y, [(x / 2) as u8 * 40, (y / 2) as u8 * 60, 20]);
+        }
+    }
+    let texture = renderer.sampled_texture(
+        &image,
+        [255, 255, 255, 255],
+        wgpu::TextureFormat::Rgba8Unorm,
+    );
+    let data = read_mip_pixels(&renderer, &texture, 1, 2, 2)?;
+    let bytes_per_row = align_up(u64::from(2u32) * 4, COPY_ROW_ALIGNMENT);
+    for y in 0..2u32 {
+        for x in 0..2u32 {
+            let offset = y as usize * bytes_per_row as usize + x as usize * 4;
+            assert_eq!(
+                &data[offset..offset + 4],
+                &[x as u8 * 40, y as u8 * 60, 20, 255],
+                "mip level 1 must hold the averaged block at {x},{y}"
+            );
+        }
+    }
     Ok(())
 }

@@ -809,6 +809,27 @@ def test_the_scene_contract_no_longer_reads_the_retired_input_state_facts() -> N
     assert "inputStateBefore" not in managed_scene_facts()
 
 
+def audio_verdict(ticks: list[tuple[int, float]] | None = None) -> dict[str, object]:
+    measured = ticks if ticks is not None else [(index * 50, 0.4) for index in range(12)]
+    return {
+        "present": True,
+        "oracle_installed": True,
+        "constructor_found": True,
+        "contexts": 1,
+        "sample_rate": 48000,
+        "state": "running",
+        "errors": [],
+        "total_ticks": len(measured),
+        "ticks": [
+            {"t": at, "peak": peak, "rms": peak / 2.0, "state": "running"} for at, peak in measured
+        ],
+        "window_start": 0,
+        "window_end": 3000,
+        "gesture": "cdp-trusted",
+        "gesture_note": "",
+    }
+
+
 def healthy_lane_report(*, packaged: bool) -> dict[str, object]:
     verdict = input_verdict()
     verdict["native_profiler_ms_first"] = FIRST_PROFILER_MS
@@ -820,6 +841,7 @@ def healthy_lane_report(*, packaged: bool) -> dict[str, object]:
     verdict["pointer_mode"] = POINTER_MODE_TRUSTED
     verdict["pointer_x"] = 50.0
     verdict["pointer_y"] = 50.0
+    verdict["audio"] = audio_verdict()
     requests = [f"GET {COOKED_SCENE_PATH} -> {HTTP_OK} (4096 bytes)"] if packaged else []
     report = verify_web.build_report(
         verdict, "u", requests, module_bytes=MODULE_BYTES, publish_seconds=PUBLISH_SECONDS
@@ -950,6 +972,60 @@ def test_the_self_check_mode_skips_the_canvas_rect_the_present_and_the_pointer_c
     report["canvas_rect"] = None
     report["present_status"] = None
     report["pointer_observed"] = False
+    assert verify_web.lane_failures(report, packaged=False) == []
+
+
+def test_a_measured_audio_output_passes_the_audio_contract() -> None:
+    report = healthy_lane_report(packaged=True)
+    assert verify_web.audio_failure_reason(report) is None
+    labels = [label for label, _reason in verify_web.lane_failures(report, packaged=True)]
+    assert "web-audio" not in labels
+
+
+def test_a_silent_engine_fails_the_audio_contract() -> None:
+    report = healthy_lane_report(packaged=True)
+    report["audio"] = audio_verdict([(index * 50, 0.0) for index in range(12)])
+    reason = verify_web.audio_failure_reason(report)
+    assert reason is not None
+    assert "energy floor" in reason
+    labels = [label for label, _reason in verify_web.lane_failures(report, packaged=True)]
+    assert labels == ["web-audio"]
+
+
+def test_a_page_without_an_audio_context_fails_the_audio_contract() -> None:
+    report = healthy_lane_report(packaged=True)
+    audio = report["audio"]
+    assert isinstance(audio, dict)
+    audio["contexts"] = 0
+    reason = verify_web.audio_failure_reason(report)
+    assert reason is not None
+    assert "no AudioContext" in reason
+
+
+def test_a_page_without_the_audio_oracle_fails_the_audio_contract() -> None:
+    report = healthy_lane_report(packaged=True)
+    audio = report["audio"]
+    assert isinstance(audio, dict)
+    audio["present"] = False
+    reason = verify_web.audio_failure_reason(report)
+    assert reason is not None
+    assert "no audio oracle" in reason
+
+
+def test_a_long_silent_window_in_the_measured_output_fails_the_audio_contract() -> None:
+    report = healthy_lane_report(packaged=True)
+    ticks = [(index * 50, 0.4) for index in range(24)]
+    for index in range(4, 20):
+        ticks[index] = (index * 50, 0.0)
+    report["audio"] = audio_verdict(ticks)
+    reason = verify_web.audio_failure_reason(report)
+    assert reason is not None
+    assert "fell silent" in reason
+
+
+def test_the_self_check_mode_skips_the_audio_contract() -> None:
+    report = healthy_lane_report(packaged=False)
+    report["audio"] = audio_verdict([(index * 50, 0.0) for index in range(12)])
     assert verify_web.lane_failures(report, packaged=False) == []
 
 

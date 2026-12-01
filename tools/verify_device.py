@@ -885,6 +885,20 @@ def run_build_gates() -> int:
     )
     if rc != 0:
         return rc
+    rc, _ = run_step(
+        "build-runtime-library",
+        (
+            "cargo",
+            "build",
+            "-p",
+            "unitas-runtime",
+            "--features",
+            "device",
+        ),
+        BUILD_BUDGET_SECONDS,
+    )
+    if rc != 0:
+        return rc
     rc = ensure_web_target()
     if rc != 0:
         return rc

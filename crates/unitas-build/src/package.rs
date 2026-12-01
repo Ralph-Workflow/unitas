@@ -23,7 +23,7 @@ use crate::report::{
 };
 use crate::targets::{BuildTarget, TargetOs};
 use crate::toolchain::{probe_target_availability, target_availability_report};
-use unitas_asset::cooked_scene::{CookedAudio, CookedAudioClip, CookedScene};
+use unitas_asset::cooked_scene::{CookedAudioClip, CookedScene};
 
 pub const APP_BUNDLE_EXTENSION: &str = "app";
 pub const CONTENTS_DIR_NAME: &str = "Contents";
@@ -363,9 +363,9 @@ fn startup_streamed_audio_artifacts(
     staged_dir: &Path,
 ) -> Result<Vec<String>, PackageError> {
     let payload_path = staged_dir.join(&manifest.startup_scene_staged_path);
-    let bytes = fs::read(&payload_path).map_err(|error| PackageError::Io {
+    let bytes = fs::read(&payload_path).map_err(|error| PackageError::BuildFailed {
         path: payload_path.clone(),
-        message: error.to_string(),
+        message: format!("the cooked startup payload is missing from disk: {error}"),
     })?;
     let scene = CookedScene::decode(&bytes).map_err(|error| PackageError::BuildFailed {
         path: payload_path,
@@ -1084,6 +1084,7 @@ mod tests {
     use crate::licensing::licensing_record;
     use crate::report::BuildReport;
     use crate::targets::BuildTarget;
+    use unitas_asset::cooked_scene::CookedAudio;
 
     fn test_output_dir(label: &str) -> Result<PathBuf, Box<dyn Error>> {
         let directory = std::env::temp_dir()
@@ -1749,8 +1750,8 @@ mod tests {
     }
 
     #[test]
-    fn the_web_package_carries_the_startup_scene_streamed_audio_artifact()
-    -> Result<(), Box<dyn Error>> {
+    fn the_web_package_carries_the_startup_scene_streamed_audio_artifact(
+    ) -> Result<(), Box<dyn Error>> {
         let output_dir = test_output_dir("web_app_streamed_audio")?;
         let config = BuildConfiguration::new(
             vec![fixture_scene()],
@@ -1791,7 +1792,10 @@ mod tests {
         fs::write(&payload_path, scene.encode()?)?;
         let mut artifact = crate::cooked::COOKED_AUDIO_MAGIC.to_vec();
         artifact.extend_from_slice(b"streamed fixture");
-        fs::write(output_dir.join(COOKED_DIR_NAME).join(artifact_name), artifact)?;
+        fs::write(
+            output_dir.join(COOKED_DIR_NAME).join(artifact_name),
+            artifact,
+        )?;
 
         let licensing = licensing_record("com.unitas.packaged");
         let host_dir = fake_managed_host_dir(&output_dir)?;
