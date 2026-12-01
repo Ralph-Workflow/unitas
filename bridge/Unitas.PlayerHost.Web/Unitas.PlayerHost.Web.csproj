@@ -12,7 +12,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <WasmMainJSPath>main.js</WasmMainJSPath>
     <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
-    <UnitasRuntimeArchivePath Condition="'$(UnitasRuntimeArchivePath)' == ''">$(MSBuildThisFileDirectory)../../target/wasm32-unknown-emscripten/debug/libunitas_web_module.a</UnitasRuntimeArchivePath>
+    <UnitasRuntimeArchivePath Condition="'$(UnitasRuntimeArchivePath)' == ''">$(MSBuildThisFileDirectory)../../target/wasm32-unknown-emscripten/release/libunitas_web_module.a</UnitasRuntimeArchivePath>
     <!-- IntermediateOutputPath is empty while this project body is evaluated, so the staged
          archive used to land in the project directory; pin it under obj/ with an absolute path. -->
     <StagedRuntimeArchivePath>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)obj/unitas_runtime.a'))</StagedRuntimeArchivePath>

@@ -1,11 +1,11 @@
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 pub use cosmic_text::SwashCache;
 use cosmic_text::fontdb;
 use cosmic_text::{Attrs, Buffer, CacheKey, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
 
-use crate::image::Rgba8;
+use crate::image::{Rgba8, mip_level_count};
 
 const ATLAS_PADDING: u32 = 1;
 
@@ -1058,10 +1058,222 @@ const TEXT_VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBuffer
     attributes: &TEXT_VERTEX_ATTRIBUTES,
 };
 
+#[derive(Clone)]
 pub struct GlyphResources {
     pub texture: wgpu::Texture,
     pub bind_group: wgpu::BindGroup,
     pub uniform: wgpu::Buffer,
+}
+
+const MIPMAP_SHADER_SOURCE: &str = r"
+struct MipmapVertex {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+@group(0) @binding(0) var source_tex: texture_2d<f32>;
+@group(0) @binding(1) var source_sampler: sampler;
+@vertex
+fn vs_mipmap(@builtin(vertex_index) index: u32) -> MipmapVertex {
+    var corners = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(3.0, -1.0),
+        vec2<f32>(-1.0, 3.0),
+    );
+    var out: MipmapVertex;
+    let corner = corners[index];
+    out.clip_position = vec4<f32>(corner, 0.0, 1.0);
+    out.uv = vec2<f32>((corner.x + 1.0) * 0.5, (1.0 - corner.y) * 0.5);
+    return out;
+}
+@fragment
+fn fs_mipmap(vertex: MipmapVertex) -> @location(0) vec4<f32> {
+    return textureSampleLevel(source_tex, source_sampler, vertex.uv, 0.0);
+}
+";
+
+fn lock_mipmap<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+pub(crate) struct MipmapResources {
+    pipeline_layout: wgpu::PipelineLayout,
+    bind_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    pipelines: Mutex<HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>>,
+}
+
+impl MipmapResources {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
+        let bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mipmap"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("mipmap"),
+            bind_group_layouts: &[Some(&bind_layout)],
+            immediate_size: 0,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("mipmap"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        Self {
+            pipeline_layout,
+            bind_layout,
+            sampler,
+            pipelines: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn pipeline(&self, device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+        let mut pipelines = lock_mipmap(&self.pipelines);
+        if let Some(pipeline) = pipelines.get(&format) {
+            return pipeline.clone();
+        }
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("mipmap"),
+            source: wgpu::ShaderSource::Wgsl(MIPMAP_SHADER_SOURCE.into()),
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("mipmap"),
+            layout: Some(&self.pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_mipmap"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_mipmap"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        pipelines.insert(format, pipeline.clone());
+        pipeline
+    }
+
+    pub(crate) fn generate(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        texture: &wgpu::Texture,
+        format: wgpu::TextureFormat,
+        levels: u32,
+    ) {
+        if levels <= 1 {
+            return;
+        }
+        let pipeline = self.pipeline(device, format);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("mipmaps"),
+        });
+        for level in 1..levels {
+            let source = texture.create_view(&wgpu::TextureViewDescriptor {
+                label: Some("mipmap-source"),
+                base_mip_level: level - 1,
+                mip_level_count: Some(1),
+                ..Default::default()
+            });
+            let target = texture.create_view(&wgpu::TextureViewDescriptor {
+                label: Some("mipmap-target"),
+                base_mip_level: level,
+                mip_level_count: Some(1),
+                ..Default::default()
+            });
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("mipmap"),
+                layout: &self.bind_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&source),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                ],
+            });
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("mipmap"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &target,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&pipeline);
+                pass.set_bind_group(0, &bind_group, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
+        queue.submit(Some(encoder.finish()));
+    }
+}
+
+pub(crate) fn ui_color_sampler_descriptor() -> wgpu::SamplerDescriptor<'static> {
+    wgpu::SamplerDescriptor {
+        label: Some("ui-color"),
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        ..Default::default()
+    }
+}
+
+pub(crate) fn atlas_sampler_descriptor() -> wgpu::SamplerDescriptor<'static> {
+    wgpu::SamplerDescriptor {
+        label: Some("glyph_atlas"),
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        ..Default::default()
+    }
 }
 
 pub struct TextFrame<'a> {
@@ -1074,6 +1286,7 @@ pub struct TextFrame<'a> {
 pub struct TextPipeline {
     pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
+    mipmaps: MipmapResources,
 }
 
 impl TextPipeline {
@@ -1176,6 +1389,7 @@ impl TextPipeline {
         Self {
             pipeline,
             bind_group_layout,
+            mipmaps: MipmapResources::new(device),
         }
     }
 
@@ -1186,11 +1400,17 @@ impl TextPipeline {
         image: &Rgba8,
     ) -> GlyphResources {
         let resources = self.create_resources(device, image.width, image.height, "image");
-        Self::write_image(queue, &resources, image);
+        self.write_image(device, queue, &resources, image);
         resources
     }
 
-    pub fn write_image(queue: &wgpu::Queue, resources: &GlyphResources, image: &Rgba8) {
+    pub fn write_image(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        resources: &GlyphResources,
+        image: &Rgba8,
+    ) {
         if image.width == 0 || image.height == 0 {
             return;
         }
@@ -1213,6 +1433,14 @@ impl TextPipeline {
                 depth_or_array_layers: 1,
             },
         );
+        let levels = resources.texture.mip_level_count();
+        self.mipmaps.generate(
+            device,
+            queue,
+            &resources.texture,
+            wgpu::TextureFormat::Rgba8Unorm,
+            levels,
+        );
     }
 
     fn create_resources(
@@ -1222,27 +1450,30 @@ impl TextPipeline {
         height: u32,
         label: &str,
     ) -> GlyphResources {
+        let width = width.max(1);
+        let height = height.max(1);
+        let levels = mip_level_count(width, height);
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d {
-                width: width.max(1),
-                height: height.max(1),
+                width,
+                height,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
+            mip_level_count: levels,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some(label),
-            mag_filter: wgpu::FilterMode::Nearest,
-            min_filter: wgpu::FilterMode::Nearest,
-            ..Default::default()
-        });
+        let mut sampler_desc = ui_color_sampler_descriptor();
+        sampler_desc.label = Some(label);
+        let sampler = device.create_sampler(&sampler_desc);
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("image_globals"),
             size: 8,
@@ -1275,22 +1506,29 @@ impl TextPipeline {
     }
 
     fn upload_atlas_texture(
+        &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         atlas: &GlyphAtlas,
     ) -> wgpu::Texture {
+        let width = atlas.image.width.max(1);
+        let height = atlas.image.height.max(1);
+        let levels = mip_level_count(width, height);
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("glyph_atlas"),
             size: wgpu::Extent3d {
-                width: atlas.image.width.max(1),
-                height: atlas.image.height.max(1),
+                width,
+                height,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
+            mip_level_count: levels,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
         });
         for row in 0..atlas.image.height {
@@ -1316,16 +1554,18 @@ impl TextPipeline {
                 },
             );
         }
+        self.mipmaps.generate(
+            device,
+            queue,
+            &texture,
+            wgpu::TextureFormat::Rgba8Unorm,
+            levels,
+        );
         texture
     }
 
     fn create_atlas_sampler(device: &wgpu::Device) -> wgpu::Sampler {
-        device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("glyph_atlas"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        })
+        device.create_sampler(&atlas_sampler_descriptor())
     }
 
     fn create_atlas_uniform(device: &wgpu::Device) -> wgpu::Buffer {
@@ -1370,7 +1610,7 @@ impl TextPipeline {
         queue: &wgpu::Queue,
         atlas: &GlyphAtlas,
     ) -> GlyphResources {
-        let texture = Self::upload_atlas_texture(device, queue, atlas);
+        let texture = self.upload_atlas_texture(device, queue, atlas);
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let sampler = Self::create_atlas_sampler(device);
         let uniform = Self::create_atlas_uniform(device);

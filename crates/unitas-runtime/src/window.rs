@@ -111,6 +111,8 @@ pub trait FramePresenter {
         Ok(())
     }
 
+    fn pump_audio(&mut self, _runtime: &mut Runtime, _delta_seconds: f64) {}
+
     fn present(&mut self, window: &Window, runtime: &Runtime, frame: &FrameInfo);
 
     /// Stops session-owned devices before the event loop tears down so a live
@@ -140,6 +142,15 @@ impl FramePresenter for GpuFramePresenter<'_> {
 
     fn update(&mut self, runtime: &mut Runtime, frame: &FrameInfo) -> Result<(), WindowError> {
         self.update_window_frame(runtime, frame)
+    }
+
+    fn pump_audio(&mut self, runtime: &mut Runtime, delta_seconds: f64) {
+        #[cfg(feature = "device")]
+        self.mix_and_push_audio(runtime, delta_seconds);
+        #[cfg(not(feature = "device"))]
+        {
+            let _ = (runtime, delta_seconds);
+        }
     }
 
     fn present(&mut self, _window: &Window, runtime: &Runtime, frame: &FrameInfo) {
@@ -548,10 +559,26 @@ impl<'a> WindowApp<'a> {
         self.presenter.present(window, self.runtime, &frame);
         self.presented_frames += 1;
         self.presenting_finished = Some(Instant::now());
+        // Present and the pacing sleep can outlive one audio callback; refill
+        // from wall-clock debt so the device handoff does not run dry.
+        self.presenter.pump_audio(self.runtime, 0.0);
         let (target_fps, vsync) =
             with_display_settings(|display| (display.target_frame_rate(), display.v_sync_count()));
         if let Some(wait) = frame_pacing_wait_duration(target_fps, vsync, frame_started.elapsed()) {
-            std::thread::sleep(wait);
+            let deadline = Instant::now() + wait;
+            loop {
+                let now = Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                self.presenter.pump_audio(self.runtime, 0.0);
+                let remaining = deadline.saturating_duration_since(now);
+                let slice = remaining.min(Duration::from_millis(5));
+                if slice.is_zero() {
+                    break;
+                }
+                std::thread::sleep(slice);
+            }
         }
         window.request_redraw();
         if should_exit_window_loop(self.runtime, &self.config, self.frame_index) {

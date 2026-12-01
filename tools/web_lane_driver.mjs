@@ -14,6 +14,8 @@ const POINTER_TOLERANCE_PIXELS = 4;
 const PROFILER_SAMPLE_GAP_MS = 250;
 const AUDIO_SETTLE_MS = 500;
 const AUDIO_OBSERVE_MS = 3000;
+const AUDIO_TONE_FREQUENCY_HZ = 55;
+const AUDIO_WRONG_TONE_FREQUENCY_HZ = 875;
 const SPACE_KEY_CODE = 32;
 const CANVAS_ID = "unitas-canvas";
 const INPUT_MODE_TRUSTED = "cdp-trusted";
@@ -38,6 +40,8 @@ const AUDIO_TAP_SCRIPT = [
   "(() => {",
   "  const tickIntervalMs = 50;",
   "  const maxTicks = 4000;",
+  `  const expectedHz = ${AUDIO_TONE_FREQUENCY_HZ};`,
+  `  const wrongHz = ${AUDIO_WRONG_TONE_FREQUENCY_HZ};`,
   "  const tap = {",
   "    installed: true,",
   "    constructorFound: false,",
@@ -55,6 +59,22 @@ const AUDIO_TAP_SCRIPT = [
   "  }",
   "  tap.constructorFound = true;",
   "  const analysers = [];",
+  "  const toneEnergy = (samples, sampleRate, frequencyHz) => {",
+  "    if (!samples || samples.length === 0 || !(sampleRate > 0)) {",
+  "      return 0;",
+  "    }",
+  "    const omega = 2 * Math.PI * frequencyHz / sampleRate;",
+  "    const coefficient = 2 * Math.cos(omega);",
+  "    let sPrev = 0;",
+  "    let sPrev2 = 0;",
+  "    for (let index = 0; index < samples.length; index += 1) {",
+  "      const next = samples[index] + coefficient * sPrev - sPrev2;",
+  "      sPrev2 = sPrev;",
+  "      sPrev = next;",
+  "    }",
+  "    const power = sPrev2 * sPrev2 + sPrev * sPrev - coefficient * sPrev * sPrev2;",
+  "    return Math.sqrt(Math.max(power, 0)) / samples.length;",
+  "  };",
   "  const instrument = (context) => {",
   "    tap.contexts += 1;",
   "    const entry = { analyser: null, data: null };",
@@ -97,6 +117,8 @@ const AUDIO_TAP_SCRIPT = [
   "    let peak = 0;",
   "    let sum = 0;",
   "    let count = 0;",
+  "    let tone = 0;",
+  "    let wrongTone = 0;",
   "    for (const entry of analysers) {",
   "      if (entry.analyser === null) {",
   "        continue;",
@@ -113,11 +135,15 @@ const AUDIO_TAP_SCRIPT = [
   "      }",
   "      tap.sampleRate = entry.analyser.context.sampleRate;",
   "      tap.state = String(entry.analyser.context.state);",
+  "      tone = Math.max(tone, toneEnergy(entry.data, tap.sampleRate, expectedHz));",
+  "      wrongTone = Math.max(wrongTone, toneEnergy(entry.data, tap.sampleRate, wrongHz));",
   "    }",
   "    tap.ticks.push({",
   "      t: Math.round(performance.now()),",
   "      peak: peak,",
   "      rms: count > 0 ? Math.sqrt(sum / count) : 0,",
+  "      tone: tone,",
+  "      wrong_tone: wrongTone,",
   "      state: tap.state,",
   "    });",
   "  };",

@@ -1975,6 +1975,30 @@ def test_lane_summary_names_project_qualified_results() -> None:
     assert "2d-platformer:movement_smoke: FAILED (exit 3)" in lines
 
 
+def test_hosted_scenario_command_uses_the_native_player_project_route() -> None:
+    marble = verify_samples.REPO_ROOT / "samples/marble-rush"
+    command = verify_samples.hosted_scenario_command(marble)
+    assert command == [
+        str(verify_samples.PLAYER_BINARY),
+        "--project",
+        str(marble),
+        "--control-stdio",
+    ]
+    assert "dotnet" not in command
+    assert all("Unitas.Scripting" not in part for part in command)
+
+
+def test_hosted_scenario_request_carries_the_scenario_path_and_repeat() -> None:
+    scenario = verify_samples.REPO_ROOT / "samples/marble-rush/Scenarios/collect_all.json"
+    assert verify_samples.scenario_repeat(("--repeat", "2")) == 2
+    assert verify_samples.scenario_repeat(()) == 1
+    assert verify_samples.hosted_scenario_request(scenario, 2) == {
+        "cmd": "scenario",
+        "path": str(scenario),
+        "repeat": 2,
+    }
+
+
 def test_run_scenario_dispatches_project_local_paths(tmp_path: Path) -> None:
     marble = verify_samples.REPO_ROOT / "samples/marble-rush"
     record = verify_samples.ScenarioRecord(
@@ -2038,6 +2062,56 @@ def test_run_scenario_dispatches_project_local_paths(tmp_path: Path) -> None:
         str(staged),
         "--control-stdio",
     ]
+
+
+def test_run_scenario_passes_frame_rate_sweeps_to_the_hosted_player(
+    tmp_path: Path,
+) -> None:
+    marble = verify_samples.REPO_ROOT / "samples/marble-rush"
+    record = verify_samples.ScenarioRecord(
+        project="marble-rush",
+        entry_id="frame_independence",
+        sample_root=marble,
+        scenario_path=marble / "Scenarios/frame_independence.json",
+        arguments=("--frame-rates", "30,60,144,240", "--repeat", "2"),
+        persistence=None,
+    )
+    staged = tmp_path / "staged-bundle"
+    staged.mkdir()
+    captured: dict[str, object] = {}
+
+    def fake_stage_project_bundle(
+        project_dir: Path,
+        stage_dir: Path,
+        env: dict[str, str],
+    ) -> Path:
+        return staged
+
+    def fake_run_hosted_scenario(
+        hosted_record: verify_samples.ScenarioRecord,
+        env: dict[str, str],
+        bundle_dir: Path,
+        report_path: Path,
+    ) -> int:
+        captured["request"] = verify_samples.scenario_control_request(hosted_record)
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(
+            '{"status": "passed", "messages": [{"message": "sweep: pass"}]}\n',
+            encoding="utf-8",
+        )
+        return 0
+
+    with (
+        mock.patch.object(verify_samples, "stage_project_bundle", fake_stage_project_bundle),
+        mock.patch.object(verify_samples, "run_hosted_scenario", fake_run_hosted_scenario),
+    ):
+        assert verify_samples.run_scenario(record, {"BASE": "1"}, tmp_path) == 0
+    assert captured["request"] == {
+        "cmd": "scenario",
+        "path": str(marble / "Scenarios/frame_independence.json"),
+        "repeat": 2,
+        "frame_rates": [30.0, 60.0, 144.0, 240.0],
+    }
 
 
 def test_invalid_manifest_data_fails_before_any_process_runs(tmp_path: Path) -> None:

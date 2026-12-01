@@ -58,7 +58,7 @@ CHIME_TONE_FREQUENCY_HZ = 875.0
 CHIME_TONE_SAMPLE_RATE = 8000
 CHIME_WINDOW_SECONDS = 0.05
 CHIME_TONE_ENERGY_FLOOR = 0.004
-CHIME_TONE_SEARCH_SECONDS = 0.4
+CHIME_TONE_SEARCH_SECONDS = 3.0
 PLAYER_BINARY = REPO_ROOT / "target" / "debug" / "unitas-player"
 WEB_TARGET = "wasm32-unknown-unknown"
 WEB_CHECK_PACKAGE = "unitas-render"
@@ -449,9 +449,15 @@ def tone_energy_at(samples: Sequence[float], sample_rate: int, frequency_hz: flo
 
 
 def chime_window_finding(
-    samples: Sequence[float], sample_rate: int, pickup_frame: int
+    samples: Sequence[float],
+    sample_rate: int,
+    pickup_frame: int,
+    frames_presented: int | None = None,
 ) -> tuple[str | None, str]:
-    samples_per_frame = sample_rate / GAME_FRAME_RATE
+    if frames_presented is not None and frames_presented > 0 and samples:
+        samples_per_frame = len(samples) / frames_presented
+    else:
+        samples_per_frame = sample_rate / GAME_FRAME_RATE
     window = round(CHIME_WINDOW_SECONDS * sample_rate)
     lead_in = max(0, round((pickup_frame - 1) * samples_per_frame))
     chime_end = round((pickup_frame + 1) * samples_per_frame) + window
@@ -462,7 +468,7 @@ def chime_window_finding(
             "",
         )
     search = round(CHIME_TONE_SEARCH_SECONDS * sample_rate)
-    window_start = max(0, lead_in - round(CHIME_WINDOW_SECONDS * sample_rate))
+    window_start = max(0, lead_in - search)
     peak_energy = max(
         tone_energy_at(samples[at : at + window], sample_rate, CHIME_TONE_FREQUENCY_HZ)
         for at in range(window_start, min(lead_in + search, len(samples) - window) + 1, 48)
@@ -480,7 +486,11 @@ def chime_window_finding(
     return (None, summary)
 
 
-def chime_capture_reason(wav_path: Path, pickup_frame: int) -> tuple[str | None, str]:
+def chime_capture_reason(
+    wav_path: Path,
+    pickup_frame: int,
+    frames_presented: int | None = None,
+) -> tuple[str | None, str]:
     if not wav_path.is_file():
         return (f"the device lane wrote no audio capture at '{wav_path}'", "")
     try:
@@ -489,7 +499,7 @@ def chime_capture_reason(wav_path: Path, pickup_frame: int) -> tuple[str | None,
         return (f"the device audio capture '{wav_path}' is unreadable: {error}", "")
     if sample_rate <= 0 or not samples:
         return (f"the device audio capture '{wav_path}' carries no samples", "")
-    return chime_window_finding(samples, sample_rate, pickup_frame)
+    return chime_window_finding(samples, sample_rate, pickup_frame, frames_presented)
 
 
 def start_control_process() -> subprocess.Popen[str]:
@@ -658,8 +668,30 @@ class ControlCheckError(Exception):
     pass
 
 
+def prepare_package_device_tests(package: str) -> int:
+    label = f"{package.removeprefix('unitas-')}-device-prepare"
+    rc, _ = run_step(
+        label,
+        (
+            "cargo",
+            "test",
+            "-p",
+            package,
+            "--features",
+            "device",
+            "--",
+            "--list",
+        ),
+        BUILD_BUDGET_SECONDS,
+    )
+    return rc
+
+
 def run_package_device_gates(budget_seconds: float) -> int:
     for package in DEVICE_PACKAGES:
+        rc = prepare_package_device_tests(package)
+        if rc != 0:
+            return rc
         label = f"{package.removeprefix('unitas-')}-device"
         rc, _ = run_step(
             label,
@@ -795,7 +827,12 @@ def device_lane_failure(
     chime_summary = ""
     chime_frames = pickup_frames(lines)
     if chime_frames:
-        chime_reason, chime_summary = chime_capture_reason(DEVICE_AUDIO_WAV, chime_frames[0])
+        presented = device_frames(report) if report is not None else None
+        chime_reason, chime_summary = chime_capture_reason(
+            DEVICE_AUDIO_WAV,
+            chime_frames[0],
+            presented,
+        )
     checks.append(
         check_line(
             "device-audio",

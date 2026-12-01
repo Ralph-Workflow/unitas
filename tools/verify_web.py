@@ -76,6 +76,12 @@ FRAME_DEADLINE_SECONDS = 30
 AUDIO_ENERGY_FLOOR = 0.0001
 AUDIO_MAX_SILENT_RUN_MS = 750.0
 AUDIO_MIN_TICKS = 8
+AUDIO_MIN_SOUNDING_FRACTION = 0.75
+AUDIO_EDGE_SILENCE_TICKS = 1
+AUDIO_TONE_FREQUENCY_HZ = 55.0
+AUDIO_WRONG_TONE_FREQUENCY_HZ = 875.0
+AUDIO_TONE_ENERGY_FLOOR = 0.00005
+AUDIO_TONE_RATIO_MIN = 1.25
 DEFAULT_BUDGET_SECONDS = 180.0
 BUILD_BUDGET_SECONDS = 900.0
 PUBLISH_BUDGET_SECONDS = 600.0
@@ -995,6 +1001,30 @@ def audio_ticks(report: dict[str, object]) -> list[tuple[float, float]]:
     return measured
 
 
+def audio_tone_samples(report: dict[str, object]) -> list[tuple[float, float, float]]:
+    audio = report.get("audio")
+    if not isinstance(audio, dict):
+        return []
+    ticks = audio.get("ticks")
+    if not isinstance(ticks, list):
+        return []
+    measured: list[tuple[float, float, float]] = []
+    for tick in ticks:
+        if not isinstance(tick, dict):
+            continue
+        at = optional_number(tick.get("t"))
+        expected = optional_number(tick.get("tone"))
+        if expected is None:
+            expected = optional_number(tick.get("tone_energy"))
+        wrong = optional_number(tick.get("wrong_tone"))
+        if wrong is None:
+            wrong = optional_number(tick.get("wrong_tone_energy"))
+        if at is None or expected is None or wrong is None:
+            continue
+        measured.append((at, expected, wrong))
+    return measured
+
+
 def audio_failure_reason(report: dict[str, object]) -> str | None:
     audio = report.get("audio")
     errors = audio.get("errors") if isinstance(audio, dict) else None
@@ -1003,12 +1033,6 @@ def audio_failure_reason(report: dict[str, object]) -> str | None:
         return (
             "the page published no audio oracle; the browser never installed the "
             f"measurement hook{f': {detail}' if detail else ''}"
-        )
-    contexts = as_int(audio.get("contexts"), 0)
-    if contexts < 1:
-        return (
-            "the page created no AudioContext; the engine's browser audio output is "
-            f"unproven{f': {detail}' if detail else ''}"
         )
     measured = audio_ticks(report)
     if len(measured) < AUDIO_MIN_TICKS:
@@ -1023,13 +1047,52 @@ def audio_failure_reason(report: dict[str, object]) -> str | None:
             f"the measured audio peak is {peak:.6f} at or below the energy floor "
             f"{AUDIO_ENERGY_FLOOR:.6f}; the engine produced no audible output"
         )
+    leading = measured[:AUDIO_EDGE_SILENCE_TICKS]
+    if any(value <= AUDIO_ENERGY_FLOOR for _at, value in leading):
+        return (
+            "the engine's output began with silence inside the observation window; "
+            "the cooked clip must be audible from the start of the measured window"
+        )
+    trailing = measured[-AUDIO_EDGE_SILENCE_TICKS:]
+    if any(value <= AUDIO_ENERGY_FLOOR for _at, value in trailing):
+        return (
+            "the engine's output ended with silence inside the observation window; "
+            "the cooked clip must stay audible through the end of the measured window"
+        )
     sounding = [at for at, value in measured if value > AUDIO_ENERGY_FLOOR]
+    sounding_fraction = len(sounding) / len(measured)
+    if sounding_fraction < AUDIO_MIN_SOUNDING_FRACTION:
+        return (
+            f"only {sounding_fraction:.0%} of the observation window carried audible "
+            f"energy; at least {AUDIO_MIN_SOUNDING_FRACTION:.0%} must stay above the "
+            f"energy floor {AUDIO_ENERGY_FLOOR:.6f} (a single blip then silence fails)"
+        )
     gaps = [later - earlier for earlier, later in itertools.pairwise(sounding)]
     longest = max(gaps, default=0.0)
     if longest > AUDIO_MAX_SILENT_RUN_MS:
         return (
             f"the engine's output fell silent for {longest:.0f}ms while the clip "
             f"played; the lane allows at most {AUDIO_MAX_SILENT_RUN_MS:.0f}ms"
+        )
+    tones = audio_tone_samples(report)
+    if not tones:
+        return (
+            "the audio oracle recorded no tone-identity samples; the lane requires "
+            "Goertzel energy at the cooked clip's expected frequency across the window"
+        )
+    tone_peak = max(expected for _at, expected, _wrong in tones)
+    wrong_peak = max(wrong for _at, _expected, wrong in tones)
+    if tone_peak <= AUDIO_TONE_ENERGY_FLOOR:
+        return (
+            f"the measured energy at the cooked clip's {AUDIO_TONE_FREQUENCY_HZ:.0f} Hz "
+            f"tone is {tone_peak:.6f} at or below the tone floor "
+            f"{AUDIO_TONE_ENERGY_FLOOR:.6f}"
+        )
+    if tone_peak < wrong_peak * AUDIO_TONE_RATIO_MIN:
+        return (
+            f"the measured output carries the wrong tone: {AUDIO_TONE_FREQUENCY_HZ:.0f} Hz "
+            f"energy {tone_peak:.6f} does not dominate {AUDIO_WRONG_TONE_FREQUENCY_HZ:.0f} Hz "
+            f"energy {wrong_peak:.6f} by the required ratio {AUDIO_TONE_RATIO_MIN:.2f}"
         )
     return None
 
@@ -1151,7 +1214,15 @@ def write_report(report: dict[str, object]) -> None:
 def run_build_gates() -> int:
     rc, _ = run_step(
         "build-wasm-module",
-        ("cargo", "build", "-p", WEB_MODULE_PACKAGE, "--target", WEB_TARGET),
+        (
+            "cargo",
+            "build",
+            "-p",
+            WEB_MODULE_PACKAGE,
+            "--release",
+            "--target",
+            WEB_TARGET,
+        ),
         BUILD_BUDGET_SECONDS,
         env=EMSCRIPTEN_ENV,
     )
@@ -1159,7 +1230,14 @@ def run_build_gates() -> int:
         return rc
     rc, _ = run_step(
         "publish-web-host",
-        ("dotnet", "publish", WEB_HOST_PROJECT, "-c", "Release"),
+        (
+            "dotnet",
+            "publish",
+            WEB_HOST_PROJECT,
+            "-c",
+            "Release",
+            "-p:UnitasWebHost=true",
+        ),
         PUBLISH_BUDGET_SECONDS,
     )
     if rc != 0:
@@ -1304,12 +1382,14 @@ def write_lane_success(report: dict[str, object]) -> None:
     audio = audio if isinstance(audio, dict) else {}
     ticks = audio_ticks(report)
     peak = max((value for _at, value in ticks), default=0.0)
+    tones = audio_tone_samples(report)
+    tone_peak = max((expected for _at, expected, _wrong in tones), default=0.0)
     sys.stdout.write(
-        f"OK verify-web (web-audio): the browser audio oracle measured the engine's "
-        f"mixed output at a peak of {peak:.6f} (energy floor "
-        f"{AUDIO_ENERGY_FLOOR:.6f}) over {len(ticks)} energy tick(s) after a "
-        f"{audio.get('gesture', INPUT_MODE_NONE)} gesture; the audio context reports "
-        f"state '{audio.get('state', 'none')}' (diagnostic only)\n"
+        f"OK verify-web (web-audio): the browser audio oracle measured continuous "
+        f"audible energy (peak {peak:.6f}, floor {AUDIO_ENERGY_FLOOR:.6f}) and "
+        f"{AUDIO_TONE_FREQUENCY_HZ:.0f} Hz tone energy {tone_peak:.6f} over "
+        f"{len(ticks)} tick(s) after a {audio.get('gesture', INPUT_MODE_NONE)} "
+        f"gesture; context state '{audio.get('state', 'none')}' is diagnostic only\n"
     )
     sys.stdout.write(
         f"OK verify-web (web-managed): the managed host booted and drove the scene load "

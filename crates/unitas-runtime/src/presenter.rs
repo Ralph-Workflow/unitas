@@ -1516,12 +1516,7 @@ impl<'a> GpuFramePresenter<'a> {
     }
 
     #[cfg(feature = "device")]
-    fn mix_and_push_audio(&mut self, runtime: &mut Runtime, delta_seconds: f64) {
-        let dt = if delta_seconds.is_finite() && delta_seconds > 0.0 {
-            delta_seconds
-        } else {
-            1.0 / 60.0
-        };
+    pub(crate) fn mix_and_push_audio(&mut self, runtime: &mut Runtime, delta_seconds: f64) {
         let sample_rate = self
             .audio_output
             .as_ref()
@@ -1529,8 +1524,6 @@ impl<'a> GpuFramePresenter<'a> {
             .unwrap_or(DEFAULT_AUDIO_SAMPLE_RATE);
         let rate = f64::from(sample_rate);
         if self.audio_paused {
-            // Freeze the wall-clock debt while the mix is paused so a focus
-            // pause does not accumulate starvation the producer never owed.
             let kept = self.total_audio_frames_pushed as f64 / rate;
             self.audio_wall_origin = Instant::now()
                 .checked_sub(Duration::from_secs_f64(kept))
@@ -1538,32 +1531,24 @@ impl<'a> GpuFramePresenter<'a> {
             return;
         }
         let origin = *self.audio_wall_origin.get_or_insert_with(Instant::now);
-        let wall_target = (origin.elapsed().as_secs_f64() * rate).ceil() as u64;
-        let owed = wall_target.saturating_sub(self.total_audio_frames_pushed);
-        let dt_frames = ((dt * rate).round() as usize).clamp(1, 4096);
-        // Pace the device from the wall clock: fixed frame deltas underproduce
-        // whenever the window runs slower than the authored tick rate, and the
-        // device keeps consuming in realtime. Mix the larger of the frame's own
-        // dt and the wall-clock debt (capped per call).
-        //
-        // Never submit more frames than the handoff can accept without
-        // waiting. SampleRing::push spins up to 250ms for drain space when
-        // full; doing that on the present thread stacks behind vsync and
-        // collapses sustained FPS under load. Leave one frame of headroom,
-        // re-check free space after the mix (the device drains during it),
-        // and push only what still fits.
-        let (capacity, free) = match self.audio_output.as_ref() {
-            Some(output) => {
-                let capacity = output.handoff().capacity_frames();
-                let pending = output.pending_frames();
-                (capacity, capacity.saturating_sub(pending).saturating_sub(1))
-            }
-            None => (4096, 4096),
-        };
-        if free == 0 {
-            return;
-        }
-        let frames = owed.max(dt_frames as u64).min(4096).min(free as u64) as usize;
+        let pending = self
+            .audio_output
+            .as_ref()
+            .map_or(0, DeviceOutput::pending_frames);
+        let capacity = self
+            .audio_output
+            .as_ref()
+            .map_or(unitas_audio::output::DEFAULT_CAPACITY_FRAMES, |output| {
+                output.handoff().capacity_frames()
+            });
+        let frames = unitas_audio::output::device_producer_frames(
+            sample_rate,
+            delta_seconds,
+            origin.elapsed().as_secs_f64(),
+            self.total_audio_frames_pushed,
+            pending,
+            capacity,
+        );
         let sample_count = frames * unitas_audio::OUTPUT_CHANNELS;
         if let Some(hook) = self.audio_mix_hook.take() {
             self.last_mixed_samples.resize(sample_count, 0.0);

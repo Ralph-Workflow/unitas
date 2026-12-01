@@ -220,7 +220,7 @@ impl ControlSession {
                 path,
                 repeat,
                 frame_rates,
-            } => self.run_scenario(path, *repeat, frame_rates.as_ref()),
+            } => self.run_scenario(path, *repeat, frame_rates.as_deref()),
         }
     }
 
@@ -231,7 +231,7 @@ impl ControlSession {
         &mut self,
         path: &str,
         repeat: u32,
-        frame_rates: Option<&Vec<f64>>,
+        frame_rates: Option<&[f64]>,
     ) -> Result<Value, ProtocolError> {
         let scenario_path = PathBuf::from(path);
         let document_text = std::fs::read_to_string(&scenario_path).map_err(|error| {

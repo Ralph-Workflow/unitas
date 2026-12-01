@@ -2,6 +2,14 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+pub(crate) fn mip_level_count(width: u32, height: u32) -> u32 {
+    let largest = width.max(height);
+    if largest == 0 {
+        return 1;
+    }
+    u32::BITS - largest.leading_zeros()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rgba8 {
     pub width: u32,

@@ -3,6 +3,8 @@ using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.JavaScript;
 using System.Runtime.Versioning;
 using System.Text;
+using System.Text.Json.Nodes;
+using System.Threading.Tasks;
 using Unitas.Bridge;
 using UnityEngine;
 
@@ -15,12 +17,13 @@ namespace Unitas.PlayerHost.Web
 
         private const string CanvasId = "unitas-canvas";
 
-        // The native codes the canvas attach reports (see web_presenter.rs).
         private const int AttachInvalidId = -4;
 
-        // The pointer readback ABI writes four doubles into the runtime's path
-        // buffer: x, y, dx, dy.
         private const int PointerStateBytes = 32;
+
+        private const int PendingNameBytes = 1024;
+
+        private const int OutputChannels = 2;
 
         private static ulong _runtimeHandle;
         private static int _frameCount;
@@ -29,9 +32,9 @@ namespace Unitas.PlayerHost.Web
         private static double _lastPointerY;
         private static readonly byte[] PointerStateBuffer = new byte[PointerStateBytes];
 
-        public static int Main()
+        public static Task<int> Main()
         {
-            return Boot();
+            return BootAsync();
         }
 
         [JSExport]
@@ -49,24 +52,50 @@ namespace Unitas.PlayerHost.Web
                 return -1;
             }
 
-            // The browser producer owns the frame's audio transport mix: the
-            // Rust side defers during the tick's UpdateAudio and this push
-            // renders the frame budget at the browser rate. A suspended or
-            // missing output leaves the clock with the runtime's own mix.
-            RuntimeInterop.UnitasWebFrameAudio(runtime, deltaSeconds);
-
             _presentStatus = RuntimeInterop.UnitasWebPresent(runtime);
-
-            // The engine applies the queued pointer move in the tick, so the
-            // published pointer is the state the runtime holds after the frame.
             ReadNativePointer(runtime);
-
             _frameCount++;
             return _frameCount;
         }
 
-        // The runtime owns the input state; the page only forwards the DOM
-        // events it observes.
+        [JSExport]
+        public static float[] MixAudio(int frames)
+        {
+            ulong runtime = _runtimeHandle;
+            if (runtime == 0UL || frames <= 0)
+            {
+                return Array.Empty<float>();
+            }
+
+            int samples = frames * OutputChannels;
+            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(
+                runtime,
+                (ulong)(samples * sizeof(float)));
+            if (buffer == IntPtr.Zero)
+            {
+                return new float[samples];
+            }
+
+            ulong mixed = unitas_runtime_audio_mix(
+                runtime,
+                (ulong)frames,
+                (ulong)buffer.ToInt64());
+            float[] output = new float[samples];
+            int copy = (int)Math.Min(mixed * (ulong)OutputChannels, (ulong)samples);
+            if (copy > 0)
+            {
+                Marshal.Copy(buffer, output, 0, copy);
+            }
+
+            return output;
+        }
+
+        [JSExport]
+        public static int AttachAudio()
+        {
+            return RuntimeInterop.UnitasWebAttachAudio();
+        }
+
         [JSExport]
         public static void OnKey(int code, bool pressed)
         {
@@ -156,7 +185,49 @@ namespace Unitas.PlayerHost.Web
         [JSImport("UnitasWeb.host.sceneBytes", "main.js")]
         private static partial byte[] GetSceneBytes();
 
-        private static int Boot()
+        [JSImport("UnitasWeb.host.sceneUrl", "main.js")]
+        private static partial string GetSceneUrl();
+
+        [JSImport("UnitasWeb.host.fetchBytes", "main.js")]
+        private static partial Task<byte[]> FetchBytes(string url);
+
+        [JSImport("UnitasWeb.host.audioSilentFrames", "main.js")]
+        private static partial double AudioSilentFrames();
+
+        [JSImport("UnitasWeb.host.audioUnderflow", "main.js")]
+        private static partial double AudioUnderflow();
+
+        [JSImport("UnitasWeb.host.drainedFrames", "main.js")]
+        private static partial double DrainedFrames();
+
+        [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern ulong unitas_runtime_audio_pending_stream_count(ulong handle);
+
+        [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern ulong unitas_runtime_audio_pending_stream_entity(ulong handle, ulong index);
+
+        [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int unitas_runtime_audio_pending_stream_name(
+            ulong handle,
+            ulong index,
+            ulong outBuffer);
+
+        [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern ulong unitas_runtime_audio_load_music_bytes(
+            ulong handle,
+            ulong address,
+            ulong length);
+
+        [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int unitas_runtime_audio_set_music(ulong handle, ulong entity, ulong stream);
+
+        [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int unitas_runtime_audio_play(ulong handle, ulong entity, uint oneShot);
+
+        [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern ulong unitas_runtime_audio_mix(ulong handle, ulong frames, ulong outBuffer);
+
+        private static async Task<int> BootAsync()
         {
             byte[] sceneBytes = GetSceneBytes();
             if (sceneBytes.Length == 0)
@@ -174,15 +245,8 @@ namespace Unitas.PlayerHost.Web
 
             _runtimeHandle = runtime;
             RuntimeInterop.StartProfilerCapture();
-
-            // The canvas the page created is the presenter's surface; a failed
-            // attach is published and never fails the boot.
             Console.WriteLine("unitas-canvas-attach " + AttachCanvas());
 
-            // The merged wasm module links no-op stubs for the audio output's
-            // web-sys imports, so constructing it would abort the module; the
-            // per-frame audio push reports the missing output and leaves the
-            // clock with the runtime's own mix until real imports ship.
             IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(runtime, (ulong)sceneBytes.Length);
             if (buffer == IntPtr.Zero)
             {
@@ -191,27 +255,146 @@ namespace Unitas.PlayerHost.Web
             }
 
             Marshal.Copy(sceneBytes, 0, buffer, sceneBytes.Length);
-            // The cooked payload arrives over HTTP, not from a filesystem: load
-            // it through the cooked artifact ABI rather than treating the bytes
-            // as a path or a raw text scene.
-            int loadResult = RuntimeInterop.unitas_runtime_load_cooked_scene_bytes(runtime, buffer, (ulong)sceneBytes.Length);
+            int loadResult = RuntimeInterop.unitas_runtime_load_cooked_scene_bytes(
+                runtime,
+                buffer,
+                (ulong)sceneBytes.Length);
             if (loadResult != 0)
             {
                 Console.Error.WriteLine("the browser player could not load the cooked scene: " + ErrorMessage(runtime));
                 return FailBoot(runtime, (int)PlayerHostStage.BootFailed);
             }
 
-            int rootCount = RuntimeInterop.unitas_runtime_root_count(runtime);
+            await BindPendingStreamsAsync(runtime).ConfigureAwait(true);
+            RuntimeInterop.UnitasWebAttachAudio();
 
-            // The runtime's first tick initializes the pending scripts and does
-            // not run the player loop, so the second tick is the first frame the
-            // loop drives.
+            int rootCount = RuntimeInterop.unitas_runtime_root_count(runtime);
             if (Tick(0.0) < 0 || Tick(0.0) < 0)
             {
                 Console.Error.WriteLine("The browser player could not advance a frame.");
                 return FailBoot(runtime, (int)PlayerHostStage.BootFailed);
             }
 
+            PublishSceneFacts(rootCount);
+            return (int)PlayerHostStage.Ok;
+        }
+
+        private static async Task BindPendingStreamsAsync(ulong runtime)
+        {
+            ulong count = unitas_runtime_audio_pending_stream_count(runtime);
+            if (count == 0UL)
+            {
+                return;
+            }
+
+            var pending = new (ulong Entity, string Name)[(int)count];
+            for (ulong index = 0UL; index < count; index++)
+            {
+                ulong entity = unitas_runtime_audio_pending_stream_entity(runtime, index);
+                string? name = ReadPendingStreamName(runtime, index);
+                pending[(int)index] = (entity, name ?? string.Empty);
+            }
+
+            string sceneUrl = GetSceneUrl() ?? string.Empty;
+            foreach ((ulong entity, string name) in pending)
+            {
+                if (entity == 0UL || name.Length == 0)
+                {
+                    continue;
+                }
+
+                await BindPendingStreamAsync(runtime, sceneUrl, entity, name).ConfigureAwait(true);
+            }
+        }
+
+        private static async Task BindPendingStreamAsync(
+            ulong runtime,
+            string sceneUrl,
+            ulong entity,
+            string name)
+        {
+            string url = ArtifactUrl(sceneUrl, name);
+            byte[] bytes;
+            try
+            {
+                bytes = await FetchBytes(url).ConfigureAwait(true);
+            }
+            catch (Exception thrown)
+            {
+                Console.Error.WriteLine("the browser player could not fetch streamed audio " + url + ": " + thrown.Message);
+                return;
+            }
+
+            if (bytes.Length == 0)
+            {
+                return;
+            }
+
+            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(runtime, (ulong)bytes.Length);
+            if (buffer == IntPtr.Zero)
+            {
+                return;
+            }
+
+            Marshal.Copy(bytes, 0, buffer, bytes.Length);
+            ulong stream = unitas_runtime_audio_load_music_bytes(
+                runtime,
+                (ulong)buffer.ToInt64(),
+                (ulong)bytes.Length);
+            if (stream == 0UL)
+            {
+                Console.Error.WriteLine("the browser player could not load streamed audio bytes for " + name);
+                return;
+            }
+
+            if (unitas_runtime_audio_set_music(runtime, entity, stream) != 0)
+            {
+                Console.Error.WriteLine("the browser player could not bind streamed audio " + name);
+                return;
+            }
+
+            unitas_runtime_audio_play(runtime, entity, 0U);
+        }
+
+        private static string? ReadPendingStreamName(ulong runtime, ulong index)
+        {
+            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(runtime, PendingNameBytes);
+            if (buffer == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            if (unitas_runtime_audio_pending_stream_name(
+                    runtime,
+                    index,
+                    (ulong)buffer.ToInt64()) != 0)
+            {
+                return null;
+            }
+
+            return Marshal.PtrToStringUTF8(buffer);
+        }
+
+        private static string ArtifactUrl(string sceneUrl, string artifactName)
+        {
+            const string cooked = "/Cooked/";
+            int marker = sceneUrl.IndexOf(cooked, StringComparison.Ordinal);
+            if (marker < 0)
+            {
+                return artifactName;
+            }
+
+            string dataRoot = sceneUrl.Substring(0, marker);
+            if (artifactName.StartsWith("Cooked/", StringComparison.Ordinal))
+            {
+                return dataRoot + "/" + artifactName;
+            }
+
+            return dataRoot + cooked + artifactName.TrimStart('/');
+        }
+
+        private static void PublishSceneFacts(int rootCount)
+        {
             string facts = SceneFacts.Build(
                 rootCount,
                 rootCount > 0,
@@ -220,12 +403,13 @@ namespace Unitas.PlayerHost.Web
                 NativeProfilerMs(),
                 _frameCount,
                 true);
-            Console.WriteLine("unitas-scene-facts " + facts);
-            return (int)PlayerHostStage.Ok;
+            JsonNode node = JsonNode.Parse(facts) ?? new JsonObject();
+            node["audioSilentFrames"] = (long)AudioSilentFrames();
+            node["audioUnderflow"] = (long)AudioUnderflow();
+            node["drainedFrames"] = (long)DrainedFrames();
+            Console.WriteLine("unitas-scene-facts " + node.ToJsonString());
         }
 
-        // The published pointer is the engine's own state: the runtime writes
-        // it into its path buffer and the page reads that buffer back.
         private static void ReadNativePointer(ulong runtime)
         {
             IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(runtime, PointerStateBytes);
@@ -244,8 +428,6 @@ namespace Unitas.PlayerHost.Web
             _lastPointerY = BitConverter.ToDouble(PointerStateBuffer, 8);
         }
 
-        // The native presenter reads the canvas id from its own id buffer, so
-        // the id is copied there and the buffer's own address is attached.
         private static int AttachCanvas()
         {
             byte[] id = Encoding.UTF8.GetBytes(CanvasId);
@@ -265,9 +447,6 @@ namespace Unitas.PlayerHost.Web
             return RuntimeInterop.UnitasWebAttachCanvas(buffer, (UIntPtr)(nuint)id.Length);
         }
 
-        // The DOM key code to the engine key number; zero is no key. The DOM
-        // reports the legacy codes and the uppercase letters, the engine keys
-        // are the Unity numbers and the lowercase letters.
         private static uint EngineKey(int code)
         {
             if (code >= 65 && code <= 90)
@@ -299,8 +478,6 @@ namespace Unitas.PlayerHost.Web
             }
         }
 
-        // Every failure after unitas_runtime_new succeeded must release the
-        // native runtime before the boot stage code is returned.
         private static int FailBoot(ulong runtime, int stage)
         {
             RuntimeInterop.unitas_runtime_destroy(runtime);

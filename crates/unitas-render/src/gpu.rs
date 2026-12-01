@@ -6,11 +6,12 @@ use crate::camera::Camera;
 use crate::capture::CaptureInstance;
 use crate::cull::{Aabb, Frustum, visible};
 use crate::glyphs::{
-    FontLibrary, GlyphAtlas, GlyphResources, HorizontalAlign, Rect, SwashCache, TextFrame,
-    TextLayoutBox, TextPipeline, TextStyle, TexturedQuad, VerticalAlign, layout_rich_text_in_box,
-    layout_text_in_box, parse_rich_spans, shape_glyph_quads, with_item_font_family,
+    FontLibrary, GlyphAtlas, GlyphResources, HorizontalAlign, MipmapResources, Rect, SwashCache,
+    TextFrame, TextLayoutBox, TextPipeline, TextStyle, TexturedQuad, VerticalAlign,
+    layout_rich_text_in_box, layout_text_in_box, parse_rich_spans, shape_glyph_quads,
+    with_item_font_family,
 };
-use crate::image::{Image, Rgba8};
+use crate::image::{Image, Rgba8, mip_level_count};
 use crate::light_2d::{LIGHTS_2D_BYTES, create_lights_2d_buffer, pack_lights_2d};
 use crate::math::{Mat4, Vec3};
 use crate::mesh::{Mesh, MeshAttributes};
@@ -24,7 +25,7 @@ use crate::sprite::{Sprite, sprite_quad, texture_runs};
 use crate::ui_pass::{UiTextureSource, ui_draw_runs};
 
 use gpu_pipelines::{
-    InstancedPipelines, MipmapResources, build_instanced_shadow_pipeline, create_capture_pipelines,
+    InstancedPipelines, build_instanced_shadow_pipeline, create_capture_pipelines,
     create_default_material_bind, create_global_layout, create_instance_layout,
     create_material_layout, create_material_sampler, create_pipelines,
     create_scene_pipeline_layout, create_scene_shader, create_shadow_layout,
@@ -487,15 +488,6 @@ fn solid_texture(device: &wgpu::Device, queue: &wgpu::Queue, rgba: [u8; 4]) -> w
     texture
 }
 
-/// The mip chain length a sampled texture of the given pixel size needs.
-fn mip_level_count(width: u32, height: u32) -> u32 {
-    let largest = width.max(height);
-    if largest == 0 {
-        return 1;
-    }
-    u32::BITS - largest.leading_zeros()
-}
-
 fn camera_world_position(view: Mat4) -> Vec3 {
     let m = view.as_array();
     Vec3::new(
@@ -742,11 +734,14 @@ impl Renderer {
     }
 
     pub fn invalidate_resource_cache(&self) {
-        let mut cache = lock(&self.cache);
-        cache.meshes.clear();
-        cache.materials.clear();
-        cache.sprite_textures.clear();
-        cache.sprite_runs.clear();
+        {
+            let mut cache = lock(&self.cache);
+            cache.meshes.clear();
+            cache.materials.clear();
+            cache.sprite_textures.clear();
+            cache.sprite_runs.clear();
+            cache.ui_textures.clear();
+        }
         let mut text = lock(&self.text);
         text.ui_sprite_resources.clear();
     }
@@ -795,6 +790,10 @@ impl Renderer {
 
     pub fn ui_sprite_upload_count(&self) -> u32 {
         lock(&self.text).ui_sprite_uploads
+    }
+
+    pub fn ui_texture_upload_count(&self) -> u32 {
+        lock(&self.cache).ui_texture_uploads
     }
 
     pub fn object_upload_count(&self) -> u32 {
@@ -1318,8 +1317,6 @@ impl Renderer {
             return;
         }
         let mut text = lock(&self.text);
-        let sprite_resources =
-            sprite.map(|image| self.retained_ui_sprite(&mut text, format, image));
         let target = self.solid_ui_target(&mut text, format);
         let mut frame = TextFrame {
             encoder,
@@ -1327,15 +1324,12 @@ impl Renderer {
             frame: ui_frame_rect(size),
             clip,
         };
-        match sprite_resources {
-            Some(resources) => {
-                target.pipeline.draw(
-                    &self.device,
-                    &self.queue,
-                    resources.as_ref(),
-                    &mut frame,
-                    &quads,
-                );
+        match sprite {
+            Some(image) => {
+                let resources = self.cached_ui_image(&target.pipeline, image);
+                target
+                    .pipeline
+                    .draw(&self.device, &self.queue, &resources, &mut frame, &quads);
             }
             None => {
                 let Some(resources) = &target.resources else {
@@ -1347,6 +1341,21 @@ impl Renderer {
             }
         }
         self.ui_draw_calls.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn cached_ui_image(&self, pipeline: &TextPipeline, image: &Rgba8) -> GlyphResources {
+        let key = rgba8_key(image);
+        let mut cache = lock(&self.cache);
+        if let Some(cached) = cache.ui_textures.get(&key) {
+            return cached.clone();
+        }
+        if cache.ui_textures.len() >= MAX_CACHED_RESOURCES {
+            cache.ui_textures.clear();
+        }
+        let resources = pipeline.upload_image(&self.device, &self.queue, image);
+        cache.ui_textures.insert(key, resources.clone());
+        cache.ui_texture_uploads += 1;
+        resources
     }
 
     fn retained_ui_sprite(
@@ -1558,7 +1567,9 @@ impl Renderer {
             );
             target.size = (image.width, image.height);
         } else if let Some(resources) = &target.resources {
-            TextPipeline::write_image(&self.queue, resources, image);
+            target
+                .pipeline
+                .write_image(&self.device, &self.queue, resources, image);
         }
         target
     }
@@ -2478,9 +2489,34 @@ struct ResourceCache {
     materials: HashMap<MaterialKey, wgpu::BindGroup>,
     sprite_textures: HashMap<ImageKey, wgpu::BindGroup>,
     sprite_runs: HashMap<SpriteRunKey, MeshBuffers>,
+    ui_textures: HashMap<Rgba8Key, GlyphResources>,
     mesh_uploads: u32,
     material_uploads: u32,
     sprite_run_uploads: u32,
+    ui_texture_uploads: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct Rgba8Key {
+    width: u32,
+    height: u32,
+    probe: u64,
+    len: usize,
+}
+
+fn rgba8_key(image: &Rgba8) -> Rgba8Key {
+    let mut probe = 0xcbf2_9ce4_8422_2325u64;
+    for chunk in image.pixels.chunks_exact(4) {
+        let texel = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        probe ^= u64::from(texel);
+        probe = probe.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    Rgba8Key {
+        width: image.width,
+        height: image.height,
+        probe,
+        len: image.pixels.len(),
+    }
 }
 
 fn image_key(image: &Image) -> ImageKey {

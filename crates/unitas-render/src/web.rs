@@ -2,12 +2,16 @@ use std::sync::Arc;
 
 use crate::gpu::{RenderError, Renderer, SurfaceFrame};
 
-#[cfg(all(target_arch = "wasm32", not(target_os = "emscripten")))]
+#[cfg(target_arch = "wasm32")]
+use std::cell::RefCell;
+
+#[cfg(target_arch = "wasm32")]
 use wasm_bindgen::JsCast;
-#[cfg(all(target_arch = "wasm32", not(target_os = "emscripten")))]
+
+#[cfg(target_arch = "wasm32")]
 use web_sys::HtmlCanvasElement;
 
-#[cfg(all(target_arch = "wasm32", not(target_os = "emscripten")))]
+#[cfg(target_arch = "wasm32")]
 struct WebState {
     renderer: Option<Arc<Renderer>>,
     surface: Option<wgpu::Surface<'static>>,
@@ -15,7 +19,7 @@ struct WebState {
     configured: Option<(u32, u32)>,
 }
 
-#[cfg(all(target_arch = "wasm32", not(target_os = "emscripten")))]
+#[cfg(target_arch = "wasm32")]
 thread_local! {
     static STATE: RefCell<WebState> = const {
         RefCell::new(WebState {
@@ -27,17 +31,20 @@ thread_local! {
     };
 }
 
-#[cfg(all(target_arch = "wasm32", not(target_os = "emscripten")))]
-use std::cell::RefCell;
+#[cfg(target_os = "emscripten")]
+const WEB_BACKENDS: wgpu::Backends = wgpu::Backends::GL;
 
 #[cfg(all(target_arch = "wasm32", not(target_os = "emscripten")))]
+const WEB_BACKENDS: wgpu::Backends = wgpu::Backends::BROWSER_WEBGPU;
+
+#[cfg(target_arch = "wasm32")]
 pub fn web_instance() -> wgpu::Instance {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-    descriptor.backends = wgpu::Backends::BROWSER_WEBGPU;
+    descriptor.backends = WEB_BACKENDS;
     wgpu::Instance::new(descriptor)
 }
 
-#[cfg(all(target_arch = "wasm32", not(target_os = "emscripten")))]
+#[cfg(target_arch = "wasm32")]
 pub fn canvas_element(canvas_id: &str) -> Option<HtmlCanvasElement> {
     let document = web_sys::window()?.document()?;
     let element = document.get_element_by_id(canvas_id)?;
@@ -74,7 +81,55 @@ pub fn attach_canvas(canvas_id: &str) -> Result<(), RenderError> {
     Ok(())
 }
 
-#[cfg(all(target_arch = "wasm32", not(target_os = "emscripten")))]
+#[cfg(target_os = "emscripten")]
+pub fn attach_canvas(canvas_id: &str) -> Result<(), RenderError> {
+    let canvas = canvas_element(canvas_id).ok_or_else(|| {
+        RenderError::SurfaceUnavailable(format!("the canvas {canvas_id} is not in the document"))
+    })?;
+    let size = (canvas.width(), canvas.height());
+    let instance = web_instance();
+    let surface = create_emscripten_surface(&instance)?;
+    let renderer = pollster::block_on(Renderer::create(instance))?;
+    STATE.with(|cell| {
+        if let Ok(mut state) = cell.try_borrow_mut() {
+            state.renderer = Some(Arc::new(renderer));
+            state.surface = Some(surface);
+            state.size = size;
+            state.configured = None;
+        }
+    });
+    Ok(())
+}
+
+#[cfg(target_os = "emscripten")]
+struct EmscriptenSurface;
+
+#[cfg(target_os = "emscripten")]
+impl wgpu::rwh::HasWindowHandle for EmscriptenSurface {
+    fn window_handle(&self) -> Result<wgpu::rwh::WindowHandle<'_>, wgpu::rwh::HandleError> {
+        let handle = wgpu::rwh::RawWindowHandle::Web(wgpu::rwh::WebWindowHandle::new(0));
+        // SAFETY: the web window handle carries only canvas id 0 and owns no pointer data, so the borrow cannot dangle.
+        Ok(unsafe { wgpu::rwh::WindowHandle::borrow_raw(handle) })
+    }
+}
+
+#[cfg(target_os = "emscripten")]
+impl wgpu::rwh::HasDisplayHandle for EmscriptenSurface {
+    fn display_handle(&self) -> Result<wgpu::rwh::DisplayHandle<'_>, wgpu::rwh::HandleError> {
+        Ok(wgpu::rwh::DisplayHandle::web())
+    }
+}
+
+#[cfg(target_os = "emscripten")]
+fn create_emscripten_surface(
+    instance: &wgpu::Instance,
+) -> Result<wgpu::Surface<'static>, RenderError> {
+    instance
+        .create_surface(EmscriptenSurface)
+        .map_err(|error| RenderError::SurfaceUnavailable(error.to_string()))
+}
+
+#[cfg(target_arch = "wasm32")]
 pub fn renderer() -> Option<Arc<Renderer>> {
     STATE.with(|cell| {
         cell.try_borrow()
@@ -83,12 +138,12 @@ pub fn renderer() -> Option<Arc<Renderer>> {
     })
 }
 
-#[cfg(all(target_arch = "wasm32", not(target_os = "emscripten")))]
+#[cfg(target_arch = "wasm32")]
 pub fn canvas_size() -> (u32, u32) {
     STATE.with(|cell| cell.try_borrow().map_or((0, 0), |state| state.size))
 }
 
-#[cfg(all(target_arch = "wasm32", not(target_os = "emscripten")))]
+#[cfg(target_arch = "wasm32")]
 pub fn present(renderer: &Renderer, frame: &SurfaceFrame<'_>) -> Result<(), RenderError> {
     let (surface, configured) = STATE.with(|cell| {
         let Ok(mut state) = cell.try_borrow_mut() else {
@@ -126,24 +181,24 @@ pub fn present(renderer: &Renderer, frame: &SurfaceFrame<'_>) -> Result<(), Rend
     result
 }
 
-#[cfg(any(not(target_arch = "wasm32"), target_os = "emscripten"))]
+#[cfg(not(target_arch = "wasm32"))]
 pub fn attach_canvas(_canvas_id: &str) -> Result<(), RenderError> {
     Err(RenderError::SurfaceUnavailable(String::from(
         "the browser canvas needs the wasm32 target",
     )))
 }
 
-#[cfg(any(not(target_arch = "wasm32"), target_os = "emscripten"))]
+#[cfg(not(target_arch = "wasm32"))]
 pub fn renderer() -> Option<Arc<Renderer>> {
     None
 }
 
-#[cfg(any(not(target_arch = "wasm32"), target_os = "emscripten"))]
+#[cfg(not(target_arch = "wasm32"))]
 pub fn canvas_size() -> (u32, u32) {
     (0, 0)
 }
 
-#[cfg(any(not(target_arch = "wasm32"), target_os = "emscripten"))]
+#[cfg(not(target_arch = "wasm32"))]
 pub fn present(_renderer: &Renderer, _frame: &SurfaceFrame<'_>) -> Result<(), RenderError> {
     Err(RenderError::SurfaceNotConfigured)
 }

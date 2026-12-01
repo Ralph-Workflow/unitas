@@ -2456,9 +2456,9 @@ fn canvas_sprite_upload_is_retained_across_frames() -> Result<(), Box<dyn std::e
     let (_target, view) = canvas_target(&renderer, WIDTH, HEIGHT);
     let red = std::sync::Arc::new(sprite_image([255, 0, 0]));
     let items = vec![sprite_rect(0.0, &red), sprite_rect(16.0, &red)];
-    let before = renderer.ui_sprite_upload_count();
+    let before = renderer.ui_texture_upload_count();
     draw_canvas(&renderer, &view, (WIDTH, HEIGHT), &items)?;
-    let after_first = renderer.ui_sprite_upload_count();
+    let after_first = renderer.ui_texture_upload_count();
     assert_eq!(
         after_first.saturating_sub(before),
         1,
@@ -2467,7 +2467,7 @@ fn canvas_sprite_upload_is_retained_across_frames() -> Result<(), Box<dyn std::e
     draw_canvas(&renderer, &view, (WIDTH, HEIGHT), &items)?;
     draw_canvas(&renderer, &view, (WIDTH, HEIGHT), &items)?;
     assert_eq!(
-        renderer.ui_sprite_upload_count(),
+        renderer.ui_texture_upload_count(),
         after_first,
         "a settled canvas sprite must not re-upload on later frames"
     );
@@ -2476,11 +2476,11 @@ fn canvas_sprite_upload_is_retained_across_frames() -> Result<(), Box<dyn std::e
 
 #[test]
 fn mip_chain_length_covers_the_largest_dimension() {
-    assert_eq!(mip_level_count(1, 1), 1);
-    assert_eq!(mip_level_count(16, 4), 5);
-    assert_eq!(mip_level_count(4, 16), 5);
-    assert_eq!(mip_level_count(3, 5), 3);
-    assert_eq!(mip_level_count(0, 0), 1);
+    assert_eq!(crate::image::mip_level_count(1, 1), 1);
+    assert_eq!(crate::image::mip_level_count(16, 4), 5);
+    assert_eq!(crate::image::mip_level_count(4, 16), 5);
+    assert_eq!(crate::image::mip_level_count(3, 5), 3);
+    assert_eq!(crate::image::mip_level_count(0, 0), 1);
 }
 
 #[test]
@@ -2560,5 +2560,113 @@ fn mip_levels_hold_the_downsampled_texels() -> Result<(), Box<dyn std::error::Er
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+fn ui_color_sampler_filters_with_mips() {
+    let descriptor = crate::glyphs::ui_color_sampler_descriptor();
+    assert_eq!(descriptor.mag_filter, wgpu::FilterMode::Linear);
+    assert_eq!(descriptor.min_filter, wgpu::FilterMode::Linear);
+    assert_eq!(
+        descriptor.mipmap_filter,
+        wgpu::MipmapFilterMode::Linear,
+        "UI color samples must blend between mip levels"
+    );
+}
+
+#[test]
+fn atlas_sampler_filters_with_mips() {
+    let descriptor = crate::glyphs::atlas_sampler_descriptor();
+    assert_eq!(descriptor.mag_filter, wgpu::FilterMode::Linear);
+    assert_eq!(descriptor.min_filter, wgpu::FilterMode::Linear);
+    assert_eq!(
+        descriptor.mipmap_filter,
+        wgpu::MipmapFilterMode::Linear,
+        "atlas samples must blend between mip levels"
+    );
+}
+
+#[test]
+fn ui_sprite_textures_get_a_full_mip_chain() -> Result<(), Box<dyn std::error::Error>> {
+    let renderer = match renderer_or_skip() {
+        Some(renderer) => renderer,
+        None => return Ok(()),
+    };
+    let pipeline =
+        crate::glyphs::TextPipeline::new(&renderer.device, wgpu::TextureFormat::Rgba8Unorm);
+    let mut pixels = vec![0u8; 256 * 64 * 4];
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel.copy_from_slice(&[200, 40, 40, 255]);
+    }
+    let image = Rgba8 {
+        width: 256,
+        height: 64,
+        pixels,
+    };
+    let resources = pipeline.upload_image(&renderer.device, &renderer.queue, &image);
+    let expected = crate::image::mip_level_count(256, 64);
+    assert_eq!(
+        resources.texture.mip_level_count(),
+        expected,
+        "a 256x64 UI sprite must carry a {expected}-level mip chain"
+    );
+    assert_eq!(expected, 9);
+    Ok(())
+}
+
+#[test]
+fn ui_atlas_textures_get_a_full_mip_chain() -> Result<(), Box<dyn std::error::Error>> {
+    let renderer = match renderer_or_skip() {
+        Some(renderer) => renderer,
+        None => return Ok(()),
+    };
+    let pipeline =
+        crate::glyphs::TextPipeline::new(&renderer.device, wgpu::TextureFormat::Rgba8Unorm);
+    let atlas = crate::glyphs::GlyphAtlas::new(128, 64);
+    let resources = pipeline.upload_atlas(&renderer.device, &renderer.queue, &atlas);
+    let expected = crate::image::mip_level_count(128, 64);
+    assert_eq!(
+        resources.texture.mip_level_count(),
+        expected,
+        "a 128x64 atlas must carry a {expected}-level mip chain"
+    );
+    assert_eq!(expected, 8);
+    Ok(())
+}
+
+#[test]
+fn same_identity_ui_sprites_do_not_reupload_each_run() -> Result<(), Box<dyn std::error::Error>> {
+    let renderer = match renderer_or_skip() {
+        Some(renderer) => renderer,
+        None => return Ok(()),
+    };
+    let (_target, view) = canvas_target(&renderer, WIDTH, HEIGHT);
+    let red = std::sync::Arc::new(sprite_image([255, 0, 0]));
+    let items: Vec<CanvasUiItem> = (0..48)
+        .map(|index| sprite_rect((index % 8) as f32 * 16.0, &red))
+        .collect();
+    let baseline = renderer.ui_texture_upload_count();
+    draw_canvas(&renderer, &view, (WIDTH, HEIGHT), &items)?;
+    let after_first = renderer.ui_texture_upload_count() - baseline;
+    assert_eq!(
+        after_first, 1,
+        "one shared sprite identity must upload once on the first run"
+    );
+    for _ in 0..7 {
+        draw_canvas(&renderer, &view, (WIDTH, HEIGHT), &items)?;
+    }
+    let total = renderer.ui_texture_upload_count() - baseline;
+    eprintln!(
+        "UI texture uploads across 8 runs of {} same-identity sprites: {total}",
+        items.len()
+    );
+    assert_eq!(
+        total, 1,
+        "later runs must reuse the uploaded texture identity"
+    );
+    let draws = renderer.ui_draw_call_count();
+    eprintln!("UI draw calls after those runs: {draws}");
+    assert!(draws >= 8, "each run must still submit the batched draw");
     Ok(())
 }

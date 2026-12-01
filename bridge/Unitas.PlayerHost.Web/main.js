@@ -2,6 +2,8 @@ import { dotnet } from './_framework/dotnet.js'
 
 const MAX_DELTA_SECONDS = 0.1
 const CANVAS_ID = 'unitas-canvas'
+const SCRIPT_BLOCK_FRAMES = 512
+const OUTPUT_CHANNELS = 2
 
 function readSceneUrl() {
   const parameters = new URLSearchParams(window.location.search)
@@ -32,8 +34,14 @@ async function readScene(url) {
   return new Uint8Array(await response.arrayBuffer())
 }
 
-// The emscripten EGL emulation binds the module's GL calls to the context the
-// page created, so the context exists before the module loads.
+async function fetchBytes(url) {
+  const response = await fetch(url)
+  if (!response.ok) {
+    throw new Error('the browser player could not download ' + url + ' (HTTP ' + response.status + ')')
+  }
+  return new Uint8Array(await response.arrayBuffer())
+}
+
 function createCanvasContext() {
   if (typeof document === 'undefined') {
     return
@@ -44,14 +52,11 @@ function createCanvasContext() {
     return
   }
 
-  // Emscripten's EGL presents through Module.canvas; name the page canvas
-  // before the module loads so GLES binds the same WebGL2 context.
   globalThis.Module = globalThis.Module || {}
   globalThis.Module.canvas = canvas
   canvas.getContext('webgl2', { alpha: false, antialias: true, depth: true })
 }
 
-// The runtime owns the input state; the page only forwards the DOM events.
 function attachInput(host) {
   if (typeof window.addEventListener !== 'function') {
     return
@@ -70,9 +75,186 @@ function attachInput(host) {
   }
 }
 
+function createAudioCounters() {
+  return {
+    silentFrames: 0,
+    audioUnderflow: 0,
+    drainedFrames: 0,
+  }
+}
+
+function writeMixedAudio(event, mixed, counters) {
+  const buffer = event.outputBuffer
+  const frames = buffer.length
+  let peak = 0
+  let drained = 0
+  for (let frame = 0; frame < frames; frame += 1) {
+    const left = mixed && mixed.length > frame * OUTPUT_CHANNELS
+      ? mixed[frame * OUTPUT_CHANNELS]
+      : 0
+    const right = mixed && mixed.length > frame * OUTPUT_CHANNELS + 1
+      ? mixed[frame * OUTPUT_CHANNELS + 1]
+      : 0
+    buffer.getChannelData(0)[frame] = left
+    buffer.getChannelData(1)[frame] = right
+    const magnitude = Math.max(Math.abs(left), Math.abs(right))
+    if (magnitude > peak) {
+      peak = magnitude
+    }
+    if (magnitude > 1e-8) {
+      drained += 1
+    }
+  }
+  counters.drainedFrames += drained
+  const silent = frames - drained
+  counters.silentFrames += silent
+  if (silent > 0 && drained === 0) {
+    counters.audioUnderflow += 1
+  }
+}
+
+function ensurePageAudioContext(state) {
+  if (state.context) {
+    return state.context
+  }
+  const Native = window.AudioContext || window.webkitAudioContext
+  if (typeof Native !== 'function') {
+    throw new Error('the page exposes no AudioContext constructor')
+  }
+  state.context = new Native()
+  const resume = () => {
+    if (state.context && state.context.state !== 'running') {
+      const result = state.context.resume()
+      if (result && typeof result.then === 'function') {
+        result.catch(() => {})
+      }
+    }
+  }
+  window.addEventListener('pointerdown', resume, false)
+  window.addEventListener('keydown', resume, false)
+  return state.context
+}
+
+function installAudioWbg() {
+  if (globalThis.__unitasAudioWbg) {
+    return globalThis.__unitasAudioWbg
+  }
+
+  const heap = [undefined]
+  const counters = createAudioCounters()
+  const state = { context: null, pullHost: null, processor: null }
+
+  const add = (value) => {
+    heap.push(value)
+    return heap.length - 1
+  }
+  const get = (index) => heap[index]
+  const ensureContext = () => ensurePageAudioContext(state)
+
+  const startPull = (host) => {
+    state.pullHost = host
+    const context = ensureContext()
+    if (state.processor) {
+      return
+    }
+    state.processor = context.createScriptProcessor(
+      SCRIPT_BLOCK_FRAMES,
+      OUTPUT_CHANNELS,
+      OUTPUT_CHANNELS,
+    )
+    state.processor.onaudioprocess = (event) => {
+      let mixed = null
+      if (state.pullHost && typeof state.pullHost.MixAudio === 'function') {
+        mixed = state.pullHost.MixAudio(event.outputBuffer.length)
+      }
+      writeMixedAudio(event, mixed, counters)
+    }
+    state.processor.connect(context.destination)
+  }
+
+  const invoke = (stem, args) => {
+    try {
+      if (stem === '__wbg_new' || stem.indexOf('__wbg_new_') === 0) {
+        return add(ensureContext())
+      }
+      if (stem === '__wbg_instanceof_AudioContext' || stem === '__wbg_instanceof_BaseAudioContext') {
+        return get(args[0]) instanceof (window.AudioContext || window.webkitAudioContext) ? 1 : 0
+      }
+      if (stem === '__wbg_instanceof_Window') {
+        return get(args[0]) === window ? 1 : 0
+      }
+      if (stem === '__wbg_window' || stem === '__wbg_static_accessor_WINDOW') {
+        return add(window)
+      }
+      if (stem === '__wbg_destination') {
+        return add(get(args[0]).destination)
+      }
+      if (stem === '__wbg_sampleRate' || stem === '__wbg_currentTime') {
+        return get(args[0])[stem === '__wbg_sampleRate' ? 'sampleRate' : 'currentTime']
+      }
+      if (stem === '__wbg_state') {
+        const value = get(args[0]).state
+        return add(value)
+      }
+      if (stem === '__wbg_resume' || stem === '__wbg_suspend' || stem === '__wbg_close') {
+        const method = stem.slice('__wbg_'.length)
+        const result = get(args[0])[method]()
+        return result && typeof result.then === 'function' ? add(result) : 0
+      }
+      if (stem === '__wbg_createScriptProcessor') {
+        const node = get(args[0]).createScriptProcessor(args[1], args[2], args[3])
+        return add(node)
+      }
+      if (stem === '__wbg_set_onaudioprocess' || stem === '__wbg_onaudioprocess') {
+        if (stem === '__wbg_set_onaudioprocess') {
+          get(args[0]).onaudioprocess = get(args[1])
+          return 0
+        }
+        return add(get(args[0]).onaudioprocess)
+      }
+      if (stem === '__wbg_connect') {
+        get(args[0]).connect(get(args[1]))
+        return add(get(args[0]))
+      }
+      if (stem === '__wbg_disconnect') {
+        get(args[0]).disconnect()
+        return 0
+      }
+      if (stem === '__wbg_outputBuffer') {
+        return add(get(args[0]).outputBuffer)
+      }
+      if (stem === '__wbg_copyToChannel') {
+        get(args[0]).copyToChannel(get(args[1]), args[2])
+        return 0
+      }
+      if (stem === '__wbg_addEventListener' || stem === '__wbg_removeEventListener') {
+        const method = stem.slice('__wbg_'.length)
+        get(args[0])[method](get(args[1]), get(args[2]), args[3])
+        return 0
+      }
+      if (stem.indexOf('__wbg_instanceof_') === 0) {
+        return 1
+      }
+      return 0
+    } catch (_error) {
+      return 0
+    }
+  }
+
+  const api = {
+    invoke,
+    startPull,
+    counters,
+    ensureContext,
+  }
+  globalThis.__unitasAudioWbg = api
+  return api
+}
+
+
 function publishState(booted, frameCount, error, host) {
-  // A host without the state getters keeps the published defaults.
   const live = Boolean(host) && typeof host.KeyState === 'function'
+  const counters = globalThis.__unitasAudioWbg ? globalThis.__unitasAudioWbg.counters : null
   window.__unitas = {
     booted: booted,
     frameCount: frameCount,
@@ -80,15 +262,20 @@ function publishState(booted, frameCount, error, host) {
     keyState: live ? host.KeyState() : 0,
     lastPointer: live ? { x: host.LastPointerX(), y: host.LastPointerY() } : { x: 0, y: 0 },
     presentStatus: live ? host.PresentStatus() : 0,
-    nativeProfilerMs: live ? host.NativeProfilerMs() : 0
+    nativeProfilerMs: live ? host.NativeProfilerMs() : 0,
+    audioSilentFrames: counters ? counters.silentFrames : 0,
+    audioUnderflow: counters ? counters.audioUnderflow : 0,
+    drainedFrames: counters ? counters.drainedFrames : 0,
   }
 }
 
 async function boot() {
+  installAudioWbg()
   let sceneBytes
+  let sceneUrl
   try {
-    const url = await resolveSceneUrl()
-    sceneBytes = await readScene(url)
+    sceneUrl = await resolveSceneUrl()
+    sceneBytes = await readScene(sceneUrl)
   } catch (thrown) {
     publishState(false, 0, thrown.message, null)
     return
@@ -100,7 +287,12 @@ async function boot() {
   runtime.setModuleImports('main.js', {
     UnitasWeb: {
       host: {
-        sceneBytes: () => sceneBytes
+        sceneBytes: () => sceneBytes,
+        sceneUrl: () => sceneUrl,
+        fetchBytes: (url) => fetchBytes(url),
+        audioSilentFrames: () => (globalThis.__unitasAudioWbg ? globalThis.__unitasAudioWbg.counters.silentFrames : 0),
+        audioUnderflow: () => (globalThis.__unitasAudioWbg ? globalThis.__unitasAudioWbg.counters.audioUnderflow : 0),
+        drainedFrames: () => (globalThis.__unitasAudioWbg ? globalThis.__unitasAudioWbg.counters.drainedFrames : 0),
       }
     }
   })
@@ -112,6 +304,7 @@ async function boot() {
   if (exitCode !== 0) {
     publishState(false, 0, 'the managed host failed to boot', host)
   } else {
+    installAudioWbg().startPull(host)
     publishState(true, 0, null, host)
     attachInput(host)
   }
@@ -139,8 +332,6 @@ async function boot() {
         frameCount = ticked
       }
     } catch (thrown) {
-      // One bad frame must not end the session: keep the animation-frame chain
-      // alive and report the failure through the published state.
       failure = 'the engine tick threw: ' + thrown
     }
     publishState(window.__unitas.booted, frameCount, failure, host)
