@@ -5,8 +5,10 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Unitas.Bridge;
+using Unitas.Bridge.Playtest;
 using Unitas.Bridge.Scripting;
 using Unitas.Scripting;
 using UnityEngine;
@@ -230,6 +232,66 @@ namespace Unitas.PlayerHost
                     ScriptGlueRegistry.ClearSession();
                     loadContext?.Unload();
                 }
+            }
+        }
+
+        /// Runs one scenario document inside the player host and writes the
+        /// scenario report to the path the request names. The request carries
+        /// the parsed document, the base directory its relative references
+        /// resolve against, the repeat count, and the report path. The
+        /// response only reports success: the report travels through the
+        /// file so a long report does not outgrow the caller's buffer.
+        public static byte[] RunScenario(string requestJson)
+        {
+            try
+            {
+                JsonObject? request = JsonNode.Parse(requestJson) as JsonObject;
+                if (request == null)
+                {
+                    return PlayerHostEditTask.Failure(
+                        "invalid_request",
+                        "the scenario request must be a JSON object");
+                }
+
+                JsonNode? document = request["document"];
+                if (document == null)
+                {
+                    return PlayerHostEditTask.Failure(
+                        "invalid_request",
+                        "the scenario request requires a 'document'");
+                }
+
+                string? reportPath = request["report_path"]?.GetValue<string>();
+                if (string.IsNullOrEmpty(reportPath))
+                {
+                    return PlayerHostEditTask.Failure(
+                        "invalid_request",
+                        "the scenario request requires a 'report_path'");
+                }
+
+                string? baseDirectory = request["base_directory"]?.GetValue<string>();
+                int repeat = request["repeat"]?.GetValue<int>() ?? 1;
+                ScenarioDocument scenario = ScenarioDocument.Parse(document.ToJsonString(), baseDirectory);
+
+                ScenarioRunner runner = new ScenarioRunner();
+                ScenarioResult first = runner.Run(scenario, () => new BridgeHost());
+                if (repeat >= 2)
+                {
+                    ScenarioResult second = runner.Run(scenario, () => new BridgeHost());
+                    ScenarioRunner.CompareForRepeatability(first, second, out _);
+                }
+
+                File.WriteAllText(reportPath!, first.ToReportJson());
+                JsonObject response = new JsonObject { ["ok"] = true };
+                return Encoding.UTF8.GetBytes(response.ToJsonString());
+            }
+            catch (ScenarioFormatException error)
+            {
+                return PlayerHostEditTask.Failure("invalid_request", error.Message);
+            }
+            catch (Exception error)
+            {
+                return PlayerHostEditTask.Failure("task_failed", error.Message);
             }
         }
 

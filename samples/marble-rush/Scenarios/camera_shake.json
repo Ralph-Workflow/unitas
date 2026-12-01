@@ -3,6 +3,12 @@
   "steps": [
     { "load_scene": { "path": "Assets/Scenes/Title.unity" } },
     { "tick": { "frames": 2, "delta_seconds": 0.016666666666666666 } },
+    { "inject_pointer": { "x": 640, "y": 312 } },
+    { "tick": { "frames": 2, "delta_seconds": 0.016666666666666666 } },
+    { "inject_mouse_button": { "button": 0, "pressed": true } },
+    { "tick": { "frames": 2, "delta_seconds": 0.016666666666666666 } },
+    { "inject_mouse_button": { "button": 0, "pressed": false } },
+    { "tick": { "frames": 2, "delta_seconds": 0.016666666666666666 } },
     { "inject_pointer": { "x": 708, "y": 348 } },
     { "tick": { "frames": 2, "delta_seconds": 0.016666666666666666 } },
     { "inject_mouse_button": { "button": 0, "pressed": true } },
@@ -70,21 +76,21 @@
   "checkpoints": [
     {
       "id": "reduced_motion_cleared_before_first_dash",
-      "after_step": 8,
+      "after_step": 14,
       "kind": "log",
-      "severity": "log",
+      "opportunity": "log",
       "contains": "Settings reduced_motion 0"
     },
     {
       "id": "camera_shake_activates_on_dash_when_enabled",
-      "after_step": 13,
+      "after_step": 19,
       "kind": "log",
-      "severity": "log",
+      "opportunity": "log",
       "contains": "Camera shake active dash 1"
     },
     {
       "id": "camera_transform_displaced_during_active_shake",
-      "after_step": 13,
+      "after_step": 19,
       "kind": "transform_position",
       "object": "Main Camera",
       "expected": [0.15, 10.075, -11.19],
@@ -92,14 +98,14 @@
     },
     {
       "id": "pickup_collected_on_shaken_run",
-      "after_step": 17,
+      "after_step": 23,
       "kind": "log",
-      "severity": "log",
+      "opportunity": "log",
       "contains": "Pickup collected score 1"
     },
     {
       "id": "run_outcome_with_shake_enabled",
-      "after_step": 17,
+      "after_step": 23,
       "kind": "transform_position",
       "object": "PlayerBall",
       "expected": [0.0, 0.499931, 5.380007],
@@ -107,21 +113,21 @@
     },
     {
       "id": "camera_shake_disabled_from_settings_row",
-      "after_step": 25,
+      "after_step": 31,
       "kind": "log",
-      "severity": "log",
+      "opportunity": "log",
       "contains": "Settings camera_shake 0"
     },
     {
       "id": "camera_shake_suppressed_when_setting_is_off",
-      "after_step": 30,
+      "after_step": 36,
       "kind": "log",
-      "severity": "log",
+      "opportunity": "log",
       "contains": "Camera shake suppressed dash camera_shake_off"
     },
     {
       "id": "camera_transform_unshaken_when_setting_is_off",
-      "after_step": 30,
+      "after_step": 36,
       "kind": "transform_position",
       "object": "Main Camera",
       "expected": [0.0, 10.0, -11.19],
@@ -129,7 +135,7 @@
     },
     {
       "id": "identical_run_outcome_when_camera_shake_is_off",
-      "after_step": 34,
+      "after_step": 40,
       "kind": "transform_position",
       "object": "PlayerBall",
       "expected": [0.0, 0.499931, 5.380007],
@@ -137,28 +143,28 @@
     },
     {
       "id": "camera_shake_reenabled_before_reduced_motion",
-      "after_step": 42,
+      "after_step": 48,
       "kind": "log",
-      "severity": "log",
+      "opportunity": "log",
       "contains": "Settings camera_shake 1"
     },
     {
       "id": "reduced_motion_enabled_from_settings_panel",
-      "after_step": 48,
+      "after_step": 54,
       "kind": "log",
-      "severity": "log",
+      "opportunity": "log",
       "contains": "Settings reduced_motion 1"
     },
     {
       "id": "camera_shake_suppressed_by_reduced_motion",
-      "after_step": 53,
+      "after_step": 59,
       "kind": "log",
-      "severity": "log",
+      "opportunity": "log",
       "contains": "Camera shake suppressed dash reduced_motion"
     },
     {
       "id": "camera_transform_unshaken_under_reduced_motion",
-      "after_step": 53,
+      "after_step": 59,
       "kind": "transform_position",
       "object": "Main Camera",
       "expected": [0.0, 10.0, -11.19],
@@ -166,7 +172,7 @@
     },
     {
       "id": "identical_run_outcome_under_reduced_motion",
-      "after_step": 57,
+      "after_step": 63,
       "kind": "transform_position",
       "object": "PlayerBall",
       "expected": [0.0, 0.499931, 5.380007],

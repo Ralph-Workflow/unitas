@@ -339,6 +339,68 @@ fn terminate_child(child: &mut Child) {
 }
 
 #[test]
+fn the_control_session_runs_a_scenario_document_inside_the_player_host() -> TestResult {
+    let Some((root, bundle)) = private_bundle("scripted-control-scenario", true)? else {
+        return Ok(());
+    };
+    let Some(repository) = repository_root() else {
+        return Ok(());
+    };
+    let sample_root = repository.join("samples").join("marble-rush");
+    let scenario = sample_root.join("Scenarios").join("collect_all.json");
+    if !scenario.is_file() {
+        eprintln!(
+            "skipping: the marble-rush scenario document '{}' is missing",
+            scenario.display()
+        );
+        return Ok(());
+    }
+    let player = linked_player_binary(&root)?;
+    let stderr_path = root.join("player-stderr.log");
+    let stderr_file = fs::File::create(&stderr_path)?;
+    let mut child = Command::new(&player)
+        .arg(&bundle)
+        .arg("--control-stdio")
+        .current_dir(&sample_root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::from(stderr_file))
+        .spawn()?;
+    {
+        let mut stdin = child.stdin.take().ok_or("the player stdin was not piped")?;
+        writeln!(
+            stdin,
+            "{{\"cmd\":\"scenario\",\"path\":{:?},\"repeat\":1}}",
+            scenario.display().to_string()
+        )?;
+        stdin.flush()?;
+    }
+
+    let stdout = child.stdout.take().ok_or("the player stdout was not piped")?;
+    let line = wait_for_control_reply(stdout)?;
+    let payload: Value = serde_json::from_str(line.trim())?;
+    assert_eq!(
+        payload["ok"],
+        Value::Bool(true),
+        "the control session refused the scenario request: {payload}"
+    );
+    assert_eq!(
+        payload["report"]["status"],
+        Value::String(String::from("passed")),
+        "the scenario report does not report a passed scenario: {payload}"
+    );
+    assert_eq!(
+        payload["report"]["setup"]["ok"],
+        Value::Bool(true),
+        "the scenario report does not report a set-up scene: {payload}"
+    );
+    let _ = terminate_child(&mut child);
+    let _ = child.wait();
+    fs::remove_dir_all(&root)?;
+    Ok(())
+}
+
+#[test]
 #[cfg(unix)]
 fn the_control_player_runs_the_build_artifact_inode() -> TestResult {
     use std::os::unix::fs::MetadataExt;

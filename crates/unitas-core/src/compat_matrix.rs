@@ -142,7 +142,7 @@ pub const SUPPORTED_PACKAGE_MATRIX: &[PackageMatrixEntry] = &[
         state: CompatibilityState::Supported,
         owning_spec: "ui-audio-input.md",
         owning_feature_id: "UI-001",
-        state_notes: "Supported",
+        state_notes: "Supported: RectTransform anchors, pivot, sizeDelta, and anchoredPosition are settable at runtime and resolve screen-space overlay rectangles, with the resolved world corners readable from the same native rect model",
     },
     PackageMatrixEntry {
         package_id: "com.unity.textmeshpro",

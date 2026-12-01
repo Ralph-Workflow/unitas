@@ -150,6 +150,7 @@ namespace UnityEngine
             TrailRenderer.BindNativeTrail(this);
             Animator.BindNativeAnimator(this);
             Terrain.BindNativeTerrain(this);
+            RectTransform.BindNativeRectTransform(this);
         }
 
         public GameObject() : this("New Game Object")
@@ -830,6 +831,10 @@ namespace UnityEngine
             component.gameObject = this;
             component.scene = scene;
             _components.Add(component);
+            if (component is RectTransform rect)
+            {
+                rect.PushNativeState();
+            }
         }
 
         public T? GetComponent<T>() where T : class

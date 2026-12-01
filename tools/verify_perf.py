@@ -63,8 +63,6 @@ AUDIO_CALLBACK_CEILING_MS = round(
 AUDIO_REFILL = "audio_refill"
 BRIDGE_TESTS = "bridge/Unitas.Bridge.Tests/bin/Release/net8.0/Unitas.Bridge.Tests"
 BINDING_CALL_OVERHEAD = "binding_call_overhead"
-BINDING_COST_PROBE = "bridge/Unitas.BindingCostProbe/bin/Release/net8.0/Unitas.BindingCostProbe"
-BINDING_CALL_OVERHEAD_CEILING_MS = 0.00023
 EDITOR_TESTS = "editor/Unitas.Editor.Tests/bin/Release/net8.0/Unitas.Editor.Tests.dll"
 EDITOR_MEASUREMENT_CEILINGS_MS: dict[str, float] = {
     "editor_startup": 5000.0,
@@ -217,9 +215,8 @@ MEASUREMENTS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         BINDING_CALL_OVERHEAD,
         (
-            BINDING_COST_PROBE,
-            BINDING_CALL_OVERHEAD,
-            str(BINDING_CALL_OVERHEAD_CEILING_MS),
+            BRIDGE_TESTS,
+            "--perf",
         ),
     ),
     (
@@ -433,10 +430,10 @@ def parse_value_measurement(name: str, output: str) -> tuple[float, float] | Non
             return None
         value_ms = float(duration.group(1)) * DURATION_FACTOR_MS[duration.group(2)]
         return (value_ms, IMPORT_REIMPORT_CEILING_MS)
-    match = MEASUREMENT_LINE.search(output)
-    if match is None:
-        return None
-    return (float(match.group(2)), float(match.group(3)))
+    for match in MEASUREMENT_LINE.finditer(output):
+        if match.group(1) == name:
+            return (float(match.group(2)), float(match.group(3)))
+    return None
 
 
 def run_step(

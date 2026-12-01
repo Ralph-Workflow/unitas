@@ -759,6 +759,64 @@ impl CanvasState {
         }
     }
 
+    /// Applies a managed RectTransform mutation onto the live canvas rect so
+    /// the next layout pass resolves the new anchors, pivot, size, and
+    /// anchored position. A runtime-created object takes the rect the setter
+    /// pushes because the canvas model materializes one on demand.
+    pub fn set_rect_transform(
+        &mut self,
+        entity: EntityId,
+        rect: RectTransformComponent,
+        screen_size: [f32; 2],
+    ) -> bool {
+        if entity.as_u64() == 0 {
+            return false;
+        }
+        self.ensure_canvas_and_rect(entity, screen_size);
+        let Some(existing) = self.rects.get(&entity) else {
+            return false;
+        };
+        let updated = RectTransformComponent {
+            entity,
+            parent: existing.parent,
+            anchor_min: rect.anchor_min,
+            anchor_max: rect.anchor_max,
+            anchored_position: rect.anchored_position,
+            size_delta: rect.size_delta,
+            pivot: rect.pivot,
+        };
+        self.rects.insert(entity, updated.clone());
+        match self
+            .binding
+            .rect_transforms
+            .iter_mut()
+            .find(|slot| slot.entity == entity)
+        {
+            Some(slot) => *slot = updated,
+            None => self.binding.rect_transforms.push(updated),
+        }
+        true
+    }
+
+    /// The resolved world corners of a rect transform in screen pixels with
+    /// the origin at the bottom left, ordered bottom left, top left, top
+    /// right, bottom right.
+    pub fn rect_transform_corners(
+        &self,
+        entity: EntityId,
+        screen_size: [f32; 2],
+    ) -> Option<[[f32; 2]; 4]> {
+        let ([x, top, width, height], _scale) = self.element_rect(entity, screen_size)?;
+        let bottom = screen_size[1] - top - height;
+        let upper = screen_size[1] - top;
+        Some([
+            [x, bottom],
+            [x, upper],
+            [x + width, upper],
+            [x + width, bottom],
+        ])
+    }
+
     pub fn set_input_field(&mut self, mut field: UiInputFieldComponent) {
         field.caret_position =
             UiInputFieldComponent::clamp_caret(&field.text, field.caret_position);
@@ -2988,3 +3046,77 @@ fn layout_vertical_children(
 #[cfg(test)]
 #[path = "canvas_tests.rs"]
 mod canvas_tests;
+
+#[cfg(test)]
+mod rect_transform_tests {
+    use super::*;
+
+    const SCREEN: [f32; 2] = [1000.0, 600.0];
+    const CANVAS_ID: EntityId = EntityId::new(100);
+    const PANEL_ID: EntityId = EntityId::new(200);
+
+    fn canvas() -> CanvasState {
+        CanvasState::new(UiBinding {
+            canvases: vec![CanvasComponent {
+                entity: CANVAS_ID,
+                render_mode: CanvasRenderMode::ScreenSpaceOverlay,
+                sorting_order: 0,
+                scaler: None,
+            }],
+            rect_transforms: vec![RectTransformComponent {
+                entity: CANVAS_ID,
+                parent: None,
+                anchor_min: [0.0, 0.0],
+                anchor_max: [1.0, 1.0],
+                anchored_position: [0.0, 0.0],
+                size_delta: [0.0, 0.0],
+                pivot: [0.5, 0.5],
+            }],
+            ..UiBinding::default()
+        })
+    }
+
+    fn panel(anchor_min: [f32; 2], pivot: [f32; 2], size: [f32; 2], position: [f32; 2]) -> RectTransformComponent {
+        RectTransformComponent {
+            entity: PANEL_ID,
+            parent: Some(CANVAS_ID),
+            anchor_min,
+            anchor_max: anchor_min,
+            anchored_position: position,
+            size_delta: size,
+            pivot,
+        }
+    }
+
+    #[test]
+    fn rect_transform_set_and_corners_round_trip_the_unity_anchor_math() {
+        let mut state = canvas();
+        assert!(
+            state.set_rect_transform(
+                PANEL_ID,
+                panel([0.0, 1.0], [0.0, 1.0], [120.0, 40.0], [30.0, -20.0]),
+                SCREEN,
+            ),
+            "a runtime-created object takes the rect the setter pushes"
+        );
+        assert_eq!(
+            state.rect_transform_corners(PANEL_ID, SCREEN),
+            Some([[30.0, 540.0], [30.0, 580.0], [150.0, 580.0], [150.0, 540.0]]),
+            "the corners follow the Unity anchor, pivot, size, and position maths"
+        );
+
+        assert!(
+            state.set_rect_transform(
+                PANEL_ID,
+                panel([0.5, 0.5], [0.5, 0.5], [200.0, 100.0], [10.0, 20.0]),
+                SCREEN,
+            ),
+            "the second mutation replaces the first"
+        );
+        assert_eq!(
+            state.rect_transform_corners(PANEL_ID, SCREEN),
+            Some([[410.0, 270.0], [410.0, 370.0], [610.0, 370.0], [610.0, 270.0]]),
+            "the re-resolved corners follow the new anchors, pivot, size, and position"
+        );
+    }
+}

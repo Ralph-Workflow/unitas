@@ -1,5 +1,6 @@
 use unitas_asset::scene::{
-    CanvasMatchMode, CanvasScaleMode, ContentSizeFitMode, LayoutGroupAxis, UiPadding,
+    CanvasMatchMode, CanvasScaleMode, ContentSizeFitMode, LayoutGroupAxis, RectTransformComponent,
+    UiPadding,
 };
 use unitas_core::EntityId;
 
@@ -1235,6 +1236,116 @@ pub extern "C" fn unitas_runtime_ui_set_text_font(
                 -4
             }
         }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_ui_rect_transform_set(
+    handle: u64,
+    object_id: u64,
+    anchor_min_x: f32,
+    anchor_min_y: f32,
+    anchor_max_x: f32,
+    anchor_max_y: f32,
+    anchored_position_x: f32,
+    anchored_position_y: f32,
+    size_delta_x: f32,
+    size_delta_y: f32,
+    pivot_x: f32,
+    pivot_y: f32,
+) -> i32 {
+    if object_id == 0 {
+        return -2;
+    }
+    let values = [
+        anchor_min_x,
+        anchor_min_y,
+        anchor_max_x,
+        anchor_max_y,
+        anchored_position_x,
+        anchored_position_y,
+        size_delta_x,
+        size_delta_y,
+        pivot_x,
+        pivot_y,
+    ];
+    if values.iter().any(|value| !value.is_finite()) {
+        return -2;
+    }
+    let rect = RectTransformComponent {
+        entity: EntityId::new(object_id),
+        parent: None,
+        anchor_min: [anchor_min_x, anchor_min_y],
+        anchor_max: [anchor_max_x, anchor_max_y],
+        anchored_position: [anchored_position_x, anchored_position_y],
+        size_delta: [size_delta_x, size_delta_y],
+        pivot: [pivot_x, pivot_y],
+    };
+    match with_runtime_state(handle, |state| {
+        let screen_size = state.runtime.ui_screen_size();
+        let entity = EntityId::new(object_id);
+        if state.runtime.scenes.iter_mut().any(|scene| {
+            scene
+                .ui
+                .canvas_mut()
+                .set_rect_transform(entity, rect.clone(), screen_size)
+        }) {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("no ui target for rect transform");
+            -4
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_ui_rect_transform_corners_get(
+    handle: u64,
+    object_id: u64,
+    out_ptr: u64,
+) -> i32 {
+    if object_id == 0 {
+        return -2;
+    }
+    match with_runtime_state(handle, |state| {
+        let screen_size = state.runtime.ui_screen_size();
+        let entity = EntityId::new(object_id);
+        let corners = state
+            .runtime
+            .scenes
+            .iter()
+            .find_map(|scene| scene.ui.canvas().rect_transform_corners(entity, screen_size));
+        let Some(corners) = corners else {
+            state.set_error("no rect transform for that object");
+            return -4;
+        };
+        let byte_len = corners.len() * 8;
+        if out_ptr != 0 {
+            if out_ptr != state.path_buffer.as_ptr() as usize as u64
+                || state.path_buffer.len() < byte_len
+            {
+                state.set_error("buffer address mismatch");
+                return -2;
+            }
+        } else if state.path_buffer.len() < byte_len {
+            state.path_buffer.resize(byte_len, 0);
+        }
+        for (index, corner) in corners.iter().enumerate() {
+            let start = index * 8;
+            state.path_buffer[start..start + 4].copy_from_slice(&corner[0].to_le_bytes());
+            state.path_buffer[start + 4..start + 8].copy_from_slice(&corner[1].to_le_bytes());
+        }
+        state.clear_error();
+        0
     }) {
         Ok(code) => code,
         Err(code) => code,

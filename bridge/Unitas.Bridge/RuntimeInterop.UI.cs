@@ -65,9 +65,30 @@ namespace Unitas.Bridge
             uint horizontalFit,
             uint verticalFit,
             uint enabled);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_rect_transform_set")]
+        public static extern int unitas_runtime_ui_rect_transform_set(
+            ulong runtime,
+            ulong objectId,
+            float anchorMinX,
+            float anchorMinY,
+            float anchorMaxX,
+            float anchorMaxY,
+            float anchoredPositionX,
+            float anchoredPositionY,
+            float sizeDeltaX,
+            float sizeDeltaY,
+            float pivotX,
+            float pivotY);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_rect_transform_corners_get")]
+        public static extern int unitas_runtime_ui_rect_transform_corners_get(
+            ulong runtime,
+            ulong objectId,
+            ulong outPointer);
     }
 
-    internal sealed partial class RuntimeUiProvider : UnityEngine.UI.IUiProvider, UnityEngine.UI.IRichTextUiProvider
+    internal sealed partial class RuntimeUiProvider : UnityEngine.UI.IUiProvider, UnityEngine.UI.IRichTextUiProvider, UnityEngine.IRectTransformProvider
     {
         private readonly ulong _runtimeHandle;
 
@@ -210,6 +231,62 @@ namespace Unitas.Bridge
                 (uint)horizontalFit,
                 (uint)verticalFit,
                 enabled ? 1U : 0U);
+        }
+
+        public int SetRectTransform(
+            ulong objectId,
+            UnityEngine.Vector2 anchorMin,
+            UnityEngine.Vector2 anchorMax,
+            UnityEngine.Vector2 anchoredPosition,
+            UnityEngine.Vector2 sizeDelta,
+            UnityEngine.Vector2 pivot)
+        {
+            return RuntimeInterop.unitas_runtime_ui_rect_transform_set(
+                _runtimeHandle,
+                objectId,
+                anchorMin.x,
+                anchorMin.y,
+                anchorMax.x,
+                anchorMax.y,
+                anchoredPosition.x,
+                anchoredPosition.y,
+                sizeDelta.x,
+                sizeDelta.y,
+                pivot.x,
+                pivot.y);
+        }
+
+        public int GetRectTransformCorners(ulong objectId, UnityEngine.Vector3[] corners)
+        {
+            if (corners == null || corners.Length < 4)
+            {
+                return -1;
+            }
+
+            const int CornerBytes = 8 * sizeof(float);
+            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, CornerBytes);
+            if (buffer == IntPtr.Zero)
+            {
+                return -1;
+            }
+
+            int status = RuntimeInterop.unitas_runtime_ui_rect_transform_corners_get(
+                _runtimeHandle,
+                objectId,
+                (ulong)buffer.ToInt64());
+            if (status != 0)
+            {
+                return status;
+            }
+
+            float[] values = new float[8];
+            Marshal.Copy(buffer, values, 0, values.Length);
+            for (int index = 0; index < 4; index++)
+            {
+                corners[index] = new UnityEngine.Vector3(values[index * 2], values[(index * 2) + 1], 0f);
+            }
+
+            return 0;
         }
 
         public bool IsPointerOver()

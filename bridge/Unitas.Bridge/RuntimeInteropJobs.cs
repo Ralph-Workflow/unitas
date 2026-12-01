@@ -6,18 +6,19 @@ namespace Unitas.Bridge
 {
     public static partial class RuntimeInterop
     {
+        // BEGIN GENERATED: tools/emit_bindings.py
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern ulong unitas_runtime_jobs_schedule_parallel(
-            IntPtr callback,
-            IntPtr context,
+            IntPtr cb,
+            IntPtr ctx,
             long length,
             long batch,
             ulong dependency);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern ulong unitas_runtime_jobs_schedule(
-            IntPtr callback,
-            IntPtr context,
+            IntPtr cb,
+            IntPtr ctx,
             ulong dependency);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
@@ -25,6 +26,7 @@ namespace Unitas.Bridge
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern byte unitas_runtime_jobs_is_complete(ulong handle);
+        // END GENERATED: tools/emit_bindings.py
 
         public static void InitializeJobs()
         {

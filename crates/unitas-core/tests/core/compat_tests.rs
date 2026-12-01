@@ -1743,3 +1743,52 @@ fn cmp_003_runtime_scripting_owned_features_report_honest_partially_supported_st
         }
     }
 }
+
+#[test]
+fn cmp_002_ui_001_records_the_runtime_rect_transform_slice() {
+    let capability = lookup_owned_feature_capability("UI-001");
+    assert!(
+        capability.is_some(),
+        "CMP-002: UI-001 must own a capability entry"
+    );
+    let parts = capability.map(|capability| capability.parts).unwrap_or_default();
+
+    let implemented = parts.iter().find(|part| {
+        part.behavior.contains(
+            "RectTransform anchors, pivot, sizeDelta, and anchoredPosition are settable at runtime",
+        )
+    });
+    assert!(
+        implemented.is_some(),
+        "CMP-002: UI-001 must record the demonstrated RectTransform runtime slice"
+    );
+    if let Some(part) = implemented {
+        assert!(
+            part.missing.is_none(),
+            "CMP-002: the demonstrated RectTransform runtime slice must not name a gap"
+        );
+        assert!(
+            part.evidence.iter().any(|evidence| {
+                evidence.contains(
+                    "crates/unitas-runtime/src/canvas.rs::rect_transform_set_and_corners_round_trip_the_unity_anchor_math",
+                )
+            }),
+            "CMP-002: the demonstrated RectTransform runtime slice must cite the native test that proves the anchor, pivot, and size maths round-trips"
+        );
+        assert_capability_part_evidence_exists("UI-001", part);
+    }
+
+    let matrix = lookup_package_matrix("com.unity.ugui");
+    assert!(
+        matrix.is_some(),
+        "CMP-002: the uGUI package must stay listed in the package matrix"
+    );
+    if let Some(matrix) = matrix {
+        assert_eq!(matrix.owning_feature_id, "UI-001");
+        assert!(
+            matrix.state_notes.contains("RectTransform"),
+            "CMP-002: the uGUI package row must name the RectTransform runtime slice: {}",
+            matrix.state_notes
+        );
+    }
+}

@@ -218,6 +218,15 @@ def test_each_manifest_project_resolves_its_own_project_directory() -> None:
     assert set(directories) == {"marble-rush", "2d-platformer", "roll-a-ball-urp"}
 
 
+def test_roll_a_ball_husk_is_absent_from_the_samples_directory() -> None:
+    samples_dir = REPO_ROOT / "samples"
+    assert {path.name for path in samples_dir.iterdir() if path.is_dir()} == {
+        "marble-rush",
+        "2d-platformer",
+        "roll-a-ball-urp",
+    }
+
+
 def test_native_launch_commands_never_use_the_removed_sample_flag(tmp_path: Path) -> None:
     manifests = sample_manifest.load_manifests(REPO_ROOT)
     projects = verify_samples.native_launch_projects(manifests, REPO_ROOT)

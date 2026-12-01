@@ -1,10 +1,10 @@
 {
   "name": "play-mode-edit-restore",
-  "scene": "samples/roll-a-ball/Assets/Scenes/RollABall.unity",
+  "scene": "samples/roll-a-ball-urp/Assets/Scenes/RollABall.unity",
   "steps": [
     {
       "editor_file_digest": {
-        "path": "samples/roll-a-ball/Assets/Scenes/RollABall.unity"
+        "path": "samples/roll-a-ball-urp/Assets/Scenes/RollABall.unity"
       }
     },
     {
@@ -33,7 +33,7 @@
     },
     {
       "editor_file_digest": {
-        "path": "samples/roll-a-ball/Assets/Scenes/RollABall.unity",
+        "path": "samples/roll-a-ball-urp/Assets/Scenes/RollABall.unity",
         "id": "edit-time"
       }
     },
@@ -67,7 +67,7 @@
     },
     {
       "editor_assert_file_unchanged": {
-        "path": "samples/roll-a-ball/Assets/Scenes/RollABall.unity",
+        "path": "samples/roll-a-ball-urp/Assets/Scenes/RollABall.unity",
         "id": "edit-time"
       }
     },
@@ -85,12 +85,12 @@
     },
     {
       "editor_assert_file_unchanged": {
-        "path": "samples/roll-a-ball/Assets/Scenes/RollABall.unity"
+        "path": "samples/roll-a-ball-urp/Assets/Scenes/RollABall.unity"
       }
     },
     {
       "load_scene": {
-        "path": "samples/roll-a-ball/Assets/Scenes/RollABall.unity",
+        "path": "samples/roll-a-ball-urp/Assets/Scenes/RollABall.unity",
         "mode": "single"
       }
     },

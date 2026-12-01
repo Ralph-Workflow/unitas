@@ -83,6 +83,10 @@ enum Request {
         name: String,
         arguments: Value,
     },
+    Scenario {
+        path: String,
+        repeat: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +106,7 @@ pub enum ProtocolError {
     CaptureFailed(String),
     FrameFailed(String),
     SessionStartFailed(String),
+    ScenarioFailed(String),
 }
 
 impl ProtocolError {
@@ -124,6 +129,7 @@ impl ProtocolError {
             ProtocolError::SessionStartFailed(message) => {
                 format!("session start failed: {message}")
             }
+            ProtocolError::ScenarioFailed(message) => format!("scenario failed: {message}"),
         }
     }
 }
@@ -137,6 +143,7 @@ pub struct ControlSession {
     frames: u64,
     delta_seconds: f64,
     random_seed: u64,
+    scenario_runs: u64,
 }
 
 impl ControlSession {
@@ -157,6 +164,7 @@ impl ControlSession {
             frames: 0,
             delta_seconds,
             random_seed,
+            scenario_runs: 0,
         })
     }
 
@@ -199,7 +207,84 @@ impl ControlSession {
             }
             Request::ToolsDescribe => Ok(json!({ "ok": true, "tools": described_tools() })),
             Request::ToolInvoke { name, arguments } => self.run_tool(name, arguments),
+            Request::Scenario { path, repeat } => self.run_scenario(path, *repeat),
         }
+    }
+
+    /// Runs one scenario document inside the player host and answers with the
+    /// scenario report. The document runs in the managed player host, so the
+    /// lane never drives an engine process of its own.
+    fn run_scenario(&mut self, path: &str, repeat: u32) -> Result<Value, ProtocolError> {
+        let scenario_path = PathBuf::from(path);
+        let document_text = std::fs::read_to_string(&scenario_path).map_err(|error| {
+            ProtocolError::ScenarioFailed(format!(
+                "the scenario document '{}' could not be read: {error}",
+                scenario_path.display()
+            ))
+        })?;
+        let document: Value = serde_json::from_str(&document_text).map_err(|error| {
+            ProtocolError::ScenarioFailed(format!(
+                "the scenario document '{}' is not valid JSON: {error}",
+                scenario_path.display()
+            ))
+        })?;
+        let base_directory = scenario_path
+            .parent()
+            .map(|parent| parent.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.scenario_runs += 1;
+        let Some(executor) = self.edit_task_executor() else {
+            return Err(ProtocolError::NotPlaying);
+        };
+        let report_path = std::env::temp_dir().join(format!(
+            "unitas-scenario-{}-{}.json",
+            std::process::id(),
+            self.scenario_runs
+        ));
+        let request = json!({
+            "kind": "scenario",
+            "document": document,
+            "base_directory": base_directory,
+            "repeat": repeat,
+            "report_path": report_path.to_string_lossy(),
+        });
+        let response = executor
+            .execute_edit_task(&request)
+            .map_err(ProtocolError::ScenarioFailed)?;
+        if response.get("ok").and_then(Value::as_bool) != Some(true) {
+            let detail = response
+                .get("error")
+                .map(|error| match error {
+                    Value::String(message) => message.clone(),
+                    other => other.to_string(),
+                })
+                .unwrap_or_else(|| String::from("the player host reported no scenario result"));
+            return Err(ProtocolError::ScenarioFailed(detail));
+        }
+        let report_text = std::fs::read_to_string(&report_path).map_err(|error| {
+            ProtocolError::ScenarioFailed(format!(
+                "the scenario report '{}' could not be read: {error}",
+                report_path.display()
+            ))
+        })?;
+        let _ = std::fs::remove_file(&report_path);
+        let report: Value = serde_json::from_str(&report_text).map_err(|error| {
+            ProtocolError::ScenarioFailed(format!(
+                "the scenario report is not valid JSON: {error}"
+            ))
+        })?;
+        // The scenario ran in the player host's world: the session restarts so
+        // the live player answers the next request with a fresh world.
+        self.reset_session()?;
+        Ok(json!({ "ok": true, "report": report }))
+    }
+
+    /// Restarts the hosted world after a scenario run: the managed host is
+    /// torn down and booted again, so the live player owns a clean world.
+    fn reset_session(&mut self) -> Result<(), ProtocolError> {
+        self.stop();
+        self.state = SessionState::Paused;
+        self.restart()
     }
 
     /// The edit task seam of the live player. A session without a CoreCLR
@@ -575,6 +660,23 @@ fn parse_request(line: &str) -> Result<Request, ProtocolError> {
         }
         "tools_describe" => Ok(Request::ToolsDescribe),
         "tool_invoke" => parse_tool_invoke_request(object),
+        "scenario" => {
+            let path = object
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or(ProtocolError::InvalidRequest)?;
+            let repeat = match object.get("repeat") {
+                None => 1,
+                Some(value) => {
+                    let raw = value.as_u64().ok_or(ProtocolError::InvalidRequest)?;
+                    u32::try_from(raw).map_err(|_| ProtocolError::InvalidRequest)?
+                }
+            };
+            Ok(Request::Scenario {
+                path: String::from(path),
+                repeat,
+            })
+        }
         _ => Err(ProtocolError::UnknownCommand),
     }
 }

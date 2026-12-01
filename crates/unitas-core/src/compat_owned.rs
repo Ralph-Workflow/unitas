@@ -2260,6 +2260,14 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 missing: None,
             },
             OwnedCapabilityPart {
+                behavior: "RectTransform anchors, pivot, sizeDelta, and anchoredPosition are settable at runtime, and the resolved world corners are readable from the same native rect model that composites the UI quads",
+                location: "crates/unitas-runtime/src/canvas.rs",
+                evidence: &[
+                    "crates/unitas-runtime/src/canvas.rs::rect_transform_set_and_corners_round_trip_the_unity_anchor_math",
+                ],
+                missing: None,
+            },
+            OwnedCapabilityPart {
                 behavior: "buttons, labels, pointer hit-testing, keyboard and gamepad focus navigation, and Button.onClick dispatch work across the runtime and C# bridge",
                 location: "crates/unitas-runtime/src/ui_components.rs",
                 evidence: &[

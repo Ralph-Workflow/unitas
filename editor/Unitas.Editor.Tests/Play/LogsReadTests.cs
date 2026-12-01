@@ -35,7 +35,7 @@ namespace Unitas.Editor.Tests.Play
                 ((JsonArray)content["entries"]!).Count);
         }
 
-        // The staged roll-a-ball bundle scripts Debug.Log calls at startup:
+        // The staged marble-rush bundle scripts Debug.Log calls at startup:
         // GoldPickupMarker.Start logs the gold-variant line on the first
         // frame. The filters run against the same live session.
         private static void LiveWorkerLogsReadReturnsScriptedLinesAndHonorsFilters()

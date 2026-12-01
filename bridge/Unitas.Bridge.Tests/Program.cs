@@ -87,6 +87,7 @@ namespace Unitas.Bridge.Tests
                 ("ParticleSystemTests.Run", () => ParticleSystemTests.Run()),
                 ("UiClickPumpTests.Run", () => UiClickPumpTests.Run()),
                 ("TextMeshProTests.Run", () => TextMeshProTests.Run()),
+                ("RectTransformTests.Run", () => RectTransformTests.Run()),
                 ("TestCharacterControllerDefaultsAndNullProvider", () => TestCharacterControllerDefaultsAndNullProvider()),
                 ("TestEndToEndCharacterControllerMoveAndSceneLoad", () => TestEndToEndCharacterControllerMoveAndSceneLoad()),
                 ("TestAudioDefaultsAndNullProvider", () => TestAudioDefaultsAndNullProvider()),

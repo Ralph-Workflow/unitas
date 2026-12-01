@@ -1,5 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Unitas.Bridge;
 
 namespace Unitas.PlayerHost
@@ -130,7 +132,7 @@ namespace Unitas.PlayerHost
             byte[] payload;
             try
             {
-                payload = PlayerHostEditTask.Execute(request ?? string.Empty);
+                payload = DispatchManagedRequest(request ?? string.Empty);
             }
             catch (Exception)
             {
@@ -147,6 +149,39 @@ namespace Unitas.PlayerHost
 
             Marshal.Copy(payload, 0, responseBuffer, payload.Length);
             return (int)PlayerHostStage.Ok;
+        }
+
+        /// Routes a managed request to the seam that owns it: a scenario
+        /// request runs in the player host, every other request keeps the
+        /// edit-task protocol it always had.
+        private static byte[] DispatchManagedRequest(string request)
+        {
+            if (IsScenarioRequest(request))
+            {
+                return PlayerHostCore.RunScenario(request);
+            }
+
+            return PlayerHostEditTask.Execute(request);
+        }
+
+        private static bool IsScenarioRequest(string request)
+        {
+            try
+            {
+                if (JsonNode.Parse(request) is not JsonObject payload)
+                {
+                    return false;
+                }
+
+                return string.Equals(
+                    payload["kind"]?.GetValue<string>(),
+                    "scenario",
+                    StringComparison.Ordinal);
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
         }
 
         [UnmanagedCallersOnly]
