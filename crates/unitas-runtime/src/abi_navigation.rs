@@ -1109,6 +1109,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_navmesh_refresh_surfaces(handle: u64) -> i32 {
     match with_runtime_state(handle, |state| {
         let rebuilt = state.runtime.refresh_navmesh_surfaces();
+        state.runtime.recollect_navmesh_surface_sources();
         let _ = state.runtime.navigation_mut().bake_navmesh_surfaces();
         state.clear_error();
         rebuilt as i32

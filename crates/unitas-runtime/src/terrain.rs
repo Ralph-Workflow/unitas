@@ -68,6 +68,7 @@ pub struct TerrainWorld {
     render_vertex_counts: BTreeMap<EntityId, usize>,
     render_index_counts: BTreeMap<EntityId, usize>,
     render_handles: BTreeMap<EntityId, TerrainRenderHandles>,
+    render_origins: BTreeMap<EntityId, [f64; 3]>,
     wind_zones: BTreeMap<EntityId, WindZone>,
     heightfield_apply_pending: bool,
     heightfield_apply_count: u64,
@@ -305,11 +306,32 @@ impl TerrainWorld {
     pub fn remove_terrain(&mut self, entity: EntityId) -> Option<Terrain> {
         self.colliders.remove(&entity);
         self.applied_revisions.remove(&entity);
+        self.clear_render_bookkeeping(entity);
+        self.render_handles.remove(&entity);
+        self.render_origins.remove(&entity);
+        self.terrains.remove(&entity)
+    }
+
+    /// Drops the bookkeeping of the rendered mesh, so a released renderer
+    /// leaves no vertex, index or revision claim behind.
+    pub fn clear_render_bookkeeping(&mut self, entity: EntityId) {
         self.applied_render_revisions.remove(&entity);
         self.render_vertex_counts.remove(&entity);
         self.render_index_counts.remove(&entity);
-        self.render_handles.remove(&entity);
-        self.terrains.remove(&entity)
+    }
+
+    /// The world origin of the entity that owns the terrain. The heightmap
+    /// mesh is authored in world space, so this origin is what turns it into
+    /// the entity local mesh the entity transform then places.
+    pub fn set_render_origin(&mut self, entity: EntityId, origin: [f64; 3]) {
+        self.render_origins.insert(entity, origin);
+    }
+
+    pub fn render_origin(&self, entity: EntityId) -> [f64; 3] {
+        self.render_origins
+            .get(&entity)
+            .copied()
+            .unwrap_or([0.0; 3])
     }
 
     pub fn terrain(&self, entity: EntityId) -> Option<&Terrain> {

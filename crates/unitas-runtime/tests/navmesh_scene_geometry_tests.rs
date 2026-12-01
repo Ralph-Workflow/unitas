@@ -153,3 +153,150 @@ fn navmesh_refresh_marks_stale_without_baking() -> Result<(), Box<dyn Error>> {
     );
     Ok(())
 }
+
+#[test]
+fn navmesh_tick_reports_stale_after_a_contributor_transform_change() -> Result<(), Box<dyn Error>> {
+    let mut runtime = Runtime::new()?;
+    runtime.load_cooked_scene_file(&fixture_scene_path())?;
+
+    let surface_entity = entity_by_name(&runtime, SURFACE_NAME)?;
+    let floor_a = entity_by_name(&runtime, FLOOR_A)?;
+    let triangles_before = runtime.navigation_mut().surface_triangles().len();
+    assert!(triangles_before > 0);
+
+    {
+        let graph = runtime
+            .scene_graph_mut()
+            .ok_or_else(|| String::from("no mutable scene graph"))?;
+        let transform = graph
+            .transform_mut(floor_a)
+            .ok_or_else(|| String::from("FloorA has no transform"))?;
+        transform.translation[1] += 0.25;
+    }
+
+    runtime.tick(0.0)?;
+    runtime.tick(0.0)?;
+
+    assert!(
+        runtime
+            .navigation_mut()
+            .stale_navmesh_surfaces()
+            .contains(&surface_entity),
+        "an ordinary tick must report the touched surface stale"
+    );
+    assert_eq!(
+        runtime.navigation_mut().surface_triangles().len(),
+        triangles_before,
+        "a tick must not silently rebake the navmesh"
+    );
+    Ok(())
+}
+
+#[test]
+fn navmesh_refresh_recollects_the_source_after_a_second_edit() -> Result<(), Box<dyn Error>> {
+    let mut runtime = Runtime::new()?;
+    runtime.load_cooked_scene_file(&fixture_scene_path())?;
+
+    let surface_entity = entity_by_name(&runtime, SURFACE_NAME)?;
+    let floor_a = entity_by_name(&runtime, FLOOR_A)?;
+
+    {
+        let graph = runtime
+            .scene_graph_mut()
+            .ok_or_else(|| String::from("no mutable scene graph"))?;
+        let transform = graph
+            .transform_mut(floor_a)
+            .ok_or_else(|| String::from("FloorA has no transform"))?;
+        transform.translation[1] += 0.25;
+    }
+    assert_eq!(
+        runtime.refresh_navmesh_surfaces(),
+        1,
+        "the first edit reports one newly stale surface"
+    );
+    assert!(
+        (floor_a_top(&mut runtime, surface_entity)? - 0.25).abs() < 1e-4,
+        "the retained source follows the first edit"
+    );
+
+    {
+        let graph = runtime
+            .scene_graph_mut()
+            .ok_or_else(|| String::from("no mutable scene graph"))?;
+        let transform = graph
+            .transform_mut(floor_a)
+            .ok_or_else(|| String::from("FloorA has no transform"))?;
+        transform.translation[1] += 0.5;
+    }
+    assert_eq!(
+        runtime.refresh_navmesh_surfaces(),
+        0,
+        "the second edit of an already stale surface reports no newly stale surface"
+    );
+    assert!(
+        (floor_a_top(&mut runtime, surface_entity)? - 0.75).abs() < 1e-4,
+        "the retained source must follow the second edit, not the first"
+    );
+    Ok(())
+}
+
+fn floor_a_top(runtime: &mut Runtime, surface_entity: EntityId) -> Result<f64, Box<dyn Error>> {
+    let surface = runtime
+        .navigation_mut()
+        .navmesh_surfaces()
+        .iter()
+        .find(|surface| surface.entity == surface_entity)
+        .ok_or("WalkSurface was not registered")?;
+    let mut top = f64::NEG_INFINITY;
+    for triangle in &surface.source {
+        if triangle.iter().all(|vertex| vertex[0] < -1.0) {
+            for vertex in triangle {
+                top = top.max(vertex[1]);
+            }
+        }
+    }
+    Ok(top)
+}
+
+#[test]
+fn navmesh_layer_mask_honors_the_authored_layer_of_a_collected_entity() -> Result<(), Box<dyn Error>>
+{
+    let mut runtime = Runtime::new()?;
+    runtime.load_cooked_scene_file(&fixture_scene_path())?;
+    let surface_entity = entity_by_name(&runtime, SURFACE_NAME)?;
+    let floor_ignored = entity_by_name(&runtime, FLOOR_IGNORED)?;
+
+    let contributors = |runtime: &mut Runtime| -> Vec<EntityId> {
+        runtime
+            .navigation_mut()
+            .navmesh_surfaces()
+            .iter()
+            .find(|surface| surface.entity == surface_entity)
+            .map(|surface| surface.contributors.clone())
+            .unwrap_or_default()
+    };
+
+    assert!(
+        !contributors(&mut runtime).contains(&floor_ignored),
+        "FloorIgnored is authored on layer 8 and the surface mask is 1, so it must not contribute"
+    );
+
+    assert!(
+        runtime.set_navmesh_entity_layer(floor_ignored, 0),
+        "recording a new authored layer must report the change"
+    );
+    assert!(
+        contributors(&mut runtime).contains(&floor_ignored),
+        "an authored layer inside the surface mask must make the entity contribute"
+    );
+
+    assert!(
+        runtime.set_navmesh_entity_layer(floor_ignored, 8),
+        "recording a new authored layer must report the change"
+    );
+    assert!(
+        !contributors(&mut runtime).contains(&floor_ignored),
+        "an authored layer outside the surface mask must stop the entity from contributing"
+    );
+    Ok(())
+}

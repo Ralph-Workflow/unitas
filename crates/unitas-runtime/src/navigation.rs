@@ -122,6 +122,7 @@ pub struct NavigationRuntimeWorld {
     surface_triangles: Vec<NavMeshTriangle>,
     surface: NavMeshSurface,
     navmesh_surfaces: Vec<RuntimeNavMeshSurface>,
+    entity_layers: BTreeMap<EntityId, u32>,
 }
 
 pub struct RuntimeNavMeshSurface {
@@ -134,6 +135,8 @@ pub struct RuntimeNavMeshSurface {
     pub size: [f64; 3],
     pub use_geometry: i32,
     pub layer_mask: u32,
+    pub baked_triangles: usize,
+    pub collected: bool,
     stale: bool,
 }
 
@@ -147,6 +150,7 @@ impl NavigationRuntimeWorld {
             surface_triangles: Vec::new(),
             surface: NavMeshSurface::new(),
             navmesh_surfaces: Vec::new(),
+            entity_layers: BTreeMap::new(),
         }
     }
 
@@ -158,6 +162,7 @@ impl NavigationRuntimeWorld {
         self.surface_triangles.clear();
         self.surface = NavMeshSurface::new();
         self.navmesh_surfaces.clear();
+        self.entity_layers.clear();
     }
 
     pub fn navmesh(&self) -> &NavMesh {
@@ -250,6 +255,8 @@ impl NavigationRuntimeWorld {
             size: [0.0; 3],
             use_geometry,
             layer_mask,
+            baked_triangles: 0,
+            collected: false,
             stale: false,
         });
     }
@@ -315,17 +322,22 @@ impl NavigationRuntimeWorld {
         };
         surface.source = source;
         surface.contributors = contributors;
+        surface.baked_triangles = 0;
         true
     }
 
     pub fn bake_navmesh_surfaces(&mut self) -> Result<usize, NavigationRuntimeError> {
         let mut union: Vec<NavMeshTriangle> = Vec::new();
-        for surface in &self.navmesh_surfaces {
+        for surface in &mut self.navmesh_surfaces {
             if surface.source.is_empty() {
+                surface.baked_triangles = 0;
+                surface.stale = false;
                 continue;
             }
             let baked = bake(&surface.source, &surface.settings)
                 .map_err(NavigationRuntimeError::Navigation)?;
+            surface.baked_triangles = baked.len();
+            surface.stale = false;
             union.extend(baked);
         }
         if union.is_empty() {
@@ -352,6 +364,33 @@ impl NavigationRuntimeWorld {
             self.surface.set_geometry(self.surface_triangles.clone());
         }
         affected
+    }
+
+    /// The surfaces a change set touches, including the ones that are
+    /// already stale: a second edit of a stale surface still needs a fresh
+    /// source, so the caller re-collects every surface named here.
+    pub fn touched_navmesh_surfaces(&self, changes: &[SceneChange]) -> Vec<EntityId> {
+        self.navmesh_surfaces
+            .iter()
+            .filter(|surface| {
+                changes.iter().any(|change| {
+                    surface.contributors.is_empty() || surface.contributors.contains(&change.entity)
+                })
+            })
+            .map(|surface| surface.entity)
+            .collect()
+    }
+
+    /// Record the authored layer of an entity so that layer-masked
+    /// collection reads it instead of guessing.
+    pub fn set_entity_layer(&mut self, entity: EntityId, layer: u32) -> bool {
+        let changed = self.entity_layers.get(&entity) != Some(&layer);
+        self.entity_layers.insert(entity, layer);
+        changed
+    }
+
+    pub fn entity_layers(&self) -> &BTreeMap<EntityId, u32> {
+        &self.entity_layers
     }
 
     pub fn stale_navmesh_surfaces(&self) -> Vec<EntityId> {

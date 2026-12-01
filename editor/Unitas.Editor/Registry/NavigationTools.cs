@@ -68,7 +68,7 @@ namespace Unitas.Editor.Mcp
             host.RegisterTool(
                 new ToolDefinition(
                     SurfaceInfoTool,
-                    "Report the baked navmesh surfaces of the running session: geometry source, build settings, baked triangle count, contributor entities, and staleness",
+                    "Report the baked navmesh surfaces of the running session: geometry source, build settings, retained baked triangle count, contributor entities, and staleness",
                     new JsonObject
                     {
                         ["type"] = "object",

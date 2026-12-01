@@ -2,7 +2,7 @@ use serde_json::{Map, Value, json};
 use unitas_asset::scene::CollectObjects;
 use unitas_core::EntityId;
 use unitas_physics::navigation::{
-    NavMeshBuildSettings, PathQueryResult, PathQueryStatus, UnreachableReason, bake,
+    NavMeshBuildSettings, PathQueryResult, PathQueryStatus, UnreachableReason,
 };
 
 use crate::navigation::RuntimeNavMeshSurface;
@@ -52,7 +52,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: SURFACE_INFO,
-            description: "Report the baked navmesh surfaces: geometry source, build settings, baked triangle count, contributor entities, and staleness",
+            description: "Report the baked navmesh surfaces: geometry source, build settings, retained baked triangle count, contributor entities, and staleness",
             input_schema: json!({
                 "type": "object",
                 "properties": {},
@@ -116,15 +116,15 @@ fn surface_info(context: &mut ToolContext<'_>, arguments: &Value) -> Result<Valu
     let world = &context.runtime.navigation;
     let stale = world.stale_navmesh_surfaces();
     let world_baked = world.surface_triangles().len();
-    let surfaces_list = world.navmesh_surfaces();
-    let surfaces: Vec<Value> = surfaces_list
+    let surfaces: Vec<Value> = world
+        .navmesh_surfaces()
         .iter()
         .map(|surface| {
             json!({
                 "entity": surface.entity.as_u64(),
                 "geometry_source": geometry_source_json(surface),
                 "settings": settings_json(&surface.settings),
-                "baked_triangles": baked_triangles(surface, surfaces_list.len(), world_baked),
+                "baked_triangles": surface.baked_triangles,
                 "contributors": surface
                     .contributors
                     .iter()
@@ -166,20 +166,6 @@ fn settings_json(settings: &NavMeshBuildSettings) -> Value {
         "min_region_area": settings.min_region_area,
         "walkable_area": settings.walkable_area,
     })
-}
-
-fn baked_triangles(
-    surface: &RuntimeNavMeshSurface,
-    surface_count: usize,
-    world_baked: usize,
-) -> usize {
-    if surface_count == 1 {
-        return world_baked;
-    }
-    if surface.source.is_empty() {
-        return 0;
-    }
-    bake(&surface.source, &surface.settings).map_or(0, |triangles| triangles.len())
 }
 
 fn arguments_object(arguments: &Value) -> Result<&Map<String, Value>, ToolError> {
@@ -266,6 +252,7 @@ mod tests {
     const SURFACE_ENTITY: u64 = 11;
     const CONTRIBUTOR: u64 = 12;
     const OTHER_CONTRIBUTOR: u64 = 13;
+    const SECOND_SURFACE_ENTITY: u64 = 21;
 
     fn cell(origin: [f64; 3], size: f64, area: u32) -> Vec<NavMeshTriangle> {
         let (x, y, z) = (origin[0], origin[1], origin[2]);
@@ -607,6 +594,13 @@ mod tests {
         ]
     }
 
+    fn large_floor_source() -> Vec<[[f64; 3]; 3]> {
+        vec![
+            [[100.0, 0.0, 0.0], [100.0, 0.0, 8.0], [108.0, 0.0, 0.0]],
+            [[108.0, 0.0, 0.0], [100.0, 0.0, 8.0], [108.0, 0.0, 8.0]],
+        ]
+    }
+
     fn runtime_with_surface() -> Result<Runtime, String> {
         let mut runtime = Runtime::new().map_err(|error| error.to_string())?;
         let entity = EntityId::new(SURFACE_ENTITY);
@@ -628,6 +622,37 @@ mod tests {
         Ok(runtime)
     }
 
+    fn runtime_with_two_surfaces() -> Result<Runtime, String> {
+        let mut runtime = Runtime::new().map_err(|error| error.to_string())?;
+        let first = EntityId::new(SURFACE_ENTITY);
+        let second = EntityId::new(SECOND_SURFACE_ENTITY);
+        runtime.navigation_mut().register_navmesh_surface(
+            first,
+            floor_source(),
+            NavMeshBuildSettings::default(),
+        );
+        runtime.navigation_mut().set_navmesh_surface_source(
+            first,
+            floor_source(),
+            vec![EntityId::new(CONTRIBUTOR)],
+        );
+        runtime.navigation_mut().register_navmesh_surface(
+            second,
+            large_floor_source(),
+            NavMeshBuildSettings::default(),
+        );
+        runtime.navigation_mut().set_navmesh_surface_source(
+            second,
+            large_floor_source(),
+            vec![EntityId::new(OTHER_CONTRIBUTOR)],
+        );
+        runtime
+            .navigation_mut()
+            .bake_navmesh_surfaces()
+            .map_err(|error| error.to_string())?;
+        Ok(runtime)
+    }
+
     fn surface_of(report: &Value) -> Result<Value, String> {
         let surfaces = report
             .get("surfaces")
@@ -637,6 +662,33 @@ mod tests {
             .first()
             .cloned()
             .ok_or_else(|| "missing surface entry".to_string())
+    }
+
+    fn surface_entry(report: &Value, entity: u64) -> Result<Value, String> {
+        let surfaces = report
+            .get("surfaces")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "missing surfaces".to_string())?;
+        for surface in surfaces {
+            if surface.get("entity").and_then(Value::as_u64) == Some(entity) {
+                return Ok(surface.clone());
+            }
+        }
+        Err(format!("missing surface entry for entity {entity}"))
+    }
+
+    fn baked_triangles_of(surface: &Value) -> Result<u64, String> {
+        surface
+            .get("baked_triangles")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "missing baked_triangles".to_string())
+    }
+
+    fn world_triangles_of(report: &Value) -> Result<u64, String> {
+        report
+            .get("navmesh_triangles")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "missing navmesh_triangles".to_string())
     }
 
     #[test]
@@ -707,6 +759,16 @@ mod tests {
     #[test]
     fn surface_info_reports_stale_surfaces() -> Result<(), String> {
         let mut runtime = runtime_with_surface()?;
+
+        let report = call(&mut runtime, SURFACE_INFO, &json!({}));
+        assert!(report.is_ok(), "surface_info failed: {}", describe(&report));
+        let report = match report {
+            Ok(value) => value,
+            Err(error) => return Err(error.message()),
+        };
+        let retained = baked_triangles_of(&surface_of(&report)?)?;
+        let world_triangles = world_triangles_of(&report)?;
+
         let change = SceneChange {
             entity: EntityId::new(CONTRIBUTOR),
             kind: ChangeKind::TransformChanged,
@@ -725,6 +787,82 @@ mod tests {
 
         let surface = surface_of(&report)?;
         assert_eq!(surface.get("stale").and_then(Value::as_bool), Some(true));
+        assert_eq!(baked_triangles_of(&surface)?, retained);
+        assert_eq!(world_triangles_of(&report)?, world_triangles);
+        Ok(())
+    }
+
+    #[test]
+    fn surface_info_reports_retained_baked_triangles_after_source_replacement() -> Result<(), String>
+    {
+        let mut runtime = runtime_with_surface()?;
+
+        let report = call(&mut runtime, SURFACE_INFO, &json!({}));
+        assert!(report.is_ok(), "surface_info failed: {}", describe(&report));
+        let report = match report {
+            Ok(value) => value,
+            Err(error) => return Err(error.message()),
+        };
+        let baked = baked_triangles_of(&surface_of(&report)?)?;
+        assert!(baked > 0, "baked triangles {baked}");
+
+        runtime.navigation_mut().set_navmesh_surface_source(
+            EntityId::new(SURFACE_ENTITY),
+            floor_source(),
+            vec![EntityId::new(CONTRIBUTOR), EntityId::new(OTHER_CONTRIBUTOR)],
+        );
+
+        let report = call(&mut runtime, SURFACE_INFO, &json!({}));
+        assert!(report.is_ok(), "surface_info failed: {}", describe(&report));
+        let report = match report {
+            Ok(value) => value,
+            Err(error) => return Err(error.message()),
+        };
+
+        let surface = surface_of(&report)?;
+        assert_eq!(baked_triangles_of(&surface)?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn surface_info_reports_each_surface_own_retained_triangle_count() -> Result<(), String> {
+        let mut runtime = runtime_with_two_surfaces()?;
+
+        let report = call(&mut runtime, SURFACE_INFO, &json!({}));
+        assert!(report.is_ok(), "surface_info failed: {}", describe(&report));
+        let report = match report {
+            Ok(value) => value,
+            Err(error) => return Err(error.message()),
+        };
+        let first_baked = baked_triangles_of(&surface_entry(&report, SURFACE_ENTITY)?)?;
+        let second_baked = baked_triangles_of(&surface_entry(&report, SECOND_SURFACE_ENTITY)?)?;
+        let world_triangles = world_triangles_of(&report)?;
+        assert!(first_baked > 0, "first baked triangles {first_baked}");
+        assert!(second_baked > 0, "second baked triangles {second_baked}");
+        assert_ne!(
+            first_baked, second_baked,
+            "surface counts {first_baked} {second_baked}"
+        );
+        assert_eq!(world_triangles, first_baked + second_baked);
+
+        runtime.navigation_mut().set_navmesh_surface_source(
+            EntityId::new(SECOND_SURFACE_ENTITY),
+            large_floor_source(),
+            vec![EntityId::new(OTHER_CONTRIBUTOR)],
+        );
+
+        let report = call(&mut runtime, SURFACE_INFO, &json!({}));
+        assert!(report.is_ok(), "surface_info failed: {}", describe(&report));
+        let report = match report {
+            Ok(value) => value,
+            Err(error) => return Err(error.message()),
+        };
+        let first = surface_entry(&report, SURFACE_ENTITY)?;
+        let second = surface_entry(&report, SECOND_SURFACE_ENTITY)?;
+        assert_eq!(baked_triangles_of(&first)?, first_baked);
+        assert_eq!(baked_triangles_of(&second)?, 0);
+        assert_eq!(world_triangles_of(&report)?, world_triangles);
+        assert_ne!(first_baked, world_triangles);
         Ok(())
     }
 

@@ -514,12 +514,13 @@ fn a_navigation_refresh_must_not_erase_the_terrains_change_input() -> TestResult
 }
 
 #[test]
-fn a_tick_must_not_erase_the_navmesh_refreshes_change_input() -> TestResult {
+fn a_tick_consumes_the_navmesh_refreshes_change_input_and_reports_it_stale() -> TestResult {
     let mut runtime = load_probe_runtime("tick_no_erase_nav")?;
 
+    let surface = EntityId::new(30);
     runtime
         .navigation_mut()
-        .register_navmesh_surface(EntityId::new(30), floor_quad(), settings());
+        .register_navmesh_surface(surface, floor_quad(), settings());
 
     let probe = probe_entity(&runtime)?;
     {
@@ -531,13 +532,22 @@ fn a_tick_must_not_erase_the_navmesh_refreshes_change_input() -> TestResult {
             .ok_or_else(|| String::from("probe has no transform"))?;
         transform.translation[0] += 1.0;
     }
-    // The tick drains terrain's reader; the navigation reader stays untouched.
+    // The tick drains terrain's reader and the navigation reader: the tick
+    // reports the touched surface stale instead of leaving it for a later
+    // refresh.
     runtime.tick(0.0)?;
     runtime.tick(0.0)?;
-    let rebuilt = runtime.refresh_navmesh_surfaces();
     assert!(
-        rebuilt > 0,
-        "a tick must not erase the navigation refresh's change input"
+        runtime
+            .navigation_mut()
+            .stale_navmesh_surfaces()
+            .contains(&surface),
+        "a tick must report the touched navmesh surface stale"
+    );
+    assert_eq!(
+        runtime.refresh_navmesh_surfaces(),
+        0,
+        "the tick already consumed the navigation change input"
     );
     Ok(())
 }

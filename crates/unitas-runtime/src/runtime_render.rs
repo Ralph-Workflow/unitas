@@ -556,6 +556,35 @@ impl Runtime {
         handle
     }
 
+    /// Removes the renderer record, so a replaced renderer leaves no dead
+    /// record behind in the render store.
+    pub(crate) fn destroy_render_renderer(&mut self, handle: u64) -> bool {
+        let removed = self.render.renderers.remove(&handle).is_some();
+        if removed {
+            self.render.bump_renderer_set_generation();
+        }
+        removed
+    }
+
+    /// Whether the renderer record still draws: it exists, it is enabled and
+    /// the mesh it draws is present.
+    pub(crate) fn render_renderer_is_live(&self, handle: u64) -> bool {
+        let Some(renderer) = self.render.renderers.get(&handle) else {
+            return false;
+        };
+        if !renderer.enabled {
+            return false;
+        }
+        renderer
+            .mesh
+            .is_some_and(|mesh| self.render.meshes.contains_key(&mesh))
+    }
+
+    /// The renderer records the render store holds, live and dead alike.
+    pub fn renderer_record_count(&self) -> usize {
+        self.render.renderers.len()
+    }
+
     pub(crate) fn set_render_renderer_enabled(&mut self, handle: u64, enabled: bool) -> bool {
         match self.render.renderers.get_mut(&handle) {
             Some(renderer) => {

@@ -204,7 +204,7 @@ pub struct LoadedScene {
 
 /// The records a cooked payload contributes, resolved and validated
 /// before the live scene set changes.
-struct CookedSceneRecords {
+pub(crate) struct CookedSceneRecords {
     graph: SceneGraph,
     script_bindings: Vec<ScriptBinding>,
     scripts: Vec<ScriptInstance>,
@@ -214,7 +214,7 @@ struct CookedSceneRecords {
 }
 
 impl CookedSceneRecords {
-    fn from_cooked(cooked: &CookedScene) -> Result<Self, RuntimeError> {
+    pub(crate) fn from_cooked(cooked: &CookedScene) -> Result<Self, RuntimeError> {
         let graph = crate::runtime_cooked::graph_from_cooked(cooked)?;
         let script_bindings = crate::runtime_cooked::scripts_from_cooked(&cooked.scripts);
         let scripts = build_script_instances(&script_bindings)?;
@@ -658,10 +658,12 @@ impl Runtime {
             return self.load_cooked_scene_bytes_with_hook(&file_bytes, mode, hook);
         }
         let cooked = cook_scene_file_for_runtime(path)?;
+        let entity_layers = crate::runtime_scene_layers::authored_entity_layers_for_source(path);
         let bytes = cooked
             .encode()
             .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
-        let loaded = self.load_cooked_scene_bytes_with_hook(&bytes, mode, hook)?;
+        let loaded =
+            self.load_cooked_scene_bytes_with_hook_and_layers(&bytes, mode, hook, entity_layers)?;
         // Object-reference animation curves still name project GUIDs; index the
         // source tree beside the cooked payload so mid-play sprite swaps and
         // unresolved-reference diagnostics keep working for hosts that cook
@@ -727,10 +729,11 @@ impl Runtime {
         let synthetic = Path::new("memory.unity");
         let cooked = cook_scene_from_stream("memory", &stream, &assembled, synthetic, Some(&index))
             .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
+        let entity_layers = assembled.entity_layers;
         let payload = cooked
             .encode()
             .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
-        self.load_cooked_scene_bytes_with_hook(&payload, mode, hook)
+        self.load_cooked_scene_bytes_with_hook_and_layers(&payload, mode, hook, entity_layers)
     }
 
     /// Load a cooked payload in the given mode: `Single` replaces the
@@ -750,29 +753,28 @@ impl Runtime {
         &mut self,
         bytes: &[u8],
         mode: LoadSceneMode,
-        mut hook: H,
+        hook: H,
     ) -> Result<usize, RuntimeError>
     where
         H: FnMut(&mut Self, &mut dyn FnMut()),
     {
-        let cooked = CookedScene::decode(bytes)
-            .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
-        let settings = cooked_project_settings(&cooked.project_settings);
-        let records = CookedSceneRecords::from_cooked(&cooked)?;
-        self.prepare_scene_load(mode, &settings, &mut hook);
-        let entity_base = self.next_entity_base();
-        let loaded = self.materialize_cooked_scene(&cooked, records, entity_base)?;
-        self.finish_scene_load(loaded)
+        self.load_cooked_scene_bytes_with_hook_and_layers(
+            bytes,
+            mode,
+            hook,
+            std::collections::BTreeMap::new(),
+        )
     }
 
     /// Materialize the cooked records into the scene graph and into the
     /// subsystem registrations.
-    fn materialize_cooked_scene(
+    pub(crate) fn materialize_cooked_scene(
         &mut self,
         cooked: &CookedScene,
         records: CookedSceneRecords,
         entity_base: u64,
-    ) -> Result<LoadedScene, RuntimeError> {
+        entity_layers: &std::collections::BTreeMap<EntityId, u32>,
+    ) -> Result<(LoadedScene, Vec<(EntityId, u32)>), RuntimeError> {
         let CookedSceneRecords {
             graph,
             script_bindings,
@@ -788,6 +790,8 @@ impl Runtime {
         let ui = UiComponents::new(ui);
         let scripts = shift_scene_scripts(scripts, entity_base);
         let (bodies, body_offsets, body_colliders) = shift_scene_bodies(&descs, entity_base);
+        let entity_layers =
+            crate::runtime_cooked::entity_layers_from_assembled(entity_layers, entity_base);
         let character_controllers =
             self.register_scene_character_controllers(&physics, entity_base);
         let render = crate::runtime_cooked::render_from_cooked(cooked);
@@ -861,27 +865,30 @@ impl Runtime {
             .collect();
         let name = cooked.scene_name.clone();
         let change_readers = SceneChangeReaders::register(&mut graph);
-        Ok(LoadedScene {
-            name,
-            graph,
-            change_readers,
-            scripts,
-            bodies,
-            body_offsets,
-            body_colliders,
-            character_controllers,
-            audio_sources,
-            animators,
-            particles,
-            trails,
-            ui,
-            diagnostics,
-            entity_base,
-            entity_count,
-            rigid_bodies,
-            cameras,
-            urp_overlay_cameras,
-        })
+        Ok((
+            LoadedScene {
+                name,
+                graph,
+                change_readers,
+                scripts,
+                bodies,
+                body_offsets,
+                body_colliders,
+                character_controllers,
+                audio_sources,
+                animators,
+                particles,
+                trails,
+                ui,
+                diagnostics,
+                entity_base,
+                entity_count,
+                rigid_bodies,
+                cameras,
+                urp_overlay_cameras,
+            },
+            entity_layers,
+        ))
     }
 
     fn register_scene_character_controllers(
@@ -969,10 +976,17 @@ impl Runtime {
         diagnostics
     }
 
-    fn finish_scene_load(&mut self, scene: LoadedScene) -> Result<usize, RuntimeError> {
+    pub(crate) fn finish_scene_load(
+        &mut self,
+        scene: LoadedScene,
+        entity_layers: Vec<(EntityId, u32)>,
+    ) -> Result<usize, RuntimeError> {
         self.scenes.push(scene);
         if self.active_scene.is_none() {
             self.active_scene = Some(self.scenes.len() - 1);
+        }
+        for (entity, layer) in entity_layers {
+            let _ = self.set_navmesh_entity_layer(entity, layer);
         }
         self.bind_navmesh_scene_geometry();
         self.accumulator = 0.0;
@@ -982,7 +996,7 @@ impl Runtime {
         Ok(self.scenes.len())
     }
 
-    fn prepare_scene_load<H>(
+    pub(crate) fn prepare_scene_load<H>(
         &mut self,
         mode: LoadSceneMode,
         settings: &DiscoveredProject,
@@ -2026,6 +2040,7 @@ impl Runtime {
         if self.terrain.needs_render_mesh_apply() {
             self.apply_terrain_render_meshes();
         }
+        let _ = self.refresh_navmesh_surfaces();
     }
 
     fn run_player_loop_work<H>(
@@ -2966,11 +2981,12 @@ impl Runtime {
 
 #[path = "runtime_project.rs"]
 mod runtime_project;
+pub(crate) use runtime_project::cooked_project_settings;
 
 pub(crate) use runtime_project::{
     DiscoveredProject, build_script_instances, cook_scene_file_for_runtime,
-    cooked_project_settings, merge_missing_pipeline_assets, mixer_desc_from_asset, particle_seed,
-    shift_scene_scripts, teardown_handles, world_to_local_translation,
+    merge_missing_pipeline_assets, mixer_desc_from_asset, particle_seed, shift_scene_scripts,
+    teardown_handles, world_to_local_translation,
 };
 #[cfg(test)]
 #[path = "runtime_tests.rs"]

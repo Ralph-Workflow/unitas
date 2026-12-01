@@ -113,39 +113,82 @@ impl Runtime {
             let scene = &mut self.scenes[index];
             scene.graph.read_changes(scene.change_readers.navigation)
         };
-        self.scenes[index].graph.recompute_dirty_transforms();
         if changes.is_empty() {
             return 0;
         }
+        self.scenes[index].graph.recompute_dirty_transforms();
+        let touched = self.navigation.touched_navmesh_surfaces(&changes);
         let affected = self.navigation.apply_scene_changes(&changes);
-        if affected == 0 {
-            return 0;
-        }
-        let stale = self.navigation.stale_navmesh_surfaces();
-        for entity in stale {
+        for entity in touched {
             self.recollect_navmesh_surface_source(index, entity);
             let _ = self.navigation.mark_navmesh_surface_stale(entity);
         }
         affected
     }
 
+    /// Re-collect every surface's source from the current scene state, so
+    /// an explicit build bakes the newest geometry even when the tick
+    /// already consumed the change events.
+    pub(crate) fn recollect_navmesh_surface_sources(&mut self) {
+        let Some(index) = self.active_scene else {
+            return;
+        };
+        self.scenes[index].graph.recompute_dirty_transforms();
+        let entities: Vec<EntityId> = self
+            .navigation
+            .navmesh_surfaces()
+            .iter()
+            .map(|surface| surface.entity)
+            .collect();
+        for entity in entities {
+            self.recollect_navmesh_surface_source(index, entity);
+        }
+    }
+
+    /// Record the authored layer of an entity and re-collect the surfaces
+    /// that collect it, so a layer-masked surface honors the authored layer.
+    pub fn set_navmesh_entity_layer(&mut self, entity: EntityId, layer: u32) -> bool {
+        if !self.navigation.set_entity_layer(entity, layer) {
+            return false;
+        }
+        self.recollect_navmesh_surface_sources();
+        let entities: Vec<EntityId> = self
+            .navigation
+            .navmesh_surfaces()
+            .iter()
+            .map(|surface| surface.entity)
+            .collect();
+        for surface_entity in entities {
+            let _ = self.navigation.mark_navmesh_surface_stale(surface_entity);
+        }
+        true
+    }
+
     fn recollect_navmesh_surface_source(&mut self, scene_index: usize, entity: EntityId) -> bool {
-        let Some((use_geometry, authored, collect_objects, center, size, layer_mask)) =
-            self.navigation.navmesh_surface_mut(entity).map(|surface| {
-                (
-                    surface.use_geometry,
-                    surface.source.clone(),
-                    surface.collect_objects,
-                    surface.center,
-                    surface.size,
-                    surface.layer_mask,
-                )
-            })
+        let Some((
+            use_geometry,
+            authored,
+            collect_objects,
+            center,
+            size,
+            layer_mask,
+            collected_before,
+        )) = self.navigation.navmesh_surface_mut(entity).map(|surface| {
+            (
+                surface.use_geometry,
+                surface.source.clone(),
+                surface.collect_objects,
+                surface.center,
+                surface.size,
+                surface.layer_mask,
+                surface.collected,
+            )
+        })
         else {
             return false;
         };
         let collected = self.collect_scene_navmesh_source(scene_index, use_geometry);
-        let entity_layers = entity_layers_from_scene(&self.scenes[scene_index]);
+        let entity_layers = self.entity_layers(scene_index);
         let (source, contributors) = collect_surface_source(
             &SurfaceCollectQuery {
                 surface_entity: entity,
@@ -159,16 +202,29 @@ impl Runtime {
             &self.scenes[scene_index].graph,
         );
         if source.is_empty() {
-            if authored.is_empty() {
+            if !collected_before && !authored.is_empty() {
+                self.navigation
+                    .set_navmesh_surface_source(entity, authored, Vec::new());
                 return false;
             }
             self.navigation
-                .set_navmesh_surface_source(entity, authored, Vec::new());
+                .set_navmesh_surface_source(entity, Vec::new(), Vec::new());
             return false;
         }
         self.navigation
             .set_navmesh_surface_source(entity, source, contributors);
+        if let Some(surface) = self.navigation.navmesh_surface_mut(entity) {
+            surface.collected = true;
+        }
         true
+    }
+
+    fn entity_layers(&self, scene_index: usize) -> std::collections::HashMap<EntityId, u32> {
+        let mut layers = entity_layers_from_scene(&self.scenes[scene_index]);
+        for (entity, layer) in self.navigation.entity_layers() {
+            layers.insert(*entity, *layer);
+        }
+        layers
     }
 
     fn collect_scene_navmesh_source(

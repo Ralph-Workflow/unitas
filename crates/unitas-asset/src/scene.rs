@@ -578,6 +578,9 @@ pub struct TrailBinding {
 #[derive(Debug)]
 pub struct AssembledScene {
     pub graph: SceneGraph,
+    /// The authored Unity layer of every game object in the scene, keyed by
+    /// the entity the game object owns.
+    pub entity_layers: BTreeMap<EntityId, u32>,
     pub scripts: Vec<ScriptBinding>,
     pub physics: Vec<PhysicsBinding>,
     pub physics_2d: AssembledScenePhysics,
@@ -730,10 +733,16 @@ fn assemble_stream(
         material_properties: HashMap::new(),
     };
     let set = assemble_documents(stream, &mut graph, &mut context, expand)?;
+    let entity_layers = set
+        .game_objects
+        .values()
+        .map(|record| (record.entity, record.layer))
+        .collect();
     let mut diagnostics = collect_scene_diagnostics(&set.physics, &set.audio_bindings, &set.render);
     append_unsupported_class_diagnostics(&mut diagnostics, &set.unsupported_classes);
     Ok(AssembledScene {
         graph,
+        entity_layers,
         scripts: set.scripts,
         physics: set.physics,
         physics_2d: set.physics_2d,
@@ -2486,6 +2495,38 @@ fn quaternion4(node: &Node) -> Option<[f64; 4]> {
         return None;
     }
     Some([x, y, z, w])
+}
+
+#[cfg(test)]
+mod entity_layer_tests {
+    use super::*;
+    use crate::unity_yaml;
+
+    const LAYERED_SCENE: &str = "%YAML 1.1
+--- !u!1 &1
+GameObject:
+  m_Name: Layered
+  m_Layer: 5
+--- !u!4 &2
+Transform:
+  m_GameObject: {fileID: 1}
+  m_Father: {fileID: 0}
+  m_Children: []
+";
+
+    #[test]
+    fn the_assembled_scene_exposes_the_authored_layer_of_every_game_object(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let stream = unity_yaml::parse(LAYERED_SCENE)?;
+        let assembled = assemble_scene_bundle(&stream)?;
+        let layers: Vec<u32> = assembled.entity_layers.values().copied().collect();
+        assert_eq!(
+            layers,
+            vec![5],
+            "the authored GameObject layer reaches the assembled scene"
+        );
+        Ok(())
+    }
 }
 
 #[cfg(test)]

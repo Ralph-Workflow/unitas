@@ -50,6 +50,7 @@ impl Runtime {
             ];
             self.release_terrain_render_mesh(entity);
             let _ = self.terrain.remove_terrain(entity);
+            self.terrain.set_render_origin(entity, world_origin);
             if self
                 .terrain
                 .register_terrain(entity, &data, center_position)
@@ -79,22 +80,36 @@ impl Runtime {
     }
 
     pub fn terrain_render_stats(&self, entity: EntityId) -> Option<TerrainRenderStats> {
-        self.terrain.render_stats(entity)
+        let mut stats = self.terrain.render_stats(entity)?;
+        stats.rendered = self
+            .terrain
+            .render_handles(entity)
+            .is_some_and(|handles| self.render_renderer_is_live(handles.renderer));
+        Some(stats)
     }
 
     fn release_terrain_render_mesh(&mut self, entity: EntityId) {
-        let Some(previous) = self.terrain.take_render_handles(entity) else {
-            return;
-        };
-        let _ = self.set_render_renderer_enabled(previous.renderer, false);
-        let _ = self.destroy_render_mesh(previous.mesh);
+        if let Some(previous) = self.terrain.take_render_handles(entity) {
+            let _ = self.destroy_render_renderer(previous.renderer);
+            let _ = self.destroy_render_mesh(previous.mesh);
+        }
+        self.terrain.clear_render_bookkeeping(entity);
+    }
+
+    /// The world origin of the terrain entity. The heightmap mesh is
+    /// authored in world space, so the entity frame origin is what turns it
+    /// into the entity local mesh the entity transform then places.
+    fn terrain_render_origin(&self, entity: EntityId) -> [f32; 3] {
+        let origin = self.terrain.render_origin(entity);
+        [origin[0] as f32, origin[1] as f32, origin[2] as f32]
     }
 
     fn upsert_terrain_render_mesh(&mut self, entity: EntityId, mesh: TerrainHeightMesh) {
+        let origin = self.terrain_render_origin(entity);
         let positions = mesh
             .positions
             .iter()
-            .map(|p| Vec3::new(p[0], p[1], p[2]))
+            .map(|p| Vec3::new(p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]))
             .collect();
         let normals = mesh
             .normals
@@ -104,7 +119,7 @@ impl Runtime {
         let previous = self.terrain.take_render_handles(entity);
         let material = match previous {
             Some(previous) => {
-                let _ = self.set_render_renderer_enabled(previous.renderer, false);
+                let _ = self.destroy_render_renderer(previous.renderer);
                 let _ = self.destroy_render_mesh(previous.mesh);
                 previous.material
             }

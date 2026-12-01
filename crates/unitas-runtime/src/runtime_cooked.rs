@@ -315,6 +315,18 @@ fn bounce_combine_from_code(code: u8) -> BounceCombine {
     }
 }
 
+/// The authored layer of every entity the scene assembly recorded, keyed by
+/// the runtime entity the cooked graph owns.
+pub(crate) fn entity_layers_from_assembled(
+    layers: &BTreeMap<EntityId, u32>,
+    entity_base: u64,
+) -> Vec<(EntityId, u32)> {
+    layers
+        .iter()
+        .map(|(entity, layer)| (EntityId::new(entity_base + entity.as_u64()), *layer))
+        .collect()
+}
+
 pub(crate) fn physics_from_cooked(
     bodies: &[unitas_asset::cooked_scene::CookedPhysicsBody],
 ) -> Vec<PhysicsBinding> {

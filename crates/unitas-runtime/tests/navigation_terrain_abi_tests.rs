@@ -1,17 +1,23 @@
 use std::error::Error;
+use std::path::PathBuf;
 
 use unitas_runtime::{
-    test_read_path_buffer, test_write_path_buffer, unitas_runtime_destroy,
-    unitas_runtime_navmesh_agent_ensure, unitas_runtime_navmesh_agent_get_destination,
-    unitas_runtime_navmesh_agent_has, unitas_runtime_navmesh_agent_has_path,
-    unitas_runtime_navmesh_agent_set_destination, unitas_runtime_navmesh_agent_warp,
-    unitas_runtime_navmesh_calculate_path, unitas_runtime_navmesh_sample_position,
-    unitas_runtime_navmesh_set_surface_triangles, unitas_runtime_new, unitas_runtime_path_buffer,
-    unitas_runtime_terrain_ensure, unitas_runtime_terrain_get_heights,
-    unitas_runtime_terrain_get_resolution, unitas_runtime_terrain_has,
-    unitas_runtime_terrain_sample_height, unitas_runtime_terrain_set_heights,
-    unitas_runtime_terrain_set_size,
+    Runtime, test_read_path_buffer, test_write_path_buffer, unitas_runtime_destroy,
+    unitas_runtime_load_cooked_scene_file_mode, unitas_runtime_navmesh_agent_ensure,
+    unitas_runtime_navmesh_agent_get_destination, unitas_runtime_navmesh_agent_has,
+    unitas_runtime_navmesh_agent_has_path, unitas_runtime_navmesh_agent_set_destination,
+    unitas_runtime_navmesh_agent_warp, unitas_runtime_navmesh_calculate_path,
+    unitas_runtime_navmesh_refresh_surfaces, unitas_runtime_navmesh_sample_position,
+    unitas_runtime_navmesh_set_surface_triangles, unitas_runtime_new,
+    unitas_runtime_object_set_transform, unitas_runtime_path_buffer, unitas_runtime_terrain_ensure,
+    unitas_runtime_terrain_get_heights, unitas_runtime_terrain_get_resolution,
+    unitas_runtime_terrain_has, unitas_runtime_terrain_sample_height,
+    unitas_runtime_terrain_set_heights, unitas_runtime_terrain_set_size, unitas_runtime_tick,
 };
+
+const NAV_SCENE_RELATIVE: &str =
+    "tests/fixtures/project_nav_terrain/Assets/Scenes/NavPrimitives.unity";
+const NAV_FLOOR_A: &str = "FloorA";
 
 fn write_f64_le(bytes: &mut [u8], offset: usize, value: f64) {
     bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
@@ -45,6 +51,90 @@ fn floor_triangles() -> Vec<[f64; 3]> {
         }
     }
     vertices
+}
+
+fn nav_fixture_scene_path() -> String {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(NAV_SCENE_RELATIVE)
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn nav_entity_id(scene_path: &str, name: &str) -> Result<u64, Box<dyn Error>> {
+    let mut runtime = Runtime::new()?;
+    runtime.load_cooked_scene_file(&PathBuf::from(scene_path))?;
+    let graph = runtime
+        .scene_graph()
+        .ok_or_else(|| String::from("no scene graph found"))?;
+    for id in graph.breadth_first_order() {
+        if let Some(entity) = graph.entity(id)
+            && entity.name == name
+        {
+            return Ok(id.as_u64());
+        }
+    }
+    Err(format!("entity {name} not found in scene graph").into())
+}
+
+fn move_entity(handle: u64, entity: u64, y: f64) -> i32 {
+    unitas_runtime_object_set_transform(
+        handle, entity, -2.5, y, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0,
+    )
+}
+
+#[test]
+fn runtime_abi_navmesh_refresh_bakes_the_newest_source_after_a_tick_took_the_change()
+-> Result<(), Box<dyn Error>> {
+    let handle = unitas_runtime_new();
+    assert_ne!(handle, 0);
+    let scene_path = nav_fixture_scene_path();
+    let bytes = scene_path.as_bytes();
+    let address = unitas_runtime_path_buffer(handle, 256);
+    assert_ne!(address, 0);
+    test_write_path_buffer(handle, bytes)?;
+    assert_eq!(
+        unitas_runtime_load_cooked_scene_file_mode(handle, address, u64::try_from(bytes.len())?, 0),
+        0
+    );
+
+    let floor_a = nav_entity_id(&scene_path, NAV_FLOOR_A)?;
+
+    assert_eq!(move_entity(handle, floor_a, 0.15), 0);
+    assert_eq!(unitas_runtime_tick(handle, 0.0), 0);
+    assert_eq!(unitas_runtime_tick(handle, 0.0), 0);
+
+    assert_eq!(move_entity(handle, floor_a, 0.65), 0);
+    assert_eq!(unitas_runtime_tick(handle, 0.0), 0);
+    assert_eq!(unitas_runtime_tick(handle, 0.0), 0);
+
+    let out_buffer = unitas_runtime_path_buffer(handle, 64);
+    assert_ne!(out_buffer, 0);
+    assert_eq!(
+        unitas_runtime_navmesh_sample_position(handle, -2.5, 0.65, 0.0, 2.0, -1, out_buffer),
+        1
+    );
+    let mut hit = [0u8; 64];
+    test_read_path_buffer(handle, &mut hit)?;
+    assert!(
+        read_f64_le(&hit, 8).abs() < 1e-3,
+        "the tick must not bake the navmesh, the baked floor must still sit at the loaded height, got {}",
+        read_f64_le(&hit, 8)
+    );
+
+    assert_eq!(unitas_runtime_navmesh_refresh_surfaces(handle), 0);
+    assert_eq!(
+        unitas_runtime_navmesh_sample_position(handle, -2.5, 0.65, 0.0, 2.0, -1, out_buffer),
+        1
+    );
+    test_read_path_buffer(handle, &mut hit)?;
+    assert!(
+        (read_f64_le(&hit, 8) - 0.75).abs() < 1e-3,
+        "the explicit build must bake the newest source, got {}",
+        read_f64_le(&hit, 8)
+    );
+
+    assert_eq!(unitas_runtime_destroy(handle), 0);
+    Ok(())
 }
 
 #[test]
