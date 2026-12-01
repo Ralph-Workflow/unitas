@@ -998,3 +998,125 @@ fn cooked_material_carries_rgba_color() -> Result<(), Box<dyn std::error::Error>
     assert_eq!(renderer.material.color[3], 1.0);
     Ok(())
 }
+
+const STREAMED_AUDIO_GUID: &str = "22222222222222222222222222222222";
+
+const STREAMED_AUDIO_SCENE: &str = "%YAML 1.1
+--- !u!1 &10
+GameObject:
+  m_Name: Emitter
+--- !u!4 &11
+Transform:
+  m_GameObject: {fileID: 10}
+  m_Father: {fileID: 0}
+--- !u!82 &12
+AudioSource:
+  m_GameObject: {fileID: 10}
+  m_audioClip: {fileID: 8300000, guid: 22222222222222222222222222222222, type: 3}
+";
+
+fn streamed_audio_wav(samples: &[i16]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&((36 + samples.len() * 2) as u32).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&44100u32.to_le_bytes());
+    out.extend_from_slice(&88200u32.to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&((samples.len() * 2) as u32).to_le_bytes());
+    for sample in samples {
+        out.extend_from_slice(&sample.to_le_bytes());
+    }
+    out
+}
+
+/// A project whose scene names one streaming audio clip.
+fn write_streamed_audio_project(
+    tag: &str,
+) -> Result<(PathBuf, GuidIndex), Box<dyn std::error::Error>> {
+    let root =
+        std::env::temp_dir().join(format!("unitas_streamed_cook_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("Assets/Scenes"))?;
+    std::fs::create_dir_all(root.join("Assets/Audio"))?;
+    std::fs::write(root.join("Assets/Scenes/Probe.unity"), STREAMED_AUDIO_SCENE)?;
+    let clip = root.join("Assets/Audio/clip.wav");
+    std::fs::write(&clip, streamed_audio_wav(&[0, 1200, -1200, 2400]))?;
+    std::fs::write(
+        root.join("Assets/Audio/clip.wav.meta"),
+        format!(
+            "fileFormatVersion: 2\nguid: {STREAMED_AUDIO_GUID}\nAudioImporter:\n  externalObjects: {{}}\n  serializedVersion: 2\n  defaultSettings:\n    serializedVersion: 2\n    loadType: 2\n    sampleRateSetting: 0\n    compressionFormat: 0\n    quality: 1\n    forceToMono: 0\n    normalize: 0\n    preloadAudioData: 0\n"
+        ),
+    )?;
+    let mut index = GuidIndex::default();
+    index.insert(STREAMED_AUDIO_GUID.to_string(), clip)?;
+    Ok((root, index))
+}
+
+fn cook_streamed_audio_scene(
+    tag: &str,
+) -> Result<(PathBuf, CookedScene), Box<dyn std::error::Error>> {
+    let (root, index) = write_streamed_audio_project(tag)?;
+    let scene = root.join("Assets/Scenes/Probe.unity");
+    let stream = unitas_asset::unity_yaml::parse_file(&scene)?;
+    let assembled = unitas_asset::scene::assemble_scene_with_index(&stream, &index)?;
+    let cooked = unitas_asset::cooked_scene::cook_scene_from_stream(
+        "Probe",
+        &stream,
+        &assembled,
+        &scene,
+        Some(&index),
+    )?;
+    Ok((root, cooked))
+}
+
+#[test]
+fn a_streamed_clip_round_trips_through_encode_decode() -> Result<(), Box<dyn std::error::Error>> {
+    let (root, cooked) = cook_streamed_audio_scene("roundtrip")?;
+    let CookedAudioClip::Streamed { artifact_path } = &cooked.audio[0].clip else {
+        return Err("a streaming clip must cook into the streamed variant".into());
+    };
+    let artifact_path = artifact_path.clone();
+
+    let encoded = cooked.encode()?;
+    let decoded = CookedScene::decode(&encoded)?;
+    assert_eq!(decoded, cooked, "the payload round-trips unchanged");
+    assert_eq!(
+        decoded.audio[0].clip,
+        CookedAudioClip::Streamed {
+            artifact_path: artifact_path.clone()
+        },
+        "the streamed clip names its artifact after the round-trip"
+    );
+    assert_eq!(
+        u32::from_le_bytes(encoded[4..8].try_into()?),
+        COOKED_SCENE_VERSION,
+        "the header carries the payload version"
+    );
+    assert_eq!(
+        COOKED_SCENE_VERSION, 3,
+        "the streamed audio variant landed with the version bump"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
+fn a_payload_cooked_before_the_streamed_variant_fails_to_decode(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (root, cooked) = cook_streamed_audio_scene("oldversion")?;
+    let mut encoded = cooked.encode()?;
+    let previous_version = COOKED_SCENE_VERSION - 1;
+    encoded[4..8].copy_from_slice(&previous_version.to_le_bytes());
+    let Err(CookedSceneError::UnsupportedVersion(version)) = CookedScene::decode(&encoded) else {
+        return Err("an older payload must fail decode".into());
+    };
+    assert_eq!(version, previous_version);
+    let _ = std::fs::remove_dir_all(&root);
+    Ok(())
+}

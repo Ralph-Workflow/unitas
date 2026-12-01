@@ -31,7 +31,7 @@ const DEFAULT_SAMPLE_RATE: u32 = 44100;
 pub mod stream;
 
 pub use mixer::AudioMixerGroup;
-pub use stream::MusicStream;
+pub use stream::{MusicStream, ReadSeek};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AudioError {
@@ -848,6 +848,25 @@ impl AudioWorld {
                 MusicStream::from_cooked_bytes(bytes)?
             }
         };
+        if let Some(rate) = self.device_sample_rate {
+            if rate != stream.sample_rate() {
+                stream.resample(rate);
+            }
+        }
+        let id = self.next_music_stream_id;
+        self.next_music_stream_id += 1;
+        self.music_streams.insert(id, stream);
+        Ok(id)
+    }
+
+    /// Loads a music stream straight from a seekable artifact. Only the
+    /// header and one refill window are resident, so the stream's memory
+    /// does not grow with the track's length.
+    pub fn load_music_storage(
+        &mut self,
+        reader: Box<dyn ReadSeek>,
+    ) -> Result<MusicStreamId, AudioError> {
+        let mut stream = MusicStream::from_storage(reader)?;
         if let Some(rate) = self.device_sample_rate {
             if rate != stream.sample_rate() {
                 stream.resample(rate);

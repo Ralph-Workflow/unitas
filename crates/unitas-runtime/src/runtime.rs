@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use unitas_asset::cooked_scene::{
     COOKED_SCENE_MAGIC, CookedAudio, CookedAudioClip, CookedScene, cook_scene_from_stream,
@@ -482,6 +482,7 @@ pub struct Runtime {
     pub(crate) navigation: NavigationRuntimeWorld,
     pub(crate) terrain: TerrainWorld,
     pub(crate) audio: AudioWorld,
+    pub(crate) cooked_audio_roots: Vec<PathBuf>,
     pub(crate) animation: AnimationWorld,
     pub(crate) input: InputState,
     pub(crate) render: RenderWorld,
@@ -551,6 +552,7 @@ impl Runtime {
             navigation: NavigationRuntimeWorld::new(NavMesh::default()),
             terrain: TerrainWorld::new(),
             audio: AudioWorld::new(),
+            cooked_audio_roots: Vec::new(),
             animation: AnimationWorld::new(),
             animator_child_bindings: BTreeMap::new(),
             skeleton_ik_chains: BTreeMap::new(),
@@ -641,6 +643,7 @@ impl Runtime {
     where
         H: FnMut(&mut Self, &mut dyn FnMut()),
     {
+        self.cooked_audio_roots = crate::runtime_audio::cooked_audio_roots(path);
         let file_bytes = std::fs::read(path).map_err(RuntimeError::Io)?;
         if file_bytes.starts_with(&COOKED_SCENE_MAGIC) {
             return self.load_cooked_scene_bytes_with_hook(&file_bytes, mode, hook);
@@ -794,7 +797,7 @@ impl Runtime {
             &graph,
             &mut diagnostics,
         );
-        self.register_cooked_audio_clips(&cooked.audio, entity_base);
+        self.register_cooked_audio_clips(&cooked.audio, entity_base, &mut diagnostics);
         let rigidbodies = collect_scene_rigidbodies(&physics, entity_base);
         self.register_scene_bodies(&bodies, &descs, &rigidbodies)?;
         self.register_scene_navigation(
@@ -899,8 +902,18 @@ impl Runtime {
     /// Hand every baked audio clip to the audio world, so a cooked scene
     /// plays the samples the payload carries instead of resolving a source
     /// audio file.
-    fn register_cooked_audio_clips(&mut self, audio: &[CookedAudio], entity_base: u64) {
+    fn register_cooked_audio_clips(
+        &mut self,
+        audio: &[CookedAudio],
+        entity_base: u64,
+        diagnostics: &mut Vec<(EntityId, String)>,
+    ) {
         for source in audio {
+            let entity = EntityId::new(entity_base + source.entity);
+            if let Some(artifact) = crate::runtime_cooked::streamed_audio_artifact(source) {
+                self.bind_streamed_audio_artifact(entity, artifact, diagnostics);
+                continue;
+            }
             let CookedAudioClip::Baked {
                 channels,
                 sample_rate,
@@ -918,7 +931,6 @@ impl Runtime {
                     .collect(),
             );
             let clip_id = self.audio.register_clip(clip);
-            let entity = EntityId::new(entity_base + source.entity);
             self.audio.set_source_clip(entity, Some(clip_id));
         }
     }

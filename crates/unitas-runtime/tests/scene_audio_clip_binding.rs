@@ -2,8 +2,11 @@
 //! as the clip the asset importer produced, because the managed `AudioSource`
 //! binds the native clip id the runtime reports for that source.
 
-use std::path::Path;
+use std::error::Error;
+use std::path::{Path, PathBuf};
 
+use unitas_asset::audio_import::{COOKED_AUDIO_FORMAT_VERSION, CookedAudio};
+use unitas_asset::cooked_scene::{COOKED_SCENE_MAGIC, COOKED_SCENE_VERSION, checksum_of};
 use unitas_runtime::{
     Runtime, test_read_path_buffer, test_write_path_buffer, unitas_runtime_audio_mix,
     unitas_runtime_audio_play, unitas_runtime_audio_set_listener,
@@ -153,5 +156,308 @@ fn physics_lab_positional_source_pans_and_attenuates_through_the_mix_abi()
     );
 
     assert_eq!(unitas_runtime_destroy(handle), 0);
+    Ok(())
+}
+
+const STREAMED_SAMPLE_RATE: u32 = 44100;
+const ARTIFACT_NAME: &str = "0123456789abcdef0123456789abcdef.uaud";
+const ARTIFACT_RELATIVE_PATH: &str = "Cooked/0123456789abcdef0123456789abcdef.uaud";
+
+fn mono_artifact(frames: usize) -> CookedAudio {
+    let samples = (0..frames)
+        .map(|index| {
+            let value = (index as i32 * 256) % 32768 - 16384;
+            i16::try_from(value).unwrap_or(0)
+        })
+        .collect();
+    CookedAudio {
+        format_version: COOKED_AUDIO_FORMAT_VERSION,
+        channels: 1,
+        sample_rate: STREAMED_SAMPLE_RATE,
+        samples,
+    }
+}
+
+fn stereo_artifact(frames: usize) -> CookedAudio {
+    let samples = (0..frames * 2)
+        .map(|index| {
+            let value = (index as i32 * 64) % 32768 - 16384;
+            i16::try_from(value).unwrap_or(0)
+        })
+        .collect();
+    CookedAudio {
+        format_version: COOKED_AUDIO_FORMAT_VERSION,
+        channels: 2,
+        sample_rate: STREAMED_SAMPLE_RATE,
+        samples,
+    }
+}
+
+/// The cooked payload of a scene with one streamed source and one baked
+/// source, written the way the cooker writes it.
+fn cooked_scene_bytes(artifact_path: &str) -> Result<Vec<u8>, Box<dyn Error>> {
+    let node = |id: u64, name: &str| {
+        serde_json::json!({
+            "id": id,
+            "name": name,
+            "translation": [0.0, 0.0, 0.0],
+            "rotation": [0.0, 0.0, 0.0, 1.0],
+            "scale": [1.0, 1.0, 1.0],
+            "parent": null
+        })
+    };
+    let source = |entity: u64, clip: serde_json::Value, clip_guid: &str, looping: bool| {
+        serde_json::json!({
+            "entity": entity,
+            "enabled": true,
+            "clip": clip,
+            "clip_guid": clip_guid,
+            "clip_diagnostic": null,
+            "volume": 1.0,
+            "pitch": 1.0,
+            "looping": looping,
+            "play_on_awake": true,
+            "priority": 128,
+            "spatial_blend": 0.0,
+            "min_distance": 1.0,
+            "max_distance": 500.0,
+            "mute": false,
+            "filters": []
+        })
+    };
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "scene_name": "streamed-audio",
+        "digest": 0,
+        "nodes": [node(1, "StreamedSource"), node(2, "BakedSource")],
+        "scripts": [],
+        "bodies": [],
+        "colliders_2d": [],
+        "effectors_2d": [],
+        "audio": [
+            source(
+                1,
+                serde_json::json!({"Streamed": {"artifact_path": artifact_path}}),
+                "streamed-clip",
+                true
+            ),
+            source(
+                2,
+                serde_json::json!({"Baked": {"channels": 1, "sample_rate": 8000, "samples": [0, 1000, -1000]}}),
+                "baked-clip",
+                false
+            )
+        ],
+        "cameras": [],
+        "mesh_renderers": [],
+        "lights": [],
+        "sprites": [],
+        "particles": [],
+        "trails": [],
+        "animators": [],
+        "nav_agents": [],
+        "nav_obstacles": [],
+        "nav_links": [],
+        "nav_surfaces": [],
+        "terrains": [],
+        "canvases": [],
+        "rect_transforms": [],
+        "ui_elements": [],
+        "layout_groups": [],
+        "content_size_fitters": [],
+        "tilemaps": [],
+        "project_settings": {
+            "fixed_timestep": 0.02,
+            "gravity": [0.0, -9.81, 0.0],
+            "axes": [],
+            "identity": {
+                "company_name": null,
+                "product_name": null,
+                "bundle_version": null,
+                "active_color_space": 0
+            },
+            "physics": null,
+            "physics_2d": null,
+            "quality": {"current_quality": 0, "levels": [], "per_platform_default_quality": []},
+            "graphics": null,
+            "pipeline_assets": []
+        }
+    }))?;
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&COOKED_SCENE_MAGIC);
+    bytes.extend_from_slice(&COOKED_SCENE_VERSION.to_le_bytes());
+    bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    let mut digest = [0u8; 32];
+    digest[..8].copy_from_slice(&checksum_of(&payload).to_le_bytes());
+    bytes.extend_from_slice(&digest);
+    bytes.extend_from_slice(&payload);
+    Ok(bytes)
+}
+
+/// A staged bundle directory holding the cooked audio artifact beside the
+/// cooked scene that names it.
+fn staged_scene(label: &str, artifact_bytes: &[u8]) -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "unitas_runtime_streamed_audio_{label}_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(temp_dir.join("Cooked"))?;
+    std::fs::write(temp_dir.join("Cooked").join(ARTIFACT_NAME), artifact_bytes)?;
+    let scene_path = temp_dir.join("streamed_audio.unity.bin");
+    std::fs::write(&scene_path, cooked_scene_bytes(ARTIFACT_RELATIVE_PATH)?)?;
+    Ok((temp_dir, scene_path))
+}
+
+fn source_entities(runtime: &Runtime) -> Result<(u64, u64), Box<dyn Error>> {
+    let scene = runtime.scene(0).ok_or("scene not loaded")?;
+    let streamed = scene
+        .audio_sources()
+        .iter()
+        .find(|(_, config)| config.clip_guid.as_deref() == Some("streamed-clip"))
+        .ok_or("streamed audio source not found")?;
+    let baked = scene
+        .audio_sources()
+        .iter()
+        .find(|(_, config)| config.clip_guid.as_deref() == Some("baked-clip"))
+        .ok_or("baked audio source not found")?;
+    assert!(
+        streamed.1.clip_path.is_none(),
+        "a streamed clip names no resident clip path"
+    );
+    assert!(
+        streamed.1.clip_diagnostic.is_none(),
+        "a streamed clip carries no diagnostic"
+    );
+    Ok((streamed.0.as_u64(), baked.0.as_u64()))
+}
+
+#[test]
+fn streamed_cooked_clip_binds_the_music_stream_and_keeps_the_baked_clip()
+-> Result<(), Box<dyn Error>> {
+    let artifact = stereo_artifact(176_400);
+    let artifact_bytes = artifact.encode();
+    let (temp_dir, scene_path) = staged_scene("binding", &artifact_bytes)?;
+    let mut runtime = Runtime::new()?;
+    runtime.load_cooked_scene_file(&scene_path)?;
+    let (streamed_entity, baked_entity) = source_entities(&runtime)?;
+
+    let source = runtime
+        .audio()
+        .source(unitas_core::EntityId::new(streamed_entity))
+        .ok_or("streamed audio source missing")?;
+    let stream_id = source
+        .music
+        .ok_or("the streamed clip bound no music stream")?;
+    assert!(
+        source.clip.is_none(),
+        "the streamed clip materialized a resident clip"
+    );
+    let retained = runtime
+        .audio()
+        .music_stream(stream_id)
+        .ok_or("music stream missing")?
+        .retained_bytes();
+    assert!(
+        retained < artifact_bytes.len(),
+        "the streamed track is resident: {retained} of {} bytes",
+        artifact_bytes.len()
+    );
+
+    let baked_source = runtime
+        .audio()
+        .source(unitas_core::EntityId::new(baked_entity))
+        .ok_or("baked audio source missing")?;
+    let baked_clip_id = baked_source.clip.ok_or("the baked clip bound no clip")?;
+    assert!(
+        baked_source.music.is_none(),
+        "the baked clip bound a music stream"
+    );
+    let baked_clip = runtime
+        .audio()
+        .clip(baked_clip_id)
+        .ok_or("baked clip missing")?;
+    assert_eq!(baked_clip.sample_rate, 8000);
+    assert_eq!(baked_clip.samples.len(), 3);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    Ok(())
+}
+
+#[test]
+fn streamed_cooked_clip_mix_matches_the_artifact_across_the_loop_seam() -> Result<(), Box<dyn Error>>
+{
+    const FRAMES: usize = 64;
+    let artifact = mono_artifact(FRAMES);
+    let (temp_dir, scene_path) = staged_scene("mix", &artifact.encode())?;
+    let mut runtime = Runtime::new()?;
+    runtime.load_cooked_scene_file(&scene_path)?;
+    let (streamed_entity, _) = source_entities(&runtime)?;
+    let entity = unitas_core::EntityId::new(streamed_entity);
+    runtime
+        .audio_mut()
+        .set_listener([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    runtime.audio_mut().play(entity, false);
+
+    let mut expected_index = 0usize;
+    for buffer in [1usize, 7, 13, 64, 100] {
+        let mixed = runtime.audio_mut().mix(buffer);
+        for frame in 0..buffer {
+            let expected = f32::from(artifact.samples[expected_index % FRAMES]) / 32768.0;
+            assert!(
+                (mixed[frame * 2] - expected).abs() < 1e-6,
+                "left channel differs at frame {expected_index}"
+            );
+            assert!(
+                (mixed[frame * 2 + 1] - expected).abs() < 1e-6,
+                "right channel differs at frame {expected_index}"
+            );
+            expected_index += 1;
+        }
+    }
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    Ok(())
+}
+
+#[test]
+fn a_missing_streamed_artifact_is_reported_as_an_unsupported_clip() -> Result<(), Box<dyn Error>> {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "unitas_runtime_streamed_audio_missing_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir)?;
+    let scene_path = temp_dir.join("streamed_audio.unity.bin");
+    std::fs::write(
+        &scene_path,
+        cooked_scene_bytes("Cooked/missing_0123456789abcdef.uaud")?,
+    )?;
+    let mut runtime = Runtime::new()?;
+    runtime.load_cooked_scene_file(&scene_path)?;
+    let (streamed_entity, _) = source_entities(&runtime)?;
+
+    let source = runtime
+        .audio()
+        .source(unitas_core::EntityId::new(streamed_entity))
+        .ok_or("streamed audio source missing")?;
+    assert!(
+        source.unsupported_clip,
+        "a missing artifact must mark the source unsupported"
+    );
+    assert!(source.music.is_none(), "a missing artifact bound a stream");
+
+    let entity = unitas_core::EntityId::new(streamed_entity);
+    let reported = runtime
+        .diagnostics()
+        .into_iter()
+        .find(|(id, _)| *id == entity)
+        .ok_or("the missing artifact was not reported")?;
+    assert!(
+        reported.1.contains("streamed audio artifact"),
+        "unexpected diagnostic: {}",
+        reported.1
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
     Ok(())
 }

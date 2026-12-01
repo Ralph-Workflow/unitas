@@ -1824,6 +1824,59 @@ fn stage_cooked_audio_outputs(
     Ok(())
 }
 
+/// The bundle-relative path of a streamed audio artifact staged under the
+/// bundle's `Cooked/` directory.
+pub fn streamed_audio_artifact_path(file_name: &str) -> String {
+    format!("{COOKED_DIR_NAME}/{file_name}")
+}
+
+/// The directory that owns an audio source path: the nearest ancestor that
+/// holds an `Assets` directory, which is the Unity project root.
+pub fn audio_asset_root(path: &Path) -> PathBuf {
+    let mut current = path.parent();
+    while let Some(dir) = current {
+        if dir.join("Assets").is_dir() {
+            return dir.to_path_buf();
+        }
+        current = dir.parent();
+    }
+    path.parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+/// The importer meta path that sits beside an audio source file.
+pub fn audio_meta_path(path: &Path) -> PathBuf {
+    meta_path_for(path)
+}
+
+/// Cooks one audio clip into the streamed artifact a bundle stages under
+/// `Cooked/` and stages it into `cooked_out_dir` through the existing
+/// cooked-audio staging path. The artifact name is content addressed, so the
+/// file the bundle stages beside its cooked scenes carries this exact name.
+/// Returns the artifact's bundle-relative path.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn stage_streamed_audio_artifact(
+    clip_path: &Path,
+    cooked_out_dir: &Path,
+) -> Result<String, ImportCacheError> {
+    let candidate = build_audio_candidate(clip_path, logical_asset_path(clip_path))?;
+    let cache_dir = default_audio_cache_dir(&audio_asset_root(clip_path));
+    let (manifest, _) = cook_audio_candidates(
+        std::slice::from_ref(&candidate),
+        &cache_dir,
+        Some(cooked_out_dir),
+    )?;
+    let key = normalize_slashes(&candidate.path.to_string_lossy());
+    let entry = manifest
+        .get_by_asset_path(&key)
+        .ok_or_else(|| ImportCacheError {
+            path: clip_path.to_path_buf(),
+            message: "the streamed audio clip cooked no artifact".to_string(),
+        })?;
+    Ok(streamed_audio_artifact_path(&entry.cooked_path))
+}
+
 pub fn build_audio_candidate(
     source_path: &Path,
     logical_path: PathBuf,

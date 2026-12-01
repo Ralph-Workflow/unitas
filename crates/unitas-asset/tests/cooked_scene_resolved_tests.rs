@@ -634,3 +634,164 @@ fn entity_reference_validation_names_the_missing_entity() -> Result<(), Box<dyn 
     let _ = EntityId::new(0);
     Ok(())
 }
+
+const AUDIO_GUID: &str = "11111111111111111111111111111111";
+
+const AUDIO_SCENE: &str = "%YAML 1.1
+--- !u!1 &10
+GameObject:
+  m_Name: Emitter
+--- !u!4 &11
+Transform:
+  m_GameObject: {fileID: 10}
+  m_Father: {fileID: 0}
+--- !u!82 &12
+AudioSource:
+  m_GameObject: {fileID: 10}
+  m_audioClip: {fileID: 8300000, guid: 11111111111111111111111111111111, type: 3}
+";
+
+fn wav_bytes(samples: &[i16]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&((36 + samples.len() * 2) as u32).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&44100u32.to_le_bytes());
+    out.extend_from_slice(&88200u32.to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&((samples.len() * 2) as u32).to_le_bytes());
+    for sample in samples {
+        out.extend_from_slice(&sample.to_le_bytes());
+    }
+    out
+}
+
+fn audio_meta(load_type: u32) -> String {
+    format!(
+        "fileFormatVersion: 2\nguid: {AUDIO_GUID}\nAudioImporter:\n  externalObjects: {{}}\n  serializedVersion: 2\n  defaultSettings:\n    serializedVersion: 2\n    loadType: {load_type}\n    sampleRateSetting: 0\n    compressionFormat: 0\n    quality: 1\n    forceToMono: 0\n    normalize: 0\n    preloadAudioData: 0\n"
+    )
+}
+
+/// A project whose scene names one audio clip, with the clip's importer meta
+/// written as the test asks for it.
+fn write_audio_project(
+    tag: &str,
+    meta: Option<&str>,
+) -> Result<ResolvedProject, Box<dyn std::error::Error>> {
+    let root =
+        std::env::temp_dir().join(format!("unitas_resolved_cook_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("Assets/Scenes"))?;
+    std::fs::create_dir_all(root.join("Assets/Audio"))?;
+    let scene = root.join("Assets/Scenes/Probe.unity");
+    std::fs::write(&scene, AUDIO_SCENE)?;
+    let clip = root.join("Assets/Audio/clip.wav");
+    std::fs::write(&clip, wav_bytes(&[0, 1200, -1200, 2400]))?;
+    if let Some(text) = meta {
+        std::fs::write(root.join("Assets/Audio/clip.wav.meta"), text)?;
+    }
+    let mut index = GuidIndex::default();
+    index.insert(AUDIO_GUID.to_string(), clip)?;
+    Ok(ResolvedProject { root, scene, index })
+}
+
+fn cook_audio_project(
+    project: &ResolvedProject,
+) -> Result<CookedScene, Box<dyn std::error::Error>> {
+    let stream = unity_yaml::parse_file(&project.scene)?;
+    let assembled = unitas_asset::scene::assemble_scene_with_index(&stream, &project.index)?;
+    let cooked = cook_scene_from_stream(
+        "Probe",
+        &stream,
+        &assembled,
+        &project.scene,
+        Some(&project.index),
+    )?;
+    Ok(cooked)
+}
+
+#[test]
+fn a_clip_whose_meta_asks_for_streaming_cooks_to_the_staged_artifact(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let project = write_audio_project("stream", Some(&audio_meta(2)))?;
+    let root = project.root.clone();
+    let cooked = cook_audio_project(&project)?;
+
+    assert_eq!(cooked.audio.len(), 1, "one audio source cooks");
+    let clip = &cooked.audio[0].clip;
+    let unitas_asset::cooked_scene::CookedAudioClip::Streamed { artifact_path } = clip else {
+        return Err("a streaming clip must cook into the streamed variant".into());
+    };
+    assert!(
+        artifact_path.starts_with("Cooked/"),
+        "the artifact path names the bundle's cooked directory: {artifact_path}"
+    );
+    assert!(
+        artifact_path.ends_with(".uaud"),
+        "the artifact path names the staged audio artifact: {artifact_path}"
+    );
+    assert!(
+        artifact_path.contains(AUDIO_GUID),
+        "the artifact path names the clip's artifact: {artifact_path}"
+    );
+    let staged = unitas_asset::audio_import::default_audio_cache_dir(&root)
+        .join("Cooked")
+        .join(
+            artifact_path
+                .rsplit('/')
+                .next()
+                .ok_or("the artifact path names no file")?,
+        );
+    assert!(
+        staged.is_file(),
+        "the staged artifact exists beside the cooked scenes: {}",
+        staged.display()
+    );
+    cleanup(&root);
+    Ok(())
+}
+
+#[test]
+fn a_clip_whose_meta_asks_to_decompress_stays_baked() -> Result<(), Box<dyn std::error::Error>> {
+    let project = write_audio_project("baked", Some(&audio_meta(0)))?;
+    let cooked = cook_audio_project(&project)?;
+
+    assert!(
+        matches!(
+            cooked.audio[0].clip,
+            unitas_asset::cooked_scene::CookedAudioClip::Baked { .. }
+        ),
+        "a decompress-on-load clip stays baked"
+    );
+    cleanup(&project.root);
+    Ok(())
+}
+
+#[test]
+fn a_clip_without_a_readable_meta_stays_baked() -> Result<(), Box<dyn std::error::Error>> {
+    for (tag, meta) in [
+        ("nometameta", None),
+        (
+            "brokenmeta",
+            Some("fileFormatVersion: 2\nguid: 11111111111111111111111111111111\n"),
+        ),
+    ] {
+        let project = write_audio_project(tag, meta)?;
+        let cooked = cook_audio_project(&project)?;
+
+        assert!(
+            matches!(
+                cooked.audio[0].clip,
+                unitas_asset::cooked_scene::CookedAudioClip::Baked { .. }
+            ),
+            "a clip without a readable meta stays baked"
+        );
+        cleanup(&project.root);
+    }
+    Ok(())
+}

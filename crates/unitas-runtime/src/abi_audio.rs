@@ -1,5 +1,7 @@
+use std::io::{Read, Seek, SeekFrom};
+
 use unitas_asset::scene::{AudioFilterComponent, AudioFilterKind};
-use unitas_audio::RolloffMode;
+use unitas_audio::{AudioError, AudioWorld, MusicStreamId, RolloffMode};
 
 use super::{
     AudioClip, AudioMixerGroup, EntityId, Path, RuntimeState, read_path_buffer, with_runtime_state,
@@ -81,11 +83,7 @@ pub extern "C" fn unitas_runtime_audio_load_music(handle: u64, address: u64, len
         let Ok(path_str) = read_path_buffer(state, address as usize, len) else {
             return 0;
         };
-        match state
-            .runtime
-            .audio_mut()
-            .load_music_file(Path::new(&path_str))
-        {
+        match load_music_artifact(state.runtime.audio_mut(), Path::new(&path_str)) {
             Ok(stream_id) => {
                 state.clear_error();
                 stream_id
@@ -98,6 +96,23 @@ pub extern "C" fn unitas_runtime_audio_load_music(handle: u64, address: u64, len
     })
     .unwrap_or_default()
 }
+}
+
+/// Loads a music stream from a path. A cooked audio artifact is streamed
+/// straight from storage, so the track's samples stay on disk; every other
+/// file keeps the whole-file route.
+fn load_music_artifact(audio: &mut AudioWorld, path: &Path) -> Result<MusicStreamId, AudioError> {
+    let mut file = std::fs::File::open(path).map_err(|error| AudioError::Io(error.to_string()))?;
+    let mut magic = [0u8; 4];
+    let cooked = file.read_exact(&mut magic).is_ok()
+        && magic == unitas_asset::audio_import::COOKED_AUDIO_MAGIC;
+    if !cooked {
+        return audio.load_music_file(path);
+    }
+    file.seek(SeekFrom::Start(0))
+        .map_err(|error| AudioError::Io(error.to_string()))?;
+    let reader: Box<dyn unitas_audio::ReadSeek> = Box::new(file);
+    audio.load_music_storage(reader)
 }
 
 ffi_export! {

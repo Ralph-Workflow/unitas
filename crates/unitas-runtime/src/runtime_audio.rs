@@ -1,8 +1,114 @@
+use std::path::{Path, PathBuf};
+
 use unitas_core::{EntityId, rotate_vector};
 
 use crate::Runtime;
 
+/// The directories a streamed cooked audio artifact may live in, for a
+/// cooked scene loaded from `path`: the scene's own directory, that
+/// directory's parent, and the project's audio import cache.
+pub(crate) fn cooked_audio_roots(path: &Path) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(directory) = path.parent() {
+        roots.push(directory.to_path_buf());
+        if let Some(parent) = directory.parent() {
+            roots.push(parent.to_path_buf());
+        }
+    }
+    roots.push(unitas_asset::audio_import::default_audio_cache_dir(
+        &unitas_asset::audio_import::audio_asset_root(path),
+    ));
+    roots
+}
+
+/// Resolves a streamed cooked audio artifact to the file that holds it.
+/// The artifact path is bundle relative, so it is probed against every
+/// known root and against the working directory that the bytes route
+/// falls back to.
+fn resolve_streamed_artifact(roots: &[PathBuf], artifact_path: &str) -> Option<PathBuf> {
+    let relative = Path::new(artifact_path);
+    let file_name = relative.file_name()?;
+    let mut candidates: Vec<PathBuf> = Vec::with_capacity(roots.len() * 2 + 2);
+    for root in roots {
+        candidates.push(root.join(relative));
+        candidates.push(root.join(file_name));
+    }
+    if let Ok(working) = std::env::current_dir() {
+        candidates.push(working.join(relative));
+        candidates.push(working.join(file_name));
+    }
+    candidates.into_iter().find(|candidate| candidate.is_file())
+}
+
 impl Runtime {
+    /// Binds a streamed cooked audio artifact to its source through the
+    /// storage-backed music stream, so the track's samples never become
+    /// resident. A missing or unreadable artifact is reported through the
+    /// unsupported-clip diagnostic channel.
+    pub(crate) fn bind_streamed_audio_artifact(
+        &mut self,
+        entity: EntityId,
+        artifact_path: &str,
+        diagnostics: &mut Vec<(EntityId, String)>,
+    ) {
+        let resolved = resolve_streamed_artifact(&self.cooked_audio_roots, artifact_path);
+        let Some(path) = resolved else {
+            self.report_unsupported_stream(
+                entity,
+                artifact_path,
+                "the streamed audio artifact was not found",
+                diagnostics,
+            );
+            return;
+        };
+        let file = match std::fs::File::open(&path) {
+            Ok(file) => file,
+            Err(error) => {
+                self.report_unsupported_stream(
+                    entity,
+                    artifact_path,
+                    &error.to_string(),
+                    diagnostics,
+                );
+                return;
+            }
+        };
+        let reader: Box<dyn unitas_audio::ReadSeek> = Box::new(file);
+        match self.audio.load_music_storage(reader) {
+            Ok(stream) => {
+                self.audio.set_source_music(entity, Some(stream));
+            }
+            Err(error) => {
+                self.report_unsupported_stream(
+                    entity,
+                    artifact_path,
+                    &error.to_string(),
+                    diagnostics,
+                );
+            }
+        }
+    }
+
+    /// Reports a streamed audio artifact the runtime could not bind, the
+    /// way an unsupported clip is reported today.
+    fn report_unsupported_stream(
+        &mut self,
+        entity: EntityId,
+        artifact_path: &str,
+        reason: &str,
+        diagnostics: &mut Vec<(EntityId, String)>,
+    ) {
+        diagnostics.push((
+            entity,
+            format!(
+                "AudioSource on entity {} failed to load streamed audio artifact '{}': {reason}",
+                entity.as_u64(),
+                artifact_path
+            ),
+        ));
+        self.audio.mark_source_unsupported_clip(entity);
+    }
+
     pub fn play_clip_at_point(
         &mut self,
         clip_id: u64,

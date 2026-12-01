@@ -555,6 +555,7 @@ pub(crate) fn audio_from_cooked(audio: &[CookedAudio]) -> Vec<AudioBinding> {
         .map(|source| {
             let (clip_path, clip_diagnostic) = match &source.clip {
                 CookedAudioClip::Baked { .. } => (None, None),
+                CookedAudioClip::Streamed { .. } => (None, None),
                 CookedAudioClip::Failed { diagnostic } => (None, Some(diagnostic.clone())),
             };
             (
@@ -591,6 +592,16 @@ pub(crate) fn audio_from_cooked(audio: &[CookedAudio]) -> Vec<AudioBinding> {
             )
         })
         .collect()
+}
+
+/// The artifact a cooked audio record streams from, when it streams. The
+/// path is bundle relative, so the runtime resolves it against the
+/// directories the loaded scene came from.
+pub(crate) fn streamed_audio_artifact(source: &CookedAudio) -> Option<&str> {
+    match &source.clip {
+        CookedAudioClip::Streamed { artifact_path } => Some(artifact_path.as_str()),
+        _ => None,
+    }
 }
 
 fn audio_filter_kind_from_code(code: u8) -> AudioFilterKind {

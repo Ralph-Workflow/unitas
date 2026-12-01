@@ -18,7 +18,7 @@
       "after_step": 2,
       "kind": "log",
       "severity": "log",
-      "contains": "[scene-audio] source=MusicLoop clip=MusicLoop binding=scene native_clip_id="
+      "contains": "clip=MusicLoop binding=music load=streaming native_stream_id="
     },
     {
       "id": "music_volume_row_applies_to_the_music_source",
@@ -32,7 +32,7 @@
       "after_step": 10,
       "kind": "log",
       "severity": "log",
-      "contains": "[scene-audio] source=MusicLoop clip=MusicLoop binding=scene native_clip_id="
+      "contains": "clip=MusicLoop binding=music load=streaming native_stream_id="
     }
   ]
 }

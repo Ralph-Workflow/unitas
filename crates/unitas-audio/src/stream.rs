@@ -4,6 +4,8 @@
 //! the device callback, which only drains the output handoff ring. The read
 //! path performs no allocation and takes no locks.
 
+use std::io::{Read, Seek, SeekFrom};
+
 use unitas_asset::audio_import::{CookedAudio, COOKED_AUDIO_FORMAT_VERSION, COOKED_AUDIO_MAGIC};
 
 use crate::ring::SampleRing;
@@ -23,6 +25,18 @@ const COOKED_SAMPLE_SCALE: f32 = 32768.0;
 pub const MUSIC_RING_CAPACITY_FRAMES: usize = 8192;
 const REFILL_LOW_WATER_FRAMES: usize = MUSIC_RING_CAPACITY_FRAMES / 2;
 const REFILL_CHUNK_FRAMES: usize = REFILL_LOW_WATER_FRAMES;
+
+/// Frames a storage-backed stream keeps in its refill window. The window
+/// is the only part of the artifact that is resident, so its size — not
+/// the track length — bounds the stream's memory.
+const STORAGE_WINDOW_FRAMES: usize = REFILL_CHUNK_FRAMES;
+
+/// A byte source a cooked music artifact can be streamed from. The
+/// blanket impl covers `File`, `Cursor` and every other reader that can
+/// seek. `Send` keeps the audio world movable into the runtime's shared
+/// state.
+pub trait ReadSeek: Read + Seek + Send {}
+impl<T: Read + Seek + Send> ReadSeek for T {}
 
 pub struct MusicStream {
     source: CookedSource,
@@ -66,7 +80,36 @@ impl MusicStream {
             converter: None,
             delivered: 0,
             ring: SampleRing::new(MUSIC_RING_CAPACITY_FRAMES),
-            chunk: Vec::new(),
+            chunk: Vec::with_capacity(REFILL_CHUNK_FRAMES * OUTPUT_CHANNELS),
+        })
+    }
+
+    /// Builds a stream over a seekable artifact. Only the header and one
+    /// refill window are resident: the track itself is read from storage
+    /// on demand, so the stream's memory does not grow with its length.
+    pub fn from_storage(reader: Box<dyn ReadSeek>) -> Result<Self, AudioError> {
+        let mut reader = reader;
+        let mut header_bytes = [0u8; COOKED_HEADER_BYTES];
+        reader.read_exact(&mut header_bytes).map_err(|err| {
+            AudioError::UnsupportedFormat(format!("cannot read cooked audio header: {err}"))
+        })?;
+        let header = parse_cooked_header_fields(&header_bytes)?;
+        let expected_total = cooked_artifact_bytes(header.channels, header.total_frames)?;
+        let length = reader.seek(SeekFrom::End(0)).map_err(|err| {
+            AudioError::UnsupportedFormat(format!("storage is not seekable: {err}"))
+        })?;
+        if length != expected_total as u64 {
+            return Err(AudioError::UnsupportedFormat(
+                "cooked audio length does not match its header".to_string(),
+            ));
+        }
+        Ok(Self {
+            source: CookedSource::new_storage(reader, header),
+            sample_rate: header.sample_rate,
+            converter: None,
+            delivered: 0,
+            ring: SampleRing::new(MUSIC_RING_CAPACITY_FRAMES),
+            chunk: Vec::with_capacity(REFILL_CHUNK_FRAMES * OUTPUT_CHANNELS),
         })
     }
 
@@ -94,6 +137,15 @@ impl MusicStream {
     /// `MUSIC_RING_CAPACITY_FRAMES`.
     pub fn buffered_frames(&self) -> usize {
         self.ring.pending_frames()
+    }
+
+    /// Bytes the stream keeps resident: the music ring, the refill chunk
+    /// and the source window. A storage-backed stream retains the same
+    /// amount whatever the track length is.
+    pub fn retained_bytes(&self) -> usize {
+        let ring = MUSIC_RING_CAPACITY_FRAMES * OUTPUT_CHANNELS * std::mem::size_of::<f32>();
+        let chunk = self.chunk.capacity() * std::mem::size_of::<f32>();
+        ring + chunk + self.source.retained_bytes()
     }
 
     pub(crate) fn restart(&mut self) {
@@ -284,21 +336,79 @@ struct CookedHeader {
     total_frames: usize,
 }
 
-/// Incremental decoder over an owned cooked-audio artifact. Frames are read
+/// Incremental decoder over a cooked-audio artifact. Frames are read
 /// straight out of the i16 payload on demand; nothing is decoded ahead of
 /// what the ring accepts.
 struct CookedSource {
-    bytes: Vec<u8>,
+    backend: CookedBackend,
     channels: usize,
     sample_rate: u32,
     total_frames: usize,
     decoded: u64,
 }
 
+/// Where the cooked payload lives: resident bytes, or a seekable reader
+/// read through one fixed-size window.
+enum CookedBackend {
+    Memory(Vec<u8>),
+    Storage(StorageWindow),
+}
+
+/// A seekable artifact read through a single preallocated window. The
+/// window holds the frames the decoder is working on, so the resident
+/// bytes never grow with the track.
+struct StorageWindow {
+    reader: Box<dyn ReadSeek>,
+    scratch: Vec<u8>,
+    total_frames: usize,
+    /// Frame the scratch starts at, and how many frames it holds.
+    start: usize,
+    held: usize,
+}
+
+impl StorageWindow {
+    fn new(reader: Box<dyn ReadSeek>, header: CookedHeader) -> Self {
+        let stride = header.channels * 2;
+        Self {
+            reader,
+            scratch: vec![0u8; STORAGE_WINDOW_FRAMES * stride],
+            total_frames: header.total_frames,
+            start: 0,
+            held: 0,
+        }
+    }
+
+    /// Returns the raw payload bytes from `frame` onward, reading them
+    /// from storage when the window does not cover them yet. The slice
+    /// holds at least `frames` frames when the track has them.
+    fn load(&mut self, frame: usize, frames: usize, channels: usize) -> Option<&[u8]> {
+        let stride = channels * 2;
+        let capacity = self.scratch.len() / stride;
+        let frames = frames.min(capacity);
+        let end = frame.checked_add(frames)?;
+        if frame >= self.start && end <= self.start + self.held {
+            let offset = (frame - self.start) * stride;
+            return Some(&self.scratch[offset..offset + frames * stride]);
+        }
+        let take = self.total_frames.saturating_sub(frame).min(capacity);
+        if take == 0 {
+            return None;
+        }
+        let byte_offset = COOKED_HEADER_BYTES + frame * stride;
+        self.reader.seek(SeekFrom::Start(byte_offset as u64)).ok()?;
+        self.reader
+            .read_exact(&mut self.scratch[..take * stride])
+            .ok()?;
+        self.start = frame;
+        self.held = take;
+        Some(&self.scratch[..take * stride])
+    }
+}
+
 impl CookedSource {
     fn new(bytes: Vec<u8>, header: CookedHeader) -> Self {
         Self {
-            bytes,
+            backend: CookedBackend::Memory(bytes),
             channels: header.channels,
             sample_rate: header.sample_rate,
             total_frames: header.total_frames,
@@ -306,21 +416,59 @@ impl CookedSource {
         }
     }
 
-    fn sample_at(&self, frame: usize, channel: usize) -> f32 {
-        let offset = COOKED_HEADER_BYTES + (frame * self.channels + channel) * 2;
-        f32::from(read_i16_le(&self.bytes[offset..offset + 2])) / COOKED_SAMPLE_SCALE
+    fn new_storage(reader: Box<dyn ReadSeek>, header: CookedHeader) -> Self {
+        Self {
+            backend: CookedBackend::Storage(StorageWindow::new(reader, header)),
+            channels: header.channels,
+            sample_rate: header.sample_rate,
+            total_frames: header.total_frames,
+            decoded: 0,
+        }
+    }
+
+    fn sample_at(&mut self, frame: usize, channel: usize) -> f32 {
+        let channels = self.channels;
+        match &mut self.backend {
+            CookedBackend::Memory(bytes) => {
+                let offset = COOKED_HEADER_BYTES + (frame * channels + channel) * 2;
+                f32::from(read_i16_le(&bytes[offset..offset + 2])) / COOKED_SAMPLE_SCALE
+            }
+            CookedBackend::Storage(window) => {
+                let Some(raw) = window.load(frame, 1, channels) else {
+                    return 0.0;
+                };
+                let offset = channel * 2;
+                f32::from(read_i16_le(&raw[offset..offset + 2])) / COOKED_SAMPLE_SCALE
+            }
+        }
     }
 
     fn rewind(&mut self) {
         self.decoded = 0;
+        if let CookedBackend::Storage(window) = &mut self.backend {
+            window.start = 0;
+            window.held = 0;
+        }
     }
 
     fn has_undecoded_frames(&self, looping: bool) -> bool {
         looping || (self.decoded as usize) < self.total_frames
     }
 
+    /// Bytes the source keeps resident: the whole artifact for an
+    /// in-memory stream, one window for a storage-backed one.
+    fn retained_bytes(&self) -> usize {
+        match &self.backend {
+            CookedBackend::Memory(bytes) => bytes.capacity(),
+            CookedBackend::Storage(window) => window.scratch.capacity(),
+        }
+    }
+
     fn decode_into(&mut self, out: &mut Vec<f32>, max_frames: usize, looping: bool) {
         out.clear();
+        if self.total_frames == 0 {
+            return;
+        }
         let remaining = self.total_frames.saturating_sub(self.decoded as usize);
         let take = if looping {
             max_frames
@@ -331,22 +479,57 @@ impl CookedSource {
             return;
         }
         out.reserve(take * OUTPUT_CHANNELS);
-        let stride = self.channels * 2;
-        for _ in 0..take {
-            // Looping wraps the read index modulo the track, so the decode
-            // stream into the ring is gapless across the seam.
-            let frame = (self.decoded % self.total_frames as u64) as usize;
-            let offset = COOKED_HEADER_BYTES + frame * stride;
-            let left = read_i16_le(&self.bytes[offset..offset + 2]);
-            out.push((f32::from(left) / COOKED_SAMPLE_SCALE).clamp(-1.0, 1.0));
-            if self.channels == 2 {
-                let right = read_i16_le(&self.bytes[offset + 2..offset + 4]);
-                out.push((f32::from(right) / COOKED_SAMPLE_SCALE).clamp(-1.0, 1.0));
-            } else {
-                out.push(out[out.len() - 1]);
+        let channels = self.channels;
+        let stride = channels * 2;
+        match &mut self.backend {
+            CookedBackend::Memory(bytes) => {
+                for _ in 0..take {
+                    // Looping wraps the read index modulo the track, so the decode
+                    // stream into the ring is gapless across the seam.
+                    let frame = (self.decoded % self.total_frames as u64) as usize;
+                    let offset = COOKED_HEADER_BYTES + frame * stride;
+                    push_frame(out, channels, &bytes[offset..offset + stride]);
+                    self.decoded += 1;
+                }
             }
-            self.decoded += 1;
+            CookedBackend::Storage(window) => {
+                let mut produced = 0usize;
+                while produced < take {
+                    let frame = (self.decoded % self.total_frames as u64) as usize;
+                    let run = (self.total_frames - frame)
+                        .min(take - produced)
+                        .min(STORAGE_WINDOW_FRAMES);
+                    let Some(raw) = window.load(frame, run, channels) else {
+                        break;
+                    };
+                    let frames = (raw.len() / stride).min(run);
+                    for index in 0..frames {
+                        let offset = index * stride;
+                        push_frame(out, channels, &raw[offset..offset + stride]);
+                    }
+                    self.decoded += frames as u64;
+                    produced += frames;
+                    if frames < run {
+                        // Storage ended early: stop instead of looping on
+                        // frames that never arrived.
+                        break;
+                    }
+                }
+            }
         }
+    }
+}
+
+/// Decodes one interleaved frame into `out`. The clamp and the mono
+/// duplication match the in-memory decoder exactly.
+fn push_frame(out: &mut Vec<f32>, channels: usize, raw: &[u8]) {
+    let left = (f32::from(read_i16_le(&raw[0..2])) / COOKED_SAMPLE_SCALE).clamp(-1.0, 1.0);
+    out.push(left);
+    if channels == 2 {
+        let right = (f32::from(read_i16_le(&raw[2..4])) / COOKED_SAMPLE_SCALE).clamp(-1.0, 1.0);
+        out.push(right);
+    } else {
+        out.push(left);
     }
 }
 
@@ -355,6 +538,20 @@ fn read_i16_le(bytes: &[u8]) -> i16 {
 }
 
 fn parse_cooked_header(bytes: &[u8]) -> Result<CookedHeader, AudioError> {
+    let header = parse_cooked_header_fields(bytes)?;
+    let expected_total = cooked_artifact_bytes(header.channels, header.total_frames)?;
+    if bytes.len() != expected_total {
+        return Err(AudioError::UnsupportedFormat(
+            "cooked audio length does not match its header".to_string(),
+        ));
+    }
+    Ok(header)
+}
+
+/// Parses the fixed header of a cooked artifact. Storage-backed streams
+/// read the same header from a reader, so the length check stays with
+/// the caller that knows the artifact's size.
+fn parse_cooked_header_fields(bytes: &[u8]) -> Result<CookedHeader, AudioError> {
     let invalid = |detail: &str| AudioError::UnsupportedFormat(detail.to_string());
     if bytes.len() < COOKED_HEADER_BYTES {
         return Err(invalid("truncated cooked audio header"));
@@ -379,18 +576,20 @@ fn parse_cooked_header(bytes: &[u8]) -> Result<CookedHeader, AudioError> {
     if !sample_count.is_multiple_of(channels) {
         return Err(invalid("cooked audio sample count is not whole frames"));
     }
-    let expected_total = sample_count
-        .checked_mul(2)
-        .and_then(|payload| payload.checked_add(COOKED_HEADER_BYTES))
-        .ok_or_else(|| invalid("truncated cooked audio"))?;
-    if bytes.len() != expected_total {
-        return Err(invalid("cooked audio length does not match its header"));
-    }
     Ok(CookedHeader {
         channels,
         sample_rate,
         total_frames: sample_count / channels,
     })
+}
+
+/// Total size of a cooked artifact with the given frame layout.
+fn cooked_artifact_bytes(channels: usize, total_frames: usize) -> Result<usize, AudioError> {
+    total_frames
+        .checked_mul(channels)
+        .and_then(|samples| samples.checked_mul(2))
+        .and_then(|payload| payload.checked_add(COOKED_HEADER_BYTES))
+        .ok_or_else(|| AudioError::UnsupportedFormat("truncated cooked audio".to_string()))
 }
 
 #[cfg(test)]

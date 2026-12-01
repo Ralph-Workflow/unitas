@@ -1,4 +1,5 @@
 use super::*;
+use unitas_asset::audio_import::{CookedAudio, COOKED_AUDIO_FORMAT_VERSION};
 use unitas_core::EntityId;
 
 fn build_wav(
@@ -902,6 +903,255 @@ fn shipped_music_loop_decodes_seamless_and_loops_sample_accurately_across_mix_bu
     assert_eq!(world.source_state(entity), AudioSourceState::Playing);
     let duration = frame_count as f64 / 44100.0;
     assert!(world.source_time(entity) < duration);
+    Ok(())
+}
+
+/// Builds a cooked-audio artifact with a deterministic waveform.
+fn storage_music_artifact(frames: usize, channels: u16, sample_rate: u32) -> Vec<u8> {
+    let mut samples = Vec::with_capacity(frames * usize::from(channels));
+    for frame in 0..frames {
+        for channel in 0..usize::from(channels) {
+            let value = (frame as i64 * 37 + channel as i64 * 911) % 4096 - 2048;
+            samples.push(value as i16);
+        }
+    }
+    CookedAudio {
+        format_version: COOKED_AUDIO_FORMAT_VERSION,
+        channels,
+        sample_rate,
+        samples,
+    }
+    .encode()
+}
+
+/// Writes a cooked artifact to the process' temp directory.
+fn write_storage_artifact(name: &str, bytes: &[u8]) -> Result<std::path::PathBuf, AudioError> {
+    let dir = std::env::temp_dir().join(format!("unitas_audio_storage_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|err| AudioError::Io(err.to_string()))?;
+    let path = dir.join(name);
+    std::fs::write(&path, bytes).map_err(|err| AudioError::Io(err.to_string()))?;
+    Ok(path)
+}
+
+fn open_storage_artifact(path: &std::path::Path) -> Result<std::fs::File, AudioError> {
+    std::fs::File::open(path).map_err(|err| AudioError::Io(err.to_string()))
+}
+
+fn drain_music_frames(stream: &mut MusicStream, frames: usize) -> Vec<f32> {
+    let mut out = Vec::with_capacity(frames * OUTPUT_CHANNELS);
+    for _ in 0..frames {
+        let Some((left, right)) = stream.next_frame(false) else {
+            break;
+        };
+        out.push(left);
+        out.push(right);
+    }
+    out
+}
+
+/// A reader whose seeks always fail: the storage constructor must reject
+/// it with a format error instead of panicking.
+struct UnseekableReader {
+    bytes: Vec<u8>,
+    position: usize,
+}
+
+impl std::io::Read for UnseekableReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let available = self.bytes.len().saturating_sub(self.position);
+        let take = available.min(buf.len());
+        buf[..take].copy_from_slice(&self.bytes[self.position..self.position + take]);
+        self.position += take;
+        Ok(take)
+    }
+}
+
+impl std::io::Seek for UnseekableReader {
+    fn seek(&mut self, _position: std::io::SeekFrom) -> std::io::Result<u64> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "not seekable",
+        ))
+    }
+}
+
+#[test]
+fn storage_backed_music_matches_the_in_memory_stream_across_the_loop_seam() -> Result<(), AudioError>
+{
+    let frames = 40_000usize;
+    let bytes = storage_music_artifact(frames, 2, 44_100);
+    let path = write_storage_artifact("seam.uaud", &bytes)?;
+
+    let mut storage_world = AudioWorld::new();
+    let storage_stream =
+        storage_world.load_music_storage(Box::new(open_storage_artifact(&path)?))?;
+    let storage_entity = EntityId::new(81);
+    storage_world.ensure_source(storage_entity);
+    storage_world.set_source_music(storage_entity, Some(storage_stream));
+    storage_world.set_source_group(storage_entity, AudioMixerGroup::Music);
+    storage_world.set_looping(storage_entity, true);
+    storage_world.play(storage_entity, false);
+
+    let mut memory_world = AudioWorld::new();
+    let memory_stream = memory_world.load_music_bytes(&bytes)?;
+    let memory_entity = EntityId::new(82);
+    memory_world.ensure_source(memory_entity);
+    memory_world.set_source_music(memory_entity, Some(memory_stream));
+    memory_world.set_source_group(memory_entity, AudioMixerGroup::Music);
+    memory_world.set_looping(memory_entity, true);
+    memory_world.play(memory_entity, false);
+
+    let mut absolute = 0usize;
+    for chunk in [7usize, 512, 4096, 33_333, 20_000] {
+        let storage_mix = storage_world.mix(chunk);
+        let memory_mix = memory_world.mix(chunk);
+        assert_eq!(
+            storage_mix, memory_mix,
+            "storage and in-memory music must match at chunk {chunk}"
+        );
+        assert!(
+            storage_mix.iter().any(|sample| sample.abs() > 0.01),
+            "the storage mix must carry audio at chunk {chunk}"
+        );
+        let storage_buffered = storage_world
+            .music_stream(storage_stream)
+            .map_or(0, MusicStream::buffered_frames);
+        let memory_buffered = memory_world
+            .music_stream(memory_stream)
+            .map_or(0, MusicStream::buffered_frames);
+        assert_eq!(
+            storage_buffered, memory_buffered,
+            "the storage stream must buffer exactly like the in-memory stream"
+        );
+        absolute += chunk;
+    }
+    assert!(absolute > frames, "the mix must span the loop seam");
+    Ok(())
+}
+
+#[test]
+fn storage_backed_music_matches_the_in_memory_stream_after_a_device_rate_change(
+) -> Result<(), AudioError> {
+    let frames = 20_000usize;
+    let bytes = storage_music_artifact(frames, 2, 44_100);
+    let path = write_storage_artifact("resample.uaud", &bytes)?;
+
+    let mut storage_world = AudioWorld::new();
+    storage_world.set_device_sample_rate(48_000);
+    let storage_stream =
+        storage_world.load_music_storage(Box::new(open_storage_artifact(&path)?))?;
+    let storage_entity = EntityId::new(83);
+    storage_world.ensure_source(storage_entity);
+    storage_world.set_source_music(storage_entity, Some(storage_stream));
+    storage_world.set_source_group(storage_entity, AudioMixerGroup::Music);
+    storage_world.set_looping(storage_entity, true);
+    storage_world.play(storage_entity, false);
+
+    let mut memory_world = AudioWorld::new();
+    memory_world.set_device_sample_rate(48_000);
+    let memory_stream = memory_world.load_music_bytes(&bytes)?;
+    let memory_entity = EntityId::new(84);
+    memory_world.ensure_source(memory_entity);
+    memory_world.set_source_music(memory_entity, Some(memory_stream));
+    memory_world.set_source_group(memory_entity, AudioMixerGroup::Music);
+    memory_world.set_looping(memory_entity, true);
+    memory_world.play(memory_entity, false);
+
+    for chunk in [64usize, 1024, 9000] {
+        let storage_mix = storage_world.mix(chunk);
+        let memory_mix = memory_world.mix(chunk);
+        assert_eq!(
+            storage_mix, memory_mix,
+            "resampled storage and in-memory music must match at chunk {chunk}"
+        );
+        assert!(
+            storage_mix.iter().any(|sample| sample.abs() > 0.01),
+            "the resampled storage mix must carry audio at chunk {chunk}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn storage_music_retains_bounded_memory_independent_of_track_length() -> Result<(), AudioError> {
+    let small = storage_music_artifact(1_000, 2, 44_100);
+    let large = storage_music_artifact(200_000, 2, 44_100);
+    let small_path = write_storage_artifact("small.uaud", &small)?;
+    let large_path = write_storage_artifact("large.uaud", &large)?;
+
+    let small_stream = MusicStream::from_storage(Box::new(open_storage_artifact(&small_path)?))?;
+    let mut large_stream =
+        MusicStream::from_storage(Box::new(open_storage_artifact(&large_path)?))?;
+    let retained = large_stream.retained_bytes();
+    assert_eq!(
+        small_stream.retained_bytes(),
+        retained,
+        "residency must not depend on the track length"
+    );
+    assert!(
+        retained * 4 < large.len(),
+        "retained {} must stay far below the artifact {}",
+        retained,
+        large.len()
+    );
+
+    let drained = drain_music_frames(&mut large_stream, 150_000);
+    assert_eq!(drained.len(), 150_000 * OUTPUT_CHANNELS);
+    assert_eq!(
+        large_stream.retained_bytes(),
+        retained,
+        "draining the track must not grow the residency"
+    );
+    Ok(())
+}
+
+#[test]
+fn storage_music_restart_replays_the_first_pass() -> Result<(), AudioError> {
+    let bytes = storage_music_artifact(5_000, 2, 44_100);
+    let path = write_storage_artifact("restart.uaud", &bytes)?;
+    let mut stream = MusicStream::from_storage(Box::new(open_storage_artifact(&path)?))?;
+    let first = drain_music_frames(&mut stream, 3_000);
+    assert_eq!(first.len(), 3_000 * OUTPUT_CHANNELS);
+    stream.restart();
+    let second = drain_music_frames(&mut stream, 3_000);
+    assert_eq!(first, second, "a restart must replay the same samples");
+    Ok(())
+}
+
+#[test]
+fn storage_music_rejects_unseekable_and_truncated_artifacts() -> Result<(), AudioError> {
+    let bytes = storage_music_artifact(1_000, 2, 44_100);
+
+    let truncated = write_storage_artifact("truncated.uaud", &bytes[..bytes.len() - 64])?;
+    let truncated_result = MusicStream::from_storage(Box::new(open_storage_artifact(&truncated)?));
+    assert!(
+        matches!(truncated_result, Err(AudioError::UnsupportedFormat(_))),
+        "a truncated artifact must be rejected"
+    );
+
+    let header_only = write_storage_artifact("header_only.uaud", &bytes[..8])?;
+    let header_result = MusicStream::from_storage(Box::new(open_storage_artifact(&header_only)?));
+    assert!(
+        matches!(header_result, Err(AudioError::UnsupportedFormat(_))),
+        "a truncated header must be rejected"
+    );
+
+    let unseekable_result = MusicStream::from_storage(Box::new(UnseekableReader {
+        bytes: bytes.clone(),
+        position: 0,
+    }));
+    assert!(
+        matches!(unseekable_result, Err(AudioError::UnsupportedFormat(_))),
+        "a reader that cannot seek must be rejected"
+    );
+
+    let mut corrupt = bytes.clone();
+    corrupt[0] = b'X';
+    let corrupt_result = MusicStream::from_storage(Box::new(std::io::Cursor::new(corrupt)));
+    assert!(
+        matches!(corrupt_result, Err(AudioError::UnsupportedFormat(_))),
+        "a corrupt artifact must be rejected"
+    );
     Ok(())
 }
 

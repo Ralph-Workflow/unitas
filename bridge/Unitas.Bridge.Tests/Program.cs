@@ -113,6 +113,7 @@ namespace Unitas.Bridge.Tests
                 ("JsonUtilityTests.Run", () => JsonUtilityTests.Run()),
                 ("AudioMixerTests.Run", () => AudioMixerTests.Run()),
                 ("AudioSchedulingTests.Run", () => AudioSchedulingTests.Run()),
+                ("AudioStreamingTests.Run", () => AudioStreamingTests.Run()),
                 ("PlayClipAtPointTests.Run", () => PlayClipAtPointTests.Run()),
                 ("JsonUtilityRoundTripTests.Run", () => JsonUtilityRoundTripTests.Run()),
                 ("SerializerMatrixTests.Run", () => SerializerMatrixTests.Run()),

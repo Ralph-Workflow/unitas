@@ -684,6 +684,23 @@ namespace Unitas.Bridge
             return new AudioClip(clipName, 0f, 1, 44100, clipId);
         }
 
+        /// <summary>
+        /// Loads an audio asset as a music stream: the streaming route the
+        /// runtime mixes from its own decoder instead of a resident clip.
+        /// </summary>
+        private ulong LoadMusicStream(string path)
+        {
+            if (string.IsNullOrEmpty(path) || _isDisposed || _runtimeHandle == 0)
+            {
+                return 0UL;
+            }
+            if (!TryWriteStringToPathBuffer(path, out IntPtr buffer, out ulong length))
+            {
+                return 0UL;
+            }
+            return RuntimeInterop.unitas_runtime_audio_load_music(_runtimeHandle, (ulong)buffer.ToInt64(), length);
+        }
+
         public ulong LoadAudioClip(string path)
         {
             ThrowIfDisposed();
@@ -930,9 +947,24 @@ namespace Unitas.Bridge
                 : "SceneAudioClip";
             AudioClip? loadedClip = null;
             // "scene" binds the clip the runtime imported for the serialized
-            // reference; "path" re-loads the asset and registers a second copy.
+            // reference; "path" re-loads the asset and registers a second copy;
+            // "music" streams the asset through the music ABI.
             string binding = "none";
-            if (audioConfig.ClipId != 0UL)
+            ulong musicStreamId = 0UL;
+            if (hasParsed
+                && !string.IsNullOrEmpty(parsed.ClipPath)
+                && ReadClipLoadType(parsed.ClipPath) == 2)
+            {
+                ulong streamId = LoadMusicStream(parsed.ClipPath);
+                if (streamId != 0UL)
+                {
+                    binding = "music";
+                    musicStreamId = streamId;
+                    RuntimeInterop.unitas_runtime_audio_set_music(_runtimeHandle, nativeEntity, streamId);
+                }
+            }
+
+            if (binding == "none" && audioConfig.ClipId != 0UL)
             {
                 binding = "scene";
                 if (TryGetAudioClipInfo(audioConfig.ClipId, out uint channels, out uint sampleRate, out ulong _, out double durationSeconds))
@@ -944,7 +976,7 @@ namespace Unitas.Bridge
                     loadedClip = new AudioClip(clipName, (float)audioConfig.ClipDuration, 1, 44100, audioConfig.ClipId);
                 }
             }
-            else if (hasParsed && !string.IsNullOrEmpty(parsed.ClipPath))
+            else if (binding == "none" && hasParsed && !string.IsNullOrEmpty(parsed.ClipPath))
             {
                 binding = "path";
                 loadedClip = LoadClip(parsed.ClipPath);
@@ -967,9 +999,13 @@ namespace Unitas.Bridge
             }
 
             audioSource.ApplyNativeConfig(nativeEntity, audioConfig, loadedClip);
-            if (loadedClip != null && loadedClip.NativeClipId != 0UL)
+            if (binding == "music")
             {
-                Debug.Log($"[scene-audio] source={owner.name} entity={nativeEntity} clip={loadedClip.name} binding={binding} native_clip_id={loadedClip.NativeClipId} samples={loadedClip.samples} channels={loadedClip.channels} sample_rate={loadedClip.frequency}");
+                Debug.Log($"[scene-audio] source={owner.name} clip={clipName} binding=music load=streaming native_stream_id={musicStreamId} entity={nativeEntity}");
+            }
+            else if (loadedClip != null && loadedClip.NativeClipId != 0UL)
+            {
+                Debug.Log($"[scene-audio] source={owner.name} clip={loadedClip.name} binding={binding} native_clip_id={loadedClip.NativeClipId} samples={loadedClip.samples} channels={loadedClip.channels} sample_rate={loadedClip.frequency} entity={nativeEntity}");
             }
             ApplySceneAudioMixerGroup(audioSource, owner, parsed, hasParsed);
         }
@@ -1049,6 +1085,63 @@ namespace Unitas.Bridge
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// Reads the `loadType` the clip's `.meta` declares under its
+        /// `AudioImporter:` section: 0 decompress on load, 1 compressed in
+        /// memory, 2 streaming. Anything missing or unusual reads as 0, so a
+        /// clip without a readable meta keeps the resident-clip route.
+        /// </summary>
+        private static int ReadClipLoadType(string clipPath)
+        {
+            if (string.IsNullOrEmpty(clipPath))
+            {
+                return 0;
+            }
+
+            string[] lines;
+            try
+            {
+                lines = File.ReadAllLines(clipPath + ".meta");
+            }
+            catch (IOException)
+            {
+                return 0;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return 0;
+            }
+
+            bool insideImporter = false;
+            for (int index = 0; index < lines.Length; index++)
+            {
+                string line = lines[index];
+                string trimmed = line.Trim();
+                if (trimmed.Length == 0)
+                {
+                    continue;
+                }
+
+                if (trimmed.Length == line.Length)
+                {
+                    insideImporter = trimmed == "AudioImporter:";
+                    continue;
+                }
+
+                if (!insideImporter || !trimmed.StartsWith("loadType:", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                string value = trimmed.Substring("loadType:".Length).Trim();
+                return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int loadType)
+                    ? loadType
+                    : 0;
+            }
+
+            return 0;
         }
 
         private readonly struct SceneAudioSourceMetadata

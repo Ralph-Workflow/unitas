@@ -12,6 +12,12 @@ tolerance. Each reference is bound to exactly one scenario and one checkpoint.
 | `s8_quality_low.bmp` | `Scenarios/s8_quality_sweep.scenario.json` | `quality-low` | 0.005 |
 | `s8_quality_medium.bmp` | `Scenarios/s8_quality_sweep.scenario.json` | `quality-medium` | 0.005 |
 | `s8_quality_high.bmp` | `Scenarios/s8_quality_sweep.scenario.json` | `quality-high` | 0.005 |
+| `s8_title_checkpoint.bmp` | `Scenarios/s8_title_checkpoint.scenario.json` | `title-screen` | 0.005 |
+| `s8_arena_countdown.bmp` | `Scenarios/s8_arena_countdown.scenario.json` | `arena-at-countdown` | 0.005 |
+| `s8_arena2_countdown.bmp` | `Scenarios/s8_arena2_countdown.scenario.json` | `arena2-at-countdown` | 0.005 |
+| `s8_arena3_countdown.bmp` | `Scenarios/s8_arena3_countdown.scenario.json` | `arena3-at-countdown` | 0.005 |
+| `s8_arena_x5_checkpoint.bmp` | `Scenarios/s8_arena_x5_checkpoint.scenario.json` | `arena-at-x5` | 0.005 |
+| `s8_results_gold_checkpoint.bmp` | `Scenarios/s8_results_gold_checkpoint.scenario.json` | `results-gold-medal` | 0.005 |
 
 ## How the references were produced
 
@@ -23,6 +29,14 @@ own `Scenarios/s8_quality_sweep.scenario.json` with this project as the
 project root (`samples/roll-a-ball-urp`); they were not copied from the
 Built-in sample's references.
 
+The six checkpoint captures come the same way, each from the run of its own
+scenario in this project: `Scenarios/s8_title_checkpoint.scenario.json`,
+`s8_arena_countdown.scenario.json`, `s8_arena2_countdown.scenario.json`,
+`s8_arena3_countdown.scenario.json`, `s8_arena_x5_checkpoint.scenario.json`
+and `s8_results_gold_checkpoint.scenario.json`, each run with this project as
+the project root (`samples/roll-a-ball-urp`) on the same host. No file in
+this directory was copied from the Built-in sample's `References/`.
+
 ## Reproducibility
 
 Three consecutive runs of `Scenarios/s8_quality_sweep.scenario.json` produced
@@ -33,6 +47,25 @@ byte-identical captures (sha256 of the capture file, 196 662 bytes each):
 | `s8_quality_low.bmp` | `a88b079c19da4480100e6fed822762b3b0308adcb53b4b85f55d9d906952bdc0` | `a88b079c19da4480100e6fed822762b3b0308adcb53b4b85f55d9d906952bdc0` | `a88b079c19da4480100e6fed822762b3b0308adcb53b4b85f55d9d906952bdc0` |
 | `s8_quality_medium.bmp` | `03755626c947c69331508b7cd85a2c5fa41c4701aa8ba98620e544c6346fb82b` | `03755626c947c69331508b7cd85a2c5fa41c4701aa8ba98620e544c6346fb82b` | `03755626c947c69331508b7cd85a2c5fa41c4701aa8ba98620e544c6346fb82b` |
 | `s8_quality_high.bmp` | `55f597f53441749275c4d171dd66f74a07a2089c6530238784b4b8eabef8ee8d` | `55f597f53441749275c4d171dd66f74a07a2089c6530238784b4b8eabef8ee8d` | `55f597f53441749275c4d171dd66f74a07a2089c6530238784b4b8eabef8ee8d` |
+
+The six checkpoint captures were produced the same way: three consecutive
+runs of each scenario on the same host (macOS 26.5.1, arm64) — one bare run,
+a second bare run and one `--repeat 2` run, which repeats the scenario
+inside the process and compares the two results — produced byte-identical
+captures (196 662 bytes each):
+
+| Capture | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| `s8_title_checkpoint.bmp` | `4339d9b697203806b1843ac063925aad54050f1124c535d8839a4475b104ea46` | `4339d9b697203806b1843ac063925aad54050f1124c535d8839a4475b104ea46` | `4339d9b697203806b1843ac063925aad54050f1124c535d8839a4475b104ea46` |
+| `s8_arena_countdown.bmp` | `cb646139bc2d2d294247b4efe5fe2627600b78b060fe5c595239de16536e26c5` | `cb646139bc2d2d294247b4efe5fe2627600b78b060fe5c595239de16536e26c5` | `cb646139bc2d2d294247b4efe5fe2627600b78b060fe5c595239de16536e26c5` |
+| `s8_arena2_countdown.bmp` | `7f61d6121680ab6bf49401a5ea1b8b879509a4d5de9fd3fbd6134e4f1fa2ef28` | `7f61d6121680ab6bf49401a5ea1b8b879509a4d5de9fd3fbd6134e4f1fa2ef28` | `7f61d6121680ab6bf49401a5ea1b8b879509a4d5de9fd3fbd6134e4f1fa2ef28` |
+| `s8_arena3_countdown.bmp` | `9b915db67e4f0360a86146e1ff6db76e1b8a9ea9d9b53c664ff7e0e3e8951920` | `9b915db67e4f0360a86146e1ff6db76e1b8a9ea9d9b53c664ff7e0e3e8951920` | `9b915db67e4f0360a86146e1ff6db76e1b8a9ea9d9b53c664ff7e0e3e8951920` |
+| `s8_arena_x5_checkpoint.bmp` | `ee797b2f035ced5847abf8d3e03d3405b470a00f33beeacee8148c2d155aecc7` | `ee797b2f035ced5847abf8d3e03d3405b470a00f33beeacee8148c2d155aecc7` | `ee797b2f035ced5847abf8d3e03d3405b470a00f33beeacee8148c2d155aecc7` |
+| `s8_results_gold_checkpoint.bmp` | `e644d0be7a1c5ccbd3de0f3df837b0461d6a6491861fe807cff9d51e206bc5b5` | `e644d0be7a1c5ccbd3de0f3df837b0461d6a6491861fe807cff9d51e206bc5b5` | `e644d0be7a1c5ccbd3de0f3df837b0461d6a6491861fe807cff9d51e206bc5b5` |
+
+With the reference in place, the sixth run of each scenario (`--repeat 2`)
+compared 0 of 65 536 pixels against it and exited 0 with every checkpoint
+passed.
 
 ## What each capture shows, and how it was inspected
 
@@ -71,6 +104,61 @@ The three are therefore three different pictures of the same scene, not three
 copies of one, and the tolerance of 0.005 stays far below the difference
 between them.
 
+## What the six checkpoint captures show, and how they were inspected
+
+Each of the six captures was inspected as an image before it was approved.
+All six are 256x256 `Main Camera` renders in which every one of the 65 536
+pixels differs from the background colour `(20, 28, 41)`, so each clears
+its scenario's `expected_non_background_pixels: 1000` threshold.
+
+- **`s8_title_checkpoint.bmp`** — the **title scene**
+  (`Assets/Scenes/Title.unity`), not the arena: the `MARBLE RUSH` title panel
+  at the top, the `SETTINGS` panel with its volume, quality, ghost, camera
+  shake and motion sliders, and the version line below them. The scenario
+  loads `Title.unity` and ticks 2 + 24 + 80 frames, the pattern this
+  project's own `Scenarios/attract_ghost.json` uses, so the attract ghost
+  has run its route (`Attract ghost replay started`, `Attract ghost replay
+  looped 1 steps 29`) by the time the capture is taken.
+- **`s8_arena_countdown.bmp`** — the arena of `Assets/Scenes/RollABall.unity`
+  seen from the `Main Camera` at the countdown, with the HUD reading
+  `Score 0`, `Combo x1`, `Time 0.0` and the `MARBLE RUSH` title panel over
+  the arena.
+- **`s8_arena2_countdown.bmp`** — the same moment in
+  `Assets/Scenes/Arena2.unity`, whose warmer wall and brighter teal glow
+  make it visibly a different picture from the first arena.
+- **`s8_arena3_countdown.bmp`** — the same moment in
+  `Assets/Scenes/Arena3.unity`, a third arena view.
+- **`s8_arena_x5_checkpoint.bmp`** — the arena after the scripted drive that
+  takes the combo multiplier to five: the HUD reads `Score 15`, `Combo x5`,
+  `Time 0.0`, and the lower bar of the title panel carries the yellow
+  selection outline.
+- **`s8_results_gold_checkpoint.bmp`** — the arena after the same drive and
+  the gold pickup: the HUD reads `Score 40`, `Combo x5`, `Time 0.0`.
+
+Each capture was also compared, pixel by pixel, with the Built-in sample's
+committed capture of the same checkpoint:
+
+| Capture | pixels differing from the Built-in sample's committed reference |
+|---|---|
+| `s8_title_checkpoint.bmp` | 0 of 65 536 (0.00 %) |
+| `s8_arena_countdown.bmp` | 7 157 of 65 536 (10.92 %) |
+| `s8_arena2_countdown.bmp` | 6 907 of 65 536 (10.54 %) |
+| `s8_arena3_countdown.bmp` | 4 710 of 65 536 (7.19 %) |
+| `s8_arena_x5_checkpoint.bmp` | 3 700 of 65 536 (5.65 %) |
+| `s8_results_gold_checkpoint.bmp` | 3 700 of 65 536 (5.65 %) |
+
+The difference is the Built-in sample's committed references being stale,
+not this variant's captures being different. A fresh run of the Built-in
+sample's own `Scenarios/s8_arena_countdown.scenario.json` (and of the other
+four arena scenarios) reproduces exactly the same numbers against the
+Built-in sample's committed references — 7 157, 6 907, 4 710, 3 700 and
+3 700 pixels — and differs from the capture approved here by 0 of 65 536
+pixels. The difference sits in the `MARBLE RUSH` title panel region of the
+frame: the Built-in sample's references were approved against an earlier
+engine build and no longer reproduce. The Built-in sample re-approves its
+own references; the six files here are this project's own current-engine
+captures, produced by this project's own runs.
+
 ## What these references do not prove
 
 The three captures are **byte-identical** to the Built-in sample's three
@@ -85,6 +173,16 @@ the asset layer resolves the URP property names (`_BaseMap`, `_BaseColor`,
 `_Smoothness`) to the same albedo, colour and smoothness the Built-in
 materials declare.
 
+The six checkpoint captures carry the same caveat and were checked for it
+the same way. They are pixel-identical (0 of 65 536 pixels differ in every
+pair) to the captures the **Built-in** variant's own six scenarios produce
+today with the current engine, so they too show the same picture as the
+other pipeline's scenarios, for the same reason: the render path is one
+`wgpu` render graph for both pipelines. What they do prove is that this
+variant's own lane holds its own approved references, that the title
+checkpoint shows this variant's title scene, and that each checkpoint is
+reproducible run after run.
+
 So this set proves that the URP variant renders the arena correctly, that the
 quality level changes the picture, and that the captures are reproducible. It
 does **not** prove a pipeline difference: the specification asks for a
@@ -92,12 +190,36 @@ capture per pipeline, and until the engine renders the two pipelines
 differently (or the URP project authors a scene the Built-in variant cannot
 produce) the two reference sets show the same picture.
 
+## The three quality captures no longer reproduce
+
+The three quality captures were approved on 2026-11-28. The engine's
+rich-text metrics have changed since (`fix(canvas): measure rich text using
+bold face metrics`), and a fresh capture of `Assets/Scenes/RollABall.unity`
+now differs from each of them by 3 682 (Low), 3 682 (Medium) and 3 679 (High)
+of 65 536 pixels — 5.6 %, above the 0.005 tolerance. Every differing pixel
+lies in the text region of the frame (`x` in 5..164, `y` in 5..155), and most
+of them differ by one unit in one colour channel: the glyphs rasterise
+slightly differently. The Built-in sample's committed quality captures
+differ from the same fresh capture by exactly the same pixel counts, so this
+is engine drift that affects both samples, not a difference between them.
+These three files are the old approval and are **not** re-approved here; the
+quality sweep's lane step stays red until they are re-approved from fresh
+captures of this project's own runs.
+
 ## Approval
 
 Approved on 2026-11-28 by the development session that added the URP variant
 to the samples lane, against the presentation requirements of
 `docs/product-specification/sample-games/01-marble-rush.md` (S8, REN-002,
 REN-003). The tolerance `0.005` is the Built-in sample's tolerance and was
-not widened: the approved files are the exact captures the lane produces now,
-and the lane fails a capture that differs from them by more than 0.5 % of its
+not widened: the approved files were the exact captures the lane produced
+then (the three quality captures no longer reproduce — see above), and the
+lane fails a capture that differs from them by more than 0.5 % of its
 pixels.
+
+The six checkpoint references above were approved on 2026-11-30 by the
+development session that wired the URP variant's S8 visual checkpoints into
+the samples lane, against the same requirements (S8, REN-002, REN-003) and
+the same unchanged tolerance `0.005`: each file is the exact capture its own
+scenario produces now, verified byte-identical over three runs and compared
+at 0 of 65 536 differing pixels on the run that follows the approval.

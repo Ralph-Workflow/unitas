@@ -454,73 +454,97 @@
       ]
     },
     {
-      "id": "unwired_s8_arena2_countdown",
+      "id": "s8_arena2_countdown",
       "scenario": "Scenarios/s8_arena2_countdown.scenario.json",
-      "arguments": [],
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
       "persistence": null,
-      "references": [],
-      "enabled": false,
-      "reason": "Approved URP reference capture missing: the scenario declares ../References/s8_arena2_countdown.bmp, which is not in References/, so its render_capture checkpoint fails with 'reference image not found'. Not copied from the Built-in sample: the specification requires a reference per pipeline.",
+      "references": [
+        "References/s8_arena2_countdown.bmp"
+      ],
+      "enabled": true,
       "front_ends": [
         "scripted"
       ]
     },
     {
-      "id": "unwired_s8_arena3_countdown",
+      "id": "s8_arena3_countdown",
       "scenario": "Scenarios/s8_arena3_countdown.scenario.json",
-      "arguments": [],
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
       "persistence": null,
-      "references": [],
-      "enabled": false,
-      "reason": "Approved URP reference capture missing: the scenario declares ../References/s8_arena3_countdown.bmp, which is not in References/, so its render_capture checkpoint fails with 'reference image not found'. Not copied from the Built-in sample: the specification requires a reference per pipeline.",
+      "references": [
+        "References/s8_arena3_countdown.bmp"
+      ],
+      "enabled": true,
       "front_ends": [
         "scripted"
       ]
     },
     {
-      "id": "unwired_s8_arena_countdown",
+      "id": "s8_arena_countdown",
       "scenario": "Scenarios/s8_arena_countdown.scenario.json",
-      "arguments": [],
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
       "persistence": null,
-      "references": [],
-      "enabled": false,
-      "reason": "Approved URP reference capture missing: the scenario declares ../References/s8_arena_countdown.bmp, which is not in References/, so its render_capture checkpoint fails with 'reference image not found'. Not copied from the Built-in sample: the specification requires a reference per pipeline.",
+      "references": [
+        "References/s8_arena_countdown.bmp"
+      ],
+      "enabled": true,
       "front_ends": [
         "scripted"
       ]
     },
     {
-      "id": "unwired_s8_arena_x5_checkpoint",
+      "id": "s8_arena_x5_checkpoint",
       "scenario": "Scenarios/s8_arena_x5_checkpoint.scenario.json",
-      "arguments": [],
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
       "persistence": null,
-      "references": [],
-      "enabled": false,
-      "reason": "Approved URP reference capture missing: the scenario declares ../References/s8_arena_x5_checkpoint.bmp, which is not in References/, so its render_capture checkpoint fails with 'reference image not found'. Not copied from the Built-in sample: the specification requires a reference per pipeline.",
+      "references": [
+        "References/s8_arena_x5_checkpoint.bmp"
+      ],
+      "enabled": true,
       "front_ends": [
         "scripted"
       ]
     },
     {
-      "id": "unwired_s8_results_gold_checkpoint",
+      "id": "s8_results_gold_checkpoint",
       "scenario": "Scenarios/s8_results_gold_checkpoint.scenario.json",
-      "arguments": [],
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
       "persistence": null,
-      "references": [],
-      "enabled": false,
-      "reason": "Approved URP reference capture missing: the scenario declares ../References/s8_results_gold_checkpoint.bmp, which is not in References/, so its render_capture checkpoint fails with 'reference image not found'. Not copied from the Built-in sample: the specification requires a reference per pipeline.",
+      "references": [
+        "References/s8_results_gold_checkpoint.bmp"
+      ],
+      "enabled": true,
       "front_ends": [
         "scripted"
       ]
     },
     {
-      "id": "unwired_s8_title_checkpoint",
+      "id": "s8_title_checkpoint",
       "scenario": "Scenarios/s8_title_checkpoint.scenario.json",
-      "arguments": [],
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
       "persistence": null,
-      "references": [],
-      "enabled": false,
-      "reason": "Approved URP reference capture missing: the scenario declares ../References/s8_title_checkpoint.bmp, which is not in References/, so its render_capture checkpoint fails with 'reference image not found'. Not copied from the Built-in sample: the specification requires a reference per pipeline.",
+      "references": [
+        "References/s8_title_checkpoint.bmp"
+      ],
+      "enabled": true,
       "front_ends": [
         "scripted"
       ]

@@ -25,7 +25,7 @@ use crate::texture::artifact::{load_or_cook_texture, CookedTexture};
 use unitas_animation::{AnimationClip, AnimatorController, PropertyCurve, StateMotion};
 
 pub const COOKED_SCENE_MAGIC: [u8; 4] = *b"UCSN";
-pub const COOKED_SCENE_VERSION: u32 = 2;
+pub const COOKED_SCENE_VERSION: u32 = 3;
 const HEADER_SIZE: usize = 4 + 4 + 8 + 32;
 const MAX_PAYLOAD_BYTES: usize = 512 * 1024 * 1024;
 const MAX_RECORDS: usize = 1_000_000;
@@ -435,6 +435,9 @@ pub enum CookedAudioClip {
         channels: u16,
         sample_rate: u32,
         samples: Vec<i16>,
+    },
+    Streamed {
+        artifact_path: String,
     },
     Failed {
         diagnostic: String,
@@ -1249,7 +1252,10 @@ fn cook_scene(
     let scripts = cook_scripts(&assembled.scripts);
     let bodies = cook_bodies(&assembled.physics)?;
     let (colliders_2d, effectors_2d) = cook_physics_2d(&assembled.physics_2d);
-    let audio = cook_audio(&assembled.audio_bindings)?;
+    let audio = cook_audio(
+        &assembled.audio_bindings,
+        &streamed_audio_cooked_dir(scene_path),
+    )?;
     let cameras = cook_cameras(&assembled.render.cameras);
     let mesh_renderers = cook_mesh_renderers(&assembled.render.renderers)?;
     let lights = cook_lights(&assembled.render.lights);
@@ -1589,7 +1595,26 @@ fn cook_physics_2d(
 /// Bakes one scene audio clip through the std-only import path. Cooking is a
 /// build-host job; the wasm targets never reach this function.
 #[cfg(not(target_arch = "wasm32"))]
-fn cook_audio_clip_from_path(path: &std::path::Path) -> Result<CookedAudioClip, CookedSceneError> {
+fn cook_audio_clip_from_path(
+    path: &std::path::Path,
+    streamed_dir: &std::path::Path,
+) -> Result<CookedAudioClip, CookedSceneError> {
+    // A clip whose importer meta asks for streaming cooks into a staged
+    // `.uaud` artifact the bundle loads by name; every other load type stays
+    // baked into the payload. A missing or unreadable meta keeps the clip
+    // baked, so content that used to load still loads.
+    if let Some(settings) = streamed_audio_settings(path) {
+        if settings.load_type == crate::audio_import::AudioLoadType::Streaming {
+            let artifact_path =
+                crate::audio_import::stage_streamed_audio_artifact(path, streamed_dir).map_err(
+                    |error| CookedSceneError::Payload {
+                        section: "audio",
+                        reason: format!("clip {}: {error}", path.display()),
+                    },
+                )?;
+            return Ok(CookedAudioClip::Streamed { artifact_path });
+        }
+    }
     let bytes = std::fs::read(path).map_err(|error| CookedSceneError::Io {
         path: path.to_path_buf(),
         reason: error.to_string(),
@@ -1616,9 +1641,32 @@ fn cook_audio_clip_from_path(path: &std::path::Path) -> Result<CookedAudioClip, 
     })
 }
 
+/// The importer settings of a clip whose meta is readable. An absent or
+/// unreadable meta yields no settings, which keeps the clip baked.
+#[cfg(not(target_arch = "wasm32"))]
+fn streamed_audio_settings(
+    path: &std::path::Path,
+) -> Option<crate::audio_import::AudioImportSettings> {
+    let text = std::fs::read_to_string(crate::audio_import::audio_meta_path(path)).ok()?;
+    crate::audio_import::AudioImportSettings::from_meta_text(&text).ok()
+}
+
+/// The `Cooked/` directory that holds the streamed audio artifacts of the
+/// project that owns the scene. The bundle stages the same content addressed
+/// file into its own `Cooked/` directory, so the cooked scene names it the
+/// same way in both places.
+fn streamed_audio_cooked_dir(scene_path: &Path) -> PathBuf {
+    let root = crate::audio_import::audio_asset_root(scene_path);
+    crate::audio_import::default_audio_cache_dir(&root).join(crate::texture::COOKED_DIR_NAME)
+}
+
 fn cook_audio(
     bindings: &[(unitas_core::EntityId, crate::scene::AudioSourceComponent)],
+    streamed_dir: &Path,
 ) -> Result<Vec<CookedAudio>, CookedSceneError> {
+    // The wasm targets never stage a streamed artifact.
+    #[cfg(target_arch = "wasm32")]
+    let _ = streamed_dir;
     let mut cooked = Vec::new();
     for (entity, component) in bindings {
         let clip = if let Some(diagnostic) = &component.clip_diagnostic {
@@ -1639,7 +1687,7 @@ fn cook_audio(
                 }
             };
             #[cfg(not(target_arch = "wasm32"))]
-            let clip = match cook_audio_clip_from_path(path) {
+            let clip = match cook_audio_clip_from_path(path, streamed_dir) {
                 Ok(clip) => clip,
                 Err(error) => CookedAudioClip::Failed {
                     diagnostic: error.to_string(),

@@ -147,13 +147,18 @@ cannot show).
   checkpoints with `--repeat 2`), the speed trail on `PlayerBall` gated by
   `PlayerController` above `10 m/s` (verified by `Scenarios/speed_trail.json`
   passing 5 of 5 checkpoints with `--repeat 2`), and the `ResultsPanel` in
-  `Assets/Scenes/MarbleRush.unity`. However, `Scenarios/s8_title_checkpoint.scenario.json`
-  still loads `Assets/Scenes/MarbleRush.unity` at startup rather than
-  `Assets/Scenes/Title.unity`, so its approved reference image
-  `References/s8_title_checkpoint.bmp` records Arena 1 with the title panel
-  overlay rather than `Title.unity`'s `AttractGhost`, and the speed-trail and
-  attract-ghost behaviors are pinned by `Scenarios/speed_trail.json` and
-  `Scenarios/attract_ghost.json` rather than by S8 `render_capture`
+  `Assets/Scenes/MarbleRush.unity`. Since 2026-11-30
+  `Scenarios/s8_title_checkpoint.scenario.json` loads
+  `Assets/Scenes/Title.unity` — not `Assets/Scenes/MarbleRush.unity` — and
+  ticks it with `attract_ghost.json`'s pattern (2 + 24 + 80 frames), so its
+  approved reference image `References/s8_title_checkpoint.bmp` records the
+  title scene itself instead of Arena 1 with the title panel overlay
+  (`29805/65536` (`45.48 %`) differing pixels against the prior approval, and
+  `0/65536` across three consecutive runs, which the lane entry now proves
+  itself with `--repeat 2`). The title scene's `Main Camera` frames the title
+  and settings panel rather than the ghost's route, so the attract ghost stays
+  pinned by `Scenarios/attract_ghost.json` and the speed trail by
+  `Scenarios/speed_trail.json` rather than by S8 `render_capture`
   checkpoints.
 - The sample now **carries on-screen text in the scene and shows it in the
   captures**. `Assets/Scenes/MarbleRush.unity` carries a legacy uGUI `Canvas`
@@ -455,10 +460,19 @@ collider of its own.
   Music group across the loop seam in arbitrary mixer-buffer sizes and
   asserts per-frame equality with the clip, plus a device-capture test on
   the stream the audio device accepts. The `music_loop` scenario binds the
-  clip in both scenes and exercises the music-volume row. Owed follow-on:
-  Unity `Streaming` load-type music via the `MusicStream` path (the
-  `unitas_runtime_audio_load_music` ABI exists but no managed caller wires
-  it yet).
+  clip in both scenes and exercises the music-volume row. The clip's importer
+  now declares the `Streaming` load type (`loadType: 2` in
+  `Assets/Audio/MusicLoop.wav.meta`), so the bridge binds the source through
+  the music ABI (`unitas_runtime_audio_load_music` +
+  `unitas_runtime_audio_set_music`) instead of the resident clip path, and
+  the native runtime streams it from the staged cooked-audio artifact on
+  disk through the bounded-residency music stream (the music ring plus a
+  small refill window, independent of the track's length). The loop seam
+  stays proven by the `crates/unitas-audio` boundary tests, and the
+  specification's asset-table row ("Streaming decodes from storage during
+  playback") is satisfied by the sample's own music. The `music_loop`
+  scenario pins that streamed routing in both scenes
+  (`clip=MusicLoop binding=music load=streaming native_stream_id=`).
 - **3D spatialization is demonstrated, through the real path.** The
   `PositionalChime` `AudioSource` of `Assets/Scenes/PhysicsLab.unity` is
   fully spatial (`m_SpatialBlend: 1`, min distance 1, max distance 60) and
