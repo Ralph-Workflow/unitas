@@ -80,6 +80,9 @@ namespace Unitas.Bridge
         internal static extern int unitas_runtime_audio_set_music(ulong handle, ulong entity, ulong stream);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int unitas_runtime_audio_get_music_info(ulong handle, ulong stream, ulong outBuffer);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int unitas_runtime_audio_state(ulong handle, ulong entity);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]

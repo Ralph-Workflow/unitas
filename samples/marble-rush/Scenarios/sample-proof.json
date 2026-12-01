@@ -481,7 +481,10 @@
     {
       "id": "s8_title_checkpoint",
       "scenario": "Scenarios/s8_title_checkpoint.scenario.json",
-      "arguments": [],
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
       "persistence": null,
       "references": [
         "References/s8_title_checkpoint.bmp"

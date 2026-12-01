@@ -1891,7 +1891,7 @@ impl AudioWorld {
             group,
             apply_bus,
             gains,
-            ..
+            pitch_base,
         } = render;
         let AudioWorld {
             sources,
@@ -1906,6 +1906,11 @@ impl AudioWorld {
         let Some(stream) = music_streams.get_mut(&stream_id) else {
             return false;
         };
+        // The music voice reads the source at the pitch the clip path
+        // uses: the source frames consumed per output frame.
+        let speed = (pitch_base * mixer.effective_pitch_at(group, start_sample))
+            .clamp(0.0, MAX_EFFECTIVE_PITCH);
+        stream.set_pitch(f64::from(speed));
         let Some(source) = sources.get_mut(&entity) else {
             return false;
         };
@@ -1926,7 +1931,11 @@ impl AudioWorld {
             let Some((sample_l, sample_r)) = stream.next_frame(looping) else {
                 source.wants_play = false;
                 source.one_shot_active = false;
-                source.state = AudioSourceState::Completed;
+                source.state = if stream.failure().is_some() {
+                    AudioSourceState::Failed
+                } else {
+                    AudioSourceState::Completed
+                };
                 return true;
             };
             let (sample_l, sample_r) = apply_filter_chain(chain.as_deref_mut(), sample_l, sample_r);

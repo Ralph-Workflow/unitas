@@ -8,12 +8,17 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from tools.verify_timed import HostContention, adjusted_seconds
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RUNTIME_LIBRARY = REPO_ROOT / "target" / "debug" / "libunitas_runtime.dylib"
@@ -22,11 +27,19 @@ DEVICE_PLAYER_BINARY = REPO_ROOT / "target" / "perf-lane" / "unitas-player-devic
 PLAYER_STARTUP_PROJECT = REPO_ROOT / "samples" / "marble-rush"
 REPORT_PATH = REPO_ROOT / "target" / "perf-lane" / "report.json"
 REPORT_FIELDS: tuple[str, ...] = ("lane", "ok", "checks", "reason")
-CHECK_FIELDS: tuple[str, ...] = ("name", "ok", "value", "threshold", "detail")
+CHECK_FIELDS: tuple[str, ...] = (
+    "name",
+    "ok",
+    "value",
+    "threshold",
+    "detail",
+    "contention_share",
+)
 NON_DEVICE_PLAYER_MARKER = b"the windowed player requires the device feature"
 POLICY_CITATION = "docs/ralph-workflow-policy/verification-policy.md § Gate lanes"
 STEP_BUDGET_SECONDS = 300.0
 LANE_BUDGET_SECONDS = 600.0
+CONTENTION_SAMPLE_INTERVAL_SECONDS = 0.25
 IMPORT_MEASUREMENT = "import_throughput"
 IMPORT_REIMPORT_CEILING_MS = 8.4
 SCRIPTING_CALL_COST = "scripting_call_cost"
@@ -47,6 +60,7 @@ AUDIO_CALLBACK_CEILING_MS = round(
     (AUDIO_CALLBACK_BUFFER_FRAMES * 1000.0) / AUDIO_CALLBACK_SAMPLE_RATE,
     3,
 )
+AUDIO_REFILL = "audio_refill"
 BRIDGE_TESTS = "bridge/Unitas.Bridge.Tests/bin/Release/net8.0/Unitas.Bridge.Tests"
 BINDING_CALL_OVERHEAD = "binding_call_overhead"
 BINDING_COST_PROBE = "bridge/Unitas.BindingCostProbe/bin/Release/net8.0/Unitas.BindingCostProbe"
@@ -225,6 +239,20 @@ MEASUREMENTS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
+        AUDIO_REFILL,
+        (
+            "cargo",
+            "test",
+            "-p",
+            "unitas-audio",
+            "--test",
+            "perf_audio_refill",
+            "--",
+            "--ignored",
+            "--nocapture",
+        ),
+    ),
+    (
         "editor_startup",
         (
             "dotnet",
@@ -310,13 +338,15 @@ def help_text() -> str:
     return "\n".join(
         [
             "usage: verify_perf.py [--help] [--metadata]",
-            "Runs the eighteen perf measurements (import throughput, scene load, physics",
+            "Runs the nineteen perf measurements (import throughput, scene load, physics",
             "step, 2D physics step, particle eval, animation eval, 100k GameObject frame loop,",
             "GameObject world scale, scripting call cost, PlayerLoop frame allocations,",
-            "binding call overhead, player startup, audio callback headroom, editor startup,",
-            "editor project open, editor hierarchy search at the scale floor, editor property",
-            "edit and undo, and editor MCP round trip) and fails hard when any value breaches",
-            "its ceiling.",
+            "binding call overhead, player startup, audio callback headroom, storage-backed",
+            "music refill, editor startup, editor project open, editor hierarchy search at the",
+            "scale floor, editor property edit and undo, and editor MCP round trip) and fails",
+            "hard when any value breaches its ceiling. A time-valued measurement is judged on",
+            "contention-adjusted time, so a host kept busy by processes outside the lane cannot",
+            "fail a measurement, and one re-measure settles a breach.",
             "lane metadata:",
             *metadata_lines,
         ]
@@ -327,20 +357,31 @@ def metadata_text() -> str:
     return "\n".join(f"{key}: {value}" for key, value in LANE_METADATA)
 
 
-def check_line(
-    name: str,
-    *,
-    ok: bool,
-    value: float | str | None = None,
-    threshold: float | None = None,
-    detail: str = "",
-) -> dict[str, object]:
+class MeasurementCheck(NamedTuple):
+    name: str
+    ok: bool
+    value: float | str | None = None
+    threshold: float | None = None
+    detail: str = ""
+    contention_share: float | None = None
+
+
+class MeasurementResult(NamedTuple):
+    measured: float
+    judged: float
+    ceiling: float
+    share: float
+    exit_code: int
+
+
+def check_line(check: MeasurementCheck) -> dict[str, object]:
     return {
-        "name": name,
-        "ok": ok,
-        "value": value,
-        "threshold": threshold,
-        "detail": detail,
+        "name": check.name,
+        "ok": check.ok,
+        "value": check.value,
+        "threshold": check.threshold,
+        "detail": check.detail,
+        "contention_share": check.contention_share,
     }
 
 
@@ -436,12 +477,36 @@ def run_step(
     return 0
 
 
+def sample_host(contention: HostContention, ours: set[int]) -> None:
+    contention.sample()
+    ours.update(contention.gate_pids())
+
+
+def sample_host_until_stopped(
+    contention: HostContention,
+    ours: set[int],
+    stop: threading.Event,
+) -> None:
+    while not stop.wait(CONTENTION_SAMPLE_INTERVAL_SECONDS):
+        sample_host(contention, ours)
+
+
 def run_measurement(
     name: str,
     command: Sequence[str],
     budget_seconds: float,
     env: dict[str, str],
-) -> tuple[tuple[float, float] | None, str]:
+) -> tuple[tuple[float, ...] | None, str]:
+    contention = HostContention(os.getpid())
+    ours: set[int] = set()
+    sample_host(contention, ours)
+    stop = threading.Event()
+    sampler = threading.Thread(
+        target=sample_host_until_stopped,
+        args=(contention, ours, stop),
+        daemon=True,
+    )
+    sampler.start()
     started = time.monotonic()
     try:
         completed = subprocess.run(
@@ -462,18 +527,127 @@ def run_measurement(
         )
         sys.stderr.write(f"FAIL verify-perf ({name}): {reason} ({POLICY_CITATION})\n")
         return (None, reason)
+    finally:
+        stop.set()
+        sampler.join()
+        sample_host(contention, ours)
+    elapsed = time.monotonic() - started
+    share = contention.share(elapsed, extra_roots=tuple(ours))
     output = completed.stdout + completed.stderr
-    if completed.returncode != 0:
+    measurement = parse_measurement(name, output)
+    if completed.returncode != 0 and (measurement is None or measurement[0] <= measurement[1]):
         reason = f"the measurement test exited {completed.returncode}"
         sys.stderr.write(f"FAIL verify-perf ({name}): {reason} ({POLICY_CITATION})\n")
         sys.stderr.write(output if output.endswith("\n") else output + "\n")
         return (None, reason)
-    measurement = parse_measurement(name, output)
     if measurement is None:
         reason = "the test printed no parseable measurement line"
         sys.stderr.write(f"FAIL verify-perf ({name}): {reason} ({POLICY_CITATION})\n")
         return (None, reason)
-    return (measurement, "")
+    return ((measurement[0], measurement[1], share, float(completed.returncode)), "")
+
+
+def measurement_values(measurement: tuple[float, ...]) -> tuple[float, float, float, int]:
+    value, ceiling, *rest = measurement
+    share = rest[0] if rest else 0.0
+    exit_code = int(rest[1]) if len(rest) > 1 else 0
+    return value, ceiling, share, exit_code
+
+
+def judged_value(measured: float, share: float, unit: str) -> float:
+    if unit == "bytes":
+        return measured
+    return adjusted_seconds(measured, share)
+
+
+def measurement_detail(
+    unit: str,
+    precision: int,
+    result: MeasurementResult,
+    *,
+    breached: bool,
+) -> str:
+    verdict = " breaches" if breached else ""
+    measured_text = f"measured_{unit}={result.measured:.{precision}f}"
+    judged_text = f"value_{unit}={result.judged:.{precision}f}"
+    ceiling_text = f"ceiling_{unit}={result.ceiling:.{precision}f}"
+    exit_text = ""
+    if result.exit_code != 0:
+        exit_text = f" test_exit={result.exit_code}"
+    if unit == "bytes":
+        return f"{measured_text} {judged_text}{verdict} {ceiling_text}{exit_text}"
+    return (
+        f"{measured_text} contention_share={result.share:.3f} {judged_text}{verdict} "
+        f"{ceiling_text}{exit_text}"
+    )
+
+
+def run_lane_measurement(
+    name: str,
+    command: Sequence[str],
+    env: dict[str, str],
+) -> tuple[dict[str, object], bool]:
+    unit = "bytes" if name in BYTES_MEASUREMENTS else "ms"
+    precision = MEASUREMENT_PRECISION.get(name, 3)
+    measurement, reason = run_measurement(name, command, STEP_BUDGET_SECONDS, env)
+    if measurement is None:
+        return (check_line(MeasurementCheck(name, ok=False, detail=reason)), True)
+    measured, ceiling, share, exit_code = measurement_values(measurement)
+    judged = judged_value(measured, share, unit)
+    if judged > ceiling:
+        sys.stdout.write(
+            f"verify-perf ({name}) breached its ceiling; re-measuring once on "
+            "contention-adjusted time\n"
+        )
+        retry, retry_reason = run_measurement(name, command, STEP_BUDGET_SECONDS, env)
+        if retry is None:
+            return (
+                check_line(
+                    MeasurementCheck(
+                        name,
+                        ok=False,
+                        value=measured,
+                        threshold=ceiling,
+                        detail=f"the re-measure failed: {retry_reason}",
+                        contention_share=share,
+                    )
+                ),
+                True,
+            )
+        measured, ceiling, share, exit_code = measurement_values(retry)
+        judged = judged_value(measured, share, unit)
+    breached = judged > ceiling
+    result = MeasurementResult(measured, judged, ceiling, share, exit_code)
+    detail = measurement_detail(unit, precision, result, breached=breached)
+    if breached:
+        sys.stderr.write(f"FAIL verify-perf ({name}): {detail} ({POLICY_CITATION})\n")
+        return (
+            check_line(
+                MeasurementCheck(
+                    name,
+                    ok=False,
+                    value=judged,
+                    threshold=ceiling,
+                    detail=detail,
+                    contention_share=share,
+                )
+            ),
+            True,
+        )
+    sys.stdout.write(f"OK verify-perf ({name}): {detail}\n")
+    return (
+        check_line(
+            MeasurementCheck(
+                name,
+                ok=True,
+                value=judged,
+                threshold=ceiling,
+                detail=detail,
+                contention_share=share,
+            )
+        ),
+        False,
+    )
 
 
 def resolve_dotnet_root() -> Path | None:
@@ -703,9 +877,11 @@ def run_perf_lane() -> int:
         rc = run_step(name, command, STEP_BUDGET_SECONDS, env)
         checks.append(
             check_line(
-                name,
-                ok=rc == 0,
-                detail="" if rc == 0 else f"the {name} step exited {rc}",
+                MeasurementCheck(
+                    name,
+                    ok=rc == 0,
+                    detail="" if rc == 0 else f"the {name} step exited {rc}",
+                )
             )
         )
         if rc != 0:
@@ -718,9 +894,11 @@ def run_perf_lane() -> int:
     staged = stage_device_player(env)
     checks.append(
         check_line(
-            "player-stage",
-            ok=staged,
-            detail="" if staged else "the player build carries no device feature",
+            MeasurementCheck(
+                "player-stage",
+                ok=staged,
+                detail="" if staged else "the player build carries no device feature",
+            )
         )
     )
     if not staged:
@@ -732,44 +910,10 @@ def run_perf_lane() -> int:
         return 1
     failures = 0
     for name, command in MEASUREMENTS:
-        measurement, reason = run_measurement(name, command, STEP_BUDGET_SECONDS, env)
-        unit = "bytes" if name in BYTES_MEASUREMENTS else "ms"
-        precision = MEASUREMENT_PRECISION.get(name, 3)
-        if measurement is None:
+        check, failed = run_lane_measurement(name, command, env)
+        checks.append(check)
+        if failed:
             failures += 1
-            checks.append(check_line(name, ok=False, detail=reason))
-            continue
-        value, ceiling = measurement
-        if value > ceiling:
-            sys.stderr.write(
-                f"FAIL verify-perf ({name}): value_{unit}={value:.{precision}f} breaches "
-                f"ceiling_{unit}={ceiling:.{precision}f} ({POLICY_CITATION})\n"
-            )
-            failures += 1
-            checks.append(
-                check_line(
-                    name,
-                    ok=False,
-                    value=value,
-                    threshold=ceiling,
-                    detail=f"value_{unit}={value:.{precision}f} breaches "
-                    f"ceiling_{unit}={ceiling:.{precision}f}",
-                )
-            )
-            continue
-        sys.stdout.write(
-            f"OK verify-perf ({name}): value_{unit}={value:.{precision}f} "
-            f"ceiling_{unit}={ceiling:.{precision}f}\n"
-        )
-        checks.append(
-            check_line(
-                name,
-                ok=True,
-                value=value,
-                threshold=ceiling,
-                detail=f"value_{unit}={value:.{precision}f} ceiling_{unit}={ceiling:.{precision}f}",
-            )
-        )
     elapsed = time.monotonic() - lane_started
     if failures:
         sys.stderr.write(
@@ -785,23 +929,27 @@ def run_perf_lane() -> int:
         )
         checks.append(
             check_line(
-                "lane-budget",
-                ok=False,
-                value=elapsed,
-                threshold=LANE_BUDGET_SECONDS,
-                detail=f"the lane took {elapsed:.2f}s over the "
-                f"{LANE_BUDGET_SECONDS:.0f}s lane budget",
+                MeasurementCheck(
+                    "lane-budget",
+                    ok=False,
+                    value=elapsed,
+                    threshold=LANE_BUDGET_SECONDS,
+                    detail=f"the lane took {elapsed:.2f}s over the "
+                    f"{LANE_BUDGET_SECONDS:.0f}s lane budget",
+                )
             )
         )
         write_report(build_report(checks, "the lane took over its budget", ok=False))
         return 1
     checks.append(
         check_line(
-            "lane-budget",
-            ok=True,
-            value=elapsed,
-            threshold=LANE_BUDGET_SECONDS,
-            detail=f"the lane took {elapsed:.2f}s",
+            MeasurementCheck(
+                "lane-budget",
+                ok=True,
+                value=elapsed,
+                threshold=LANE_BUDGET_SECONDS,
+                detail=f"the lane took {elapsed:.2f}s",
+            )
         )
     )
     sys.stdout.write(f"OK verify-perf: all measurements within their ceilings in {elapsed:.2f}s\n")

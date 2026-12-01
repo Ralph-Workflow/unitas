@@ -701,6 +701,50 @@ namespace Unitas.Bridge
             return RuntimeInterop.unitas_runtime_audio_load_music(_runtimeHandle, (ulong)buffer.ToInt64(), length);
         }
 
+        /// <summary>
+        /// Reads a music stream's metadata: channel count, source sample rate
+        /// and duration in seconds. The track's audio stays in the runtime's
+        /// stream; only its header is read.
+        /// </summary>
+        private bool TryGetMusicStreamInfo(ulong streamId, out uint channels, out uint sampleRate, out double durationSeconds)
+        {
+            channels = 0;
+            sampleRate = 0;
+            durationSeconds = 0.0;
+            if (_isDisposed || _runtimeHandle == 0 || streamId == 0)
+            {
+                return false;
+            }
+            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, 16);
+            if (buffer == IntPtr.Zero || RuntimeInterop.unitas_runtime_audio_get_music_info(_runtimeHandle, streamId, (ulong)buffer.ToInt64()) != 0)
+            {
+                return false;
+            }
+            byte[] bytes = new byte[16];
+            Marshal.Copy(buffer, bytes, 0, 16);
+            durationSeconds = BitConverter.ToDouble(bytes, 0);
+            sampleRate = BitConverter.ToUInt32(bytes, 8);
+            channels = BitConverter.ToUInt32(bytes, 12);
+            return true;
+        }
+
+        /// <summary>
+        /// Builds the clip a stream-bound source exposes: the streamed track's
+        /// metadata without its audio, which the runtime keeps in the stream.
+        /// </summary>
+        private AudioClip? CreateStreamedClip(string clipName, ulong streamId)
+        {
+            if (!TryGetMusicStreamInfo(streamId, out uint channels, out uint sampleRate, out double durationSeconds))
+            {
+                return null;
+            }
+
+            return new AudioClip(clipName, (float)durationSeconds, (int)channels, (int)sampleRate, 0UL)
+            {
+                IsStreamBacked = true,
+            };
+        }
+
         public ulong LoadAudioClip(string path)
         {
             ThrowIfDisposed();
@@ -961,6 +1005,7 @@ namespace Unitas.Bridge
                     binding = "music";
                     musicStreamId = streamId;
                     RuntimeInterop.unitas_runtime_audio_set_music(_runtimeHandle, nativeEntity, streamId);
+                    loadedClip = CreateStreamedClip(clipName, streamId);
                 }
             }
 

@@ -1301,6 +1301,248 @@ fn storage_music_rejects_unseekable_and_truncated_artifacts() -> Result<(), Audi
     Ok(())
 }
 
+/// A reader that serves the artifact up to a byte budget and fails every
+/// read past it: the storage stream must stop instead of spinning.
+struct BudgetedReader {
+    bytes: Vec<u8>,
+    position: usize,
+    limit: usize,
+}
+
+impl std::io::Read for BudgetedReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.position >= self.limit {
+            return Err(std::io::Error::other("storage read failed"));
+        }
+        let available = (self.limit - self.position)
+            .min(self.bytes.len().saturating_sub(self.position))
+            .min(buf.len());
+        buf[..available].copy_from_slice(&self.bytes[self.position..self.position + available]);
+        self.position += available;
+        Ok(available)
+    }
+}
+
+impl std::io::Seek for BudgetedReader {
+    fn seek(&mut self, position: std::io::SeekFrom) -> std::io::Result<u64> {
+        let target = match position {
+            std::io::SeekFrom::Start(offset) => i64::try_from(offset).unwrap_or(i64::MAX),
+            std::io::SeekFrom::End(offset) => self.bytes.len() as i64 + offset,
+            std::io::SeekFrom::Current(offset) => self.position as i64 + offset,
+        };
+        if target < 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "negative seek",
+            ));
+        }
+        self.position = target as usize;
+        Ok(self.position as u64)
+    }
+}
+
+/// Drains a stream on a worker thread: a stream that spins on a failed
+/// read fails the test through the timeout instead of hanging the suite.
+fn drain_until_end(stream: MusicStream, limit: usize) -> (usize, Option<AudioError>) {
+    let mut stream = stream;
+    let mut frames = 0usize;
+    while frames < limit {
+        if stream.next_frame(false).is_none() {
+            break;
+        }
+        frames += 1;
+    }
+    (frames, stream.failure())
+}
+
+#[test]
+fn a_storage_read_failure_after_the_header_stops_the_stream() -> Result<(), AudioError> {
+    let bytes = storage_music_artifact(8_192, 2, 44_100);
+    let stream = MusicStream::from_storage(Box::new(BudgetedReader {
+        bytes,
+        position: 0,
+        // The header is all the reader serves: the first payload read fails.
+        limit: 20,
+    }))?;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let _worker = std::thread::spawn(move || {
+        let _ = sender.send(drain_until_end(stream, 100_000));
+    });
+    let Ok((frames, failure)) = receiver.recv_timeout(std::time::Duration::from_secs(10)) else {
+        return Err(AudioError::Io(
+            "the stream must stop instead of spinning on a failed read".into(),
+        ));
+    };
+    assert_eq!(frames, 0, "a failed read must deliver no frames");
+    assert!(
+        matches!(failure, Some(AudioError::Io(_))),
+        "the read failure must surface as an io error"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_storage_read_failure_after_one_window_stops_the_stream() -> Result<(), AudioError> {
+    let bytes = storage_music_artifact(8_192, 2, 44_100);
+    // The header plus one refill window of stereo frames is served; the
+    // read after it fails.
+    let window_bytes = crate::stream::MUSIC_RING_CAPACITY_FRAMES / 2 * 2 * 2;
+    let stream = MusicStream::from_storage(Box::new(BudgetedReader {
+        bytes: bytes.clone(),
+        position: 0,
+        limit: 20 + window_bytes,
+    }))?;
+    let retained = stream.retained_bytes();
+    let healthy = MusicStream::from_storage(Box::new(std::io::Cursor::new(bytes)))?;
+    assert_eq!(
+        retained,
+        healthy.retained_bytes(),
+        "a failed read must not change the residency"
+    );
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let _worker = std::thread::spawn(move || {
+        let _ = sender.send(drain_until_end(stream, 100_000));
+    });
+    let Ok((frames, failure)) = receiver.recv_timeout(std::time::Duration::from_secs(10)) else {
+        return Err(AudioError::Io(
+            "the stream must stop instead of spinning on a failed read".into(),
+        ));
+    };
+    assert_eq!(
+        frames,
+        crate::stream::MUSIC_RING_CAPACITY_FRAMES / 2,
+        "the window read before the failure must be delivered"
+    );
+    assert!(
+        matches!(failure, Some(AudioError::Io(_))),
+        "the read failure must surface as an io error"
+    );
+    Ok(())
+}
+
+#[test]
+fn music_pitch_scales_the_delivered_frames() -> Result<(), AudioError> {
+    let frames = 64usize;
+    let bytes = storage_music_artifact(frames, 2, 44_100);
+    let path = write_storage_artifact("pitch.uaud", &bytes)?;
+    for (pitch, expected) in [(0.5f32, frames * 2), (1.0, frames), (2.0, frames / 2)] {
+        for storage in [false, true] {
+            let mut world = AudioWorld::new();
+            world.set_device_sample_rate(44_100);
+            let stream_id = if storage {
+                world.load_music_storage(Box::new(open_storage_artifact(&path)?))?
+            } else {
+                world.load_music_bytes(&bytes)?
+            };
+            let entity = EntityId::new(91);
+            world.ensure_source(entity);
+            world.set_source_music(entity, Some(stream_id));
+            world.set_source_group(entity, AudioMixerGroup::Music);
+            world.set_pitch(entity, pitch);
+            world.play(entity, false);
+            world.mix(expected + 32);
+            let delivered = world
+                .music_stream(stream_id)
+                .map_or(0, MusicStream::delivered_frames);
+            assert_eq!(
+                delivered, expected,
+                "delivered frames at pitch {pitch} (storage: {storage})"
+            );
+            assert_eq!(
+                world.source_state(entity),
+                AudioSourceState::Completed,
+                "the music source must finish at pitch {pitch}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_mid_playback_pitch_change_keeps_the_source_position() -> Result<(), AudioError> {
+    let frames = 64usize;
+    let bytes = storage_music_artifact(frames, 2, 44_100);
+    let mut world = AudioWorld::new();
+    world.set_device_sample_rate(44_100);
+    let stream_id = world.load_music_bytes(&bytes)?;
+    let entity = EntityId::new(93);
+    world.ensure_source(entity);
+    world.set_source_music(entity, Some(stream_id));
+    world.set_source_group(entity, AudioMixerGroup::Music);
+    world.play(entity, false);
+    world.mix(16);
+    let before = world
+        .music_stream(stream_id)
+        .map_or(0.0, MusicStream::source_position_frames);
+    world.set_pitch(entity, 2.0);
+    world.mix(1);
+    let after = world
+        .music_stream(stream_id)
+        .map_or(0.0, MusicStream::source_position_frames);
+    assert!(
+        (after - before - 2.0).abs() < 1e-6,
+        "the doubled pitch must advance two source frames: {after} vs {before}"
+    );
+    Ok(())
+}
+
+#[test]
+fn music_pitch_keeps_the_loop_seam_sample_accurate() -> Result<(), AudioError> {
+    let frames = 64usize;
+    let bytes = storage_music_artifact(frames, 2, 44_100);
+    let render = |pitch: f32| -> Result<Vec<f32>, AudioError> {
+        let mut world = AudioWorld::new();
+        world.set_device_sample_rate(44_100);
+        let stream_id = world.load_music_bytes(&bytes)?;
+        let entity = EntityId::new(92);
+        world.ensure_source(entity);
+        world.set_source_music(entity, Some(stream_id));
+        world.set_source_group(entity, AudioMixerGroup::Music);
+        world.set_pitch(entity, pitch);
+        world.set_looping(entity, true);
+        world.play(entity, false);
+        Ok(world.mix(frames * 3))
+    };
+    let plain = render(1.0)?;
+    let fast = render(2.0)?;
+    let slow = render(0.5)?;
+    // The doubled pitch reads every second source frame.
+    for frame in 0..fast.len() / OUTPUT_CHANNELS / 2 {
+        let want = plain[frame * 2 * OUTPUT_CHANNELS];
+        let got = fast[frame * OUTPUT_CHANNELS];
+        assert!(
+            (got - want).abs() < 1e-6,
+            "doubled frame {frame}: {got} vs {want}"
+        );
+    }
+    // The halved pitch reads each source frame twice and interpolates
+    // between the neighbours, except at the seam: the last source frame
+    // is delivered as it is, never blended into the next pass.
+    for frame in 0..slow.len() / OUTPUT_CHANNELS / 2 {
+        let first = plain[frame * OUTPUT_CHANNELS];
+        let second = plain[(frame + 1) * OUTPUT_CHANNELS];
+        let got = slow[frame * 2 * OUTPUT_CHANNELS];
+        let mid = slow[(frame * 2 + 1) * OUTPUT_CHANNELS];
+        assert!(
+            (got - first).abs() < 1e-6,
+            "halved frame {frame}: {got} vs {first}"
+        );
+        if frame + 1 == frames {
+            assert!(
+                (mid - first).abs() < 1e-6,
+                "the seam must not interpolate: {mid} vs {first}"
+            );
+        } else {
+            let expected_mid = (first + second) / 2.0;
+            assert!(
+                (mid - expected_mid).abs() < 1e-6,
+                "halved frame {frame} mid: {mid} vs {expected_mid}"
+            );
+        }
+    }
+    Ok(())
+}
+
 #[cfg(feature = "device")]
 #[test]
 fn looping_music_reaches_the_device_capture_without_a_seam_gap() -> Result<(), AudioError> {

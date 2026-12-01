@@ -29,6 +29,13 @@ namespace UnityEngine
 
         public ulong NativeClipId { get; internal set; }
 
+        /// <summary>
+        /// Marks the clip as the metadata placeholder of a streamed track:
+        /// the runtime owns the track's audio, so the clip never binds as a
+        /// resident clip.
+        /// </summary>
+        internal bool IsStreamBacked { get; set; }
+
         public float length { get; private set; }
 
         public int channels { get; private set; }

@@ -146,11 +146,7 @@ pub extern "C" fn unitas_runtime_audio_load_music_bytes(
 /// Reads the bytes a caller wrote into the runtime's path buffer. The
 /// buffer's own address and capacity bound the read, the same way every
 /// other buffer consumer bounds its own.
-fn read_bytes_argument(
-    state: &mut RuntimeState,
-    address: u64,
-    length: usize,
-) -> Option<Vec<u8>> {
+fn read_bytes_argument(state: &mut RuntimeState, address: u64, length: usize) -> Option<Vec<u8>> {
     if address == 0 || address != state.path_buffer.as_ptr() as usize as u64 {
         state.set_error("buffer address mismatch");
         return None;
@@ -183,8 +179,11 @@ pub extern "C" fn unitas_runtime_audio_pending_stream_entity(handle: u64, index:
             state.set_error("pending audio stream not found");
             return 0;
         };
+        // Read the id before clearing the error: the borrow of the pending
+        // stream list must end before the state is written again.
+        let entity = entity.as_u64();
         state.clear_error();
-        entity.as_u64()
+        entity
     })
     .unwrap_or_default()
 }
@@ -239,6 +238,43 @@ pub extern "C" fn unitas_runtime_audio_set_music(handle: u64, entity: u64, strea
             .audio_mut()
             .set_source_music(EntityId::new(entity), stream);
         state.runtime.remove_pending_audio_stream(EntityId::new(entity));
+        state.clear_error();
+        0
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_audio_get_music_info(
+    handle: u64,
+    stream: u64,
+    out_buffer: u64,
+) -> i32 {
+    match with_runtime_state(handle, |state| {
+        if out_buffer == 0
+            || out_buffer != state.path_buffer.as_ptr() as usize as u64
+            || state.path_buffer.len() < 16
+        {
+            state.set_error("buffer address mismatch");
+            return -2;
+        }
+        let Some(music) = state.runtime.audio().music_stream(stream) else {
+            state.set_error("music stream not found");
+            return -4;
+        };
+        let channels = u32::from(music.channels());
+        let sample_rate = music.source_rate();
+        let duration = if sample_rate == 0 {
+            0.0
+        } else {
+            music.source_frames() as f64 / f64::from(sample_rate)
+        };
+        state.path_buffer[0..8].copy_from_slice(&duration.to_le_bytes());
+        state.path_buffer[8..12].copy_from_slice(&sample_rate.to_le_bytes());
+        state.path_buffer[12..16].copy_from_slice(&channels.to_le_bytes());
         state.clear_error();
         0
     }) {
@@ -1730,6 +1766,50 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn music_info_abi_reports_the_streamed_track_metadata() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let handle = unitas_runtime_new();
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../unitas-asset/tests/fixtures/sine_mono.ogg");
+        let path_text = fixture.to_string_lossy().into_owned();
+        let path_bytes = path_text.as_bytes();
+        let path_address =
+            crate::unitas_runtime_path_buffer(handle, path_bytes.len() as u64) as u64;
+        with_runtime_state(handle, |state| {
+            state.path_buffer[..path_bytes.len()].copy_from_slice(path_bytes);
+        })
+        .map_err(runtime_error)?;
+        let stream = unitas_runtime_audio_load_music(handle, path_address, path_bytes.len() as u64);
+        assert_ne!(stream, 0);
+
+        let out = crate::unitas_runtime_path_buffer(handle, 16) as u64;
+        assert_eq!(unitas_runtime_audio_get_music_info(handle, stream, out), 0);
+
+        let (channels, sample_rate, duration) = with_runtime_state(handle, |state| {
+            let mut duration_bytes = [0u8; 8];
+            duration_bytes.copy_from_slice(&state.path_buffer[0..8]);
+            let mut rate_bytes = [0u8; 4];
+            rate_bytes.copy_from_slice(&state.path_buffer[8..12]);
+            let mut channel_bytes = [0u8; 4];
+            channel_bytes.copy_from_slice(&state.path_buffer[12..16]);
+            (
+                u32::from_le_bytes(channel_bytes),
+                u32::from_le_bytes(rate_bytes),
+                f64::from_le_bytes(duration_bytes),
+            )
+        })
+        .map_err(runtime_error)?;
+        assert_eq!(channels, 1);
+        assert_eq!(sample_rate, 44100);
+        assert!(duration > 0.0);
+
+        assert_eq!(unitas_runtime_audio_get_music_info(handle, 9_999, out), -4);
+        assert_eq!(unitas_runtime_audio_get_music_info(handle, stream, 0), -2);
+        assert_eq!(unitas_runtime_destroy(handle), 0);
+        Ok(())
+    }
+
+    #[test]
     fn mixer_abi_reports_invalid_arguments_and_unknown_names()
     -> Result<(), Box<dyn std::error::Error>> {
         let handle = unitas_runtime_new();
@@ -1910,15 +1990,15 @@ mod tests {
         assert_eq!(unitas_runtime_destroy(handle), 0);
     }
     #[test]
-    fn the_pending_stream_name_abi_returns_the_artifact_name() {
+    fn the_pending_stream_name_abi_returns_the_artifact_name()
+    -> Result<(), Box<dyn std::error::Error>> {
         let handle = unitas_runtime_new();
         assert_ne!(handle, 0);
         assert_eq!(unitas_runtime_audio_pending_stream_count(handle), 0);
         with_runtime_state(handle, |state| {
-            state.runtime.register_pending_audio_stream(
-                EntityId::new(5),
-                "Cooked/music_ab12cd34.uaud",
-            );
+            state
+                .runtime
+                .register_pending_audio_stream(EntityId::new(5), "Cooked/music_ab12cd34.uaud");
         })
         .map_err(runtime_error)?;
         assert_eq!(unitas_runtime_audio_pending_stream_count(handle), 1);
@@ -1941,10 +2021,12 @@ mod tests {
         assert_eq!(name, "Cooked/music_ab12cd34.uaud");
         assert_eq!(unitas_runtime_audio_pending_stream_entity(handle, 1), 0);
         assert_eq!(unitas_runtime_destroy(handle), 0);
+        Ok(())
     }
 
     #[test]
-    fn the_bytes_abi_loads_a_cooked_audio_payload_as_a_music_stream() {
+    fn the_bytes_abi_loads_a_cooked_audio_payload_as_a_music_stream()
+    -> Result<(), Box<dyn std::error::Error>> {
         let handle = unitas_runtime_new();
         assert_ne!(handle, 0);
         let cooked = unitas_asset::audio_import::CookedAudio {
@@ -1961,10 +2043,7 @@ mod tests {
         })
         .map_err(runtime_error)?;
         let stream = unitas_runtime_audio_load_music_bytes(handle, address, bytes.len() as u64);
-        assert_ne!(
-            stream, 0,
-            "the cooked payload must load as a music stream"
-        );
+        assert_ne!(stream, 0, "the cooked payload must load as a music stream");
         let entity = unitas_runtime_audio_create(handle, 0);
         assert_eq!(unitas_runtime_audio_set_music(handle, entity, stream), 0);
         assert_eq!(unitas_runtime_audio_mix(handle, 8, 0), 8);
@@ -1974,6 +2053,7 @@ mod tests {
             "a buffer the runtime does not own must be refused"
         );
         assert_eq!(unitas_runtime_destroy(handle), 0);
+        Ok(())
     }
 
     fn runtime_error(code: i32) -> Box<dyn std::error::Error> {

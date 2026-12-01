@@ -16,6 +16,7 @@ namespace Unitas.Bridge.Tests
         public static void Run()
         {
             TestStreamedSceneClipBindsThroughTheMusicAbi();
+            TestStreamedSceneClipExposesTrackMetadata();
             TestBakedSceneClipKeepsTheResidentDiagnostic();
         }
 
@@ -126,6 +127,78 @@ namespace Unitas.Bridge.Tests
         }
 
         /// <summary>
+        /// A stream-bound source exposes the streamed track's metadata as a
+        /// non-null clip, and playing that source keeps the music binding and
+        /// its playback position: the clip is a placeholder, not a resident
+        /// clip the runtime would rebind.
+        /// </summary>
+        private static void TestStreamedSceneClipExposesTrackMetadata()
+        {
+            string tempDir = CreateTempDir("unitas_bridge_audio_stream_metadata");
+            try
+            {
+                string scenePath = WriteFixture(
+                    tempDir,
+                    "StreamLoop.wav",
+                    "c3300000000000000000000000000c33",
+                    2,
+                    "MetadataSpeaker");
+
+                LogRecorder.Clear();
+                using (BridgeHost host = new BridgeHost())
+                {
+                    host.LoadScene(scenePath);
+                    host.Tick(0.016);
+
+                    GameObject? speaker = GameObject.Find("MetadataSpeaker");
+                    Check.That("the streamed scene speaker exists", speaker != null);
+                    AudioSource? source = speaker?.GetComponent<AudioSource>();
+                    Check.That("the streamed scene speaker carries an AudioSource", source != null);
+                    Check.That("the stream-bound source exposes a clip", source?.clip != null);
+
+                    AudioClip? clip = source?.clip;
+                    Check.Equal("the stream-bound clip carries the track name", "StreamLoop", clip?.name ?? string.Empty);
+                    Check.Equal("the stream-bound clip carries the track channel count", 1, clip?.channels ?? 0);
+                    Check.Equal("the stream-bound clip carries the track sample rate", SampleRate, clip?.frequency ?? 0);
+                    Check.That(
+                        "the stream-bound clip carries the track duration",
+                        Math.Abs((clip?.length ?? 0f) - (LoopFrames / (float)SampleRate)) < 1e-6f);
+                    Check.That("the stream-bound clip is not a resident clip", clip != null && clip.NativeClipId == 0UL);
+
+                    host.MixAudio(LoopFrames);
+                    float before = source?.time ?? 0f;
+                    Check.That("the streamed source advances its playback position", before > 0f);
+
+                    source?.Play();
+                    float after = source?.time ?? 0f;
+                    Check.That("playing the stream-bound source keeps its playback position", after >= before);
+
+                    float[] mixed = host.MixAudio(LoopFrames * 2);
+                    float peak = 0f;
+                    for (int index = 0; index < mixed.Length; index++)
+                    {
+                        float magnitude = Math.Abs(mixed[index]);
+                        if (magnitude > peak)
+                        {
+                            peak = magnitude;
+                        }
+                    }
+
+                    Check.That("the stream-bound source keeps playing after it is played", peak > 0.05f);
+
+                    if (speaker != null)
+                    {
+                        UnityEngine.Object.DestroyImmediate(speaker);
+                    }
+                }
+            }
+            finally
+            {
+                DeleteTempDir(tempDir);
+            }
+        }
+
+        /// <summary>
         /// A clip whose meta declares `loadType: 0` keeps the resident-clip
         /// route and the diagnostic it logs today.
         /// </summary>
@@ -157,6 +230,11 @@ namespace Unitas.Bridge.Tests
 
                     GameObject? speaker = GameObject.Find("BakedSpeaker");
                     Check.That("the baked scene speaker exists", speaker != null);
+                    AudioSource? source = speaker?.GetComponent<AudioSource>();
+                    Check.That("the baked scene speaker carries an AudioSource", source != null);
+                    Check.That(
+                        "the baked scene source exposes its resident clip",
+                        source?.clip != null && source.clip.NativeClipId != 0UL);
                     ulong entityId = speaker?.NativeEntityId ?? 0UL;
                     bool hasConfig = host.TryGetAudioSourceConfig(entityId, out AudioSourceConfig config);
                     Check.That("the baked scene source reports a runtime config", hasConfig);

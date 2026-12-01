@@ -37,6 +37,11 @@ const REFILL_CHUNK_FRAMES: usize = REFILL_LOW_WATER_FRAMES;
 /// the track length — bounds the stream's memory.
 const STORAGE_WINDOW_FRAMES: usize = REFILL_CHUNK_FRAMES;
 
+/// Smallest pitch the stream accepts. A zero pitch would divide the
+/// output ratio by zero, so the floor keeps the rate arithmetic finite
+/// and the source holds its position instead of advancing.
+const MIN_STREAM_PITCH: f64 = 1.0 / 1024.0;
+
 /// A byte source a cooked music artifact can be streamed from. The
 /// blanket impl covers `File`, `Cursor` and every other reader that can
 /// seek. `Send` keeps the audio world movable into the runtime's shared
@@ -51,6 +56,8 @@ pub struct MusicStream {
     delivered: usize,
     ring: SampleRing,
     chunk: Vec<f32>,
+    /// Source frames consumed per output frame: the playback speed.
+    pitch: f64,
 }
 
 struct RateConverter {
@@ -87,6 +94,7 @@ impl MusicStream {
             delivered: 0,
             ring: SampleRing::new(MUSIC_RING_CAPACITY_FRAMES),
             chunk: Vec::with_capacity(REFILL_CHUNK_FRAMES * OUTPUT_CHANNELS),
+            pitch: 1.0,
         })
     }
 
@@ -116,6 +124,7 @@ impl MusicStream {
             delivered: 0,
             ring: SampleRing::new(MUSIC_RING_CAPACITY_FRAMES),
             chunk: Vec::with_capacity(REFILL_CHUNK_FRAMES * OUTPUT_CHANNELS),
+            pitch: 1.0,
         })
     }
 
@@ -154,6 +163,14 @@ impl MusicStream {
         ring + chunk + self.source.retained_bytes()
     }
 
+    /// The failure that stopped the stream, if the source could not be
+    /// read. A failed read ends the stream instead of being retried.
+    pub fn failure(&self) -> Option<AudioError> {
+        self.source
+            .failure()
+            .map(|detail| AudioError::Io(detail.to_string()))
+    }
+
     pub(crate) fn restart(&mut self) {
         self.source.rewind();
         if let Some(converter) = self.converter.as_mut() {
@@ -173,11 +190,38 @@ impl MusicStream {
         if self.source.total_frames == 0 {
             return;
         }
+        let ratio = f64::from(target_rate) / f64::from(self.source_rate()) / self.pitch;
+        self.retune(ratio);
+        self.sample_rate = target_rate;
+    }
+
+    /// Sets the playback speed: the source frames consumed per output
+    /// frame. The clip path advances its cursor by the same factor.
+    pub(crate) fn set_pitch(&mut self, pitch: f64) {
+        let pitch = pitch.max(MIN_STREAM_PITCH);
+        if pitch == self.pitch {
+            return;
+        }
+        if self.source.total_frames == 0 {
+            self.pitch = pitch;
+            return;
+        }
+        let ratio = f64::from(self.sample_rate) / f64::from(self.source_rate()) / pitch;
+        self.retune(ratio);
+        self.pitch = pitch;
+    }
+
+    /// Output frames per source frame under the current rate and pitch.
+    fn output_ratio(&self) -> f64 {
+        f64::from(self.sample_rate) / f64::from(self.source_rate()) / self.pitch
+    }
+
+    /// Re-bases the converter so playback continues from the current
+    /// source position under a new output-to-source ratio.
+    fn retune(&mut self, ratio: f64) {
         let consumed = self.source_position_frames();
-        let source_rate = self.source_rate();
-        let new_ratio = f64::from(target_rate) / f64::from(source_rate);
-        let carried = (consumed * new_ratio).floor().max(0.0) as usize;
-        let origin = consumed - carried as f64 / new_ratio;
+        let carried = (consumed * ratio).floor().max(0.0) as usize;
+        let origin = consumed - carried as f64 / ratio;
         match self.converter.as_mut() {
             Some(converter) => {
                 converter.origin = origin;
@@ -194,7 +238,6 @@ impl MusicStream {
                 });
             }
         }
-        self.sample_rate = target_rate;
         self.delivered = carried;
         self.ring.reset();
     }
@@ -211,8 +254,8 @@ impl MusicStream {
         let frames = self.source.total_frames.max(1);
         match &self.converter {
             Some(converter) => {
-                let ratio = f64::from(self.sample_rate) / f64::from(self.source_rate());
-                (converter.origin + self.delivered_frames() as f64 / ratio) % frames as f64
+                (converter.origin + self.delivered_frames() as f64 / self.output_ratio())
+                    % frames as f64
             }
             None => self.delivered as f64 % frames as f64,
         }
@@ -238,8 +281,9 @@ impl MusicStream {
     pub fn expected_output_frames(&self) -> usize {
         match &self.converter {
             Some(_) => {
-                let ratio = f64::from(self.sample_rate) / f64::from(self.source_rate());
-                ((self.source_frames() as f64 * ratio).round().max(0.0)) as usize
+                ((self.source_frames() as f64 * self.output_ratio())
+                    .round()
+                    .max(0.0)) as usize
             }
             None => self.source.total_frames,
         }
@@ -266,7 +310,7 @@ impl MusicStream {
         if frames == 0 {
             return false;
         }
-        let ratio = f64::from(self.sample_rate) / f64::from(self.source_rate());
+        let ratio = self.output_ratio();
         let channels = self.source.channels;
         let frames_f64 = frames as f64;
         let expected = f64::from(u32::try_from(self.expected_output_frames()).unwrap_or(u32::MAX));
@@ -306,6 +350,11 @@ impl MusicStream {
         if self.chunk.is_empty() {
             return false;
         }
+        if self.source.failure().is_some() {
+            // A failed read ends the stream: the window it produced is
+            // dropped instead of filling the ring with silence.
+            return false;
+        }
         let report = self.ring.push(&self.chunk);
         debug_assert_eq!(
             report.dropped_frames, 0,
@@ -315,6 +364,11 @@ impl MusicStream {
     }
 
     fn top_up(&mut self, looping: bool) {
+        if self.source.failure().is_some() {
+            // The source already failed: stop refilling so the ring drains
+            // and the stream ends instead of retrying a broken read.
+            return;
+        }
         if self.ring.pending_frames() >= REFILL_LOW_WATER_FRAMES {
             return;
         }
@@ -336,8 +390,7 @@ impl MusicStream {
                 if !self.source.has_undecoded_frames(looping) {
                     break;
                 }
-                self.source.decode_into(&mut self.chunk, take, looping);
-                if self.chunk.is_empty() {
+                if !self.source.decode_into(&mut self.chunk, take, looping) {
                     break;
                 }
                 let report = self.ring.push(&self.chunk);
@@ -382,6 +435,8 @@ struct StorageWindow {
     /// Frame the scratch starts at, and how many frames it holds.
     start: usize,
     held: usize,
+    /// The read or seek failure that stopped the window, if any.
+    failure: Option<String>,
 }
 
 impl StorageWindow {
@@ -393,6 +448,7 @@ impl StorageWindow {
             total_frames: header.total_frames,
             start: 0,
             held: 0,
+            failure: None,
         }
     }
 
@@ -413,10 +469,14 @@ impl StorageWindow {
             return None;
         }
         let byte_offset = COOKED_HEADER_BYTES + frame * stride;
-        self.reader.seek(SeekFrom::Start(byte_offset as u64)).ok()?;
-        self.reader
-            .read_exact(&mut self.scratch[..take * stride])
-            .ok()?;
+        if let Err(err) = self.reader.seek(SeekFrom::Start(byte_offset as u64)) {
+            self.failure = Some(err.to_string());
+            return None;
+        }
+        if let Err(err) = self.reader.read_exact(&mut self.scratch[..take * stride]) {
+            self.failure = Some(err.to_string());
+            return None;
+        }
         self.start = frame;
         self.held = take;
         Some(&self.scratch[..take * stride])
@@ -473,6 +533,14 @@ impl CookedSource {
         looping || (self.decoded as usize) < self.total_frames
     }
 
+    /// The read or seek failure that stopped the source, if any.
+    fn failure(&self) -> Option<&str> {
+        match &self.backend {
+            CookedBackend::Memory(_) => None,
+            CookedBackend::Storage(window) => window.failure.as_deref(),
+        }
+    }
+
     /// Bytes the source keeps resident: the whole artifact for an
     /// in-memory stream, one window for a storage-backed one.
     fn retained_bytes(&self) -> usize {
@@ -482,10 +550,13 @@ impl CookedSource {
         }
     }
 
-    fn decode_into(&mut self, out: &mut Vec<f32>, max_frames: usize, looping: bool) {
+    /// Decodes up to `max_frames` frames into `out`. Returns false when
+    /// the source could not advance: the refill must stop instead of
+    /// asking for the same window again.
+    fn decode_into(&mut self, out: &mut Vec<f32>, max_frames: usize, looping: bool) -> bool {
         out.clear();
         if self.total_frames == 0 {
-            return;
+            return true;
         }
         let remaining = self.total_frames.saturating_sub(self.decoded as usize);
         let take = if looping {
@@ -494,7 +565,7 @@ impl CookedSource {
             remaining.min(max_frames)
         };
         if take == 0 {
-            return;
+            return true;
         }
         out.reserve(take * OUTPUT_CHANNELS);
         let channels = self.channels;
@@ -518,7 +589,10 @@ impl CookedSource {
                         .min(take - produced)
                         .min(STORAGE_WINDOW_FRAMES);
                     let Some(raw) = window.load(frame, run, channels) else {
-                        break;
+                        // The read failed: the window recorded it, so the
+                        // stream reports the failure and stops instead of
+                        // asking for the same window again.
+                        return false;
                     };
                     let frames = (raw.len() / stride).min(run);
                     for index in 0..frames {
@@ -535,6 +609,7 @@ impl CookedSource {
                 }
             }
         }
+        true
     }
 }
 

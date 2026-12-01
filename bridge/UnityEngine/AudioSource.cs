@@ -186,7 +186,7 @@ namespace UnityEngine
                 if (provider != null)
                 {
                     ulong entityId = EnsureNativeEntityId();
-                    if (entityId != 0UL)
+                    if (entityId != 0UL && !IsStreamBackedClip(value))
                     {
                         provider.SetClip(entityId, value?.NativeClipId ?? 0UL, value?.length ?? 0.0);
                     }
@@ -420,7 +420,7 @@ namespace UnityEngine
                     {
                         provider.SetPosition(entityId, transform.position);
                     }
-                    if (_clip != null)
+                    if (_clip != null && !IsStreamBackedClip(_clip))
                     {
                         provider.SetClip(entityId, _clip.NativeClipId, _clip.length);
                     }
@@ -474,7 +474,10 @@ namespace UnityEngine
                     {
                         provider.SetPosition(entityId, transform.position);
                     }
-                    provider.SetClip(entityId, clip.NativeClipId, clip.length);
+                    if (!IsStreamBackedClip(clip))
+                    {
+                        provider.SetClip(entityId, clip.NativeClipId, clip.length);
+                    }
                     if (Math.Abs(volumeScale - 1.0f) > 1e-6f)
                     {
                         provider.SetVolume(entityId, scaledVolume);
@@ -508,7 +511,7 @@ namespace UnityEngine
                     {
                         provider.SetPosition(entityId, transform.position);
                     }
-                    if (_clip != null)
+                    if (_clip != null && !IsStreamBackedClip(_clip))
                     {
                         provider.SetClip(entityId, _clip.NativeClipId, _clip.length);
                     }
@@ -536,7 +539,7 @@ namespace UnityEngine
                     {
                         provider.SetPosition(entityId, transform.position);
                     }
-                    if (_clip != null)
+                    if (_clip != null && !IsStreamBackedClip(_clip))
                     {
                         provider.SetClip(entityId, _clip.NativeClipId, _clip.length);
                     }
@@ -630,6 +633,15 @@ namespace UnityEngine
             _clip = nativeClip;
         }
 
+        // A stream-backed clip is the metadata placeholder of a track the
+        // runtime streams: the native source already holds that stream, so
+        // binding the placeholder as a resident clip would clear the music
+        // binding and reset the playback position.
+        private static bool IsStreamBackedClip(AudioClip? clip)
+        {
+            return clip != null && clip.IsStreamBacked;
+        }
+
         // The native source identity is the id the runtime allocated for the
         // source itself (scene materialisation or CreateSource(0) below) —
         // never the GameObject's entity, which belongs to the scene world.
@@ -667,7 +679,7 @@ namespace UnityEngine
                 provider.SetPriority(_nativeEntityId, _priority);
                 provider.SetSpatialBlend(_nativeEntityId, _spatialBlend);
                 provider.SetMinMaxDistance(_nativeEntityId, _minDistance, _maxDistance);
-                if (_clip != null)
+                if (_clip != null && !IsStreamBackedClip(_clip))
                 {
                     provider.SetClip(_nativeEntityId, _clip.NativeClipId, _clip.length);
                 }

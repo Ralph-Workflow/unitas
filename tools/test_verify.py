@@ -1813,13 +1813,17 @@ def test_verify_perf_lane_count_matches_the_policy_fact() -> None:
     assert _MEASUREMENT_COUNT_WORDS[word] == len(verify_perf.MEASUREMENTS)
 
 
+TITLE_CAPTURE_ENTRY_ID = "s8_title_checkpoint"
+REPRODUCIBLE_CAPTURE_ARGUMENTS = ("--repeat", "2")
+
+
 def _sample_proof_manifests() -> list[sample_manifest.SampleManifest]:
     return sample_manifest.load_manifests(verify_samples.REPO_ROOT)
 
 
 def test_samples_lane_declares_the_s8_visual_scenarios_from_the_manifest() -> None:
     s8 = (
-        "s8_title_checkpoint",
+        TITLE_CAPTURE_ENTRY_ID,
         "s8_arena_countdown",
         "s8_arena2_countdown",
         "s8_arena3_countdown",
@@ -1832,7 +1836,14 @@ def test_samples_lane_declares_the_s8_visual_scenarios_from_the_manifest() -> No
         assert entry_id in entries
         entry = entries[entry_id]
         assert entry.enabled
-        assert entry.arguments == ()
+        expected_arguments = (
+            REPRODUCIBLE_CAPTURE_ARGUMENTS if entry_id == TITLE_CAPTURE_ENTRY_ID else ()
+        )
+        assert entry.arguments == expected_arguments, (
+            f"{entry_id} must run the reproducible capture twice"
+            if entry_id == TITLE_CAPTURE_ENTRY_ID
+            else f"{entry_id} must not pass lane arguments"
+        )
         assert entry.persistence is None
         assert "scripted" in entry.front_ends
         assert "headless_editor" not in entry.front_ends

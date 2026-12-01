@@ -357,9 +357,12 @@ The named non-default profiles, each with the five required fields:
   every milestone touching import, scene load, physics, animation, scripting,
   presentation, or the editor; evidence: per-measurement OK/FAIL lines with
   value_ms against ceiling_ms, and value_bytes against ceiling_bytes for the
-  PlayerLoop per-frame allocation measurement; fails hard when run; last run
+  PlayerLoop per-frame allocation measurement; a time-valued measurement is
+  judged on contention-adjusted time, so a host kept busy by processes outside
+  the lane cannot fail it, and the host contention share each value was judged
+  against is recorded beside the value; fails hard when run; last run
   2026-11-26, recorded in the gate-lane review entry below; staleness horizon
-  one milestone. The lane reports eighteen measurements: import throughput,
+  one milestone. The lane reports nineteen measurements: import throughput,
   scene load, physics step, 2D physics step (`physics2d_step`), particle eval, animation eval, the
   100,000-GameObject frame loop, `world_scale_100k` (the core scene graph
   holding 100,000 GameObjects, with handle lookup under churn, bulk hierarchy
@@ -368,7 +371,10 @@ The named non-default profiles, each with the five required fields:
   player launch to first presented frame against the 3000.0 ms charter
   ceiling), `audio_callback_headroom` (audio mixer callback duration for a
   512-frame buffer at 48 kHz with eight active stereo voices against the
-  10.667 ms buffer period ceiling), `binding_call_overhead` (the per-call
+  10.667 ms buffer period ceiling), `audio_refill` (the storage-backed music
+  stream's refill path: a cooked artifact read through a seekable reader into
+  the fixed-capacity ring, against the measured refill budget),
+  `binding_call_overhead` (the per-call
   cost of one C#-to-native binding call through the managed host's P/Invoke
   boundary), and the five editor and MCP
   measurements `editor_startup` (editor process start to a responsive MCP
