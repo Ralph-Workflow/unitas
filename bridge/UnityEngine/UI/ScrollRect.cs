@@ -27,6 +27,8 @@ namespace UnityEngine.UI
         private Component? _content;
         private Component? _viewport;
         private Vector2 _normalizedPosition = new Vector2(0f, 1f);
+        private IUiProvider? _syncedProvider;
+        private ulong _syncedObjectId;
 
         public ScrollRect()
         {
@@ -42,19 +44,31 @@ namespace UnityEngine.UI
         public bool horizontal
         {
             get => _horizontal;
-            set => _horizontal = value;
+            set
+            {
+                _horizontal = value;
+                PushNativeConfig();
+            }
         }
 
         public bool vertical
         {
             get => _vertical;
-            set => _vertical = value;
+            set
+            {
+                _vertical = value;
+                PushNativeConfig();
+            }
         }
 
         public float scrollSensitivity
         {
             get => _scrollSensitivity;
-            set => _scrollSensitivity = value;
+            set
+            {
+                _scrollSensitivity = value;
+                PushNativeConfig();
+            }
         }
 
         public MovementType movementType
@@ -66,13 +80,21 @@ namespace UnityEngine.UI
         public Component? content
         {
             get => _content;
-            set => _content = value;
+            set
+            {
+                _content = value;
+                PushNativeConfig();
+            }
         }
 
         public Component? viewport
         {
             get => _viewport;
-            set => _viewport = value;
+            set
+            {
+                _viewport = value;
+                PushNativeConfig();
+            }
         }
 
         public Vector2 normalizedPosition
@@ -113,24 +135,109 @@ namespace UnityEngine.UI
 
         public bool HandleNativeScrollPositionChanged(Vector2 position)
         {
-            SetNormalizedPosition(position, sendCallback: true);
+            SetNormalizedPosition(position, sendCallback: true, pushNative: false);
             return true;
         }
 
-        private void SetNormalizedPosition(Vector2 position, bool sendCallback)
+        internal void EnsureNativeSynced(IUiProvider provider)
+        {
+            ulong objectId = NativeObjectId;
+            if (objectId == 0UL)
+            {
+                return;
+            }
+
+            if (_syncedProvider == provider && _syncedObjectId == objectId)
+            {
+                return;
+            }
+
+            _syncedProvider = provider;
+            _syncedObjectId = objectId;
+            float sensitivity = _scrollSensitivity > 0f ? _scrollSensitivity : 1f;
+            provider.CreateScrollRect(
+                objectId,
+                ResolveRelatedId(_content),
+                ResolveRelatedId(_viewport),
+                _horizontal,
+                _vertical,
+                sensitivity);
+            provider.SetScrollRectNormalizedPosition(
+                objectId,
+                _normalizedPosition.x,
+                _normalizedPosition.y);
+        }
+
+        private void SetNormalizedPosition(Vector2 position, bool sendCallback, bool pushNative = true)
         {
             Vector2 clamped = new Vector2(
                 Mathf.Clamp01(position.x),
                 Mathf.Clamp01(position.y));
             if (_normalizedPosition == clamped)
             {
+                if (pushNative && TryEnsureNativeSync(out IUiProvider existingProvider, out ulong existingObjectId))
+                {
+                    existingProvider.SetScrollRectNormalizedPosition(
+                        existingObjectId,
+                        _normalizedPosition.x,
+                        _normalizedPosition.y);
+                }
                 return;
             }
             _normalizedPosition = clamped;
+            if (pushNative && TryEnsureNativeSync(out IUiProvider provider, out ulong objectId))
+            {
+                provider.SetScrollRectNormalizedPosition(
+                    objectId,
+                    _normalizedPosition.x,
+                    _normalizedPosition.y);
+            }
             if (sendCallback)
             {
                 onValueChanged.Invoke(_normalizedPosition);
             }
+        }
+
+        private void PushNativeConfig()
+        {
+            if (!TryEnsureNativeSync(out IUiProvider provider, out ulong objectId))
+            {
+                return;
+            }
+
+            _syncedProvider = null;
+            _syncedObjectId = 0UL;
+            EnsureNativeSynced(provider);
+            provider.SetScrollRectNormalizedPosition(
+                objectId,
+                _normalizedPosition.x,
+                _normalizedPosition.y);
+        }
+
+        private bool TryEnsureNativeSync(out IUiProvider provider, out ulong objectId)
+        {
+            IUiProvider? currentProvider = Ui.Provider;
+            objectId = NativeObjectId;
+            if (currentProvider == null || objectId == 0UL)
+            {
+                provider = null!;
+                return false;
+            }
+
+            provider = currentProvider;
+            EnsureNativeSynced(provider);
+            return true;
+        }
+
+        private static ulong ResolveRelatedId(Component? component)
+        {
+            if (component == null || component.IsDestroyed)
+            {
+                return 0UL;
+            }
+
+            GameObject? owner = component.gameObject;
+            return owner != null && !owner.IsDestroyed ? owner.NativeEntityId : 0UL;
         }
     }
 

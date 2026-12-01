@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+using UnityEngine.UI;
 
 namespace Unitas.Bridge
 {
@@ -92,6 +94,100 @@ namespace Unitas.Bridge
             ulong runtime,
             ulong objectId,
             ulong outPointer);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_canvas_group_set")]
+        public static extern int unitas_runtime_ui_canvas_group_set(
+            ulong runtime,
+            ulong objectId,
+            float alpha,
+            uint interactable,
+            uint blocksRaycasts,
+            uint ignoreParentGroups,
+            uint enabled);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_canvas_scaler_set")]
+        public static extern int unitas_runtime_ui_canvas_scaler_set(
+            ulong runtime,
+            ulong objectId,
+            uint scaleMode,
+            float scaleFactor,
+            float referenceWidth,
+            float referenceHeight,
+            uint matchMode,
+            float matchValue,
+            uint physicalUnit,
+            float fallbackDpi);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_slider_create")]
+        public static extern int unitas_runtime_ui_slider_create(
+            ulong runtime,
+            ulong objectId,
+            float minValue,
+            float maxValue,
+            float value,
+            uint wholeNumbers,
+            uint direction,
+            uint interactable,
+            ulong fillId,
+            ulong handleId);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_slider_set_value")]
+        public static extern int unitas_runtime_ui_slider_set_value(
+            ulong runtime,
+            ulong objectId,
+            float value,
+            uint notify);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_slider_get_value")]
+        public static extern float unitas_runtime_ui_slider_get_value(ulong runtime, ulong objectId);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_slider_take_value_changed")]
+        public static extern int unitas_runtime_ui_slider_take_value_changed(ulong runtime);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_toggle_create")]
+        public static extern int unitas_runtime_ui_toggle_create(
+            ulong runtime,
+            ulong objectId,
+            uint isOn,
+            uint interactable,
+            ulong graphicId,
+            ulong groupId);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_toggle_set_value")]
+        public static extern int unitas_runtime_ui_toggle_set_value(
+            ulong runtime,
+            ulong objectId,
+            uint isOn,
+            uint notify);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_toggle_get")]
+        public static extern int unitas_runtime_ui_toggle_get(ulong runtime, ulong objectId);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_toggle_take_value_changed")]
+        public static extern int unitas_runtime_ui_toggle_take_value_changed(ulong runtime);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_scroll_rect_create")]
+        public static extern int unitas_runtime_ui_scroll_rect_create(
+            ulong runtime,
+            ulong objectId,
+            ulong contentId,
+            ulong viewportId,
+            uint horizontal,
+            uint vertical,
+            float scrollSensitivity);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_scroll_rect_set_normalized")]
+        public static extern int unitas_runtime_ui_scroll_rect_set_normalized(
+            ulong runtime,
+            ulong objectId,
+            float x,
+            float y);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_scroll_rect_get_horizontal")]
+        public static extern float unitas_runtime_ui_scroll_rect_get_horizontal(ulong runtime, ulong objectId);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_scroll_rect_get_vertical")]
+        public static extern float unitas_runtime_ui_scroll_rect_get_vertical(ulong runtime, ulong objectId);
     }
 
     internal sealed partial class RuntimeUiProvider : UnityEngine.UI.IUiProvider, UnityEngine.UI.IRichTextUiProvider, UnityEngine.IRectTransformProvider
@@ -342,6 +438,244 @@ namespace Unitas.Bridge
             bottomRight = new UnityEngine.Vector2(_cornerValues[6], _cornerValues[7]);
 
             return 0;
+        }
+
+        public int SetCanvasGroup(
+            ulong objectId,
+            float alpha,
+            bool interactable,
+            bool blocksRaycasts,
+            bool ignoreParentGroups,
+            bool enabled)
+        {
+            return RuntimeInterop.unitas_runtime_ui_canvas_group_set(
+                _runtimeHandle,
+                objectId,
+                alpha,
+                interactable ? 1U : 0U,
+                blocksRaycasts ? 1U : 0U,
+                ignoreParentGroups ? 1U : 0U,
+                enabled ? 1U : 0U);
+        }
+
+        public int SetCanvasScaler(
+            ulong objectId,
+            CanvasScaler.ScaleMode scaleMode,
+            float scaleFactor,
+            UnityEngine.Vector2 referenceResolution,
+            CanvasScaler.ScreenMatchMode matchMode,
+            float matchWidthOrHeight,
+            uint physicalUnit,
+            float fallbackDpi)
+        {
+            return RuntimeInterop.unitas_runtime_ui_canvas_scaler_set(
+                _runtimeHandle,
+                objectId,
+                (uint)scaleMode,
+                scaleFactor,
+                referenceResolution.x,
+                referenceResolution.y,
+                (uint)matchMode,
+                matchWidthOrHeight,
+                physicalUnit,
+                fallbackDpi);
+        }
+
+        public int CreateSlider(
+            ulong objectId,
+            float minValue,
+            float maxValue,
+            float value,
+            bool wholeNumbers,
+            Slider.Direction direction,
+            bool interactable,
+            ulong fillId,
+            ulong handleId)
+        {
+            return RuntimeInterop.unitas_runtime_ui_slider_create(
+                _runtimeHandle,
+                objectId,
+                minValue,
+                maxValue,
+                value,
+                wholeNumbers ? 1U : 0U,
+                (uint)direction,
+                interactable ? 1U : 0U,
+                fillId,
+                handleId);
+        }
+
+        public int SetSliderValue(
+            ulong objectId,
+            float value,
+            bool notify)
+        {
+            return RuntimeInterop.unitas_runtime_ui_slider_set_value(
+                _runtimeHandle,
+                objectId,
+                value,
+                notify ? 1U : 0U);
+        }
+
+        public bool TryGetSliderValue(
+            ulong objectId,
+            out float value)
+        {
+            value = RuntimeInterop.unitas_runtime_ui_slider_get_value(_runtimeHandle, objectId);
+            return !float.IsNaN(value);
+        }
+
+        public int PollSliderValueChanged(List<UiSliderValueChangedEvent> events)
+        {
+            if (events == null)
+            {
+                return 0;
+            }
+
+            int count = RuntimeInterop.unitas_runtime_ui_slider_take_value_changed(_runtimeHandle);
+            if (count <= 0)
+            {
+                return 0;
+            }
+
+            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, 1UL);
+            if (buffer == IntPtr.Zero)
+            {
+                return 0;
+            }
+
+            int offset = 0;
+            for (int index = 0; index < count; index++)
+            {
+                ulong entityId = (ulong)Marshal.ReadInt64(buffer, offset);
+                offset += 8;
+                float value = BitConverter.Int32BitsToSingle(Marshal.ReadInt32(buffer, offset));
+                offset += 4;
+                events.Add(new UiSliderValueChangedEvent(entityId, value));
+            }
+
+            return count;
+        }
+
+        public int CreateToggle(
+            ulong objectId,
+            bool isOn,
+            bool interactable,
+            ulong graphicId,
+            ulong groupId)
+        {
+            return RuntimeInterop.unitas_runtime_ui_toggle_create(
+                _runtimeHandle,
+                objectId,
+                isOn ? 1U : 0U,
+                interactable ? 1U : 0U,
+                graphicId,
+                groupId);
+        }
+
+        public int SetToggleValue(
+            ulong objectId,
+            bool isOn,
+            bool notify)
+        {
+            return RuntimeInterop.unitas_runtime_ui_toggle_set_value(
+                _runtimeHandle,
+                objectId,
+                isOn ? 1U : 0U,
+                notify ? 1U : 0U);
+        }
+
+        public bool TryGetToggleIsOn(
+            ulong objectId,
+            out bool isOn)
+        {
+            int status = RuntimeInterop.unitas_runtime_ui_toggle_get(_runtimeHandle, objectId);
+            if (status < 0)
+            {
+                isOn = false;
+                return false;
+            }
+
+            isOn = status != 0;
+            return true;
+        }
+
+        public int PollToggleValueChanged(List<UiToggleValueChangedEvent> events)
+        {
+            if (events == null)
+            {
+                return 0;
+            }
+
+            int count = RuntimeInterop.unitas_runtime_ui_toggle_take_value_changed(_runtimeHandle);
+            if (count <= 0)
+            {
+                return 0;
+            }
+
+            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, 1UL);
+            if (buffer == IntPtr.Zero)
+            {
+                return 0;
+            }
+
+            int offset = 0;
+            for (int index = 0; index < count; index++)
+            {
+                ulong entityId = (ulong)Marshal.ReadInt64(buffer, offset);
+                offset += 8;
+                bool isOn = Marshal.ReadByte(buffer, offset) != 0;
+                offset += 1;
+                events.Add(new UiToggleValueChangedEvent(entityId, isOn));
+            }
+
+            return count;
+        }
+
+        public int CreateScrollRect(
+            ulong objectId,
+            ulong contentId,
+            ulong viewportId,
+            bool horizontal,
+            bool vertical,
+            float scrollSensitivity)
+        {
+            return RuntimeInterop.unitas_runtime_ui_scroll_rect_create(
+                _runtimeHandle,
+                objectId,
+                contentId,
+                viewportId,
+                horizontal ? 1U : 0U,
+                vertical ? 1U : 0U,
+                scrollSensitivity);
+        }
+
+        public int SetScrollRectNormalizedPosition(
+            ulong objectId,
+            float x,
+            float y)
+        {
+            return RuntimeInterop.unitas_runtime_ui_scroll_rect_set_normalized(
+                _runtimeHandle,
+                objectId,
+                x,
+                y);
+        }
+
+        public bool TryGetScrollRectNormalizedPosition(
+            ulong objectId,
+            out UnityEngine.Vector2 position)
+        {
+            float x = RuntimeInterop.unitas_runtime_ui_scroll_rect_get_horizontal(_runtimeHandle, objectId);
+            float y = RuntimeInterop.unitas_runtime_ui_scroll_rect_get_vertical(_runtimeHandle, objectId);
+            if (float.IsNaN(x) || float.IsNaN(y))
+            {
+                position = default;
+                return false;
+            }
+
+            position = new UnityEngine.Vector2(x, y);
+            return true;
         }
 
         public bool IsPointerOver()

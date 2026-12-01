@@ -819,7 +819,7 @@ def scene_failure_reason(report: dict[str, object]) -> str | None:
     if facts is None:
         return (
             "the packaged web player published no scene facts; the shell never loaded a "
-            "scene through unitas_web_load_scene"
+            "scene through unitas_runtime_load_cooked_scene_bytes"
         )
     object_count = as_int(facts.get("sceneObjectCount"), 0)
     if object_count <= 0:

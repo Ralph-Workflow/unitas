@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using UnityEngine.Events;
 
@@ -18,6 +17,8 @@ namespace UnityEngine.UI
         private bool _interactable = true;
         private ToggleGroup? _group;
         private Component? _graphic;
+        private IUiProvider? _syncedProvider;
+        private ulong _syncedObjectId;
 
         public Toggle()
         {
@@ -39,7 +40,11 @@ namespace UnityEngine.UI
         public bool interactable
         {
             get => _interactable;
-            set => _interactable = value;
+            set
+            {
+                _interactable = value;
+                PushNativeConfig();
+            }
         }
 
         public ToggleGroup? group
@@ -50,13 +55,18 @@ namespace UnityEngine.UI
                 _group?.Unregister(this);
                 _group = value;
                 _group?.Register(this);
+                PushNativeConfig();
             }
         }
 
         public Component? graphic
         {
             get => _graphic;
-            set => _graphic = value;
+            set
+            {
+                _graphic = value;
+                PushNativeConfig();
+            }
         }
 
         public ulong NativeObjectId
@@ -77,14 +87,41 @@ namespace UnityEngine.UI
 
         public bool HandleNativeValueChanged(bool value)
         {
-            SetIsOn(value, sendCallback: true);
+            SetIsOn(value, sendCallback: true, pushNative: false);
             return true;
         }
 
-        private void SetIsOn(bool value, bool sendCallback)
+        internal void EnsureNativeSynced(IUiProvider provider)
+        {
+            ulong objectId = NativeObjectId;
+            if (objectId == 0UL)
+            {
+                return;
+            }
+
+            if (_syncedProvider == provider && _syncedObjectId == objectId)
+            {
+                return;
+            }
+
+            _syncedProvider = provider;
+            _syncedObjectId = objectId;
+            provider.CreateToggle(
+                objectId,
+                _isOn,
+                _interactable && isActiveAndEnabled,
+                ResolveRelatedId(_graphic),
+                _group != null ? _group.NativeObjectId : 0UL);
+        }
+
+        private void SetIsOn(bool value, bool sendCallback, bool pushNative = true)
         {
             if (_isOn == value)
             {
+                if (pushNative && TryEnsureNativeSync(out IUiProvider existingProvider, out ulong existingObjectId))
+                {
+                    existingProvider.SetToggleValue(existingObjectId, _isOn, notify: false);
+                }
                 return;
             }
             _isOn = value;
@@ -92,10 +129,53 @@ namespace UnityEngine.UI
             {
                 _group.NotifyToggleOn(this);
             }
+            if (pushNative && TryEnsureNativeSync(out IUiProvider provider, out ulong objectId))
+            {
+                provider.SetToggleValue(objectId, _isOn, notify: false);
+            }
             if (sendCallback)
             {
                 onValueChanged.Invoke(_isOn);
             }
+        }
+
+        private void PushNativeConfig()
+        {
+            if (!TryEnsureNativeSync(out IUiProvider provider, out ulong objectId))
+            {
+                return;
+            }
+
+            _syncedProvider = null;
+            _syncedObjectId = 0UL;
+            EnsureNativeSynced(provider);
+            provider.SetToggleValue(objectId, _isOn, notify: false);
+        }
+
+        private bool TryEnsureNativeSync(out IUiProvider provider, out ulong objectId)
+        {
+            IUiProvider? currentProvider = Ui.Provider;
+            objectId = NativeObjectId;
+            if (currentProvider == null || objectId == 0UL)
+            {
+                provider = null!;
+                return false;
+            }
+
+            provider = currentProvider;
+            EnsureNativeSynced(provider);
+            return true;
+        }
+
+        private static ulong ResolveRelatedId(Component? component)
+        {
+            if (component == null || component.IsDestroyed)
+            {
+                return 0UL;
+            }
+
+            GameObject? owner = component.gameObject;
+            return owner != null && !owner.IsDestroyed ? owner.NativeEntityId : 0UL;
         }
     }
 
@@ -167,6 +247,24 @@ namespace UnityEngine.UI
         internal static void Register(Toggle toggle)
         {
             Toggles.Add(toggle);
+        }
+
+        internal static void SyncAll(IUiProvider provider)
+        {
+            for (int index = Toggles.Count - 1; index >= 0; index--)
+            {
+                Toggle toggle = Toggles[index];
+                if (toggle == null || toggle.IsDestroyed)
+                {
+                    Toggles.RemoveAt(index);
+                    continue;
+                }
+
+                if (toggle.NativeObjectId != 0UL)
+                {
+                    toggle.EnsureNativeSynced(provider);
+                }
+            }
         }
 
         internal static Toggle? Find(ulong objectId)

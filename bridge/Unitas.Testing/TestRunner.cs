@@ -5,9 +5,11 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Runtime.Loader;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using NUnit.Framework;
 using Unitas.Bridge;
 using Unitas.Bridge.Scripting;
@@ -20,6 +22,10 @@ namespace Unitas.Testing
 {
     public static class TestRunner
     {
+        private const int IsolatedStackSizeBytes = 8 * 1024 * 1024;
+
+        private static readonly ThreadLocal<bool> RunningOnIsolatedStack = new ThreadLocal<bool>(() => false);
+
         private static readonly Regex FileAssemblyPrebuildRegex = new Regex(
             @"\[\s*assembly\s*:\s*(?:UnityEngine\.TestTools\.)?PrebuildSetup(?:Attribute)?\s*\(([^]]+)\)\s*\]",
             RegexOptions.Compiled);
@@ -67,6 +73,43 @@ namespace Unitas.Testing
             RegexOptions.Compiled);
 
         public static TestRunResult RunProject(string projectRoot, TestRunOptions? options = null)
+        {
+            if (RunningOnIsolatedStack.Value)
+            {
+                return RunProjectCore(projectRoot, options);
+            }
+
+            TestRunResult? result = null;
+            Exception? error = null;
+            Thread worker = new Thread(
+                () =>
+                {
+                    RunningOnIsolatedStack.Value = true;
+                    try
+                    {
+                        result = RunProjectCore(projectRoot, options);
+                    }
+                    catch (Exception thrown)
+                    {
+                        error = thrown;
+                    }
+                },
+                IsolatedStackSizeBytes)
+            {
+                IsBackground = true,
+                Name = "Unitas.Testing.RunProject",
+            };
+            worker.Start();
+            worker.Join();
+            if (error != null)
+            {
+                ExceptionDispatchInfo.Capture(error).Throw();
+            }
+
+            return result!;
+        }
+
+        private static TestRunResult RunProjectCore(string projectRoot, TestRunOptions? options)
         {
             if (string.IsNullOrEmpty(projectRoot))
             {

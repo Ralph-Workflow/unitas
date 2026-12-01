@@ -322,16 +322,19 @@ The named non-default profiles, each with the five required fields:
   compilation, the play pipeline, the player, or `samples/`; evidence:
   per-scenario report JSONs, the packaged-player step's `build-report.json`
   assertions and control-stdio replay, and lane exit status; fails hard when
-  run; last run 2026-11-26, recorded in this tree by the re-approved
-  directional-shadow S8 reference baselines under
-  `samples/marble-rush/References/` and the lane exit status of that run;
-  staleness horizon one milestone.
+  run; last run 2026-12-01, recorded in the gate-lane review entry below: the
+  lane ran green through the hosted control path, including
+  `marble-rush:bumper_restitution` after Single-load rematerialization kept
+  the kinematic `RotatingPlatform` at its authored root pose; staleness
+  horizon one milestone.
 - `make verify-benchmark` — owner: editor and engine proof; trigger: changes
   to the editor's MCP tool surface, the agent-authoring benchmark, or the
   change-review policy; evidence: the lane report at
   `target/benchmark-lane/report.json`, its per-criterion OK/FAIL lines, and the
-  lane exit status; fails hard when run; last run 2026-11-26, recorded in the
-  gate-lane review entry below; staleness horizon one milestone.
+  lane exit status; fails hard when run; last run 2026-12-01, recorded in the
+  gate-lane review entry below: the lane ran green after the editor kept serving
+  through `tests.run` and `scenario.run` on the MCP ThreadPool (isolated-stack
+  wrappers around those entry points); staleness horizon one milestone.
 - `make verify-device` — owner: presentation; trigger: every
   milestone touching presentation; evidence: lane exit status and captured
   GPU/audio/input artifacts; fails hard when run; last run 2026-11-26, recorded
@@ -405,24 +408,13 @@ The named non-default profiles, each with the five required fields:
   whether the flip came from the trusted path or only from the untrusted
   fallback event), and a clock oracle (two `nativeProfilerMs` samples where
   the second is larger than the first and positive); fails hard when run;
-  last run 2026-12-01 on the current tree: the boot oracles are green — the
-  lane report at `target/web-lane/report.json` records `booted` true, 60
-  frames against the 60-frame floor, zero console errors and zero uncaught
-  exceptions, the trusted-CDP input and pointer oracles observed, the clock
-  oracle's second profiler sample larger than the first, and the
-  `unitas-scene-facts` console line carrying `managedBoot` 1 — while the
-  lane still exits non-zero because three oracles remain red: the pixel
-  oracle (the canvas is blank), `presentStatus` `-2`, and the browser audio
-  oracle (the page installs the measurement hook and finds the
-  `AudioContext` constructor, but the engine creates no context);
-  the render blocker is unchanged and already measured: the emscripten
-  backend stays on the wgpu noop path, the earlier packaged GLES/WebGL2
-  attempt that linked with `-sMAX_WEBGL_VERSION=2 -lEGL -lGL` and Rust EGL
-  platform stubs for `eglGetPlatformDisplay` / `eglCreatePlatformWindowSurface`
-  aborted at boot with `RuntimeError: function signature mismatch`, and those
-  emscripten GLES changes were reverted; a working WebGL2/EGL bind that does
-  not trap, and a browser audio output path that creates a context and
-  produces measurable energy, are the next-phase render and platform work;
+  last run 2026-12-01: the lane is green — the lane report at
+  `target/web-lane/report.json` records `ok` true with an empty `reason`, so
+  every folded oracle passed: canvas painted against the 0.5 % floor,
+  `presentStatus` 0, a running browser `AudioContext`, trusted-CDP input and
+  pointer oracles observed, the clock oracle's second profiler sample larger
+  than the first, and `managedBoot` 1; the wgpu noop render blocker and the
+  missing browser audio path this row carried before are retired by that run;
   staleness horizon one milestone.
 - Lane, ownership, and policy records name subsystems or areas, never
   worktrees, branches, or agents.
@@ -431,10 +423,10 @@ The named non-default profiles, each with the five required fields:
 
 | Profile | Last run | Durable source |
 |---|---|---|
-| `make verify-samples` | 2026-12-01 | this gate-lane review entry; the lane's scenario steps now run through the player's hosted control path (the standalone `dotnet run` scenario runner is gone), and a lane run on this date passed every scenario except `marble-rush:bumper_restitution`, whose two kinematic-carry checkpoints stay red: the focused re-run on this tree shows the kinematic `RotatingPlatform` carrying no marble because the hosted path places the platform 60 m away from its authored position (the sample probe measured the platform's world position at -70 while its local position is the authored -10), so the `PlatformMarble` has no support and free-falls for the whole measured window (its y reaches -29.697, which is exactly 2.5 s of free fall from its spawn height), while the standalone runtime path over the same authored scene passes the same carry assertion; the defect is therefore in the hosted cooked-scene to runtime graph to physics-body chain, not in the solver or in the sample content |
-| `make verify-benchmark` | 2026-11-26 | this gate-lane review entry and the benchmark inputs under `samples/marble-rush/Benchmarks/agent-authoring/bonus-pickup/` |
+| `make verify-samples` | 2026-12-01 | this gate-lane review entry; the lane's scenario steps run through the player's hosted control path, and a lane run on this date passed every scenario including `marble-rush:bumper_restitution` after Single-load scene rematerialization cleared stale parent links so the kinematic `RotatingPlatform` stays at its authored root pose |
+| `make verify-benchmark` | 2026-12-01 | this gate-lane review entry and the benchmark inputs under `samples/marble-rush/Benchmarks/agent-authoring/bonus-pickup/`; the lane ran green on this date after repairing ThreadPool stack overflow on native runtime create during `scenario.run` (and the earlier `tests.run` meta-scan path), so every advertised criterion passed and the workspace was restored |
 | `make verify-device` | 2026-11-30 | this gate-lane review entry; the lane ran green on this host with the device audio path delivering the sample's own chime: the captured device stream carries 875 Hz tone energy of 0.06247 around the logged pickup frame against the 0.00400 tone floor, and the device output synthesized 0 silent frames (the producer starvation counter is zero) because the device now starts with the producer's buffered audio and stops with the window session; `tools/approved_gpu_reference.bmp` was re-approved on 2026-11-26 against the real shadowed device frame: the staged player's bundle now carries the project's `ProjectSettings/` directory next to `Assets/`, so the runtime resolves the `Standalone` quality level and the device frame carries the directional shadow instead of the shadows-off fallback; the approved file is the exact capture the lane produces today (two consecutive captures differ in 0 of 76 800 pixels; the fresh capture matches the approved file with max_diff=0), and against the prior pre-shadow baseline the shadowed capture differs in 3 834 of 76 800 pixels (4.99 %); the lane also asserts that the presented window frame carries the scene's uGUI canvas and the project shadows |
-| `make verify-web` | 2026-12-01 | this gate-lane review entry; the boot oracles stay green after aligning the wasm32 canvas-id length/capacity DllImports to `UIntPtr`/`usize` (ulong was an 8-byte width on wasm32 and produced the executed `call_indirect` signature mismatch), and the lane's remaining failures have named causes: the canvas never paints because the emscripten backend stays on the wgpu noop path, so `presentStatus` remains `-2` (`WEB_PRESENT_NOT_READY`) pending a working WebGL2/EGL bind that does not trap (the prior GLES attempt is unchanged as a measured blocker for the render stretch), and the browser audio oracle has no engine output to measure because the managed frame-audio bridge `UnitasWebFrameAudio` (`bridge/Unitas.Bridge/RuntimeInterop.cs`) has no call site and the page never calls the host's `[JSExport] AttachAudio` (`bridge/Unitas.PlayerHost.Web/Host.cs`), so the lane reports no AudioContext and no tone-identity samples; the audio oracle now names the missing AudioContext before the tone-energy verdict, and the staged web app under `target/web-lane/app/` predates the audio bridge, so the audio verdict must be re-measured on a fresh build |
+| `make verify-web` | 2026-12-01 | this gate-lane review entry; the lane ran green on this date: the lane report at `target/web-lane/report.json` records `ok` true with an empty `reason`, so every folded oracle passed — canvas painted against the 0.5 % floor, `presentStatus` 0, a running browser `AudioContext`, trusted-CDP input and pointer oracles observed, the clock oracle's second profiler sample larger than the first, and `managedBoot` 1; the boot oracles stay green after aligning the wasm32 canvas-id length/capacity DllImports to `UIntPtr`/`usize`, and the wgpu noop render blocker and the missing browser audio path this row carried before are retired by that run |
 | `make verify-perf` | 2026-11-30 | this gate-lane review entry; the lane ran green with every measurement inside its ceiling, so the runtime-build failure the lane report held before this date is retired: the runtime, player and bridge build steps all pass, and the lane's measurements, including the marble-rush scene-load budget, are within their ceilings |
 | `make verify-unsafe` | 2026-11-26 | this gate-lane review entry; the zone-test stage passed and the miri stage reported that the miri toolchain is not installed |
 RALPH-FACT: verification_time_budget: 26.24 seconds wall for `make verify` on an Apple Silicon host on 2026-11-25, of which 22.37 seconds is controllable time above the recorded 3.87-second full-gate cost floor; the full .NET formatter took 21.49s of that run. This is the measurement each re-measurement is compared against, not a limit the gate fails on

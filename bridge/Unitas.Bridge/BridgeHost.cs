@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using Unitas.Bridge.Scripting;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -951,7 +953,49 @@ namespace Unitas.Bridge
             throw new InvalidOperationException(prefix + " (error code " + codeStr + "): " + error);
         }
 
+        private const int RuntimeCreateStackSizeBytes = 8 * 1024 * 1024;
+
+        private static readonly ThreadLocal<bool> CreatingRuntimeOnIsolatedStack =
+            new ThreadLocal<bool>(() => false);
+
         private static ulong CreateRuntimeHandle()
+        {
+            if (CreatingRuntimeOnIsolatedStack.Value)
+            {
+                return CreateRuntimeHandleCore();
+            }
+
+            ulong handle = 0;
+            Exception? error = null;
+            Thread worker = new Thread(
+                () =>
+                {
+                    CreatingRuntimeOnIsolatedStack.Value = true;
+                    try
+                    {
+                        handle = CreateRuntimeHandleCore();
+                    }
+                    catch (Exception thrown)
+                    {
+                        error = thrown;
+                    }
+                },
+                RuntimeCreateStackSizeBytes)
+            {
+                IsBackground = true,
+                Name = "Unitas.Bridge.CreateRuntimeHandle",
+            };
+            worker.Start();
+            worker.Join();
+            if (error != null)
+            {
+                ExceptionDispatchInfo.Capture(error).Throw();
+            }
+
+            return handle;
+        }
+
+        private static ulong CreateRuntimeHandleCore()
         {
             ulong handle = RuntimeInterop.unitas_runtime_new();
             if (handle == 0)

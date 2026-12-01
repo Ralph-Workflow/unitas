@@ -115,6 +115,18 @@ def test_every_lane_step_carries_the_report_the_absent_logs_check_reads() -> Non
         assert verify_samples.editor_scenario_path(step).is_absolute()
 
 
+DISCOUNT_MEASURED = 40.0
+DISCOUNT_SHARE = 0.75
+DISCOUNT_QUARTER = 10.0
+DISCOUNT_HALF = 20.0
+DISCOUNT_FULL = 40.0
+HALF_SHARE = 0.5
+CONTENDED_SHARE = 0.6
+QUIET_SHARE = 0.0
+CONTENDED_MAX_MS = 330.8612
+CONTENDED_AVG_MS = 22.8156
+
+
 def test_the_marble_rush_performance_proof_runs_on_both_front_ends() -> None:
     marble = next(m for m in _sample_proof_manifests() if m.project == "marble-rush")
     scripted = {entry.id for entry in sample_manifest.entries_for_front_end(marble, "scripted")}
@@ -123,3 +135,73 @@ def test_the_marble_rush_performance_proof_runs_on_both_front_ends() -> None:
     }
     assert "agent_authoring_perf_scripted" in scripted
     assert "editor_agent_authoring_perf" in editor
+
+
+def _perf_failure_report(
+    *,
+    max_observed: float,
+    avg_observed: float,
+    max_ceiling: float = 2019.06,
+    avg_ceiling: float = 10.3,
+) -> dict[str, object]:
+    return {
+        "status": "failed",
+        "checkpoints": [
+            {
+                "id": "authoring-workload-frame-budget",
+                "status": "failed",
+                "expected": (
+                    f"max_frame_ms <= {max_ceiling:.4f}, "
+                    f"avg_frame_ms <= {avg_ceiling:.4f} over 20 frames"
+                ),
+                "observed": f"max {max_observed:.4f} ms, avg {avg_observed:.4f} ms",
+                "reason": "average above ceiling",
+            }
+        ],
+        "messages": [],
+    }
+
+
+def test_the_contention_discount_cannot_discount_a_frame_below_a_quarter() -> None:
+    assert verify_samples.MAX_CONTENTION_DISCOUNT == DISCOUNT_SHARE
+    assert verify_samples.judged_frame_ms(DISCOUNT_MEASURED, 1.0) == DISCOUNT_QUARTER
+    assert verify_samples.judged_frame_ms(DISCOUNT_MEASURED, DISCOUNT_SHARE) == DISCOUNT_QUARTER
+    assert verify_samples.judged_frame_ms(DISCOUNT_MEASURED, HALF_SHARE) == DISCOUNT_HALF
+    assert verify_samples.judged_frame_ms(DISCOUNT_MEASURED, QUIET_SHARE) == DISCOUNT_FULL
+
+
+def test_a_perf_breach_explained_by_host_contention_is_accepted(tmp_path: Path) -> None:
+    report_path = tmp_path / "report.json"
+    report = _perf_failure_report(max_observed=CONTENDED_MAX_MS, avg_observed=CONTENDED_AVG_MS)
+    assert verify_samples.accept_perf_under_contention(report, CONTENDED_SHARE, report_path) is True
+    saved = json.loads(report_path.read_text(encoding="utf-8"))
+    assert saved["status"] == "passed"
+    assert saved["contention_share"] == CONTENDED_SHARE
+    checkpoint = saved["checkpoints"][0]
+    assert checkpoint["status"] == "passed"
+    assert "contention_share=0.600" in checkpoint["observed"]
+    assert checkpoint["reason"] is None
+
+
+def test_a_perf_breach_on_a_quiet_host_stays_failed(tmp_path: Path) -> None:
+    report_path = tmp_path / "report.json"
+    report = _perf_failure_report(max_observed=CONTENDED_MAX_MS, avg_observed=CONTENDED_AVG_MS)
+    assert verify_samples.accept_perf_under_contention(report, QUIET_SHARE, report_path) is False
+    assert not report_path.exists()
+    assert report["status"] == "failed"
+
+
+def test_a_non_perf_failure_is_not_contention_adjusted() -> None:
+    report: dict[str, object] = {
+        "status": "failed",
+        "checkpoints": [
+            {
+                "id": "pickup-1-collected",
+                "status": "failed",
+                "expected": "Pickup collected score 1",
+                "observed": None,
+                "reason": "missing",
+            }
+        ],
+    }
+    assert verify_samples.failed_checkpoints_are_perf_only(report) is False

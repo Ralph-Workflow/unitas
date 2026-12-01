@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Runtime.Loader;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading;
 using Unitas.Bridge.Playtest;
 using Unitas.Bridge.Scripting;
 using Unitas.Scripting;
@@ -14,6 +16,10 @@ namespace Unitas.Editor.Mcp
     public static class ScenarioTools
     {
         public const string ScenarioRunOrigin = "unitas://scenario/run";
+
+        private const int IsolatedStackSizeBytes = 8 * 1024 * 1024;
+
+        private static readonly ThreadLocal<bool> RunningOnIsolatedStack = new ThreadLocal<bool>(() => false);
 
         private const int PathSearchDepth = 8;
         private const string ScriptAssemblyFileName = "Assembly-CSharp.dll";
@@ -136,7 +142,7 @@ namespace Unitas.Editor.Mcp
                 JsonArray editorResults = RunEditorSteps(host, callerSessionId, editorSteps, projectRoot);
                 RegisterProjectGlue(document, projectPath);
                 PurgeStaleSceneObjects();
-                ScenarioResult result = new ScenarioRunner().Run(document);
+                ScenarioResult result = RunPlayPhase(document);
                 JsonObject payload = BuildPayload(result);
                 payload["editorSteps"] = editorResults;
                 host.CompleteOperation(operationId, ScenarioRunOrigin, payload);
@@ -157,6 +163,43 @@ namespace Unitas.Editor.Mcp
             {
                 System.Threading.SynchronizationContext.SetSynchronizationContext(previousContext);
             }
+        }
+
+        private static ScenarioResult RunPlayPhase(ScenarioDocument document)
+        {
+            if (RunningOnIsolatedStack.Value)
+            {
+                return new ScenarioRunner().Run(document);
+            }
+
+            ScenarioResult? result = null;
+            Exception? error = null;
+            Thread worker = new Thread(
+                () =>
+                {
+                    RunningOnIsolatedStack.Value = true;
+                    try
+                    {
+                        result = new ScenarioRunner().Run(document);
+                    }
+                    catch (Exception thrown)
+                    {
+                        error = thrown;
+                    }
+                },
+                IsolatedStackSizeBytes)
+            {
+                IsBackground = true,
+                Name = "Unitas.Editor.ScenarioRun",
+            };
+            worker.Start();
+            worker.Join();
+            if (error != null)
+            {
+                ExceptionDispatchInfo.Capture(error).Throw();
+            }
+
+            return result!;
         }
 
         private static string LoadScenarioText(string scenarioPath, string? projectPath)

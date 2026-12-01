@@ -33,17 +33,20 @@ namespace Unitas.Benchmark
         private readonly HttpClientTransport transport;
         private readonly McpClient client;
         private readonly string? personCredential;
+        private readonly StreamWriter? editorLog;
 
         private McpSession(
             Process process,
             HttpClientTransport transport,
             McpClient client,
-            string? personCredential)
+            string? personCredential,
+            StreamWriter? editorLog)
         {
             this.process = process;
             this.transport = transport;
             this.client = client;
             this.personCredential = personCredential;
+            this.editorLog = editorLog;
         }
 
         public static async Task<McpSession> StartAsync(
@@ -71,9 +74,13 @@ namespace Unitas.Benchmark
 
             Process started = Process.Start(startInfo)
                 ?? throw new InvalidOperationException("the editor process did not start");
+            StreamWriter? editorLog = OpenEditorLog(workingDirectory);
+            object logGate = new object();
             started.EnableRaisingEvents = true;
-            started.OutputDataReceived += (_, _) => { };
-            started.ErrorDataReceived += (_, _) => { };
+            started.OutputDataReceived += (_, args) =>
+                WriteEditorLog(editorLog, logGate, args.Data, personCredential);
+            started.ErrorDataReceived += (_, args) =>
+                WriteEditorLog(editorLog, logGate, args.Data, personCredential);
             started.BeginOutputReadLine();
             started.BeginErrorReadLine();
 
@@ -109,7 +116,7 @@ namespace Unitas.Benchmark
                         clientOptions,
                         NullLoggerFactory.Instance,
                         cancellationToken).ConfigureAwait(false);
-                    return new McpSession(started, clientTransport, connected, personCredential);
+                    return new McpSession(started, clientTransport, connected, personCredential, editorLog);
                 }
                 catch (Exception) when (!cancellationToken.IsCancellationRequested && watch.Elapsed < StartupTimeout)
                 {
@@ -120,6 +127,7 @@ namespace Unitas.Benchmark
                 {
                     await clientTransport.DisposeAsync().ConfigureAwait(false);
                     StopProcess(started);
+                    CloseEditorLog(editorLog);
                     throw;
                 }
             }
@@ -185,7 +193,89 @@ namespace Unitas.Benchmark
                 finally
                 {
                     StopProcess(process);
+                    CloseEditorLog(editorLog);
                 }
+            }
+        }
+
+        private static StreamWriter? OpenEditorLog(string workingDirectory)
+        {
+            try
+            {
+                string logPath = Path.GetFullPath(
+                    Path.Combine(workingDirectory, "..", "benchmark-lane", "editor.log"));
+                string? directory = Path.GetDirectoryName(logPath);
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                }
+
+                return new StreamWriter(
+                    new FileStream(logPath, FileMode.Create, FileAccess.Write, FileShare.Read))
+                {
+                    AutoFlush = true,
+                };
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        private static void WriteEditorLog(
+            StreamWriter? editorLog,
+            object logGate,
+            string? line,
+            string? personCredential)
+        {
+            if (editorLog == null || line == null)
+            {
+                return;
+            }
+
+            string text = RedactCredential(line, personCredential);
+            lock (logGate)
+            {
+                try
+                {
+                    editorLog.WriteLine(text);
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+                catch (IOException)
+                {
+                }
+            }
+        }
+
+        private static string RedactCredential(string line, string? personCredential)
+        {
+            string text = line;
+            if (!string.IsNullOrEmpty(personCredential))
+            {
+                text = text.Replace(personCredential, BenchmarkReport.RedactedMarker, StringComparison.Ordinal);
+            }
+
+            return text.Replace(
+                PersonCredentialPlaceholder,
+                BenchmarkReport.RedactedMarker,
+                StringComparison.Ordinal);
+        }
+
+        private static void CloseEditorLog(StreamWriter? editorLog)
+        {
+            if (editorLog == null)
+            {
+                return;
+            }
+
+            try
+            {
+                editorLog.Dispose();
+            }
+            catch (IOException)
+            {
             }
         }
 

@@ -32,6 +32,32 @@ namespace UnityEngine.UI
         public bool Canceled { get; }
     }
 
+    public readonly struct UiSliderValueChangedEvent
+    {
+        public UiSliderValueChangedEvent(ulong objectId, float value)
+        {
+            ObjectId = objectId;
+            Value = value;
+        }
+
+        public ulong ObjectId { get; }
+
+        public float Value { get; }
+    }
+
+    public readonly struct UiToggleValueChangedEvent
+    {
+        public UiToggleValueChangedEvent(ulong objectId, bool isOn)
+        {
+            ObjectId = objectId;
+            IsOn = isOn;
+        }
+
+        public ulong ObjectId { get; }
+
+        public bool IsOn { get; }
+    }
+
     public interface IUiProvider
     {
         int SetActiveEnabled(ulong objectId, bool enabled) => 0;
@@ -116,6 +142,93 @@ namespace UnityEngine.UI
 
         int PollInputFieldEndEdit(List<UiInputFieldEndEditEvent> events) => 0;
 
+        int SetCanvasGroup(
+            ulong objectId,
+            float alpha,
+            bool interactable,
+            bool blocksRaycasts,
+            bool ignoreParentGroups,
+            bool enabled) => 0;
+
+        int SetCanvasScaler(
+            ulong objectId,
+            CanvasScaler.ScaleMode scaleMode,
+            float scaleFactor,
+            Vector2 referenceResolution,
+            CanvasScaler.ScreenMatchMode matchMode,
+            float matchWidthOrHeight,
+            uint physicalUnit,
+            float fallbackDpi) => 0;
+
+        int CreateSlider(
+            ulong objectId,
+            float minValue,
+            float maxValue,
+            float value,
+            bool wholeNumbers,
+            Slider.Direction direction,
+            bool interactable,
+            ulong fillId,
+            ulong handleId) => 0;
+
+        int SetSliderValue(
+            ulong objectId,
+            float value,
+            bool notify) => 0;
+
+        bool TryGetSliderValue(
+            ulong objectId,
+            out float value)
+        {
+            value = 0f;
+            return false;
+        }
+
+        int PollSliderValueChanged(List<UiSliderValueChangedEvent> events) => 0;
+
+        int CreateToggle(
+            ulong objectId,
+            bool isOn,
+            bool interactable,
+            ulong graphicId,
+            ulong groupId) => 0;
+
+        int SetToggleValue(
+            ulong objectId,
+            bool isOn,
+            bool notify) => 0;
+
+        bool TryGetToggleIsOn(
+            ulong objectId,
+            out bool isOn)
+        {
+            isOn = false;
+            return false;
+        }
+
+        int PollToggleValueChanged(List<UiToggleValueChangedEvent> events) => 0;
+
+        int CreateScrollRect(
+            ulong objectId,
+            ulong contentId,
+            ulong viewportId,
+            bool horizontal,
+            bool vertical,
+            float scrollSensitivity) => 0;
+
+        int SetScrollRectNormalizedPosition(
+            ulong objectId,
+            float x,
+            float y) => 0;
+
+        bool TryGetScrollRectNormalizedPosition(
+            ulong objectId,
+            out Vector2 position)
+        {
+            position = default;
+            return false;
+        }
+
         bool IsPointerOver();
 
         int PollClicks(ulong[] clicks);
@@ -130,6 +243,10 @@ namespace UnityEngine.UI
             new List<UiInputFieldValueChangedEvent>();
         private static readonly List<UiInputFieldEndEditEvent> EndEditBuffer =
             new List<UiInputFieldEndEditEvent>();
+        private static readonly List<UiSliderValueChangedEvent> SliderValueChangedBuffer =
+            new List<UiSliderValueChangedEvent>();
+        private static readonly List<UiToggleValueChangedEvent> ToggleValueChangedBuffer =
+            new List<UiToggleValueChangedEvent>();
 
         public static IUiProvider? Provider { get; set; }
 
@@ -142,6 +259,8 @@ namespace UnityEngine.UI
             }
 
             PumpInputFields(provider);
+            PumpSliders(provider);
+            PumpToggles(provider);
 
             int count = provider.PollClicks(ClickBuffer);
             if (count <= 0)
@@ -191,6 +310,38 @@ namespace UnityEngine.UI
             }
 
             return Math.Max(0, valueChangedCount) + Math.Max(0, endEditCount);
+        }
+
+        private static int PumpSliders(IUiProvider provider)
+        {
+            UiSliders.SyncAll(provider);
+
+            SliderValueChangedBuffer.Clear();
+            int count = provider.PollSliderValueChanged(SliderValueChangedBuffer);
+            for (int index = 0; index < SliderValueChangedBuffer.Count; index++)
+            {
+                UiSliderValueChangedEvent ev = SliderValueChangedBuffer[index];
+                Slider? slider = UiSliders.Find(ev.ObjectId);
+                slider?.HandleNativeValueChanged(ev.Value);
+            }
+
+            return Math.Max(0, count);
+        }
+
+        private static int PumpToggles(IUiProvider provider)
+        {
+            UiToggles.SyncAll(provider);
+
+            ToggleValueChangedBuffer.Clear();
+            int count = provider.PollToggleValueChanged(ToggleValueChangedBuffer);
+            for (int index = 0; index < ToggleValueChangedBuffer.Count; index++)
+            {
+                UiToggleValueChangedEvent ev = ToggleValueChangedBuffer[index];
+                Toggle? toggle = UiToggles.Find(ev.ObjectId);
+                toggle?.HandleNativeValueChanged(ev.IsOn);
+            }
+
+            return Math.Max(0, count);
         }
 
         private static void DispatchClick(ulong objectId)

@@ -1,7 +1,9 @@
 using System;
 using System.IO;
 using System.Text.Json.Nodes;
+using System.Threading;
 using Unitas.Editor.Mcp;
+using Unitas.Scripting;
 using UnityEditor;
 
 namespace Unitas.Editor.Tests
@@ -20,6 +22,8 @@ namespace Unitas.Editor.Tests
             DiagnoseReportsStructuredDiagnostics();
             DiagnoseReportsASoundProject();
             TestRunReturnsAPassFailSummary();
+            TestRunSurvivesThreadPoolNativeMetaScan();
+            ScenarioRunSurvivesThreadPoolRuntimeCreate();
             HeadlessCliRunTestsIsSupported();
             TheCommandPaletteListsTheRegisteredCommands();
             TheCommandPaletteRunsACommand();
@@ -600,6 +604,201 @@ namespace Unitas.Editor.Tests
             {
                 DeleteDirectory(project);
             }
+        }
+
+        private static void TestRunSurvivesThreadPoolNativeMetaScan()
+        {
+            string project = CreateProject("tests-pool", false);
+            try
+            {
+                using McpHost host = NewHost();
+                TestTools.Register(host);
+                string session = host.CreateSession(new SessionIdentity("agent-1", "stdio", "stdio-local"));
+                host.GrantScope(session, Scope.ExecuteProjectCode, GrantAuthority.Person);
+
+                Exception? error = null;
+                JsonNode? envelope = null;
+                using ManualResetEventSlim done = new ManualResetEventSlim(false);
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    try
+                    {
+                        envelope = host.CallTool(
+                            session,
+                            "tests.run",
+                            new JsonObject
+                            {
+                                ["projectPath"] = project,
+                                ["testPlatform"] = "EditMode",
+                            });
+                    }
+                    catch (Exception thrown)
+                    {
+                        error = thrown;
+                    }
+                    finally
+                    {
+                        done.Set();
+                    }
+                });
+
+                Check.That(
+                    "authoring: the thread-pool tests.run signals completion",
+                    done.Wait(TimeSpan.FromMinutes(2)));
+                Check.That(
+                    "authoring: the thread-pool tests.run does not throw",
+                    error == null);
+                Check.Equal(
+                    "authoring: the thread-pool tests.run passes",
+                    true,
+                    envelope?["content"]?["ok"]?.GetValue<bool>() ?? false);
+                Check.Equal(
+                    "authoring: the thread-pool tests.run counts the passing test",
+                    1,
+                    envelope?["content"]?["passed"]?.GetValue<int>() ?? 0);
+
+                JsonNode followUp = host.CallTool(
+                    session,
+                    "tests.run",
+                    new JsonObject
+                    {
+                        ["projectPath"] = project,
+                        ["testPlatform"] = "EditMode",
+                    });
+                Check.Equal(
+                    "authoring: the host still serves tests.run after the thread-pool run",
+                    true,
+                    followUp["content"]?["ok"]?.GetValue<bool>() ?? false);
+            }
+            finally
+            {
+                DeleteDirectory(project);
+            }
+        }
+
+        private static void ScenarioRunSurvivesThreadPoolRuntimeCreate()
+        {
+            string projectRoot = ResolveRepoDirectory("samples/marble-rush");
+            ScriptCompilationResult compiled = ScriptCompilation.CompileProject(
+                projectRoot,
+                new ScriptCompilationOptions());
+            Check.That(
+                "authoring: the sample project scripts compile for the thread-pool scenario.run",
+                compiled.Succeeded);
+
+            string directory = Path.Combine(
+                Path.GetTempPath(),
+                "unitas-u1-scenario-pool-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                string scenarioPath = WriteMinimalScenario(directory, projectRoot);
+                using McpHost host = NewHost();
+                ScenarioTools.Register(host);
+                string session = host.CreateSession(new SessionIdentity("agent-1", "stdio", "stdio-local"));
+                host.GrantScope(session, Scope.ExecuteProjectCode, GrantAuthority.Person);
+
+                Exception? error = null;
+                JsonNode? envelope = null;
+                using ManualResetEventSlim done = new ManualResetEventSlim(false);
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    try
+                    {
+                        envelope = host.CallTool(
+                            session,
+                            "scenario.run",
+                            new JsonObject
+                            {
+                                ["scenarioPath"] = scenarioPath,
+                                ["projectPath"] = projectRoot,
+                            });
+                    }
+                    catch (Exception thrown)
+                    {
+                        error = thrown;
+                    }
+                    finally
+                    {
+                        done.Set();
+                    }
+                });
+
+                Check.That(
+                    "authoring: the thread-pool scenario.run signals completion",
+                    done.Wait(TimeSpan.FromMinutes(2)));
+                Check.That(
+                    "authoring: the thread-pool scenario.run does not throw",
+                    error == null);
+                Check.Equal(
+                    "authoring: the thread-pool scenario.run passes",
+                    true,
+                    envelope?["content"]?["ok"]?.GetValue<bool>() ?? false);
+
+                JsonNode followUp = host.CallTool(
+                    session,
+                    "scenario.run",
+                    new JsonObject
+                    {
+                        ["scenarioPath"] = scenarioPath,
+                        ["projectPath"] = projectRoot,
+                    });
+                Check.Equal(
+                    "authoring: the host still serves scenario.run after the thread-pool run",
+                    true,
+                    followUp["content"]?["ok"]?.GetValue<bool>() ?? false);
+            }
+            finally
+            {
+                DeleteDirectory(directory);
+            }
+        }
+
+        private static string WriteMinimalScenario(string directory, string projectRoot)
+        {
+            string scenePath = Path.Combine(projectRoot, "Assets", "Scenes", "MarbleRush.unity");
+            JsonObject scenario = new JsonObject
+            {
+                ["name"] = "thread-pool-runtime-create",
+                ["scene"] = scenePath,
+                ["steps"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["tick"] = new JsonObject
+                        {
+                            ["frames"] = 1,
+                            ["delta_seconds"] = 0.02,
+                        },
+                    }),
+                ["checkpoints"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["id"] = "single-frame-count",
+                        ["after_step"] = 1,
+                        ["kind"] = "frame_count",
+                        ["expected"] = 1,
+                    }),
+            };
+            string path = Path.Combine(directory, "thread-pool.scenario.json");
+            File.WriteAllText(path, scenario.ToJsonString());
+            return path;
+        }
+
+        private static string ResolveRepoDirectory(string relativePath)
+        {
+            DirectoryInfo? directory = new DirectoryInfo(Directory.GetCurrentDirectory());
+            for (int depth = 0; depth < 12 && directory != null; depth++)
+            {
+                string candidate = Path.Combine(directory.FullName, relativePath);
+                if (Directory.Exists(candidate))
+                {
+                    return candidate;
+                }
+
+                directory = directory.Parent;
+            }
+
+            throw new InvalidOperationException("directory not found: " + relativePath);
         }
 
         private static void HeadlessCliRunTestsIsSupported()
