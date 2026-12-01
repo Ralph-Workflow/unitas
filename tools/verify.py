@@ -15,6 +15,7 @@ import threading
 import time
 import tokenize
 import tomllib
+from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -475,6 +476,7 @@ SECRET_SCAN_EXCLUDES = (
     r"^\.ruff_cache/",
     r"^\.secrets\.baseline$",
     r"(^|/)target/",
+    r"(^|/)target-[^/]+/",
     r"(^|/)Library/",
     r"^checkpoint\.json$",
     r"(^|/)bin/",
@@ -2616,6 +2618,26 @@ def rust_test_child_env(
     return env
 
 
+def wait_for_rust_test_binary(
+    process: subprocess.Popen[bytes],
+    started: float,
+    window: ContentionWindow | None,
+) -> tuple[bool, float, bytes]:
+    raw = b""
+    timeout = rust_test_binary_timeout(window)
+    while True:
+        timeout = max(timeout, rust_test_binary_timeout(window))
+        remaining = started + timeout - time.monotonic()
+        if remaining <= 0:
+            return True, timeout, raw
+        try:
+            return False, timeout, process.communicate(timeout=min(remaining, 1.0))[0]
+        except subprocess.TimeoutExpired as expired:
+            raw = expired.output or raw
+            if process.poll() is not None:
+                return False, timeout, process.communicate()[0] or raw
+
+
 def run_one_test_binary(
     item: RustTestTask,
     window: ContentionWindow | None = NO_LIVE_WINDOW,
@@ -2633,7 +2655,6 @@ def run_one_test_binary(
                 "(docs/ralph-workflow-policy/testing-policy.md rule 8)" + chr(10)
             )
             return name, RUST_TEST_BINARY_TIMEOUT_EXIT_CODE, 0.0, output
-        timeout = rust_test_binary_timeout(window)
         process = subprocess.Popen(
             [executable],
             cwd=package_dir,
@@ -2644,20 +2665,29 @@ def run_one_test_binary(
             start_new_session=True,
         )
         try:
-            raw = process.communicate(timeout=timeout)[0]
-            code = process.returncode or 0
-            output = (raw or b"").decode("utf-8", errors="replace")
-        except subprocess.TimeoutExpired as expired:
-            kill_timed_gate_group(process)
-            raw = expired.output
-            code = RUST_TEST_BINARY_TIMEOUT_EXIT_CODE
-            _scale, share = rust_test_window_scale(window)
-            output = (raw or b"").decode("utf-8", errors="replace") + (
-                f"rust test binary {name} exceeded its {timeout:.0f}s contention-adjusted "
-                f"runner limit (nominal {RUST_TEST_BINARY_TIMEOUT_SECONDS:g}s, host share "
-                f"{share:.2f}); a hung or crash-looping test is a defect to repair, never a "
-                "budget to raise (docs/ralph-workflow-policy/testing-policy.md rule 8)" + chr(10)
-            )
+            timed_out, timeout, raw = wait_for_rust_test_binary(process, started, window)
+            if timed_out:
+                kill_timed_gate_group(process)
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    drained = process.communicate(timeout=1.0)[0]
+                    if drained:
+                        raw = drained
+                code = RUST_TEST_BINARY_TIMEOUT_EXIT_CODE
+                _scale, share = rust_test_window_scale(window)
+                guidance = "budget to raise (docs/ralph-workflow-policy/testing-policy.md rule 8)"
+                output = (raw or b"").decode("utf-8", errors="replace") + (
+                    f"rust test binary {name} exceeded its {timeout:.0f}s "
+                    f"contention-adjusted runner limit "
+                    f"(nominal {RUST_TEST_BINARY_TIMEOUT_SECONDS:g}s, host share "
+                    f"{share:.2f}); a hung or crash-looping test is a defect to "
+                    f"repair, never a {guidance}" + chr(10)
+                )
+            else:
+                code = process.returncode or 0
+                output = (raw or b"").decode("utf-8", errors="replace")
+        finally:
+            if process.poll() is None:
+                kill_timed_gate_group(process)
         elapsed = time.monotonic() - started
         return name, code, elapsed, output
 
@@ -2671,17 +2701,21 @@ def run_one_test_binary(
 def order_test_binaries(
     binaries: Sequence[tuple[str, str, str]],
 ) -> list[tuple[str, str, str]]:
-    def sort_key(item: tuple[str, str, str]) -> tuple[int, str, str, str]:
-        name, executable, package_dir = item
-        pkg_name = Path(package_dir).name
-        rank = (
-            RUST_TEST_HEAVY_PACKAGES.index(pkg_name)
-            if pkg_name in RUST_TEST_HEAVY_PACKAGES
-            else len(RUST_TEST_HEAVY_PACKAGES)
-        )
-        return (rank, name, executable, package_dir)
-
-    return sorted(binaries, key=sort_key)
+    by_package: dict[str, deque[tuple[str, str, str]]] = defaultdict(deque)
+    for item in binaries:
+        by_package[Path(item[2]).name].append(item)
+    for queue in by_package.values():
+        ordered_items = sorted(queue, key=lambda item: (item[0], item[1], item[2]))
+        queue.clear()
+        queue.extend(ordered_items)
+    package_order = [name for name in RUST_TEST_HEAVY_PACKAGES if name in by_package]
+    light_names = sorted(name for name in by_package if name not in RUST_TEST_HEAVY_PACKAGES)
+    package_order.extend(light_names)
+    queues = [by_package[name] for name in package_order]
+    ordered: list[tuple[str, str, str]] = []
+    while any(queues):
+        ordered.extend(queue.popleft() for queue in queues if queue)
+    return ordered
 
 
 def run_test_binaries(

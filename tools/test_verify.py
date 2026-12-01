@@ -159,23 +159,22 @@ def test_cargo_test_reuses_compile_manifest_without_recompiling(tmp_path: Path) 
     assert code == 0
 
 
-def test_cargo_test_orders_heaviest_packages_first(tmp_path: Path) -> None:
+def test_cargo_test_interleaves_heavy_and_light_packages(tmp_path: Path) -> None:
     pkg_fast = tmp_path / "crates" / "unitas-core"
     pkg_heavy_build = tmp_path / "crates" / "unitas-build"
-    pkg_heavy_abi = tmp_path / "crates" / "unitas-editor-abi"
-    for pkg in (pkg_fast, pkg_heavy_build, pkg_heavy_abi):
+    pkg_heavy_runtime = tmp_path / "crates" / "unitas-runtime"
+    for pkg in (pkg_fast, pkg_heavy_build, pkg_heavy_runtime):
         pkg.mkdir(parents=True)
     binaries = [
-        ("alpha_fast", "/bin/alpha", str(pkg_fast)),
-        ("unitas_editor_abi", "/bin/abi", str(pkg_heavy_abi)),
-        ("windowed_startup_failure", "/bin/win", str(pkg_heavy_build)),
+        ("build_a", "/bin/build_a", str(pkg_heavy_build)),
+        ("build_b", "/bin/build_b", str(pkg_heavy_build)),
+        ("runtime_a", "/bin/runtime_a", str(pkg_heavy_runtime)),
+        ("light_a", "/bin/light_a", str(pkg_fast)),
+        ("light_b", "/bin/light_b", str(pkg_fast)),
     ]
-    ordered = verify.order_test_binaries(binaries)
-    assert [name for name, _exe, _pkg in ordered] == [
-        "windowed_startup_failure",
-        "unitas_editor_abi",
-        "alpha_fast",
-    ]
+    ordered = [name for name, _exe, _pkg in verify.order_test_binaries(binaries)]
+    assert ordered.index("light_a") < ordered.index("build_b"), ordered
+    assert ordered[:3] == ["build_a", "runtime_a", "light_a"], ordered
 
 
 class FakeClock:
@@ -1560,6 +1559,8 @@ def test_secret_delta_reports_new_findings() -> None:
 def test_secret_scan_excludes_build_output_but_not_sources() -> None:
     build_output = (
         "target/CACHEDIR.TAG",
+        "target-u2/CACHEDIR.TAG",
+        "target-u3/debug/.fingerprint/crossbeam-epoch/run-build-script-build-script-build.json",
         "crates/unitas-asset/target/debug/deps/libunitas_asset.rlib",
         "checkpoint.json",
         "bin/Debug/app.dll",

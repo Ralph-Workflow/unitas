@@ -1574,7 +1574,7 @@ impl CanvasState {
         current
     }
 
-    fn collect_submit_click(&mut self, input: &InputState) -> Vec<EntityId> {
+    fn collect_submit_click(&mut self, input: &InputState, screen_size: [f32; 2]) -> Vec<EntityId> {
         let submit = input
             .button_state("Submit")
             .is_some_and(|state| state & STATE_PRESSED != 0)
@@ -1585,11 +1585,23 @@ impl CanvasState {
         if submit
             && let Some(entity) = self.focused
             && !self.input_fields.contains_key(&entity)
+            && self.submit_target_is_topmost(entity, screen_size)
         {
             self.pending_clicks.push(entity.as_u64());
             clicked.push(entity);
         }
         clicked
+    }
+
+    fn submit_target_is_topmost(&self, entity: EntityId, screen_size: [f32; 2]) -> bool {
+        let Some((rect, _)) = self.element_rect(entity, screen_size) else {
+            return false;
+        };
+        if rect[2] <= 0.0 || rect[3] <= 0.0 {
+            return false;
+        }
+        let center = (rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
+        self.hit_test_button(center, screen_size) == Some(entity)
     }
 
     pub fn handle_focus(&mut self, input: &InputState, screen_size: [f32; 2]) -> Vec<EntityId> {
@@ -1649,7 +1661,7 @@ impl CanvasState {
             self.set_focused_button(Some(next));
         }
 
-        self.collect_submit_click(input)
+        self.collect_submit_click(input, screen_size)
     }
 
     fn begin_field_edit(&mut self, entity: EntityId) -> bool {

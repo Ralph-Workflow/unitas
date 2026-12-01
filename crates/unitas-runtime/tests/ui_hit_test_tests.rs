@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use unitas_core::{EntityId, SceneGraph};
 use unitas_runtime::Runtime;
+use unitas_runtime::input::{KEY_SPACE, KEY_TAB};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -85,6 +86,38 @@ fn one_press_and_release_queues_one_resume_click() -> TestResult {
         clicks,
         vec![resume.as_u64()],
         "one press and release queues exactly one click and it is the resume button"
+    );
+    Ok(())
+}
+
+#[test]
+fn space_does_not_submit_an_occluded_title_quit_under_the_open_pause_overlay() -> TestResult {
+    if in_default_gate() {
+        eprintln!(
+            "skipping: marble-rush scene load under the default gate; run standalone for the full proof"
+        );
+        return Ok(());
+    }
+    let (mut runtime, resume) = runtime_with_open_pause_overlay()?;
+    let graph = runtime
+        .scene_graph()
+        .ok_or("the loaded scene has no graph")?;
+    let quit = entity_named(graph, "QuitButton").ok_or("the scene has no QuitButton")?;
+    runtime.tick(FRAME)?;
+    runtime.input_mut().inject_key(KEY_TAB, true);
+    runtime.tick(FRAME)?;
+    runtime.input_mut().inject_key(KEY_TAB, false);
+    runtime.tick(FRAME)?;
+    runtime.input_mut().inject_key(KEY_SPACE, true);
+    runtime.tick(FRAME)?;
+    let clicks = runtime.take_ui_clicks();
+    assert!(
+        !clicks.contains(&quit.as_u64()),
+        "space must not submit the title quit button while the pause overlay covers it"
+    );
+    assert!(
+        clicks.is_empty() || clicks == vec![resume.as_u64()],
+        "space under the open pause overlay must not enqueue a foreign click id"
     );
     Ok(())
 }
