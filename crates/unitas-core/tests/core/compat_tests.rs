@@ -1615,7 +1615,6 @@ fn cmp_002_txt_001_splits_the_demonstrated_textmeshpro_slice_and_never_reports_t
             "TMP rich-text tag parsing",
             "textInfo",
             "sprite assets",
-            "ellipsis overflow",
             "complex-script and bidirectional text layout mode selection",
             "IME",
         ] {
@@ -1627,6 +1626,38 @@ fn cmp_002_txt_001_splits_the_demonstrated_textmeshpro_slice_and_never_reports_t
         assert!(
             !gap.contains("TextMeshProUGUI"),
             "CMP-002: the remaining TextMeshPro gap must not claim the demonstrated TextMeshProUGUI slice is missing: {gap}"
+        );
+        assert!(
+            !gap.contains("ellipsis overflow"),
+            "CMP-002: the remaining TextMeshPro gap must not claim ellipsis overflow is missing: {gap}"
+        );
+    }
+
+    let ellipsis = parts.iter().find(|part| {
+        part.behavior
+            .contains("ellipsis overflow truncates the text at the largest fitting prefix")
+    });
+    assert!(
+        ellipsis.is_some(),
+        "CMP-002: TXT-001 must record the demonstrated ellipsis overflow part"
+    );
+    if let Some(part) = ellipsis {
+        assert!(
+            part.missing.is_none(),
+            "CMP-002: the demonstrated ellipsis overflow part must not name a gap"
+        );
+        assert!(
+            part.evidence
+                .iter()
+                .any(|evidence| evidence
+                    .starts_with("crates/unitas-runtime/src/canvas_tests.rs::")),
+            "CMP-002: the demonstrated ellipsis overflow part must cite the native truncation tests"
+        );
+        assert!(
+            part.evidence
+                .iter()
+                .any(|evidence| evidence.contains("TextMeshProTests.cs::OverflowModeReachesTheProvider")),
+            "CMP-002: the demonstrated ellipsis overflow part must cite the managed overflow-mode test"
         );
     }
 

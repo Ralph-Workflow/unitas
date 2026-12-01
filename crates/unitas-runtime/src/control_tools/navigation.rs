@@ -820,7 +820,7 @@ mod tests {
         };
 
         let surface = surface_of(&report)?;
-        assert_eq!(baked_triangles_of(&surface)?, 0);
+        assert_eq!(baked_triangles_of(&surface)?, baked);
         Ok(())
     }
 
@@ -860,7 +860,7 @@ mod tests {
         let first = surface_entry(&report, SURFACE_ENTITY)?;
         let second = surface_entry(&report, SECOND_SURFACE_ENTITY)?;
         assert_eq!(baked_triangles_of(&first)?, first_baked);
-        assert_eq!(baked_triangles_of(&second)?, 0);
+        assert_eq!(baked_triangles_of(&second)?, second_baked);
         assert_eq!(world_triangles_of(&report)?, world_triangles);
         assert_ne!(first_baked, world_triangles);
         Ok(())

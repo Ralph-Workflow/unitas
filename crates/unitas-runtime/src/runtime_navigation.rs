@@ -81,13 +81,7 @@ impl Runtime {
             .iter()
             .map(|surface| surface.entity)
             .collect();
-        let mut live_geometry = false;
-        for entity in entities {
-            if self.recollect_navmesh_surface_source(index, entity) {
-                live_geometry = true;
-            }
-        }
-        if live_geometry {
+        if self.recollect_navmesh_surface_sources_for(index, &entities) {
             let _ = self.navigation.bake_navmesh_surfaces();
             return;
         }
@@ -119,8 +113,8 @@ impl Runtime {
         self.scenes[index].graph.recompute_dirty_transforms();
         let touched = self.navigation.touched_navmesh_surfaces(&changes);
         let affected = self.navigation.apply_scene_changes(&changes);
+        self.recollect_navmesh_surface_sources_for(index, &touched);
         for entity in touched {
-            self.recollect_navmesh_surface_source(index, entity);
             let _ = self.navigation.mark_navmesh_surface_stale(entity);
         }
         affected
@@ -140,9 +134,7 @@ impl Runtime {
             .iter()
             .map(|surface| surface.entity)
             .collect();
-        for entity in entities {
-            self.recollect_navmesh_surface_source(index, entity);
-        }
+        self.recollect_navmesh_surface_sources_for(index, &entities);
     }
 
     /// Record the authored layer of an entity and re-collect the surfaces
@@ -164,56 +156,96 @@ impl Runtime {
         true
     }
 
-    fn recollect_navmesh_surface_source(&mut self, scene_index: usize, entity: EntityId) -> bool {
-        let Some((
-            use_geometry,
-            authored,
-            collect_objects,
-            center,
-            size,
-            layer_mask,
-            collected_before,
-        )) = self.navigation.navmesh_surface_mut(entity).map(|surface| {
-            (
-                surface.use_geometry,
-                surface.source.clone(),
-                surface.collect_objects,
-                surface.center,
-                surface.size,
-                surface.layer_mask,
-                surface.collected,
-            )
-        })
-        else {
-            return false;
-        };
-        let collected = self.collect_scene_navmesh_source(scene_index, use_geometry);
+    /// Collect the scene source once per geometry flag and filter it per
+    /// surface: walking the whole scene again for every surface is the cost
+    /// this replaces.
+    fn recollect_navmesh_surface_sources_for(
+        &mut self,
+        scene_index: usize,
+        entities: &[EntityId],
+    ) -> bool {
+        let mut snapshots: Vec<SurfaceSourceSnapshot> = Vec::with_capacity(entities.len());
+        for entity in entities {
+            let Some(surface) = self.navigation.navmesh_surface_mut(*entity) else {
+                continue;
+            };
+            snapshots.push(SurfaceSourceSnapshot {
+                query: SurfaceCollectQuery {
+                    surface_entity: *entity,
+                    collect_objects: surface.collect_objects,
+                    center: surface.center,
+                    size: surface.size,
+                    layer_mask: surface.layer_mask,
+                },
+                use_geometry: surface.use_geometry,
+                authored: surface.source.clone(),
+                collected: surface.collected,
+            });
+        }
+        let mut collider_source: Vec<(EntityId, Vec<[[f64; 3]; 3]>)> = Vec::new();
+        let mut render_source: Vec<(EntityId, Vec<[[f64; 3]; 3]>)> = Vec::new();
+        let mut have_collider = false;
+        let mut have_render = false;
+        for snapshot in &snapshots {
+            if snapshot.use_geometry == GEOMETRY_RENDER_MESHES {
+                if !have_render {
+                    render_source =
+                        self.collect_scene_navmesh_source(scene_index, snapshot.use_geometry);
+                    have_render = true;
+                }
+            } else if !have_collider {
+                collider_source =
+                    self.collect_scene_navmesh_source(scene_index, snapshot.use_geometry);
+                have_collider = true;
+            }
+        }
         let entity_layers = self.entity_layers(scene_index);
+        let mut live_geometry = false;
+        for snapshot in snapshots {
+            let collected = if snapshot.use_geometry == GEOMETRY_RENDER_MESHES {
+                &render_source
+            } else {
+                &collider_source
+            };
+            if self.apply_surface_source(scene_index, snapshot, collected, &entity_layers) {
+                live_geometry = true;
+            }
+        }
+        live_geometry
+    }
+
+    fn apply_surface_source(
+        &mut self,
+        scene_index: usize,
+        snapshot: SurfaceSourceSnapshot,
+        collected: &[(EntityId, Vec<[[f64; 3]; 3]>)],
+        entity_layers: &std::collections::HashMap<EntityId, u32>,
+    ) -> bool {
         let (source, contributors) = collect_surface_source(
-            &SurfaceCollectQuery {
-                surface_entity: entity,
-                collect_objects,
-                center,
-                size,
-                layer_mask,
-            },
-            &entity_layers,
-            &collected,
+            &snapshot.query,
+            entity_layers,
+            collected,
             &self.scenes[scene_index].graph,
         );
         if source.is_empty() {
-            if !collected_before && !authored.is_empty() {
-                self.navigation
-                    .set_navmesh_surface_source(entity, authored, Vec::new());
+            if !snapshot.collected && !snapshot.authored.is_empty() {
+                self.navigation.set_navmesh_surface_source(
+                    snapshot.query.surface_entity,
+                    snapshot.authored,
+                    Vec::new(),
+                );
                 return false;
             }
             self.navigation
-                .set_navmesh_surface_source(entity, Vec::new(), Vec::new());
+                .set_navmesh_surface_source(snapshot.query.surface_entity, Vec::new(), Vec::new());
             return false;
         }
-        self.navigation
-            .set_navmesh_surface_source(entity, source, contributors);
-        if let Some(surface) = self.navigation.navmesh_surface_mut(entity) {
+        self.navigation.set_navmesh_surface_source(
+            snapshot.query.surface_entity,
+            source,
+            contributors,
+        );
+        if let Some(surface) = self.navigation.navmesh_surface_mut(snapshot.query.surface_entity) {
             surface.collected = true;
         }
         true
@@ -696,7 +728,9 @@ fn capsule_triangles(
     if !(radius.is_finite() && radius > 0.0 && height.is_finite() && height >= 0.0) {
         return Vec::new();
     }
-    let half_cyl = (height * 0.5).max(0.0);
+    // Unity's m_Height is the total height, caps included, so the cylinder
+    // half-length is what is left after the two hemispheres.
+    let half_cyl = (height * 0.5 - radius).max(0.0);
     let mut local = Vec::new();
     for seg in 0..CAPSULE_RADIAL_SEGMENTS {
         let a0 = seg as f64 / CAPSULE_RADIAL_SEGMENTS as f64 * 2.0 * PI;
@@ -843,6 +877,15 @@ struct SurfaceCollectQuery {
     center: [f64; 3],
     size: [f64; 3],
     layer_mask: u32,
+}
+
+/// The per-surface state one collection pass needs, captured before the
+/// shared scene source is applied.
+struct SurfaceSourceSnapshot {
+    query: SurfaceCollectQuery,
+    use_geometry: i32,
+    authored: Vec<[[f64; 3]; 3]>,
+    collected: bool,
 }
 
 fn collect_surface_source(

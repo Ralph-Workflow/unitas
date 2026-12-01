@@ -2402,8 +2402,8 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 missing: None,
             },
             OwnedCapabilityPart {
-                behavior: "runtime text truncates at the largest fitting prefix, keeps a multibyte text on a character boundary, and the overflow mode reaches the provider",
-                location: "crates/unitas-render/src/glyphs.rs",
+                behavior: "TMP and legacy text overflow modes are honored, and ellipsis overflow truncates the text at the largest fitting prefix",
+                location: "crates/unitas-runtime/src/canvas.rs",
                 evidence: &[
                     "crates/unitas-runtime/src/canvas_tests.rs::ellipsis_overflow_truncates_at_the_largest_fitting_prefix",
                     "crates/unitas-runtime/src/canvas_tests.rs::ellipsis_overflow_truncates_multibyte_text_on_a_character_boundary",
@@ -2412,11 +2412,11 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 missing: None,
             },
             OwnedCapabilityPart {
-                behavior: "TextMeshPro font assets, SDF shaders, TMP rich-text tags, text info, sprite assets, ellipsis overflow, complex script and bidirectional layout mode selection, and IME text entry are supported",
+                behavior: "TextMeshPro font assets, SDF shaders, TMP rich-text tags, text info, sprite assets, complex script and bidirectional layout mode selection, and IME text entry are supported",
                 location: "crates/unitas-render/src/glyphs.rs",
                 evidence: &[],
                 missing: Some(
-                    "TMP_FontAsset, SDF shaders, TMP rich-text tag parsing, textInfo, sprite assets, ellipsis overflow, complex-script and bidirectional text layout mode selection, and IME are not implemented",
+                    "TMP_FontAsset, SDF shaders, TMP rich-text tag parsing, textInfo, sprite assets, complex-script and bidirectional text layout mode selection, and IME are not implemented",
                 ),
             },
         ],

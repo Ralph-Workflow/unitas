@@ -527,6 +527,7 @@ impl TerrainData {
         let (column, row) = inner.clamp_indices(column, row);
         let index = inner.index(column, row);
         inner.holes[index] = is_hole;
+        inner.revision += 1;
     }
 
     pub fn add_terrain_layer(&self, layer: TerrainLayer) -> usize {

@@ -152,6 +152,22 @@ fn hole_cells_are_neither_walkable_nor_collidable() -> TestResult {
 }
 
 #[test]
+fn a_hole_change_bumps_the_terrain_revision() -> TestResult {
+    let resolution = 4usize;
+    let data = TerrainData::new(resolution, [8.0, 4.0, 8.0])?;
+    let revision = data.revision();
+    data.set_hole(1, 1, true);
+    assert!(
+        data.revision() > revision,
+        "a hole change must bump the revision, {} -> {}",
+        revision,
+        data.revision()
+    );
+    assert!(data.hole_at(1, 1));
+    Ok(())
+}
+
+#[test]
 fn terrain_height_follows_its_world_placement() -> TestResult {
     let resolution = 4usize;
     let size = 8.0;

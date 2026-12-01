@@ -477,6 +477,41 @@ fn heightfield_apply_repeats_after_a_scene_graph_change() -> TestResult {
 }
 
 #[test]
+fn a_hole_change_marks_the_render_mesh_and_the_heightfield_dirty() -> TestResult {
+    let data = flat_data(RESOLUTION, TERRAIN_SIZE, FLAT_HEIGHT)?;
+    let mut terrains = TerrainWorld::new();
+    let terrain_entity = EntityId::new(21);
+    terrains.register_terrain(terrain_entity, &data, [0.0, 0.0, 0.0])?;
+    terrains.register_heightfield(
+        terrain_entity,
+        TerrainBody::new(EntityId::new(22), Shape::Sphere { radius: 0.5 }),
+    )?;
+    let mut world = World::new();
+    terrains.apply_heightfields(&mut world);
+    terrains.apply_terrain_render_meshes(|_, _| {});
+    assert!(
+        !terrains.needs_render_mesh_apply(),
+        "the render mesh starts clean"
+    );
+    assert!(
+        !terrains.needs_heightfield_apply(),
+        "the heightfield starts clean"
+    );
+
+    data.set_hole(0, 0, true);
+
+    assert!(
+        terrains.needs_render_mesh_apply(),
+        "a hole change must dirty the render mesh"
+    );
+    assert!(
+        terrains.needs_heightfield_apply(),
+        "a hole change must dirty the heightfield"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_navigation_refresh_must_not_erase_the_terrains_change_input() -> TestResult {
     let mut runtime = load_probe_runtime("nav_no_erase")?;
     register_probe_heightfield(&mut runtime)?;

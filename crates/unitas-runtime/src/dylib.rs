@@ -358,6 +358,12 @@ impl RuntimeDylib {
         frames: usize,
         output: &mut [f32],
     ) -> Result<(), RuntimeDylibError> {
+        // A device producer that has no free handoff space asks for zero
+        // frames. The ABI reserves no buffer for a zero capacity, so mixing
+        // nothing must not ask for one: the request is a no-op, not a failure.
+        if frames == 0 {
+            return Ok(());
+        }
         let sample_count = frames.checked_mul(unitas_audio::OUTPUT_CHANNELS).ok_or(
             RuntimeDylibError::OperationFailed {
                 operation: "unitas_runtime_audio_mix",

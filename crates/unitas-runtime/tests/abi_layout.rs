@@ -12,7 +12,7 @@ use std::mem::{align_of, offset_of, size_of};
 
 use unitas_runtime::{
     AbiCharacterMoveInput, AbiCharacterMoveOutput, Callbacks, RuntimeError, TRAIL_SETTINGS_FLOATS,
-    test_read_query_buffer, unitas_runtime_destroy, unitas_runtime_new,
+    test_read_query_buffer, unitas_runtime_destroy, unitas_runtime_new, unitas_runtime_path_buffer,
 };
 
 const QUERY_RECORD_BYTES: usize = 64;
@@ -136,5 +136,22 @@ fn query_record_stride_is_sixty_four_bytes() {
             "a query buffer of {whole} bytes must be accepted as whole records"
         );
     }
+    assert_eq!(unitas_runtime_destroy(handle), 0);
+}
+
+#[test]
+fn a_zero_capacity_path_buffer_reserves_nothing_and_a_real_capacity_does() {
+    let handle = unitas_runtime_new();
+    assert_ne!(handle, 0, "runtime handle creation failed");
+    assert_eq!(
+        unitas_runtime_path_buffer(handle, 0),
+        0,
+        "a zero capacity must reserve no buffer, so a host that mixes zero frames reads no address"
+    );
+    assert_ne!(
+        unitas_runtime_path_buffer(handle, 8),
+        0,
+        "a real capacity must return a usable buffer address"
+    );
     assert_eq!(unitas_runtime_destroy(handle), 0);
 }

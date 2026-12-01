@@ -152,7 +152,7 @@ pub const SUPPORTED_PACKAGE_MATRIX: &[PackageMatrixEntry] = &[
         state: CompatibilityState::PartiallySupported,
         owning_spec: "ui-audio-input.md",
         owning_feature_id: "TXT-001",
-        state_notes: "Partially supported: TextMeshProUGUI renders text content, font size, color, alignment, font family, and the rich-text flag through the shared native text engine; TMP_FontAsset, SDF shaders, TMP rich-text tag parsing, textInfo, sprite assets, ellipsis overflow, complex-script and bidirectional text layout mode selection, and IME are not implemented",
+        state_notes: "Partially supported: TextMeshProUGUI renders text content, font size, color, alignment, font family, the rich-text flag, and the overflow mode through the shared native text engine, where ellipsis overflow truncates at the largest fitting prefix; TMP_FontAsset, SDF shaders, TMP rich-text tag parsing, textInfo, sprite assets, complex-script and bidirectional text layout mode selection, and IME are not implemented",
     },
     PackageMatrixEntry {
         package_id: "com.unity.inputsystem",

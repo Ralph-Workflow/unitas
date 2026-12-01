@@ -986,7 +986,7 @@ impl Runtime {
             self.active_scene = Some(self.scenes.len() - 1);
         }
         for (entity, layer) in entity_layers {
-            let _ = self.set_navmesh_entity_layer(entity, layer);
+            let _ = self.navigation.set_entity_layer(entity, layer);
         }
         self.bind_navmesh_scene_geometry();
         self.accumulator = 0.0;

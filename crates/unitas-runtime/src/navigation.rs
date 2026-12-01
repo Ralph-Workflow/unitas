@@ -322,30 +322,45 @@ impl NavigationRuntimeWorld {
         };
         surface.source = source;
         surface.contributors = contributors;
-        surface.baked_triangles = 0;
         true
     }
 
     pub fn bake_navmesh_surfaces(&mut self) -> Result<usize, NavigationRuntimeError> {
         let mut union: Vec<NavMeshTriangle> = Vec::new();
-        for surface in &mut self.navmesh_surfaces {
+        let mut counts: Vec<usize> = Vec::with_capacity(self.navmesh_surfaces.len());
+        for surface in &self.navmesh_surfaces {
             if surface.source.is_empty() {
-                surface.baked_triangles = 0;
-                surface.stale = false;
+                counts.push(0);
                 continue;
             }
             let baked = bake(&surface.source, &surface.settings)
                 .map_err(NavigationRuntimeError::Navigation)?;
-            surface.baked_triangles = baked.len();
-            surface.stale = false;
+            counts.push(baked.len());
             union.extend(baked);
         }
         if union.is_empty() {
+            self.publish_surface_bakes(&counts);
             return Ok(0);
         }
         let count = union.len();
-        self.set_surface_triangles(union)?;
+        let stale_before: Vec<bool> = self.navmesh_surfaces.iter().map(|s| s.stale).collect();
+        if let Err(error) = self.set_surface_triangles(union) {
+            for (surface, stale) in self.navmesh_surfaces.iter_mut().zip(stale_before) {
+                surface.stale = stale;
+            }
+            return Err(error);
+        }
+        self.publish_surface_bakes(&counts);
         Ok(count)
+    }
+
+    /// Publish the counts and clear the stale flags only once the new
+    /// geometry is installed, so a failed build keeps the previous data.
+    fn publish_surface_bakes(&mut self, counts: &[usize]) {
+        for (surface, count) in self.navmesh_surfaces.iter_mut().zip(counts) {
+            surface.baked_triangles = *count;
+            surface.stale = false;
+        }
     }
 
     pub fn apply_scene_changes(&mut self, changes: &[SceneChange]) -> usize {
@@ -671,6 +686,93 @@ impl NavigationRuntimeWorld {
             }
             self.agents.insert(updated.entity(), updated);
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn floor_source(size: f64) -> Vec<[[f64; 3]; 3]> {
+        vec![
+            [[0.0, 0.0, 0.0], [0.0, 0.0, size], [size, 0.0, 0.0]],
+            [[size, 0.0, 0.0], [0.0, 0.0, size], [size, 0.0, size]],
+        ]
+    }
+
+    fn baked_triangles(world: &NavigationRuntimeWorld, entity: EntityId) -> Option<usize> {
+        world
+            .navmesh_surfaces()
+            .iter()
+            .find(|surface| surface.entity == entity)
+            .map(|surface| surface.baked_triangles)
+    }
+
+    #[test]
+    fn failed_bake_keeps_the_previous_geometry_and_the_stale_flags(
+    ) -> Result<(), NavigationRuntimeError> {
+        let mut world = NavigationRuntimeWorld::new(NavMesh::default());
+        let good = EntityId::new(1);
+        world.register_navmesh_surface(good, floor_source(4.0), NavMeshBuildSettings::default());
+        let baked = world.bake_navmesh_surfaces()?;
+        assert!(baked > 0, "baked triangles {baked}");
+        let installed = world.surface_triangles().len();
+        assert_eq!(installed, baked);
+
+        let broken = EntityId::new(2);
+        world.register_navmesh_surface(
+            broken,
+            floor_source(4.0),
+            NavMeshBuildSettings {
+                cell_size: 0.0,
+                ..NavMeshBuildSettings::default()
+            },
+        );
+        world.mark_navmesh_surface_stale(good);
+        assert!(world.stale_navmesh_surfaces().contains(&good));
+
+        assert!(world.bake_navmesh_surfaces().is_err());
+
+        assert_eq!(
+            world.surface_triangles().len(),
+            installed,
+            "a failed bake must keep the previous geometry"
+        );
+        assert!(
+            world.stale_navmesh_surfaces().contains(&good),
+            "a failed bake must keep the surfaces stale"
+        );
+        assert_eq!(baked_triangles(&world, good), Some(baked));
+        Ok(())
+    }
+
+    #[test]
+    fn source_replacement_keeps_the_retained_baked_triangle_count(
+    ) -> Result<(), NavigationRuntimeError> {
+        let mut world = NavigationRuntimeWorld::new(NavMesh::default());
+        let entity = EntityId::new(1);
+        world.register_navmesh_surface(entity, floor_source(4.0), NavMeshBuildSettings::default());
+        let baked = world.bake_navmesh_surfaces()?;
+        assert!(baked > 0, "baked triangles {baked}");
+
+        world.set_navmesh_surface_source(entity, floor_source(8.0), vec![EntityId::new(2)]);
+
+        assert_eq!(
+            baked_triangles(&world, entity),
+            Some(baked),
+            "a source replacement must keep the retained count"
+        );
+        assert_eq!(
+            world.surface_triangles().len(),
+            baked,
+            "the world navmesh must keep the baked geometry"
+        );
+
+        let rebaked = world.bake_navmesh_surfaces()?;
+        assert!(rebaked > baked, "rebaked {rebaked} baked {baked}");
+        assert_eq!(baked_triangles(&world, entity), Some(rebaked));
+        assert_eq!(world.surface_triangles().len(), rebaked);
         Ok(())
     }
 }
