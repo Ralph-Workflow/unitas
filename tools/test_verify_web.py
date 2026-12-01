@@ -821,7 +821,15 @@ def audio_verdict(ticks: list[tuple[int, float]] | None = None) -> dict[str, obj
         "errors": [],
         "total_ticks": len(measured),
         "ticks": [
-            {"t": at, "peak": peak, "rms": peak / 2.0, "state": "running"} for at, peak in measured
+            {
+                "t": at,
+                "peak": peak,
+                "rms": peak / 2.0,
+                "state": "running",
+                "tone": peak,
+                "wrong_tone": peak / 1000.0,
+            }
+            for at, peak in measured
         ],
         "window_start": 0,
         "window_end": 3000,

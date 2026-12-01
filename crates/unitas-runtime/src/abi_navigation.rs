@@ -1107,10 +1107,9 @@ pub extern "C" fn unitas_runtime_navmesh_bake_surface(
 
 ffi_export! {
 pub extern "C" fn unitas_runtime_navmesh_refresh_surfaces(handle: u64) -> i32 {
-    // Rebuild the navmesh surfaces whose source geometry changed. The count
-    // of rebuilt surfaces is the result.
     match with_runtime_state(handle, |state| {
         let rebuilt = state.runtime.refresh_navmesh_surfaces();
+        let _ = state.runtime.navigation_mut().bake_navmesh_surfaces();
         state.clear_error();
         rebuilt as i32
     }) {

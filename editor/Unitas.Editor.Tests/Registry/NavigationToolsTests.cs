@@ -11,6 +11,7 @@ namespace Unitas.Editor.Tests.Registry
         {
             FindPathToolIsRegisteredWithReadScopeAndStartGoalSchema();
             AgentStateToolIsRegisteredWithReadScopeAndEntitySchema();
+            SurfaceInfoToolIsRegisteredWithReadScopeAndNoRequiredArguments();
         }
 
         private static void FindPathToolIsRegisteredWithReadScopeAndStartGoalSchema()
@@ -67,6 +68,28 @@ namespace Unitas.Editor.Tests.Registry
             Check.That(
                 "navigation: agent_state schema declares playSessionId as a string",
                 schema["properties"]?["playSessionId"]?["type"]?.GetValue<string>() == "string");
+        }
+
+        private static void SurfaceInfoToolIsRegisteredWithReadScopeAndNoRequiredArguments()
+        {
+            using McpHost host = BuiltinDefaults.CreateHostWithDefaults();
+            using PlaySessionManager manager = new PlaySessionManager();
+            NavigationTools.Register(host, manager);
+
+            ToolDefinition? definition = FindDefinition(host, NavigationTools.SurfaceInfoTool);
+            Check.That("navigation: surface_info tool is registered", definition != null);
+            Check.Equal(
+                "navigation: surface_info scope gate is ReadProject",
+                Scopes.AsString(Scope.ReadProject),
+                Scopes.AsString(definition!.RequiredScope));
+
+            JsonObject schema = (JsonObject)definition.InputSchema;
+            Check.That(
+                "navigation: surface_info schema declares playSessionId as a string",
+                schema["properties"]?["playSessionId"]?["type"]?.GetValue<string>() == "string");
+            Check.That(
+                "navigation: surface_info schema requires no arguments",
+                schema["required"] is null);
         }
 
         private static ToolDefinition? FindDefinition(McpHost host, string name)

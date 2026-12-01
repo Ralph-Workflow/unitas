@@ -23,9 +23,11 @@ namespace Unitas.Editor.Tests.Registry
             ToolDefinition? getHeights = FindTool(host, "terrain.get_heights");
             ToolDefinition? setHeights = FindTool(host, "terrain.set_heights");
             ToolDefinition? info = FindTool(host, "terrain.info");
+            ToolDefinition? renderInfo = FindTool(host, "terrain.render_info");
             Check.That("terrain: terrain.get_heights is registered", getHeights != null);
             Check.That("terrain: terrain.set_heights is registered", setHeights != null);
             Check.That("terrain: terrain.info is registered", info != null);
+            Check.That("terrain: terrain.render_info is registered", renderInfo != null);
             Check.That(
                 "terrain: terrain.get_heights requires ReadProject",
                 getHeights != null && getHeights.RequiredScope == Scope.ReadProject);
@@ -35,6 +37,9 @@ namespace Unitas.Editor.Tests.Registry
             Check.That(
                 "terrain: terrain.info requires ReadProject",
                 info != null && info.RequiredScope == Scope.ReadProject);
+            Check.That(
+                "terrain: terrain.render_info requires ReadProject",
+                renderInfo != null && renderInfo.RequiredScope == Scope.ReadProject);
         }
 
         private static void DeclaresTheTerrainToolInputSchemas()
@@ -81,6 +86,14 @@ namespace Unitas.Editor.Tests.Registry
             Check.That(
                 "terrain: terrain.info keeps entity optional",
                 info != null && !SchemaRequires(info.InputSchema, "entity"));
+
+            ToolDefinition? renderInfo = FindTool(host, "terrain.render_info");
+            Check.That(
+                "terrain: terrain.render_info schema declares entity",
+                renderInfo != null && renderInfo.InputSchema["properties"]?["entity"] != null);
+            Check.That(
+                "terrain: terrain.render_info requires entity",
+                renderInfo != null && SchemaRequires(renderInfo.InputSchema, "entity"));
         }
 
         private static void ClassifiesTerrainSetHeightsAsReversible()
@@ -92,6 +105,7 @@ namespace Unitas.Editor.Tests.Registry
             ToolDefinition? getHeights = FindTool(host, "terrain.get_heights");
             ToolDefinition? setHeights = FindTool(host, "terrain.set_heights");
             ToolDefinition? info = FindTool(host, "terrain.info");
+            ToolDefinition? renderInfo = FindTool(host, "terrain.render_info");
             Check.That(
                 "terrain: terrain.get_heights is classified read-only",
                 getHeights != null && getHeights.EffectiveReversibility == "read-only");
@@ -104,6 +118,9 @@ namespace Unitas.Editor.Tests.Registry
             Check.That(
                 "terrain: terrain.info is classified read-only",
                 info != null && info.EffectiveReversibility == "read-only");
+            Check.That(
+                "terrain: terrain.render_info is classified read-only",
+                renderInfo != null && renderInfo.EffectiveReversibility == "read-only");
         }
 
         private static bool SchemaRequires(JsonNode schema, string field)

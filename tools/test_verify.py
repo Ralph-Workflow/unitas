@@ -1988,15 +1988,17 @@ def test_hosted_scenario_command_uses_the_native_player_project_route() -> None:
     assert all("Unitas.Scripting" not in part for part in command)
 
 
+REPEAT_COUNT = 2
+
+
 def test_hosted_scenario_request_carries_the_scenario_path_and_repeat() -> None:
     scenario = verify_samples.REPO_ROOT / "samples/marble-rush/Scenarios/collect_all.json"
-    expected_repeat = 2
-    assert verify_samples.scenario_repeat(("--repeat", "2")) == expected_repeat
+    assert verify_samples.scenario_repeat(("--repeat", "2")) == REPEAT_COUNT
     assert verify_samples.scenario_repeat(()) == 1
-    assert verify_samples.hosted_scenario_request(scenario, expected_repeat) == {
+    assert verify_samples.hosted_scenario_request(scenario, REPEAT_COUNT) == {
         "cmd": "scenario",
         "path": str(scenario),
-        "repeat": expected_repeat,
+        "repeat": REPEAT_COUNT,
     }
 
 

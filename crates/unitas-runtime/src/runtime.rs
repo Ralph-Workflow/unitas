@@ -802,13 +802,13 @@ impl Runtime {
         self.register_cooked_audio_clips(&cooked.audio, entity_base, &mut diagnostics);
         let rigidbodies = collect_scene_rigidbodies(&physics, entity_base);
         self.register_scene_bodies(&bodies, &descs, &rigidbodies)?;
+        let terrains = crate::runtime_cooked::terrain_bindings_from_cooked(cooked);
+        self.register_scene_terrains(&terrains, entity_base, &graph, &mut diagnostics);
         self.register_scene_navigation(
             &crate::runtime_cooked::navigation_from_cooked(cooked),
             entity_base,
             &graph,
         );
-        let terrains = crate::runtime_cooked::terrain_bindings_from_cooked(cooked);
-        self.register_scene_terrains(&terrains, entity_base, &graph, &mut diagnostics);
         attach_scene_physics_2d(
             &mut self.physics,
             &graph,
@@ -967,6 +967,7 @@ impl Runtime {
         if self.active_scene.is_none() {
             self.active_scene = Some(self.scenes.len() - 1);
         }
+        self.bind_navmesh_scene_geometry();
         self.accumulator = 0.0;
         self.first_tick = true;
         self.is_shutdown = false;
@@ -2014,6 +2015,9 @@ impl Runtime {
         }
         if self.terrain.needs_heightfield_apply() {
             self.terrain.apply_heightfields(self.physics.world_3d_mut());
+        }
+        if self.terrain.needs_render_mesh_apply() {
+            self.apply_terrain_render_meshes();
         }
     }
 

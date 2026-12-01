@@ -30,6 +30,7 @@ MonoBehaviour:
   m_CollectObjects: 0
   m_BuildHeightMesh: 0
   m_DefaultArea: 0
+  m_UseGeometry: 1
 --- !u!1 &200
 GameObject:
   m_Component:

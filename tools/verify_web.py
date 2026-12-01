@@ -1025,7 +1025,73 @@ def audio_tone_samples(report: dict[str, object]) -> list[tuple[float, float, fl
     return measured
 
 
-def _audio_tone_failure_reason(report: dict[str, object]) -> str | None:
+def audio_failure_reason(report: dict[str, object]) -> str | None:
+    audio = report.get("audio")
+    errors = audio.get("errors") if isinstance(audio, dict) else None
+    detail = "; ".join(str(entry) for entry in errors) if isinstance(errors, list) else ""
+    if not isinstance(audio, dict) or audio.get("present") is not True:
+        return (
+            "the page published no audio oracle; the browser never installed the "
+            f"measurement hook{f': {detail}' if detail else ''}"
+        )
+    contexts = audio.get("contexts")
+    if isinstance(contexts, int) and contexts < 1:
+        return (
+            "the page created no AudioContext; the browser never started an audio "
+            "context for the player"
+        )
+    return audio_energy_failure_reason(report) or audio_tone_failure_reason(report)
+
+
+def audio_energy_failure_reason(report: dict[str, object]) -> str | None:
+    measured = audio_ticks(report)
+    if len(measured) < AUDIO_MIN_TICKS:
+        return (
+            f"the audio oracle recorded {len(measured)} energy tick(s) inside the "
+            f"observation window; at least {AUDIO_MIN_TICKS} are required to judge "
+            "the engine's output"
+        )
+    peak = max(value for _at, value in measured)
+    if peak <= AUDIO_ENERGY_FLOOR:
+        return (
+            f"the measured audio peak is {peak:.6f} at or below the energy floor "
+            f"{AUDIO_ENERGY_FLOOR:.6f}; the engine produced no audible output"
+        )
+    leading = measured[:AUDIO_EDGE_SILENCE_TICKS]
+    if any(value <= AUDIO_ENERGY_FLOOR for _at, value in leading):
+        return (
+            "the engine's output began with silence inside the observation window; "
+            "the cooked clip must be audible from the start of the measured window"
+        )
+    trailing = measured[-AUDIO_EDGE_SILENCE_TICKS:]
+    if any(value <= AUDIO_ENERGY_FLOOR for _at, value in trailing):
+        return (
+            "the engine's output ended with silence inside the observation window; "
+            "the cooked clip must stay audible through the end of the measured window"
+        )
+    return audio_continuity_failure_reason(measured)
+
+
+def audio_continuity_failure_reason(measured: list[tuple[float, float]]) -> str | None:
+    sounding = [at for at, value in measured if value > AUDIO_ENERGY_FLOOR]
+    gaps = [later - earlier for earlier, later in itertools.pairwise(sounding)]
+    longest = max(gaps, default=0.0)
+    if longest > AUDIO_MAX_SILENT_RUN_MS:
+        return (
+            f"the engine's output fell silent for {longest:.0f}ms while the clip "
+            f"played; the lane allows at most {AUDIO_MAX_SILENT_RUN_MS:.0f}ms"
+        )
+    sounding_fraction = len(sounding) / len(measured)
+    if sounding_fraction < AUDIO_MIN_SOUNDING_FRACTION:
+        return (
+            f"only {sounding_fraction:.0%} of the observation window carried audible "
+            f"energy; at least {AUDIO_MIN_SOUNDING_FRACTION:.0%} must stay above the "
+            f"energy floor {AUDIO_ENERGY_FLOOR:.6f} (a single blip then silence fails)"
+        )
+    return None
+
+
+def audio_tone_failure_reason(report: dict[str, object]) -> str | None:
     tones = audio_tone_samples(report)
     if not tones:
         return (
@@ -1047,64 +1113,6 @@ def _audio_tone_failure_reason(report: dict[str, object]) -> str | None:
             f"energy {wrong_peak:.6f} by the required ratio {AUDIO_TONE_RATIO_MIN:.2f}"
         )
     return None
-
-
-def _audio_window_failure_reason(
-    measured: list[tuple[float, float]],
-) -> str | None:
-    peak = max(value for _at, value in measured)
-    if peak <= AUDIO_ENERGY_FLOOR:
-        return (
-            f"the measured audio peak is {peak:.6f} at or below the energy floor "
-            f"{AUDIO_ENERGY_FLOOR:.6f}; the engine produced no audible output"
-        )
-    leading = measured[:AUDIO_EDGE_SILENCE_TICKS]
-    if any(value <= AUDIO_ENERGY_FLOOR for _at, value in leading):
-        return (
-            "the engine's output began with silence inside the observation window; "
-            "the cooked clip must be audible from the start of the measured window"
-        )
-    trailing = measured[-AUDIO_EDGE_SILENCE_TICKS:]
-    if any(value <= AUDIO_ENERGY_FLOOR for _at, value in trailing):
-        return (
-            "the engine's output ended with silence inside the observation window; "
-            "the cooked clip must stay audible through the end of the measured window"
-        )
-    sounding = [at for at, value in measured if value > AUDIO_ENERGY_FLOOR]
-    sounding_fraction = len(sounding) / len(measured)
-    if sounding_fraction < AUDIO_MIN_SOUNDING_FRACTION:
-        return (
-            f"only {sounding_fraction:.0%} of the observation window carried audible "
-            f"energy; at least {AUDIO_MIN_SOUNDING_FRACTION:.0%} must stay above the "
-            f"energy floor {AUDIO_ENERGY_FLOOR:.6f} (a single blip then silence fails)"
-        )
-    gaps = [later - earlier for earlier, later in itertools.pairwise(sounding)]
-    longest = max(gaps, default=0.0)
-    if longest > AUDIO_MAX_SILENT_RUN_MS:
-        return (
-            f"the engine's output fell silent for {longest:.0f}ms while the clip "
-            f"played; the lane allows at most {AUDIO_MAX_SILENT_RUN_MS:.0f}ms"
-        )
-    return None
-
-
-def audio_failure_reason(report: dict[str, object]) -> str | None:
-    audio = report.get("audio")
-    errors = audio.get("errors") if isinstance(audio, dict) else None
-    detail = "; ".join(str(entry) for entry in errors) if isinstance(errors, list) else ""
-    if not isinstance(audio, dict) or audio.get("present") is not True:
-        return (
-            "the page published no audio oracle; the browser never installed the "
-            f"measurement hook{f': {detail}' if detail else ''}"
-        )
-    measured = audio_ticks(report)
-    if len(measured) < AUDIO_MIN_TICKS:
-        return (
-            f"the audio oracle recorded {len(measured)} energy tick(s) inside the "
-            f"observation window; at least {AUDIO_MIN_TICKS} are required to judge "
-            "the engine's output"
-        )
-    return _audio_window_failure_reason(measured) or _audio_tone_failure_reason(report)
 
 
 def report_failure_reason(report: dict[str, object]) -> str | None:

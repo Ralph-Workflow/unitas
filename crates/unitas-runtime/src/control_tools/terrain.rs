@@ -6,6 +6,7 @@ use super::{ToolContext, ToolError, ToolSpec};
 const GET_HEIGHTS: &str = "terrain.get_heights";
 const SET_HEIGHTS: &str = "terrain.set_heights";
 const INFO: &str = "terrain.info";
+const RENDER_INFO: &str = "terrain.render_info";
 
 pub(crate) fn specs() -> Vec<ToolSpec> {
     vec![
@@ -52,6 +53,17 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
                 "required": ["entity"],
             }),
         },
+        ToolSpec {
+            name: RENDER_INFO,
+            description: "Report a terrain's render mesh stats: resolution, size, revision, vertices, indices, and rendered flag",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "entity": { "type": "integer", "minimum": 0 },
+                },
+                "required": ["entity"],
+            }),
+        },
     ]
 }
 
@@ -64,6 +76,7 @@ pub(crate) fn invoke(
         GET_HEIGHTS => Some(get_heights(context, arguments)),
         SET_HEIGHTS => Some(set_heights(context, arguments)),
         INFO => Some(info(context, arguments)),
+        RENDER_INFO => Some(render_info(context, arguments)),
         _ => None,
     }
 }
@@ -163,6 +176,26 @@ fn info(context: &mut ToolContext<'_>, arguments: &Value) -> Result<Value, ToolE
         "size": terrain.size(),
         "resolution": [resolution, resolution],
         "layers": layers,
+    }))
+}
+
+fn render_info(context: &mut ToolContext<'_>, arguments: &Value) -> Result<Value, ToolError> {
+    let object = arguments_object(arguments)?;
+    let entity = required_entity(object, "entity")?;
+    let Some(stats) = context.runtime.terrain_render_stats(entity) else {
+        return Err(ToolError::InvalidArgument(format!(
+            "entity {} has no terrain",
+            entity.as_u64()
+        )));
+    };
+    Ok(json!({
+        "entity": stats.entity.as_u64(),
+        "resolution": stats.resolution,
+        "size": stats.size,
+        "revision": stats.revision,
+        "vertices": stats.vertices,
+        "indices": stats.indices,
+        "rendered": stats.rendered,
     }))
 }
 
@@ -352,6 +385,39 @@ mod tests {
                 .and_then(Value::as_str),
             Some("Grass")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn render_info_reports_render_stats_fields() -> Result<(), String> {
+        let (mut runtime, data) = runtime_with_terrain()?;
+        runtime.apply_terrain_render_meshes();
+        let report = call(&mut runtime, RENDER_INFO, &json!({ "entity": ENTITY }));
+        let report = match report {
+            Ok(report) => report,
+            Err(error) => return Err(error.message()),
+        };
+        assert_eq!(report.get("entity").and_then(Value::as_u64), Some(ENTITY));
+        assert_eq!(
+            report.get("resolution").and_then(Value::as_u64),
+            Some(RESOLUTION as u64)
+        );
+        let size = report
+            .get("size")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(size.len(), 3);
+        assert!((size[0].as_f64().unwrap_or_default() - TERRAIN_SIZE[0]).abs() < 1e-9);
+        assert!((size[1].as_f64().unwrap_or_default() - TERRAIN_SIZE[1]).abs() < 1e-9);
+        assert!((size[2].as_f64().unwrap_or_default() - TERRAIN_SIZE[2]).abs() < 1e-9);
+        assert_eq!(
+            report.get("revision").and_then(Value::as_u64),
+            Some(data.revision())
+        );
+        assert_eq!(report.get("vertices").and_then(Value::as_u64), Some(9));
+        assert_eq!(report.get("indices").and_then(Value::as_u64), Some(24));
+        assert_eq!(report.get("rendered").and_then(Value::as_bool), Some(true));
         Ok(())
     }
 
@@ -575,6 +641,13 @@ mod tests {
             matches!(unknown_info, Err(ToolError::InvalidArgument(_))),
             "unknown info entity: {:?}",
             unknown_info.err().map(|error| error.message())
+        );
+
+        let unknown_render = call(&mut runtime, RENDER_INFO, &json!({ "entity": 9999 }));
+        assert!(
+            matches!(unknown_render, Err(ToolError::InvalidArgument(_))),
+            "unknown render_info entity: {:?}",
+            unknown_render.err().map(|error| error.message())
         );
         Ok(())
     }

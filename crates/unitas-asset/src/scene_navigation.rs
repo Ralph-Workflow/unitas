@@ -27,6 +27,9 @@ const NAV_MESH_SURFACE_FIELD_KEYS: [&str; 4] = [
     "m_DefaultArea",
 ];
 
+pub const GEOMETRY_PHYSICS_COLLIDERS: i32 = 0;
+pub const GEOMETRY_RENDER_MESHES: i32 = 1;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CollectObjects {
     #[default]
@@ -390,6 +393,7 @@ fn parse_nav_mesh_surface(
         .and_then(Node::as_i64)
         .map_or(u32::MAX, |bits| bits as u32);
     let default_area = yaml_u32(body.get("m_DefaultArea"), 0);
+    let use_geometry = yaml_i32(body.get("m_UseGeometry"), GEOMETRY_PHYSICS_COLLIDERS);
     let surface_ctx = SurfaceGatherContext {
         surface_entity: entity,
         collect_objects,
@@ -397,6 +401,7 @@ fn parse_nav_mesh_surface(
         center,
         layer_mask,
         default_area,
+        use_geometry,
     };
     let triangles = gather_surface_triangles(
         &surface_ctx,
@@ -414,7 +419,7 @@ fn parse_nav_mesh_surface(
         size,
         center,
         layer_mask,
-        use_geometry: yaml_i32(body.get("m_UseGeometry"), 0),
+        use_geometry,
         default_area,
         triangles,
     }
@@ -427,6 +432,7 @@ struct SurfaceGatherContext {
     center: [f64; 3],
     layer_mask: u32,
     default_area: u32,
+    use_geometry: i32,
 }
 
 fn gather_surface_triangles(
@@ -437,14 +443,28 @@ fn gather_surface_triangles(
     render: &RenderBinding,
     mesh_filters: &[StandaloneMeshFilter],
 ) -> Vec<SceneNavMeshTriangle> {
-    let mut triangles = Vec::new();
-    let mut covered_entities = HashSet::new();
     let entity_layers: HashMap<EntityId, u32> = game_objects
         .values()
         .map(|record| (record.entity, record.layer))
         .collect();
+    if ctx.use_geometry == GEOMETRY_RENDER_MESHES {
+        gather_render_triangles(ctx, graph, render, mesh_filters, &entity_layers)
+    } else {
+        gather_collider_triangles(ctx, graph, physics, &entity_layers)
+    }
+}
+
+fn gather_render_triangles(
+    ctx: &SurfaceGatherContext,
+    graph: &SceneGraph,
+    render: &RenderBinding,
+    mesh_filters: &[StandaloneMeshFilter],
+    entity_layers: &HashMap<EntityId, u32>,
+) -> Vec<SceneNavMeshTriangle> {
+    let mut triangles = Vec::new();
+    let mut covered_entities = HashSet::new();
     for filter in mesh_filters {
-        if !entity_matches_surface(ctx, filter.entity, graph, &entity_layers) {
+        if !entity_matches_surface(ctx, filter.entity, graph, entity_layers) {
             continue;
         }
         if let Some(mesh) = resolve_collision_mesh(
@@ -464,7 +484,7 @@ fn gather_surface_triangles(
     }
     for renderer in &render.renderers {
         if covered_entities.contains(&renderer.entity)
-            || !entity_matches_surface(ctx, renderer.entity, graph, &entity_layers)
+            || !entity_matches_surface(ctx, renderer.entity, graph, entity_layers)
         {
             continue;
         }
@@ -479,14 +499,6 @@ fn gather_surface_triangles(
             covered_entities.insert(renderer.entity);
         }
     }
-    gather_collider_triangles(
-        ctx,
-        graph,
-        physics,
-        &entity_layers,
-        &covered_entities,
-        &mut triangles,
-    );
     triangles
 }
 
@@ -495,13 +507,10 @@ fn gather_collider_triangles(
     graph: &SceneGraph,
     physics: &[PhysicsBinding],
     entity_layers: &HashMap<EntityId, u32>,
-    covered_entities: &HashSet<EntityId>,
-    triangles: &mut Vec<SceneNavMeshTriangle>,
-) {
+) -> Vec<SceneNavMeshTriangle> {
+    let mut triangles = Vec::new();
     for binding in physics {
-        if covered_entities.contains(&binding.entity)
-            || !entity_matches_surface(ctx, binding.entity, graph, entity_layers)
-        {
+        if !entity_matches_surface(ctx, binding.entity, graph, entity_layers) {
             continue;
         }
         for collider in &binding.colliders {
@@ -509,7 +518,7 @@ fn gather_collider_triangles(
                 ColliderComponent::Mesh(mesh_col) => {
                     if let Some(mesh) = resolve_mesh_collider_geometry(mesh_col) {
                         append_world_triangles(
-                            triangles,
+                            &mut triangles,
                             graph,
                             binding.entity,
                             &mesh,
@@ -519,7 +528,7 @@ fn gather_collider_triangles(
                 }
                 ColliderComponent::Box(box_col) if !box_col.is_trigger => {
                     append_box_collider_top_triangles(
-                        triangles,
+                        &mut triangles,
                         graph,
                         binding.entity,
                         box_col,
@@ -530,6 +539,7 @@ fn gather_collider_triangles(
             }
         }
     }
+    triangles
 }
 
 fn entity_matches_surface(
@@ -721,11 +731,14 @@ fn is_walkable_upward_triangle(p0: [f64; 3], p1: [f64; 3], p2: [f64; 3]) -> bool
 
 #[cfg(test)]
 mod tests {
+    use std::cmp::Ordering;
     use std::error::Error;
 
     use unitas_core::EntityId;
 
-    use super::{CollectObjects, NavMeshObstacleShape, NAV_MESH_SURFACE_SCRIPT_GUID};
+    use super::{
+        CollectObjects, NavMeshObstacleShape, SceneNavMeshTriangle, NAV_MESH_SURFACE_SCRIPT_GUID,
+    };
     use crate::scene::assemble_scene_bundle;
     use crate::unity_yaml;
 
@@ -757,6 +770,7 @@ MonoBehaviour:
   m_AgentTypeID: 0
   m_CollectObjects: 0
   m_DefaultArea: 0
+  m_UseGeometry: 1
 --- !u!1 &200
 GameObject:
   m_Name: Runner
@@ -831,8 +845,177 @@ OffMeshLink:
         assert_eq!(assembled.navigation.surfaces.len(), 1);
         let surface = &assembled.navigation.surfaces[0];
         assert_eq!(surface.collect_objects, CollectObjects::All);
+        assert_eq!(surface.use_geometry, 1);
         assert_eq!(surface.triangles.len(), 2);
         assert!(assembled.diagnostics.is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn physics_colliders_geometry_source_collects_collider_geometry_only(
+    ) -> Result<(), Box<dyn Error>> {
+        let triangles = surface_triangles(&geometry_source_scene(0))?;
+        assert_eq!(
+            triangles.len(),
+            4,
+            "one top quad per non-trigger box collider"
+        );
+        assert_corners(
+            &triangles,
+            &[
+                [-1.0, 0.5, -1.0],
+                [-1.0, 0.5, 1.0],
+                [1.0, 0.5, -1.0],
+                [1.0, 0.5, 1.0],
+                [18.0, 1.0, -2.0],
+                [18.0, 1.0, 2.0],
+                [22.0, 1.0, -2.0],
+                [22.0, 1.0, 2.0],
+            ],
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn render_meshes_geometry_source_collects_render_geometry_only() -> Result<(), Box<dyn Error>> {
+        let triangles = surface_triangles(&geometry_source_scene(1))?;
+        assert_eq!(triangles.len(), 4, "one quad per authored render mesh");
+        assert_corners(
+            &triangles,
+            &[
+                [-5.0, 0.0, -5.0],
+                [-5.0, 0.0, 5.0],
+                [5.0, 0.0, -5.0],
+                [5.0, 0.0, 5.0],
+                [15.0, 0.0, -5.0],
+                [15.0, 0.0, 5.0],
+                [25.0, 0.0, -5.0],
+                [25.0, 0.0, 5.0],
+            ],
+        );
+        Ok(())
+    }
+
+    fn surface_triangles(yaml: &str) -> Result<Vec<SceneNavMeshTriangle>, Box<dyn Error>> {
+        let assembled = assemble_scene_bundle(&unity_yaml::parse(yaml)?)?;
+        let surfaces = &assembled.navigation.surfaces;
+        assert_eq!(surfaces.len(), 1, "the scene authors one surface");
+        Ok(surfaces[0].triangles.clone())
+    }
+
+    fn assert_corners(triangles: &[SceneNavMeshTriangle], expected: &[[f64; 3]]) {
+        let mut corners: Vec<[f64; 3]> = triangles.iter().flat_map(|t| t.vertices).collect();
+        corners.sort_by(|a, b| {
+            a[0].partial_cmp(&b[0])
+                .unwrap_or(Ordering::Equal)
+                .then_with(|| a[1].partial_cmp(&b[1]).unwrap_or(Ordering::Equal))
+                .then_with(|| a[2].partial_cmp(&b[2]).unwrap_or(Ordering::Equal))
+        });
+        corners.dedup();
+        assert_eq!(corners.len(), expected.len(), "distinct corner count");
+        for (actual, want) in corners.iter().zip(expected) {
+            for axis in 0..3 {
+                assert!(
+                    (actual[axis] - want[axis]).abs() < 1e-6,
+                    "corner {actual:?} does not match {want:?}"
+                );
+            }
+        }
+    }
+
+    fn geometry_source_scene(use_geometry: i32) -> String {
+        format!(
+            "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &100
+GameObject:
+  m_Name: Surface
+--- !u!4 &101
+Transform:
+  m_GameObject: {{fileID: 100}}
+  m_LocalRotation: {{x: 0, y: 0, z: 0, w: 1}}
+  m_LocalPosition: {{x: 0, y: 0, z: 0}}
+  m_LocalScale: {{x: 1, y: 1, z: 1}}
+  m_Children: []
+  m_Father: {{fileID: 0}}
+--- !u!114 &102
+MonoBehaviour:
+  m_GameObject: {{fileID: 100}}
+  m_Enabled: 1
+  m_Script: {{fileID: 11500000, guid: {NAV_MESH_SURFACE_SCRIPT_GUID}, type: 3}}
+  m_AgentTypeID: 0
+  m_CollectObjects: 0
+  m_BuildHeightMesh: 0
+  m_DefaultArea: 0
+  m_UseGeometry: {use_geometry}
+--- !u!1 &200
+GameObject:
+  m_Name: ColliderOnly
+--- !u!4 &201
+Transform:
+  m_GameObject: {{fileID: 200}}
+  m_LocalRotation: {{x: 0, y: 0, z: 0, w: 1}}
+  m_LocalPosition: {{x: 0, y: 0, z: 0}}
+  m_LocalScale: {{x: 1, y: 1, z: 1}}
+  m_Children: []
+  m_Father: {{fileID: 0}}
+--- !u!65 &202
+BoxCollider:
+  m_GameObject: {{fileID: 200}}
+  m_Center: {{x: 0, y: 0, z: 0}}
+  m_Size: {{x: 2, y: 1, z: 2}}
+  m_IsTrigger: 0
+--- !u!65 &203
+BoxCollider:
+  m_GameObject: {{fileID: 200}}
+  m_Center: {{x: 0, y: 0, z: 0}}
+  m_Size: {{x: 6, y: 1, z: 6}}
+  m_IsTrigger: 1
+--- !u!1 &300
+GameObject:
+  m_Name: RenderOnly
+--- !u!4 &301
+Transform:
+  m_GameObject: {{fileID: 300}}
+  m_LocalRotation: {{x: 0, y: 0, z: 0, w: 1}}
+  m_LocalPosition: {{x: 0, y: 0, z: 0}}
+  m_LocalScale: {{x: 1, y: 1, z: 1}}
+  m_Children: []
+  m_Father: {{fileID: 0}}
+--- !u!33 &302
+MeshFilter:
+  m_GameObject: {{fileID: 300}}
+  m_Mesh: {{fileID: 10209, guid: 0000000000000000e000000000000000, type: 0}}
+--- !u!23 &303
+MeshRenderer:
+  m_GameObject: {{fileID: 300}}
+  m_Enabled: 1
+--- !u!1 &400
+GameObject:
+  m_Name: Mixed
+--- !u!4 &401
+Transform:
+  m_GameObject: {{fileID: 400}}
+  m_LocalRotation: {{x: 0, y: 0, z: 0, w: 1}}
+  m_LocalPosition: {{x: 20, y: 0, z: 0}}
+  m_LocalScale: {{x: 1, y: 1, z: 1}}
+  m_Children: []
+  m_Father: {{fileID: 0}}
+--- !u!33 &402
+MeshFilter:
+  m_GameObject: {{fileID: 400}}
+  m_Mesh: {{fileID: 10209, guid: 0000000000000000e000000000000000, type: 0}}
+--- !u!23 &403
+MeshRenderer:
+  m_GameObject: {{fileID: 400}}
+  m_Enabled: 1
+--- !u!65 &404
+BoxCollider:
+  m_GameObject: {{fileID: 400}}
+  m_Center: {{x: 0, y: 0, z: 0}}
+  m_Size: {{x: 4, y: 2, z: 4}}
+  m_IsTrigger: 0
+"
+        )
     }
 }

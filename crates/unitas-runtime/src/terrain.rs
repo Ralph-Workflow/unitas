@@ -33,11 +33,41 @@ impl std::fmt::Display for TerrainRuntimeError {
 
 impl std::error::Error for TerrainRuntimeError {}
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct TerrainHeightMesh {
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub uvs: Vec<[f32; 2]>,
+    pub indices: Vec<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TerrainRenderStats {
+    pub entity: EntityId,
+    pub resolution: usize,
+    pub size: [f64; 3],
+    pub revision: u64,
+    pub vertices: usize,
+    pub indices: usize,
+    pub rendered: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TerrainRenderHandles {
+    pub renderer: u64,
+    pub mesh: u64,
+    pub material: u64,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct TerrainWorld {
     terrains: BTreeMap<EntityId, Terrain>,
     colliders: BTreeMap<EntityId, EntityId>,
     applied_revisions: BTreeMap<EntityId, u64>,
+    applied_render_revisions: BTreeMap<EntityId, u64>,
+    render_vertex_counts: BTreeMap<EntityId, usize>,
+    render_index_counts: BTreeMap<EntityId, usize>,
+    render_handles: BTreeMap<EntityId, TerrainRenderHandles>,
     wind_zones: BTreeMap<EntityId, WindZone>,
     heightfield_apply_pending: bool,
     heightfield_apply_count: u64,
@@ -275,6 +305,10 @@ impl TerrainWorld {
     pub fn remove_terrain(&mut self, entity: EntityId) -> Option<Terrain> {
         self.colliders.remove(&entity);
         self.applied_revisions.remove(&entity);
+        self.applied_render_revisions.remove(&entity);
+        self.render_vertex_counts.remove(&entity);
+        self.render_index_counts.remove(&entity);
+        self.render_handles.remove(&entity);
         self.terrains.remove(&entity)
     }
 
@@ -439,6 +473,169 @@ impl TerrainWorld {
             self.applied_revisions.insert(entity, revision);
         }
     }
+
+    pub fn needs_render_mesh_apply(&self) -> bool {
+        if self.terrains.is_empty() {
+            return false;
+        }
+        self.terrains.iter().any(|(entity, terrain)| {
+            self.applied_render_revisions.get(entity) != Some(&terrain.data().revision())
+        })
+    }
+
+    pub fn apply_terrain_render_meshes(
+        &mut self,
+        mut upload: impl FnMut(EntityId, TerrainHeightMesh),
+    ) {
+        let entities: Vec<EntityId> = self.terrains.keys().copied().collect();
+        for entity in entities {
+            let Some(terrain) = self.terrains.get(&entity) else {
+                continue;
+            };
+            let revision = terrain.data().revision();
+            if self.applied_render_revisions.get(&entity) == Some(&revision) {
+                continue;
+            }
+            let mesh = build_terrain_height_mesh(terrain);
+            let vertices = mesh.positions.len();
+            let indices = mesh.indices.len();
+            upload(entity, mesh);
+            self.applied_render_revisions.insert(entity, revision);
+            self.render_vertex_counts.insert(entity, vertices);
+            self.render_index_counts.insert(entity, indices);
+        }
+    }
+
+    pub fn render_stats(&self, entity: EntityId) -> Option<TerrainRenderStats> {
+        let terrain = self.terrains.get(&entity)?;
+        let resolution = terrain.data().heightmap_resolution();
+        let vertices = self.render_vertex_counts.get(&entity).copied().unwrap_or(0);
+        let indices = self.render_index_counts.get(&entity).copied().unwrap_or(0);
+        let rendered = self.applied_render_revisions.contains_key(&entity) && vertices > 0;
+        Some(TerrainRenderStats {
+            entity,
+            resolution,
+            size: terrain.size(),
+            revision: terrain.data().revision(),
+            vertices,
+            indices,
+            rendered,
+        })
+    }
+
+    pub fn render_handles(&self, entity: EntityId) -> Option<TerrainRenderHandles> {
+        self.render_handles.get(&entity).copied()
+    }
+
+    pub fn set_render_handles(&mut self, entity: EntityId, handles: TerrainRenderHandles) {
+        self.render_handles.insert(entity, handles);
+    }
+
+    pub fn take_render_handles(&mut self, entity: EntityId) -> Option<TerrainRenderHandles> {
+        self.render_handles.remove(&entity)
+    }
+
+    pub fn terrain_entities(&self) -> Vec<EntityId> {
+        self.terrains.keys().copied().collect()
+    }
+}
+
+pub fn build_terrain_height_mesh(terrain: &Terrain) -> TerrainHeightMesh {
+    let data = terrain.data();
+    let resolution = data.heightmap_resolution();
+    let size = data.size();
+    let position = terrain.position();
+    let heights = data.heights();
+    let holes = data.holes();
+    let last = resolution.saturating_sub(1).max(1) as f64;
+    let step_x = if resolution > 1 { size[0] / last } else { 0.0 };
+    let step_z = if resolution > 1 { size[2] / last } else { 0.0 };
+    let origin_x = position[0] - size[0] * 0.5;
+    let origin_z = position[2] - size[2] * 0.5;
+    let mut positions = Vec::with_capacity(resolution * resolution);
+    let mut normals = Vec::with_capacity(resolution * resolution);
+    let mut uvs = Vec::with_capacity(resolution * resolution);
+    for row in 0..resolution {
+        for col in 0..resolution {
+            let index = row * resolution + col;
+            let height = heights.get(index).copied().unwrap_or(0.0);
+            let x = origin_x + col as f64 * step_x;
+            let z = origin_z + row as f64 * step_z;
+            let y = position[1] + height;
+            positions.push([x as f32, y as f32, z as f32]);
+            let left = if col > 0 { heights[index - 1] } else { height };
+            let right = if col + 1 < resolution {
+                heights[index + 1]
+            } else {
+                height
+            };
+            let down = if row > 0 {
+                heights[index - resolution]
+            } else {
+                height
+            };
+            let up = if row + 1 < resolution {
+                heights[index + resolution]
+            } else {
+                height
+            };
+            let span_x = if col > 0 && col + 1 < resolution {
+                step_x * 2.0
+            } else if resolution > 1 {
+                step_x
+            } else {
+                1.0
+            };
+            let span_z = if row > 0 && row + 1 < resolution {
+                step_z * 2.0
+            } else if resolution > 1 {
+                step_z
+            } else {
+                1.0
+            };
+            let slope_x = (right - left) / span_x;
+            let slope_z = (up - down) / span_z;
+            let length = (slope_x * slope_x + 1.0 + slope_z * slope_z).sqrt();
+            normals.push([
+                (-slope_x / length) as f32,
+                (1.0 / length) as f32,
+                (-slope_z / length) as f32,
+            ]);
+            let u = if resolution > 1 {
+                col as f32 / last as f32
+            } else {
+                0.0
+            };
+            let v = if resolution > 1 {
+                row as f32 / last as f32
+            } else {
+                0.0
+            };
+            uvs.push([u, v]);
+        }
+    }
+    let mut indices = Vec::new();
+    if resolution >= 2 {
+        for row in 0..(resolution - 1) {
+            for col in 0..(resolution - 1) {
+                let hole_index = row * resolution + col;
+                if holes.get(hole_index).copied().unwrap_or(false) {
+                    continue;
+                }
+                let i0 = (row * resolution + col) as u32;
+                let i1 = i0 + 1;
+                let i2 = i0 + resolution as u32;
+                let i3 = i2 + 1;
+                indices.extend_from_slice(&[i0, i2, i1, i1, i2, i3]);
+            }
+        }
+    }
+    TerrainHeightMesh {
+        positions,
+        normals,
+        uvs,
+        indices,
+    }
 }
 
 fn terrain_collider_entity(terrain_entity: EntityId) -> EntityId {
@@ -451,9 +648,14 @@ pub fn far_position_impact(position: [f64; 3]) -> LargeWorldImpact {
 
 #[cfg(test)]
 mod tests {
-    use unitas_core::EntityId;
+    use std::error::Error;
 
-    use super::{DEFAULT_TERRAIN_RESOLUTION, DEFAULT_TERRAIN_SIZE, TerrainWorld};
+    use unitas_core::EntityId;
+    use unitas_physics::terrain::TerrainData;
+
+    use super::{
+        DEFAULT_TERRAIN_RESOLUTION, DEFAULT_TERRAIN_SIZE, TerrainWorld, build_terrain_height_mesh,
+    };
 
     #[test]
     fn ensure_terrain_get_set_heights_block_and_sample_height_round_trip() {
@@ -486,5 +688,99 @@ mod tests {
             .sample_height(entity, [15.0, 0.0, 15.0])
             .unwrap_or(-1.0);
         assert!((sampled - 20.0).abs() < 1e-5);
+    }
+
+    fn flat_terrain(
+        resolution: usize,
+        size: [f64; 3],
+        height: f64,
+        position: [f64; 3],
+    ) -> Result<unitas_physics::terrain::Terrain, Box<dyn Error>> {
+        let data = TerrainData::new(resolution, size)?;
+        let mut updates = Vec::new();
+        for row in 0..resolution {
+            for col in 0..resolution {
+                updates.push(([col, row], height));
+            }
+        }
+        data.set_heights(&updates);
+        Ok(unitas_physics::terrain::Terrain::new(data).with_position(position))
+    }
+
+    #[test]
+    fn height_mesh_has_resolution_squared_vertices_for_res_3() -> Result<(), Box<dyn Error>> {
+        let terrain = flat_terrain(3, [30.0, 40.0, 30.0], 5.0, [15.0, 0.0, 15.0])?;
+        let mesh = build_terrain_height_mesh(&terrain);
+        assert_eq!(mesh.positions.len(), 9);
+        assert_eq!(mesh.normals.len(), 9);
+        assert_eq!(mesh.uvs.len(), 9);
+        assert_eq!(mesh.indices.len(), 24);
+        Ok(())
+    }
+
+    #[test]
+    fn height_mesh_first_vertex_is_min_corner_for_res_3() -> Result<(), Box<dyn Error>> {
+        let terrain = flat_terrain(3, [30.0, 40.0, 30.0], 5.0, [15.0, 0.0, 15.0])?;
+        let mesh = build_terrain_height_mesh(&terrain);
+        let first = mesh.positions[0];
+        assert!((first[0] - 0.0).abs() < 1e-5);
+        assert!((first[1] - 5.0).abs() < 1e-5);
+        assert!((first[2] - 0.0).abs() < 1e-5);
+        Ok(())
+    }
+
+    #[test]
+    fn height_mesh_normals_point_up_on_flat_ground() -> Result<(), Box<dyn Error>> {
+        let terrain = flat_terrain(3, [30.0, 10.0, 30.0], 2.0, [0.0, 0.0, 0.0])?;
+        let mesh = build_terrain_height_mesh(&terrain);
+        for normal in &mesh.normals {
+            assert!((normal[0] - 0.0).abs() < 1e-5);
+            assert!((normal[1] - 1.0).abs() < 1e-5);
+            assert!((normal[2] - 0.0).abs() < 1e-5);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn height_mesh_drops_hole_quad() -> Result<(), Box<dyn Error>> {
+        let terrain = flat_terrain(3, [30.0, 10.0, 30.0], 2.0, [0.0, 0.0, 0.0])?;
+        terrain.data().set_hole(0, 0, true);
+        let mesh = build_terrain_height_mesh(&terrain);
+        assert_eq!(mesh.positions.len(), 9);
+        assert_eq!(mesh.indices.len(), 18);
+        Ok(())
+    }
+
+    #[test]
+    fn render_mesh_apply_is_gated_by_revision() -> Result<(), Box<dyn Error>> {
+        let mut world = TerrainWorld::new();
+        let entity = EntityId::new(7);
+        let data = TerrainData::new(3, [30.0, 10.0, 30.0])?;
+        world.register_terrain(entity, &data, [0.0, 0.0, 0.0])?;
+        let mut uploads = 0_u32;
+        world.apply_terrain_render_meshes(|_, _| {
+            uploads += 1;
+        });
+        assert_eq!(uploads, 1);
+        assert!(!world.needs_render_mesh_apply());
+        world.apply_terrain_render_meshes(|_, _| {
+            uploads += 1;
+        });
+        assert_eq!(uploads, 1);
+        world.set_heights(entity, &[([1, 1], 4.0)])?;
+        assert!(world.needs_render_mesh_apply());
+        world.apply_terrain_render_meshes(|_, _| {
+            uploads += 1;
+        });
+        assert_eq!(uploads, 2);
+        let stats = world.render_stats(entity).ok_or("stats")?;
+        assert_eq!(stats.entity, entity);
+        assert_eq!(stats.resolution, 3);
+        assert_eq!(stats.size, [30.0, 10.0, 30.0]);
+        assert_eq!(stats.vertices, 9);
+        assert_eq!(stats.indices, 24);
+        assert!(stats.rendered);
+        assert_eq!(stats.revision, data.revision());
+        Ok(())
     }
 }

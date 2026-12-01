@@ -8,6 +8,7 @@ namespace Unitas.Editor.Mcp
         public const string GetHeightsTool = "terrain.get_heights";
         public const string SetHeightsTool = "terrain.set_heights";
         public const string InfoTool = "terrain.info";
+        public const string RenderInfoTool = "terrain.render_info";
         public const string SessionOrigin = "unitas://play/session";
 
         public static void Register(McpHost host, PlaySessionManager sessionManager)
@@ -110,6 +111,29 @@ namespace Unitas.Editor.Mcp
                     },
                     Scope.ReadProject),
                 arguments => HandleInfo(host, sessionManager, arguments));
+
+            host.RegisterTool(
+                new ToolDefinition(
+                    RenderInfoTool,
+                    "Report terrain render mesh stats in the running session: resolution, size, revision, vertices, indices, and rendered flag",
+                    new JsonObject
+                    {
+                        ["type"] = "object",
+                        ["properties"] = new JsonObject
+                        {
+                            ["playSessionId"] = new JsonObject
+                            {
+                                ["type"] = "string",
+                            },
+                            ["entity"] = new JsonObject
+                            {
+                                ["type"] = "integer",
+                            },
+                        },
+                        ["required"] = new JsonArray("entity"),
+                    },
+                    Scope.ReadProject),
+                arguments => HandleRenderInfo(host, sessionManager, arguments));
         }
 
         private static ToolOutput HandleGetHeights(
@@ -169,6 +193,22 @@ namespace Unitas.Editor.Mcp
             }
 
             JsonObject payload = ControlToolSession.Invoke(session, InfoTool, request);
+            return ToolOutput.Untrusted(SessionOrigin, payload)
+                .WithAffectedIdentities(session.PlaySessionId);
+        }
+
+        private static ToolOutput HandleRenderInfo(
+            McpHost host,
+            PlaySessionManager manager,
+            JsonNode arguments)
+        {
+            PlaySession session = ControlToolSession.Resolve(host, manager, arguments);
+            long entity = ControlToolSession.RequireInteger(arguments, "entity", RenderInfoTool);
+
+            JsonObject payload = ControlToolSession.Invoke(session, RenderInfoTool, new JsonObject
+            {
+                ["entity"] = entity,
+            });
             return ToolOutput.Untrusted(SessionOrigin, payload)
                 .WithAffectedIdentities(session.PlaySessionId);
         }

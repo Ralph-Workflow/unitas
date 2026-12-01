@@ -889,7 +889,7 @@ fn shared_edge(first: &[[f64; 3]; 3], second: &[[f64; 3]; 3]) -> Option<([f64; 3
     for vertex in first {
         if second
             .iter()
-            .any(|other| distance(*vertex, *other) <= VERTEX_EPSILON)
+            .any(|other| step_vertices_match(*vertex, *other))
         {
             shared.push(*vertex);
         }
@@ -899,6 +899,13 @@ fn shared_edge(first: &[[f64; 3]; 3], second: &[[f64; 3]; 3]) -> Option<([f64; 3
     } else {
         None
     }
+}
+
+fn step_vertices_match(first: [f64; 3], second: [f64; 3]) -> bool {
+    const STEP_HEIGHT: f64 = 0.4;
+    (first[0] - second[0]).abs() <= VERTEX_EPSILON
+        && (first[2] - second[2]).abs() <= VERTEX_EPSILON
+        && (first[1] - second[1]).abs() <= STEP_HEIGHT
 }
 
 fn point_in_triangle(point: [f64; 3], vertices: &[[f64; 3]; 3]) -> bool {

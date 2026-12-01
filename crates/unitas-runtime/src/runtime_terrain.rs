@@ -1,8 +1,10 @@
 use unitas_asset::scene_terrain::TerrainBinding;
 use unitas_core::{EntityId, SceneGraph};
 use unitas_physics::terrain::TerrainData;
+use unitas_render::Vec3;
 
 use super::Runtime;
+use crate::terrain::{TerrainHeightMesh, TerrainRenderHandles, TerrainRenderStats};
 
 impl Runtime {
     pub fn register_scene_terrains(
@@ -46,6 +48,7 @@ impl Runtime {
                 world_origin[1],
                 world_origin[2] + size[2] * 0.5,
             ];
+            self.release_terrain_render_mesh(entity);
             let _ = self.terrain.remove_terrain(entity);
             if self
                 .terrain
@@ -60,6 +63,151 @@ impl Runtime {
                 terrain_entities.push(entity);
             }
         }
+        if !terrain_entities.is_empty() {
+            self.apply_terrain_render_meshes();
+        }
         terrain_entities
+    }
+
+    pub fn apply_terrain_render_meshes(&mut self) {
+        let mut pending = Vec::new();
+        self.terrain
+            .apply_terrain_render_meshes(|entity, mesh| pending.push((entity, mesh)));
+        for (entity, mesh) in pending {
+            self.upsert_terrain_render_mesh(entity, mesh);
+        }
+    }
+
+    pub fn terrain_render_stats(&self, entity: EntityId) -> Option<TerrainRenderStats> {
+        self.terrain.render_stats(entity)
+    }
+
+    fn release_terrain_render_mesh(&mut self, entity: EntityId) {
+        let Some(previous) = self.terrain.take_render_handles(entity) else {
+            return;
+        };
+        let _ = self.set_render_renderer_enabled(previous.renderer, false);
+        let _ = self.destroy_render_mesh(previous.mesh);
+    }
+
+    fn upsert_terrain_render_mesh(&mut self, entity: EntityId, mesh: TerrainHeightMesh) {
+        let positions = mesh
+            .positions
+            .iter()
+            .map(|p| Vec3::new(p[0], p[1], p[2]))
+            .collect();
+        let normals = mesh
+            .normals
+            .iter()
+            .map(|n| Vec3::new(n[0], n[1], n[2]))
+            .collect();
+        let previous = self.terrain.take_render_handles(entity);
+        let material = match previous {
+            Some(previous) => {
+                let _ = self.set_render_renderer_enabled(previous.renderer, false);
+                let _ = self.destroy_render_mesh(previous.mesh);
+                previous.material
+            }
+            None => self.create_render_material(),
+        };
+        let mesh_handle =
+            self.create_render_mesh_with_uvs(positions, normals, mesh.indices, mesh.uvs);
+        let renderer = self.create_render_renderer(Some(entity), Some(mesh_handle), Some(material));
+        self.terrain.set_render_handles(
+            entity,
+            TerrainRenderHandles {
+                renderer,
+                mesh: mesh_handle,
+                material,
+            },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+
+    use unitas_core::EntityId;
+    use unitas_physics::terrain::TerrainData;
+
+    use super::Runtime;
+
+    #[test]
+    fn register_terrain_publishes_render_mesh_and_stats() -> Result<(), Box<dyn Error>> {
+        let mut runtime = Runtime::new()?;
+        let entity = EntityId::new(21);
+        let data = TerrainData::new(3, [30.0, 40.0, 30.0])?;
+        let mut updates = Vec::new();
+        for row in 0..3 {
+            for col in 0..3 {
+                updates.push(([col, row], 5.0));
+            }
+        }
+        data.set_heights(&updates);
+        runtime
+            .terrain_mut()
+            .register_terrain(entity, &data, [15.0, 0.0, 15.0])?;
+        runtime.apply_terrain_render_meshes();
+        let renderable = runtime
+            .scene_renderables()
+            .into_iter()
+            .find(|item| item.entity == entity)
+            .ok_or("terrain renderable")?;
+        assert_eq!(renderable.mesh.positions.len(), 9);
+        let first = renderable.mesh.positions[0];
+        assert!((first.x - 0.0).abs() < 1e-5);
+        assert!((first.y - 5.0).abs() < 1e-5);
+        assert!((first.z - 0.0).abs() < 1e-5);
+        for normal in &renderable.mesh.normals {
+            assert!((normal.x - 0.0).abs() < 1e-5);
+            assert!((normal.y - 1.0).abs() < 1e-5);
+            assert!((normal.z - 0.0).abs() < 1e-5);
+        }
+        let stats = runtime.terrain_render_stats(entity).ok_or("stats")?;
+        assert_eq!(stats.entity, entity);
+        assert_eq!(stats.resolution, 3);
+        assert_eq!(stats.size, [30.0, 40.0, 30.0]);
+        assert_eq!(stats.vertices, 9);
+        assert_eq!(stats.indices, 24);
+        assert!(stats.rendered);
+        assert_eq!(stats.revision, data.revision());
+        Ok(())
+    }
+
+    #[test]
+    fn tick_rebuilds_terrain_render_mesh_after_set_heights() -> Result<(), Box<dyn Error>> {
+        let mut runtime = Runtime::new()?;
+        let entity = EntityId::new(22);
+        let data = TerrainData::new(3, [30.0, 10.0, 30.0])?;
+        runtime
+            .terrain_mut()
+            .register_terrain(entity, &data, [0.0, 0.0, 0.0])?;
+        runtime.apply_terrain_render_meshes();
+        let before = runtime
+            .scene_renderables()
+            .into_iter()
+            .find(|item| item.entity == entity)
+            .ok_or("before")?
+            .mesh
+            .positions[0]
+            .y;
+        runtime.terrain().set_heights(entity, &[([0, 0], 7.5)])?;
+        runtime.tick(0.0)?;
+        runtime.tick(0.0)?;
+        let after = runtime
+            .scene_renderables()
+            .into_iter()
+            .find(|item| item.entity == entity)
+            .ok_or("after")?
+            .mesh
+            .positions[0]
+            .y;
+        assert!((before - 0.0).abs() < 1e-5);
+        assert!((after - 7.5).abs() < 1e-5);
+        let stats = runtime.terrain_render_stats(entity).ok_or("stats")?;
+        assert_eq!(stats.revision, data.revision());
+        assert!(stats.rendered);
+        Ok(())
     }
 }

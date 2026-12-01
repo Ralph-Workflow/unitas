@@ -7,6 +7,7 @@ namespace Unitas.Editor.Mcp
     {
         public const string FindPathTool = "navigation.find_path";
         public const string AgentStateTool = "navigation.agent_state";
+        public const string SurfaceInfoTool = "navigation.surface_info";
         public const string SessionOrigin = "unitas://play/session";
 
         public static void Register(McpHost host, PlaySessionManager sessionManager)
@@ -63,6 +64,24 @@ namespace Unitas.Editor.Mcp
                     },
                     Scope.ReadProject),
                 arguments => HandleAgentState(host, sessionManager, arguments));
+
+            host.RegisterTool(
+                new ToolDefinition(
+                    SurfaceInfoTool,
+                    "Report the baked navmesh surfaces of the running session: geometry source, build settings, baked triangle count, contributor entities, and staleness",
+                    new JsonObject
+                    {
+                        ["type"] = "object",
+                        ["properties"] = new JsonObject
+                        {
+                            ["playSessionId"] = new JsonObject
+                            {
+                                ["type"] = "string",
+                            },
+                        },
+                    },
+                    Scope.ReadProject),
+                arguments => HandleSurfaceInfo(host, sessionManager, arguments));
         }
 
         private static ToolOutput HandleFindPath(
@@ -97,6 +116,17 @@ namespace Unitas.Editor.Mcp
                 ["entity"] = entity,
             });
 
+            return ToolOutput.Untrusted(SessionOrigin, payload)
+                .WithAffectedIdentities(session.PlaySessionId);
+        }
+
+        private static ToolOutput HandleSurfaceInfo(
+            McpHost host,
+            PlaySessionManager manager,
+            JsonNode arguments)
+        {
+            PlaySession session = ControlToolSession.Resolve(host, manager, arguments);
+            JsonObject payload = ControlToolSession.Invoke(session, SurfaceInfoTool, new JsonObject());
             return ToolOutput.Untrusted(SessionOrigin, payload)
                 .WithAffectedIdentities(session.PlaySessionId);
         }

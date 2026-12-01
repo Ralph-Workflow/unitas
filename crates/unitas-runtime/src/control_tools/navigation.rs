@@ -1,11 +1,17 @@
 use serde_json::{Map, Value, json};
+use unitas_asset::scene::CollectObjects;
 use unitas_core::EntityId;
-use unitas_physics::navigation::{PathQueryResult, PathQueryStatus, UnreachableReason};
+use unitas_physics::navigation::{
+    NavMeshBuildSettings, PathQueryResult, PathQueryStatus, UnreachableReason, bake,
+};
+
+use crate::navigation::RuntimeNavMeshSurface;
 
 use super::{ToolContext, ToolError, ToolSpec};
 
 const FIND_PATH: &str = "navigation.find_path";
 const AGENT_STATE: &str = "navigation.agent_state";
+const SURFACE_INFO: &str = "navigation.surface_info";
 
 pub(crate) fn specs() -> Vec<ToolSpec> {
     vec![
@@ -44,6 +50,14 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
                 "required": ["entity"],
             }),
         },
+        ToolSpec {
+            name: SURFACE_INFO,
+            description: "Report the baked navmesh surfaces: geometry source, build settings, baked triangle count, contributor entities, and staleness",
+            input_schema: json!({
+                "type": "object",
+                "properties": {},
+            }),
+        },
     ]
 }
 
@@ -55,6 +69,7 @@ pub(crate) fn invoke(
     match name {
         FIND_PATH => Some(find_path(context, arguments)),
         AGENT_STATE => Some(agent_state(context, arguments)),
+        SURFACE_INFO => Some(surface_info(context, arguments)),
         _ => None,
     }
 }
@@ -94,6 +109,77 @@ fn agent_state(context: &mut ToolContext<'_>, arguments: &Value) -> Result<Value
         "destination": agent.destination().map_or(Value::Null, vec3_json),
         "next_position": vec3_json(agent.next_position()),
     }))
+}
+
+fn surface_info(context: &mut ToolContext<'_>, arguments: &Value) -> Result<Value, ToolError> {
+    let _arguments = arguments_object(arguments)?;
+    let world = &context.runtime.navigation;
+    let stale = world.stale_navmesh_surfaces();
+    let world_baked = world.surface_triangles().len();
+    let surfaces_list = world.navmesh_surfaces();
+    let surfaces: Vec<Value> = surfaces_list
+        .iter()
+        .map(|surface| {
+            json!({
+                "entity": surface.entity.as_u64(),
+                "geometry_source": geometry_source_json(surface),
+                "settings": settings_json(&surface.settings),
+                "baked_triangles": baked_triangles(surface, surfaces_list.len(), world_baked),
+                "contributors": surface
+                    .contributors
+                    .iter()
+                    .map(|entity| entity.as_u64())
+                    .collect::<Vec<u64>>(),
+                "stale": stale.contains(&surface.entity),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "surfaces": surfaces,
+        "navmesh_triangles": world_baked,
+    }))
+}
+
+fn geometry_source_json(surface: &RuntimeNavMeshSurface) -> Value {
+    json!({
+        "collect_objects": collect_objects_name(surface.collect_objects),
+        "use_geometry": surface.use_geometry,
+        "layer_mask": surface.layer_mask,
+        "source_triangles": surface.source.len(),
+    })
+}
+
+fn collect_objects_name(collect_objects: CollectObjects) -> &'static str {
+    match collect_objects {
+        CollectObjects::All => "all",
+        CollectObjects::Volume => "volume",
+        CollectObjects::Children => "children",
+    }
+}
+
+fn settings_json(settings: &NavMeshBuildSettings) -> Value {
+    json!({
+        "agent_radius": settings.agent_radius,
+        "agent_height": settings.agent_height,
+        "max_slope": settings.max_slope,
+        "cell_size": settings.cell_size,
+        "min_region_area": settings.min_region_area,
+        "walkable_area": settings.walkable_area,
+    })
+}
+
+fn baked_triangles(
+    surface: &RuntimeNavMeshSurface,
+    surface_count: usize,
+    world_baked: usize,
+) -> usize {
+    if surface_count == 1 {
+        return world_baked;
+    }
+    if surface.source.is_empty() {
+        return 0;
+    }
+    bake(&surface.source, &surface.settings).map_or(0, |triangles| triangles.len())
 }
 
 fn arguments_object(arguments: &Value) -> Result<&Map<String, Value>, ToolError> {
@@ -171,9 +257,15 @@ fn explanation(result: &PathQueryResult, waypoint_count: usize) -> String {
 mod tests {
     use super::*;
     use crate::Runtime;
-    use unitas_physics::navigation::{NavMesh, NavMeshObstacle, NavMeshTriangle};
+    use unitas_core::{ChangeKind, SceneChange};
+    use unitas_physics::navigation::{
+        NavMesh, NavMeshBuildSettings, NavMeshObstacle, NavMeshTriangle,
+    };
 
     const ENTITY: u64 = 7;
+    const SURFACE_ENTITY: u64 = 11;
+    const CONTRIBUTOR: u64 = 12;
+    const OTHER_CONTRIBUTOR: u64 = 13;
 
     fn cell(origin: [f64; 3], size: f64, area: u32) -> Vec<NavMeshTriangle> {
         let (x, y, z) = (origin[0], origin[1], origin[2]);
@@ -504,6 +596,157 @@ mod tests {
             matches!(unknown, Err(ToolError::InvalidArgument(_))),
             "unknown entity: {}",
             describe(&unknown)
+        );
+        Ok(())
+    }
+
+    fn floor_source() -> Vec<[[f64; 3]; 3]> {
+        vec![
+            [[0.0, 0.0, 0.0], [0.0, 0.0, 4.0], [4.0, 0.0, 0.0]],
+            [[4.0, 0.0, 0.0], [0.0, 0.0, 4.0], [4.0, 0.0, 4.0]],
+        ]
+    }
+
+    fn runtime_with_surface() -> Result<Runtime, String> {
+        let mut runtime = Runtime::new().map_err(|error| error.to_string())?;
+        let entity = EntityId::new(SURFACE_ENTITY);
+        let source = floor_source();
+        runtime.navigation_mut().register_navmesh_surface(
+            entity,
+            source.clone(),
+            NavMeshBuildSettings::default(),
+        );
+        runtime.navigation_mut().set_navmesh_surface_source(
+            entity,
+            source,
+            vec![EntityId::new(CONTRIBUTOR), EntityId::new(OTHER_CONTRIBUTOR)],
+        );
+        runtime
+            .navigation_mut()
+            .bake_navmesh_surfaces()
+            .map_err(|error| error.to_string())?;
+        Ok(runtime)
+    }
+
+    fn surface_of(report: &Value) -> Result<Value, String> {
+        let surfaces = report
+            .get("surfaces")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "missing surfaces".to_string())?;
+        surfaces
+            .first()
+            .cloned()
+            .ok_or_else(|| "missing surface entry".to_string())
+    }
+
+    #[test]
+    fn surface_info_reports_surface_geometry_settings_and_contributors() -> Result<(), String> {
+        let mut runtime = runtime_with_surface()?;
+
+        let report = call(&mut runtime, SURFACE_INFO, &json!({}));
+        assert!(report.is_ok(), "surface_info failed: {}", describe(&report));
+        let report = match report {
+            Ok(value) => value,
+            Err(error) => return Err(error.message()),
+        };
+
+        let surfaces = report
+            .get("surfaces")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "missing surfaces".to_string())?;
+        assert_eq!(surfaces.len(), 1, "surfaces {surfaces:?}");
+
+        let surface = surface_of(&report)?;
+        assert_eq!(
+            surface.get("entity").and_then(Value::as_u64),
+            Some(SURFACE_ENTITY)
+        );
+        let geometry = surface
+            .get("geometry_source")
+            .ok_or_else(|| "missing geometry_source".to_string())?;
+        assert_eq!(
+            geometry.get("collect_objects").and_then(Value::as_str),
+            Some("all")
+        );
+        assert_eq!(
+            geometry.get("source_triangles").and_then(Value::as_u64),
+            Some(2)
+        );
+        let settings = surface
+            .get("settings")
+            .ok_or_else(|| "missing settings".to_string())?;
+        assert_eq!(
+            settings.get("agent_radius").and_then(Value::as_f64),
+            Some(0.5)
+        );
+        assert_eq!(
+            settings.get("cell_size").and_then(Value::as_f64),
+            Some(0.25)
+        );
+        assert_eq!(
+            settings.get("walkable_area").and_then(Value::as_u64),
+            Some(0)
+        );
+        let baked = surface
+            .get("baked_triangles")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "missing baked_triangles".to_string())?;
+        assert!(baked > 0, "baked triangles {baked}");
+        assert_eq!(
+            report.get("navmesh_triangles").and_then(Value::as_u64),
+            Some(baked)
+        );
+        assert_eq!(
+            surface.get("contributors").cloned(),
+            Some(json!([CONTRIBUTOR, OTHER_CONTRIBUTOR]))
+        );
+        assert_eq!(surface.get("stale").and_then(Value::as_bool), Some(false));
+        Ok(())
+    }
+
+    #[test]
+    fn surface_info_reports_stale_surfaces() -> Result<(), String> {
+        let mut runtime = runtime_with_surface()?;
+        let change = SceneChange {
+            entity: EntityId::new(CONTRIBUTOR),
+            kind: ChangeKind::TransformChanged,
+            version: 1,
+            parent: None,
+        };
+        let affected = runtime.navigation_mut().apply_scene_changes(&[change]);
+        assert_eq!(affected, 1, "affected surfaces {affected}");
+
+        let report = call(&mut runtime, SURFACE_INFO, &json!({}));
+        assert!(report.is_ok(), "surface_info failed: {}", describe(&report));
+        let report = match report {
+            Ok(value) => value,
+            Err(error) => return Err(error.message()),
+        };
+
+        let surface = surface_of(&report)?;
+        assert_eq!(surface.get("stale").and_then(Value::as_bool), Some(true));
+        Ok(())
+    }
+
+    #[test]
+    fn surface_info_reports_no_surfaces_without_registered_surfaces() -> Result<(), String> {
+        let mut runtime = Runtime::new().map_err(|error| error.to_string())?;
+
+        let report = call(&mut runtime, SURFACE_INFO, &json!({}));
+        assert!(report.is_ok(), "surface_info failed: {}", describe(&report));
+        let report = match report {
+            Ok(value) => value,
+            Err(error) => return Err(error.message()),
+        };
+
+        let surfaces = report
+            .get("surfaces")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "missing surfaces".to_string())?;
+        assert!(surfaces.is_empty(), "surfaces {surfaces:?}");
+        assert_eq!(
+            report.get("navmesh_triangles").and_then(Value::as_u64),
+            Some(0)
         );
         Ok(())
     }
