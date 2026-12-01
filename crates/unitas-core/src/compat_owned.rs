@@ -2362,12 +2362,13 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 missing: None,
             },
             OwnedCapabilityPart {
-                behavior: "TextMeshProUGUI renders text content, font size, color, alignment, font family, and the rich-text flag through the shared native text engine; legacy Text shares the engine unchanged",
+                behavior: "TextMeshProUGUI creates and binds a shared native text item and pushes content, style, alignment, font, rich-text, and enabled through the shared engine; legacy Text shares the engine unchanged",
                 location: "bridge/UnityEngine/TextMeshPro/TMP_Text.cs",
                 evidence: &[
                     "bridge/Unitas.Bridge.Tests/TextMeshProTests.cs::TmpSettersReachTheProvider",
                     "bridge/Unitas.Bridge.Tests/TextMeshProTests.cs::LegacyAndTmpTextShareOneProvider",
                     "bridge/Unitas.Bridge.Tests/TextMeshProTests.cs::RichTextReachesTheNativeTextEngine",
+                    "bridge/Unitas.Bridge.Tests/TextMeshProTests.cs::AttachedTmpBindsNativeTextItem",
                 ],
                 missing: None,
             },

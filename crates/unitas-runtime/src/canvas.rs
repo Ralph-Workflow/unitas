@@ -700,6 +700,28 @@ impl CanvasState {
         &self.binding
     }
 
+    pub fn ensure_text_element(&mut self, entity: EntityId, screen_size: [f32; 2]) -> bool {
+        if entity.as_u64() == 0 {
+            return false;
+        }
+        self.ensure_canvas_and_rect(entity, screen_size);
+        let known = self.binding.elements.iter().any(
+            |element| matches!(element, UiElementComponent::Text(text) if text.entity == entity),
+        );
+        if !known {
+            self.binding
+                .elements
+                .push(UiElementComponent::Text(UiTextComponent {
+                    entity,
+                    text: String::new(),
+                    color: [1.0, 1.0, 1.0, 1.0],
+                    font_size: 14.0,
+                    enabled: true,
+                }));
+        }
+        true
+    }
+
     pub fn ensure_canvas_and_rect(&mut self, entity: EntityId, screen_size: [f32; 2]) {
         if self.binding.canvases.is_empty() {
             let canvas_entity = EntityId::new(u64::MAX - 1);

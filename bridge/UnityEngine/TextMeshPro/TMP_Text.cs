@@ -4,9 +4,6 @@ using UnityEngine.UI;
 
 namespace TMPro
 {
-    /// <summary>Managed TextMeshPro text: the TextMeshPro names Unity scripts
-    /// use, pushed through the same shared native text engine legacy
-    /// <see cref="UnityEngine.UI.Text"/> drives.</summary>
     public class TMP_Text : MonoBehaviour
     {
         private string _text = string.Empty;
@@ -16,7 +13,6 @@ namespace TMPro
         private bool _richText;
         private Font? _font;
 
-        /// <summary>The text the component renders.</summary>
         public string text
         {
             get => _text;
@@ -32,7 +28,6 @@ namespace TMPro
             }
         }
 
-        /// <summary>The size the glyphs render at.</summary>
         public float fontSize
         {
             get => _fontSize;
@@ -43,7 +38,6 @@ namespace TMPro
             }
         }
 
-        /// <summary>The colour the glyphs render with.</summary>
         public Color color
         {
             get => _color;
@@ -54,7 +48,6 @@ namespace TMPro
             }
         }
 
-        /// <summary>The anchor the text is laid out against.</summary>
         public TextAnchor alignment
         {
             get => _alignment;
@@ -65,7 +58,6 @@ namespace TMPro
             }
         }
 
-        /// <summary>Whether the text renders rich text markup.</summary>
         public bool richText
         {
             get => _richText;
@@ -76,7 +68,6 @@ namespace TMPro
             }
         }
 
-        /// <summary>The font the glyphs render with.</summary>
         public Font? font
         {
             get => _font;
@@ -87,7 +78,6 @@ namespace TMPro
             }
         }
 
-        /// <summary>Native scene object id of the game object this text belongs to.</summary>
         public ulong NativeObjectId
         {
             get
@@ -98,6 +88,46 @@ namespace TMPro
         }
 
         internal GameObject? Owner => OwnerOrNull;
+
+        public override void OnEnable()
+        {
+            base.OnEnable();
+            PushNativeState();
+        }
+
+        internal override void OnEnabledChanged(bool isEnabled)
+        {
+            base.OnEnabledChanged(isEnabled);
+            IUiProvider? provider = Ui.Provider;
+            ulong objectId = NativeObjectId;
+            if (provider == null || objectId == 0UL)
+            {
+                return;
+            }
+
+            provider.SetActiveEnabled(objectId, isEnabled);
+            if (isEnabled)
+            {
+                PushNativeState();
+            }
+        }
+
+        private void PushNativeState()
+        {
+            IUiProvider? provider = Ui.Provider;
+            ulong objectId = NativeObjectId;
+            if (provider == null || objectId == 0UL)
+            {
+                return;
+            }
+
+            provider.SetText(objectId, _text);
+            ApplyStyle();
+            ApplyLayout();
+            ApplyRichText();
+            ApplyFont();
+            provider.SetActiveEnabled(objectId, enabled);
+        }
 
         private void ApplyStyle()
         {
@@ -120,7 +150,6 @@ namespace TMPro
                 return;
             }
 
-            // TextMeshPro shares the legacy overflow modes and line spacing.
             provider.SetTextLayout(
                 objectId,
                 _alignment,

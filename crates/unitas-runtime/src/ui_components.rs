@@ -105,6 +105,41 @@ impl UiComponents {
         self.canvas
             .set_scroll_rect_normalized_position(entity, position)
     }
+    pub fn has_text(&self, entity: EntityId) -> bool {
+        self.texts.contains_key(&entity)
+    }
+
+    /// True when the entity already carries a non-text UI element (button or
+    /// image). Auto-allocating a text item on that entity would erase the
+    /// "no text component" contract the ABI returns for buttons.
+    pub fn has_non_text_element(&self, entity: EntityId) -> bool {
+        self.canvas
+            .binding()
+            .elements
+            .iter()
+            .any(|element| match element {
+                UiElementComponent::Button(button) => button.entity == entity,
+                UiElementComponent::Image(image) => image.entity == entity,
+                UiElementComponent::Text(_) => false,
+            })
+    }
+
+    pub fn ensure_text(&mut self, entity: EntityId, screen_size: [f32; 2]) -> bool {
+        if entity.as_u64() == 0 {
+            return false;
+        }
+        if !self.canvas.ensure_text_element(entity, screen_size) {
+            return false;
+        }
+        self.texts.entry(entity).or_insert_with(|| TextOverride {
+            text: String::new(),
+            font_size: 14.0,
+            color: [1.0, 1.0, 1.0, 1.0],
+            layout: TextLayoutConfig::default(),
+        });
+        true
+    }
+
     pub fn set_text_rich(&mut self, entity: EntityId, rich_text: bool) -> bool {
         if !self.texts.contains_key(&entity) {
             return false;

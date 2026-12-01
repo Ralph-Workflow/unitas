@@ -828,15 +828,18 @@ namespace Unitas.Bridge
             {
                 state.CurrentUiInteractable = ParseBoolValue(line, true);
             }
-            else if (line.StartsWith("m_Text:", StringComparison.Ordinal))
+            else if (line.StartsWith("m_Text:", StringComparison.Ordinal)
+                || line.StartsWith("m_text:", StringComparison.Ordinal))
             {
                 state.CurrentUiText = ParseStringValue(line);
             }
-            else if (line.StartsWith("m_FontSize:", StringComparison.Ordinal))
+            else if (line.StartsWith("m_FontSize:", StringComparison.Ordinal)
+                || line.StartsWith("m_fontSize:", StringComparison.Ordinal))
             {
                 state.CurrentUiFontSize = ParseFloatValue(line, 14f);
             }
-            else if (line.StartsWith("m_Color:", StringComparison.Ordinal))
+            else if (line.StartsWith("m_Color:", StringComparison.Ordinal)
+                || line.StartsWith("m_fontColor:", StringComparison.Ordinal))
             {
                 state.CurrentUiColor = ParseColorValue(line, state.CurrentUiColor);
             }

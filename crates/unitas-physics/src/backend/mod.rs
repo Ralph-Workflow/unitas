@@ -2,8 +2,7 @@ use std::collections::HashMap;
 
 use rapier3d::dynamics::{
     CCDSolver, CoefficientCombineRule, ImpulseJointSet, IntegrationParameters, IslandManager,
-    MultibodyJointSet, RigidBody, RigidBodyActivation, RigidBodyBuilder, RigidBodyHandle,
-    RigidBodySet, SoftBodySet,
+    MultibodyJointSet, RigidBody, RigidBodyBuilder, RigidBodyHandle, RigidBodySet, SoftBodySet,
 };
 use rapier3d::geometry::{
     ActiveCollisionTypes, BroadPhaseBvh, ColliderBuilder, ColliderHandle, ColliderSet, NarrowPhase,
@@ -276,9 +275,9 @@ impl Backend {
         let mut builder = builder
             .pose(pose_of(desc.position, desc.rotation))
             .gravity_scale(if desc.use_gravity { 1.0 } else { 0.0 })
-            // Dynamic bodies keep Rapier auto-sleep; the manager holds activation via
-            // `set_sleep_hold` until its own rest timer permits sleep.
-            .can_sleep(role == BodyRole::Dynamic)
+            // The world owns sleeping (Unity semantics): Rapier's own auto-sleep is
+            // drift-based and fires inside a step, which contradicts `World::update_sleeping`.
+            .can_sleep(false)
             .ccd_enabled(desc.collision_detection_mode.uses_dynamic_ccd());
         if role == BodyRole::Dynamic {
             builder = builder.linvel(vector3(desc.velocity)).lock_rotations();
@@ -653,27 +652,6 @@ impl Backend {
         self.bodies[handles.body].wake_up(true);
     }
 
-    /// Holds or releases the backend's auto-sleep for a body.
-    ///
-    /// Rapier evaluates its sleep timer at the *start* of a step and freezes
-    /// the body before the solver integrates it, so a body that still has work
-    /// to do in the step (gravity, queued forces) loses it. The manager owns
-    /// the sleep decision, so it holds the auto-sleep for the steps where its
-    /// own rule keeps the body awake.
-    pub(crate) fn set_sleep_hold(&mut self, handles: BackendHandles, hold: bool) {
-        let body = &mut self.bodies[handles.body];
-        let activation = body.activation_mut();
-        if hold {
-            activation.time_since_can_sleep = 0.0;
-            activation.normalized_linear_threshold = -1.0;
-            activation.angular_threshold = -1.0;
-        } else {
-            activation.normalized_linear_threshold =
-                RigidBodyActivation::default_normalized_linear_threshold();
-            activation.angular_threshold = RigidBodyActivation::default_angular_threshold();
-        }
-    }
-
     pub(crate) fn is_sleeping(&self, handles: BackendHandles) -> bool {
         self.bodies[handles.body].is_sleeping()
     }
@@ -811,7 +789,7 @@ mod tests {
     }
 
     #[test]
-    fn dynamic_body_is_built_with_rapier_auto_sleep_enabled() {
+    fn dynamic_body_is_built_with_rapier_auto_sleep_disabled() {
         let mut backend = super::Backend::new();
         let handles = backend.add_body(
             EntityId::new(1),
@@ -839,13 +817,13 @@ mod tests {
         };
         let activation = backend.bodies[handles.body].activation();
         assert!(
-            activation.normalized_linear_threshold >= 0.0,
-            "Dynamic can_sleep must leave Rapier linear activation enabled; got {}",
+            activation.normalized_linear_threshold < 0.0,
+            "Dynamic can_sleep(false) must disable Rapier linear activation; got {}",
             activation.normalized_linear_threshold
         );
         assert!(
-            activation.angular_threshold >= 0.0,
-            "Dynamic can_sleep must leave Rapier angular activation enabled; got {}",
+            activation.angular_threshold < 0.0,
+            "Dynamic can_sleep(false) must disable Rapier angular activation; got {}",
             activation.angular_threshold
         );
     }

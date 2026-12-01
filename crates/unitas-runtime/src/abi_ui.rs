@@ -1026,12 +1026,9 @@ pub extern "C" fn unitas_runtime_ui_text_rich_set(
         return -2;
     }
     match with_runtime_state(handle, |state| {
-        let entity = EntityId::new(object_id);
         if state
             .runtime
-            .scenes
-            .iter_mut()
-            .any(|scene| scene.ui.set_text_rich(entity, rich_text != 0))
+            .set_ui_text_rich(object_id, rich_text != 0)
         {
             state.clear_error();
             0

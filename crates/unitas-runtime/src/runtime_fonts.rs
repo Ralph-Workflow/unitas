@@ -65,6 +65,9 @@ impl Runtime {
 
     /// Sets the font family a text element shapes with.
     pub fn set_ui_text_font(&mut self, object_id: u64, family: &str) -> Option<FontResolution> {
+        if !self.ensure_ui_text(object_id) {
+            return None;
+        }
         let resolution = resolve_font_family(family)?;
         let entity = EntityId::new(object_id);
         let known = self.scenes.iter_mut().any(|scene| {

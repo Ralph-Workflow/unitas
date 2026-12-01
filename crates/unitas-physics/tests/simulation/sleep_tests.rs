@@ -240,6 +240,61 @@ fn configurable_sleep_threshold_controls_when_a_slow_body_falls_asleep() -> Resu
 }
 
 #[test]
+fn a_slow_body_keeps_motion_across_a_long_step_after_world_sleep_timer_is_nonzero(
+) -> Result<(), PhysicsError> {
+    let mut world = World::with_gravity([0.0, 0.0, 0.0]);
+    // Long World timer: World itself must not sleep during these two steps.
+    // The first short step leaves sleep_timer > 0 so a dual-owner backend would
+    // re-enable Rapier auto-sleep on the following long step.
+    world.set_sleep_threshold(0.05, 1.0);
+    let body = EntityId::new(1);
+    world.add_body(
+        body,
+        BodyDesc {
+            velocity: [0.02, 0.0, 0.0],
+            use_gravity: false,
+            ..dynamic_box([0.0, 0.0, 0.0])
+        },
+    )?;
+
+    world.step(0.1)?;
+    assert!(
+        !world.is_sleeping(body),
+        "World timer has not expired after 0.1s; body must stay awake"
+    );
+    let velocity_after_first = world.velocity(body).unwrap_or([0.0; 3]);
+    assert!(
+        (velocity_after_first[0] - 0.02).abs() < 1e-5
+            && velocity_after_first[1].abs() < 1e-5
+            && velocity_after_first[2].abs() < 1e-5,
+        "Unity: low velocity must survive the short step; got {velocity_after_first:?}"
+    );
+    let after_first = world.position(body).unwrap_or([0.0; 3]);
+
+    world.step(0.5)?;
+    assert!(
+        !world.is_sleeping(body),
+        "World timer has not expired after 0.6s total; body must stay awake"
+    );
+    let velocity_after_second = world.velocity(body).unwrap_or([0.0; 3]);
+    assert!(
+        (velocity_after_second[0] - 0.02).abs() < 1e-5
+            && velocity_after_second[1].abs() < 1e-5
+            && velocity_after_second[2].abs() < 1e-5,
+        "Unity: velocity must survive a long step after a nonzero World sleep timer; got {velocity_after_second:?}"
+    );
+    let after_second = world.position(body).unwrap_or([0.0; 3]);
+    let expected_x = after_first[0] + 0.02 * 0.5;
+    assert!(
+        (after_second[0] - expected_x).abs() < 1e-4
+            && (after_second[1] - after_first[1]).abs() < 1e-5
+            && (after_second[2] - after_first[2]).abs() < 1e-5,
+        "Unity: position must integrate over the long step after a nonzero World sleep timer; got {after_second:?}, expected x≈{expected_x}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_resting_body_is_not_slept_by_the_backend_during_a_single_long_step() -> Result<(), PhysicsError>
 {
     let mut world = World::with_gravity([0.0, 0.0, 0.0]);

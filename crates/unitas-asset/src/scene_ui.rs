@@ -15,8 +15,8 @@ pub const CANVAS_CLASS: u32 = 223;
 pub const RECT_TRANSFORM_CLASS: u32 = 224;
 use super::{
     BUTTON_SCRIPT_GUID, CANVAS_SCALER_SCRIPT_GUID, CONTENT_SIZE_FITTER_SCRIPT_GUID,
-    HORIZONTAL_LAYOUT_GROUP_SCRIPT_GUID, IMAGE_SCRIPT_GUID, TEXT_SCRIPT_GUID,
-    VERTICAL_LAYOUT_GROUP_SCRIPT_GUID,
+    HORIZONTAL_LAYOUT_GROUP_SCRIPT_GUID, IMAGE_SCRIPT_GUID, TEXTMESHPRO_UGUI_SCRIPT_GUID,
+    TEXT_SCRIPT_GUID, VERTICAL_LAYOUT_GROUP_SCRIPT_GUID,
 };
 
 const DEFAULT_UI_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
@@ -350,19 +350,23 @@ fn collect_ui_mono_behaviour(
                     draw_mode: ui_image_draw_mode(body.get("m_Type")),
                 }));
         }
-        TEXT_SCRIPT_GUID => binding
-            .elements
-            .push(UiElementComponent::Text(UiTextComponent {
-                entity,
-                text: body
-                    .get("m_Text")
-                    .and_then(Node::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-                color: color4_or(body.get("m_Color"), DEFAULT_UI_COLOR),
-                font_size: yaml_f32(body.get("m_FontSize"), DEFAULT_UI_FONT_SIZE, |v| v > 0.0),
-                enabled: yaml_bool(body.get("m_Enabled"), DEFAULT_UI_ENABLED),
-            })),
+        TEXT_SCRIPT_GUID | TEXTMESHPRO_UGUI_SCRIPT_GUID => {
+            let text_node = body.get("m_Text").or_else(|| body.get("m_text"));
+            let color_node = body.get("m_Color").or_else(|| body.get("m_fontColor"));
+            let font_size_node = body.get("m_FontSize").or_else(|| body.get("m_fontSize"));
+            binding
+                .elements
+                .push(UiElementComponent::Text(UiTextComponent {
+                    entity,
+                    text: text_node
+                        .and_then(Node::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    color: color4_or(color_node, DEFAULT_UI_COLOR),
+                    font_size: yaml_f32(font_size_node, DEFAULT_UI_FONT_SIZE, |v| v > 0.0),
+                    enabled: yaml_bool(body.get("m_Enabled"), DEFAULT_UI_ENABLED),
+                }));
+        }
         BUTTON_SCRIPT_GUID => {
             let index = binding.elements.len();
             binding

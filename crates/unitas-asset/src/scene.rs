@@ -69,6 +69,8 @@ pub const LIGHT_CLASS: u32 = 108;
 pub const SPRITE_RENDERER_CLASS: u32 = 212;
 pub const IMAGE_SCRIPT_GUID: &str = "fe87c0e1cc204ed48ad3b37840f39efc";
 pub const TEXT_SCRIPT_GUID: &str = "5f7201a12d95ffc409449d95f23cf332";
+/// Unity 2022.3 TextMeshPro 3.0.6 `TextMeshProUGUI.cs.meta` guid.
+pub const TEXTMESHPRO_UGUI_SCRIPT_GUID: &str = "f4688fdb7df04437aeb418b961361dc5";
 pub const BUTTON_SCRIPT_GUID: &str = "4e29b1a8efbd4b44bb3f3716e73f07ff";
 pub const CANVAS_SCALER_SCRIPT_GUID: &str = "0cd44c1031e13a943bb63640046fad76";
 pub const HORIZONTAL_LAYOUT_GROUP_SCRIPT_GUID: &str = "306cc8c2b49d7114eaa3623786fc2126";

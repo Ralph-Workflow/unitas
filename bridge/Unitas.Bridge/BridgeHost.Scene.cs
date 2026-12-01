@@ -871,6 +871,12 @@ namespace Unitas.Bridge
                         text.color = state.Color;
                         text.text = state.Text;
                     }
+                    else if (script is TMPro.TMP_Text tmp)
+                    {
+                        tmp.fontSize = state.FontSize;
+                        tmp.color = state.Color;
+                        tmp.text = state.Text;
+                    }
 
                     break;
                 case ScriptGlueRegistry.BuiltInUiComponent.Image:

@@ -49,7 +49,29 @@ impl Runtime {
             .any(|scene| scene.ui.pointer_over(screen_size, (x, y)))
     }
 
+    pub fn ensure_ui_text(&mut self, object_id: u64) -> bool {
+        if object_id == 0 {
+            return false;
+        }
+        let entity = EntityId::new(object_id);
+        let screen_size = self.ui_screen_size();
+        for scene in &mut self.scenes {
+            if scene.ui.has_text(entity) {
+                return scene.ui.ensure_text(entity, screen_size);
+            }
+            // Allocate a shared text item for graph entities that do not already
+            // own a button/image element (dynamic TextMeshProUGUI / Text).
+            if scene.graph.contains(entity) && !scene.ui.has_non_text_element(entity) {
+                return scene.ui.ensure_text(entity, screen_size);
+            }
+        }
+        false
+    }
+
     pub fn set_ui_text(&mut self, object_id: u64, text: &str) -> bool {
+        if !self.ensure_ui_text(object_id) {
+            return false;
+        }
         let entity = EntityId::new(object_id);
         self.scenes
             .iter_mut()
@@ -71,6 +93,9 @@ impl Runtime {
     }
 
     pub fn set_ui_text_style(&mut self, object_id: u64, font_size: f32, color: [f32; 4]) -> bool {
+        if !self.ensure_ui_text(object_id) {
+            return false;
+        }
         let entity = EntityId::new(object_id);
         self.scenes
             .iter_mut()
@@ -78,10 +103,23 @@ impl Runtime {
     }
 
     pub fn set_ui_text_layout(&mut self, object_id: u64, layout: TextLayoutConfig) -> bool {
+        if !self.ensure_ui_text(object_id) {
+            return false;
+        }
         let entity = EntityId::new(object_id);
         self.scenes
             .iter_mut()
             .any(|scene| scene.ui.set_layout(entity, layout))
+    }
+
+    pub fn set_ui_text_rich(&mut self, object_id: u64, rich_text: bool) -> bool {
+        if !self.ensure_ui_text(object_id) {
+            return false;
+        }
+        let entity = EntityId::new(object_id);
+        self.scenes
+            .iter_mut()
+            .any(|scene| scene.ui.set_text_rich(entity, rich_text))
     }
 
     pub fn set_ui_layout_group(

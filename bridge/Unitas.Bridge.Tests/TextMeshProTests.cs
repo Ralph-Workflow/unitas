@@ -6,22 +6,33 @@ using UnityEngine.UI;
 
 namespace Unitas.Bridge.Tests
 {
-    /// <summary>
-    /// The TextMeshPro components push their Unity-shaped setters through the
-    /// shared ui provider, so the legacy uGUI text and the TextMeshPro text
-    /// drive the one native text engine.
-    /// </summary>
     public static class TextMeshProTests
     {
         private const ulong TmpObjectId = 4242UL;
         private const double FrameSeconds = 0.016;
         private const string LabelObjectName = "ScoreLabel";
+        private const string EmptySceneYaml = @"%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1
+GameObject:
+  m_Name: Bootstrap
+  m_Layer: 0
+--- !u!4 &2
+Transform:
+  m_GameObject: {fileID: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+";
 
         public static void Run()
         {
             TmpSettersReachTheProvider();
             LegacyAndTmpTextShareOneProvider();
             RichTextReachesTheNativeTextEngine();
+            AttachedTmpBindsNativeTextItem();
         }
 
         private static void TmpSettersReachTheProvider()
@@ -88,8 +99,6 @@ namespace Unitas.Bridge.Tests
             }
         }
 
-        // The legacy uGUI text and the TextMeshPro text share the one provider
-        // contract, so both reach the one native text engine.
         private static void LegacyAndTmpTextShareOneProvider()
         {
             IUiProvider? previous = Ui.Provider;
@@ -123,8 +132,6 @@ namespace Unitas.Bridge.Tests
             }
         }
 
-        // The bridge provider answers the rich text contract and hands the flag
-        // to the native text engine that renders the scene label.
         private static void RichTextReachesTheNativeTextEngine()
         {
             string tempDir = Path.Combine(
@@ -132,7 +139,7 @@ namespace Unitas.Bridge.Tests
                 "unitas_bridge_tmp_rich_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tempDir);
             string scenePath = Path.Combine(tempDir, "tmp_rich.unity");
-            File.WriteAllText(scenePath, UiSceneYaml);
+            File.WriteAllText(scenePath, TmpUiSceneYaml);
             try
             {
                 using (BridgeHost host = new BridgeHost())
@@ -144,14 +151,14 @@ namespace Unitas.Bridge.Tests
                     Check.That("The bridge host installs the native uGUI provider", provider != null);
                     Check.That("The bridge provider forwards the rich text flag", provider is IRichTextUiProvider);
                     IRichTextUiProvider? rich = provider as IRichTextUiProvider;
-                    if (rich == null)
+                    if (provider == null || rich == null)
                     {
                         return;
                     }
 
                     GameObject? label = GameObject.Find(LabelObjectName);
-                    Text? text = label != null ? label.GetComponent<Text>() : null;
-                    Check.That("The scene label object carries a managed uGUI text", text != null);
+                    TextMeshProUGUI? text = label != null ? label.GetComponent<TextMeshProUGUI>() : null;
+                    Check.That("The scene label object carries a managed TextMeshProUGUI", text != null);
                     if (text == null)
                     {
                         return;
@@ -159,9 +166,34 @@ namespace Unitas.Bridge.Tests
 
                     Check.That("The scene label object is bound to the native scene object", text.NativeObjectId != 0UL);
                     Check.Equal(
+                        "The imported TextMeshProUGUI text reaches the native text engine",
+                        0,
+                        provider.SetText(text.NativeObjectId, "Score <b>10</b>"));
+                    Check.Equal(
+                        "The imported TextMeshProUGUI style reaches the native text engine",
+                        0,
+                        provider.SetTextStyle(text.NativeObjectId, 22f, new Color(0.2f, 0.4f, 0.6f, 1f)));
+                    Check.Equal(
+                        "The imported TextMeshProUGUI layout reaches the native text engine",
+                        0,
+                        provider.SetTextLayout(
+                            text.NativeObjectId,
+                            TextAnchor.MiddleCenter,
+                            HorizontalWrapMode.Overflow,
+                            VerticalWrapMode.Overflow,
+                            1f));
+                    Check.Equal(
+                        "The imported TextMeshProUGUI font reaches the native text engine",
+                        0,
+                        provider.SetTextFont(text.NativeObjectId, string.Empty));
+                    Check.Equal(
                         "The rich text flag reaches the native text engine",
                         0,
                         rich.SetTextRichText(text.NativeObjectId, true));
+                    Check.Equal(
+                        "The imported TextMeshProUGUI enabled state reaches the native text engine",
+                        0,
+                        provider.SetActiveEnabled(text.NativeObjectId, true));
                     Check.Equal(
                         "The native text engine refuses an unknown text object",
                         -4,
@@ -174,8 +206,103 @@ namespace Unitas.Bridge.Tests
             }
         }
 
-        // A provider that records what the components ask of it, so the test
-        // pins the call shape the components deliver.
+        private static void AttachedTmpBindsNativeTextItem()
+        {
+            string tempDir = Path.Combine(
+                Path.GetTempPath(),
+                "unitas_bridge_tmp_attached_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            string scenePath = Path.Combine(tempDir, "tmp_attached.unity");
+            File.WriteAllText(scenePath, EmptySceneYaml);
+            try
+            {
+                using (BridgeHost host = new BridgeHost())
+                {
+                    host.LoadScene(scenePath);
+                    host.Tick(FrameSeconds);
+
+                    IUiProvider? provider = Ui.Provider;
+                    Check.That("The bridge host installs the native uGUI provider for attached TMP", provider != null);
+                    Check.That("The bridge provider exposes rich text for attached TMP", provider is IRichTextUiProvider);
+                    IRichTextUiProvider? rich = provider as IRichTextUiProvider;
+                    if (provider == null || rich == null)
+                    {
+                        return;
+                    }
+
+                    GameObject owner = new GameObject("AttachedTmpLabel");
+                    Check.That("The attached TMP owner receives a native entity", owner.NativeEntityId != 0UL);
+
+                    TextMeshProUGUI label = owner.AddComponent<TextMeshProUGUI>();
+                    Check.That("AddComponent attaches TextMeshProUGUI", label != null);
+                    if (label == null)
+                    {
+                        return;
+                    }
+
+                    Check.That("Attached TextMeshProUGUI binds a nonzero native item", label.NativeObjectId != 0UL);
+                    Check.That(
+                        "Attached TextMeshProUGUI reuses the owner native entity",
+                        label.NativeObjectId == owner.NativeEntityId);
+
+                    label.text = "Attached <b>TMP</b>";
+                    Check.Equal(
+                        "Attached TMP text mutation reaches the native text engine",
+                        0,
+                        provider.SetText(label.NativeObjectId, "Attached <b>TMP</b>"));
+
+                    label.fontSize = 28f;
+                    label.color = new Color(1f, 0.5f, 0.25f, 1f);
+                    Check.Equal(
+                        "Attached TMP style mutation reaches the native text engine",
+                        0,
+                        provider.SetTextStyle(label.NativeObjectId, 28f, new Color(1f, 0.5f, 0.25f, 1f)));
+
+                    label.alignment = TextAnchor.LowerRight;
+                    Check.Equal(
+                        "Attached TMP layout mutation reaches the native text engine",
+                        0,
+                        provider.SetTextLayout(
+                            label.NativeObjectId,
+                            TextAnchor.LowerRight,
+                            HorizontalWrapMode.Overflow,
+                            VerticalWrapMode.Overflow,
+                            1f));
+
+                    label.richText = true;
+                    Check.Equal(
+                        "Attached TMP rich-text mutation reaches the native text engine",
+                        0,
+                        rich.SetTextRichText(label.NativeObjectId, true));
+
+                    Check.Equal(
+                        "Attached TMP font mutation reaches the native text engine",
+                        0,
+                        provider.SetTextFont(label.NativeObjectId, string.Empty));
+
+                    label.enabled = false;
+                    Check.Equal(
+                        "Attached TMP disabled state reaches the native text engine",
+                        0,
+                        provider.SetActiveEnabled(label.NativeObjectId, false));
+                    label.enabled = true;
+                    Check.Equal(
+                        "Attached TMP enabled state reaches the native text engine",
+                        0,
+                        provider.SetActiveEnabled(label.NativeObjectId, true));
+
+                    Check.Equal(
+                        "Attached TMP native text engine refuses an unknown text object",
+                        -4,
+                        provider.SetText(999999UL, "missing"));
+                }
+            }
+            finally
+            {
+                Directory.Delete(tempDir, true);
+            }
+        }
+
         private sealed class CapturingUiProvider : IUiProvider, IRichTextUiProvider
         {
             public int TextCallCount { get; private set; }
@@ -287,9 +414,7 @@ namespace Unitas.Bridge.Tests
             }
         }
 
-        // A canvas with one uGUI label, the shape the native uGUI importer
-        // reads a scene's interface from.
-        private const string UiSceneYaml = @"%YAML 1.1
+        private const string TmpUiSceneYaml = @"%YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
 --- !u!1 &1
 GameObject:
@@ -343,7 +468,7 @@ RectTransform:
 MonoBehaviour:
   m_GameObject: {fileID: 20}
   m_Enabled: 1
-  m_Script: {fileID: 11500000, guid: 5f7201a12d95ffc409449d95f23cf332, type: 3}
+  m_Script: {fileID: 11500000, guid: f4688fdb7df04437aeb418b961361dc5, type: 3}
   m_Text: Score 0
   m_FontSize: 18
   m_Color: {r: 1, g: 1, b: 1, a: 1}

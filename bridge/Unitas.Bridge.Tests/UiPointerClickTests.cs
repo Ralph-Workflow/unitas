@@ -185,7 +185,6 @@ namespace Unitas.Bridge.Tests
                 host.Tick(FrameSeconds);
                 Check.Equal("With the pause overlay closed the quit button takes the click", 1, quitClicks);
                 Check.Equal("With the pause overlay closed the resume button takes no click", 0, resumeClicks);
-
                 pausePanel.SetActive(true);
                 host.Tick(FrameSeconds);
                 Check.That("Opening the pause panel reaches the native side", pausePanel.activeSelf);

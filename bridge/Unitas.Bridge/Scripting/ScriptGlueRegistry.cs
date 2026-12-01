@@ -260,6 +260,9 @@ namespace Unitas.Bridge.Scripting
             internal const ulong ImageLo = 0x8ad3b37840f39efcUL;
             internal const ulong CanvasScalerHi = 0x0cd44c1031e13a94UL;
             internal const ulong CanvasScalerLo = 0x3bb63640046fad76UL;
+            // Unity 2022.3 TextMeshPro 3.0.6 TextMeshProUGUI.cs.meta guid.
+            internal const ulong TextMeshProUGUIHi = 0xf4688fdb7df04437UL;
+            internal const ulong TextMeshProUGUILo = 0xaeb418b961361dc5UL;
         }
 
         public static void RegisterBuiltInUiComponents()
@@ -272,6 +275,10 @@ namespace Unitas.Bridge.Scripting
                 BuiltInUiGuids.TextHi,
                 BuiltInUiGuids.TextLo,
                 () => new UnityEngine.UI.Text());
+            Register<TMPro.TextMeshProUGUI>(
+                BuiltInUiGuids.TextMeshProUGUIHi,
+                BuiltInUiGuids.TextMeshProUGUILo,
+                () => new TMPro.TextMeshProUGUI());
             Register<UnityEngine.UI.Image>(
                 BuiltInUiGuids.ImageHi,
                 BuiltInUiGuids.ImageLo,
@@ -290,6 +297,11 @@ namespace Unitas.Bridge.Scripting
             }
 
             if (guidHi == BuiltInUiGuids.TextHi && guidLo == BuiltInUiGuids.TextLo)
+            {
+                return BuiltInUiComponent.Text;
+            }
+
+            if (guidHi == BuiltInUiGuids.TextMeshProUGUIHi && guidLo == BuiltInUiGuids.TextMeshProUGUILo)
             {
                 return BuiltInUiComponent.Text;
             }

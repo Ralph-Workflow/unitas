@@ -835,7 +835,7 @@ impl World {
             self.backend
                 .set_prediction_distance(self.solver_settings.contact_offset);
         }
-        self.pull_bodies_after_step(delta_seconds);
+        self.pull_bodies_after_step();
         self.update_sweep_velocities(delta_seconds);
         self.solve_joints_3d(delta_seconds);
         self.update_sleeping(delta_seconds);
@@ -865,14 +865,6 @@ impl World {
             }
             body.previous_position = body.position;
             body.previous_rotation = body.rotation;
-            // Rapier freezes a body at the start of a step, before the solver
-            // integrates it. Hold auto-sleep until the body has already been
-            // resting and this step would satisfy the manager timer — never
-            // release on sleep_timer == 0 alone (a long dt must not look "ready").
-            let manager_ready_to_sleep =
-                body.sleep_timer > 0.0 && body.sleep_timer + delta_seconds >= self.time_to_sleep;
-            self.backend
-                .set_sleep_hold(body.handles, !manager_ready_to_sleep);
             if body.sleeping {
                 continue;
             }
@@ -936,7 +928,7 @@ impl World {
         }
     }
 
-    fn pull_bodies_after_step(&mut self, delta_seconds: f64) {
+    fn pull_bodies_after_step(&mut self) {
         let default_max = self.default_max_angular_speed;
         for body in &mut self.bodies {
             if !body.simulated {
@@ -946,19 +938,12 @@ impl World {
                 BodyRole::Dynamic => {
                     body.position = self.backend.position(body.handles);
                     body.rotation = self.backend.rotation(body.handles);
+                    // Contact (or an explicit wake) may wake the backend while World
+                    // still marks the body asleep; mirror that wake into World state.
+                    // World alone decides when to sleep — never adopt backend sleep.
                     if body.sleeping && !self.backend.is_sleeping(body.handles) {
                         body.sleeping = false;
                         body.sleep_timer = 0.0;
-                    } else if !body.sleeping
-                        && self.backend.is_sleeping(body.handles)
-                        && body.sleep_timer + delta_seconds >= self.time_to_sleep
-                    {
-                        // The backend froze the body and the manager's own rule
-                        // agrees it is at rest: adopt the backend's sleep state
-                        // the way the manager's own sleep does.
-                        body.sleeping = true;
-                        body.velocity = [0.0; 3];
-                        body.angular_velocity = [0.0; 3];
                     }
                     if !body.sleeping {
                         body.velocity = self.backend.velocity(body.handles);

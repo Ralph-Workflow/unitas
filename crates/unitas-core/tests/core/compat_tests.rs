@@ -1543,7 +1543,7 @@ fn cmp_002_txt_001_splits_the_demonstrated_textmeshpro_slice_and_never_reports_t
 
     let implemented = parts.iter().find(|part| {
         part.behavior
-            .contains("TextMeshProUGUI renders text content")
+            .contains("TextMeshProUGUI creates and binds a shared native text item")
     });
     assert!(
         implemented.is_some(),
@@ -1564,19 +1564,33 @@ fn cmp_002_txt_001_splits_the_demonstrated_textmeshpro_slice_and_never_reports_t
             part.evidence
                 .iter()
                 .any(|evidence| evidence.contains("TmpSettersReachTheProvider")),
-            "CMP-002: the demonstrated TextMeshProUGUI part must cite the test that proves the text, size, color, alignment, font, and rich-text setters reach the shared engine"
+            "CMP-002: the demonstrated TextMeshProUGUI part must cite the provider-shape test that proves setters reach the shared engine"
         );
         assert!(
             part.evidence
                 .iter()
                 .any(|evidence| evidence.contains("LegacyAndTmpTextShareOneProvider")),
-            "CMP-002: the demonstrated TextMeshProUGUI part must cite the test that proves the legacy Text shares the engine unchanged"
+            "CMP-002: the demonstrated TextMeshProUGUI part must cite the provider-shape test that proves legacy Text shares the engine unchanged"
         );
         assert!(
             part.evidence
                 .iter()
-                .any(|evidence| evidence.contains("RichTextReachesTheNativeTextEngine")),
-            "CMP-002: the demonstrated TextMeshProUGUI part must cite the test that proves the rich-text flag reaches the native text engine"
+                .any(|evidence| {
+                    evidence.contains(
+                        "bridge/Unitas.Bridge.Tests/TextMeshProTests.cs::RichTextReachesTheNativeTextEngine",
+                    )
+                }),
+            "CMP-002: the demonstrated TextMeshProUGUI part must cite the native integration test that proves imported TMP mutations reach the native text engine"
+        );
+        assert!(
+            part.evidence
+                .iter()
+                .any(|evidence| {
+                    evidence.contains(
+                        "bridge/Unitas.Bridge.Tests/TextMeshProTests.cs::AttachedTmpBindsNativeTextItem",
+                    )
+                }),
+            "CMP-002: the demonstrated TextMeshProUGUI part must cite the native integration test that proves dynamic AddComponent binds a native text item"
         );
     }
 
