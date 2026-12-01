@@ -146,7 +146,12 @@
       "tolerance": 0.05
     },
     {
-      "id": "authoring-workload-frame-budget",
+      "id": "authoring-command-budget",
+      "kind": "op_time_assert",
+      "max_op_ms": 590.27
+    },
+    {
+      "id": "post-authoring-play-frame-budget",
       "after_step": 2,
       "kind": "perf_assert",
       "max_frame_ms": 3740.34,

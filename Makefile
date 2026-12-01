@@ -20,9 +20,10 @@ DOTNET_TEST_NATIVE_LIB := $(DOTNET_TEST_NATIVE_DIR)/libunitas_runtime.dylib
 DOTNET_TEST_EDITOR_ABI_LIB := $(DOTNET_TEST_NATIVE_DIR)/libunitas_editor_abi.dylib
 CLIPPY_TARGET_DIR := $(CURDIR)/target/clippy
 EDITOR_TEST_SHARDS := AuditTests,BuildToolsTests,BuiltinDefaultsTests,ChangeReviewTests,ChangeReviewToolSurfaceTests,ReviewPolicyToolsTests,ClockTests,HeadlessCliTests,KnowledgeResourceTests,NativeToolBridgeTests,OperationStoreTests,OperationToolsTests,PersonRequestStoreTests,RegistryTests,ControlToolSeamTests,ControlToolArgumentTests,ScopeTests,SessionTests,ShellWorkspaceTests,ShellPlayTests,ShellSceneBindingTests,UntrustedContentTests \
-	ExecuteMethodToolsTests,ScenarioGlueDiscoveryTests \
+	ExecuteMethodToolsTests \
 	HttpTransportTests,LogsReadTests \
 	ScenarioToolsTests \
+	ScenarioIsolationTests \
 	StdioTransportTests \
 	PlaySessionLifecycleTests \
 	PlayWorkerCrashTests \

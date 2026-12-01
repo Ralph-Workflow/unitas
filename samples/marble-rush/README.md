@@ -510,7 +510,7 @@ contributes 49 scripted runs and 16 headless editor runs, including
 `frame_independence`, `pointer_ui`,
 `restart_recovery`, `combo_timing_sweep`, `pause_resume`, `settings_rows`,
 `camera_shake`, the arena scenario `arenas_2_3`,
-the two frame-time scenarios `agent_authoring_perf` (headless editor front
+the two performance scenarios `agent_authoring_perf` (headless editor front
 end only) and `agent_authoring_perf_scripted` (scripted front end only),
 the seven `s8_*` visual checkpoints,
 the audio scenarios `music_loop` and `spatial_audio_physics_lab`,
@@ -553,14 +553,35 @@ The steps this note owns are recorded here rather than left implicit:
   sample unchanged. The play phase then loads that restored scene and ticks
   60 measured frames: the `transform_position` checkpoints assert the
   authored result (`Pickup_1` back at its authored spot `(3, 0.75, 3)` and
-  the `Pickups` root still at the origin) and the `perf_assert` checkpoint
-  fails the run when a measured frame exceeds the ceiling. The ceiling is
-  pinned from fifteen runs of this scenario on this host, not guessed: the
-  slowest single frame measured 1870.17 ms (the cold first frame of a fresh
-  editor host, which on a loaded machine costs far more than on an idle
-  one), so `max_frame_ms` is 3740.34 — twice that measurement — and the
-  sustained average over the last 20 measured frames must stay under
-  126.36 ms, twice the worst 20-frame average observed (63.18 ms). The
+  the `Pickups` root still at the origin).
+  The authoring round trip is measured in its own right, as editor-command
+  wall time: every editor step of the authoring phase reports the
+  milliseconds it took, and the `op_time_assert` checkpoint
+  `authoring-command-budget` covers every measured editor command of that
+  phase (it names no single command), so the run fails when the slowest
+  authoring command exceeds `max_op_ms`. That ceiling is pinned from
+  thirty-eight runs of this scenario through the lane's own runner on this
+  host, not guessed: the slowest authoring command measured was `scene.open`
+  at 295.13 ms, so `max_op_ms` is 590.27, twice that measurement. The
+  editor host's own timings on this host are dominated by host load — the
+  same command measured 11.85 ms to 295.13 ms across those runs — so this
+  ceiling catches a regression in the authoring path rather than the
+  machine, and the run report always names the command and the milliseconds
+  it actually took.
+  The play phase keeps its own frame ceiling, under the `perf_assert`
+  checkpoint `post-authoring-play-frame-budget`, which measures the 60
+  frames the play phase ticks after the authoring round trip and says
+  nothing about the duration of the authoring commands themselves. The
+  `perf_assert` checkpoint fails the run when a measured frame exceeds the
+  ceiling. The ceiling is pinned from fifteen runs of this scenario on this
+  host, not guessed: the slowest single frame measured 1870.17 ms (the cold
+  first frame of a fresh editor host, which on a loaded machine costs far
+  more than on an idle one), so `max_frame_ms` is 3740.34 — twice that
+  measurement — and the sustained average over the last 20 measured frames
+  must stay under 126.36 ms, twice the worst 20-frame average observed
+  (63.18 ms). Twenty-seven runs of this scenario measured a
+  slowest frame of 388.16 ms and a worst 20-frame average of 73.33 ms, so
+  the pinned frame ceilings still hold and were left unchanged. The
   headless editor host's frame times on this host are dominated by host
   load (the slowest single frame ranged from 28.21 ms to 1870.17 ms over
   those runs), so the per-frame ceiling is the guard that keeps a loaded

@@ -55,6 +55,14 @@ impl InjectedInput {
     }
 }
 
+/// The source of a scenario document: a file on disk or a document that
+/// travels with the request.
+#[derive(Debug, Clone, PartialEq)]
+enum ScenarioSource {
+    Path(String),
+    Document(Value),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 enum Request {
     Play,
@@ -86,9 +94,11 @@ enum Request {
         arguments: Value,
     },
     Scenario {
-        path: String,
+        source: ScenarioSource,
+        base_directory: Option<String>,
         repeat: u32,
         frame_rates: Option<Vec<f64>>,
+        editor_ops: Option<Vec<Value>>,
     },
     ProfileStart,
     ProfileStop,
@@ -228,10 +238,18 @@ impl ControlSession {
             Request::ToolsDescribe => Ok(json!({ "ok": true, "tools": described_tools() })),
             Request::ToolInvoke { name, arguments } => self.run_tool(name, arguments),
             Request::Scenario {
-                path,
+                source,
+                base_directory,
                 repeat,
                 frame_rates,
-            } => self.run_scenario(path, *repeat, frame_rates.as_deref()),
+                editor_ops,
+            } => self.run_scenario(
+                source,
+                base_directory.as_deref(),
+                *repeat,
+                frame_rates.as_deref(),
+                editor_ops.as_deref(),
+            ),
             Request::ProfileStart => {
                 self.start_profile()?;
                 Ok(json!({ "ok": true }))
@@ -246,76 +264,37 @@ impl ControlSession {
 
     /// Runs one scenario document inside the player host and answers with the
     /// scenario report. The document runs in the managed player host, so the
-    /// lane never drives an engine process of its own.
+    /// lane never drives an engine process of its own. The document comes
+    /// either from a path on disk or from the request itself; both forms run
+    /// through this one path.
     fn run_scenario(
         &mut self,
-        path: &str,
+        source: &ScenarioSource,
+        base_directory: Option<&str>,
         repeat: u32,
         frame_rates: Option<&[f64]>,
+        editor_ops: Option<&[Value]>,
     ) -> Result<Value, ProtocolError> {
-        let scenario_path = PathBuf::from(path);
-        let document_text = std::fs::read_to_string(&scenario_path).map_err(|error| {
-            ProtocolError::ScenarioFailed(format!(
-                "the scenario document '{}' could not be read: {error}",
-                scenario_path.display()
-            ))
-        })?;
-        let document: Value = serde_json::from_str(&document_text).map_err(|error| {
-            ProtocolError::ScenarioFailed(format!(
-                "the scenario document '{}' is not valid JSON: {error}",
-                scenario_path.display()
-            ))
-        })?;
-        let base_directory = scenario_path
-            .parent()
-            .map(|parent| parent.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let (document, base_directory) = resolve_scenario_source(source, base_directory)?;
         self.scenario_runs += 1;
+        let run = self.scenario_runs;
         let Some(executor) = self.edit_task_executor() else {
             return Err(ProtocolError::NotPlaying);
         };
         let report_path = std::env::temp_dir().join(format!(
             "unitas-scenario-{}-{}.json",
             std::process::id(),
-            self.scenario_runs
+            run
         ));
-        let mut request = json!({
-            "kind": "scenario",
-            "document": document,
-            "base_directory": base_directory,
-            "repeat": repeat,
-            "report_path": report_path.to_string_lossy(),
-        });
-        if let Some(rates) = frame_rates {
-            request["frame_rates"] = json!(rates);
-        }
-        let response = executor
-            .execute_edit_task(&request)
-            .map_err(ProtocolError::ScenarioFailed)?;
-        if response.get("ok").and_then(Value::as_bool) != Some(true) {
-            let detail = response
-                .get("error")
-                .map(|error| match error {
-                    Value::String(message) => message.clone(),
-                    other => other.to_string(),
-                })
-                .unwrap_or_else(|| String::from("the player host reported no scenario result"));
-            return Err(ProtocolError::ScenarioFailed(detail));
-        }
-        let report_text = std::fs::read_to_string(&report_path).map_err(|error| {
-            ProtocolError::ScenarioFailed(format!(
-                "the scenario report '{}' could not be read: {error}",
-                report_path.display()
-            ))
-        })?;
-        let _ = std::fs::remove_file(&report_path);
-        let report: Value = serde_json::from_str(&report_text).map_err(|error| {
-            ProtocolError::ScenarioFailed(format!("the scenario report is not valid JSON: {error}"))
-        })?;
-        let mut answer = json!({ "ok": true, "report": report });
-        if let Some(sweep) = response.get("sweep") {
-            answer["sweep"] = sweep.clone();
-        }
+        let mut answer = run_scenario_in_host(
+            executor,
+            &document,
+            &base_directory,
+            repeat,
+            frame_rates,
+            editor_ops,
+            &report_path,
+        )?;
         // The scenario mutates the hosted world. Refresh is best-effort: CoreCLR
         // may refuse a same-process hostfxr re-init after the managed run, and
         // the samples lane boots a fresh player per scenario anyway. A failed
@@ -586,6 +565,97 @@ impl ControlSession {
             "dropped_ms": capture.dropped_ns as f64 / 1_000_000.0,
         }))
     }
+}
+
+/// Resolves the scenario document and the base directory the managed host
+/// resolves relative paths against. A path reads the document from disk and
+/// derives the base directory from the path; an inline document never touches
+/// the filesystem and takes the base directory of the request.
+fn resolve_scenario_source(
+    source: &ScenarioSource,
+    base_directory: Option<&str>,
+) -> Result<(Value, String), ProtocolError> {
+    match source {
+        ScenarioSource::Path(path) => {
+            let scenario_path = PathBuf::from(path);
+            let document_text = std::fs::read_to_string(&scenario_path).map_err(|error| {
+                ProtocolError::ScenarioFailed(format!(
+                    "the scenario document '{}' could not be read: {error}",
+                    scenario_path.display()
+                ))
+            })?;
+            let document: Value = serde_json::from_str(&document_text).map_err(|error| {
+                ProtocolError::ScenarioFailed(format!(
+                    "the scenario document '{}' is not valid JSON: {error}",
+                    scenario_path.display()
+                ))
+            })?;
+            let parent = scenario_path
+                .parent()
+                .map(|parent| parent.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            Ok((document, parent))
+        }
+        ScenarioSource::Document(document) => Ok((
+            document.clone(),
+            base_directory.unwrap_or_default().to_string(),
+        )),
+    }
+}
+
+/// Runs the scenario in the managed host and answers with the report the host
+/// wrote. The editor-operation timings of the request travel to the host
+/// verbatim; a request without them carries no editor operations.
+fn run_scenario_in_host(
+    executor: &dyn EditTaskExecutor,
+    document: &Value,
+    base_directory: &str,
+    repeat: u32,
+    frame_rates: Option<&[f64]>,
+    editor_ops: Option<&[Value]>,
+    report_path: &Path,
+) -> Result<Value, ProtocolError> {
+    let mut request = json!({
+        "kind": "scenario",
+        "document": document,
+        "base_directory": base_directory,
+        "repeat": repeat,
+        "report_path": report_path.to_string_lossy(),
+    });
+    if let Some(rates) = frame_rates {
+        request["frame_rates"] = json!(rates);
+    }
+    if let Some(ops) = editor_ops {
+        request["editor_ops"] = json!(ops);
+    }
+    let response = executor
+        .execute_edit_task(&request)
+        .map_err(ProtocolError::ScenarioFailed)?;
+    if response.get("ok").and_then(Value::as_bool) != Some(true) {
+        let detail = response
+            .get("error")
+            .map(|error| match error {
+                Value::String(message) => message.clone(),
+                other => other.to_string(),
+            })
+            .unwrap_or_else(|| String::from("the player host reported no scenario result"));
+        return Err(ProtocolError::ScenarioFailed(detail));
+    }
+    let report_text = std::fs::read_to_string(report_path).map_err(|error| {
+        ProtocolError::ScenarioFailed(format!(
+            "the scenario report '{}' could not be read: {error}",
+            report_path.display()
+        ))
+    })?;
+    let _ = std::fs::remove_file(report_path);
+    let report: Value = serde_json::from_str(&report_text).map_err(|error| {
+        ProtocolError::ScenarioFailed(format!("the scenario report is not valid JSON: {error}"))
+    })?;
+    let mut answer = json!({ "ok": true, "report": report });
+    if let Some(sweep) = response.get("sweep") {
+        answer["sweep"] = sweep.clone();
+    }
+    Ok(answer)
 }
 
 /// The magic the runtime profiler writes at the head of a capture.
@@ -940,10 +1010,16 @@ fn parse_request(line: &str) -> Result<Request, ProtocolError> {
 }
 
 fn parse_scenario_request(object: &Map<String, Value>) -> Result<Request, ProtocolError> {
-    let path = object
-        .get("path")
-        .and_then(Value::as_str)
-        .ok_or(ProtocolError::InvalidRequest)?;
+    let source = parse_scenario_source(object)?;
+    let base_directory = match object.get("base_directory") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .ok_or(ProtocolError::InvalidRequest)?
+                .to_string(),
+        ),
+    };
     let repeat = match object.get("repeat") {
         None => 1,
         Some(value) => {
@@ -969,11 +1045,75 @@ fn parse_scenario_request(object: &Map<String, Value>) -> Result<Request, Protoc
         }
         Some(_) => return Err(ProtocolError::InvalidRequest),
     };
+    let editor_ops = parse_editor_ops(object)?;
     Ok(Request::Scenario {
-        path: String::from(path),
+        source,
+        base_directory,
         repeat,
         frame_rates,
+        editor_ops,
     })
+}
+
+/// The document source of a scenario request: exactly one of a path and an
+/// inline document.
+fn parse_scenario_source(object: &Map<String, Value>) -> Result<ScenarioSource, ProtocolError> {
+    match (object.contains_key("path"), object.contains_key("document")) {
+        (true, true) => Err(ProtocolError::InvalidRequest),
+        (true, false) => Ok(ScenarioSource::Path(
+            object
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or(ProtocolError::InvalidRequest)?
+                .to_string(),
+        )),
+        (false, true) => Ok(ScenarioSource::Document(
+            object
+                .get("document")
+                .cloned()
+                .ok_or(ProtocolError::InvalidRequest)?,
+        )),
+        (false, false) => Err(ProtocolError::InvalidRequest),
+    }
+}
+
+/// The editor-operation timings of a scenario request. The entries travel to
+/// the managed host verbatim, so the worker only proves their shape.
+fn parse_editor_ops(object: &Map<String, Value>) -> Result<Option<Vec<Value>>, ProtocolError> {
+    match object.get("editor_ops") {
+        None => Ok(None),
+        Some(Value::Array(entries)) => {
+            for entry in entries {
+                validate_editor_op(entry)?;
+            }
+            Ok(Some(entries.clone()))
+        }
+        Some(_) => Err(ProtocolError::InvalidRequest),
+    }
+}
+
+/// One editor-operation timing: the operation, how long it took and whether
+/// it succeeded.
+fn validate_editor_op(entry: &Value) -> Result<(), ProtocolError> {
+    let object = entry.as_object().ok_or(ProtocolError::InvalidRequest)?;
+    let op = object
+        .get("op")
+        .and_then(Value::as_str)
+        .ok_or(ProtocolError::InvalidRequest)?;
+    if op.is_empty() {
+        return Err(ProtocolError::InvalidRequest);
+    }
+    let duration = object
+        .get("duration_ms")
+        .and_then(Value::as_f64)
+        .ok_or(ProtocolError::InvalidRequest)?;
+    if !(duration.is_finite() && duration >= 0.0) {
+        return Err(ProtocolError::InvalidRequest);
+    }
+    if object.get("ok").and_then(Value::as_bool).is_none() {
+        return Err(ProtocolError::InvalidRequest);
+    }
+    Ok(())
 }
 
 fn parse_inject_input_request(object: &Map<String, Value>) -> Result<Request, ProtocolError> {
@@ -2213,6 +2353,240 @@ mod tests {
             .contains(&expected_host_dll.display().to_string()));
 
         fs::remove_dir_all(&workspace)?;
+        Ok(())
+    }
+
+    /// The managed side of the scenario protocol, faked: it records the
+    /// request the worker built and writes the report the worker reads back.
+    struct FakeScenarioHost {
+        request: std::cell::RefCell<Option<Value>>,
+        report: Value,
+    }
+
+    impl FakeScenarioHost {
+        fn new(report: Value) -> Self {
+            Self {
+                request: std::cell::RefCell::new(None),
+                report,
+            }
+        }
+    }
+
+    impl EditTaskExecutor for FakeScenarioHost {
+        fn execute_edit_task(&self, request: &Value) -> Result<Value, String> {
+            *self.request.borrow_mut() = Some(request.clone());
+            let report_path = request
+                .get("report_path")
+                .and_then(Value::as_str)
+                .ok_or("the scenario request carries no report path")?;
+            let report = serde_json::to_string(&self.report)
+                .map_err(|error| format!("the report could not be written: {error}"))?;
+            std::fs::write(report_path, report)
+                .map_err(|error| format!("the report could not be written: {error}"))?;
+            Ok(json!({ "ok": true }))
+        }
+    }
+
+    /// Runs a scenario request against the faked managed host and answers with
+    /// the request the host saw and the answer the worker gave.
+    fn run_against_fake_host(
+        request: &Request,
+        label: &str,
+    ) -> Result<(Value, Value), Box<dyn std::error::Error>> {
+        let Request::Scenario {
+            source,
+            base_directory,
+            repeat,
+            frame_rates,
+            editor_ops,
+        } = request
+        else {
+            return Err("the request is not a scenario request".into());
+        };
+        let (document, base_directory) = resolve_scenario_source(source, base_directory.as_deref())
+            .map_err(|error| error.outcome())?;
+        let host = FakeScenarioHost::new(json!({ "scenario": "fake", "passed": true }));
+        let report_path = std::env::temp_dir().join(format!(
+            "unitas-fake-scenario-{}-{label}.json",
+            std::process::id()
+        ));
+        let answer = run_scenario_in_host(
+            &host,
+            &document,
+            &base_directory,
+            *repeat,
+            frame_rates.as_deref(),
+            editor_ops.as_deref(),
+            &report_path,
+        )
+        .map_err(|error| error.outcome())?;
+        let seen = host
+            .request
+            .borrow()
+            .clone()
+            .ok_or("the managed host saw no scenario request")?;
+        Ok((seen, answer))
+    }
+
+    /// A base directory that does not exist on disk, so a document that
+    /// reaches the managed host cannot have been read from it.
+    fn missing_base_directory() -> String {
+        let path = std::env::temp_dir().join("unitas-missing-base-directory");
+        let _ = std::fs::remove_dir_all(&path);
+        assert!(!path.exists());
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn an_inline_scenario_document_reaches_the_managed_host(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let base_directory = missing_base_directory();
+        let request = parse_request(&format!(
+            "{{\"cmd\":\"scenario\",\"document\":{{\"steps\":[{{\"action\":\"wait\"}}]}},\
+             \"base_directory\":{base_directory:?},\"repeat\":2,\
+             \"editor_ops\":[{{\"op\":\"open\",\"duration_ms\":12.5,\"ok\":true}}]}}"
+        ))
+        .map_err(|_| "the inline scenario request did not parse")?;
+        let (seen, answer) = run_against_fake_host(&request, "inline")?;
+        assert_eq!(seen["kind"], json!("scenario"));
+        assert_eq!(seen["document"], json!({"steps":[{"action":"wait"}]}));
+        assert_eq!(seen["base_directory"], json!(base_directory));
+        assert_eq!(seen["repeat"], json!(2));
+        assert_eq!(
+            seen["editor_ops"],
+            json!([{"op":"open","duration_ms":12.5,"ok":true}])
+        );
+        assert_eq!(answer["ok"], json!(true));
+        assert_eq!(answer["report"]["passed"], json!(true));
+        Ok(())
+    }
+
+    #[test]
+    fn a_scenario_request_without_a_document_source_is_rejected(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(
+            parse_request("{\"cmd\":\"scenario\"}"),
+            Err(ProtocolError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_request("{\"cmd\":\"scenario\",\"repeat\":2}"),
+            Err(ProtocolError::InvalidRequest)
+        );
+        let mut session = session(103)?;
+        let response: Value = serde_json::from_str(&handle_line(
+            &mut session,
+            "{\"cmd\":\"scenario\",\"repeat\":2}",
+        ))?;
+        assert_eq!(response["ok"], json!(false));
+        assert_eq!(response["error"], json!("invalid request"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_scenario_request_with_two_document_sources_is_rejected(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(
+            parse_request("{\"cmd\":\"scenario\",\"path\":\"a.json\",\"document\":{}}"),
+            Err(ProtocolError::InvalidRequest)
+        );
+        assert_eq!(
+            parse_request("{\"cmd\":\"scenario\",\"path\":7,\"document\":{}}"),
+            Err(ProtocolError::InvalidRequest)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_editor_ops_are_rejected() {
+        for line in [
+            "{\"cmd\":\"scenario\",\"document\":{},\"editor_ops\":[{}]}",
+            "{\"cmd\":\"scenario\",\"document\":{},\"editor_ops\":[{\"op\":\"\",\"duration_ms\":1,\"ok\":true}]}",
+            "{\"cmd\":\"scenario\",\"document\":{},\"editor_ops\":[{\"duration_ms\":1,\"ok\":true}]}",
+            "{\"cmd\":\"scenario\",\"document\":{},\"editor_ops\":[{\"op\":\"open\",\"ok\":true}]}",
+            "{\"cmd\":\"scenario\",\"document\":{},\"editor_ops\":[{\"op\":\"open\",\"duration_ms\":-1,\"ok\":true}]}",
+            "{\"cmd\":\"scenario\",\"document\":{},\"editor_ops\":[{\"op\":\"open\",\"duration_ms\":\"fast\",\"ok\":true}]}",
+            "{\"cmd\":\"scenario\",\"document\":{},\"editor_ops\":[{\"op\":\"open\",\"duration_ms\":1}]}",
+            "{\"cmd\":\"scenario\",\"document\":{},\"editor_ops\":[{\"op\":\"open\",\"duration_ms\":1,\"ok\":\"yes\"}]}",
+            "{\"cmd\":\"scenario\",\"document\":{},\"editor_ops\":[7]}",
+            "{\"cmd\":\"scenario\",\"document\":{},\"editor_ops\":{}}",
+        ] {
+            assert_eq!(
+                parse_request(line),
+                Err(ProtocolError::InvalidRequest),
+                "line: {line}"
+            );
+        }
+    }
+
+    #[test]
+    fn editor_ops_travel_verbatim_into_the_managed_request(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let request = parse_request(
+            "{\"cmd\":\"scenario\",\"document\":{},\
+             \"editor_ops\":[{\"op\":\"open\",\"duration_ms\":12,\"ok\":true},\
+             {\"op\":\"save\",\"duration_ms\":0,\"ok\":false}]}",
+        )
+        .map_err(|_| "the scenario request did not parse")?;
+        let (seen, _answer) = run_against_fake_host(&request, "editor-ops")?;
+        assert_eq!(
+            seen["editor_ops"],
+            json!([
+                {"op":"open","duration_ms":12,"ok":true},
+                {"op":"save","duration_ms":0,"ok":false}
+            ])
+        );
+
+        let request = parse_request("{\"cmd\":\"scenario\",\"document\":{}}")
+            .map_err(|_| "the scenario request did not parse")?;
+        let (seen, _answer) = run_against_fake_host(&request, "no-editor-ops")?;
+        assert!(seen.get("editor_ops").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn the_path_form_of_a_scenario_request_still_works() -> Result<(), Box<dyn std::error::Error>> {
+        let workspace =
+            std::env::temp_dir().join(format!("unitas-scenario-path-{}", std::process::id()));
+        std::fs::create_dir_all(&workspace)?;
+        let document_path = workspace.join("scenario.json");
+        std::fs::write(&document_path, "{\"steps\":[{\"action\":\"wait\"}]}")?;
+        let request = parse_request(&format!(
+            "{{\"cmd\":\"scenario\",\"path\":{:?}}}",
+            document_path.to_string_lossy()
+        ))
+        .map_err(|_| "the path scenario request did not parse")?;
+        assert_eq!(
+            request,
+            Request::Scenario {
+                source: ScenarioSource::Path(document_path.to_string_lossy().into_owned()),
+                base_directory: None,
+                repeat: 1,
+                frame_rates: None,
+                editor_ops: None,
+            }
+        );
+        let (seen, answer) = run_against_fake_host(&request, "path")?;
+        assert_eq!(seen["document"], json!({"steps":[{"action":"wait"}]}));
+        assert_eq!(
+            seen["base_directory"],
+            json!(workspace.to_string_lossy().into_owned())
+        );
+        assert!(seen.get("editor_ops").is_none());
+        assert_eq!(answer["ok"], json!(true));
+        std::fs::remove_dir_all(&workspace)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_scenario_without_a_managed_host_is_refused() -> Result<(), String> {
+        let mut session = session(101)?;
+        let response: Value = serde_json::from_str(&handle_line(
+            &mut session,
+            "{\"cmd\":\"scenario\",\"document\":{\"steps\":[]}}",
+        ))
+        .map_err(|error| error.to_string())?;
+        assert_eq!(response["ok"], json!(false));
+        assert_eq!(response["error"], json!("not playing"));
         Ok(())
     }
 }

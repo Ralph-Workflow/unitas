@@ -337,6 +337,8 @@ namespace Unitas.Bridge.Playtest
                     return ParseRenderCaptureCheckpoint(element, path, id, afterStep, referenceBase);
                 case "perf_assert":
                     return ParsePerfAssertCheckpoint(element, path, id, afterStep);
+                case "op_time_assert":
+                    return ParseOpTimeAssertCheckpoint(element, path, id, afterStep);
                 default:
                     throw Fail(path + ".kind", "unknown checkpoint kind '" + kind + "'");
             }
@@ -569,6 +571,43 @@ namespace Unitas.Bridge.Playtest
                 maxFrameMs,
                 avgFrameMsOver,
                 avgFrameMs);
+        }
+
+        private static ScenarioCheckpoint ParseOpTimeAssertCheckpoint(JsonElement element, string path, string id, int afterStep)
+        {
+            RejectUnknownProperties(element, path, "id", "after_step", "kind", "max_op_ms", "op");
+            double maxOpMs = ReadRequiredNumber(element, "max_op_ms", path + ".max_op_ms");
+            if (maxOpMs <= 0)
+            {
+                throw Fail(path + ".max_op_ms", "'max_op_ms' must be > 0");
+            }
+
+            string? op = ReadOptionalString(element, "op", path + ".op");
+            if (op != null && op.Length == 0)
+            {
+                throw Fail(path + ".op", "'op' must not be empty");
+            }
+
+            return new ScenarioCheckpoint(
+                id,
+                afterStep,
+                CheckpointKind.OpTimeAssert,
+                null,
+                null,
+                DefaultTolerance,
+                null,
+                null,
+                null,
+                null,
+                0,
+                0,
+                null,
+                null,
+                null,
+                null,
+                null,
+                maxOpMs,
+                op);
         }
 
         private static string ResolveReferencePath(string reference, string referenceBase)

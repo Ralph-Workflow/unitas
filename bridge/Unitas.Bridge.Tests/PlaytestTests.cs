@@ -160,6 +160,13 @@ namespace Unitas.Bridge.Tests
                 PerfAssertDocumentRejectsMalformedCheckpoints();
                 PerfReportCarriesPerStepFrameMilliseconds();
                 RepeatabilityComparesPerfCheckpointsByStatusOnly();
+                OpTimeDocumentParsesThresholds();
+                OpTimeCheckpointFailsWhenTheMeasuredOpExceedsTheCeiling();
+                OpTimeCheckpointPassesWithAGenerousCeiling();
+                OpTimeCheckpointOnlyConsidersTheSelectedOperation();
+                OpTimeCheckpointWithoutAMatchingOpIsUnevaluable();
+                OpTimeDocumentRejectsMalformedCheckpoints();
+                RepeatabilityComparesOpTimeCheckpointsByStatusOnly();
                 ReloadedSceneKeepsCameraRenderable();
                 SetQualityStepParsesRequestedLevel();
                 VisualReferenceTests.Run();
@@ -445,6 +452,123 @@ namespace Unitas.Bridge.Tests
                 + "\"scene\": " + scene + ","
                 + "\"steps\": [ { \"tick\": { \"frames\": 4, \"delta_seconds\": 0.02 } } ],"
                 + "\"checkpoints\": [ { \"id\": \"frame_budget\", \"after_step\": 1, \"kind\": \"perf_assert\"" + checkpointFields + " } ]"
+                + "}";
+        }
+
+        private static void OpTimeDocumentParsesThresholds()
+        {
+            ScenarioDocument document = ScenarioDocument.Parse(
+                ResolveScenePaths(OpTimeScenarioJson("op-parse", ", \"max_op_ms\": 12, \"op\": \"load_scene\"")));
+
+            Check.Equal("Op time document parses one checkpoint", 1, document.Checkpoints.Count);
+            ScenarioCheckpoint checkpoint = document.Checkpoints[0];
+            Check.That("Op time checkpoint parses as an op_time_assert", checkpoint.Kind == CheckpointKind.OpTimeAssert);
+            Check.Equal("Op time checkpoint carries the ceiling", 12.0, checkpoint.MaxOpMs ?? -1.0);
+            Check.Equal("Op time checkpoint carries the op selector", "load_scene", checkpoint.Op ?? string.Empty);
+        }
+
+        private static void OpTimeCheckpointFailsWhenTheMeasuredOpExceedsTheCeiling()
+        {
+            ScenarioDocument document = ScenarioDocument.Parse(
+                ResolveScenePaths(OpTimeScenarioJson("op-fail", ", \"max_op_ms\": 5, \"op\": \"load_scene\"")));
+            ScenarioResult result = new ScenarioRunner().Run(
+                document,
+                editorOps: new List<EditorOpTiming> { new EditorOpTiming("load_scene", 12.5, true) });
+            JsonNode report = ParseReport(result);
+
+            Check.Equal("Op time failure scenario status is failed", "failed", GetString(report, "status"));
+            JsonNode checkpoint = FindCheckpoint(report, "op_budget");
+            Check.Equal("Op time failure checkpoint is reported as failed", "failed", GetString(checkpoint, "status"));
+            string expected = GetString(checkpoint, "expected");
+            string observed = GetString(checkpoint, "observed");
+            Check.That("Op time failure checkpoint states the editor op ceiling", expected.StartsWith("max editor op ms <= ", StringComparison.Ordinal));
+            Check.That("Op time failure checkpoint states the observed milliseconds", observed.Contains(" ms (", StringComparison.Ordinal));
+            Check.That("Op time failure checkpoint states the measured time", observed.Contains("12.5", StringComparison.Ordinal));
+            Check.That("Op time failure checkpoint names the operation", observed.Contains("load_scene", StringComparison.Ordinal));
+            Check.That("Op time failure checkpoint expected and observed differ", expected != observed);
+        }
+
+        private static void OpTimeCheckpointPassesWithAGenerousCeiling()
+        {
+            ScenarioDocument document = ScenarioDocument.Parse(
+                ResolveScenePaths(OpTimeScenarioJson("op-pass", ", \"max_op_ms\": 1000")));
+            ScenarioResult result = new ScenarioRunner().Run(
+                document,
+                editorOps: new List<EditorOpTiming> { new EditorOpTiming("load_scene", 12.5, true) });
+            JsonNode report = ParseReport(result);
+
+            Check.Equal("Op time pass scenario status is passed", "passed", GetString(report, "status"));
+            JsonNode checkpoint = FindCheckpoint(report, "op_budget");
+            Check.Equal("Op time pass checkpoint is reported as passed", "passed", GetString(checkpoint, "status"));
+            string expected = GetString(checkpoint, "expected");
+            string observed = GetString(checkpoint, "observed");
+            Check.That("Op time pass checkpoint states the editor op ceiling", expected.StartsWith("max editor op ms <= ", StringComparison.Ordinal));
+            Check.That("Op time pass checkpoint states the observed milliseconds", observed.Contains(" ms (", StringComparison.Ordinal));
+            Check.That("Op time pass checkpoint names the operation", observed.Contains("load_scene", StringComparison.Ordinal));
+        }
+
+        private static void OpTimeCheckpointOnlyConsidersTheSelectedOperation()
+        {
+            ScenarioDocument document = ScenarioDocument.Parse(
+                ResolveScenePaths(OpTimeScenarioJson("op-selector", ", \"max_op_ms\": 100, \"op\": \"load_scene\"")));
+            ScenarioResult result = new ScenarioRunner().Run(
+                document,
+                editorOps: new List<EditorOpTiming>
+                {
+                    new EditorOpTiming("load_scene", 12.5, true),
+                    new EditorOpTiming("save_scene", 5000.0, true),
+                });
+            JsonNode report = ParseReport(result);
+
+            Check.Equal("Op time selector scenario status is passed", "passed", GetString(report, "status"));
+            JsonNode checkpoint = FindCheckpoint(report, "op_budget");
+            Check.Equal("Op time selector checkpoint is reported as passed", "passed", GetString(checkpoint, "status"));
+            string observed = GetString(checkpoint, "observed");
+            Check.That("Op time selector checkpoint names the selected operation", observed.Contains("load_scene", StringComparison.Ordinal));
+            Check.That("Op time selector checkpoint ignores the other operation", !observed.Contains("save_scene", StringComparison.Ordinal));
+            Check.That("Op time selector checkpoint states the selected operation time", observed.Contains("12.5", StringComparison.Ordinal));
+        }
+
+        private static void OpTimeCheckpointWithoutAMatchingOpIsUnevaluable()
+        {
+            ScenarioDocument document = ScenarioDocument.Parse(
+                ResolveScenePaths(OpTimeScenarioJson("op-missing", ", \"max_op_ms\": 100, \"op\": \"save_scene\"")));
+            ScenarioResult result = new ScenarioRunner().Run(
+                document,
+                editorOps: new List<EditorOpTiming> { new EditorOpTiming("load_scene", 12.5, true) });
+            JsonNode report = ParseReport(result);
+
+            Check.Equal("Op time missing scenario status is failed", "failed", GetString(report, "status"));
+            JsonNode checkpoint = FindCheckpoint(report, "op_budget");
+            Check.Equal("Op time missing checkpoint is reported as unevaluable", "unevaluable", GetString(checkpoint, "status"));
+            Check.That("Op time missing checkpoint names the missing operation", GetString(checkpoint, "reason").Contains("save_scene", StringComparison.Ordinal));
+        }
+
+        private static void OpTimeDocumentRejectsMalformedCheckpoints()
+        {
+            Check.That("Op time checkpoint without max_op_ms is rejected", ParseFails(OpTimeScenarioJson("op-no-max", "")));
+            Check.That("Op time checkpoint with a zero ceiling is rejected", ParseFails(OpTimeScenarioJson("op-zero", ", \"max_op_ms\": 0")));
+            Check.That("Op time checkpoint with a negative ceiling is rejected", ParseFails(OpTimeScenarioJson("op-negative", ", \"max_op_ms\": -1")));
+            Check.That("Op time checkpoint with an unknown property is rejected", ParseFails(OpTimeScenarioJson("op-unknown", ", \"max_op_ms\": 16, \"max_ops_ms\": 16")));
+            Check.That("Op time checkpoint with an empty op is rejected", ParseFails(OpTimeScenarioJson("op-empty-op", ", \"max_op_ms\": 16, \"op\": \"\"")));
+        }
+
+        private static void RepeatabilityComparesOpTimeCheckpointsByStatusOnly()
+        {
+            ScenarioResult opFirst = ResultWithCheckpoint(CheckpointStatus.Passed, "12.5000 ms (load_scene)", CheckpointKind.OpTimeAssert);
+            ScenarioResult opSecond = ResultWithCheckpoint(CheckpointStatus.Passed, "42.0000 ms (load_scene)", CheckpointKind.OpTimeAssert);
+            bool repeatable = ScenarioRunner.CompareForRepeatability(opFirst, opSecond, out string? difference);
+            Check.That("Repeatability ignores differing op timings", repeatable);
+            Check.That("Repeatability reports no difference for differing op timings", difference == null);
+        }
+
+        private static string OpTimeScenarioJson(string name, string checkpointFields)
+        {
+            string scene = "\"" + FixtureDirectory + SceneFileName + "\"";
+            return "{"
+                + "\"name\": \"" + name + "\","
+                + "\"scene\": " + scene + ","
+                + "\"checkpoints\": [ { \"id\": \"op_budget\", \"kind\": \"op_time_assert\"" + checkpointFields + " } ]"
                 + "}";
         }
 

@@ -49,6 +49,12 @@ namespace Unitas.Editor.Mcp
         public const string PlayerBinaryEnvVar = "UNITAS_PLAYER_BINARY";
         public const string BundleDirectoryEnvVar = "UNITAS_PLAYER_BUNDLE_DIR";
 
+        // The native runtime the worker loads. A worker that runs a project
+        // opens its files relative to that project, so a runtime library named
+        // by a path relative to the editor travels as the absolute path the
+        // editor itself resolves.
+        public const string RuntimeLibraryEnvVar = "UNITAS_RUNTIME_LIBRARY";
+
         // The Unity project the worker stages a bundle from when no bundle is
         // named. The player CLI takes a bundle directory or a project, so a
         // worker without either refuses to start and the session ends with an
@@ -224,22 +230,41 @@ namespace Unitas.Editor.Mcp
             }
         }
 
-        public static WorkerProcess StartDefault(string? bundleDirectory = null, int? dapPort = null)
+        public static WorkerProcess StartDefault(
+            string? bundleDirectory = null,
+            int? dapPort = null,
+            string? projectDirectory = null)
         {
             string executable = ResolvePlayerBinaryPath();
             List<string> arguments = new List<string>();
-            AddPlayerInput(arguments, bundleDirectory);
+            AddPlayerInput(arguments, bundleDirectory, projectDirectory);
             arguments.Add("--control-stdio");
-            IReadOnlyDictionary<string, string>? environment = null;
+            Dictionary<string, string> workerEnvironment = new Dictionary<string, string>(StringComparer.Ordinal);
             if (dapPort.HasValue)
             {
-                environment = new Dictionary<string, string>(StringComparer.Ordinal)
-                {
-                    [DebugAgent.DapPortEnvironmentVariable] = dapPort.Value.ToString(CultureInfo.InvariantCulture),
-                };
+                workerEnvironment[DebugAgent.DapPortEnvironmentVariable] =
+                    dapPort.Value.ToString(CultureInfo.InvariantCulture);
             }
 
-            return new WorkerProcess(executable, arguments, FindRepositoryRoot(), null, environment);
+            string? runtimeLibrary = Environment.GetEnvironmentVariable(RuntimeLibraryEnvVar);
+            if (!string.IsNullOrWhiteSpace(projectDirectory)
+                && !string.IsNullOrWhiteSpace(runtimeLibrary)
+                && !Path.IsPathRooted(runtimeLibrary))
+            {
+                workerEnvironment[RuntimeLibraryEnvVar] = Path.GetFullPath(runtimeLibrary);
+            }
+
+            IReadOnlyDictionary<string, string>? environment = workerEnvironment.Count == 0
+                ? null
+                : workerEnvironment;
+
+            // A worker that runs a project opens that project's files relative
+            // to its own working directory.
+            string? workingDirectory = string.IsNullOrWhiteSpace(projectDirectory)
+                ? FindRepositoryRoot()
+                : projectDirectory;
+
+            return new WorkerProcess(executable, arguments, workingDirectory, null, environment);
         }
 
         /// <summary>
@@ -260,12 +285,21 @@ namespace Unitas.Editor.Mcp
         }
 
         /// The player CLI takes a bundle directory or a project it stages one
-        /// from. A caller-supplied bundle wins; otherwise the staged bundle the
-        /// environment points at is reused, so a worker start does not re-stage
-        /// the project for every play session. Without either the player
-        /// refuses to start, so the worker names the project it stages from.
-        private static void AddPlayerInput(List<string> arguments, string? requested)
+        /// from. A named project wins, so a worker runs the project the caller
+        /// asks for; a caller-supplied bundle wins otherwise, and otherwise the
+        /// staged bundle the environment points at is reused, so a worker start
+        /// does not re-stage the project for every play session. Without either
+        /// the player refuses to start, so the worker names the project it
+        /// stages from.
+        private static void AddPlayerInput(List<string> arguments, string? requested, string? projectDirectory)
         {
+            if (!string.IsNullOrWhiteSpace(projectDirectory))
+            {
+                arguments.Add("--project");
+                arguments.Add(projectDirectory);
+                return;
+            }
+
             string? bundle = ResolveBundleDirectory(requested);
             if (!string.IsNullOrWhiteSpace(bundle))
             {

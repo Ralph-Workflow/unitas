@@ -19,7 +19,8 @@ namespace Unitas.Bridge.Playtest
         public ScenarioResult Run(
             ScenarioDocument scenario,
             Func<BridgeHost>? hostFactory = null,
-            bool disposeHost = true)
+            bool disposeHost = true,
+            IReadOnlyList<EditorOpTiming>? editorOps = null)
         {
             ArgumentNullException.ThrowIfNull(scenario);
             Func<BridgeHost> factory = hostFactory ?? (() => new BridgeHost());
@@ -64,7 +65,7 @@ namespace Unitas.Bridge.Playtest
 
                 int frameCounter = 0;
                 int executedSteps = 0;
-                EvaluateCheckpoints(scenario, checkpointResults, executedSteps, frameCounter, captures, frameWallMs);
+                EvaluateCheckpoints(scenario, checkpointResults, executedSteps, frameCounter, captures, frameWallMs, editorOps);
                 foreach (ScenarioStep step in scenario.Steps)
                 {
                     int frameStart = frameCounter;
@@ -90,8 +91,10 @@ namespace Unitas.Bridge.Playtest
                         frameCounter,
                         StepFrameMs(stepWatch.Elapsed.TotalMilliseconds, frameWallMs, measuredBefore)));
                     executedSteps++;
-                    EvaluateCheckpoints(scenario, checkpointResults, executedSteps, frameCounter, captures, frameWallMs);
+                    EvaluateCheckpoints(scenario, checkpointResults, executedSteps, frameCounter, captures, frameWallMs, editorOps);
                 }
+
+                EvaluateOpTimeCheckpoints(scenario, checkpointResults, frameCounter, captures, frameWallMs, editorOps);
 
                 for (int index = 0; index < checkpointResults.Length; index++)
                 {
@@ -226,7 +229,8 @@ namespace Unitas.Bridge.Playtest
             int executedSteps,
             int frameCounter,
             List<string> captures,
-            List<double> frameWallMs)
+            List<double> frameWallMs,
+            IReadOnlyList<EditorOpTiming>? editorOps)
         {
             for (int index = 0; index < scenario.Checkpoints.Count; index++)
             {
@@ -236,12 +240,45 @@ namespace Unitas.Bridge.Playtest
                 }
 
                 ScenarioCheckpoint checkpoint = scenario.Checkpoints[index];
+                if (checkpoint.Kind == CheckpointKind.OpTimeAssert)
+                {
+                    continue;
+                }
+
                 if (checkpoint.AfterStep != executedSteps)
                 {
                     continue;
                 }
 
-                results[index] = EvaluateCheckpoint(scenario.Name, checkpoint, frameCounter, captures, frameWallMs);
+                results[index] = EvaluateCheckpoint(scenario.Name, checkpoint, frameCounter, captures, frameWallMs, editorOps);
+            }
+        }
+
+        // An op-time checkpoint measures the authoring phase, which finished
+        // before the scenario ran, so its after_step is ignored and it is
+        // evaluated once the run is over.
+        private static void EvaluateOpTimeCheckpoints(
+            ScenarioDocument scenario,
+            CheckpointResult?[] results,
+            int frameCounter,
+            List<string> captures,
+            List<double> frameWallMs,
+            IReadOnlyList<EditorOpTiming>? editorOps)
+        {
+            for (int index = 0; index < scenario.Checkpoints.Count; index++)
+            {
+                if (results[index] != null)
+                {
+                    continue;
+                }
+
+                ScenarioCheckpoint checkpoint = scenario.Checkpoints[index];
+                if (checkpoint.Kind != CheckpointKind.OpTimeAssert)
+                {
+                    continue;
+                }
+
+                results[index] = EvaluateCheckpoint(scenario.Name, checkpoint, frameCounter, captures, frameWallMs, editorOps);
             }
         }
 
@@ -250,7 +287,8 @@ namespace Unitas.Bridge.Playtest
             ScenarioCheckpoint checkpoint,
             int frameCounter,
             List<string> captures,
-            List<double> frameWallMs)
+            List<double> frameWallMs,
+            IReadOnlyList<EditorOpTiming>? editorOps)
         {
             CheckpointResult result;
             try
@@ -271,6 +309,9 @@ namespace Unitas.Bridge.Playtest
                         break;
                     case CheckpointKind.PerfAssert:
                         result = CheckpointEvaluators.EvaluatePerfAssert(checkpoint, frameWallMs);
+                        break;
+                    case CheckpointKind.OpTimeAssert:
+                        result = CheckpointEvaluators.EvaluateOpTimeAssert(checkpoint, editorOps);
                         break;
                     default:
                         result = new CheckpointResult(checkpoint.Id, CheckpointStatus.Unevaluable, null, null, "unsupported checkpoint kind: " + checkpoint.Kind);

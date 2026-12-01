@@ -286,6 +286,66 @@ namespace Unitas.Bridge.Playtest
             return new CheckpointResult(checkpoint.Id, CheckpointStatus.Passed, expected, observed, null);
         }
 
+        // An op-time checkpoint reads the wall time the editor spent on the
+        // measured commands: the ceiling covers the slowest matching command,
+        // so a single slow authoring command fails the checkpoint. The times
+        // are wall-clock measurements, so the repeatability check compares
+        // these checkpoints by status only.
+        internal static CheckpointResult EvaluateOpTimeAssert(ScenarioCheckpoint checkpoint, IReadOnlyList<EditorOpTiming>? editorOps)
+        {
+            double? maxOpMs = checkpoint.MaxOpMs;
+            if (!maxOpMs.HasValue)
+            {
+                return new CheckpointResult(checkpoint.Id, CheckpointStatus.Unevaluable, null, null, "max_op_ms missing");
+            }
+
+            string? selector = checkpoint.Op;
+            double ceiling = maxOpMs.Value;
+            double measured = 0.0;
+            string slowestOp = string.Empty;
+            bool matched = false;
+            if (editorOps != null)
+            {
+                foreach (EditorOpTiming timing in editorOps)
+                {
+                    if (selector != null && !string.Equals(timing.Op, selector, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    if (!matched || timing.DurationMs > measured)
+                    {
+                        measured = timing.DurationMs;
+                        slowestOp = timing.Op;
+                        matched = true;
+                    }
+                }
+            }
+
+            if (!matched)
+            {
+                string reason = selector == null
+                    ? "no editor ops were measured"
+                    : "no measured editor op named '" + selector + "'";
+                return new CheckpointResult(checkpoint.Id, CheckpointStatus.Unevaluable, null, null, reason);
+            }
+
+            string expected = "max editor op ms <= " + FormatMilliseconds(ceiling);
+            string observed = FormatMilliseconds(measured) + " ms (" + slowestOp + ")";
+            if (measured > ceiling)
+            {
+                return new CheckpointResult(
+                    checkpoint.Id,
+                    CheckpointStatus.Failed,
+                    expected,
+                    observed,
+                    "the editor op '" + slowestOp + "' took " + FormatMilliseconds(measured)
+                    + " ms, above the max_op_ms ceiling of " + FormatMilliseconds(ceiling) + " ms");
+            }
+
+            return new CheckpointResult(checkpoint.Id, CheckpointStatus.Passed, expected, observed, null);
+        }
+
         private static string CaptureFailureDetail(Camera camera, string? errorMessage)
         {
             string? failure = camera.LastCaptureFailure;

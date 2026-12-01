@@ -45,9 +45,12 @@ namespace Unitas.Bridge.Playtest
 
                 // A perf checkpoint observes wall-clock timings, which differ
                 // between two runs of the same scenario; only its status is
-                // comparable.
+                // comparable. An op-time checkpoint observes the wall time of
+                // the authoring commands for the same reason.
                 bool timingDependent = firstCheckpoint.Kind == CheckpointKind.PerfAssert
-                    || secondCheckpoint.Kind == CheckpointKind.PerfAssert;
+                    || secondCheckpoint.Kind == CheckpointKind.PerfAssert
+                    || firstCheckpoint.Kind == CheckpointKind.OpTimeAssert
+                    || secondCheckpoint.Kind == CheckpointKind.OpTimeAssert;
                 if (!timingDependent && !string.Equals(firstCheckpoint.Observed, secondCheckpoint.Observed, StringComparison.Ordinal))
                 {
                     return "checkpoint '" + firstCheckpoint.Id + "' observed differs: expected " + RepeatabilityText(firstCheckpoint.Observed) + ", got " + RepeatabilityText(secondCheckpoint.Observed);

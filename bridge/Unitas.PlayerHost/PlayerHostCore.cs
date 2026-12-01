@@ -241,10 +241,11 @@ namespace Unitas.PlayerHost
         /// Runs one scenario document inside the player host and writes the
         /// scenario report to the path the request names. The request carries
         /// the parsed document, the base directory its relative references
-        /// resolve against, the repeat count, optional frame rates, and the
-        /// report path. The response only reports success: the report travels
-        /// through the file so a long report does not outgrow the caller's
-        /// buffer. Frame-rate sweeps also return a `sweep` verdict string.
+        /// resolve against, the repeat count, optional frame rates, the
+        /// measured editor-operation timings, and the report path. The
+        /// response only reports success: the report travels through the file
+        /// so a long report does not outgrow the caller's buffer. Frame-rate
+        /// sweeps also return a `sweep` verdict string.
         public static byte[] RunScenario(string requestJson)
         {
             try
@@ -277,6 +278,7 @@ namespace Unitas.PlayerHost
                 int repeat = request["repeat"]?.GetValue<int>() ?? 1;
                 ScenarioDocument scenario = ScenarioDocument.Parse(document.ToJsonString(), baseDirectory);
                 double[]? frameRates = ReadFrameRates(request["frame_rates"]);
+                List<EditorOpTiming>? editorOps = ReadEditorOps(request["editor_ops"]);
                 BridgeHost? liveHost;
                 lock (Gate)
                 {
@@ -312,10 +314,10 @@ namespace Unitas.PlayerHost
                 }
 
                 ScenarioRunner runner = new ScenarioRunner();
-                ScenarioResult first = runner.Run(scenario, liveFactory, disposeHost: false);
+                ScenarioResult first = runner.Run(scenario, liveFactory, disposeHost: false, editorOps: editorOps);
                 if (repeat >= 2)
                 {
-                    ScenarioResult second = runner.Run(scenario, liveFactory, disposeHost: false);
+                    ScenarioResult second = runner.Run(scenario, liveFactory, disposeHost: false, editorOps: editorOps);
                     ScenarioRunner.CompareForRepeatability(first, second, out _);
                 }
 
@@ -356,6 +358,55 @@ namespace Unitas.PlayerHost
             }
 
             return values;
+        }
+
+        private static List<EditorOpTiming>? ReadEditorOps(JsonNode? node)
+        {
+            if (node is not JsonArray entries)
+            {
+                return null;
+            }
+
+            List<EditorOpTiming> timings = new List<EditorOpTiming>();
+            for (int index = 0; index < entries.Count; index++)
+            {
+                if (entries[index] is not JsonObject entry)
+                {
+                    throw new ScenarioFormatException(
+                        "the scenario request editor_ops entries must be objects");
+                }
+
+                JsonNode? opNode = entry["op"];
+                if (opNode is not JsonValue opValue
+                    || !opValue.TryGetValue<string>(out string? op)
+                    || string.IsNullOrEmpty(op))
+                {
+                    throw new ScenarioFormatException(
+                        "the scenario request editor_ops entries require a non-empty 'op' string");
+                }
+
+                JsonNode? durationNode = entry["duration_ms"];
+                if (durationNode is not JsonValue durationValue
+                    || !durationValue.TryGetValue<double>(out double durationMs)
+                    || double.IsNaN(durationMs)
+                    || double.IsInfinity(durationMs)
+                    || durationMs < 0.0)
+                {
+                    throw new ScenarioFormatException(
+                        "the scenario request editor_ops entries require a finite 'duration_ms' number");
+                }
+
+                JsonNode? okNode = entry["ok"];
+                if (okNode is not JsonValue okValue || !okValue.TryGetValue<bool>(out bool ok))
+                {
+                    throw new ScenarioFormatException(
+                        "the scenario request editor_ops entries require a boolean 'ok'");
+                }
+
+                timings.Add(new EditorOpTiming(op, durationMs, ok));
+            }
+
+            return timings;
         }
 
         /// Serialize the recorded runtime log lines the filters select as a JSON

@@ -1,15 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
-using System.Runtime.ExceptionServices;
-using System.Runtime.Loader;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using Unitas.Bridge.Playtest;
-using Unitas.Bridge.Scripting;
-using Unitas.Scripting;
-using UnityEngine;
 
 namespace Unitas.Editor.Mcp
 {
@@ -17,13 +13,19 @@ namespace Unitas.Editor.Mcp
     {
         public const string ScenarioRunOrigin = "unitas://scenario/run";
 
-        private const int IsolatedStackSizeBytes = 8 * 1024 * 1024;
-
-        private static readonly ThreadLocal<bool> RunningOnIsolatedStack = new ThreadLocal<bool>(() => false);
-
         private const int PathSearchDepth = 8;
-        private const string ScriptAssemblyFileName = "Assembly-CSharp.dll";
-        private const string ScriptAssemblyFolderName = "UnitasScriptAssemblies";
+
+        // Every step result names the process that ran it: the authoring steps
+        // stay in the editor instance, the play document runs in a worker.
+        private const string EditorOrigin = "editor";
+        private const string WorkerOrigin = "worker";
+
+        // The worker's error output arrives on its own thread, so a failure
+        // reads the tail once the worker is gone.
+        private const int DiagnosticsWaitMilliseconds = 500;
+        private const int DiagnosticsPollMilliseconds = 25;
+        private const int DiagnosticsLineLimit = 10;
+
         private const string EditorToolStep = "editor_tool";
         private const string EditorFileDigestStep = "editor_file_digest";
         private const string EditorAssertFileUnchangedStep = "editor_assert_file_unchanged";
@@ -135,16 +137,12 @@ namespace Unitas.Editor.Mcp
             System.Threading.SynchronizationContext? previousContext = System.Threading.SynchronizationContext.Current;
             try
             {
-                string scenarioText = LoadScenarioText(scenarioPath, projectPath);
+                string scenarioText = LoadScenarioText(scenarioPath, projectPath, out string scenarioDirectory);
                 string playText = SplitEditorSteps(scenarioText, out List<EditorStep> editorSteps);
                 ScenarioDocument document = ParsePlayDocument(playText);
                 string? projectRoot = ResolveScenarioProjectRoot(document, projectPath);
                 JsonArray editorResults = RunEditorSteps(host, callerSessionId, editorSteps, projectRoot);
-                RegisterProjectGlue(document, projectPath);
-                PurgeStaleSceneObjects();
-                ScenarioResult result = RunPlayPhase(document);
-                JsonObject payload = BuildPayload(result);
-                payload["editorSteps"] = editorResults;
+                JsonObject payload = RunPlayPhaseInWorker(playText, projectRoot, scenarioDirectory, editorResults);
                 host.CompleteOperation(operationId, ScenarioRunOrigin, payload);
                 return ToolOutput.Untrusted(ScenarioRunOrigin, payload)
                     .WithOperation(operationId);
@@ -165,44 +163,7 @@ namespace Unitas.Editor.Mcp
             }
         }
 
-        private static ScenarioResult RunPlayPhase(ScenarioDocument document)
-        {
-            if (RunningOnIsolatedStack.Value)
-            {
-                return new ScenarioRunner().Run(document);
-            }
-
-            ScenarioResult? result = null;
-            Exception? error = null;
-            Thread worker = new Thread(
-                () =>
-                {
-                    RunningOnIsolatedStack.Value = true;
-                    try
-                    {
-                        result = new ScenarioRunner().Run(document);
-                    }
-                    catch (Exception thrown)
-                    {
-                        error = thrown;
-                    }
-                },
-                IsolatedStackSizeBytes)
-            {
-                IsBackground = true,
-                Name = "Unitas.Editor.ScenarioRun",
-            };
-            worker.Start();
-            worker.Join();
-            if (error != null)
-            {
-                ExceptionDispatchInfo.Capture(error).Throw();
-            }
-
-            return result!;
-        }
-
-        private static string LoadScenarioText(string scenarioPath, string? projectPath)
+        private static string LoadScenarioText(string scenarioPath, string? projectPath, out string scenarioDirectory)
         {
             string root = string.IsNullOrWhiteSpace(projectPath)
                 ? Directory.GetCurrentDirectory()
@@ -214,7 +175,7 @@ namespace Unitas.Editor.Mcp
             }
 
             string text = File.ReadAllText(resolved);
-            string scenarioDirectory = Path.GetDirectoryName(resolved) ?? root;
+            scenarioDirectory = Path.GetDirectoryName(resolved) ?? root;
             return ResolveEmbeddedPaths(text, scenarioDirectory);
         }
 
@@ -339,6 +300,7 @@ namespace Unitas.Editor.Mcp
                 ["kind"] = step.Kind,
                 ["ok"] = false,
             };
+            Stopwatch watch = Stopwatch.StartNew();
             try
             {
                 switch (step.Kind)
@@ -446,6 +408,10 @@ namespace Unitas.Editor.Mcp
                 result["error"] = error.Message;
             }
 
+            watch.Stop();
+            result["duration_ms"] = watch.Elapsed.TotalMilliseconds;
+            result["origin"] = EditorOrigin;
+
             return result;
         }
 
@@ -497,31 +463,236 @@ namespace Unitas.Editor.Mcp
             return System.BitConverter.ToString(bytes).Replace("-", string.Empty, StringComparison.Ordinal).ToLowerInvariant();
         }
 
-        private static JsonObject BuildPayload(ScenarioResult result)
+        // The play document runs in a worker: the editor instance never loads
+        // or runs project code, so the scenario's world lives in the worker
+        // process and a crash there cannot take the editor down.
+        private static JsonObject RunPlayPhaseInWorker(
+            string playText,
+            string? projectRoot,
+            string scenarioDirectory,
+            JsonArray editorResults)
         {
-            JsonObject payload = JsonNode.Parse(result.ToReportJson()) as JsonObject
-                ?? new JsonObject();
-            bool passed = result.Status == ScenarioStatus.Passed;
-            payload["ok"] = passed;
-            if (!passed)
+            if (projectRoot == null)
             {
-                payload["error"] = result.SetupError ?? FirstFailureReason(result) ?? "scenario failed";
+                throw new McpError.InvalidRequest(
+                    "scenario.run could not resolve the project that owns the scenario scene; pass 'projectPath'");
             }
 
-            return payload;
+            using WorkerProcess worker = WorkerProcess.StartDefault(null, null, projectRoot);
+            JsonObject answer;
+            try
+            {
+                answer = worker.SendCommand(
+                    BuildWorkerRequest(playText, projectRoot, scenarioDirectory, editorResults));
+            }
+            catch (McpError error)
+            {
+                throw new McpError.InvalidRequest(
+                    "scenario.run failed in the play worker: " + error.Message + WorkerDiagnostics(worker));
+            }
+
+            return BuildPayload(answer, worker, projectRoot, editorResults);
         }
 
-        private static string? FirstFailureReason(ScenarioResult result)
+        private static JsonObject BuildWorkerRequest(
+            string playText,
+            string projectRoot,
+            string scenarioDirectory,
+            JsonArray editorResults)
         {
-            foreach (CheckpointResult checkpoint in result.Checkpoints)
+            return new JsonObject
             {
-                if (checkpoint.Status != CheckpointStatus.Passed)
+                ["cmd"] = "scenario",
+                ["document"] = JsonNode.Parse(RewriteWorkerPaths(playText, projectRoot)),
+                ["base_directory"] = scenarioDirectory,
+                ["repeat"] = 1,
+                ["editor_ops"] = BuildEditorOps(editorResults),
+            };
+        }
+
+        // The worker resolves the document's scene paths against its own
+        // project root, so a path under that root travels as the project
+        // relative form the worker opens. A path outside the project root is
+        // left untouched.
+        private static string RewriteWorkerPaths(string playText, string projectRoot)
+        {
+            if (JsonNode.Parse(playText) is not JsonObject document)
+            {
+                return playText;
+            }
+
+            if (document["scene"] is JsonValue)
+            {
+                document["scene"] = ProjectRelativePath(ReadString(document["scene"]), projectRoot);
+            }
+
+            if (document["steps"] is JsonArray steps)
+            {
+                foreach (JsonNode? node in steps)
                 {
-                    return checkpoint.Reason ?? ("checkpoint failed: " + checkpoint.Id);
+                    if (node is JsonObject step && step["load_scene"] is JsonObject loadScene)
+                    {
+                        loadScene["path"] = ProjectRelativePath(ReadString(loadScene["path"]), projectRoot);
+                    }
                 }
             }
 
-            return null;
+            return document.ToJsonString();
+        }
+
+        private static string? ProjectRelativePath(string? path, string projectRoot)
+        {
+            if (string.IsNullOrEmpty(path) || !Path.IsPathRooted(path))
+            {
+                return path;
+            }
+
+            string full = Path.GetFullPath(path);
+            string root = Path.GetFullPath(projectRoot);
+            string prefix = root.EndsWith(Path.DirectorySeparatorChar)
+                ? root
+                : root + Path.DirectorySeparatorChar;
+            if (!full.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                return path;
+            }
+
+            return full.Substring(prefix.Length).Replace(Path.DirectorySeparatorChar, '/');
+        }
+
+        private static JsonArray BuildEditorOps(JsonArray editorResults)
+        {
+            JsonArray ops = new JsonArray();
+            foreach (JsonNode? node in editorResults)
+            {
+                if (node is not JsonObject result)
+                {
+                    continue;
+                }
+
+                ops.Add(new JsonObject
+                {
+                    ["op"] = ReadString(result["tool"]) ?? ReadString(result["kind"]) ?? "editor_step",
+                    ["duration_ms"] = ReadDouble(result["duration_ms"]),
+                    ["ok"] = ReadBool(result["ok"], false),
+                });
+            }
+
+            return ops;
+        }
+
+        private static JsonObject BuildPayload(
+            JsonObject answer,
+            WorkerProcess worker,
+            string projectRoot,
+            JsonArray editorResults)
+        {
+            if (!ReadBool(answer["ok"], false))
+            {
+                string reason = ReadString(answer["error"]) ?? "the play worker reported no scenario result";
+                throw new McpError.InvalidRequest(
+                    "scenario.run failed in the play worker: " + reason + WorkerDiagnostics(worker));
+            }
+
+            if (answer["report"] is not JsonObject report)
+            {
+                throw new McpError.InvalidRequest(
+                    "scenario.run failed in the play worker: the worker answer carries no scenario report"
+                    + WorkerDiagnostics(worker));
+            }
+
+            bool passed = string.Equals(ReadString(report["status"]), "passed", StringComparison.Ordinal);
+            report["ok"] = passed;
+            if (!passed)
+            {
+                report["error"] = FailureReason(report);
+            }
+
+            report["editorSteps"] = editorResults;
+            report["origin"] = new JsonObject
+            {
+                ["editor"] = EditorOrigin,
+                ["play"] = WorkerOrigin,
+            };
+            report["worker"] = new JsonObject
+            {
+                ["process_id"] = worker.ProcessId,
+                ["project"] = projectRoot,
+            };
+            return report;
+        }
+
+        private static string FailureReason(JsonObject report)
+        {
+            string? setupError = ReadString(report["setup"]?["error"]);
+            if (!string.IsNullOrEmpty(setupError))
+            {
+                return setupError;
+            }
+
+            if (report["checkpoints"] is JsonArray checkpoints)
+            {
+                foreach (JsonNode? node in checkpoints)
+                {
+                    if (node is not JsonObject checkpoint)
+                    {
+                        continue;
+                    }
+
+                    if (string.Equals(ReadString(checkpoint["status"]), "passed", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    string? reason = ReadString(checkpoint["reason"]);
+                    return string.IsNullOrEmpty(reason)
+                        ? ("checkpoint failed: " + (ReadString(checkpoint["id"]) ?? string.Empty))
+                        : reason;
+                }
+            }
+
+            return "scenario failed";
+        }
+
+        // The worker's error output arrives on its own thread, so a failure
+        // reads the tail after the worker is gone.
+        private static string WorkerDiagnostics(WorkerProcess worker)
+        {
+            IReadOnlyList<string> lines = worker.LastErrorLines;
+            Stopwatch wait = Stopwatch.StartNew();
+            while (lines.Count == 0 && wait.ElapsedMilliseconds < DiagnosticsWaitMilliseconds)
+            {
+                Thread.Sleep(DiagnosticsPollMilliseconds);
+                lines = worker.LastErrorLines;
+            }
+
+            if (lines.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            List<string> tail = new List<string>();
+            for (int index = Math.Max(0, lines.Count - DiagnosticsLineLimit); index < lines.Count; index++)
+            {
+                tail.Add(lines[index]);
+            }
+
+            return "; worker stderr: " + string.Join(" | ", tail);
+        }
+
+        private static string? ReadString(JsonNode? node)
+        {
+            return node is JsonValue value && value.TryGetValue(out string? text) ? text : null;
+        }
+
+        private static double ReadDouble(JsonNode? node)
+        {
+            return node is JsonValue value && value.TryGetValue(out double number) ? number : 0.0;
+        }
+
+        private static bool ReadBool(JsonNode? node, bool fallback)
+        {
+            return node is JsonValue value && value.TryGetValue(out bool flag) ? flag : fallback;
         }
 
         private static string ResolveEmbeddedPaths(string json, string scenarioDirectory)
@@ -634,18 +805,6 @@ namespace Unitas.Editor.Mcp
             return null;
         }
 
-        private static void PurgeStaleSceneObjects()
-        {
-            UnityEngine.Object[] objects = UnityEngine.Object.FindObjectsOfType(typeof(GameObject), true);
-            foreach (UnityEngine.Object item in objects)
-            {
-                if (item is GameObject stale)
-                {
-                    UnityEngine.Object.Destroy(stale);
-                }
-            }
-        }
-
         private static string RequireCallerSession(McpHost host)
         {
             string? sessionId = host.CurrentSessionId;
@@ -679,111 +838,6 @@ namespace Unitas.Editor.Mcp
             }
 
             return null;
-        }
-
-        private static void RegisterProjectGlue(ScenarioDocument document, string? projectPath)
-        {
-            string root = string.IsNullOrWhiteSpace(projectPath)
-                ? Directory.GetCurrentDirectory()
-                : Path.GetFullPath(projectPath);
-            string? projectRoot = ResolveProjectRoot(document, root);
-            if (projectRoot == null)
-            {
-                throw new McpError.InvalidRequest(
-                    "scenario.run could not resolve the project that owns the scenario scene; pass 'projectPath'");
-            }
-
-            string assemblyPath = Path.Combine(
-                projectRoot,
-                "Library",
-                ScriptAssemblyFolderName,
-                ScriptAssemblyFileName);
-            if (!File.Exists(assemblyPath))
-            {
-                throw new McpError.InvalidRequest(
-                    "project script assembly not found: " + assemblyPath + "; compile the project before running scenarios");
-            }
-
-            List<KeyValuePair<string, string>> scripts = ReadProjectScripts(projectRoot);
-            if (scripts.Count == 0)
-            {
-                throw new McpError.InvalidRequest(
-                    "project script metadata not found under " + Path.Combine(projectRoot, "Assets"));
-            }
-
-            var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(assemblyPath);
-            LoadGeneratedGlue(projectRoot);
-            Type?[] types;
-            try
-            {
-                types = assembly.GetTypes();
-            }
-            catch (Exception)
-            {
-                types = Type.EmptyTypes;
-            }
-
-            List<string> unresolved = new List<string>();
-            int registered = 0;
-            foreach (KeyValuePair<string, string> script in scripts)
-            {
-                string scriptName = Path.GetFileNameWithoutExtension(script.Value);
-                Type? scriptType = FindScriptType(types, scriptName);
-                if (scriptType == null)
-                {
-                    if (FindTypeByName(types, scriptName) == null && DeclaresComponent(script.Value))
-                    {
-                        unresolved.Add(scriptName);
-                    }
-
-                    continue;
-                }
-
-                if (!typeof(MonoBehaviour).IsAssignableFrom(scriptType))
-                {
-                    continue;
-                }
-
-                Type componentType = scriptType;
-                if (ScriptGlueRegistry.IsRegistered(script.Key))
-                {
-                    registered++;
-                    continue;
-                }
-
-                ScriptGlueRegistry.Register(
-                    script.Key,
-                    () => (MonoBehaviour)Activator.CreateInstance(componentType)!);
-                registered++;
-            }
-
-            if (unresolved.Count > 0)
-            {
-                throw new McpError.InvalidRequest(
-                    "the project script assembly does not contain the project's script types: "
-                    + string.Join(", ", unresolved));
-            }
-
-            if (registered == 0)
-            {
-                throw new McpError.InvalidRequest(
-                    "the project script assembly contains no script components: " + assemblyPath);
-            }
-        }
-
-        private static void LoadGeneratedGlue(string projectRoot)
-        {
-            string gluePath = Path.Combine(
-                projectRoot,
-                "Library",
-                ScriptAssemblyFolderName,
-                ScriptCompilation.GeneratedGlueAssemblyName + ".dll");
-            if (!File.Exists(gluePath))
-            {
-                return;
-            }
-
-            ScriptGlueRegistry.LoadGlueAssembly(gluePath);
         }
 
         private static string? ResolveProjectRoot(ScenarioDocument document, string root)
@@ -825,99 +879,6 @@ namespace Unitas.Editor.Mcp
                 {
                     yield return loadSceneStep.Path;
                 }
-            }
-        }
-
-        private static List<KeyValuePair<string, string>> ReadProjectScripts(string projectRoot)
-        {
-            List<KeyValuePair<string, string>> scripts = new List<KeyValuePair<string, string>>();
-            string assets = Path.Combine(projectRoot, "Assets");
-            if (!Directory.Exists(assets))
-            {
-                return scripts;
-            }
-
-            string[] metaPaths = Directory.GetFiles(assets, "*.cs.meta", SearchOption.AllDirectories);
-            Array.Sort(metaPaths, StringComparer.Ordinal);
-            foreach (string metaPath in metaPaths)
-            {
-                string? guid = ReadMetaGuid(metaPath);
-                if (guid == null)
-                {
-                    continue;
-                }
-
-                scripts.Add(new KeyValuePair<string, string>(
-                    guid,
-                    metaPath.Substring(0, metaPath.Length - ".meta".Length)));
-            }
-
-            return scripts;
-        }
-
-        private static string? ReadMetaGuid(string metaPath)
-        {
-            string[] lines;
-            try
-            {
-                lines = File.ReadAllLines(metaPath);
-            }
-            catch (IOException)
-            {
-                return null;
-            }
-
-            foreach (string line in lines)
-            {
-                string trimmed = line.Trim();
-                if (trimmed.StartsWith("guid:", StringComparison.Ordinal))
-                {
-                    string guid = trimmed.Substring(5).Trim();
-                    return guid.Length == 32 ? guid : null;
-                }
-            }
-
-            return null;
-        }
-
-        private static Type? FindScriptType(Type?[] types, string scriptName)
-        {
-            foreach (Type? type in types)
-            {
-                if (type != null
-                    && type.Name == scriptName
-                    && !type.IsAbstract
-                    && typeof(MonoBehaviour).IsAssignableFrom(type))
-                {
-                    return type;
-                }
-            }
-
-            return null;
-        }
-
-        private static Type? FindTypeByName(Type?[] types, string typeName)
-        {
-            foreach (Type? type in types)
-            {
-                if (type != null && type.Name == typeName)
-                {
-                    return type;
-                }
-            }
-
-            return null;
-        }
-
-        private static bool DeclaresComponent(string scriptPath)
-        {
-            try
-            {
-                return File.ReadAllText(scriptPath).Contains("MonoBehaviour", StringComparison.Ordinal);
-            }
-            catch (IOException)
-            {
-                return false;
             }
         }
 
