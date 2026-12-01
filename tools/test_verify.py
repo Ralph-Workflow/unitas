@@ -63,11 +63,69 @@ def test_secret_scan_excludes_library_build_output_but_not_sources() -> None:
     )
 
 
+def test_heavy_rust_packages_cap_concurrent_binaries_below_the_default() -> None:
+    assert verify.RUST_TEST_HEAVY_PACKAGE_CONCURRENCY < verify.RUST_TEST_PACKAGE_CONCURRENCY
+    assert len(verify.RUST_TEST_HEAVY_PACKAGES) <= verify.RUST_TEST_HEAVY_GLOBAL_CONCURRENCY
+    assert verify.RUST_TEST_HEAVY_PACKAGE_CONCURRENCY >= 1
+    for package in verify.RUST_TEST_HEAVY_PACKAGES:
+        assert package.startswith("unitas-")
+
+
 def test_cargo_test_uses_dedicated_target_dir() -> None:
-    assert verify.CARGO_TEST_TARGET_DIR == verify.REPO_ROOT / "target" / "cargo-test"
+    assert verify.CARGO_TEST_TARGET_DIR == verify.REPO_ROOT / "target" / "test-rs"
+    assert verify.CARGO_TEST_TARGET_DIR == verify.RUST_TEST_TARGET_DIR
     makefile = (verify.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
     assert "cargo-test-compile" in makefile
     assert "verify.py cargo-test-compile" in makefile
+
+
+def test_cargo_test_compile_writes_a_reuse_manifest(tmp_path: Path) -> None:
+    package = tmp_path / "pkg"
+    package.mkdir()
+    binary = tmp_path / "fake_test"
+    binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    binary.chmod(0o755)
+    binaries = [("fake", str(binary), str(package))]
+
+    def fake_compile() -> tuple[int, list[tuple[str, str, str]]]:
+        return 0, binaries
+
+    with (
+        mock.patch.object(verify, "RUST_TEST_TARGET_DIR", tmp_path),
+        mock.patch.object(verify, "cargo_test_binaries", side_effect=fake_compile),
+        contextlib.redirect_stdout(io.StringIO()),
+    ):
+        code = verify.run_cargo_test_compile()
+        loaded = verify.load_rust_test_binaries_manifest()
+    assert code == 0
+    assert loaded == binaries
+
+
+def test_cargo_test_reuses_compile_manifest_without_recompiling(tmp_path: Path) -> None:
+    package = tmp_path / "pkg"
+    package.mkdir()
+    binary = tmp_path / "fake_test"
+    binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    binary.chmod(0o755)
+    binaries = [("fake", str(binary), str(package))]
+
+    def boom() -> tuple[int, list[tuple[str, str, str]]]:
+        message = "cargo must not recompile when the manifest is reusable"
+        raise AssertionError(message)
+
+    with mock.patch.object(verify, "RUST_TEST_TARGET_DIR", tmp_path):
+        verify.write_rust_test_binaries_manifest(binaries)
+        with (
+            mock.patch.object(verify, "cargo_test_binaries", side_effect=boom),
+            mock.patch.object(
+                verify,
+                "run_test_binaries",
+                return_value=[("fake", 0, 0.01, "")],
+            ),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            code = verify.run_cargo_test()
+    assert code == 0
 
 
 def test_cargo_test_orders_heaviest_packages_first(tmp_path: Path) -> None:
@@ -115,7 +173,7 @@ def record_in_flight_spans(
     spans: list[tuple[float, float]] = []
 
     def recording(
-        item: tuple[str, str, str, threading.Semaphore],
+        item: tuple[str, str, str, threading.Semaphore, threading.Semaphore | None],
         suite_deadline: float | None = None,
     ) -> tuple[str, int, float, str]:
         started = time.monotonic()
@@ -167,7 +225,7 @@ def test_rust_test_binaries_of_one_package_fail_when_the_harness_serializes(
     with mock.patch.object(verify, "RUST_TEST_BINARY_TIMEOUT_SECONDS", 600):
         results, spans = record_in_flight_spans(
             lambda: [
-                verify.run_one_test_binary((f"fake{index}", str(script), str(package), slot))
+                verify.run_one_test_binary((f"fake{index}", str(script), str(package), slot, None))
                 for index in range(count)
             ]
         )
@@ -270,11 +328,11 @@ def test_rust_test_gate_streams_each_binary_result(tmp_path: Path) -> None:
     package.mkdir()
 
     def fake_run(
-        item: tuple[str, str, str, threading.Semaphore],
+        item: tuple[str, str, str, threading.Semaphore, threading.Semaphore | None],
         suite_deadline: float | None = None,
     ) -> tuple[str, int, float, str]:
         del suite_deadline
-        name, _executable, _package_dir, package_slot = item
+        name, _executable, _package_dir, package_slot, _heavy_slot = item
         with package_slot:
             return name, 0, 0.01, ""
 

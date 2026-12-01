@@ -1,5 +1,4 @@
 using System;
-using System.Globalization;
 using System.IO;
 using Unitas.Bridge.Scripting;
 using UnityEngine;
@@ -156,10 +155,14 @@ namespace Unitas.Bridge.Tests
 
                 GameObject? pausePanel = GameObject.Find(PausePanelObjectName);
                 Check.That("The pause panel object exists once the scene loads", pausePanel != null);
-                Button? quit = GameObject.Find(QuitButtonObjectName)?.GetComponent<Button>();
-                Check.That("The quit button exists once the scene loads", quit != null);
-                Button? resume = GameObject.Find(ResumeButtonObjectName)?.GetComponent<Button>();
-                Check.That("The resume button exists once the scene loads", resume != null);
+                GameObject? quitOwner = GameObject.Find(QuitButtonObjectName);
+                Check.That("The quit button object exists once the scene loads", quitOwner != null);
+                GameObject? resumeOwner = GameObject.Find(ResumeButtonObjectName);
+                Check.That("The resume button object exists once the scene loads", resumeOwner != null);
+                Button? quit = quitOwner != null ? quitOwner.GetComponent<Button>() : null;
+                Button? resume = resumeOwner != null ? resumeOwner.GetComponent<Button>() : null;
+                Check.That("The quit button object carries a managed uGUI button", quit != null);
+                Check.That("The resume button object carries a managed uGUI button", resume != null);
                 if (pausePanel == null || quit == null || resume == null)
                 {
                     return;
@@ -172,6 +175,7 @@ namespace Unitas.Bridge.Tests
                 // shared screen point until the panel is opened.
                 pausePanel.SetActive(false);
                 host.Tick(FrameSeconds);
+                Check.That("The pause panel starts closed before the overlay opens", !pausePanel.activeSelf);
 
                 host.InjectPointerPosition(ResumePointX, ResumePointY);
                 host.Tick(FrameSeconds);
@@ -184,6 +188,7 @@ namespace Unitas.Bridge.Tests
 
                 pausePanel.SetActive(true);
                 host.Tick(FrameSeconds);
+                Check.That("Opening the pause panel reaches the native side", pausePanel.activeSelf);
 
                 host.InjectPointerPosition(ResumePointX, ResumePointY);
                 host.Tick(FrameSeconds);
@@ -325,7 +330,7 @@ MonoBehaviour:
   m_GameObject: {fileID: 40}
   m_Enabled: 1
   m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}
-  m_Color: {r: 0.9, g: 0.3, b: 0.2, a: 1}
+  m_Color: {r: 0.7, g: 0.2, b: 0.2, a: 1}
 --- !u!114 &44
 MonoBehaviour:
   m_GameObject: {fileID: 40}

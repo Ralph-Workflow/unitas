@@ -439,7 +439,6 @@ SUITE_BUDGET_RE = re.compile(r"(?m)^SUITE_BUDGET_SECONDS\s*:?=\s*(\d+)")
 RUST_TEST_GATE_RUNNER = "verify.py cargo-test"
 MONOLITHIC_RUST_TEST_PATTERN = re.compile(r"cargo test --workspace")
 CARGO_TEST_TARGETS = ("--workspace", "--lib", "--tests", "--bins")
-CARGO_TEST_TARGET_DIR = REPO_ROOT / "target" / "cargo-test"
 RUST_TEST_CONCURRENCY = max(8, (os.cpu_count() or 4) // 2)
 RUST_TEST_PACKAGE_CONCURRENCY = 8
 RUST_TEST_BINARY_TIMEOUT_SECONDS = 60
@@ -447,6 +446,10 @@ RUST_TEST_SUITE_TIMEOUT_SECONDS = 61
 RUST_TEST_BINARY_TIMEOUT_EXIT_CODE = 124
 RUST_TEST_JOBSERVER_ENV_KEYS = ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "CARGO_MAKEFLAGS")
 RUST_TEST_TARGET_DIR = REPO_ROOT / "target" / "test-rs"
+CARGO_TEST_TARGET_DIR = RUST_TEST_TARGET_DIR
+RUST_TEST_BINARIES_MANIFEST_NAME = "unitas-rust-test-binaries.json"
+RUST_TEST_HEAVY_PACKAGE_CONCURRENCY = 1
+RUST_TEST_HEAVY_GLOBAL_CONCURRENCY = 4
 RUST_TEST_HEAVIEST_PACKAGE_BINARIES = 5
 RUST_TEST_HEAVY_PACKAGES = ("unitas-build", "unitas-editor-abi", "unitas-runtime", "unitas-render")
 LANE_LIMIT_FACTS = (
@@ -2579,11 +2582,12 @@ def rust_test_child_env(
 
 
 def run_one_test_binary(
-    item: tuple[str, str, str, threading.Semaphore],
+    item: tuple[str, str, str, threading.Semaphore, threading.Semaphore | None],
     suite_deadline: float | None = None,
 ) -> tuple[str, int, float, str]:
-    name, executable, package_dir, package_slot = item
-    with package_slot:
+    name, executable, package_dir, package_slot, heavy_slot = item
+
+    def execute() -> tuple[str, int, float, str]:
         started = time.monotonic()
         if suite_deadline is not None and started >= suite_deadline:
             _scale, share = rust_test_timeout_scale()
@@ -2591,7 +2595,7 @@ def run_one_test_binary(
                 f"rust test binary {name} was not started: the Rust suite runner limit of "
                 f"{RUST_TEST_SUITE_TIMEOUT_SECONDS:g}s was already spent (host share {share:.2f}); "
                 "the suite was terminated to keep the gate inside its budget "
-                "(docs/ralph-workflow-policy/testing-policy.md rule 8)\n"
+                "(docs/ralph-workflow-policy/testing-policy.md rule 8)" + chr(10)
             )
             return name, RUST_TEST_BINARY_TIMEOUT_EXIT_CODE, 0.0, output
         timeout = rust_test_binary_timeout()
@@ -2617,10 +2621,16 @@ def run_one_test_binary(
                 f"rust test binary {name} exceeded its {timeout:.0f}s contention-adjusted "
                 f"runner limit (nominal {RUST_TEST_BINARY_TIMEOUT_SECONDS:g}s, host share "
                 f"{share:.2f}); a hung or crash-looping test is a defect to repair, never a "
-                "budget to raise (docs/ralph-workflow-policy/testing-policy.md rule 8)\n"
+                "budget to raise (docs/ralph-workflow-policy/testing-policy.md rule 8)" + chr(10)
             )
-    elapsed = time.monotonic() - started
-    return name, code, elapsed, output
+        elapsed = time.monotonic() - started
+        return name, code, elapsed, output
+
+    with package_slot:
+        if heavy_slot is None:
+            return execute()
+        with heavy_slot:
+            return execute()
 
 
 def order_test_binaries(
@@ -2645,11 +2655,24 @@ def run_test_binaries(
 ) -> list[tuple[str, int, float, str]]:
     ordered = order_test_binaries(binaries)
     package_slots: dict[str, threading.Semaphore] = {}
+    heavy_slot = threading.Semaphore(RUST_TEST_HEAVY_GLOBAL_CONCURRENCY)
     for _name, _executable, package_dir in ordered:
         if package_dir not in package_slots:
-            package_slots[package_dir] = threading.Semaphore(RUST_TEST_PACKAGE_CONCURRENCY)
+            package_name = Path(package_dir).name
+            limit = (
+                RUST_TEST_HEAVY_PACKAGE_CONCURRENCY
+                if package_name in RUST_TEST_HEAVY_PACKAGES
+                else RUST_TEST_PACKAGE_CONCURRENCY
+            )
+            package_slots[package_dir] = threading.Semaphore(limit)
     tasks = [
-        (name, executable, package_dir, package_slots[package_dir])
+        (
+            name,
+            executable,
+            package_dir,
+            package_slots[package_dir],
+            heavy_slot if Path(package_dir).name in RUST_TEST_HEAVY_PACKAGES else None,
+        )
         for name, executable, package_dir in ordered
     ]
     results: list[tuple[str, int, float, str] | None] = [None] * len(tasks)
@@ -2668,6 +2691,58 @@ def run_test_binaries(
     return [result for result in results if result is not None]
 
 
+def rust_test_binaries_manifest_path() -> Path:
+    return RUST_TEST_TARGET_DIR / RUST_TEST_BINARIES_MANIFEST_NAME
+
+
+def write_rust_test_binaries_manifest(
+    binaries: Sequence[tuple[str, str, str]],
+) -> None:
+    RUST_TEST_TARGET_DIR.mkdir(parents=True, exist_ok=True)
+    payload = [
+        {
+            "name": name,
+            "executable": executable,
+            "package_dir": package_dir,
+        }
+        for name, executable, package_dir in binaries
+    ]
+    rust_test_binaries_manifest_path().write_text(
+        json.dumps(payload),
+        encoding="utf-8",
+    )
+
+
+def load_rust_test_binaries_manifest() -> list[tuple[str, str, str]] | None:
+    path = rust_test_binaries_manifest_path()
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(payload, list) or not payload:
+        return None
+    binaries: list[tuple[str, str, str]] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            binaries = []
+            break
+        name = item.get("name")
+        executable = item.get("executable")
+        package_dir = item.get("package_dir")
+        if not (
+            isinstance(name, str)
+            and isinstance(executable, str)
+            and isinstance(package_dir, str)
+            and Path(executable).is_file()
+        ):
+            binaries = []
+            break
+        binaries.append((name, executable, package_dir))
+    return binaries or None
+
+
 def run_cargo_test_compile() -> int:
     started = time.monotonic()
     code, binaries = cargo_test_binaries()
@@ -2682,6 +2757,7 @@ def run_cargo_test_compile() -> int:
             "cargo test --no-run compiled no test binary; the Rust test gate cannot run\n"
         )
         return 1
+    write_rust_test_binaries_manifest(binaries)
     sys.stdout.write(
         f"rust test compile: {len(binaries)} binaries ready in {compiled:.2f}s "
         f"(target-dir {RUST_TEST_TARGET_DIR})\n"
@@ -2691,8 +2767,16 @@ def run_cargo_test_compile() -> int:
 
 def run_cargo_test() -> int:
     started = time.monotonic()
-    code, binaries = cargo_test_binaries()
-    compiled = time.monotonic() - started
+    reused = load_rust_test_binaries_manifest()
+    if reused is not None:
+        binaries = reused
+        compiled = 0.0
+        code = 0
+    else:
+        code, binaries = cargo_test_binaries()
+        compiled = time.monotonic() - started
+        if code == 0 and binaries:
+            write_rust_test_binaries_manifest(binaries)
     if code != 0:
         sys.stderr.write(
             f"cargo test --no-run failed with exit {code}; the Rust test gate cannot run\n"
@@ -2703,6 +2787,7 @@ def run_cargo_test() -> int:
             "cargo test --no-run compiled no test binary; the Rust test gate cannot run\n"
         )
         return 1
+    write_rust_test_binaries_manifest(binaries)
     suite_deadline = time.monotonic() + rust_test_suite_timeout()
     results = run_test_binaries(binaries, suite_deadline)
     executed = time.monotonic() - started - compiled

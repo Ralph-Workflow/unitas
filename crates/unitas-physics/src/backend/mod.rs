@@ -833,13 +833,9 @@ mod tests {
             },
             BodyRole::Dynamic,
         );
-        assert!(
-            handles.is_some(),
-            "dynamic body must be created for the auto-sleep check"
-        );
-        let handles = match handles {
-            Some(handles) => handles,
-            None => return,
+        assert!(handles.is_some(), "dynamic body must be created");
+        let Some(handles) = handles else {
+            return;
         };
         let activation = backend.bodies[handles.body].activation();
         assert!(
