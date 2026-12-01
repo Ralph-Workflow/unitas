@@ -229,6 +229,10 @@ pub fn run_windowed_gpu(
     presenter: &mut GpuFramePresenter<'_>,
 ) -> Result<(), WindowError> {
     run_windowed(runtime, config, presenter)?;
+    // The producer stops with the window session: the device stops with it,
+    // so a device that keeps running cannot drain a ring nobody fills.
+    #[cfg(feature = "device")]
+    presenter.stop_audio_output();
     if let Some(error) = presenter.take_last_error() {
         return Err(error);
     }

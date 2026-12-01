@@ -821,6 +821,26 @@ fn run_windowed_scripted(
     let mut key_down = vec![false; forwarded_keys.len()];
     let mut mouse_down = [false; 3];
 
+    if let Some(player) = scripted.as_ref() {
+        if let Ok(guard) = player.lock() {
+            guard
+                .defer_audio_to_producer()
+                .map_err(|error| unitas_runtime::window::WindowError::Audio(error.to_string()))?;
+        }
+        let mix_player = scripted.clone();
+        presenter.set_audio_mix_hook(move |sample_rate, frames, output| {
+            let Some(player) = mix_player.as_ref() else {
+                return Ok(());
+            };
+            let Ok(mut player) = player.lock() else {
+                return Ok(());
+            };
+            player
+                .mix_audio_frame(sample_rate, frames, output)
+                .map_err(|error| unitas_runtime::window::WindowError::Audio(error.to_string()))
+        });
+    }
+
     {
         let cb_player = scripted.clone();
         presenter.set_update_callback(move |rt, frame| {
@@ -866,6 +886,7 @@ fn run_windowed_scripted(
 
     let result = run_windowed_gpu(runtime, window_config, presenter);
     presenter.set_update_callback(|_, _| Ok(()));
+    presenter.clear_audio_mix_hook();
     result.map(|()| presenter.frames_presented())
 }
 

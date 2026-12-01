@@ -38,6 +38,7 @@ CONTROL_STDIO_STOP_TIMEOUT_SECONDS = 5.0
 CONTROL_STATE_FIELDS = ("frames", "script_host")
 NATIVE_LAUNCH_FRAMES = 120
 BUNDLE_MANIFEST_NAME = "bundle.manifest"
+RUNTIME_LIBRARY_FILENAME = RUNTIME_LIBRARY.name
 
 
 class PackagedProofError(Exception):
@@ -789,6 +790,68 @@ def read_package_report(report_path: Path) -> dict[str, object]:
     return report
 
 
+def check_packaged_runtime_library(target: str, app_path: Path) -> None:
+    bundle_dir = packaged_bundle_dir(app_path)
+    if bundle_dir is None:
+        emit(f"packaged {target} artifact carries no {BUNDLE_MANIFEST_NAME}")
+        message = f"packaged {target} artifact carries no bundle manifest"
+        raise PackagedProofError(message)
+    runtime_library = bundle_dir / RUNTIME_LIBRARY_FILENAME
+    if not runtime_library.is_file():
+        emit(f"packaged {target} layout at {bundle_dir} lacks {RUNTIME_LIBRARY_FILENAME}")
+        message = f"packaged {target} layout lacks the runtime library"
+        raise PackagedProofError(message)
+    emit(f"packaged {target} layout carries {RUNTIME_LIBRARY_FILENAME} at {runtime_library}")
+
+
+def check_packaged_target(target: str, lines: list[str]) -> tuple[Path, Path]:
+    packaged = package_output_lines(lines, "packaged_app", target)
+    reports = package_output_lines(lines, "build_report", target)
+    launchers = package_output_lines(lines, "launch_artifact", target)
+    if len(packaged) != 1 or len(reports) != 1 or len(launchers) != 1:
+        message = (
+            f"packaging output lacks one packaged_app/build_report/launch_artifact set for {target}"
+        )
+        raise PackagedProofError(message)
+    app_path = Path(packaged[0].removeprefix(f"packaged_app[{target}]="))
+    if not app_path.is_dir():
+        emit(f"packaged artifact missing at {app_path}")
+        message = "packaged artifact missing"
+        raise PackagedProofError(message)
+    report_path = Path(reports[0].removeprefix(f"build_report[{target}]="))
+    if not report_path.is_file():
+        emit(f"build report missing at {report_path}")
+        message = "build report missing"
+        raise PackagedProofError(message)
+    report = read_package_report(report_path)
+    check_package_report_fields(target, report)
+    findings = report.get("compatibility_findings")
+    if not isinstance(findings, list) or not findings:
+        emit("build report has no compatibility findings")
+        message = "empty compatibility findings"
+        raise PackagedProofError(message)
+    licensing = report.get("licensing")
+    if not isinstance(licensing, dict) or not licensing.get("governing_license"):
+        emit("build report has no license record")
+        message = "missing license record"
+        raise PackagedProofError(message)
+    if target == LAUNCHED_PACKAGE_TARGET:
+        emit(
+            f"packaged artifact: {app_path}; build report: {report_path} "
+            f"({len(findings)} compatibility findings, license "
+            f"{licensing['governing_license']})"
+        )
+    else:
+        check_package_not_launched(target, report)
+        emit(
+            f"packaged artifact: {app_path}; build report: {report_path} "
+            f"(built on this host, not launched here: {target} players do not run "
+            f"on this machine)"
+        )
+    check_packaged_runtime_library(target, app_path)
+    return Path(launchers[0].removeprefix(f"launch_artifact[{target}]=")), app_path
+
+
 def check_packaged_report(log_path: Path) -> tuple[Path, Path]:
     if not log_path.is_file():
         emit(f"packaging log missing at {log_path}")
@@ -798,51 +861,8 @@ def check_packaged_report(log_path: Path) -> tuple[Path, Path]:
     launch_artifacts: dict[str, Path] = {}
     app_paths: dict[str, Path] = {}
     for target in PACKAGE_TARGETS:
-        packaged = package_output_lines(lines, "packaged_app", target)
-        reports = package_output_lines(lines, "build_report", target)
-        launchers = package_output_lines(lines, "launch_artifact", target)
-        if len(packaged) != 1 or len(reports) != 1 or len(launchers) != 1:
-            message = (
-                "packaging output lacks one packaged_app/build_report/launch_artifact "
-                f"set for {target}"
-            )
-            raise PackagedProofError(message)
-        app_path = Path(packaged[0].removeprefix(f"packaged_app[{target}]="))
-        if not app_path.is_dir():
-            emit(f"packaged artifact missing at {app_path}")
-            message = "packaged artifact missing"
-            raise PackagedProofError(message)
-        report_path = Path(reports[0].removeprefix(f"build_report[{target}]="))
-        if not report_path.is_file():
-            emit(f"build report missing at {report_path}")
-            message = "build report missing"
-            raise PackagedProofError(message)
-        report = read_package_report(report_path)
-        check_package_report_fields(target, report)
-        findings = report.get("compatibility_findings")
-        if not isinstance(findings, list) or not findings:
-            emit("build report has no compatibility findings")
-            message = "empty compatibility findings"
-            raise PackagedProofError(message)
-        licensing = report.get("licensing")
-        if not isinstance(licensing, dict) or not licensing.get("governing_license"):
-            emit("build report has no license record")
-            message = "missing license record"
-            raise PackagedProofError(message)
-        if target == LAUNCHED_PACKAGE_TARGET:
-            emit(
-                f"packaged artifact: {app_path}; build report: {report_path} "
-                f"({len(findings)} compatibility findings, license "
-                f"{licensing['governing_license']})"
-            )
-        else:
-            check_package_not_launched(target, report)
-            emit(
-                f"packaged artifact: {app_path}; build report: {report_path} "
-                f"(built on this host, not launched here: {target} players do not run "
-                f"on this machine)"
-            )
-        launch_artifacts[target] = Path(launchers[0].removeprefix(f"launch_artifact[{target}]="))
+        launch_artifact, app_path = check_packaged_target(target, lines)
+        launch_artifacts[target] = launch_artifact
         app_paths[target] = app_path
     bundle_dir = packaged_bundle_dir(app_paths[LAUNCHED_PACKAGE_TARGET])
     if bundle_dir is None:

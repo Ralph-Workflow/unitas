@@ -1119,6 +1119,152 @@ fn storage_music_restart_replays_the_first_pass() -> Result<(), AudioError> {
 }
 
 #[test]
+fn streaming_top_up_feeds_the_ring_ahead_instead_of_one_frame_at_a_time() -> Result<(), AudioError>
+{
+    use crate::stream::MUSIC_RING_CAPACITY_FRAMES;
+
+    let bytes = storage_music_artifact(MUSIC_RING_CAPACITY_FRAMES * 4, 2, 44_100);
+    let path = write_storage_artifact("feed_ahead.uaud", &bytes)?;
+    let mut stream = MusicStream::from_storage(Box::new(open_storage_artifact(&path)?))?;
+    assert_eq!(stream.buffered_frames(), 0);
+
+    assert!(stream.next_frame(true).is_some());
+    let after_prime = stream.buffered_frames();
+    assert!(
+        after_prime >= MUSIC_RING_CAPACITY_FRAMES / 2,
+        "first pull must feed the ring ahead, buffered {after_prime}"
+    );
+    assert!(
+        after_prime < MUSIC_RING_CAPACITY_FRAMES,
+        "one consumed frame leaves room under capacity, buffered {after_prime}"
+    );
+
+    // Drain until pending sits on the low-water mark. The next pull dips
+    // below it without refilling (top_up runs before the read); the pull
+    // after that must feed the ring back toward capacity in bulk.
+    let low_water = MUSIC_RING_CAPACITY_FRAMES / 2;
+    while stream.buffered_frames() > low_water {
+        assert!(stream.next_frame(true).is_some());
+    }
+    assert_eq!(
+        stream.buffered_frames(),
+        low_water,
+        "pending should sit on the low-water edge"
+    );
+    assert!(stream.next_frame(true).is_some());
+    assert_eq!(
+        stream.buffered_frames(),
+        low_water - 1,
+        "the crossing pull reads one frame before the next top_up"
+    );
+    assert!(stream.next_frame(true).is_some());
+    let after_refill = stream.buffered_frames();
+    assert!(
+        after_refill >= MUSIC_RING_CAPACITY_FRAMES / 2,
+        "crossing the low-water mark must refill in bulk, buffered {after_refill}"
+    );
+    assert!(
+        after_refill > low_water,
+        "bulk refill must raise pending above the low-water mark, buffered {after_refill}"
+    );
+    Ok(())
+}
+
+#[test]
+fn one_shot_chime_stays_audible_against_streaming_music_under_ring_pressure(
+) -> Result<(), AudioError> {
+    use crate::ring::SampleRing;
+    use crate::stream::MUSIC_RING_CAPACITY_FRAMES;
+    use std::sync::Arc;
+
+    let music_bytes = storage_music_artifact(MUSIC_RING_CAPACITY_FRAMES * 8, 2, 48_000);
+    let path = write_storage_artifact("chime_bed.uaud", &music_bytes)?;
+
+    let chime_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../samples/marble-rush/Assets/Audio/PickupChime.wav");
+    let chime_bytes = std::fs::read(&chime_path).map_err(|err| AudioError::Io(err.to_string()))?;
+    let chime = parse_wav(&chime_bytes)?;
+
+    let mut world = AudioWorld::new();
+    world.set_device_sample_rate(48_000);
+    world.set_listener([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+
+    let music_stream = world.load_music_storage(Box::new(open_storage_artifact(&path)?))?;
+    let music = EntityId::new(201);
+    world.ensure_source(music);
+    world.set_source_music(music, Some(music_stream));
+    world.set_source_group(music, AudioMixerGroup::Music);
+    world.set_looping(music, true);
+    world.set_volume(music, 0.5);
+    world.play(music, false);
+
+    let chime_id = world.register_clip(chime);
+    let sfx = EntityId::new(202);
+    world.ensure_source(sfx);
+    world.set_source_clip(sfx, Some(chime_id));
+    world.set_source_group(sfx, AudioMixerGroup::Sfx);
+    world.set_volume(sfx, 0.8);
+    world.set_spatial_blend(sfx, 0.0);
+
+    // Small handoff ring with a live consumer: the producer must keep feeding
+    // under pressure the way the device callback drains the output ring.
+    let handoff = Arc::new(SampleRing::new(512));
+    let consumer = Arc::clone(&handoff);
+    let drain = std::thread::spawn(move || {
+        let mut out = vec![0.0f32; 128 * OUTPUT_CHANNELS];
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            consumer.fill(&mut out);
+            std::thread::yield_now();
+        }
+    });
+
+    let mut captured = Vec::new();
+    let block = 800usize;
+    for frame in 0..120usize {
+        if frame == 30 {
+            world.play(sfx, true);
+        }
+        let mixed = world.mix(block);
+        let report = handoff.push(&mixed);
+        let accepted = report.accepted_frames as usize;
+        for index in 0..accepted {
+            let left = mixed[index * OUTPUT_CHANNELS];
+            let right = mixed[index * OUTPUT_CHANNELS + 1];
+            captured.push((left + right) * 0.5);
+        }
+    }
+    drop(handoff);
+    let _ = drain.join();
+
+    let sample_rate = 48_000.0f32;
+    let omega = 2.0 * std::f32::consts::PI * 875.0 / sample_rate;
+    let coefficient = 2.0 * omega.cos();
+    let window = 2_400usize;
+    let mut peak = 0.0f32;
+    let mut at = 0usize;
+    while at + window <= captured.len() {
+        let (mut s1, mut s2) = (0.0f32, 0.0f32);
+        for sample in &captured[at..at + window] {
+            let next = sample + coefficient * s1 - s2;
+            s2 = s1;
+            s1 = next;
+        }
+        let power = s2 * s2 + s1 * s1 - coefficient * s1 * s2;
+        let energy = power.max(0.0).sqrt() / window as f32;
+        if energy > peak {
+            peak = energy;
+        }
+        at += 48;
+    }
+    assert!(
+        peak > 0.004,
+        "one-shot chime against a streaming music bed under ring pressure must clear the device-lane floor: peak {peak}"
+    );
+    Ok(())
+}
+
+#[test]
 fn storage_music_rejects_unseekable_and_truncated_artifacts() -> Result<(), AudioError> {
     let bytes = storage_music_artifact(1_000, 2, 44_100);
 

@@ -23,7 +23,13 @@ const COOKED_SAMPLE_SCALE: f32 = 32768.0;
 /// design is gone, so this cap bounds the stream's memory regardless of
 /// track length.
 pub const MUSIC_RING_CAPACITY_FRAMES: usize = 8192;
+/// Refill trigger: once pending drops below this mark, `top_up` feeds the
+/// ring forward to capacity. The trigger must sit strictly below the fill
+/// target — using the same mark for both forces a one-frame refill on every
+/// `next_frame` and starves the mixer thread under storage-backed decode.
 const REFILL_LOW_WATER_FRAMES: usize = MUSIC_RING_CAPACITY_FRAMES / 2;
+/// Per-call decode/convert batch. Sized at half the ring so a refill lands
+/// in one or two pushes instead of dripping a frame at a time.
 const REFILL_CHUNK_FRAMES: usize = REFILL_LOW_WATER_FRAMES;
 
 /// Frames a storage-backed stream keeps in its refill window. The window
@@ -222,8 +228,11 @@ impl MusicStream {
             .map_or(0, |converter| converter.generated_total)
     }
 
+    /// Upper bound on converter frames buffered ahead of playback: the ring
+    /// capacity. Refill batches (`REFILL_CHUNK_FRAMES`) are smaller; this
+    /// ceiling is what keeps converter lookahead independent of track length.
     pub fn conversion_window_frames(&self) -> usize {
-        REFILL_CHUNK_FRAMES
+        MUSIC_RING_CAPACITY_FRAMES
     }
 
     pub fn expected_output_frames(&self) -> usize {
@@ -306,13 +315,19 @@ impl MusicStream {
     }
 
     fn top_up(&mut self, looping: bool) {
-        let window = self.conversion_window_frames();
-        while self.ring.pending_frames() < REFILL_LOW_WATER_FRAMES {
-            // One window of lookahead: pending never climbs past the low
-            // water mark, so conversion state stays bounded by a single
-            // window regardless of how far ahead the ring could hold.
-            let room = REFILL_LOW_WATER_FRAMES - self.ring.pending_frames();
-            let take = window.min(room);
+        if self.ring.pending_frames() >= REFILL_LOW_WATER_FRAMES {
+            return;
+        }
+        // Feed the ring ahead to capacity in chunk-sized batches. Triggering
+        // at the low-water mark and filling to capacity (not back to the same
+        // mark) keeps ~½–1 ring of decoded audio ready so the mixer thread
+        // is not decoding one frame per output sample.
+        while self.ring.pending_frames() < MUSIC_RING_CAPACITY_FRAMES {
+            let room = MUSIC_RING_CAPACITY_FRAMES - self.ring.pending_frames();
+            let take = REFILL_CHUNK_FRAMES.min(room);
+            if take == 0 {
+                break;
+            }
             if self.converter.is_some() {
                 if !self.convert_window(looping, take) {
                     break;
@@ -322,6 +337,9 @@ impl MusicStream {
                     break;
                 }
                 self.source.decode_into(&mut self.chunk, take, looping);
+                if self.chunk.is_empty() {
+                    break;
+                }
                 let report = self.ring.push(&self.chunk);
                 debug_assert_eq!(report.dropped_frames, 0, "refill stays under the ring cap");
             }
@@ -676,7 +694,10 @@ mod tests {
                     "sample {index} at {target} Hz: {got} vs {want}"
                 );
             }
-            assert_eq!(stream.conversion_window_frames(), 4096);
+            assert_eq!(
+                stream.conversion_window_frames(),
+                MUSIC_RING_CAPACITY_FRAMES
+            );
             assert_eq!(stream.source_frames(), 97);
             assert_eq!(stream.source_rate(), TEST_RATE);
             assert_eq!(stream.expected_output_frames(), expected.len() / 2);

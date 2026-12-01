@@ -274,3 +274,20 @@ Re-approved all nine references on 2026-11-27 (`s8_title_checkpoint.bmp` and `s8
 
 Re-approved `s8_title_checkpoint.bmp` (sha256 `4339d9b697203806b1843ac0…`) on 2026-11-30 after `Scenarios/s8_title_checkpoint.scenario.json` was corrected to load the dedicated title scene `Assets/Scenes/Title.unity` with `attract_ghost.json`'s tick pattern (2 + 24 + 80 frames) instead of `Assets/Scenes/MarbleRush.unity` with a single 10-frame tick. The approved file is the title scene's own capture — the title and settings panel its `Main Camera` frames — and differs from the prior approval (Arena 1 with the title panel overlay) in `29805/65536` (`45.48 %`) pixels; the prior approval recorded the arena the scenario never meant to load. Three consecutive runs produced byte-identical captures (`0/65536` differing pixels) and the lane entry now runs with `--repeat 2`. The tolerance `0.005` is unchanged.
 
+## What the 2026-11-30 rich-text metrics re-approval changed
+
+Eight references were re-approved on 2026-11-30 after `fix(canvas): measure rich text using bold face metrics` (`95dc6c2`) changed HUD and title-panel glyph rasterisation. Fresh 256x256 `Main Camera` captures from each scenario's own run on macOS Apple Silicon differed from the prior approvals only inside the text/title-panel band (`x` in `5..194`, `y` in `5..168` for the countdown captures; `x` in `5..164`, `y` in `5..155` for x5, gold, and quality):
+
+| Reference | Scenario | Differing pixels vs prior | sha256 (new) |
+|---|---|---|---|
+| `s8_arena_countdown.bmp` | `s8_arena_countdown.scenario.json` | `7157/65536` (`10.92 %`) | `cb646139bc2d2d29…` |
+| `s8_arena2_countdown.bmp` | `s8_arena2_countdown.scenario.json` | `6907/65536` (`10.54 %`) | `7f61d6121680ab6b…` |
+| `s8_arena3_countdown.bmp` | `s8_arena3_countdown.scenario.json` | `4710/65536` (`7.19 %`) | `9b915db67e4f0360…` |
+| `s8_arena_x5_checkpoint.bmp` | `s8_arena_x5_checkpoint.scenario.json` | `3700/65536` (`5.65 %`) | `ee797b2f035ced58…` |
+| `s8_results_gold_checkpoint.bmp` | `s8_results_gold_checkpoint.scenario.json` | `3700/65536` (`5.65 %`) | `e644d0be7a1c5ccb…` |
+| `s8_quality_low.bmp` | `s8_quality_sweep.scenario.json` | `3682/65536` (`5.62 %`) | `1a0d9f97318a9ec9…` |
+| `s8_quality_medium.bmp` | `s8_quality_sweep.scenario.json` | `3682/65536` (`5.62 %`) | `73220e04ee3406f5…` |
+| `s8_quality_high.bmp` | `s8_quality_sweep.scenario.json` | `3679/65536` (`5.61 %`) | `a930c404eb8fbaff…` |
+
+No mid-arena mesh, shadow, pickup, marble, ghost, or background delta was present outside that band. The five arena/x5/gold captures are byte-identical to the URP variant's already-current checkpoint references; the three quality captures are byte-identical across both samples' fresh runs. Approving run: each affected scenario with `dotnet bridge/Unitas.Scripting/bin/Release/net8.0/Unitas.Scripting.dll scenario <sample-root> <scenario.json> --repeat 2`, `UNITAS_RUNTIME_LIBRARY=$PWD/target/debug/libunitas_runtime.dylib`, cwd = `samples/marble-rush`, exited 0 with `0/65536` differing pixels against the new files. Capture size `196662` bytes (256x256). Tolerance `0.005` unchanged.
+

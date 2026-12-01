@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use crate::bundle::{
     BundleManifest, BUNDLE_MANIFEST_FILENAME, DEVELOPMENT_DIAGNOSTICS_MARKER_FILENAME,
-    MANAGED_DIR_NAME, PROJECT_SETTINGS_DIR_NAME,
+    MANAGED_DIR_NAME, PROJECT_SETTINGS_DIR_NAME, RUNTIME_LIBRARY_FILENAME,
 };
 use crate::config::BuildConfiguration;
 use crate::cooked::COOKED_DIR_NAME;
@@ -907,6 +907,13 @@ fn copy_staged_bundle(staged_dir: &Path, resources_dir: &Path) -> Result<(), Pac
     if manifest.is_file() {
         copy_file(&manifest, &resources_dir.join(BUNDLE_MANIFEST_FILENAME))?;
     }
+    let runtime_library = staged_dir.join(RUNTIME_LIBRARY_FILENAME);
+    if runtime_library.is_file() {
+        copy_file(
+            &runtime_library,
+            &resources_dir.join(RUNTIME_LIBRARY_FILENAME),
+        )?;
+    }
     let assets = staged_dir.join(STAGED_ASSETS_DIR_NAME);
     if assets.is_dir() {
         copy_directory(&assets, &resources_dir.join(STAGED_ASSETS_DIR_NAME))?;
@@ -1010,8 +1017,10 @@ mod tests {
     use std::process::Command;
 
     use super::*;
-    use crate::bundle::{stage_bundle_for_host, BUNDLE_MANIFEST_FILENAME};
-    use crate::config::BuildConfiguration;
+    use crate::bundle::{
+        stage_bundle_for_host, BUNDLE_MANIFEST_FILENAME, RUNTIME_LIBRARY_FILENAME,
+    };
+    use crate::config::{BuildConfiguration, BuildMode};
     use crate::cooked::CookedSceneManifest;
     use crate::licensing::licensing_record;
     use crate::report::BuildReport;
@@ -1304,6 +1313,74 @@ mod tests {
             .data_dir
             .join(THIRD_PARTY_NOTICES_FILENAME)
             .is_file());
+        let _ = fs::remove_dir_all(&output_dir);
+        Ok(())
+    }
+
+    fn plant_staged_runtime_library(staged_dir: &Path) -> Result<PathBuf, Box<dyn Error>> {
+        let path = staged_dir.join(RUNTIME_LIBRARY_FILENAME);
+        fs::write(&path, b"staged-runtime-library-bytes")?;
+        Ok(path)
+    }
+
+    #[test]
+    fn packaged_desktop_apps_ship_the_runtime_library() -> Result<(), Box<dyn Error>> {
+        let output_dir = test_output_dir("runtime_library_package")?;
+        let config = BuildConfiguration::new(
+            vec![fixture_scene()],
+            "Unitas",
+            "PackagedGame",
+            "com.unitas.packaged",
+            "1.0.0",
+            BuildTarget::MACOS_ARM64,
+        )
+        .with_mode(BuildMode::Development);
+        let staged = stage_bundle_for_host(&config, &output_dir, Some(BuildTarget::MACOS_ARM64))?;
+        plant_staged_runtime_library(&output_dir)?;
+        let licensing = licensing_record("com.unitas.packaged");
+        let dummy = dummy_player_binary(&output_dir)?;
+        let macos_player = locate_player_binary()
+            .ok_or("the unitas player binary must be built before packaging the macOS layout")?;
+
+        let macos = package_macos_app(
+            &staged.manifest,
+            &output_dir,
+            &output_dir.join("macos-layout").join("PackagedGame.app"),
+            &macos_player,
+            &licensing,
+            None,
+        )?;
+        assert!(
+            macos.resources_dir.join(RUNTIME_LIBRARY_FILENAME).is_file(),
+            "macOS Resources must contain {RUNTIME_LIBRARY_FILENAME}"
+        );
+
+        let windows = package_windows_app(
+            &staged.manifest,
+            &output_dir,
+            &output_dir.join("windows-layout"),
+            &dummy,
+            &licensing,
+            None,
+        )?;
+        assert!(
+            windows.data_dir.join(RUNTIME_LIBRARY_FILENAME).is_file(),
+            "Windows data directory must contain {RUNTIME_LIBRARY_FILENAME}"
+        );
+
+        let linux = package_linux_app(
+            &staged.manifest,
+            &output_dir,
+            &output_dir.join("linux-layout"),
+            &dummy,
+            &licensing,
+            None,
+        )?;
+        assert!(
+            linux.data_dir.join(RUNTIME_LIBRARY_FILENAME).is_file(),
+            "Linux data directory must contain {RUNTIME_LIBRARY_FILENAME}"
+        );
+
         let _ = fs::remove_dir_all(&output_dir);
         Ok(())
     }

@@ -301,6 +301,24 @@ impl ScriptedPlayer {
         self.handle
     }
 
+    pub fn defer_audio_to_producer(&self) -> Result<(), RuntimeDylibError> {
+        self.runtime.audio_set_deferred(self.handle, true)
+    }
+
+    pub fn mix_audio_frame(
+        &mut self,
+        sample_rate: u32,
+        frames: usize,
+        output: &mut [f32],
+    ) -> Result<(), RuntimeDylibError> {
+        self.runtime
+            .audio_set_device_sample_rate(self.handle, sample_rate)?;
+        self.runtime.audio_set_deferred(self.handle, false)?;
+        self.runtime.audio_mix_into(self.handle, frames, output)?;
+        self.runtime.audio_set_deferred(self.handle, true)?;
+        Ok(())
+    }
+
     pub fn invoke_tool(
         &self,
         name: &str,

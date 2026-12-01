@@ -1022,6 +1022,22 @@ pub extern "C" fn unitas_runtime_audio_set_paused(handle: u64, paused: u32) -> i
 }
 
 ffi_export! {
+pub extern "C" fn unitas_runtime_audio_set_deferred(handle: u64, deferred: u32) -> i32 {
+    match with_runtime_state(handle, |state| {
+        state
+            .runtime
+            .audio_mut()
+            .set_audio_deferred(deferred != 0);
+        state.clear_error();
+        0
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
 pub extern "C" fn unitas_runtime_audio_mix(handle: u64, frames: u64, out_buffer: u64) -> u64 {
     let Ok(n_frames) = usize::try_from(frames) else {
         return 0;
@@ -1664,6 +1680,50 @@ mod tests {
             0
         );
         assert_eq!(unitas_runtime_audio_get_device_sample_rate(handle), 44100);
+        assert_eq!(unitas_runtime_destroy(handle), 0);
+    }
+
+    #[test]
+    fn audio_set_deferred_freezes_transport_until_the_producer_mixes() {
+        let handle = unitas_runtime_new();
+        assert_ne!(handle, 0);
+        assert_eq!(unitas_runtime_audio_set_device_sample_rate(handle, 8), 0);
+        let frames = 8u64;
+        let clip = unitas_runtime_audio_register_clip_samples(handle, 1, 8, frames, 0);
+        assert_ne!(clip, 0);
+        let entity = unitas_runtime_audio_create(handle, 3);
+        assert_ne!(entity, 0);
+        assert_eq!(unitas_runtime_audio_set_clip(handle, entity, clip), 0);
+        assert_eq!(unitas_runtime_audio_play(handle, entity, 0), 0);
+        assert_eq!(unitas_runtime_audio_set_deferred(handle, 1), 0);
+        assert_eq!(crate::unitas_runtime_tick(handle, 1.0), 0);
+        let deferred_peak = with_runtime_state(handle, |state| {
+            state
+                .runtime
+                .audio_mut()
+                .mix(8)
+                .iter()
+                .fold(0.0f32, |peak, sample| peak.max(sample.abs()))
+        })
+        .unwrap_or(-1.0);
+        assert!(
+            deferred_peak < 1e-6,
+            "a deferred world must emit silence until the producer claims the mix, peak={deferred_peak}"
+        );
+        assert_eq!(unitas_runtime_audio_set_deferred(handle, 0), 0);
+        let live_peak = with_runtime_state(handle, |state| {
+            state
+                .runtime
+                .audio_mut()
+                .mix(8)
+                .iter()
+                .fold(0.0f32, |peak, sample| peak.max(sample.abs()))
+        })
+        .unwrap_or(-1.0);
+        assert!(
+            live_peak > 0.05,
+            "releasing deferral must let the producer mix hear the playing clip, peak={live_peak}"
+        );
         assert_eq!(unitas_runtime_destroy(handle), 0);
     }
 

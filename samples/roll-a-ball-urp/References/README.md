@@ -40,13 +40,16 @@ this directory was copied from the Built-in sample's `References/`.
 ## Reproducibility
 
 Three consecutive runs of `Scenarios/s8_quality_sweep.scenario.json` produced
-byte-identical captures (sha256 of the capture file, 196 662 bytes each):
+byte-identical captures (sha256 of the capture file, 196 662 bytes each). The
+hashes below are the 2026-11-30 re-approval after rich-text bold-face metrics
+(`95dc6c2`); the prior 2026-11-28 hashes (`a88b079c…`, `03755626…`,
+`55f597f5…`) no longer reproduce:
 
 | Capture | Run 1 | Run 2 | Run 3 |
 |---|---|---|---|
-| `s8_quality_low.bmp` | `a88b079c19da4480100e6fed822762b3b0308adcb53b4b85f55d9d906952bdc0` | `a88b079c19da4480100e6fed822762b3b0308adcb53b4b85f55d9d906952bdc0` | `a88b079c19da4480100e6fed822762b3b0308adcb53b4b85f55d9d906952bdc0` |
-| `s8_quality_medium.bmp` | `03755626c947c69331508b7cd85a2c5fa41c4701aa8ba98620e544c6346fb82b` | `03755626c947c69331508b7cd85a2c5fa41c4701aa8ba98620e544c6346fb82b` | `03755626c947c69331508b7cd85a2c5fa41c4701aa8ba98620e544c6346fb82b` |
-| `s8_quality_high.bmp` | `55f597f53441749275c4d171dd66f74a07a2089c6530238784b4b8eabef8ee8d` | `55f597f53441749275c4d171dd66f74a07a2089c6530238784b4b8eabef8ee8d` | `55f597f53441749275c4d171dd66f74a07a2089c6530238784b4b8eabef8ee8d` |
+| `s8_quality_low.bmp` | `1a0d9f97318a9ec9b458749cf8b134f96594090f2e3dcfa52f06e46273bff3f4` | `1a0d9f97318a9ec9b458749cf8b134f96594090f2e3dcfa52f06e46273bff3f4` | `1a0d9f97318a9ec9b458749cf8b134f96594090f2e3dcfa52f06e46273bff3f4` |
+| `s8_quality_medium.bmp` | `73220e04ee3406f5f064702372dd591adadfa04ab1df5558d2f646e28ee95e96` | `73220e04ee3406f5f064702372dd591adadfa04ab1df5558d2f646e28ee95e96` | `73220e04ee3406f5f064702372dd591adadfa04ab1df5558d2f646e28ee95e96` |
+| `s8_quality_high.bmp` | `a930c404eb8fbaffd0efcf7b493ae7020a080714e02f73b56c002a01b758aea5` | `a930c404eb8fbaffd0efcf7b493ae7020a080714e02f73b56c002a01b758aea5` | `a930c404eb8fbaffd0efcf7b493ae7020a080714e02f73b56c002a01b758aea5` |
 
 The six checkpoint captures were produced the same way: three consecutive
 runs of each scenario on the same host (macOS 26.5.1, arm64) — one bare run,
@@ -190,21 +193,23 @@ capture per pipeline, and until the engine renders the two pipelines
 differently (or the URP project authors a scene the Built-in variant cannot
 produce) the two reference sets show the same picture.
 
-## The three quality captures no longer reproduce
+## What the 2026-11-30 quality-sweep re-approval changed
 
-The three quality captures were approved on 2026-11-28. The engine's
-rich-text metrics have changed since (`fix(canvas): measure rich text using
-bold face metrics`), and a fresh capture of `Assets/Scenes/RollABall.unity`
-now differs from each of them by 3 682 (Low), 3 682 (Medium) and 3 679 (High)
-of 65 536 pixels — 5.6 %, above the 0.005 tolerance. Every differing pixel
-lies in the text region of the frame (`x` in 5..164, `y` in 5..155), and most
-of them differ by one unit in one colour channel: the glyphs rasterise
-slightly differently. The Built-in sample's committed quality captures
-differ from the same fresh capture by exactly the same pixel counts, so this
-is engine drift that affects both samples, not a difference between them.
-These three files are the old approval and are **not** re-approved here; the
-quality sweep's lane step stays red until they are re-approved from fresh
-captures of this project's own runs.
+The three quality captures were re-approved on 2026-11-30 after
+`fix(canvas): measure rich text using bold face metrics` (`95dc6c2`)
+changed HUD glyph rasterisation. Fresh captures of
+`Assets/Scenes/RollABall.unity` from this project's own
+`Scenarios/s8_quality_sweep.scenario.json` differed from the 2026-11-28
+approvals by `3682/65536` (Low), `3682/65536` (Medium) and `3679/65536`
+(High) — every differing pixel in the text region (`x` in `5..164`, `y` in
+`5..155`), with zero pixels outside that band. The Built-in sample's fresh
+quality captures are byte-identical to these three files. Approving run:
+`dotnet bridge/Unitas.Scripting/bin/Release/net8.0/Unitas.Scripting.dll
+scenario samples/roll-a-ball-urp Scenarios/s8_quality_sweep.scenario.json
+--repeat 2` with `UNITAS_RUNTIME_LIBRARY=$PWD/target/debug/libunitas_runtime.dylib`,
+cwd = `samples/roll-a-ball-urp`, exited 0 with `0/65536` differing pixels.
+Capture size `196662` bytes (256x256). Tolerance `0.005` unchanged. The six
+checkpoint references were already current and were not touched.
 
 ## Approval
 
@@ -213,9 +218,8 @@ to the samples lane, against the presentation requirements of
 `docs/product-specification/sample-games/01-marble-rush.md` (S8, REN-002,
 REN-003). The tolerance `0.005` is the Built-in sample's tolerance and was
 not widened: the approved files were the exact captures the lane produced
-then (the three quality captures no longer reproduce — see above), and the
-lane fails a capture that differs from them by more than 0.5 % of its
-pixels.
+then, and the lane fails a capture that differs from them by more than 0.5 %
+of its pixels.
 
 The six checkpoint references above were approved on 2026-11-30 by the
 development session that wired the URP variant's S8 visual checkpoints into
@@ -223,3 +227,9 @@ the samples lane, against the same requirements (S8, REN-002, REN-003) and
 the same unchanged tolerance `0.005`: each file is the exact capture its own
 scenario produces now, verified byte-identical over three runs and compared
 at 0 of 65 536 differing pixels on the run that follows the approval.
+
+Re-approved the three quality captures on 2026-11-30 against the same
+requirements after rich-text bold-face metrics changed the HUD glyphs
+(`3682/65536`, `3682/65536`, `3679/65536` vs the prior files, all in the
+text band; sha256 `1a0d9f97…`, `73220e04…`, `a930c404…`). The six checkpoint
+references and the tolerance `0.005` are unchanged.

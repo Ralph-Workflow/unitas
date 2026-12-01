@@ -3,6 +3,7 @@ use cpal::{Device, FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
 use std::collections::VecDeque;
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
@@ -15,6 +16,12 @@ pub use crate::OUTPUT_CHANNELS;
 const DEFAULT_CAPACITY_FRAMES: usize = 4096;
 const MAX_CALLBACK_FRAMES: usize = 4096;
 const STREAM_TIMEOUT: Duration = Duration::from_secs(2);
+/// The audio the handoff must hold before the device starts. The device
+/// callback drains the ring as fast as the hardware consumes it, so a device
+/// that starts on the producer's first frame can outrun the producer between
+/// two frames. This much buffered audio covers one callback and the
+/// producer's next frame.
+const START_BUFFER_MILLIS: u32 = 25;
 
 /// The samples the device output accepted, kept for the device lane's audio proof.
 #[derive(Clone, Debug)]
@@ -198,6 +205,10 @@ pub struct DeviceOutput {
     sample_rate: u32,
     channels: u16,
     paused: bool,
+    /// Whether the device playback has been started. The device starts with
+    /// the producer's first frames, so a callback never drains a ring the
+    /// producer has not filled yet.
+    started: AtomicBool,
 }
 
 impl DeviceOutput {
@@ -220,6 +231,9 @@ impl DeviceOutput {
         if let Some(capture) = take_armed_capture() {
             handoff.enable_capture(capture, sample_rate);
         }
+        // The device starts with the producer's first frames: a callback that
+        // runs before the first mix drains an empty ring and counts
+        // starvation the producer never caused.
         let stream = match supported.sample_format() {
             SampleFormat::F32 => build_stream::<f32>(&device, config, handoff.clone())?,
             SampleFormat::I16 => build_stream::<i16>(&device, config, handoff.clone())?,
@@ -230,15 +244,13 @@ impl DeviceOutput {
                 )))
             }
         };
-        stream
-            .play()
-            .map_err(|error| AudioError::Device(error.to_string()))?;
         Ok(Self {
             stream,
             handoff,
             sample_rate,
             channels,
             paused: false,
+            started: AtomicBool::new(false),
         })
     }
 
@@ -247,7 +259,60 @@ impl DeviceOutput {
     }
 
     pub fn push_mixed(&self, interleaved: &[f32]) -> PushReport {
-        self.handoff.push(interleaved)
+        let report = self.handoff.push(interleaved);
+        self.start_playback();
+        report
+    }
+
+    /// Starts the device playback the first time the producer hands over
+    /// enough frames.
+    ///
+    /// The device callback drains the handoff ring as fast as the hardware
+    /// consumes it, so a device that runs before the producer has buffered
+    /// audio finds an empty ring and synthesizes silence the producer never
+    /// starved. The device therefore starts with the producer's buffer.
+    fn start_playback(&self) {
+        if self.started.load(Ordering::Acquire) {
+            return;
+        }
+        if self.paused {
+            return;
+        }
+        if self.handoff.pending_frames() < self.start_threshold_frames() {
+            return;
+        }
+        if self.started.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        if let Err(error) = self.stream.play() {
+            // A device that refuses to start leaves the frames queued; the
+            // producer keeps pushing and the handoff keeps the overflow.
+            eprintln!("audio device playback failed to start: {error}");
+        }
+    }
+
+    /// The frames the handoff must hold before the device starts.
+    fn start_threshold_frames(&self) -> usize {
+        let rate = usize::try_from(self.sample_rate).unwrap_or(1);
+        (rate * START_BUFFER_MILLIS as usize / 1000)
+            .max(1)
+            .min(self.handoff.capacity_frames())
+    }
+
+    /// Whether the device playback has been started.
+    pub fn started(&self) -> bool {
+        self.started.load(Ordering::Acquire)
+    }
+
+    /// Stops the device playback.
+    ///
+    /// A device that keeps running after the producer stopped drains the
+    /// handoff ring and counts starvation the producer never caused.
+    pub fn stop(&mut self) {
+        if !self.started.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        let _ = self.stream.pause();
     }
 
     pub fn pump_world(&self, world: &mut AudioWorld, n_frames: usize) -> PushReport {
@@ -293,12 +358,16 @@ impl DeviceOutput {
         if paused == self.paused {
             return Ok(());
         }
-        let outcome = if paused {
-            self.stream.pause()
-        } else {
-            self.stream.play()
-        };
-        outcome.map_err(|error| AudioError::Device(error.to_string()))?;
+        // A device that has not started yet stays stopped: the producer's
+        // first frames start it.
+        if self.started.load(Ordering::Acquire) {
+            let outcome = if paused {
+                self.stream.pause()
+            } else {
+                self.stream.play()
+            };
+            outcome.map_err(|error| AudioError::Device(error.to_string()))?;
+        }
         self.paused = paused;
         Ok(())
     }
@@ -712,6 +781,56 @@ mod tests {
         assert_eq!(
             capture.mono_samples(),
             vec![0.0, 0.0, 0.5, 0.5, 0.0, 0.0, 0.5, 0.5]
+        );
+    }
+
+    /// A device that never received frames must not count producer starvation.
+    ///
+    /// The device callback drains the handoff ring as fast as the hardware
+    /// consumes it. Before the producer's first mix the ring is empty, so a
+    /// device that runs anyway synthesizes silence and counts starvation the
+    /// producer never caused.
+    #[test]
+    fn a_device_without_producer_frames_does_not_starve_the_ring() {
+        let Ok(output) = DeviceOutput::start() else {
+            // No default output device on this host: the device lane owns
+            // that proof on a machine that has one.
+            return;
+        };
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(
+            !output.started(),
+            "the device must wait for the producer's buffered frames"
+        );
+        assert_eq!(
+            output.underflow_frames(),
+            0,
+            "a device that ran before the producer's first frames starves the ring"
+        );
+    }
+
+    #[test]
+    fn a_device_starts_once_the_producer_buffered_audio() {
+        let Ok(output) = DeviceOutput::start() else {
+            return;
+        };
+        let frames = (output.sample_rate() as usize * 50 / 1000) + 64;
+        let samples = vec![0.0f32; frames * OUTPUT_CHANNELS];
+        output.push_mixed(&samples);
+        assert!(
+            output.started(),
+            "the device must start once the producer buffered a frame period"
+        );
+        assert_eq!(
+            output.underflow_frames(),
+            0,
+            "the device must not starve the ring it just started for"
+        );
+        let mut stopped = output;
+        stopped.stop();
+        assert!(
+            !stopped.started(),
+            "a stopped device reports itself stopped"
         );
     }
 }

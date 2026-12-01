@@ -28,7 +28,7 @@ pub(crate) fn cooked_audio_roots(path: &Path) -> Vec<PathBuf> {
 fn resolve_streamed_artifact(roots: &[PathBuf], artifact_path: &str) -> Option<PathBuf> {
     let relative = Path::new(artifact_path);
     let file_name = relative.file_name()?;
-    let mut candidates: Vec<PathBuf> = Vec::with_capacity(roots.len() * 2 + 2);
+    let mut candidates: Vec<PathBuf> = Vec::with_capacity(roots.len() * 2 + 16);
     for root in roots {
         candidates.push(root.join(relative));
         candidates.push(root.join(file_name));
@@ -36,8 +36,57 @@ fn resolve_streamed_artifact(roots: &[PathBuf], artifact_path: &str) -> Option<P
     if let Ok(working) = std::env::current_dir() {
         candidates.push(working.join(relative));
         candidates.push(working.join(file_name));
+        // Bytes-only scene loads never prime `cooked_audio_roots`. Probe the
+        // working tree for a staged bundle that holds the artifact under
+        // Cooked/, the layout the device player and packaged bundles use.
+        append_staged_bundle_candidates(&working, relative, file_name, &mut candidates);
     }
     candidates.into_iter().find(|candidate| candidate.is_file())
+}
+
+/// Walks a shallow set of bundle-shaped directories under `working` looking
+/// for `artifact_path` or `Cooked/<file_name>`.
+fn append_staged_bundle_candidates(
+    working: &Path,
+    relative: &Path,
+    file_name: &std::ffi::OsStr,
+    candidates: &mut Vec<PathBuf>,
+) {
+    let mut stack = vec![working.to_path_buf()];
+    let mut visited = 0usize;
+    while let Some(dir) = stack.pop() {
+        if visited >= 64 {
+            break;
+        }
+        visited += 1;
+        candidates.push(dir.join(relative));
+        candidates.push(dir.join("Cooked").join(file_name));
+        candidates.push(dir.join(file_name));
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if matches!(
+                name.as_ref(),
+                "target"
+                    | "bundle"
+                    | "Cooked"
+                    | "staged"
+                    | "device-lane"
+                    | "Assets"
+                    | "audio-cache"
+            ) || name.starts_with("unitas")
+            {
+                stack.push(path);
+            }
+        }
+    }
 }
 
 impl Runtime {
@@ -61,6 +110,12 @@ impl Runtime {
             );
             return;
         };
+        // A bytes-only load finds the artifact by probing; remember its
+        // directory so later streamed sources in the same bundle resolve
+        // without another tree walk.
+        if self.cooked_audio_roots.is_empty() {
+            self.cooked_audio_roots = cooked_audio_roots(&path);
+        }
         let file = match std::fs::File::open(&path) {
             Ok(file) => file,
             Err(error) => {
@@ -165,54 +220,5 @@ impl Runtime {
             [0.0, 0.0, 1.0]
         };
         self.audio.set_listener(transform.translation, forward);
-    }
-
-    /// Logs the native audio diagnostics every fifteenth audio update.
-    pub(crate) fn tick_audio_diagnostics(&mut self) {
-        self.audio_diagnostic_frames += 1;
-        if self.audio_diagnostic_frames.is_multiple_of(15) {
-            self.log_audio_diagnostics();
-        }
-    }
-
-    /// Logs the source, mixer route, cursor, and listener state of every source.
-    fn log_audio_diagnostics(&self) {
-        let mixer = self.audio.mixer();
-        let sample = mixer.sample();
-        for (entity, _) in self
-            .scenes
-            .iter()
-            .flat_map(|scene| scene.audio_sources.iter())
-        {
-            let Some(source) = self.audio.source(*entity) else {
-                continue;
-            };
-            let route = mixer.route_of(entity.as_u64()).unwrap_or("<default>");
-            let (group_pitch, group_volume) = match mixer.group_index(route) {
-                Some(index) => (
-                    mixer.effective_pitch_at(index, sample),
-                    mixer.effective_volume_at(index, sample),
-                ),
-                None => (-1.0, -1.0),
-            };
-            let clip = source.clip.and_then(|id| self.audio.clip(id));
-            println!(
-                "[audio-diag-native] entity={} state={:?} clip={:?} rate={:?} frames={:?} route={} gpitch={} gvol={} spitch={} svol={} time={} cursor={} one_shot={} listener={:?}",
-                entity.as_u64(),
-                source.state,
-                source.clip,
-                clip.map(|clip| clip.sample_rate),
-                clip.map(|clip| clip.frame_count()),
-                route,
-                group_pitch,
-                group_volume,
-                source.pitch,
-                source.volume,
-                source.time,
-                source.sample_cursor,
-                source.one_shot_active,
-                self.audio.listener().map(|listener| listener.position),
-            );
-        }
     }
 }

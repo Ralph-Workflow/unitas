@@ -10,6 +10,8 @@ type CaptureSceneFn = extern "C" fn(u64, u32, u32) -> i32;
 type RenderBufferWordFn = extern "C" fn(u64, u64) -> u64;
 type PathBufferFn = extern "C" fn(u64, u64) -> u64;
 type ToolInvokeFn = extern "C" fn(u64, u64, u64, u64, u64, i32) -> i32;
+type AudioSetU32Fn = extern "C" fn(u64, u32) -> i32;
+type AudioMixFn = extern "C" fn(u64, u64, u64) -> u64;
 
 #[derive(Debug)]
 pub enum RuntimeDylibError {
@@ -58,6 +60,9 @@ pub struct RuntimeDylib {
     path_buffer: PathBufferFn,
     tool_arguments_buffer: PathBufferFn,
     tool_invoke: ToolInvokeFn,
+    audio_set_device_sample_rate: AudioSetU32Fn,
+    audio_set_deferred: AudioSetU32Fn,
+    audio_mix: AudioMixFn,
 }
 
 impl RuntimeDylib {
@@ -80,6 +85,14 @@ impl RuntimeDylib {
         let tool_arguments_buffer =
             symbol::<PathBufferFn>(&library, path, "unitas_runtime_tool_arguments_buffer")?;
         let tool_invoke = symbol::<ToolInvokeFn>(&library, path, "unitas_runtime_tool_invoke")?;
+        let audio_set_device_sample_rate = symbol::<AudioSetU32Fn>(
+            &library,
+            path,
+            "unitas_runtime_audio_set_device_sample_rate",
+        )?;
+        let audio_set_deferred =
+            symbol::<AudioSetU32Fn>(&library, path, "unitas_runtime_audio_set_deferred")?;
+        let audio_mix = symbol::<AudioMixFn>(&library, path, "unitas_runtime_audio_mix")?;
         Ok(Self {
             _library: library,
             new_handle,
@@ -91,6 +104,9 @@ impl RuntimeDylib {
             path_buffer,
             tool_arguments_buffer,
             tool_invoke,
+            audio_set_device_sample_rate,
+            audio_set_deferred,
+            audio_mix,
         })
     }
 
@@ -244,6 +260,78 @@ impl RuntimeDylib {
             operation: "unitas_runtime_capture_scene",
             code: -2,
         })
+    }
+
+    pub fn audio_set_device_sample_rate(
+        &self,
+        handle: u64,
+        sample_rate: u32,
+    ) -> Result<(), RuntimeDylibError> {
+        let code = (self.audio_set_device_sample_rate)(handle, sample_rate);
+        if code != 0 {
+            return Err(RuntimeDylibError::OperationFailed {
+                operation: "unitas_runtime_audio_set_device_sample_rate",
+                code,
+            });
+        }
+        Ok(())
+    }
+
+    pub fn audio_set_deferred(&self, handle: u64, deferred: bool) -> Result<(), RuntimeDylibError> {
+        let code = (self.audio_set_deferred)(handle, u32::from(deferred));
+        if code != 0 {
+            return Err(RuntimeDylibError::OperationFailed {
+                operation: "unitas_runtime_audio_set_deferred",
+                code,
+            });
+        }
+        Ok(())
+    }
+
+    pub fn audio_mix_into(
+        &self,
+        handle: u64,
+        frames: usize,
+        output: &mut [f32],
+    ) -> Result<(), RuntimeDylibError> {
+        let sample_count = frames.checked_mul(unitas_audio::OUTPUT_CHANNELS).ok_or(
+            RuntimeDylibError::OperationFailed {
+                operation: "unitas_runtime_audio_mix",
+                code: -1,
+            },
+        )?;
+        if output.len() < sample_count {
+            return Err(RuntimeDylibError::OperationFailed {
+                operation: "unitas_runtime_audio_mix",
+                code: -1,
+            });
+        }
+        let byte_len = sample_count.checked_mul(std::mem::size_of::<f32>()).ok_or(
+            RuntimeDylibError::OperationFailed {
+                operation: "unitas_runtime_audio_mix",
+                code: -1,
+            },
+        )?;
+        let address = self.path_buffer(handle, byte_len)?;
+        let mixed = (self.audio_mix)(handle, frames as u64, address);
+        if mixed != frames as u64 {
+            return Err(RuntimeDylibError::OperationFailed {
+                operation: "unitas_runtime_audio_mix",
+                code: -1,
+            });
+        }
+        // SAFETY: address is the path_buffer export for this handle, sized to
+        // hold `sample_count` little-endian f32 samples that audio_mix just wrote.
+        unsafe {
+            let src = std::slice::from_raw_parts(address as *const u8, byte_len);
+            for (index, sample) in output[..sample_count].iter_mut().enumerate() {
+                let start = index * 4;
+                let mut raw = [0u8; 4];
+                raw.copy_from_slice(&src[start..start + 4]);
+                *sample = f32::from_le_bytes(raw);
+            }
+        }
+        Ok(())
     }
 }
 

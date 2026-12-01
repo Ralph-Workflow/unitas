@@ -55,7 +55,7 @@ in `Scenarios/sample-proof.json`.
 | Scenario | Lane step | Checkpoints | Evidence |
 |---|---|---|---|
 | `Scenarios/s1_open_and_inspect.scenario.json` | `urp_s1_open_and_inspect` | 6 of 6 | The project opens and runs: the scene loads twice, `Pickup_1` resolves at its serialized spot `(3, 0.75, 3)` after both opens, `PlayerBall` rests on the arena floor at `(0, 0.5, 0)`, the prefab variant resolves through its GUID (`[roll-a-ball] gold variant applied added=GoldAura value=PickupVisualGold`), and the frame count is 6. The scenario runs with `--repeat 2` and declares `absent_logs: ["unsupported", "Unsupported"]`, so an unsupported-feature log line fails the step. |
-| `Scenarios/s8_quality_sweep.scenario.json` | `urp_s8_quality_sweep` | 3 of 3 (red today — see 'What is not demonstrated') | The three `render_capture` checkpoints compare the arena against the approved references below at `tolerance: 0.005`: `quality-low`, `quality-medium`, `quality-high`. The captures are the `wgpu` render-graph renders of `Assets/Scenes/RollABall.unity` at the Low, Medium and High levels this project's `QualitySettings.asset` declares. |
+| `Scenarios/s8_quality_sweep.scenario.json` | `urp_s8_quality_sweep` | 3 of 3 | The three `render_capture` checkpoints compare the arena against the approved references below at `tolerance: 0.005`: `quality-low`, `quality-medium`, `quality-high`. The captures are the `wgpu` render-graph renders of `Assets/Scenes/RollABall.unity` at the Low, Medium and High levels this project's `QualitySettings.asset` declares. The three references were re-approved on 2026-11-30 from fresh captures of this project's own runs after the engine's rich-text bold-face metrics change (`95dc6c2`) made the 2026-11-28 approvals stale; the fresh captures reproduce the approved files byte for byte and the 0.005 tolerance is unchanged (provenance in `References/README.md`). |
 | `Scenarios/s8_title_checkpoint.scenario.json` | `s8_title_checkpoint` | 1 of 1 | The `title-screen` checkpoint captures the **title scene** (`Assets/Scenes/Title.unity`): the `MARBLE RUSH` title panel, the `SETTINGS` panel and the version line, with the attract ghost already running its route (`Attract ghost replay started`, `Attract ghost replay looped 1 steps 29`). The scenario loads `Title.unity` and ticks 2 + 24 + 80 frames, the pattern this project's own `Scenarios/attract_ghost.json` uses. The capture compares against the approved reference at `tolerance: 0.005`; the scenario runs with `--repeat 2`. |
 | `Scenarios/s8_arena_countdown.scenario.json` | `s8_arena_countdown` | 2 of 2 | `countdown-2-logged` finds the `Countdown 2` line in the log, and `arena-at-countdown` captures the arena of `Assets/Scenes/RollABall.unity` at that moment (`Score 0`, `Combo x1`, `Time 0.0`) against the approved reference at `tolerance: 0.005`. The scenario runs with `--repeat 2`. |
 | `Scenarios/s8_arena2_countdown.scenario.json` | `s8_arena2_countdown` | 2 of 2 | The same two checkpoints for `Assets/Scenes/Arena2.unity`: the `Countdown 2` line, and the second arena's picture against its own approved reference. The scenario runs with `--repeat 2`. |
@@ -74,21 +74,6 @@ three-run byte-identity evidence and their inspection verdict are recorded in
   eight of them. The remaining 40 are copies of the Built-in sample's
   scenarios that were never wired into `tools/verify_samples.py` and have
   never been run by this project's own lane.
-- **The quality sweep's three approved references no longer reproduce.** They
-  were approved on 2026-11-28, and the engine's rich-text metrics have
-  changed since, so a fresh capture of `Assets/Scenes/RollABall.unity` now
-  differs from each of them by 3 682 (Low), 3 682 (Medium) and 3 679 (High)
-  of 65 536 pixels — 5.6 %, above the 0.005 tolerance. Every differing pixel
-  lies in the text region of the frame (the HUD's `Score` / `Combos` / `Time`
-  lines and the `MARBLE RUSH` title text, `x` in 5..164, `y` in 5..155), and
-  most of them differ by one unit in one colour channel: the glyphs are
-  rasterised slightly differently. This is engine drift, not a defect of
-  this variant: the Built-in sample's committed quality references differ
-  from the same fresh capture by exactly the same pixel counts, so both
-  samples' approved quality captures are stale. They need re-approving from
-  fresh captures of this project's own runs; the three files are **not**
-  re-approved here, because their approval record belongs to the session
-  that added the URP variant to the lane.
 - **The render-pipeline asset is not exercised by the engine's renderer, and
   the captures show it.** The three approved captures are byte-identical to
   the Built-in sample's three quality captures (0 of 65 536 pixels differ in

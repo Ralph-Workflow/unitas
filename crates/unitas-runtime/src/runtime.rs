@@ -517,7 +517,6 @@ pub struct Runtime {
     pub(crate) extra_diagnostics: Vec<(EntityId, String)>,
     pub(crate) mixer_asset: Option<MixerAsset>,
     pub(crate) mixer_log: Vec<String>,
-    pub(crate) audio_diagnostic_frames: u64,
     // Staged scene-change records for the presenter; see stage_presentation_changes.
     presentation_changes: RefCell<Vec<SceneChange>>,
     // The presenter's per-graph journal cursors, revived whenever a scene set
@@ -589,7 +588,6 @@ impl Runtime {
             extra_diagnostics: Vec::new(),
             mixer_asset: None,
             mixer_log: Vec::new(),
-            audio_diagnostic_frames: 0,
             presentation_changes: RefCell::new(Vec::new()),
             presentation_readers: RefCell::new((0, Vec::new())),
         })
@@ -2053,7 +2051,6 @@ impl Runtime {
                 self.sync_audio_source_positions();
                 self.sync_audio_listener();
                 self.update_audio_transport(delta_seconds);
-                self.tick_audio_diagnostics();
             }
             BuiltinWork::UpdateCanvas => self.route_ui_pointer(),
             BuiltinWork::ScriptLateUpdate => {

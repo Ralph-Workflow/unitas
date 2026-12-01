@@ -631,6 +631,9 @@ impl Default for GpuCameraBinding {
 pub type FrameUpdateCallback<'a> =
     Box<dyn FnMut(&mut Runtime, &FrameInfo) -> Result<(), WindowError> + 'a>;
 
+#[cfg(feature = "device")]
+pub type AudioMixHook<'a> = Box<dyn FnMut(u32, usize, &mut [f32]) -> Result<(), WindowError> + 'a>;
+
 /// Renders the frame of the windowed player into the window surface.
 pub type SurfaceRender =
     Box<dyn for<'a> FnMut(&Renderer, &SurfaceFrame<'a>) -> Result<(), RenderError>>;
@@ -894,6 +897,8 @@ pub struct GpuFramePresenter<'a> {
     #[cfg(feature = "device")]
     audio_output: Option<DeviceOutput>,
     update_callback: Option<FrameUpdateCallback<'a>>,
+    #[cfg(feature = "device")]
+    audio_mix_hook: Option<AudioMixHook<'a>>,
     capture_every_frame: bool,
     last_captured_frame: Option<Image>,
     last_mixed_samples: Vec<f32>,
@@ -929,6 +934,8 @@ impl<'a> GpuFramePresenter<'a> {
             #[cfg(feature = "device")]
             audio_output: None,
             update_callback: None,
+            #[cfg(feature = "device")]
+            audio_mix_hook: None,
             capture_every_frame: false,
             last_captured_frame: None,
             last_mixed_samples: Vec::new(),
@@ -1339,6 +1346,17 @@ impl<'a> GpuFramePresenter<'a> {
         Ok(())
     }
 
+    /// Stops the device playback when the window session ends.
+    ///
+    /// A device that keeps running after the producer stopped drains the
+    /// handoff ring and counts starvation the producer never caused.
+    #[cfg(feature = "device")]
+    pub fn stop_audio_output(&mut self) {
+        if let Some(output) = self.audio_output.as_mut() {
+            output.stop();
+        }
+    }
+
     #[cfg(feature = "device")]
     pub fn audio_output(&self) -> Option<&DeviceOutput> {
         self.audio_output.as_ref()
@@ -1353,6 +1371,19 @@ impl<'a> GpuFramePresenter<'a> {
         F: FnMut(&mut Runtime, &FrameInfo) -> Result<(), WindowError> + 'a,
     {
         self.update_callback = Some(Box::new(callback));
+    }
+
+    #[cfg(feature = "device")]
+    pub fn set_audio_mix_hook<F>(&mut self, hook: F)
+    where
+        F: FnMut(u32, usize, &mut [f32]) -> Result<(), WindowError> + 'a,
+    {
+        self.audio_mix_hook = Some(Box::new(hook));
+    }
+
+    #[cfg(feature = "device")]
+    pub fn clear_audio_mix_hook(&mut self) {
+        self.audio_mix_hook = None;
     }
 
     pub fn set_capture_every_frame(&mut self, capture: bool) {
@@ -1490,16 +1521,26 @@ impl<'a> GpuFramePresenter<'a> {
             .as_ref()
             .map(|output| output.sample_rate())
             .unwrap_or(DEFAULT_AUDIO_SAMPLE_RATE);
-        // The mixer path bypasses pump_world, so the world must learn the
-        // device rate here: clips and music loaded before the device started
-        // otherwise render at their source rate and come out pitch-shifted.
-        runtime.audio_mut().set_device_sample_rate(sample_rate);
         let frames = ((dt * f64::from(sample_rate)).round() as usize).clamp(1, 4096);
-        // The producer owns this frame's transport mix: release the
-        // UpdateAudio deferral so the mix advances clock and cursors.
-        runtime.audio_mut().set_audio_deferred(false);
         let sample_count = frames * unitas_audio::OUTPUT_CHANNELS;
-        mix_desktop_frame_into_reused_buffer(&mut self.last_mixed_samples, sample_count, runtime);
+        if let Some(hook) = self.audio_mix_hook.take() {
+            self.last_mixed_samples.resize(sample_count, 0.0);
+            let mut hook = hook;
+            let result = hook(sample_rate, frames, &mut self.last_mixed_samples);
+            self.audio_mix_hook = Some(hook);
+            if let Err(error) = result {
+                self.last_error = Some(error);
+                return;
+            }
+        } else {
+            runtime.audio_mut().set_device_sample_rate(sample_rate);
+            runtime.audio_mut().set_audio_deferred(false);
+            mix_desktop_frame_into_reused_buffer(
+                &mut self.last_mixed_samples,
+                sample_count,
+                runtime,
+            );
+        }
         if !self.audio_paused
             && let Some(output) = &self.audio_output
         {
@@ -2546,6 +2587,52 @@ mod tests {
         let presenter = GpuFramePresenter::new(Arc::new(renderer));
         assert_eq!(presenter.total_audio_underflow_frames(), 0);
         assert_eq!(presenter.total_audio_frames_pushed(), 0);
+    }
+
+    #[cfg(feature = "device")]
+    #[test]
+    fn audio_mix_hook_replaces_the_bound_runtime_mix() -> Result<(), Box<dyn std::error::Error>> {
+        let Ok(renderer) = Renderer::new() else {
+            return Ok(());
+        };
+        let mut presenter = GpuFramePresenter::new(Arc::new(renderer));
+        let mut runtime = Runtime::new()?;
+        runtime.audio_mut().set_device_sample_rate(8);
+        let clip = runtime
+            .audio_mut()
+            .register_clip(unitas_audio::AudioClip::new(1, 8, vec![1.0; 16]));
+        let entity = unitas_core::EntityId::new(9);
+        runtime.audio_mut().ensure_source(entity);
+        runtime.audio_mut().set_source_clip(entity, Some(clip));
+        runtime.audio_mut().play(entity, false);
+
+        presenter.set_audio_mix_hook(|_rate, frames, output| {
+            assert_eq!(output.len(), frames * unitas_audio::OUTPUT_CHANNELS);
+            output.fill(0.125);
+            Ok(())
+        });
+        presenter.update_window_frame(
+            &mut runtime,
+            &FrameInfo {
+                frame_index: 0,
+                width: 64,
+                height: 64,
+                delta_seconds: 0.5,
+            },
+        )?;
+        assert!(
+            presenter
+                .last_mixed_samples()
+                .iter()
+                .all(|sample| (*sample - 0.125).abs() < f32::EPSILON),
+            "the hook must fill the device mix buffer instead of the bound runtime"
+        );
+        assert_eq!(
+            runtime.audio().mixer_sample(),
+            0,
+            "the orphan runtime must not advance when a mix hook owns the producer"
+        );
+        Ok(())
     }
 }
 #[cfg(test)]
