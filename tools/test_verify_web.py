@@ -1100,6 +1100,21 @@ def test_a_page_without_an_audio_context_fails_the_audio_contract() -> None:
     assert "no AudioContext" in reason
 
 
+def test_a_report_carrying_the_wrong_tone_fails_the_audio_contract() -> None:
+    report = healthy_lane_report(packaged=True)
+    audio = report["audio"]
+    assert isinstance(audio, dict)
+    ticks = audio["ticks"]
+    assert isinstance(ticks, list)
+    for tick in ticks:
+        assert isinstance(tick, dict)
+        tick["tone"] = 0.001
+        tick["wrong_tone"] = 0.01
+    reason = verify_web.audio_failure_reason(report)
+    assert reason is not None
+    assert "wrong tone" in reason
+
+
 def test_a_page_without_the_audio_oracle_fails_the_audio_contract() -> None:
     report = healthy_lane_report(packaged=True)
     audio = report["audio"]

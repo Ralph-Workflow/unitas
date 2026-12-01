@@ -15,7 +15,7 @@ EDITOR_TEST_SHARD_FANOUT := 12
 BRIDGE_TEST_SHARD_COUNT := 12
 BRIDGE_TEST_SHARDS := 1 2 3 4 5 6 7 8 9 10 11 12
 BRIDGE_TEST_SHARD_FANOUT := 4
-DOTNET_TEST_NATIVE_DIR := $(HOME)/.cache/unitas/gate-native
+DOTNET_TEST_NATIVE_DIR := $(CURDIR)/.cache/unitas/gate-native
 DOTNET_TEST_NATIVE_LIB := $(DOTNET_TEST_NATIVE_DIR)/libunitas_runtime.dylib
 DOTNET_TEST_EDITOR_ABI_LIB := $(DOTNET_TEST_NATIVE_DIR)/libunitas_editor_abi.dylib
 CLIPPY_TARGET_DIR := $(CURDIR)/target/clippy
@@ -169,11 +169,11 @@ dotnet-test-run:
 	@rc=0; staging=""; \
 	if [ ! -f "$(EDITOR_TEST_BUNDLE)/bundle.manifest" ] || [ "$(CURDIR)/target/debug/unitas-player" -nt "$(EDITOR_TEST_BUNDLE)/bundle.manifest" ] || [ -n "$$(find samples/marble-rush/Assets bridge/Unitas.PlayerHost/bin/Release/net8.0 -type f -newer "$(EDITOR_TEST_BUNDLE)/bundle.manifest" -print -quit 2>/dev/null)" ]; then \
 		rm -rf "$(EDITOR_TEST_BUNDLE)"; \
-		"$(CURDIR)/target/debug/unitas-player" --project "$(EDITOR_TEST_PROJECT)" --stage "$(EDITOR_TEST_BUNDLE)" > /dev/null 2>&1 & staging=$$!; \
+		python3 tools/verify.py timed dotnet-stage $(VERIFY_BUDGET_SECONDS) "$(CURDIR)/target/debug/unitas-player" --project "$(EDITOR_TEST_PROJECT)" --stage "$(EDITOR_TEST_BUNDLE)" > /dev/null & staging=$$!; \
 	fi; \
 	if [ -n "$$staging" ]; then wait $$staging || rc=1; fi; \
 	python3 tools/verify.py timed dotnet-test $(VERIFY_BUDGET_SECONDS) $(MAKE) --no-print-directory bridge-test-shards || rc=1; \
-	python3 tools/verify.py timed dotnet-test-playerhost $(VERIFY_BUDGET_SECONDS) env "UNITAS_RUNTIME_LIBRARY=$(DOTNET_TEST_NATIVE_LIB)" bridge/Unitas.PlayerHost.Tests/bin/Release/net8.0/Unitas.PlayerHost.Tests || rc=1; \
+	python3 tools/verify.py run-once dotnet-test-playerhost $(DOTNET_SHARD_TIMEOUT_SECONDS) env "UNITAS_RUNTIME_LIBRARY=$(DOTNET_TEST_NATIVE_LIB)" bridge/Unitas.PlayerHost.Tests/bin/Release/net8.0/Unitas.PlayerHost.Tests || rc=1; \
 	python3 tools/verify.py timed dotnet-test-editor $(VERIFY_BUDGET_SECONDS) $(MAKE) --no-print-directory editor-test-shards || rc=1; \
 	exit $$rc
 

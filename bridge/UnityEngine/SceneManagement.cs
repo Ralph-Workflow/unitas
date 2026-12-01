@@ -331,6 +331,17 @@ namespace UnityEngine.SceneManagement
 
         public static event Action<Scene, Scene>? activeSceneChanged;
 
+        /// <summary>
+        /// Drops the static scene event subscribers so a released script assembly
+        /// is not rooted by this default-context event.
+        /// </summary>
+        public static void ClearEvents()
+        {
+            sceneLoaded = null;
+            sceneUnloaded = null;
+            activeSceneChanged = null;
+        }
+
         public static int sceneCount => Host?.SceneCount ?? 0;
 
         public static int sceneCountInBuildSettings => BuildScenePaths.Count;

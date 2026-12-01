@@ -415,6 +415,41 @@ def test_rust_test_suite_limit_fits_inside_the_gate_budget() -> None:
     assert int(gate_budget) >= verify.RUST_TEST_SUITE_TIMEOUT_SECONDS
 
 
+def test_every_dotnet_suite_runs_under_a_runner_level_timeout() -> None:
+    makefile = (verify.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    assert "run-once dotnet-test-playerhost $(DOTNET_SHARD_TIMEOUT_SECONDS)" in makefile, (
+        "the PlayerHost suite runs under the per-suite runner limit"
+    )
+    assert "timed dotnet-stage $(VERIFY_BUDGET_SECONDS)" in makefile, (
+        "the editor-bundle staging step runs under a runner-level timeout"
+    )
+    suites = (
+        "bridge/Unitas.Bridge.Tests/bin/Release/net8.0/Unitas.Bridge.Tests",
+        "bridge/Unitas.PlayerHost.Tests/bin/Release/net8.0/Unitas.PlayerHost.Tests",
+        "$(EDITOR_TEST_BINARY)",
+    )
+    for target in ("dotnet-test-run", "bridge-test-shards", "editor-test-shards"):
+        recipe = makefile_target_recipe(makefile, target)
+        assert recipe, f"the Makefile has no {target} recipe"
+        for line in recipe:
+            if not any(suite in line for suite in suites):
+                continue
+            assert "verify.py timed " in line or "verify.py run-once " in line, (
+                f"the .NET suite in {target} runs without a runner-level timeout: {line}"
+            )
+
+
+def makefile_target_recipe(makefile: str, target: str) -> list[str]:
+    lines = makefile.splitlines()
+    start = lines.index(f"{target}:")
+    recipe: list[str] = []
+    for line in lines[start + 1 :]:
+        if line and not line[0].isspace():
+            break
+        recipe.append(line)
+    return recipe
+
+
 def test_hung_rust_test_binary_is_killed_when_the_suite_budget_is_spent(
     tmp_path: Path,
 ) -> None:

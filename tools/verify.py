@@ -489,6 +489,7 @@ LANE_LIMIT_FACTS = (
 PYTEST_WORKERS = 4
 SECRET_SCAN_EXCLUDES = (
     r"^\.agent/",
+    r"^\.cache/",
     r"^\.venv/",
     r"(^|/)venv/",
     r"^\.omo/",

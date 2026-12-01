@@ -745,6 +745,7 @@ namespace Unitas.Bridge.Scripting
             UnitySynchronizationContext.Reset();
             UnityEngine.InputSystem.InputSystem.Reset();
             Application.ClearEvents();
+            UnityEngine.SceneManagement.SceneManager.ClearEvents();
             UnityEngine.SceneManagement.SceneManager.ClearBuildScenes();
             Resources.Clear();
             LogRecorder.Clear();

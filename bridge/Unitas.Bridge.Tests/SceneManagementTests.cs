@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Unitas.Bridge;
+using Unitas.Bridge.Scripting;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -134,6 +135,7 @@ namespace Unitas.Bridge.Tests
             FailedLoadSurfacesSceneManagementException();
             NewObjectsTakeTheActiveScene();
             LoadSceneParametersDriveTheLoad();
+            ClearSessionDropsSceneEventSubscribers();
         }
 
         private static void LoadSceneModeCodesMatchTheNativeAbi()
@@ -354,6 +356,38 @@ namespace Unitas.Bridge.Tests
                 Check.That(
                     "the parameters load with their own mode",
                     backend.Calls.Contains("load:assets/Level1.unity:Single"));
+            }
+        }
+
+        private static void ClearSessionDropsSceneEventSubscribers()
+        {
+            FakeSceneProvider provider = new FakeSceneProvider("assets/Level1.unity", "assets/Level2.unity");
+            FakeSceneBackend backend = new FakeSceneBackend();
+            int loadedCount = 0;
+            Action<Scene, LoadSceneMode> onLoaded = (scene, mode) => loadedCount++;
+            SceneManager.sceneLoaded += onLoaded;
+            try
+            {
+                using (BridgeHost host = new BridgeHost())
+                {
+                    host.Provider = provider;
+                    host.Backend = backend;
+
+                    SceneManager.LoadScene("Level1", LoadSceneMode.Additive);
+                    Check.Equal("the sceneLoaded subscriber fires before the session reset", 1, loadedCount);
+
+                    ScriptGlueRegistry.ClearSession();
+
+                    SceneManager.LoadScene("Level2", LoadSceneMode.Additive);
+                    Check.Equal(
+                        "the sceneLoaded subscriber no longer fires once the session reset drops the static scene events",
+                        1,
+                        loadedCount);
+                }
+            }
+            finally
+            {
+                SceneManager.sceneLoaded -= onLoaded;
             }
         }
     }
