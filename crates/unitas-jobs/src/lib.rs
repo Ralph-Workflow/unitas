@@ -214,6 +214,9 @@ impl JobSystem {
             let shared = Arc::clone(&inner);
             handles.push(thread::spawn(move || worker_main(shared, local, index)));
         }
+        // The pool owns `count` worker threads the moment it is built; counting them here keeps
+        // `active_workers` free of the thread-startup race that made parallel slices look serial.
+        inner.active.store(count, Ordering::Release);
         Self {
             inner,
             workers: Mutex::new(handles),
@@ -480,7 +483,6 @@ fn wait_for_work(inner: &Inner) {
 }
 
 fn worker_main(inner: Arc<Inner>, local: Worker<u64>, index: usize) {
-    inner.active.fetch_add(1, Ordering::AcqRel);
     loop {
         if let Some(id) = take_next(&inner, &local, index) {
             run_job(&inner, id);

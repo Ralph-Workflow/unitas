@@ -2,6 +2,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use unitas_asset::project::{MigrationStatus, Project};
+use unitas_asset::trust::{TrustOrigin, TrustStore};
 use unitas_build::bundle::{
     build_addressables_content_for_host, build_addressables_content_update_for_host,
     build_content_catalog_for_host, build_content_update_for_host, validate_content_bundle,
@@ -574,16 +576,12 @@ fn collect_relative_files(
 #[test]
 fn ser005_outcome17_project_open_and_build_to_named_output_folder_writes_only_sln_csproj_and_named_build_output(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use unitas_asset::project::{MigrationStatus, Project};
-    use unitas_asset::trust::{TrustOrigin, TrustStore};
-
     if in_default_gate() {
         eprintln!(
             "skipping: stage/cook proof under the default gate; run standalone for the full proof"
         );
         return Ok(());
     }
-
     let workspace = temp_dir("ser005_outcome17_build_footprint")?;
     let project_root = workspace.join("project_2022");
     let per_user_dir = workspace.join("unitas_user_state");

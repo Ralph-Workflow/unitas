@@ -183,7 +183,7 @@ def record_in_flight_spans(
     spans: list[tuple[float, float]] = []
 
     def recording(
-        item: tuple[str, str, str, threading.Semaphore, threading.Semaphore | None],
+        item: verify.RustTestTask,
         window: verify.ContentionWindow | None = verify.NO_LIVE_WINDOW,
     ) -> tuple[str, int, float, str]:
         started = time.monotonic()
@@ -232,10 +232,13 @@ def test_rust_test_binaries_of_one_package_fail_when_the_harness_serializes(
     script = tmp_path / "fake_test.py"
     write_holding_fake(script, order, HOLD_SECONDS)
     slot = threading.Semaphore(1)
+    global_slot = threading.Semaphore(verify.RUST_TEST_GLOBAL_CONCURRENCY)
     with mock.patch.object(verify, "RUST_TEST_BINARY_TIMEOUT_SECONDS", 600):
         results, spans = record_in_flight_spans(
             lambda: [
-                verify.run_one_test_binary((f"fake{index}", str(script), str(package), slot, None))
+                verify.run_one_test_binary(
+                    (f"fake{index}", str(script), str(package), slot, None, global_slot)
+                )
                 for index in range(count)
             ]
         )
@@ -341,11 +344,11 @@ def test_rust_test_gate_streams_each_binary_result(tmp_path: Path) -> None:
     package.mkdir()
 
     def fake_run(
-        item: tuple[str, str, str, threading.Semaphore, threading.Semaphore | None],
+        item: verify.RustTestTask,
         window: verify.ContentionWindow | None = verify.NO_LIVE_WINDOW,
     ) -> tuple[str, int, float, str]:
         del window
-        name, _executable, _package_dir, package_slot, _heavy_slot = item
+        name, _executable, _package_dir, package_slot, _heavy_slot, _global_slot = item
         with package_slot:
             return name, 0, 0.01, ""
 
@@ -377,16 +380,19 @@ def test_rust_test_suite_deadline_extends_with_the_host_contention() -> None:
 
 
 def test_rust_test_binary_timeout_scales_with_host_contention() -> None:
-    verify.rust_test_timeout_scale.cache_clear()
+    verify.reset_rust_test_timeout_scale()
     with mock.patch.object(verify, "host_contention_share", return_value=0.0):
+        verify.sample_rust_test_timeout_scale()
         assert verify.rust_test_binary_timeout() == verify.RUST_TEST_BINARY_TIMEOUT_SECONDS
-    verify.rust_test_timeout_scale.cache_clear()
+    verify.reset_rust_test_timeout_scale()
     with mock.patch.object(verify, "host_contention_share", return_value=0.5):
+        verify.sample_rust_test_timeout_scale()
         assert verify.rust_test_binary_timeout() == verify.RUST_TEST_BINARY_TIMEOUT_SECONDS * 2.0
-    verify.rust_test_timeout_scale.cache_clear()
+    verify.reset_rust_test_timeout_scale()
     with mock.patch.object(verify, "host_contention_share", return_value=0.9):
+        verify.sample_rust_test_timeout_scale()
         assert verify.rust_test_binary_timeout() == verify.RUST_TEST_BINARY_TIMEOUT_SECONDS * 3.0
-    verify.rust_test_timeout_scale.cache_clear()
+    verify.reset_rust_test_timeout_scale()
 
 
 def test_placeholder_tokens_are_detected() -> None:

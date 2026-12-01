@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import ast
 import contextlib
-import functools
 import hashlib
 import importlib.util
 import json
@@ -443,6 +442,11 @@ MONOLITHIC_RUST_TEST_PATTERN = re.compile(r"cargo test --workspace")
 CARGO_TEST_TARGETS = ("--workspace", "--lib", "--tests", "--bins")
 RUST_TEST_CONCURRENCY = max(8, (os.cpu_count() or 4) // 2)
 RUST_TEST_PACKAGE_CONCURRENCY = 8
+RUST_TEST_GLOBAL_CONCURRENCY = 32
+RUST_TEST_STRIP_FLAGS = "-C strip=debuginfo"
+RustTestTask = tuple[
+    str, str, str, threading.Semaphore, threading.Semaphore | None, threading.Semaphore
+]
 RUST_TEST_BINARY_TIMEOUT_SECONDS = 60
 RUST_TEST_SUITE_TIMEOUT_SECONDS = 61
 RUST_TEST_BINARY_TIMEOUT_EXIT_CODE = 124
@@ -451,7 +455,7 @@ RUST_TEST_TARGET_DIR = REPO_ROOT / "target" / "test-rs"
 CARGO_TEST_TARGET_DIR = RUST_TEST_TARGET_DIR
 RUST_TEST_BINARIES_MANIFEST_NAME = "unitas-rust-test-binaries.json"
 RUST_TEST_HEAVY_PACKAGE_CONCURRENCY = 4
-RUST_TEST_HEAVY_GLOBAL_CONCURRENCY = 4
+RUST_TEST_HEAVY_GLOBAL_CONCURRENCY = 8
 RUST_TEST_HEAVIEST_PACKAGE_BINARIES = 5
 RUST_TEST_HEAVY_PACKAGES = ("unitas-build", "unitas-editor-abi", "unitas-runtime", "unitas-render")
 NO_LIVE_WINDOW: ContentionWindow | None = None
@@ -2534,7 +2538,7 @@ def cargo_test_binaries() -> tuple[int, list[tuple[str, str, str]]]:
         check=False,
         stdout=subprocess.PIPE,
         text=True,
-        env=rust_test_child_env(),
+        env=rust_test_compile_env(),
     )
     if completed.returncode != 0:
         return completed.returncode, []
@@ -2558,11 +2562,26 @@ def cargo_test_binaries() -> tuple[int, list[tuple[str, str, str]]]:
     )
 
 
-@functools.lru_cache(maxsize=1)
+RUST_TEST_TIMEOUT_SCALE = [1.0]
+RUST_TEST_TIMEOUT_SHARE = [0.0]
+
+
 def rust_test_timeout_scale() -> tuple[float, float]:
+    return RUST_TEST_TIMEOUT_SCALE[0], RUST_TEST_TIMEOUT_SHARE[0]
+
+
+def sample_rust_test_timeout_scale() -> tuple[float, float]:
     share = host_contention_share()
     scale = min(CONTENTION_MAX_EXTENSION_FACTOR, 1.0 / max(1e-6, 1.0 - share))
-    return scale, share
+    if scale > RUST_TEST_TIMEOUT_SCALE[0]:
+        RUST_TEST_TIMEOUT_SCALE[0] = scale
+        RUST_TEST_TIMEOUT_SHARE[0] = share
+    return RUST_TEST_TIMEOUT_SCALE[0], RUST_TEST_TIMEOUT_SHARE[0]
+
+
+def reset_rust_test_timeout_scale() -> None:
+    RUST_TEST_TIMEOUT_SCALE[0] = 1.0
+    RUST_TEST_TIMEOUT_SHARE[0] = 0.0
 
 
 def rust_test_window_scale(window: ContentionWindow | None) -> tuple[float, float]:
@@ -2578,6 +2597,15 @@ def rust_test_binary_timeout(window: ContentionWindow | None = NO_LIVE_WINDOW) -
     return RUST_TEST_BINARY_TIMEOUT_SECONDS * scale
 
 
+def rust_test_compile_env(
+    source: dict[str, str] | None = None,
+) -> dict[str, str]:
+    env = rust_test_child_env(source)
+    flags = env.get("RUSTFLAGS", "")
+    env["RUSTFLAGS"] = f"{flags} {RUST_TEST_STRIP_FLAGS}".strip()
+    return env
+
+
 def rust_test_child_env(
     source: dict[str, str] | None = None,
 ) -> dict[str, str]:
@@ -2588,10 +2616,10 @@ def rust_test_child_env(
 
 
 def run_one_test_binary(
-    item: tuple[str, str, str, threading.Semaphore, threading.Semaphore | None],
+    item: RustTestTask,
     window: ContentionWindow | None = NO_LIVE_WINDOW,
 ) -> tuple[str, int, float, str]:
-    name, executable, package_dir, package_slot, heavy_slot = item
+    name, executable, package_dir, package_slot, heavy_slot, global_slot = item
 
     def execute() -> tuple[str, int, float, str]:
         started = time.monotonic()
@@ -2632,7 +2660,7 @@ def run_one_test_binary(
         elapsed = time.monotonic() - started
         return name, code, elapsed, output
 
-    with package_slot:
+    with global_slot, package_slot:
         if heavy_slot is None:
             return execute()
         with heavy_slot:
@@ -2662,6 +2690,7 @@ def run_test_binaries(
     ordered = order_test_binaries(binaries)
     package_slots: dict[str, threading.Semaphore] = {}
     heavy_slot = threading.Semaphore(RUST_TEST_HEAVY_GLOBAL_CONCURRENCY)
+    global_slot = threading.Semaphore(RUST_TEST_GLOBAL_CONCURRENCY)
     for _name, _executable, package_dir in ordered:
         if package_dir not in package_slots:
             package_name = Path(package_dir).name
@@ -2678,6 +2707,7 @@ def run_test_binaries(
             package_dir,
             package_slots[package_dir],
             heavy_slot if Path(package_dir).name in RUST_TEST_HEAVY_PACKAGES else None,
+            global_slot,
         )
         for name, executable, package_dir in ordered
     ]
@@ -2794,6 +2824,8 @@ def run_cargo_test() -> int:
         )
         return 1
     write_rust_test_binaries_manifest(binaries)
+    reset_rust_test_timeout_scale()
+    sample_rust_test_timeout_scale()
     window = ContentionWindow(RUST_TEST_SUITE_TIMEOUT_SECONDS, time.monotonic)
     results = run_test_binaries(binaries, window)
     executed = time.monotonic() - started - compiled

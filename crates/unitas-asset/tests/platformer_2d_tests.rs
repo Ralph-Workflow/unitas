@@ -17,7 +17,7 @@ use unitas_asset::trust::TrustStore;
 use unitas_asset::unity_yaml;
 
 const ALLOWED_COMPATIBILITY_STATES: [&str; 2] = ["Supported", "Partially_Supported"];
-const EXPECTED_PARTIALLY_SUPPORTED: [&str; 1] = ["com.unity.textmeshpro"];
+const TEXTMESHPRO_PACKAGE_ID: &str = "com.unity.textmeshpro";
 
 fn platformer_2d_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples/2d-platformer")
@@ -131,21 +131,45 @@ fn platformer_2d_project_opens_current_with_supported_compatibility_and_2d_setti
         compatibility.accounts_for_all(&report),
         "compatibility report must account for every asset, package, and setting"
     );
-    let findings: Vec<_> = compatibility
+    let unsupported_assets_and_settings: Vec<String> = compatibility
         .asset_findings
         .iter()
-        .chain(compatibility.package_findings.iter())
         .chain(compatibility.setting_findings.iter())
+        .filter(|finding| finding.state != "Supported")
+        .map(|finding| format!("{}: {}", finding.identity, finding.state))
         .collect();
-    let gaps = compatibility_gaps(&findings);
     assert!(
-        gaps.is_empty(),
-        "every feature the 2d-platformer sample uses must be Supported or Partially_Supported: {gaps:?}"
+        unsupported_assets_and_settings.is_empty(),
+        "every asset and setting the 2d-platformer sample uses must be Supported: \
+         {unsupported_assets_and_settings:?}"
     );
+    let non_supported_packages: Vec<String> = compatibility
+        .package_findings
+        .iter()
+        .filter(|finding| finding.state != "Supported")
+        .map(|finding| format!("{}: {}", finding.identity, finding.state))
+        .collect();
     assert_eq!(
-        partially_supported_identities(&findings),
-        BTreeSet::from(EXPECTED_PARTIALLY_SUPPORTED),
-        "TextMeshPro is the only feature the 2d-platformer sample carries as Partially_Supported"
+        non_supported_packages,
+        vec![format!("{TEXTMESHPRO_PACKAGE_ID}: Partially_Supported")],
+        "the only package the 2d-platformer sample declares that is not fully Supported is \
+         {TEXTMESHPRO_PACKAGE_ID}: the sample declares the TextMeshPro package for its \
+         not-yet-implemented TXT-001 scenarios (S2, S9), the engine implements the first \
+         TextMeshPro text slice (text content, font size, color, alignment, font family, and the \
+         rich-text flag), and the remaining TXT-001 parts (TMP_FontAsset, SDF shaders, TMP \
+         rich-text tag parsing, textInfo, sprite assets, ellipsis overflow, complex-script and \
+         bidirectional layout mode selection, and IME) stay honestly missing; every other \
+         package the sample declares must be Supported"
+    );
+    let ugui_state = compatibility
+        .package_findings
+        .iter()
+        .find(|finding| finding.identity == "com.unity.ugui")
+        .map(|finding| finding.state.as_str())
+        .ok_or("the 2d-platformer sample declares com.unity.ugui")?;
+    assert_eq!(
+        ugui_state, "Supported",
+        "com.unity.ugui must stay fully Supported for the 2d-platformer sample"
     );
 
     let settings = load_project_settings(&root)?;
