@@ -13,6 +13,7 @@ device = ["dep:cpal"]
 
 [dependencies]
 cpal = { version = "0.18.2", optional = true }
+rustfft = "6.4"
 unitas-asset = { path = "../unitas-asset" }
 unitas-core = { path = "../unitas-core" }
 

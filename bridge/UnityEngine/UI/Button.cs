@@ -1,11 +1,12 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine.Events;
+using UnityEngine.EventSystems;
 
 namespace UnityEngine.UI
 {
     /// <summary>Managed uGUI button: a thin wrapper over the native UI object.</summary>
-    public class Button : MonoBehaviour, IUnitasMessageHandler
+    public class Button : MonoBehaviour, IUnitasMessageHandler, IPointerEnterHandler, IPointerExitHandler, IPointerDownHandler, IPointerUpHandler, IPointerClickHandler
     {
         private UnityEvent? _onClick;
         private bool _interactable = true;
@@ -40,6 +41,24 @@ namespace UnityEngine.UI
             string.Equals(message, "OnClick", StringComparison.Ordinal) ? InvokeOnClick() : false;
 
         public bool Dispatch<T>(string message, T argument) => Dispatch(message);
+
+        public void OnPointerEnter(PointerEventData eventData)
+        {
+        }
+
+        public void OnPointerExit(PointerEventData eventData)
+        {
+        }
+
+        public void OnPointerDown(PointerEventData eventData)
+        {
+        }
+
+        public void OnPointerUp(PointerEventData eventData)
+        {
+        }
+
+        public void OnPointerClick(PointerEventData eventData) => InvokeOnClick();
 
         private bool InvokeOnClick()
         {

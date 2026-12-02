@@ -1,0 +1,78 @@
+{
+  "name": "presentation-probe-localization",
+  "steps": [
+    {
+      "load_scene": {
+        "path": "Assets/Scenes/Loc.unity"
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "load_scene": {
+        "path": "Assets/Scenes/Loc.unity"
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "localization_positional_argument",
+      "after_step": 1,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] positional Hello Probe"
+    },
+    {
+      "id": "localization_named_argument",
+      "after_step": 1,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] named Hello Probe"
+    },
+    {
+      "id": "localization_plural_argument",
+      "after_step": 1,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] plural 2 probes"
+    },
+    {
+      "id": "localization_fallback_locale",
+      "after_step": 1,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] fallback Fallback Greeting"
+    },
+    {
+      "id": "localization_locale_switched",
+      "after_step": 1,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] switched fr"
+    },
+    {
+      "id": "localization_switched_string",
+      "after_step": 1,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] localized Bonjour Probe"
+    },
+    {
+      "id": "localization_locale_persisted",
+      "after_step": 3,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] locale fr"
+    }
+  ]
+}

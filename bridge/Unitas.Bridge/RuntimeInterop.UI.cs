@@ -47,9 +47,6 @@ namespace Unitas.Bridge
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_element_enabled_set")]
         public static extern int unitas_runtime_ui_element_enabled_set(ulong runtime, ulong objectId, uint enabled);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_poll_clicks")]
-        public static extern int unitas_runtime_ui_poll_clicks(ulong runtime, ulong clicksPointer, ulong capacity);
-
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_layout_group_set")]
         public static extern int unitas_runtime_ui_layout_group_set(
             ulong runtime,
@@ -683,36 +680,36 @@ namespace Unitas.Bridge
             return RuntimeInterop.unitas_runtime_ui_pointer_over(_runtimeHandle) != 0;
         }
 
-        public int PollClicks(ulong[] clicks)
+        public int PollPointerEvents(ulong[] events)
         {
-            if (clicks == null || clicks.Length == 0)
+            if (events == null || events.Length == 0)
             {
                 return 0;
             }
 
-            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, (ulong)(clicks.Length * sizeof(ulong)));
+            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, (ulong)(events.Length * sizeof(ulong)));
             if (buffer == IntPtr.Zero)
             {
                 return 0;
             }
 
-            int count = RuntimeInterop.unitas_runtime_ui_poll_clicks(
+            int count = RuntimeInterop.unitas_runtime_ui_events_poll(
                 _runtimeHandle,
                 (ulong)buffer.ToInt64(),
-                (ulong)clicks.Length);
+                (ulong)(events.Length / 3));
             if (count <= 0)
             {
                 return 0;
             }
 
-            if (count > clicks.Length)
+            if (count > events.Length / 3)
             {
-                count = clicks.Length;
+                count = events.Length / 3;
             }
 
-            for (int index = 0; index < count; index++)
+            for (int index = 0; index < count * 3; index++)
             {
-                clicks[index] = (ulong)Marshal.ReadInt64(buffer, index * sizeof(ulong));
+                events[index] = (ulong)Marshal.ReadInt64(buffer, index * sizeof(ulong));
             }
 
             return count;

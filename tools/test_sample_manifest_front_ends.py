@@ -215,7 +215,12 @@ def test_each_manifest_project_resolves_its_own_project_directory() -> None:
         assert project_dir.name == manifest.project
         assert project_dir not in directories.values()
         directories[manifest.project] = project_dir
-    assert set(directories) == {"marble-rush", "2d-platformer", "roll-a-ball-urp"}
+    assert set(directories) == {
+        "marble-rush",
+        "2d-platformer",
+        "presentation-probe",
+        "roll-a-ball-urp",
+    }
 
 
 def test_roll_a_ball_husk_is_absent_from_the_samples_directory() -> None:
@@ -223,6 +228,7 @@ def test_roll_a_ball_husk_is_absent_from_the_samples_directory() -> None:
     assert {path.name for path in samples_dir.iterdir() if path.is_dir()} == {
         "marble-rush",
         "2d-platformer",
+        "presentation-probe",
         "roll-a-ball-urp",
     }
 
@@ -251,6 +257,7 @@ def test_native_launch_plan_resolves_a_distinct_bundle_per_project() -> None:
     assert [project for project, _ in projects] == [
         "2d-platformer",
         "marble-rush",
+        "presentation-probe",
         "roll-a-ball-urp",
     ]
     stage_dirs = [verify_samples.native_stage_dir(project) for project, _ in projects]
@@ -292,8 +299,17 @@ def test_packaged_replay_runs_the_packaged_artifact_bundle(tmp_path: Path) -> No
 def test_checked_in_manifests_split_scripted_and_headless_editor_proof() -> None:
     manifests = sample_manifest.load_manifests(REPO_ROOT)
     by_project = {manifest.project: manifest for manifest in manifests}
-    assert set(by_project) == {"marble-rush", "2d-platformer", "roll-a-ball-urp"}
+    assert set(by_project) == {
+        "marble-rush",
+        "2d-platformer",
+        "presentation-probe",
+        "roll-a-ball-urp",
+    }
     for manifest in manifests:
+        for front_end in manifest.front_ends:
+            assert sample_manifest.entries_for_front_end(manifest, front_end), (
+                f"{manifest.project} declares no {front_end} proof"
+            )
         scripted = {
             entry.id for entry in sample_manifest.entries_for_front_end(manifest, "scripted")
         }
@@ -301,7 +317,6 @@ def test_checked_in_manifests_split_scripted_and_headless_editor_proof() -> None
             entry.id for entry in sample_manifest.entries_for_front_end(manifest, "headless_editor")
         }
         assert scripted, f"{manifest.project} declares no scripted proof"
-        assert editor, f"{manifest.project} declares no headless editor proof"
         assert scripted.isdisjoint(editor)
         for entry_id in scripted | editor:
             entry = next(entry for entry in manifest.entries if entry.id == entry_id)

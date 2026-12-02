@@ -1,0 +1,59 @@
+{
+  "project": "presentation-probe",
+  "front_ends": [
+    "scripted",
+    "headless_editor"
+  ],
+  "entries": [
+    {
+      "id": "probe_localization",
+      "scenario": "Scenarios/localization.json",
+      "arguments": [],
+      "persistence": "shared",
+      "references": [
+        "References/README.md"
+      ],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
+      "id": "probe_audio_spectrum",
+      "scenario": "Scenarios/audio_spectrum.json",
+      "arguments": [],
+      "persistence": "shared",
+      "references": [
+        "References/README.md"
+      ],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
+      "id": "probe_ui_pointer_events",
+      "scenario": "Scenarios/ui_pointer_events.json",
+      "arguments": [],
+      "persistence": "shared",
+      "references": [
+        "References/README.md"
+      ],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
+      "id": "probe_localization_editor",
+      "scenario": "Scenarios/localization.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
+    }
+  ]
+}

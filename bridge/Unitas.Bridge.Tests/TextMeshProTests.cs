@@ -459,7 +459,7 @@ Transform:
                 return false;
             }
 
-            public int PollClicks(ulong[] clicks)
+            public int PollPointerEvents(ulong[] events)
             {
                 return 0;
             }

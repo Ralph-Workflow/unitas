@@ -13,6 +13,7 @@ pub mod mixer;
 pub mod output;
 pub mod producer;
 pub mod ring;
+pub mod tap;
 #[cfg(target_arch = "wasm32")]
 pub mod web_output;
 
@@ -34,6 +35,10 @@ pub mod stream;
 pub use mixer::AudioMixerGroup;
 pub use producer::{device_producer_frames, start_buffer_frames, DEFAULT_CAPACITY_FRAMES};
 pub use stream::{MusicStream, ReadSeek};
+pub use tap::{
+    device_config_version, output_tap, spectrum_magnitudes, OutputTap, SPECTRUM_BINS,
+    SPECTRUM_SAMPLES, TAP_CAPACITY_FRAMES, TAP_CHANNELS,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AudioError {

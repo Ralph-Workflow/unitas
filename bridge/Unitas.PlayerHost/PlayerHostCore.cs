@@ -186,7 +186,7 @@ namespace Unitas.PlayerHost
                     }
 
                     host.Tick(deltaSeconds);
-                    UnityEngine.UI.Ui.PumpClicks();
+                    UnityEngine.UI.Ui.PumpPointerEvents();
                     return (int)PlayerHostStage.Ok;
                 }
                 catch (Exception)

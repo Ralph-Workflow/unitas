@@ -451,9 +451,10 @@ namespace Unitas.Bridge
                 UnitySynchronizationContext.PumpFrame();
             }
 
-            // The clicks the runtime queued this frame reach the managed buttons
-            // here, the point the packaged player pumps them at.
-            UnityEngine.UI.Ui.PumpClicks();
+            // The pointer events the runtime queued this frame reach the
+            // managed components here, the point the packaged player pumps
+            // them at.
+            UnityEngine.UI.Ui.PumpPointerEvents();
         }
 
         private void PumpFiredAnimationEvents()

@@ -4,6 +4,7 @@
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
+use unitas_runtime::abi_ui_events::unitas_runtime_ui_events_poll;
 use unitas_runtime::input::{KEY_RETURN, KEY_TAB};
 use unitas_runtime::{
     PRIMARY_MOUSE_BUTTON, Runtime, test_read_path_buffer, test_read_render_buffer,
@@ -12,13 +13,34 @@ use unitas_runtime::{
     unitas_runtime_path_buffer, unitas_runtime_render_buffer, unitas_runtime_render_camera_create,
     unitas_runtime_render_frame, unitas_runtime_tick, unitas_runtime_ui_canvas_group_set,
     unitas_runtime_ui_canvas_scaler_set, unitas_runtime_ui_element_enabled_set,
-    unitas_runtime_ui_pointer_over, unitas_runtime_ui_poll_clicks, unitas_runtime_ui_rect_mask_set,
+    unitas_runtime_ui_pointer_over, unitas_runtime_ui_rect_mask_set,
     unitas_runtime_ui_screen_dpi_set, unitas_runtime_ui_slider_create,
     unitas_runtime_ui_slider_get_value, unitas_runtime_ui_slider_set_value,
     unitas_runtime_ui_slider_take_value_changed, unitas_runtime_ui_text_set,
     unitas_runtime_ui_toggle_create, unitas_runtime_ui_toggle_get,
     unitas_runtime_ui_toggle_set_value, unitas_runtime_ui_toggle_take_value_changed,
 };
+
+/// The kind codes of the packed pointer event stream.
+const POINTER_EVENT_CLICK: u64 = 5;
+
+/// Reads the pointer events the runtime queued and returns the kind and the
+/// object id of each of them.
+fn poll_pointer_events(handle: u64) -> Result<Vec<(u64, u64)>, Box<dyn Error>> {
+    let count = unitas_runtime_ui_events_poll(handle, 0, 64);
+    if count <= 0 {
+        return Ok(Vec::new());
+    }
+    let mut words = vec![0u8; usize::try_from(count)? * 24];
+    test_read_path_buffer(handle, &mut words)?;
+    let mut events = Vec::new();
+    for chunk in words.chunks_exact(24) {
+        let kind = u64::from_le_bytes(chunk[0..8].try_into()?);
+        let object = u64::from_le_bytes(chunk[8..16].try_into()?);
+        events.push((kind, object));
+    }
+    Ok(events)
+}
 
 /// A scene with a canvas, a text element and a button. The canvas root is
 /// 800 by 600 reference pixels, the label sits in the top left corner and the
@@ -403,14 +425,19 @@ fn the_ui_abi_sets_the_text_and_reports_the_click() -> Result<(), Box<dyn Error>
     unitas_runtime_input_mouse_button_event(handle, PRIMARY_MOUSE_BUTTON, 0);
     assert_eq!(unitas_runtime_tick(handle, TICK_DELTA), 0);
 
-    assert_eq!(unitas_runtime_ui_poll_clicks(handle, 0, 16), 1);
-    let mut clicked = [0u8; 8];
-    test_read_path_buffer(handle, &mut clicked)?;
-    assert_eq!(u64::from_le_bytes(clicked), button);
+    // The click reaches the managed side through the pointer event stream:
+    // the click-only poll is gone.
+    let events = poll_pointer_events(handle)?;
+    assert!(
+        events
+            .iter()
+            .any(|(kind, object)| *kind == POINTER_EVENT_CLICK && *object == button),
+        "the pointer event stream carries the click for the button"
+    );
     assert_eq!(
-        unitas_runtime_ui_poll_clicks(handle, 0, 16),
+        poll_pointer_events(handle)?.len(),
         0,
-        "the clicks are consumed by the poll"
+        "the events are consumed by the poll"
     );
 
     let _ = std::fs::remove_dir_all(&temp_dir);
@@ -454,9 +481,9 @@ fn element_enabled_set_hides_and_restores_a_hit_tested_element() -> Result<(), B
     assert_eq!(unitas_runtime_tick(handle, TICK_DELTA), 0);
     unitas_runtime_input_mouse_button_event(handle, PRIMARY_MOUSE_BUTTON, 0);
     assert_eq!(unitas_runtime_tick(handle, TICK_DELTA), 0);
-    assert_eq!(
-        unitas_runtime_ui_poll_clicks(handle, 0, 16),
-        0,
+    let events = poll_pointer_events(handle)?;
+    assert!(
+        !events.iter().any(|(kind, _)| *kind == POINTER_EVENT_CLICK),
         "the disabled button dispatches no click"
     );
 
@@ -467,9 +494,9 @@ fn element_enabled_set_hides_and_restores_a_hit_tested_element() -> Result<(), B
     assert_eq!(unitas_runtime_tick(handle, TICK_DELTA), 0);
     unitas_runtime_input_mouse_button_event(handle, PRIMARY_MOUSE_BUTTON, 0);
     assert_eq!(unitas_runtime_tick(handle, TICK_DELTA), 0);
-    assert_eq!(
-        unitas_runtime_ui_poll_clicks(handle, 0, 16),
-        1,
+    let events = poll_pointer_events(handle)?;
+    assert!(
+        events.iter().any(|(kind, _)| *kind == POINTER_EVENT_CLICK),
         "the enabled-set push restores the click"
     );
     assert_eq!(

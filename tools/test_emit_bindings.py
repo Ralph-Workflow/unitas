@@ -30,6 +30,7 @@ from tools.emit_bindings import (
     render_import,
     render_pair_block,
     render_targets,
+    select_pairs,
     skip_inventory,
 )
 from tools.runtime_abi_widths import collect_mismatches, parse_csharp_sources, parse_rust_sources
@@ -51,9 +52,71 @@ DECLARED_RETURNS = {
     "unitas_runtime_jobs_is_complete": "byte",
 }
 
-CAPTURED_DECLARATIONS: dict[str, str] = json.loads(
-    (REPO_ROOT / "tools" / "emit_bindings_captured.json").read_text(encoding="utf-8")
-)
+CAPTURED_DECLARATIONS: dict[str, str] = {
+    **json.loads((REPO_ROOT / "tools" / "emit_bindings_captured.json").read_text(encoding="utf-8")),
+    "unitas_runtime_localization_load_bundle": (
+        "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+        "        public static extern int unitas_runtime_localization_load_bundle(\n"
+        "            ulong handle,\n"
+        "            ulong blobPtr,\n"
+        "            ulong blobLen);"
+    ),
+    "unitas_runtime_localization_set_locale": (
+        "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+        "        public static extern int unitas_runtime_localization_set_locale(\n"
+        "            ulong handle,\n"
+        "            ulong blobPtr,\n"
+        "            ulong blobLen);"
+    ),
+    "unitas_runtime_localization_get_locale": (
+        "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+        "        public static extern long unitas_runtime_localization_get_locale(ulong handle);"
+    ),
+    "unitas_runtime_localization_get_localized_string": (
+        "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+        "        public static extern long unitas_runtime_localization_get_localized_string(\n"
+        "            ulong handle,\n"
+        "            ulong blobPtr,\n"
+        "            ulong blobLen);"
+    ),
+    "unitas_runtime_localization_format_string": (
+        "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+        "        public static extern long unitas_runtime_localization_format_string(\n"
+        "            ulong handle,\n"
+        "            ulong blobPtr,\n"
+        "            ulong blobLen);"
+    ),
+    "unitas_runtime_audio_analysis_output": (
+        "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+        "        public static extern int unitas_runtime_audio_analysis_output(\n"
+        "            uint channel,\n"
+        "            ulong outSamples,\n"
+        "            uint count);"
+    ),
+    "unitas_runtime_audio_analysis_spectrum": (
+        "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+        "        public static extern int unitas_runtime_audio_analysis_spectrum(\n"
+        "            ulong samples,\n"
+        "            uint sampleCount,\n"
+        "            ulong outBins,\n"
+        "            uint binCount);"
+    ),
+    "unitas_runtime_audio_analysis_config_version": (
+        "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+        "        public static extern ulong unitas_runtime_audio_analysis_config_version();"
+    ),
+    "unitas_runtime_audio_analysis_spectrum_bins": (
+        "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+        "        public static extern uint unitas_runtime_audio_analysis_spectrum_bins();"
+    ),
+    "unitas_runtime_ui_events_poll": (
+        "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+        "        public static extern int unitas_runtime_ui_events_poll(\n"
+        "            ulong handle,\n"
+        "            ulong eventsPtr,\n"
+        "            ulong capacity);"
+    ),
+}
 
 NEW_WRAPPER = """        public static ulong unitas_runtime_new()
         {
@@ -302,13 +365,20 @@ def test_float_pointer_types_map_to_intptr() -> None:
     assert cs_type("*mut f32") == "IntPtr"
 
 
-def test_new_family_targets_ship_empty_generated_regions() -> None:
+def test_new_family_targets_ship_generated_regions() -> None:
     for pair in (LOCALIZATION_PAIR, AUDIO_ANALYSIS_PAIR, UI_EVENTS_PAIR):
         text = pair.target.read_text(encoding="utf-8")
-        assert "[DllImport(" not in text
         begin = text.index(BEGIN_MARKER)
         end = text.index(END_MARKER)
-        assert text[begin + len(BEGIN_MARKER) : end].strip() == ""
+        assert begin < end
+        assert check_target(pair) == 0
+
+
+def test_only_flag_selects_a_single_target_family() -> None:
+    selected = select_pairs("RuntimeInterop.Localization.cs")
+    assert [pair.target.name for pair in selected] == ["RuntimeInterop.Localization.cs"]
+    assert select_pairs("RuntimeInteropAbsent.cs") == ()
+    assert len(select_pairs(None)) == len(PAIRS)
 
 
 def test_second_pair_generates_only_its_own_rows(tmp_path: Path) -> None:

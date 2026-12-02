@@ -115,6 +115,8 @@ pub enum RecognizedAssetFamily {
     Tile,
     Tilemap,
     Grid,
+    Locale,
+    StringTable,
 }
 
 impl RecognizedAssetFamily {
@@ -158,6 +160,8 @@ impl RecognizedAssetFamily {
             RecognizedAssetFamily::Tile => "Tile",
             RecognizedAssetFamily::Tilemap => "Tilemap",
             RecognizedAssetFamily::Grid => "Grid",
+            RecognizedAssetFamily::Locale => "Locale",
+            RecognizedAssetFamily::StringTable => "StringTable",
         }
     }
 
@@ -201,6 +205,8 @@ impl RecognizedAssetFamily {
             RecognizedAssetFamily::Tile => "Tile",
             RecognizedAssetFamily::Tilemap => "Tilemap",
             RecognizedAssetFamily::Grid => "Grid",
+            RecognizedAssetFamily::Locale => "Locale",
+            RecognizedAssetFamily::StringTable => "StringTable",
         }
     }
 }
@@ -477,6 +483,22 @@ fn identify_yaml_document_family(
             RecognizedAssetFamily::Tile,
             tilemap_outcome(bytes, asset_label),
         )),
+        "Locale" => Some((
+            RecognizedAssetFamily::Locale,
+            localization_outcome(
+                bytes,
+                asset_label,
+                crate::localization::LocalizationAssetKind::Locale,
+            ),
+        )),
+        "StringTable" => Some((
+            RecognizedAssetFamily::StringTable,
+            localization_outcome(
+                bytes,
+                asset_label,
+                crate::localization::LocalizationAssetKind::StringTable,
+            ),
+        )),
         "MonoBehaviour" => identify_mono_behaviour_family(body, bytes, asset_label),
         _ => None,
     }
@@ -487,6 +509,15 @@ fn identify_mono_behaviour_family(
     bytes: &[u8],
     asset_label: &str,
 ) -> Option<(RecognizedAssetFamily, ImportOutcome)> {
+    if let Some(kind) = crate::localization::classify_body(body) {
+        let family = match kind {
+            crate::localization::LocalizationAssetKind::Locale => RecognizedAssetFamily::Locale,
+            crate::localization::LocalizationAssetKind::StringTable => {
+                RecognizedAssetFamily::StringTable
+            }
+        };
+        return Some((family, localization_outcome(bytes, asset_label, kind)));
+    }
     match self::tilemap::classify_body(body) {
         Some(TilemapKind::Tile | TilemapKind::RuleTile) => Some((
             RecognizedAssetFamily::Tile,
@@ -511,6 +542,46 @@ fn tilemap_outcome(bytes: &[u8], asset_label: &str) -> ImportOutcome {
     match self::tilemap::import_tilemap(bytes, asset_label) {
         Ok(imported) => self::tilemap::tilemap_import_outcome(asset_label, Ok(&imported)),
         Err(error) => self::tilemap::tilemap_import_outcome(asset_label, Err(&error)),
+    }
+}
+
+fn localization_outcome(
+    bytes: &[u8],
+    asset_label: &str,
+    kind: crate::localization::LocalizationAssetKind,
+) -> ImportOutcome {
+    match kind {
+        crate::localization::LocalizationAssetKind::Locale => {
+            match crate::localization::import_locale_asset(bytes, asset_label) {
+                Ok(_) => ImportOutcome::ready(),
+                Err(error) => ImportOutcome::failed(ImportDiagnostic::new(
+                    asset_label,
+                    error.to_string(),
+                    "the locale cannot be imported and its locale stays unavailable",
+                )),
+            }
+        }
+        crate::localization::LocalizationAssetKind::StringTable => {
+            match crate::localization::import_string_table_asset(bytes, asset_label) {
+                Ok(table) if table.diagnostics.is_empty() => ImportOutcome::ready(),
+                Ok(table) => {
+                    let diagnostic = table.diagnostics.first();
+                    ImportOutcome::limited(
+                        ImportDiagnostic::new(
+                            asset_label,
+                            diagnostic.map_or_else(String::new, |item| item.issue.clone()),
+                            diagnostic.map_or_else(String::new, |item| item.consequence.clone()),
+                        )
+                        .partially_usable(),
+                    )
+                }
+                Err(error) => ImportOutcome::failed(ImportDiagnostic::new(
+                    asset_label,
+                    error.to_string(),
+                    "the string table cannot be imported and its entries stay untranslated",
+                )),
+            }
+        }
     }
 }
 

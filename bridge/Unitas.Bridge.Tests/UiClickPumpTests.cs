@@ -7,9 +7,9 @@ using UnityEngine.UI;
 namespace Unitas.Bridge.Tests
 {
     /// <summary>
-    /// The bridge host pumps the native click queue once per frame, so the
-    /// managed uGUI button of a clicked scene object receives the click the
-    /// native side dispatched for it.
+    /// The bridge host pumps the native pointer event stream once per frame,
+    /// so the managed uGUI button of a pressed scene object receives the
+    /// click the native side derived from the press and the release.
     /// </summary>
     public static class UiClickPumpTests
     {
@@ -38,6 +38,7 @@ namespace Unitas.Bridge.Tests
                 ScriptGlueRegistry.Clear();
                 ClickReachesTheManagedButton(scenePath);
                 BuiltInUiComponentsBindToTheScene(builtInScenePath);
+                TheClickOnlySurfaceIsGone();
             }
             finally
             {
@@ -59,24 +60,43 @@ namespace Unitas.Bridge.Tests
                 Check.That("The scene button object exists once the scene loads", owner != null);
                 Button? button = owner != null ? owner.GetComponent<Button>() : null;
                 Check.That("The scene button object carries a managed uGUI button", button != null);
-                if (button == null)
+                if (owner == null || button == null)
                 {
                     return;
                 }
 
                 Check.That("The managed uGUI button is bound to the native scene object", button.NativeObjectId != 0UL);
                 button.onClick.AddListener(() => clicks++);
-
+                UiPointerEventsTests.PointerEventProbe probe = owner.AddComponent<UiPointerEventsTests.PointerEventProbe>();
                 host.InjectPointerPosition(ButtonCenterX, ButtonCenterY);
                 host.Tick(FrameSeconds);
+                Check.Equal("The pointer enter reaches the managed handler", 1, probe.Enters);
                 host.InjectMouseButton(0, true);
                 host.Tick(FrameSeconds);
+                Check.Equal("The pointer press reaches the managed handler", 1, probe.Downs);
                 host.InjectMouseButton(0, false);
                 Check.Equal("The click waits for the frame that pumps it", 0, clicks);
 
                 host.Tick(FrameSeconds);
+                Check.Equal("The pointer release reaches the managed handler", 1, probe.Ups);
+                Check.Equal("The derived click reaches the managed handler", 1, probe.Clicks);
                 Check.Equal("The pumped click reaches the managed onClick handler", 1, clicks);
             }
+        }
+
+        // The click-only surface is gone: the provider polls the pointer
+        // event stream and the native export of the click queue is no more.
+        private static void TheClickOnlySurfaceIsGone()
+        {
+            Check.That(
+                "The provider polls pointer events instead of clicks",
+                typeof(IUiProvider).GetMethod("PollPointerEvents") != null);
+            Check.That(
+                "The click-only provider method is gone",
+                typeof(IUiProvider).GetMethod("PollClicks") == null);
+            Check.That(
+                "The click-only native export is gone",
+                typeof(RuntimeInterop).GetField("unitas_runtime_ui_poll_clicks") == null);
         }
 
         // A scene that states its interface with the built-in uGUI components:

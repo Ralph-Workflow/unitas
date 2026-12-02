@@ -197,7 +197,7 @@ namespace Unitas.Bridge.Tests
                     provider.TryGetSliderValue(slider.NativeObjectId, out float nativeValue));
                 Check.Equal("Native slider value matches managed 0.25", 0.25f, nativeValue);
 
-                Ui.PumpClicks();
+                Ui.PumpPointerEvents();
                 heard = float.NaN;
                 heardCount = 0;
 
@@ -213,7 +213,7 @@ namespace Unitas.Bridge.Tests
                     "Notified native slider update does not fire onValueChanged before pump",
                     0,
                     heardCount);
-                Ui.PumpClicks();
+                Ui.PumpPointerEvents();
 
                 Check.Equal("Native-originated slider change pumps onValueChanged", 1, heardCount);
                 Check.Equal("Pumped slider onValueChanged carries 0.75", 0.75f, heard);
@@ -269,7 +269,7 @@ namespace Unitas.Bridge.Tests
                     0,
                     heardCount);
 
-                Ui.PumpClicks();
+                Ui.PumpPointerEvents();
                 Check.Equal(
                     "Silent native slider update still does not fire onValueChanged after pump",
                     0,
@@ -329,7 +329,7 @@ namespace Unitas.Bridge.Tests
                     provider.TryGetToggleIsOn(toggle.NativeObjectId, out bool nativeIsOn));
                 Check.That("Native toggle value matches managed true", nativeIsOn);
 
-                Ui.PumpClicks();
+                Ui.PumpPointerEvents();
                 heard = true;
                 heardCount = 0;
 
@@ -344,7 +344,7 @@ namespace Unitas.Bridge.Tests
                     "Notified native toggle update does not fire onValueChanged before pump",
                     0,
                     heardCount);
-                Ui.PumpClicks();
+                Ui.PumpPointerEvents();
 
                 Check.Equal("Native-originated toggle change pumps onValueChanged", 1, heardCount);
                 Check.That("Pumped toggle onValueChanged carries false", !heard);
@@ -397,7 +397,7 @@ namespace Unitas.Bridge.Tests
                     0,
                     heardCount);
 
-                Ui.PumpClicks();
+                Ui.PumpPointerEvents();
                 Check.Equal(
                     "Silent native toggle update still does not fire onValueChanged after pump",
                     0,
@@ -466,7 +466,7 @@ namespace Unitas.Bridge.Tests
                     "Native SetScrollRectNormalizedPosition returns success",
                     0,
                     provider.SetScrollRectNormalizedPosition(scroll.NativeObjectId, 0.15f, 0.85f));
-                Ui.PumpClicks();
+                Ui.PumpPointerEvents();
                 Check.Equal(
                     "ScrollRect pull sync pumps onValueChanged for native position drift",
                     1,
@@ -534,7 +534,7 @@ namespace Unitas.Bridge.Tests
                     0,
                     heardCount);
 
-                Ui.PumpClicks();
+                Ui.PumpPointerEvents();
                 Check.Equal(
                     "Silent native scroll update already mirrored by getter does not fire after pump",
                     0,

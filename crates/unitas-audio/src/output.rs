@@ -7,6 +7,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::ring::SampleRing;
+use crate::tap::{
+    bump_device_config_version, device_error_pending, record_device_error, take_device_error,
+    OutputTap,
+};
 use crate::{AudioError, AudioWorld};
 
 pub use crate::producer::{device_producer_frames, start_buffer_frames, DEFAULT_CAPACITY_FRAMES};
@@ -322,6 +326,59 @@ impl DeviceOutput {
         let _ = self.stream.pause();
     }
 
+    /// Rebuilds the stream from the current default device.
+    ///
+    /// The device callback reports a stream error in the cold-path error
+    /// slot; the supervisor reads the slot here, rebuilds the stream from
+    /// the current default device and bumps the configuration version, so a
+    /// reader observes that the configuration changed.
+    pub fn ensure_stream(&mut self) -> bool {
+        if !device_error_pending() {
+            return false;
+        }
+        let Some(error) = take_device_error() else {
+            return false;
+        };
+        match self.rebuild_from_default_device() {
+            Ok(()) => {
+                bump_device_config_version();
+                true
+            }
+            Err(rebuild) => {
+                record_device_error(format!("{error}; rebuild failed: {rebuild}"));
+                false
+            }
+        }
+    }
+
+    fn rebuild_from_default_device(&mut self) -> Result<(), AudioError> {
+        let host = cpal::default_host();
+        let device = host.default_output_device().ok_or_else(|| {
+            AudioError::Device("no default output device is available".to_string())
+        })?;
+        let supported = device
+            .default_output_config()
+            .map_err(|error| AudioError::Device(error.to_string()))?;
+        let sample_rate = supported.sample_rate();
+        let channels = supported.channels();
+        let config = supported.config();
+        let stream = match supported.sample_format() {
+            SampleFormat::F32 => build_stream::<f32>(&device, config, self.handoff.clone())?,
+            SampleFormat::I16 => build_stream::<i16>(&device, config, self.handoff.clone())?,
+            SampleFormat::U16 => build_stream::<u16>(&device, config, self.handoff.clone())?,
+            format => {
+                return Err(AudioError::Device(format!(
+                    "unsupported output sample format {format}"
+                )))
+            }
+        };
+        self.stream = stream;
+        self.sample_rate = sample_rate;
+        self.channels = channels;
+        self.started.store(false, Ordering::Release);
+        Ok(())
+    }
+
     pub fn pump_world(&self, world: &mut AudioWorld, n_frames: usize) -> PushReport {
         world.set_device_sample_rate(self.sample_rate);
         let mut mixed = vec![0.0f32; n_frames * OUTPUT_CHANNELS];
@@ -399,13 +456,18 @@ where
     // One allocation, fixed size: callbacks only slice this buffer, never
     // resize it. Requests beyond the bound fall back to silence in write_output.
     let mut scratch = vec![0.0f32; MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS];
+    // The tap is created before the stream: the callback only stores into
+    // its preallocated ring, so it never allocates.
+    let tap = crate::tap::output_tap().clone();
     device
         .build_output_stream::<T, _, _>(
             config,
             move |output: &mut [T], _info: &cpal::OutputCallbackInfo| {
-                serve_output(&mut scratch, &handoff, output, channels);
+                serve_output(&mut scratch, &handoff, &tap, output, channels);
             },
-            |_error| {},
+            move |error| {
+                record_device_error(error.to_string());
+            },
             Some(STREAM_TIMEOUT),
         )
         .map_err(|error| AudioError::Device(error.to_string()))
@@ -414,12 +476,14 @@ where
 fn serve_output(
     scratch: &mut [f32],
     handoff: &FrameHandoff,
+    tap: &OutputTap,
     output: &mut [impl SizedSample + FromSample<f32>],
     channels: usize,
 ) {
     let frames = (output.len() / channels).min(MAX_CALLBACK_FRAMES);
     let bounded = &mut scratch[..frames * OUTPUT_CHANNELS];
     handoff.fill(bounded);
+    tap.push(bounded);
     write_output(output, bounded, channels);
     // Scratch keeps its full length; over-bound frames were already written
     // silent by write_output via the sample_at fallback.
@@ -588,7 +652,13 @@ mod tests {
         push_pattern(&handoff, 2);
         let mut scratch = vec![0.0f32; MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS];
         let mut output = vec![9.0f32; 8];
-        serve_output(&mut scratch, &handoff, &mut output, 2);
+        serve_output(
+            &mut scratch,
+            &handoff,
+            crate::tap::output_tap(),
+            &mut output,
+            2,
+        );
         assert_eq!(output[0], 1.0 / 8192.0);
         assert_eq!(output[1], (1.0 / 8192.0) * 0.25);
         assert_eq!(output[3], (2.0 / 8192.0) * 0.25);
@@ -598,7 +668,13 @@ mod tests {
         assert_eq!(scratch.len(), MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS);
         push_pattern(&handoff, 2);
         let mut again = vec![0.0f32; 8];
-        serve_output(&mut scratch, &handoff, &mut again, 2);
+        serve_output(
+            &mut scratch,
+            &handoff,
+            crate::tap::output_tap(),
+            &mut again,
+            2,
+        );
         assert_eq!(again[0], 1.0 / 8192.0);
         assert_eq!(again[1], (1.0 / 8192.0) * 0.25);
         assert_eq!(again[3], (2.0 / 8192.0) * 0.25);
@@ -612,7 +688,13 @@ mod tests {
         push_pattern(&handoff, 3);
         let mut scratch = vec![0.0f32; MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS];
         let mut output = vec![0.5f32; 5];
-        serve_output(&mut scratch, &handoff, &mut output, 1);
+        serve_output(
+            &mut scratch,
+            &handoff,
+            crate::tap::output_tap(),
+            &mut output,
+            1,
+        );
         for (frame, sample) in output.iter().enumerate().take(3) {
             let [left, right] = expected_stereo(frame);
             assert_eq!(*sample, (left + right) * 0.5);
@@ -630,7 +712,13 @@ mod tests {
         let mut consumed = 0usize;
         for requested in [32usize, 128, 1024] {
             let mut output = vec![0.25f32; requested * 2];
-            serve_output(&mut scratch, &handoff, &mut output, 2);
+            serve_output(
+                &mut scratch,
+                &handoff,
+                crate::tap::output_tap(),
+                &mut output,
+                2,
+            );
             for frame in 0..requested {
                 let [left, right] = expected_stereo(consumed + frame);
                 assert_eq!(output[frame * 2], left);
@@ -648,7 +736,13 @@ mod tests {
         push_pattern(&handoff, MAX_CALLBACK_FRAMES);
         let mut scratch = vec![0.0f32; MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS];
         let mut output = vec![0.0f32; MAX_CALLBACK_FRAMES * 2];
-        serve_output(&mut scratch, &handoff, &mut output, 2);
+        serve_output(
+            &mut scratch,
+            &handoff,
+            crate::tap::output_tap(),
+            &mut output,
+            2,
+        );
         for frame in 0..MAX_CALLBACK_FRAMES {
             let [left, right] = expected_stereo(frame);
             assert_eq!(output[frame * 2], left);
@@ -664,7 +758,13 @@ mod tests {
         let mut scratch = vec![0.0f32; MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS];
         let extra = 16usize;
         let mut output = vec![0.75f32; (MAX_CALLBACK_FRAMES + extra) * 2];
-        serve_output(&mut scratch, &handoff, &mut output, 2);
+        serve_output(
+            &mut scratch,
+            &handoff,
+            crate::tap::output_tap(),
+            &mut output,
+            2,
+        );
         for frame in 0..MAX_CALLBACK_FRAMES {
             let [left, right] = expected_stereo(frame);
             assert_eq!(output[frame * 2], left);
@@ -686,7 +786,13 @@ mod tests {
     fn drain_delivered(handoff: &FrameHandoff, frames: usize) {
         let mut scratch = vec![0.0f32; MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS];
         let mut output = vec![0.0f32; frames * OUTPUT_CHANNELS];
-        serve_output(&mut scratch, handoff, &mut output, OUTPUT_CHANNELS);
+        serve_output(
+            &mut scratch,
+            handoff,
+            crate::tap::output_tap(),
+            &mut output,
+            OUTPUT_CHANNELS,
+        );
     }
 
     #[test]

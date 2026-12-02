@@ -934,7 +934,7 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 location: "crates/unitas-render/src/gpu.rs",
                 evidence: &[],
                 missing: Some(
-                    "light probes, reflection probes and baked lightmaps are not sampled; cubemap, 6-Sided and Panoramic skybox materials are not rendered, so a scene that names one keeps the clear colour and reports a diagnostic; realtime area lights do not contribute light; runtime RenderSettings mutation and DynamicGI.UpdateEnvironment are not implemented, so the environment is fixed at scene load; TMP textInfo, SDF shaders, sprite tags and rich-text tags remain missing (recorded in the TXT-001 row); cascade splitting for shadowCascades 2/4, per-renderer ShadowCastingMode, URP 14's UniversalRenderPipelineAsset shadow-atlas resolution source and cascade model, and URP's 5x5 and 7x7 tent filter ladder are not implemented; recorded approximations: Skybox-mode ambient is approximated because there is no cubemap probe, a light that serializes no inner spot angle (Unity's m_InnerSpotAngle) falls back to the outer spot angle, Unity's custom ambient mode is approximated by a flat ambient taken from the ambient sky colour, sprites and UI are unfogged, and a scene that names a project-authored skybox material leaves the skybox disabled and reports a diagnostic that names the material by its Unity asset guid (the material's asset name lives in a separate .mat file the scene importer never reads, so the guid is the honest identifier), while Unity's built-in default skybox material is treated as the procedural default; the skybox, fog, ambient and light-falloff evidence is numeric pixel assertion over real offscreen GPU captures, because the render crate holds no stored golden reference image; owed red gates: make verify-perf (owner: content and simulation; trigger: every milestone touching import, scene load, physics or animation; next action: run it against the import change), make verify-web (owner: platforms; trigger: web bootstrap, web packaging or wasm runtime surface; next action: run it, because the WGSL Globals layout and the Opaque pass changed), and make verify-samples (owner: editor and engine proof; trigger: bridge script compilation or the play pipeline, or samples/; next action: run it against the TMP_Text.cs change, which is not runnable in budget because tools/verify_samples.py takes no scenario selection and runs every scenario of all three games with unbounded lane time)",
+                    "light probes, reflection probes and baked lightmaps are not sampled; cubemap, 6-Sided and Panoramic skybox materials are not rendered, so a scene that names one keeps the clear colour and reports a diagnostic; realtime area lights do not contribute light; runtime RenderSettings mutation and DynamicGI.UpdateEnvironment are not implemented, so the environment is fixed at scene load; TMP textInfo, SDF shaders, sprite tags and rich-text tags remain missing (recorded in the TXT-001 row); cascade splitting for shadowCascades 2/4, per-renderer ShadowCastingMode, URP 14's UniversalRenderPipelineAsset shadow-atlas resolution source and cascade model, and URP's 5x5 and 7x7 tent filter ladder are not implemented; recorded approximations: Skybox-mode ambient is approximated because there is no cubemap probe, a light that serializes no inner spot angle (Unity's m_InnerSpotAngle) falls back to the outer spot angle, Unity's custom ambient mode is approximated by a flat ambient taken from the ambient sky colour, sprites and UI are unfogged, and a scene that names a project-authored skybox material leaves the skybox disabled and reports a diagnostic that names the material by its Unity asset guid (the material's asset name lives in a separate .mat file the scene importer never reads, so the guid is the honest identifier), while Unity's built-in default skybox material is treated as the procedural default; the skybox, fog, ambient and light-falloff evidence is numeric pixel assertion over real offscreen GPU captures, because the render crate holds no stored golden reference image; owed red gates: make verify-perf (owner: content and simulation; trigger: every milestone touching import, scene load, physics or animation; next action: run it against the import change), make verify-web (owner: platforms; trigger: web bootstrap, web packaging or wasm runtime surface; next action: run it, because the WGSL Globals layout and the Opaque pass changed), and make verify-samples (owner: editor and engine proof; trigger: bridge script compilation or the play pipeline, or samples/; next action: run it with the scenario selection tools/verify_samples.py now accepts (--project NAME, --id ID), because the unselected full lane still runs every scenario of all three games with unbounded lane time)",
                 ),
             },
             OwnedCapabilityPart {
@@ -1144,6 +1144,37 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 evidence: &[],
                 missing: Some(
                     "the editor ABI reports the accessibility assets of a project and inspects no scene role, label, focus order, or contrast",
+                ),
+            },
+        ],
+    },
+    OwnedFeatureCapability {
+        feature_id: "LOC-001",
+        owning_spec: "accessibility-localization-persistence.md",
+        capability: "Locale and string table assets, Smart Strings, and the selected locale",
+        parts: &[
+            OwnedCapabilityPart {
+                behavior: "Locale and StringTable assets import from Unity YAML, the locale identifier, fallback locale, table name, and the key and localized value entries are read, malformed rows are reported as import diagnostics, and the imported bundle round-trips through the runtime database",
+                location: "crates/unitas-asset/src/localization.rs",
+                evidence: &[
+                    "crates/unitas-asset/src/localization.rs::localization_locale_import_reads_the_culture_code",
+                    "crates/unitas-asset/src/localization.rs::localization_table_import_reads_entries",
+                    "crates/unitas-asset/src/localization.rs::localization_malformed_rows_are_reported",
+                    "crates/unitas-asset/src/localization.rs::localization_bundle_round_trips",
+                ],
+                missing: None,
+            },
+            OwnedCapabilityPart {
+                behavior: "the selected locale resolves through a locale fallback chain, Smart Strings render positional and named arguments with the core :plural form, and LocalizationSettings.StringDatabase.GetLocalizedString(table, key, args) returns the resolved string while the selected locale persists through PlayerPrefs and switches the active table at runtime without a scene reload",
+                location: "crates/unitas-runtime/src/localization.rs",
+                evidence: &[
+                    "crates/unitas-runtime/tests/localization_tests.rs::localization_bundle_resolves_through_the_fallback_chain",
+                    "crates/unitas-runtime/tests/localization_tests.rs::localization_plural_and_named_arguments_format",
+                    "bridge/Unitas.Bridge.Tests/LocalizationTests.cs::ManagedSurfaceResolvesAndSwitchesLocale",
+                    "bridge/Unitas.Bridge.Tests/LocalizationTests.cs::NativeSurfaceResolvesThroughTheGeneratedImports",
+                ],
+                missing: Some(
+                    "the plural categories follow the English rules and fall back to the other category for other locales, the pseudo-locale preview is not implemented, the package's asset collection and shared-table pipeline is not imported, and the shaped Arabic and Hebrew text is not reshaped",
                 ),
             },
         ],
@@ -2525,11 +2556,18 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 missing: None,
             },
             OwnedCapabilityPart {
-                behavior: "AudioMixer asset import, snapshots, exposed parameters, built-in mixer DSP effects, AudioReverbZone, ambisonic decoding, GetOutputData/GetSpectrumData, and Microphone capture are supported",
-                location: "crates/unitas-audio/src/lib.rs",
-                evidence: &[],
+                behavior: "AudioListener and AudioSource output analysis (GetOutputData and GetSpectrumData over a preallocated post-mix tap with Unity's FFTWindow scaling) and the device configuration change event are supported",
+                location: "crates/unitas-audio/src/tap.rs",
+                evidence: &[
+                    "crates/unitas-audio/src/tap.rs::tap_keeps_the_newest_frames_of_a_channel",
+                    "crates/unitas-audio/src/tap.rs::spectrum_reports_the_peak_of_a_tone",
+                    "crates/unitas-audio/src/output.rs::write_output_emits_the_mixed_samples_verbatim",
+                    "crates/unitas-runtime/tests/audio_analysis_tests.rs::the_spectrum_call_reports_the_tone_it_reads",
+                    "crates/unitas-runtime/tests/audio_analysis_tests.rs::the_configuration_version_is_stable_between_changes",
+                    "bridge/Unitas.Bridge.Tests/AudioAnalysisTests.cs::TheListenerAndTheSourceReadThePostMixOutput",
+                ],
                 missing: Some(
-                    "AudioMixer asset import, snapshots (TransitionTo), exposed parameters, and built-in mixer DSP effects, AudioDistortionFilter, AudioReverbFilter, AudioChorusFilter, OnAudioFilterRead, AudioReverbZone, ambisonic decoding, GetOutputData/GetSpectrumData, and Microphone capture are not implemented",
+                    "AudioMixer asset import, snapshots (TransitionTo), exposed parameters, and built-in mixer DSP effects, AudioDistortionFilter, AudioReverbFilter, AudioChorusFilter, OnAudioFilterRead, AudioReverbZone (no scene parse, so no distance-driven reverb zone send), ambisonic decoding, and Microphone capture are not implemented; every source observes the single shared post-mix bus rather than an isolated per-source tap, and the stream rebuild after a device error is not yet driven from the presenter's per-tick path",
                 ),
             },
             OwnedCapabilityPart {

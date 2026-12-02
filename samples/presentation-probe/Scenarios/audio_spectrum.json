@@ -1,0 +1,58 @@
+{
+  "name": "presentation-probe-audio-spectrum",
+  "steps": [
+    {
+      "load_scene": {
+        "path": "Assets/Scenes/Audio.unity"
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "tick": {
+        "frames": 30,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "tick": {
+        "frames": 30,
+        "delta_seconds": 0.016666666666666666
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "audio_configuration_listener",
+      "after_step": 1,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] audio configuration listener registered"
+    },
+    {
+      "id": "audio_tone_playing",
+      "after_step": 1,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] tone playing"
+    },
+    {
+      "id": "audio_spectrum_peak_bin",
+      "after_step": 2,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] spectrum peak bin"
+    },
+    {
+      "id": "audio_output_rms",
+      "after_step": 2,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] output rms"
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using UnityEngine.EventSystems;
 
 namespace UnityEngine.UI
 {
@@ -231,14 +232,15 @@ namespace UnityEngine.UI
 
         bool IsPointerOver();
 
-        int PollClicks(ulong[] clicks);
+        int PollPointerEvents(ulong[] events);
     }
 
     public static class Ui
     {
-        private const int ClickBufferSize = 64;
+        private const int PointerEventWords = 3;
+        private const int PointerEventBufferSize = 64;
 
-        private static readonly ulong[] ClickBuffer = new ulong[ClickBufferSize];
+        private static readonly ulong[] PointerEventBuffer = new ulong[PointerEventWords * PointerEventBufferSize];
         private static readonly List<UiInputFieldValueChangedEvent> ValueChangedBuffer =
             new List<UiInputFieldValueChangedEvent>();
         private static readonly List<UiInputFieldEndEditEvent> EndEditBuffer =
@@ -250,7 +252,7 @@ namespace UnityEngine.UI
 
         public static IUiProvider? Provider { get; set; }
 
-        public static int PumpClicks()
+        public static int PumpPointerEvents()
         {
             IUiProvider? provider = Provider;
             if (provider == null)
@@ -263,20 +265,23 @@ namespace UnityEngine.UI
             PumpToggles(provider);
             PumpScrollRects(provider);
 
-            int count = provider.PollClicks(ClickBuffer);
+            int count = provider.PollPointerEvents(PointerEventBuffer);
             if (count <= 0)
             {
                 return 0;
             }
 
-            if (count > ClickBuffer.Length)
+            if (count > PointerEventBuffer.Length / PointerEventWords)
             {
-                count = ClickBuffer.Length;
+                count = PointerEventBuffer.Length / PointerEventWords;
             }
 
             for (int index = 0; index < count; index++)
             {
-                DispatchClick(ClickBuffer[index]);
+                DispatchPointerEvent(
+                    PointerEventBuffer[index * PointerEventWords],
+                    PointerEventBuffer[index * PointerEventWords + 1],
+                    PointerEventBuffer[index * PointerEventWords + 2]);
             }
 
             return count;
@@ -351,21 +356,13 @@ namespace UnityEngine.UI
             return UiScrollRects.SyncNativePositions(provider);
         }
 
-        private static void DispatchClick(ulong objectId)
+        private static void DispatchPointerEvent(ulong kind, ulong objectId, ulong packedPosition)
         {
-            Button? button = UiButtons.Find(objectId);
-            if (button == null)
-            {
-                return;
-            }
-
-            GameObject? owner = button.Owner;
-            if (owner == null || owner.IsDestroyed)
-            {
-                return;
-            }
-
-            owner.SendMessage("OnClick", SendMessageOptions.DontRequireReceiver);
+            PointerEventKind eventKind = (PointerEventKind)(int)kind;
+            float x = BitConverter.Int32BitsToSingle((int)(packedPosition & 0xFFFFFFFFUL));
+            float y = BitConverter.Int32BitsToSingle((int)(packedPosition >> 32));
+            PointerEventData data = new PointerEventData(objectId, x, y);
+            EventSystem.Execute(objectId, eventKind, data);
         }
     }
 }

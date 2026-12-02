@@ -23,7 +23,7 @@ END_MARKER = "        // END GENERATED: tools/emit_bindings.py"
 INDENT = "        "
 LINE_LIMIT = 100
 DECLARATION_LINE_LIMIT = 160
-USAGE = "usage: emit_bindings.py [--check]\n"
+USAGE = "usage: emit_bindings.py [--check] [--only TARGET]\n"
 
 FN_RE = re.compile(r'pub\s+extern\s+"C"\s+fn\s+(?P<name>\w+)\s*\(')
 RETURN_RE = re.compile(r"\s*->\s*(?P<ret>[A-Za-z_][A-Za-z0-9_:]*)")
@@ -471,14 +471,41 @@ def check_target(pair: TargetPair) -> int:
     return 1
 
 
+def select_pairs(only: str | None, pairs: tuple[TargetPair, ...] = PAIRS) -> tuple[TargetPair, ...]:
+    if only is None:
+        return pairs
+    selected = tuple(pair for pair in pairs if pair.target.name == only)
+    if not selected:
+        sys.stderr.write(f"emit_bindings: no generated target named {only}\n")
+        return ()
+    return selected
+
+
 def main(argv: list[str]) -> int:
     args = argv[1:]
-    if any(arg != "--check" for arg in args):
-        sys.stderr.write(USAGE)
+    only = None
+    check = False
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--check":
+            check = True
+        elif arg == "--only":
+            index += 1
+            if index >= len(args):
+                sys.stderr.write(USAGE)
+                return 2
+            only = args[index]
+        else:
+            sys.stderr.write(USAGE)
+            return 2
+        index += 1
+    pairs = select_pairs(only)
+    if only is not None and not pairs:
         return 2
-    if "--check" in args:
-        return max(check_target(pair) for pair in PAIRS)
-    for target, text in render_targets().items():
+    if check:
+        return max(check_target(pair) for pair in pairs)
+    for target, text in render_targets(pairs).items():
         if text != target.read_text(encoding="utf-8"):
             target.write_text(text, encoding="utf-8")
             sys.stdout.write(f"emit_bindings: refreshed {target}\n")

@@ -644,12 +644,47 @@ fn scaler_override_scale(
     }
 }
 
+/// The pointer events the canvas reports to the managed side. The kind
+/// codes are the wire format of the packed event stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiPointerEventKind {
+    Enter = 1,
+    Exit = 2,
+    Down = 3,
+    Up = 4,
+    Click = 5,
+}
+
+/// One pointer event: the kind, the object it happened to and where the
+/// pointer stood.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UiPointerEvent {
+    pub kind: UiPointerEventKind,
+    pub object_id: u64,
+    pub position: [f32; 2],
+}
+
+impl UiPointerEvent {
+    /// The wire form: the kind, the object id and the pointer position
+    /// packed into one word.
+    pub fn packed(&self) -> [u64; 3] {
+        [
+            self.kind as u64,
+            self.object_id,
+            (self.position[0].to_bits() as u64) | ((self.position[1].to_bits() as u64) << 32),
+        ]
+    }
+}
+
 pub struct CanvasState {
     binding: UiBinding,
     rects: HashMap<EntityId, RectTransformComponent>,
     focused: Option<EntityId>,
     focus_axis_prev: [f64; 2],
     pending_clicks: Vec<u64>,
+    pointer_target: Option<EntityId>,
+    pointer_pressed: Option<EntityId>,
+    pending_pointer_events: Vec<UiPointerEvent>,
     element_enabled: HashMap<EntityId, bool>,
     button_interactable: HashMap<EntityId, bool>,
     input_fields: HashMap<EntityId, UiInputFieldComponent>,
@@ -691,6 +726,9 @@ impl CanvasState {
             focused: None,
             focus_axis_prev: [0.0; 2],
             pending_clicks: Vec::new(),
+            pointer_target: None,
+            pointer_pressed: None,
+            pending_pointer_events: Vec::new(),
             element_enabled: HashMap::new(),
             button_interactable: HashMap::new(),
             input_fields: HashMap::new(),
@@ -1132,7 +1170,45 @@ impl CanvasState {
         None
     }
 
+    /// The element the pointer is over, walked the way a raycast walks the
+    /// canvas: the input field above the button.
+    pub fn hit_test_pointer_target(
+        &self,
+        position: (f32, f32),
+        screen_size: [f32; 2],
+    ) -> Option<EntityId> {
+        self.hit_test_input_field(position, screen_size)
+            .or_else(|| self.hit_test_button(position, screen_size))
+    }
+
+    fn set_pointer_target(&mut self, position: (f32, f32), screen_size: [f32; 2]) {
+        let target = self.hit_test_pointer_target(position, screen_size);
+        if target == self.pointer_target {
+            return;
+        }
+        if let Some(previous) = self.pointer_target {
+            self.pending_pointer_events.push(UiPointerEvent {
+                kind: UiPointerEventKind::Exit,
+                object_id: previous.as_u64(),
+                position: [position.0, position.1],
+            });
+        }
+        self.pointer_target = target;
+        if let Some(next) = target {
+            self.pending_pointer_events.push(UiPointerEvent {
+                kind: UiPointerEventKind::Enter,
+                object_id: next.as_u64(),
+                position: [position.0, position.1],
+            });
+        }
+    }
+
+    pub fn take_pointer_events(&mut self) -> Vec<UiPointerEvent> {
+        std::mem::take(&mut self.pending_pointer_events)
+    }
+
     pub fn press_pointer(&mut self, position: (f32, f32), screen_size: [f32; 2]) {
+        self.set_pointer_target(position, screen_size);
         self.pressed_toggle = self.hit_test_toggle(position, screen_size);
         self.pressed_slider = self.hit_test_slider(position, screen_size);
         self.pressed_scroll_rect = self.hit_test_scroll_rect(position, screen_size);
@@ -1140,9 +1216,18 @@ impl CanvasState {
         if let Some(slider) = self.pressed_slider {
             self.drag_slider_to(slider, position, screen_size);
         }
+        self.pointer_pressed = self.pointer_target;
+        if let Some(target) = self.pointer_pressed {
+            self.pending_pointer_events.push(UiPointerEvent {
+                kind: UiPointerEventKind::Down,
+                object_id: target.as_u64(),
+                position: [position.0, position.1],
+            });
+        }
     }
 
     pub fn move_pointer(&mut self, position: (f32, f32), screen_size: [f32; 2]) {
+        self.set_pointer_target(position, screen_size);
         if let Some(slider) = self.pressed_slider {
             self.drag_slider_to(slider, position, screen_size);
         }
@@ -1163,6 +1248,22 @@ impl CanvasState {
         {
             let is_on = !self.toggles.get(&toggle).is_some_and(|t| t.is_on);
             let _ = self.set_toggle_value(toggle, is_on, true);
+        }
+        if let Some(pressed) = self.pointer_pressed.take() {
+            self.pending_pointer_events.push(UiPointerEvent {
+                kind: UiPointerEventKind::Up,
+                object_id: pressed.as_u64(),
+                position: [position.0, position.1],
+            });
+            // The click is the down and the up on one target; a release over
+            // another element dispatches no click.
+            if self.hit_test_pointer_target(position, screen_size) == Some(pressed) {
+                self.pending_pointer_events.push(UiPointerEvent {
+                    kind: UiPointerEventKind::Click,
+                    object_id: pressed.as_u64(),
+                    position: [position.0, position.1],
+                });
+            }
         }
     }
 
@@ -1673,6 +1774,12 @@ impl CanvasState {
             && self.submit_target_is_topmost(entity, screen_size)
         {
             self.pending_clicks.push(entity.as_u64());
+            let position = input.pointer_frame().position;
+            self.pending_pointer_events.push(UiPointerEvent {
+                kind: UiPointerEventKind::Click,
+                object_id: entity.as_u64(),
+                position: [position.0, position.1],
+            });
             clicked.push(entity);
         }
         clicked

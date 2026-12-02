@@ -11,6 +11,7 @@ pub mod font;
 pub mod import_cache;
 pub mod inflate;
 pub mod json;
+pub mod localization;
 pub mod material;
 pub mod merge;
 pub mod meta;

@@ -153,43 +153,6 @@ pub extern "C" fn unitas_runtime_ui_pointer_over(handle: u64) -> i32 {
 }
 
 ffi_export! {
-pub extern "C" fn unitas_runtime_ui_poll_clicks(
-    handle: u64,
-    out_ptr: u64,
-    capacity: u64,
-) -> i32 {
-    let limit = match usize::try_from(capacity) {
-        Ok(limit) => limit,
-        Err(_) => return -2,
-    };
-    match with_runtime_state(handle, |state| {
-        let clicks = state.runtime.take_ui_clicks();
-        let count = clicks.len().min(limit);
-        let byte_len = count.saturating_mul(8);
-        if out_ptr != 0 {
-            if out_ptr != state.path_buffer.as_ptr() as usize as u64
-                || state.path_buffer.len() < byte_len
-            {
-                state.set_error("buffer address mismatch");
-                return -2;
-            }
-        } else if state.path_buffer.len() < byte_len {
-            state.path_buffer.resize(byte_len, 0);
-        }
-        for (index, click) in clicks.iter().take(count).enumerate() {
-            let start = index * 8;
-            state.path_buffer[start..start + 8].copy_from_slice(&click.to_le_bytes());
-        }
-        state.clear_error();
-        i32::try_from(count).unwrap_or(-4)
-    }) {
-        Ok(code) => code,
-        Err(code) => code,
-    }
-}
-}
-
-ffi_export! {
 pub extern "C" fn unitas_runtime_ui_layout_group_set(
     handle: u64,
     object_id: u64,

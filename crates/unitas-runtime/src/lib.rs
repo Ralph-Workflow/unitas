@@ -1,5 +1,8 @@
 #[macro_use]
 mod abi;
+pub mod abi_audio_analysis;
+pub mod abi_localization;
+pub mod abi_ui_events;
 pub mod abi_video;
 pub mod animation;
 mod animation_ik;
@@ -14,6 +17,7 @@ pub mod dylib;
 mod error;
 pub mod input;
 pub mod jobs;
+pub mod localization;
 pub mod navigation;
 pub mod particles;
 pub mod physics;

@@ -1,0 +1,24 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Name: ProbeStringTableEn
+  m_EditorClassIdentifier:
+  m_TableName: ProbeTable
+  m_LocaleIdentifier: en
+  m_Entries:
+  - m_Key: greeting.positional
+    m_Value: "Hello {0}"
+  - m_Key: greeting.named
+    m_Value: "Hello {name}"
+  - m_Key: greeting.plural
+    m_Value: "{count:plural:one{# probe}other{# probes}}"
+  - m_Key: greeting.fallback
+    m_Value: "Fallback Greeting"

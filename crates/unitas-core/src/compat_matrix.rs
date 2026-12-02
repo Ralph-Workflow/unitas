@@ -169,10 +169,10 @@ pub const SUPPORTED_PACKAGE_MATRIX: &[PackageMatrixEntry] = &[
         display_name: "Localization",
         version_line: "1.x",
         tier: Tier::Familiar,
-        state: CompatibilityState::Unsupported,
+        state: CompatibilityState::PartiallySupported,
         owning_spec: "accessibility-localization-persistence.md",
         owning_feature_id: "LOC-001",
-        state_notes: "Unsupported: no localization import, string table, or locale selection exists; localized content is not imported",
+        state_notes: "Partially supported: Locale and StringTable assets import from Unity YAML (locale identifier, fallback locale, table name, key and localized value entries), the selected locale resolves through a locale fallback chain, Smart Strings render positional and named arguments with the core :plural form, the selected locale persists through PlayerPrefs, and switching the locale swaps the active table at runtime without a scene reload; recorded differences: the plural categories follow the English rules and fall back to the other category for other locales, the pseudo-locale preview is not implemented, and the package's asset collection and shared-table pipeline is not imported",
     },
     PackageMatrixEntry {
         package_id: "com.unity.ai.navigation",

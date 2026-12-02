@@ -403,6 +403,49 @@ namespace UnityEngine
             ? Provider.GetSilenceReason(id)
             : (_mute ? AudioSilenceReason.Muted : (_volume <= 0f ? AudioSilenceReason.ZeroVolume : AudioSilenceReason.Stopped));
 
+        /// <summary>
+        /// Fills the array with the newest samples of the post-mix output this
+        /// source hears.
+        /// </summary>
+        /// <param name="array">The array the samples are written into.</param>
+        /// <param name="channel">The channel the samples are read from.</param>
+        public void GetOutputData(float[] array, int channel)
+        {
+            if (array == null)
+            {
+                throw new ArgumentNullException(nameof(array));
+            }
+            IAudioAnalysisProvider? provider = AudioSettings.Provider;
+            if (provider == null)
+            {
+                return;
+            }
+            ulong entityId = TryGetEntityId(out ulong id) ? id : 0UL;
+            provider.GetOutputData(array, channel, entityId);
+        }
+
+        /// <summary>
+        /// Fills the array with the magnitude spectrum of the post-mix output
+        /// this source hears.
+        /// </summary>
+        /// <param name="array">The array the spectrum is written into.</param>
+        /// <param name="channel">The channel the samples are read from.</param>
+        /// <param name="window">The window the samples are scaled with.</param>
+        public void GetSpectrumData(float[] array, int channel, FFTWindow window)
+        {
+            if (array == null)
+            {
+                throw new ArgumentNullException(nameof(array));
+            }
+            IAudioAnalysisProvider? provider = AudioSettings.Provider;
+            if (provider == null)
+            {
+                return;
+            }
+            ulong entityId = TryGetEntityId(out ulong id) ? id : 0UL;
+            provider.GetSpectrumData(array, channel, window, entityId);
+        }
+
         public void Play()
         {
             if (!isActiveAndEnabled)

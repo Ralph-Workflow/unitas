@@ -1,0 +1,146 @@
+{
+  "name": "presentation-probe-ui-pointer-events",
+  "steps": [
+    {
+      "load_scene": {
+        "path": "Assets/Scenes/UiEvents.unity"
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_pointer": {
+        "x": 240,
+        "y": 300
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_mouse_button": {
+        "button": 0,
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_mouse_button": {
+        "button": 0,
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_pointer": {
+        "x": 560,
+        "y": 300
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_mouse_button": {
+        "button": 0,
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_mouse_button": {
+        "button": 0,
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "ui_pointer_enter_first_button",
+      "after_step": 3,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] enter ProbeButtonA"
+    },
+    {
+      "id": "ui_pointer_down_first_button",
+      "after_step": 5,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] down ProbeButtonA"
+    },
+    {
+      "id": "ui_pointer_up_first_button",
+      "after_step": 7,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] up ProbeButtonA"
+    },
+    {
+      "id": "ui_pointer_click_first_button",
+      "after_step": 7,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] click ProbeButtonA"
+    },
+    {
+      "id": "ui_button_onclick_first_button",
+      "after_step": 7,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] onClick ProbeButtonA"
+    },
+    {
+      "id": "ui_pointer_exit_first_button",
+      "after_step": 9,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] exit ProbeButtonA"
+    },
+    {
+      "id": "ui_pointer_enter_second_button",
+      "after_step": 9,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] enter ProbeButtonB"
+    },
+    {
+      "id": "ui_pointer_click_second_button",
+      "after_step": 13,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] click ProbeButtonB"
+    }
+  ]
+}

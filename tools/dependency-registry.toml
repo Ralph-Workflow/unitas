@@ -2434,6 +2434,34 @@ license = "MIT OR Apache-2.0"
 advisory_reviewed = "2026-11-25"
 note = "RustSec advisory-db and OSV consulted: no advisory affects this version"
 
+[[package]]
+name = "rustfft"
+version = "6.4.1"
+license = "MIT OR Apache-2.0"
+advisory_reviewed = "2026-11-25"
+note = "RustSec advisory-db and OSV consulted: no advisory affects this version"
+
+[[package]]
+name = "primal-check"
+version = "0.3.4"
+license = "MIT OR Apache-2.0"
+advisory_reviewed = "2026-11-25"
+note = "RustSec advisory-db and OSV consulted: no advisory affects this version"
+
+[[package]]
+name = "strength_reduce"
+version = "0.2.4"
+license = "MIT OR Apache-2.0"
+advisory_reviewed = "2026-11-25"
+note = "RustSec advisory-db and OSV consulted: no advisory affects this version"
+
+[[package]]
+name = "transpose"
+version = "0.2.3"
+license = "MIT OR Apache-2.0"
+advisory_reviewed = "2026-11-25"
+note = "RustSec advisory-db and OSV consulted: no advisory affects this version"
+
 [nuget_schema]
 entry_header = "[[nuget]]"
 entry_keys = ["name", "version", "license", "advisory_reviewed", "note"]
