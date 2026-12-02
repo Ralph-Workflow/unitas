@@ -2200,9 +2200,10 @@ def test_run_scenario_dispatches_project_local_paths(tmp_path: Path) -> None:
     assert isinstance(hosted_record, verify_samples.ScenarioRecord)
     assert hosted_record.scenario_path == marble / "Scenarios/collect_all.json"
     assert hosted_record.arguments == ("--repeat", "2")
-    request = verify_samples.scenario_control_request(record, marble)
+    request = verify_samples.scenario_control_request(record, staged)
     assert request["cmd"] == "scenario"
     assert request["path"] == str(marble / "Scenarios/collect_all.json")
+    assert request["base_directory"] == str(staged)
     expected_repeat = 2
     assert request["repeat"] == expected_repeat
     command = verify_samples.scenario_control_command(staged)
@@ -2242,7 +2243,10 @@ def test_run_scenario_passes_frame_rate_sweeps_to_the_hosted_player(
         _bundle_dir: Path,
         report_path: Path,
     ) -> int:
-        captured["request"] = verify_samples.scenario_control_request(hosted_record, marble)
+        captured["request"] = verify_samples.scenario_control_request(
+            hosted_record,
+            _bundle_dir,
+        )
         report_path.parent.mkdir(parents=True, exist_ok=True)
         report_path.write_text(
             '{"status": "passed", "messages": [{"message": "sweep: pass"}]}\n',
@@ -2258,7 +2262,7 @@ def test_run_scenario_passes_frame_rate_sweeps_to_the_hosted_player(
     assert captured["request"] == {
         "cmd": "scenario",
         "path": str(marble / "Scenarios/frame_independence.json"),
-        "base_directory": str(marble),
+        "base_directory": str(staged),
         "repeat": 2,
         "frame_rates": [30.0, 60.0, 144.0, 240.0],
     }
