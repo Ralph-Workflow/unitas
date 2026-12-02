@@ -1705,6 +1705,10 @@ impl<'a> GpuFramePresenter<'a> {
         }
         let overlay_items = self.current_overlay();
         self.refresh_scene(runtime);
+        // The live window path honors the same MSAA request the offscreen and
+        // capture paths honor.
+        self.renderer
+            .set_sample_count(msaa_sample_count_for_runtime(runtime));
         if self.state.sprites_dirty {
             self.renderer.set_sprites(self.state.sprites.clone());
             self.state.sprites_dirty = false;

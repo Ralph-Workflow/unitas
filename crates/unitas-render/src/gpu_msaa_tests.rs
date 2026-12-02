@@ -14,6 +14,71 @@ fn mean_channel_error(left: &[u8], right: &[u8]) -> f32 {
     total as f32 / left.len() as f32
 }
 
+/// Reads a rendered texture back into pixels the assertions can compare.
+fn read_pixels(renderer: &Renderer, texture: &wgpu::Texture, size: (u32, u32)) -> Vec<u8> {
+    let row_bytes = u64::from(size.0) * 4;
+    let aligned = row_bytes.div_ceil(256) * 256;
+    let buffer = renderer.device().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("msaa-readback"),
+        size: aligned * u64::from(size.1),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = renderer
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("msaa-copy"),
+        });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(aligned as u32),
+                rows_per_image: Some(size.1),
+            },
+        },
+        wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        },
+    );
+    renderer.queue().submit(Some(encoder.finish()));
+    let slice = buffer.slice(..);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |result| {
+        let _ = sender.send(result);
+    });
+    if renderer
+        .device()
+        .poll(wgpu::PollType::wait_indefinitely())
+        .is_err()
+    {
+        return Vec::new();
+    }
+    if !matches!(receiver.recv(), Ok(Ok(()))) {
+        return Vec::new();
+    }
+    let Ok(view) = slice.get_mapped_range() else {
+        return Vec::new();
+    };
+    let mut pixels = Vec::with_capacity((size.0 * size.1 * 4) as usize);
+    for row in 0..u64::from(size.1) {
+        let start = (row * aligned) as usize;
+        pixels.extend_from_slice(&view[start..start + row_bytes as usize]);
+    }
+    drop(view);
+    buffer.unmap();
+    pixels
+}
+
 #[test]
 fn a_multisampled_offscreen_target_resolves_the_scene_it_draws() -> Result<(), RenderError> {
     let Ok(renderer) = Renderer::new() else {
@@ -69,6 +134,100 @@ fn a_multisampled_offscreen_target_resolves_the_scene_it_draws() -> Result<(), R
     assert_ne!(
         single.pixels, multisampled.pixels,
         "the multisampled resolve must antialias the silhouette the single-sample render leaves hard"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_multisampled_live_surface_resolves_the_scene_it_draws() -> Result<(), RenderError> {
+    let Ok(renderer) = Renderer::new() else {
+        eprintln!("skipping GPU test, no GPU device available");
+        return Ok(());
+    };
+    let camera = Camera::perspective(60.0, 1.0, 0.1, 100.0);
+    let view = look_at(
+        Vec3::new(0.0, 0.0, 5.0),
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+    );
+    let light = DirectionalLight {
+        direction: Vec3::new(0.4, 0.7, 0.6),
+        color: [1.0, 1.0, 1.0],
+        intensity: 0.8,
+    };
+    let mesh = cube(1.5);
+    let material = Material::plain();
+    let instances = [GpuMaterialInstance {
+        mesh: &mesh,
+        attributes: None,
+        model: Mat4::identity(),
+        color: [1.0, 1.0, 1.0],
+        material: &material,
+    }];
+    let scene = RenderScene {
+        camera: &camera,
+        view,
+        light: &light,
+        background: [0.05, 0.05, 0.08],
+    };
+    let size = (64, 64);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let target = |renderer: &Renderer| {
+        renderer.device().create_texture(&wgpu::TextureDescriptor {
+            label: Some("surface-target"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        })
+    };
+    let frame = SurfaceFrame {
+        instances: &instances,
+        scene,
+        size,
+        overlay: &[],
+        canvas: &[],
+    };
+
+    renderer.set_sample_count(1);
+    let single_texture = target(&renderer);
+    let single_view = single_texture.create_view(&wgpu::TextureViewDescriptor::default());
+    renderer.render_surface_to_view(&single_view, format, size, &frame)?;
+
+    renderer.set_sample_count(4);
+    let multisampled_texture = target(&renderer);
+    let multisampled_view = multisampled_texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let scope = renderer
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    renderer.render_surface_to_view(&multisampled_view, format, size, &frame)?;
+    let validation = pollster::block_on(scope.pop());
+    assert!(
+        validation.is_none(),
+        "the multisampled live surface must not raise a validation error: {validation:?}"
+    );
+
+    let single = read_pixels(&renderer, &single_texture, size);
+    let multisampled = read_pixels(&renderer, &multisampled_texture, size);
+    assert!(
+        !single.is_empty() && single.len() == multisampled.len(),
+        "the live surface readback must return the rendered pixels"
+    );
+    let mean_error = mean_channel_error(&single, &multisampled);
+    assert!(
+        mean_error <= GPU_CPU_MEAN_ERROR_TOLERANCE,
+        "the live surface resolve mean error {mean_error} exceeds tolerance {GPU_CPU_MEAN_ERROR_TOLERANCE}"
+    );
+    assert_ne!(
+        single, multisampled,
+        "the live surface resolve must antialias the silhouette the single-sample render leaves hard"
     );
     Ok(())
 }

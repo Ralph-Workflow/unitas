@@ -885,3 +885,151 @@ fn a_destroyed_video_player_is_not_resurrected_by_a_late_decode_worker() -> Test
     let _ = fs::remove_dir_all(&temp);
     Ok(())
 }
+
+/// Two live players in two independent runtimes: a tick on one runtime must
+/// advance only its own player and leave the other runtime's player, audio
+/// world, and target entity alone.
+#[test]
+fn a_runtime_tick_advances_only_its_own_video_players() -> TestResult {
+    const DELTA: f64 = 0.125;
+
+    let temp = std::env::temp_dir().join(format!(
+        "unitas_runtime_video_isolation_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&temp);
+    fs::create_dir_all(&temp)?;
+    let clip_path = temp.join("isolate.uvid");
+    write_cooked_clip(&clip_path, b"isolate")?;
+
+    let hook: VideoDecodeHook = Arc::new(|_cooked: &CookedVideo| Ok(pump_clip(30, 8)));
+
+    let mut runtime_a = Runtime::new()?;
+    let mut runtime_b = Runtime::new()?;
+    let entity_a = EntityId::new(201);
+    let entity_b = EntityId::new(202);
+
+    let player_a = runtime_a.create_video_player(entity_a);
+    let player_b = runtime_b.create_video_player(entity_b);
+    for (runtime, player) in [(&mut runtime_a, player_a), (&mut runtime_b, player_b)] {
+        assert!(runtime.set_video_test_decode_hook(player, Some(hook.clone())));
+        assert!(runtime.load_video_clip(player, &clip_path));
+        assert!(runtime.prepare_video_player(player));
+        assert!(runtime.wait_video_player_prepared(player, Duration::from_secs(10)));
+        assert!(runtime.play_video_player(player));
+    }
+
+    // The first tick initializes each runtime; the frame loop runs from the next.
+    runtime_a.tick(0.0)?;
+    runtime_b.tick(0.0)?;
+
+    let before_b = runtime_b
+        .video_player_snapshot(player_b)
+        .ok_or("missing second player snapshot")?;
+    let b_generation_before = runtime_b.sprite_texture_generation();
+    let b_sprite_before = runtime_b.runtime_sprite_state(entity_b);
+
+    runtime_a.tick(DELTA)?;
+
+    let after_a = runtime_a
+        .video_player_snapshot(player_a)
+        .ok_or("missing first player snapshot")?;
+    assert_eq!(
+        after_a.current_frame, 1,
+        "the ticking runtime must advance its own player by exactly one frame"
+    );
+    assert!((after_a.current_time - DELTA).abs() < 1e-9);
+
+    let after_b = runtime_b
+        .video_player_snapshot(player_b)
+        .ok_or("missing second player snapshot")?;
+    assert_eq!(
+        after_b.current_frame, before_b.current_frame,
+        "a tick must not advance another runtime's player"
+    );
+    assert_eq!(after_b.current_time, before_b.current_time);
+
+    // The other runtime's audio world stays untouched.
+    assert!(runtime_b.audio().source(entity_b).is_none());
+    assert_eq!(
+        runtime_b.audio().source_state(entity_b),
+        AudioSourceState::Stopped
+    );
+    assert_eq!(runtime_b.audio().source_time(entity_b), 0.0);
+    assert!(
+        runtime_a.audio().source(entity_b).is_none(),
+        "a tick must not route another runtime's player into the ticking audio world"
+    );
+
+    // The other runtime's target entity stays untouched.
+    assert_eq!(runtime_b.sprite_texture_generation(), b_generation_before);
+    assert_eq!(runtime_b.runtime_sprite_state(entity_b), b_sprite_before);
+    assert!(
+        runtime_a.runtime_sprite_state(entity_b).is_none(),
+        "a tick must not present another runtime's target entity"
+    );
+
+    let _ = fs::remove_dir_all(&temp);
+    Ok(())
+}
+
+/// Destroying one runtime's player and its target leaves the other runtime's
+/// player playing on its own runtime.
+#[test]
+fn destroying_one_runtime_player_leaves_the_other_runtime_player_playing() -> TestResult {
+    const DELTA: f64 = 0.125;
+
+    let temp = std::env::temp_dir().join(format!(
+        "unitas_runtime_video_isolation_destroy_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&temp);
+    fs::create_dir_all(&temp)?;
+    let clip_path = temp.join("destroy.uvid");
+    write_cooked_clip(&clip_path, b"destroy")?;
+
+    let hook: VideoDecodeHook = Arc::new(|_cooked: &CookedVideo| Ok(pump_clip(30, 8)));
+
+    let mut runtime_a = Runtime::new()?;
+    let mut runtime_b = Runtime::new()?;
+    let entity_a = EntityId::new(211);
+    let target_a = EntityId::new(212);
+    let entity_b = EntityId::new(213);
+
+    let player_a = runtime_a.create_video_player(entity_a);
+    let player_b = runtime_b.create_video_player(entity_b);
+    for (runtime, player) in [(&mut runtime_a, player_a), (&mut runtime_b, player_b)] {
+        assert!(runtime.set_video_test_decode_hook(player, Some(hook.clone())));
+        assert!(runtime.load_video_clip(player, &clip_path));
+        assert!(runtime.prepare_video_player(player));
+        assert!(runtime.wait_video_player_prepared(player, Duration::from_secs(10)));
+        assert!(runtime.play_video_player(player));
+    }
+    assert!(runtime_a.set_video_player_target_entity(player_a, target_a));
+
+    runtime_a.tick(0.0)?;
+    runtime_b.tick(0.0)?;
+
+    // The first runtime drops its player and the entity that player targeted.
+    assert!(runtime_a.destroy_video_player(player_a));
+    assert!(!runtime_a.destroy_video_player(player_a));
+
+    // The second runtime keeps advancing its own player exactly once per tick.
+    runtime_b.tick(DELTA)?;
+    let after_b = runtime_b
+        .video_player_snapshot(player_b)
+        .ok_or("missing second player snapshot")?;
+    assert_eq!(after_b.current_frame, 1);
+    assert!(runtime_b.runtime_sprite_state(entity_b).is_some());
+
+    // A tick on the runtime that lost its player still leaves the other
+    // runtime's player alone.
+    runtime_a.tick(DELTA)?;
+    let after_b = runtime_b
+        .video_player_snapshot(player_b)
+        .ok_or("missing second player snapshot")?;
+    assert_eq!(after_b.current_frame, 1);
+
+    let _ = fs::remove_dir_all(&temp);
+    Ok(())
+}

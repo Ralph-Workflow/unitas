@@ -522,6 +522,7 @@ pub struct Runtime {
     pub(crate) extra_diagnostics: Vec<(EntityId, String)>,
     pub(crate) mixer_asset: Option<MixerAsset>,
     pub(crate) mixer_log: Vec<String>,
+    pub(crate) video_owner: u64,
     // Staged scene-change records for the presenter; see stage_presentation_changes.
     presentation_changes: RefCell<Vec<SceneChange>>,
     // The presenter's per-graph journal cursors, revived whenever a scene set
@@ -595,6 +596,7 @@ impl Runtime {
             extra_diagnostics: Vec::new(),
             mixer_asset: None,
             mixer_log: Vec::new(),
+            video_owner: crate::video::next_video_runtime_owner(),
             presentation_changes: RefCell::new(Vec::new()),
             presentation_readers: RefCell::new((0, Vec::new())),
         })
@@ -602,6 +604,11 @@ impl Runtime {
 
     pub fn job_system(&self) -> &JobSystem {
         &self.job_system
+    }
+
+    /// The identity that owns this runtime's video players.
+    pub(crate) fn video_owner(&self) -> u64 {
+        self.video_owner
     }
 
     pub fn last_animation_job_workers(&self) -> usize {

@@ -1643,6 +1643,7 @@ pub(crate) fn with_runtime_state<T>(
                 // access, and this &mut is the only live alias while it is
                 // held.
                 let state_ref = unsafe { &mut **state };
+                crate::video::set_current_video_owner(state_ref.runtime.video_owner());
                 return Some(f(state_ref));
             }
         }
@@ -1653,6 +1654,7 @@ pub(crate) fn with_runtime_state<T>(
     match with_registry(Some(handle), |map| {
         let state = map.get_mut(&handle)?;
         let f = action_opt.take()?;
+        crate::video::set_current_video_owner(state.runtime.video_owner());
         Some(f(state))
     }) {
         Ok(Some(result)) => Ok(result),

@@ -436,6 +436,11 @@ namespace Unitas.Bridge
                 throw new InvalidOperationException("Failed to advance runtime tick (error code " + result.ToString(CultureInfo.InvariantCulture) + "): " + error);
             }
 
+            // The video players are polled here, after the runtime advanced
+            // them, so their events report this frame's state. The poll only
+            // reads: the runtime is the only thing that advances a player.
+            UnityEngine.Video.VideoPlayer.PollAll();
+
             EnsureInputSystemUpdatedForTick();
 
             if (_fixedUpdatePhaseHandles.Count > 0)

@@ -215,6 +215,71 @@ impl Default for TextLayoutConfig {
     }
 }
 
+/// The best-fit state of a text element: whether the font size is searched
+/// for the largest size whose wrapped text fits the rect, and the bounds the
+/// search stays inside.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BestFitConfig {
+    pub enabled: bool,
+    pub min_size: f32,
+    pub max_size: f32,
+}
+
+impl Default for BestFitConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            min_size: 10.0,
+            max_size: 40.0,
+        }
+    }
+}
+
+/// The largest font size whose wrapped text fits the rect, bounded by the
+/// best-fit minimum and maximum.
+fn best_fit_font_size(
+    content: &str,
+    family: Option<&str>,
+    rich_text: bool,
+    layout: &TextLayoutConfig,
+    rect_px: [f32; 4],
+    best_fit: &BestFitConfig,
+    scale: f32,
+) -> f32 {
+    let min = (best_fit.min_size * scale).max(1.0);
+    let max = (best_fit.max_size * scale).max(min);
+    if content.is_empty() {
+        return min;
+    }
+    let fits = |size: f32| {
+        let measured = measure_text_preferred(
+            content,
+            size,
+            [1.0, 1.0, 1.0, 1.0],
+            family,
+            rich_text,
+            *layout,
+            [rect_px[2], rect_px[3]],
+        );
+        measured[0] <= rect_px[2] && measured[1] <= rect_px[3]
+    };
+    if !fits(min) {
+        // Not even the smallest size fits, so the smallest size is the fit.
+        return min;
+    }
+    let mut low = min;
+    let mut high = max;
+    while high - low > 0.5 {
+        let mid = ((low + high) * 0.5).floor();
+        if fits(mid) {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    low
+}
+
 pub(crate) fn measure_text_line_width(content: &str, font_size: f32, family: Option<&str>) -> f32 {
     if content.is_empty() || font_size <= 0.0 {
         return 0.0;
@@ -706,6 +771,7 @@ pub struct CanvasState {
     scroll_drag_last: [f32; 2],
     texts_rich: HashMap<EntityId, bool>,
     text_fonts: HashMap<EntityId, String>,
+    text_best_fit: HashMap<EntityId, BestFitConfig>,
     canvas_groups: HashMap<EntityId, UiCanvasGroupComponent>,
     scaler_overrides: RwLock<HashMap<EntityId, CanvasScalerOverride>>,
     screen_dpi: f32,
@@ -750,6 +816,7 @@ impl CanvasState {
             scroll_drag_last: [0.0; 2],
             texts_rich: HashMap::new(),
             text_fonts: HashMap::new(),
+            text_best_fit: HashMap::new(),
             canvas_groups: HashMap::new(),
             scaler_overrides: RwLock::new(HashMap::new()),
             screen_dpi: 0.0,
@@ -1489,6 +1556,23 @@ impl CanvasState {
         self.text_fonts.get(&entity).map(String::as_str)
     }
 
+    /// Sets the best-fit state of a text element.
+    pub fn set_text_best_fit(&mut self, entity: EntityId, best_fit: BestFitConfig) -> bool {
+        let known = self.binding.elements.iter().any(
+            |element| matches!(element, UiElementComponent::Text(text) if text.entity == entity),
+        );
+        if !known {
+            return false;
+        }
+        self.text_best_fit.insert(entity, best_fit);
+        true
+    }
+
+    /// The best-fit state of a text element.
+    pub fn text_best_fit(&self, entity: EntityId) -> Option<&BestFitConfig> {
+        self.text_best_fit.get(&entity)
+    }
+
     fn mask_rect_from(
         &self,
         entity: EntityId,
@@ -2173,6 +2257,18 @@ impl CanvasState {
         let text_layout = state.map_or_else(TextLayoutConfig::default, |s| s.layout);
         let rich_text = self.texts_rich.get(&text.entity).copied().unwrap_or(false);
         let font_family = self.text_fonts.get(&text.entity).cloned();
+        let text_size = match self.text_best_fit.get(&text.entity) {
+            Some(best_fit) if best_fit.enabled => best_fit_font_size(
+                content,
+                font_family.as_deref(),
+                rich_text,
+                &text_layout,
+                rect_px,
+                best_fit,
+                scale,
+            ),
+            _ => font_size * scale,
+        };
         let truncate_clip = matches!(
             text_layout.vertical_overflow,
             VerticalWrapMode::Truncate | VerticalWrapMode::Ellipsis
@@ -2182,7 +2278,7 @@ impl CanvasState {
         let text_content = if text_layout.vertical_overflow == VerticalWrapMode::Ellipsis {
             canvas_ellipsis::ellipsize_text(
                 content,
-                font_size * scale,
+                text_size,
                 font_family.as_deref(),
                 rich_text,
                 rect_px,
@@ -2199,7 +2295,7 @@ impl CanvasState {
                 text: text_content,
                 x: rect_px[0],
                 y: rect_px[1],
-                size_px: font_size * scale,
+                size_px: text_size,
                 color,
             }),
             text_layout,

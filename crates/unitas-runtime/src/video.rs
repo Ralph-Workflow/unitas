@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::BTreeMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::ffi::{CString, c_char, c_double, c_int, c_uint, c_void};
@@ -53,6 +54,13 @@ static VIDEO_GENERATION_SEQ: AtomicU64 = AtomicU64::new(1);
 static VIDEO_TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 static VIDEO_PLAYERS: OnceLock<Mutex<BTreeMap<u64, Arc<Mutex<VideoPlayerInternal>>>>> =
     OnceLock::new();
+static VIDEO_RUNTIME_SEQ: AtomicU64 = AtomicU64::new(1);
+
+thread_local! {
+    // The runtime that last addressed this thread; the ABI creates players
+    // without a runtime argument, so the owner comes from this context.
+    static CURRENT_VIDEO_OWNER: Cell<u64> = const { Cell::new(0) };
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VideoDecodeError {
@@ -284,6 +292,7 @@ impl WorkerStatus {
 
 struct VideoPlayerInternal {
     owner_entity: EntityId,
+    owner_runtime: u64,
     target_entity: EntityId,
     clip_path: Option<PathBuf>,
     cooked: Option<CookedVideo>,
@@ -311,6 +320,48 @@ struct VideoPlayerInternal {
 
 fn video_players_map() -> &'static Mutex<BTreeMap<u64, Arc<Mutex<VideoPlayerInternal>>>> {
     VIDEO_PLAYERS.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+pub(crate) fn next_video_runtime_owner() -> u64 {
+    VIDEO_RUNTIME_SEQ.fetch_add(1, Ordering::Relaxed)
+}
+
+pub(crate) fn set_current_video_owner(owner: u64) {
+    CURRENT_VIDEO_OWNER.set(owner);
+}
+
+fn current_video_owner() -> u64 {
+    CURRENT_VIDEO_OWNER.get()
+}
+
+fn new_video_player_internal(owner_entity: EntityId, owner_runtime: u64) -> VideoPlayerInternal {
+    VideoPlayerInternal {
+        owner_entity,
+        owner_runtime,
+        target_entity: owner_entity,
+        clip_path: None,
+        cooked: None,
+        decoded: None,
+        worker_state: Arc::new(Mutex::new(WorkerStatus::Idle { generation: 0 })),
+        generation: 0,
+        alive: true,
+        test_decode_hook: None,
+        state: VideoPlayerState::Idle,
+        current_time: 0.0,
+        current_frame: -1,
+        presented_frame: -1,
+        playback_speed: 1.0,
+        is_looping: false,
+        play_when_prepared: false,
+        send_frame_ready_events: false,
+        volume: 1.0,
+        muted: false,
+        audio_output_mode: VideoAudioOutputMode::AudioSource,
+        audio_clip_id: None,
+        audio_attached: false,
+        pending_events: VideoEvents::default(),
+        last_error: None,
+    }
 }
 
 pub type VideoDecodeHook =
@@ -1363,32 +1414,7 @@ fn load_symbol<T: Copy>(library: &Library, symbol: &[u8]) -> Result<T, VideoDeco
 impl Runtime {
     pub fn create_video_player(&mut self, entity: EntityId) -> u64 {
         let player_id = VIDEO_PLAYER_ID_SEQ.fetch_add(1, Ordering::Relaxed);
-        let internal = VideoPlayerInternal {
-            owner_entity: entity,
-            target_entity: entity,
-            clip_path: None,
-            cooked: None,
-            decoded: None,
-            worker_state: Arc::new(Mutex::new(WorkerStatus::Idle { generation: 0 })),
-            generation: 0,
-            alive: true,
-            test_decode_hook: None,
-            state: VideoPlayerState::Idle,
-            current_time: 0.0,
-            current_frame: -1,
-            presented_frame: -1,
-            playback_speed: 1.0,
-            is_looping: false,
-            play_when_prepared: false,
-            send_frame_ready_events: false,
-            volume: 1.0,
-            muted: false,
-            audio_output_mode: VideoAudioOutputMode::AudioSource,
-            audio_clip_id: None,
-            audio_attached: false,
-            pending_events: VideoEvents::default(),
-            last_error: None,
-        };
+        let internal = new_video_player_internal(entity, self.video_owner);
         if let Ok(mut map) = video_players_map().lock() {
             map.insert(player_id, Arc::new(Mutex::new(internal)));
         }
@@ -1742,6 +1768,9 @@ impl Runtime {
             .map(|map| map.keys().copied().collect())
             .unwrap_or_default();
         for id in ids {
+            if video_player_owner(id) != Some(self.video_owner) {
+                continue;
+            }
             let _ = self.advance_video_player(id, delta_seconds);
         }
     }
@@ -1922,6 +1951,12 @@ impl Runtime {
 fn get_player_arc(player_id: u64) -> Option<Arc<Mutex<VideoPlayerInternal>>> {
     let map = video_players_map().lock().ok()?;
     map.get(&player_id).cloned()
+}
+
+fn video_player_owner(player_id: u64) -> Option<u64> {
+    let player_arc = get_player_arc(player_id)?;
+    let player = player_arc.lock().ok()?;
+    Some(player.owner_runtime)
 }
 
 fn sync_worker_into_player(player: &mut VideoPlayerInternal) -> Option<String> {
@@ -2373,32 +2408,7 @@ fn sync_video_player_audio_handle(handle: u64, player_id: u64) -> Option<(Entity
 
 pub(crate) fn create_video_player_by_id(entity: EntityId) -> u64 {
     let player_id = VIDEO_PLAYER_ID_SEQ.fetch_add(1, Ordering::Relaxed);
-    let internal = VideoPlayerInternal {
-        owner_entity: entity,
-        target_entity: entity,
-        clip_path: None,
-        cooked: None,
-        decoded: None,
-        worker_state: Arc::new(Mutex::new(WorkerStatus::Idle { generation: 0 })),
-        generation: 0,
-        alive: true,
-        test_decode_hook: None,
-        state: VideoPlayerState::Idle,
-        current_time: 0.0,
-        current_frame: -1,
-        presented_frame: -1,
-        playback_speed: 1.0,
-        is_looping: false,
-        play_when_prepared: false,
-        send_frame_ready_events: false,
-        volume: 1.0,
-        muted: false,
-        audio_output_mode: VideoAudioOutputMode::AudioSource,
-        audio_clip_id: None,
-        audio_attached: false,
-        pending_events: VideoEvents::default(),
-        last_error: None,
-    };
+    let internal = new_video_player_internal(entity, current_video_owner());
     if let Ok(mut map) = video_players_map().lock() {
         map.insert(player_id, Arc::new(Mutex::new(internal)));
     }

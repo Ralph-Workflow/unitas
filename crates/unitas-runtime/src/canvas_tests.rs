@@ -307,6 +307,46 @@ fn drawn_label_text(canvas: &CanvasState, overrides: &HashMap<EntityId, TextOver
         .unwrap_or_default()
 }
 
+fn drawn_label_size(canvas: &CanvasState, overrides: &HashMap<EntityId, TextOverride>) -> f32 {
+    canvas
+        .draw_items_with(SCREEN, overrides)
+        .into_iter()
+        .find_map(|item| item.text.map(|text| text.size_px))
+        .unwrap_or_default()
+}
+
+fn best_fit_override(text: &str) -> TextOverride {
+    TextOverride {
+        text: text.to_string(),
+        font_size: 14.0,
+        color: [1.0, 1.0, 1.0, 1.0],
+        layout: TextLayoutConfig {
+            alignment: TextAnchor::UpperLeft,
+            horizontal_overflow: HorizontalWrapMode::Wrap,
+            vertical_overflow: VerticalWrapMode::Overflow,
+            line_spacing: 1.0,
+        },
+    }
+}
+
+fn wrapped_text_fits(text: &str, size: f32, rect: [f32; 2]) -> bool {
+    let measured = measure_text_preferred(
+        text,
+        size,
+        [1.0, 1.0, 1.0, 1.0],
+        None,
+        false,
+        TextLayoutConfig {
+            alignment: TextAnchor::UpperLeft,
+            horizontal_overflow: HorizontalWrapMode::Wrap,
+            vertical_overflow: VerticalWrapMode::Overflow,
+            line_spacing: 1.0,
+        },
+        rect,
+    );
+    measured[0] <= rect[0] && measured[1] <= rect[1]
+}
+
 #[test]
 fn ellipsis_overflow_truncates_the_width_to_the_rect_edge() {
     let canvas = label_canvas([100.0, 30.0]);
@@ -461,5 +501,101 @@ fn ellipsis_overflow_drops_the_wrapped_lines_that_do_not_fit_the_rect_height() {
     assert!(
         drawn.ends_with(ELLIPSIS),
         "the last kept line must end with the ellipsis: {drawn}"
+    );
+}
+
+#[test]
+fn best_fit_picks_the_largest_size_whose_wrapped_text_fits_the_rect() {
+    let text = "Best fit text probe";
+    let rect = [120.0, 40.0];
+    let mut canvas = label_canvas(rect);
+    assert!(canvas.set_text_best_fit(
+        LABEL_ID,
+        BestFitConfig {
+            enabled: true,
+            min_size: 10.0,
+            max_size: 40.0,
+        },
+    ));
+    let overrides = HashMap::from([(LABEL_ID, best_fit_override(text))]);
+    let size = drawn_label_size(&canvas, &overrides);
+    assert!(
+        size >= 10.0 && size <= 40.0,
+        "the size must stay inside the best-fit bounds: {size}"
+    );
+    assert!(
+        wrapped_text_fits(text, size, rect),
+        "the picked size must fit the rect: {size}"
+    );
+    assert!(
+        !wrapped_text_fits(text, size + 1.0, rect),
+        "a larger size must not fit the rect: {size}"
+    );
+    assert_eq!(
+        size,
+        drawn_label_size(&canvas, &overrides),
+        "the best-fit size must be stable across two evaluations"
+    );
+}
+
+#[test]
+fn best_fit_keeps_the_smallest_size_when_the_rect_is_too_small() {
+    let text = "Best fit text probe";
+    let rect = [20.0, 8.0];
+    let mut canvas = label_canvas(rect);
+    assert!(canvas.set_text_best_fit(
+        LABEL_ID,
+        BestFitConfig {
+            enabled: true,
+            min_size: 12.0,
+            max_size: 30.0,
+        },
+    ));
+    let overrides = HashMap::from([(LABEL_ID, best_fit_override(text))]);
+    let size = drawn_label_size(&canvas, &overrides);
+    assert_eq!(
+        size, 12.0,
+        "a rect too small for the text must pick the minimum size: {size}"
+    );
+}
+
+#[test]
+fn best_fit_stops_at_the_maximum_size() {
+    let text = "Best fit text probe";
+    let rect = [800.0, 600.0];
+    let mut canvas = label_canvas(rect);
+    assert!(canvas.set_text_best_fit(
+        LABEL_ID,
+        BestFitConfig {
+            enabled: true,
+            min_size: 10.0,
+            max_size: 24.0,
+        },
+    ));
+    let overrides = HashMap::from([(LABEL_ID, best_fit_override(text))]);
+    let size = drawn_label_size(&canvas, &overrides);
+    assert_eq!(
+        size, 24.0,
+        "a rect large enough for every size must pick the maximum size: {size}"
+    );
+}
+
+#[test]
+fn best_fit_disabled_keeps_the_element_font_size() {
+    let text = "Best fit text probe";
+    let mut canvas = label_canvas([120.0, 40.0]);
+    assert!(canvas.set_text_best_fit(
+        LABEL_ID,
+        BestFitConfig {
+            enabled: false,
+            min_size: 10.0,
+            max_size: 40.0,
+        },
+    ));
+    let overrides = HashMap::from([(LABEL_ID, best_fit_override(text))]);
+    assert_eq!(
+        drawn_label_size(&canvas, &overrides),
+        14.0,
+        "a text without best fit must keep its own font size"
     );
 }

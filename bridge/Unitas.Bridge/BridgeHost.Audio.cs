@@ -931,15 +931,12 @@ namespace Unitas.Bridge
                 return;
             }
 
-            if (AudioListener.pause && !_isPaused)
-            {
-                RuntimeInterop.unitas_runtime_audio_set_paused(_runtimeHandle, 1U);
-            }
-            else if (!AudioListener.pause && !_isPaused)
-            {
-                RuntimeInterop.unitas_runtime_audio_set_paused(_runtimeHandle, 0U);
-            }
-
+            // The listener pause is the gameplay pause: it silences the
+            // sources that are not pause-exempt and leaves their reason
+            // inspectable. The application pause is the host's own contract
+            // (SetPaused) and mutes the whole mix, so the listener never
+            // drives it.
+            //
             // The gameplay pause mirrors the same managed flag, so it is
             // pushed every tick: a change that reached the runtime through
             // the provider can land on another runtime, and only the host's

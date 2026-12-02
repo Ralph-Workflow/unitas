@@ -10,9 +10,9 @@ use crate::render_graph::{RenderGraph, RenderPassKind};
 use super::gpu_pipelines::create_pipelines;
 use super::{
     CanvasRect, CanvasUiItem, DrawItem, GpuInstance, GpuMaterialInstance, ImageTarget, Pipelines,
-    PreparedDraw, PreparedSprite, RenderError, RenderScene, Renderer, SurfaceState,
-    TextOverlayItem, TextState, TextTarget, background_color, lock, material_draw_items,
-    opaque_order, plain_draw_items, text_item_quads, transparent_order,
+    PreparedDraw, PreparedSprite, RenderError, RenderScene, Renderer, SpritePassTargets,
+    SurfaceState, TextOverlayItem, TextState, TextTarget, background_color, lock,
+    material_draw_items, opaque_order, plain_draw_items, text_item_quads, transparent_order,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -26,11 +26,20 @@ pub struct SurfaceFrame<'a> {
 
 struct SurfaceTarget<'a> {
     color_view: &'a wgpu::TextureView,
+    resolve_view: Option<&'a wgpu::TextureView>,
     depth_view: &'a wgpu::TextureView,
     pipelines: &'a Pipelines,
     format: wgpu::TextureFormat,
     size: (u32, u32),
     scale: f32,
+    sample_count: u32,
+}
+
+impl SurfaceTarget<'_> {
+    /// The single-sampled view the resolved scene and the overlays land in.
+    fn output_view(&self) -> &wgpu::TextureView {
+        self.resolve_view.unwrap_or(self.color_view)
+    }
 }
 
 struct SurfaceOverlays<'a> {
@@ -110,21 +119,9 @@ impl Renderer {
             present_mode_for_v_sync_count(v_sync_count, &capabilities.present_modes);
         configuration.usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
         surface.configure(&self.device, &configuration);
-        let pipelines = create_pipelines(
-            &self.device,
-            &self.pipeline_layout,
-            &self.shader,
-            configuration.format,
-        );
-        let depth = self.create_depth_texture(width, height);
         let mut state = lock(&self.surface);
-        *state = Some(SurfaceState {
-            pipelines,
-            format: configuration.format,
-            config_size: (width, height),
-            depth,
-            depth_size: (width, height),
-        });
+        let surface_state = self.ensure_surface_state(&mut state, configuration.format, (width, height));
+        surface_state.config_size = (width, height);
         Ok(configuration)
     }
 
@@ -232,20 +229,93 @@ impl Renderer {
         self.render_surface_items(surface, items, frame.scene, frame.overlay, frame.canvas)
     }
 
-    fn surface_target<'a>(
-        surface_state: &'a SurfaceState,
-        color_view: &'a wgpu::TextureView,
-        depth_view: &'a wgpu::TextureView,
+    /// The surface state for a format, created when the installed state does
+    /// not match it. The swapchain path and the view path share it, so the
+    /// live surface honors the renderer's sample count.
+    fn ensure_surface_state<'a>(
+        &self,
+        state: &'a mut Option<SurfaceState>,
+        format: wgpu::TextureFormat,
         size: (u32, u32),
-    ) -> SurfaceTarget<'a> {
-        SurfaceTarget {
-            color_view,
-            depth_view,
+    ) -> &'a mut SurfaceState {
+        let sample_count = self.effective_sample_count(format);
+        let stale = match state.as_ref() {
+            Some(existing) => existing.format != format || existing.sample_count != sample_count,
+            None => true,
+        };
+        if stale {
+            let pipelines = if sample_count > 1 {
+                self.multisample_pipelines(format, sample_count)
+            } else {
+                create_pipelines(&self.device, &self.pipeline_layout, &self.shader, format)
+            };
+            *state = Some(SurfaceState {
+                pipelines,
+                format,
+                config_size: size,
+                depth: self.create_depth_texture_with_samples(size.0, size.1, sample_count),
+                depth_size: size,
+                sample_count,
+                scene: None,
+                scene_size: (0, 0),
+            });
+        }
+        state.as_mut().expect("the surface state was just created")
+    }
+
+    /// Renders the surface path into a view with the surface pipelines. A
+    /// sample count above one renders the scene into a multisampled
+    /// attachment that resolves into the view.
+    fn encode_surface_frame(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        surface_state: &mut SurfaceState,
+        output_view: &wgpu::TextureView,
+        size: (u32, u32),
+        items: &[DrawItem<'_>],
+        scene: RenderScene<'_>,
+        overlays: SurfaceOverlays<'_>,
+    ) -> Result<(), RenderError> {
+        if surface_state.depth_size != size {
+            surface_state.depth = self.create_depth_texture_with_samples(
+                size.0,
+                size.1,
+                surface_state.sample_count,
+            );
+            surface_state.depth_size = size;
+        }
+        let sample_count = surface_state.sample_count;
+        let scene_view = if sample_count > 1 {
+            if surface_state.scene_size != size || surface_state.scene.is_none() {
+                surface_state.scene = Some(self.create_multisample_color_texture(
+                    surface_state.format,
+                    sample_count,
+                    size.0,
+                    size.1,
+                ));
+                surface_state.scene_size = size;
+            }
+            surface_state
+                .scene
+                .as_ref()
+                .map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default()))
+        } else {
+            None
+        };
+        let depth_view = surface_state
+            .depth
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let target = SurfaceTarget {
+            color_view: scene_view.as_ref().unwrap_or(output_view),
+            resolve_view: scene_view.as_ref().map(|_| output_view),
+            depth_view: &depth_view,
             pipelines: &surface_state.pipelines,
             format: surface_state.format,
             size,
             scale: size.0 as f32 / surface_state.config_size.0 as f32,
-        }
+            sample_count,
+        };
+        self.encode_frame(encoder, target, items, scene, overlays)
     }
 
     fn render_surface_items(
@@ -270,41 +340,122 @@ impl Renderer {
             surface_texture.texture.width(),
             surface_texture.texture.height(),
         );
-        if surface_state.depth_size != size {
-            surface_state.depth = self.create_depth_texture(size.0, size.1);
-            surface_state.depth_size = size;
-        }
         let color_view = surface_texture
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let depth_view = surface_state
-            .depth
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        let target = Self::surface_target(surface_state, &color_view, &depth_view, size);
         let overlays = SurfaceOverlays { overlay, canvas };
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("surface"),
             });
-        self.encode_frame(&mut encoder, target, &items, scene, overlays)?;
+        self.encode_surface_frame(
+            &mut encoder,
+            surface_state,
+            &color_view,
+            size,
+            &items,
+            scene,
+            overlays,
+        )?;
         self.queue.submit(Some(encoder.finish()));
         self.queue.present(surface_texture);
         Ok(())
     }
 
+    /// Renders the live surface path into a view with the surface pipelines,
+    /// so a host without a swapchain exercises the same sample count the
+    /// windowed player renders with.
+    pub fn render_surface_to_view(
+        &self,
+        view: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+        size: (u32, u32),
+        frame: &SurfaceFrame<'_>,
+    ) -> Result<(), RenderError> {
+        if size.0 == 0 || size.1 == 0 {
+            return Ok(());
+        }
+        let items = material_draw_items(frame.instances);
+        let mut state = lock(&self.surface);
+        let surface_state = self.ensure_surface_state(&mut state, format, size);
+        let overlays = SurfaceOverlays {
+            overlay: frame.overlay,
+            canvas: frame.canvas,
+        };
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("surface-view"),
+            });
+        self.encode_surface_frame(
+            &mut encoder,
+            surface_state,
+            view,
+            size,
+            &items,
+            frame.scene,
+            overlays,
+        )?;
+        self.queue.submit(Some(encoder.finish()));
+        Ok(())
+    }
+
+    /// Renders the surface path into a view, honoring the renderer's sample
+    /// count: a count above one renders the scene into a multisampled
+    /// attachment that resolves into the view.
     pub fn render_frame_to_view(
         &self,
         view: &wgpu::TextureView,
         format: wgpu::TextureFormat,
         frame: &SurfaceFrame<'_>,
     ) -> Result<(), RenderError> {
+        let sample_count = self.effective_sample_count(format);
+        self.render_frame_to_view_with_samples(view, format, sample_count, frame)
+    }
+
+    fn render_frame_to_view_with_samples(
+        &self,
+        view: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+        sample_count: u32,
+        frame: &SurfaceFrame<'_>,
+    ) -> Result<(), RenderError> {
         if frame.size.0 == 0 || frame.size.1 == 0 {
             return Ok(());
         }
         let items = material_draw_items(frame.instances);
-        let pipelines = self.view_pipelines(format);
-        let depth_view = self.view_depth(frame.size);
+        let pipelines = if sample_count > 1 {
+            self.multisample_pipelines(format, sample_count)
+        } else {
+            self.view_pipelines(format)
+        };
+        let depth_texture = if sample_count > 1 {
+            Some(self.create_depth_texture_with_samples(
+                frame.size.0,
+                frame.size.1,
+                sample_count,
+            ))
+        } else {
+            None
+        };
+        let depth_view = match &depth_texture {
+            Some(texture) => texture.create_view(&wgpu::TextureViewDescriptor::default()),
+            None => self.view_depth(frame.size),
+        };
+        let scene_texture = if sample_count > 1 {
+            Some(self.create_multisample_color_texture(
+                format,
+                sample_count,
+                frame.size.0,
+                frame.size.1,
+            ))
+        } else {
+            None
+        };
+        let scene_view = scene_texture
+            .as_ref()
+            .map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default()));
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -313,12 +464,14 @@ impl Renderer {
         self.encode_frame(
             &mut encoder,
             SurfaceTarget {
-                color_view: view,
+                color_view: scene_view.as_ref().unwrap_or(view),
+                resolve_view: scene_view.as_ref().map(|_| view),
                 depth_view: &depth_view,
                 pipelines: &pipelines,
                 format,
                 size: frame.size,
                 scale: 1.0,
+                sample_count,
             },
             &items,
             frame.scene,
@@ -367,7 +520,7 @@ impl Renderer {
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target.color_view,
                 depth_slice: None,
-                resolve_target: None,
+                resolve_target: target.resolve_view,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(background_color(background)),
                     store: wgpu::StoreOp::Store,
@@ -385,7 +538,7 @@ impl Renderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        self.draw_skybox_background(&mut pass, target.format);
+        self.draw_skybox_background_with_samples(&mut pass, target.format, target.sample_count);
         let indices = opaque_order(items);
         self.draw_pass_indices(&mut pass, target.pipelines, items, prepared, &indices);
     }
@@ -403,7 +556,7 @@ impl Renderer {
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target.color_view,
                 depth_slice: None,
-                resolve_target: None,
+                resolve_target: target.resolve_view,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Load,
                     store: wgpu::StoreOp::Store,
@@ -431,10 +584,13 @@ impl Renderer {
         prepared_sprites: &[PreparedSprite],
         item_count: usize,
     ) {
-        self.encode_sprite_pass(
+        self.encode_sprite_pass_with_resolve(
             encoder,
-            &[target.color_view],
-            target.depth_view,
+            &SpritePassTargets {
+                color_views: &[target.color_view],
+                depth_view: target.depth_view,
+                resolve_target: target.resolve_view,
+            },
             prepared_sprites,
             &target.pipelines.sprite,
             item_count,
@@ -484,7 +640,7 @@ impl Renderer {
                 RenderPassKind::UiOverlay => {
                     self.draw_text_overlay(
                         encoder,
-                        target.color_view,
+                        target.output_view(),
                         target.format,
                         target.size,
                         target.scale,
@@ -524,7 +680,7 @@ impl Renderer {
         self.encode_surface_passes(encoder, &target, &passes);
         self.draw_canvas_items(
             encoder,
-            target.color_view,
+            target.output_view(),
             target.format,
             target.size,
             overlays.canvas,

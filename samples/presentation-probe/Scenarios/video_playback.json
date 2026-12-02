@@ -53,6 +53,13 @@
       "contains": "[probe] video frame advanced to"
     },
     {
+      "id": "video_frame_advanced_twice",
+      "after_step": 5,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] video frame advanced twice"
+    },
+    {
       "id": "video_loop_point_reached",
       "after_step": 5,
       "kind": "log",
@@ -64,7 +71,7 @@
       "after_step": 2,
       "kind": "log",
       "severity": "log",
-      "contains": "[probe] video error received mp4 container probe-corrupt.mp4"
+      "contains": "[probe] video error received VideoPlayer playback failed"
     }
   ]
 }

@@ -339,6 +339,11 @@ struct SurfaceState {
     config_size: (u32, u32),
     depth: wgpu::Texture,
     depth_size: (u32, u32),
+    /// The sample count the live surface pipelines render with.
+    sample_count: u32,
+    /// The multisampled color attachment the scene renders into.
+    scene: Option<wgpu::Texture>,
+    scene_size: (u32, u32),
 }
 
 struct TextTarget {
@@ -1074,6 +1079,50 @@ impl Renderer {
         overlay: &[TextOverlayItem],
     ) -> Result<Rgba8, RenderError> {
         self.render_offscreen_items(material_draw_items(instances), scene, size, overlay, &[])
+    }
+
+    /// The sample count the renderer honors for a format: the largest count
+    /// the device supports for the format and for the depth buffer that does
+    /// not exceed the request.
+    fn effective_sample_count(&self, format: wgpu::TextureFormat) -> u32 {
+        let requested = self.sample_count();
+        let supported = |format: wgpu::TextureFormat| {
+            let flags = self.adapter.get_texture_format_features(format).flags;
+            [
+                (8, wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X8),
+                (4, wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4),
+                (2, wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X2),
+            ]
+            .into_iter()
+            .find(|(count, flag)| *count <= requested && flags.contains(*flag))
+            .map_or(1, |(count, _)| count)
+        };
+        supported(format).min(supported(DEPTH_FORMAT))
+    }
+
+    /// A multisampled color attachment that resolves into a single-sampled
+    /// view.
+    fn create_multisample_color_texture(
+        &self,
+        format: wgpu::TextureFormat,
+        sample_count: u32,
+        width: u32,
+        height: u32,
+    ) -> wgpu::Texture {
+        self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("surface-scene-multisampled"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        })
     }
 
     fn encode_offscreen_transparent_pass(
