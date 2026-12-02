@@ -26,7 +26,7 @@ use unitas_core::{ChangeKind, EntityId, Transform, rotate_vector};
 use unitas_render::{
     BlendMode, Camera, DEFAULT_MATERIAL, DirectionalLight, GpuMaterialInstance, Image, Light2D,
     Mat4, Material, Mesh, MeshAttributes, PostSettings, RenderError, RenderScene, Renderer,
-    ShadowSettings, SurfaceFrame, TextOverlayItem, Vec3, gpu::GpuLight, look_at,
+    ShadowSettings, SurfaceFrame, TextOverlayItem, Vec3, cull::Frustum, gpu::GpuLight, look_at,
 };
 #[cfg(feature = "device")]
 use winit::window::Window;
@@ -880,11 +880,18 @@ pub fn effect_model_mat4(position: [f32; 3], size: f32) -> Mat4 {
 }
 
 pub fn scene_gpu_meshes(runtime: &Runtime) -> Vec<GpuMeshBinding> {
-    let frustum = runtime.scene_camera_frustum();
+    let frustum = runtime.staging_frustum();
+    scene_gpu_meshes_for_frustum(runtime, frustum.as_ref())
+}
+
+pub(crate) fn scene_gpu_meshes_for_frustum(
+    runtime: &Runtime,
+    frustum: Option<&unitas_render::cull::Frustum>,
+) -> Vec<GpuMeshBinding> {
     runtime
         .scene_renderables()
         .iter()
-        .filter(|renderable| runtime.renderable_visible(renderable, frustum.as_ref()))
+        .filter(|renderable| runtime.renderable_visible(renderable, frustum))
         .map(|renderable| {
             GpuMeshBinding::for_scene(
                 renderable.entity,
@@ -958,6 +965,8 @@ pub struct GpuFramePresenter<'a> {
     frames_presented: u64,
     surface_render: Option<SurfaceRender>,
     scene_generation: Option<u64>,
+    staged_camera: Option<u64>,
+    staged_viewport: Option<(u32, u32)>,
     material_refreshes: u64,
     state: SceneState,
     overlay: Vec<TextOverlayItem>,
@@ -997,6 +1006,8 @@ impl<'a> GpuFramePresenter<'a> {
             frames_presented: 0,
             surface_render: None,
             scene_generation: None,
+            staged_camera: None,
+            staged_viewport: None,
             material_refreshes: 0,
             state: SceneState::default(),
             overlay: Vec::new(),
@@ -1048,10 +1059,50 @@ impl<'a> GpuFramePresenter<'a> {
         self.surface_render = Some(hook);
     }
 
+    /// Stages the meshes the camera sees at a frame size, so the frame draws
+    /// what the camera can see and nothing else.
+    pub(crate) fn stage_meshes_for_camera(
+        &mut self,
+        runtime: &Runtime,
+        camera: Option<u64>,
+        width: u32,
+        height: u32,
+    ) {
+        let frustum =
+            camera.and_then(|camera| runtime.camera_frustum_for(camera, Some((width, height))));
+        self.set_meshes(scene_gpu_meshes_for_frustum(runtime, frustum.as_ref()));
+        self.scene_generation = Some(runtime.renderer_set_generation());
+        self.state.camera_generation = Some(runtime.camera_generation());
+        self.seed_material_revisions(runtime);
+        self.staged_camera = camera;
+        self.staged_viewport = Some((width, height));
+    }
+    /// Records the frame size the presenter draws, so the staged meshes are
+    /// culled against the dimensions of the frame.
+    pub(crate) fn set_staged_viewport(&mut self, width: u32, height: u32) {
+        if self.staged_viewport != Some((width, height)) {
+            self.staged_viewport = Some((width, height));
+            self.scene_generation = None;
+        }
+    }
+    /// The frustum the staged meshes were culled against: the camera the
+    /// presenter draws with and the size of the frame, so a refresh culls
+    /// against the same camera and dimensions.
+    fn staged_frustum(&self, runtime: &Runtime) -> Option<Frustum> {
+        let Some((width, height)) = self.staged_viewport else {
+            return runtime.staging_frustum();
+        };
+        let camera = self
+            .staged_camera
+            .or_else(|| runtime.scene_camera_handle())?;
+        runtime.camera_frustum_for(camera, Some((width, height)))
+    }
+
     pub fn bind_scene(&mut self, runtime: &Runtime) {
         self.set_meshes(scene_gpu_meshes(runtime));
         self.scene_generation = Some(runtime.renderer_set_generation());
         self.seed_material_revisions(runtime);
+        self.staged_camera = runtime.scene_camera_handle();
         if let Some(camera) = runtime.scene_camera() {
             let default = GpuCameraBinding::default();
             self.set_camera_binding(GpuCameraBinding {
@@ -1189,9 +1240,10 @@ impl<'a> GpuFramePresenter<'a> {
         let camera_generation = runtime.camera_generation();
         // The camera and the meshes it sees moved, so the staged meshes no
         // longer match what the camera sees.
-        let camera_moved = runtime
-            .scene_camera()
-            .and_then(|camera| camera.entity)
+        let camera_moved = self
+            .staged_camera
+            .or_else(|| runtime.scene_camera_handle())
+            .and_then(|camera| runtime.camera_entity(camera))
             .is_some_and(|entity| moved.contains(&entity));
         let mesh_moved = moved
             .iter()
@@ -1201,7 +1253,8 @@ impl<'a> GpuFramePresenter<'a> {
             || camera_moved
             || mesh_moved
         {
-            self.set_meshes(scene_gpu_meshes(runtime));
+            let frustum = self.staged_frustum(runtime);
+            self.set_meshes(scene_gpu_meshes_for_frustum(runtime, frustum.as_ref()));
             self.scene_generation = Some(generation);
             self.state.camera_generation = Some(camera_generation);
             self.seed_material_revisions(runtime);
@@ -1561,6 +1614,7 @@ impl<'a> GpuFramePresenter<'a> {
         width: u32,
         height: u32,
     ) -> Result<Image, WindowError> {
+        self.set_staged_viewport(width, height);
         self.refresh_scene(runtime);
         self.renderer
             .set_sample_count(msaa_sample_count_for_runtime(runtime));
@@ -1717,6 +1771,9 @@ impl<'a> GpuFramePresenter<'a> {
     pub fn present_window_frame(&mut self, runtime: &Runtime, frame: &FrameInfo) {
         let width = frame.width.max(1);
         let height = frame.height.max(1);
+        // The window draws at the size of the surface, so the staged meshes
+        // are culled against the camera and the aspect of that surface.
+        self.set_staged_viewport(width, height);
         if self.surface_render.is_none() {
             self.last_error = Some(WindowError::Render(String::from(
                 "window surface is not attached",

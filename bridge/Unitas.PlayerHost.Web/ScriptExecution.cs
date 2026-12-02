@@ -1,30 +1,51 @@
 using System;
 using System.IO;
 using System.Runtime.Loader;
+using Unitas.Bridge;
 using Unitas.Bridge.Scripting;
 
 namespace Unitas.PlayerHost.Web
 {
     /// <summary>
     /// The outcome of loading the packaged game scripts in the browser and running the
-    /// engine's script machinery over them.
+    /// engine's script machinery over the packaged scene's script entities.
     /// </summary>
     public sealed class ScriptExecutionResult
     {
-        public ScriptExecutionResult(int initializedScriptCount, string failureReason)
+        public ScriptExecutionResult(int initializedScriptCount, int sceneBoundScriptCount, int lifecycleFaultCount, string failureReason, string lifecycleFailureReason)
         {
             InitializedScriptCount = initializedScriptCount;
+            SceneBoundScriptCount = sceneBoundScriptCount;
+            LifecycleFaultCount = lifecycleFaultCount;
             FailureReason = failureReason ?? string.Empty;
+            LifecycleFailureReason = lifecycleFailureReason ?? string.Empty;
         }
 
         /// <summary>
-        /// The number of packaged game scripts the engine brought to life in the browser.
+        /// The packaged scripts whose lifecycle callback actually ran in the browser.
         /// </summary>
         public int InitializedScriptCount { get; }
 
         /// <summary>
-        /// Empty when the payload loaded and the scripts ran; otherwise the reason the
-        /// browser could not run the packaged game scripts.
+        /// The packaged scripts the scene bound to a native scene entity.
+        /// </summary>
+        public int SceneBoundScriptCount { get; }
+
+        /// <summary>
+        /// The packaged scripts whose lifecycle callback faulted. A faulting script does not
+        /// stop the other scripts, so this count never fails the load.
+        /// </summary>
+        public int LifecycleFaultCount { get; }
+
+        /// <summary>
+        /// The first fault a packaged script's lifecycle callback raised.
+        /// </summary>
+        public string LifecycleFailureReason { get; }
+
+        /// <summary>
+        /// Empty when the payload loaded; otherwise the reason the browser could not load
+        /// the packaged game scripts. A script that faults during its lifecycle does not
+        /// fail the load; its fault is reported through the lifecycle facts.
         /// </summary>
         public string FailureReason { get; }
 
@@ -32,10 +53,11 @@ namespace Unitas.PlayerHost.Web
     }
 
     /// <summary>
-    /// Loads the packaged game assembly and its generated glue into the browser runtime
-    /// through the engine's own script machinery and counts the game scripts it started.
+    /// Loads the packaged game assembly and its generated glue into the browser runtime so
+    /// the engine's script machinery can bind the packaged scene's script entities to
+    /// managed scripts, and runs the engine's lifecycle over them.
     /// </summary>
-    public static class ScriptExecution
+    public sealed class ScriptExecution
     {
         /// <summary>The staged game assembly of the packaged bundle.</summary>
         public const string GameAssemblyFileName = "Assembly-CSharp.dll";
@@ -43,13 +65,24 @@ namespace Unitas.PlayerHost.Web
         /// <summary>The generated glue assembly that binds the game scripts to the engine.</summary>
         public const string GlueAssemblyFileName = "Unitas.Generated.dll";
 
-        /// <summary>
-        /// The guid prefix the engine hands out for a script type no packaged glue bound.
-        /// Such a script was never packaged, so it is not a packaged game script.
-        /// </summary>
-        private const ulong DynamicScriptGuidHi = 0xD000000000000000UL;
+        private readonly ScriptLifecycleHost _host = new ScriptLifecycleHost();
 
-        public static ScriptExecutionResult Run(byte[] gameAssembly, byte[] glueAssembly)
+        /// <summary>
+        /// The lifecycle facts observed since the packaged payload loaded.
+        /// </summary>
+        public ScriptExecutionResult Result =>
+            new ScriptExecutionResult(
+                _host.InitializedScriptCount,
+                _host.SceneBoundScriptCount,
+                _host.LifecycleFaultCount,
+                _host.FailureReason,
+                _host.LifecycleFailureReason);
+
+        /// <summary>
+        /// Loads the packaged payload. A payload that cannot be loaded yields a failure
+        /// reason instead of a count.
+        /// </summary>
+        public void Load(byte[] gameAssembly, byte[] glueAssembly)
         {
             try
             {
@@ -63,12 +96,53 @@ namespace Unitas.PlayerHost.Web
                 ScriptGlueRegistry.LoadGlueAssembly(
                     Path.Combine(managedDirectory, GlueAssemblyFileName),
                     context);
-                return new ScriptExecutionResult(StartPackagedScripts(context), string.Empty);
             }
             catch (Exception ex)
             {
-                return new ScriptExecutionResult(0, ex.Message);
+                _host.RecordFailure(ex.Message);
             }
+        }
+
+        /// <summary>
+        /// Creates the managed script for a native scene entity of the packaged scene.
+        /// </summary>
+        public ulong CreateScript(ulong entity, ulong guidHi, ulong guidLo)
+        {
+            return _host.CreateScript(entity, guidHi, guidLo);
+        }
+
+        /// <summary>
+        /// Records a failure that stopped the packaged scripts from running.
+        /// </summary>
+        public void RecordFailure(string reason)
+        {
+            _host.RecordFailure(reason);
+        }
+
+        /// <summary>
+        /// Records a fault one packaged script raised; the other scripts keep running.
+        /// </summary>
+        public void RecordLifecycleFault(string reason)
+        {
+            _host.RecordLifecycleFault(reason);
+        }
+
+        /// <summary>Runs the engine's Awake callback for a bound script.</summary>
+        public void Awake(ulong handle)
+        {
+            _host.Awake(handle);
+        }
+
+        /// <summary>Runs the engine's OnEnable callback for a bound script.</summary>
+        public void OnEnable(ulong handle)
+        {
+            _host.OnEnable(handle);
+        }
+
+        /// <summary>Runs the engine's Start callback for a bound script.</summary>
+        public void Start(ulong handle)
+        {
+            _host.Start(handle);
         }
 
         /// <summary>
@@ -81,42 +155,6 @@ namespace Unitas.PlayerHost.Web
             File.WriteAllBytes(Path.Combine(managedDirectory, GameAssemblyFileName), gameAssembly);
             File.WriteAllBytes(Path.Combine(managedDirectory, GlueAssemblyFileName), glueAssembly);
             return managedDirectory;
-        }
-
-        /// <summary>
-        /// Starts every packaged game script the generated glue bound to the engine and
-        /// counts the ones the engine could bring to life.
-        /// </summary>
-        private static int StartPackagedScripts(AssemblyLoadContext context)
-        {
-            int started = 0;
-            foreach (var assembly in context.Assemblies)
-            {
-                if (!string.Equals(assembly.GetName().Name, "Assembly-CSharp", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                foreach (var scriptType in assembly.GetTypes())
-                {
-                    if (!ScriptGlueRegistry.TryGetOrRegisterGuidForType(scriptType, out ulong guidHi, out ulong guidLo))
-                    {
-                        continue;
-                    }
-
-                    if (guidHi == DynamicScriptGuidHi)
-                    {
-                        continue;
-                    }
-
-                    if (ScriptGlueRegistry.TryCreate(guidHi, guidLo, out _, out _))
-                    {
-                        started++;
-                    }
-                }
-            }
-
-            return started;
         }
     }
 }

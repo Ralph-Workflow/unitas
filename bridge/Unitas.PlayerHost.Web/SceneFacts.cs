@@ -14,7 +14,10 @@ namespace Unitas.PlayerHost.Web
             int frameCount,
             bool managedBoot,
             int scriptInitializedCount,
-            string scriptLoadFailureReason)
+            int scriptSceneBoundCount,
+            int scriptLifecycleFaultCount,
+            string scriptLoadFailureReason,
+            string scriptLifecycleFailureReason)
         {
             JsonObject facts = new JsonObject
             {
@@ -27,7 +30,10 @@ namespace Unitas.PlayerHost.Web
                 ["managedBoot"] = managedBoot ? 1 : 0,
                 ["managedSceneObjectCount"] = sceneObjectCount,
                 ["scriptInitializedCount"] = scriptInitializedCount,
+                ["scriptSceneBoundCount"] = scriptSceneBoundCount,
+                ["scriptLifecycleFaultCount"] = scriptLifecycleFaultCount,
                 ["scriptLoadFailureReason"] = scriptLoadFailureReason ?? string.Empty,
+                ["scriptLifecycleFailureReason"] = scriptLifecycleFailureReason ?? string.Empty,
             };
             return facts.ToJsonString();
         }

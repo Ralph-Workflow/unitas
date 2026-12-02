@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.JavaScript;
 using System.Runtime.Versioning;
@@ -38,6 +39,10 @@ namespace Unitas.PlayerHost.Web
         private static ulong _runtimeHandle;
         private static int _frameCount;
         private static int _presentStatus;
+        private static ScriptExecution? _scriptExecution;
+
+        // The native runtime drives the scene's script lifecycle through these callbacks;
+        // they stay rooted in static fields so the runtime can call them for the page's life.
         private static double _lastPointerX;
         private static double _lastPointerY;
         private static readonly byte[] PointerStateBuffer = new byte[PointerStateBytes];
@@ -305,9 +310,26 @@ namespace Unitas.PlayerHost.Web
         [JSImport("UnitasWeb.host.prefsWrite", "main.js")]
         private static partial int WriteBrowserPreferences(string content);
 
+        // The browser runtime calls these from native code; the WebAssembly runtime only
+        // allows a native-to-managed transition for an UnmanagedCallersOnly method, so the
+        // callbacks travel as unmanaged function pointers.
+        [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static unsafe extern int unitas_runtime_set_callbacks(
+            ulong runtime,
+            delegate* unmanaged[Cdecl]<ulong, ulong, ulong, ulong> createScript,
+            delegate* unmanaged[Cdecl]<ulong, void> awake,
+            delegate* unmanaged[Cdecl]<ulong, void> onEnable,
+            delegate* unmanaged[Cdecl]<ulong, void> start,
+            delegate* unmanaged[Cdecl]<ulong, double, void> fixedUpdate,
+            delegate* unmanaged[Cdecl]<ulong, double, void> update,
+            delegate* unmanaged[Cdecl]<ulong, double, void> lateUpdate,
+            delegate* unmanaged[Cdecl]<ulong, void> onDisable,
+            delegate* unmanaged[Cdecl]<ulong, void> destroy,
+            delegate* unmanaged[Cdecl]<ulong, ulong, uint, void> collision,
+            delegate* unmanaged[Cdecl]<ulong, ulong, uint, void> trigger);
+
         [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
         private static extern ulong unitas_runtime_audio_pending_stream_count(ulong handle);
-
         [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
         private static extern ulong unitas_runtime_audio_pending_stream_entity(ulong handle, ulong index);
 
@@ -353,6 +375,12 @@ namespace Unitas.PlayerHost.Web
             RuntimeInterop.StartProfilerCapture();
             Console.WriteLine("unitas-canvas-attach " + AttachCanvas());
 
+            // The packaged payload loads before the scene so the native scene's script
+            // entities bind to managed scripts and the engine drives their lifecycle.
+            ScriptExecution scripts = new ScriptExecution();
+            await LoadPackagedScriptsAsync(scripts).ConfigureAwait(true);
+            InstallScriptCallbacks(runtime, scripts);
+
             IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(runtime, (ulong)sceneBytes.Length);
             if (buffer == IntPtr.Zero)
             {
@@ -381,29 +409,143 @@ namespace Unitas.PlayerHost.Web
                 return FailBoot(runtime, (int)PlayerHostStage.BootFailed);
             }
 
-            ScriptExecutionResult scripts = await LoadAndInitializeScriptsAsync().ConfigureAwait(true);
-            PublishSceneFacts(rootCount, scripts);
+            ScriptExecutionResult scriptFacts = scripts.Result;
+            PublishSceneFacts(rootCount, scriptFacts);
             return (int)PlayerHostStage.Ok;
         }
 
         /// <summary>
-        /// Loads the packaged game scripts from the bundle's managed payload and runs the
-        /// engine's script initialization over them. A payload that cannot be loaded or
-        /// initialized yields a failure reason instead of a count.
+        /// Loads the packaged game scripts from the bundle's managed payload so the engine's
+        /// script machinery can bind the packaged scene's script entities.
         /// </summary>
-        private static async Task<ScriptExecutionResult> LoadAndInitializeScriptsAsync()
+        private static async Task LoadPackagedScriptsAsync(ScriptExecution scripts)
         {
             string sceneUrl = GetSceneUrl() ?? string.Empty;
             try
             {
                 byte[] game = await FetchManagedPayloadAsync(sceneUrl, ScriptExecution.GameAssemblyFileName).ConfigureAwait(true);
                 byte[] glue = await FetchManagedPayloadAsync(sceneUrl, ScriptExecution.GlueAssemblyFileName).ConfigureAwait(true);
-                return ScriptExecution.Run(game, glue);
+                scripts.Load(game, glue);
             }
             catch (Exception ex)
             {
-                return new ScriptExecutionResult(0, ex.Message);
+                scripts.RecordFailure(ex.Message);
             }
+        }
+
+        /// <summary>
+        /// Registers the engine's script callbacks with the native runtime so the packaged
+        /// scene's script entities bind to managed scripts. The browser runtime calls these
+        /// from native code, so they travel as unmanaged function pointers.
+        /// </summary>
+        private static unsafe void InstallScriptCallbacks(ulong runtime, ScriptExecution scripts)
+        {
+            _scriptExecution = scripts;
+            unitas_runtime_set_callbacks(
+                runtime,
+                &OnCreateScript,
+                &OnAwake,
+                &OnOnEnable,
+                &OnStart,
+                &OnFixedUpdate,
+                &OnUpdate,
+                &OnLateUpdate,
+                &OnOnDisable,
+                &OnDestroy,
+                &OnCollision,
+                &OnTrigger);
+        }
+
+        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+        private static ulong OnCreateScript(ulong entity, ulong guidHi, ulong guidLo)
+        {
+            try
+            {
+                return _scriptExecution?.CreateScript(entity, guidHi, guidLo) ?? 0UL;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // An exception crossing the unmanaged boundary aborts the browser
+                // runtime, so a faulting script is reported and the boot continues.
+                _scriptExecution?.RecordLifecycleFault("create script: " + ex.Message);
+                return 0UL;
+            }
+        }
+
+        // The browser runtime calls these from native code; the WebAssembly runtime only
+        // allows a native-to-managed transition for an UnmanagedCallersOnly method.
+        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+        private static void OnAwake(ulong handle)
+        {
+            GuardCallback(handle, static (scripts, id) => scripts.Awake(id));
+        }
+
+        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+        private static void OnOnEnable(ulong handle)
+        {
+            GuardCallback(handle, static (scripts, id) => scripts.OnEnable(id));
+        }
+
+        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+        private static void OnStart(ulong handle)
+        {
+            GuardCallback(handle, static (scripts, id) => scripts.Start(id));
+        }
+
+        // Runs a lifecycle callback behind the unmanaged boundary, where an exception
+        // would abort the browser runtime instead of the one script that raised it.
+        private static void GuardCallback(ulong handle, Action<ScriptExecution, ulong> callback)
+        {
+            ScriptExecution? scripts = _scriptExecution;
+            if (scripts == null)
+            {
+                return;
+            }
+
+            try
+            {
+                callback(scripts, handle);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                scripts.RecordLifecycleFault("lifecycle callback: " + ex.Message);
+            }
+        }
+
+        // The per-frame gameplay lifecycle is out of the browser host's slice.
+        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+        private static void OnFixedUpdate(ulong handle, double fixedDeltaSeconds)
+        {
+        }
+
+        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+        private static void OnUpdate(ulong handle, double deltaSeconds)
+        {
+        }
+
+        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+        private static void OnLateUpdate(ulong handle, double deltaSeconds)
+        {
+        }
+
+        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+        private static void OnOnDisable(ulong handle)
+        {
+        }
+
+        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+        private static void OnDestroy(ulong handle)
+        {
+        }
+
+        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+        private static void OnCollision(ulong entityA, ulong entityB, uint phase)
+        {
+        }
+
+        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+        private static void OnTrigger(ulong entityA, ulong entityB, uint phase)
+        {
         }
 
         private static async Task<byte[]> FetchManagedPayloadAsync(string sceneUrl, string fileName)
@@ -559,7 +701,10 @@ namespace Unitas.PlayerHost.Web
                 _frameCount,
                 rootCount > 0,
                 scripts.InitializedScriptCount,
-                scripts.FailureReason);
+                scripts.SceneBoundScriptCount,
+                scripts.LifecycleFaultCount,
+                scripts.FailureReason,
+                scripts.LifecycleFailureReason);
             JsonNode node = JsonNode.Parse(facts) ?? new JsonObject();
             node["audioSilentFrames"] = (long)AudioSilentFrames();
             node["audioUnderflow"] = (long)AudioUnderflow();

@@ -51,6 +51,7 @@ MOUSE_MODE_UNTRUSTED = "synthetic-untrusted"
 PREFS_KEY = "unity-web-prefs"
 PREFS_VALUE = '{"quality":"high"}'
 SCRIPT_INITIALIZED_COUNT = 2
+SCRIPT_SCENE_BOUND_COUNT = 2
 SCRIPT_LOAD_FAILURE = "the staged game assembly could not be loaded"
 
 
@@ -146,6 +147,9 @@ def managed_scene_facts() -> dict[str, object]:
         "managedBoot": MANAGED_BOOT,
         "managedSceneObjectCount": MANAGED_SCENE_OBJECT_COUNT,
         "scriptInitializedCount": SCRIPT_INITIALIZED_COUNT,
+        "scriptSceneBoundCount": SCRIPT_SCENE_BOUND_COUNT,
+        "scriptLifecycleFaultCount": 0,
+        "scriptLifecycleFailureReason": "",
         "scriptLoadFailureReason": "",
     }
 
@@ -516,9 +520,52 @@ def test_scene_facts_with_a_script_load_failure_reason_fail_the_managed_contract
     assert SCRIPT_LOAD_FAILURE in reason
 
 
+def test_scene_facts_without_a_script_scene_bound_count_fail_the_managed_contract() -> None:
+    facts = managed_scene_facts()
+    del facts["scriptSceneBoundCount"]
+    report = facts_report(facts)
+    reason = verify_web.managed_failure_reason(report)
+    assert reason is not None
+    assert "scriptSceneBoundCount" in reason
+    assert "unitas-scene-facts" in reason
+
+
+def test_scene_facts_whose_scene_bound_count_is_below_the_initialized_count_fail() -> None:
+    report = facts_report(
+        {
+            **managed_scene_facts(),
+            "scriptInitializedCount": 3,
+            "scriptSceneBoundCount": 2,
+        }
+    )
+    reason = verify_web.managed_failure_reason(report)
+    assert reason is not None
+    assert "scriptSceneBoundCount=2" in reason
+    assert "scriptInitializedCount=3" in reason
+
+
+def test_scene_facts_with_a_lifecycle_fault_fail_the_managed_contract() -> None:
+    report = facts_report(
+        {
+            **managed_scene_facts(),
+            "scriptLifecycleFaultCount": 1,
+            "scriptLifecycleFailureReason": "ArenaController: faulted",
+        }
+    )
+    reason = verify_web.managed_failure_reason(report)
+    assert reason is not None
+    assert "scriptLifecycleFaultCount=1" in reason
+    assert "ArenaController: faulted" in reason
+
+
 def test_scene_facts_with_an_initialized_game_script_pass_the_managed_contract() -> None:
     report = facts_report(
-        {**managed_scene_facts(), "scriptInitializedCount": 1, "scriptLoadFailureReason": ""}
+        {
+            **managed_scene_facts(),
+            "scriptInitializedCount": 1,
+            "scriptSceneBoundCount": 1,
+            "scriptLoadFailureReason": "",
+        }
     )
     assert verify_web.managed_failure_reason(report) is None
 

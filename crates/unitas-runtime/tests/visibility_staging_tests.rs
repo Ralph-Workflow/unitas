@@ -63,6 +63,20 @@ Transform:
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_Children: []
   m_Father: {fileID: 0}
+--- !u!1 &2500
+GameObject:
+  m_ObjectHideFlags: 0
+  m_Name: Wide
+--- !u!4 &2501
+Transform:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 2500}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 14, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
 ";
 
 fn temp_scene(name: &str) -> Result<PathBuf, Box<dyn Error>> {
@@ -163,6 +177,72 @@ fn a_mesh_without_bounds_stays_visible() -> Result<(), Box<dyn Error>> {
         scene_gpu_meshes(&runtime).len(),
         1,
         "a mesh without bounds stays visible"
+    );
+    let _ = std::fs::remove_dir_all(scene.parent().unwrap_or(&scene));
+    Ok(())
+}
+
+#[test]
+fn a_mesh_the_requested_camera_sees_is_staged() -> Result<(), Box<dyn Error>> {
+    let scene = temp_scene("requested")?;
+    let mut runtime = Runtime::new()?;
+    runtime.load_cooked_scene_file(&scene)?;
+    let camera = entity_named(&runtime, "MainCamera")?;
+    let other = entity_named(&runtime, "OtherCamera")?;
+    let visible = entity_named(&runtime, "Visible")?;
+    let mesh = cube(1.0);
+    let mesh_handle = runtime.register_render_mesh(
+        mesh.positions.clone(),
+        mesh.normals.clone(),
+        mesh.indices.clone(),
+    );
+    runtime.register_render_renderer(Some(visible), Some(mesh_handle), None);
+    let requested = runtime.register_render_camera(Some(camera));
+    let highest = runtime.register_render_camera(Some(other));
+    assert!(
+        highest > requested,
+        "the other camera must hold the higher camera handle"
+    );
+    assert_eq!(
+        runtime.staged_meshes_for_camera(requested, 640, 480),
+        vec![visible],
+        "the camera the frame renders with stages the mesh it sees"
+    );
+    assert!(
+        runtime
+            .staged_meshes_for_camera(highest, 640, 480)
+            .is_empty(),
+        "the camera that looks away stages no mesh"
+    );
+    let _ = std::fs::remove_dir_all(scene.parent().unwrap_or(&scene));
+    Ok(())
+}
+
+#[test]
+fn a_first_wide_frame_stages_the_mesh_the_wide_frustum_sees() -> Result<(), Box<dyn Error>> {
+    let scene = temp_scene("wide")?;
+    let mut runtime = Runtime::new()?;
+    runtime.load_cooked_scene_file(&scene)?;
+    let camera = entity_named(&runtime, "MainCamera")?;
+    let wide = entity_named(&runtime, "Wide")?;
+    let mesh = cube(1.0);
+    let mesh_handle = runtime.register_render_mesh(
+        mesh.positions.clone(),
+        mesh.normals.clone(),
+        mesh.indices.clone(),
+    );
+    runtime.register_render_renderer(Some(wide), Some(mesh_handle), None);
+    let handle = runtime.register_render_camera(Some(camera));
+    assert_eq!(
+        runtime.staged_meshes_for_camera(handle, 1920, 400),
+        vec![wide],
+        "the first wide frame stages the mesh the wide frustum sees"
+    );
+    assert!(
+        runtime
+            .staged_meshes_for_camera(handle, 640, 480)
+            .is_empty(),
+        "the narrow frustum leaves the wide edge mesh out"
     );
     let _ = std::fs::remove_dir_all(scene.parent().unwrap_or(&scene));
     Ok(())

@@ -213,6 +213,9 @@ REPORT_FIELDS: tuple[str, ...] = (
 
 SCENE_FACTS_PREFIX = "unitas-scene-facts "
 SCRIPT_INITIALIZED_COUNT_KEY = "scriptInitializedCount"
+SCRIPT_SCENE_BOUND_COUNT_KEY = "scriptSceneBoundCount"
+SCRIPT_LIFECYCLE_FAULT_COUNT_KEY = "scriptLifecycleFaultCount"
+SCRIPT_LIFECYCLE_FAILURE_REASON_KEY = "scriptLifecycleFailureReason"
 SCRIPT_LOAD_FAILURE_REASON_KEY = "scriptLoadFailureReason"
 
 LANE_METADATA: tuple[tuple[str, str], ...] = (
@@ -1043,8 +1046,14 @@ def script_failure_reason(facts: dict[str, object]) -> str | None:
     if SCRIPT_INITIALIZED_COUNT_KEY not in facts:
         return (
             f"the unitas-scene-facts console line carries no {SCRIPT_INITIALIZED_COUNT_KEY}; "
-            "the lane requires the number of packaged game scripts the browser host "
-            "initialized"
+            "the lane requires the number of packaged game scripts whose lifecycle "
+            "callback ran in the browser"
+        )
+    if SCRIPT_SCENE_BOUND_COUNT_KEY not in facts:
+        return (
+            f"the unitas-scene-facts console line carries no {SCRIPT_SCENE_BOUND_COUNT_KEY}; "
+            "the lane requires the number of packaged game scripts the scene bound to a "
+            "native scene entity"
         )
     load_failure = str(facts.get(SCRIPT_LOAD_FAILURE_REASON_KEY, ""))
     if load_failure:
@@ -1057,8 +1066,24 @@ def script_failure_reason(facts: dict[str, object]) -> str | None:
     if script_count <= 0:
         return (
             f"the unitas-scene-facts console line carries {SCRIPT_INITIALIZED_COUNT_KEY}="
-            f"{script_count}; the lane requires at least 1 packaged game script the browser "
-            "host initialized"
+            f"{script_count}; the lane requires at least 1 packaged game script whose "
+            "lifecycle callback ran in the browser"
+        )
+    scene_bound = as_int(facts.get(SCRIPT_SCENE_BOUND_COUNT_KEY), 0)
+    if scene_bound < script_count:
+        return (
+            f"the unitas-scene-facts console line carries {SCRIPT_SCENE_BOUND_COUNT_KEY}="
+            f"{scene_bound} below {SCRIPT_INITIALIZED_COUNT_KEY}={script_count}; the lane "
+            "requires every initialized packaged game script to be bound to a native "
+            "scene entity"
+        )
+    faults = as_int(facts.get(SCRIPT_LIFECYCLE_FAULT_COUNT_KEY), 0)
+    if faults > 0:
+        reason = str(facts.get(SCRIPT_LIFECYCLE_FAILURE_REASON_KEY, ""))
+        return (
+            f"the unitas-scene-facts console line carries {SCRIPT_LIFECYCLE_FAULT_COUNT_KEY}="
+            f"{faults} ('{reason}'); the lane requires the packaged game scripts' lifecycle "
+            "callbacks to run without a fault"
         )
     return None
 
@@ -1850,7 +1875,10 @@ def write_lane_success(report: dict[str, object]) -> None:
         f"(managedBoot={facts.get('managedBoot')}), counting "
         f"{facts.get('managedSceneObjectCount')} scene object(s) through the bindings, the "
         f"same count the native runtime reports, and initialized "
-        f"{facts.get(SCRIPT_INITIALIZED_COUNT_KEY)} packaged game script(s); the packaged "
+        f"{facts.get(SCRIPT_INITIALIZED_COUNT_KEY)} scene-bound packaged game script(s) "
+        f"(Awake/OnEnable/Start) out of "
+        f"{facts.get(SCRIPT_SCENE_BOUND_COUNT_KEY)} bound to a native scene entity with "
+        f"{facts.get(SCRIPT_LIFECYCLE_FAULT_COUNT_KEY)} lifecycle fault(s); the packaged "
         f"app ships {report['module_bytes']} bytes of wasm and rendered its first frame "
         f"{report['boot_milliseconds']:.0f}ms after page navigation start\n"
     )

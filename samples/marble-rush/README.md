@@ -67,21 +67,32 @@ reported with its real state, never hidden.
 
 ## Browser target — observed status
 
-**Browser scripting status: not yet demonstrated.** The `make verify-web` lane
+**Browser scripting status: scene-bound initialization demonstrated; full per-frame gameplay not yet demonstrated.** The `make verify-web` lane
 packages this sample's gameplay scene (`Assets/Scenes/MarbleRush.unity`) into the
 .NET WebAssembly player host, boots that packaged app in a real browser, and
 proves that the scene renders (the lane's frame-count floor and its
 canvas-pixel oracle), that browser input reaches the engine (a trusted key flip
 moves `keyState` 0 to 1 to 0), that the native profiler clock advances, and that
-the audio path emits a tone. The lane no longer accepts the managed host's boot
-flag as script evidence: the browser host loads this sample's packaged
-`Assembly-CSharp.dll` and its generated `Unitas.Generated.dll` glue and
-publishes `scriptInitializedCount`, the number of packaged game scripts the
-engine actually initialized, with `scriptLoadFailureReason` when that load
-fails. The lane rejects a payload that carries no script-initialization fact, a
-zero count, or a failure reason, so a green `make verify-web` run is the proof
-that this sample's game scripts ran in the browser; no such green run is
-recorded yet.
+the audio path emits a tone. For managed scripting, the browser host loads this
+sample's packaged `Assembly-CSharp.dll` and its generated `Unitas.Generated.dll`
+glue into a collectible load context before the cooked scene loads, then installs
+the engine's script callbacks on the native runtime
+(`RuntimeInterop.unitas_runtime_set_callbacks` in
+`bridge/Unitas.PlayerHost.Web/Host.cs`). The native runtime binds this scene's
+script entities to managed scripts through `ScriptLifecycleHost.CreateScript`
+(`bridge/Unitas.Bridge/ScriptLifecycle.cs`), which attaches each script to the
+native entity it belongs to (`SceneAttachment.AttachScriptToEntity`), and the
+native runtime then drives `Awake()`, `OnEnable()`, and `Start()` over those
+scripts with per-script exception containment. `unitas-scene-facts` publishes
+`scriptSceneBoundCount`, the number of packaged scripts the scene bound to a
+native scene entity, `scriptInitializedCount`, the number whose lifecycle
+callback actually ran script code, and `scriptLifecycleFaultCount` for scripts
+whose callback raised, with `scriptLoadFailureReason` when the payload itself
+cannot be loaded; the lane rejects a payload that carries no script fact, a zero
+initialized count, an initialized script that is not bound to a scene entity, a
+faulting lifecycle callback, or a load failure. Full per-frame gameplay in the
+browser (the per-frame `Update` loop, physics, and input-driven gameplay)
+remains a limitation and is not yet demonstrated.
 
 ## Acceptance scenarios of the specification, and their real state
 

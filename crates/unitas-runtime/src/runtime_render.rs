@@ -29,13 +29,13 @@ use crate::animation::is_sprite_renderer_sprite_binding;
 use crate::animation_math::normalize_vector;
 use crate::error::RenderError;
 use crate::presenter::{
-    GpuCameraBinding, PresentationStats, scene_gpu_meshes, transform_to_mat4,
-    view_matrix_from_transform,
+    GpuCameraBinding, PresentationStats, transform_to_mat4, view_matrix_from_transform,
 };
 use crate::runtime_cooked::{BakedRenderInputs, BakedRenderMaterial, BakedRenderMesh, BakedSprite};
 
 pub const DEFAULT_MATERIAL_COLOR: [f32; 4] = [0.5, 0.5, 0.5, 1.0];
 const SPRITE_PIXELS_PER_UNIT: f32 = 100.0;
+const DEFAULT_FRAME_ASPECT: f32 = 16.0 / 9.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderCameraParams {
@@ -92,6 +92,15 @@ pub struct RenderCamera {
     pub viewport: Option<(u32, u32)>,
 }
 
+/// The camera and the frame size the runtime draws, so every staging seam
+/// culls against the camera and the dimensions of the frame in progress.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RenderFrame {
+    pub camera: u64,
+    pub width: u32,
+    pub height: u32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderRenderer {
     pub entity: Option<EntityId>,
@@ -105,6 +114,7 @@ pub struct RenderRenderer {
 pub struct SceneRenderable<'a> {
     pub entity: EntityId,
     pub mesh: &'a Mesh,
+    pub bounds: Option<Aabb>,
     pub attributes: &'a MeshAttributes,
     pub material: &'a RenderMaterial,
     /// The handle of the material, so a reader can tell that it changed.
@@ -116,6 +126,9 @@ pub struct SceneRenderable<'a> {
 pub struct RenderMesh {
     pub mesh: Mesh,
     pub attributes: MeshAttributes,
+    /// The local-space bounds of the mesh, so the staging seam does not
+    /// rebuild them for every frame.
+    pub bounds: Option<Aabb>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -242,6 +255,7 @@ pub struct RenderWorld {
     material_revisions: HashMap<u64, u64>,
     plain_material: RenderMaterial,
     cameras: HashMap<u64, RenderCamera>,
+    frame: Option<RenderFrame>,
     renderers: HashMap<u64, RenderRenderer>,
     lights: HashMap<u64, RenderLight>,
     lights_2d: HashMap<u64, RenderLight2D>,
@@ -273,6 +287,7 @@ impl Default for RenderWorld {
             material_revisions: HashMap::new(),
             plain_material: RenderMaterial::plain(),
             cameras: HashMap::new(),
+            frame: None,
             renderers: HashMap::new(),
             lights: HashMap::new(),
             lights_2d: HashMap::new(),
@@ -484,9 +499,15 @@ impl Runtime {
             indices,
         };
         let attributes = MeshAttributes::compute(&mesh, uvs);
-        self.render
-            .meshes
-            .insert(handle, RenderMesh { mesh, attributes });
+        let bounds = Aabb::from_positions(&mesh.positions);
+        self.render.meshes.insert(
+            handle,
+            RenderMesh {
+                mesh,
+                attributes,
+                bounds,
+            },
+        );
         self.render.bump_renderer_set_generation();
         handle
     }
@@ -1440,6 +1461,7 @@ impl Runtime {
                 Some(SceneRenderable {
                     entity,
                     mesh: &render_mesh.mesh,
+                    bounds: render_mesh.bounds,
                     attributes: &render_mesh.attributes,
                     material,
                     material_handle,
@@ -1450,42 +1472,90 @@ impl Runtime {
     }
 
     pub fn scene_camera(&self) -> Option<SceneCamera> {
-        let mut selected: Option<(u64, RenderCamera)> = None;
-        for (handle, camera) in &self.render.cameras {
-            let replace = match selected {
-                Some((best, _)) => *handle > best,
-                None => true,
-            };
-            if replace {
-                selected = Some((*handle, *camera));
-            }
-        }
-        selected.map(|(_, camera)| SceneCamera {
+        let camera = self.render.cameras.get(&self.scene_camera_handle()?)?;
+        Some(SceneCamera {
             entity: camera.entity,
             params: camera.params,
         })
     }
-    /// The frustum the active scene camera sees, so the submission seam can
-    /// leave the meshes the camera cannot see out of the frame. None when
-    /// the scene has no camera, so every mesh stays visible.
-    pub(crate) fn scene_camera_frustum(&self) -> Option<Frustum> {
+    /// The handle of the camera the scene renders through, so a caller can
+    /// ask for the frustum of the camera a frame draws with.
+    pub(crate) fn scene_camera_handle(&self) -> Option<u64> {
+        self.render.cameras.keys().copied().max()
+    }
+    /// The entity a camera handle renders through.
+    pub(crate) fn camera_entity(&self, camera: u64) -> Option<EntityId> {
+        self.render
+            .cameras
+            .get(&camera)
+            .and_then(|camera| camera.entity)
+    }
+    /// The meshes a frame of this camera and size stages, so a caller can
+    /// see what the camera sees before the frame is drawn.
+    pub fn staged_meshes_for_camera(&self, camera: u64, width: u32, height: u32) -> Vec<EntityId> {
+        let frustum = self.camera_frustum_for(camera, Some((width, height)));
+        crate::presenter::scene_gpu_meshes_for_frustum(self, frustum.as_ref())
+            .iter()
+            .filter_map(|binding| binding.entity)
+            .collect()
+    }
+    /// The frustum the submission seam culls against: the camera and the
+    /// dimensions of the frame in progress, or the scene camera when no
+    /// frame runs. None when the scene has no camera, so every mesh stays
+    /// visible.
+    pub(crate) fn staging_frustum(&self) -> Option<Frustum> {
+        if let Some(frame) = self.render.frame {
+            return self.camera_frustum_for(frame.camera, Some((frame.width, frame.height)));
+        }
         let camera = self.scene_camera()?;
-        let view = match camera.entity {
+        self.frustum_for_camera(camera.entity, &camera.params, DEFAULT_FRAME_ASPECT)
+    }
+    /// The frustum for a specific camera handle and frame dimensions, so
+    /// offscreen renders cull against the exact camera and aspect they draw.
+    /// None without a frame size, so an unknown frame keeps every mesh.
+    pub(crate) fn camera_frustum_for(
+        &self,
+        camera: u64,
+        size: Option<(u32, u32)>,
+    ) -> Option<Frustum> {
+        let state = self.render.cameras.get(&camera)?;
+        let (width, height) = size?;
+        if height == 0 {
+            return None;
+        }
+        let aspect = width.max(1) as f32 / height as f32;
+        self.frustum_for_camera(state.entity, &state.params, aspect)
+    }
+    /// The frustum for the camera a frame draws with and the dimensions of that
+    /// frame, so a capture culls against the camera it renders through and not
+    /// against another camera in the scene.
+    pub(crate) fn camera_frustum_for_entity(
+        &self,
+        entity: EntityId,
+        size: (u32, u32),
+    ) -> Option<Frustum> {
+        let handle = self
+            .render
+            .cameras
+            .iter()
+            .find(|(_, camera)| camera.entity == Some(entity))
+            .map(|(handle, _)| *handle)?;
+        self.camera_frustum_for(handle, Some(size))
+    }
+    pub(crate) fn frustum_for_camera(
+        &self,
+        entity: Option<EntityId>,
+        params: &RenderCameraParams,
+        aspect: f32,
+    ) -> Option<Frustum> {
+        let view = match entity {
             Some(entity) => view_matrix_from_transform(&self.world_transform_of(entity)?),
             None => GpuCameraBinding::default().view,
         };
-        let projection = projection_for(&camera.params, self.camera_aspect());
+        let projection = projection_for(params, aspect);
         Some(Frustum::from_view_projection(
             &(projection.projection_matrix() * view),
         ))
-    }
-    /// The aspect the camera renders with, so the frustum covers the frame
-    /// the camera draws.
-    fn camera_aspect(&self) -> f32 {
-        match self.render_viewport() {
-            Some((width, height)) if height > 0 => width.max(1) as f32 / height as f32,
-            _ => 16.0 / 9.0,
-        }
     }
     /// Whether the camera sees the renderable's mesh: a mesh without bounds
     /// stays visible, because the camera cannot rule it out.
@@ -1500,7 +1570,7 @@ impl Runtime {
         let Some(transform) = self.world_transform_of(renderable.entity) else {
             return true;
         };
-        let bounds = Aabb::from_positions(&renderable.mesh.positions);
+        let bounds = renderable.bounds;
         visible(bounds.as_ref(), &transform_to_mat4(&transform), frustum)
     }
     /// Whether a renderer draws the entity, so a reader knows the entity's
@@ -2116,23 +2186,31 @@ impl Runtime {
         renderer.set_sprites(self.sprite_instances());
         renderer.set_lights_2d(&self.lights_2d());
         renderer.set_scene_lighting(&self.lights(), self.ambient());
-        let mut presenter = crate::presenter::GpuFramePresenter::new(renderer);
-        presenter.set_meshes(scene_gpu_meshes(self));
-        let default = GpuCameraBinding::default();
-        presenter.set_camera_binding(GpuCameraBinding {
-            entity: state.entity,
-            camera: projection_for(&state.params, default.camera.aspect),
-            view: default.view,
-            background: state.params.background_color,
+        self.render.frame = Some(RenderFrame {
+            camera,
+            width,
+            height,
         });
-        presenter.set_light(self.directional_light());
-        crate::presenter::apply_pending_display_quality(self);
-        presenter.set_shadow_settings(crate::presenter::shadow_settings_for_runtime(self));
-        presenter.set_post_settings(crate::presenter::post_settings_for_runtime(self));
-        let image = presenter
-            .render_offscreen(self, width, height)
-            .map_err(|error| RenderError::DeviceFailed(error.to_string()))?;
-        let bytes = image.to_bmp_bytes();
+        let image = {
+            let mut presenter = crate::presenter::GpuFramePresenter::new(renderer);
+            presenter.stage_meshes_for_camera(self, Some(camera), width, height);
+            let default = GpuCameraBinding::default();
+            presenter.set_camera_binding(GpuCameraBinding {
+                entity: state.entity,
+                camera: projection_for(&state.params, default.camera.aspect),
+                view: default.view,
+                background: state.params.background_color,
+            });
+            presenter.set_light(self.directional_light());
+            crate::presenter::apply_pending_display_quality(self);
+            presenter.set_shadow_settings(crate::presenter::shadow_settings_for_runtime(self));
+            presenter.set_post_settings(crate::presenter::post_settings_for_runtime(self));
+            presenter.render_offscreen(self, width, height)
+        };
+        self.render.frame = None;
+        let bytes = image
+            .map_err(|error| RenderError::DeviceFailed(error.to_string()))?
+            .to_bmp_bytes();
         if let Some(camera_state) = self.render.cameras.get_mut(&camera) {
             camera_state.viewport = Some((width, height));
         }
@@ -2165,19 +2243,27 @@ impl Runtime {
         renderer.set_sprites(self.sprite_instances());
         renderer.set_lights_2d(&self.lights_2d());
         renderer.set_scene_lighting(&self.lights(), self.ambient());
-        let mut presenter = crate::presenter::GpuFramePresenter::new(renderer);
-        presenter.set_meshes(scene_gpu_meshes(self));
-        let default = GpuCameraBinding::default();
-        presenter.set_camera_binding(GpuCameraBinding {
-            entity: state.entity,
-            camera: projection_for(&state.params, default.camera.aspect),
-            view: default.view,
-            background: state.params.background_color,
+        self.render.frame = Some(RenderFrame {
+            camera,
+            width,
+            height,
         });
-        presenter.set_light(self.directional_light());
-        presenter.set_shadow_settings(crate::presenter::shadow_settings_for_runtime(self));
-        let frame = crate::capture::capture_offscreen(&mut presenter, self, width, height)
-            .map_err(|error| RenderError::DeviceFailed(error.to_string()))?;
+        let frame = {
+            let mut presenter = crate::presenter::GpuFramePresenter::new(renderer);
+            presenter.stage_meshes_for_camera(self, Some(camera), width, height);
+            let default = GpuCameraBinding::default();
+            presenter.set_camera_binding(GpuCameraBinding {
+                entity: state.entity,
+                camera: projection_for(&state.params, default.camera.aspect),
+                view: default.view,
+                background: state.params.background_color,
+            });
+            presenter.set_light(self.directional_light());
+            presenter.set_shadow_settings(crate::presenter::shadow_settings_for_runtime(self));
+            crate::capture::capture_offscreen(&mut presenter, self, width, height)
+        };
+        self.render.frame = None;
+        let frame = frame.map_err(|error| RenderError::DeviceFailed(error.to_string()))?;
         let mut bytes = Vec::with_capacity(frame.id_map.len() * 4);
         for id in frame.id_map {
             bytes.extend_from_slice(&id.to_le_bytes());
@@ -2202,10 +2288,20 @@ impl Runtime {
         renderer.set_sprites(self.sprite_instances());
         renderer.set_lights_2d(&self.lights_2d());
         renderer.set_scene_lighting(&self.lights(), self.ambient());
-        let mut presenter = crate::presenter::GpuFramePresenter::new(renderer);
-        presenter.bind_scene(self);
-        crate::capture::capture_offscreen(&mut presenter, self, width, height)
-            .map_err(|error| RenderError::DeviceFailed(error.to_string()))
+        let camera = self.scene_camera_handle();
+        self.render.frame = camera.map(|camera| RenderFrame {
+            camera,
+            width,
+            height,
+        });
+        let frame = {
+            let mut presenter = crate::presenter::GpuFramePresenter::new(renderer);
+            presenter.bind_scene(self);
+            presenter.stage_meshes_for_camera(self, camera, width, height);
+            crate::capture::capture_offscreen(&mut presenter, self, width, height)
+        };
+        self.render.frame = None;
+        frame.map_err(|error| RenderError::DeviceFailed(error.to_string()))
     }
 
     pub(crate) fn gpu_renderer(&mut self) -> Result<Arc<Renderer>, RenderError> {
@@ -2940,6 +3036,120 @@ mod tests {
                 && msg.contains("m_Sprite")),
             "expected diagnostic naming asset guid and SpriteRenderer.m_Sprite, got {diags:?}"
         );
+        Ok(())
+    }
+
+    fn write_temp_visibility_scene(
+        name: &str,
+        visible_x: f32,
+    ) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+        let yaml = format!(
+            "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n\
+            --- !u!1 &1000\nGameObject:\n  m_ObjectHideFlags: 0\n  m_Name: MainCamera\n\
+            --- !u!4 &1001\nTransform:\n  m_ObjectHideFlags: 0\n  m_GameObject: {{fileID: 1000}}\n  serializedVersion: 2\n  m_LocalRotation: {{x: 0, y: 0, z: 0, w: 1}}\n  m_LocalPosition: {{x: 0, y: 0, z: -10}}\n  m_LocalScale: {{x: 1, y: 1, z: 1}}\n  m_Children: []\n  m_Father: {{fileID: 0}}\n\
+            --- !u!1 &1500\nGameObject:\n  m_ObjectHideFlags: 0\n  m_Name: OtherCamera\n\
+            --- !u!4 &1501\nTransform:\n  m_ObjectHideFlags: 0\n  m_GameObject: {{fileID: 1500}}\n  serializedVersion: 2\n  m_LocalRotation: {{x: 0, y: 0, z: 0, w: 1}}\n  m_LocalPosition: {{x: 0, y: 0, z: 100}}\n  m_LocalScale: {{x: 1, y: 1, z: 1}}\n  m_Children: []\n  m_Father: {{fileID: 0}}\n\
+            --- !u!1 &2000\nGameObject:\n  m_ObjectHideFlags: 0\n  m_Name: Visible\n\
+            --- !u!4 &2001\nTransform:\n  m_ObjectHideFlags: 0\n  m_GameObject: {{fileID: 2000}}\n  serializedVersion: 2\n  m_LocalRotation: {{x: 0, y: 0, z: 0, w: 1}}\n  m_LocalPosition: {{x: {visible_x}, y: 0, z: 0}}\n  m_LocalScale: {{x: 1, y: 1, z: 1}}\n  m_Children: []\n  m_Father: {{fileID: 0}}\n"
+        );
+        let dir = std::env::temp_dir().join(format!("unitas_rt_{name}_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Assets").join("Scenes"))?;
+        let path = dir.join("Assets").join("Scenes").join("Vis.unity");
+        std::fs::write(&path, yaml)?;
+        Ok(path)
+    }
+
+    /// The pixels the ID map covers with a drawn mesh.
+    fn id_map_hits(bytes: &[u8]) -> usize {
+        bytes
+            .chunks_exact(4)
+            .filter(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) != 0)
+            .count()
+    }
+
+    #[test]
+    fn the_requested_camera_draws_the_mesh_it_sees() -> Result<(), Box<dyn std::error::Error>> {
+        let scene = write_temp_visibility_scene("requested", 0.0)?;
+        let mut runtime = Runtime::new()?;
+        runtime.load_cooked_scene_file(&scene)?;
+        let main_cam_entity = runtime
+            .find_entity_by_name("MainCamera")
+            .ok_or("MainCamera missing")?;
+        let other_cam_entity = runtime
+            .find_entity_by_name("OtherCamera")
+            .ok_or("OtherCamera missing")?;
+        let visible_entity = runtime
+            .find_entity_by_name("Visible")
+            .ok_or("Visible missing")?;
+
+        let mesh = unitas_render::cube(1.0);
+        let mesh_handle = runtime.register_render_mesh(mesh.positions, mesh.normals, mesh.indices);
+        runtime.register_render_renderer(Some(visible_entity), Some(mesh_handle), None);
+
+        let main_cam = runtime.register_render_camera(Some(main_cam_entity));
+        let other_cam = runtime.register_render_camera(Some(other_cam_entity));
+        assert!(
+            other_cam > main_cam,
+            "the other camera holds the higher handle"
+        );
+
+        let id_bytes = runtime.render_id_map(main_cam, 64, 64)?;
+        assert!(
+            id_map_hits(&id_bytes) > 0,
+            "the requested camera draws the mesh it sees"
+        );
+        let other_bytes = runtime.render_id_map(other_cam, 64, 64)?;
+        assert_eq!(
+            id_map_hits(&other_bytes),
+            0,
+            "the camera that looks away draws no mesh"
+        );
+        if let Some(dir) = scene
+            .parent()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.parent())
+        {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_first_wide_frame_draws_the_mesh_the_wide_frustum_sees()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let scene = write_temp_visibility_scene("wide", 14.0)?;
+        let mut runtime = Runtime::new()?;
+        runtime.load_cooked_scene_file(&scene)?;
+        let main_cam_entity = runtime
+            .find_entity_by_name("MainCamera")
+            .ok_or("MainCamera missing")?;
+        let visible_entity = runtime
+            .find_entity_by_name("Visible")
+            .ok_or("Visible missing")?;
+
+        let mesh = unitas_render::cube(1.0);
+        let mesh_handle = runtime.register_render_mesh(mesh.positions, mesh.normals, mesh.indices);
+        runtime.register_render_renderer(Some(visible_entity), Some(mesh_handle), None);
+        let main_cam = runtime.register_render_camera(Some(main_cam_entity));
+
+        let id_bytes = runtime.render_id_map(main_cam, 1920, 400)?;
+        assert!(
+            id_map_hits(&id_bytes) > 0,
+            "the first wide frame draws the mesh the wide frustum sees"
+        );
+        let narrow_bytes = runtime.render_id_map(main_cam, 640, 480)?;
+        assert_eq!(
+            id_map_hits(&narrow_bytes),
+            0,
+            "the narrow frustum leaves the wide edge mesh out"
+        );
+        if let Some(dir) = scene
+            .parent()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.parent())
+        {
+            let _ = std::fs::remove_dir_all(dir);
+        }
         Ok(())
     }
 }

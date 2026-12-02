@@ -4,7 +4,9 @@ use unitas_render::capture::{CaptureFrame, CaptureInstance};
 use unitas_render::gpu::CaptureUiOverlay;
 
 use crate::canvas_gpu::canvas_ui_items;
-use crate::presenter::{GpuFramePresenter, effect_model_mat4, scene_gpu_meshes, transform_to_mat4};
+use crate::presenter::{
+    GpuFramePresenter, effect_model_mat4, scene_gpu_meshes_for_frustum, transform_to_mat4,
+};
 use crate::runtime::Runtime;
 
 const UNNAMED_OBJECT: &str = "object";
@@ -37,7 +39,11 @@ pub fn capture_offscreen(
     height: u32,
 ) -> Result<CaptureFrame, CaptureError> {
     if presenter.meshes().is_empty() {
-        presenter.set_meshes(scene_gpu_meshes(runtime));
+        // The capture renders through the presenter's camera, so the staging
+        // seam culls against that camera and the capture's own dimensions.
+        let camera = presenter.camera_binding().entity;
+        let frustum = camera.and_then(|entity| runtime.camera_frustum_for_entity(entity, (width, height)));
+        presenter.set_meshes(scene_gpu_meshes_for_frustum(runtime, frustum.as_ref()));
     }
     let (camera, view, background) = presenter.resolved_camera_and_view(runtime, width, height);
     let light = *presenter.light();

@@ -1867,28 +1867,23 @@ namespace Unitas.Bridge
         // throwing script never stops the rest of the phase.
         private static void InvokeWithOrigin(MonoBehaviour script, Action? callback, Action<MonoBehaviour>? scriptCallback)
         {
-            UnityEngine.Object? previousOrigin = LogRecorder.CurrentOrigin;
-            LogRecorder.CurrentOrigin = script;
-            SceneManager.EnterCallbackScope();
             try
             {
-                if (scriptCallback != null)
+                ScriptLifecycle.InvokeWithOrigin(script, () =>
                 {
-                    scriptCallback(script);
-                }
-                else
-                {
-                    callback!();
-                }
+                    if (scriptCallback != null)
+                    {
+                        scriptCallback(script);
+                    }
+                    else
+                    {
+                        callback!();
+                    }
+                });
             }
             catch (Exception ex) when (!(ex is OutOfMemoryException))
             {
                 Debug.LogException(ex, script);
-            }
-            finally
-            {
-                SceneManager.ExitCallbackScope();
-                LogRecorder.CurrentOrigin = previousOrigin;
             }
         }
 
