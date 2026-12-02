@@ -777,12 +777,24 @@ def packaged_asset(root: Path, suffix: str) -> str:
     return candidates[0].relative_to(root).as_posix()
 
 
+def combine_header_values(headers: Sequence[tuple[str, str]]) -> dict[str, str]:
+    # A browser combines repeated header values with ", ", so the lane records the
+    # header the page actually receives and a duplicated Content-Type cannot hide
+    # behind a mapping that keeps the last value.
+    combined: dict[str, str] = {}
+    for name, value in headers:
+        key = name.lower()
+        existing = combined.get(key)
+        combined[key] = value if existing is None else f"{existing}, {value}"
+    return combined
+
+
 def served_response_headers(port: int, path: str) -> dict[str, str]:
     connection = http.client.HTTPConnection(SERVER_HOST, port, timeout=HTTP_TIMEOUT_SECONDS)
     try:
         connection.request("GET", path)
         response = connection.getresponse()
-        headers = {name.lower(): value for name, value in response.getheaders()}
+        headers = combine_header_values(response.getheaders())
         response.read()
     except (OSError, http.client.HTTPException):
         return {}
@@ -1511,6 +1523,8 @@ class WebRequestHandler(http.server.SimpleHTTPRequestHandler):
         )
 
     def guess_type(self, path: str | os.PathLike[str]) -> str:
+        # The only Content-Type a response carries: a second one reaches the page
+        # as "application/wasm, application/wasm" and defeats the streaming load.
         return content_type_for(Path(path))
 
     def do_GET(self) -> None:
@@ -1571,8 +1585,6 @@ class WebRequestHandler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
         path = self.path.split("?", 1)[0]
-        if path.endswith(".wasm"):
-            self.send_header("Content-Type", "application/wasm")
         if path.endswith(".js"):
             self.send_header("Cache-Control", "no-store")
         if path.endswith((UCSN_SUFFIX, UAUD_SUFFIX, WEB_SCENE_URL_NAME)):
