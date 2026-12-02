@@ -8,7 +8,6 @@ from tools.emit_bindings import (
     ABI_CORE_PAIR,
     ABI_JOBS_APP_PAIR,
     ABI_SCENE_PAIR,
-    ABI_SOURCE,
     AUDIO_ANALYSIS_PAIR,
     BEGIN_MARKER,
     END_MARKER,
@@ -328,11 +327,12 @@ def test_the_migrated_files_keep_one_declaration_per_export() -> None:
             assert text.count(render_import(fn, meta, pair)) == 1
 
 
-def test_the_abi_source_exports_are_all_accounted_for() -> None:
-    names = {fn.name for fn in parse_description(ABI_SOURCE)}
+def test_every_covered_source_export_is_generated_or_skipped() -> None:
     generated = generated_exports()
     inventory = {entry.name for entry in skip_inventory()}
-    assert names <= generated | inventory
+    for pair in present_pairs(PAIRS):
+        names = {fn.name for fn in parse_description(pair.source)}
+        assert names <= generated | inventory, pair.source.name
 
 
 def test_jobs_pair_is_the_first_table_row() -> None:

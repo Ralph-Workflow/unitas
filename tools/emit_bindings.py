@@ -65,7 +65,6 @@ class ExportMeta:
     accessibility: str = "public"
     entry_point: str | None = None
     comment: str | None = None
-    params: Mapping[str, str] = field(default_factory=dict)
     types: Mapping[str, str] = field(default_factory=dict)
     skip: str | None = None
 
@@ -361,9 +360,7 @@ def render_import(fn: RustFn, meta: ExportMeta, pair: TargetPair) -> str:
     ret = "void" if fn.ret is None else cs_type(fn.ret, meta.types.get("return"))
     params = [
         (
-            meta.params.get(rust_name)
-            or pair.params.get(rust_name)
-            or managed_param_name(rust_name),
+            pair.params.get(rust_name) or managed_param_name(rust_name),
             cs_type(rust_type, meta.types.get(rust_name)),
         )
         for rust_name, rust_type in fn.params

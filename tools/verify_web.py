@@ -778,9 +778,6 @@ def packaged_asset(root: Path, suffix: str) -> str:
 
 
 def combine_header_values(headers: Sequence[tuple[str, str]]) -> dict[str, str]:
-    # A browser combines repeated header values with ", ", so the lane records the
-    # header the page actually receives and a duplicated Content-Type cannot hide
-    # behind a mapping that keeps the last value.
     combined: dict[str, str] = {}
     for name, value in headers:
         key = name.lower()
@@ -1523,8 +1520,6 @@ class WebRequestHandler(http.server.SimpleHTTPRequestHandler):
         )
 
     def guess_type(self, path: str | os.PathLike[str]) -> str:
-        # The only Content-Type a response carries: a second one reaches the page
-        # as "application/wasm, application/wasm" and defeats the streaming load.
         return content_type_for(Path(path))
 
     def do_GET(self) -> None:

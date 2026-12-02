@@ -1179,10 +1179,6 @@ async function switchServedIdentity(client, sessionId, company, product) {
   };
 }
 
-// Two project identities share one origin and one browser profile: the lane
-// writes under the identity the package serves, switches the served identity
-// through the lane control endpoint, and proves that the two never see each
-// other's store and that each keeps its own value.
 async function driveIdentityIsolation(client, sessionId, options, observations) {
   const isolation = observations.prefsIsolation;
   const original = await readServedIdentity(client, sessionId);
@@ -1261,8 +1257,6 @@ async function driveIdentityIsolation(client, sessionId, options, observations) 
     isolation.originalValue !== "";
 }
 
-// The shadowed storage makes every access throw a SecurityError; the lane
-// reads the published failure reason the player must publish for it.
 async function driveBlockedStorage(client, sessionId, options, observations) {
   const failure = observations.prefsStorageFailure;
   let identifier = "";
