@@ -165,7 +165,11 @@ namespace Unitas.Bridge
                         state.CurrentUiScaleMode,
                         state.CurrentUiReferenceResolution,
                         state.CurrentUiScreenMatchMode,
-                        state.CurrentUiMatchWidthOrHeight));
+                        state.CurrentUiMatchWidthOrHeight,
+                        state.CurrentUiBestFit,
+                        state.CurrentUiResizeTextMin,
+                        state.CurrentUiResizeTextMax,
+                        state.CurrentUiRichText));
                 }
             }
         }
@@ -257,6 +261,10 @@ namespace Unitas.Bridge
             state.CurrentUiInteractable = true;
             state.CurrentUiText = string.Empty;
             state.CurrentUiFontSize = 14f;
+            state.CurrentUiBestFit = false;
+            state.CurrentUiResizeTextMin = 10;
+            state.CurrentUiResizeTextMax = 40;
+            state.CurrentUiRichText = true;
             state.CurrentUiColor = Color.white;
             state.CurrentUiSprite = string.Empty;
             state.CurrentUiScaleMode = 1;
@@ -842,6 +850,22 @@ namespace Unitas.Bridge
                 || line.StartsWith("m_fontSize:", StringComparison.Ordinal))
             {
                 state.CurrentUiFontSize = ParseFloatValue(line, 14f);
+            }
+            else if (line.StartsWith("m_BestFit:", StringComparison.Ordinal))
+            {
+                state.CurrentUiBestFit = ParseBoolValue(line, false);
+            }
+            else if (line.StartsWith("m_MinSize:", StringComparison.Ordinal))
+            {
+                state.CurrentUiResizeTextMin = (int)ParseFloatValue(line, 10f);
+            }
+            else if (line.StartsWith("m_MaxSize:", StringComparison.Ordinal))
+            {
+                state.CurrentUiResizeTextMax = (int)ParseFloatValue(line, 40f);
+            }
+            else if (line.StartsWith("m_RichText:", StringComparison.Ordinal))
+            {
+                state.CurrentUiRichText = ParseBoolValue(line, true);
             }
             else if (line.StartsWith("m_Color:", StringComparison.Ordinal)
                 || line.StartsWith("m_fontColor:", StringComparison.Ordinal))
@@ -2325,7 +2349,11 @@ namespace Unitas.Bridge
                 int uiScaleMode,
                 Vector2 referenceResolution,
                 int screenMatchMode,
-                float matchWidthOrHeight)
+                float matchWidthOrHeight,
+                bool bestFit,
+                int resizeTextMin,
+                int resizeTextMax,
+                bool richText)
             {
                 GameObjectFileId = gameObjectFileId;
                 Kind = kind;
@@ -2339,6 +2367,10 @@ namespace Unitas.Bridge
                 ReferenceResolution = referenceResolution;
                 ScreenMatchMode = screenMatchMode;
                 MatchWidthOrHeight = matchWidthOrHeight;
+                BestFit = bestFit;
+                ResizeTextMin = resizeTextMin;
+                ResizeTextMax = resizeTextMax;
+                RichText = richText;
             }
 
             public string GameObjectFileId { get; }
@@ -2364,6 +2396,14 @@ namespace Unitas.Bridge
             public int ScreenMatchMode { get; }
 
             public float MatchWidthOrHeight { get; }
+
+            public bool BestFit { get; }
+
+            public int ResizeTextMin { get; }
+
+            public int ResizeTextMax { get; }
+
+            public bool RichText { get; }
         }
 
         private readonly struct ParsedSphereColliderRecord
@@ -2583,6 +2623,10 @@ namespace Unitas.Bridge
             public bool CurrentUiInteractable = true;
             public string CurrentUiText = string.Empty;
             public float CurrentUiFontSize = 14f;
+            public bool CurrentUiBestFit;
+            public int CurrentUiResizeTextMin = 10;
+            public int CurrentUiResizeTextMax = 40;
+            public bool CurrentUiRichText = true;
             public Color CurrentUiColor = Color.white;
             public string CurrentUiSprite = string.Empty;
             public int CurrentUiScaleMode = 1;

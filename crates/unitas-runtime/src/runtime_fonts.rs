@@ -127,6 +127,8 @@ mod tests {
                 color: [1.0, 1.0, 1.0, 1.0],
                 font_size: 14.0,
                 enabled: true,
+                best_fit: None,
+                rich_text: false,
             })],
             layout_groups: Vec::new(),
             content_size_fitters: Vec::new(),
@@ -165,6 +167,8 @@ mod tests {
                 color: [1.0, 1.0, 1.0, 1.0],
                 font_size: 14.0,
                 enabled: true,
+                best_fit: None,
+                rich_text: false,
             }));
         assert!(runtime.register_ui_font("Project Sans", BUNDLED_FONT));
         set_active_font_family("");

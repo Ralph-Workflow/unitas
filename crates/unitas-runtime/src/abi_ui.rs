@@ -12,7 +12,7 @@ use crate::canvas::{
 
 use super::{
     RuntimeState, path_buffer_offset, read_path_buffer, with_runtime_state,
-    write_string_to_path_buffer,
+    write_float_output, write_string_to_path_buffer,
 };
 
 ffi_export! {
@@ -99,6 +99,87 @@ pub extern "C" fn unitas_runtime_ui_text_style(
 }
 }
 
+ffi_export! {
+pub extern "C" fn unitas_runtime_ui_text_metrics_get(
+    runtime: u64,
+    object_id: u64,
+    resolved_font_size: *mut f32,
+    layout_width: *mut f32,
+) -> i32 {
+    if object_id == 0 || resolved_font_size.is_null() || layout_width.is_null() {
+        return -2;
+    }
+    if !write_float_output(resolved_font_size, 0.0) || !write_float_output(layout_width, 0.0) {
+        return -2;
+    }
+    match with_runtime_state(runtime, |state| {
+        let Some(metrics) = state.runtime.ui_text_metrics(object_id) else {
+            state.set_error("no text component for that object");
+            return -4;
+        };
+        if !write_float_output(resolved_font_size, metrics.resolved_size)
+            || !write_float_output(layout_width, metrics.width)
+        {
+            state.set_error("text metrics output pointer is null");
+            return -2;
+        }
+        state.clear_error();
+        0
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+ffi_export! {
+pub extern "C" fn unitas_runtime_ui_text_missing_glyph_get(runtime: u64, object_id: u64) -> i32 {
+    if object_id == 0 {
+        return -2;
+    }
+    match with_runtime_state(runtime, |state| {
+        let diagnostic = state
+            .runtime
+            .ui_text_missing_glyph(object_id)
+            .unwrap_or_default();
+        write_string_to_path_buffer(
+            state,
+            &diagnostic,
+            "missing glyph diagnostic exceeds supported length",
+        )
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+ffi_export! {
+pub extern "C" fn unitas_runtime_ui_text_best_fit_set(
+    runtime: u64,
+    object_id: u64,
+    enabled: u32,
+    min: f32,
+    max: f32,
+) -> i32 {
+    if object_id == 0 || !min.is_finite() || !max.is_finite() || min <= 0.0 || max < min {
+        return -2;
+    }
+    match with_runtime_state(runtime, |state| {
+        if state
+            .runtime
+            .set_ui_text_best_fit(object_id, enabled != 0, min, max)
+        {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("no text component for that object");
+            -4
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
 ffi_export! {
 pub extern "C" fn unitas_runtime_ui_text_layout(
     handle: u64,

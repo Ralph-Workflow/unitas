@@ -815,6 +815,18 @@ pub struct CookedRectTransform {
     pub pivot: [f32; 2],
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CookedTextBestFit {
+    pub enabled: bool,
+    pub min_size: f32,
+    pub max_size: f32,
+}
+
+/// Unity's legacy UI `Text` honours the rich-text tags by default.
+fn default_rich_text() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum CookedUiElement {
     Image {
@@ -831,6 +843,9 @@ pub enum CookedUiElement {
         color: [f32; 4],
         font_size: f32,
         enabled: bool,
+        best_fit: Option<CookedTextBestFit>,
+        #[serde(default = "default_rich_text")]
+        rich_text: bool,
     },
     Button {
         entity: u64,
@@ -2443,6 +2458,12 @@ fn cook_ui(
                 color: text.color,
                 font_size: text.font_size,
                 enabled: text.enabled,
+                best_fit: text.best_fit.map(|best_fit| CookedTextBestFit {
+                    enabled: best_fit.enabled,
+                    min_size: best_fit.min_size,
+                    max_size: best_fit.max_size,
+                }),
+                rich_text: text.rich_text,
             },
             crate::scene::UiElementComponent::Button(button) => CookedUiElement::Button {
                 entity: button.entity.as_u64(),

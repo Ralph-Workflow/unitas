@@ -180,6 +180,7 @@ namespace UnityEngine.Video
         private string _targetMaterialProperty = "_MainTex";
         private bool _isLooping;
         private bool _playOnAwake = true;
+        private bool _didPlayOnAwake;
         private bool _waitForFirstFrame = true;
         private float _playbackSpeed = 1f;
         private bool _skipOnDrop = true;
@@ -249,6 +250,7 @@ namespace UnityEngine.Video
                     continue;
                 }
 
+                player.AutoStartOnAwake();
                 player.PollNativeState();
             }
 
@@ -573,6 +575,8 @@ namespace UnityEngine.Video
                 return;
             }
 
+            // An explicit start consumes the auto-start slot so the poll never starts it twice.
+            _didPlayOnAwake = true;
             provider.Play(handle, _waitForFirstFrame);
             PollNativeState();
         }
@@ -675,6 +679,37 @@ namespace UnityEngine.Video
                 Provider?.Pause(_nativePlayerHandle);
                 PollNativeState();
             }
+        }
+
+        /// <summary>
+        /// Starts the video once when the player is awake with a source, the same
+        /// Prepare() then Play() a script would call.
+        /// </summary>
+        private void AutoStartOnAwake()
+        {
+            if (!_playOnAwake || _didPlayOnAwake)
+            {
+                return;
+            }
+
+            if (_clip == null && string.IsNullOrEmpty(_url))
+            {
+                return;
+            }
+
+            if (!isActiveAndEnabled)
+            {
+                return;
+            }
+
+            if (EnsureNativePlayer() == 0UL)
+            {
+                return;
+            }
+
+            _didPlayOnAwake = true;
+            Prepare();
+            Play();
         }
 
         private string BuildErrorMessage()

@@ -77,6 +77,10 @@ namespace Unitas.Bridge.Tests
         private const string AlphaFixture = "crates/unitas-runtime/tests/fixtures/scene_alpha.unity";
         private const string BetaFixture = "crates/unitas-runtime/tests/fixtures/scene_beta.unity";
         private const string BetaSceneName = "scene_beta";
+        private const string BestFitLabelObjectName = "TextImportBestFitLabel";
+        private const string PlainLabelObjectName = "TextImportPlainLabel";
+        private const string NoRichTextLabelObjectName = "TextImportNoRichTextLabel";
+        private const string SizedLabelObjectName = "TextImportSizedLabel";
 
         public static void Run()
         {
@@ -85,6 +89,7 @@ namespace Unitas.Bridge.Tests
             TestStory18AmbiguousSceneShortNameWarnsAndLoadsFirstMatchInBuildList();
             TestStory18LoadingSceneAbsentFromBuildListLogsErrorAndPreservesActiveScene();
             TestStory18RefusingToUnloadOnlyLoadedScene();
+            TestSceneTextImport();
         }
 
         private static void TestStory17LoadSceneAsyncAllowSceneActivationCallbackOrderAndDontDestroyOnLoad()
@@ -508,6 +513,166 @@ namespace Unitas.Bridge.Tests
             }
         }
 
+        private static void TestSceneTextImport()
+        {
+            string tempDir = Path.Combine(
+                Path.GetTempPath(),
+                "unitas_bridge_scene_text_import_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            string scenePath = Path.Combine(tempDir, "text_import.unity");
+            File.WriteAllText(scenePath, TextImportSceneYaml);
+            try
+            {
+                TestSceneTextImportsTheAuthoredBestFit(scenePath);
+                TestSceneTextWithoutBestFitKeysKeepsTheUnityDefaults(scenePath);
+                TestSceneTextImportPushesTheAuthoredBestFitToTheProvider(scenePath);
+            }
+            finally
+            {
+                Directory.Delete(tempDir, true);
+            }
+        }
+
+        private static void TestSceneTextImportsTheAuthoredBestFit(string scenePath)
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                try
+                {
+                    host.LoadScene(scenePath);
+                    host.Tick(0.016);
+
+                    UnityEngine.UI.Text? bestFit = FindImportedText(BestFitLabelObjectName);
+                    Check.That("The imported best-fit label carries a managed text component", bestFit != null);
+                    if (bestFit != null)
+                    {
+                        Check.That("The imported best-fit label keeps the best fit the scene authored", bestFit.bestFit);
+                        Check.Equal("The imported best-fit label keeps the minimum size the scene authored", 10, bestFit.resizeTextMin);
+                        Check.Equal("The imported best-fit label keeps the maximum size the scene authored", 40, bestFit.resizeTextMax);
+                        Check.That("The imported best-fit label keeps rich text on", bestFit.richText);
+                    }
+
+                    UnityEngine.UI.Text? noRichText = FindImportedText(NoRichTextLabelObjectName);
+                    Check.That("The imported label without rich text carries a managed text component", noRichText != null);
+                    if (noRichText != null)
+                    {
+                        Check.That("The imported label without rich text keeps the rich text flag the scene authored", !noRichText.richText);
+                    }
+
+                    UnityEngine.UI.Text? sized = FindImportedText(SizedLabelObjectName);
+                    Check.That("The imported sized label carries a managed text component", sized != null);
+                    if (sized != null)
+                    {
+                        Check.That("The imported sized label keeps the best fit the scene authored", sized.bestFit);
+                        Check.Equal("The imported sized label keeps the minimum size the scene authored", 12, sized.resizeTextMin);
+                        Check.Equal("The imported sized label keeps the maximum size the scene authored", 48, sized.resizeTextMax);
+                    }
+                }
+                finally
+                {
+                    DestroyImportedLabels();
+                }
+            }
+        }
+
+        private static void TestSceneTextWithoutBestFitKeysKeepsTheUnityDefaults(string scenePath)
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                try
+                {
+                    host.LoadScene(scenePath);
+                    host.Tick(0.016);
+
+                    UnityEngine.UI.Text? plain = FindImportedText(PlainLabelObjectName);
+                    Check.That("The imported label without best-fit keys carries a managed text component", plain != null);
+                    if (plain == null)
+                    {
+                        return;
+                    }
+
+                    Check.That("The imported label without best-fit keys keeps best fit off", !plain.bestFit);
+                    Check.Equal("The imported label without best-fit keys keeps the minimum size Unity defaults to", 10, plain.resizeTextMin);
+                    Check.Equal("The imported label without best-fit keys keeps the maximum size Unity defaults to", 40, plain.resizeTextMax);
+                    Check.That("The imported label without best-fit keys keeps rich text on", plain.richText);
+                }
+                finally
+                {
+                    DestroyImportedLabels();
+                }
+            }
+        }
+
+        private static void TestSceneTextImportPushesTheAuthoredBestFitToTheProvider(string scenePath)
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                UnityEngine.UI.IUiProvider? previous = UnityEngine.UI.Ui.Provider;
+                RecordingUiProvider provider = new RecordingUiProvider();
+                try
+                {
+                    UnityEngine.UI.Ui.Provider = provider;
+                    host.LoadScene(scenePath);
+                    host.Tick(0.016);
+
+                    UnityEngine.UI.Text? bestFit = FindImportedText(BestFitLabelObjectName);
+                    Check.That("The imported best-fit label carries a managed text component", bestFit != null);
+                    if (bestFit == null)
+                    {
+                        return;
+                    }
+
+                    Check.That("The imported best-fit label binds to the native scene object", bestFit.NativeObjectId != 0UL);
+                    Check.That(
+                        "The imported best fit reaches the provider",
+                        provider.HasBestFit(bestFit.NativeObjectId, true, 10f, 40f));
+                    Check.That(
+                        "The imported rich text flag reaches the provider",
+                        provider.HasRichText(bestFit.NativeObjectId, true));
+
+                    UnityEngine.UI.Text? noRichText = FindImportedText(NoRichTextLabelObjectName);
+                    if (noRichText != null)
+                    {
+                        Check.That(
+                            "The imported rich text flag the scene turned off reaches the provider",
+                            provider.HasRichText(noRichText.NativeObjectId, false));
+                    }
+
+                    UnityEngine.UI.Text? sized = FindImportedText(SizedLabelObjectName);
+                    if (sized != null)
+                    {
+                        Check.That(
+                            "The imported best fit sizes reach the provider",
+                            provider.HasBestFit(sized.NativeObjectId, true, 12f, 48f));
+                    }
+                }
+                finally
+                {
+                    UnityEngine.UI.Ui.Provider = previous;
+                    DestroyImportedLabels();
+                }
+            }
+        }
+
+        private static UnityEngine.UI.Text? FindImportedText(string objectName)
+        {
+            GameObject? owner = GameObject.Find(objectName);
+            return owner != null ? owner.GetComponent<UnityEngine.UI.Text>() : null;
+        }
+
+        private static void DestroyImportedLabels()
+        {
+            string[] names = { BestFitLabelObjectName, PlainLabelObjectName, NoRichTextLabelObjectName, SizedLabelObjectName };
+            for (int index = 0; index < names.Length; index++)
+            {
+                GameObject? label = GameObject.Find(names[index]);
+                if (label != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(label);
+                }
+            }
+        }
+
         private static BridgeHost CreateHost(string sceneRoot)
         {
             BridgeHost host = new BridgeHost();
@@ -523,5 +688,237 @@ namespace Unitas.Bridge.Tests
                 ? Path.GetFullPath(relativePath)
                 : Path.GetFullPath("../../../../../" + relativePath);
         }
+
+        private sealed class RecordingUiProvider : UnityEngine.UI.IUiProvider, UnityEngine.UI.IRichTextUiProvider
+        {
+            private readonly List<(ulong ObjectId, bool Enabled, float Min, float Max)> _bestFitCalls =
+                new List<(ulong, bool, float, float)>();
+
+            private readonly List<(ulong ObjectId, bool RichText)> _richTextCalls = new List<(ulong, bool)>();
+
+            public bool HasBestFit(ulong objectId, bool enabled, float min, float max)
+            {
+                for (int index = 0; index < _bestFitCalls.Count; index++)
+                {
+                    (ulong callId, bool callEnabled, float callMin, float callMax) = _bestFitCalls[index];
+                    if (callId == objectId && callEnabled == enabled && callMin == min && callMax == max)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            public bool HasRichText(ulong objectId, bool richText)
+            {
+                for (int index = 0; index < _richTextCalls.Count; index++)
+                {
+                    (ulong callId, bool callRichText) = _richTextCalls[index];
+                    if (callId == objectId && callRichText == richText)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            public int SetText(ulong objectId, string text)
+            {
+                return 0;
+            }
+
+            public int SetTextStyle(ulong objectId, float fontSize, Color color)
+            {
+                return 0;
+            }
+
+            public int SetTextLayout(
+                ulong objectId,
+                TextAnchor alignment,
+                HorizontalWrapMode horizontalOverflow,
+                VerticalWrapMode verticalOverflow,
+                float lineSpacing)
+            {
+                return 0;
+            }
+
+            public int SetTextBestFit(ulong objectId, bool enabled, float min, float max)
+            {
+                _bestFitCalls.Add((objectId, enabled, min, max));
+                return 0;
+            }
+
+            public int SetTextRichText(ulong objectId, bool richText)
+            {
+                _richTextCalls.Add((objectId, richText));
+                return 0;
+            }
+
+            public bool IsPointerOver()
+            {
+                return false;
+            }
+
+            public int PollPointerEvents(ulong[] events)
+            {
+                return 0;
+            }
+        }
+
+        private const string TextImportSceneYaml = @"%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1
+GameObject:
+  m_Name: HudCanvas
+  m_Layer: 5
+--- !u!4 &2
+Transform:
+  m_GameObject: {fileID: 1}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!224 &3
+RectTransform:
+  m_GameObject: {fileID: 1}
+  m_Father: {fileID: 0}
+  m_AnchorMin: {x: 0, y: 0}
+  m_AnchorMax: {x: 1, y: 1}
+  m_AnchoredPosition: {x: 0, y: 0}
+  m_SizeDelta: {x: 0, y: 0}
+  m_Pivot: {x: 0.5, y: 0.5}
+--- !u!223 &4
+Canvas:
+  m_GameObject: {fileID: 1}
+  m_Enabled: 1
+  m_RenderMode: 0
+  m_SortingOrder: 0
+--- !u!1 &20
+GameObject:
+  m_Name: TextImportBestFitLabel
+  m_Layer: 5
+--- !u!4 &21
+Transform:
+  m_GameObject: {fileID: 20}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 2}
+--- !u!224 &22
+RectTransform:
+  m_GameObject: {fileID: 20}
+  m_Father: {fileID: 3}
+  m_AnchorMin: {x: 0, y: 0}
+  m_AnchorMax: {x: 1, y: 1}
+  m_AnchoredPosition: {x: 0, y: 0}
+  m_SizeDelta: {x: 320, y: 28}
+  m_Pivot: {x: 0.5, y: 0.5}
+--- !u!114 &23
+MonoBehaviour:
+  m_GameObject: {fileID: 20}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: 5f7201a12d95ffc409449d95f23cf332, type: 3}
+  m_Text: Best fit label
+  m_FontSize: 32
+  m_Color: {r: 1, g: 1, b: 1, a: 1}
+  m_BestFit: 1
+  m_MinSize: 10
+  m_MaxSize: 40
+--- !u!1 &30
+GameObject:
+  m_Name: TextImportPlainLabel
+  m_Layer: 5
+--- !u!4 &31
+Transform:
+  m_GameObject: {fileID: 30}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 2}
+--- !u!224 &32
+RectTransform:
+  m_GameObject: {fileID: 30}
+  m_Father: {fileID: 3}
+  m_AnchorMin: {x: 0, y: 0}
+  m_AnchorMax: {x: 1, y: 1}
+  m_AnchoredPosition: {x: 0, y: 0}
+  m_SizeDelta: {x: 320, y: 28}
+  m_Pivot: {x: 0.5, y: 0.5}
+--- !u!114 &33
+MonoBehaviour:
+  m_GameObject: {fileID: 30}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: 5f7201a12d95ffc409449d95f23cf332, type: 3}
+  m_Text: Plain label
+  m_FontSize: 24
+  m_Color: {r: 1, g: 1, b: 1, a: 1}
+--- !u!1 &40
+GameObject:
+  m_Name: TextImportNoRichTextLabel
+  m_Layer: 5
+--- !u!4 &41
+Transform:
+  m_GameObject: {fileID: 40}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 2}
+--- !u!224 &42
+RectTransform:
+  m_GameObject: {fileID: 40}
+  m_Father: {fileID: 3}
+  m_AnchorMin: {x: 0, y: 0}
+  m_AnchorMax: {x: 1, y: 1}
+  m_AnchoredPosition: {x: 0, y: 0}
+  m_SizeDelta: {x: 320, y: 28}
+  m_Pivot: {x: 0.5, y: 0.5}
+--- !u!114 &43
+MonoBehaviour:
+  m_GameObject: {fileID: 40}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: 5f7201a12d95ffc409449d95f23cf332, type: 3}
+  m_Text: No rich text label
+  m_FontSize: 18
+  m_Color: {r: 1, g: 1, b: 1, a: 1}
+  m_RichText: 0
+--- !u!1 &50
+GameObject:
+  m_Name: TextImportSizedLabel
+  m_Layer: 5
+--- !u!4 &51
+Transform:
+  m_GameObject: {fileID: 50}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 2}
+--- !u!224 &52
+RectTransform:
+  m_GameObject: {fileID: 50}
+  m_Father: {fileID: 3}
+  m_AnchorMin: {x: 0, y: 0}
+  m_AnchorMax: {x: 1, y: 1}
+  m_AnchoredPosition: {x: 0, y: 0}
+  m_SizeDelta: {x: 320, y: 28}
+  m_Pivot: {x: 0.5, y: 0.5}
+--- !u!114 &53
+MonoBehaviour:
+  m_GameObject: {fileID: 50}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: 5f7201a12d95ffc409449d95f23cf332, type: 3}
+  m_Text: Sized label
+  m_FontSize: 20
+  m_Color: {r: 1, g: 1, b: 1, a: 1}
+  m_BestFit: 1
+  m_MinSize: 12
+  m_MaxSize: 48
+";
     }
 }

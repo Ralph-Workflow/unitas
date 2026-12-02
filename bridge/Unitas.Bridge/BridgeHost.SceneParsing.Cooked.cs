@@ -203,7 +203,11 @@ namespace Unitas.Bridge
                         scaler.GetProperty("ui_scale_mode").GetInt32(),
                         ReadVector2(scaler.GetProperty("reference_resolution")),
                         scaler.GetProperty("screen_match_mode").GetInt32(),
-                        scaler.GetProperty("match_width_or_height").GetSingle());
+                        scaler.GetProperty("match_width_or_height").GetSingle(),
+                        false,
+                        10,
+                        40,
+                        true);
             }
 
             foreach (JsonElement tagged in RequiredCookedArray(root, "ui_elements").EnumerateArray())
@@ -231,7 +235,18 @@ namespace Unitas.Bridge
             string text = record.TryGetProperty("text", out JsonElement textValue) ? textValue.GetString() ?? string.Empty : string.Empty;
             float fontSize = record.TryGetProperty("font_size", out JsonElement fontSizeValue) ? fontSizeValue.GetSingle() : 14f;
             Color color = record.TryGetProperty("color", out JsonElement colorValue) ? ReadColor(colorValue) : Color.white;
-            _sceneUiComponents[(entity, kind)] = CookedUiRecord(kind, enabled, interactable, text, fontSize, color, 1, new Vector2(800f, 600f), 0, 0.5f);
+            bool bestFit = false;
+            int resizeTextMin = 10;
+            int resizeTextMax = 40;
+            if (record.TryGetProperty("best_fit", out JsonElement bestFitValue) && bestFitValue.ValueKind == JsonValueKind.Object)
+            {
+                bestFit = bestFitValue.TryGetProperty("enabled", out JsonElement bestFitEnabled) && bestFitEnabled.GetBoolean();
+                resizeTextMin = bestFitValue.TryGetProperty("min_size", out JsonElement bestFitMin) ? (int)bestFitMin.GetSingle() : 10;
+                resizeTextMax = bestFitValue.TryGetProperty("max_size", out JsonElement bestFitMax) ? (int)bestFitMax.GetSingle() : 40;
+            }
+
+            bool richText = !record.TryGetProperty("rich_text", out JsonElement richTextValue) || richTextValue.GetBoolean();
+            _sceneUiComponents[(entity, kind)] = CookedUiRecord(kind, enabled, interactable, text, fontSize, color, 1, new Vector2(800f, 600f), 0, 0.5f, bestFit, resizeTextMin, resizeTextMax, richText);
         }
 
         private static ParsedUiComponentRecord CookedUiRecord(
@@ -244,7 +259,11 @@ namespace Unitas.Bridge
             int scaleMode,
             Vector2 referenceResolution,
             int screenMatchMode,
-            float matchWidthOrHeight)
+            float matchWidthOrHeight,
+            bool bestFit,
+            int resizeTextMin,
+            int resizeTextMax,
+            bool richText)
         {
             return new ParsedUiComponentRecord(
                 string.Empty,
@@ -258,7 +277,11 @@ namespace Unitas.Bridge
                 scaleMode,
                 referenceResolution,
                 screenMatchMode,
-                matchWidthOrHeight);
+                matchWidthOrHeight,
+                bestFit,
+                resizeTextMin,
+                resizeTextMax,
+                richText);
         }
 
         private ulong CookedEntity(JsonElement value)

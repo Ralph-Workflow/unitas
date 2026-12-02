@@ -1,8 +1,8 @@
 use crate::canvas::{
-    CanvasScalerOverride, CanvasState, InputFieldEndEditEvent, InputFieldValueChangedEvent,
-    SliderValueChangedEvent, TextLayoutConfig, TextOverride, ToggleValueChangedEvent,
-    UiCanvasGroupComponent, UiDrawItem, UiInputFieldComponent, UiScrollRectComponent,
-    UiSliderComponent, UiToggleComponent,
+    BestFitConfig, CanvasScalerOverride, CanvasState, InputFieldEndEditEvent,
+    InputFieldValueChangedEvent, SliderValueChangedEvent, TextLayoutConfig, TextOverride,
+    ToggleValueChangedEvent, UiCanvasGroupComponent, UiDrawItem, UiInputFieldComponent,
+    UiScrollRectComponent, UiSliderComponent, UiToggleComponent,
 };
 use std::collections::HashMap;
 use unitas_asset::scene::{UiBinding, UiElementComponent};
@@ -14,33 +14,48 @@ pub struct UiComponents {
 impl UiComponents {
     pub fn new(binding: UiBinding) -> Self {
         let mut texts = HashMap::new();
+        let mut configs: Vec<(EntityId, Option<BestFitConfig>, bool)> = Vec::new();
         for element in &binding.elements {
-            match element {
-                UiElementComponent::Text(text) => {
-                    texts.insert(
-                        text.entity,
-                        TextOverride {
-                            text: text.text.clone(),
-                            font_size: text.font_size,
-                            color: text.color,
-                            layout: TextLayoutConfig::default(),
-                        },
-                    );
-                }
-                UiElementComponent::Button(_) => {}
-                UiElementComponent::Image(_) => {}
+            if let UiElementComponent::Text(text) = element {
+                texts.insert(
+                    text.entity,
+                    TextOverride {
+                        text: text.text.clone(),
+                        font_size: text.font_size,
+                        color: text.color,
+                        layout: TextLayoutConfig::default(),
+                    },
+                );
+                configs.push((
+                    text.entity,
+                    text.best_fit.map(|best_fit| BestFitConfig {
+                        enabled: best_fit.enabled,
+                        min_size: best_fit.min_size,
+                        max_size: best_fit.max_size,
+                    }),
+                    text.rich_text,
+                ));
             }
         }
-        Self {
-            canvas: CanvasState::new(binding),
-            texts,
+        let mut canvas = CanvasState::new(binding);
+        for (entity, best_fit, rich_text) in configs {
+            if let Some(best_fit) = best_fit {
+                canvas.set_text_best_fit(entity, best_fit);
+            }
+            canvas.set_text_rich(entity, rich_text);
         }
+        Self { canvas, texts }
     }
     pub fn canvas(&self) -> &CanvasState {
         &self.canvas
     }
     pub fn canvas_mut(&mut self) -> &mut CanvasState {
         &mut self.canvas
+    }
+    /// The runtime text overrides the draw path applies, so a metrics query
+    /// reads the same text, size, and layout the draw reads.
+    pub fn text_overrides(&self) -> &HashMap<EntityId, TextOverride> {
+        &self.texts
     }
     pub fn set_input_field(&mut self, field: UiInputFieldComponent, screen_size: [f32; 2]) {
         self.canvas

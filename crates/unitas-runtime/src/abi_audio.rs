@@ -4,7 +4,8 @@ use unitas_asset::scene::{AudioFilterComponent, AudioFilterKind};
 use unitas_audio::{AudioError, AudioWorld, MusicStreamId, RolloffMode};
 
 use super::{
-    AudioClip, AudioMixerGroup, EntityId, Path, RuntimeState, read_path_buffer, with_runtime_state,
+    AudioClip, AudioMixerGroup, EntityId, Path, RuntimeState, read_path_buffer,
+    with_runtime_state, write_float_output,
 };
 
 ffi_export! {
@@ -1424,16 +1425,6 @@ fn read_utf8_argument(state: &RuntimeState, ptr: *const u8, len: usize) -> Optio
     let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
     let text = std::str::from_utf8(bytes).ok()?;
     Some(text.trim_end_matches('\0').to_string())
-}
-
-fn write_float_output(out: *mut f32, value: f32) -> bool {
-    if out.is_null() {
-        return false;
-    }
-    // SAFETY: the export contract makes the caller pass a pointer to a writable f32 it
-    // owns; the value is written once and the pointer is not retained.
-    unsafe { out.write(value) };
-    true
 }
 
 ffi_export! {

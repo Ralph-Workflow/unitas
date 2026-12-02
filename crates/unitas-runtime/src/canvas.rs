@@ -235,6 +235,15 @@ impl Default for BestFitConfig {
     }
 }
 
+/// The metrics of a text element: the font size the draw path resolves for
+/// it and the width that layout measures.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextMetrics {
+    /// The resolved font size, in canvas units.
+    pub resolved_size: f32,
+    /// The measured width of the laid-out text, in canvas units.
+    pub width: f32,
+}
 /// The largest font size whose wrapped text fits the rect, bounded by the
 /// best-fit minimum and maximum.
 fn best_fit_font_size(
@@ -852,6 +861,8 @@ impl CanvasState {
                     color: [1.0, 1.0, 1.0, 1.0],
                     font_size: 14.0,
                     enabled: true,
+                    best_fit: None,
+                    rich_text: false,
                 }));
         }
         true
@@ -1577,6 +1588,69 @@ impl CanvasState {
     /// The best-fit state of a text element.
     pub fn text_best_fit(&self, entity: EntityId) -> Option<&BestFitConfig> {
         self.text_best_fit.get(&entity)
+    }
+    /// The metrics of a text element: the font size the draw path resolves
+    /// for it and the width that layout measures, both in canvas units.
+    pub fn text_metrics(
+        &self,
+        entity: EntityId,
+        screen_size: [f32; 2],
+        texts: &HashMap<EntityId, TextOverride>,
+    ) -> Option<TextMetrics> {
+        let text = self.binding.elements.iter().find_map(|element| match element {
+            UiElementComponent::Text(text) if text.entity == entity => Some(text),
+            _ => None,
+        })?;
+        let resolved = self.resolve_all_element_rects(screen_size, texts);
+        let (rect_px, scale) = *resolved.get(&entity)?;
+        if scale <= 0.0 {
+            return None;
+        }
+        let rich_text = self.texts_rich.get(&entity).copied().unwrap_or(false);
+        let family = self.text_fonts.get(&entity).map(String::as_str);
+        let state = texts.get(&entity);
+        let layout = state.map_or_else(TextLayoutConfig::default, |state| state.layout);
+        let content = state.map_or(text.text.as_str(), |state| state.text.as_str());
+        let font_size = state.map_or(text.font_size, |state| state.font_size);
+        let color = state.map_or(text.color, |state| state.color);
+        let size_px = match self.text_best_fit.get(&entity) {
+            Some(best_fit) if best_fit.enabled => best_fit_font_size(
+                content,
+                family,
+                rich_text,
+                &layout,
+                rect_px,
+                best_fit,
+                scale,
+            ),
+            _ => font_size * scale,
+        };
+        let measured = measure_text_preferred(
+            content,
+            size_px,
+            color,
+            family,
+            rich_text,
+            layout,
+            [rect_px[2], rect_px[3]],
+        );
+        Some(TextMetrics {
+            resolved_size: size_px / scale,
+            width: measured[0] / scale,
+        })
+    }
+    /// The diagnostic of the character no font of the text's chain renders.
+    pub fn text_missing_glyph(&self, entity: EntityId) -> Option<String> {
+        let text = self.binding.elements.iter().find_map(|element| match element {
+            UiElementComponent::Text(text) if text.entity == entity => Some(text),
+            _ => None,
+        })?;
+        let family = self.text_fonts.get(&entity).map(String::as_str);
+        let Ok(mut fonts) = runtime_fonts::ui_fonts().lock() else {
+            return None;
+        };
+        let missing = fonts.missing_glyph(family, text.text.as_str())?;
+        Some(missing.diagnostic(entity.as_u64(), fonts.locale()))
     }
 
     fn mask_rect_from(

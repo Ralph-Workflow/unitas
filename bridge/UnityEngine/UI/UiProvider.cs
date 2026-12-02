@@ -74,6 +74,24 @@ namespace UnityEngine.UI
             VerticalWrapMode verticalOverflow,
             float lineSpacing);
 
+        int SetTextBestFit(ulong objectId, bool enabled, float min, float max) => 0;
+
+        bool TryGetTextMetrics(
+            ulong objectId,
+            out float resolvedFontSize,
+            out float layoutWidth)
+        {
+            resolvedFontSize = 0f;
+            layoutWidth = 0f;
+            return false;
+        }
+
+        bool TryGetTextMissingGlyph(ulong objectId, out string diagnostic)
+        {
+            diagnostic = string.Empty;
+            return false;
+        }
+
         int SetTextFont(ulong objectId, string family) => 0;
 
         int RegisterFont(string family, byte[] data) => 0;

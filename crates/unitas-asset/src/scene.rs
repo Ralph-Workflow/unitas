@@ -40,9 +40,9 @@ pub use scene_navigation::{
 pub use scene_physics::parse_physic_material;
 pub use scene_ui::{
     CanvasComponent, CanvasMatchMode, CanvasRenderMode, CanvasScaleMode, CanvasScalerComponent,
-    ContentSizeFitMode, LayoutGroupAxis, RectTransformComponent, UiBinding, UiButtonComponent,
-    UiContentSizeFitterComponent, UiElementComponent, UiImageComponent, UiLayoutGroupComponent,
-    UiPadding, UiTextComponent, CANVAS_CLASS, RECT_TRANSFORM_CLASS,
+    ContentSizeFitMode, LayoutGroupAxis, RectTransformComponent, TextBestFit, UiBinding,
+    UiButtonComponent, UiContentSizeFitterComponent, UiElementComponent, UiImageComponent,
+    UiLayoutGroupComponent, UiPadding, UiTextComponent, CANVAS_CLASS, RECT_TRANSFORM_CLASS,
 };
 
 #[path = "scene_anim.rs"]

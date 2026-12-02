@@ -6,9 +6,10 @@ use unitas_core::EntityId;
 
 use super::{DEFAULT_UI_REFERENCE_RESOLUTION, Runtime};
 use crate::canvas::{
-    CanvasScalerOverride, InputFieldEndEditEvent, InputFieldValueChangedEvent,
-    SliderValueChangedEvent, TextLayoutConfig, ToggleValueChangedEvent, UiCanvasGroupComponent,
-    UiDrawItem, UiInputFieldComponent, UiSliderComponent, UiToggleComponent,
+    BestFitConfig, CanvasScalerOverride, InputFieldEndEditEvent, InputFieldValueChangedEvent,
+    SliderValueChangedEvent, TextLayoutConfig, TextMetrics, ToggleValueChangedEvent,
+    UiCanvasGroupComponent, UiDrawItem, UiInputFieldComponent, UiSliderComponent,
+    UiToggleComponent,
 };
 
 impl Runtime {
@@ -120,6 +121,61 @@ impl Runtime {
         self.scenes
             .iter_mut()
             .any(|scene| scene.ui.set_text_rich(entity, rich_text))
+    }
+    /// The metrics of a text element: the font size the draw path resolves
+    /// for it and the width that layout measures.
+    pub fn ui_text_metrics(&self, object_id: u64) -> Option<TextMetrics> {
+        if object_id == 0 {
+            return None;
+        }
+        let entity = EntityId::new(object_id);
+        let screen_size = self.ui_screen_size();
+        self.scenes
+            .iter()
+            .rev()
+            .find_map(|scene| {
+                scene
+                    .ui
+                    .canvas()
+                    .text_metrics(entity, screen_size, scene.ui.text_overrides())
+            })
+    }
+    /// The diagnostic of the character no font of the text's chain renders.
+    pub fn ui_text_missing_glyph(&self, object_id: u64) -> Option<String> {
+        if object_id == 0 {
+            return None;
+        }
+        let entity = EntityId::new(object_id);
+        self.scenes
+            .iter()
+            .rev()
+            .find_map(|scene| scene.ui.canvas().text_missing_glyph(entity))
+    }
+    /// Sets the best-fit bounds a text element sizes itself within.
+    pub fn set_ui_text_best_fit(
+        &mut self,
+        object_id: u64,
+        enabled: bool,
+        min: f32,
+        max: f32,
+    ) -> bool {
+        if !min.is_finite() || !max.is_finite() || min <= 0.0 || max < min {
+            return false;
+        }
+        if !self.ensure_ui_text(object_id) {
+            return false;
+        }
+        let entity = EntityId::new(object_id);
+        self.scenes.iter_mut().any(|scene| {
+            scene.ui.canvas_mut().set_text_best_fit(
+                entity,
+                BestFitConfig {
+                    enabled,
+                    min_size: min,
+                    max_size: max,
+                },
+            )
+        })
     }
 
     pub fn set_ui_layout_group(

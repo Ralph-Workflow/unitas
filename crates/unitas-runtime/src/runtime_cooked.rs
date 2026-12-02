@@ -32,7 +32,7 @@ use unitas_asset::scene::{
     PhysicsBinding, RectTransformComponent, RenderBinding, RigidbodyCollisionDetection,
     RigidbodyComponent, RigidbodyInterpolation, SceneEnvironment, SceneLightKind,
     SceneNavMeshTriangle, ScriptBinding, SphereColliderComponent, SpriteDrawMode,
-    SpriteRendererComponent, TrailBinding, UiBinding, UiButtonComponent,
+    SpriteRendererComponent, TextBestFit, TrailBinding, UiBinding, UiButtonComponent,
     UiContentSizeFitterComponent, UiElementComponent, UiImageComponent, UiLayoutGroupComponent,
     UiPadding, UiTextComponent,
 };
@@ -1097,12 +1097,20 @@ pub(crate) fn ui_from_cooked(scene: &CookedScene) -> UiBinding {
                     color,
                     font_size,
                     enabled,
+                    best_fit,
+                    rich_text,
                 } => UiElementComponent::Text(UiTextComponent {
                     entity: entity(*id),
                     text: text.clone(),
                     color: *color,
                     font_size: *font_size,
                     enabled: *enabled,
+                    best_fit: best_fit.map(|best_fit| TextBestFit {
+                        enabled: best_fit.enabled,
+                        min_size: best_fit.min_size,
+                        max_size: best_fit.max_size,
+                    }),
+                    rich_text: *rich_text,
                 }),
                 CookedUiElement::Button {
                     entity: id,

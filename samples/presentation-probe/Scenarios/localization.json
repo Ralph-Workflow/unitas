@@ -69,7 +69,7 @@
     },
     {
       "id": "localization_locale_persisted",
-      "after_step": 2,
+      "after_step": 4,
       "kind": "log",
       "severity": "log",
       "contains": "[probe] locale fr"

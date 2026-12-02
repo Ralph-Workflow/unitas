@@ -690,6 +690,17 @@ pub extern "C" fn unitas_runtime_project_version(handle: u64) -> i32 {
 }
 }
 
+/// Writes a value through the caller-owned output pointer an export
+/// declares.
+fn write_float_output(out: *mut f32, value: f32) -> bool {
+    if out.is_null() {
+        return false;
+    }
+    // SAFETY: the export contract makes the caller pass a pointer to a writable f32 it
+    // owns; the value is written once and the pointer is not retained.
+    unsafe { out.write(value) };
+    true
+}
 fn write_string_to_path_buffer(state: &mut RuntimeState, value: &str, overflow_error: &str) -> i32 {
     let bytes = value.as_bytes();
     let needed = bytes.len() + 1;

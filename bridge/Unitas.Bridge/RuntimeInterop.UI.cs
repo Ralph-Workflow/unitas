@@ -151,6 +151,32 @@ namespace Unitas.Bridge
         // END GENERATED: tools/emit_bindings.py ui
     }
 
+    /// <summary>
+    /// Native entry points for the uGUI text metrics surface. The native ABI is
+    /// still landing, so every declaration for it lives in this one class: a
+    /// changed export name or out-value convention is corrected here alone.
+    /// </summary>
+    internal static class UiTextBindings
+    {
+        [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_text_metrics_get")]
+        internal static extern int TextMetricsGet(
+            ulong runtime,
+            ulong objectId,
+            out float resolvedFontSize,
+            out float layoutWidth);
+
+        [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_text_missing_glyph_get")]
+        internal static extern int TextMissingGlyphGet(ulong runtime, ulong objectId);
+
+        [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_text_best_fit_set")]
+        internal static extern int TextBestFitSet(
+            ulong runtime,
+            ulong objectId,
+            uint enabled,
+            float min,
+            float max);
+    }
+
     internal sealed partial class RuntimeUiProvider : UnityEngine.UI.IUiProvider, UnityEngine.UI.IRichTextUiProvider, UnityEngine.IRectTransformProvider
     {
         private const int RectValueCount = 10;
@@ -229,6 +255,54 @@ namespace Unitas.Bridge
                 _runtimeHandle,
                 objectId,
                 richText ? 1U : 0U);
+        }
+
+        public bool TryGetTextMetrics(
+            ulong objectId,
+            out float resolvedFontSize,
+            out float layoutWidth)
+        {
+            resolvedFontSize = 0f;
+            layoutWidth = 0f;
+            return UiTextBindings.TextMetricsGet(
+                _runtimeHandle,
+                objectId,
+                out resolvedFontSize,
+                out layoutWidth) == 0;
+        }
+
+        public bool TryGetTextMissingGlyph(ulong objectId, out string diagnostic)
+        {
+            diagnostic = string.Empty;
+            int byteLength = UiTextBindings.TextMissingGlyphGet(_runtimeHandle, objectId);
+            if (byteLength < 0)
+            {
+                return false;
+            }
+
+            if (byteLength == 0)
+            {
+                return true;
+            }
+
+            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, (ulong)byteLength);
+            if (buffer == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            diagnostic = Marshal.PtrToStringUTF8(buffer, byteLength) ?? string.Empty;
+            return true;
+        }
+
+        public int SetTextBestFit(ulong objectId, bool enabled, float min, float max)
+        {
+            return UiTextBindings.TextBestFitSet(
+                _runtimeHandle,
+                objectId,
+                enabled ? 1U : 0U,
+                min,
+                max);
         }
 
         public int SetTextFont(ulong objectId, string family)

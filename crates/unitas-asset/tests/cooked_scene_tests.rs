@@ -6,13 +6,13 @@
 use std::path::PathBuf;
 
 use unitas_asset::cooked_scene::{
-    cook_scene_file, scene_digest, CookedAnimator, CookedAudio, CookedAudioClip, CookedCanvas,
-    CookedCollider2D, CookedColliderShape2D, CookedContentSizeFitter, CookedController,
-    CookedEffector2D, CookedEffectorKind2D, CookedLayoutGroup, CookedNavAgent, CookedNavLink,
-    CookedNavObstacle, CookedNavSurface, CookedPadding, CookedParticle, CookedRectTransform,
-    CookedScene, CookedSceneError, CookedSprite, CookedTerrain, CookedTextureBlob, CookedTileAsset,
-    CookedTileCell, CookedTilemap, CookedTrail, CookedUiElement, COOKED_SCENE_MAGIC,
-    COOKED_SCENE_VERSION,
+    checksum_of, cook_scene_file, scene_digest, CookedAnimator, CookedAudio, CookedAudioClip,
+    CookedCanvas, CookedCollider2D, CookedColliderShape2D, CookedContentSizeFitter,
+    CookedController, CookedEffector2D, CookedEffectorKind2D, CookedLayoutGroup, CookedNavAgent,
+    CookedNavLink, CookedNavObstacle, CookedNavSurface, CookedPadding, CookedParticle,
+    CookedRectTransform, CookedScene, CookedSceneError, CookedSprite, CookedTerrain,
+    CookedTextureBlob, CookedTileAsset, CookedTileCell, CookedTilemap, CookedTrail, CookedUiElement,
+    COOKED_SCENE_MAGIC, COOKED_SCENE_VERSION,
 };
 use unitas_asset::meta::GuidIndex;
 use unitas_asset::scene::{assemble_scene_file_bundle, AmbientMode, FogKind, SceneLightKind};
@@ -596,6 +596,8 @@ fn interface_section_mutations() -> Vec<(&'static str, Mutation)> {
                     color: [1.0; 4],
                     font_size: 24.0,
                     enabled: true,
+                    best_fit: None,
+                    rich_text: true,
                 });
                 Ok(())
             }),
@@ -758,6 +760,22 @@ MonoBehaviour: {m_GameObject: {fileID: 1}, m_Enabled: 1, m_Script: {fileID: 1150
 
 const UI_SPRITE_GUID: &str = "11111111111111111111111111111111";
 
+/// A legacy UI `Text` names the size range it fits into and whether the
+/// rich-text tags in its content are honoured.
+const UI_TEXT_SCENE: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1
+GameObject: {m_Name: Score, m_Layer: 5}
+--- !u!224 &2
+RectTransform: {m_GameObject: {fileID: 1}, m_Father: {fileID: 0}, m_AnchorMin: {x: 0, y: 0}, m_AnchorMax: {x: 1, y: 1}, m_AnchoredPosition: {x: 0, y: 0}, m_SizeDelta: {x: 32, y: 32}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!114 &3
+MonoBehaviour: {m_GameObject: {fileID: 1}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 5f7201a12d95ffc409449d95f23cf332, type: 3}, m_Text: Score, m_FontSize: 24, m_Color: {r: 1, g: 1, b: 1, a: 1}, m_BestFit: 1, m_MinSize: 10, m_MaxSize: 40, m_RichText: 0}
+";
+
+/// The bytes the cooker writes ahead of the payload: the magic, the version,
+/// the payload length, and the digest block.
+const COOKED_HEADER_BYTES: usize = 4 + 4 + 8 + 32;
+
 struct UiSpriteProject {
     root: PathBuf,
     scene: PathBuf,
@@ -896,6 +914,81 @@ fn ui_image_sprite_and_border_reach_the_cooked_payload_and_the_digest(
     let _ = std::fs::remove_dir_all(&red.root);
     let _ = std::fs::remove_dir_all(&blue.root);
     let _ = std::fs::remove_dir_all(&bordered.root);
+    Ok(())
+}
+
+/// The scene a text-only probe cooks from: a GameObject with a legacy UI
+/// `Text` that declares its best-fit range and its rich-text flag.
+fn cook_ui_text_scene(tag: &str) -> Result<CookedScene, Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir().join(format!("unitas_cooked_text_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("Assets"))?;
+    let scene = root.join("Assets/Score.unity");
+    std::fs::write(&scene, UI_TEXT_SCENE)?;
+    Ok(cook_scene_file(&scene, None)?)
+}
+
+#[test]
+fn cooked_text_carries_best_fit_and_rich_text_through_encode_decode(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let cooked = cook_ui_text_scene("carries")?;
+    assert_eq!(cooked.ui_elements.len(), 1, "the scene has one text");
+    let CookedUiElement::Text {
+        best_fit,
+        rich_text,
+        font_size,
+        ..
+    } = &cooked.ui_elements[0]
+    else {
+        return Err("the element is not a text".into());
+    };
+    assert_eq!(*font_size, 24.0);
+    assert!(!*rich_text, "the scene turned the rich-text tags off");
+    let best_fit = best_fit.as_ref().ok_or("the text carries no best fit")?;
+    assert!(best_fit.enabled, "the scene asked for the best fit");
+    assert_eq!(best_fit.min_size, 10.0);
+    assert_eq!(best_fit.max_size, 40.0);
+
+    let decoded = CookedScene::decode(&cooked.encode()?)?;
+    assert_eq!(decoded.ui_elements, cooked.ui_elements);
+    Ok(())
+}
+
+#[test]
+fn old_cooked_text_json_without_the_new_keys_decodes_to_the_defaults(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let cooked = cook_ui_text_scene("defaults")?;
+    let encoded = cooked.encode()?;
+    let mut body: serde_json::Value =
+        serde_json::from_slice(&encoded[COOKED_HEADER_BYTES..])?;
+    let elements = body
+        .get_mut("ui_elements")
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or("the payload carries no ui elements")?;
+    let element = elements.first_mut().ok_or("the payload carries no element")?;
+    let variant = element
+        .get_mut("Text")
+        .and_then(serde_json::Value::as_object_mut)
+        .ok_or("the payload carries no text variant")?;
+    variant.remove("best_fit");
+    variant.remove("rich_text");
+    let old = serde_json::to_vec(&body)?;
+
+    let mut framed = Vec::with_capacity(COOKED_HEADER_BYTES + old.len());
+    framed.extend_from_slice(&COOKED_SCENE_MAGIC);
+    framed.extend_from_slice(&COOKED_SCENE_VERSION.to_le_bytes());
+    framed.extend_from_slice(&(old.len() as u64).to_le_bytes());
+    let mut digest = [0u8; 32];
+    digest[..8].copy_from_slice(&checksum_of(&old).to_le_bytes());
+    framed.extend_from_slice(&digest);
+    framed.extend_from_slice(&old);
+
+    let decoded = CookedScene::decode(&framed)?;
+    let CookedUiElement::Text { best_fit, rich_text, .. } = &decoded.ui_elements[0] else {
+        return Err("the element is not a text".into());
+    };
+    assert!(best_fit.is_none(), "old content names no best fit");
+    assert!(*rich_text, "Unity's default turns the rich-text tags on");
     Ok(())
 }
 

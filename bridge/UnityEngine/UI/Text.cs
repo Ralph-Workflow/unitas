@@ -154,26 +154,83 @@ namespace UnityEngine.UI
         public bool bestFit
         {
             get => _bestFit;
-            set => _bestFit = value;
+            set
+            {
+                _bestFit = value;
+                ApplyBestFit();
+            }
         }
 
         public int resizeTextMin
         {
             get => _resizeTextMin;
-            set => _resizeTextMin = value;
+            set
+            {
+                _resizeTextMin = value;
+                ApplyBestFit();
+            }
         }
 
         public int resizeTextMax
         {
             get => _resizeTextMax;
-            set => _resizeTextMax = value;
+            set
+            {
+                _resizeTextMax = value;
+                ApplyBestFit();
+            }
         }
 
-        public int resolvedFontSize => _bestFit ? Math.Clamp(_fontSize, _resizeTextMin, _resizeTextMax) : _fontSize;
+        public int resolvedFontSize
+        {
+            get
+            {
+                IUiProvider? provider = Ui.Provider;
+                ulong objectId = NativeObjectId;
+                if (provider != null
+                    && objectId != 0UL
+                    && provider.TryGetTextMetrics(objectId, out float resolved, out _))
+                {
+                    return Mathf.RoundToInt(resolved);
+                }
 
-        public string lastFallbackDiagnostic => string.Empty;
+                return _bestFit ? Math.Clamp(_fontSize, _resizeTextMin, _resizeTextMax) : _fontSize;
+            }
+        }
 
-        public float layoutWidth => 0f;
+        public string lastFallbackDiagnostic
+        {
+            get
+            {
+                IUiProvider? provider = Ui.Provider;
+                ulong objectId = NativeObjectId;
+                if (provider != null
+                    && objectId != 0UL
+                    && provider.TryGetTextMissingGlyph(objectId, out string diagnostic))
+                {
+                    return diagnostic;
+                }
+
+                return string.Empty;
+            }
+        }
+
+        public float layoutWidth
+        {
+            get
+            {
+                IUiProvider? provider = Ui.Provider;
+                ulong objectId = NativeObjectId;
+                if (provider != null
+                    && objectId != 0UL
+                    && provider.TryGetTextMetrics(objectId, out _, out float width))
+                {
+                    return width;
+                }
+
+                return 0f;
+            }
+        }
 
         public ulong NativeObjectId
         {
@@ -213,6 +270,18 @@ namespace UnityEngine.UI
                 _horizontalOverflow,
                 _verticalOverflow,
                 _lineSpacing);
+        }
+
+        private void ApplyBestFit()
+        {
+            IUiProvider? provider = Ui.Provider;
+            ulong objectId = NativeObjectId;
+            if (provider == null || objectId == 0UL)
+            {
+                return;
+            }
+
+            provider.SetTextBestFit(objectId, _bestFit, _resizeTextMin, _resizeTextMax);
         }
 
         private void ApplyRichText()

@@ -22,6 +22,9 @@ use super::{
 const DEFAULT_UI_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const DEFAULT_UI_FONT_SIZE: f32 = 14.0;
 const DEFAULT_UI_ENABLED: bool = true;
+const DEFAULT_UI_BEST_FIT_MIN: f32 = 10.0;
+const DEFAULT_UI_BEST_FIT_MAX: f32 = 40.0;
+const DEFAULT_UI_RICH_TEXT: bool = true;
 const DEFAULT_REFERENCE_RESOLUTION: [f32; 2] = [800.0, 600.0];
 const DEFAULT_MATCH_WIDTH_OR_HEIGHT: f32 = 0.0;
 
@@ -83,6 +86,13 @@ pub struct UiImageComponent {
     pub sprite_border: [f32; 4],
 }
 
+/// The bounds a text element sizes itself within when it best fits.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextBestFit {
+    pub enabled: bool,
+    pub min_size: f32,
+    pub max_size: f32,
+}
 #[derive(Debug, Clone, PartialEq)]
 pub struct UiTextComponent {
     pub entity: EntityId,
@@ -90,6 +100,11 @@ pub struct UiTextComponent {
     pub color: [f32; 4],
     pub font_size: f32,
     pub enabled: bool,
+    /// The best-fit bounds the author gave the element, absent when the
+    /// element does not best fit.
+    pub best_fit: Option<TextBestFit>,
+    /// Whether rich-text tags in the text are parsed.
+    pub rich_text: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -354,6 +369,12 @@ fn collect_ui_mono_behaviour(
             let text_node = body.get("m_Text").or_else(|| body.get("m_text"));
             let color_node = body.get("m_Color").or_else(|| body.get("m_fontColor"));
             let font_size_node = body.get("m_FontSize").or_else(|| body.get("m_fontSize"));
+            let best_fit = yaml_bool(body.get("m_BestFit"), false).then(|| TextBestFit {
+                enabled: true,
+                min_size: yaml_f32(body.get("m_MinSize"), DEFAULT_UI_BEST_FIT_MIN, |v| v > 0.0),
+                max_size: yaml_f32(body.get("m_MaxSize"), DEFAULT_UI_BEST_FIT_MAX, |v| v > 0.0),
+            });
+            let rich_text_node = body.get("m_RichText").or_else(|| body.get("m_richText"));
             binding
                 .elements
                 .push(UiElementComponent::Text(UiTextComponent {
@@ -365,6 +386,8 @@ fn collect_ui_mono_behaviour(
                     color: color4_or(color_node, DEFAULT_UI_COLOR),
                     font_size: yaml_f32(font_size_node, DEFAULT_UI_FONT_SIZE, |v| v > 0.0),
                     enabled: yaml_bool(body.get("m_Enabled"), DEFAULT_UI_ENABLED),
+                    best_fit,
+                    rich_text: yaml_bool(rich_text_node, DEFAULT_UI_RICH_TEXT),
                 }));
         }
         BUTTON_SCRIPT_GUID => {

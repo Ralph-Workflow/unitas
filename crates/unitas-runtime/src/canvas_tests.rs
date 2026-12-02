@@ -1,6 +1,6 @@
 use super::canvas_ellipsis::truncate_with_ellipsis;
 use super::*;
-use unitas_render::glyphs::strip_rich_tags;
+use unitas_render::glyphs::{BUNDLED_FONT_FAMILY, strip_rich_tags};
 
 const SCREEN: [f32; 2] = [800.0, 600.0];
 const CANVAS_ID: EntityId = EntityId::new(100);
@@ -57,6 +57,8 @@ fn scroll_canvas() -> CanvasState {
                 text: "label".to_string(),
                 font_size: 14.0,
                 color: [1.0, 1.0, 1.0, 1.0],
+                best_fit: None,
+                rich_text: false,
             }),
         ],
         layout_groups: Vec::new(),
@@ -262,6 +264,9 @@ fn ellipsis_overflow_truncates_draw_item_text_inside_the_rect() {
 }
 
 fn label_canvas(label_size: [f32; 2]) -> CanvasState {
+    text_canvas("label", label_size)
+}
+fn text_canvas(text: &str, label_size: [f32; 2]) -> CanvasState {
     CanvasState::new(UiBinding {
         canvases: vec![CanvasComponent {
             entity: CANVAS_ID,
@@ -276,9 +281,11 @@ fn label_canvas(label_size: [f32; 2]) -> CanvasState {
         elements: vec![UiElementComponent::Text(UiTextComponent {
             entity: LABEL_ID,
             enabled: true,
-            text: "label".to_string(),
+            text: text.to_string(),
             font_size: 14.0,
             color: [1.0, 1.0, 1.0, 1.0],
+            best_fit: None,
+            rich_text: false,
         })],
         layout_groups: Vec::new(),
         content_size_fitters: Vec::new(),
@@ -597,5 +604,102 @@ fn best_fit_disabled_keeps_the_element_font_size() {
         drawn_label_size(&canvas, &overrides),
         14.0,
         "a text without best fit must keep its own font size"
+    );
+}
+#[test]
+fn text_metrics_resolve_the_size_the_draw_path_draws() {
+    let text = "Best fit text probe";
+    let mut canvas = text_canvas(text, [70.0, 20.0]);
+    assert!(canvas.set_text_best_fit(
+        LABEL_ID,
+        BestFitConfig {
+            enabled: true,
+            min_size: 10.0,
+            max_size: 40.0,
+        },
+    ));
+    let metrics = canvas.text_metrics(LABEL_ID, SCREEN, &HashMap::new());
+    assert!(
+        metrics.is_some_and(|metrics| metrics.resolved_size < 14.0),
+        "the best fit must shrink the authored size: {metrics:?}"
+    );
+    assert!(
+        metrics.is_some_and(|metrics| metrics.resolved_size >= 10.0),
+        "the resolved size must stay inside the best-fit bounds: {metrics:?}"
+    );
+    assert_eq!(
+        metrics.map(|metrics| metrics.resolved_size),
+        Some(drawn_label_size(&canvas, &HashMap::new())),
+        "the metrics must resolve the size the draw path draws"
+    );
+}
+#[test]
+fn text_metrics_follow_the_runtime_override_the_draw_path_applies() {
+    let mut canvas = text_canvas("Best fit text probe", [70.0, 20.0]);
+    assert!(canvas.set_text_best_fit(
+        LABEL_ID,
+        BestFitConfig {
+            enabled: true,
+            min_size: 10.0,
+            max_size: 40.0,
+        },
+    ));
+    let mut overrides = HashMap::new();
+    overrides.insert(LABEL_ID, best_fit_override("A much longer runtime override text"));
+    assert_eq!(
+        canvas
+            .text_metrics(LABEL_ID, SCREEN, &overrides)
+            .map(|metrics| metrics.resolved_size),
+        Some(drawn_label_size(&canvas, &overrides)),
+        "the metrics must resolve the size the draw path draws with the same override"
+    );
+}
+#[test]
+fn text_metrics_keep_the_authored_size_without_a_best_fit() {
+    let canvas = text_canvas("Best fit text probe", [70.0, 20.0]);
+    let metrics = canvas.text_metrics(LABEL_ID, SCREEN, &HashMap::new());
+    assert_eq!(
+        metrics.map(|metrics| metrics.resolved_size),
+        Some(14.0),
+        "without a best fit the authored size stands"
+    );
+}
+#[test]
+fn text_metrics_measure_a_width_that_grows_with_the_content() {
+    let short = text_canvas("Hi", [800.0, 40.0]);
+    let long = text_canvas("Hi there, this text is much longer than the short one", [800.0, 40.0]);
+    let short_width = short
+        .text_metrics(LABEL_ID, SCREEN, &HashMap::new())
+        .map(|metrics| metrics.width);
+    let long_width = long
+        .text_metrics(LABEL_ID, SCREEN, &HashMap::new())
+        .map(|metrics| metrics.width);
+    assert!(
+        short_width.is_some_and(|width| width > 0.0),
+        "the measured width must be positive: {short_width:?}"
+    );
+    assert!(
+        long_width
+            .zip(short_width)
+            .is_some_and(|(long, short)| long > short),
+        "the longer text must measure wider: {long_width:?} against {short_width:?}"
+    );
+}
+#[test]
+fn text_metrics_name_the_character_no_font_renders() {
+    let mut canvas = text_canvas("\u{E000}", [200.0, 40.0]);
+    assert!(canvas.set_text_font(LABEL_ID, BUNDLED_FONT_FAMILY));
+    let diagnostic = canvas.text_missing_glyph(LABEL_ID);
+    assert!(
+        diagnostic
+            .as_deref()
+            .is_some_and(|diagnostic| diagnostic.contains('\u{E000}')),
+        "the diagnostic must name the character: {diagnostic:?}"
+    );
+    assert!(
+        diagnostic
+            .as_deref()
+            .is_some_and(|diagnostic| diagnostic.contains(BUNDLED_FONT_FAMILY)),
+        "the diagnostic must name the font: {diagnostic:?}"
     );
 }

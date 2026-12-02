@@ -93,6 +93,7 @@ namespace Unitas.Bridge.Tests
                 ("UiWidgetTests.Run", () => UiWidgetTests.Run()),
                 ("CanvasWidgetTests.Run", () => CanvasWidgetTests.Run()),
                 ("TextMeshProTests.Run", () => TextMeshProTests.Run()),
+                ("TextMetricsTests", () => TextMetricsTests.Run()),
                 ("RectTransformTests.Run", () => RectTransformTests.Run()),
                 ("TestCharacterControllerDefaultsAndNullProvider", () => TestCharacterControllerDefaultsAndNullProvider()),
                 ("TestEndToEndCharacterControllerMoveAndSceneLoad", () => TestEndToEndCharacterControllerMoveAndSceneLoad()),

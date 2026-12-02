@@ -870,6 +870,10 @@ namespace Unitas.Bridge
                         text.fontSize = (int)state.FontSize;
                         text.color = state.Color;
                         text.text = state.Text;
+                        text.bestFit = state.BestFit;
+                        text.resizeTextMin = state.ResizeTextMin;
+                        text.resizeTextMax = state.ResizeTextMax;
+                        text.richText = state.RichText;
                     }
                     else if (script is TMPro.TMP_Text tmp)
                     {

@@ -15,6 +15,8 @@ namespace Unitas.Bridge.Tests
             public int StateReads;
             public int AdvanceCalls;
             public int CreateCalls;
+            public int PrepareCalls;
+            public int PlayCalls;
             public uint EventBits;
             public string? ErrorMessage;
 
@@ -35,11 +37,13 @@ namespace Unitas.Bridge.Tests
 
             public bool Prepare(ulong playerHandle, bool waitForFirstFrame)
             {
+                PrepareCalls++;
                 return true;
             }
 
             public bool Play(ulong playerHandle, bool waitForFirstFrame)
             {
+                PlayCalls++;
                 return true;
             }
 
@@ -128,6 +132,9 @@ namespace Unitas.Bridge.Tests
         {
             TheHostPollsTheLivePlayersWithoutAdvancingThem();
             TheErrorEventFiresFromThePoll();
+            ThePlayerWithPlayOnAwakeStartsOnceOnTheFirstPoll();
+            ThePlayerWithoutPlayOnAwakeNeverStarts();
+            AnExplicitPlayIsNotReplayedByThePoll();
         }
 
         private static void TheHostPollsTheLivePlayersWithoutAdvancingThem()
@@ -165,6 +172,95 @@ namespace Unitas.Bridge.Tests
                         "no managed path advances the player per frame",
                         0,
                         provider.AdvanceCalls);
+                }
+            }
+            finally
+            {
+                VideoPlayer.Provider = saved;
+            }
+        }
+
+        private static void ThePlayerWithPlayOnAwakeStartsOnceOnTheFirstPoll()
+        {
+            RecordingProvider provider = new RecordingProvider();
+            IVideoPlayerProvider? saved = VideoPlayer.Provider;
+            VideoPlayer.Provider = provider;
+            try
+            {
+                using (BridgeHost host = new BridgeHost())
+                {
+                    GameObject go = new GameObject("ProbePlayOnAwakeVideoPlayer");
+                    VideoPlayer player = go.AddComponent<VideoPlayer>();
+                    player.clip = new VideoClip("probe://play-on-awake.mp4", 64u, 64u, 30UL, 30.0, 1.0);
+                    Check.That("playOnAwake is on by default", player.playOnAwake);
+
+                    host.Tick(0.016);
+                    Check.Equal("the first poll prepares the clip exactly once", 1, provider.PrepareCalls);
+                    Check.Equal("the first poll starts playback exactly once", 1, provider.PlayCalls);
+
+                    host.Tick(0.016);
+                    Check.Equal("the second poll never prepares again", 1, provider.PrepareCalls);
+                    Check.Equal("the second poll never starts playback again", 1, provider.PlayCalls);
+
+                    UnityEngine.Object.Destroy(go);
+                }
+            }
+            finally
+            {
+                VideoPlayer.Provider = saved;
+            }
+        }
+
+        private static void ThePlayerWithoutPlayOnAwakeNeverStarts()
+        {
+            RecordingProvider provider = new RecordingProvider();
+            IVideoPlayerProvider? saved = VideoPlayer.Provider;
+            VideoPlayer.Provider = provider;
+            try
+            {
+                using (BridgeHost host = new BridgeHost())
+                {
+                    GameObject go = new GameObject("ProbeManualVideoPlayer");
+                    VideoPlayer player = go.AddComponent<VideoPlayer>();
+                    player.clip = new VideoClip("probe://manual.mp4", 64u, 64u, 30UL, 30.0, 1.0);
+                    player.playOnAwake = false;
+
+                    host.Tick(0.016);
+                    Check.Equal("playOnAwake off never prepares", 0, provider.PrepareCalls);
+                    Check.Equal("playOnAwake off never starts playback", 0, provider.PlayCalls);
+
+                    UnityEngine.Object.Destroy(go);
+                }
+            }
+            finally
+            {
+                VideoPlayer.Provider = saved;
+            }
+        }
+
+        private static void AnExplicitPlayIsNotReplayedByThePoll()
+        {
+            RecordingProvider provider = new RecordingProvider();
+            IVideoPlayerProvider? saved = VideoPlayer.Provider;
+            VideoPlayer.Provider = provider;
+            try
+            {
+                using (BridgeHost host = new BridgeHost())
+                {
+                    GameObject go = new GameObject("ProbeExplicitPlayVideoPlayer");
+                    VideoPlayer player = go.AddComponent<VideoPlayer>();
+                    player.clip = new VideoClip("probe://explicit.mp4", 64u, 64u, 30UL, 30.0, 1.0);
+
+                    player.Play();
+                    Check.Equal("the explicit play starts playback once", 1, provider.PlayCalls);
+
+                    host.Tick(0.016);
+                    // Invariant: the auto-start is a component-lifetime decision, so a
+                    // manual start is never replayed and a disable/re-enable never restarts.
+                    Check.Equal("the poll never prepares over a manual start", 0, provider.PrepareCalls);
+                    Check.Equal("the poll never starts playback twice", 1, provider.PlayCalls);
+
+                    UnityEngine.Object.Destroy(go);
                 }
             }
             finally
