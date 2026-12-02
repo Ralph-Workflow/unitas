@@ -1100,6 +1100,29 @@ def _rewrite_packaged_checkpoints(document: dict[str, object], scenario_dir: Pat
         checkpoint["reference"] = str((scenario_dir / reference).resolve())
 
 
+def _resolve_packaged_steps(
+    document: dict[str, object],
+    base_dir: Path,
+    project_dir: Path,
+    bundle_dir: Path,
+    scenes: dict[str, str],
+) -> None:
+    steps = document.get("steps")
+    if not isinstance(steps, list):
+        return
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        load_scene = step.get("load_scene")
+        if not isinstance(load_scene, dict):
+            continue
+        path = load_scene.get("path")
+        if isinstance(path, str):
+            load_scene["path"] = packaged_cooked_scene_path(
+                path, base_dir, project_dir, bundle_dir, scenes
+            )
+
+
 def packaged_scenario_document(
     scenario_path: Path,
     project_dir: Path,
@@ -1117,20 +1140,7 @@ def packaged_scenario_document(
         document["scene"] = packaged_cooked_scene_path(
             scene, base_dir, project_dir, bundle_dir, scenes
         )
-    steps = document.get("steps")
-    if isinstance(steps, list):
-        for step in steps:
-            if not isinstance(step, dict):
-                continue
-            load_scene = step.get("load_scene")
-            if not isinstance(load_scene, dict):
-                continue
-            path = load_scene.get("path")
-            if not isinstance(path, str):
-                continue
-            load_scene["path"] = packaged_cooked_scene_path(
-                path, base_dir, project_dir, bundle_dir, scenes
-            )
+    _resolve_packaged_steps(document, base_dir, project_dir, bundle_dir, scenes)
     return document
 
 
