@@ -11,7 +11,7 @@ import sys
 import tempfile
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -42,6 +42,9 @@ BUNDLE_MANIFEST_NAME = "bundle.manifest"
 RUNTIME_LIBRARY_FILENAME = RUNTIME_LIBRARY.name
 MAX_CONTENTION_DISCOUNT = 0.75
 CONTENTION_SAMPLE_INTERVAL_SECONDS = 0.25
+PACKAGED_RUN = "run"
+PACKAGED_SKIP = "skip"
+PACKAGED_FAIL = "fail"
 PERF_ASSERT_MAX_RE = re.compile(r"max_frame_ms <= ([0-9.]+)")
 PERF_ASSERT_AVG_RE = re.compile(r"avg_frame_ms <= ([0-9.]+)")
 PERF_OBSERVED_MAX_RE = re.compile(r"max ([0-9.]+) ms")
@@ -56,6 +59,10 @@ class ScenarioControlError(Exception):
     pass
 
 
+class SelectionError(Exception):
+    pass
+
+
 @dataclass(frozen=True)
 class ScenarioRecord:
     project: str
@@ -64,6 +71,16 @@ class ScenarioRecord:
     scenario_path: Path
     arguments: tuple[str, ...]
     persistence: str | None
+
+
+@dataclass(frozen=True)
+class LaneSelection:
+    projects: tuple[str, ...] = ()
+    ids: tuple[str, ...] = ()
+
+    @property
+    def requested(self) -> bool:
+        return bool(self.projects or self.ids)
 
 
 def record_key(record: ScenarioRecord) -> str:
@@ -80,6 +97,63 @@ def load_lane_manifests() -> list[sample_manifest.SampleManifest] | None:
 
 def project_dir_of(manifest: sample_manifest.SampleManifest, repo_root: Path) -> Path:
     return (repo_root / manifest.path).parent.parent
+
+
+def select_manifests(
+    manifests: list[sample_manifest.SampleManifest],
+    selection: LaneSelection,
+) -> list[sample_manifest.SampleManifest]:
+    if not selection.requested:
+        return list(manifests)
+    known_projects = {manifest.project for manifest in manifests}
+    unknown_projects = [name for name in selection.projects if name not in known_projects]
+    if unknown_projects:
+        message = f"unknown project(s): {', '.join(unknown_projects)}"
+        raise SelectionError(message)
+    known_ids = {entry.id for manifest in manifests for entry in manifest.entries}
+    unknown_ids = [name for name in selection.ids if name not in known_ids]
+    if unknown_ids:
+        message = f"unknown id(s): {', '.join(unknown_ids)}"
+        raise SelectionError(message)
+    selected: list[sample_manifest.SampleManifest] = []
+    for manifest in manifests:
+        if selection.projects and manifest.project not in selection.projects:
+            continue
+        entries = tuple(
+            entry for entry in manifest.entries if not selection.ids or entry.id in selection.ids
+        )
+        if not entries:
+            continue
+        selected.append(replace(manifest, entries=entries))
+    if not selected:
+        message = (
+            "selection matched no scenario: "
+            f"project(s) {', '.join(selection.projects) or '-'}, "
+            f"id(s) {', '.join(selection.ids) or '-'}"
+        )
+        raise SelectionError(message)
+    return selected
+
+
+def parse_selection(args: Sequence[str]) -> LaneSelection:
+    projects: list[str] = []
+    ids: list[str] = []
+    index = 0
+    while index < len(args):
+        argument = args[index]
+        if argument not in ("--project", "--id"):
+            message = f"unknown argument {argument!r}"
+            raise SelectionError(message)
+        if index + 1 >= len(args) or not args[index + 1]:
+            message = f"{argument} needs a value"
+            raise SelectionError(message)
+        value = args[index + 1]
+        if argument == "--project":
+            projects.append(value)
+        else:
+            ids.append(value)
+        index += 2
+    return LaneSelection(tuple(projects), tuple(ids))
 
 
 def scripted_records(
@@ -230,8 +304,12 @@ def metadata_text() -> str:
 
 
 def help_text() -> str:
-    usage = "usage: verify_samples.py [--help] [--metadata]"
-    return f"{usage}\nlane metadata:\n{metadata_text()}"
+    usage = "usage: verify_samples.py [--help] [--metadata] [--project NAME]... [--id ID]..."
+    flags = (
+        "  --project NAME  run only the named sample project (repeatable)\n"
+        "  --id ID          run only the named scenario id (repeatable, scoped to the projects)"
+    )
+    return f"{usage}\n{flags}\nlane metadata:\n{metadata_text()}"
 
 
 def run_step(
@@ -1250,18 +1328,42 @@ def package_command(project_dir: Path, output_dir: Path) -> list[str]:
     ]
 
 
+def packaged_step_outcome(
+    contracts: Sequence[tuple[str, sample_manifest.ScenarioEntry]],
+    selection: LaneSelection,
+) -> str:
+    if len(contracts) == 1:
+        return PACKAGED_RUN
+    if not contracts and selection.requested:
+        return PACKAGED_SKIP
+    return PACKAGED_FAIL
+
+
+def report_packaged_outcome(
+    name: str,
+    outcome: str,
+    contracts: Sequence[tuple[str, sample_manifest.ScenarioEntry]],
+) -> int:
+    if outcome == PACKAGED_SKIP:
+        emit(f"{name}: not in selection")
+        return 0
+    emit(
+        f"step {name}: the manifests declare {len(contracts)} packaged replay contracts; "
+        "the packaged player seam packages one sample, so exactly one is required"
+    )
+    return 1
+
+
 def packaged_player_proof(
     env: dict[str, str],
     manifests: list[sample_manifest.SampleManifest],
+    selection: LaneSelection,
 ) -> int:
     name = "packaged-player-proof"
     contracts = packaged_contracts(manifests)
-    if len(contracts) != 1:
-        emit(
-            f"step {name}: the manifests declare {len(contracts)} packaged replay contracts; "
-            "the packaged player seam packages one sample, so exactly one is required"
-        )
-        return 1
+    outcome = packaged_step_outcome(contracts, selection)
+    if outcome != PACKAGED_RUN:
+        return report_packaged_outcome(name, outcome, contracts)
     project, entry = contracts[0]
     entry_contract = entry.packaged
     if entry_contract is None:
@@ -1335,7 +1437,7 @@ def stage_scenario_bundles(
     return project_bundles
 
 
-def run_lane() -> int:
+def run_lane(selection: LaneSelection) -> int:
     emit(metadata_text())
     env = dict(os.environ)
     env["UNITAS_RUNTIME_LIBRARY"] = str(RUNTIME_LIBRARY)
@@ -1344,6 +1446,11 @@ def run_lane() -> int:
     manifests = load_lane_manifests()
     if manifests is None:
         return 1
+    try:
+        manifests = select_manifests(manifests, selection)
+    except SelectionError as error:
+        emit(f"verify-samples refused the selection: {error}")
+        return 2
     for line in coverage_lines(manifests):
         emit(line)
 
@@ -1371,7 +1478,7 @@ def run_lane() -> int:
         results.append((record_key(record), rc))
     results.extend(run_editor_steps(editor_lane_steps(manifests, REPO_ROOT), env))
     results.extend(native_scripted_launches(manifests, REPO_ROOT, env))
-    results.append(("packaged-player-proof", packaged_player_proof(env, manifests)))
+    results.append(("packaged-player-proof", packaged_player_proof(env, manifests, selection)))
 
     emit("scenario summary:")
     for line in summary_lines(results):
@@ -1392,10 +1499,13 @@ def main(argv: Sequence[str]) -> int:
     if "--metadata" in args:
         emit(metadata_text())
         return 0
-    if args:
+    try:
+        selection = parse_selection(args)
+    except SelectionError as error:
         emit(help_text())
+        emit(f"verify-samples refused the selection: {error}")
         return 2
-    return run_lane()
+    return run_lane(selection)
 
 
 if __name__ == "__main__":

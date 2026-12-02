@@ -4,13 +4,19 @@ import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Mapping
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BRIDGE = REPO_ROOT / "bridge/Unitas.Bridge"
 JOBS_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_jobs.rs"
 JOBS_TARGET = BRIDGE / "RuntimeInteropJobs.cs"
 ABI_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi.rs"
+LOCALIZATION_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_localization.rs"
+AUDIO_ANALYSIS_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_audio_analysis.rs"
+UI_EVENTS_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_ui_events.rs"
 
 BEGIN_MARKER = "        // BEGIN GENERATED: tools/emit_bindings.py"
 END_MARKER = "        // END GENERATED: tools/emit_bindings.py"
@@ -39,6 +45,8 @@ CS_TYPES = {
     "isize": "IntPtr",
     "*mut c_void": "IntPtr",
     "*const c_void": "IntPtr",
+    "*mut f32": "IntPtr",
+    "*const f32": "IntPtr",
 }
 
 FUNCTION_POINTER_PREFIX = 'extern "C" fn('
@@ -149,13 +157,13 @@ ABI_CORE_PAIR = TargetPair(
         "unitas_runtime_load_cooked_scene_bytes_mode": ExportMeta(types={"address": "IntPtr"}),
         "unitas_runtime_set_callbacks": ExportMeta(
             skip="callback parameter: the managed signature takes the callback delegate table",
-        ),        "unitas_runtime_set_script_batch_dispatch": ExportMeta(
+        ),
+        "unitas_runtime_set_script_batch_dispatch": ExportMeta(
             skip="callback parameter: the managed signature takes a batch dispatch delegate",
         ),
         "unitas_runtime_tick": ExportMeta(
             comment=(
-                "deltaSeconds is the unscaled wall delta; "
-                "the runtime applies its own time scale."
+                "deltaSeconds is the unscaled wall delta; the runtime applies its own time scale."
             ),
         ),
         "unitas_runtime_destroy": ExportMeta(
@@ -235,6 +243,24 @@ ABI_JOBS_APP_PAIR = TargetPair(
     },
 )
 
+LOCALIZATION_PAIR = TargetPair(
+    source=LOCALIZATION_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Localization.cs",
+    prefix="unitas_runtime_localization_",
+)
+
+AUDIO_ANALYSIS_PAIR = TargetPair(
+    source=AUDIO_ANALYSIS_SOURCE,
+    target=BRIDGE / "RuntimeInterop.AudioAnalysis.cs",
+    prefix="unitas_runtime_audio_analysis_",
+)
+
+UI_EVENTS_PAIR = TargetPair(
+    source=UI_EVENTS_SOURCE,
+    target=BRIDGE / "RuntimeInterop.UiEvents.cs",
+    prefix="unitas_runtime_ui_events_",
+)
+
 PAIRS = (
     JOBS_PAIR,
     ABI_CORE_PAIR,
@@ -242,6 +268,9 @@ PAIRS = (
     ABI_OBJECTS_PAIR,
     ABI_APP_PAIR,
     ABI_JOBS_APP_PAIR,
+    LOCALIZATION_PAIR,
+    AUDIO_ANALYSIS_PAIR,
+    UI_EVENTS_PAIR,
 )
 
 
@@ -309,6 +338,11 @@ def pair_functions(pair: TargetPair, functions: list[RustFn]) -> list[RustFn]:
             raise ValueError(message)
         return [by_name[name] for name in pair.exports]
     return [fn for fn in functions if fn.name.startswith(pair.prefix)]
+
+
+def present_pairs(pairs: tuple[TargetPair, ...] = PAIRS) -> tuple[TargetPair, ...]:
+    """Pairs whose native description exists; a family ships before its Rust exports."""
+    return tuple(pair for pair in pairs if pair.source.exists())
 
 
 def cs_type(rust_type: str, override: str | None = None) -> str:
@@ -379,7 +413,7 @@ def rust_signature(fn: RustFn) -> str:
 
 def generated_exports(pairs: tuple[TargetPair, ...] = PAIRS) -> set[str]:
     names: set[str] = set()
-    for pair in pairs:
+    for pair in present_pairs(pairs):
         for fn in pair_functions(pair, parse_description(pair.source)):
             meta = pair.metadata.get(fn.name, ExportMeta())
             if meta.skip is None:
@@ -389,7 +423,7 @@ def generated_exports(pairs: tuple[TargetPair, ...] = PAIRS) -> set[str]:
 
 def skip_inventory(pairs: tuple[TargetPair, ...] = PAIRS) -> list[SkippedExport]:
     entries: list[SkippedExport] = []
-    for pair in pairs:
+    for pair in present_pairs(pairs):
         for fn in pair_functions(pair, parse_description(pair.source)):
             meta = pair.metadata.get(fn.name, ExportMeta())
             if meta.skip is None:
@@ -415,7 +449,7 @@ def replace_generated_region(
 
 def render_targets(pairs: tuple[TargetPair, ...] = PAIRS) -> dict[Path, str]:
     rendered: dict[Path, str] = {}
-    for pair in pairs:
+    for pair in present_pairs(pairs):
         current = rendered.get(pair.target)
         if current is None:
             current = pair.target.read_text(encoding="utf-8")
@@ -427,10 +461,15 @@ def render_targets(pairs: tuple[TargetPair, ...] = PAIRS) -> dict[Path, str]:
 
 
 def check_target(pair: TargetPair) -> int:
+    if not pair.source.exists():
+        return 0
     current = pair.target.read_text(encoding="utf-8")
-    if replace_generated_region(
-        current, render_pair_block(pair), pair.begin_marker, pair.end_marker
-    ) == current:
+    if (
+        replace_generated_region(
+            current, render_pair_block(pair), pair.begin_marker, pair.end_marker
+        )
+        == current
+    ):
         return 0
     sys.stderr.write(
         f"emit_bindings: generated region is stale in {pair.target}; "

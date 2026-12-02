@@ -2840,7 +2840,7 @@ Tilemap:
     }
 
     #[test]
-    fn terrain_splat_tree_detail_payload_round_trips_on_v5() {
+    fn terrain_splat_tree_detail_payload_round_trips_on_v5() -> Result<(), String> {
         let terrain = CookedTerrain {
             entity: 7,
             enabled: true,
@@ -2925,23 +2925,15 @@ Tilemap:
         });
         scene.terrains.push(terrain.clone());
         scene.digest = scene_digest(&scene);
-        let encoded = scene.encode();
-        assert!(encoded.is_ok(), "the cooked scene must encode");
-        let Ok(encoded) = encoded else {
-            return;
-        };
-        let version: Result<[u8; 4], _> = encoded[4..8].try_into();
-        assert!(version.is_ok(), "the encoded scene must carry a version");
-        let Ok(version) = version else {
-            return;
-        };
-        assert_eq!(u32::from_le_bytes(version), COOKED_SCENE_VERSION);
+        let encoded = scene.encode().map_err(|err| err.to_string())?;
+        assert_eq!(
+            u32::from_le_bytes(
+                TryInto::<[u8; 4]>::try_into(&encoded[4..8]).map_err(|err| err.to_string())?
+            ),
+            COOKED_SCENE_VERSION
+        );
         assert_eq!(COOKED_SCENE_VERSION, 5);
-        let decoded = CookedScene::decode(&encoded);
-        assert!(decoded.is_ok(), "the cooked scene must decode");
-        let Ok(decoded) = decoded else {
-            return;
-        };
+        let decoded = CookedScene::decode(&encoded).map_err(|err| err.to_string())?;
         assert_eq!(decoded.terrains, scene.terrains);
         assert_eq!(decoded.terrains[0].terrain_layers.len(), 3);
         assert_eq!(decoded.terrains[0].tree_instances.len(), 2);
@@ -2950,5 +2942,6 @@ Tilemap:
             decoded.terrains[0].detail_patches[0].number_of_objects,
             vec![3, 1]
         );
+        Ok(())
     }
 }
