@@ -141,3 +141,4 @@ $RECYCLE.BIN/
 editor/**/obj/
 **/Library/UnitasScriptAssemblies/
 **/Library/unitas/
+**/.unitas-scenario-play-*.json

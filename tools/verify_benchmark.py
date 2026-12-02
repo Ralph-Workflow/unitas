@@ -32,6 +32,10 @@ EDITOR_DLL = (
 )
 SOLUTION = REPO_ROOT / "bridge" / "Unitas.sln"
 RUNTIME_LIBRARY = REPO_ROOT / "target" / "debug" / "libunitas_runtime.dylib"
+EDITOR_ABI_LIBRARY = REPO_ROOT / "target" / "debug" / "libunitas_editor_abi.dylib"
+NATIVE_DIR = REPORT_DIR / "native"
+RUNTIME_LIBRARY_SNAPSHOT = NATIVE_DIR / RUNTIME_LIBRARY.name
+EDITOR_ABI_LIBRARY_SNAPSHOT = NATIVE_DIR / EDITOR_ABI_LIBRARY.name
 PLAYER_BINARY = REPO_ROOT / "target" / "debug" / "unitas-player"
 REQUEST_NAME = "REQUEST.md"
 PLAN_NAME = "agent-steps.json"
@@ -192,6 +196,21 @@ def lane_environment() -> dict[str, str]:
     env["UNITAS_RUNTIME_LIBRARY"] = str(RUNTIME_LIBRARY)
     env.pop("UNITAS_PERSISTENT_DATA_PATH", None)
     return env
+
+
+def point_lane_at_private_native_copies(env: dict[str, str]) -> None:
+    NATIVE_DIR.mkdir(parents=True, exist_ok=True)
+    for source, snapshot in (
+        (RUNTIME_LIBRARY, RUNTIME_LIBRARY_SNAPSHOT),
+        (EDITOR_ABI_LIBRARY, EDITOR_ABI_LIBRARY_SNAPSHOT),
+    ):
+        if not source.is_file():
+            continue
+        shutil.copy2(source, snapshot)
+    if RUNTIME_LIBRARY_SNAPSHOT.is_file():
+        env["UNITAS_RUNTIME_LIBRARY"] = str(RUNTIME_LIBRARY_SNAPSHOT)
+    if EDITOR_ABI_LIBRARY_SNAPSHOT.is_file():
+        env["UNITAS_EDITOR_ABI_LIBRARY"] = str(EDITOR_ABI_LIBRARY_SNAPSHOT)
 
 
 def missing_inputs() -> list[str]:
@@ -469,6 +488,7 @@ def build_lane(criteria: list[Criterion], env: dict[str, str]) -> bool:
             ok=False,
             detail=f"the player build produced no binary at {PLAYER_BINARY}",
         )
+    point_lane_at_private_native_copies(env)
     build_rc, build_output = run_command(
         ["dotnet", "build", str(SOLUTION), "--configuration", "Release"],
         REPO_ROOT,

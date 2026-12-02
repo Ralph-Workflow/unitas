@@ -43,3 +43,22 @@ differs from it by any pixel.
 `hud_render.bmp` is a new approval. It captures the same scene at 640x360, so
 the canvas scaler doubles the HUD and the check proves the HUD is laid out and
 scaled with the capture resolution, not drawn at a fixed size.
+
+## What the 2026-12-02 approval changed
+
+Both references were re-approved on 2026-12-02 because the scene gained the
+S6 content: `Assets/Scenes/Rootway.unity` now carries `Checkpoint_2` and
+`Ember_3` beside the existing `ThornHazard`.
+
+`rootway_render.bmp` differs from the 2026-12-01 approved file by 4/57600
+pixels (0.0069 %) - the new `Ember_3` sprite at (287, 105)-(288, 106), drawn
+dimmed as `(134, 39, 0)`. The frame still holds 29 046 non-background pixels
+against the black background.
+
+`hud_render.bmp` differs by 36/230400 pixels (0.0156 %) - the same `Ember_3`
+at (573, 209)-(578, 214) with its glow, the centre pixels `(255, 118, 0)`.
+The frame holds 116 064 non-background pixels.
+
+The declared tolerances of 0.0 are unchanged. The approved files are the
+exact captures the lane produces today, and the lane still fails when a
+capture differs from either of them by any pixel.

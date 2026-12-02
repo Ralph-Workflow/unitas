@@ -368,3 +368,24 @@ def test_verify_benchmark_rerun_sample_scenarios_cleans_and_isolates_persist(
     assert ghost_path is not None
     assert ghost_path != str(persist_dir)
     assert ghost_path.startswith(str(tmp_path))
+
+
+def test_lane_runs_against_private_copies_of_the_native_libraries(tmp_path: Path) -> None:
+    runtime = tmp_path / "libunitas_runtime.dylib"
+    runtime.write_bytes(b"runtime")
+    abi = tmp_path / "libunitas_editor_abi.dylib"
+    abi.write_bytes(b"abi")
+    native = tmp_path / "native"
+    env: dict[str, str] = {}
+    with (
+        mock.patch.object(verify_benchmark, "RUNTIME_LIBRARY", runtime),
+        mock.patch.object(verify_benchmark, "EDITOR_ABI_LIBRARY", abi),
+        mock.patch.object(verify_benchmark, "NATIVE_DIR", native),
+        mock.patch.object(verify_benchmark, "RUNTIME_LIBRARY_SNAPSHOT", native / runtime.name),
+        mock.patch.object(verify_benchmark, "EDITOR_ABI_LIBRARY_SNAPSHOT", native / abi.name),
+    ):
+        verify_benchmark.point_lane_at_private_native_copies(env)
+    assert env["UNITAS_RUNTIME_LIBRARY"] == str(native / "libunitas_runtime.dylib")
+    assert env["UNITAS_EDITOR_ABI_LIBRARY"] == str(native / "libunitas_editor_abi.dylib")
+    assert (native / "libunitas_runtime.dylib").read_bytes() == b"runtime"
+    assert (native / "libunitas_editor_abi.dylib").read_bytes() == b"abi"

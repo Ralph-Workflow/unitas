@@ -18,7 +18,7 @@ pub struct ParticleBurstBinding {
     pub interval: f32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub enum ParticleShapeBinding {
     #[default]
     Point,
