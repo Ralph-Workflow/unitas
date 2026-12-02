@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../Unitas.Editor/Unitas.Editor.csproj" />
+    <ProjectReference Include="../Unitas.Benchmark/Unitas.Benchmark.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -108,6 +108,20 @@
       ]
     },
     {
+      "id": "hazard_respawn",
+      "scenario": "Scenarios/hazard_respawn.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
       "id": "editor_animator_smoke",
       "scenario": "Scenarios/animator_smoke.json",
       "arguments": [],
@@ -165,6 +179,17 @@
     {
       "id": "editor_ember_chime",
       "scenario": "Scenarios/ember_chime.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
+    },
+    {
+      "id": "editor_hazard_respawn",
+      "scenario": "Scenarios/hazard_respawn.json",
       "arguments": [],
       "persistence": null,
       "references": [],

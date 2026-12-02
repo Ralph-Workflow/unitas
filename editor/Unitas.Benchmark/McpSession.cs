@@ -29,6 +29,8 @@ namespace Unitas.Benchmark
 
         private static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(15);
 
+        public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(300);
+
         private readonly Process process;
         private readonly HttpClientTransport transport;
         private readonly McpClient client;
@@ -151,15 +153,28 @@ namespace Unitas.Benchmark
             JsonObject arguments,
             CancellationToken cancellationToken)
         {
+            using CancellationTokenSource request = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            Task<CallToolResult> call = client.CallToolAsync(
+                new CallToolRequestParams
+                {
+                    Name = tool,
+                    Arguments = ToArguments(arguments, personCredential),
+                },
+                request.Token).AsTask();
+            bool answered = await AwaitsReplyAsync(call, RequestTimeout).ConfigureAwait(false);
+            if (!answered)
+            {
+                await request.CancelAsync().ConfigureAwait(false);
+                return new ToolCallOutcome(
+                    false,
+                    "the editor did not answer " + tool + " within " + Seconds(RequestTimeout)
+                        + "s (" + DescribeEditorState() + ")",
+                    null);
+            }
+
             try
             {
-                CallToolResult result = await client.CallToolAsync(
-                    new CallToolRequestParams
-                    {
-                        Name = tool,
-                        Arguments = ToArguments(arguments, personCredential),
-                    },
-                    cancellationToken).ConfigureAwait(false);
+                CallToolResult result = await call.ConfigureAwait(false);
                 JsonNode? payload = ToPayload(result);
                 if (result.IsError == true)
                 {
@@ -174,8 +189,45 @@ namespace Unitas.Benchmark
                 || error is IOException
                 || error is HttpRequestException)
             {
-                return new ToolCallOutcome(false, error.Message, null);
+                return new ToolCallOutcome(false, error.Message + " (" + DescribeEditorState() + ")", null);
             }
+        }
+
+        public static async Task<bool> AwaitsReplyAsync(Task reply, TimeSpan limit)
+        {
+            Task finished = await Task.WhenAny(reply, Task.Delay(limit)).ConfigureAwait(false);
+            return ReferenceEquals(finished, reply);
+        }
+
+        public static string DescribeEditorExit(int exitCode)
+        {
+            if (exitCode > 128)
+            {
+                int signal = exitCode - 128;
+                return "the editor host was killed by signal " + signal.ToString(CultureInfo.InvariantCulture)
+                    + " (exit code " + exitCode.ToString(CultureInfo.InvariantCulture) + ")";
+            }
+
+            return "the editor host exited with code " + exitCode.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private string DescribeEditorState()
+        {
+            try
+            {
+                return process.HasExited
+                    ? DescribeEditorExit(process.ExitCode)
+                    : "the editor host is still running";
+            }
+            catch (InvalidOperationException)
+            {
+                return "the editor host state is unknown";
+            }
+        }
+
+        private static string Seconds(TimeSpan span)
+        {
+            return span.TotalSeconds.ToString(CultureInfo.InvariantCulture);
         }
 
         public async ValueTask DisposeAsync()

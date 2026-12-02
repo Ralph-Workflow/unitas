@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using UnityEngine;
 
 namespace Unitas.Samples.Platformer2D
@@ -13,7 +15,7 @@ namespace Unitas.Samples.Platformer2D
         private const float CoyoteWindowSeconds = 0.1f;
         private const float JumpBufferWindowSeconds = 0.1f;
         private const float ChainWindowSeconds = 3f;
-        private const float RespawnFadeSeconds = 0.25f;
+        private const float RespawnFadeSeconds = 0.5f;
         private const int BaseEmberPoints = 100;
         private const int MaxChainMultiplier = 4;
         private const int StartingHearts = 3;
@@ -28,22 +30,31 @@ namespace Unitas.Samples.Platformer2D
         private const string FootstepObjectName = "Footstep";
         private const string EmberChimeObjectName = "EmberChime";
 
+        private static readonly KeyCode RetryKey = KeyCode.R;
+
         private Rigidbody2D? _body;
         private Animator? _animator;
         private AudioSource? _footstepSource;
         private AudioSource? _emberChimeSource;
+        private readonly List<GameObject> _collectedEmbers = new List<GameObject>();
+        private readonly List<GameObject> _litCheckpoints = new List<GameObject>();
+        private Vector2 _startPosition;
         private Vector2 _respawnPosition;
+        private GameObject? _respawnCheckpoint;
         private float _coyoteTimer;
         private float _jumpBufferTimer;
         private float _chainTimer;
-        private float _respawnTimer;
+        private float _levelTime;
         private int _embersCollected;
         private int _chainMultiplier;
         private int _glowScore;
         private int _heartsRemaining = StartingHearts;
+        private int _respawnStepsRemaining;
+        private int _respawnStepsElapsed;
         private bool _jumpHeldLastStep;
         private bool _jumpCutApplied;
         private bool _goalReached;
+        private bool _failed;
 
         private new void Awake()
         {
@@ -52,14 +63,26 @@ namespace Unitas.Samples.Platformer2D
             _footstepSource = GameObject.Find(FootstepObjectName)?.GetComponent<AudioSource>();
             _emberChimeSource = GameObject.Find(EmberChimeObjectName)?.GetComponent<AudioSource>();
             Vector3 initial = transform.position;
-            _respawnPosition = new Vector2(initial.x, initial.y);
+            _startPosition = new Vector2(initial.x, initial.y);
+            _respawnPosition = _startPosition;
             Debug.Log("Wick lantern ready");
+            LogLevelState("Level start");
         }
 
         private new void Update()
         {
             if (Time.timeScale <= 0f || _goalReached)
             {
+                return;
+            }
+
+            if (_failed)
+            {
+                if (Input.GetKeyDown(RetryKey))
+                {
+                    RetryLevel();
+                }
+
                 return;
             }
 
@@ -96,12 +119,19 @@ namespace Unitas.Samples.Platformer2D
             }
 
             float dt = Time.fixedDeltaTime;
-            if (_respawnTimer > 0f)
+            if (_failed)
+            {
+                body.velocity = Vector2.zero;
+                return;
+            }
+
+            if (_respawnStepsRemaining > 0)
             {
                 UpdateRespawnPause(body, dt);
                 return;
             }
 
+            _levelTime += dt;
             bool grounded = UpdateTimersAndGround(dt);
             Vector2 velocity = body.velocity;
             float moveX = ReadHorizontalInput();
@@ -114,14 +144,20 @@ namespace Unitas.Samples.Platformer2D
 
         private void UpdateRespawnPause(Rigidbody2D body, float dt)
         {
-            _respawnTimer = Mathf.Max(0f, _respawnTimer - dt);
-            if (_respawnTimer <= 0f)
+            _respawnStepsRemaining--;
+            _respawnStepsElapsed++;
+            if (_respawnStepsRemaining > 0)
             {
-                body.MovePosition(_respawnPosition);
-                body.velocity = Vector2.zero;
-                body.simulated = true;
-                Debug.Log($"Wick respawned at ({_respawnPosition.x:F1}, {_respawnPosition.y:F1})");
+                return;
             }
+
+            body.MovePosition(_respawnPosition);
+            body.velocity = Vector2.zero;
+            body.simulated = true;
+            RestoreEmbers();
+            Debug.Log(
+                $"Wick respawned at ({_respawnPosition.x:F2}, {_respawnPosition.y:F2}) " +
+                $"velocity {body.velocity.magnitude:F1} delay {_respawnStepsElapsed * dt:F2}s");
         }
 
         private bool UpdateTimersAndGround(float dt)
@@ -268,6 +304,7 @@ namespace Unitas.Samples.Platformer2D
             }
 
             ember.SetActive(false);
+            _collectedEmbers.Add(ember);
             _embersCollected++;
             _chainMultiplier = _chainTimer > 0f
                 ? Math.Min(MaxChainMultiplier, _chainMultiplier + 1)
@@ -280,15 +317,33 @@ namespace Unitas.Samples.Platformer2D
 
         private void LightCheckpoint(GameObject checkpoint)
         {
-            Vector3 pos = checkpoint.transform.position;
-            _respawnPosition = new Vector2(pos.x, pos.y);
+            _litCheckpoints.Add(checkpoint);
+            if (_respawnCheckpoint == null
+                || CheckpointNumber(checkpoint.name) >= CheckpointNumber(_respawnCheckpoint.name))
+            {
+                _respawnCheckpoint = checkpoint;
+                Vector3 pos = checkpoint.transform.position;
+                _respawnPosition = new Vector2(pos.x, pos.y);
+            }
+
             Debug.Log($"Checkpoint lit: {checkpoint.name}");
+        }
+
+        private static int CheckpointNumber(string name)
+        {
+            int start = name.Length;
+            while (start > 0 && char.IsDigit(name[start - 1]))
+            {
+                start--;
+            }
+
+            return start == name.Length ? 0 : int.Parse(name.Substring(start), CultureInfo.InvariantCulture);
         }
 
         private void LoseHeart(string hazardName)
         {
             Rigidbody2D? body = _body;
-            if (body == null || _respawnTimer > 0f)
+            if (body == null || _respawnStepsRemaining > 0 || _failed)
             {
                 return;
             }
@@ -298,9 +353,72 @@ namespace Unitas.Samples.Platformer2D
             _chainTimer = 0f;
             body.velocity = Vector2.zero;
             body.simulated = false;
-            _respawnTimer = RespawnFadeSeconds;
             _animator?.SetTrigger("Hurt");
             Debug.Log($"Heart lost to {hazardName}: {_heartsRemaining} remaining");
+            if (_heartsRemaining == 0)
+            {
+                _failed = true;
+                Debug.Log("Out of light");
+                return;
+            }
+
+            _respawnStepsRemaining = RespawnFadeSteps();
+            _respawnStepsElapsed = 0;
+        }
+
+        private void RestoreEmbers()
+        {
+            foreach (GameObject ember in _collectedEmbers)
+            {
+                ember.SetActive(true);
+                Debug.Log($"Ember restored: {ember.name}");
+            }
+
+            Debug.Log($"Embers restored: {_collectedEmbers.Count}");
+            _collectedEmbers.Clear();
+            _embersCollected = 0;
+            _glowScore = 0;
+        }
+
+        private void RetryLevel()
+        {
+            Rigidbody2D? body = _body;
+            _failed = false;
+            _goalReached = false;
+            _heartsRemaining = StartingHearts;
+            _chainMultiplier = 0;
+            _chainTimer = 0f;
+            _levelTime = 0f;
+            _respawnStepsRemaining = 0;
+            _respawnStepsElapsed = 0;
+            _litCheckpoints.Clear();
+            _respawnCheckpoint = null;
+            RestoreEmbers();
+            _respawnPosition = _startPosition;
+            if (body != null)
+            {
+                body.velocity = Vector2.zero;
+                body.simulated = true;
+                body.MovePosition(_startPosition);
+            }
+            transform.position = _startPosition;
+            Debug.Log("Retry level");
+            Debug.Log($"Retry hearts: {_heartsRemaining}");
+            Debug.Log($"Retry embers: {_embersCollected}");
+            Debug.Log($"Retry timer: {_levelTime:F1}");
+            Debug.Log($"Retry checkpoints lit: {_litCheckpoints.Count}");
+        }
+
+        private void LogLevelState(string label)
+        {
+            Debug.Log(
+                $"{label}: hearts {_heartsRemaining} embers {_embersCollected} " +
+                $"timer {_levelTime:F1} checkpoints lit {_litCheckpoints.Count}");
+        }
+
+        private static int RespawnFadeSteps()
+        {
+            return Math.Max(1, (int)Math.Round(RespawnFadeSeconds / Time.fixedDeltaTime));
         }
 
         private void RingGoalBell()

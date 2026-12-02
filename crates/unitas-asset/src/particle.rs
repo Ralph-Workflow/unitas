@@ -473,17 +473,27 @@ mod tests {
     use super::*;
     use crate::unity_yaml;
 
-    fn document(text: &str) -> Document {
-        let stream = unity_yaml::parse(text).expect("yaml parses");
-        stream.documents.into_iter().next().expect("one document")
+    fn document(text: &str) -> Option<Document> {
+        let stream = unity_yaml::parse(text);
+        assert!(stream.is_ok(), "the yaml must parse");
+        let Ok(stream) = stream else {
+            return None;
+        };
+        stream.documents.into_iter().next()
     }
 
     #[test]
     fn particle_modules_bind_shape_gravity_curves_and_sheet() {
-        let document = document(
+        let Some(document) = document(
             "--- !u!198 &1000\nParticleSystem:\n  m_Duration: 4\n  m_Loop: 0\n  m_MaxParticles: 16\n  m_StartLifetime: 1\n  m_StartSpeed: 0\n  m_StartSize: 1\n  m_StartColor: {r: 1, g: 1, b: 1, a: 1}\n  m_EmissionRate: 0\n  m_GravityModifier: 2\n  ShapeModule:\n    enabled: 1\n    type: 2\n    angle: 30\n    radius: 0.5\n  VelocityModule:\n    enabled: 1\n    start: {x: 0, y: 1, z: 0}\n    end: {x: 0, y: 2, z: 0}\n  ForceModule:\n    enabled: 1\n    start: {x: 0, y: -1, z: 0}\n    end: {x: 0, y: -2, z: 0}\n  ColorModule:\n    enabled: 1\n    start: {r: 1, g: 0, b: 0, a: 1}\n    end: {r: 0, g: 0, b: 1, a: 0}\n  SizeModule:\n    enabled: 1\n    start: 1\n    end: 0.25\n  UVModule:\n    enabled: 1\n    tilesX: 4\n    tilesY: 2\n    animationType: 0\n    rowIndex: 0\n    cycles: 1\n    startFrame: 0\n    frameOverTime:\n      start: 0\n      end: 1\n",
-        );
-        let binding = parse_particle_system(&document).expect("binds");
+        ) else {
+            return;
+        };
+        let binding = parse_particle_system(&document);
+        assert!(binding.is_ok(), "the particle system must bind");
+        let Ok(binding) = binding else {
+            return;
+        };
         assert_eq!(
             binding.shape,
             ParticleShapeBinding::Cone {
@@ -514,17 +524,29 @@ mod tests {
             binding.size_over_lifetime,
             Some(ParticleCurve1Binding::new([1.0], [0.25]))
         );
-        let sheet = binding.texture_sheet_animation.expect("sheet");
+        assert!(
+            binding.texture_sheet_animation.is_some(),
+            "the particle system must bind a texture sheet animation"
+        );
+        let Some(sheet) = binding.texture_sheet_animation else {
+            return;
+        };
         assert_eq!(sheet.tiles_x, 4);
         assert_eq!(sheet.tiles_y, 2);
     }
 
     #[test]
     fn particle_sub_emitters_bind_from_sub_module() {
-        let document = document(
+        let Some(document) = document(
             "--- !u!198 &1000\nParticleSystem:\n  m_Duration: 1\n  SubModule:\n    enabled: 1\n    subEmitters:\n    - subEmitter: {fileID: 2000}\n      type: 2\n      emitProbability: 1\n      emitCount: 4\n",
-        );
-        let binding = parse_particle_system(&document).expect("binds");
+        ) else {
+            return;
+        };
+        let binding = parse_particle_system(&document);
+        assert!(binding.is_ok(), "the particle system must bind");
+        let Ok(binding) = binding else {
+            return;
+        };
         assert_eq!(binding.sub_emitters.len(), 1);
         assert_eq!(
             binding.sub_emitters[0].trigger,
@@ -645,13 +667,23 @@ mod tests {
             project_settings: crate::cooked_project::default_project(),
         };
         scene.digest = scene_digest(&scene);
-        let encoded = scene.encode().expect("encode");
-        assert_eq!(
-            u32::from_le_bytes(encoded[4..8].try_into().expect("version bytes")),
-            COOKED_SCENE_VERSION
-        );
+        let encoded = scene.encode();
+        assert!(encoded.is_ok(), "the cooked scene must encode");
+        let Ok(encoded) = encoded else {
+            return;
+        };
+        let version: Result<[u8; 4], _> = encoded[4..8].try_into();
+        assert!(version.is_ok(), "the encoded scene must carry a version");
+        let Ok(version) = version else {
+            return;
+        };
+        assert_eq!(u32::from_le_bytes(version), COOKED_SCENE_VERSION);
         assert_eq!(COOKED_SCENE_VERSION, 5);
-        let decoded = CookedScene::decode(&encoded).expect("decode");
+        let decoded = CookedScene::decode(&encoded);
+        assert!(decoded.is_ok(), "the cooked scene must decode");
+        let Ok(decoded) = decoded else {
+            return;
+        };
         assert_eq!(decoded.particles, scene.particles);
         assert_eq!(
             decoded.particles[0].shape,

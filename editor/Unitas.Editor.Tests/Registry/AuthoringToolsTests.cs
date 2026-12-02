@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.Text.Json.Nodes;
 using System.Threading;
+using System.Threading.Tasks;
+using Unitas.Benchmark;
 using Unitas.Editor.Mcp;
 using Unitas.Scripting;
 using UnityEditor;
@@ -23,6 +25,7 @@ namespace Unitas.Editor.Tests
             DiagnoseReportsASoundProject();
             TestRunReturnsAPassFailSummary();
             TestRunSurvivesThreadPoolNativeMetaScan();
+            BenchmarkClientBoundsARequestAndNamesADeadEditor();
             ScenarioRunSurvivesThreadPoolRuntimeCreate();
             HeadlessCliRunTestsIsSupported();
             TheCommandPaletteListsTheRegisteredCommands();
@@ -674,6 +677,25 @@ namespace Unitas.Editor.Tests
             {
                 DeleteDirectory(project);
             }
+        }
+
+        private static void BenchmarkClientBoundsARequestAndNamesADeadEditor()
+        {
+            TaskCompletionSource<bool> unanswered = new TaskCompletionSource<bool>();
+            Check.Equal(
+                "authoring: the benchmark client gives up on an unanswered request",
+                false,
+                McpSession.AwaitsReplyAsync(unanswered.Task, TimeSpan.FromMilliseconds(50)).GetAwaiter().GetResult());
+            Check.Equal(
+                "authoring: the benchmark client accepts an answered request",
+                true,
+                McpSession.AwaitsReplyAsync(Task.CompletedTask, TimeSpan.FromMilliseconds(50)).GetAwaiter().GetResult());
+            Check.That(
+                "authoring: the benchmark client names a killed editor host",
+                McpSession.DescribeEditorExit(137).Contains("signal 9", StringComparison.Ordinal));
+            Check.That(
+                "authoring: the benchmark client names an exited editor host",
+                McpSession.DescribeEditorExit(0).Contains("code 0", StringComparison.Ordinal));
         }
 
         private static void ScenarioRunSurvivesThreadPoolRuntimeCreate()

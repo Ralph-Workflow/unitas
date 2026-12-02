@@ -142,6 +142,12 @@
           "System.Text.Encodings.Web": "10.0.13"
         }
       },
+      "unitas.benchmark": {
+        "type": "Project",
+        "dependencies": {
+          "ModelContextProtocol": "[2.4.0, )"
+        }
+      },
       "unitas.bridge": {
         "type": "Project",
         "dependencies": {

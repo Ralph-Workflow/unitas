@@ -1,0 +1,328 @@
+{
+  "name": "hazard_respawn",
+  "steps": [
+    {
+      "load_scene": {
+        "path": "samples/2d-platformer/Assets/Scenes/Rootway.unity"
+      }
+    },
+    {
+      "tick": {
+        "frames": 25,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "D",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 35,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "Space",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 20,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "Space",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 60,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "D",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 20,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "D",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 20,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "D",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 40,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "D",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 300,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "D",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 40,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "D",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 160,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "D",
+        "pressed": false
+      }
+    },
+    {
+      "inject_key": {
+        "key": "R",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 10,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "R",
+        "pressed": false
+      }
+    },
+    {
+      "load_scene": {
+        "path": "samples/2d-platformer/Assets/Scenes/Rootway.unity"
+      }
+    },
+    {
+      "tick": {
+        "frames": 25,
+        "delta_seconds": 0.02
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "wick_lantern_ready",
+      "after_step": 2,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Wick lantern ready"
+    },
+    {
+      "id": "wick_settled_on_ground",
+      "after_step": 2,
+      "kind": "transform_position",
+      "object": "Wick",
+      "expected": [
+        0.0,
+        0.6875,
+        0.0
+      ],
+      "tolerance": 0.3
+    },
+    {
+      "id": "checkpoint_two_lit",
+      "after_step": 4,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Checkpoint lit: Checkpoint_2"
+    },
+    {
+      "id": "first_ember_collected",
+      "after_step": 4,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Ember collected: 1"
+    },
+    {
+      "id": "second_ember_collected",
+      "after_step": 8,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Ember collected: 2"
+    },
+    {
+      "id": "third_ember_collected",
+      "after_step": 8,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Ember collected: 3"
+    },
+    {
+      "id": "first_heart_lost",
+      "after_step": 12,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Heart lost to ThornHazard: 2 remaining"
+    },
+    {
+      "id": "respawn_at_checkpoint_two",
+      "after_step": 14,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Wick respawned at (1.00, 2.35) velocity 0.0 delay 0.50s"
+    },
+    {
+      "id": "embers_restored",
+      "after_step": 14,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Embers restored: 3"
+    },
+    {
+      "id": "ember_three_restored",
+      "after_step": 14,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Ember restored: Ember_3"
+    },
+    {
+      "id": "respawn_settled_at_checkpoint_two",
+      "after_step": 14,
+      "kind": "transform_position",
+      "object": "Wick",
+      "expected": [
+        1.0,
+        0.6875,
+        0.0
+      ],
+      "tolerance": 0.3
+    },
+    {
+      "id": "second_heart_lost",
+      "after_step": 18,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Heart lost to ThornHazard: 1 remaining"
+    },
+    {
+      "id": "second_respawn_at_checkpoint_two",
+      "after_step": 17,
+      "kind": "log",
+      "contains": "Wick respawned at (1.00, 2.35) velocity 0.0 delay 0.50s"
+    },
+    {
+      "id": "third_heart_lost",
+      "after_step": 20,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Heart lost to ThornHazard: 0 remaining"
+    },
+    {
+      "id": "out_of_light",
+      "after_step": 20,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Out of light"
+    },
+    {
+      "id": "retry_chosen",
+      "after_step": 23,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Retry level"
+    },
+    {
+      "id": "retry_hearts",
+      "after_step": 23,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Retry hearts: 3"
+    },
+    {
+      "id": "retry_embers",
+      "after_step": 23,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Retry embers: 0"
+    },
+    {
+      "id": "retry_timer",
+      "after_step": 23,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Retry timer: 0.0"
+    },
+    {
+      "id": "retry_checkpoints_unlit",
+      "after_step": 23,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Retry checkpoints lit: 0"
+    },
+    {
+      "id": "fresh_level_spawn",
+      "after_step": 26,
+      "kind": "transform_position",
+      "object": "Wick",
+      "expected": [
+        0.0,
+        0.6875,
+        0.0
+      ],
+      "tolerance": 0.3
+    },
+    {
+      "id": "frame_count_sanity",
+      "after_step": 26,
+      "kind": "frame_count",
+      "expected": 757
+    }
+  ]
+}

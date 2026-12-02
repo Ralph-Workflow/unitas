@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from tools import verify_samples
+from tools import sample_manifest, verify_samples
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -21,12 +21,10 @@ if TYPE_CHECKING:
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SAMPLES_DIR = REPO_ROOT / "samples"
 WORKSPACE_ROOT = REPO_ROOT / "target" / "benchmark-workspace"
-WORKSPACE_SAMPLES = WORKSPACE_ROOT / "samples"
 REPORT_DIR = REPO_ROOT / "target" / "benchmark-lane"
 SCENARIO_REPORT_DIR = REPORT_DIR / "scenarios"
 PERSIST_DIR = REPORT_DIR / "persist"
 LANE_REPORT = REPORT_DIR / "report.json"
-BENCHMARK_REPORT = REPORT_DIR / "benchmark-report.json"
 BENCHMARK_PROJECT_DIR = REPO_ROOT / "editor" / "Unitas.Benchmark"
 BENCHMARK_DLL = BENCHMARK_PROJECT_DIR / "bin" / "Release" / "net8.0" / "Unitas.Benchmark.dll"
 EDITOR_DLL = (
@@ -35,14 +33,10 @@ EDITOR_DLL = (
 SOLUTION = REPO_ROOT / "bridge" / "Unitas.sln"
 RUNTIME_LIBRARY = REPO_ROOT / "target" / "debug" / "libunitas_runtime.dylib"
 PLAYER_BINARY = REPO_ROOT / "target" / "debug" / "unitas-player"
-DATA_RELATIVE = Path("samples/marble-rush/Benchmarks/agent-authoring/bonus-pickup")
-DATA_DIR = REPO_ROOT / DATA_RELATIVE
-WORKSPACE_DATA_DIR = WORKSPACE_ROOT / DATA_RELATIVE
 REQUEST_NAME = "REQUEST.md"
 PLAN_NAME = "agent-steps.json"
 ACCEPTANCE_NAME = "acceptance.scenario.json"
 EXPECTED_FILES_NAME = "expected-files.json"
-DATA_PREFIX = "samples/marble-rush/Benchmarks/"
 CREDENTIAL_VARIABLE = "UNITAS_PERSON_CREDENTIAL"
 BUILD_BUDGET_SECONDS = 900.0
 BENCHMARK_BUDGET_SECONDS = 900.0
@@ -50,6 +44,64 @@ SCENARIO_BUDGET_SECONDS = 300.0
 ARTIFACT_DIRECTORIES = frozenset({"Library", "Logs", "Temp", "UserSettings", "bin", "obj"})
 ASSET_PATH_PATTERN = re.compile(r"^samples/[A-Za-z0-9_.\-/]+\.[A-Za-z0-9]+$")
 EXPECTED_FILE_KEYS = ("files", "paths", "expectedFiles", "expected_files")
+
+
+@dataclass(frozen=True)
+class BenchmarkSample:
+    name: str
+    data_relative: Path
+
+    @property
+    def asset_prefix(self) -> str:
+        return f"samples/{self.name}/"
+
+    @property
+    def data_prefix(self) -> str:
+        return f"samples/{self.name}/Benchmarks/"
+
+    @property
+    def data_dir(self) -> Path:
+        return REPO_ROOT / self.data_relative
+
+    @property
+    def workspace_root(self) -> Path:
+        return WORKSPACE_ROOT / self.name
+
+    @property
+    def workspace_samples(self) -> Path:
+        return self.workspace_root / "samples"
+
+    @property
+    def workspace_data_dir(self) -> Path:
+        return self.workspace_root / self.data_relative
+
+    @property
+    def lane_report(self) -> Path:
+        return REPORT_DIR / f"report-{self.name}.json"
+
+    @property
+    def benchmark_report(self) -> Path:
+        return REPORT_DIR / f"benchmark-report-{self.name}.json"
+
+    @property
+    def scenario_report_dir(self) -> Path:
+        return SCENARIO_REPORT_DIR / self.name
+
+    @property
+    def persist_dir(self) -> Path:
+        return PERSIST_DIR / self.name
+
+
+BENCHMARK_SAMPLES: tuple[BenchmarkSample, ...] = (
+    BenchmarkSample(
+        name="marble-rush",
+        data_relative=Path("samples/marble-rush/Benchmarks/agent-authoring/bonus-pickup"),
+    ),
+    BenchmarkSample(
+        name="roll-a-ball-urp",
+        data_relative=Path("samples/roll-a-ball-urp/Benchmarks/agent-authoring/bonus-pickup"),
+    ),
+)
 
 LANE_METADATA: tuple[tuple[str, str], ...] = (
     ("owner", "editor and engine proof"),
@@ -89,7 +141,9 @@ def emit(text: str) -> None:
 
 
 def metadata_text() -> str:
-    return "\n".join(f"{key}: {value}" for key, value in LANE_METADATA)
+    lines = [f"{key}: {value}" for key, value in LANE_METADATA]
+    lines.append("samples: " + ", ".join(sample.name for sample in BENCHMARK_SAMPLES))
+    return "\n".join(lines)
 
 
 def help_text() -> str:
@@ -104,20 +158,21 @@ def record(criteria: list[Criterion], name: str, *, ok: bool, detail: str) -> bo
     return criterion.ok
 
 
+def sample_record(
+    criteria: list[Criterion],
+    sample: BenchmarkSample,
+    name: str,
+    *,
+    ok: bool,
+    detail: str,
+) -> bool:
+    return record(criteria, name, ok=ok, detail=f"{sample.name}: {detail}")
+
+
 def finish(criteria: list[Criterion], started: float) -> int:
     failed = [criterion for criterion in criteria if not criterion.ok]
     duration = time.monotonic() - started
-    document = {
-        "lane": "make verify-benchmark",
-        "criteria": [
-            {"name": criterion.name, "ok": criterion.ok, "detail": criterion.detail}
-            for criterion in criteria
-        ],
-        "ok": not failed,
-        "durationSeconds": round(duration, 3),
-    }
-    REPORT_DIR.mkdir(parents=True, exist_ok=True)
-    LANE_REPORT.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    write_report(LANE_REPORT, criteria, duration)
     emit(f"lane report: {LANE_REPORT}")
     if failed:
         names = ", ".join(criterion.name for criterion in failed)
@@ -143,16 +198,19 @@ def missing_inputs() -> list[str]:
     missing: list[str] = []
     if not BENCHMARK_PROJECT_DIR.is_dir():
         missing.append("editor/Unitas.Benchmark/")
-    missing.extend(
-        f"{DATA_RELATIVE.as_posix()}/{name}"
-        for name in (REQUEST_NAME, PLAN_NAME, ACCEPTANCE_NAME, EXPECTED_FILES_NAME)
-        if not (DATA_DIR / name).is_file()
-    )
     if not EDITOR_DLL.is_file():
         missing.append("editor/Unitas.Editor/bin/Release/net8.0/Unitas.Editor.dll")
     if not RUNTIME_LIBRARY.is_file():
         missing.append("target/debug/libunitas_runtime.dylib")
     return missing
+
+
+def sample_missing_inputs(sample: BenchmarkSample) -> list[str]:
+    return [
+        f"{sample.data_relative.as_posix()}/{name}"
+        for name in (REQUEST_NAME, PLAN_NAME, ACCEPTANCE_NAME, EXPECTED_FILES_NAME)
+        if not (sample.data_dir / name).is_file()
+    ]
 
 
 def run_command(
@@ -220,9 +278,9 @@ def normalize_path(value: str) -> str:
     return value.strip().replace("\\", "/").removeprefix("./")
 
 
-def read_expected_paths() -> set[str] | None:
+def read_expected_paths(sample: BenchmarkSample) -> set[str] | None:
     try:
-        document = json.loads((DATA_DIR / EXPECTED_FILES_NAME).read_text(encoding="utf-8"))
+        document = json.loads((sample.data_dir / EXPECTED_FILES_NAME).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
     entries: object = document
@@ -246,24 +304,24 @@ def read_expected_paths() -> set[str] | None:
     return paths
 
 
-def collect_asset_paths(node: object, paths: set[str]) -> None:
+def collect_asset_paths(node: object, paths: set[str], sample: BenchmarkSample) -> None:
     if isinstance(node, str):
         normalized = normalize_path(node)
         if normalized.startswith("Assets/"):
-            normalized = "samples/marble-rush/" + normalized
-        if ASSET_PATH_PATTERN.match(normalized) and not normalized.startswith(DATA_PREFIX):
+            normalized = sample.asset_prefix + normalized
+        if ASSET_PATH_PATTERN.match(normalized) and not normalized.startswith(sample.data_prefix):
             paths.add(normalized)
         return
     if isinstance(node, dict):
         for value in node.values():
-            collect_asset_paths(value, paths)
+            collect_asset_paths(value, paths, sample)
         return
     if isinstance(node, list):
         for value in node:
-            collect_asset_paths(value, paths)
+            collect_asset_paths(value, paths, sample)
 
 
-def change_set_paths(report: dict[str, object]) -> set[str]:
+def change_set_paths(report: dict[str, object], sample: BenchmarkSample) -> set[str]:
     paths: set[str] = set()
     steps = report.get("steps")
     for step in steps if isinstance(steps, list) else []:
@@ -282,7 +340,7 @@ def change_set_paths(report: dict[str, object]) -> set[str]:
             continue
         for operation in operations:
             if isinstance(operation, dict):
-                collect_asset_paths(operation.get("path"), paths)
+                collect_asset_paths(operation.get("path"), paths, sample)
     return paths
 
 
@@ -325,15 +383,15 @@ def check_tools(report: dict[str, object], steps: object) -> tuple[bool, str]:
     return True, f"{len(advertised)} advertised tools cover every tool the run called"
 
 
-def check_expected_files(report: dict[str, object]) -> tuple[bool, str]:
-    expected = read_expected_paths()
+def check_expected_files(report: dict[str, object], sample: BenchmarkSample) -> tuple[bool, str]:
+    expected = read_expected_paths(sample)
     if expected is None:
         return (
             False,
             "expected-files.json carries no path list; it must hold a JSON array of "
             "paths or an object with a files, paths, expectedFiles or expected_files array",
         )
-    actual = change_set_paths(report)
+    actual = change_set_paths(report, sample)
     if not actual:
         return False, "the benchmark report names no change-set path to compare"
     if actual != expected:
@@ -367,6 +425,8 @@ def redact(text: str, credential: str) -> str:
 
 def check_inputs(criteria: list[Criterion]) -> bool:
     missing = missing_inputs()
+    for sample in BENCHMARK_SAMPLES:
+        missing.extend(sample_missing_inputs(sample))
     if missing:
         return record(criteria, "inputs-present", ok=False, detail="missing " + ", ".join(missing))
     return record(
@@ -374,8 +434,8 @@ def check_inputs(criteria: list[Criterion]) -> bool:
         "inputs-present",
         ok=True,
         detail=(
-            "the benchmark project, the benchmark data, the editor assembly and the "
-            "runtime library are in the tree"
+            "the benchmark project, the benchmark data of every sample, the editor "
+            "assembly and the runtime library are in the tree"
         ),
     )
 
@@ -439,24 +499,38 @@ def build_lane(criteria: list[Criterion], env: dict[str, str]) -> bool:
     )
 
 
-def prepare_workspace(criteria: list[Criterion]) -> bool:
-    if WORKSPACE_ROOT.exists():
-        shutil.rmtree(WORKSPACE_ROOT)
-    WORKSPACE_ROOT.mkdir(parents=True)
-    shutil.copytree(
-        SAMPLES_DIR,
-        WORKSPACE_SAMPLES,
-        ignore=shutil.ignore_patterns(*ARTIFACT_DIRECTORIES),
-    )
-    return record(
+def prepare_workspace(criteria: list[Criterion], sample: BenchmarkSample) -> bool:
+    try:
+        if sample.workspace_root.exists():
+            shutil.rmtree(sample.workspace_root)
+        sample.workspace_root.mkdir(parents=True)
+        shutil.copytree(
+            SAMPLES_DIR,
+            sample.workspace_samples,
+            ignore=shutil.ignore_patterns(*ARTIFACT_DIRECTORIES),
+        )
+    except OSError as error:
+        return sample_record(
+            criteria,
+            sample,
+            "workspace-copied",
+            ok=False,
+            detail=f"the workspace copy failed: {error}",
+        )
+    return sample_record(
         criteria,
+        sample,
         "workspace-copied",
         ok=True,
-        detail="samples/ copied into target/benchmark-workspace/samples/",
+        detail=f"samples/ copied into {sample.workspace_root}/samples/",
     )
 
 
-def run_benchmark(criteria: list[Criterion], env: dict[str, str]) -> dict[str, object] | None:
+def run_benchmark(
+    criteria: list[Criterion],
+    sample: BenchmarkSample,
+    env: dict[str, str],
+) -> dict[str, object] | None:
     credential = secrets.token_urlsafe(32)
     child_env = dict(env)
     child_env[CREDENTIAL_VARIABLE] = credential
@@ -466,34 +540,36 @@ def run_benchmark(criteria: list[Criterion], env: dict[str, str]) -> dict[str, o
         "--editor",
         str(EDITOR_DLL),
         "--project",
-        str(WORKSPACE_ROOT),
+        str(sample.workspace_root),
         "--plan",
-        str(WORKSPACE_DATA_DIR / PLAN_NAME),
+        str(sample.workspace_data_dir / PLAN_NAME),
         "--report",
-        str(BENCHMARK_REPORT),
+        str(sample.benchmark_report),
     ]
     emit("step benchmark: " + " ".join(command))
-    if BENCHMARK_REPORT.is_file():
-        BENCHMARK_REPORT.unlink()
+    if sample.benchmark_report.is_file():
+        sample.benchmark_report.unlink()
     benchmark_rc, benchmark_output = run_command(
         command,
-        WORKSPACE_ROOT,
+        sample.workspace_root,
         child_env,
         BENCHMARK_BUDGET_SECONDS,
     )
     report_text = ""
-    if BENCHMARK_REPORT.is_file():
-        report_text = BENCHMARK_REPORT.read_text(encoding="utf-8", errors="replace")
+    if sample.benchmark_report.is_file():
+        report_text = sample.benchmark_report.read_text(encoding="utf-8", errors="replace")
     leaked = credential in benchmark_output or credential in report_text
     emit(redact(benchmark_output, credential))
-    record(
+    sample_record(
         criteria,
+        sample,
         "benchmark-exit",
         ok=benchmark_rc == 0,
         detail=f"the benchmark exited {benchmark_rc}",
     )
-    record(
+    sample_record(
         criteria,
+        sample,
         "credential-not-leaked",
         ok=not leaked,
         detail=(
@@ -502,20 +578,24 @@ def run_benchmark(criteria: list[Criterion], env: dict[str, str]) -> dict[str, o
             else "the person credential reached the benchmark output or its report"
         ),
     )
-    report = read_report(BENCHMARK_REPORT)
+    report = read_report(sample.benchmark_report)
     if report is None:
-        record(
+        sample_record(
             criteria,
+            sample,
             "benchmark-report",
             ok=False,
-            detail=f"the benchmark wrote no report object at {BENCHMARK_REPORT}",
+            detail=f"the benchmark wrote no report object at {sample.benchmark_report}",
         )
         return None
-    record(
+    sample_record(
         criteria,
+        sample,
         "benchmark-report",
         ok=True,
-        detail=f"the benchmark report at {BENCHMARK_REPORT} carries steps, tools and a summary",
+        detail=(
+            f"the benchmark report at {sample.benchmark_report} carries steps, tools and a summary"
+        ),
     )
     return report
 
@@ -533,41 +613,88 @@ def check_acceptance_step(steps: object) -> tuple[bool, str]:
     return False, "the report records no scenario.run step"
 
 
-def check_report_criteria(criteria: list[Criterion], report: dict[str, object]) -> None:
+def check_report_criteria(
+    criteria: list[Criterion],
+    sample: BenchmarkSample,
+    report: dict[str, object] | None,
+) -> None:
+    if report is None:
+        for name in (
+            "steps-succeeded",
+            "tools-advertised",
+            "acceptance-scenario",
+            "expected-files",
+            "change-set-rejected",
+        ):
+            sample_record(
+                criteria,
+                sample,
+                name,
+                ok=False,
+                detail="the benchmark wrote no report, so the criterion could not be checked",
+            )
+        return
     steps = report.get("steps")
     steps_ok, steps_detail = check_steps(steps)
-    record(criteria, "steps-succeeded", ok=steps_ok, detail=steps_detail)
+    sample_record(criteria, sample, "steps-succeeded", ok=steps_ok, detail=steps_detail)
     tools_ok, tools_detail = check_tools(report, steps)
-    record(criteria, "tools-advertised", ok=tools_ok, detail=tools_detail)
+    sample_record(criteria, sample, "tools-advertised", ok=tools_ok, detail=tools_detail)
     acceptance_ok, acceptance_detail = check_acceptance_step(steps)
-    record(criteria, "acceptance-scenario", ok=acceptance_ok, detail=acceptance_detail)
-    files_ok, files_detail = check_expected_files(report)
-    record(criteria, "expected-files", ok=files_ok, detail=files_detail)
+    sample_record(
+        criteria, sample, "acceptance-scenario", ok=acceptance_ok, detail=acceptance_detail
+    )
+    files_ok, files_detail = check_expected_files(report, sample)
+    sample_record(criteria, sample, "expected-files", ok=files_ok, detail=files_detail)
     rejected_ok, rejected_detail = check_rejected(steps)
-    record(criteria, "change-set-rejected", ok=rejected_ok, detail=rejected_detail)
+    sample_record(criteria, sample, "change-set-rejected", ok=rejected_ok, detail=rejected_detail)
 
 
-def workspace_scripted_records() -> list[verify_samples.ScenarioRecord]:
-    manifests = verify_samples.load_lane_manifests()
-    if manifests is None:
+def workspace_scripted_records(workspace_root: Path) -> list[verify_samples.ScenarioRecord]:
+    try:
+        manifests = sample_manifest.load_manifests(workspace_root)
+    except sample_manifest.ManifestError as error:
+        emit(f"sample proof manifests are invalid: {error}")
         return []
-    return verify_samples.scripted_records(manifests, REPO_ROOT)
+    return verify_samples.scripted_records(manifests, workspace_root)
 
 
-def rerun_sample_scenarios(env: dict[str, str]) -> tuple[bool, str]:
-    verify_samples.REPORT_DIR = SCENARIO_REPORT_DIR
-    records = workspace_scripted_records()
+def records_within_workspace(
+    records: list[verify_samples.ScenarioRecord],
+    workspace_root: Path,
+) -> tuple[bool, str]:
+    root = workspace_root.resolve()
+    for record in records:
+        for path in (record.sample_root, record.scenario_path):
+            if not path.resolve().is_relative_to(root):
+                return (
+                    False,
+                    f"{verify_samples.record_key(record)} resolves outside the workspace: {path}",
+                )
+    return True, f"all {len(records)} scenario records resolve under {root}"
+
+
+def rerun_sample_scenarios(
+    sample: BenchmarkSample,
+    env: dict[str, str],
+) -> tuple[bool, str]:
+    verify_samples.REPORT_DIR = sample.scenario_report_dir
+    records = workspace_scripted_records(sample.workspace_root)
     if not records:
         return False, "the workspace sample-proof manifests did not load or declare no "
         "scripted scenarios"
-    if PERSIST_DIR.exists():
-        shutil.rmtree(PERSIST_DIR)
-    PERSIST_DIR.mkdir(parents=True, exist_ok=True)
-    environments = verify_samples.scenario_environments(records, env, PERSIST_DIR)
+    contained, containment_detail = records_within_workspace(records, sample.workspace_root)
+    if not contained:
+        return False, containment_detail
+    if sample.persist_dir.exists():
+        shutil.rmtree(sample.persist_dir)
+    sample.persist_dir.mkdir(parents=True, exist_ok=True)
+    environments = verify_samples.scenario_environments(records, env, sample.persist_dir)
     failures: list[str] = []
     for record in records:
         rc = verify_samples.run_scenario(
-            record, environments[verify_samples.record_key(record)], SCENARIO_REPORT_DIR
+            record,
+            environments[verify_samples.record_key(record)],
+            sample.scenario_report_dir,
         )
         if rc != 0:
             failures.append(f"{verify_samples.record_key(record)} (exit {rc})")
@@ -578,12 +705,16 @@ def rerun_sample_scenarios(env: dict[str, str]) -> tuple[bool, str]:
 
 def check_workspace_criteria(
     criteria: list[Criterion],
+    sample: BenchmarkSample,
     workspace_snapshot: dict[str, str],
     repository_snapshot: dict[str, str],
 ) -> None:
-    workspace_changes = changed_paths(workspace_snapshot, content_snapshot(WORKSPACE_SAMPLES))
-    record(
+    workspace_changes = changed_paths(
+        workspace_snapshot, content_snapshot(sample.workspace_samples)
+    )
+    sample_record(
         criteria,
+        sample,
         "workspace-unchanged",
         ok=not workspace_changes,
         detail=(
@@ -593,8 +724,9 @@ def check_workspace_criteria(
         ),
     )
     repository_changes = changed_paths(repository_snapshot, content_snapshot(SAMPLES_DIR))
-    record(
+    sample_record(
         criteria,
+        sample,
         "repository-samples-untouched",
         ok=not repository_changes,
         detail=(
@@ -603,6 +735,57 @@ def check_workspace_criteria(
             else "the repository samples/ tree changed: " + ", ".join(repository_changes)
         ),
     )
+
+
+def merge_criteria(groups: list[list[Criterion]]) -> list[Criterion]:
+    merged: list[Criterion] = []
+    for group in groups:
+        for criterion in group:
+            for index, existing in enumerate(merged):
+                if existing.name != criterion.name:
+                    continue
+                merged[index] = Criterion(
+                    existing.name,
+                    "passed" if existing.ok and criterion.ok else "failed",
+                    f"{existing.detail} | {criterion.detail}",
+                )
+                break
+            else:
+                merged.append(criterion)
+    return merged
+
+
+def write_report(path: Path, criteria: list[Criterion], duration: float) -> None:
+    document = {
+        "lane": "make verify-benchmark",
+        "criteria": [
+            {"name": criterion.name, "ok": criterion.ok, "detail": criterion.detail}
+            for criterion in criteria
+        ],
+        "ok": all(criterion.ok for criterion in criteria),
+        "durationSeconds": round(duration, 3),
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def run_sample(
+    sample: BenchmarkSample,
+    env: dict[str, str],
+    repository_snapshot: dict[str, str],
+) -> list[Criterion]:
+    criteria: list[Criterion] = []
+    started = time.monotonic()
+    prepare_workspace(criteria, sample)
+    workspace_snapshot = content_snapshot(sample.workspace_samples)
+    report = run_benchmark(criteria, sample, env)
+    check_report_criteria(criteria, sample, report)
+    scenarios_ok, scenarios_detail = rerun_sample_scenarios(sample, env)
+    sample_record(criteria, sample, "sample-scenarios", ok=scenarios_ok, detail=scenarios_detail)
+    check_workspace_criteria(criteria, sample, workspace_snapshot, repository_snapshot)
+    write_report(sample.lane_report, criteria, time.monotonic() - started)
+    emit(f"sample report: {sample.lane_report}")
+    return criteria
 
 
 def run_lane() -> int:
@@ -615,16 +798,8 @@ def run_lane() -> int:
     if not build_lane(criteria, env):
         return finish(criteria, started)
     repository_snapshot = content_snapshot(SAMPLES_DIR)
-    if not prepare_workspace(criteria):
-        return finish(criteria, started)
-    workspace_snapshot = content_snapshot(WORKSPACE_SAMPLES)
-    report = run_benchmark(criteria, env)
-    if report is None:
-        return finish(criteria, started)
-    check_report_criteria(criteria, report)
-    scenarios_ok, scenarios_detail = rerun_sample_scenarios(env)
-    record(criteria, "sample-scenarios", ok=scenarios_ok, detail=scenarios_detail)
-    check_workspace_criteria(criteria, workspace_snapshot, repository_snapshot)
+    sample_criteria = [run_sample(sample, env, repository_snapshot) for sample in BENCHMARK_SAMPLES]
+    criteria.extend(merge_criteria(sample_criteria))
     return finish(criteria, started)
 
 

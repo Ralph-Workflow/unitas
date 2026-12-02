@@ -1,0 +1,370 @@
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+from pathlib import Path
+from unittest import mock
+
+from tools import verify_benchmark, verify_samples
+
+_BAD_CLI_EXIT_CODE = 2
+_DATA_FILES = (
+    verify_benchmark.REQUEST_NAME,
+    verify_benchmark.PLAN_NAME,
+    verify_benchmark.ACCEPTANCE_NAME,
+    verify_benchmark.EXPECTED_FILES_NAME,
+)
+
+
+def _sample(name: str = "marble-rush") -> verify_benchmark.BenchmarkSample:
+    return verify_benchmark.BenchmarkSample(
+        name=name,
+        data_relative=Path(f"samples/{name}/Benchmarks/agent-authoring/bonus-pickup"),
+    )
+
+
+def _manifest(project: str, entry_id: str, scenario: str) -> str:
+    return json.dumps(
+        {
+            "project": project,
+            "front_ends": ["scripted"],
+            "entries": [{"id": entry_id, "scenario": scenario, "enabled": True}],
+        }
+    )
+
+
+def test_benchmark_sample_table_resolves_both_evidenced_samples() -> None:
+    samples = verify_benchmark.BENCHMARK_SAMPLES
+    assert [sample.name for sample in samples] == ["marble-rush", "roll-a-ball-urp"]
+    workspaces: set[Path] = set()
+    for sample in samples:
+        for name in _DATA_FILES:
+            assert (sample.data_dir / name).is_file(), f"{sample.name} misses {name}"
+        assert sample.workspace_root not in workspaces
+        workspaces.add(sample.workspace_root)
+        assert sample.workspace_data_dir == sample.workspace_root / sample.data_relative
+        assert sample.lane_report.name == f"report-{sample.name}.json"
+        assert sample.benchmark_report.name == f"benchmark-report-{sample.name}.json"
+        assert sample.asset_prefix == f"samples/{sample.name}/"
+        assert sample.data_prefix == f"samples/{sample.name}/Benchmarks/"
+
+
+def test_missing_sample_data_dir_is_a_recorded_failure() -> None:
+    ghost = _sample("ghost-sample")
+    criteria: list[verify_benchmark.Criterion] = []
+    with mock.patch.object(verify_benchmark, "BENCHMARK_SAMPLES", (ghost,)):
+        ok = verify_benchmark.check_inputs(criteria)
+    assert ok is False
+    assert [criterion.name for criterion in criteria] == ["inputs-present"]
+    assert criteria[0].ok is False
+    assert "ghost-sample" in criteria[0].detail
+
+
+def test_workspace_scenario_records_resolve_under_the_workspace_root(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    sample_root = workspace / "samples" / "marble-rush"
+    (sample_root / "Scenarios").mkdir(parents=True)
+    (sample_root / "Scenarios" / "collect_all.json").write_text("{}\n", encoding="utf-8")
+    (sample_root / "Scenarios" / "sample-proof.json").write_text(
+        _manifest("marble-rush", "collect_all", "Scenarios/collect_all.json"),
+        encoding="utf-8",
+    )
+    records = verify_benchmark.workspace_scripted_records(workspace)
+    assert [record.entry_id for record in records] == ["collect_all"]
+    assert all(
+        record.sample_root.resolve().is_relative_to(workspace.resolve()) for record in records
+    )
+    assert all(
+        record.scenario_path.resolve().is_relative_to(workspace.resolve()) for record in records
+    )
+    contained, detail = verify_benchmark.records_within_workspace(records, workspace)
+    assert contained is True
+    assert "resolve under" in detail
+
+
+def test_records_outside_the_workspace_root_fail_the_containment_check(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    record = verify_samples.ScenarioRecord(
+        project="marble-rush",
+        entry_id="collect_all",
+        sample_root=outside,
+        scenario_path=outside / "Scenarios" / "collect_all.json",
+        arguments=(),
+        persistence=None,
+    )
+    contained, detail = verify_benchmark.records_within_workspace([record], workspace)
+    assert contained is False
+    assert "outside the workspace" in detail
+
+
+def test_merged_criteria_keep_one_entry_per_criterion_name() -> None:
+    first = [
+        verify_benchmark.Criterion("build", "passed", "first"),
+        verify_benchmark.Criterion("steps-succeeded", "failed", "first"),
+    ]
+    second = [
+        verify_benchmark.Criterion("build", "passed", "second"),
+        verify_benchmark.Criterion("steps-succeeded", "passed", "second"),
+    ]
+    merged = verify_benchmark.merge_criteria([first, second])
+    assert [criterion.name for criterion in merged] == ["build", "steps-succeeded"]
+    assert merged[0].ok is True
+    assert merged[1].ok is False
+    assert "first" in merged[0].detail
+    assert "second" in merged[1].detail
+
+
+def test_lane_writes_per_sample_reports_and_one_merged_lane_report(tmp_path: Path) -> None:
+    report = {
+        "steps": [
+            {
+                "tool": "scenario.run",
+                "ok": True,
+                "result": {"content": {"status": "passed"}},
+            },
+            {
+                "tool": "changes.show",
+                "ok": True,
+                "result": {
+                    "content": {
+                        "operations": [
+                            {"path": "samples/marble-rush/Assets/Scripts/BonusPickup.cs"}
+                        ]
+                    }
+                },
+            },
+            {"tool": "changes.reject", "ok": True},
+        ],
+        "tools": ["scenario.run", "changes.show", "changes.reject"],
+    }
+    expected = {"samples/marble-rush/Assets/Scripts/BonusPickup.cs"}
+    for name in (
+        "Unitas.Benchmark.dll",
+        "Unitas.Editor.dll",
+        "libunitas_runtime.dylib",
+        "unitas-player",
+    ):
+        (tmp_path / name).write_text("stub", encoding="utf-8")
+
+    def fake_run_command(
+        command: list[str],
+        cwd: Path,
+        env: dict[str, str],
+        budget: float,
+    ) -> tuple[int, str]:
+        del command, cwd, env, budget
+        return 0, "stubbed build"
+
+    def fake_prepare_workspace(
+        criteria: list[verify_benchmark.Criterion],
+        sample: verify_benchmark.BenchmarkSample,
+    ) -> bool:
+        verify_benchmark.sample_record(
+            criteria, sample, "workspace-copied", ok=True, detail="stubbed copy"
+        )
+        return True
+
+    def fake_run_benchmark(
+        criteria: list[verify_benchmark.Criterion],
+        sample: verify_benchmark.BenchmarkSample,
+        env: dict[str, str],
+    ) -> dict[str, object]:
+        del env
+        verify_benchmark.sample_record(
+            criteria, sample, "benchmark-exit", ok=True, detail="stubbed exit 0"
+        )
+        verify_benchmark.sample_record(
+            criteria, sample, "credential-not-leaked", ok=True, detail="stubbed"
+        )
+        verify_benchmark.sample_record(
+            criteria, sample, "benchmark-report", ok=True, detail="stubbed report"
+        )
+        return report
+
+    with (
+        mock.patch.object(verify_benchmark, "REPORT_DIR", tmp_path),
+        mock.patch.object(verify_benchmark, "LANE_REPORT", tmp_path / "report.json"),
+        mock.patch.object(verify_benchmark, "WORKSPACE_ROOT", tmp_path / "workspaces"),
+        mock.patch.object(verify_benchmark, "BENCHMARK_PROJECT_DIR", tmp_path),
+        mock.patch.object(verify_benchmark, "BENCHMARK_DLL", tmp_path / "Unitas.Benchmark.dll"),
+        mock.patch.object(verify_benchmark, "EDITOR_DLL", tmp_path / "Unitas.Editor.dll"),
+        mock.patch.object(
+            verify_benchmark, "RUNTIME_LIBRARY", tmp_path / "libunitas_runtime.dylib"
+        ),
+        mock.patch.object(verify_benchmark, "PLAYER_BINARY", tmp_path / "unitas-player"),
+        mock.patch.object(verify_benchmark, "run_command", fake_run_command),
+        mock.patch.object(verify_benchmark, "prepare_workspace", fake_prepare_workspace),
+        mock.patch.object(verify_benchmark, "content_snapshot", return_value={}),
+        mock.patch.object(verify_benchmark, "run_benchmark", fake_run_benchmark),
+        mock.patch.object(
+            verify_benchmark, "rerun_sample_scenarios", return_value=(True, "all 4 passed")
+        ),
+        mock.patch.object(verify_benchmark, "read_expected_paths", return_value=expected),
+    ):
+        exit_code = verify_benchmark.run_lane()
+    assert exit_code == 0
+    lane_report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+    names = [criterion["name"] for criterion in lane_report["criteria"]]
+    assert len(names) == len(set(names))
+    assert set(names) == {
+        "inputs-present",
+        "build",
+        "benchmark-assembly",
+        "workspace-copied",
+        "benchmark-exit",
+        "credential-not-leaked",
+        "benchmark-report",
+        "steps-succeeded",
+        "tools-advertised",
+        "acceptance-scenario",
+        "expected-files",
+        "change-set-rejected",
+        "sample-scenarios",
+        "workspace-unchanged",
+        "repository-samples-untouched",
+    }
+    lane_level = {"inputs-present", "build", "benchmark-assembly"}
+    for sample in verify_benchmark.BENCHMARK_SAMPLES:
+        sample_report = json.loads(
+            (tmp_path / f"report-{sample.name}.json").read_text(encoding="utf-8")
+        )
+        sample_names = [criterion["name"] for criterion in sample_report["criteria"]]
+        assert sample_names == [name for name in names if name not in lane_level]
+        assert sample_report["ok"] is True
+
+
+def test_verify_benchmark_entry_point_passes_and_fails(tmp_path: Path) -> None:
+    stdout = io.StringIO()
+    with contextlib.redirect_stdout(stdout):
+        assert verify_benchmark.main(["--metadata"]) == 0
+    metadata = stdout.getvalue()
+    assert "lane: make verify-benchmark" in metadata
+    assert "marble-rush" in metadata
+    assert "roll-a-ball-urp" in metadata
+    stdout = io.StringIO()
+    with contextlib.redirect_stdout(stdout):
+        assert verify_benchmark.main(["--bad"]) == _BAD_CLI_EXIT_CODE
+    assert "usage: python3 -m tools.verify_benchmark" in stdout.getvalue()
+    stdout = io.StringIO()
+    with (
+        mock.patch.object(verify_benchmark, "REPORT_DIR", tmp_path),
+        mock.patch.object(verify_benchmark, "LANE_REPORT", tmp_path / "report.json"),
+        mock.patch.object(verify_benchmark, "RUNTIME_LIBRARY", tmp_path / "missing.dylib"),
+        contextlib.redirect_stdout(stdout),
+    ):
+        assert verify_benchmark.main([]) == 1
+    assert "verify-benchmark failed: inputs-present" in stdout.getvalue()
+
+
+def test_verify_benchmark_run_benchmark_deletes_a_stale_report(tmp_path: Path) -> None:
+    sample = _sample()
+    criteria: list[verify_benchmark.Criterion] = []
+
+    def fake_run_command(
+        command: list[str],
+        cwd: Path,
+        env: dict[str, str],
+        budget: float,
+    ) -> tuple[int, str]:
+        del command, cwd, env, budget
+        assert not stale.exists()
+        return 1, "benchmark failed before writing a report"
+
+    with (
+        mock.patch.object(verify_benchmark, "REPORT_DIR", tmp_path),
+        mock.patch.object(verify_benchmark, "BENCHMARK_DLL", tmp_path / "Unitas.Benchmark.dll"),
+        mock.patch.object(verify_benchmark, "EDITOR_DLL", tmp_path / "Unitas.Editor.dll"),
+        mock.patch.object(verify_benchmark, "WORKSPACE_ROOT", tmp_path / "workspaces"),
+        mock.patch.object(verify_benchmark, "run_command", fake_run_command),
+        mock.patch.object(verify_benchmark, "emit", return_value=None),
+    ):
+        stale = sample.benchmark_report
+        stale.write_text('{"stale": true}', encoding="utf-8")
+        report = verify_benchmark.run_benchmark(criteria, sample, {})
+    assert report is None
+    assert not stale.exists()
+    assert any(item.name == "benchmark-report" and item.ok is False for item in criteria)
+
+
+def test_verify_benchmark_rerun_sample_scenarios_cleans_and_isolates_persist(
+    tmp_path: Path,
+) -> None:
+    sample = _sample()
+    persist_dir = tmp_path / "persist" / sample.name
+    persist_dir.mkdir(parents=True)
+    stale_marker = persist_dir / "stale.bin"
+    stale_marker.write_text("stale", encoding="utf-8")
+    workspace_root = tmp_path / "workspaces" / sample.name
+    sample_root = workspace_root / "samples" / sample.name
+    (sample_root / "Scenarios").mkdir(parents=True)
+    records = (
+        verify_samples.ScenarioRecord(
+            project="marble-rush",
+            entry_id="collect_all",
+            sample_root=sample_root,
+            scenario_path=sample_root / "Scenarios/collect_all.json",
+            arguments=(),
+            persistence=None,
+        ),
+        verify_samples.ScenarioRecord(
+            project="marble-rush",
+            entry_id="persist_write",
+            sample_root=sample_root,
+            scenario_path=sample_root / "Scenarios/persist_write.json",
+            arguments=(),
+            persistence="shared",
+        ),
+        verify_samples.ScenarioRecord(
+            project="marble-rush",
+            entry_id="persist_read",
+            sample_root=sample_root,
+            scenario_path=sample_root / "Scenarios/persist_read.json",
+            arguments=(),
+            persistence="shared",
+        ),
+        verify_samples.ScenarioRecord(
+            project="marble-rush",
+            entry_id="ghost_replay",
+            sample_root=sample_root,
+            scenario_path=sample_root / "Scenarios/ghost_replay.scenario.json",
+            arguments=("--repeat", "2"),
+            persistence="isolated",
+        ),
+    )
+    recorded_paths: dict[str, str | None] = {}
+    stale_on_first_run = False
+
+    def fake_run_scenario(
+        record: verify_samples.ScenarioRecord,
+        scenario_env: dict[str, str],
+        report_dir: Path,
+    ) -> int:
+        nonlocal stale_on_first_run
+        if not recorded_paths:
+            stale_on_first_run = stale_marker.exists()
+        recorded_paths[record.entry_id] = scenario_env.get("UNITAS_PERSISTENT_DATA_PATH")
+        assert report_dir == tmp_path / "reports" / sample.name
+        return 0
+
+    with (
+        mock.patch.object(verify_benchmark, "PERSIST_DIR", tmp_path / "persist"),
+        mock.patch.object(verify_benchmark, "SCENARIO_REPORT_DIR", tmp_path / "reports"),
+        mock.patch.object(verify_benchmark, "WORKSPACE_ROOT", tmp_path / "workspaces"),
+        mock.patch.object(verify_benchmark, "workspace_scripted_records", return_value=records),
+        mock.patch.object(verify_samples, "run_scenario", fake_run_scenario),
+    ):
+        ok, detail = verify_benchmark.rerun_sample_scenarios(sample, {"BASE": "1"})
+    assert ok is True
+    assert "all 4 sample scenarios passed" in detail
+    assert stale_on_first_run is False
+    assert recorded_paths["collect_all"] is None
+    assert recorded_paths["persist_write"] == str(persist_dir)
+    assert recorded_paths["persist_read"] == str(persist_dir)
+    ghost_path = recorded_paths["ghost_replay"]
+    assert ghost_path is not None
+    assert ghost_path != str(persist_dir)
+    assert ghost_path.startswith(str(tmp_path))
