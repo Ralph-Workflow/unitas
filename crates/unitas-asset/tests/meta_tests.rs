@@ -8,6 +8,7 @@ use unitas_asset::trust::TrustStore;
 use unitas_asset::unity_yaml::Node;
 
 const PROJECT_DIR: &str = "tests/fixtures/project";
+const FIXTURE_DIR: &str = "tests/fixtures";
 const CAMERA_GUID: &str = "4e9b7d1f2c3a4b5c6d7e8f9a0b1c2d3e";
 const MATERIAL_GUID: &str = "1a2b3c4d5e6f708192a3b4c5d6e7f809";
 const TEXTURE_GUID: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
@@ -348,5 +349,14 @@ fn prj003_outcome3_model_reimport_keeps_sub_asset_references_and_builtin_resourc
     );
 
     fs::remove_dir_all(&root)?;
+    Ok(())
+}
+
+#[test]
+fn the_shared_fixture_tree_has_no_duplicate_guids() -> Result<(), MetaError> {
+    // Every fixture project under tests/fixtures shares one guid-index root, so
+    // two fixtures that reuse an asset guid break every index built over that
+    // tree and silently leave the referencing scene without material paths.
+    GuidIndex::build(Path::new(FIXTURE_DIR))?;
     Ok(())
 }
