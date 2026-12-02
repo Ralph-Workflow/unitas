@@ -1,0 +1,79 @@
+{
+  "name": "presentation-probe-text-features",
+  "steps": [
+    {
+      "load_scene": {
+        "path": "Assets/Scenes/Text.unity"
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "tick": {
+        "frames": 60,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "tick": {
+        "frames": 60,
+        "delta_seconds": 0.016666666666666666
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "text_best_fit_configured",
+      "after_step": 2,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] text best fit configured"
+    },
+    {
+      "id": "text_best_fit_font_size",
+      "after_step": 2,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] text best fit font size"
+    },
+    {
+      "id": "text_best_fit_font_resized",
+      "after_step": 3,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] text best fit font resized"
+    },
+    {
+      "id": "text_fallback_diagnostic",
+      "after_step": 2,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] text fallback diagnostic"
+    },
+    {
+      "id": "text_layout_width_mixed",
+      "after_step": 2,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] text layout width mixed"
+    },
+    {
+      "id": "text_layout_width_plain",
+      "after_step": 2,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] text layout width plain"
+    },
+    {
+      "id": "text_mixed_width_exceeds_plain",
+      "after_step": 2,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] text mixed width exceeds plain"
+    }
+  ]
+}

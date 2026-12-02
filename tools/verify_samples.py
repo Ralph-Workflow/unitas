@@ -662,11 +662,12 @@ def scenario_control_command(bundle_dir: Path) -> list[str]:
     return [str(PLAYER_BINARY), str(bundle_dir), "--control-stdio"]
 
 
-def scenario_control_request(record: ScenarioRecord) -> dict[str, object]:
+def scenario_control_request(record: ScenarioRecord, base_directory: Path) -> dict[str, object]:
     repeat, frame_rates = parse_scenario_cli_arguments(record.arguments)
     request: dict[str, object] = {
         "cmd": "scenario",
         "path": str(record.scenario_path),
+        "base_directory": str(base_directory),
         "repeat": repeat,
     }
     if frame_rates is not None:
@@ -742,7 +743,7 @@ def run_hosted_scenario_once(
     ).start()
     expect_sweep = "--frame-rates" in record.arguments
     try:
-        request = scenario_control_request(record)
+        request = scenario_control_request(record, cwd)
         payload = control_request(process, responses, deadline, request)
         write_scenario_report(report_path, payload, expect_sweep=expect_sweep)
     except (PackagedProofError, ScenarioControlError, ValueError) as error:
@@ -1097,6 +1098,16 @@ def packaged_scenario_document(
         raise PackagedProofError(message)
     base_dir = scenario_working_directory(scenario_path, project_dir)
     scenes = bundle_manifest_scene_paths(bundle_dir)
+    scenario_dir = scenario_path.parent
+    checkpoints = document.get("checkpoints")
+    if isinstance(checkpoints, list):
+        for checkpoint in checkpoints:
+            if not isinstance(checkpoint, dict):
+                continue
+            reference = checkpoint.get("reference")
+            if not isinstance(reference, str) or Path(reference).is_absolute():
+                continue
+            checkpoint["reference"] = str((scenario_dir / reference).resolve())
     scene = document.get("scene")
     if isinstance(scene, str):
         document["scene"] = packaged_cooked_scene_path(

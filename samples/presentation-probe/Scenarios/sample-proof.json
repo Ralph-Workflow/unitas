@@ -71,6 +71,19 @@
       ]
     },
     {
+      "id": "probe_text_features",
+      "scenario": "Scenarios/text_features.json",
+      "arguments": [],
+      "persistence": "shared",
+      "references": [
+        "References/README.md"
+      ],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
       "id": "probe_localization_editor",
       "scenario": "Scenarios/localization.json",
       "arguments": [],

@@ -415,10 +415,13 @@ fn run_stage(output_dir: &Path, project_dir: &Path, script_debugging: bool) -> E
         return ExitCode::from(STARTUP_FAILURE_EXIT_CODE);
     }
     match stage_bundle_for_host(&config, output_dir, None) {
-        Ok(_) => {
+        Ok(staged) => {
             let staged_path =
                 std::path::absolute(output_dir).unwrap_or_else(|_| output_dir.to_path_buf());
             println!("staged_bundle={}", staged_path.display());
+            for diagnostic in &staged.diagnostics {
+                eprintln!("staged_bundle diagnostic: {diagnostic}");
+            }
             ExitCode::SUCCESS
         }
         Err(error) => {

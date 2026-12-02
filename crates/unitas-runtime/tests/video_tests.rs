@@ -928,6 +928,11 @@ fn a_runtime_tick_advances_only_its_own_video_players() -> TestResult {
         .ok_or("missing second player snapshot")?;
     let b_generation_before = runtime_b.sprite_texture_generation();
     let b_sprite_before = runtime_b.runtime_sprite_state(entity_b);
+    // The second runtime's own player registers its audio source in its own
+    // world, so isolation is proven by that world staying unchanged.
+    let b_audio_source_before = runtime_b.audio().source(entity_b).is_some();
+    let b_audio_state_before = runtime_b.audio().source_state(entity_b);
+    let b_audio_time_before = runtime_b.audio().source_time(entity_b);
 
     runtime_a.tick(DELTA)?;
 
@@ -950,7 +955,16 @@ fn a_runtime_tick_advances_only_its_own_video_players() -> TestResult {
     assert_eq!(after_b.current_time, before_b.current_time);
 
     // The other runtime's audio world stays untouched.
-    assert!(runtime_b.audio().source(entity_b).is_none());
+    assert_eq!(
+        runtime_b.audio().source(entity_b).is_some(),
+        b_audio_source_before,
+        "a tick must not add an audio source to another runtime's audio world"
+    );
+    assert_eq!(
+        runtime_b.audio().source_state(entity_b),
+        b_audio_state_before
+    );
+    assert_eq!(runtime_b.audio().source_time(entity_b), b_audio_time_before);
     assert_eq!(
         runtime_b.audio().source_state(entity_b),
         AudioSourceState::Stopped

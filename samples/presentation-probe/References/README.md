@@ -58,3 +58,19 @@ implements the pointer handler interfaces. The canvas uses a reference
 resolution of 800 by 600, so `ProbeButtonA` covers the screen rectangle from
 160 to 320 pixels and `ProbeButtonB` the rectangle from 480 to 640 pixels at
 the vertical centre.
+
+## Text fixtures
+
+`Assets/Scenes/Text.unity` holds a `ProbeCanvas` with the four legacy `Text`
+components the `ProbeText` component reads, each 480 by 40 pixels wide:
+
+* `ProbeBestFitText` - the best fit label. It carries the serialized
+  `m_BestFit`, `m_MinSize` and `m_MaxSize` keys, so the probe reads the
+  chosen font size back and shrinks the rect to watch the size follow.
+* `ProbeMissingGlyphText` - the fallback label. Its text holds the private
+  use codepoint `U+E000`, which no font of the chain renders, so the runtime
+  reports the missing glyph as a one-line diagnostic.
+* `ProbeMixedSizeText` - the mixed label. Its text mixes a `<size=48>` run
+  into `Mixed Size Text`, so the laid-out width carries the larger run.
+* `ProbePlainText` - the plain label. Its text is `Mixed Size Text` without
+  the size run, so the two widths can be compared.

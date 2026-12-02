@@ -1471,7 +1471,9 @@ fn run_script_compile(
     .map_err(|error| format!("failed to launch dotnet: {error}"))?;
     if !output.status.success() {
         let _ = fs::remove_dir_all(staging_dir);
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        return Err(if stderr.is_empty() { stdout } else { stderr });
     }
     Ok(())
 }

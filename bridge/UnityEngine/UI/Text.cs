@@ -52,6 +52,9 @@ namespace UnityEngine.UI
         private float _lineSpacing = 1f;
         private bool _richText;
         private Font? _font;
+        private bool _bestFit;
+        private int _resizeTextMin = 10;
+        private int _resizeTextMax = 40;
 
         public string text
         {
@@ -147,6 +150,30 @@ namespace UnityEngine.UI
                 ApplyFont();
             }
         }
+
+        public bool bestFit
+        {
+            get => _bestFit;
+            set => _bestFit = value;
+        }
+
+        public int resizeTextMin
+        {
+            get => _resizeTextMin;
+            set => _resizeTextMin = value;
+        }
+
+        public int resizeTextMax
+        {
+            get => _resizeTextMax;
+            set => _resizeTextMax = value;
+        }
+
+        public int resolvedFontSize => _bestFit ? Math.Clamp(_fontSize, _resizeTextMin, _resizeTextMax) : _fontSize;
+
+        public string lastFallbackDiagnostic => string.Empty;
+
+        public float layoutWidth => 0f;
 
         public ulong NativeObjectId
         {

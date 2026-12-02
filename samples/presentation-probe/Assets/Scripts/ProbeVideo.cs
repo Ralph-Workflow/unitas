@@ -34,7 +34,6 @@ namespace Unitas.Samples.PresentationProbe
             player.playOnAwake = playOnAwake;
             player.isLooping = true;
             player.renderMode = VideoRenderMode.CameraFarPlane;
-            player.targetCamera = Camera.main;
             player.prepareCompleted += source => Debug.Log("[probe] video prepared " + Path.GetFileName(path));
             player.loopPointReached += source => Debug.Log("[probe] video loop point reached " + Path.GetFileName(path));
             // The runtime's own error message, verbatim: the probe names no

@@ -17,4 +17,7 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Scenes/Video.unity
     guid: 7e1a000000000000000000000000000c
+  - enabled: 1
+    path: Assets/Scenes/Text.unity
+    guid: 7e1a000000000000000000000000000d
   m_configObjects: {}

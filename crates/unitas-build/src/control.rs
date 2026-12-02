@@ -587,6 +587,32 @@ fn read_script_compile_hash(bundle_dir: &Path) -> Option<String> {
     }
 }
 
+/// Rewrites the checkpoint reference images of a scenario document into
+/// absolute paths. A reference is written relative to the document that
+/// declares it, while the scene paths of the same document resolve against
+/// the base directory, so the two roots differ.
+fn resolve_reference_paths(document: &mut Value, base: &Path) {
+    let Some(checkpoints) = document
+        .get_mut("checkpoints")
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    for checkpoint in checkpoints {
+        let Some(map) = checkpoint.as_object_mut() else {
+            continue;
+        };
+        let Some(Value::String(reference)) = map.get("reference") else {
+            continue;
+        };
+        if Path::new(reference).is_absolute() {
+            continue;
+        }
+        let resolved = base.join(reference).to_string_lossy().into_owned();
+        map.insert("reference".to_string(), Value::String(resolved));
+    }
+}
+
 /// Resolves the scenario document and the base directory the managed host
 /// resolves relative paths against. A path reads the document from disk and
 /// derives the base directory from the path; an inline document never touches
@@ -610,10 +636,20 @@ fn resolve_scenario_source(
                     scenario_path.display()
                 ))
             })?;
-            let parent = scenario_path
+            let mut document = document;
+            let scenario_directory = scenario_path
                 .parent()
-                .map(|parent| parent.to_string_lossy().into_owned())
-                .unwrap_or_default();
+                .map(|parent| parent.to_path_buf())
+                .unwrap_or_else(|| PathBuf::from("."));
+            resolve_reference_paths(&mut document, &scenario_directory);
+            let parent = base_directory
+                .map(|directory| directory.to_string())
+                .unwrap_or_else(|| {
+                    scenario_path
+                        .parent()
+                        .map(|parent| parent.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                });
             Ok((document, parent))
         }
         ScenarioSource::Document(document) => Ok((

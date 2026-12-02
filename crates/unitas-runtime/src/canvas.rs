@@ -270,14 +270,20 @@ fn best_fit_font_size(
     let mut low = min;
     let mut high = max;
     while high - low > 0.5 {
-        let mid = ((low + high) * 0.5).floor();
+        let mut mid = ((low + high) * 0.5).floor();
+        if mid <= low {
+            mid = low + 1.0;
+        }
+        if mid >= high {
+            break;
+        }
         if fits(mid) {
             low = mid;
         } else {
             high = mid;
         }
     }
-    low
+    if fits(high) { high } else { low }
 }
 
 pub(crate) fn measure_text_line_width(content: &str, font_size: f32, family: Option<&str>) -> f32 {
