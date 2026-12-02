@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import threading
 from pathlib import Path
 from unittest import mock
 
@@ -116,6 +117,107 @@ def test_merged_criteria_keep_one_entry_per_criterion_name() -> None:
     assert merged[1].ok is False
     assert "first" in merged[0].detail
     assert "second" in merged[1].detail
+
+
+def test_benchmark_sample_reruns_only_its_own_scenarios(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspaces" / "marble-rush"
+    for name, entry in (
+        ("marble-rush", "collect_all"),
+        ("roll-a-ball-urp", "urp_s1_open_and_inspect"),
+    ):
+        sample_root = workspace / "samples" / name
+        (sample_root / "Scenarios").mkdir(parents=True)
+        (sample_root / "Scenarios" / f"{entry}.json").write_text("{}\n", encoding="utf-8")
+        (sample_root / "Scenarios" / "sample-proof.json").write_text(
+            _manifest(name, entry, f"Scenarios/{entry}.json"),
+            encoding="utf-8",
+        )
+    ran: list[str] = []
+
+    def fake_run_scenario(
+        record: verify_samples.ScenarioRecord,
+        scenario_env: dict[str, str],
+        report_dir: Path,
+    ) -> int:
+        del scenario_env, report_dir
+        ran.append(record.entry_id)
+        return 0
+
+    with (
+        mock.patch.object(verify_benchmark, "PERSIST_DIR", tmp_path / "persist"),
+        mock.patch.object(verify_benchmark, "SCENARIO_REPORT_DIR", tmp_path / "reports"),
+        mock.patch.object(verify_benchmark, "WORKSPACE_ROOT", tmp_path / "workspaces"),
+        mock.patch.object(verify_samples, "run_scenario", fake_run_scenario),
+    ):
+        ok, detail = verify_benchmark.rerun_sample_scenarios(_sample(), {"BASE": "1"})
+    assert ok is True
+    assert ran == ["collect_all"]
+    assert "all 1 sample scenarios passed" in detail
+
+
+def test_scenario_phase_is_bounded_by_the_scenario_budget(tmp_path: Path) -> None:
+    sample = _sample()
+    sample_root = tmp_path / "workspaces" / sample.name / "samples" / sample.name
+    (sample_root / "Scenarios").mkdir(parents=True)
+    record = verify_samples.ScenarioRecord(
+        project="marble-rush",
+        entry_id="collect_all",
+        sample_root=sample_root,
+        scenario_path=sample_root / "Scenarios/collect_all.json",
+        arguments=(),
+        persistence=None,
+    )
+    release = threading.Event()
+
+    def fake_run_scenario(
+        scenario_record: verify_samples.ScenarioRecord,
+        scenario_env: dict[str, str],
+        report_dir: Path,
+    ) -> int:
+        del scenario_record, scenario_env, report_dir
+        release.wait(timeout=10.0)
+        return 0
+
+    with (
+        mock.patch.object(verify_benchmark, "PERSIST_DIR", tmp_path / "persist"),
+        mock.patch.object(verify_benchmark, "SCENARIO_REPORT_DIR", tmp_path / "reports"),
+        mock.patch.object(verify_benchmark, "WORKSPACE_ROOT", tmp_path / "workspaces"),
+        mock.patch.object(verify_benchmark, "SCENARIO_BUDGET_SECONDS", 0.05),
+        mock.patch.object(verify_benchmark, "workspace_scripted_records", return_value=(record,)),
+        mock.patch.object(verify_samples, "run_scenario", fake_run_scenario),
+    ):
+        try:
+            ok, detail = verify_benchmark.rerun_sample_scenarios(sample, {"BASE": "1"})
+        finally:
+            release.set()
+    assert ok is False
+    assert "budget" in detail
+    assert "collect_all" in detail
+
+
+def test_lane_report_ok_is_the_and_of_the_sample_reports(tmp_path: Path) -> None:
+    passed = verify_benchmark.Criterion(
+        "sample-scenarios",
+        "passed",
+        "marble-rush: all 1 sample scenarios passed in the workspace",
+    )
+    failed = verify_benchmark.Criterion(
+        "sample-scenarios",
+        "failed",
+        "roll-a-ball-urp: the workspace scenarios failed: roll-a-ball-urp:collect_all (exit 1)",
+    )
+    verify_benchmark.write_report(tmp_path / "report-marble-rush.json", [passed], 0.1)
+    verify_benchmark.write_report(tmp_path / "report-roll-a-ball-urp.json", [failed], 0.1)
+    merged = verify_benchmark.merge_criteria([[passed], [failed]])
+    verify_benchmark.write_report(tmp_path / "report.json", merged, 0.2)
+    lane = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+    assert lane["ok"] is False
+    assert lane["criteria"][0]["name"] == "sample-scenarios"
+    assert "marble-rush" in lane["criteria"][0]["detail"]
+    assert "roll-a-ball-urp" in lane["criteria"][0]["detail"]
+    for name in ("marble-rush", "roll-a-ball-urp"):
+        sample_report = json.loads((tmp_path / f"report-{name}.json").read_text(encoding="utf-8"))
+        assert sample_report["ok"] is (name == "marble-rush")
 
 
 def test_lane_writes_per_sample_reports_and_one_merged_lane_report(tmp_path: Path) -> None:

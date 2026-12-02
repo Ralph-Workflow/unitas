@@ -8,6 +8,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -693,15 +694,43 @@ def records_within_workspace(
     return True, f"all {len(records)} scenario records resolve under {root}"
 
 
+def sample_records(
+    sample: BenchmarkSample,
+    records: list[verify_samples.ScenarioRecord],
+) -> list[verify_samples.ScenarioRecord]:
+    return [record for record in records if record.project == sample.name]
+
+
+def run_scenario_within_budget(
+    record: verify_samples.ScenarioRecord,
+    scenario_env: dict[str, str],
+    report_dir: Path,
+    budget: float,
+) -> tuple[int, str]:
+    outcome: list[int] = []
+
+    def worker() -> None:
+        outcome.append(verify_samples.run_scenario(record, scenario_env, report_dir))
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    thread.join(budget)
+    if thread.is_alive():
+        return 1, f"the scenario exceeded its {budget:.0f}s budget"
+    return outcome[0], ""
+
+
 def rerun_sample_scenarios(
     sample: BenchmarkSample,
     env: dict[str, str],
 ) -> tuple[bool, str]:
     verify_samples.REPORT_DIR = sample.scenario_report_dir
-    records = workspace_scripted_records(sample.workspace_root)
+    records = sample_records(sample, workspace_scripted_records(sample.workspace_root))
     if not records:
-        return False, "the workspace sample-proof manifests did not load or declare no "
-        "scripted scenarios"
+        return False, (
+            f"the {sample.name} workspace sample-proof manifest did not load or declares "
+            "no scripted scenarios"
+        )
     contained, containment_detail = records_within_workspace(records, sample.workspace_root)
     if not contained:
         return False, containment_detail
@@ -711,13 +740,15 @@ def rerun_sample_scenarios(
     environments = verify_samples.scenario_environments(records, env, sample.persist_dir)
     failures: list[str] = []
     for record in records:
-        rc = verify_samples.run_scenario(
+        rc, detail = run_scenario_within_budget(
             record,
             environments[verify_samples.record_key(record)],
             sample.scenario_report_dir,
+            SCENARIO_BUDGET_SECONDS,
         )
         if rc != 0:
-            failures.append(f"{verify_samples.record_key(record)} (exit {rc})")
+            failure = f"{verify_samples.record_key(record)} (exit {rc})"
+            failures.append(f"{failure}: {detail}" if detail else failure)
     if failures:
         return False, "the workspace scenarios failed: " + ", ".join(failures)
     return True, f"all {len(records)} sample scenarios passed in the workspace"
