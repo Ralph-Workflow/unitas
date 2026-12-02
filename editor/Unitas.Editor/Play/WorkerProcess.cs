@@ -293,6 +293,21 @@ namespace Unitas.Editor.Mcp
         /// stages from.
         private static void AddPlayerInput(List<string> arguments, string? requested, string? projectDirectory)
         {
+            string? bundle = ResolveBundleDirectory(requested);
+            if (!string.IsNullOrWhiteSpace(bundle))
+            {
+                // A worker that stages a project cooks it again for every play
+                // session, which is the slowest part of a scenario. The staged
+                // bundle the environment names is reused when it stages the
+                // same project, so a scenario does not re-cook the project.
+                if (string.IsNullOrWhiteSpace(projectDirectory)
+                    || BundleStagesProject(bundle!, projectDirectory!))
+                {
+                    arguments.Add(bundle!);
+                    return;
+                }
+            }
+
             if (!string.IsNullOrWhiteSpace(projectDirectory))
             {
                 arguments.Add("--project");
@@ -300,15 +315,57 @@ namespace Unitas.Editor.Mcp
                 return;
             }
 
-            string? bundle = ResolveBundleDirectory(requested);
-            if (!string.IsNullOrWhiteSpace(bundle))
-            {
-                arguments.Add(bundle!);
-                return;
-            }
-
             arguments.Add("--project");
             arguments.Add(ResolveProjectDirectory());
+        }
+
+        // The staged bundle carries the project's settings, so the bundle that
+        // stages a project is the one whose settings match it.
+        private static bool BundleStagesProject(string bundleDirectory, string projectDirectory)
+        {
+            string bundleSettings = Path.Combine(bundleDirectory, "ProjectSettings");
+            string projectSettings = Path.Combine(projectDirectory, "ProjectSettings");
+            if (!Directory.Exists(bundleSettings) || !Directory.Exists(projectSettings))
+            {
+                return false;
+            }
+
+            string[] staged = Directory.GetFiles(bundleSettings);
+            if (staged.Length == 0)
+            {
+                return false;
+            }
+
+            foreach (string file in staged)
+            {
+                string projectFile = Path.Combine(projectSettings, Path.GetFileName(file));
+                if (!File.Exists(projectFile) || !SameFileContent(file, projectFile))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static bool SameFileContent(string left, string right)
+        {
+            byte[] leftBytes = File.ReadAllBytes(left);
+            byte[] rightBytes = File.ReadAllBytes(right);
+            if (leftBytes.Length != rightBytes.Length)
+            {
+                return false;
+            }
+
+            for (int index = 0; index < leftBytes.Length; index++)
+            {
+                if (leftBytes[index] != rightBytes[index])
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         /// The bundle a play worker runs against. A caller-supplied bundle wins;
