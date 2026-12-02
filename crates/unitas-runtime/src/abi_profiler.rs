@@ -42,6 +42,10 @@ macro_rules! ffi_export {
 struct MarkerNode {
     name: String,
     duration_ns: u64,
+    /// The capture generation the marker belongs to. A capture that restarts
+    /// retires the markers of the earlier one, and a marker of a retired
+    /// generation never becomes the parent of a live one.
+    generation: u64,
     children: Vec<usize>,
 }
 
@@ -50,6 +54,7 @@ impl MarkerNode {
         Self {
             name: String::new(),
             duration_ns: 0,
+            generation: 0,
             children: Vec::new(),
         }
     }
@@ -57,11 +62,23 @@ impl MarkerNode {
 
 struct OpenMarker {
     index: usize,
+    generation: u64,
     start: Instant,
 }
 
 struct Capture {
     recording: bool,
+    /// The generation of the capture. A capture that restarts, or whose tree
+    /// retires, moves to the next generation, so the markers of the earlier
+    /// one never hold the tree of the later one.
+    generation: u64,
+    /// The frame markers of the capture, in the order the frames ran.
+    frames: Vec<usize>,
+    /// The markers of the capture that hang below no other marker: the
+    /// frames, and any marker that ran outside one.
+    roots: Vec<usize>,
+    /// The frame the capture is recording, when one is open.
+    current_frame: Option<usize>,
     root: MarkerNode,
     nodes: Vec<MarkerNode>,
     scratch: Vec<u8>,
@@ -74,6 +91,10 @@ impl Capture {
     const fn new() -> Self {
         Self {
             recording: false,
+            generation: 0,
+            frames: Vec::new(),
+            roots: Vec::new(),
+            current_frame: None,
             root: MarkerNode::new(),
             nodes: Vec::new(),
             scratch: Vec::new(),
@@ -92,27 +113,79 @@ impl Capture {
         self.nodes.push(MarkerNode {
             name: name.to_string(),
             duration_ns: 0,
+            generation: self.generation,
             children: Vec::new(),
         });
-        let parent = STACK.with(|stack| stack.borrow().last().map(|open| open.index));
-        match parent {
-            Some(parent) => {
-                if let Some(node) = self.nodes.get_mut(parent) {
-                    node.children.push(index);
-                }
-            }
-            None => self.root.children.push(index),
+        if let Some(parent) = self.parent_index()
+            && let Some(node) = self.nodes.get_mut(parent)
+        {
+            node.children.push(index);
+        } else {
+            self.roots.push(index);
         }
         let start = Instant::now();
-        STACK.with(|stack| stack.borrow_mut().push(OpenMarker { index, start }));
+        let generation = self.generation;
+        STACK.with(|stack| {
+            stack
+                .borrow_mut()
+                .push(OpenMarker { index, generation, start })
+        });
         Some(index)
     }
 
+    /// Opens the marker that holds one frame of the player loop. The frame
+    /// is a root of the capture: the capture reads its frames from the frame
+    /// markers, so a marker that ran outside a frame is never one of them.
+    fn begin_frame(&mut self) -> Option<usize> {
+        if !self.recording {
+            return None;
+        }
+        self.retire_if_needed();
+        let index = self.nodes.len();
+        self.nodes.push(MarkerNode {
+            name: FRAME_NAME.to_string(),
+            duration_ns: 0,
+            generation: self.generation,
+            children: Vec::new(),
+        });
+        self.frames.push(index);
+        self.roots.push(index);
+        self.current_frame = Some(index);
+        let start = Instant::now();
+        let generation = self.generation;
+        STACK.with(|stack| {
+            stack
+                .borrow_mut()
+                .push(OpenMarker { index, generation, start })
+        });
+        Some(index)
+    }
+
+    /// The marker a new marker hangs below: the open marker of this capture
+    /// when one is open, and otherwise the frame the capture is recording.
+    fn parent_index(&self) -> Option<usize> {
+        let open = STACK.with(|stack| {
+            stack
+                .borrow()
+                .iter()
+                .rev()
+                .find(|open| open.generation == self.generation)
+                .map(|open| open.index)
+        });
+        open.or(self.current_frame)
+    }
+
     fn end(&mut self, index: usize) {
+        if self.nodes.get(index).map(|node| node.generation) != Some(self.generation) {
+            return;
+        }
         let elapsed = STACK.with(|stack| {
             let mut stack = stack.borrow_mut();
             let mut elapsed = None;
             while let Some(open) = stack.pop() {
+                if open.generation != self.generation {
+                    continue;
+                }
                 if open.index == index {
                     elapsed = Some(open.start.elapsed().as_nanos());
                     break;
@@ -128,12 +201,26 @@ impl Capture {
         self.retire_if_needed();
     }
 
+    /// Closes the frame marker a frame opened.
+    fn end_frame(&mut self, index: usize) {
+        self.end(index);
+        if self.current_frame == Some(index) {
+            self.current_frame = None;
+        }
+    }
+
     fn end_top(&mut self) {
         let closed = STACK.with(|stack| {
             let mut stack = stack.borrow_mut();
-            stack
-                .pop()
-                .map(|open| (open.index, open.start.elapsed().as_nanos()))
+            let mut closed = None;
+            while let Some(open) = stack.pop() {
+                if open.generation != self.generation {
+                    continue;
+                }
+                closed = Some((open.index, open.start.elapsed().as_nanos()));
+                break;
+            }
+            closed
         });
         if let Some((index, elapsed)) = closed
             && let Some(node) = self.nodes.get_mut(index)
@@ -145,8 +232,7 @@ impl Capture {
 
     /// The markers still held by the capture.
     fn retained_total_ns(&self) -> u64 {
-        self.root
-            .children
+        self.roots
             .iter()
             .filter_map(|index| self.nodes.get(*index))
             .fold(0u64, |total, node| total.saturating_add(node.duration_ns))
@@ -161,8 +247,12 @@ impl Capture {
         }
         self.accumulated_ns = self.accumulated_ns.saturating_add(self.retained_total_ns());
         self.truncated = true;
+        self.generation = self.generation.wrapping_add(1);
         self.root = MarkerNode::new();
         self.root.name = ROOT_NAME.to_string();
+        self.frames.clear();
+        self.roots.clear();
+        self.current_frame = None;
         self.nodes.clear();
         self.bytes.clear();
     }
@@ -207,8 +297,8 @@ impl Capture {
         let name = self.root.name.as_bytes();
         bytes.extend_from_slice(&u32::try_from(name.len()).unwrap_or(0).to_le_bytes());
         bytes.extend_from_slice(name);
-        for child in &self.root.children {
-            self.write(*child, 1, &mut bytes);
+        for frame in &self.frames {
+            self.write(*frame, 1, &mut bytes);
         }
         bytes
     }
@@ -236,7 +326,7 @@ pub fn begin_frame() -> Option<usize> {
     if !recording() {
         return None;
     }
-    with_capture(|capture| capture.begin(FRAME_NAME)).flatten()
+    with_capture(|capture| capture.begin_frame()).flatten()
 }
 
 /// Closes the marker [`begin_frame`] opened.
@@ -244,7 +334,7 @@ pub fn end_frame(marker: Option<usize>) {
     let Some(index) = marker else {
         return;
     };
-    with_capture(|capture| capture.end(index));
+    with_capture(|capture| capture.end_frame(index));
 }
 
 /// Opens the marker that holds one player loop phase.
@@ -268,8 +358,12 @@ pub fn end_phase(marker: Option<usize>) {
 pub fn start_capture() {
     with_capture(|capture| {
         capture.recording = true;
+        capture.generation = capture.generation.wrapping_add(1);
         capture.root = MarkerNode::new();
         capture.root.name = ROOT_NAME.to_string();
+        capture.frames.clear();
+        capture.roots.clear();
+        capture.current_frame = None;
         capture.nodes.clear();
         capture.scratch.clear();
         capture.bytes.clear();
@@ -425,9 +519,9 @@ mod tests {
     use crate::runtime::Runtime;
 
     use super::{
-        CAPTURE_MAGIC, CAPTURE_VERSION, Capture, MAX_RETAINED_NODES, MarkerNode, begin_phase,
-        capture_bytes, end_phase, retained_nodes, start_capture, stop_capture, total_ms,
-        with_capture,
+        CAPTURE_MAGIC, CAPTURE_VERSION, Capture, FRAME_NAME, MAX_RETAINED_NODES, MarkerNode,
+        begin_frame, begin_phase, capture_bytes, end_frame, end_phase, retained_nodes,
+        start_capture, stop_capture, total_ms, with_capture,
     };
 
     /// The header flag bit that tells the reader the capture dropped its tree.
@@ -581,6 +675,55 @@ mod tests {
         end_phase(marker);
         stop_capture();
         assert!(total_ms() > 0.0);
+    }
+
+    #[test]
+    fn a_capture_holds_the_frames_it_ran_and_never_a_marker_that_ran_outside_one() {
+        let _guard = RUN_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        start_capture();
+        let frame = begin_frame();
+        let phase = begin_phase(PRE_UPDATE);
+        end_phase(phase);
+        end_frame(frame);
+        stop_capture();
+        assert_eq!(
+            depth_one_names(&capture_bytes()),
+            vec![String::from(FRAME_NAME)],
+            "the capture holds the frame it recorded"
+        );
+        // A marker that ran outside a frame is not a frame of the capture.
+        start_capture();
+        let outside = begin_phase(PRE_UPDATE);
+        end_phase(outside);
+        stop_capture();
+        assert!(
+            depth_one_names(&capture_bytes()).is_empty(),
+            "a marker that ran outside a frame never becomes a capture frame"
+        );
+    }
+
+    /// The names of the markers the capture holds at its first level, the
+    /// way a reader of the capture reads them.
+    fn depth_one_names(bytes: &[u8]) -> Vec<String> {
+        let mut cursor = read_capture_header(bytes).markers_at;
+        let mut names = Vec::new();
+        while cursor < bytes.len() {
+            let Some(depth) = read_u32(bytes, &mut cursor) else {
+                break;
+            };
+            let Some(_duration) = read_u64(bytes, &mut cursor) else {
+                break;
+            };
+            let Some(name) = read_string(bytes, &mut cursor) else {
+                break;
+            };
+            if depth == 1 {
+                names.push(name);
+            }
+        }
+        names
     }
 
     /// The header a capture carries about its own retention.
