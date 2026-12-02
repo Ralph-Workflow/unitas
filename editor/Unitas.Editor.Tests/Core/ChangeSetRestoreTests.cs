@@ -313,14 +313,22 @@ namespace Unitas.Editor.Tests.Core
 
         private static ToolOutput HoldFileOperations(McpHost host, ChangeSetStore store, JsonNode arguments)
         {
-            JsonArray operations = (JsonArray)arguments["operations"]!;
+            if (arguments["operations"] is not JsonArray operations)
+            {
+                throw new McpError.InvalidRequest("the file mutator needs an array of operations");
+            }
+
             string sessionId = host.CurrentSessionId
                 ?? throw new McpError.InvalidRequest("the file mutator needs an active MCP session");
             string agent = host.GetSessionIdentity(sessionId).Agent;
             ChangeSet? set = null;
-            foreach (JsonNode node in operations)
+            foreach (JsonNode? node in operations)
             {
-                JsonObject operation = (JsonObject)node!;
+                if (node is not JsonObject operation)
+                {
+                    throw new McpError.InvalidRequest("every held file operation must be a JSON object");
+                }
+
                 if (set == null)
                 {
                     set = store.Hold(agent, operation);

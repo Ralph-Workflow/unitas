@@ -1122,13 +1122,18 @@ def packaged_scenario_document(
 def packaged_scenario_request(
     document: dict[str, object],
     project_dir: Path,
+    repeat: int = PACKAGED_SCENARIO_REPEAT,
+    frame_rates: list[float] | None = None,
 ) -> dict[str, object]:
-    return {
+    request: dict[str, object] = {
         "cmd": "scenario",
         "document": document,
         "base_directory": str(project_dir),
-        "repeat": PACKAGED_SCENARIO_REPEAT,
+        "repeat": repeat,
     }
+    if frame_rates is not None:
+        request["frame_rates"] = list(frame_rates)
+    return request
 
 
 def packaged_replay_command(executable: Path) -> list[str]:
@@ -1146,6 +1151,14 @@ def drive_packaged_scenario(
     if not isinstance(report, dict):
         message = "the packaged player's scenario response carries no report"
         raise PackagedProofError(message)
+    if request.get("frame_rates") is not None:
+        sweep = payload.get("sweep")
+        if sweep not in ("pass", "fail"):
+            message = "the packaged player's scenario response carries no sweep verdict"
+            raise PackagedProofError(message)
+        if sweep != "pass":
+            message = f"the packaged player's frame-rate sweep failed: {sweep}"
+            raise PackagedProofError(message)
     return report
 
 
@@ -1467,7 +1480,8 @@ def run_packaged_contract(
         emit(f"step {name}: {error}")
         return 1
     emit(f"step {name}: the packaged player launches the bundle at {bundle_dir}")
-    request = packaged_scenario_request(document, project_dir)
+    _, frame_rates = parse_scenario_cli_arguments(contract.arguments)
+    request = packaged_scenario_request(document, project_dir, frame_rates=frame_rates)
     return packaged_player_scenario(
         executable,
         env,

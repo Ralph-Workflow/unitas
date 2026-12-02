@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+import queue
 from typing import TYPE_CHECKING
 from unittest import mock
+
+import pytest
 
 from tools import sample_manifest, verify_samples
 
@@ -378,3 +381,90 @@ def test_a_contract_without_an_assertion_never_packages(tmp_path: Path) -> None:
         rc = verify_samples.run_packaged_contract("demo", entry, {"BASE": "1"}, tmp_path)
     assert rc == 1
     run.assert_not_called()
+
+
+def _packaged_entry(arguments: tuple[str, ...]) -> sample_manifest.ScenarioEntry:
+    return sample_manifest.ScenarioEntry(
+        id="packaged_happy_path",
+        scenario="Scenarios/movement.json",
+        arguments=arguments,
+        persistence=None,
+        references=(),
+        enabled=True,
+        reason=None,
+        packaged=sample_manifest.PackagedProofContract(("Ember collected",)),
+        front_ends=("scripted", "packaged_replay"),
+    )
+
+
+def _packaged_request(
+    tmp_path: Path,
+    entry: sample_manifest.ScenarioEntry,
+) -> dict[str, object]:
+    project_dir, _ = _packaged_project(tmp_path, PACKAGED_SOURCE_SCENE)
+    bundle_dir = _packaged_bundle(tmp_path)
+    with (
+        mock.patch.object(verify_samples, "run_step", return_value=0),
+        mock.patch.object(
+            verify_samples,
+            "check_packaged_report",
+            return_value=(tmp_path / "player", bundle_dir),
+        ),
+        mock.patch.object(verify_samples, "packaged_player_scenario", return_value=0) as player,
+    ):
+        rc = verify_samples.run_packaged_contract("demo", entry, {"BASE": "1"}, project_dir)
+    assert rc == 0
+    request = player.call_args.args[3]
+    assert isinstance(request, dict)
+    return request
+
+
+def test_a_packaged_contract_forwards_its_frame_rates(tmp_path: Path) -> None:
+    request = _packaged_request(
+        tmp_path,
+        _packaged_entry(("--repeat", "2", "--frame-rates", "30,60,144,240")),
+    )
+    assert request["frame_rates"] == [30.0, 60.0, 144.0, 240.0]
+
+
+def test_a_packaged_contract_without_frame_rates_omits_them(tmp_path: Path) -> None:
+    request = _packaged_request(tmp_path, _packaged_entry(("--repeat", "2")))
+    assert "frame_rates" not in request
+
+
+def _drive_packaged(
+    payload: dict[str, object],
+    frame_rates: list[float] | None = None,
+) -> dict[str, object]:
+    request: dict[str, object] = {"cmd": "scenario"}
+    if frame_rates is not None:
+        request["frame_rates"] = list(frame_rates)
+    with mock.patch.object(verify_samples, "control_request", return_value=payload):
+        return verify_samples.drive_packaged_scenario(
+            mock.MagicMock(),
+            queue.Queue(),
+            0.0,
+            request,
+        )
+
+
+def test_a_failed_frame_rate_sweep_fails_the_packaged_run() -> None:
+    payload: dict[str, object] = {"report": {"status": "passed"}, "sweep": "fail"}
+    with pytest.raises(verify_samples.PackagedProofError, match="sweep"):
+        _drive_packaged(payload, [30.0, 60.0])
+
+
+def test_a_missing_sweep_verdict_fails_the_packaged_run() -> None:
+    payload: dict[str, object] = {"report": {"status": "passed"}}
+    with pytest.raises(verify_samples.PackagedProofError, match="sweep"):
+        _drive_packaged(payload, [30.0, 60.0])
+
+
+def test_a_passed_frame_rate_sweep_is_accepted() -> None:
+    payload: dict[str, object] = {"report": {"status": "passed"}, "sweep": "pass"}
+    assert _drive_packaged(payload, [30.0, 60.0]) == {"status": "passed"}
+
+
+def test_a_sweep_verdict_is_optional_without_frame_rates() -> None:
+    payload: dict[str, object] = {"report": {"status": "passed"}}
+    assert _drive_packaged(payload) == {"status": "passed"}
