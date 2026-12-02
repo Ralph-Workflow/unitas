@@ -719,6 +719,11 @@ fn cmp_002_story_19_undemonstrated_package_behaviors_are_reported_with_their_rea
 ) {
     let undemonstrated = [
         (
+            "com.unity.localization",
+            "1.5.1",
+            CompatibilityState::PartiallySupported,
+        ),
+        (
             "com.unity.addressables",
             "1.21.21",
             CompatibilityState::Unsupported,
@@ -768,7 +773,7 @@ fn cmp_002_story_19_undemonstrated_package_behaviors_are_reported_with_their_rea
             "CMP-002 Story 19: package '{package_id}' is not demonstrated and must never be reported Supported"
         );
         let expected_reason = match expected_state {
-            CompatibilityState::PartiallySupported => "PartiallySupported: ",
+            CompatibilityState::PartiallySupported => "Partially supported: ",
             CompatibilityState::Unsupported => "Unsupported: ",
             _ => "Unknown: ",
         };

@@ -37,6 +37,8 @@ namespace UnityEngine
         IoError = 3
     }
 
+    internal delegate StorageFailureReason BrowserStoreRead(out string content);
+
     public static class PlayerPrefs
     {
         private const string HeaderLine = "UNITAS_PLAYERPREFS_V1";
@@ -51,6 +53,7 @@ namespace UnityEngine
         private static string? _storageDirectoryOverride;
         private static PlayerPrefsLoadState _lastLoadState = PlayerPrefsLoadState.Absent;
         private static string? _lastLoadError;
+        private static StorageFailureReason _lastLoadFailureReason = StorageFailureReason.None;
         private static StorageFailureReason _lastSaveFailureReason = StorageFailureReason.None;
         private static string? _lastSaveError;
         private static long _simulatedQuotaBytes = -1;
@@ -73,6 +76,15 @@ namespace UnityEngine
             {
                 EnsureLoaded();
                 return _lastLoadError;
+            }
+        }
+
+        internal static StorageFailureReason LastLoadFailureReason
+        {
+            get
+            {
+                EnsureLoaded();
+                return _lastLoadFailureReason;
             }
         }
 
@@ -129,7 +141,7 @@ namespace UnityEngine
 
         internal static string StorageFilePath => Path.Combine(ResolveStorageDirectory(), "PlayerPrefs.ini");
 
-        internal static Func<string?>? BrowserReadStore { get; set; }
+        internal static BrowserStoreRead? BrowserReadStore { get; set; }
 
         internal static Func<string, StorageFailureReason>? BrowserWriteStore { get; set; }
 
@@ -137,6 +149,7 @@ namespace UnityEngine
         {
             _isLoaded = false;
             _isLoadedFromBrowserStore = false;
+            _lastLoadFailureReason = StorageFailureReason.None;
             EnsureLoaded();
         }
 
@@ -470,6 +483,7 @@ namespace UnityEngine
             _isLoaded = true;
             _lastLoadState = PlayerPrefsLoadState.Absent;
             _lastLoadError = null;
+            _lastLoadFailureReason = StorageFailureReason.None;
 
             if (!File.Exists(currentPath))
             {
@@ -486,6 +500,7 @@ namespace UnityEngine
                 string msg = "PlayerPrefs failed to read '" + currentPath + "': " + ex.Message;
                 _lastLoadState = PlayerPrefsLoadState.IoError;
                 _lastLoadError = msg;
+                _lastLoadFailureReason = StorageFailureReason.IoError;
                 Debug.LogError(msg);
                 Debug.LogWarning(msg);
                 return;
@@ -495,6 +510,7 @@ namespace UnityEngine
                 string msg = "PlayerPrefs failed to read '" + currentPath + "': " + ex.Message;
                 _lastLoadState = PlayerPrefsLoadState.IoError;
                 _lastLoadError = msg;
+                _lastLoadFailureReason = StorageFailureReason.PermissionDenied;
                 Debug.LogError(msg);
                 Debug.LogWarning(msg);
                 return;
@@ -524,34 +540,49 @@ namespace UnityEngine
                 return;
             }
 
-            Cache.Clear();
             _isLoadedFromBrowserStore = true;
-            _lastLoadState = PlayerPrefsLoadState.Absent;
-            _lastLoadError = null;
 
-            string? content;
+            string content;
+            StorageFailureReason reason;
             try
             {
-                content = BrowserReadStore!();
+                reason = BrowserReadStore!(out content);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is NotSupportedException)
             {
                 string msg = "PlayerPrefs failed to read browser storage: " + ex.Message;
                 _lastLoadState = PlayerPrefsLoadState.IoError;
                 _lastLoadError = msg;
+                _lastLoadFailureReason = StorageFailureReason.IoError;
                 Debug.LogError(msg);
                 Debug.LogWarning(msg);
                 return;
             }
+
+            if (reason != StorageFailureReason.None)
+            {
+                string msg = "PlayerPrefs failed to read browser storage: " + reason;
+                _lastLoadState = PlayerPrefsLoadState.IoError;
+                _lastLoadError = msg;
+                _lastLoadFailureReason = reason;
+                Debug.LogError(msg);
+                Debug.LogWarning(msg);
+                return;
+            }
+
+            Cache.Clear();
+            _lastLoadState = PlayerPrefsLoadState.Absent;
+            _lastLoadError = null;
+            _lastLoadFailureReason = StorageFailureReason.None;
 
             if (string.IsNullOrEmpty(content))
             {
                 return;
             }
 
-            if (!TryDeserialize(content!, out Dictionary<string, PrefEntry> parsed, out string reason))
+            if (!TryDeserialize(content, out Dictionary<string, PrefEntry> parsed, out string deserializeReason))
             {
-                string msg = "PlayerPrefs corrupt browser storage: " + reason;
+                string msg = "PlayerPrefs corrupt browser storage: " + deserializeReason;
                 _lastLoadState = PlayerPrefsLoadState.Corrupt;
                 _lastLoadError = msg;
                 Debug.LogError(msg);

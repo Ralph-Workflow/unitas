@@ -38,6 +38,7 @@ pub const DATA_DIR_SUFFIX: &str = "_Data";
 pub const STAGED_DIR_NAME: &str = "staged";
 pub const WEB_INDEX_HTML_FILENAME: &str = "index.html";
 pub const WEB_SCENE_URL_FILENAME: &str = "scene.url";
+pub const WEB_UNITY_IDENTITY_FILENAME: &str = "unity_identity.txt";
 pub const WEB_HOST_MAIN_JS_FILENAME: &str = "main.js";
 pub const WEB_MANAGED_MODULE_RELATIVE_PATH: &str = "_framework/dotnet.native.wasm";
 pub const WASM_MAGIC_BYTES: [u8; 4] = [0x00, 0x61, 0x73, 0x6d];
@@ -339,12 +340,23 @@ pub fn package_web_app(
         &package_dir.join(WEB_SCENE_URL_FILENAME),
         scene_url.as_bytes(),
     )?;
+    write_file(
+        &package_dir.join(WEB_UNITY_IDENTITY_FILENAME),
+        unity_identity_text(manifest).as_bytes(),
+    )?;
     Ok(PackagedPlayer {
         app_dir: package_dir.to_path_buf(),
         executable_path,
         data_dir,
         manifest_path,
     })
+}
+
+fn unity_identity_text(manifest: &BundleManifest) -> String {
+    format!(
+        "company={}\nproduct={}\n",
+        manifest.company_name, manifest.product_name
+    )
 }
 
 fn reset_package_dir(dir: &Path) -> Result<(), PackageError> {
@@ -1712,6 +1724,43 @@ mod tests {
             .data_dir
             .join(THIRD_PARTY_NOTICES_FILENAME)
             .is_file());
+        let _ = fs::remove_dir_all(&output_dir);
+        Ok(())
+    }
+
+    #[test]
+    fn packaged_web_app_stages_the_unity_identity_file() -> Result<(), Box<dyn Error>> {
+        let output_dir = test_output_dir("web_app_identity")?;
+        let config = BuildConfiguration::new(
+            vec![fixture_scene()],
+            "Identity Studios",
+            "Identity Game",
+            "com.identity.game",
+            "1.0.0",
+            BuildTarget::WEB_WASM32,
+        );
+        let staged = stage_bundle_for_host(&config, &output_dir, Some(BuildTarget::WEB_WASM32))?;
+        let licensing = licensing_record("com.identity.game");
+        let host_dir = fake_managed_host_dir(&output_dir)?;
+        let packaged = package_web_app(
+            &staged.manifest,
+            &output_dir,
+            &output_dir.join("web-layout"),
+            &host_dir,
+            &licensing,
+            None,
+        )?;
+        let identity_path = packaged.app_dir.join(WEB_UNITY_IDENTITY_FILENAME);
+        assert!(
+            identity_path.is_file(),
+            "the packaged web app must carry the identity file: {}",
+            identity_path.display()
+        );
+        let identity = fs::read_to_string(&identity_path)?;
+        assert_eq!(
+            identity, "company=Identity Studios\nproduct=Identity Game\n",
+            "the identity file must name the company and the product on LF-terminated lines"
+        );
         let _ = fs::remove_dir_all(&output_dir);
         Ok(())
     }

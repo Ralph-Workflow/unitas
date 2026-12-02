@@ -106,6 +106,8 @@ fn cmp_002_a_matrix_flagged_package_reports_its_flagged_state_not_its_name_prefi
             ("com.unity.ugui", "1.0.0"),
             ("com.unity.shadergraph", "14.0.0"),
             ("com.unity.addressables", "1.0.0"),
+            ("com.unity.localization", "1.0.0"),
+            ("com.unity.netcode.gameobjects", "1.0.0"),
             ("com.unity.mathematics", "1.0.0"),
             ("com.unity.not-a-listed-package", "1.0.0"),
         ],
@@ -124,6 +126,16 @@ fn cmp_002_a_matrix_flagged_package_reports_its_flagged_state_not_its_name_prefi
     );
     assert_eq!(
         finding(&report, "com.unity.addressables")?.state,
+        "Unsupported",
+        "CMP-002: an unsupported matrix package must not read Supported"
+    );
+    assert_eq!(
+        finding(&report, "com.unity.localization")?.state,
+        "Partially_Supported",
+        "CMP-002: a partially supported matrix package must not read Supported"
+    );
+    assert_eq!(
+        finding(&report, "com.unity.netcode.gameobjects")?.state,
         "Unsupported",
         "CMP-002: an unsupported matrix package must not read Supported"
     );

@@ -4,9 +4,12 @@ const MAX_DELTA_SECONDS = 0.1
 const CANVAS_ID = 'unitas-canvas'
 const SCRIPT_BLOCK_FRAMES = 512
 const OUTPUT_CHANNELS = 2
-const PREFS_STORAGE_KEY = 'unitas.playerprefs'
+const PREFS_IDENTITY_FILE = 'unity_identity.txt'
+// The legacy unscoped key `unitas.playerprefs` is never read and never written, and its data is never imported.
+const PREFS_STORAGE_KEY_PREFIX = 'unitas.playerprefs.v1.'
 const PREFS_STORE_OK = 0
 const PREFS_STORE_QUOTA_EXCEEDED = 1
+const PREFS_STORE_PERMISSION_DENIED = 2
 const PREFS_STORE_IO_ERROR = 3
 
 function readSceneUrl() {
@@ -108,22 +111,75 @@ function installAutoSave(host) {
   }
 }
 
-function readPrefsStore() {
-  try {
-    return window.localStorage.getItem(PREFS_STORAGE_KEY)
-  } catch (_error) {
-    return null
-  }
+function escapeIdentityValue(value) {
+  return String(value)
+    .trim()
+    .replace(/[^A-Za-z0-9_-]/gu, (character) => '%' + character.codePointAt(0).toString(16).toUpperCase().padStart(6, '0'))
 }
 
-function writePrefsStore(content) {
+function derivePrefsStorageKey(company, product) {
+  return PREFS_STORAGE_KEY_PREFIX + escapeIdentityValue(company) + '.' + escapeIdentityValue(product)
+}
+
+function readIdentityField(line, name) {
+  const prefix = name + '='
+  if (!line || line.indexOf(prefix) !== 0) {
+    return ''
+  }
+  return line.slice(prefix.length).trim()
+}
+
+function parseProjectIdentity(text) {
+  const lines = String(text).split('\n')
+  const company = readIdentityField(lines[0], 'company')
+  const product = readIdentityField(lines[1], 'product')
+  if (!company || !product) {
+    return null
+  }
+  return { company, product }
+}
+
+async function readProjectIdentity() {
+  let response
   try {
-    window.localStorage.setItem(PREFS_STORAGE_KEY, content)
+    response = await fetch(PREFS_IDENTITY_FILE)
+  } catch (thrown) {
+    throw new Error('the browser player could not fetch ' + PREFS_IDENTITY_FILE + ' (' + thrown.message + ')')
+  }
+  if (!response.ok) {
+    throw new Error('the browser player could not read ' + PREFS_IDENTITY_FILE + ' (HTTP ' + response.status + ')')
+  }
+  const identity = parseProjectIdentity(await response.text())
+  if (!identity) {
+    throw new Error(PREFS_IDENTITY_FILE + ' does not carry both a company and a product')
+  }
+  return identity
+}
+
+function readPrefsStore(key) {
+  let content
+  try {
+    content = window.localStorage.getItem(key)
+  } catch (error) {
+    return JSON.stringify(error && error.name === 'SecurityError' ? { state: 'denied' } : { state: 'io' })
+  }
+  if (content === null || content === undefined) {
+    return JSON.stringify({ state: 'absent' })
+  }
+  return JSON.stringify({ state: 'ok', content: content })
+}
+
+function writePrefsStore(key, content) {
+  try {
+    window.localStorage.setItem(key, content)
     return PREFS_STORE_OK
   } catch (error) {
     const name = error && error.name ? error.name : ''
     if (name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED') {
       return PREFS_STORE_QUOTA_EXCEEDED
+    }
+    if (name === 'SecurityError') {
+      return PREFS_STORE_PERMISSION_DENIED
     }
     return PREFS_STORE_IO_ERROR
   }
@@ -321,6 +377,7 @@ function publishState(booted, frameCount, error, host) {
     audioUnderflow: counters ? counters.audioUnderflow : 0,
     drainedFrames: counters ? counters.drainedFrames : 0,
     prefsLoaded: live && typeof host.PrefsLoaded === 'function' ? host.PrefsLoaded() : false,
+    prefsLoadFailureReason: live && typeof host.PrefsLoadFailureReason === 'function' ? host.PrefsLoadFailureReason() : 0,
     setPreference: (key, value) => live && typeof host.SetPreference === 'function' ? host.SetPreference(key, value) : 0,
     getPreference: (key) => live && typeof host.GetPreference === 'function' ? host.GetPreference(key) : '',
     mouseButtons: live && typeof host.MouseButtonState === 'function'
@@ -331,6 +388,14 @@ function publishState(booted, frameCount, error, host) {
 
 async function boot() {
   installAudioWbg()
+  let identity
+  try {
+    identity = await readProjectIdentity()
+  } catch (thrown) {
+    publishState(false, 0, thrown.message, null)
+    return
+  }
+  const prefsStorageKey = derivePrefsStorageKey(identity.company, identity.product)
   let sceneBytes
   let sceneUrl
   try {
@@ -354,8 +419,8 @@ async function boot() {
         audioSilentFrames: () => (globalThis.__unitasAudioWbg ? globalThis.__unitasAudioWbg.counters.silentFrames : 0),
         audioUnderflow: () => (globalThis.__unitasAudioWbg ? globalThis.__unitasAudioWbg.counters.audioUnderflow : 0),
         drainedFrames: () => (globalThis.__unitasAudioWbg ? globalThis.__unitasAudioWbg.counters.drainedFrames : 0),
-        prefsRead: () => readPrefsStore(),
-        prefsWrite: (content) => writePrefsStore(content),
+        prefsRead: () => readPrefsStore(prefsStorageKey),
+        prefsWrite: (content) => writePrefsStore(prefsStorageKey, content),
       }
     }
   })

@@ -21,6 +21,10 @@ namespace Unitas.Bridge.Tests
             TestArmedPersistentDataPathComposesThePreferencesDirectoryApartFromSaveData();
             TestBrowserStoreRoundTripsAcrossSimulatedHostRestart();
             TestBrowserStoreQuotaFailureRaisesPlayerPrefsException();
+            TestBrowserStoreDeniedReadReportsStorageFailure();
+            TestBrowserStoreAbsentReadReportsNoFailure();
+            TestBrowserStoreRoundTripSurvivesRestartAndEmptyStoreReportsAbsent();
+            TestBrowserStoreDeniedWriteRaisesPlayerPrefsException();
         }
 
         public static void RunAll() => Run();
@@ -607,7 +611,11 @@ namespace Unitas.Bridge.Tests
             var store = new Dictionary<string, string>(StringComparer.Ordinal);
             PlayerPrefs.StorageDirectoryOverride = tempDir;
             Application.PersistentDataPathOverride = null;
-            PlayerPrefs.BrowserReadStore = () => store.TryGetValue("prefs", out string? stored) ? stored : null;
+            PlayerPrefs.BrowserReadStore = (out string content) =>
+            {
+                content = store.TryGetValue("prefs", out string? stored) ? stored ?? string.Empty : string.Empty;
+                return StorageFailureReason.None;
+            };
             PlayerPrefs.BrowserWriteStore = content =>
             {
                 store["prefs"] = content;
@@ -668,7 +676,11 @@ namespace Unitas.Bridge.Tests
             string? savedAppOverride = Application.PersistentDataPathOverride;
             PlayerPrefs.StorageDirectoryOverride = tempDir;
             Application.PersistentDataPathOverride = null;
-            PlayerPrefs.BrowserReadStore = () => null;
+            PlayerPrefs.BrowserReadStore = (out string content) =>
+            {
+                content = string.Empty;
+                return StorageFailureReason.None;
+            };
             PlayerPrefs.BrowserWriteStore = _ => StorageFailureReason.QuotaExceeded;
             PlayerPrefs.Reload();
             try
@@ -692,6 +704,203 @@ namespace Unitas.Bridge.Tests
                 Check.That(
                     "a quota failure through the browser store reports an error",
                     !string.IsNullOrEmpty(PlayerPrefs.LastSaveError));
+            }
+            finally
+            {
+                PlayerPrefs.BrowserReadStore = null;
+                PlayerPrefs.BrowserWriteStore = null;
+                PlayerPrefs.Reload();
+                PlayerPrefs.StorageDirectoryOverride = savedRoot;
+                Application.PersistentDataPathOverride = savedAppOverride;
+                CleanupTempRoot(tempDir);
+            }
+        }
+
+        private static void TestBrowserStoreDeniedReadReportsStorageFailure()
+        {
+            string tempDir = CreateTempRoot();
+            string? savedRoot = PlayerPrefs.StorageDirectoryOverride;
+            string? savedAppOverride = Application.PersistentDataPathOverride;
+            PlayerPrefs.StorageDirectoryOverride = tempDir;
+            Application.PersistentDataPathOverride = null;
+            PlayerPrefs.BrowserReadStore = (out string content) =>
+            {
+                content = string.Empty;
+                return StorageFailureReason.PermissionDenied;
+            };
+            PlayerPrefs.BrowserWriteStore = _ => StorageFailureReason.None;
+            PlayerPrefs.Reload();
+            try
+            {
+                Check.That(
+                    "a denied browser store read is not reported as Absent",
+                    PlayerPrefs.LastLoadState != PlayerPrefsLoadState.Absent);
+                Check.Equal(
+                    "a denied browser store read reports the IoError load state",
+                    (int)PlayerPrefsLoadState.IoError,
+                    (int)PlayerPrefs.LastLoadState);
+                Check.Equal(
+                    "a denied browser store read reports the PermissionDenied failure reason",
+                    (int)StorageFailureReason.PermissionDenied,
+                    (int)PlayerPrefs.LastLoadFailureReason);
+                Check.Equal(
+                    "a missing key returns the caller default after a denied browser store read",
+                    7,
+                    PlayerPrefs.GetInt("missing_key", 7));
+                Check.That(
+                    "a denied browser store read reports an error",
+                    !string.IsNullOrEmpty(PlayerPrefs.LastLoadError));
+            }
+            finally
+            {
+                PlayerPrefs.BrowserReadStore = null;
+                PlayerPrefs.BrowserWriteStore = null;
+                PlayerPrefs.Reload();
+                PlayerPrefs.StorageDirectoryOverride = savedRoot;
+                Application.PersistentDataPathOverride = savedAppOverride;
+                CleanupTempRoot(tempDir);
+            }
+        }
+
+        private static void TestBrowserStoreAbsentReadReportsNoFailure()
+        {
+            string tempDir = CreateTempRoot();
+            string? savedRoot = PlayerPrefs.StorageDirectoryOverride;
+            string? savedAppOverride = Application.PersistentDataPathOverride;
+            PlayerPrefs.StorageDirectoryOverride = tempDir;
+            Application.PersistentDataPathOverride = null;
+            PlayerPrefs.BrowserReadStore = (out string content) =>
+            {
+                content = string.Empty;
+                return StorageFailureReason.None;
+            };
+            PlayerPrefs.BrowserWriteStore = _ => StorageFailureReason.None;
+            PlayerPrefs.Reload();
+            try
+            {
+                Check.Equal(
+                    "an empty browser store reports the Absent load state",
+                    (int)PlayerPrefsLoadState.Absent,
+                    (int)PlayerPrefs.LastLoadState);
+                Check.Equal(
+                    "an empty browser store reports no load failure reason",
+                    (int)StorageFailureReason.None,
+                    (int)PlayerPrefs.LastLoadFailureReason);
+            }
+            finally
+            {
+                PlayerPrefs.BrowserReadStore = null;
+                PlayerPrefs.BrowserWriteStore = null;
+                PlayerPrefs.Reload();
+                PlayerPrefs.StorageDirectoryOverride = savedRoot;
+                Application.PersistentDataPathOverride = savedAppOverride;
+                CleanupTempRoot(tempDir);
+            }
+        }
+
+        private static void TestBrowserStoreRoundTripSurvivesRestartAndEmptyStoreReportsAbsent()
+        {
+            string tempDir = CreateTempRoot();
+            string? savedRoot = PlayerPrefs.StorageDirectoryOverride;
+            string? savedAppOverride = Application.PersistentDataPathOverride;
+            var store = new Dictionary<string, string>(StringComparer.Ordinal);
+            PlayerPrefs.StorageDirectoryOverride = tempDir;
+            Application.PersistentDataPathOverride = null;
+            PlayerPrefs.BrowserReadStore = (out string content) =>
+            {
+                content = store.TryGetValue("prefs", out string? stored) ? stored ?? string.Empty : string.Empty;
+                return StorageFailureReason.None;
+            };
+            PlayerPrefs.BrowserWriteStore = content =>
+            {
+                store["prefs"] = content;
+                return StorageFailureReason.None;
+            };
+            PlayerPrefs.Reload();
+            try
+            {
+                PlayerPrefs.SetString("typed_profile", "Voyager");
+                PlayerPrefs.Save();
+
+                PlayerPrefs.DeleteAll();
+                PlayerPrefs.Reload();
+
+                Check.Equal(
+                    "the typed browser seam restores the saved value after a simulated restart",
+                    "Voyager",
+                    PlayerPrefs.GetString("typed_profile"));
+                Check.Equal(
+                    "the typed browser seam reports the Loaded load state after a simulated restart",
+                    (int)PlayerPrefsLoadState.Loaded,
+                    (int)PlayerPrefs.LastLoadState);
+                Check.Equal(
+                    "the typed browser seam reports no load failure reason after a successful read",
+                    (int)StorageFailureReason.None,
+                    (int)PlayerPrefs.LastLoadFailureReason);
+
+                PlayerPrefs.BrowserReadStore = (out string content) =>
+                {
+                    content = string.Empty;
+                    return StorageFailureReason.None;
+                };
+                PlayerPrefs.Reload();
+
+                Check.Equal(
+                    "an empty browser store reports the key as absent",
+                    string.Empty,
+                    PlayerPrefs.GetString("typed_profile"));
+                Check.Equal(
+                    "an empty browser store reports the Absent load state",
+                    (int)PlayerPrefsLoadState.Absent,
+                    (int)PlayerPrefs.LastLoadState);
+                Check.Equal(
+                    "an empty browser store reports no load failure reason",
+                    (int)StorageFailureReason.None,
+                    (int)PlayerPrefs.LastLoadFailureReason);
+            }
+            finally
+            {
+                PlayerPrefs.BrowserReadStore = null;
+                PlayerPrefs.BrowserWriteStore = null;
+                PlayerPrefs.Reload();
+                PlayerPrefs.StorageDirectoryOverride = savedRoot;
+                Application.PersistentDataPathOverride = savedAppOverride;
+                CleanupTempRoot(tempDir);
+            }
+        }
+
+        private static void TestBrowserStoreDeniedWriteRaisesPlayerPrefsException()
+        {
+            string tempDir = CreateTempRoot();
+            string? savedRoot = PlayerPrefs.StorageDirectoryOverride;
+            string? savedAppOverride = Application.PersistentDataPathOverride;
+            PlayerPrefs.StorageDirectoryOverride = tempDir;
+            Application.PersistentDataPathOverride = null;
+            PlayerPrefs.BrowserReadStore = (out string content) =>
+            {
+                content = string.Empty;
+                return StorageFailureReason.None;
+            };
+            PlayerPrefs.BrowserWriteStore = _ => StorageFailureReason.PermissionDenied;
+            PlayerPrefs.Reload();
+            try
+            {
+                PlayerPrefs.SetString("denied_write", "value");
+                bool deniedFailed = false;
+                try
+                {
+                    PlayerPrefs.Save();
+                }
+                catch (PlayerPrefsException)
+                {
+                    deniedFailed = true;
+                }
+
+                Check.That("a denied browser store write raises PlayerPrefsException", deniedFailed);
+                Check.Equal(
+                    "a denied browser store write reports the PermissionDenied failure reason",
+                    (int)StorageFailureReason.PermissionDenied,
+                    (int)PlayerPrefs.LastSaveFailureReason);
             }
             finally
             {

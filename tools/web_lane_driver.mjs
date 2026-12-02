@@ -25,6 +25,11 @@ const NAVIGATION_TIMEOUT_MS = 20000;
 const PREFERENCE_WRITE_UNOBSERVED = -1;
 const PREFS_PROBE_KEY = "unity.WebLanePersistenceProbe";
 const PREFS_PROBE_VALUE = "web-lane-persistence-probe";
+const IDENTITY_FILE_PATH = "/unity_identity.txt";
+const LANE_IDENTITY_PATH = "/__lane/prefs-identity";
+const OTHER_IDENTITY_SUFFIX = "-web-lane-other";
+const OTHER_PROBE_VALUE = "web-lane-identity-other-probe";
+const PREFS_FAILURE_PERMISSION_DENIED = 2;
 // The engine's mouse buttons in browser order: the browser button index and
 // the "buttons" bitmask the browser expects while the button is held.
 const MOUSE_BUTTONS = [
@@ -201,17 +206,91 @@ const INPUT_STATE_EXPRESSION = [
   "    const value = buttons[index];",
   "    return typeof value === 'number' && Number.isFinite(value) ? value : null;",
   "  };",
+  "  const failureReason = typeof state.prefsLoadFailureReason === 'number'",
+  "    && Number.isFinite(state.prefsLoadFailureReason) ? state.prefsLoadFailureReason : null;",
   "  return JSON.stringify({",
   "    present: true,",
   "    booted: state.booted === true,",
   "    frameCount: Number(state.frameCount) || 0,",
   "    prefsLoaded: state.prefsLoaded === true,",
+  "    prefsLoadFailureReason: failureReason,",
   "    mouseButtons: [read(0), read(1), read(2)],",
   "    hasSetPreference: typeof state.setPreference === 'function',",
   "    hasGetPreference: typeof state.getPreference === 'function',",
   "  });",
   "})()",
 ].join("\n");
+const IDENTITY_FILE_EXPRESSION = [
+  "(async () => {",
+  "  try {",
+  `    const response = await fetch(${JSON.stringify(IDENTITY_FILE_PATH)}, { cache: 'no-store' });`,
+  "    if (!response.ok) {",
+  "      return JSON.stringify({ present: false, status: response.status });",
+  "    }",
+  "    const text = await response.text();",
+  "    const values = {};",
+  "    for (const line of String(text).split('\\n')) {",
+  "      const trimmed = line.trim();",
+  "      if (trimmed.length === 0) { continue; }",
+  "      const index = trimmed.indexOf('=');",
+  "      if (index > 0) { values[trimmed.slice(0, index)] = trimmed.slice(index + 1); }",
+  "    }",
+  "    return JSON.stringify({",
+  "      present: true,",
+  "      company: typeof values.company === 'string' ? values.company : '',",
+  "      product: typeof values.product === 'string' ? values.product : '',",
+  "    });",
+  "  } catch (error) {",
+  "    return JSON.stringify({ present: false, error: String(error) });",
+  "  }",
+  "})()",
+].join("\n");
+const BLOCKED_STORAGE_SCRIPT = [
+  "(() => {",
+  "  const denied = (message) => {",
+  "    const error = new Error(message);",
+  "    error.name = 'SecurityError';",
+  "    throw error;",
+  "  };",
+  "  const stub = {",
+  "    get length() { return 0; },",
+  "    key: () => null,",
+  "    getItem: () => denied('the browser storage refused the read'),",
+  "    setItem: () => denied('the browser storage refused the write'),",
+  "    removeItem: () => denied('the browser storage refused the removal'),",
+  "    clear: () => denied('the browser storage refused the clear'),",
+  "  };",
+  "  Object.defineProperty(window, 'localStorage', {",
+  "    configurable: true,",
+  "    get: () => stub,",
+  "  });",
+  "})();",
+].join("\n");
+
+function laneIdentityExpression(company, product) {
+  const query =
+    company === null
+      ? ""
+      : `?company=${encodeURIComponent(company)}&product=${encodeURIComponent(product)}`;
+  return [
+    "(async () => {",
+    "  try {",
+    `    const response = await fetch(${JSON.stringify(LANE_IDENTITY_PATH + query)}, { cache: 'no-store' });`,
+    "    if (!response.ok) {",
+    "      return JSON.stringify({ present: false, status: response.status });",
+    "    }",
+    "    const text = await response.text();",
+    "    let parsed = null;",
+    "    try { parsed = JSON.parse(text); } catch { parsed = null; }",
+    "    const company = parsed && typeof parsed.company === 'string' ? parsed.company : '';",
+    "    const product = parsed && typeof parsed.product === 'string' ? parsed.product : '';",
+    "    return JSON.stringify({ present: true, company, product });",
+    "  } catch (error) {",
+    "    return JSON.stringify({ present: false, error: String(error) });",
+    "  }",
+    "})()",
+  ].join("\n");
+}
 
 function sleep(milliseconds) {
   return new Promise((resolve) => {
@@ -713,6 +792,7 @@ const EMPTY_INPUT_STATE = {
   booted: false,
   frameCount: 0,
   prefsLoaded: false,
+  prefsLoadFailureReason: null,
   mouseButtons: [null, null, null],
   hasSetPreference: false,
   hasGetPreference: false,
@@ -740,6 +820,8 @@ async function readInputState(client, sessionId) {
       booted: parsed.booted === true,
       frameCount: Number(parsed.frameCount) || 0,
       prefsLoaded: parsed.prefsLoaded === true,
+      prefsLoadFailureReason:
+        typeof parsed.prefsLoadFailureReason === "number" ? parsed.prefsLoadFailureReason : null,
       mouseButtons: [read(0), read(1), read(2)],
       hasSetPreference: parsed.hasSetPreference === true,
       hasGetPreference: parsed.hasGetPreference === true,
@@ -931,10 +1013,10 @@ function preferenceReadExpression(key) {
   ].join("\n");
 }
 
-async function evaluateJsonExpression(client, sessionId, expression) {
+async function evaluateJsonExpression(client, sessionId, expression, awaitPromise = false) {
   const evaluation = await client.send(
     "Runtime.evaluate",
-    { expression, returnByValue: true },
+    { expression, returnByValue: true, awaitPromise },
     sessionId,
   );
   const raw = evaluation?.result?.value;
@@ -1043,6 +1125,191 @@ async function drivePreferences(client, sessionId, options, observations) {
   }
   const after = await readInputState(client, sessionId);
   prefs.prefs_loaded = after.prefsLoaded;
+}
+
+async function readPreferenceValue(client, sessionId, key) {
+  const read = await evaluateJsonExpression(client, sessionId, preferenceReadExpression(key));
+  if (read === null || read.present !== true || typeof read.value !== "string") {
+    return null;
+  }
+  return read.value;
+}
+
+async function writePreferenceValue(client, sessionId, key, value) {
+  const write = await evaluateJsonExpression(
+    client,
+    sessionId,
+    preferenceWriteExpression(key, value),
+  );
+  if (write === null || write.present !== true || typeof write.status !== "number") {
+    return null;
+  }
+  return write.status;
+}
+
+async function readServedIdentity(client, sessionId) {
+  const result = await evaluateJsonExpression(
+    client,
+    sessionId,
+    IDENTITY_FILE_EXPRESSION,
+    true,
+  );
+  if (result === null || result.present !== true) {
+    return null;
+  }
+  return {
+    company: typeof result.company === "string" ? result.company : "",
+    product: typeof result.product === "string" ? result.product : "",
+  };
+}
+
+async function switchServedIdentity(client, sessionId, company, product) {
+  const result = await evaluateJsonExpression(
+    client,
+    sessionId,
+    laneIdentityExpression(company, product),
+    true,
+  );
+  if (result === null || result.present !== true) {
+    return null;
+  }
+  return {
+    company: typeof result.company === "string" ? result.company : "",
+    product: typeof result.product === "string" ? result.product : "",
+  };
+}
+
+// Two project identities share one origin and one browser profile: the lane
+// writes under the identity the package serves, switches the served identity
+// through the lane control endpoint, and proves that the two never see each
+// other's store and that each keeps its own value.
+async function driveIdentityIsolation(client, sessionId, options, observations) {
+  const isolation = observations.prefsIsolation;
+  const original = await readServedIdentity(client, sessionId);
+  if (original === null) {
+    isolation.note =
+      "the page could not read the served unity_identity.txt from the package root";
+    return;
+  }
+  isolation.originalIdentity = original;
+  const writeStatus = await writePreferenceValue(
+    client,
+    sessionId,
+    PREFS_PROBE_KEY,
+    PREFS_PROBE_VALUE,
+  );
+  if (writeStatus === null) {
+    isolation.note = "the page refused the preference write for the served identity";
+    return;
+  }
+  isolation.writeStatus = writeStatus;
+  const originalValue = await readPreferenceValue(client, sessionId, PREFS_PROBE_KEY);
+  isolation.originalValue = originalValue === null ? "" : originalValue;
+  if (!(await reloadPage(client, sessionId, options))) {
+    isolation.note = "the page did not boot a new document after the first identity's write";
+    return;
+  }
+  const survived = await readPreferenceValue(client, sessionId, PREFS_PROBE_KEY);
+  isolation.originalSurvivedReload =
+    survived !== null && survived === isolation.originalValue && isolation.originalValue !== "";
+  const other = await switchServedIdentity(
+    client,
+    sessionId,
+    `${original.company || "unity"}${OTHER_IDENTITY_SUFFIX}`,
+    `${original.product || "player"}${OTHER_IDENTITY_SUFFIX}`,
+  );
+  if (other === null) {
+    isolation.note = "the lane control endpoint did not switch the served identity";
+    return;
+  }
+  isolation.otherIdentity = other;
+  if (!(await reloadPage(client, sessionId, options))) {
+    isolation.note = "the page did not boot a new document after the identity switch";
+    return;
+  }
+  const crossValue = await readPreferenceValue(client, sessionId, PREFS_PROBE_KEY);
+  isolation.crossRead = crossValue !== null && crossValue !== "";
+  const otherStatus = await writePreferenceValue(
+    client,
+    sessionId,
+    PREFS_PROBE_KEY,
+    OTHER_PROBE_VALUE,
+  );
+  if (otherStatus === null) {
+    isolation.note = "the page refused the preference write for the second identity";
+    return;
+  }
+  if (!(await reloadPage(client, sessionId, options))) {
+    isolation.note = "the page did not boot a new document after the second identity's write";
+    return;
+  }
+  const otherValue = await readPreferenceValue(client, sessionId, PREFS_PROBE_KEY);
+  isolation.otherValue = otherValue === null ? "" : otherValue;
+  const restored = await switchServedIdentity(client, sessionId, null, null);
+  if (restored === null) {
+    isolation.note = "the lane control endpoint did not restore the identity on disk";
+    return;
+  }
+  if (!(await reloadPage(client, sessionId, options))) {
+    isolation.note = "the page did not boot a new document after the identity restore";
+    return;
+  }
+  const restoredValue = await readPreferenceValue(client, sessionId, PREFS_PROBE_KEY);
+  isolation.originalIntact =
+    restoredValue !== null &&
+    restoredValue === isolation.originalValue &&
+    isolation.originalValue !== "";
+}
+
+// The shadowed storage makes every access throw a SecurityError; the lane
+// reads the published failure reason the player must publish for it.
+async function driveBlockedStorage(client, sessionId, options, observations) {
+  const failure = observations.prefsStorageFailure;
+  let identifier = "";
+  try {
+    const installed = await client.send(
+      "Page.addScriptToEvaluateOnNewDocument",
+      { source: BLOCKED_STORAGE_SCRIPT },
+      sessionId,
+    );
+    identifier = typeof installed?.identifier === "string" ? installed.identifier : "";
+    failure.installed = true;
+  } catch (error) {
+    failure.note = `the browser refused the CDP storage override: ${error.message}`;
+    return;
+  }
+  try {
+    if (!(await reloadPage(client, sessionId, options))) {
+      failure.note = "the page did not boot a new document with the shadowed storage";
+      return;
+    }
+    const state = await readInputState(client, sessionId);
+    const published = state.prefsLoadFailureReason;
+    failure.observed =
+      state.prefsLoaded === false && published === PREFS_FAILURE_PERMISSION_DENIED;
+    if (failure.observed) {
+      failure.reason = published;
+    } else {
+      failure.reason = PREFS_FAILURE_PERMISSION_DENIED;
+      failure.note =
+        "the shadowed browser storage did not produce a storage failure " +
+        `(prefsLoaded=${state.prefsLoaded}, prefsLoadFailureReason=${published})`;
+    }
+  } finally {
+    if (identifier !== "") {
+      try {
+        await client.send(
+          "Page.removeScriptToEvaluateOnNewDocument",
+          { identifier },
+          sessionId,
+        );
+        failure.overrideRemoved = true;
+      } catch (error) {
+        const note = `the storage override could not be removed: ${error.message}`;
+        failure.note = failure.note === "" ? note : `${failure.note}; ${note}`;
+      }
+    }
+  }
 }
 
 async function installAudioOracle(client, sessionId, observations) {
@@ -1397,6 +1664,26 @@ async function runDriver(options) {
       prefs_loaded: false,
       note: "",
     },
+    prefsIsolation: {
+      originalIdentity: null,
+      otherIdentity: null,
+      writeStatus: PREFERENCE_WRITE_UNOBSERVED,
+      originalValue: "",
+      otherValue: "",
+      originalSurvivedReload: false,
+      crossRead: false,
+      originalIntact: false,
+      note: "",
+    },
+    prefsStorageFailure: {
+      reason: PREFS_FAILURE_PERMISSION_DENIED,
+      observed: false,
+      installed: false,
+      overrideRemoved: false,
+      consoleErrorCount: 0,
+      exceptionCount: 0,
+      note: "",
+    },
     profilerFirst: null,
     profilerSecond: null,
     audio: {
@@ -1502,6 +1789,26 @@ async function runDriver(options) {
       observations.prefs.note =
         observations.prefs.note === "" ? note : `${observations.prefs.note}; ${note}`;
     }
+    try {
+      await driveIdentityIsolation(client, sessionId, options, observations);
+    } catch (error) {
+      const note = `the identity isolation probe failed: ${error.message}`;
+      observations.prefsIsolation.note =
+        observations.prefsIsolation.note === "" ? note : `${observations.prefsIsolation.note}; ${note}`;
+    }
+    const consoleErrorSplit = consoleErrors.length;
+    const exceptionSplit = exceptions.length;
+    try {
+      await driveBlockedStorage(client, sessionId, options, observations);
+    } catch (error) {
+      const note = `the blocked storage probe failed: ${error.message}`;
+      observations.prefsStorageFailure.note =
+        observations.prefsStorageFailure.note === ""
+          ? note
+          : `${observations.prefsStorageFailure.note}; ${note}`;
+    }
+    observations.prefsStorageFailure.consoleErrorCount = consoleErrors.length - consoleErrorSplit;
+    observations.prefsStorageFailure.exceptionCount = exceptions.length - exceptionSplit;
   } catch (error) {
     observations.reason = `the browser driver failed: ${error.message}`;
   } finally {
@@ -1526,6 +1833,13 @@ async function runDriver(options) {
 
 function verdictOf(result, options) {
   const observations = result.observations;
+  const blockedConsoleErrors = observations.prefsStorageFailure.consoleErrorCount;
+  const blockedExceptions = observations.prefsStorageFailure.exceptionCount;
+  const laneConsoleErrors = result.consoleErrors.slice(
+    0,
+    result.consoleErrors.length - blockedConsoleErrors,
+  );
+  const laneExceptions = result.exceptions.slice(0, result.exceptions.length - blockedExceptions);
   return {
     ok: observations.reason === "",
     reason: observations.reason,
@@ -1538,10 +1852,11 @@ function verdictOf(result, options) {
     frames_per_second: observations.framesPerSecond,
     booted: observations.booted,
     error: observations.error,
-    console_error_count: result.consoleErrors.length,
-    console_errors: result.consoleErrors,
-    exception_count: result.exceptions.length,
-    exceptions: result.exceptions,
+    console_error_count: laneConsoleErrors.length,
+    console_errors: laneConsoleErrors,
+    exception_count: laneExceptions.length,
+    exceptions: laneExceptions,
+    blocked_storage_console_error_count: blockedConsoleErrors,
     console: result.consoleMessages,
     screenshot: observations.screenshot,
     screenshot_error: observations.screenshotError,
@@ -1559,6 +1874,8 @@ function verdictOf(result, options) {
     key_state_up: observations.input.up,
     mouse_buttons: observations.mouseButtons,
     prefs_persistence: observations.prefs,
+    prefs_isolation: observations.prefsIsolation,
+    prefs_storage_failure: observations.prefsStorageFailure,
     native_profiler_ms_first: observations.profilerFirst,
     native_profiler_ms_second: observations.profilerSecond,
     audio: observations.audio,

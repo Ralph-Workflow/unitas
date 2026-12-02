@@ -1173,6 +1173,12 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                     "bridge/Unitas.Bridge.Tests/LocalizationTests.cs::ManagedSurfaceResolvesAndSwitchesLocale",
                     "bridge/Unitas.Bridge.Tests/LocalizationTests.cs::NativeSurfaceResolvesThroughTheGeneratedImports",
                 ],
+                missing: None,
+            },
+            OwnedCapabilityPart {
+                behavior: "the plural categories, the pseudo-locale preview, the package's asset collection and shared-table pipeline, and the shaped Arabic and Hebrew text",
+                location: "crates/unitas-runtime/src/localization.rs",
+                evidence: &[],
                 missing: Some(
                     "the plural categories follow the English rules and fall back to the other category for other locales, the pseudo-locale preview is not implemented, the package's asset collection and shared-table pipeline is not imported, and the shaped Arabic and Hebrew text is not reshaped",
                 ),
@@ -2566,8 +2572,14 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                     "crates/unitas-runtime/tests/audio_analysis_tests.rs::the_configuration_version_is_stable_between_changes",
                     "bridge/Unitas.Bridge.Tests/AudioAnalysisTests.cs::TheListenerAndTheSourceReadThePostMixOutput",
                 ],
+                missing: None,
+            },
+            OwnedCapabilityPart {
+                behavior: "AudioMixer asset import with its group tree, snapshots, exposed parameters and snapshot transitions, the built-in mixer DSP effects, the distortion, reverb and chorus source filters, OnAudioFilterRead, AudioReverbZone, ambisonic decoding, and Microphone capture",
+                location: "crates/unitas-audio/src/mixer.rs",
+                evidence: &[],
                 missing: Some(
-                    "AudioMixer asset import, snapshots (TransitionTo), exposed parameters, and built-in mixer DSP effects, AudioDistortionFilter, AudioReverbFilter, AudioChorusFilter, OnAudioFilterRead, AudioReverbZone (no scene parse, so no distance-driven reverb zone send), ambisonic decoding, and Microphone capture are not implemented; every source observes the single shared post-mix bus rather than an isolated per-source tap, and the stream rebuild after a device error is not yet driven from the presenter's per-tick path",
+                    "the built-in mixer DSP effects, AudioDistortionFilter, AudioReverbFilter, AudioChorusFilter, OnAudioFilterRead, AudioReverbZone (no scene parse, so no distance-driven reverb zone send), ambisonic decoding, and Microphone capture are not implemented; every source observes the single shared post-mix bus rather than an isolated per-source tap, and the stream rebuild after a device error is not yet driven from the presenter's per-tick path",
                 ),
             },
             OwnedCapabilityPart {

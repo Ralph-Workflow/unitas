@@ -296,6 +296,12 @@ namespace Unitas.PlayerHost.Web
         [JSImport("UnitasWeb.host.prefsRead", "main.js")]
         private static partial string? ReadBrowserPreferences();
 
+        [JSExport]
+        public static int PrefsLoadFailureReason()
+        {
+            return (int)PlayerPrefs.LastLoadFailureReason;
+        }
+
         [JSImport("UnitasWeb.host.prefsWrite", "main.js")]
         private static partial int WriteBrowserPreferences(string content);
 
@@ -512,6 +518,7 @@ namespace Unitas.PlayerHost.Web
             node["audioUnderflow"] = (long)AudioUnderflow();
             node["drainedFrames"] = (long)DrainedFrames();
             node["prefsLoaded"] = PrefsLoaded();
+            node["prefsLoadFailureReason"] = PrefsLoadFailureReason();
             Console.WriteLine("unitas-scene-facts " + node.ToJsonString());
         }
 
@@ -565,8 +572,58 @@ namespace Unitas.PlayerHost.Web
 
         private static void InstallBrowserPreferencesStore()
         {
-            PlayerPrefs.BrowserReadStore = ReadBrowserPreferences;
+            PlayerPrefs.BrowserReadStore = ReadBrowserStore;
             PlayerPrefs.BrowserWriteStore = content => BrowserStoreFailure(WriteBrowserPreferences(content));
+        }
+
+        private static StorageFailureReason ReadBrowserStore(out string content)
+        {
+            content = string.Empty;
+            string payload;
+            try
+            {
+                payload = ReadBrowserPreferences() ?? string.Empty;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("the browser player could not read the PlayerPrefs store: " + ex.Message);
+                return StorageFailureReason.IoError;
+            }
+
+            if (string.IsNullOrEmpty(payload))
+            {
+                Console.Error.WriteLine("the browser player read an empty PlayerPrefs store response");
+                return StorageFailureReason.IoError;
+            }
+
+            try
+            {
+                JsonNode? root = JsonNode.Parse(payload);
+                string state = root?["state"]?.GetValue<string>() ?? string.Empty;
+                if (state == "ok")
+                {
+                    content = root?["content"]?.GetValue<string>() ?? string.Empty;
+                    return StorageFailureReason.None;
+                }
+
+                if (state == "absent")
+                {
+                    return StorageFailureReason.None;
+                }
+
+                if (state == "denied")
+                {
+                    return StorageFailureReason.PermissionDenied;
+                }
+
+                Console.Error.WriteLine("the browser player read an unknown PlayerPrefs store state: " + state);
+                return StorageFailureReason.IoError;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("the browser player read a malformed PlayerPrefs store response: " + ex.Message);
+                return StorageFailureReason.IoError;
+            }
         }
 
         private static StorageFailureReason BrowserStoreFailure(int code)

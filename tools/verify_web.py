@@ -15,6 +15,7 @@ import zlib
 from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, NamedTuple
+from urllib.parse import parse_qs, urlparse
 
 if TYPE_CHECKING:
     import socket
@@ -78,6 +79,11 @@ REQUEST_LOG_SEPARATOR = " -> "
 REQUEST_LOG_METHOD_SEPARATOR = " "
 WEB_INDEX_HTML = "index.html"
 WEB_LOADER_JS = "unitas-loader.js"
+WEB_IDENTITY_FILE = "unity_identity.txt"
+LANE_IDENTITY_PATH = "/__lane/prefs-identity"
+IDENTITY_COMPANY_KEY = "company"
+IDENTITY_PRODUCT_KEY = "product"
+PREFS_FAILURE_PERMISSION_DENIED = 2
 FRAMEWORK_DIR = "_framework"
 DOTNET_NATIVE_WASM = "dotnet.native.wasm"
 WEB_HOST_PROJECT = "bridge/Unitas.PlayerHost.Web"
@@ -143,6 +149,7 @@ MIME_TYPES: dict[str, str] = {
     ".css": "text/css; charset=utf-8",
     ".png": "image/png",
     ".svg": "image/svg+xml",
+    ".txt": "text/plain; charset=utf-8",
     ".dll": "application/octet-stream",
     ".dat": "application/octet-stream",
     ".br": "application/octet-stream",
@@ -197,6 +204,9 @@ REPORT_FIELDS: tuple[str, ...] = (
     "mouse_buttons",
     "mouse_button_summary",
     "prefs_persistence",
+    "prefs_isolation",
+    "prefs_storage_failure",
+    "blocked_storage_console_error_count",
     "served_headers",
     "reason",
 )
@@ -710,6 +720,23 @@ def prefs_fields(value: object) -> dict[str, object]:
     return {str(key): item for key, item in value.items()}
 
 
+def parse_identity(text: str) -> tuple[str, str]:
+    company = ""
+    product = ""
+    for line in text.splitlines():
+        key, _, value = line.partition("=")
+        if key.strip() == IDENTITY_COMPANY_KEY:
+            company = value.strip()
+        elif key.strip() == IDENTITY_PRODUCT_KEY:
+            product = value.strip()
+    return (company, product)
+
+
+def identity_payload(company: str, product: str) -> bytes:
+    text = f"company={company}\nproduct={product}\n"
+    return text.encode("utf-8")
+
+
 def find_web_root(app_dir: Path) -> Path | None:
     if (app_dir / WEB_INDEX_HTML).is_file():
         return app_dir
@@ -874,6 +901,11 @@ def build_report(
         "mouse_buttons": mouse_buttons,
         "mouse_button_summary": mouse_button_summary(mouse_buttons),
         "prefs_persistence": prefs_fields(verdict.get("prefs_persistence")),
+        "prefs_isolation": prefs_fields(verdict.get("prefs_isolation")),
+        "prefs_storage_failure": prefs_fields(verdict.get("prefs_storage_failure")),
+        "blocked_storage_console_error_count": as_int(
+            verdict.get("blocked_storage_console_error_count"), 0
+        ),
         "served_headers": dict(served_headers) if served_headers is not None else {},
         "audio": audio_fields(verdict.get("audio")),
         "reason": str(verdict.get("reason", "")),
@@ -1150,6 +1182,66 @@ def mouse_button_failure_reason(report: dict[str, object]) -> str | None:
     return None
 
 
+def prefs_isolation_failure_reason(report: dict[str, object]) -> str | None:
+    isolation = report.get("prefs_isolation")
+    if not isinstance(isolation, dict) or not isolation:
+        return None
+    if isolation.get("crossRead") is True:
+        return (
+            "the second project identity read the first identity's preference value; the "
+            "two identities share one storage store"
+        )
+    if isolation.get("originalIntact") is not True:
+        return (
+            "the first project identity lost its own preference value once the second "
+            "identity wrote to the store; the two identities share one storage store"
+        )
+    if not str(isolation.get("otherValue", "")):
+        return (
+            "the second project identity kept no preference value of its own; an isolated "
+            "identity must store its own value"
+        )
+    return None
+
+
+def _prefs_storage_observed_reason(
+    report: dict[str, object], state: dict[str, object]
+) -> str | None:
+    reason = as_int(state.get("reason"), 0)
+    if reason != PREFS_FAILURE_PERMISSION_DENIED:
+        return (
+            f"the browser storage that refused access reported reason {reason}; the lane "
+            f"requires {PREFS_FAILURE_PERMISSION_DENIED} (permission denied)"
+        )
+    if as_int(report.get("blocked_storage_console_error_count"), 0) < 1:
+        return (
+            "the blocked storage scenario produced no console error; the storage-denied "
+            "diagnostic never fired, so the lane cannot prove the player reported the "
+            "failure instead of staying silent"
+        )
+    return None
+
+
+def prefs_storage_failure_reason(report: dict[str, object]) -> str | None:
+    state = report.get("prefs_storage_failure")
+    if not isinstance(state, dict) or not state:
+        return None
+    if state.get("observed") is True:
+        return _prefs_storage_observed_reason(report, state)
+    if state.get("installed") is True:
+        return (
+            "the shadowed browser storage was installed but the page still reported the "
+            "preferences as loaded; a store that refuses access must be reported as a "
+            f"storage failure (reason {PREFS_FAILURE_PERMISSION_DENIED}), not as no data yet"
+        )
+    if not str(state.get("note", "")).strip():
+        return (
+            "the lane observed no blocked-storage failure and recorded no reason why the "
+            "browser could not induce one"
+        )
+    return None
+
+
 def prefs_persistence_failure_reason(report: dict[str, object]) -> str | None:
     prefs = report.get("prefs_persistence")
     state = prefs if isinstance(prefs, dict) else {}
@@ -1169,7 +1261,7 @@ def prefs_persistence_failure_reason(report: dict[str, object]) -> str | None:
         return "the page never reported the preferences value as stable across the reload"
     if state.get("prefs_loaded") is not True:
         return "the page never reported the preferences as loaded after the reload"
-    return None
+    return prefs_isolation_failure_reason(report)
 
 
 def audio_ticks(report: dict[str, object]) -> list[tuple[float, float]]:
@@ -1388,6 +1480,7 @@ def lane_failures(report: dict[str, object], *, packaged: bool) -> list[tuple[st
             ("web-served-headers", served_headers_failure_reason(report)),
             ("web-mouse-buttons", mouse_button_failure_reason(report)),
             ("web-prefs-persistence", prefs_persistence_failure_reason(report)),
+            ("web-prefs-storage-failure", prefs_storage_failure_reason(report)),
         ]
     return [(label, reason) for label, reason in checks if reason is not None]
 
@@ -1400,6 +1493,7 @@ def fold_failures(report: dict[str, object], failures: Sequence[tuple[str, str]]
 class WebRequestHandler(http.server.SimpleHTTPRequestHandler):
     root_dir: ClassVar[Path] = Path()
     request_log: ClassVar[list[str]] = []
+    identity_override: ClassVar[tuple[str, str] | None] = None
 
     def __init__(
         self,
@@ -1419,6 +1513,60 @@ class WebRequestHandler(http.server.SimpleHTTPRequestHandler):
     def guess_type(self, path: str | os.PathLike[str]) -> str:
         return content_type_for(Path(path))
 
+    def do_GET(self) -> None:
+        path = self.path.split("?", 1)[0]
+        if path == LANE_IDENTITY_PATH:
+            self.serve_lane_identity()
+            return
+        if path == f"/{WEB_IDENTITY_FILE}":
+            self.serve_identity_file()
+            return
+        super().do_GET()
+
+    def served_identity(self) -> tuple[str, str]:
+        override = type(self).identity_override
+        if override is not None:
+            return override
+        try:
+            text = (self.root_dir / WEB_IDENTITY_FILE).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return ("", "")
+        return parse_identity(text)
+
+    def serve_lane_identity(self) -> None:
+        query = parse_qs(urlparse(self.path).query)
+        company = query.get(IDENTITY_COMPANY_KEY, [""])[0]
+        product = query.get(IDENTITY_PRODUCT_KEY, [""])[0]
+        if company and product:
+            type(self).identity_override = (company, product)
+        else:
+            type(self).identity_override = None
+        served = self.served_identity()
+        payload = json.dumps(
+            {IDENTITY_COMPANY_KEY: served[0], IDENTITY_PRODUCT_KEY: served[1]}
+        ).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def serve_identity_file(self) -> None:
+        override = type(self).identity_override
+        if override is not None:
+            payload = identity_payload(override[0], override[1])
+        else:
+            try:
+                payload = (self.root_dir / WEB_IDENTITY_FILE).read_bytes()
+            except OSError:
+                self.send_error(404, f"the packaged app stages no {WEB_IDENTITY_FILE}")
+                return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
     def end_headers(self) -> None:
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
@@ -1428,6 +1576,8 @@ class WebRequestHandler(http.server.SimpleHTTPRequestHandler):
         if path.endswith(".js"):
             self.send_header("Cache-Control", "no-store")
         if path.endswith((UCSN_SUFFIX, UAUD_SUFFIX, WEB_SCENE_URL_NAME)):
+            self.send_header("Cache-Control", "no-store")
+        if path.endswith(WEB_IDENTITY_FILE):
             self.send_header("Cache-Control", "no-store")
         super().end_headers()
 
@@ -1702,6 +1852,36 @@ def write_lane_success(report: dict[str, object]) -> None:
         f"(write_status={prefs_state.get('write_status')}, "
         f"reloaded={prefs_state.get('reloaded')}, stable={prefs_state.get('stable')}, "
         f"prefs_loaded={prefs_state.get('prefs_loaded')})\n"
+    )
+    isolation = report.get("prefs_isolation")
+    isolation_state = isolation if isinstance(isolation, dict) else {}
+    original = isolation_state.get("originalIdentity")
+    other = isolation_state.get("otherIdentity")
+    original_name = (
+        f"{original.get('company')}/{original.get('product')}"
+        if isinstance(original, dict)
+        else "unknown"
+    )
+    other_name = (
+        f"{other.get('company')}/{other.get('product')}" if isinstance(other, dict) else "unknown"
+    )
+    sys.stdout.write(
+        f"OK verify-web (web-prefs-identity): the identity {original_name} kept its own "
+        f"preference value {isolation_state.get('originalValue')!r} across the reload and "
+        f"after the second identity {other_name} wrote its own value "
+        f"{isolation_state.get('otherValue')!r}; the second identity read an empty store "
+        f"(cross_read={isolation_state.get('crossRead')}) and the first identity's value "
+        f"survived the second identity's write "
+        f"(original_intact={isolation_state.get('originalIntact')})\n"
+    )
+    storage = report.get("prefs_storage_failure")
+    storage_state = storage if isinstance(storage, dict) else {}
+    sys.stdout.write(
+        f"OK verify-web (web-prefs-storage-failure): a browser storage that refuses access "
+        f"was reported as a storage failure and not as no data yet "
+        f"(observed={storage_state.get('observed')}, reason={storage_state.get('reason')}, "
+        f"blocked_storage_console_error_count="
+        f"{report.get('blocked_storage_console_error_count')})\n"
     )
     sys.stdout.write("OK verify-web\n")
 

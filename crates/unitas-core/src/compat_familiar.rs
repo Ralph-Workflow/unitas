@@ -126,7 +126,16 @@ pub const FAMILIAR_BEHAVIOR_DIFFERENCES: &[FamiliarBehaviorDifferenceEntry] = &[
         owning_spec: "ui-audio-input.md",
         differences: &[
             "AudioWorld mixes decoded WAV, AIFF, Ogg Vorbis, and MP3 clips in deterministic 32-bit float stereo frames with linear/logarithmic/custom 3D distance attenuation, equal-power stereo panning, Doppler pitch ratio clamping, and Sfx/Music/Menu bus gains rather than FMOD Studio's internal DSP graph.",
-            "AudioMixer assets import their group tree, snapshots with per-group volume/pitch/lowpass overrides, and exposed parameters, and snapshot transitions interpolate per rendered sample over the declared time; built-in mixer DSP effects beyond the group lowpass, sends/returns, filter components, AudioReverbZone, ambisonic decoding, spectrum analysis, and Microphone capture are not implemented.",
+            "AudioMixer assets import their group tree, snapshots with per-group volume/pitch/lowpass overrides, and exposed parameters, and snapshot transitions interpolate per rendered sample over the declared time; built-in mixer DSP effects beyond the group lowpass, sends/returns, filter components, AudioReverbZone, ambisonic decoding, and Microphone capture are not implemented.",
+            "AudioListener and AudioSource read the shared post-mix output through GetOutputData and GetSpectrumData over a preallocated tap with Unity's FFTWindow scaling rather than an isolated per-source capture, and the stream rebuild after a device error is not yet driven from the presenter's per-tick path.",
+        ],
+    },
+    FamiliarBehaviorDifferenceEntry {
+        feature_id: "LOC-001",
+        owning_spec: "accessibility-localization-persistence.md",
+        differences: &[
+            "Locale and StringTable assets import from Unity YAML and the selected locale resolves through a locale fallback chain, whereas the Localization package's asset collection and shared-table pipeline is not imported.",
+            "Plural categories follow the English rules and fall back to the other category for other locales, the pseudo-locale preview is not implemented, and shaped Arabic and Hebrew text is not reshaped.",
         ],
     },
     FamiliarBehaviorDifferenceEntry {
@@ -135,14 +144,6 @@ pub const FAMILIAR_BEHAVIOR_DIFFERENCES: &[FamiliarBehaviorDifferenceEntry] = &[
         differences: &[
             "VideoClip import probes MP4/MOV/WebM/IVF container metadata into cooked cache artifacts and VideoPlayer decodes cooked clips to RGBA frames on a worker thread via dynamically loaded system FFmpeg libraries (libavformat, libavcodec, libavutil, libswscale), presenting frames onto the target entity's sprite surface; when host FFmpeg shared libraries are unavailable or on WebAssembly targets, VideoPlayer reports a platform-limited diagnostic.",
             "Audio-track routing from video containers into the AudioMixer, camera near/far plane and arbitrary material-property render modes, DSP/game clock drift resynchronization, and HTTP/HLS/DASH network streaming are not implemented.",
-        ],
-    },
-    FamiliarBehaviorDifferenceEntry {
-        feature_id: "LOC-001",
-        owning_spec: "ui-audio-input.md",
-        differences: &[
-            "Unity YAML Locale and StringTable assets import into runtime localization bundles with fallback chains, Smart String positional/named arguments, core :plural formatting, PlayerPrefs persistence, and runtime locale switching.",
-            "Pluralization uses English-style one/other categories with fallback to the other category; pseudo-locale preview, asset collection tables, and shared-table pipelines are not implemented.",
         ],
     },
     FamiliarBehaviorDifferenceEntry {
