@@ -379,10 +379,20 @@ namespace Unitas.Editor.Mcp
 
                 string? before = OperationString(operation, "before");
                 string? after = OperationString(operation, "after");
-                string? target = before == null || after == null
-                    ? null
+                if (before == null || after == null)
+                {
+                    unrestored.Add(path);
+                    continue;
+                }
+
+                // An empty after means the file is absent after the operation: a
+                // delete, or the old half of a rename. The content match cannot
+                // find it, so the recorded path is the only way back to it.
+                bool absent = after.Length == 0 && before.Length > 0;
+                string? target = absent
+                    ? AbsentTarget(roots, operation, path)
                     : RecordedFile(roots, path, after);
-                if (target == null || before == null)
+                if (target == null)
                 {
                     unrestored.Add(path);
                     continue;
@@ -395,14 +405,26 @@ namespace Unitas.Editor.Mcp
                         File.Delete(target);
                         PruneEmptyParentDirectories(target, roots);
                     }
-                    else if (before.StartsWith(Base64EncodingPrefix, StringComparison.Ordinal))
-                    {
-                        byte[] raw = Convert.FromBase64String(before.Substring(Base64EncodingPrefix.Length));
-                        File.WriteAllBytes(target, raw);
-                    }
                     else
                     {
-                        File.WriteAllText(target, before);
+                        if (absent)
+                        {
+                            string? directory = Path.GetDirectoryName(target);
+                            if (!string.IsNullOrEmpty(directory))
+                            {
+                                Directory.CreateDirectory(directory);
+                            }
+                        }
+
+                        if (before.StartsWith(Base64EncodingPrefix, StringComparison.Ordinal))
+                        {
+                            byte[] raw = Convert.FromBase64String(before.Substring(Base64EncodingPrefix.Length));
+                            File.WriteAllBytes(target, raw);
+                        }
+                        else
+                        {
+                            File.WriteAllText(target, before);
+                        }
                     }
                 }
                 catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
@@ -509,6 +531,65 @@ namespace Unitas.Editor.Mcp
             }
 
             return null;
+        }
+
+        // The file is gone after the operation, so it is resolved against the
+        // operation's own project when it carries one and against the candidate
+        // roots in order otherwise. The resolved file must stay inside a
+        // candidate root, so a path that escapes its root is not restorable.
+        private static string? AbsentTarget(List<string> roots, JsonObject operation, string relative)
+        {
+            string? projectPath = OperationString(operation, "projectPath");
+            if (projectPath != null)
+            {
+                string? project = FullPath(projectPath);
+                if (project == null)
+                {
+                    return null;
+                }
+
+                string? candidate = TargetPath(project, relative);
+                return candidate != null && InsideAnyRoot(roots, candidate) ? candidate : null;
+            }
+
+            foreach (string root in roots)
+            {
+                string? candidate = TargetPath(root, relative);
+                if (candidate != null)
+                {
+                    return candidate;
+                }
+            }
+
+            return null;
+        }
+
+        private static bool InsideAnyRoot(List<string> roots, string candidate)
+        {
+            foreach (string root in roots)
+            {
+                if (AuditStore.IsPathInsideDirectory(candidate, root))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static string? FullPath(string path)
+        {
+            try
+            {
+                return Path.GetFullPath(path);
+            }
+            catch (Exception error) when (
+                error is ArgumentException
+                || error is NotSupportedException
+                || error is IOException)
+            {
+                return null;
+            }
         }
 
         private static string? TargetPath(string root, string relative)

@@ -237,7 +237,7 @@ namespace Unitas.Editor.Mcp
                     "Advance deterministically with play.step or inject input with play.inject_input.",
                     "Capture visual and object-ID evidence with capture, then stop the worker with play.exit."),
                 ["script-edit-and-hot-reload"] = new JsonArray(
-                    "Write or update C# scripts with project.write_file or assets.import under edit-scripts.",
+                    "Write or update C# scripts with scripts.write under edit-scripts; scripts.rename and scripts.delete manage their lifecycle.",
                     "Run scripts.compile or scripts.diagnose and inspect structured diagnostics.",
                     "Verify behavior with tests.run or a play session; note that shell/file access outside MCP is not constrained by MCP scopes (AUT-007)."),
             };
@@ -365,6 +365,9 @@ namespace Unitas.Editor.Mcp
             AssetTools.Register(host, changeSets);
             SceneTools.Register(host, changeSets);
             ScriptTools.Register(host);
+            ScriptAuthoringTools.Register(host, changeSets);
+            ScriptQueryTools.Register(host);
+            PrefabTools.Register(host, changeSets);
             TestTools.Register(host);
             BuildTools.Register(host);
             OperationTools.Register(host);

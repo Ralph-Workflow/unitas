@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
@@ -9,6 +10,7 @@ use unitas_runtime::{
 
 use crate::bundle::{
     BundleManifest, BUNDLE_MANIFEST_FILENAME, MANAGED_DIR_NAME, PLAYER_HOST_ASSEMBLY_FILENAME,
+    SCRIPT_COMPILE_HASH_FILENAME,
 };
 use crate::player::{PlayerStartupError, ScriptHost};
 use crate::scripted::{boot_script_host, EditTaskExecutor, ScriptedPlayer};
@@ -170,6 +172,8 @@ pub struct ControlSession {
     frame_millis: f64,
     /// Whether this session started a frame-profiler capture.
     profile_started: bool,
+    /// The script compile the staged bundle runs, when the bundle names one.
+    scripts_hash: Option<String>,
 }
 
 impl ControlSession {
@@ -182,6 +186,7 @@ impl ControlSession {
         std::env::set_var("UNITAS_MANAGED_LOG_TO_STDERR", "1");
         let (player, fallback_runtime, host) =
             boot_session_hosts(bundle_dir, startup_scene_path, None)?;
+        let scripts_hash = read_script_compile_hash(bundle_dir);
         Ok(Self {
             bundle_dir: bundle_dir.to_path_buf(),
             startup_scene_path: startup_scene_path.to_path_buf(),
@@ -195,6 +200,7 @@ impl ControlSession {
             scenario_runs: 0,
             frame_millis: 0.0,
             profile_started: false,
+            scripts_hash,
         })
     }
 
@@ -505,6 +511,7 @@ impl ControlSession {
             "random_seed": self.random_seed,
             "script_host": script_host,
             "frames_ms": self.frame_millis,
+            "scripts_hash": self.scripts_hash,
         })
     }
     /// Starts a frame-profiler capture in the runtime image the session
@@ -564,6 +571,19 @@ impl ControlSession {
             "retained_nodes": capture.retained_nodes,
             "dropped_ms": capture.dropped_ns as f64 / 1_000_000.0,
         }))
+    }
+}
+
+/// The script compile a staged bundle records beside its manifest. A bundle
+/// without the sidecar names no compilation, and an unreadable sidecar does
+/// not fail the session.
+fn read_script_compile_hash(bundle_dir: &Path) -> Option<String> {
+    let content = fs::read_to_string(bundle_dir.join(SCRIPT_COMPILE_HASH_FILENAME)).ok()?;
+    let hash = content.trim();
+    if hash.is_empty() {
+        None
+    } else {
+        Some(hash.to_string())
     }
 }
 
@@ -1531,6 +1551,43 @@ mod tests {
     fn session(random_seed: u64) -> Result<ControlSession, String> {
         ControlSession::start(&fixture_scene(), &fixture_scene(), 1.0 / 60.0, random_seed)
             .map_err(|error| error.outcome())
+    }
+
+    fn scripts_hash_bundle_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "unitas_control_scripts_hash_{label}_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn the_state_payload_reports_the_staged_script_compile_hash(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let bundle_dir = scripts_hash_bundle_dir("present");
+        std::fs::create_dir_all(&bundle_dir)?;
+        let hash = "a1b2c3d4".repeat(8);
+        std::fs::write(bundle_dir.join(SCRIPT_COMPILE_HASH_FILENAME), &hash)?;
+        let session = ControlSession::start(&bundle_dir, &fixture_scene(), 1.0 / 60.0, 11)
+            .map_err(|error| error.outcome())?;
+        let payload = session.state_payload();
+        assert_eq!(payload["scripts_hash"], json!(hash));
+        let _ = std::fs::remove_dir_all(&bundle_dir);
+        Ok(())
+    }
+
+    #[test]
+    fn the_state_payload_reports_no_script_compile_hash_without_the_sidecar(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let bundle_dir = scripts_hash_bundle_dir("absent");
+        std::fs::create_dir_all(&bundle_dir)?;
+        let session = ControlSession::start(&bundle_dir, &fixture_scene(), 1.0 / 60.0, 13)
+            .map_err(|error| error.outcome())?;
+        let payload = session.state_payload();
+        assert!(payload["scripts_hash"].is_null());
+        let _ = std::fs::remove_dir_all(&bundle_dir);
+        Ok(())
     }
 
     #[test]

@@ -30,7 +30,7 @@ EDITOR_TEST_SHARDS := AuditTests,BuildToolsTests,BuiltinDefaultsTests,ChangeRevi
 	PlayToolsTests \
 	ProfilerToolsTests \
 	PlayLiveCaptureTests,PlayPersonOnlyGrantTests,PlayRuntimeDisposalTests,PersonOnlyRequestTests \
-	AuthoringToolsTests,AssetToolsTests \
+	AuthoringToolsTests,AssetToolsTests,ScriptAuthoringToolsTests,ScriptQueryToolsTests,PrefabToolsTests \
 	DebugToolsTests,DebugSessionTests \
 	EditTaskWorkerTests \
 	NavigationToolsTests,ParticleToolsTests,TerrainToolsTests \

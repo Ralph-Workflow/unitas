@@ -57,6 +57,11 @@ namespace Unitas.Editor.Mcp
 
         public string State { get; private set; }
 
+        /// <summary>
+        /// The content hash of the script compilation the worker runs, or null when the worker reported none.
+        /// </summary>
+        public string? ScriptsHash { get; private set; }
+
         public long Frames { get; private set; }
 
         public double DeltaSeconds { get; private set; }
@@ -449,6 +454,21 @@ namespace Unitas.Editor.Mcp
             {
                 FramesMs = parsedFramesMs;
             }
+
+            // The worker names the script compilation it runs when the staged
+            // bundle carried the sidecar. A payload without the field keeps the
+            // last hash the worker reported, so a worker that answers with
+            // another shape does not erase the identity of the session.
+            if (response.ContainsKey("scripts_hash"))
+            {
+                ScriptsHash = null;
+                if (response["scripts_hash"] is JsonValue scriptsHashValue
+                    && scriptsHashValue.TryGetValue(out string? parsedScriptsHash)
+                    && !string.IsNullOrEmpty(parsedScriptsHash))
+                {
+                    ScriptsHash = parsedScriptsHash;
+                }
+            }
         }
 
         private void MarkSessionEndedLocked()
@@ -471,6 +491,7 @@ namespace Unitas.Editor.Mcp
                 ["crashed"] = Crashed,
                 ["debug"] = DebugEnabled,
                 ["framesMs"] = FramesMs,
+                ["scriptsHash"] = ScriptsHash,
             };
 
             if (DebugPort.HasValue)

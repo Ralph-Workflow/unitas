@@ -15,6 +15,7 @@ use crate::player::ScriptHost;
 use crate::targets::{BuildTarget, TargetOs};
 
 pub const BUNDLE_MANIFEST_FILENAME: &str = "bundle.manifest";
+pub const SCRIPT_COMPILE_HASH_FILENAME: &str = "script-compile-hash.txt";
 pub const DEVELOPMENT_DIAGNOSTICS_MARKER_FILENAME: &str = "development_diagnostics.marker";
 pub const DEVELOPMENT_DIAGNOSTICS_MARKER_VALUE: &str = "UNITAS_DEV_DIAGNOSTICS_ENABLED";
 pub const BUNDLE_MANIFEST_FORMAT_VERSION: u32 = 2;
@@ -450,6 +451,10 @@ pub fn stage_bundle_for_host(
     config
         .validate_with_host(host)
         .map_err(BundleError::Validation)?;
+
+    // The stage that runs now owns the compile hash the bundle reports: the
+    // hash of an earlier stage must not survive it.
+    let _ = fs::remove_file(output_dir.join(SCRIPT_COMPILE_HASH_FILENAME));
 
     let verified_scenes = collect_verified_scenes(config)?;
     let mut staged = StagedSceneBundle {
@@ -958,8 +963,14 @@ fn stage_managed_payload(
     script_debugging: bool,
 ) -> Result<(), BundleError> {
     let build_dir = output_dir.join("_managed_build");
-    let mut sources =
-        collect_game_assembly_sources(project_root, &build_dir, script_debugging, diagnostics)?;
+    let compile_hash_path = output_dir.join(SCRIPT_COMPILE_HASH_FILENAME);
+    let mut sources = collect_game_assembly_sources(
+        project_root,
+        &build_dir,
+        script_debugging,
+        diagnostics,
+        &compile_hash_path,
+    )?;
     sources.extend(collect_player_host_sources(diagnostics));
 
     if sources.is_empty() {
@@ -976,9 +987,10 @@ fn collect_game_assembly_sources(
     build_dir: &Path,
     script_debugging: bool,
     diagnostics: &mut Vec<String>,
+    compile_hash_path: &Path,
 ) -> Result<Vec<(String, PathBuf)>, BundleError> {
     let mut sources: Vec<(String, PathBuf)> = Vec::new();
-    match compile_project_scripts(project_root, build_dir, script_debugging) {
+    match compile_project_scripts(project_root, build_dir, script_debugging, compile_hash_path) {
         Ok(true) => {
             let mut game_assemblies: Vec<PathBuf> = fs::read_dir(build_dir)
                 .map_err(|error| BundleError::Io {
@@ -1316,6 +1328,7 @@ fn compile_project_scripts(
     project_root: &Path,
     output_dir: &Path,
     script_debugging: bool,
+    compile_hash_path: &Path,
 ) -> Result<bool, String> {
     let Some(workspace_root) = licensing::workspace_root() else {
         return Ok(false);
@@ -1327,11 +1340,13 @@ fn compile_project_scripts(
     fs::create_dir_all(output_dir).map_err(|error| error.to_string())?;
     let cache_dir = script_cache_dir(&workspace_root, project_root, script_debugging);
     if publish_cached_assemblies(&cache_dir, output_dir)? {
+        write_script_compile_hash(compile_hash_path, &cache_dir)?;
         return Ok(true);
     }
     let lock = ScriptCompileLock::acquire(&cache_dir)?;
     if publish_cached_assemblies(&cache_dir, output_dir)? {
         drop(lock);
+        write_script_compile_hash(compile_hash_path, &cache_dir)?;
         return Ok(true);
     }
     let staging_dir = std::env::temp_dir().join(format!(
@@ -1352,7 +1367,22 @@ fn compile_project_scripts(
     let _ = fs::write(cache_dir.join(".complete"), b"ok");
     let _ = fs::remove_dir_all(&staging_dir);
     publish_cached_assemblies(&cache_dir, output_dir)?;
+    write_script_compile_hash(compile_hash_path, &cache_dir)?;
     Ok(true)
+}
+
+/// Records the identity of a script compile beside the staged bundle's
+/// manifest: the key the compiled assemblies are cached under.
+fn write_script_compile_hash(path: &Path, cache_dir: &Path) -> Result<(), String> {
+    let Some(key) = cache_dir.file_name().and_then(|name| name.to_str()) else {
+        return Err(String::from(
+            "the script compile cache directory has no key",
+        ));
+    };
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    fs::write(path, key).map_err(|error| error.to_string())
 }
 
 /// Holds the script compile of a cache entry. The first process takes the
@@ -2807,3 +2837,98 @@ fn build_validated_catalog(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod compile_hash_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_dir(label: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "unitas_build_compile_hash_{label}_{}_{id}",
+            std::process::id()
+        ));
+        if dir.exists() {
+            fs::remove_dir_all(&dir)?;
+        }
+        fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+
+    fn sample_unity_scene(root_name: &str) -> String {
+        format!(
+            "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!1 &100\nGameObject:\n  m_Name: {root_name}\n--- !u!4 &101\nTransform:\n  m_GameObject: {{fileID: 100}}\n  m_Father: {{fileID: 0}}\n  m_Children: []\n  m_LocalPosition: {{x: 0, y: 0, z: 0}}\n  m_LocalRotation: {{x: 0, y: 0, z: 0, w: 1}}\n  m_LocalScale: {{x: 1, y: 1, z: 1}}\n"
+        )
+    }
+
+    #[test]
+    fn a_staged_bundle_records_the_script_compile_hash_sidecar(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let workspace = temp_dir("staged_sidecar")?;
+        let project_root = workspace.join("Scripted");
+        let scenes_dir = project_root.join("Assets").join("Scenes");
+        let scripts_dir = project_root.join("Assets").join("Scripts");
+        fs::create_dir_all(&scenes_dir)?;
+        fs::create_dir_all(&scripts_dir)?;
+        let scene = scenes_dir.join("Main.unity");
+        fs::write(&scene, sample_unity_scene("MainRoot"))?;
+        fs::write(
+            scripts_dir.join("Controller.cs"),
+            "public class Controller { }\n",
+        )?;
+        let host = BuildTarget::MACOS_ARM64;
+        let config = BuildConfiguration::new(
+            vec![scene],
+            "Unitas",
+            "ScriptHashGame",
+            "com.unitas.scripthash",
+            "1.0.0",
+            host,
+        );
+        let out = workspace.join("out");
+        stage_bundle_for_host(&config, &out, Some(host))?;
+
+        let sidecar = out.join(SCRIPT_COMPILE_HASH_FILENAME);
+        let recorded = fs::read_to_string(&sidecar)?;
+        let cache_dir =
+            script_compile_cache_dir(&project_root).ok_or("the workspace root is unknown")?;
+        let expected = cache_dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("the script compile cache directory has no key")?;
+        assert_eq!(recorded, expected);
+        assert_eq!(recorded.len(), 64);
+
+        fs::remove_dir_all(&workspace)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_staged_bundle_without_scripts_records_no_script_compile_hash(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let workspace = temp_dir("scriptless_sidecar")?;
+        let scenes_dir = workspace.join("Scriptless").join("Assets").join("Scenes");
+        fs::create_dir_all(&scenes_dir)?;
+        let scene = scenes_dir.join("Main.unity");
+        fs::write(&scene, sample_unity_scene("MainRoot"))?;
+        let host = BuildTarget::MACOS_ARM64;
+        let config = BuildConfiguration::new(
+            vec![scene],
+            "Unitas",
+            "ScriptlessGame",
+            "com.unitas.scriptless",
+            "1.0.0",
+            host,
+        );
+        let out = workspace.join("out");
+        stage_bundle_for_host(&config, &out, Some(host))?;
+
+        assert!(!out.join(SCRIPT_COMPILE_HASH_FILENAME).exists());
+
+        fs::remove_dir_all(&workspace)?;
+        Ok(())
+    }
+}

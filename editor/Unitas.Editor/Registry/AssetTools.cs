@@ -350,7 +350,7 @@ namespace Unitas.Editor.Mcp
             return true;
         }
 
-        private static (string ImporterName, string MetaContent) BuildMetaContent(string relativePath, string guid)
+        internal static (string ImporterName, string MetaContent) BuildMetaContent(string relativePath, string guid)
         {
             string extension = Path.GetExtension(relativePath).ToLowerInvariant();
             string header = "fileFormatVersion: 2\nguid: " + guid + "\n";

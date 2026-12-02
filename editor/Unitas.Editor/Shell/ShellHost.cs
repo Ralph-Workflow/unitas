@@ -89,6 +89,7 @@ namespace Unitas.Editor.Shell
                 new SessionIdentity(ShellAgentName, ShellClientName, ShellAuthorizedBy));
             host.GrantScope(sessionId, Scope.ReadProject, GrantAuthority.Person);
             host.GrantScope(sessionId, Scope.EditContent, GrantAuthority.Person);
+            host.GrantScope(sessionId, Scope.EditScripts, GrantAuthority.Person);
             host.GrantScope(sessionId, Scope.ExecuteProjectCode, GrantAuthority.Person);
             playController = new ShellPlay(host, sessionId, workspaceState);
         }
