@@ -1167,6 +1167,22 @@ pub extern "C" fn unitas_runtime_audio_set_paused(handle: u64, paused: u32) -> i
 }
 
 ffi_export! {
+pub extern "C" fn unitas_runtime_audio_set_gameplay_paused(handle: u64, paused: u32) -> i32 {
+    match with_runtime_state(handle, |state| {
+        state
+            .runtime
+            .audio_mut()
+            .set_gameplay_paused(paused != 0);
+        state.clear_error();
+        0
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
 pub extern "C" fn unitas_runtime_audio_set_deferred(handle: u64, deferred: u32) -> i32 {
     match with_runtime_state(handle, |state| {
         state
@@ -2054,6 +2070,49 @@ mod tests {
         );
         assert_eq!(unitas_runtime_destroy(handle), 0);
         Ok(())
+    }
+
+    #[test]
+    fn the_gameplay_pause_abi_reports_reason_nine_and_spares_pause_exempt_groups() {
+        let handle = unitas_runtime_new();
+        assert_ne!(handle, 0);
+        let clip = unitas_runtime_audio_register_clip_samples(handle, 1, 44100, 1024, 0);
+        assert_ne!(clip, 0);
+        let sfx = unitas_runtime_audio_create(handle, 1);
+        assert_ne!(sfx, 0);
+        assert_eq!(unitas_runtime_audio_set_clip(handle, sfx, clip), 0);
+        assert_eq!(unitas_runtime_audio_play(handle, sfx, 0), 0);
+        assert_eq!(
+            unitas_runtime_audio_silence_reason(handle, sfx),
+            -1,
+            "an audible source reports no silence reason"
+        );
+
+        let menu = unitas_runtime_audio_create(handle, 2);
+        assert_ne!(menu, 0);
+        assert_eq!(unitas_runtime_audio_set_clip(handle, menu, clip), 0);
+        assert_eq!(unitas_runtime_audio_set_group(handle, menu, 2), 0);
+        assert_eq!(unitas_runtime_audio_play(handle, menu, 0), 0);
+
+        assert_eq!(unitas_runtime_audio_set_gameplay_paused(handle, 1), 0);
+        assert_eq!(
+            unitas_runtime_audio_silence_reason(handle, sfx),
+            9,
+            "a gameplay-paused source reports silence reason 9"
+        );
+        assert_eq!(
+            unitas_runtime_audio_silence_reason(handle, menu),
+            -1,
+            "a pause-exempt group member stays audible while gameplay is paused"
+        );
+
+        assert_eq!(unitas_runtime_audio_set_gameplay_paused(handle, 0), 0);
+        assert_eq!(
+            unitas_runtime_audio_silence_reason(handle, sfx),
+            -1,
+            "clearing the gameplay pause restores the source to audible"
+        );
+        assert_eq!(unitas_runtime_destroy(handle), 0);
     }
 
     fn runtime_error(code: i32) -> Box<dyn std::error::Error> {

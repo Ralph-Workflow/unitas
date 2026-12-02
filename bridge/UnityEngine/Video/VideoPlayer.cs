@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace UnityEngine.Video
@@ -167,6 +168,8 @@ namespace UnityEngine.Video
 
         private static IVideoPlayerProvider? s_provider;
         private static Func<IVideoPlayerProvider?>? s_defaultProviderFactory;
+        private static readonly object s_registryLock = new object();
+        private static readonly List<VideoPlayer> s_liveInstances = new List<VideoPlayer>();
 
         private VideoSource _source = VideoSource.VideoClip;
         private VideoClip? _clip;
@@ -216,6 +219,43 @@ namespace UnityEngine.Video
         {
             get => _source;
             set => _source = value;
+        }
+
+        public VideoPlayer()
+        {
+            lock (s_registryLock)
+            {
+                s_liveInstances.Add(this);
+            }
+        }
+
+        /// <summary>
+        /// Polls every live player so its events fire during playback. The poll
+        /// only reads native state; it never advances a player.
+        /// </summary>
+        public static void PollAll()
+        {
+            List<VideoPlayer> snapshot;
+            lock (s_registryLock)
+            {
+                snapshot = new List<VideoPlayer>(s_liveInstances);
+            }
+
+            for (int i = 0; i < snapshot.Count; i++)
+            {
+                VideoPlayer player = snapshot[i];
+                if (player.IsDestroyed)
+                {
+                    continue;
+                }
+
+                player.PollNativeState();
+            }
+
+            lock (s_registryLock)
+            {
+                s_liveInstances.RemoveAll(player => player.IsDestroyed);
+            }
         }
 
         public VideoClip? clip
@@ -637,6 +677,14 @@ namespace UnityEngine.Video
             }
         }
 
+        private string BuildErrorMessage()
+        {
+            string source = EffectiveSourcePath();
+            return string.IsNullOrEmpty(source)
+                ? "VideoPlayer playback error"
+                : "VideoPlayer playback error for '" + source + "'";
+        }
+
         private string EffectiveSourcePath()
         {
             if (_source == VideoSource.VideoClip && _clip != null)
@@ -804,7 +852,7 @@ namespace UnityEngine.Video
 
             if ((bits & EventBitErrorReceived) != 0)
             {
-                errorReceived?.Invoke(this, state.ErrorMessage ?? "VideoPlayer playback error");
+                errorReceived?.Invoke(this, state.ErrorMessage ?? BuildErrorMessage());
             }
         }
     }

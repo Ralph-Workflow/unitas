@@ -101,6 +101,9 @@ namespace Unitas.Bridge
         internal static extern int unitas_runtime_audio_set_paused(ulong handle, uint paused);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int unitas_runtime_audio_set_gameplay_paused(ulong handle, uint paused);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern ulong unitas_runtime_audio_mix(ulong handle, ulong frames, ulong outBuffer);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
@@ -126,5 +129,61 @@ namespace Unitas.Bridge
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int unitas_runtime_audio_clear_filters(ulong handle, ulong entity);
+
+        private static readonly RuntimeAudioListenerHost AudioListenerHostInstance = CreateAudioListenerHost();
+
+        private static RuntimeAudioListenerHost CreateAudioListenerHost()
+        {
+            RuntimeAudioListenerHost host = new RuntimeAudioListenerHost();
+            UnityEngine.AudioListener.RegisterDefaultProviderFactory(() => host.HasActiveRuntime ? host : null);
+            return host;
+        }
+
+        public static void AttachAudioListenerHost(ulong runtime)
+        {
+            AudioListenerHostInstance.Attach(runtime);
+        }
+
+        public static void DetachAudioListenerHost(ulong runtime)
+        {
+            AudioListenerHostInstance.Detach(runtime);
+        }
+
+        public static ulong ActiveAudioListenerRuntime => AudioListenerHostInstance.CurrentRuntime;
+
+        private sealed class RuntimeAudioListenerHost : UnityEngine.IAudioListenerProvider
+        {
+            private ulong _liveRuntime;
+
+            private ulong EffectiveRuntime => _liveRuntime != 0UL ? _liveRuntime : PlayerLoopRuntime;
+
+            internal ulong CurrentRuntime => EffectiveRuntime;
+
+            internal bool HasActiveRuntime => EffectiveRuntime != 0UL;
+
+            public void Attach(ulong runtime)
+            {
+                _liveRuntime = runtime;
+            }
+
+            public void Detach(ulong runtime)
+            {
+                if (_liveRuntime == runtime)
+                {
+                    _liveRuntime = 0UL;
+                }
+            }
+
+            public void SetGameplayPaused(bool paused)
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL)
+                {
+                    return;
+                }
+
+                unitas_runtime_audio_set_gameplay_paused(runtime, paused ? 1U : 0U);
+            }
+        }
     }
 }

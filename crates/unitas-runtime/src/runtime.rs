@@ -41,14 +41,9 @@ use unitas_render::Renderer;
 
 use crate::presenter::{EffectiveRenderPipeline, effective_render_pipeline};
 use crate::runtime_cooked::BakedRenderInputs;
-
 const KINEMATIC_TRANSFORM_SNAP_LIMIT: f64 = 2.0;
-
 fn distance3(a: [f64; 3], b: [f64; 3]) -> f64 {
-    let dx = a[0] - b[0];
-    let dy = a[1] - b[1];
-    let dz = a[2] - b[2];
-    (dx * dx + dy * dy + dz * dz).sqrt()
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
 use self::runtime_physics::{
@@ -1852,6 +1847,12 @@ impl Runtime {
         self.player_loop.unregister_custom_system(type_name)
     }
 
+    /// The generation that changes when a runtime sprite's texture is
+    /// replaced, so a caller can tell that new pixels reached the sprite.
+    pub fn sprite_texture_generation(&self) -> u64 {
+        self.sprite_generation()
+    }
+
     pub fn tick(&mut self, delta_seconds: f64) -> Result<(), RuntimeError> {
         self.tick_with_hook(delta_seconds, |_, f| f())
     }
@@ -2088,17 +2089,17 @@ impl Runtime {
                 self.update_audio_transport(delta_seconds);
             }
             BuiltinWork::UpdateCanvas => self.route_ui_pointer(),
+            BuiltinWork::UpdateVideo => self.advance_all_video_players(delta_seconds),
             BuiltinWork::ScriptLateUpdate => {
                 self.invoke_script_delta_callback(SCRIPT_PHASE_LATE_UPDATE, scaled_delta, hook);
             }
-            BuiltinWork::InitPendingScripts => {
-                if self.pending_scripts {
-                    if let Some(callbacks) = self.callbacks {
-                        self.init_pending_scripts(callbacks, hook);
-                    }
-                    self.refresh_script_view();
+            BuiltinWork::InitPendingScripts if self.pending_scripts => {
+                if let Some(callbacks) = self.callbacks {
+                    self.init_pending_scripts(callbacks, hook);
                 }
+                self.refresh_script_view();
             }
+            BuiltinWork::InitPendingScripts => {}
         }
         Ok(())
     }

@@ -776,7 +776,7 @@ namespace Unitas.Bridge
                 return AudioSilenceReason.Stopped;
             }
             int raw = RuntimeInterop.unitas_runtime_audio_silence_reason(_runtimeHandle, entityId);
-            if (raw < -1 || raw > (int)AudioSilenceReason.Completed)
+            if (raw < -1 || raw > (int)AudioSilenceReason.GameplayPaused)
             {
                 return AudioSilenceReason.None;
             }

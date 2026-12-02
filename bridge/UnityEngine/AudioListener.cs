@@ -2,11 +2,52 @@ using System;
 
 namespace UnityEngine
 {
+    /// <summary>The bridge surface that applies the listener pause to the audio mix.</summary>
+    public interface IAudioListenerProvider
+    {
+        /// <summary>Pauses or resumes the gameplay mix.</summary>
+        void SetGameplayPaused(bool paused);
+    }
+
     public sealed class AudioListener : Behaviour
     {
+        private static IAudioListenerProvider? s_provider;
+        private static Func<IAudioListenerProvider?>? s_defaultProviderFactory;
+        private static bool s_pause;
+
         public static float volume { get; set; } = 1.0f;
 
-        public static bool pause { get; set; }
+        /// <summary>Pauses the audio mix. The bridge applies it to the runtime.</summary>
+        public static bool pause
+        {
+            get => s_pause;
+            set
+            {
+                if (s_pause == value)
+                {
+                    return;
+                }
+
+                s_pause = value;
+                Provider?.SetGameplayPaused(value);
+            }
+        }
+
+        /// <summary>The provider the pause is applied through. Assigning takes precedence over the registered factory.</summary>
+        public static IAudioListenerProvider? Provider
+        {
+            get => s_provider ?? s_defaultProviderFactory?.Invoke();
+            set => s_provider = value;
+        }
+
+        /// <summary>
+        /// Registers the provider factory the bridge installs at startup. A
+        /// direct <c>Provider</c> assignment still takes precedence.
+        /// </summary>
+        public static void RegisterDefaultProviderFactory(Func<IAudioListenerProvider?>? factory)
+        {
+            s_defaultProviderFactory = factory;
+        }
 
         public Vector3 forward { get; set; } = new Vector3(0f, 0f, 1f);
 

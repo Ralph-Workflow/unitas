@@ -13,6 +13,7 @@ namespace Unitas.Samples.PresentationProbe
         private new void Start()
         {
             Debug.Log("[probe] locale " + CurrentLocale());
+            EnsureLocalesRegistered();
             Locale? english = FindLocale(EnglishLocale);
             Locale? french = FindLocale(FrenchLocale);
             if (english == null || french == null)
@@ -29,6 +30,30 @@ namespace Unitas.Samples.PresentationProbe
             LocalizationSettings.SelectedLocale = french;
             Debug.Log("[probe] switched " + CurrentLocale());
             Debug.Log("[probe] localized " + LocalizationSettings.StringDatabase.GetLocalizedString(Table, "greeting.positional", "Probe"));
+        }
+
+        private static void EnsureLocalesRegistered()
+        {
+            if (FindLocale(EnglishLocale) != null && FindLocale(FrenchLocale) != null)
+            {
+                return;
+            }
+
+            LocalizationSettings.StringDatabase.AddLocale(new Locale(EnglishLocale, "English"));
+            LocalizationSettings.StringDatabase.AddLocale(new Locale(FrenchLocale, "French", EnglishLocale));
+
+            StringTable englishTable = new StringTable(Table, EnglishLocale);
+            englishTable.AddEntry("greeting.positional", "Hello {0}");
+            englishTable.AddEntry("greeting.named", "Hello {name}");
+            englishTable.AddEntry("greeting.plural", "{count:plural:one{# probe}other{# probes}}");
+            englishTable.AddEntry("greeting.fallback", "Fallback Greeting");
+            LocalizationSettings.StringDatabase.AddTable(englishTable);
+
+            StringTable frenchTable = new StringTable(Table, FrenchLocale);
+            frenchTable.AddEntry("greeting.positional", "Bonjour {0}");
+            frenchTable.AddEntry("greeting.named", "Bonjour {name}");
+            frenchTable.AddEntry("greeting.plural", "{count:plural:one{# sonde}other{# sondes}}");
+            LocalizationSettings.StringDatabase.AddTable(frenchTable);
         }
 
         private static Locale? FindLocale(string identifier)

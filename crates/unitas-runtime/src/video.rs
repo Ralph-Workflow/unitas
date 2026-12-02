@@ -1736,6 +1736,16 @@ impl Runtime {
         true
     }
 
+    pub(crate) fn advance_all_video_players(&mut self, delta_seconds: f64) {
+        let ids: Vec<u64> = video_players_map()
+            .lock()
+            .map(|map| map.keys().copied().collect())
+            .unwrap_or_default();
+        for id in ids {
+            let _ = self.advance_video_player(id, delta_seconds);
+        }
+    }
+
     pub fn advance_video_player(&mut self, player_id: u64, delta_seconds: f64) -> bool {
         if !delta_seconds.is_finite() || delta_seconds < 0.0 {
             return false;

@@ -27,6 +27,7 @@ namespace UnityEngine
         UnsupportedClip = 6,
         Stopped = 7,
         Completed = 8,
+        GameplayPaused = 9,
     }
 
     public readonly struct AudioSourceConfig

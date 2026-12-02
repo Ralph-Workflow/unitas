@@ -1944,6 +1944,92 @@ fn gameplay_pause_freezes_transport_and_pause_exempt_groups_render_in_mix() {
 }
 
 #[test]
+fn gameplay_paused_reports_reason_nine() {
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 100,
+        samples: vec![0.5; 100],
+        duration: 1.0,
+    });
+    let sfx = EntityId::new(40);
+    world.ensure_source(sfx);
+    world.set_source_clip(sfx, Some(clip_id));
+    world.play(sfx, false);
+
+    assert_eq!(
+        world.inaudible_reason(sfx),
+        None,
+        "an audible source reports no silence reason"
+    );
+    world.set_gameplay_paused(true);
+    assert_eq!(
+        world.inaudible_reason(sfx),
+        Some(SilenceReason::GameplayPaused),
+        "a gameplay-paused source reports the GameplayPaused reason"
+    );
+    assert_eq!(
+        world.inaudible_reason(sfx).map(|reason| reason.as_i32()),
+        Some(9),
+        "GameplayPaused is reason code 9 in the published table"
+    );
+}
+
+#[test]
+fn pause_exempt_group_stays_audible_while_gameplay_paused() {
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 100,
+        samples: vec![0.5; 100],
+        duration: 1.0,
+    });
+    let menu = EntityId::new(41);
+    world.ensure_source(menu);
+    world.set_source_clip(menu, Some(clip_id));
+    world.set_source_group(menu, AudioMixerGroup::Menu);
+    world.play(menu, false);
+
+    assert!(
+        world.mixer().is_pause_exempt(world.resolved_group(menu)),
+        "the Menu group is the pause-exempt group"
+    );
+    world.set_gameplay_paused(true);
+    assert_eq!(
+        world.inaudible_reason(menu),
+        None,
+        "a pause-exempt group member stays audible while gameplay is paused"
+    );
+}
+
+#[test]
+fn unpausing_restores_reason_none() {
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 100,
+        samples: vec![0.5; 100],
+        duration: 1.0,
+    });
+    let sfx = EntityId::new(42);
+    world.ensure_source(sfx);
+    world.set_source_clip(sfx, Some(clip_id));
+    world.play(sfx, false);
+
+    world.set_gameplay_paused(true);
+    assert_eq!(
+        world.inaudible_reason(sfx),
+        Some(SilenceReason::GameplayPaused)
+    );
+    world.set_gameplay_paused(false);
+    assert_eq!(
+        world.inaudible_reason(sfx),
+        None,
+        "clearing the gameplay pause restores the source to audible"
+    );
+}
+
+#[test]
 fn inaudible_playing_sources_still_track_the_output_sample_clock() {
     let mut world = AudioWorld::new();
     let clip_id = world.register_clip(AudioClip {

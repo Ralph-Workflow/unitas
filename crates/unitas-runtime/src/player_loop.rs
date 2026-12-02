@@ -42,6 +42,7 @@ pub const LEGACY_FIXED_ANIMATION_UPDATE: &str =
 pub const VFX_UPDATE: &str = "UnityEngine.PlayerLoop.PostLateUpdate.VFXUpdate";
 pub const UPDATE_AUDIO: &str = "UnityEngine.PlayerLoop.PostLateUpdate.UpdateAudio";
 pub const UPDATE_CANVAS: &str = "UnityEngine.PlayerLoop.PostLateUpdate.UpdateCanvas";
+pub const UPDATE_VIDEO: &str = "UnityEngine.PlayerLoop.PostLateUpdate.UpdateVideo";
 pub const SCRIPT_RUN_DELAYED_TASKS: &str =
     "UnityEngine.PlayerLoop.PostLateUpdate.ScriptRunDelayedTasks";
 pub const DIRECTOR_UPDATE: &str = "UnityEngine.PlayerLoop.Update.DirectorUpdate";
@@ -191,6 +192,7 @@ pub enum BuiltinWork {
     VFXUpdate,
     UpdateAudio,
     UpdateCanvas,
+    UpdateVideo,
     ScriptLateUpdate,
     InitPendingScripts,
     DirectorUpdate,
@@ -344,6 +346,7 @@ pub fn builtin_work_for(type_name: &str) -> Option<BuiltinWork> {
         VFX_UPDATE => Some(BuiltinWork::VFXUpdate),
         UPDATE_AUDIO => Some(BuiltinWork::UpdateAudio),
         UPDATE_CANVAS => Some(BuiltinWork::UpdateCanvas),
+        UPDATE_VIDEO => Some(BuiltinWork::UpdateVideo),
         SCRIPT_RUN_DELAYED_TASKS => Some(BuiltinWork::ScriptLateUpdate),
         DIRECTOR_UPDATE => Some(BuiltinWork::DirectorUpdate),
         DIRECTOR_DEFERRED_EVALUATE => Some(BuiltinWork::DirectorDeferredEvaluate),

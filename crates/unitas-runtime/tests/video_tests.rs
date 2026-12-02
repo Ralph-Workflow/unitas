@@ -617,6 +617,102 @@ impl ControlledWorker {
     }
 }
 
+/// A decoded clip with one pixel per frame, so a test can tell the frames
+/// apart without an encoder on the host.
+fn pump_clip(frame_count: u32, fps: u32) -> DecodedVideoClip {
+    let frames = usize::try_from(frame_count).unwrap_or(0);
+    DecodedVideoClip {
+        width: 1,
+        height: 1,
+        fps_num: fps,
+        fps_den: 1,
+        duration_micros: 1_000_000 * u64::from(frame_count) / u64::from(fps),
+        frames_rgba: (0..frames)
+            .map(|index| vec![u8::try_from(index % 256).unwrap_or(0), 0, 0, 255])
+            .collect(),
+        audio: None,
+    }
+}
+
+#[test]
+fn video_players_advance_once_per_tick() -> TestResult {
+    let temp =
+        std::env::temp_dir().join(format!("unitas_runtime_video_pump_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp);
+    fs::create_dir_all(&temp)?;
+    let clip_path = temp.join("pump.uvid");
+    write_cooked_clip(&clip_path, b"pump")?;
+
+    let hook: VideoDecodeHook = Arc::new(|_cooked: &CookedVideo| Ok(pump_clip(30, 8)));
+
+    let mut runtime = Runtime::new()?;
+    let first_entity = EntityId::new(101);
+    let second_entity = EntityId::new(102);
+    let first_player = runtime.create_video_player(first_entity);
+    let second_player = runtime.create_video_player(second_entity);
+    for player in [first_player, second_player] {
+        assert!(runtime.set_video_test_decode_hook(player, Some(hook.clone())));
+        assert!(runtime.load_video_clip(player, &clip_path));
+        assert!(runtime.prepare_video_player(player));
+        assert!(runtime.wait_video_player_prepared(player, Duration::from_secs(10)));
+        assert!(runtime.play_video_player(player));
+    }
+
+    // The first tick initializes the runtime; the frame loop runs from the next.
+    runtime.tick(0.0)?;
+
+    let first_before = runtime
+        .video_player_snapshot(first_player)
+        .ok_or("missing first player snapshot")?;
+    let second_before = runtime
+        .video_player_snapshot(second_player)
+        .ok_or("missing second player snapshot")?;
+    assert_eq!(first_before.current_frame, 0);
+    assert_eq!(second_before.current_frame, 0);
+    let generation_before = runtime.sprite_texture_generation();
+
+    // Eight ticks of an eighth of a second advance an 8 fps clip by exactly
+    // one frame per tick: the native frame loop owns the advancement.
+    const TICKS: u32 = 8;
+    const DELTA: f64 = 0.125;
+    for _ in 0..TICKS {
+        runtime.tick(DELTA)?;
+    }
+
+    let first_after = runtime
+        .video_player_snapshot(first_player)
+        .ok_or("missing first player snapshot")?;
+    let second_after = runtime
+        .video_player_snapshot(second_player)
+        .ok_or("missing second player snapshot")?;
+    assert_eq!(first_after.current_frame, i64::from(TICKS));
+    assert_eq!(second_after.current_frame, i64::from(TICKS));
+    assert_eq!(
+        first_after.current_frame - first_before.current_frame,
+        i64::from(TICKS)
+    );
+    assert_eq!(
+        second_after.current_frame - second_before.current_frame,
+        i64::from(TICKS)
+    );
+    let expected_time = f64::from(TICKS) * DELTA;
+    assert!((first_after.current_time - expected_time).abs() < 1e-9);
+    assert!((second_after.current_time - expected_time).abs() < 1e-9);
+
+    // The advanced frames reached the target entities' runtime sprites.
+    assert!(runtime.sprite_texture_generation() > generation_before);
+    for entity in [first_entity, second_entity] {
+        let sprite = runtime
+            .runtime_sprite_state(entity)
+            .ok_or("missing target sprite")?;
+        assert_eq!(sprite[9], 1.0, "expected a texture on the target entity");
+        assert_eq!(sprite[10], 1.0, "expected the frame texture width");
+    }
+
+    let _ = fs::remove_dir_all(&temp);
+    Ok(())
+}
+
 fn clip_for_tag(tag: &[u8]) -> DecodedVideoClip {
     let pixel = if tag == b"clip-a" {
         vec![255, 0, 0, 255]

@@ -3,7 +3,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{mpsc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
@@ -137,6 +137,10 @@ fn linked_player_binary(root: &Path) -> std::io::Result<PathBuf> {
 /// one-off signature validation of the linked image is already paid when the
 /// assertions measure the player's behaviour instead of the host's cost.
 fn warm_player_binary(player: &Path) -> std::io::Result<()> {
+    static WARMED: OnceLock<()> = OnceLock::new();
+    if WARMED.get().is_some() {
+        return Ok(());
+    }
     let output = Command::new(player)
         .arg("--help")
         .stdin(Stdio::null())
@@ -150,6 +154,7 @@ fn warm_player_binary(player: &Path) -> std::io::Result<()> {
             String::from_utf8_lossy(&output.stderr).trim()
         )));
     }
+    let _ = WARMED.set(());
     Ok(())
 }
 
