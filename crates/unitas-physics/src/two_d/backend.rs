@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rapier2d::dynamics::{
     CCDSolver, ImpulseJointSet, IntegrationParameters, IslandManager, MultibodyJointSet,
-    RigidBodyBuilder, RigidBodyHandle, RigidBodySet, SoftBodySet,
+    RigidBodyActivation, RigidBodyBuilder, RigidBodyHandle, RigidBodySet, SoftBodySet,
 };
 use rapier2d::geometry::{
     ActiveCollisionTypes, BroadPhaseBvh, ColliderBuilder, ColliderHandle, ColliderSet, ContactPair,
@@ -91,14 +91,9 @@ impl UnityHooks<'_> {
     }
 
     fn world_position(context: &PairFilterContext, collider: ColliderHandle) -> Vector {
-        let collider_ref = &context.colliders[collider];
-        match collider_ref.parent() {
-            Some(parent) => {
-                let body = &context.bodies[parent];
-                body.translation() + body.rotation().transform_vector(collider_ref.translation())
-            }
-            None => collider_ref.translation(),
-        }
+        // rapier keeps the collider pose in world space: it already carries the parent
+        // body's transform, so it must not be composed a second time.
+        context.colliders[collider].translation()
     }
 
     fn world_velocity(context: &PairFilterContext, collider: ColliderHandle) -> Vector {
@@ -109,13 +104,7 @@ impl UnityHooks<'_> {
     }
 
     fn collider_angle(context: &PairFilterContext, collider: ColliderHandle) -> f32 {
-        match context.colliders[collider].parent() {
-            Some(parent) => {
-                let body = &context.bodies[parent];
-                body.rotation().angle() + context.colliders[collider].rotation().angle()
-            }
-            None => context.colliders[collider].rotation().angle(),
-        }
+        context.colliders[collider].rotation().angle()
     }
 
     fn platform_passes_through(
@@ -159,32 +148,27 @@ impl UnityHooks<'_> {
 
     fn side_rules(
         &self,
-        bodies: &RigidBodySet,
         colliders: &ColliderSet,
         first: ColliderHandle,
         second: ColliderHandle,
         normal: [f32; 2],
     ) -> Option<(bool, bool)> {
         if let Some(effector) = self.platforms.get(&first) {
-            if effector.is_side_contact(Self::angle_of(bodies, colliders, first), normal) {
+            if effector.is_side_contact(Self::angle_of(colliders, first), normal) {
                 return Some((effector.use_side_friction, effector.use_side_bounce));
             }
         }
         if let Some(effector) = self.platforms.get(&second) {
             let flipped = [-normal[0], -normal[1]];
-            if effector.is_side_contact(Self::angle_of(bodies, colliders, second), flipped) {
+            if effector.is_side_contact(Self::angle_of(colliders, second), flipped) {
                 return Some((effector.use_side_friction, effector.use_side_bounce));
             }
         }
         None
     }
 
-    fn angle_of(bodies: &RigidBodySet, colliders: &ColliderSet, collider: ColliderHandle) -> f32 {
-        let collider_ref = &colliders[collider];
-        match collider_ref.parent() {
-            Some(parent) => bodies[parent].rotation().angle() + collider_ref.rotation().angle(),
-            None => collider_ref.rotation().angle(),
-        }
+    fn angle_of(colliders: &ColliderSet, collider: ColliderHandle) -> f32 {
+        colliders[collider].rotation().angle()
     }
 }
 
@@ -213,7 +197,6 @@ impl PhysicsHooks for UnityHooks<'_> {
     fn modify_solver_contacts(&self, context: &mut ContactModificationContext) {
         let first = context.collider1;
         let second = context.collider2;
-        let bodies = context.bodies;
         let colliders = context.colliders;
         let first_material = material_of(colliders, first);
         let second_material = material_of(colliders, second);
@@ -225,7 +208,7 @@ impl PhysicsHooks for UnityHooks<'_> {
         let normal = *manifold.normal;
         let normal = [normal.x, normal.y];
         if let Some((use_side_friction, use_side_bounce)) =
-            self.side_rules(bodies, colliders, first, second, normal)
+            self.side_rules(colliders, first, second, normal)
         {
             if !use_side_friction {
                 *manifold.friction = 0.0;
@@ -267,6 +250,7 @@ pub(crate) struct Backend {
     collider_ids: HashMap<ColliderHandle, ColliderId2D>,
     layers: HashMap<ColliderHandle, u8>,
     touching: HashSet<(ColliderId2D, ColliderId2D)>,
+    linear_sleep_threshold: f32,
 }
 
 impl Default for Backend {
@@ -297,6 +281,8 @@ impl Backend {
             collider_ids: HashMap::new(),
             layers: HashMap::new(),
             touching: HashSet::new(),
+            linear_sleep_threshold: RigidBodyActivation::default()
+                .normalized_linear_threshold,
         }
     }
 
@@ -601,6 +587,7 @@ impl Backend {
         platforms: &HashMap<ColliderHandle, PlatformEffector2D>,
     ) {
         self.integration.dt = delta_seconds;
+        self.sync_sleep_policy(gravity);
         let hooks = UnityHooks {
             layers: &self.layers,
             platforms,
@@ -625,6 +612,29 @@ impl Backend {
         );
     }
 
+    /// Rapier commits its sleep decision at the start of a step, before it integrates the
+    /// bodies, so a body that becomes sleep-eligible in the very step that carries work for
+    /// it is frozen before that work reaches it. Unity integrates first and only lets a
+    /// body fall asleep afterwards, so keep a body that still has work to do awake: a
+    /// negative linear threshold makes rapier read it as always moving.
+    fn sync_sleep_policy(&mut self, gravity: [f32; 2]) {
+        let default = self.linear_sleep_threshold;
+        let gravity_active = gravity[0] != 0.0 || gravity[1] != 0.0;
+        for (_, body) in self.bodies.iter_mut() {
+            if !body.is_dynamic() {
+                continue;
+            }
+            let unsupported = body.colliders().is_empty()
+                && gravity_active
+                && body.gravity_scale() != 0.0;
+            let busy = body.user_force() != Vector::ZERO || body.user_torque() != 0.0 || unsupported;
+            let target = if busy { -1.0 } else { default };
+            if body.activation().normalized_linear_threshold != target {
+                body.activation_mut().normalized_linear_threshold = target;
+            }
+        }
+    }
+
     pub(crate) fn contact_pairs(&self) -> impl Iterator<Item = &ContactPair> {
         self.narrow_phase.contact_pairs()
     }
@@ -639,21 +649,9 @@ impl Backend {
 
     pub(crate) fn collider_world_pose(&self, handle: ColliderHandle) -> Option<([f32; 2], f32)> {
         let collider = self.colliders.get(handle)?;
-        let local_angle = collider.rotation().angle();
-        let local = collider.translation();
-        match collider.parent() {
-            Some(parent) => {
-                let body = &self.bodies[parent];
-                let body_angle = body.rotation().angle();
-                let origin = body.translation();
-                let (sin, cos) = body_angle.sin_cos();
-                let rotated = [cos * local.x - sin * local.y, sin * local.x + cos * local.y];
-                Some((
-                    [origin.x + rotated[0], origin.y + rotated[1]],
-                    body_angle + local_angle,
-                ))
-            }
-            None => Some(([local.x, local.y], local_angle)),
-        }
+        // rapier keeps the collider pose in world space: it already carries the parent
+        // body's transform, so it must not be composed a second time.
+        let translation = collider.translation();
+        Some(([translation.x, translation.y], collider.rotation().angle()))
     }
 }
