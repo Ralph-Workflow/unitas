@@ -6,7 +6,6 @@ import hashlib
 import importlib.util
 import json
 import os
-import platform
 import re
 import shutil
 import subprocess
@@ -27,6 +26,14 @@ if TYPE_CHECKING:
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from tools import verify_rust_cache
+from tools.secret_scan import (
+    PLAYER_BUNDLE_MANIFEST_FILENAME,
+    SECRET_SCAN_EXCLUDES,
+    check_secrets,
+    secret_delta,
+    secret_finding_keys,
+    secret_scan_files,
+)
 from tools.verify_timed import (
     CONTENTION_MAX_EXTENSION_FACTOR,
     GATE_ROOT_PID_ENV,
@@ -45,8 +52,11 @@ from tools.verify_timed import (
 __all__ = [
     "CONTENTION_MAX_EXTENSION_FACTOR",
     "GATE_ROOT_PID_ENV",
+    "PLAYER_BUNDLE_MANIFEST_FILENAME",
+    "SECRET_SCAN_EXCLUDES",
     "ContentionWindow",
     "adjusted_seconds",
+    "check_secrets",
     "descendant_pids",
     "host_contention_share",
     "kill_timed_gate_group",
@@ -55,6 +65,9 @@ __all__ = [
     "run_contention",
     "run_once",
     "run_timed",
+    "secret_delta",
+    "secret_finding_keys",
+    "secret_scan_files",
 ]
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -487,35 +500,6 @@ LANE_LIMIT_FACTS = (
     ("testing-policy.md", "test_command", "suite_enforced_limit"),
 )
 PYTEST_WORKERS = 4
-SECRET_SCAN_EXCLUDES = (
-    r"^\.agent/",
-    r"^\.cache/",
-    r"^\.venv/",
-    r"(^|/)venv/",
-    r"^\.omo/",
-    r"^\.opencode/",
-    r"^\.mypy_cache/",
-    r"^\.pytest_cache/",
-    r"^\.ruff_cache/",
-    r"^\.secrets\.baseline$",
-    r"(^|/)target/",
-    r"(^|/)target-[^/]+/",
-    r"(^|/)Library/",
-    r"^checkpoint\.json$",
-    r"(^|/)bin/",
-    r"(^|/)obj/",
-    r"(^|/)__pycache__/",
-)
-PLAYER_BUNDLE_MANIFEST_FILENAME = "bundle.manifest"
-FIRST_PARTY_SOURCE_ROOTS = (
-    "bridge",
-    "crates",
-    "docs",
-    "editor",
-    "samples",
-    "scripts",
-    "tools",
-)
 MAX_FILE_LINES = 3000
 MAX_FUNCTION_LINES = 200
 SIZE_SOURCE_SUFFIXES = (".cjs", ".cs", ".js", ".jsx", ".mjs", ".py", ".rs", ".ts", ".tsx")
@@ -2139,156 +2123,6 @@ def check_nuget_registry(root: Path = REPO_ROOT) -> list[str]:
                 )
                 continue
             findings.extend(registry_entry_findings(registry_display, name, version, matched))
-    return findings
-
-
-def secret_finding_keys(results: object) -> set[tuple[str, str, str]]:
-    keys: set[tuple[str, str, str]] = set()
-    if not isinstance(results, dict):
-        return keys
-    for filename, findings in results.items():
-        if not isinstance(findings, list):
-            continue
-        for finding in findings:
-            if not isinstance(finding, dict):
-                continue
-            kind = str(finding.get("type", "unknown"))
-            digest = str(finding.get("hashed_secret", ""))
-            line = str(finding.get("line_number", ""))
-            keys.add((str(filename), kind, digest or line))
-    return keys
-
-
-def secret_delta(baseline_results: object, scanned_results: object) -> list[str]:
-    baseline_keys = secret_finding_keys(baseline_results)
-    scanned_keys = secret_finding_keys(scanned_results)
-    return [
-        f"secret finding not in baseline: {key[0]} {key[1]}"
-        for key in sorted(scanned_keys - baseline_keys)
-    ]
-
-
-SECRET_SCAN_CACHE = REPO_ROOT / ".ruff_cache" / "secret_scan_cache.json"
-
-
-def secret_scan_files(root: Path = REPO_ROOT) -> list[str]:
-    files: list[str] = []
-    for walk_root, dirnames, filenames in os.walk(root):
-        rel_dir = os.path.relpath(walk_root, root)
-        prefix = "" if rel_dir == "." else rel_dir + "/"
-        if (
-            rel_dir != "."
-            and PLAYER_BUNDLE_MANIFEST_FILENAME in filenames
-            and not any(
-                rel_dir == root or rel_dir.startswith(root + "/")
-                for root in FIRST_PARTY_SOURCE_ROOTS
-            )
-        ):
-            dirnames[:] = []
-            continue
-        dirnames[:] = [
-            name
-            for name in sorted(dirnames)
-            if name != ".git"
-            and not any(re.search(pattern, prefix + name + "/") for pattern in SECRET_SCAN_EXCLUDES)
-        ]
-        for filename in sorted(filenames):
-            rel_file = prefix + filename
-            if not any(re.search(pattern, rel_file) for pattern in SECRET_SCAN_EXCLUDES):
-                files.append(rel_file)
-    return files
-
-
-def detect_secrets_version() -> str:
-    command = ["detect-secrets", "--version"]
-    try:
-        completed = subprocess.run(
-            command,
-            cwd=REPO_ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-    except OSError:
-        return "detect-secrets:unavailable"
-    if completed.returncode != 0:
-        return "detect-secrets:unavailable"
-    return completed.stdout.strip() or "detect-secrets:unknown"
-
-
-def secret_scan_digest(files: Sequence[str], root: Path = REPO_ROOT) -> str:
-    hasher = hashlib.sha256()
-    hasher.update(SECRETS_BASELINE.read_bytes())
-    hasher.update(detect_secrets_version().encode("utf-8"))
-    hasher.update(sys.version.encode("utf-8"))
-    hasher.update(platform.platform().encode("utf-8"))
-    for rel_file in files:
-        hasher.update(rel_file.encode("utf-8"))
-        hasher.update(b"\0")
-        with contextlib.suppress(OSError):
-            hasher.update((root / rel_file).read_bytes())
-        hasher.update(b"\0")
-    return hasher.hexdigest()
-
-
-def secret_scan_chunks(files: Sequence[str], count: int) -> list[list[str]]:
-    chunks: list[list[str]] = [[] for _ in range(count)]
-    loads = [0] * count
-    for relative in files:
-        index = loads.index(min(loads))
-        chunks[index].append(relative)
-        loads[index] += 1
-    return [chunk for chunk in chunks if chunk]
-
-
-def check_secrets() -> list[str]:
-    if not SECRETS_BASELINE.exists():
-        return ["missing .secrets.baseline"]
-    files = secret_scan_files()
-    if not files:
-        return []
-    digest = secret_scan_digest(files)
-    if SECRET_SCAN_CACHE.exists():
-        with contextlib.suppress(OSError, json.JSONDecodeError):
-            cached = json.loads(SECRET_SCAN_CACHE.read_text(encoding="utf-8"))
-            if (
-                isinstance(cached, dict)
-                and cached.get("digest") == digest
-                and isinstance(cached.get("findings"), list)
-            ):
-                sys.stdout.write(
-                    f"secret scan: cache hit for {len(files)} files (digest {digest[:12]})\n"
-                )
-                return [str(item) for item in cached["findings"]]
-    chunks = secret_scan_chunks(files, 4)
-    runs = []
-    for chunk in chunks:
-        command = ["detect-secrets", "scan", *chunk]
-        runs.append(
-            subprocess.Popen(
-                command,
-                cwd=REPO_ROOT,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-            )
-        )
-    scanned: dict[str, object] = {}
-    for process in runs:
-        stdout, stderr = process.communicate()
-        if process.returncode != 0:
-            process.kill()
-            return [f"detect-secrets scan failed: {stderr.strip()}"]
-        scanned.update(json.loads(stdout).get("results", {}))
-    sys.stdout.write(f"secret scan: {len(files)} files in {len(chunks)} chunks\n")
-    baseline = json.loads(SECRETS_BASELINE.read_text(encoding="utf-8"))
-    findings = secret_delta(baseline.get("results", {}), scanned)
-    with contextlib.suppress(OSError):
-        SECRET_SCAN_CACHE.parent.mkdir(parents=True, exist_ok=True)
-        SECRET_SCAN_CACHE.write_text(
-            json.dumps({"digest": digest, "findings": findings}),
-            encoding="utf-8",
-        )
     return findings
 
 
