@@ -2,8 +2,8 @@ use std::error::Error;
 
 use unitas_asset::cooked_project::default_project;
 use unitas_asset::cooked_scene::{
-    scene_digest, CookedCanvas, CookedNode, CookedRectTransform, CookedScene, CookedTextBestFit,
-    CookedUiElement,
+    CookedCanvas, CookedNode, CookedRectTransform, CookedScene, CookedTextBestFit, CookedUiElement,
+    scene_digest,
 };
 use unitas_runtime::Runtime;
 
@@ -112,8 +112,7 @@ fn rect(
 }
 
 #[test]
-fn a_cooked_text_applies_its_best_fit_and_rich_text_to_the_canvas(
-) -> Result<(), Box<dyn Error>> {
+fn a_cooked_text_applies_its_best_fit_and_rich_text_to_the_canvas() -> Result<(), Box<dyn Error>> {
     let mut scene = cooked_ui_scene();
     scene.digest = scene_digest(&scene);
     let bytes = scene.encode()?;

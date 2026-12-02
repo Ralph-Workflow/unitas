@@ -2,7 +2,7 @@
 //! the best-fit bounds the author gave and the rich-text flag.
 use std::error::Error;
 use std::path::Path;
-use unitas_asset::scene::{UiElementComponent, UiTextComponent, assemble_scene_file_bundle};
+use unitas_asset::scene::{assemble_scene_file_bundle, UiElementComponent, UiTextComponent};
 
 const BEST_FIT_SCENE: &str = "tests/fixtures/ui_text_best_fit.unity";
 const PLAIN_SCENE: &str = "tests/fixtures/ui_text_plain.unity";

@@ -1597,10 +1597,14 @@ impl CanvasState {
         screen_size: [f32; 2],
         texts: &HashMap<EntityId, TextOverride>,
     ) -> Option<TextMetrics> {
-        let text = self.binding.elements.iter().find_map(|element| match element {
-            UiElementComponent::Text(text) if text.entity == entity => Some(text),
-            _ => None,
-        })?;
+        let text = self
+            .binding
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                UiElementComponent::Text(text) if text.entity == entity => Some(text),
+                _ => None,
+            })?;
         let resolved = self.resolve_all_element_rects(screen_size, texts);
         let (rect_px, scale) = *resolved.get(&entity)?;
         if scale <= 0.0 {
@@ -1615,13 +1619,7 @@ impl CanvasState {
         let color = state.map_or(text.color, |state| state.color);
         let size_px = match self.text_best_fit.get(&entity) {
             Some(best_fit) if best_fit.enabled => best_fit_font_size(
-                content,
-                family,
-                rich_text,
-                &layout,
-                rect_px,
-                best_fit,
-                scale,
+                content, family, rich_text, &layout, rect_px, best_fit, scale,
             ),
             _ => font_size * scale,
         };
@@ -1641,10 +1639,14 @@ impl CanvasState {
     }
     /// The diagnostic of the character no font of the text's chain renders.
     pub fn text_missing_glyph(&self, entity: EntityId) -> Option<String> {
-        let text = self.binding.elements.iter().find_map(|element| match element {
-            UiElementComponent::Text(text) if text.entity == entity => Some(text),
-            _ => None,
-        })?;
+        let text = self
+            .binding
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                UiElementComponent::Text(text) if text.entity == entity => Some(text),
+                _ => None,
+            })?;
         let family = self.text_fonts.get(&entity).map(String::as_str);
         let Ok(mut fonts) = runtime_fonts::ui_fonts().lock() else {
             return None;

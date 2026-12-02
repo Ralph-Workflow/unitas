@@ -713,6 +713,16 @@ struct SceneState {
     camera_generation: Option<u64>,
 }
 
+/// The configuration a caller made to a staged binding, so a re-stage keeps
+/// it: a binding the caller hid stays hidden, and the material and colour
+/// the caller overrode stay theirs.
+#[derive(Clone, Default)]
+struct BindingOverride {
+    hidden: bool,
+    material: Option<Material>,
+    color: Option<[f32; 3]>,
+}
+
 /// The entities below `entity` in the scene's hierarchy, read-only: the
 /// journal names only the reparented child, but the whole subtree's world
 /// transforms move with it.
@@ -878,12 +888,79 @@ impl<'a> GpuFramePresenter<'a> {
     ) {
         let frustum =
             camera.and_then(|camera| runtime.camera_frustum_for(camera, Some((width, height))));
-        self.set_meshes(scene_gpu_meshes_for_frustum(runtime, frustum.as_ref()));
+        self.restage_meshes(
+            runtime,
+            scene_gpu_meshes_for_frustum(runtime, frustum.as_ref()),
+        );
         self.scene_generation = Some(runtime.renderer_set_generation());
         self.state.camera_generation = Some(runtime.camera_generation());
-        self.seed_material_revisions(runtime);
         self.staged_camera = camera;
         self.staged_viewport = Some((width, height));
+    }
+    /// Replaces the staged bindings with the ones the scene holds, keeping
+    /// the configuration the caller made to them: a binding the caller hid
+    /// stays hidden and the material it overrode stays theirs.
+    fn restage_meshes(&mut self, runtime: &Runtime, staged: Vec<GpuMeshBinding>) {
+        let overrides = self.caller_overrides(runtime);
+        self.set_meshes(staged);
+        self.seed_material_revisions(runtime);
+        for binding in &mut self.meshes {
+            let Some(entity) = binding.entity else {
+                continue;
+            };
+            let Some(overrode) = overrides.get(&entity) else {
+                continue;
+            };
+            if overrode.hidden {
+                binding.enabled = false;
+            }
+            if let Some(material) = &overrode.material {
+                binding.material = Some(material.clone());
+            }
+            if let Some(color) = overrode.color {
+                binding.color = color;
+            }
+        }
+    }
+    /// The configuration the caller made to the staged bindings, read from
+    /// the bindings against the materials the runtime last supplied: a
+    /// binding that differs from them is the caller's, not the scene's.
+    fn caller_overrides(&self, runtime: &Runtime) -> HashMap<EntityId, BindingOverride> {
+        let mut overrides: HashMap<EntityId, BindingOverride> = HashMap::new();
+        let mut effective: Option<HashMap<EntityId, [f32; 3]>> = None;
+        for binding in &self.meshes {
+            let Some(entity) = binding.entity else {
+                continue;
+            };
+            let mut overrode = BindingOverride {
+                hidden: !binding.enabled,
+                ..BindingOverride::default()
+            };
+            if let Some(handle) = binding.material_handle
+                && let Some((base_material, base_color)) = self.state.material_bases.get(&handle)
+            {
+                if binding.material != *base_material {
+                    overrode.material = binding.material.clone();
+                }
+                if binding.color != *base_color {
+                    let colors = effective.get_or_insert_with(|| {
+                        runtime
+                            .scene_renderables()
+                            .iter()
+                            .map(|renderable| (renderable.entity, renderable.color))
+                            .collect()
+                    });
+                    let current = colors.get(&entity).copied().unwrap_or(*base_color);
+                    if binding.color != current {
+                        overrode.color = Some(binding.color);
+                    }
+                }
+            }
+            if overrode.hidden || overrode.material.is_some() || overrode.color.is_some() {
+                overrides.insert(entity, overrode);
+            }
+        }
+        overrides
     }
     /// Records the frame size the presenter draws, so the staged meshes are
     /// culled against the dimensions of the frame.
@@ -1062,10 +1139,12 @@ impl<'a> GpuFramePresenter<'a> {
             || mesh_moved
         {
             let frustum = self.staged_frustum(runtime);
-            self.set_meshes(scene_gpu_meshes_for_frustum(runtime, frustum.as_ref()));
+            self.restage_meshes(
+                runtime,
+                scene_gpu_meshes_for_frustum(runtime, frustum.as_ref()),
+            );
             self.scene_generation = Some(generation);
             self.state.camera_generation = Some(camera_generation);
-            self.seed_material_revisions(runtime);
         }
         for index in 0..self.meshes.len() {
             let entity = self.meshes[index].entity;

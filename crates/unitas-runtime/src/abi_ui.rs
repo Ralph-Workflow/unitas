@@ -11,8 +11,8 @@ use crate::canvas::{
 };
 
 use super::{
-    RuntimeState, path_buffer_offset, read_path_buffer, with_runtime_state,
-    write_float_output, write_string_to_path_buffer,
+    RuntimeState, path_buffer_offset, read_path_buffer, with_runtime_state, write_float_output,
+    write_string_to_path_buffer,
 };
 
 ffi_export! {

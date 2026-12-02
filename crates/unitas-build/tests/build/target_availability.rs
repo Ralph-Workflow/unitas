@@ -374,7 +374,7 @@ fn web_target_probes_wasm32_rust_target_and_chrome_and_reports_unavailable_when_
     );
     assert_eq!(
         gaps[0].failure_summary,
-        "the .NET runtime hosts in the browser through the .NET WebAssembly player host in bridge/Unitas.PlayerHost.Web, but project script compilation (Roslyn/AOT) is not shipped to the web target, so a project's game C# does not run in the browser yet",
+        "the .NET runtime hosts in the browser through the .NET WebAssembly player host in bridge/Unitas.PlayerHost.Web, which loads packaged Assembly-CSharp.dll and Unitas.Generated.dll and initializes scene-bound MonoBehaviours (Awake, OnEnable, Start); runtime Roslyn script compilation is not shipped to the web target and the full per-frame gameplay loop (Update, physics, input-driven gameplay) in the browser is not yet wired",
         "the managed scripting gap must record that the .NET runtime hosts in the browser while project script compilation does not reach the web target"
     );
     assert_eq!(

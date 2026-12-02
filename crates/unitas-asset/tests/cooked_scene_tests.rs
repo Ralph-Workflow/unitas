@@ -11,8 +11,8 @@ use unitas_asset::cooked_scene::{
     CookedController, CookedEffector2D, CookedEffectorKind2D, CookedLayoutGroup, CookedNavAgent,
     CookedNavLink, CookedNavObstacle, CookedNavSurface, CookedPadding, CookedParticle,
     CookedRectTransform, CookedScene, CookedSceneError, CookedSprite, CookedTerrain,
-    CookedTextureBlob, CookedTileAsset, CookedTileCell, CookedTilemap, CookedTrail, CookedUiElement,
-    COOKED_SCENE_MAGIC, COOKED_SCENE_VERSION,
+    CookedTextureBlob, CookedTileAsset, CookedTileCell, CookedTilemap, CookedTrail,
+    CookedUiElement, COOKED_SCENE_MAGIC, COOKED_SCENE_VERSION,
 };
 use unitas_asset::meta::GuidIndex;
 use unitas_asset::scene::{assemble_scene_file_bundle, AmbientMode, FogKind, SceneLightKind};
@@ -920,7 +920,8 @@ fn ui_image_sprite_and_border_reach_the_cooked_payload_and_the_digest(
 /// The scene a text-only probe cooks from: a GameObject with a legacy UI
 /// `Text` that declares its best-fit range and its rich-text flag.
 fn cook_ui_text_scene(tag: &str) -> Result<CookedScene, Box<dyn std::error::Error>> {
-    let root = std::env::temp_dir().join(format!("unitas_cooked_text_{tag}_{}", std::process::id()));
+    let root =
+        std::env::temp_dir().join(format!("unitas_cooked_text_{tag}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("Assets"))?;
     let scene = root.join("Assets/Score.unity");
@@ -959,13 +960,14 @@ fn old_cooked_text_json_without_the_new_keys_decodes_to_the_defaults(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let cooked = cook_ui_text_scene("defaults")?;
     let encoded = cooked.encode()?;
-    let mut body: serde_json::Value =
-        serde_json::from_slice(&encoded[COOKED_HEADER_BYTES..])?;
+    let mut body: serde_json::Value = serde_json::from_slice(&encoded[COOKED_HEADER_BYTES..])?;
     let elements = body
         .get_mut("ui_elements")
         .and_then(serde_json::Value::as_array_mut)
         .ok_or("the payload carries no ui elements")?;
-    let element = elements.first_mut().ok_or("the payload carries no element")?;
+    let element = elements
+        .first_mut()
+        .ok_or("the payload carries no element")?;
     let variant = element
         .get_mut("Text")
         .and_then(serde_json::Value::as_object_mut)
@@ -984,7 +986,12 @@ fn old_cooked_text_json_without_the_new_keys_decodes_to_the_defaults(
     framed.extend_from_slice(&old);
 
     let decoded = CookedScene::decode(&framed)?;
-    let CookedUiElement::Text { best_fit, rich_text, .. } = &decoded.ui_elements[0] else {
+    let CookedUiElement::Text {
+        best_fit,
+        rich_text,
+        ..
+    } = &decoded.ui_elements[0]
+    else {
         return Err("the element is not a text".into());
     };
     assert!(best_fit.is_none(), "old content names no best fit");

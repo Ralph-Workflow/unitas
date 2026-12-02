@@ -130,15 +130,12 @@ impl Runtime {
         }
         let entity = EntityId::new(object_id);
         let screen_size = self.ui_screen_size();
-        self.scenes
-            .iter()
-            .rev()
-            .find_map(|scene| {
-                scene
-                    .ui
-                    .canvas()
-                    .text_metrics(entity, screen_size, scene.ui.text_overrides())
-            })
+        self.scenes.iter().rev().find_map(|scene| {
+            scene
+                .ui
+                .canvas()
+                .text_metrics(entity, screen_size, scene.ui.text_overrides())
+        })
     }
     /// The diagnostic of the character no font of the text's chain renders.
     pub fn ui_text_missing_glyph(&self, object_id: u64) -> Option<String> {

@@ -1,8 +1,14 @@
+from __future__ import annotations
+
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 CODEGEN_HINT_FEATURES = (b"bulk-memory-opt", b"call-indirect-overlong")
 ARGV_WITH_ARCHIVE = 2
@@ -98,10 +104,14 @@ def strip_object(obj_bytes: bytes) -> tuple[bytes, bool]:
     return bytes(out), changed
 
 
-def strip_archive(archive: Path, llvm_ar: str) -> int:
+def strip_archive(
+    archive: Path,
+    llvm_ar: str,
+    run: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run,
+) -> int:
     archive = archive.resolve()
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run([llvm_ar, "x", str(archive)], cwd=tmp, check=True)
+        run([llvm_ar, "x", str(archive)], cwd=tmp, check=True)
         touched = 0
         for obj in Path(tmp).iterdir():
             new_data, changed = strip_object(obj.read_bytes())
@@ -110,11 +120,14 @@ def strip_archive(archive: Path, llvm_ar: str) -> int:
                 touched += 1
         if touched:
             members = sorted(path.name for path in Path(tmp).iterdir())
-            subprocess.run([llvm_ar, "rcs", str(archive), *members], cwd=tmp, check=True)
+            run([llvm_ar, "rcs", str(archive), *members], cwd=tmp, check=True)
         return touched
 
 
-def main(argv: list[str]) -> int:
+def main(
+    argv: list[str],
+    run: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run,
+) -> int:
     if len(argv) != ARGV_WITH_ARCHIVE:
         sys.stderr.write("usage: strip_wasm_link_features.py <staticlib.a>\n")
         return USAGE_EXIT
@@ -122,7 +135,7 @@ def main(argv: list[str]) -> int:
     if not archive.is_file():
         sys.stderr.write(f"strip_wasm_link_features: no such archive: {archive}\n")
         return 1
-    touched = strip_archive(archive, find_llvm_ar())
+    touched = strip_archive(archive, find_llvm_ar(), run)
     sys.stdout.write(
         f"strip_wasm_link_features: removed codegen-hint features "
         f"from {touched} objects in {archive}\n"

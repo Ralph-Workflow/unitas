@@ -645,7 +645,10 @@ fn text_metrics_follow_the_runtime_override_the_draw_path_applies() {
         },
     ));
     let mut overrides = HashMap::new();
-    overrides.insert(LABEL_ID, best_fit_override("A much longer runtime override text"));
+    overrides.insert(
+        LABEL_ID,
+        best_fit_override("A much longer runtime override text"),
+    );
     assert_eq!(
         canvas
             .text_metrics(LABEL_ID, SCREEN, &overrides)
@@ -667,7 +670,10 @@ fn text_metrics_keep_the_authored_size_without_a_best_fit() {
 #[test]
 fn text_metrics_measure_a_width_that_grows_with_the_content() {
     let short = text_canvas("Hi", [800.0, 40.0]);
-    let long = text_canvas("Hi there, this text is much longer than the short one", [800.0, 40.0]);
+    let long = text_canvas(
+        "Hi there, this text is much longer than the short one",
+        [800.0, 40.0],
+    );
     let short_width = short
         .text_metrics(LABEL_ID, SCREEN, &HashMap::new())
         .map(|metrics| metrics.width);

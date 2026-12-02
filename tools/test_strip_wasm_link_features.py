@@ -21,36 +21,6 @@ MEMBER_NAMES = ("member1.o", "member2.o")
 HINT_FEATURES = (b"bulk-memory-opt", b"call-indirect-overlong")
 TARGET_FEATURES = b"target_features"
 
-STUB_LLVM_AR = """#!/bin/sh
-set -eu
-printf '%s\\n' "$*" >> "$AR_STUB_LOG"
-mode="$1"
-shift
-if [ "$mode" = "x" ]; then
-  archive="$1"
-  if [ ! -f "$archive" ]; then
-    printf "llvm-ar: error: unable to load '%s'\\n" "$archive" >&2
-    exit 1
-  fi
-  for member in $AR_STUB_MEMBERS; do
-    cp "$AR_STUB_MEMBER_SOURCE" "$member"
-  done
-elif [ "$mode" = "rcs" ]; then
-  archive="$1"
-  if [ ! -f "$archive" ]; then
-    printf "llvm-ar: error: unable to load '%s'\\n" "$archive" >&2
-    exit 1
-  fi
-  shift
-  : > "$archive"
-  for member in "$@"; do
-    printf '%s\\n' "$member" >> "$archive"
-  done
-else
-  exit 64
-fi
-"""
-
 
 def _leb(value: int) -> bytes:
     out = bytearray()
@@ -132,11 +102,10 @@ def test_strip_archive_resolves_a_relative_archive_path(tmp_path: Path) -> None:
     archive.write_bytes(b"original archive")
     calls: list[list[str]] = []
 
-    with (
-        contextlib.chdir(project),
-        mock.patch.object(subprocess, "run", _recording_llvm_ar(calls)),
-    ):
-        touched = strip_wasm_link_features.strip_archive(Path(RELATIVE_ARCHIVE), "llvm-ar")
+    with contextlib.chdir(project):
+        touched = strip_wasm_link_features.strip_archive(
+            Path(RELATIVE_ARCHIVE), "llvm-ar", _recording_llvm_ar(calls)
+        )
 
     assert touched == len(MEMBER_NAMES)
     extract_call, rewrite_call = calls
@@ -155,38 +124,34 @@ def test_main_strips_a_relative_archive_and_reports_the_count(tmp_path: Path) ->
     home = tmp_path / "home"
     stub = home / ".dotnet" / "packs" / PACK_NAME / NEW_SDK_VERSION / "tools" / "bin" / "llvm-ar"
     stub.parent.mkdir(parents=True)
-    stub.write_text(STUB_LLVM_AR)
+    stub.write_text("#!/bin/sh\nexit 0\n")
     stub.chmod(0o755)
-    member_source = tmp_path / "member.o"
-    member_source.write_bytes(_wasm_object_with_hints())
-    log = tmp_path / "llvm-ar.log"
     project = tmp_path / "proj"
     (project / "obj").mkdir(parents=True)
     archive = project / "obj" / "unitas_runtime.a"
     archive.write_bytes(b"original archive")
+    calls: list[list[str]] = []
     stdout = io.StringIO()
 
     with (
         mock.patch.object(Path, "home", return_value=home),
-        mock.patch.dict(
-            os.environ,
-            {
-                "AR_STUB_LOG": str(log),
-                "AR_STUB_MEMBER_SOURCE": str(member_source),
-                "AR_STUB_MEMBERS": " ".join(MEMBER_NAMES),
-            },
-        ),
         contextlib.chdir(project),
         contextlib.redirect_stdout(stdout),
     ):
-        exit_code = strip_wasm_link_features.main(["strip_wasm_link_features.py", RELATIVE_ARCHIVE])
+        exit_code = strip_wasm_link_features.main(
+            ["strip_wasm_link_features.py", RELATIVE_ARCHIVE], _recording_llvm_ar(calls)
+        )
 
     assert exit_code == 0
     assert stdout.getvalue() == (
         "strip_wasm_link_features: removed codegen-hint features "
         f"from {len(MEMBER_NAMES)} objects in {RELATIVE_ARCHIVE}\n"
     )
-    extract_call, rewrite_call = log.read_text().splitlines()
-    assert Path(extract_call.split()[1]) == archive.resolve()
-    assert Path(rewrite_call.split()[1]) == archive.resolve()
+    extract_call, rewrite_call = calls
+    assert extract_call[1] == "x"
+    assert rewrite_call[1] == "rcs"
+    assert Path(extract_call[0]) == stub
+    assert Path(rewrite_call[0]) == stub
+    assert Path(extract_call[2]) == archive.resolve()
+    assert Path(rewrite_call[2]) == archive.resolve()
     assert archive.read_text() == "member1.o\nmember2.o\n"

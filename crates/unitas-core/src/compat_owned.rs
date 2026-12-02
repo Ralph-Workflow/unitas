@@ -890,7 +890,7 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 evidence: &[
                     "crates/unitas-render/src/gpu_tests.rs::directional_shadow_darkens_occluded_surface_and_tracks_map_size",
                     "crates/unitas-render/src/shadow.rs::shadow_map_size_matches_unity_multiplier_table",
-                    "crates/unitas-runtime/src/presenter.rs::quality_shadow_settings_mapping_covers_shadows_resolutions_and_distances",
+                    "crates/unitas-runtime/src/presenter_tests.rs::quality_shadow_settings_mapping_covers_shadows_resolutions_and_distances",
                 ],
                 missing: None,
             },
@@ -917,7 +917,7 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                     "crates/unitas-render/src/skybox.rs::disabled_settings_are_inert",
                     "crates/unitas-render/src/skybox.rs::a_zero_sun_direction_falls_back_to_up",
                     "crates/unitas-render/src/gpu_tests.rs::point_spot_and_ambient_lights_accumulate_and_empty_matches_single_directional",
-                    "crates/unitas-runtime/src/runtime_render.rs::point_and_spot_lights_are_collected_without_runtime_unsupported_diagnostics",
+                    "crates/unitas-runtime/src/runtime_render_tests.rs::point_and_spot_lights_are_collected_without_runtime_unsupported_diagnostics",
                     "bridge/Unitas.Bridge.Tests/RenderTests.cs::TestLightTypeRangeAndSpotAngle",
                     "crates/unitas-asset/tests/scene_tests.rs::a_scene_naming_a_skybox_material_carries_its_guid",
                     "crates/unitas-runtime/tests/scene_environment_tests.rs::a_scene_naming_a_skybox_material_reports_the_material_guid",
@@ -2307,7 +2307,7 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 behavior: "windowed wgpu presentation renders scene geometry, directional shadows, and canvas UI overlays to a window surface and reports sustained frame-rate metrics while headless sessions render offscreen",
                 location: "crates/unitas-runtime/src/window.rs",
                 evidence: &[
-                    "crates/unitas-runtime/src/presenter.rs::windowed_present_carries_the_canvas_the_capture_path_composes",
+                    "crates/unitas-runtime/src/presenter_tests.rs::windowed_present_carries_the_canvas_the_capture_path_composes",
                     "crates/unitas-runtime/src/window.rs::bound_scene_renders_non_flat_frame_on_gpu",
                     "crates/unitas-runtime/src/window.rs::sustained_frames_per_second_divides_presented_frames_by_elapsed_time",
                     "crates/unitas-runtime/src/window.rs::sustained_fps_report_line_uses_the_device_lane_greppable_format",
