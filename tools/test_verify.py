@@ -2103,6 +2103,11 @@ def test_lane_coverage_reports_configuration_and_unconfigured_front_ends() -> No
     assert "coverage 2d-platformer packaged_replay: 1 enabled, 0 disabled" in text
     assert "coverage roll-a-ball-urp packaged_replay: not_configured" in text
     assert "coverage marble-rush packaged_replay: 1 enabled" in text
+    platformer_packaged = next(
+        line for line in lines if line.startswith("coverage 2d-platformer packaged_replay:")
+    )
+    assert "not_configured" not in platformer_packaged
+    assert " enabled" in platformer_packaged
     urp_scripted = next(
         line for line in lines if line.startswith("coverage roll-a-ball-urp scripted:")
     )
@@ -2276,12 +2281,20 @@ def test_invalid_manifest_data_fails_before_any_process_runs(tmp_path: Path) -> 
     assert manifests[0].project == "demo"
 
 
-def test_packaged_proof_uses_the_single_declared_contract() -> None:
+def test_packaged_proof_uses_every_declared_contract() -> None:
     manifests = _sample_proof_manifests()
     contracts = verify_samples.packaged_contracts(manifests)
-    by_project = dict(contracts)
-    assert set(by_project) == {"2d-platformer", "marble-rush"}
-    marble = by_project["marble-rush"]
+    selected = {(project, entry.id) for project, entry in contracts}
+    declared = {
+        (manifest.project, entry.id)
+        for manifest in manifests
+        for entry in manifest.entries
+        if entry.enabled and entry.packaged is not None and "packaged_replay" in entry.front_ends
+    }
+    assert selected == declared
+    assert ("marble-rush", "collect_all") in selected
+    assert ("2d-platformer", "packaged_happy_path") in selected
+    marble = next(entry for project, entry in contracts if project == "marble-rush")
     assert marble.id == "collect_all"
     assert marble.packaged is not None
     assert marble.packaged.assertions == (r"Pickup collected score (\d+)",)

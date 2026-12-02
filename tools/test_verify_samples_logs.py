@@ -5,12 +5,21 @@ import queue
 from typing import TYPE_CHECKING
 from unittest import mock
 
-import pytest
-
 from tools import sample_manifest, verify_samples
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
+
+
+def _assert_packaged_proof_error(match: str, call: Callable[[], object]) -> None:
+    raised: verify_samples.PackagedProofError | None = None
+    try:
+        call()
+    except verify_samples.PackagedProofError as error:
+        raised = error
+    assert raised is not None, "PackagedProofError was not raised"
+    assert match in str(raised), f"expected {match!r} in {str(raised)!r}"
 
 
 def _sample_proof_manifests() -> list[sample_manifest.SampleManifest]:
@@ -450,14 +459,12 @@ def _drive_packaged(
 
 def test_a_failed_frame_rate_sweep_fails_the_packaged_run() -> None:
     payload: dict[str, object] = {"report": {"status": "passed"}, "sweep": "fail"}
-    with pytest.raises(verify_samples.PackagedProofError, match="sweep"):
-        _drive_packaged(payload, [30.0, 60.0])
+    _assert_packaged_proof_error("sweep", lambda: _drive_packaged(payload, [30.0, 60.0]))
 
 
 def test_a_missing_sweep_verdict_fails_the_packaged_run() -> None:
     payload: dict[str, object] = {"report": {"status": "passed"}}
-    with pytest.raises(verify_samples.PackagedProofError, match="sweep"):
-        _drive_packaged(payload, [30.0, 60.0])
+    _assert_packaged_proof_error("sweep", lambda: _drive_packaged(payload, [30.0, 60.0]))
 
 
 def test_a_passed_frame_rate_sweep_is_accepted() -> None:
