@@ -323,7 +323,7 @@ The comment audit enforces this deterministically: it fails on every comment
 token and every docstring in a tracked Python source file, and on every `#`
 comment in the root `Makefile`. Its file rule covers the `.py`, `.cfg`, `.ini`,
 `.j2`, `.jinja`, `.sh`, `.toml`, `.yaml`, and `.yml` suffixes: a comment
-outside a string is a finding in each of those formats, and a line-1 shebang
+outside a string is a finding in each of those formats it reads, and a line-1 shebang
 is the only exception. It reads Python comments with the `tokenize` module and
 docstrings through the `ast` module, and it reads the other formats with quote
 awareness, so a `#` inside a string is never misread. A finding carries

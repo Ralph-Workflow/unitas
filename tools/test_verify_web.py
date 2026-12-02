@@ -163,6 +163,18 @@ def test_the_mime_map_falls_back_to_octet_stream_for_unknown_suffixes() -> None:
     )
 
 
+def test_repeated_header_values_combine_the_way_a_browser_reads_them() -> None:
+    combined = verify_web.combine_header_values(
+        [
+            ("Content-Type", "application/wasm"),
+            ("content-type", "application/wasm"),
+            ("Cache-Control", "no-store"),
+        ]
+    )
+    assert combined["content-type"] == "application/wasm, application/wasm"
+    assert combined["cache-control"] == "no-store"
+
+
 def test_the_driver_command_names_the_url_screenshot_console_log_and_thresholds() -> None:
     command = verify_web.driver_command(
         "http://127.0.0.1:9/index.html",
