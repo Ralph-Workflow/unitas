@@ -126,9 +126,11 @@ impl Capture {
         let start = Instant::now();
         let generation = self.generation;
         STACK.with(|stack| {
-            stack
-                .borrow_mut()
-                .push(OpenMarker { index, generation, start })
+            stack.borrow_mut().push(OpenMarker {
+                index,
+                generation,
+                start,
+            });
         });
         Some(index)
     }
@@ -154,9 +156,11 @@ impl Capture {
         let start = Instant::now();
         let generation = self.generation;
         STACK.with(|stack| {
-            stack
-                .borrow_mut()
-                .push(OpenMarker { index, generation, start })
+            stack.borrow_mut().push(OpenMarker {
+                index,
+                generation,
+                start,
+            });
         });
         Some(index)
     }
