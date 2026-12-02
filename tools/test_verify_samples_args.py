@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import contextlib
 import io
+from pathlib import Path
+from unittest import mock
 
 from tools import sample_manifest, verify_samples
 
 SELECTION_REFUSED = 2
+FAKE_PACKAGE = (Path("player"), Path("bundle"))
 
 
 def _entry(
@@ -49,9 +52,18 @@ def _corpus() -> list[sample_manifest.SampleManifest]:
 
 
 def _packaged_manifest(project: str) -> sample_manifest.SampleManifest:
+    return _packaged_manifest_with(project, ("replay",))
+
+
+def _packaged_manifest_with(
+    project: str, entry_ids: tuple[str, ...]
+) -> sample_manifest.SampleManifest:
     return _manifest(
         project,
-        (_entry("replay", front_ends=("scripted", "packaged_replay"), packaged=True),),
+        tuple(
+            _entry(entry_id, front_ends=("scripted", "packaged_replay"), packaged=True)
+            for entry_id in entry_ids
+        ),
         front_ends=("scripted", "packaged_replay"),
     )
 
@@ -117,19 +129,45 @@ def test_selection_without_a_packaged_contract_is_skipped() -> None:
     selection = verify_samples.LaneSelection(projects=("demo",))
     stdout = io.StringIO()
     with contextlib.redirect_stdout(stdout):
-        rc = verify_samples.packaged_player_proof({}, manifests, selection)
-    assert rc == 0
+        results = verify_samples.packaged_player_proof({}, manifests, selection)
+    assert results == []
     assert "packaged-player-proof: not in selection" in stdout.getvalue()
 
 
-def test_two_packaged_contracts_still_fail() -> None:
+def test_every_selected_packaged_contract_runs() -> None:
     manifests = [_packaged_manifest("demo"), _packaged_manifest("other")]
     selection = verify_samples.LaneSelection(projects=("demo", "other"))
-    stdout = io.StringIO()
-    with contextlib.redirect_stdout(stdout):
-        rc = verify_samples.packaged_player_proof({}, manifests, selection)
-    assert rc == 1
-    assert "declare 2 packaged replay contracts" in stdout.getvalue()
+    with (
+        mock.patch.object(verify_samples, "package_project", return_value=FAKE_PACKAGE),
+        mock.patch.object(verify_samples, "run_packaged_contract", return_value=0) as run,
+    ):
+        results = verify_samples.packaged_player_proof({}, manifests, selection)
+    assert results == [("packaged-demo:replay", 0), ("packaged-other:replay", 0)]
+    assert [call.args[0] for call in run.call_args_list] == ["demo", "other"]
+    assert [call.args[1].id for call in run.call_args_list] == ["replay", "replay"]
+
+
+def test_a_project_is_packaged_once_for_its_contracts() -> None:
+    manifests = [_packaged_manifest_with("demo", ("one", "two"))]
+    selection = verify_samples.LaneSelection(projects=("demo",))
+    with (
+        mock.patch.object(verify_samples, "package_project", return_value=FAKE_PACKAGE) as package,
+        mock.patch.object(verify_samples, "run_packaged_contract", return_value=0),
+    ):
+        results = verify_samples.packaged_player_proof({}, manifests, selection)
+    assert results == [("packaged-demo:one", 0), ("packaged-demo:two", 0)]
+    assert package.call_count == 1
+
+
+def test_a_failing_packaged_contract_fails_the_step() -> None:
+    manifests = [_packaged_manifest("demo")]
+    selection = verify_samples.LaneSelection(projects=("demo",))
+    with (
+        mock.patch.object(verify_samples, "package_project", return_value=FAKE_PACKAGE),
+        mock.patch.object(verify_samples, "run_packaged_contract", return_value=1),
+    ):
+        results = verify_samples.packaged_player_proof({}, manifests, selection)
+    assert results == [("packaged-demo:replay", 1)]
 
 
 def test_the_full_lane_still_requires_a_packaged_contract() -> None:
@@ -137,6 +175,16 @@ def test_the_full_lane_still_requires_a_packaged_contract() -> None:
     contracts = verify_samples.packaged_contracts(manifests)
     outcome = verify_samples.packaged_step_outcome(contracts, verify_samples.LaneSelection())
     assert outcome == verify_samples.PACKAGED_FAIL
+
+
+def test_the_full_lane_without_a_packaged_contract_fails() -> None:
+    manifests = [_manifest("demo", (_entry("one"),))]
+    stdout = io.StringIO()
+    with contextlib.redirect_stdout(stdout):
+        selection = verify_samples.LaneSelection()
+        results = verify_samples.packaged_player_proof({}, manifests, selection)
+    assert results == [("packaged-player-proof", 1)]
+    assert "no packaged replay contract" in stdout.getvalue()
 
 
 def test_help_documents_the_selection_flags() -> None:

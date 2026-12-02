@@ -25,6 +25,7 @@ namespace Unitas.Bridge.Playtest
             "inject_pointer",
             "inject_scroll",
             "set_time_scale",
+            "set_fixed_timestep",
             "set_quality",
             "inject_gamepad_axis",
         };
@@ -174,6 +175,8 @@ namespace Unitas.Bridge.Playtest
                     return ParseInjectScrollStep(body, kindPath);
                 case "set_time_scale":
                     return ParseSetTimeScaleStep(body, kindPath);
+                case "set_fixed_timestep":
+                    return ParseSetFixedTimestepStep(body, kindPath);
                 case "set_quality":
                     return ParseSetQualityStep(body, kindPath);
                 case "inject_gamepad_axis":
@@ -283,6 +286,16 @@ namespace Unitas.Bridge.Playtest
             }
 
             return new SetTimeScaleStep(value);
+        }
+        private static SetFixedTimestepStep ParseSetFixedTimestepStep(JsonElement body, string path)
+        {
+            RejectUnknownProperties(body, path, "value");
+            double value = ReadRequiredNumber(body, "value", path + ".value");
+            if (value <= 0)
+            {
+                throw Fail(path + ".value", "'value' must be > 0");
+            }
+            return new SetFixedTimestepStep(value);
         }
 
         private static SetQualityStep ParseSetQualityStep(JsonElement body, string path)

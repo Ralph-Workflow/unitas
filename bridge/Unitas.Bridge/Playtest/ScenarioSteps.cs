@@ -12,6 +12,7 @@ namespace Unitas.Bridge.Playtest
         InjectPointer,
         InjectScroll,
         SetTimeScale,
+        SetFixedTimestep,
         SetQuality,
         InjectGamepadAxis,
     }
@@ -123,6 +124,15 @@ namespace Unitas.Bridge.Playtest
         public override ScenarioStepKind Kind => ScenarioStepKind.SetTimeScale;
     }
 
+    public sealed class SetFixedTimestepStep : ScenarioStep
+    {
+        public SetFixedTimestepStep(double value)
+        {
+            Value = value;
+        }
+        public double Value { get; }
+        public override ScenarioStepKind Kind => ScenarioStepKind.SetFixedTimestep;
+    }
     public sealed class SetQualityStep : ScenarioStep
     {
         public SetQualityStep(int level)

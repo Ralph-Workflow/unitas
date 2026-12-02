@@ -169,6 +169,7 @@ namespace Unitas.Bridge.Tests
                 RepeatabilityComparesOpTimeCheckpointsByStatusOnly();
                 ReloadedSceneKeepsCameraRenderable();
                 SetQualityStepParsesRequestedLevel();
+                SetFixedTimestepStepSetsTheRuntimeFixedStep();
                 VisualReferenceTests.Run();
             }
             finally
@@ -279,6 +280,41 @@ namespace Unitas.Bridge.Tests
             Check.That("Set quality step parses as a SetQualityStep", step != null);
             Check.Equal("Set quality step carries the requested level", 2, step?.Level ?? -1);
             Check.That("Set quality step kind is set_quality", document.Steps[0].Kind == ScenarioStepKind.SetQuality);
+        }
+
+        private static void SetFixedTimestepStepSetsTheRuntimeFixedStep()
+        {
+            ScenarioDocument document = ScenarioDocument.Parse(
+                "{"
+                + "\"name\": \"fixed-timestep-step\","
+                + "\"scene\": \"bridge/Unitas.Bridge.Tests/Fixtures/playtest/Assets/Scenes/playtest_scene.unity\","
+                + "\"steps\": [ { \"set_fixed_timestep\": { \"value\": 0.01 } } ]"
+                + "}");
+            Check.Equal("Set fixed timestep scenario parses one step", 1, document.Steps.Count);
+
+            SetFixedTimestepStep? step = document.Steps[0] as SetFixedTimestepStep;
+            Check.That("Set fixed timestep step parses as a SetFixedTimestepStep", step != null);
+            Check.Equal("Set fixed timestep step carries the requested value", 0.01, step?.Value ?? -1.0);
+            Check.That("Set fixed timestep step kind is set_fixed_timestep", document.Steps[0].Kind == ScenarioStepKind.SetFixedTimestep);
+
+            BridgeHost? host = null;
+            ScenarioResult result = new ScenarioRunner().Run(document, () => host = new BridgeHost(), false);
+            JsonNode report = ParseReport(result);
+            Check.Equal("Set fixed timestep scenario status is passed", "passed", GetString(report, "status"));
+            Check.Equal(
+                "Set fixed timestep scenario reports the step kind",
+                "set_fixed_timestep",
+                GetString(GetArray(report, "steps")[0]!, "kind"));
+            Check.Equal(
+                "Set fixed timestep scenario set the runtime fixed step",
+                0.01,
+                RuntimeInterop.unitas_runtime_fixed_timestep(host!.Handle));
+            Check.Equal(
+                "Set fixed timestep scenario synced the managed fixed step",
+                0.01f,
+                Time.fixedDeltaTime);
+            host!.Dispose();
+            Time.Reset();
         }
 
         private static void FailingCheckpointScenario()

@@ -186,6 +186,11 @@ namespace Unitas.Bridge.Playtest
                 UnityEngine.Time.timeScale = (float)timeScaleStep.Value;
                 return null;
             }
+            if (step is SetFixedTimestepStep fixedTimestepStep)
+            {
+                host.SetFixedTimestep(fixedTimestepStep.Value);
+                return null;
+            }
 
             if (step is SetQualityStep qualityStep)
             {
@@ -408,6 +413,8 @@ namespace Unitas.Bridge.Playtest
                     return "inject_scroll";
                 case ScenarioStepKind.SetTimeScale:
                     return "set_time_scale";
+                case ScenarioStepKind.SetFixedTimestep:
+                    return "set_fixed_timestep";
                 case ScenarioStepKind.SetQuality:
                     return "set_quality";
                 case ScenarioStepKind.InjectGamepadAxis:

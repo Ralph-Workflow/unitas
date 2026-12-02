@@ -373,6 +373,21 @@ namespace Unitas.Bridge
             return null;
         }
 
+        public void SetFixedTimestep(double seconds)
+        {
+            ThrowIfDisposed();
+            if (!double.IsFinite(seconds) || seconds <= 0.0)
+            {
+                throw new InvalidOperationException("Fixed timestep must be a positive finite number of seconds.");
+            }
+            int result = RuntimeInterop.unitas_runtime_set_fixed_timestep(_runtimeHandle, seconds);
+            if (result != 0)
+            {
+                throw new InvalidOperationException("Failed to set the runtime fixed timestep (error code " + result.ToString(CultureInfo.InvariantCulture) + ").");
+            }
+            Time.SetFixedDeltaTime((float)seconds);
+        }
+
         public void Tick(double deltaSeconds)
         {
             ThrowIfDisposed();

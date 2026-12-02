@@ -205,3 +205,176 @@ def test_a_non_perf_failure_is_not_contention_adjusted() -> None:
         ],
     }
     assert verify_samples.failed_checkpoints_are_perf_only(report) is False
+
+
+PACKAGED_SOURCE_SCENE = "Assets/Scenes/Rootway.unity"
+PACKAGED_PAYLOAD = "Cooked/scene-0123456789abcdef.ucsn"
+
+
+def _packaged_project(root: Path, scene_reference: str) -> tuple[Path, Path]:
+    project_dir = root / "demo"
+    scene = project_dir / PACKAGED_SOURCE_SCENE
+    scene.parent.mkdir(parents=True)
+    scene.write_text("", encoding="utf-8")
+    scenario = project_dir / "Scenarios" / "movement.json"
+    scenario.parent.mkdir(parents=True)
+    scenario.write_text(
+        json.dumps(
+            {
+                "name": "movement",
+                "steps": [{"load_scene": {"path": scene_reference}}],
+                "checkpoints": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return project_dir, scenario
+
+
+def _packaged_bundle(root: Path) -> Path:
+    bundle_dir = root / "bundle"
+    bundle_dir.mkdir(parents=True)
+    (bundle_dir / "bundle.manifest").write_text(
+        "format_version=2\n"
+        "entry.0.index=0\n"
+        f"entry.0.source_path={PACKAGED_SOURCE_SCENE}\n"
+        f"entry.0.staged_path={PACKAGED_PAYLOAD}\n",
+        encoding="utf-8",
+    )
+    return bundle_dir
+
+
+def _loaded_scene_path(document: dict[str, object]) -> str:
+    steps = document["steps"]
+    assert isinstance(steps, list)
+    step = steps[0]
+    assert isinstance(step, dict)
+    load_scene = step["load_scene"]
+    assert isinstance(load_scene, dict)
+    path = load_scene["path"]
+    assert isinstance(path, str)
+    return path
+
+
+def _document_error(scenario: Path, project_dir: Path, bundle_dir: Path) -> str:
+    try:
+        verify_samples.packaged_scenario_document(scenario, project_dir, bundle_dir)
+    except verify_samples.PackagedProofError as error:
+        return str(error)
+    return ""
+
+
+def test_the_scenario_request_carries_the_document_the_project_and_the_repeat(
+    tmp_path: Path,
+) -> None:
+    document: dict[str, object] = {"name": "movement", "steps": []}
+    project_dir = tmp_path / "demo"
+    request = verify_samples.packaged_scenario_request(document, project_dir)
+    assert request == {
+        "cmd": "scenario",
+        "document": document,
+        "base_directory": str(project_dir),
+        "repeat": verify_samples.PACKAGED_SCENARIO_REPEAT,
+    }
+
+
+def test_the_packaged_document_points_the_scene_at_the_cooked_payload(tmp_path: Path) -> None:
+    project_dir, scenario = _packaged_project(tmp_path, PACKAGED_SOURCE_SCENE)
+    bundle_dir = _packaged_bundle(tmp_path)
+    document = verify_samples.packaged_scenario_document(scenario, project_dir, bundle_dir)
+    assert _loaded_scene_path(document) == str(bundle_dir / PACKAGED_PAYLOAD)
+
+
+def test_a_repository_relative_scene_resolves_to_the_cooked_payload(tmp_path: Path) -> None:
+    project_dir, scenario = _packaged_project(tmp_path, "demo/Assets/Scenes/Rootway.unity")
+    bundle_dir = _packaged_bundle(tmp_path)
+    with mock.patch.object(verify_samples, "REPO_ROOT", tmp_path):
+        document = verify_samples.packaged_scenario_document(scenario, project_dir, bundle_dir)
+    assert _loaded_scene_path(document) == str(bundle_dir / PACKAGED_PAYLOAD)
+
+
+def test_a_scene_the_bundle_does_not_carry_is_refused(tmp_path: Path) -> None:
+    project_dir, scenario = _packaged_project(tmp_path, PACKAGED_SOURCE_SCENE)
+    bundle_dir = _packaged_bundle(tmp_path)
+    (bundle_dir / "bundle.manifest").write_text("format_version=2\n", encoding="utf-8")
+    message = _document_error(scenario, project_dir, bundle_dir)
+    assert PACKAGED_SOURCE_SCENE in message
+
+
+def test_every_packaged_assertion_must_match_the_captured_log() -> None:
+    errors = ["Ember collected: 1 glow 100 chain x1", "Checkpoint lit: Checkpoint_2"]
+    assertions = (r"Ember collected: \d+ glow \d+ chain x\d+", r"Checkpoint lit: Checkpoint_2")
+    assert verify_samples.missing_packaged_assertions(errors, assertions) == ()
+    unmatched = verify_samples.missing_packaged_assertions(
+        errors, (r"Checkpoint lit: Checkpoint_9",)
+    )
+    assert unmatched == (r"Checkpoint lit: Checkpoint_9",)
+
+
+def test_a_failed_scenario_report_fails_the_packaged_run() -> None:
+    report: dict[str, object] = {"status": "failed", "checkpoints": []}
+    failures = verify_samples.packaged_run_failures(
+        report,
+        ["Ember collected"],
+        (r"Ember collected",),
+    )
+    assert failures == ("the scenario report status is 'failed'",)
+
+
+def test_a_passed_scenario_report_still_needs_every_assertion() -> None:
+    report: dict[str, object] = {"status": "passed", "checkpoints": []}
+    failures = verify_samples.packaged_run_failures(
+        report, ["Ember collected"], (r"Checkpoint lit",)
+    )
+    assert failures == (r"Checkpoint lit",)
+
+
+def test_the_packaged_run_packages_the_project_and_sends_the_scenario(tmp_path: Path) -> None:
+    project_dir, _ = _packaged_project(tmp_path, PACKAGED_SOURCE_SCENE)
+    bundle_dir = _packaged_bundle(tmp_path)
+    entry = sample_manifest.ScenarioEntry(
+        id="packaged_happy_path",
+        scenario="Scenarios/movement.json",
+        arguments=(),
+        persistence=None,
+        references=(),
+        enabled=True,
+        reason=None,
+        packaged=sample_manifest.PackagedProofContract(("Ember collected",)),
+        front_ends=("scripted", "packaged_replay"),
+    )
+    with (
+        mock.patch.object(verify_samples, "run_step", return_value=0),
+        mock.patch.object(
+            verify_samples,
+            "check_packaged_report",
+            return_value=(tmp_path / "player", bundle_dir),
+        ),
+        mock.patch.object(verify_samples, "packaged_player_scenario", return_value=0) as player,
+    ):
+        rc = verify_samples.run_packaged_contract("demo", entry, {"BASE": "1"}, project_dir)
+    assert rc == 0
+    request = player.call_args.args[3]
+    assert request["cmd"] == "scenario"
+    assert request["repeat"] == verify_samples.PACKAGED_SCENARIO_REPEAT
+    assert request["base_directory"] == str(project_dir)
+    assert _loaded_scene_path(request["document"]) == str(bundle_dir / PACKAGED_PAYLOAD)
+    assert player.call_args.args[4] == ("Ember collected",)
+
+
+def test_a_contract_without_an_assertion_never_packages(tmp_path: Path) -> None:
+    entry = sample_manifest.ScenarioEntry(
+        id="packaged_happy_path",
+        scenario="Scenarios/movement.json",
+        arguments=(),
+        persistence=None,
+        references=(),
+        enabled=True,
+        reason=None,
+        packaged=None,
+        front_ends=("scripted", "packaged_replay"),
+    )
+    with mock.patch.object(verify_samples, "run_step") as run:
+        rc = verify_samples.run_packaged_contract("demo", entry, {"BASE": "1"}, tmp_path)
+    assert rc == 1
+    run.assert_not_called()

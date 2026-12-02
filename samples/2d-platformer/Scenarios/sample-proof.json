@@ -2,7 +2,8 @@
   "project": "2d-platformer",
   "front_ends": [
     "scripted",
-    "headless_editor"
+    "headless_editor",
+    "packaged_replay"
   ],
   "entries": [
     {
@@ -196,6 +197,29 @@
       "enabled": true,
       "front_ends": [
         "headless_editor"
+      ]
+    },
+    {
+      "id": "packaged_happy_path",
+      "scenario": "Scenarios/movement_smoke.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "packaged": {
+        "assertions": [
+          "Wick lantern ready",
+          "Ember collected: 1 glow 100 chain x1",
+          "Ember collected: 2 glow 300 chain x2",
+          "Checkpoint lit: Checkpoint_2"
+        ]
+      },
+      "front_ends": [
+        "scripted",
+        "packaged_replay"
       ]
     }
   ]

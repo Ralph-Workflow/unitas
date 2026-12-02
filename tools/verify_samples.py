@@ -32,19 +32,18 @@ REPORT_DIR = REPO_ROOT / "target" / "samples-lane"
 PACKAGED_DIR = REPORT_DIR / "packaged"
 BUILD_BUDGET_SECONDS = 600.0
 RUN_BUDGET_SECONDS = 300.0
-CONTROL_STDIO_CHUNK_FRAMES = 30
-CONTROL_STDIO_MAX_FRAMES = 300
 CONTROL_STDIO_STOP_TIMEOUT_SECONDS = 5.0
 SCENARIO_CONTROL_STOP_TIMEOUT_SECONDS = 20.0
-CONTROL_STATE_FIELDS = ("frames", "script_host")
 NATIVE_LAUNCH_FRAMES = 120
 BUNDLE_MANIFEST_NAME = "bundle.manifest"
+BUNDLE_ENTRY_FIELD_RE = re.compile(r"^entry\.(\d+)\.(\w+)=(.*)$")
 RUNTIME_LIBRARY_FILENAME = RUNTIME_LIBRARY.name
 MAX_CONTENTION_DISCOUNT = 0.75
 CONTENTION_SAMPLE_INTERVAL_SECONDS = 0.25
 PACKAGED_RUN = "run"
 PACKAGED_SKIP = "skip"
 PACKAGED_FAIL = "fail"
+PACKAGED_SCENARIO_REPEAT = 2
 PERF_ASSERT_MAX_RE = re.compile(r"max_frame_ms <= ([0-9.]+)")
 PERF_ASSERT_AVG_RE = re.compile(r"avg_frame_ms <= ([0-9.]+)")
 PERF_OBSERVED_MAX_RE = re.compile(r"max ([0-9.]+) ms")
@@ -1008,26 +1007,6 @@ def control_request(
     return payload
 
 
-def control_state(payload: dict[str, object]) -> int:
-    missing = [field for field in CONTROL_STATE_FIELDS if field not in payload]
-    if missing:
-        names = ", ".join(missing)
-        message = f"control-stdio state response lacks fields: {names}"
-        raise PackagedProofError(message)
-    script_host = payload["script_host"]
-    if script_host != "coreclr":
-        message = (
-            f"control-stdio state response reports script_host={script_host!r}; "
-            "the packaged player did not host the game's scripts on CoreCLR"
-        )
-        raise PackagedProofError(message)
-    frames = payload["frames"]
-    if not isinstance(frames, int) or isinstance(frames, bool):
-        message = "control-stdio state response frames is not an integer"
-        raise PackagedProofError(message)
-    return frames
-
-
 def game_score(lines: Sequence[str], patterns: Sequence[re.Pattern[str]]) -> int | None:
     score: int | None = None
     for line in lines:
@@ -1044,60 +1023,139 @@ def game_score(lines: Sequence[str], patterns: Sequence[re.Pattern[str]]) -> int
     return score
 
 
-def drive_packaged_replay(
-    process: subprocess.Popen[str],
-    responses: queue.Queue[str | None],
-    deadline: float,
-    errors: list[str],
-    patterns: Sequence[re.Pattern[str]],
-) -> int:
-    control_request(process, responses, deadline, {"cmd": "play"})
-    control_state(control_request(process, responses, deadline, {"cmd": "state"}))
-    control_request(
-        process,
-        responses,
-        deadline,
-        {
-            "cmd": "inject_input",
-            "events": [
-                {"kind": "key", "key": ord("w"), "pressed": True},
-                {"kind": "key", "key": ord("d"), "pressed": True},
-            ],
-        },
+def missing_packaged_assertions(
+    errors: Sequence[str],
+    assertions: Sequence[str],
+) -> tuple[str, ...]:
+    patterns = compile_assertions(assertions)
+    return tuple(
+        pattern.pattern for pattern in patterns if not any(pattern.search(line) for line in errors)
     )
-    frames = 0
-    while frames < CONTROL_STDIO_MAX_FRAMES:
-        control_request(
-            process,
-            responses,
-            deadline,
-            {"cmd": "step", "frames": CONTROL_STDIO_CHUNK_FRAMES},
+
+
+def packaged_run_failures(
+    report: dict[str, object],
+    errors: Sequence[str],
+    assertions: Sequence[str],
+) -> tuple[str, ...]:
+    status = report.get("status")
+    failures: list[str] = []
+    if status != "passed":
+        failures.append(f"the scenario report status is {status!r}")
+    failures.extend(missing_packaged_assertions(errors, assertions))
+    return tuple(failures)
+
+
+def bundle_manifest_scene_paths(bundle_dir: Path) -> dict[str, str]:
+    manifest = (bundle_dir / BUNDLE_MANIFEST_NAME).read_text(encoding="utf-8")
+    entries: dict[str, dict[str, str]] = {}
+    for line in manifest.splitlines():
+        match = BUNDLE_ENTRY_FIELD_RE.match(line)
+        if match is None:
+            continue
+        entries.setdefault(match.group(1), {})[match.group(2)] = match.group(3)
+    return {
+        fields["source_path"]: fields["staged_path"]
+        for fields in entries.values()
+        if "source_path" in fields and "staged_path" in fields
+    }
+
+
+def packaged_source_scene_path(scene_path: str, base_dir: Path, project_dir: Path) -> str:
+    resolved = (base_dir / scene_path).resolve()
+    try:
+        relative = resolved.relative_to(project_dir.resolve())
+    except ValueError as error:
+        message = f"the scene {scene_path!r} resolves outside the project {project_dir}"
+        raise PackagedProofError(message) from error
+    return relative.as_posix()
+
+
+def packaged_cooked_scene_path(
+    scene_path: str,
+    base_dir: Path,
+    project_dir: Path,
+    bundle_dir: Path,
+    scenes: dict[str, str],
+) -> str:
+    source_path = packaged_source_scene_path(scene_path, base_dir, project_dir)
+    staged_path = scenes.get(source_path)
+    if staged_path is None:
+        message = f"the packaged bundle carries no cooked scene for {source_path!r}"
+        raise PackagedProofError(message)
+    return str(bundle_dir.resolve() / staged_path)
+
+
+def packaged_scenario_document(
+    scenario_path: Path,
+    project_dir: Path,
+    bundle_dir: Path,
+) -> dict[str, object]:
+    document = json.loads(scenario_path.read_text(encoding="utf-8"))
+    if not isinstance(document, dict):
+        message = f"the scenario document at {scenario_path} is not a JSON object"
+        raise PackagedProofError(message)
+    base_dir = scenario_working_directory(scenario_path, project_dir)
+    scenes = bundle_manifest_scene_paths(bundle_dir)
+    scene = document.get("scene")
+    if isinstance(scene, str):
+        document["scene"] = packaged_cooked_scene_path(
+            scene, base_dir, project_dir, bundle_dir, scenes
         )
-        frames += CONTROL_STDIO_CHUNK_FRAMES
-        score = game_score(errors, patterns)
-        if score is not None:
-            return score
-    message = (
-        f"replayed input for {frames} frames but the packaged player logged no "
-        "contract assertion match"
-    )
-    raise PackagedProofError(message)
+    steps = document.get("steps")
+    if isinstance(steps, list):
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
+            load_scene = step.get("load_scene")
+            if not isinstance(load_scene, dict):
+                continue
+            path = load_scene.get("path")
+            if not isinstance(path, str):
+                continue
+            load_scene["path"] = packaged_cooked_scene_path(
+                path, base_dir, project_dir, bundle_dir, scenes
+            )
+    return document
+
+
+def packaged_scenario_request(
+    document: dict[str, object],
+    project_dir: Path,
+) -> dict[str, object]:
+    return {
+        "cmd": "scenario",
+        "document": document,
+        "base_directory": str(project_dir),
+        "repeat": PACKAGED_SCENARIO_REPEAT,
+    }
 
 
 def packaged_replay_command(executable: Path) -> list[str]:
     return [str(executable), "--control-stdio"]
 
 
-def packaged_player_replay(
+def drive_packaged_scenario(
+    process: subprocess.Popen[str],
+    responses: queue.Queue[str | None],
+    deadline: float,
+    request: dict[str, object],
+) -> dict[str, object]:
+    payload = control_request(process, responses, deadline, request)
+    report = payload.get("report")
+    if not isinstance(report, dict):
+        message = "the packaged player's scenario response carries no report"
+        raise PackagedProofError(message)
+    return report
+
+
+def packaged_player_scenario(
     executable: Path,
     env: dict[str, str],
-    contract: sample_manifest.PackagedProofContract | None,
+    name: str,
+    request: dict[str, object],
+    assertions: Sequence[str],
 ) -> int:
-    name = "packaged-player-replay"
-    if contract is None or not contract.assertions:
-        emit(f"step {name}: the manifest declares no packaged assertion for this contract")
-        return 1
-    patterns = compile_assertions(contract.assertions)
     command = packaged_replay_command(executable)
     emit(f"step {name}: {' '.join(command)}")
     started = time.monotonic()
@@ -1118,20 +1176,27 @@ def packaged_player_replay(
         daemon=True,
     ).start()
     errors: list[str] = []
-    threading.Thread(
+    error_pump = threading.Thread(
         target=pump_control_errors,
         args=(process, errors),
         daemon=True,
-    ).start()
+    )
+    error_pump.start()
     try:
-        score = drive_packaged_replay(process, responses, deadline, errors, patterns)
+        report = drive_packaged_scenario(process, responses, deadline, request)
     except PackagedProofError as error:
         emit(f"step {name}: {error}")
         stop_control_process(process)
+        error_pump.join(CONTROL_STDIO_STOP_TIMEOUT_SECONDS)
         return 1
     stop_control_process(process)
+    error_pump.join(CONTROL_STDIO_STOP_TIMEOUT_SECONDS)
     elapsed = time.monotonic() - started
-    emit(f"step {name}: contract assertion matched (score={score}) in {elapsed:.1f}s")
+    failures = packaged_run_failures(report, errors, assertions)
+    if failures:
+        emit(f"step {name}: {'; '.join(failures)}")
+        return 1
+    emit(f"step {name}: the scenario passed and every assertion matched in {elapsed:.1f}s")
     return 0
 
 
@@ -1332,67 +1397,114 @@ def packaged_step_outcome(
     contracts: Sequence[tuple[str, sample_manifest.ScenarioEntry]],
     selection: LaneSelection,
 ) -> str:
-    if len(contracts) == 1:
+    if contracts:
         return PACKAGED_RUN
-    if not contracts and selection.requested:
+    if selection.requested:
         return PACKAGED_SKIP
     return PACKAGED_FAIL
 
 
-def report_packaged_outcome(
-    name: str,
-    outcome: str,
-    contracts: Sequence[tuple[str, sample_manifest.ScenarioEntry]],
-) -> int:
+def report_packaged_outcome(name: str, outcome: str) -> int:
     if outcome == PACKAGED_SKIP:
         emit(f"{name}: not in selection")
         return 0
     emit(
-        f"step {name}: the manifests declare {len(contracts)} packaged replay contracts; "
-        "the packaged player seam packages one sample, so exactly one is required"
+        f"step {name}: the manifests declare no packaged replay contract; "
+        "the full lane requires one"
     )
     return 1
+
+
+def package_project(
+    project: str,
+    project_dir: Path,
+    env: dict[str, str],
+) -> tuple[Path, Path] | None:
+    log_path = REPORT_DIR / f"package-{project}.log"
+    rc = run_step(
+        (
+            f"package-{project}",
+            package_command(project_dir, PACKAGED_DIR / project),
+            BUILD_BUDGET_SECONDS,
+            log_path,
+            REPO_ROOT,
+        ),
+        env,
+    )
+    if rc != 0:
+        emit(f"step package-{project}: packaging failed (exit {rc})")
+        return None
+    try:
+        return check_packaged_report(log_path)
+    except PackagedProofError:
+        return None
+
+
+def run_packaged_contract(
+    project: str,
+    contract: sample_manifest.ScenarioEntry,
+    env: dict[str, str],
+    project_dir: Path,
+    packaged: tuple[Path, Path] | None = None,
+) -> int:
+    name = f"packaged-{project}:{contract.id}"
+    if contract.packaged is None or not contract.packaged.assertions:
+        emit(f"step {name}: the manifest declares no packaged assertion for this contract")
+        return 1
+    if packaged is None:
+        packaged = package_project(project, project_dir, env)
+    if packaged is None:
+        emit(f"step {name}: the project carries no packaged build")
+        return 1
+    executable, bundle_dir = packaged
+    try:
+        document = packaged_scenario_document(
+            project_dir / contract.scenario,
+            project_dir,
+            bundle_dir,
+        )
+    except (PackagedProofError, OSError, ValueError) as error:
+        emit(f"step {name}: {error}")
+        return 1
+    emit(f"step {name}: the packaged player launches the bundle at {bundle_dir}")
+    request = packaged_scenario_request(document, project_dir)
+    return packaged_player_scenario(
+        executable,
+        env,
+        name,
+        request,
+        contract.packaged.assertions,
+    )
 
 
 def packaged_player_proof(
     env: dict[str, str],
     manifests: list[sample_manifest.SampleManifest],
     selection: LaneSelection,
-) -> int:
+) -> list[tuple[str, int]]:
     name = "packaged-player-proof"
     contracts = packaged_contracts(manifests)
     outcome = packaged_step_outcome(contracts, selection)
     if outcome != PACKAGED_RUN:
-        return report_packaged_outcome(name, outcome, contracts)
-    project, entry = contracts[0]
-    entry_contract = entry.packaged
-    if entry_contract is None:
-        emit(f"step {name}: the packaged contract entry carries no assertion")
-        return 1
-    manifest = next(item for item in manifests if item.project == project)
-    project_dir = project_dir_of(manifest, REPO_ROOT)
-    rc = run_step(
-        (
-            f"package-{project}",
-            package_command(project_dir, PACKAGED_DIR),
-            BUILD_BUDGET_SECONDS,
-            REPORT_DIR / "package-sample.log",
-            REPO_ROOT,
-        ),
-        env,
-    )
-    if rc != 0:
-        emit(f"step {name}: packaging failed (exit {rc})")
-        return rc
-    try:
-        executable, bundle_dir = check_packaged_report(REPORT_DIR / "package-sample.log")
-    except PackagedProofError:
-        return 1
-    emit(f"step {name}: the packaged player launches the bundle at {bundle_dir}")
-    if packaged_player_replay(executable, env, entry_contract) != 0:
-        return 1
-    emit(f"step {name}: passed")
-    return 0
+        rc = report_packaged_outcome(name, outcome)
+        return [] if rc == 0 else [(name, rc)]
+    grouped: dict[str, list[sample_manifest.ScenarioEntry]] = {}
+    for project, entry in contracts:
+        grouped.setdefault(project, []).append(entry)
+    results: list[tuple[str, int]] = []
+    for project, entries in grouped.items():
+        manifest = next(item for item in manifests if item.project == project)
+        project_dir = project_dir_of(manifest, REPO_ROOT)
+        packaged = package_project(project, project_dir, env)
+        for entry in entries:
+            step = f"packaged-{project}:{entry.id}"
+            if packaged is None:
+                results.append((step, 1))
+                continue
+            results.append(
+                (step, run_packaged_contract(project, entry, env, project_dir, packaged))
+            )
+    return results
 
 
 def lane_build_steps() -> list[tuple[str, list[str], float, Path | None, Path]]:
@@ -1478,7 +1590,7 @@ def run_lane(selection: LaneSelection) -> int:
         results.append((record_key(record), rc))
     results.extend(run_editor_steps(editor_lane_steps(manifests, REPO_ROOT), env))
     results.extend(native_scripted_launches(manifests, REPO_ROOT, env))
-    results.append(("packaged-player-proof", packaged_player_proof(env, manifests, selection)))
+    results.extend(packaged_player_proof(env, manifests, selection))
 
     emit("scenario summary:")
     for line in summary_lines(results):

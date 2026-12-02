@@ -226,6 +226,11 @@ namespace Unitas.Bridge
         public static extern double unitas_runtime_maximum_delta_time(ulong runtime);
         // END GENERATED: tools/emit_bindings.py abi-core
 
+        // Hand-written: the generator skips this export's managed declaration,
+        // so the scenario step that sets the runtime's fixed step declares it here.
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_set_fixed_timestep(ulong runtime, double seconds);
+
         public static ulong unitas_runtime_new()
         {
             ulong handle = unitas_runtime_new_native();
