@@ -100,7 +100,7 @@
       "after_step": 8,
       "kind": "log",
       "severity": "log",
-      "contains": "Checkpoint lit: Checkpoint_1"
+      "contains": "Checkpoint lit: Checkpoint_2"
     },
     {
       "id": "wick_advanced_position",

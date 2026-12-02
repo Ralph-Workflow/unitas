@@ -1,7 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
+using System.IO;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace Unitas.Samples.Platformer2D
 {
@@ -20,6 +21,8 @@ namespace Unitas.Samples.Platformer2D
         private const int MaxChainMultiplier = 4;
         private const int StartingHearts = 3;
         private const int GroundLayerMask = (1 << 0) | (1 << 6) | (1 << 8);
+        private const string FallbackScenePath = "samples/2d-platformer/Assets/Scenes/Rootway.unity";
+        private const float RespawnDropHeight = 0.5f;
 
         [SerializeField]
         private float moveSpeed = RunSpeed;
@@ -32,15 +35,17 @@ namespace Unitas.Samples.Platformer2D
 
         private static readonly KeyCode RetryKey = KeyCode.R;
 
+        private static string _scenePath = string.Empty;
+        private static bool _retryReloadPending;
+
         private Rigidbody2D? _body;
         private Animator? _animator;
         private AudioSource? _footstepSource;
         private AudioSource? _emberChimeSource;
         private readonly List<GameObject> _collectedEmbers = new List<GameObject>();
         private readonly List<GameObject> _litCheckpoints = new List<GameObject>();
-        private Vector2 _startPosition;
         private Vector2 _respawnPosition;
-        private GameObject? _respawnCheckpoint;
+        private Vector2 _startPosition;
         private float _coyoteTimer;
         private float _jumpBufferTimer;
         private float _chainTimer;
@@ -51,6 +56,7 @@ namespace Unitas.Samples.Platformer2D
         private int _heartsRemaining = StartingHearts;
         private int _respawnStepsRemaining;
         private int _respawnStepsElapsed;
+        private int _checkpointEmberBaseline;
         private bool _jumpHeldLastStep;
         private bool _jumpCutApplied;
         private bool _goalReached;
@@ -65,7 +71,18 @@ namespace Unitas.Samples.Platformer2D
             Vector3 initial = transform.position;
             _startPosition = new Vector2(initial.x, initial.y);
             _respawnPosition = _startPosition;
+            _scenePath = SceneManager.GetActiveScene().path;
             Debug.Log("Wick lantern ready");
+            if (_retryReloadPending)
+            {
+                Debug.Log($"Level reloaded: {Path.GetFileNameWithoutExtension(ResolveScenePath())}");
+                Debug.Log($"Retry hearts: {_heartsRemaining}");
+                Debug.Log($"Retry embers: {_embersCollected}");
+                Debug.Log($"Retry timer: {_levelTime:F1}");
+                Debug.Log($"Retry checkpoints lit: {_litCheckpoints.Count}");
+                _retryReloadPending = false;
+            }
+
             LogLevelState("Level start");
         }
 
@@ -157,7 +174,7 @@ namespace Unitas.Samples.Platformer2D
             RestoreEmbers();
             Debug.Log(
                 $"Wick respawned at ({_respawnPosition.x:F2}, {_respawnPosition.y:F2}) " +
-                $"velocity {body.velocity.magnitude:F1} delay {_respawnStepsElapsed * dt:F2}s");
+                $"velocity {body.velocity.magnitude:F1} delay {_respawnStepsElapsed * dt:F2}s hearts {_heartsRemaining}");
         }
 
         private bool UpdateTimersAndGround(float dt)
@@ -318,26 +335,12 @@ namespace Unitas.Samples.Platformer2D
         private void LightCheckpoint(GameObject checkpoint)
         {
             _litCheckpoints.Add(checkpoint);
-            if (_respawnCheckpoint == null
-                || CheckpointNumber(checkpoint.name) >= CheckpointNumber(_respawnCheckpoint.name))
-            {
-                _respawnCheckpoint = checkpoint;
-                Vector3 pos = checkpoint.transform.position;
-                _respawnPosition = new Vector2(pos.x, pos.y);
-            }
-
+            Vector3 pos = checkpoint.transform.position;
+            // Drop Wick clear of any platform the lantern stands over: spawning his
+            // body inside a platform collider leaves the body wedged and the run dead.
+            _respawnPosition = new Vector2(pos.x, pos.y + RespawnDropHeight);
+            _checkpointEmberBaseline = _embersCollected;
             Debug.Log($"Checkpoint lit: {checkpoint.name}");
-        }
-
-        private static int CheckpointNumber(string name)
-        {
-            int start = name.Length;
-            while (start > 0 && char.IsDigit(name[start - 1]))
-            {
-                start--;
-            }
-
-            return start == name.Length ? 0 : int.Parse(name.Substring(start), CultureInfo.InvariantCulture);
         }
 
         private void LoseHeart(string hazardName)
@@ -368,19 +371,38 @@ namespace Unitas.Samples.Platformer2D
 
         private void RestoreEmbers()
         {
-            foreach (GameObject ember in _collectedEmbers)
+            int restored = 0;
+            while (_checkpointEmberBaseline < _collectedEmbers.Count)
             {
+                GameObject ember = _collectedEmbers[_checkpointEmberBaseline];
+                _collectedEmbers.RemoveAt(_checkpointEmberBaseline);
                 ember.SetActive(true);
                 Debug.Log($"Ember restored: {ember.name}");
+                restored++;
             }
 
-            Debug.Log($"Embers restored: {_collectedEmbers.Count}");
-            _collectedEmbers.Clear();
-            _embersCollected = 0;
+            Debug.Log($"Embers restored: {restored}");
+            _embersCollected = _collectedEmbers.Count;
             _glowScore = 0;
         }
 
         private void RetryLevel()
+        {
+            Debug.Log("Retry level");
+            _retryReloadPending = true;
+            try
+            {
+                SceneManager.LoadScene(ResolveScenePath(), LoadSceneMode.Single);
+            }
+            catch (Exception ex)
+            {
+                _retryReloadPending = false;
+                Debug.LogError($"Retry reload failed: {ex.Message}");
+                ResetLevelInPlace();
+            }
+        }
+
+        private void ResetLevelInPlace()
         {
             Rigidbody2D? body = _body;
             _failed = false;
@@ -392,8 +414,10 @@ namespace Unitas.Samples.Platformer2D
             _respawnStepsRemaining = 0;
             _respawnStepsElapsed = 0;
             _litCheckpoints.Clear();
-            _respawnCheckpoint = null;
             RestoreEmbers();
+            _collectedEmbers.Clear();
+            _embersCollected = 0;
+            _glowScore = 0;
             _respawnPosition = _startPosition;
             if (body != null)
             {
@@ -402,11 +426,15 @@ namespace Unitas.Samples.Platformer2D
                 body.MovePosition(_startPosition);
             }
             transform.position = _startPosition;
-            Debug.Log("Retry level");
             Debug.Log($"Retry hearts: {_heartsRemaining}");
             Debug.Log($"Retry embers: {_embersCollected}");
             Debug.Log($"Retry timer: {_levelTime:F1}");
             Debug.Log($"Retry checkpoints lit: {_litCheckpoints.Count}");
+        }
+
+        private static string ResolveScenePath()
+        {
+            return string.IsNullOrEmpty(_scenePath) ? FallbackScenePath : _scenePath;
         }
 
         private void LogLevelState(string label)
