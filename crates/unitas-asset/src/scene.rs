@@ -865,9 +865,10 @@ fn assemble_file(
             if resolve_guids {
                 match prefab::guid_index(path)? {
                     Some(found) => Some(found),
-                    None => path
-                        .parent()
-                        .and_then(|parent| GuidIndex::build(parent).ok()),
+                    None => match path.parent() {
+                        Some(parent) => Some(GuidIndex::build(parent)?),
+                        None => None,
+                    },
                 }
             } else {
                 None

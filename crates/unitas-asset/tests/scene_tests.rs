@@ -1746,6 +1746,41 @@ fn renderer_material_color_comes_from_the_project_material() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn a_duplicate_asset_guid_fails_the_assembly_instead_of_resolving_nothing() -> TestResult {
+    let temp = std::env::temp_dir().join(format!(
+        "unitas_duplicate_asset_guid_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(&temp)?;
+
+    let guid = "cccccccccccccccccccccccccccccccc";
+    for name in ["Material.mat.meta", "Copy.mat.meta"] {
+        std::fs::write(
+            temp.join(name),
+            format!("fileFormatVersion: 2\nguid: {guid}\n"),
+        )?;
+    }
+    let scene_path = temp.join("Duplicated.unity");
+    std::fs::write(
+        &scene_path,
+        format!(
+            "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!1 &1000\nGameObject:\n  m_Name: PaintedCube\n--- !u!4 &1001\nTransform:\n  m_GameObject: {{fileID: 1000}}\n  m_Father: {{fileID: 0}}\n--- !u!23 &1003\nMeshRenderer:\n  m_GameObject: {{fileID: 1000}}\n  m_Materials:\n  - {{fileID: 2100000, guid: {guid}, type: 2}}\n"
+        ),
+    )?;
+
+    let error = match assemble_scene_file_bundle(&scene_path) {
+        Ok(_) => return Err("a duplicated asset guid must not assemble".into()),
+        Err(error) => error,
+    };
+    assert!(
+        error.to_string().contains(guid),
+        "the duplicate guid must be named: {error}"
+    );
+    Ok(())
+}
+
 fn sample_project_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples/marble-rush")
 }
