@@ -614,15 +614,6 @@ impl AnimationWorld {
         }
     }
 
-    pub fn tick(&mut self, scaled_delta_seconds: f64) -> Vec<(EntityId, Vec<SampledBinding>)> {
-        let delta = if scaled_delta_seconds.is_finite() && scaled_delta_seconds > 0.0 {
-            scaled_delta_seconds as f32
-        } else {
-            0.0
-        };
-        self.tick_frame(&AnimatorFrame::new(delta, delta, 1.0 / 60.0))
-    }
-
     pub fn tick_frame(&mut self, frame: &AnimatorFrame) -> Vec<(EntityId, Vec<SampledBinding>)> {
         self.tick_frame_modes_inner(frame, &ALL_UPDATE_MODES)
             .child_bindings

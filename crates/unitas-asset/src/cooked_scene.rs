@@ -25,7 +25,7 @@ use crate::texture::artifact::{load_or_cook_texture, CookedTexture};
 use unitas_animation::{AnimationClip, AnimatorController, PropertyCurve, StateMotion};
 
 pub const COOKED_SCENE_MAGIC: [u8; 4] = *b"UCSN";
-pub const COOKED_SCENE_VERSION: u32 = 4;
+pub const COOKED_SCENE_VERSION: u32 = 5;
 const HEADER_SIZE: usize = 4 + 4 + 8 + 32;
 const MAX_PAYLOAD_BYTES: usize = 512 * 1024 * 1024;
 const MAX_RECORDS: usize = 1_000_000;
@@ -587,6 +587,15 @@ pub struct CookedParticle {
     pub start_color: [f32; 4],
     pub emission_rate: f32,
     pub bursts: Vec<CookedParticleBurst>,
+    pub shape: crate::particle::ParticleShapeBinding,
+    pub gravity_modifier: f32,
+    pub velocity_over_lifetime: Option<crate::particle::ParticleCurve3Binding>,
+    pub force_over_lifetime: Option<crate::particle::ParticleCurve3Binding>,
+    pub color_over_lifetime: Option<crate::particle::ParticleCurve4Binding>,
+    pub size_over_lifetime: Option<crate::particle::ParticleCurve1Binding>,
+    pub sub_emitters: Vec<CookedParticleSubEmitter>,
+    pub texture_sheet_animation: Option<crate::particle::ParticleTextureSheetBinding>,
+    pub material: CookedMaterial,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -595,6 +604,14 @@ pub struct CookedParticleBurst {
     pub count: u32,
     pub cycles: u32,
     pub interval: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CookedParticleSubEmitter {
+    pub trigger: u8,
+    pub sub_emitter: u64,
+    pub emit_probability: f32,
+    pub emit_count: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -705,6 +722,53 @@ pub struct CookedNavSurface {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CookedTerrainLayer {
+    pub name: String,
+    pub layer_guid: Option<String>,
+    pub diffuse_texture_guid: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CookedTreePrototype {
+    pub prefab_guid: Option<String>,
+    pub bend_factor: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CookedTreeInstance {
+    pub prototype_index: usize,
+    pub position: [f64; 3],
+    pub width_scale: f64,
+    pub height_scale: f64,
+    pub rotation: f64,
+    pub color: [f64; 4],
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CookedDetailPrototype {
+    pub prototype_guid: Option<String>,
+    pub prototype_texture_guid: Option<String>,
+    pub density: f64,
+    pub min_width: f64,
+    pub max_width: f64,
+    pub min_height: f64,
+    pub max_height: f64,
+    pub noise_spread: f64,
+    pub healthy_color: [f64; 4],
+    pub dry_color: [f64; 4],
+    pub render_mode: i32,
+    pub use_prototype_mesh: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CookedDetailPatch {
+    pub center: [f64; 3],
+    pub extent: [f64; 3],
+    pub layer_indices: Vec<u8>,
+    pub number_of_objects: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CookedTerrain {
     pub entity: u64,
     pub enabled: bool,
@@ -712,6 +776,16 @@ pub struct CookedTerrain {
     pub size: [f64; 3],
     pub heights: Vec<f64>,
     pub diagnostics: Vec<String>,
+    #[serde(default)]
+    pub terrain_layers: Vec<CookedTerrainLayer>,
+    #[serde(default)]
+    pub tree_prototypes: Vec<CookedTreePrototype>,
+    #[serde(default)]
+    pub tree_instances: Vec<CookedTreeInstance>,
+    #[serde(default)]
+    pub detail_prototypes: Vec<CookedDetailPrototype>,
+    #[serde(default)]
+    pub detail_patches: Vec<CookedDetailPatch>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1137,6 +1211,27 @@ impl CookedScene {
                 bounded_blob("sprites", texture.rgba.len())?;
             }
         }
+        record_count("terrains", self.terrains.len())?;
+        for terrain in &self.terrains {
+            record_count("terrain_layers", terrain.terrain_layers.len())?;
+            record_count("tree_prototypes", terrain.tree_prototypes.len())?;
+            record_count("tree_instances", terrain.tree_instances.len())?;
+            record_count("detail_prototypes", terrain.detail_prototypes.len())?;
+            record_count("detail_patches", terrain.detail_patches.len())?;
+            for patch in &terrain.detail_patches {
+                if patch.layer_indices.len() != patch.number_of_objects.len() {
+                    return Err(CookedSceneError::Payload {
+                        section: "terrains",
+                        reason: format!(
+                            "detail patch layer_indices ({}) and number_of_objects ({}) lengths differ",
+                            patch.layer_indices.len(),
+                            patch.number_of_objects.len()
+                        ),
+                    });
+                }
+                record_count("detail_patch_layers", patch.layer_indices.len())?;
+            }
+        }
         Ok(())
     }
 
@@ -1310,7 +1405,7 @@ fn cook_scene(
     let lights = cook_lights(&assembled.render.lights);
     let environment = cook_environment(assembled.render.environment.as_ref());
     let sprites = cook_sprites(&assembled.render.sprites)?;
-    let particles = cook_particles(&assembled.particles);
+    let particles = cook_particles(&assembled.particles)?;
     let trails = cook_trails(&assembled.trails);
     let animators = cook_animators(&assembled.animators, index)?;
     let (nav_agents, nav_obstacles, nav_links, nav_surfaces) =
@@ -1928,10 +2023,12 @@ fn cook_sprites(
     Ok(cooked)
 }
 
-fn cook_particles(particles: &[crate::scene::ParticleBinding]) -> Vec<CookedParticle> {
-    particles
-        .iter()
-        .map(|binding| CookedParticle {
+fn cook_particles(
+    particles: &[crate::scene::ParticleBinding],
+) -> Result<Vec<CookedParticle>, CookedSceneError> {
+    let mut cooked = Vec::new();
+    for binding in particles {
+        cooked.push(CookedParticle {
             entity: binding.entity.as_u64(),
             duration: binding.binding.duration,
             looping: binding.binding.looping,
@@ -1952,8 +2049,42 @@ fn cook_particles(particles: &[crate::scene::ParticleBinding]) -> Vec<CookedPart
                     interval: burst.interval,
                 })
                 .collect(),
-        })
-        .collect()
+            shape: binding.binding.shape,
+            gravity_modifier: binding.binding.gravity_modifier,
+            velocity_over_lifetime: binding.binding.velocity_over_lifetime,
+            force_over_lifetime: binding.binding.force_over_lifetime,
+            color_over_lifetime: binding.binding.color_over_lifetime,
+            size_over_lifetime: binding.binding.size_over_lifetime,
+            sub_emitters: binding
+                .binding
+                .sub_emitters
+                .iter()
+                .map(|sub| CookedParticleSubEmitter {
+                    trigger: match sub.trigger {
+                        crate::particle::ParticleSubEmitterTriggerBinding::Birth => 0,
+                        crate::particle::ParticleSubEmitterTriggerBinding::Collision => 1,
+                        crate::particle::ParticleSubEmitterTriggerBinding::Death => 2,
+                        crate::particle::ParticleSubEmitterTriggerBinding::Trigger => 3,
+                    },
+                    sub_emitter: sub.sub_emitter.as_u64(),
+                    emit_probability: sub.emit_probability,
+                    emit_count: sub.emit_count,
+                })
+                .collect(),
+            texture_sheet_animation: binding.binding.texture_sheet_animation,
+            material: CookedMaterial {
+                color: binding.material_color,
+                metallic: binding.metallic,
+                smoothness: binding.smoothness,
+                emission_color: binding.emission_color,
+                albedo: cook_optional_texture(binding.albedo_tex_path.as_deref())?,
+                normal: cook_optional_texture(binding.normal_tex_path.as_deref())?,
+                emission: cook_optional_texture(binding.emission_tex_path.as_deref())?,
+                diagnostic: binding.material_diagnostic.clone(),
+            },
+        });
+    }
+    Ok(cooked)
 }
 
 fn cook_trails(trails: &[crate::scene::TrailBinding]) -> Vec<CookedTrail> {
@@ -1986,18 +2117,23 @@ fn cook_animators(
             },
             Some(guid) => match guid_path(index, guid) {
                 Some(path) => {
-                    let controller =
-                        crate::anim_import::import_animator_controller(&path, index.unwrap_or(&GuidIndex::default()))
-                            .map_err(|error| CookedSceneError::Payload {
-                                section: "animators",
-                                reason: format!(
-                                    "Animator on entity {} names controller {guid}: {error}",
-                                    animator.entity.as_u64()
-                                ),
-                            })?;
+                    let controller = crate::anim_import::import_animator_controller(
+                        &path,
+                        index.unwrap_or(&GuidIndex::default()),
+                    )
+                    .map_err(|error| CookedSceneError::Payload {
+                        section: "animators",
+                        reason: format!(
+                            "Animator on entity {} names controller {guid}: {error}",
+                            animator.entity.as_u64()
+                        ),
+                    })?;
                     let uanc = controller.encode_binary();
                     let sprite_assets = controller_sprite_assets(&controller, index);
-                    CookedController::Baked { uanc, sprite_assets }
+                    CookedController::Baked {
+                        uanc,
+                        sprite_assets,
+                    }
                 }
                 None => CookedController::Failed {
                     diagnostic: format!(
@@ -2176,13 +2312,73 @@ fn cook_navigation(
 fn cook_terrains(bindings: &[TerrainBinding]) -> Result<Vec<CookedTerrain>, CookedSceneError> {
     let cooked = bindings
         .iter()
-        .map(|binding| CookedTerrain {
-            entity: binding.entity.as_u64(),
-            enabled: binding.enabled,
-            heightmap_resolution: binding.terrain_data.heightmap_resolution,
-            size: binding.terrain_data.size,
-            heights: binding.terrain_data.heights.clone(),
-            diagnostics: binding.diagnostics.clone(),
+        .map(|binding| {
+            let data = &binding.terrain_data;
+            CookedTerrain {
+                entity: binding.entity.as_u64(),
+                enabled: binding.enabled,
+                heightmap_resolution: data.heightmap_resolution,
+                size: data.size,
+                heights: data.heights.clone(),
+                diagnostics: binding.diagnostics.clone(),
+                terrain_layers: data
+                    .terrain_layers
+                    .iter()
+                    .map(|layer| CookedTerrainLayer {
+                        name: layer.name.clone(),
+                        layer_guid: layer.layer_guid.clone(),
+                        diffuse_texture_guid: layer.diffuse_texture_guid.clone(),
+                    })
+                    .collect(),
+                tree_prototypes: data
+                    .tree_prototypes
+                    .iter()
+                    .map(|proto| CookedTreePrototype {
+                        prefab_guid: proto.prefab_guid.clone(),
+                        bend_factor: proto.bend_factor,
+                    })
+                    .collect(),
+                tree_instances: data
+                    .tree_instances
+                    .iter()
+                    .map(|instance| CookedTreeInstance {
+                        prototype_index: instance.prototype_index,
+                        position: instance.position,
+                        width_scale: instance.width_scale,
+                        height_scale: instance.height_scale,
+                        rotation: instance.rotation,
+                        color: instance.color,
+                    })
+                    .collect(),
+                detail_prototypes: data
+                    .detail_prototypes
+                    .iter()
+                    .map(|proto| CookedDetailPrototype {
+                        prototype_guid: proto.prototype_guid.clone(),
+                        prototype_texture_guid: proto.prototype_texture_guid.clone(),
+                        density: proto.density,
+                        min_width: proto.min_width,
+                        max_width: proto.max_width,
+                        min_height: proto.min_height,
+                        max_height: proto.max_height,
+                        noise_spread: proto.noise_spread,
+                        healthy_color: proto.healthy_color,
+                        dry_color: proto.dry_color,
+                        render_mode: proto.render_mode,
+                        use_prototype_mesh: proto.use_prototype_mesh,
+                    })
+                    .collect(),
+                detail_patches: data
+                    .detail_patches
+                    .iter()
+                    .map(|patch| CookedDetailPatch {
+                        center: patch.center,
+                        extent: patch.extent,
+                        layer_indices: patch.layer_indices.clone(),
+                        number_of_objects: patch.number_of_objects.clone(),
+                    })
+                    .collect(),
+            }
         })
         .collect();
     Ok(cooked)
@@ -2641,5 +2837,108 @@ Tilemap:
         cooked.encode()?;
         let _ = std::fs::remove_dir_all(&root);
         Ok(())
+    }
+
+    #[test]
+    fn terrain_splat_tree_detail_payload_round_trips_on_v5() {
+        let terrain = CookedTerrain {
+            entity: 7,
+            enabled: true,
+            heightmap_resolution: 2,
+            size: [64.0, 16.0, 64.0],
+            heights: vec![0.0, 0.25, 0.5, 1.0],
+            diagnostics: Vec::new(),
+            terrain_layers: vec![
+                CookedTerrainLayer {
+                    name: String::from("Grass"),
+                    layer_guid: Some(String::from("layer-a")),
+                    diffuse_texture_guid: Some(String::from("diff-a")),
+                },
+                CookedTerrainLayer {
+                    name: String::from("Dirt"),
+                    layer_guid: Some(String::from("layer-b")),
+                    diffuse_texture_guid: None,
+                },
+                CookedTerrainLayer {
+                    name: String::from("Rock"),
+                    layer_guid: None,
+                    diffuse_texture_guid: Some(String::from("diff-c")),
+                },
+            ],
+            tree_prototypes: vec![
+                CookedTreePrototype {
+                    prefab_guid: Some(String::from("tree-oak")),
+                    bend_factor: 0.25,
+                },
+                CookedTreePrototype {
+                    prefab_guid: Some(String::from("tree-fir")),
+                    bend_factor: 0.0,
+                },
+            ],
+            tree_instances: vec![
+                CookedTreeInstance {
+                    prototype_index: 0,
+                    position: [0.25, 0.0, 0.75],
+                    width_scale: 1.0,
+                    height_scale: 1.2,
+                    rotation: 0.5,
+                    color: [1.0, 1.0, 1.0, 1.0],
+                },
+                CookedTreeInstance {
+                    prototype_index: 1,
+                    position: [0.8, 0.0, 0.2],
+                    width_scale: 1.5,
+                    height_scale: 2.0,
+                    rotation: 1.0,
+                    color: [0.9, 0.8, 0.7, 1.0],
+                },
+            ],
+            detail_prototypes: vec![CookedDetailPrototype {
+                prototype_guid: None,
+                prototype_texture_guid: Some(String::from("grass-tex")),
+                density: 0.8,
+                min_width: 0.5,
+                max_width: 1.5,
+                min_height: 0.4,
+                max_height: 1.2,
+                noise_spread: 0.2,
+                healthy_color: [0.2, 0.9, 0.1, 1.0],
+                dry_color: [0.8, 0.7, 0.2, 1.0],
+                render_mode: 2,
+                use_prototype_mesh: false,
+            }],
+            detail_patches: vec![CookedDetailPatch {
+                center: [8.0, 0.0, 8.0],
+                extent: [8.0, 1.0, 8.0],
+                layer_indices: vec![0, 0],
+                number_of_objects: vec![3, 1],
+            }],
+        };
+        let mut scene = empty_cooked_scene("terrain-roundtrip");
+        scene.nodes.push(CookedNode {
+            id: 7,
+            name: String::from("Ground"),
+            translation: [0.0; 3],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0; 3],
+            parent: None,
+        });
+        scene.terrains.push(terrain.clone());
+        scene.digest = scene_digest(&scene);
+        let encoded = scene.encode().expect("encode");
+        assert_eq!(
+            u32::from_le_bytes(encoded[4..8].try_into().expect("version bytes")),
+            COOKED_SCENE_VERSION
+        );
+        assert_eq!(COOKED_SCENE_VERSION, 5);
+        let decoded = CookedScene::decode(&encoded).expect("decode");
+        assert_eq!(decoded.terrains, scene.terrains);
+        assert_eq!(decoded.terrains[0].terrain_layers.len(), 3);
+        assert_eq!(decoded.terrains[0].tree_instances.len(), 2);
+        assert_eq!(decoded.terrains[0].detail_patches.len(), 1);
+        assert_eq!(
+            decoded.terrains[0].detail_patches[0].number_of_objects,
+            vec![3, 1]
+        );
     }
 }

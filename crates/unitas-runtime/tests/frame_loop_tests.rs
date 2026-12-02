@@ -3,8 +3,8 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use unitas_animation::{
-    AnimationClip, AnimatorController, AnimatorState, CurveBinding, CurveBindingTarget, FloatCurve,
-    Keyframe, StateMotion, WrapMode, encode_controller_binary,
+    AnimationClip, AnimatorController, AnimatorFrame, AnimatorState, CurveBinding,
+    CurveBindingTarget, FloatCurve, Keyframe, StateMotion, WrapMode, encode_controller_binary,
 };
 use unitas_core::{EntityId, Transform};
 use unitas_jobs::JobSystem;
@@ -458,7 +458,7 @@ fn run_serial_animation_world(
     }
     for step in 0..ticks {
         let delta = 1.0 / 60.0 + (step % 3) as f64 * 0.0025;
-        world.tick(delta);
+        world.tick_frame(&AnimatorFrame::new(delta as f32, delta as f32, 1.0 / 60.0));
     }
     Ok(world)
 }

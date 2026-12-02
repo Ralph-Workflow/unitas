@@ -1,11 +1,10 @@
-use unitas_asset::particle::{ParticleSystemBinding, parse_particle_system};
+use unitas_asset::particle::{
+    ParticleSubEmitterTriggerBinding, ParticleSystemBinding, parse_particle_system,
+};
 use unitas_asset::unity_yaml;
 use unitas_core::EntityId;
-use unitas_physics::particles::SubEmitterTrigger;
 use unitas_runtime::Runtime;
-use unitas_runtime::particles::{
-    ParticleSystemModulesBinding, parse_particle_system_modules, serialize_particle_system_modules,
-};
+use unitas_runtime::particles::serialize_particle_system_modules;
 
 const PARTICLE_SCENE: &str = "--- !u!198 &1000\nParticleSystem:\n  m_Duration: 5\n  m_Loop: 0\n  m_MaxParticles: 32\n  m_StartLifetime: 2\n  m_StartSpeed: 0\n  m_StartSize: 0.25\n  m_StartColor:\n    r: 1\n    g: 0.5\n    b: 0\n    a: 1\n  m_EmissionRate: 0\n  m_Bursts:\n  - m_Time: 0\n    m_Count: 5\n    m_Cycles: 1\n";
 
@@ -91,7 +90,6 @@ const MODULE_SCENE: &str = "--- !u!198 &1000\nParticleSystem:\n  m_Duration: 5\n
 
 fn build_particle_sub_emitter_runtime(
     binding: &ParticleSystemBinding,
-    modules: &ParticleSystemModulesBinding,
 ) -> Result<Runtime, Box<dyn std::error::Error>> {
     let mut runtime = Runtime::new()?;
     let parent = EntityId::new(1000);
@@ -105,13 +103,14 @@ fn build_particle_sub_emitter_runtime(
         start_color: [0.0, 1.0, 0.0, 1.0],
         emission_rate: 0.0,
         bursts: Vec::new(),
+        ..ParticleSystemBinding::default()
     };
     for (id, seed) in [(2000, 10), (2001, 11), (2002, 12), (2003, 13)] {
         runtime.register_particle_system(EntityId::new(id), seed, &child_binding);
     }
     runtime
         .particles_mut()
-        .register_binding_with_modules(parent, 99, binding, modules);
+        .register_binding(parent, 99, binding);
 
     runtime.physics_mut().add_body_3d(
         EntityId::new(50),
@@ -144,27 +143,34 @@ fn particle_sub_emitters_and_texture_sheet_round_trip_through_scene_yaml_and_ste
         .first()
         .ok_or("missing particle document")?;
     let binding = parse_particle_system(doc)?;
-    let modules = parse_particle_system_modules(doc)?;
-    assert_eq!(modules.sub_emitters.len(), 4);
-    assert_eq!(modules.sub_emitters[0].trigger, SubEmitterTrigger::Birth);
+    assert_eq!(binding.sub_emitters.len(), 4);
     assert_eq!(
-        modules.sub_emitters[1].trigger,
-        SubEmitterTrigger::Collision
+        binding.sub_emitters[0].trigger,
+        ParticleSubEmitterTriggerBinding::Birth
     );
-    assert_eq!(modules.sub_emitters[2].trigger, SubEmitterTrigger::Death);
-    assert_eq!(modules.sub_emitters[3].trigger, SubEmitterTrigger::Trigger);
-    assert!(modules.texture_sheet_animation.is_some());
+    assert_eq!(
+        binding.sub_emitters[1].trigger,
+        ParticleSubEmitterTriggerBinding::Collision
+    );
+    assert_eq!(
+        binding.sub_emitters[2].trigger,
+        ParticleSubEmitterTriggerBinding::Death
+    );
+    assert_eq!(
+        binding.sub_emitters[3].trigger,
+        ParticleSubEmitterTriggerBinding::Trigger
+    );
+    assert!(binding.texture_sheet_animation.is_some());
 
-    let serialized = serialize_particle_system_modules(&binding, &modules);
+    let serialized = serialize_particle_system_modules(&binding);
     let reparsed_stream = unity_yaml::parse(&serialized)?;
     let reparsed_doc = reparsed_stream
         .documents
         .first()
         .ok_or("missing reparsed document")?;
     assert_eq!(parse_particle_system(reparsed_doc)?, binding);
-    assert_eq!(parse_particle_system_modules(reparsed_doc)?, modules);
 
-    let mut runtime = build_particle_sub_emitter_runtime(&binding, &modules)?;
+    let mut runtime = build_particle_sub_emitter_runtime(&binding)?;
     let parent = EntityId::new(1000);
     let birth_child = EntityId::new(2000);
     let collision_child = EntityId::new(2001);
@@ -200,5 +206,45 @@ fn particle_sub_emitters_and_texture_sheet_round_trip_through_scene_yaml_and_ste
         .ok_or("missing death child")?
         .live_particle_count;
     assert_eq!(death_count, 4);
+    Ok(())
+}
+
+#[test]
+fn particle_binding_applies_gravity_and_cone_shape_in_runtime()
+-> Result<(), Box<dyn std::error::Error>> {
+    let yaml = "--- !u!198 &1000\nParticleSystem:\n  m_Duration: 5\n  m_Loop: 0\n  m_MaxParticles: 16\n  m_StartLifetime: 2\n  m_StartSpeed: 0\n  m_StartSize: 1\n  m_StartColor: {r: 1, g: 1, b: 1, a: 1}\n  m_EmissionRate: 0\n  m_GravityModifier: 2\n  m_Bursts:\n  - m_Time: 0\n    m_Count: 4\n    m_Cycles: 1\n  ShapeModule:\n    enabled: 1\n    type: 2\n    angle: 25\n    radius: 0.5\n";
+    let stream = unity_yaml::parse(yaml)?;
+    let doc = stream.documents.first().ok_or("missing document")?;
+    let binding = parse_particle_system(doc)?;
+    let mut runtime = Runtime::new()?;
+    let entity = EntityId::new(55);
+    runtime.register_particle_system(entity, 3, &binding);
+    runtime.tick(0.02)?;
+    runtime.tick(0.5)?;
+    let snapshot = runtime
+        .particles_mut()
+        .snapshot(entity)
+        .ok_or("missing system")?;
+    assert_eq!(
+        snapshot.shape,
+        unitas_physics::particles::ParticleShape::Cone {
+            angle: 25.0,
+            radius: 0.5
+        }
+    );
+    assert_eq!(snapshot.live_particle_count, 4);
+    for item in runtime.particle_draw_list() {
+        assert!(
+            item.position[1] < -2.0,
+            "gravity modifier 2.0 must pull particles down, y={}",
+            item.position[1]
+        );
+        let radial =
+            (item.position[0] * item.position[0] + item.position[2] * item.position[2]).sqrt();
+        assert!(
+            radial <= 0.5 + 1e-3,
+            "cone emission must stay inside radius, radial={radial}"
+        );
+    }
     Ok(())
 }

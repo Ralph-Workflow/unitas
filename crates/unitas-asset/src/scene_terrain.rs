@@ -5,7 +5,9 @@ use unitas_core::EntityId;
 
 use crate::meta::GuidIndex;
 use crate::scene::{AssetGuid, GameObjectRecord};
-use crate::terrain_import::{import_terrain_data_file, ImportedTerrainData};
+use crate::terrain_import::{
+    import_terrain_data_file, resolve_terrain_layers_from_index, ImportedTerrainData,
+};
 use crate::unity_yaml::{Node, Stream};
 
 pub const TERRAIN_CLASS: u32 = 218;
@@ -140,7 +142,10 @@ fn resolve_terrain_data(
     };
     let path_buf = Path::to_path_buf(path);
     match import_terrain_data_file(&path_buf) {
-        Ok(imported) => {
+        Ok(mut imported) => {
+            if let Some(index) = index {
+                resolve_terrain_layers_from_index(&mut imported, index);
+            }
             let diagnostics = imported.diagnostics.clone();
             (Some(path_buf), imported, diagnostics)
         }
@@ -240,9 +245,35 @@ TerrainData:
     - 0.5
     - 0.75
     - 1.0
+  m_SplatDatabase:
+    m_TerrainLayers:
+    - {fileID: 11400000, guid: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, type: 2}
   m_DetailDatabase:
     m_TreePrototypes:
     - prefab: {fileID: 1, guid: 11111111111111111111111111111111, type: 3}
+    m_TreeInstances:
+    - position: {x: 0.5, y: 0.0, z: 0.5}
+      index: 0
+    m_DetailPrototypes:
+    - prototypeTexture: {fileID: 2800000, guid: 22222222222222222222222222222222, type: 3}
+      usePrototypeMesh: 0
+    m_Patches:
+    - bounds:
+        m_Center: {x: 10, y: 0, z: 10}
+        m_Extent: {x: 10, y: 1, z: 10}
+      layerIndices:
+      - 0
+      numberOfObjects:
+      - 4
+";
+
+    const TERRAIN_LAYER_YAML: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1953259897 &1
+TerrainLayer:
+  m_Name: MeadowGrass
+  m_DiffuseTexture: {fileID: 2800000, guid: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, type: 3}
+  m_TileSize: {x: 15, y: 15}
 ";
 
     #[test]
@@ -254,10 +285,16 @@ TerrainData:
         fs::create_dir_all(&temp_dir)?;
         let asset_path = temp_dir.join("MeadowData.asset");
         let meta_path = temp_dir.join("MeadowData.asset.meta");
+        let layer_path = temp_dir.join("MeadowGrass.terrainlayer");
         fs::write(&asset_path, TERRAIN_DATA_ASSET_YAML)?;
         fs::write(
             &meta_path,
             "fileFormatVersion: 2\nguid: 90000000000000000000000000000099\n",
+        )?;
+        fs::write(&layer_path, TERRAIN_LAYER_YAML)?;
+        fs::write(
+            temp_dir.join("MeadowGrass.terrainlayer.meta"),
+            "fileFormatVersion: 2\nguid: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
         )?;
 
         let index = GuidIndex::build(&temp_dir)?;
@@ -276,9 +313,22 @@ TerrainData:
         assert_eq!(binding.terrain_data.heightmap_resolution, 2);
         assert_eq!(binding.terrain_data.size, [50.0, 20.0, 50.0]);
         assert_eq!(binding.terrain_data.heights, vec![0.25, 0.5, 0.75, 1.0]);
+        assert_eq!(binding.terrain_data.terrain_layers.len(), 1);
+        assert_eq!(binding.terrain_data.terrain_layers[0].name, "MeadowGrass");
         assert_eq!(
-            binding.diagnostics,
-            vec![String::from("TerrainData tree prototypes are not imported")]
+            binding.terrain_data.terrain_layers[0]
+                .diffuse_texture_guid
+                .as_deref(),
+            Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+        );
+        assert_eq!(binding.terrain_data.tree_prototypes.len(), 1);
+        assert_eq!(binding.terrain_data.tree_instances.len(), 1);
+        assert_eq!(binding.terrain_data.detail_prototypes.len(), 1);
+        assert_eq!(binding.terrain_data.detail_patches.len(), 1);
+        assert!(
+            binding.diagnostics.is_empty(),
+            "unexpected diagnostics: {:?}",
+            binding.diagnostics
         );
         Ok(())
     }

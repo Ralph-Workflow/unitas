@@ -264,7 +264,9 @@ fn entity_argument(value: &Value) -> Result<EntityId, ToolError> {
 mod tests {
     use super::*;
     use crate::Runtime;
-    use unitas_animation::{AnimationClip, AnimatorState, ParameterDef, StateMotion, WrapMode};
+    use unitas_animation::{
+        AnimationClip, AnimatorFrame, AnimatorState, ParameterDef, StateMotion, WrapMode,
+    };
 
     const ENTITY: u64 = 42;
 
@@ -329,7 +331,9 @@ mod tests {
     #[test]
     fn get_state_reports_controller_state_and_parameters() -> Result<(), String> {
         let mut runtime = runtime_with_animator()?;
-        runtime.animation_mut().tick(0.5);
+        runtime
+            .animation_mut()
+            .tick_frame(&AnimatorFrame::new(0.5, 0.5, 1.0 / 60.0));
 
         let report = call(&mut runtime, GET_STATE, &json!({ "entity": ENTITY }));
         assert!(report.is_ok(), "get_state failed: {}", describe(&report));

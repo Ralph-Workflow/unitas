@@ -5,8 +5,9 @@ use std::rc::Rc;
 
 use unitas_animation::curve::{AssetReference, ObjectReferenceCurve, ObjectReferenceKey};
 use unitas_animation::{
-    AnimationClip, AnimatorController, AnimatorState, CurveBinding, CurveBindingTarget, FloatCurve,
-    Keyframe, PropertyCurve, StateMotion, WrapMode, encode_controller_binary,
+    AnimationClip, AnimatorController, AnimatorFrame, AnimatorState, CurveBinding,
+    CurveBindingTarget, FloatCurve, Keyframe, PropertyCurve, StateMotion, WrapMode,
+    encode_controller_binary,
 };
 use unitas_core::{EntityId, IDENTITY_ROTATION, Transform, rotate_vector};
 use unitas_runtime::animation::{
@@ -684,7 +685,7 @@ fn ani_001_animation_world_resolves_sprite_swap_and_records_missing_sprite_diagn
     assert_eq!((tex0.width, tex0.height), (16, 16));
     assert_eq!(world.diagnostic_count(entity), Some(0));
 
-    world.tick(1.0);
+    world.tick_frame(&AnimatorFrame::new(1.0, 1.0, 1.0 / 60.0));
     let tex1 = world
         .resolved_sprite(entity, &target)
         .flatten()
@@ -692,7 +693,7 @@ fn ani_001_animation_world_resolves_sprite_swap_and_records_missing_sprite_diagn
     assert_eq!((tex1.width, tex1.height), (32, 32));
     assert_eq!(world.diagnostic_count(entity), Some(0));
 
-    world.tick(1.0);
+    world.tick_frame(&AnimatorFrame::new(1.0, 1.0, 1.0 / 60.0));
     let _ = std::fs::remove_dir_all(&dir);
     let diags = world
         .diagnostics(entity)
@@ -761,7 +762,7 @@ fn ani_002_play_play_queued_cross_fade_root_motion_and_ik_pose() -> Result<(), B
     world.set_apply_root_motion(entity, true)?;
 
     world.play_state(entity, "Run")?;
-    world.tick(0.25);
+    world.tick_frame(&AnimatorFrame::new(0.25, 0.25, 1.0 / 60.0));
     let info = world.state_info(entity)?;
     assert_eq!(info.state_name, "Run");
     let rm = world.root_motion(entity).ok_or("expected root motion")?;
@@ -769,13 +770,13 @@ fn ani_002_play_play_queued_cross_fade_root_motion_and_ik_pose() -> Result<(), B
 
     world.play_state(entity, "Idle")?;
     world.play_queued_state(entity, "Run")?;
-    world.tick(0.5);
+    world.tick_frame(&AnimatorFrame::new(0.5, 0.5, 1.0 / 60.0));
     assert_eq!(world.state_info(entity)?.state_name, "Idle");
-    world.tick(0.6);
+    world.tick_frame(&AnimatorFrame::new(0.6, 0.6, 1.0 / 60.0));
     assert_eq!(world.state_info(entity)?.state_name, "Run");
 
     world.cross_fade_state(entity, "Idle", 0.5)?;
-    world.tick(0.1);
+    world.tick_frame(&AnimatorFrame::new(0.1, 0.1, 1.0 / 60.0));
     let fade_info = world.state_info(entity)?;
     assert!(fade_info.is_in_transition);
 
@@ -784,7 +785,7 @@ fn ani_002_play_play_queued_cross_fade_root_motion_and_ik_pose() -> Result<(), B
     assert_ne!(hash_idle, hash_run);
     assert_eq!(hash_idle, string_to_hash("Idle"));
     world.play_state_hash(entity, hash_idle)?;
-    world.tick(0.0);
+    world.tick_frame(&AnimatorFrame::new(0.0, 0.0, 1.0 / 60.0));
     assert_eq!(world.state_info(entity)?.state_name, "Idle");
 
     world.set_ik_position(entity, AvatarIkGoal::LeftHand, [1.0, 2.0, 3.0])?;

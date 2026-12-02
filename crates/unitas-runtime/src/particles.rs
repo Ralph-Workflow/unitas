@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
-use unitas_asset::particle::{PARTICLE_SYSTEM_CLASS, ParticleError, ParticleSystemBinding};
-use unitas_asset::unity_yaml::{Document, Node};
+use unitas_asset::particle::{
+    ParticleShapeBinding, ParticleSubEmitterTriggerBinding, ParticleSystemBinding,
+    ParticleTextureSheetTypeBinding,
+};
 use unitas_core::EntityId;
 use unitas_physics::World;
 use unitas_physics::particles::{
@@ -13,146 +15,7 @@ use unitas_physics::particles::{
 };
 use unitas_physics::two_d::World2D;
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ParticleSystemModulesBinding {
-    pub sub_emitters: Vec<SubEmitterConfig>,
-    pub texture_sheet_animation: Option<TextureSheetAnimation>,
-}
-
-pub fn parse_particle_system_modules(
-    document: &Document,
-) -> Result<ParticleSystemModulesBinding, ParticleError> {
-    if document.class_id != PARTICLE_SYSTEM_CLASS {
-        return Err(ParticleError::NotParticleSystem {
-            class_id: document.class_id,
-        });
-    }
-    let body = document
-        .root
-        .get("ParticleSystem")
-        .ok_or(ParticleError::MissingParticleSystemRoot)?;
-    Ok(ParticleSystemModulesBinding {
-        sub_emitters: parse_sub_module(body.get("SubModule")),
-        texture_sheet_animation: parse_uv_module(body.get("UVModule")),
-    })
-}
-
-fn parse_sub_module(node: Option<&Node>) -> Vec<SubEmitterConfig> {
-    let Some(node) = node else {
-        return Vec::new();
-    };
-    if !yaml_flag(node.get("enabled"), false) {
-        return Vec::new();
-    }
-    let Some(items) = node.get("subEmitters").and_then(Node::as_sequence) else {
-        return Vec::new();
-    };
-    let mut configs = Vec::new();
-    for item in items {
-        let Some(file_id) = item
-            .get("subEmitter")
-            .and_then(|sub| sub.get("fileID"))
-            .and_then(yaml_u64)
-        else {
-            continue;
-        };
-        if file_id == 0 {
-            continue;
-        }
-        let trigger = match item.get("type").and_then(yaml_u32).unwrap_or(0) {
-            1 => SubEmitterTrigger::Collision,
-            2 => SubEmitterTrigger::Death,
-            3 => SubEmitterTrigger::Trigger,
-            _ => SubEmitterTrigger::Birth,
-        };
-        let count = item.get("emitCount").and_then(yaml_u32).unwrap_or(1).max(1);
-        let probability = yaml_scalar(item.get("emitProbability"), 1.0);
-        configs.push(
-            SubEmitterConfig::new(trigger, EntityId::new(file_id), count)
-                .with_probability(probability),
-        );
-    }
-    configs
-}
-
-fn parse_uv_module(node: Option<&Node>) -> Option<TextureSheetAnimation> {
-    let node = node?;
-    if !yaml_flag(node.get("enabled"), false) {
-        return None;
-    }
-    let tiles_x = node.get("tilesX").and_then(yaml_u32).unwrap_or(1).max(1);
-    let tiles_y = node.get("tilesY").and_then(yaml_u32).unwrap_or(1).max(1);
-    let animation_type = match node.get("animationType").and_then(yaml_u32).unwrap_or(0) {
-        1 => TextureSheetAnimationType::SingleRow,
-        _ => TextureSheetAnimationType::WholeSheet,
-    };
-    let row_index = node.get("rowIndex").and_then(yaml_u32).unwrap_or(0);
-    let cycles = yaml_scalar(node.get("cycles"), 1.0);
-    let start_frame = yaml_scalar(node.get("startFrame"), 0.0);
-    let frame_curve = parse_curve_1(node.get("frameOverTime"));
-    Some(
-        TextureSheetAnimation::new(tiles_x, tiles_y)
-            .with_animation_type(animation_type)
-            .with_row_index(row_index)
-            .with_cycles(cycles)
-            .with_start_frame(start_frame)
-            .with_frame_over_time(frame_curve),
-    )
-}
-
-fn parse_curve_1(node: Option<&Node>) -> Curve<1> {
-    let Some(node) = node else {
-        return Curve::new([0.0], [1.0]);
-    };
-    let start = yaml_scalar(node.get("start"), 0.0);
-    let end = yaml_scalar(node.get("end"), 1.0);
-    Curve::new([start], [end])
-}
-
-fn yaml_scalar(node: Option<&Node>, default: f32) -> f32 {
-    match node.and_then(Node::as_f64) {
-        Some(value) if value.is_finite() => value as f32,
-        _ => match node
-            .and_then(|inner| inner.get("m_Constant"))
-            .and_then(Node::as_f64)
-        {
-            Some(value) if value.is_finite() => value as f32,
-            _ => default,
-        },
-    }
-}
-
-fn yaml_u32(node: &Node) -> Option<u32> {
-    let value = match node.as_i64() {
-        Some(value) => value,
-        None => node.as_f64()?.trunc() as i64,
-    };
-    u32::try_from(value).ok()
-}
-
-fn yaml_u64(node: &Node) -> Option<u64> {
-    let value = match node.as_i64() {
-        Some(value) => value,
-        None => node.as_f64()?.trunc() as i64,
-    };
-    u64::try_from(value).ok()
-}
-
-fn yaml_flag(node: Option<&Node>, default: bool) -> bool {
-    match node.and_then(Node::as_f64) {
-        Some(value) => value != 0.0,
-        None => match node.and_then(Node::as_str) {
-            Some("true") => true,
-            Some("false") => false,
-            _ => default,
-        },
-    }
-}
-
-pub fn serialize_particle_system_modules(
-    binding: &ParticleSystemBinding,
-    modules: &ParticleSystemModulesBinding,
-) -> String {
+pub fn serialize_particle_system_modules(binding: &ParticleSystemBinding) -> String {
     let mut out = String::new();
     out.push_str("--- !u!198 &1000\nParticleSystem:\n");
     out.push_str(&format!("  m_Duration: {}\n", binding.duration));
@@ -167,9 +30,18 @@ pub fn serialize_particle_system_modules(
     out.push_str(&format!("    b: {}\n", binding.start_color[2]));
     out.push_str(&format!("    a: {}\n", binding.start_color[3]));
     out.push_str(&format!("  m_EmissionRate: {}\n", binding.emission_rate));
+    out.push_str(&format!(
+        "  m_GravityModifier: {}\n",
+        binding.gravity_modifier
+    ));
     serialize_bursts(&mut out, binding);
-    serialize_sub_module(&mut out, &modules.sub_emitters);
-    serialize_uv_module(&mut out, modules.texture_sheet_animation);
+    serialize_shape_module(&mut out, binding.shape);
+    serialize_curve3_module(&mut out, "VelocityModule", binding.velocity_over_lifetime);
+    serialize_curve3_module(&mut out, "ForceModule", binding.force_over_lifetime);
+    serialize_color_module(&mut out, binding.color_over_lifetime);
+    serialize_size_module(&mut out, binding.size_over_lifetime);
+    serialize_sub_module(&mut out, &binding.sub_emitters);
+    serialize_uv_module(&mut out, binding.texture_sheet_animation);
     out
 }
 
@@ -187,7 +59,101 @@ fn serialize_bursts(out: &mut String, binding: &ParticleSystemBinding) {
     }
 }
 
-fn serialize_sub_module(out: &mut String, sub_emitters: &[SubEmitterConfig]) {
+fn serialize_shape_module(out: &mut String, shape: ParticleShapeBinding) {
+    out.push_str("  ShapeModule:\n");
+    match shape {
+        ParticleShapeBinding::Point => {
+            out.push_str("    enabled: 0\n");
+        }
+        ParticleShapeBinding::Sphere { radius } => {
+            out.push_str("    enabled: 1\n");
+            out.push_str("    type: 0\n");
+            out.push_str(&format!("    radius: {radius}\n"));
+        }
+        ParticleShapeBinding::Cone { angle, radius } => {
+            out.push_str("    enabled: 1\n");
+            out.push_str("    type: 2\n");
+            out.push_str(&format!("    angle: {angle}\n"));
+            out.push_str(&format!("    radius: {radius}\n"));
+        }
+        ParticleShapeBinding::Box { size } => {
+            out.push_str("    enabled: 1\n");
+            out.push_str("    type: 5\n");
+            out.push_str(&format!(
+                "    scale: {{x: {}, y: {}, z: {}}}\n",
+                size[0], size[1], size[2]
+            ));
+        }
+        ParticleShapeBinding::Mesh { bounds } => {
+            out.push_str("    enabled: 1\n");
+            out.push_str("    type: 6\n");
+            out.push_str(&format!(
+                "    scale: {{x: {}, y: {}, z: {}}}\n",
+                bounds[0], bounds[1], bounds[2]
+            ));
+        }
+    }
+}
+
+fn serialize_curve3_module(
+    out: &mut String,
+    name: &str,
+    curve: Option<unitas_asset::particle::ParticleCurve3Binding>,
+) {
+    out.push_str(&format!("  {name}:\n"));
+    let Some(curve) = curve else {
+        out.push_str("    enabled: 0\n");
+        return;
+    };
+    out.push_str("    enabled: 1\n");
+    out.push_str(&format!(
+        "    start: {{x: {}, y: {}, z: {}}}\n",
+        curve.start[0], curve.start[1], curve.start[2]
+    ));
+    out.push_str(&format!(
+        "    end: {{x: {}, y: {}, z: {}}}\n",
+        curve.end[0], curve.end[1], curve.end[2]
+    ));
+}
+
+fn serialize_color_module(
+    out: &mut String,
+    curve: Option<unitas_asset::particle::ParticleCurve4Binding>,
+) {
+    out.push_str("  ColorModule:\n");
+    let Some(curve) = curve else {
+        out.push_str("    enabled: 0\n");
+        return;
+    };
+    out.push_str("    enabled: 1\n");
+    out.push_str(&format!(
+        "    start: {{r: {}, g: {}, b: {}, a: {}}}\n",
+        curve.start[0], curve.start[1], curve.start[2], curve.start[3]
+    ));
+    out.push_str(&format!(
+        "    end: {{r: {}, g: {}, b: {}, a: {}}}\n",
+        curve.end[0], curve.end[1], curve.end[2], curve.end[3]
+    ));
+}
+
+fn serialize_size_module(
+    out: &mut String,
+    curve: Option<unitas_asset::particle::ParticleCurve1Binding>,
+) {
+    out.push_str("  SizeModule:\n");
+    let Some(curve) = curve else {
+        out.push_str("    enabled: 0\n");
+        return;
+    };
+    out.push_str("    enabled: 1\n");
+    out.push_str(&format!("    start: {}\n", curve.start[0]));
+    out.push_str(&format!("    end: {}\n", curve.end[0]));
+}
+
+fn serialize_sub_module(
+    out: &mut String,
+    sub_emitters: &[unitas_asset::particle::ParticleSubEmitterBinding],
+) {
     out.push_str("  SubModule:\n");
     out.push_str(&format!(
         "    enabled: {}\n",
@@ -200,10 +166,10 @@ fn serialize_sub_module(out: &mut String, sub_emitters: &[SubEmitterConfig]) {
     out.push_str("    subEmitters:\n");
     for sub in sub_emitters {
         let code = match sub.trigger {
-            SubEmitterTrigger::Birth => 0,
-            SubEmitterTrigger::Collision => 1,
-            SubEmitterTrigger::Death => 2,
-            SubEmitterTrigger::Trigger => 3,
+            ParticleSubEmitterTriggerBinding::Birth => 0,
+            ParticleSubEmitterTriggerBinding::Collision => 1,
+            ParticleSubEmitterTriggerBinding::Death => 2,
+            ParticleSubEmitterTriggerBinding::Trigger => 3,
         };
         out.push_str(&format!(
             "    - subEmitter: {{fileID: {}}}\n",
@@ -218,15 +184,18 @@ fn serialize_sub_module(out: &mut String, sub_emitters: &[SubEmitterConfig]) {
     }
 }
 
-fn serialize_uv_module(out: &mut String, sheet: Option<TextureSheetAnimation>) {
+fn serialize_uv_module(
+    out: &mut String,
+    sheet: Option<unitas_asset::particle::ParticleTextureSheetBinding>,
+) {
     out.push_str("  UVModule:\n");
     let Some(sheet) = sheet else {
         out.push_str("    enabled: 0\n");
         return;
     };
     let anim_code = match sheet.animation_type {
-        TextureSheetAnimationType::WholeSheet => 0,
-        TextureSheetAnimationType::SingleRow => 1,
+        ParticleTextureSheetTypeBinding::WholeSheet => 0,
+        ParticleTextureSheetTypeBinding::SingleRow => 1,
     };
     out.push_str("    enabled: 1\n");
     out.push_str(&format!("    tilesX: {}\n", sheet.tiles_x));
@@ -332,23 +301,6 @@ impl ParticleRuntimeWorld {
             .entry(entity)
             .or_insert_with(|| ParticleSystem::new(seed));
         apply_particle_binding(system, binding);
-        system
-    }
-
-    pub fn register_binding_with_modules(
-        &mut self,
-        entity: EntityId,
-        seed: u64,
-        binding: &ParticleSystemBinding,
-        modules: &ParticleSystemModulesBinding,
-    ) -> &mut ParticleSystem {
-        let system = self
-            .systems
-            .entry(entity)
-            .or_insert_with(|| ParticleSystem::new(seed));
-        apply_particle_binding(system, binding);
-        system.set_sub_emitters(modules.sub_emitters.clone());
-        system.set_texture_sheet_animation(modules.texture_sheet_animation);
         system
     }
 
@@ -671,6 +623,8 @@ fn apply_particle_binding(system: &mut ParticleSystem, binding: &ParticleSystemB
     system.set_looping(binding.looping);
     system.set_max_particles(binding.max_particles);
     system.set_emission_rate(binding.emission_rate);
+    system.set_gravity_modifier(binding.gravity_modifier);
+    system.set_shape(physics_shape(binding.shape));
     system.set_emit_params(EmitParams {
         start_speed: binding.start_speed,
         start_size: binding.start_size,
@@ -684,6 +638,70 @@ fn apply_particle_binding(system: &mut ParticleSystem, binding: &ParticleSystemB
             .map(|burst| ParticleBurst::new(burst.time, burst.count, burst.cycles, burst.interval))
             .collect(),
     );
+    if let Some(curve) = binding.velocity_over_lifetime {
+        system.set_velocity_over_lifetime(Curve::new(curve.start, curve.end));
+    }
+    if let Some(curve) = binding.force_over_lifetime {
+        system.set_force_over_lifetime(Curve::new(curve.start, curve.end));
+    }
+    if let Some(curve) = binding.color_over_lifetime {
+        system.set_color_over_lifetime(Curve::new(curve.start, curve.end));
+    }
+    if let Some(curve) = binding.size_over_lifetime {
+        system.set_size_over_lifetime(Curve::new(curve.start, curve.end));
+    }
+    system.set_sub_emitters(
+        binding
+            .sub_emitters
+            .iter()
+            .map(|sub| {
+                SubEmitterConfig::new(
+                    physics_sub_trigger(sub.trigger),
+                    sub.sub_emitter,
+                    sub.emit_count,
+                )
+                .with_probability(sub.emit_probability)
+            })
+            .collect(),
+    );
+    system.set_texture_sheet_animation(binding.texture_sheet_animation.map(physics_sheet));
+}
+
+fn physics_shape(shape: ParticleShapeBinding) -> ParticleShape {
+    match shape {
+        ParticleShapeBinding::Point => ParticleShape::Point,
+        ParticleShapeBinding::Sphere { radius } => ParticleShape::Sphere { radius },
+        ParticleShapeBinding::Cone { angle, radius } => ParticleShape::Cone { angle, radius },
+        ParticleShapeBinding::Box { size } => ParticleShape::Box { size },
+        ParticleShapeBinding::Mesh { bounds } => ParticleShape::Mesh { bounds },
+    }
+}
+
+fn physics_sub_trigger(trigger: ParticleSubEmitterTriggerBinding) -> SubEmitterTrigger {
+    match trigger {
+        ParticleSubEmitterTriggerBinding::Birth => SubEmitterTrigger::Birth,
+        ParticleSubEmitterTriggerBinding::Collision => SubEmitterTrigger::Collision,
+        ParticleSubEmitterTriggerBinding::Death => SubEmitterTrigger::Death,
+        ParticleSubEmitterTriggerBinding::Trigger => SubEmitterTrigger::Trigger,
+    }
+}
+
+fn physics_sheet(
+    sheet: unitas_asset::particle::ParticleTextureSheetBinding,
+) -> TextureSheetAnimation {
+    let animation_type = match sheet.animation_type {
+        ParticleTextureSheetTypeBinding::WholeSheet => TextureSheetAnimationType::WholeSheet,
+        ParticleTextureSheetTypeBinding::SingleRow => TextureSheetAnimationType::SingleRow,
+    };
+    TextureSheetAnimation::new(sheet.tiles_x, sheet.tiles_y)
+        .with_animation_type(animation_type)
+        .with_row_index(sheet.row_index)
+        .with_cycles(sheet.cycles)
+        .with_start_frame(sheet.start_frame)
+        .with_frame_over_time(Curve::new(
+            sheet.frame_over_time.start,
+            sheet.frame_over_time.end,
+        ))
 }
 
 #[derive(Default)]

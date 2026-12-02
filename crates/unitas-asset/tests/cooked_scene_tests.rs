@@ -398,6 +398,24 @@ fn presentation_section_mutations() -> Vec<(&'static str, Mutation)> {
                     start_color: [1.0; 4],
                     emission_rate: 8.0,
                     bursts: Vec::new(),
+                    shape: unitas_asset::particle::ParticleShapeBinding::Point,
+                    gravity_modifier: 0.0,
+                    velocity_over_lifetime: None,
+                    force_over_lifetime: None,
+                    color_over_lifetime: None,
+                    size_over_lifetime: None,
+                    sub_emitters: Vec::new(),
+                    texture_sheet_animation: None,
+                    material: unitas_asset::cooked_scene::CookedMaterial {
+                        color: [1.0; 4],
+                        metallic: None,
+                        smoothness: None,
+                        emission_color: None,
+                        albedo: None,
+                        normal: None,
+                        emission: None,
+                        diagnostic: None,
+                    },
                 });
                 Ok(())
             }),
@@ -528,6 +546,11 @@ fn world_section_mutations() -> Vec<(&'static str, Mutation)> {
                     size: [100.0, 30.0, 100.0],
                     heights: vec![0.5, 0.25],
                     diagnostics: Vec::new(),
+                    terrain_layers: Vec::new(),
+                    tree_prototypes: Vec::new(),
+                    tree_instances: Vec::new(),
+                    detail_prototypes: Vec::new(),
+                    detail_patches: Vec::new(),
                 });
                 Ok(())
             }),
@@ -1110,7 +1133,7 @@ fn a_streamed_clip_round_trips_through_encode_decode() -> Result<(), Box<dyn std
         "the header carries the payload version"
     );
     assert_eq!(
-        COOKED_SCENE_VERSION, 4,
+        COOKED_SCENE_VERSION, 5,
         "the payload version carries every schema bump to date"
     );
     let _ = std::fs::remove_dir_all(&root);

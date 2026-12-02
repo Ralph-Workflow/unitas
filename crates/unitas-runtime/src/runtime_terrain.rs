@@ -1,6 +1,13 @@
 use unitas_asset::scene_terrain::TerrainBinding;
+use unitas_asset::terrain_import::{
+    ImportedDetailPatch, ImportedDetailPrototype, ImportedTerrainData, ImportedTerrainLayer,
+    ImportedTreeInstance, ImportedTreePrototype,
+};
 use unitas_core::{EntityId, SceneGraph};
-use unitas_physics::terrain::TerrainData;
+use unitas_physics::terrain::{
+    DetailInstance, DetailPrototype, DetailRenderMode, TerrainData, TerrainLayer, TreeInstance,
+    TreePrototype,
+};
 use unitas_render::Vec3;
 
 use super::Runtime;
@@ -25,17 +32,8 @@ impl Runtime {
             let Ok(data) = TerrainData::new(res, size) else {
                 continue;
             };
-            let max_y = size[1];
-            let mut updates = Vec::with_capacity(binding.terrain_data.heights.len());
-            for row in 0..res {
-                for col in 0..res {
-                    let idx = row * res + col;
-                    if let Some(&norm_h) = binding.terrain_data.heights.get(idx) {
-                        updates.push(([col, row], norm_h.clamp(0.0, 1.0) * max_y));
-                    }
-                }
-            }
-            data.set_heights(&updates);
+            apply_terrain_heights(&data, res, size, &binding.terrain_data.heights);
+            apply_terrain_surface_data(&data, res, &binding.terrain_data);
             let world_origin = graph.world_transform(entity).map_or([0.0; 3], |t| {
                 [
                     f64::from(t.translation[0]),
@@ -103,7 +101,157 @@ impl Runtime {
         let origin = self.terrain.render_origin(entity);
         [origin[0] as f32, origin[1] as f32, origin[2] as f32]
     }
+}
 
+fn apply_terrain_heights(data: &TerrainData, res: usize, size: [f64; 3], heights: &[f64]) {
+    let max_y = size[1];
+    let mut updates = Vec::with_capacity(heights.len());
+    for row in 0..res {
+        for col in 0..res {
+            let idx = row * res + col;
+            if let Some(&norm_h) = heights.get(idx) {
+                updates.push(([col, row], norm_h.clamp(0.0, 1.0) * max_y));
+            }
+        }
+    }
+    data.set_heights(&updates);
+}
+
+fn apply_terrain_surface_data(data: &TerrainData, res: usize, imported: &ImportedTerrainData) {
+    apply_terrain_layers(data, res, &imported.terrain_layers);
+    apply_tree_surface(data, &imported.tree_prototypes, &imported.tree_instances);
+    apply_detail_surface(
+        data,
+        imported.size,
+        &imported.detail_prototypes,
+        &imported.detail_patches,
+    );
+}
+
+fn apply_terrain_layers(data: &TerrainData, res: usize, layers: &[ImportedTerrainLayer]) {
+    if layers.is_empty() {
+        return;
+    }
+    for layer in layers {
+        let name = if layer.name.is_empty() {
+            layer
+                .layer_guid
+                .clone()
+                .unwrap_or_else(|| String::from("TerrainLayer"))
+        } else {
+            layer.name.clone()
+        };
+        data.add_terrain_layer(TerrainLayer::new(name, [1.0, 1.0]));
+    }
+    let layer_count = layers.len();
+    let mut weights = vec![0.0; layer_count];
+    weights[0] = 1.0;
+    for row in 0..res {
+        for col in 0..res {
+            data.set_alphamap_weights(col, row, &weights);
+        }
+    }
+}
+
+fn apply_tree_surface(
+    data: &TerrainData,
+    prototypes: &[ImportedTreePrototype],
+    instances: &[ImportedTreeInstance],
+) {
+    for (index, proto) in prototypes.iter().enumerate() {
+        let name = proto
+            .prefab_guid
+            .clone()
+            .unwrap_or_else(|| format!("TreePrototype_{index}"));
+        data.add_tree_prototype(TreePrototype::tree_creator(name, 1));
+    }
+    let cooked: Vec<TreeInstance> = instances
+        .iter()
+        .map(|instance| TreeInstance {
+            prototype: instance.prototype_index,
+            normalized_position: [instance.position[0], instance.position[2]],
+            height_offset: instance.position[1],
+            rotation_y: instance.rotation,
+            scale: instance.height_scale,
+        })
+        .collect();
+    data.set_tree_instances(&cooked);
+}
+
+fn apply_detail_surface(
+    data: &TerrainData,
+    size: [f64; 3],
+    prototypes: &[ImportedDetailPrototype],
+    patches: &[ImportedDetailPatch],
+) {
+    for (index, proto) in prototypes.iter().enumerate() {
+        data.add_detail_prototype(detail_prototype_from_imported(index, proto));
+    }
+    let instances = detail_instances_from_patches(size, patches);
+    data.set_detail_instances(&instances);
+}
+
+fn detail_prototype_from_imported(
+    index: usize,
+    proto: &ImportedDetailPrototype,
+) -> DetailPrototype {
+    let name = proto
+        .prototype_texture_guid
+        .clone()
+        .or_else(|| proto.prototype_guid.clone())
+        .unwrap_or_else(|| format!("DetailPrototype_{index}"));
+    DetailPrototype {
+        name,
+        render_mode: match proto.render_mode {
+            0 => DetailRenderMode::GrassBillboard,
+            1 => DetailRenderMode::VertexLit,
+            _ => DetailRenderMode::Grass,
+        },
+        use_instancing: !proto.use_prototype_mesh,
+        healthy_color: [
+            proto.healthy_color[0],
+            proto.healthy_color[1],
+            proto.healthy_color[2],
+        ],
+        dry_color: [proto.dry_color[0], proto.dry_color[1], proto.dry_color[2]],
+    }
+}
+
+fn detail_instances_from_patches(
+    size: [f64; 3],
+    patches: &[ImportedDetailPatch],
+) -> Vec<DetailInstance> {
+    let mut instances = Vec::new();
+    for patch in patches {
+        let nx = if size[0] > 0.0 {
+            (patch.center[0] / size[0]).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let nz = if size[2] > 0.0 {
+            (patch.center[2] / size[2]).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        for (layer, count) in patch
+            .layer_indices
+            .iter()
+            .zip(patch.number_of_objects.iter())
+        {
+            for _ in 0..*count {
+                instances.push(DetailInstance {
+                    prototype: usize::from(*layer),
+                    normalized_position: [nx, nz],
+                    height_offset: patch.center[1],
+                    scale: 1.0,
+                });
+            }
+        }
+    }
+    instances
+}
+
+impl Runtime {
     fn upsert_terrain_render_mesh(&mut self, entity: EntityId, mesh: TerrainHeightMesh) {
         let origin = self.terrain_render_origin(entity);
         let positions = mesh

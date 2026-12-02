@@ -27,7 +27,7 @@ use self::scene_physics::{
 pub use self::scene_physics::{ArticulationBodyComponent, WheelColliderComponent};
 use self::scene_ui::collect_ui;
 
-pub use crate::particle::PARTICLE_SYSTEM_CLASS;
+pub use crate::particle::{PARTICLE_SYSTEM_CLASS, PARTICLE_SYSTEM_RENDERER_CLASS};
 pub use crate::trail::TRAIL_RENDERER_CLASS;
 pub use scene_anim::AnimatorBinding;
 pub use scene_audio::{AudioFilterComponent, AudioFilterKind};
@@ -645,6 +645,16 @@ pub struct RenderBinding {
 pub struct ParticleBinding {
     pub entity: EntityId,
     pub binding: ParticleSystemBinding,
+    pub material_guid: Option<AssetGuid>,
+    pub material_path: Option<PathBuf>,
+    pub material_diagnostic: Option<String>,
+    pub material_color: [f32; 4],
+    pub albedo_tex_path: Option<PathBuf>,
+    pub normal_tex_path: Option<PathBuf>,
+    pub emission_tex_path: Option<PathBuf>,
+    pub metallic: Option<f32>,
+    pub smoothness: Option<f32>,
+    pub emission_color: Option<[f32; 4]>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1131,8 +1141,13 @@ fn assemble_documents(
         index,
     })?;
     set.ui = collect_ui(stream, &set.game_objects, &instance_roots, index);
-    let (particles, trails) =
-        collect_particles_and_trails(stream, &set.game_objects, &instance_roots);
+    let (particles, trails) = collect_particles_and_trails(
+        stream,
+        &set.game_objects,
+        &instance_roots,
+        index,
+        material_properties,
+    );
     set.particles = particles;
     set.trails = trails;
     set.animators = scene_anim::collect_animators(stream, &set.game_objects, &instance_roots);
@@ -1809,9 +1824,12 @@ fn collect_particles_and_trails(
     stream: &Stream,
     game_objects: &GameObjectRecords,
     instance_roots: &HashSet<i64>,
+    index: Option<&GuidIndex>,
+    material_properties: &mut HashMap<PathBuf, MaterialProperties>,
 ) -> (Vec<ParticleBinding>, Vec<TrailBinding>) {
     let mut particles = Vec::new();
     let mut trails = Vec::new();
+    let mut renderer_materials: HashMap<EntityId, ParticleRendererMaterial> = HashMap::new();
     for document in &stream.documents {
         if document.stripped {
             continue;
@@ -1827,7 +1845,36 @@ fn collect_particles_and_trails(
                     None => continue,
                 };
                 if let Some(entity) = component_entity(body, game_objects, instance_roots) {
-                    particles.push(ParticleBinding { entity, binding });
+                    particles.push(ParticleBinding {
+                        entity,
+                        binding,
+                        material_guid: None,
+                        material_path: None,
+                        material_diagnostic: None,
+                        material_color: [1.0; 4],
+                        albedo_tex_path: None,
+                        normal_tex_path: None,
+                        emission_tex_path: None,
+                        metallic: None,
+                        smoothness: None,
+                        emission_color: None,
+                    });
+                }
+            }
+            PARTICLE_SYSTEM_RENDERER_CLASS => {
+                let body = match document
+                    .root
+                    .get("ParticleSystemRenderer")
+                    .or_else(|| document_body(document))
+                {
+                    Some(body) => body,
+                    None => continue,
+                };
+                if let Some(entity) = component_entity(body, game_objects, instance_roots) {
+                    renderer_materials.insert(
+                        entity,
+                        particle_renderer_material(entity, body, index, material_properties),
+                    );
                 }
             }
             TRAIL_RENDERER_CLASS => {
@@ -1845,7 +1892,60 @@ fn collect_particles_and_trails(
             _ => {}
         }
     }
+    for particle in &mut particles {
+        let Some(material) = renderer_materials.remove(&particle.entity) else {
+            continue;
+        };
+        particle.material_guid = material.guid;
+        particle.material_path = material.path;
+        particle.material_diagnostic = material.diagnostic;
+        particle.material_color = material.color;
+        particle.albedo_tex_path = material.albedo_tex_path;
+        particle.normal_tex_path = material.normal_tex_path;
+        particle.emission_tex_path = material.emission_tex_path;
+        particle.metallic = material.metallic;
+        particle.smoothness = material.smoothness;
+        particle.emission_color = material.emission_color;
+    }
     (particles, trails)
+}
+
+struct ParticleRendererMaterial {
+    guid: Option<AssetGuid>,
+    path: Option<PathBuf>,
+    diagnostic: Option<String>,
+    color: [f32; 4],
+    albedo_tex_path: Option<PathBuf>,
+    normal_tex_path: Option<PathBuf>,
+    emission_tex_path: Option<PathBuf>,
+    metallic: Option<f32>,
+    smoothness: Option<f32>,
+    emission_color: Option<[f32; 4]>,
+}
+
+fn particle_renderer_material(
+    entity: EntityId,
+    body: &Node,
+    index: Option<&GuidIndex>,
+    material_properties: &mut HashMap<PathBuf, MaterialProperties>,
+) -> ParticleRendererMaterial {
+    let (guid, path, diagnostic) = resolve_material_reference(entity, body, index);
+    let properties = match (&path, index) {
+        (Some(path), Some(index)) => resolve_material_properties(path, index, material_properties),
+        _ => MaterialProperties::default(),
+    };
+    ParticleRendererMaterial {
+        guid,
+        path,
+        diagnostic,
+        color: properties.color,
+        albedo_tex_path: properties.albedo_tex_path,
+        normal_tex_path: properties.normal_tex_path,
+        emission_tex_path: properties.emission_tex_path,
+        metallic: properties.metallic,
+        smoothness: properties.smoothness,
+        emission_color: properties.emission_color,
+    }
 }
 
 fn yaml_i32(node: Option<&Node>, default: i32) -> i32 {
@@ -1974,6 +2074,7 @@ fn handled_component_class(class_id: u32) -> bool {
                 | AUDIO_CLIP_CLASS
                 | PHYSIC_MATERIAL_CLASS
                 | PARTICLE_SYSTEM_CLASS
+                | PARTICLE_SYSTEM_RENDERER_CLASS
                 | TRAIL_RENDERER_CLASS
                 | ANIMATOR_CLASS
                 | NAV_MESH_AGENT_CLASS

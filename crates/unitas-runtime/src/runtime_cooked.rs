@@ -37,7 +37,10 @@ use unitas_asset::scene::{
     UiPadding, UiTextComponent,
 };
 use unitas_asset::scene_terrain::TerrainBinding;
-use unitas_asset::terrain_import::ImportedTerrainData;
+use unitas_asset::terrain_import::{
+    ImportedDetailPatch, ImportedDetailPrototype, ImportedTerrainData, ImportedTerrainLayer,
+    ImportedTreeInstance, ImportedTreePrototype,
+};
 use unitas_asset::trail::TrailRendererBinding;
 use unitas_core::{EntityId, SceneGraph};
 use unitas_render::image::{Image, Rgba8};
@@ -104,11 +107,67 @@ pub fn terrain_bindings_from_cooked(scene: &CookedScene) -> Vec<TerrainBinding> 
             terrain_data_guid: None,
             terrain_data_path: None,
             terrain_data: ImportedTerrainData {
-                name: String::from("TerrainData"),
                 heightmap_resolution: terrain.heightmap_resolution,
                 size: terrain.size,
                 heights: terrain.heights.clone(),
-                diagnostics: Vec::new(),
+                terrain_layers: terrain
+                    .terrain_layers
+                    .iter()
+                    .map(|layer| ImportedTerrainLayer {
+                        name: layer.name.clone(),
+                        layer_guid: layer.layer_guid.clone(),
+                        diffuse_texture_guid: layer.diffuse_texture_guid.clone(),
+                    })
+                    .collect(),
+                tree_prototypes: terrain
+                    .tree_prototypes
+                    .iter()
+                    .map(|proto| ImportedTreePrototype {
+                        prefab_guid: proto.prefab_guid.clone(),
+                        bend_factor: proto.bend_factor,
+                    })
+                    .collect(),
+                tree_instances: terrain
+                    .tree_instances
+                    .iter()
+                    .map(|instance| ImportedTreeInstance {
+                        prototype_index: instance.prototype_index,
+                        position: instance.position,
+                        width_scale: instance.width_scale,
+                        height_scale: instance.height_scale,
+                        rotation: instance.rotation,
+                        color: instance.color,
+                    })
+                    .collect(),
+                detail_prototypes: terrain
+                    .detail_prototypes
+                    .iter()
+                    .map(|proto| ImportedDetailPrototype {
+                        prototype_guid: proto.prototype_guid.clone(),
+                        prototype_texture_guid: proto.prototype_texture_guid.clone(),
+                        density: proto.density,
+                        min_width: proto.min_width,
+                        max_width: proto.max_width,
+                        min_height: proto.min_height,
+                        max_height: proto.max_height,
+                        noise_spread: proto.noise_spread,
+                        healthy_color: proto.healthy_color,
+                        dry_color: proto.dry_color,
+                        render_mode: proto.render_mode,
+                        use_prototype_mesh: proto.use_prototype_mesh,
+                    })
+                    .collect(),
+                detail_patches: terrain
+                    .detail_patches
+                    .iter()
+                    .map(|patch| ImportedDetailPatch {
+                        center: patch.center,
+                        extent: patch.extent,
+                        layer_indices: patch.layer_indices.clone(),
+                        number_of_objects: patch.number_of_objects.clone(),
+                    })
+                    .collect(),
+                ..Default::default()
             },
             diagnostics: terrain.diagnostics.clone(),
         })
@@ -169,26 +228,33 @@ pub fn baked_render_materials_from_cooked(
 ) -> BTreeMap<u64, BakedRenderMaterial> {
     let mut materials = BTreeMap::new();
     for renderer in &scene.mesh_renderers {
-        let albedo = renderer.material.albedo.as_ref().and_then(image_from_blob);
-        let normal = renderer.material.normal.as_ref().and_then(image_from_blob);
-        let emission = renderer
-            .material
-            .emission
-            .as_ref()
-            .and_then(image_from_blob);
-        if albedo.is_none() && normal.is_none() && emission.is_none() {
-            continue;
-        }
-        materials.insert(
-            renderer.entity,
-            BakedRenderMaterial {
-                albedo,
-                normal,
-                emission,
-            },
-        );
+        insert_baked_material(&mut materials, renderer.entity, &renderer.material);
+    }
+    for particle in &scene.particles {
+        insert_baked_material(&mut materials, particle.entity, &particle.material);
     }
     materials
+}
+
+fn insert_baked_material(
+    materials: &mut BTreeMap<u64, BakedRenderMaterial>,
+    entity: u64,
+    material: &unitas_asset::cooked_scene::CookedMaterial,
+) {
+    let albedo = material.albedo.as_ref().and_then(image_from_blob);
+    let normal = material.normal.as_ref().and_then(image_from_blob);
+    let emission = material.emission.as_ref().and_then(image_from_blob);
+    if albedo.is_none() && normal.is_none() && emission.is_none() {
+        return;
+    }
+    materials.insert(
+        entity,
+        BakedRenderMaterial {
+            albedo,
+            normal,
+            emission,
+        },
+    );
 }
 
 /// The collider-mesh geometry the payload baked, keyed by physics-body
@@ -800,7 +866,41 @@ pub(crate) fn particles_from_cooked(particles: &[CookedParticle]) -> Vec<Particl
                         interval: burst.interval,
                     })
                     .collect(),
+                shape: particle.shape,
+                gravity_modifier: particle.gravity_modifier,
+                velocity_over_lifetime: particle.velocity_over_lifetime,
+                force_over_lifetime: particle.force_over_lifetime,
+                color_over_lifetime: particle.color_over_lifetime,
+                size_over_lifetime: particle.size_over_lifetime,
+                sub_emitters: particle
+                    .sub_emitters
+                    .iter()
+                    .map(|sub| unitas_asset::particle::ParticleSubEmitterBinding {
+                        trigger: match sub.trigger {
+                            1 => {
+                                unitas_asset::particle::ParticleSubEmitterTriggerBinding::Collision
+                            }
+                            2 => unitas_asset::particle::ParticleSubEmitterTriggerBinding::Death,
+                            3 => unitas_asset::particle::ParticleSubEmitterTriggerBinding::Trigger,
+                            _ => unitas_asset::particle::ParticleSubEmitterTriggerBinding::Birth,
+                        },
+                        sub_emitter: entity(sub.sub_emitter),
+                        emit_probability: sub.emit_probability,
+                        emit_count: sub.emit_count,
+                    })
+                    .collect(),
+                texture_sheet_animation: particle.texture_sheet_animation,
             },
+            material_guid: None,
+            material_path: None,
+            material_diagnostic: particle.material.diagnostic.clone(),
+            material_color: particle.material.color,
+            albedo_tex_path: None,
+            normal_tex_path: None,
+            emission_tex_path: None,
+            metallic: particle.material.metallic,
+            smoothness: particle.material.smoothness,
+            emission_color: particle.material.emission_color,
         })
         .collect()
 }

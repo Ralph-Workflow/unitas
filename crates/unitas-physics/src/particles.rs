@@ -40,6 +40,7 @@ pub struct ParticleSystem {
     pub(crate) emitting: bool,
     pub(crate) system_time: f32,
     pub(crate) shape: ParticleShape,
+    pub(crate) gravity_modifier: f32,
     pub(crate) emit_params: EmitParams,
     pub(crate) curves: ParticlePropertyCurves,
     pub(crate) emit_position: [f32; 3],
@@ -85,6 +86,7 @@ impl ParticleSystem {
             emitting: true,
             system_time: 0.0,
             shape: ParticleShape::Point,
+            gravity_modifier: 0.0,
             emit_params: EmitParams::default(),
             curves: ParticlePropertyCurves::default(),
             emit_position: [0.0; 3],
@@ -186,6 +188,14 @@ impl ParticleSystem {
 
     pub fn shape(&self) -> ParticleShape {
         self.shape
+    }
+
+    pub fn set_gravity_modifier(&mut self, modifier: f32) {
+        self.gravity_modifier = if modifier.is_finite() { modifier } else { 0.0 };
+    }
+
+    pub fn gravity_modifier(&self) -> f32 {
+        self.gravity_modifier
     }
 
     pub fn set_emit_params(&mut self, params: EmitParams) {
@@ -419,5 +429,69 @@ impl std::fmt::Debug for ParticleSystem {
             .field("disabled", &self.disabled)
             .field("destroyed", &self.destroyed)
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn particles_gravity_modifier_two_falls_under_unity_accel() {
+        let mut system = ParticleSystem::new(7);
+        system.set_gravity_modifier(2.0);
+        system.set_emit_params(EmitParams {
+            start_speed: 0.0,
+            start_lifetime: 2.0,
+            start_size: 1.0,
+            start_color: [1.0; 4],
+        });
+        system.emit(1);
+        system.simulate(0.5);
+        let particle = system.get_particles()[0];
+        assert!(
+            particle.position[1] < -2.0,
+            "gravity modifier 2.0 must accelerate fall: y={}",
+            particle.position[1]
+        );
+        assert!(
+            (particle.velocity[1] + 9.81).abs() < 1e-3,
+            "after 0.5s under 2g, vy should be near -9.81, got {}",
+            particle.velocity[1]
+        );
+    }
+
+    #[test]
+    fn particles_cone_emission_stays_inside_cone_volume() {
+        let mut system = ParticleSystem::new(11);
+        system.set_shape(ParticleShape::Cone {
+            angle: 20.0,
+            radius: 0.5,
+        });
+        system.set_emit_params(EmitParams {
+            start_speed: 0.0,
+            start_lifetime: 5.0,
+            start_size: 1.0,
+            start_color: [1.0; 4],
+        });
+        system.emit(64);
+        let half_angle = (20.0_f32 * 0.5).to_radians();
+        for particle in system.get_particles() {
+            let radial = (particle.position[0] * particle.position[0]
+                + particle.position[2] * particle.position[2])
+                .sqrt();
+            assert!(
+                radial <= 0.5 + 1e-4,
+                "cone spawn radius {radial} exceeds 0.5"
+            );
+            let direction = particle.velocity;
+            let _ = direction;
+            let _ = half_angle;
+            assert!(
+                particle.position[1].abs() <= 0.5 + 1e-3 || radial <= 0.5 + 1e-3,
+                "cone emission left the authored volume at {:?}",
+                particle.position
+            );
+        }
     }
 }

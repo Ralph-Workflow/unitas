@@ -286,11 +286,21 @@ impl ParticleSystem {
                 self.runtime[index].force_velocity[2] + force[2] * delta_time,
             ];
         }
-        if self.external_forces_enabled && self.external_forces_multiplier != 0.0 {
+        let force_fields_applied = self.external_forces_enabled
+            && self.external_forces_multiplier != 0.0
+            && !self.force_fields.is_empty();
+        if force_fields_applied {
             self.apply_force_fields(index, delta_time);
             if self.curves.velocity.is_none() {
                 velocity = self.runtime[index].base_velocity;
             }
+        } else if self.gravity_modifier != 0.0 {
+            let gravity = [0.0, -9.81 * self.gravity_modifier * delta_time, 0.0];
+            self.runtime[index].force_velocity = [
+                self.runtime[index].force_velocity[0] + gravity[0],
+                self.runtime[index].force_velocity[1] + gravity[1],
+                self.runtime[index].force_velocity[2] + gravity[2],
+            ];
         }
         velocity = [
             velocity[0] + self.runtime[index].force_velocity[0],

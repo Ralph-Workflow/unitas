@@ -1,3 +1,8 @@
+use unitas_asset::cooked_project::default_project;
+use unitas_asset::cooked_scene::{
+    CookedDetailPatch, CookedDetailPrototype, CookedNode, CookedScene, CookedTerrain,
+    CookedTerrainLayer, CookedTreeInstance, CookedTreePrototype, scene_digest,
+};
 use unitas_core::EntityId;
 use unitas_physics::navigation::NavMeshBuildSettings;
 use unitas_physics::terrain::{
@@ -599,4 +604,165 @@ fn settings() -> NavMeshBuildSettings {
         cell_size: 0.25,
         ..NavMeshBuildSettings::default()
     }
+}
+
+fn empty_cooked_scene(name: &str) -> CookedScene {
+    CookedScene {
+        scene_name: name.to_string(),
+        digest: 0,
+        nodes: Vec::new(),
+        scripts: Vec::new(),
+        bodies: Vec::new(),
+        colliders_2d: Vec::new(),
+        effectors_2d: Vec::new(),
+        audio: Vec::new(),
+        cameras: Vec::new(),
+        mesh_renderers: Vec::new(),
+        lights: Vec::new(),
+        environment: None,
+        sprites: Vec::new(),
+        particles: Vec::new(),
+        trails: Vec::new(),
+        animators: Vec::new(),
+        nav_agents: Vec::new(),
+        nav_obstacles: Vec::new(),
+        nav_links: Vec::new(),
+        nav_surfaces: Vec::new(),
+        terrains: Vec::new(),
+        canvases: Vec::new(),
+        rect_transforms: Vec::new(),
+        ui_elements: Vec::new(),
+        layout_groups: Vec::new(),
+        content_size_fitters: Vec::new(),
+        tilemaps: Vec::new(),
+        project_settings: default_project(),
+    }
+}
+
+#[test]
+fn cooked_terrain_splat_tree_detail_round_trips_into_runtime_world() -> TestResult {
+    let mut scene = empty_cooked_scene("terrain-surface-roundtrip");
+    scene.nodes.push(CookedNode {
+        id: 40,
+        name: String::from("DressedTerrain"),
+        translation: [0.0; 3],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: [1.0; 3],
+        parent: None,
+    });
+    scene.terrains.push(CookedTerrain {
+        entity: 40,
+        enabled: true,
+        heightmap_resolution: 2,
+        size: [64.0, 16.0, 64.0],
+        heights: vec![0.0, 0.25, 0.5, 1.0],
+        diagnostics: Vec::new(),
+        terrain_layers: vec![
+            CookedTerrainLayer {
+                name: String::from("Grass"),
+                layer_guid: Some(String::from("layer-grass")),
+                diffuse_texture_guid: Some(String::from("diff-grass")),
+            },
+            CookedTerrainLayer {
+                name: String::from("Dirt"),
+                layer_guid: Some(String::from("layer-dirt")),
+                diffuse_texture_guid: None,
+            },
+            CookedTerrainLayer {
+                name: String::from("Rock"),
+                layer_guid: None,
+                diffuse_texture_guid: Some(String::from("diff-rock")),
+            },
+        ],
+        tree_prototypes: vec![
+            CookedTreePrototype {
+                prefab_guid: Some(String::from("tree-oak")),
+                bend_factor: 0.25,
+            },
+            CookedTreePrototype {
+                prefab_guid: Some(String::from("tree-fir")),
+                bend_factor: 0.0,
+            },
+        ],
+        tree_instances: vec![
+            CookedTreeInstance {
+                prototype_index: 0,
+                position: [0.25, 0.0, 0.75],
+                width_scale: 1.0,
+                height_scale: 1.2,
+                rotation: 0.5,
+                color: [1.0; 4],
+            },
+            CookedTreeInstance {
+                prototype_index: 1,
+                position: [0.8, 0.1, 0.2],
+                width_scale: 1.5,
+                height_scale: 2.0,
+                rotation: 1.0,
+                color: [0.9, 0.8, 0.7, 1.0],
+            },
+        ],
+        detail_prototypes: vec![CookedDetailPrototype {
+            prototype_guid: None,
+            prototype_texture_guid: Some(String::from("grass-tex")),
+            density: 0.8,
+            min_width: 0.5,
+            max_width: 1.5,
+            min_height: 0.4,
+            max_height: 1.2,
+            noise_spread: 0.2,
+            healthy_color: [0.2, 0.9, 0.1, 1.0],
+            dry_color: [0.8, 0.7, 0.2, 1.0],
+            render_mode: 2,
+            use_prototype_mesh: false,
+        }],
+        detail_patches: vec![CookedDetailPatch {
+            center: [8.0, 0.0, 8.0],
+            extent: [8.0, 1.0, 8.0],
+            layer_indices: vec![0, 0],
+            number_of_objects: vec![3, 1],
+        }],
+    });
+    scene.digest = scene_digest(&scene);
+    let encoded = scene.encode()?;
+    let decoded = CookedScene::decode(&encoded)?;
+    assert_eq!(decoded.terrains[0].terrain_layers.len(), 3);
+    assert_eq!(decoded.terrains[0].tree_instances.len(), 2);
+    assert_eq!(decoded.terrains[0].detail_patches.len(), 1);
+
+    let mut runtime = Runtime::new()?;
+    runtime.load_cooked_scene_bytes(&encoded)?;
+    // The runtime shifts cooked entity ids by its own entity base, so the
+    // terrain entity is found through the scene graph by its authored name.
+    let terrain_entity = runtime
+        .scene_graph()
+        .and_then(|graph| {
+            graph.breadth_first_order().into_iter().find(|id| {
+                graph
+                    .entity(*id)
+                    .is_some_and(|entity| entity.name == "DressedTerrain")
+            })
+        })
+        .ok_or("dressed terrain node missing from the scene graph")?;
+    let terrain = runtime
+        .terrain()
+        .terrain(terrain_entity)
+        .ok_or("dressed terrain missing from runtime world")?;
+    let data = terrain.data();
+    assert_eq!(data.terrain_layers().len(), 3);
+    assert_eq!(data.alphamap_weights(0, 0).len(), 3);
+    assert!((data.alphamap_weights(0, 0)[0] - 1.0).abs() < 1e-9);
+    assert_eq!(data.tree_prototypes().len(), 2);
+    let trees = data.tree_instances();
+    assert_eq!(trees.len(), 2);
+    assert_eq!(trees[0].prototype, 0);
+    assert_eq!(trees[0].normalized_position, [0.25, 0.75]);
+    assert_eq!(trees[1].prototype, 1);
+    assert!((trees[1].scale - 2.0).abs() < 1e-9);
+    assert_eq!(data.detail_prototypes().len(), 1);
+    let details = data.detail_instances();
+    assert_eq!(details.len(), 4);
+    assert!((details[0].normalized_position[0] - 0.125).abs() < 1e-9);
+    assert!((details[0].normalized_position[1] - 0.125).abs() < 1e-9);
+    Ok(())
 }

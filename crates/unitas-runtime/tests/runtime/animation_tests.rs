@@ -3,10 +3,10 @@ use std::path::Path;
 
 use unitas_animation::curve::{AssetReference, ObjectReferenceCurve, ObjectReferenceKey};
 use unitas_animation::{
-    AnimationClip, AnimatorController, AnimatorControllerLayer, AnimatorState, ConditionOp,
-    CurveBinding, CurveBindingTarget, FloatCurve, Keyframe, LayerBlendingMode, ParameterDef,
-    PropertyCurve, StateMotion, StateTransition, TransitionCondition, TransitionTarget, WrapMode,
-    decode_controller_binary, encode_controller_binary,
+    AnimationClip, AnimatorController, AnimatorControllerLayer, AnimatorFrame, AnimatorState,
+    ConditionOp, CurveBinding, CurveBindingTarget, FloatCurve, Keyframe, LayerBlendingMode,
+    ParameterDef, PropertyCurve, StateMotion, StateTransition, TransitionCondition,
+    TransitionTarget, WrapMode, decode_controller_binary, encode_controller_binary,
 };
 use unitas_core::EntityId;
 use unitas_runtime::{
@@ -1149,7 +1149,7 @@ fn ani_001_outcome_27_preview_play_mode_and_built_player_produce_identical_pose_
     play_world.set_controller(play_entity, ctrl_handle)?;
     let mut play_poses = Vec::new();
     for dt in frame_deltas {
-        play_world.tick(f64::from(dt));
+        play_world.tick_frame(&AnimatorFrame::new(dt, dt, 1.0 / 60.0));
         let tr = play_world
             .transform(play_entity)
             .ok_or("missing transform")?;
@@ -1250,12 +1250,12 @@ fn ani_001_outcome_29_disable_and_enable_resets_or_keeps_state_and_preserves_las
     let handle = world.register_controller(controller);
     world.set_controller(entity, handle)?;
 
-    world.tick(1.0);
+    world.tick_frame(&AnimatorFrame::new(1.0, 1.0, 1.0 / 60.0));
     let tr_a = world.transform(entity).ok_or("missing transform")?;
     assert!((tr_a.translation[1] - 9.0).abs() < 1e-5);
 
     world.set_bool(entity, "next", true)?;
-    world.tick(0.5);
+    world.tick_frame(&AnimatorFrame::new(0.5, 0.5, 1.0 / 60.0));
     assert_eq!(world.state_info(entity)?.state_index, 1);
     let tr_b = world.transform(entity).ok_or("missing transform")?;
     assert!(
@@ -1496,7 +1496,7 @@ fn ani_002_outcome_32_legacy_animation_component_plays_and_cross_fades_legacy_cl
     world.ensure_animator(entity, unitas_core::Transform::default());
     world.set_legacy_animation(entity, legacy);
 
-    world.tick(0.1);
+    world.tick_frame(&AnimatorFrame::new(0.1, 0.1, 1.0 / 60.0));
     let pos_walk = world
         .transform(entity)
         .ok_or("missing transform")?
@@ -1507,7 +1507,7 @@ fn ani_002_outcome_32_legacy_animation_component_plays_and_cross_fades_legacy_cl
         .legacy_animation_mut(entity)
         .ok_or("missing legacy")?
         .cross_fade("Run", 1.0)?;
-    world.tick(0.5);
+    world.tick_frame(&AnimatorFrame::new(0.5, 0.5, 1.0 / 60.0));
     let pos_mid = world
         .transform(entity)
         .ok_or("missing transform")?
@@ -1517,7 +1517,7 @@ fn ani_002_outcome_32_legacy_animation_component_plays_and_cross_fades_legacy_cl
         "ANI-002 outcome 32: legacy Animation cross-fade at 50% must blend pose to 5.0, got {pos_mid}"
     );
 
-    world.tick(0.5);
+    world.tick_frame(&AnimatorFrame::new(0.5, 0.5, 1.0 / 60.0));
     let pos_end = world
         .transform(entity)
         .ok_or("missing transform")?
@@ -1590,7 +1590,11 @@ fn ani_001_outcome_27_preview_play_mode_and_built_player_match_pose_and_events_i
     let mut play_poses = Vec::new();
     for delta in frame_deltas {
         world.set_speed(entity, delta.signum() as f32)?;
-        world.tick(delta.abs());
+        world.tick_frame(&AnimatorFrame::new(
+            delta.abs() as f32,
+            delta.abs() as f32,
+            1.0 / 60.0,
+        ));
         let transform = world.transform(entity).ok_or("missing transform")?;
         play_poses.push(transform.translation[0]);
     }
@@ -1694,12 +1698,12 @@ fn ani_001_outcome_28_state_machine_behaviour_callback_order_is_observable_at_ru
 
     let mut order: Vec<Vec<String>> = Vec::new();
     for _ in 0..2 {
-        world.tick(0.1);
+        world.tick_frame(&AnimatorFrame::new(0.1, 0.1, 1.0 / 60.0));
         order.push(names(world.callbacks(entity).ok_or("missing callbacks")?));
     }
     world.set_trigger(entity, "go")?;
     for _ in 0..6 {
-        world.tick(0.1);
+        world.tick_frame(&AnimatorFrame::new(0.1, 0.1, 1.0 / 60.0));
         order.push(names(world.callbacks(entity).ok_or("missing callbacks")?));
     }
 

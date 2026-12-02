@@ -692,19 +692,37 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 missing: None,
             },
             OwnedCapabilityPart {
-                behavior: "a wheel collider is reachable from a Unity scene and from the C# surface",
-                location: "crates/unitas-runtime/src/physics.rs",
+                behavior: "a wheel collider is reachable from a Unity scene and from the runtime: the import yields a wheel component (crates/unitas-asset/src/scene.rs:440), the runtime attaches the vehicle (crates/unitas-runtime/src/runtime_physics.rs:107), and the runtime entry point is crates/unitas-runtime/src/abi_wheel.rs:36",
+                location: "crates/unitas-asset/src/scene.rs",
+                evidence: &[
+                    "crates/unitas-runtime/tests/runtime/physics_tests.rs::wheel_and_articulation_scene_components_cook_into_runtime_bodies_and_step",
+                    "crates/unitas-runtime/tests/runtime/physics_tests.rs::wheel_and_articulation_abi_create_configure_and_report_state",
+                ],
+                missing: None,
+            },
+            OwnedCapabilityPart {
+                behavior: "a wheel collider is reachable from the managed C# surface",
+                location: "bridge/UnityEngine/Collider.cs",
                 evidence: &[],
                 missing: Some(
-                    "no runtime or C# entry point exists for a wheel collider, so a wheel can only be driven from Rust",
+                    "the managed C# surface has no WheelCollider class: the only wheel type the bridge declares is the 2D WheelJoint2D (bridge/UnityEngine/Joints2D.Extended.cs:269, bridge/Unitas.Bridge.Tests/JointTests.2D.cs:54), so a Unity script cannot create or drive a wheel collider",
                 ),
             },
             OwnedCapabilityPart {
-                behavior: "an articulation body is reachable from a Unity scene and from the C# surface",
-                location: "crates/unitas-runtime/src/physics.rs",
+                behavior: "an articulation body is reachable from a Unity scene and from the runtime: the import yields an articulation component (crates/unitas-asset/src/scene.rs:441), the runtime attaches the body (crates/unitas-runtime/src/runtime_physics.rs:111), and the runtime entry point is crates/unitas-runtime/src/abi_articulation.rs:37",
+                location: "crates/unitas-asset/src/scene.rs",
+                evidence: &[
+                    "crates/unitas-runtime/tests/runtime/physics_tests.rs::wheel_and_articulation_scene_components_cook_into_runtime_bodies_and_step",
+                    "crates/unitas-runtime/tests/runtime/physics_tests.rs::wheel_and_articulation_abi_create_configure_and_report_state",
+                ],
+                missing: None,
+            },
+            OwnedCapabilityPart {
+                behavior: "an articulation body is reachable from the managed C# surface",
+                location: "bridge/UnityEngine/Component.cs",
                 evidence: &[],
                 missing: Some(
-                    "no runtime or C# entry point exists for an articulation body, so an articulation can only be driven from Rust",
+                    "the managed C# surface has no ArticulationBody class: the bridge declares no such type, so a Unity script cannot create or drive an articulation body",
                 ),
             },
             OwnedCapabilityPart {
@@ -712,7 +730,7 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 location: "crates/unitas-runtime/src/physics.rs",
                 evidence: &[],
                 missing: Some(
-                    "no runtime or C# entry point exists for cloth, so cloth can only be driven from Rust",
+                    "the scene import yields no cloth component (the PhysicsBinding record at crates/unitas-asset/src/scene.rs:435 has no cloth field), the runtime has no cloth wiring (the cloth solver is exported only by crates/unitas-physics/src/lib.rs:5), and the managed C# surface has no Cloth class, so cloth can only be driven from Rust",
                 ),
             },
         ],
