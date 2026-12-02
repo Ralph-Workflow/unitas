@@ -407,14 +407,26 @@ The named non-default profiles, each with the five required fields:
   0 to 1 to 0, with `real_input_observed` and `real_input_mode` recording
   whether the flip came from the trusted path or only from the untrusted
   fallback event), and a clock oracle (two `nativeProfilerMs` samples where
-  the second is larger than the first and positive); fails hard when run;
-  last run 2026-12-01: the lane is green — the lane report at
+  the second is larger than the first and positive); the packaged lane also
+  folds three browser facts into the same `ok` and `reason` fields: a
+  served-header oracle (the lane's own server answers the index page with
+  `Cross-Origin-Opener-Policy: same-origin` and
+  `Cross-Origin-Embedder-Policy: require-corp`, serves the packaged wasm
+  module as `application/wasm` and the packaged script with
+  `Cache-Control: no-store`), a mouse-button oracle (a trusted CDP
+  `Input.dispatchMouseEvent` press and release for the left, middle and
+  right buttons each drive the engine's published mouse-button state down
+  and back up), and a reload-persistence oracle (a PlayerPrefs value written
+  through the managed host in one browser session is read back unchanged
+  after the page reloads, with the page reporting the preferences as
+  loaded); fails hard when run;
+  last run 2026-12-02: the lane is green — the lane report at
   `target/web-lane/report.json` records `ok` true with an empty `reason`, so
-  every folded oracle passed: canvas painted against the 0.5 % floor,
-  `presentStatus` 0, a running browser `AudioContext`, trusted-CDP input and
-  pointer oracles observed, the clock oracle's second profiler sample larger
-  than the first, and `managedBoot` 1; the wgpu noop render blocker and the
-  missing browser audio path this row carried before are retired by that run;
+  every folded oracle passed, including the three browser facts added on
+  this date: the served headers carry `same-origin`, `require-corp`,
+  `application/wasm` and `no-store`; the left, middle and right buttons
+  each registered a press and a release through the trusted CDP path; and
+  the preference `unity.WebLanePersistenceProbe` survived the page reload;
   staleness horizon one milestone.
 - Lane, ownership, and policy records name subsystems or areas, never
   worktrees, branches, or agents.
@@ -426,7 +438,7 @@ The named non-default profiles, each with the five required fields:
 | `make verify-samples` | 2026-12-01 | this gate-lane review entry; the lane's scenario steps run through the player's hosted control path, and a lane run on this date passed every scenario including `marble-rush:bumper_restitution` after Single-load scene rematerialization cleared stale parent links so the kinematic `RotatingPlatform` stays at its authored root pose |
 | `make verify-benchmark` | 2026-12-01 | this gate-lane review entry and the benchmark inputs under `samples/marble-rush/Benchmarks/agent-authoring/bonus-pickup/`; the lane ran green on this date after repairing ThreadPool stack overflow on native runtime create during `scenario.run` (and the earlier `tests.run` meta-scan path), so every advertised criterion passed and the workspace was restored |
 | `make verify-device` | 2026-11-30 | this gate-lane review entry; the lane ran green on this host with the device audio path delivering the sample's own chime: the captured device stream carries 875 Hz tone energy of 0.06247 around the logged pickup frame against the 0.00400 tone floor, and the device output synthesized 0 silent frames (the producer starvation counter is zero) because the device now starts with the producer's buffered audio and stops with the window session; `tools/approved_gpu_reference.bmp` was re-approved on 2026-11-26 against the real shadowed device frame: the staged player's bundle now carries the project's `ProjectSettings/` directory next to `Assets/`, so the runtime resolves the `Standalone` quality level and the device frame carries the directional shadow instead of the shadows-off fallback; the approved file is the exact capture the lane produces today (two consecutive captures differ in 0 of 76 800 pixels; the fresh capture matches the approved file with max_diff=0), and against the prior pre-shadow baseline the shadowed capture differs in 3 834 of 76 800 pixels (4.99 %); the lane also asserts that the presented window frame carries the scene's uGUI canvas and the project shadows |
-| `make verify-web` | 2026-12-01 | this gate-lane review entry; the lane ran green on this date: the lane report at `target/web-lane/report.json` records `ok` true with an empty `reason`, so every folded oracle passed — canvas painted against the 0.5 % floor, `presentStatus` 0, a running browser `AudioContext`, trusted-CDP input and pointer oracles observed, the clock oracle's second profiler sample larger than the first, and `managedBoot` 1; the boot oracles stay green after aligning the wasm32 canvas-id length/capacity DllImports to `UIntPtr`/`usize`, and the wgpu noop render blocker and the missing browser audio path this row carried before are retired by that run |
+| `make verify-web` | 2026-12-02 | this gate-lane review entry; the lane ran green on this date with the three browser facts folded into the same `ok` and `reason` fields: the lane report at `target/web-lane/report.json` records `ok` true with an empty `reason`, the served headers carry `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`, `Content-Type: application/wasm` for the packaged wasm module and `Cache-Control: no-store` for the packaged script, the left, middle and right mouse buttons each registered a press and a release through the trusted CDP path (`left press=1 release=0, middle press=1 release=0, right press=1 release=0`), and the preference `unity.WebLanePersistenceProbe` written through the managed host in the first browser session was read back unchanged after the page reload (`write_status=0, reloaded=true, stable=true, prefs_loaded=true`); the lane's own server now answers the cooked payloads and `scene.url` with `Cache-Control: no-store`, so the reload fetches them with 200 instead of revalidating them into a 304 |
 | `make verify-perf` | 2026-11-30 | this gate-lane review entry; the lane ran green with every measurement inside its ceiling, so the runtime-build failure the lane report held before this date is retired: the runtime, player and bridge build steps all pass, and the lane's measurements, including the marble-rush scene-load budget, are within their ceilings |
 | `make verify-unsafe` | 2026-11-26 | this gate-lane review entry; the zone-test stage passed and the miri stage reported that the miri toolchain is not installed |
 RALPH-FACT: verification_time_budget: 26.24 seconds wall for `make verify` on an Apple Silicon host on 2026-11-25, of which 22.37 seconds is controllable time above the recorded 3.87-second full-gate cost floor; the full .NET formatter took 21.49s of that run. This is the measurement each re-measurement is compared against, not a limit the gate fails on

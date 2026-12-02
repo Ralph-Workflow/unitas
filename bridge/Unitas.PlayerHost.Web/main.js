@@ -321,6 +321,8 @@ function publishState(booted, frameCount, error, host) {
     audioUnderflow: counters ? counters.audioUnderflow : 0,
     drainedFrames: counters ? counters.drainedFrames : 0,
     prefsLoaded: live && typeof host.PrefsLoaded === 'function' ? host.PrefsLoaded() : false,
+    setPreference: (key, value) => live && typeof host.SetPreference === 'function' ? host.SetPreference(key, value) : 0,
+    getPreference: (key) => live && typeof host.GetPreference === 'function' ? host.GetPreference(key) : '',
     mouseButtons: live && typeof host.MouseButtonState === 'function'
       ? [host.MouseButtonState(0), host.MouseButtonState(1), host.MouseButtonState(2)]
       : [0, 0, 0],

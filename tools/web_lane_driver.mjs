@@ -21,6 +21,20 @@ const CANVAS_ID = "unitas-canvas";
 const INPUT_MODE_TRUSTED = "cdp-trusted";
 const INPUT_MODE_UNTRUSTED = "synthetic-untrusted";
 const INPUT_MODE_NONE = "none";
+const NAVIGATION_TIMEOUT_MS = 20000;
+const PREFERENCE_WRITE_UNOBSERVED = -1;
+const PREFS_PROBE_KEY = "unity.WebLanePersistenceProbe";
+const PREFS_PROBE_VALUE = "web-lane-persistence-probe";
+// The engine's mouse buttons in browser order: the browser button index and
+// the "buttons" bitmask the browser expects while the button is held.
+const MOUSE_BUTTONS = [
+  { button: "left", index: 0, buttons: 1 },
+  { button: "middle", index: 1, buttons: 4 },
+  { button: "right", index: 2, buttons: 2 },
+];
+// The engine's input mask bits: a held mouse button reads back as STATE_DOWN.
+const MOUSE_STATE_DOWN = 1;
+const MOUSE_STATE_PRESSED = 2;
 const EMPTY_STATE = {
   present: false,
   booted: false,
@@ -172,6 +186,29 @@ const STATE_EXPRESSION = [
   "    nativeProfilerMs: number(state.nativeProfilerMs),",
   "    presentStatus: number(state.presentStatus),",
   "    lastPointer: pointerPoint,",
+  "  });",
+  "})()",
+].join("\n");
+const INPUT_STATE_EXPRESSION = [
+  "(() => {",
+  "  const state = window.__unitas;",
+  "  if (!state) {",
+  "    return JSON.stringify({ present: false });",
+  "  }",
+  "  const buttons = Array.isArray(state.mouseButtons) ? state.mouseButtons : null;",
+  "  const read = (index) => {",
+  "    if (!buttons || index >= buttons.length) { return null; }",
+  "    const value = buttons[index];",
+  "    return typeof value === 'number' && Number.isFinite(value) ? value : null;",
+  "  };",
+  "  return JSON.stringify({",
+  "    present: true,",
+  "    booted: state.booted === true,",
+  "    frameCount: Number(state.frameCount) || 0,",
+  "    prefsLoaded: state.prefsLoaded === true,",
+  "    mouseButtons: [read(0), read(1), read(2)],",
+  "    hasSetPreference: typeof state.setPreference === 'function',",
+  "    hasGetPreference: typeof state.getPreference === 'function',",
   "  });",
   "})()",
 ].join("\n");
@@ -671,6 +708,343 @@ async function drivePointer(client, sessionId, observations) {
   }
 }
 
+const EMPTY_INPUT_STATE = {
+  present: false,
+  booted: false,
+  frameCount: 0,
+  prefsLoaded: false,
+  mouseButtons: [null, null, null],
+  hasSetPreference: false,
+  hasGetPreference: false,
+};
+
+async function readInputState(client, sessionId) {
+  const evaluation = await client.send(
+    "Runtime.evaluate",
+    { expression: INPUT_STATE_EXPRESSION, returnByValue: true },
+    sessionId,
+  );
+  const raw = evaluation?.result?.value;
+  if (typeof raw !== "string") {
+    return { ...EMPTY_INPUT_STATE };
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    const buttons = Array.isArray(parsed.mouseButtons) ? parsed.mouseButtons : [];
+    const read = (index) => {
+      const value = buttons[index];
+      return typeof value === "number" && Number.isFinite(value) ? value : null;
+    };
+    return {
+      present: parsed.present === true,
+      booted: parsed.booted === true,
+      frameCount: Number(parsed.frameCount) || 0,
+      prefsLoaded: parsed.prefsLoaded === true,
+      mouseButtons: [read(0), read(1), read(2)],
+      hasSetPreference: parsed.hasSetPreference === true,
+      hasGetPreference: parsed.hasGetPreference === true,
+    };
+  } catch {
+    return { ...EMPTY_INPUT_STATE };
+  }
+}
+
+// The engine drains a queued mouse button on the next frame tick, so the
+// driver polls the published state until the transition shows up.
+async function waitForMouseButton(client, sessionId, index, wantDown) {
+  const deadline = Date.now() + INPUT_SETTLE_MS;
+  let value = null;
+  while (Date.now() < deadline) {
+    const state = await readInputState(client, sessionId);
+    value = state.mouseButtons[index];
+    if (value !== null) {
+      const held = (value & MOUSE_STATE_DOWN) !== 0;
+      const settled = (value & MOUSE_STATE_PRESSED) === 0;
+      if (wantDown ? held && settled : value === 0) {
+        return value;
+      }
+    }
+    await sleep(POLL_INTERVAL_MS);
+  }
+  return value;
+}
+
+function dispatchTrustedMouseButton(client, sessionId, target, spec, type) {
+  return client.send(
+    "Input.dispatchMouseEvent",
+    {
+      type,
+      x: target.x,
+      y: target.y,
+      button: spec.button,
+      buttons: type === "mousePressed" ? spec.buttons : 0,
+      clickCount: 1,
+      pointerType: "mouse",
+    },
+    sessionId,
+  );
+}
+
+function dispatchSyntheticMouseButton(client, sessionId, target, spec, type) {
+  const pressed = type === "pointerdown";
+  const expression = [
+    "(() => {",
+    "  if (typeof window.PointerEvent !== 'function') { return false; }",
+    `  window.dispatchEvent(new PointerEvent(${JSON.stringify(type)}, {`,
+    `    button: ${spec.index}, buttons: ${pressed ? spec.buttons : 0},`,
+    `    clientX: ${target.x}, clientY: ${target.y},`,
+    "    bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse',",
+    "  }));",
+    "  return true;",
+    "})()",
+  ].join("\n");
+  return client.send("Runtime.evaluate", { expression, returnByValue: true }, sessionId);
+}
+
+async function driveOneMouseButton(client, sessionId, target, spec) {
+  const result = {
+    button: spec.button,
+    index: spec.index,
+    press_state: null,
+    release_state: null,
+    pressed: false,
+    released: false,
+    mode: INPUT_MODE_NONE,
+    note: "",
+  };
+  let trusted = false;
+  try {
+    await dispatchTrustedMouseButton(client, sessionId, target, spec, "mousePressed");
+    result.press_state = await waitForMouseButton(client, sessionId, spec.index, true);
+    result.pressed = result.press_state !== null && result.press_state !== 0;
+    await dispatchTrustedMouseButton(client, sessionId, target, spec, "mouseReleased");
+    result.release_state = await waitForMouseButton(client, sessionId, spec.index, false);
+    result.released = result.release_state === 0;
+    trusted = result.pressed && result.released;
+    if (!trusted) {
+      result.note =
+        "the trusted Input.dispatchMouseEvent did not drive the engine's mouse button state";
+    }
+  } catch (error) {
+    result.note = `the trusted mouse dispatch failed: ${error.message}`;
+  }
+  if (trusted) {
+    result.mode = INPUT_MODE_TRUSTED;
+    return result;
+  }
+  try {
+    await dispatchSyntheticMouseButton(client, sessionId, target, spec, "pointerdown");
+    result.press_state = await waitForMouseButton(client, sessionId, spec.index, true);
+    result.pressed = result.press_state !== null && result.press_state !== 0;
+    await dispatchSyntheticMouseButton(client, sessionId, target, spec, "pointerup");
+    result.release_state = await waitForMouseButton(client, sessionId, spec.index, false);
+    result.released = result.release_state === 0;
+    if (result.pressed && result.released) {
+      result.mode = INPUT_MODE_UNTRUSTED;
+    } else {
+      result.note += " the untrusted fallback did not drive the engine's mouse button state";
+    }
+  } catch (error) {
+    result.note += ` the untrusted fallback failed: ${error.message}`;
+  }
+  return result;
+}
+
+async function driveMouseButtons(client, sessionId, observations) {
+  let target = null;
+  try {
+    const geometry = await readCanvasGeometry(client, sessionId);
+    target = geometry === null ? null : pointerTarget(geometry);
+  } catch {
+    target = null;
+  }
+  const results = [];
+  for (const spec of MOUSE_BUTTONS) {
+    if (target === null) {
+      results.push({
+        button: spec.button,
+        index: spec.index,
+        press_state: null,
+        release_state: null,
+        pressed: false,
+        released: false,
+        mode: INPUT_MODE_NONE,
+        note: "the page carries no visible canvas to press the mouse button on",
+      });
+      continue;
+    }
+    try {
+      results.push(await driveOneMouseButton(client, sessionId, target, spec));
+    } catch (error) {
+      results.push({
+        button: spec.button,
+        index: spec.index,
+        press_state: null,
+        release_state: null,
+        pressed: false,
+        released: false,
+        mode: INPUT_MODE_NONE,
+        note: `the mouse button probe failed: ${error.message}`,
+      });
+    }
+  }
+  observations.mouseButtons = results;
+}
+
+function preferenceWriteExpression(key, value) {
+  return [
+    "(() => {",
+    "  const state = window.__unitas;",
+    "  if (!state || typeof state.setPreference !== 'function') {",
+    "    return JSON.stringify({ present: false });",
+    "  }",
+    "  try {",
+    `    const status = state.setPreference(${JSON.stringify(key)}, ${JSON.stringify(value)});`,
+    "    return JSON.stringify({",
+    "      present: true,",
+    "      status: typeof status === 'number' && Number.isFinite(status) ? status : null,",
+    "    });",
+    "  } catch (error) {",
+    "    return JSON.stringify({ present: false, error: String(error) });",
+    "  }",
+    "})()",
+  ].join("\n");
+}
+
+function preferenceReadExpression(key) {
+  return [
+    "(() => {",
+    "  const state = window.__unitas;",
+    "  if (!state || typeof state.getPreference !== 'function') {",
+    "    return JSON.stringify({ present: false });",
+    "  }",
+    "  try {",
+    `    const value = state.getPreference(${JSON.stringify(key)});`,
+    "    return JSON.stringify({",
+    "      present: true,",
+    "      value: typeof value === 'string' ? value : null,",
+    "    });",
+    "  } catch (error) {",
+    "    return JSON.stringify({ present: false, error: String(error) });",
+    "  }",
+    "})()",
+  ].join("\n");
+}
+
+async function evaluateJsonExpression(client, sessionId, expression) {
+  const evaluation = await client.send(
+    "Runtime.evaluate",
+    { expression, returnByValue: true },
+    sessionId,
+  );
+  const raw = evaluation?.result?.value;
+  if (typeof raw !== "string") {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readMainLoaderId(client, sessionId) {
+  const tree = await client.send("Page.getFrameTree", {}, sessionId);
+  const loaderId = tree?.frameTree?.frame?.loaderId;
+  return typeof loaderId === "string" ? loaderId : "";
+}
+
+async function waitForBoot(client, sessionId, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  let state = null;
+  while (Date.now() < deadline) {
+    try {
+      state = await readPageState(client, sessionId);
+      if (state.booted && state.frameCount > 0) {
+        return state;
+      }
+    } catch {
+      // The previous execution context died with the navigation; try again.
+    }
+    await sleep(POLL_INTERVAL_MS);
+  }
+  return state;
+}
+
+// Reloads the page and waits for the new document to boot. The loader id
+// tells the old document apart from the new one.
+async function reloadPage(client, sessionId, options) {
+  const before = await readMainLoaderId(client, sessionId);
+  await client.send("Page.navigate", { url: options.url }, sessionId);
+  const deadline = Date.now() + NAVIGATION_TIMEOUT_MS;
+  let loaderId = before;
+  while (Date.now() < deadline) {
+    try {
+      loaderId = await readMainLoaderId(client, sessionId);
+    } catch {
+      loaderId = "";
+    }
+    if (loaderId !== "" && loaderId !== before) {
+      break;
+    }
+    await sleep(POLL_INTERVAL_MS);
+  }
+  if (loaderId === "" || loaderId === before) {
+    return false;
+  }
+  const state = await waitForBoot(client, sessionId, NAVIGATION_TIMEOUT_MS);
+  return state !== null && state.booted && state.frameCount > 0;
+}
+
+async function drivePreferences(client, sessionId, options, observations) {
+  const prefs = observations.prefs;
+  prefs.key = PREFS_PROBE_KEY;
+  prefs.value = PREFS_PROBE_VALUE;
+  const support = await readInputState(client, sessionId);
+  if (!support.hasSetPreference || !support.hasGetPreference) {
+    prefs.note =
+      "the page publishes no setPreference/getPreference on window.__unitas; " +
+      "the persistence probe was not run";
+    return;
+  }
+  if (!support.booted) {
+    prefs.note = "the page published no booted state; the persistence probe was not run";
+    return;
+  }
+  const write = await evaluateJsonExpression(
+    client,
+    sessionId,
+    preferenceWriteExpression(PREFS_PROBE_KEY, PREFS_PROBE_VALUE),
+  );
+  if (write === null || write.present !== true || typeof write.status !== "number") {
+    const reason = typeof write?.error === "string" ? `: ${write.error}` : "";
+    prefs.note = `the page refused the preference write${reason}`;
+    return;
+  }
+  prefs.write_status = write.status;
+  const reloaded = await reloadPage(client, sessionId, options);
+  prefs.reloaded = reloaded;
+  if (!reloaded) {
+    prefs.note = "the page did not boot a new document after the reload";
+    return;
+  }
+  const read = await evaluateJsonExpression(
+    client,
+    sessionId,
+    preferenceReadExpression(PREFS_PROBE_KEY),
+  );
+  if (read === null || read.present !== true || typeof read.value !== "string") {
+    prefs.read_after_reload = "";
+    prefs.note = "the reloaded page published no readable preference";
+  } else {
+    prefs.read_after_reload = read.value;
+    prefs.stable = read.value === prefs.value;
+  }
+  const after = await readInputState(client, sessionId);
+  prefs.prefs_loaded = after.prefsLoaded;
+}
+
 async function installAudioOracle(client, sessionId, observations) {
   try {
     await client.send(
@@ -1012,6 +1386,17 @@ async function runDriver(options) {
     presentStatus: null,
     pointer: { mode: INPUT_MODE_NONE, observed: false, x: null, y: null, note: "" },
     input: { mode: INPUT_MODE_NONE, before: null, down: null, up: null, note: "" },
+    mouseButtons: [],
+    prefs: {
+      key: PREFS_PROBE_KEY,
+      value: PREFS_PROBE_VALUE,
+      write_status: PREFERENCE_WRITE_UNOBSERVED,
+      reloaded: false,
+      read_after_reload: "",
+      stable: false,
+      prefs_loaded: false,
+      note: "",
+    },
     profilerFirst: null,
     profilerSecond: null,
     audio: {
@@ -1094,6 +1479,29 @@ async function runDriver(options) {
         `the page raised ${exceptions.length} uncaught exception(s): ` +
         exceptions.join(" | ");
     }
+    // The new facts are collected after the screenshot, so the screenshot still
+    // belongs to the first session. They never set observations.reason.
+    try {
+      await driveMouseButtons(client, sessionId, observations);
+    } catch (error) {
+      observations.mouseButtons = MOUSE_BUTTONS.map((spec) => ({
+        button: spec.button,
+        index: spec.index,
+        press_state: null,
+        release_state: null,
+        pressed: false,
+        released: false,
+        mode: INPUT_MODE_NONE,
+        note: `the mouse button probe failed: ${error.message}`,
+      }));
+    }
+    try {
+      await drivePreferences(client, sessionId, options, observations);
+    } catch (error) {
+      const note = `the preference persistence probe failed: ${error.message}`;
+      observations.prefs.note =
+        observations.prefs.note === "" ? note : `${observations.prefs.note}; ${note}`;
+    }
   } catch (error) {
     observations.reason = `the browser driver failed: ${error.message}`;
   } finally {
@@ -1149,6 +1557,8 @@ function verdictOf(result, options) {
     key_state_before: observations.input.before,
     key_state_down: observations.input.down,
     key_state_up: observations.input.up,
+    mouse_buttons: observations.mouseButtons,
+    prefs_persistence: observations.prefs,
     native_profiler_ms_first: observations.profilerFirst,
     native_profiler_ms_second: observations.profilerSecond,
     audio: observations.audio,

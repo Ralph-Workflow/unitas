@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import http.server
 import itertools
 import json
@@ -70,7 +71,9 @@ PLAYER_PACKAGE_FLAG = "--package-web"
 SCENE_FLAG = "--package-web-scene"
 MARBLE_RUSH_SCENE = REPO_ROOT / "samples" / "marble-rush" / "Assets" / "Scenes" / "MarbleRush.unity"
 UCSN_SUFFIX = ".ucsn"
+UAUD_SUFFIX = ".uaud"
 RAW_SCENE_SUFFIX = ".unity"
+WEB_SCENE_URL_NAME = "scene.url"
 REQUEST_LOG_SEPARATOR = " -> "
 REQUEST_LOG_METHOD_SEPARATOR = " "
 WEB_INDEX_HTML = "index.html"
@@ -79,6 +82,7 @@ FRAMEWORK_DIR = "_framework"
 DOTNET_NATIVE_WASM = "dotnet.native.wasm"
 WEB_HOST_PROJECT = "bridge/Unitas.PlayerHost.Web"
 SERVER_HOST = "127.0.0.1"
+HTTP_TIMEOUT_SECONDS = 10
 MIN_FRAMES = 60
 FRAME_DEADLINE_SECONDS = 30
 AUDIO_ENERGY_FLOOR = 0.0001
@@ -103,6 +107,8 @@ MIN_CANVAS_EDGE = 64
 INPUT_MODE_TRUSTED = "cdp-trusted"
 INPUT_MODE_UNTRUSTED = "synthetic-untrusted"
 INPUT_MODE_NONE = "none"
+MOUSE_BUTTON_NAMES: tuple[str, ...] = ("left", "middle", "right")
+MOUSE_STATE_UNOBSERVED = -1
 KEY_STATE_UNOBSERVED = -1
 KEY_STATE_UP = 0
 KEY_STATE_DOWN = 1
@@ -188,6 +194,10 @@ REPORT_FIELDS: tuple[str, ...] = (
     "pointer_y",
     "native_profiler_ms_first",
     "native_profiler_ms_second",
+    "mouse_buttons",
+    "mouse_button_summary",
+    "prefs_persistence",
+    "served_headers",
     "reason",
 )
 
@@ -371,6 +381,14 @@ class CanvasStats(NamedTuple):
     height: int
     pixel_count: int
     non_dominant_fraction: float
+
+
+class PackagedAppFacts(NamedTuple):
+    module_bytes: int
+    publish_seconds: float
+
+
+EMPTY_PACKAGED_APP = PackagedAppFacts(0, 0.0)
 
 
 def png_chunks(data: bytes) -> tuple[bytes, bytes]:
@@ -666,6 +684,32 @@ def input_fields(verdict: dict[str, object]) -> dict[str, object]:
     }
 
 
+def mouse_button_entries(value: object) -> list[dict[str, object]]:
+    if not isinstance(value, list):
+        return []
+    return [
+        {str(key): item for key, item in entry.items()}
+        for entry in value
+        if isinstance(entry, dict)
+    ]
+
+
+def mouse_button_summary(entries: list[dict[str, object]]) -> str:
+    parts: list[str] = []
+    for entry in entries:
+        name = str(entry.get("button", ""))
+        press = as_int(entry.get("press_state"), MOUSE_STATE_UNOBSERVED)
+        release = as_int(entry.get("release_state"), MOUSE_STATE_UNOBSERVED)
+        parts.append(f"{name} press={press} release={release}")
+    return ", ".join(parts)
+
+
+def prefs_fields(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
 def find_web_root(app_dir: Path) -> Path | None:
     if (app_dir / WEB_INDEX_HTML).is_file():
         return app_dir
@@ -697,6 +741,49 @@ def web_root_failure_reason(root: Path) -> str | None:
 
 def packaged_module_bytes(root: Path) -> int:
     return sum(path.stat().st_size for path in root.rglob("*.wasm"))
+
+
+def packaged_asset(root: Path, suffix: str) -> str:
+    candidates = sorted(path for path in root.rglob(f"*{suffix}") if path.is_file())
+    if not candidates:
+        return ""
+    return candidates[0].relative_to(root).as_posix()
+
+
+def served_response_headers(port: int, path: str) -> dict[str, str]:
+    connection = http.client.HTTPConnection(SERVER_HOST, port, timeout=HTTP_TIMEOUT_SECONDS)
+    try:
+        connection.request("GET", path)
+        response = connection.getresponse()
+        headers = {name.lower(): value for name, value in response.getheaders()}
+        response.read()
+    except (OSError, http.client.HTTPException):
+        return {}
+    finally:
+        connection.close()
+    return headers
+
+
+def capture_served_headers(port: int, root: Path) -> dict[str, object]:
+    index = served_response_headers(port, f"/{WEB_INDEX_HTML}")
+    wasm_path = packaged_asset(root, ".wasm")
+    js_path = packaged_asset(root, ".js")
+    wasm = served_response_headers(port, f"/{wasm_path}") if wasm_path else {}
+    js = served_response_headers(port, f"/{js_path}") if js_path else {}
+    return {
+        "index": {
+            "cross_origin_opener_policy": index.get("cross-origin-opener-policy", ""),
+            "cross_origin_embedder_policy": index.get("cross-origin-embedder-policy", ""),
+        },
+        "wasm": {
+            "path": wasm_path,
+            "content_type": wasm.get("content-type", ""),
+        },
+        "js": {
+            "path": js_path,
+            "cache_control": js.get("cache-control", ""),
+        },
+    }
 
 
 def driver_command(
@@ -740,12 +827,14 @@ def build_report(
     verdict: dict[str, object],
     url: str,
     requests: Sequence[str],
-    module_bytes: int = 0,
-    publish_seconds: float = 0.0,
+    *,
+    packaged: PackagedAppFacts = EMPTY_PACKAGED_APP,
+    served_headers: dict[str, object] | None = None,
 ) -> dict[str, object]:
     console_errors = verdict.get("console_errors")
     exceptions = verdict.get("exceptions")
     console = verdict.get("console")
+    mouse_buttons = mouse_button_entries(verdict.get("mouse_buttons"))
     return {
         "lane": "verify-web",
         "ok": verdict.get("ok") is True,
@@ -767,8 +856,8 @@ def build_report(
         "screenshot": str(verdict.get("screenshot", "")),
         "console_log": str(verdict.get("console_log", "")),
         "duration_seconds": as_float(verdict.get("driver_duration_seconds"), 0.0),
-        "publish_seconds": as_float(publish_seconds, 0.0),
-        "module_bytes": as_int(module_bytes, 0),
+        "publish_seconds": as_float(packaged.publish_seconds, 0.0),
+        "module_bytes": as_int(packaged.module_bytes, 0),
         "module_bytes_ceiling": MODULE_BYTES_CEILING,
         "boot_milliseconds": as_float(verdict.get("first_frame_milliseconds"), 0.0),
         "cold_first_frame_ceiling_ms": COLD_FIRST_FRAME_CEILING_MS,
@@ -782,6 +871,10 @@ def build_report(
         "pointer_y": optional_number(verdict.get("pointer_y")),
         "native_profiler_ms_first": optional_number(verdict.get("native_profiler_ms_first")),
         "native_profiler_ms_second": optional_number(verdict.get("native_profiler_ms_second")),
+        "mouse_buttons": mouse_buttons,
+        "mouse_button_summary": mouse_button_summary(mouse_buttons),
+        "prefs_persistence": prefs_fields(verdict.get("prefs_persistence")),
+        "served_headers": dict(served_headers) if served_headers is not None else {},
         "audio": audio_fields(verdict.get("audio")),
         "reason": str(verdict.get("reason", "")),
     }
@@ -987,6 +1080,95 @@ def pointer_failure_reason(report: dict[str, object]) -> str | None:
             f"{report.get('pointer_x')}, {report.get('pointer_y')})); the pointer delivery "
             "is unproven"
         )
+    return None
+
+
+def served_header_value(report: dict[str, object], group: str, name: str) -> str:
+    served = report.get("served_headers")
+    if not isinstance(served, dict):
+        return ""
+    section = served.get(group)
+    if not isinstance(section, dict):
+        return ""
+    return str(section.get(name, ""))
+
+
+def served_headers_failure_reason(report: dict[str, object]) -> str | None:
+    opener = served_header_value(report, "index", "cross_origin_opener_policy")
+    if opener != "same-origin":
+        return (
+            f"the served index page carries Cross-Origin-Opener-Policy {opener!r}; "
+            "the lane requires same-origin"
+        )
+    embedder = served_header_value(report, "index", "cross_origin_embedder_policy")
+    if embedder != "require-corp":
+        return (
+            f"the served index page carries Cross-Origin-Embedder-Policy {embedder!r}; "
+            "the lane requires require-corp"
+        )
+    wasm_path = served_header_value(report, "wasm", "path")
+    content_type = served_header_value(report, "wasm", "content_type")
+    if content_type != "application/wasm":
+        return (
+            f"the served wasm module {wasm_path or '(no packaged .wasm file)'} carries "
+            f"Content-Type {content_type!r}; the lane requires application/wasm"
+        )
+    js_path = served_header_value(report, "js", "path")
+    cache_control = served_header_value(report, "js", "cache_control")
+    if cache_control != "no-store":
+        return (
+            f"the served script {js_path or '(no packaged .js file)'} carries Cache-Control "
+            f"{cache_control!r}; the lane requires no-store"
+        )
+    return None
+
+
+def mouse_button_failure_reason(report: dict[str, object]) -> str | None:
+    buttons = report.get("mouse_buttons")
+    entries = buttons if isinstance(buttons, list) else []
+    observed: dict[str, dict[str, object]] = {}
+    for entry in entries:
+        if isinstance(entry, dict):
+            observed[str(entry.get("button", ""))] = {str(key): item for key, item in entry.items()}
+    for name in MOUSE_BUTTON_NAMES:
+        entry = observed.get(name)
+        if entry is None:
+            return (
+                f"the lane report carries no {name} mouse button observation; the lane "
+                f"requires {', '.join(MOUSE_BUTTON_NAMES)}"
+            )
+        if entry.get("pressed") is not True:
+            return f"the {name} mouse button never registered as pressed"
+        if entry.get("released") is not True:
+            return f"the {name} mouse button never registered as released"
+        mode = str(entry.get("mode", INPUT_MODE_NONE))
+        if mode != INPUT_MODE_TRUSTED:
+            return (
+                f"the {name} mouse button was observed only through the {mode} fallback; "
+                f"the lane requires {INPUT_MODE_TRUSTED}"
+            )
+    return None
+
+
+def prefs_persistence_failure_reason(report: dict[str, object]) -> str | None:
+    prefs = report.get("prefs_persistence")
+    state = prefs if isinstance(prefs, dict) else {}
+    write_status = as_int(state.get("write_status"), -1)
+    if write_status != 0:
+        return f"the preferences write returned status {write_status}; the lane requires 0"
+    if state.get("reloaded") is not True:
+        return "the page never reloaded after the preferences write; the lane requires a reload"
+    value = str(state.get("value", ""))
+    read_after_reload = str(state.get("read_after_reload", ""))
+    if read_after_reload != value:
+        return (
+            f"the preferences value {value!r} read back as {read_after_reload!r} after "
+            "the page reload"
+        )
+    if state.get("stable") is not True:
+        return "the page never reported the preferences value as stable across the reload"
+    if state.get("prefs_loaded") is not True:
+        return "the page never reported the preferences as loaded after the reload"
     return None
 
 
@@ -1203,6 +1385,9 @@ def lane_failures(report: dict[str, object], *, packaged: bool) -> list[tuple[st
             ("web-present", present_failure_reason(report)),
             ("web-pointer", pointer_failure_reason(report)),
             ("web-audio", audio_failure_reason(report)),
+            ("web-served-headers", served_headers_failure_reason(report)),
+            ("web-mouse-buttons", mouse_button_failure_reason(report)),
+            ("web-prefs-persistence", prefs_persistence_failure_reason(report)),
         ]
     return [(label, reason) for label, reason in checks if reason is not None]
 
@@ -1237,9 +1422,12 @@ class WebRequestHandler(http.server.SimpleHTTPRequestHandler):
     def end_headers(self) -> None:
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
-        if self.path.split("?", 1)[0].endswith(".wasm"):
+        path = self.path.split("?", 1)[0]
+        if path.endswith(".wasm"):
             self.send_header("Content-Type", "application/wasm")
-        if self.path.split("?", 1)[0].endswith(".js"):
+        if path.endswith(".js"):
+            self.send_header("Cache-Control", "no-store")
+        if path.endswith((UCSN_SUFFIX, UAUD_SUFFIX, WEB_SCENE_URL_NAME)):
             self.send_header("Cache-Control", "no-store")
         super().end_headers()
 
@@ -1373,8 +1561,10 @@ def run_web_lane(budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> int:
     server, port, request_log = start_server(root)
     url = f"http://{SERVER_HOST}:{port}/{WEB_INDEX_HTML}"
     module_size = packaged_module_bytes(root)
+    served: dict[str, object] = {}
     try:
         _rc, output = run_driver(url, SCREENSHOT_PATH, CONSOLE_LOG_PATH)
+        served = capture_served_headers(port, root)
     finally:
         server.shutdown()
         server.server_close()
@@ -1384,14 +1574,22 @@ def run_web_lane(budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> int:
             "FAIL verify-web (web-driver): the browser driver reported no verdict; "
             f"a driver that cannot report is a broken driver ({GATE_SCRIPT_CITATION})\n"
         )
-        write_report(build_report({}, url, request_log, module_bytes=module_size))
+        write_report(
+            build_report(
+                {},
+                url,
+                request_log,
+                packaged=PackagedAppFacts(module_size, publish_seconds),
+                served_headers=served,
+            )
+        )
         return 1
     report = build_report(
         verdict,
         url,
         request_log,
-        module_bytes=module_size,
-        publish_seconds=publish_seconds,
+        packaged=PackagedAppFacts(module_size, publish_seconds),
+        served_headers=served,
     )
     report.update(analyze_verdict_screenshot(verdict))
     failures = lane_failures(report, packaged=True)
@@ -1480,6 +1678,30 @@ def write_lane_success(report: dict[str, object]) -> None:
         f"(the full driver run took {report['duration_seconds']:.1f}s and the publish step "
         f"{report['publish_seconds']:.1f}s, reported separately); "
         f"both ceilings are informational and do not gate the lane\n"
+    )
+    sys.stdout.write(
+        f"OK verify-web (web-served-headers): the lane's own server answered the index page "
+        f"with Cross-Origin-Opener-Policy "
+        f"{served_header_value(report, 'index', 'cross_origin_opener_policy')} and "
+        f"Cross-Origin-Embedder-Policy "
+        f"{served_header_value(report, 'index', 'cross_origin_embedder_policy')}, served the "
+        f"wasm module {served_header_value(report, 'wasm', 'path')} as "
+        f"{served_header_value(report, 'wasm', 'content_type')} and the script "
+        f"{served_header_value(report, 'js', 'path')} with Cache-Control "
+        f"{served_header_value(report, 'js', 'cache_control')}\n"
+    )
+    sys.stdout.write(
+        f"OK verify-web (web-mouse-buttons): the page registered a press and a release for "
+        f"{report['mouse_button_summary']}\n"
+    )
+    prefs = report.get("prefs_persistence")
+    prefs_state = prefs if isinstance(prefs, dict) else {}
+    sys.stdout.write(
+        f"OK verify-web (web-prefs-persistence): the preference "
+        f"{prefs_state.get('key')} survived the page reload "
+        f"(write_status={prefs_state.get('write_status')}, "
+        f"reloaded={prefs_state.get('reloaded')}, stable={prefs_state.get('stable')}, "
+        f"prefs_loaded={prefs_state.get('prefs_loaded')})\n"
     )
     sys.stdout.write("OK verify-web\n")
 

@@ -45,6 +45,57 @@ KEY_DOWN_STATE = 1
 CANVAS_RECT = {"x": 0.0, "y": 0.0, "width": 100.0, "height": 100.0}
 PRESENT_STATUS_OK = 0
 POINTER_MODE_TRUSTED = "cdp-trusted"
+MOUSE_BUTTON_NAMES = ("left", "middle", "right")
+MOUSE_MODE_TRUSTED = "cdp-trusted"
+MOUSE_MODE_UNTRUSTED = "synthetic-untrusted"
+PREFS_KEY = "unity-web-prefs"
+PREFS_VALUE = '{"quality":"high"}'
+
+
+def mouse_buttons_verdict() -> list[dict[str, object]]:
+    return [
+        {
+            "button": name,
+            "index": index,
+            "press_state": 1,
+            "release_state": 0,
+            "pressed": True,
+            "released": True,
+            "mode": MOUSE_MODE_TRUSTED,
+            "note": "",
+        }
+        for index, name in enumerate(MOUSE_BUTTON_NAMES)
+    ]
+
+
+def prefs_verdict() -> dict[str, object]:
+    return {
+        "key": PREFS_KEY,
+        "value": PREFS_VALUE,
+        "write_status": 0,
+        "reloaded": True,
+        "read_after_reload": PREFS_VALUE,
+        "stable": True,
+        "prefs_loaded": True,
+        "note": "",
+    }
+
+
+def served_headers() -> dict[str, object]:
+    return {
+        "index": {
+            "cross_origin_opener_policy": "same-origin",
+            "cross_origin_embedder_policy": "require-corp",
+        },
+        "wasm": {
+            "path": "_framework/dotnet.native.wasm",
+            "content_type": "application/wasm",
+        },
+        "js": {
+            "path": "_framework/dotnet.js",
+            "cache_control": "no-store",
+        },
+    }
 
 
 def ok_verdict(frame_count: int = MIN_FRAMES) -> dict[str, object]:
@@ -70,6 +121,8 @@ def ok_verdict(frame_count: int = MIN_FRAMES) -> dict[str, object]:
         "console_log": "target/web-lane/console.log",
         "first_frame_milliseconds": 420.0,
         "driver_duration_seconds": 2.0,
+        "mouse_buttons": mouse_buttons_verdict(),
+        "prefs_persistence": prefs_verdict(),
     }
 
 
@@ -80,8 +133,7 @@ def facts_report(facts: dict[str, object]) -> dict[str, object]:
         verdict,
         "http://127.0.0.1:8000/index.html",
         [],
-        module_bytes=MODULE_BYTES,
-        publish_seconds=PUBLISH_SECONDS,
+        packaged=verify_web.PackagedAppFacts(MODULE_BYTES, PUBLISH_SECONDS),
     )
 
 
@@ -280,6 +332,28 @@ def test_the_fixture_server_serves_the_app_and_records_requests(tmp_path: Path) 
     assert any("index.html" in line and "200" in line for line in request_log)
 
 
+def test_the_lane_server_serves_the_payloads_without_revalidation(tmp_path: Path) -> None:
+    (tmp_path / verify_web.WEB_INDEX_HTML).write_text("<html>ok</html>", encoding="utf-8")
+    (tmp_path / "scene-b439.ucsn").write_bytes(b"cooked")
+    scene_url_path = tmp_path / verify_web.WEB_SCENE_URL_NAME
+    scene_url_path.write_text("Cooked/scene-b439.ucsn", encoding="utf-8")
+    (tmp_path / "module.wasm").write_bytes(b"\x00asm")
+    server, port, _request_log = verify_web.start_server(tmp_path)
+    try:
+        index = verify_web.served_response_headers(port, f"/{verify_web.WEB_INDEX_HTML}")
+        assert index["cross-origin-opener-policy"] == "same-origin"
+        assert index["cross-origin-embedder-policy"] == "require-corp"
+        cooked = verify_web.served_response_headers(port, "/scene-b439.ucsn")
+        assert cooked["cache-control"] == "no-store"
+        scene_url = verify_web.served_response_headers(port, f"/{verify_web.WEB_SCENE_URL_NAME}")
+        assert scene_url["cache-control"] == "no-store"
+        wasm = verify_web.served_response_headers(port, "/module.wasm")
+        assert wasm["content-type"] == "application/wasm"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_verify_web_main_passes_metadata_and_help_and_fails_unknown_flags() -> None:
     stdout = io.StringIO()
     with contextlib.redirect_stdout(stdout):
@@ -322,8 +396,7 @@ def test_the_lane_report_records_the_module_size_the_first_frame_and_the_duratio
         ok_verdict(),
         "http://127.0.0.1:8000/index.html",
         [],
-        module_bytes=MODULE_BYTES,
-        publish_seconds=PUBLISH_SECONDS,
+        packaged=verify_web.PackagedAppFacts(MODULE_BYTES, PUBLISH_SECONDS),
     )
     assert report["module_bytes"] == MODULE_BYTES
     assert report["boot_milliseconds"] == FIRST_FRAME_MILLISECONDS
@@ -404,7 +477,9 @@ def test_a_lane_report_without_a_packaged_module_size_fails_the_packaged_contrac
 
 
 def test_a_lane_report_without_a_boot_time_fails_the_packaged_contract() -> None:
-    report = verify_web.build_report(ok_verdict(), "u", [], module_bytes=MODULE_BYTES)
+    report = verify_web.build_report(
+        ok_verdict(), "u", [], packaged=verify_web.PackagedAppFacts(MODULE_BYTES, 0.0)
+    )
     report["boot_milliseconds"] = 0.0
     reason = verify_web.packaged_failure_reason(report)
     assert reason is not None
@@ -434,7 +509,9 @@ def test_first_frame_milliseconds_exclude_screenshot_and_teardown_time() -> None
 
 
 def test_the_lane_report_carries_a_publish_duration() -> None:
-    report = verify_web.build_report(ok_verdict(), "u", [], publish_seconds=PUBLISH_SECONDS)
+    report = verify_web.build_report(
+        ok_verdict(), "u", [], packaged=verify_web.PackagedAppFacts(0, PUBLISH_SECONDS)
+    )
     assert report["publish_seconds"] == PUBLISH_SECONDS
 
 
@@ -858,7 +935,11 @@ def healthy_lane_report(*, packaged: bool) -> dict[str, object]:
     verdict["audio"] = audio_verdict()
     requests = [f"GET {COOKED_SCENE_PATH} -> {HTTP_OK} (4096 bytes)"] if packaged else []
     report = verify_web.build_report(
-        verdict, "u", requests, module_bytes=MODULE_BYTES, publish_seconds=PUBLISH_SECONDS
+        verdict,
+        "u",
+        requests,
+        packaged=verify_web.PackagedAppFacts(MODULE_BYTES, PUBLISH_SECONDS),
+        served_headers=served_headers(),
     )
     stats = verify_web.analyze_canvas_png(painted_png(PAINTED_ABOVE_THRESHOLD))
     report.update(verify_web.canvas_fields(stats, ""))
@@ -1212,3 +1293,173 @@ def test_the_lane_report_declares_the_oracle_fields() -> None:
         "native_profiler_ms_second",
     ):
         assert field in verify_web.REPORT_FIELDS
+
+
+def test_the_lane_report_declares_the_mouse_the_prefs_and_the_served_header_fields() -> None:
+    for field in ("mouse_buttons", "mouse_button_summary", "prefs_persistence", "served_headers"):
+        assert field in verify_web.REPORT_FIELDS
+    report = verify_web.build_report(ok_verdict(), "u", [], served_headers=served_headers())
+    assert report["mouse_button_summary"] == (
+        "left press=1 release=0, middle press=1 release=0, right press=1 release=0"
+    )
+    assert report["served_headers"] == served_headers()
+    prefs = report["prefs_persistence"]
+    assert isinstance(prefs, dict)
+    assert prefs["key"] == PREFS_KEY
+
+
+def test_a_complete_report_passes_the_served_header_mouse_and_prefs_checks() -> None:
+    report = healthy_lane_report(packaged=True)
+    assert verify_web.served_headers_failure_reason(report) is None
+    assert verify_web.mouse_button_failure_reason(report) is None
+    assert verify_web.prefs_persistence_failure_reason(report) is None
+
+
+def test_an_index_page_without_the_opener_policy_fails_the_served_header_check() -> None:
+    report = healthy_lane_report(packaged=True)
+    report["served_headers"] = {
+        "index": {"cross_origin_embedder_policy": "require-corp"},
+        "wasm": {"path": "_framework/dotnet.native.wasm", "content_type": "application/wasm"},
+        "js": {"path": "_framework/dotnet.js", "cache_control": "no-store"},
+    }
+    reason = verify_web.served_headers_failure_reason(report)
+    assert reason is not None
+    assert "Cross-Origin-Opener-Policy" in reason
+    labels = [label for label, _reason in verify_web.lane_failures(report, packaged=True)]
+    assert labels == ["web-served-headers"]
+
+
+def test_an_index_page_without_the_embedder_policy_fails_the_served_header_check() -> None:
+    report = healthy_lane_report(packaged=True)
+    report["served_headers"] = {
+        "index": {"cross_origin_opener_policy": "same-origin"},
+        "wasm": {"path": "_framework/dotnet.native.wasm", "content_type": "application/wasm"},
+        "js": {"path": "_framework/dotnet.js", "cache_control": "no-store"},
+    }
+    reason = verify_web.served_headers_failure_reason(report)
+    assert reason is not None
+    assert "Cross-Origin-Embedder-Policy" in reason
+
+
+def test_a_wasm_module_served_with_the_wrong_content_type_fails_the_served_header_check() -> None:
+    report = healthy_lane_report(packaged=True)
+    report["served_headers"] = {
+        "index": {
+            "cross_origin_opener_policy": "same-origin",
+            "cross_origin_embedder_policy": "require-corp",
+        },
+        "wasm": {
+            "path": "_framework/dotnet.native.wasm",
+            "content_type": "application/octet-stream",
+        },
+        "js": {"path": "_framework/dotnet.js", "cache_control": "no-store"},
+    }
+    reason = verify_web.served_headers_failure_reason(report)
+    assert reason is not None
+    assert "application/wasm" in reason
+
+
+def test_a_script_served_without_the_no_store_cache_control_fails_the_served_header_check() -> None:
+    report = healthy_lane_report(packaged=True)
+    report["served_headers"] = {
+        "index": {
+            "cross_origin_opener_policy": "same-origin",
+            "cross_origin_embedder_policy": "require-corp",
+        },
+        "wasm": {"path": "_framework/dotnet.native.wasm", "content_type": "application/wasm"},
+        "js": {"path": "_framework/dotnet.js", "cache_control": "max-age=31536000"},
+    }
+    reason = verify_web.served_headers_failure_reason(report)
+    assert reason is not None
+    assert "no-store" in reason
+
+
+def mouse_button_entry(report: dict[str, object], name: str) -> dict[str, object]:
+    buttons = report["mouse_buttons"]
+    assert isinstance(buttons, list)
+    entries = [entry for entry in buttons if isinstance(entry, dict)]
+    matching = [entry for entry in entries if entry.get("button") == name]
+    assert matching
+    return matching[0]
+
+
+def test_a_mouse_button_that_never_pressed_fails_the_mouse_button_check() -> None:
+    report = healthy_lane_report(packaged=True)
+    mouse_button_entry(report, "middle")["pressed"] = False
+    reason = verify_web.mouse_button_failure_reason(report)
+    assert reason is not None
+    assert "middle" in reason
+    labels = [label for label, _reason in verify_web.lane_failures(report, packaged=True)]
+    assert labels == ["web-mouse-buttons"]
+
+
+def test_a_mouse_button_that_never_released_fails_the_mouse_button_check() -> None:
+    report = healthy_lane_report(packaged=True)
+    mouse_button_entry(report, "right")["released"] = False
+    reason = verify_web.mouse_button_failure_reason(report)
+    assert reason is not None
+    assert "right" in reason
+
+
+def test_a_mouse_button_seen_only_through_the_untrusted_fallback_fails_the_check() -> None:
+    report = healthy_lane_report(packaged=True)
+    mouse_button_entry(report, "left")["mode"] = MOUSE_MODE_UNTRUSTED
+    reason = verify_web.mouse_button_failure_reason(report)
+    assert reason is not None
+    assert MOUSE_MODE_UNTRUSTED in reason
+
+
+def test_a_missing_mouse_button_fails_the_mouse_button_check() -> None:
+    report = healthy_lane_report(packaged=True)
+    buttons = report["mouse_buttons"]
+    assert isinstance(buttons, list)
+    report["mouse_buttons"] = [
+        entry for entry in buttons if isinstance(entry, dict) and entry.get("button") != "middle"
+    ]
+    reason = verify_web.mouse_button_failure_reason(report)
+    assert reason is not None
+    assert "middle" in reason
+
+
+def test_a_preference_that_reads_back_differently_after_the_reload_fails_the_check() -> None:
+    report = healthy_lane_report(packaged=True)
+    prefs = report["prefs_persistence"]
+    assert isinstance(prefs, dict)
+    prefs["read_after_reload"] = '{"quality":"low"}'
+    reason = verify_web.prefs_persistence_failure_reason(report)
+    assert reason is not None
+    assert "read back" in reason
+    labels = [label for label, _reason in verify_web.lane_failures(report, packaged=True)]
+    assert labels == ["web-prefs-persistence"]
+
+
+def test_a_preference_that_is_never_loaded_after_the_reload_fails_the_check() -> None:
+    report = healthy_lane_report(packaged=True)
+    prefs = report["prefs_persistence"]
+    assert isinstance(prefs, dict)
+    prefs["prefs_loaded"] = False
+    reason = verify_web.prefs_persistence_failure_reason(report)
+    assert reason is not None
+    assert "preferences as loaded" in reason
+
+
+def test_a_preference_that_is_never_written_fails_the_prefs_check() -> None:
+    report = healthy_lane_report(packaged=True)
+    prefs = report["prefs_persistence"]
+    assert isinstance(prefs, dict)
+    prefs["write_status"] = 1
+    reason = verify_web.prefs_persistence_failure_reason(report)
+    assert reason is not None
+    assert "requires 0" in reason
+
+
+def test_the_self_check_mode_skips_the_served_header_mouse_and_prefs_checks() -> None:
+    report = healthy_lane_report(packaged=False)
+    report["served_headers"] = {}
+    report["mouse_buttons"] = []
+    report["prefs_persistence"] = {}
+    assert verify_web.lane_failures(report, packaged=False) == []
+    labels = [label for label, _reason in verify_web.lane_failures(report, packaged=True)]
+    assert "web-served-headers" in labels
+    assert "web-mouse-buttons" in labels
+    assert "web-prefs-persistence" in labels
