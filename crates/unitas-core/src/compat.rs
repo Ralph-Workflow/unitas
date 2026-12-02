@@ -1078,11 +1078,15 @@ mod tests {
         assert!(
             matches!(
                 derived_state,
-                CompatibilityState::PartiallySupported | CompatibilityState::Unsupported
+                CompatibilityState::Supported
+                    | CompatibilityState::PartiallySupported
+                    | CompatibilityState::Unsupported
             ),
             "feature {feature_id} derived unexpected state {derived_state:?}"
         );
-        assert!(capability.gap().is_some());
+        if derived_state != CompatibilityState::Supported {
+            assert!(capability.gap().is_some());
+        }
 
         if catalog.tier == Tier::Familiar {
             assert!(

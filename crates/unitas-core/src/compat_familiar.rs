@@ -138,6 +138,14 @@ pub const FAMILIAR_BEHAVIOR_DIFFERENCES: &[FamiliarBehaviorDifferenceEntry] = &[
         ],
     },
     FamiliarBehaviorDifferenceEntry {
+        feature_id: "LOC-001",
+        owning_spec: "ui-audio-input.md",
+        differences: &[
+            "Unity YAML Locale and StringTable assets import into runtime localization bundles with fallback chains, Smart String positional/named arguments, core :plural formatting, PlayerPrefs persistence, and runtime locale switching.",
+            "Pluralization uses English-style one/other categories with fallback to the other category; pseudo-locale preview, asset collection tables, and shared-table pipelines are not implemented.",
+        ],
+    },
+    FamiliarBehaviorDifferenceEntry {
         feature_id: "XR-001",
         owning_spec: "build-platforms-xr-networking.md",
         differences: &[

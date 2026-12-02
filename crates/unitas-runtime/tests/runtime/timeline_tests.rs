@@ -568,8 +568,7 @@ fn timeline_hold_wrap_mode_keeps_the_last_frame_when_the_update_delta_overshoots
 }
 
 #[test]
-fn timeline_hold_wrap_mode_keeps_a_looping_clip_on_its_last_frame()
--> Result<(), Box<dyn Error>> {
+fn timeline_hold_wrap_mode_keeps_a_looping_clip_on_its_last_frame() -> Result<(), Box<dyn Error>> {
     let entity = EntityId::new(24);
     let (mut world, player) = timeline_of(
         vec![animation_track(entity, 0.0, 1.0)],

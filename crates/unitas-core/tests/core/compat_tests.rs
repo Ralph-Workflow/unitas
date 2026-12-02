@@ -621,7 +621,7 @@ fn cmp_002_story_17_and_rendering_outcome_34_semantic_cites_cmp_001_and_familiar
         ("ENV-001", "physics-navigation-terrain.md", 2usize),
     ];
 
-    assert_eq!(FAMILIAR_BEHAVIOR_DIFFERENCES.len(), 16);
+    assert_eq!(FAMILIAR_BEHAVIOR_DIFFERENCES.len(), 17);
 
     for (feature_id, expected_spec, expected_count) in expected_counts {
         assert_familiar_catalog_entry_and_finding(feature_id, expected_spec, expected_count);
@@ -719,11 +719,6 @@ fn cmp_002_story_19_undemonstrated_package_behaviors_are_reported_with_their_rea
 ) {
     let undemonstrated = [
         (
-            "com.unity.localization",
-            "1.5.1",
-            CompatibilityState::Unsupported,
-        ),
-        (
             "com.unity.addressables",
             "1.21.21",
             CompatibilityState::Unsupported,
@@ -773,6 +768,7 @@ fn cmp_002_story_19_undemonstrated_package_behaviors_are_reported_with_their_rea
             "CMP-002 Story 19: package '{package_id}' is not demonstrated and must never be reported Supported"
         );
         let expected_reason = match expected_state {
+            CompatibilityState::PartiallySupported => "PartiallySupported: ",
             CompatibilityState::Unsupported => "Unsupported: ",
             _ => "Unknown: ",
         };
@@ -955,16 +951,16 @@ fn cmp_002_story_19_report_findings_carry_the_compatibility_tier_of_their_owning
     }
 }
 
-const OWNED_FEATURE_IDS: [&str; 71] = [
+const OWNED_FEATURE_IDS: [&str; 72] = [
     "PRJ-001", "PRJ-002", "PRJ-003", "PRJ-004", "PRJ-005", "PRJ-006", "PRJ-007", "PRJ-008",
     "SER-001", "SER-002", "SER-003", "SER-004", "SER-005", "PHY-001", "PHY-002", "PHY-003",
     "PHY-004", "NAV-001", "ENV-001", "ANI-001", "ANI-002", "CIN-001", "REN-001", "REN-002",
     "REN-003", "REN-004", "REN-005", "REN-006", "REN-007", "UI-001", "UI-002", "TXT-001",
-    "INP-001", "INP-002", "AUD-001", "MED-001", "BLD-001", "BLD-004", "BLD-005", "PLT-001",
-    "LIC-001", "PRD-001", "XR-001", "NET-001", "DIA-003", "EDT-004", "EDT-005", "EDT-006",
-    "EDT-007", "EDT-008", "AUT-001", "AUT-002", "AUT-007", "AUT-008", "CMP-002", "CMP-004",
-    "RUN-001", "RUN-002", "RUN-003", "RUN-004", "RUN-005", "RUN-006", "RUN-007", "RUN-008",
-    "RUN-009", "RUN-010", "RUN-011", "DIA-001", "PRF-001", "ACC-001", "SAV-001",
+    "INP-001", "INP-002", "AUD-001", "MED-001", "LOC-001", "BLD-001", "BLD-004", "BLD-005",
+    "PLT-001", "LIC-001", "PRD-001", "XR-001", "NET-001", "DIA-003", "EDT-004", "EDT-005",
+    "EDT-006", "EDT-007", "EDT-008", "AUT-001", "AUT-002", "AUT-007", "AUT-008", "CMP-002",
+    "CMP-004", "RUN-001", "RUN-002", "RUN-003", "RUN-004", "RUN-005", "RUN-006", "RUN-007",
+    "RUN-008", "RUN-009", "RUN-010", "RUN-011", "DIA-001", "PRF-001", "ACC-001", "SAV-001",
 ];
 
 #[test]
