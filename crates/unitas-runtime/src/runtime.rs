@@ -20,7 +20,7 @@ use unitas_asset::scene::{
 };
 use unitas_asset::trail::TrailRendererBinding;
 use unitas_asset::urp_pipeline::{
-    ImportedRenderPipelineAsset, PipelineAssetKind, UrpPipelineAsset, UrpRenderingMode,
+    ImportedRenderPipelineAsset, UrpPipelineAsset, UrpRenderingMode,
 };
 use unitas_asset::{DEFAULT_FIXED_TIMESTEP, ProjectIdentity};
 use unitas_audio::mixer::MixGraph;
@@ -39,7 +39,7 @@ use unitas_physics::{
 };
 use unitas_render::Renderer;
 
-use crate::presenter::{EffectiveRenderPipeline, effective_render_pipeline};
+use crate::presenter::{EffectiveRenderPipeline, effective_render_pipeline, urp_renderer_data};
 use crate::runtime_cooked::BakedRenderInputs;
 const KINEMATIC_TRANSFORM_SNAP_LIMIT: f64 = 2.0;
 fn distance3(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -1410,28 +1410,18 @@ impl Runtime {
         } else {
             cameras
         };
-        let renderer = usize::try_from(asset.default_renderer_index)
-            .ok()
-            .and_then(|index| asset.renderer_data_guids.get(index))
-            .and_then(|guid| guid.as_ref())
-            .and_then(|guid| {
-                self.pipeline_assets
-                    .iter()
-                    .find(|imported| &imported.guid == guid)
-            })
-            .and_then(|imported| match &imported.kind {
-                PipelineAssetKind::UrpRendererData(data) => Some(data),
-                _ => None,
-            });
+        let renderer = urp_renderer_data(self, asset);
         for (camera, is_overlay) in &targets {
-            if asset.msaa_sample_count > 1 {
+            let deferred = renderer
+                .is_some_and(|data| data.rendering_mode == UrpRenderingMode::Deferred);
+            if deferred && asset.msaa_sample_count > 1 {
                 unsupported.push(UnsupportedFeatureReport {
                     camera: camera.clone(),
                     level_index,
                     level_name: level_name.to_string(),
                     feature: UnsupportedRenderFeature::Msaa,
                     detail: format!(
-                        "URP asset requests MSAA x{} and the renderer has no MSAA support",
+                        "URP Deferred rendering does not use MSAA; the asset requests MSAA x{}",
                         asset.msaa_sample_count
                     ),
                 });
@@ -2086,7 +2076,9 @@ impl Runtime {
             BuiltinWork::UpdateAudio => {
                 self.sync_audio_source_positions();
                 self.sync_audio_listener();
-                self.update_audio_transport(delta_seconds);
+                // Audio playback follows the scaled clock: a frozen game
+                // (timeScale 0) stops the transport, like Unity.
+                self.update_audio_transport(scaled_delta);
             }
             BuiltinWork::UpdateCanvas => self.route_ui_pointer(),
             BuiltinWork::UpdateVideo => self.advance_all_video_players(delta_seconds),
@@ -2539,7 +2531,6 @@ impl Runtime {
 
     pub fn set_time_scale(&mut self, time_scale: f64) {
         self.time_scale = time_scale;
-        self.audio.set_gameplay_paused(time_scale == 0.0);
     }
 
     pub fn maximum_delta_time(&self) -> f64 {

@@ -32,8 +32,9 @@ use gpu_pipelines::{
     InstancedPipelines, build_instanced_shadow_pipeline, create_capture_pipelines,
     create_default_material_bind, create_global_layout, create_instance_layout,
     create_material_layout, create_material_sampler, create_pipelines,
-    create_scene_pipeline_layout, create_scene_shader, create_shadow_layout,
-    create_shadow_pipeline_layout, create_shadow_resources, create_shadow_sampler,
+    create_pipelines_with_samples, create_scene_pipeline_layout, create_scene_shader,
+    create_shadow_layout, create_shadow_pipeline_layout, create_shadow_resources,
+    create_shadow_sampler,
 };
 use mesh_instancing::{InstanceArena, MaterialId, OpaqueBatch, plan_opaque_batches};
 pub use retained::{RetainedObjectUpdate, RetainedUploadStats};
@@ -406,7 +407,8 @@ pub struct Renderer {
     mipmaps: MipmapResources,
     surface: Mutex<Option<SurfaceState>>,
     view_pipelines: Mutex<HashMap<wgpu::TextureFormat, Pipelines>>,
-    skybox_pipelines: Mutex<HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>>,
+    multisample_pipelines: Mutex<HashMap<(wgpu::TextureFormat, u32), Pipelines>>,
+    skybox_pipelines: Mutex<HashMap<(wgpu::TextureFormat, u32), wgpu::RenderPipeline>>,
     view_depth: Mutex<Option<(u32, u32, wgpu::Texture)>>,
     text: Mutex<TextState>,
     capture_ui_state: Mutex<gpu_capture::CaptureUiState>,
@@ -415,6 +417,7 @@ pub struct Renderer {
     lighting: Mutex<SceneLightingState>,
     sprite_quad: (Mesh, MeshAttributes),
     v_sync_count: AtomicU32,
+    sample_count: AtomicU32,
     object_uploads: AtomicU32,
     object_upload_slots: AtomicU32,
     opaque_batches: AtomicU32,
@@ -522,7 +525,9 @@ struct OffscreenTarget {
     color_view: wgpu::TextureView,
     depth_view: wgpu::TextureView,
     scene_view: wgpu::TextureView,
+    resolve_view: Option<wgpu::TextureView>,
     scene_format: wgpu::TextureFormat,
+    sample_count: u32,
     pipelines: Pipelines,
     background: [f32; 3],
     size: (u32, u32),
@@ -711,6 +716,7 @@ impl Renderer {
             mipmaps,
             surface: Mutex::new(None),
             view_pipelines: Mutex::new(HashMap::new()),
+            multisample_pipelines: Mutex::new(HashMap::new()),
             skybox_pipelines: Mutex::new(HashMap::new()),
             view_depth: Mutex::new(None),
             text: Mutex::new(text),
@@ -720,6 +726,7 @@ impl Renderer {
             lighting: Mutex::new(Self::default_lighting_state()),
             sprite_quad: sprite_quad(),
             v_sync_count: AtomicU32::new(1),
+            sample_count: AtomicU32::new(1),
             object_uploads: AtomicU32::new(0),
             object_upload_slots: AtomicU32::new(0),
             opaque_batches: AtomicU32::new(0),
@@ -748,6 +755,17 @@ impl Renderer {
 
     pub fn v_sync_count(&self) -> u32 {
         self.v_sync_count.load(Ordering::Relaxed)
+    }
+
+    /// The sample count the offscreen render target is created with. A count
+    /// above one renders the scene into a multisampled attachment that
+    /// resolves into the target the frame is read back from.
+    pub fn set_sample_count(&self, sample_count: u32) {
+        self.sample_count.store(sample_count.max(1), Ordering::Relaxed);
+    }
+
+    pub fn sample_count(&self) -> u32 {
+        self.sample_count.load(Ordering::Relaxed)
     }
 
     pub fn shadow_map_size(&self) -> u32 {
@@ -1075,6 +1093,15 @@ impl Renderer {
         height: u32,
         background: [f32; 3],
     ) -> Result<OffscreenTarget, RenderError> {
+        let post_enabled = self.post_settings().enabled;
+        let scene_format = if post_enabled {
+            post::POST_SCENE_FORMAT
+        } else {
+            OFFSCREEN_FORMAT
+        };
+        let sample_count = self
+            .supported_sample_count(scene_format, self.sample_count())
+            .min(self.supported_sample_count(DEPTH_FORMAT, self.sample_count()));
         let color_texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("offscreen-color"),
             size: wgpu::Extent3d {
@@ -1089,25 +1116,82 @@ impl Renderer {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        let depth_texture = self.create_depth_texture(width, height);
+        let depth_texture = self.create_depth_texture_with_samples(width, height, sample_count);
         let color_view = color_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let depth_view = depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let (scene_view, pipelines) = self.post_scene_target((width, height), &color_view)?;
-        let scene_format = if self.post_settings().enabled {
-            post::POST_SCENE_FORMAT
+        let (scene_view, resolve_view, pipelines) = if sample_count > 1 {
+            let scene_texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("offscreen-scene-multisampled"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count,
+                dimension: wgpu::TextureDimension::D2,
+                format: scene_format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            let scene_view = scene_texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let resolve_view = if post_enabled {
+                self.post_scene_view((width, height))?
+            } else {
+                color_view.clone()
+            };
+            let pipelines = self.multisample_pipelines(scene_format, sample_count);
+            (scene_view, Some(resolve_view), pipelines)
         } else {
-            OFFSCREEN_FORMAT
+            let (scene_view, pipelines) = self.post_scene_target((width, height), &color_view)?;
+            (scene_view, None, pipelines)
         };
         Ok(OffscreenTarget {
             color_texture,
             color_view,
             depth_view,
             scene_view,
+            resolve_view,
             scene_format,
+            sample_count,
             pipelines,
             background,
             size: (width, height),
         })
+    }
+
+    /// The largest sample count the device supports for a format that does not
+    /// exceed the requested one.
+    fn supported_sample_count(&self, format: wgpu::TextureFormat, requested: u32) -> u32 {
+        let flags = self.adapter.get_texture_format_features(format).flags;
+        [
+            (8, wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X8),
+            (4, wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4),
+            (2, wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X2),
+        ]
+        .into_iter()
+        .find(|(count, flag)| *count <= requested && flags.contains(*flag))
+        .map_or(1, |(count, _)| count)
+    }
+
+    fn multisample_pipelines(
+        &self,
+        format: wgpu::TextureFormat,
+        sample_count: u32,
+    ) -> Pipelines {
+        let mut cache = lock(&self.multisample_pipelines);
+        cache
+            .entry((format, sample_count))
+            .or_insert_with(|| {
+                create_pipelines_with_samples(
+                    &self.device,
+                    &self.pipeline_layout,
+                    &self.shader,
+                    format,
+                    sample_count,
+                )
+            })
+            .clone()
     }
 
     fn encode_offscreen_opaque_pass(
@@ -1122,7 +1206,7 @@ impl Renderer {
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &target.scene_view,
                 depth_slice: None,
-                resolve_target: None,
+                resolve_target: target.resolve_view.as_ref(),
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(background_color(target.background)),
                     store: wgpu::StoreOp::Store,
@@ -1140,7 +1224,7 @@ impl Renderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        self.draw_skybox_background(&mut pass, target.scene_format);
+        self.draw_skybox_background_with_samples(&mut pass, target.scene_format, target.sample_count);
         let indices = opaque_order(items);
         self.draw_pass_indices(&mut pass, &target.pipelines, items, prepared, &indices);
     }
@@ -1151,13 +1235,22 @@ impl Renderer {
         pass: &mut wgpu::RenderPass<'_>,
         format: wgpu::TextureFormat,
     ) {
+        self.draw_skybox_background_with_samples(pass, format, 1);
+    }
+
+    pub(crate) fn draw_skybox_background_with_samples(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        format: wgpu::TextureFormat,
+        sample_count: u32,
+    ) {
         if !lock(&self.lighting).environment.skybox.enabled {
             return;
         }
         let pipeline = {
             let mut pipelines = lock(&self.skybox_pipelines);
             pipelines
-                .entry(format)
+                .entry((format, sample_count))
                 .or_insert_with(|| {
                     create_skybox_pipeline(
                         &self.device,
@@ -1165,6 +1258,7 @@ impl Renderer {
                         &self.shader,
                         format,
                         DEPTH_FORMAT,
+                        sample_count,
                     )
                 })
                 .clone()
@@ -1186,7 +1280,7 @@ impl Renderer {
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &target.scene_view,
                 depth_slice: None,
-                resolve_target: None,
+                resolve_target: target.resolve_view.as_ref(),
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Load,
                     store: wgpu::StoreOp::Store,
@@ -1239,10 +1333,11 @@ impl Renderer {
                     }
                 }
                 RenderPassKind::Sprites => {
-                    self.encode_sprite_pass(
+                    self.encode_sprite_pass_with_resolve(
                         encoder,
                         &[&target.scene_view],
                         &target.depth_view,
+                        target.resolve_view.as_ref(),
                         passes.prepared_sprites,
                         &target.pipelines.sprite,
                         passes.items.len(),
@@ -1712,6 +1807,15 @@ impl Renderer {
     }
 
     fn create_depth_texture(&self, width: u32, height: u32) -> wgpu::Texture {
+        self.create_depth_texture_with_samples(width, height, 1)
+    }
+
+    fn create_depth_texture_with_samples(
+        &self,
+        width: u32,
+        height: u32,
+        sample_count: u32,
+    ) -> wgpu::Texture {
         self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("depth"),
             size: wgpu::Extent3d {
@@ -1720,7 +1824,7 @@ impl Renderer {
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
-            sample_count: 1,
+            sample_count,
             dimension: wgpu::TextureDimension::D2,
             format: DEPTH_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -2430,6 +2534,27 @@ impl Renderer {
         pipeline: &wgpu::RenderPipeline,
         instance_base: usize,
     ) {
+        self.encode_sprite_pass_with_resolve(
+            encoder,
+            color_views,
+            depth_view,
+            None,
+            prepared,
+            pipeline,
+            instance_base,
+        );
+    }
+
+    fn encode_sprite_pass_with_resolve(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        color_views: &[&wgpu::TextureView],
+        depth_view: &wgpu::TextureView,
+        resolve_target: Option<&wgpu::TextureView>,
+        prepared: &[PreparedSprite],
+        pipeline: &wgpu::RenderPipeline,
+        instance_base: usize,
+    ) {
         if prepared.is_empty() {
             return;
         }
@@ -2441,7 +2566,7 @@ impl Renderer {
                 Some(wgpu::RenderPassColorAttachment {
                     view,
                     depth_slice: None,
-                    resolve_target: None,
+                    resolve_target,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Load,
                         store: wgpu::StoreOp::Store,
@@ -2906,6 +3031,81 @@ fn rgba_from_readback(data: &[u8], width: u32, height: u32, bytes_per_row: u64) 
 #[cfg(test)]
 #[path = "gpu_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod msaa_tests {
+    use super::*;
+    use crate::camera::look_at;
+    use crate::mesh::cube;
+
+    fn mean_channel_error(left: &[u8], right: &[u8]) -> f32 {
+        if left.is_empty() || left.len() != right.len() {
+            return f32::MAX;
+        }
+        let total: u64 = left
+            .iter()
+            .zip(right.iter())
+            .map(|(a, b)| u64::from(a.abs_diff(*b)))
+            .sum();
+        total as f32 / left.len() as f32
+    }
+
+    #[test]
+    fn a_multisampled_offscreen_target_resolves_the_scene_it_draws() -> Result<(), RenderError> {
+        let Ok(renderer) = Renderer::new() else {
+            eprintln!("skipping GPU test, no GPU device available");
+            return Ok(());
+        };
+        let camera = Camera::perspective(60.0, 1.0, 0.1, 100.0);
+        let view = look_at(
+            Vec3::new(0.0, 0.0, 5.0),
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        );
+        let light = DirectionalLight {
+            direction: Vec3::new(0.4, 0.7, 0.6),
+            color: [1.0, 1.0, 1.0],
+            intensity: 0.8,
+        };
+        let mesh = cube(1.5);
+        let instances = [GpuInstance {
+            mesh: &mesh,
+            model: Mat4::identity(),
+            color: [1.0, 1.0, 1.0],
+            lit: true,
+        }];
+        renderer.set_skybox_settings(SkyboxSettings {
+            enabled: true,
+            ..SkyboxSettings::default()
+        });
+        let scene = RenderScene {
+            camera: &camera,
+            view,
+            light: &light,
+            background: [0.05, 0.05, 0.08],
+        };
+        renderer.set_sample_count(1);
+        let single = renderer.render_offscreen_rgba_with_overlay(&instances, scene, (64, 64), &[])?;
+        renderer.set_sample_count(4);
+        let scope = renderer.device().push_error_scope(wgpu::ErrorFilter::Validation);
+        let multisampled = renderer.render_offscreen_rgba_with_overlay(&instances, scene, (64, 64), &[])?;
+        let validation = pollster::block_on(scope.pop());
+        assert!(
+            validation.is_none(),
+            "the multisampled frame must not raise a validation error: {validation:?}"
+        );
+        let mean_error = mean_channel_error(&single.pixels, &multisampled.pixels);
+        assert!(
+            mean_error <= GPU_CPU_MEAN_ERROR_TOLERANCE,
+            "the multisampled resolve mean error {mean_error} exceeds tolerance {GPU_CPU_MEAN_ERROR_TOLERANCE}"
+        );
+        assert_ne!(
+            single.pixels, multisampled.pixels,
+            "the multisampled resolve must antialias the silhouette the single-sample render leaves hard"
+        );
+        Ok(())
+    }
+}
 
 #[cfg(test)]
 mod cull_tests {

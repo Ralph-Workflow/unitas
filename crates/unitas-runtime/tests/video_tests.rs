@@ -636,6 +636,11 @@ fn pump_clip(frame_count: u32, fps: u32) -> DecodedVideoClip {
 
 #[test]
 fn video_players_advance_once_per_tick() -> TestResult {
+    // Eight ticks of an eighth of a second advance an 8 fps clip by exactly
+    // one frame per tick: the native frame loop owns the advancement.
+    const TICKS: u32 = 8;
+    const DELTA: f64 = 0.125;
+
     let temp =
         std::env::temp_dir().join(format!("unitas_runtime_video_pump_{}", std::process::id()));
     let _ = fs::remove_dir_all(&temp);
@@ -671,10 +676,6 @@ fn video_players_advance_once_per_tick() -> TestResult {
     assert_eq!(second_before.current_frame, 0);
     let generation_before = runtime.sprite_texture_generation();
 
-    // Eight ticks of an eighth of a second advance an 8 fps clip by exactly
-    // one frame per tick: the native frame loop owns the advancement.
-    const TICKS: u32 = 8;
-    const DELTA: f64 = 0.125;
     for _ in 0..TICKS {
         runtime.tick(DELTA)?;
     }

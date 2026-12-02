@@ -940,6 +940,12 @@ namespace Unitas.Bridge
                 RuntimeInterop.unitas_runtime_audio_set_paused(_runtimeHandle, 0U);
             }
 
+            // The gameplay pause mirrors the same managed flag, so it is
+            // pushed every tick: a change that reached the runtime through
+            // the provider can land on another runtime, and only the host's
+            // own handle keeps the two flags consistent.
+            RuntimeInterop.unitas_runtime_audio_set_gameplay_paused(_runtimeHandle, AudioListener.pause ? 1U : 0U);
+
             bool foundListener = false;
             AudioListener[] listeners = UnityEngine.Object.FindObjectsOfType<AudioListener>();
             for (int index = 0; index < listeners.Length; index++)

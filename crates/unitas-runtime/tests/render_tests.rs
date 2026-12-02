@@ -156,6 +156,49 @@ MonoBehaviour:
   m_IntermediateTextureMode: 1
 ";
 
+const FORWARD_PLUS_QUALITY_SETTINGS_YAML: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!47 &1
+QualitySettings:
+  m_ObjectHideFlags: 0
+  serializedVersion: 5
+  m_CurrentQuality: 0
+  m_QualitySettings:
+  - serializedVersion: 4
+    name: URP Forward+
+    pixelLightCount: 4
+    shadows: 2
+    shadowResolution: 2
+    shadowDistance: 50
+    textureQuality: 0
+    anisotropicTextures: 1
+    antiAliasing: 0
+    vSyncCount: 1
+    lodBias: 1
+    customRenderPipeline: {fileID: 0}
+  m_PerPlatformDefaultQuality:
+    Standalone: 0
+";
+
+const FORWARD_PLUS_RENDERER_YAML: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: de640fe3d0db1804a85f9fc8f5cadab6, type: 3}
+  m_Name: Forward Plus Renderer
+  m_EditorClassIdentifier:
+  m_RendererFeatures: []
+  m_RendererFeatureMap:
+  m_AssetVersion: 2
+  m_RenderingMode: 2
+  m_DepthPrimingMode: 0
+  m_CopyDepthMode: 1
+  m_IntermediateTextureMode: 1
+";
+
 const URP_SCENE_YAML: &str = "%YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
 --- !u!1 &1000
@@ -444,6 +487,52 @@ fn urp_project_reports_unsupported_features_per_camera_and_quality_level()
     assert_eq!(asset.msaa_sample_count, 4);
     assert_eq!(asset.additional_lights_per_object_limit, 4);
     assert!(asset.require_depth_texture);
+
+    let _ = std::fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
+fn a_forward_plus_pipeline_that_requests_msaa_is_not_reported_as_unsupported()
+-> Result<(), Box<dyn Error>> {
+    let root = temp_project("forwardplus")?;
+    std::fs::write(
+        root.join("ProjectSettings/QualitySettings.asset"),
+        FORWARD_PLUS_QUALITY_SETTINGS_YAML,
+    )?;
+    std::fs::write(
+        root.join("Assets/Settings/RendererData.asset"),
+        FORWARD_PLUS_RENDERER_YAML,
+    )?;
+    let scene = write_scene(&root, "UrpScene.unity", URP_SCENE_YAML)?;
+
+    let mut runtime = Runtime::new()?;
+    runtime.load_cooked_scene_file(&scene)?;
+
+    let report = runtime.render_pipeline_report();
+    assert_eq!(report.levels.len(), 1);
+    assert_eq!(report.levels[0].name, "URP Forward+");
+    let resolved = effective_render_pipeline(&runtime, 0);
+    let EffectiveRenderPipeline::Urp { asset } = &resolved else {
+        return Err(String::from("expected the URP pipeline for level 0").into());
+    };
+    assert_eq!(asset.msaa_sample_count, 4);
+    assert!(
+        !report
+            .unsupported
+            .iter()
+            .any(|entry| entry.feature == UnsupportedRenderFeature::Msaa),
+        "a Forward+ pipeline honors the MSAA request: {:?}",
+        report.unsupported
+    );
+    assert!(
+        report
+            .unsupported
+            .iter()
+            .any(|entry| entry.feature == UnsupportedRenderFeature::ForwardPlusRendering),
+        "the Forward+ renderer data stays reported: {:?}",
+        report.unsupported
+    );
 
     let _ = std::fs::remove_dir_all(&root);
     Ok(())

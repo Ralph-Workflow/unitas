@@ -17,7 +17,9 @@ macro_rules! ffi_export {
 }
 
 use unitas_asset::project_settings::QualityLevel;
-use unitas_asset::urp_pipeline::{PipelineAssetKind, UrpPipelineAsset};
+use unitas_asset::urp_pipeline::{
+    PipelineAssetKind, UrpPipelineAsset, UrpRendererData, UrpRenderingMode,
+};
 #[cfg(feature = "device")]
 use unitas_audio::output::DeviceOutput;
 use unitas_core::{ChangeKind, EntityId, Transform, rotate_vector};
@@ -434,6 +436,47 @@ pub fn effective_render_pipeline(
             None => EffectiveRenderPipeline::Unresolved { guid },
         },
     }
+}
+
+/// The renderer data the pipeline asset's default renderer index names.
+pub fn urp_renderer_data<'a>(
+    runtime: &'a Runtime,
+    asset: &UrpPipelineAsset,
+) -> Option<&'a UrpRendererData> {
+    usize::try_from(asset.default_renderer_index)
+        .ok()
+        .and_then(|index| asset.renderer_data_guids.get(index))
+        .and_then(|guid| guid.as_ref())
+        .and_then(|guid| {
+            runtime
+                .render_pipeline_assets()
+                .iter()
+                .find(|imported| &imported.guid == guid)
+        })
+        .and_then(|imported| match &imported.kind {
+            PipelineAssetKind::UrpRendererData(data) => Some(data),
+            _ => None,
+        })
+}
+
+/// The sample count the effective pipeline asks the renderer for. A Deferred
+/// pipeline does not use MSAA, so it renders single-sampled.
+pub fn msaa_sample_count_for_runtime(runtime: &Runtime) -> u32 {
+    let Some(level) = quality_level_index_for_runtime(runtime) else {
+        return 1;
+    };
+    let EffectiveRenderPipeline::Urp { asset } = effective_render_pipeline(runtime, level) else {
+        return 1;
+    };
+    if asset.msaa_sample_count <= 1 {
+        return 1;
+    }
+    let deferred = urp_renderer_data(runtime, &asset)
+        .is_some_and(|data| data.rendering_mode == UrpRenderingMode::Deferred);
+    if deferred {
+        return 1;
+    }
+    asset.msaa_sample_count
 }
 
 pub fn v_sync_count_for_runtime(runtime: &Runtime) -> u32 {
@@ -1499,6 +1542,9 @@ impl<'a> GpuFramePresenter<'a> {
         height: u32,
     ) -> Result<Image, WindowError> {
         self.refresh_scene(runtime);
+        self.renderer
+            .set_sample_count(msaa_sample_count_for_runtime(runtime));
+        self.refresh_scene(runtime);
         let (camera, view, background) = self.resolved_camera_and_view(runtime, width, height);
         let instances = self.collect_gpu_material_instances(runtime);
         let ambient = if self.ambient == [0.0, 0.0, 0.0] {
@@ -1718,6 +1764,8 @@ impl<'a> GpuFramePresenter<'a> {
         height: u32,
         ambient: [f32; 3],
     ) -> bool {
+        self.renderer
+            .set_sample_count(msaa_sample_count_for_runtime(runtime));
         let (camera, view, background) = self.resolved_camera_and_view(runtime, width, height);
         let instances =
             collect_gpu_material_instances_from(&self.meshes, &self.state.models, runtime);
@@ -1884,12 +1932,14 @@ mod tests {
     use std::path::Path;
     use std::sync::{Arc, Mutex};
     use unitas_asset::project_settings::{QualityLevel, QualitySettings};
+    use unitas_asset::urp_pipeline::UrpRenderingMode;
     use unitas_render::{CanvasUiItem, Renderer, ShadowSettings};
 
     use super::{
         DESKTOP_QUALITY_TARGET_GROUP, EffectiveRenderPipeline, FrameInfo, GpuFramePresenter,
         WEB_QUALITY_TARGET_GROUP, apply_pending_display_quality, effective_render_pipeline,
-        shadow_settings_for_quality, shadow_settings_for_runtime, with_display_settings,
+        msaa_sample_count_for_runtime, shadow_settings_for_quality, shadow_settings_for_runtime,
+        with_display_settings,
     };
     use crate::Runtime;
     use crate::canvas_gpu::canvas_ui_items;
@@ -1936,7 +1986,7 @@ mod tests {
                 .is_ok()
         );
         runtime.graphics_settings = Some(graphics);
-        runtime.pipeline_assets = vec![imported_urp_asset(&override_guid)];
+        runtime.pipeline_assets = vec![imported_urp_asset(&override_guid, 1, Vec::new())];
 
         let resolved = effective_render_pipeline(&runtime, 1);
         assert!(
@@ -1952,7 +2002,7 @@ mod tests {
             "a referenced asset that did not import must stay unresolved, not fall back"
         );
 
-        runtime.pipeline_assets = vec![imported_urp_asset(&graphics_guid)];
+        runtime.pipeline_assets = vec![imported_urp_asset(&graphics_guid, 1, Vec::new())];
         let default_resolved = effective_render_pipeline(&runtime, 0);
         assert!(
             matches!(default_resolved, EffectiveRenderPipeline::Urp { .. }),
@@ -1964,7 +2014,11 @@ mod tests {
         assert_eq!(built_in, EffectiveRenderPipeline::BuiltIn);
     }
 
-    fn imported_urp_asset(guid: &str) -> unitas_asset::urp_pipeline::ImportedRenderPipelineAsset {
+    fn imported_urp_asset(
+        guid: &str,
+        msaa_sample_count: u32,
+        renderer_data_guids: Vec<String>,
+    ) -> unitas_asset::urp_pipeline::ImportedRenderPipelineAsset {
         unitas_asset::urp_pipeline::ImportedRenderPipelineAsset {
             guid: guid.to_string(),
             path: std::path::PathBuf::from("Assets/Pipeline.asset"),
@@ -1974,9 +2028,9 @@ mod tests {
                         unitas_core::compat::URP_PIPELINE_ASSET_SCRIPT_GUID,
                     )),
                     default_renderer_index: 0,
-                    renderer_data_guids: Vec::new(),
+                    renderer_data_guids: renderer_data_guids.into_iter().map(Some).collect(),
                     supports_hdr: true,
-                    msaa_sample_count: 1,
+                    msaa_sample_count,
                     render_scale: 1.0,
                     require_depth_texture: false,
                     require_opaque_texture: false,
@@ -1985,6 +2039,63 @@ mod tests {
                 },
             ),
         }
+    }
+
+    fn imported_urp_renderer_data(
+        guid: &str,
+        rendering_mode: UrpRenderingMode,
+    ) -> unitas_asset::urp_pipeline::ImportedRenderPipelineAsset {
+        unitas_asset::urp_pipeline::ImportedRenderPipelineAsset {
+            guid: guid.to_string(),
+            path: std::path::PathBuf::from("Assets/RendererData.asset"),
+            kind: unitas_asset::urp_pipeline::PipelineAssetKind::UrpRendererData(
+                unitas_asset::urp_pipeline::UrpRendererData {
+                    script_guid: Some(String::from(
+                        unitas_core::compat::URP_RENDERER_DATA_SCRIPT_GUID,
+                    )),
+                    rendering_mode,
+                    renderer_feature_guids: Vec::new(),
+                },
+            ),
+        }
+    }
+
+    #[test]
+    fn the_msaa_sample_count_follows_the_effective_pipeline() {
+        let Ok(mut runtime) = Runtime::new() else {
+            return;
+        };
+        let graphics_guid = String::from("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        let renderer_guid = String::from("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+        runtime.quality_settings = QualitySettings {
+            current_quality: 0,
+            levels: vec![sample_quality_level("High", 2, 2, 50.0)],
+            per_platform_default_quality: vec![(DESKTOP_QUALITY_TARGET_GROUP.to_string(), 0)],
+        };
+        let mut graphics = unitas_asset::project_settings::GraphicsSettings::default();
+        assert!(
+            graphics
+                .set_custom_render_pipeline_guid(Some(&graphics_guid))
+                .is_ok()
+        );
+        runtime.graphics_settings = Some(graphics);
+        runtime.pipeline_assets = vec![
+            imported_urp_asset(&graphics_guid, 4, vec![renderer_guid.clone()]),
+            imported_urp_renderer_data(&renderer_guid, UrpRenderingMode::Forward),
+        ];
+        assert_eq!(
+            msaa_sample_count_for_runtime(&runtime),
+            4,
+            "a Forward pipeline that requests MSAA x4 renders multisampled"
+        );
+
+        runtime.pipeline_assets[1] =
+            imported_urp_renderer_data(&renderer_guid, UrpRenderingMode::Deferred);
+        assert_eq!(
+            msaa_sample_count_for_runtime(&runtime),
+            1,
+            "a Deferred pipeline does not use MSAA"
+        );
     }
 
     #[derive(Clone)]

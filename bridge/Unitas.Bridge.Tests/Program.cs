@@ -1197,7 +1197,7 @@ namespace Unitas.Bridge.Tests
                     host.Tick(0.1);
                     double timeAfterZeroScaleTick = host.GetAudioTime(entityId);
                     Check.Equal("GetAudioTime is unchanged when Time.timeScale = 0", timeAfterInRangeTick, timeAfterZeroScaleTick);
-                    Check.That("SyncAudioBeforeTick restores active AudioListener pose", host.GetAudioSilenceReason(entityId) == AudioSilenceReason.None);
+                    Check.Equal("SyncAudioBeforeTick restores active AudioListener pose", AudioSilenceReason.None.ToString(), host.GetAudioSilenceReason(entityId).ToString());
                     Time.timeScale = 1f;
 
                     host.SetPaused(true);

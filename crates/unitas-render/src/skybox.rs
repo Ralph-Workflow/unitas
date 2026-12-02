@@ -123,6 +123,7 @@ pub(crate) fn create_skybox_pipeline(
     shader: &wgpu::ShaderModule,
     format: wgpu::TextureFormat,
     depth_format: wgpu::TextureFormat,
+    sample_count: u32,
 ) -> wgpu::RenderPipeline {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("skybox"),
@@ -146,7 +147,10 @@ pub(crate) fn create_skybox_pipeline(
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),
-        multisample: wgpu::MultisampleState::default(),
+        multisample: wgpu::MultisampleState {
+            count: sample_count,
+            ..Default::default()
+        },
         fragment: Some(wgpu::FragmentState {
             module: shader,
             entry_point: Some("fs_skybox"),
