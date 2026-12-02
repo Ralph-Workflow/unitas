@@ -949,6 +949,95 @@ fn phy_002_story_5_constant_force(world: &mut World2D) {
     );
 }
 
+#[test]
+fn phy_002_story_5_constant_force_keeps_a_driven_body_awake() {
+    let mut world = World2D::with_gravity([0.0, 0.0]);
+    let body = phy_002_story_5_driven_body(&mut world);
+    world.attach_constant_force(
+        body,
+        ConstantForce2D {
+            force: [0.02, 0.0],
+            relative_force: [0.0, 0.0],
+            torque: 0.0,
+        },
+    );
+
+    for step in 0..10 {
+        world.step(0.1);
+        assert!(
+            !world.body(body).is_some_and(|b| b.is_sleeping()),
+            "PHY-002 story 5: a body driven by a ConstantForce2D must stay awake at step {step}"
+        );
+    }
+
+    let velocity = world.body(body).map_or([0.0, 0.0], |b| b.linear_velocity);
+    assert!(
+        velocity[0] > 0.0,
+        "PHY-002 story 5: a body driven by a ConstantForce2D must keep moving, got {velocity:?}"
+    );
+}
+
+#[test]
+fn phy_002_story_5_zero_constant_force_lets_a_body_sleep() {
+    let mut world = World2D::with_gravity([0.0, 0.0]);
+    let body = phy_002_story_5_driven_body(&mut world);
+    world.attach_constant_force(
+        body,
+        ConstantForce2D {
+            force: [0.0, 0.0],
+            relative_force: [0.0, 0.0],
+            torque: 0.0,
+        },
+    );
+
+    for _ in 0..10 {
+        world.step(0.1);
+    }
+
+    assert!(
+        world.body(body).is_some_and(|b| b.is_sleeping()),
+        "PHY-002 story 5: a body whose ConstantForce2D is all zeros must fall asleep"
+    );
+}
+
+#[test]
+fn phy_002_story_5_removing_the_constant_force_lets_the_body_sleep_again() {
+    let mut world = World2D::with_gravity([0.0, 0.0]);
+    let body = phy_002_story_5_driven_body(&mut world);
+    world.attach_constant_force(
+        body,
+        ConstantForce2D {
+            force: [0.02, 0.0],
+            relative_force: [0.0, 0.0],
+            torque: 0.0,
+        },
+    );
+    for _ in 0..10 {
+        world.step(0.1);
+    }
+    assert!(
+        !world.body(body).is_some_and(|b| b.is_sleeping()),
+        "PHY-002 story 5: a body driven by a ConstantForce2D must stay awake before the force is removed"
+    );
+
+    assert!(world.remove_constant_force(body));
+    for _ in 0..10 {
+        world.step(0.1);
+    }
+
+    assert!(
+        world.body(body).is_some_and(|b| b.is_sleeping()),
+        "PHY-002 story 5: a body whose ConstantForce2D was removed must fall asleep again"
+    );
+}
+
+fn phy_002_story_5_driven_body(world: &mut World2D) -> BodyId2D {
+    world.add_body(BodyDesc2D {
+        linear_drag: 2.0,
+        ..BodyDesc2D::dynamic(EntityId::new(903), [0.0, 0.0])
+    })
+}
+
 fn phy_002_story_5_joints_constrain(world: &mut World2D) -> BodyId2D {
     let anchor_b = world.add_body(BodyDesc2D::static_body(EntityId::new(901), [0.0, 0.0]));
     let orb_b = world.add_body(BodyDesc2D::dynamic(EntityId::new(902), [5.0, 0.0]));

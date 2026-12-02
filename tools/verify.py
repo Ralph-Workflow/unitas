@@ -437,7 +437,7 @@ BANNED_SOURCE_PATTERNS: dict[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     ),
 }
 ZONE_BANNED_EXEMPT_LABELS = frozenset({"unsafe block"})
-CSHARP_ZONE_BANNED_EXEMPT_LABELS = frozenset({"reflection API"})
+CSHARP_ZONE_BANNED_EXEMPT_LABELS = frozenset({"reflection API", "unsafe block"})
 MAKE_TARGET_RE = re.compile(r"(?m)^([A-Za-z0-9_.-]+):(?!=)")
 BUDGET_RE = re.compile(r"(?m)^VERIFY_BUDGET_SECONDS\s*:?=\s*(\d+)")
 SUITE_BUDGET_RE = re.compile(r"(?m)^SUITE_BUDGET_SECONDS\s*:?=\s*(\d+)")

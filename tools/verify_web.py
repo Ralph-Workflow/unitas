@@ -1043,18 +1043,20 @@ def cooked_request_path(report: dict[str, object]) -> str:
 
 
 def script_failure_reason(facts: dict[str, object]) -> str | None:
-    if SCRIPT_INITIALIZED_COUNT_KEY not in facts:
-        return (
-            f"the unitas-scene-facts console line carries no {SCRIPT_INITIALIZED_COUNT_KEY}; "
-            "the lane requires the number of packaged game scripts whose lifecycle "
-            "callback ran in the browser"
-        )
-    if SCRIPT_SCENE_BOUND_COUNT_KEY not in facts:
-        return (
-            f"the unitas-scene-facts console line carries no {SCRIPT_SCENE_BOUND_COUNT_KEY}; "
-            "the lane requires the number of packaged game scripts the scene bound to a "
-            "native scene entity"
-        )
+    if SCRIPT_INITIALIZED_COUNT_KEY not in facts or SCRIPT_SCENE_BOUND_COUNT_KEY not in facts:
+        if SCRIPT_INITIALIZED_COUNT_KEY not in facts:
+            missing_reason = (
+                f"the unitas-scene-facts console line carries no {SCRIPT_INITIALIZED_COUNT_KEY}; "
+                "the lane requires the number of packaged game scripts whose lifecycle "
+                "callback ran in the browser"
+            )
+        else:
+            missing_reason = (
+                f"the unitas-scene-facts console line carries no {SCRIPT_SCENE_BOUND_COUNT_KEY}; "
+                "the lane requires the number of packaged game scripts the scene bound to a "
+                "native scene entity"
+            )
+        return missing_reason
     load_failure = str(facts.get(SCRIPT_LOAD_FAILURE_REASON_KEY, ""))
     if load_failure:
         return (

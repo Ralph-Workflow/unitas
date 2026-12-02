@@ -1,0 +1,209 @@
+use unitas_core::{EntityId, Transform};
+use unitas_render::{
+    BlendMode, DEFAULT_MATERIAL, GpuMaterialInstance, Image, Mat4, Material, Mesh, MeshAttributes,
+};
+
+use crate::Runtime;
+use crate::runtime::RenderMaterial;
+
+use super::transform_to_mat4;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GpuMeshBinding {
+    pub entity: Option<EntityId>,
+    pub mesh: Mesh,
+    pub attributes: Option<MeshAttributes>,
+    pub model: Mat4,
+    pub color: [f32; 3],
+    pub material: Option<Material>,
+    /// The handle of the runtime material this binding draws, so a change
+    /// of that material refreshes this slot alone.
+    pub material_handle: Option<u64>,
+    pub lit: bool,
+    pub enabled: bool,
+}
+
+impl GpuMeshBinding {
+    pub fn for_entity(entity: EntityId, mesh: Mesh, color: [f32; 3], lit: bool) -> Self {
+        Self {
+            entity: Some(entity),
+            mesh,
+            attributes: None,
+            model: Mat4::identity(),
+            color,
+            material: None,
+            material_handle: None,
+            lit,
+            enabled: true,
+        }
+    }
+
+    pub fn standalone(mesh: Mesh, model: Mat4, color: [f32; 3], lit: bool) -> Self {
+        Self {
+            entity: None,
+            mesh,
+            attributes: None,
+            model,
+            color,
+            material: None,
+            material_handle: None,
+            lit,
+            enabled: true,
+        }
+    }
+
+    /// The binding of a scene renderer: the mesh it draws, the texture
+    /// coordinates it draws it with and the material it draws it in.
+    pub fn for_scene(
+        entity: EntityId,
+        mesh: Mesh,
+        attributes: MeshAttributes,
+        color: [f32; 3],
+        material: Material,
+        material_handle: Option<u64>,
+    ) -> Self {
+        Self {
+            entity: Some(entity),
+            mesh,
+            attributes: Some(attributes),
+            model: Mat4::identity(),
+            color,
+            material: Some(material),
+            material_handle,
+            lit: true,
+            enabled: true,
+        }
+    }
+}
+
+pub fn collect_gpu_material_instances_from<'b>(
+    meshes: &'b [GpuMeshBinding],
+    models: &[Option<Mat4>],
+    runtime: &'b Runtime,
+) -> Vec<GpuMaterialInstance<'b>> {
+    let mut instances = Vec::with_capacity(meshes.len());
+    for (index, entry) in meshes.iter().enumerate() {
+        if !entry.enabled {
+            continue;
+        }
+        let model = match entry.entity {
+            Some(_) => match models.get(index).copied().flatten() {
+                Some(model) => model,
+                None => continue,
+            },
+            None => entry.model,
+        };
+        instances.push(GpuMaterialInstance {
+            mesh: &entry.mesh,
+            attributes: entry.attributes.as_ref(),
+            model,
+            color: entry.color,
+            material: entry.material.as_ref().unwrap_or(&DEFAULT_MATERIAL),
+        });
+    }
+    let effect_mesh = runtime.effect_mesh();
+    for item in runtime.particle_draw_list() {
+        instances.push(GpuMaterialInstance {
+            mesh: effect_mesh,
+            attributes: None,
+            model: effect_model_mat4(item.position, item.size),
+            color: [item.color[0], item.color[1], item.color[2]],
+            material: &DEFAULT_MATERIAL,
+        });
+    }
+    for item in runtime.trail_draw_list() {
+        instances.push(GpuMaterialInstance {
+            mesh: effect_mesh,
+            attributes: None,
+            model: effect_model_mat4(item.position, item.width),
+            color: [item.color[0], item.color[1], item.color[2]],
+            material: &DEFAULT_MATERIAL,
+        });
+    }
+    instances
+}
+
+/// The material the draw call binds: the maps the scene material decoded and
+/// the surface floats the shader reads.
+pub fn gpu_material_for(material: &RenderMaterial) -> Material {
+    Material {
+        albedo: material.albedo.clone(),
+        normal: material.normal.clone(),
+        emissive: emissive_for(material),
+        metallic: material.metallic,
+        smoothness: material.smoothness,
+        alpha: material.color[3],
+        blend: if material.color[3] < 1.0 {
+            BlendMode::Blend
+        } else {
+            BlendMode::Opaque
+        },
+    }
+}
+
+/// The emission the shader adds: the emission map tinted with the emission
+/// colour of the material, or that colour alone when it has no map.
+fn emissive_for(material: &RenderMaterial) -> Option<Image> {
+    let color = material.emission_color?;
+    match &material.emissive {
+        Some(image) => {
+            let mut tinted = image.clone();
+            for pixel in &mut tinted.pixels {
+                for channel in 0..3 {
+                    let value = f32::from(pixel[channel]) / 255.0 * color[channel];
+                    pixel[channel] = (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+                }
+            }
+            Some(tinted)
+        }
+        None => {
+            if color[0] <= 0.0 && color[1] <= 0.0 && color[2] <= 0.0 {
+                return None;
+            }
+            let mut image = Image::new(1, 1);
+            image.pixels[0] = [
+                (color[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+                (color[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+                (color[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+            ];
+            Some(image)
+        }
+    }
+}
+
+pub fn effect_model_mat4(position: [f32; 3], size: f32) -> Mat4 {
+    let transform = Transform {
+        translation: position,
+        rotation: unitas_core::IDENTITY_ROTATION,
+        scale: [size, size, size],
+        parent: None,
+        children: Vec::new(),
+    };
+    transform_to_mat4(&transform)
+}
+
+pub fn scene_gpu_meshes(runtime: &Runtime) -> Vec<GpuMeshBinding> {
+    let frustum = runtime.staging_frustum();
+    scene_gpu_meshes_for_frustum(runtime, frustum.as_ref())
+}
+
+pub(crate) fn scene_gpu_meshes_for_frustum(
+    runtime: &Runtime,
+    frustum: Option<&unitas_render::cull::Frustum>,
+) -> Vec<GpuMeshBinding> {
+    runtime
+        .scene_renderables()
+        .iter()
+        .filter(|renderable| runtime.renderable_visible(renderable, frustum))
+        .map(|renderable| {
+            GpuMeshBinding::for_scene(
+                renderable.entity,
+                renderable.mesh.clone(),
+                renderable.attributes.clone(),
+                renderable.color,
+                gpu_material_for(renderable.material),
+                renderable.material_handle,
+            )
+        })
+        .collect()
+}
