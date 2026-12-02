@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 pub use cosmic_text::SwashCache;
@@ -13,25 +14,62 @@ pub const BUNDLED_FONT: &[u8] = include_bytes!("../assets/NotoSans-Regular.ttf")
 
 pub const BUNDLED_FONT_FAMILY: &str = "Noto Sans";
 
-static PROJECT_FONTS: OnceLock<Mutex<Vec<ProjectFont>>> = OnceLock::new();
+static PROJECT_FONTS: OnceLock<Mutex<FontRegistry>> = OnceLock::new();
 static ACTIVE_FONT_FAMILY: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
 struct ProjectFont {
     families: Vec<String>,
     bytes: Vec<u8>,
+    fallbacks: Vec<String>,
 }
 
-fn project_fonts() -> &'static Mutex<Vec<ProjectFont>> {
-    PROJECT_FONTS.get_or_init(|| Mutex::new(Vec::new()))
+/// The registered project fonts and the generation that counts their changes.
+struct FontRegistry {
+    fonts: Vec<ProjectFont>,
+    generation: u64,
+}
+
+fn project_fonts() -> &'static Mutex<FontRegistry> {
+    PROJECT_FONTS.get_or_init(|| {
+        Mutex::new(FontRegistry {
+            fonts: Vec::new(),
+            generation: 0,
+        })
+    })
 }
 
 fn active_family_slot() -> &'static Mutex<Option<String>> {
     ACTIVE_FONT_FAMILY.get_or_init(|| Mutex::new(None))
 }
 
+/// The generation that counts the registered project font changes.
+fn font_registry_generation() -> u64 {
+    project_fonts()
+        .lock()
+        .map(|registry| registry.generation)
+        .unwrap_or(0)
+}
+
+/// The hash of a text, used to cache the missing-glyph search.
+fn hash_text(text: &str) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
 /// Registers the raw font bytes of a project font under its family name. The
 /// font is also reachable under the family names the font itself declares.
 pub fn register_project_font(family: &str, bytes: Vec<u8>) -> bool {
+    register_project_font_with_fallbacks(family, bytes, &[])
+}
+
+/// Registers the raw font bytes of a project font under its family name and
+/// declares the families the font falls back to when it misses a glyph.
+pub fn register_project_font_with_fallbacks(
+    family: &str,
+    bytes: Vec<u8>,
+    fallbacks: &[String],
+) -> bool {
     if family.trim().is_empty() || bytes.is_empty() {
         return false;
     }
@@ -49,26 +87,83 @@ pub fn register_project_font(family: &str, bytes: Vec<u8>) -> bool {
     if !families.iter().any(|name| name == family) {
         families.push(family.to_string());
     }
-    let Ok(mut fonts) = project_fonts().lock() else {
+    let mut fallbacks: Vec<String> = fallbacks
+        .iter()
+        .map(|name| name.trim())
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect();
+    fallbacks.dedup();
+    let Ok(mut registry) = project_fonts().lock() else {
         return false;
     };
-    fonts.retain(|font| !font.families.iter().any(|name| name == family));
-    fonts.push(ProjectFont { families, bytes });
+    registry
+        .fonts
+        .retain(|font| !font.families.iter().any(|name| name == family));
+    registry.fonts.push(ProjectFont {
+        families,
+        bytes,
+        fallbacks,
+    });
+    registry.generation += 1;
     true
 }
 
 /// The family names the project fonts registered so far answer to.
 pub fn project_font_families() -> Vec<String> {
-    let Ok(fonts) = project_fonts().lock() else {
+    let Ok(registry) = project_fonts().lock() else {
         return Vec::new();
     };
-    let mut names: Vec<String> = fonts
+    let mut names: Vec<String> = registry
+        .fonts
         .iter()
         .flat_map(|font| font.families.iter().cloned())
         .collect();
     names.sort();
     names.dedup();
     names
+}
+
+/// The families a project font declares as its fallback list.
+pub fn font_fallbacks(family: &str) -> Vec<String> {
+    let Ok(registry) = project_fonts().lock() else {
+        return Vec::new();
+    };
+    registry
+        .fonts
+        .iter()
+        .find(|font| font.families.iter().any(|name| name == family))
+        .map(|font| font.fallbacks.clone())
+        .unwrap_or_default()
+}
+
+/// The global fallback list: the fallback list the active font family declares.
+fn global_font_fallbacks() -> Vec<String> {
+    let Ok(slot) = active_family_slot().lock() else {
+        return Vec::new();
+    };
+    let Some(family) = slot.as_deref() else {
+        return Vec::new();
+    };
+    font_fallbacks(family)
+}
+
+/// The families a requested family is searched through: the family itself,
+/// its declared fallback list, the global fallback list, and the bundled font.
+pub fn font_fallback_chain(family: &str) -> Vec<String> {
+    let mut chain = vec![family.to_string()];
+    for name in font_fallbacks(family)
+        .into_iter()
+        .chain(global_font_fallbacks())
+    {
+        if !chain.iter().any(|known| known == &name) {
+            chain.push(name);
+        }
+    }
+    if !chain.iter().any(|known| known == BUNDLED_FONT_FAMILY) {
+        chain.push(BUNDLED_FONT_FAMILY.to_string());
+    }
+    chain
 }
 
 /// The family the text pipeline shapes with when no family is requested.
@@ -97,6 +192,42 @@ pub struct FontLibrary {
     family: Option<String>,
     loaded: Vec<String>,
     diagnostic: Option<String>,
+    chains: HashMap<String, Vec<String>>,
+    missing: HashMap<String, MissingGlyphEntry>,
+    registry_generation: u64,
+}
+
+/// The missing glyph a family was last searched for, with the searched text.
+#[derive(Debug, Clone)]
+struct MissingGlyphEntry {
+    text_hash: u64,
+    glyph: Option<MissingGlyph>,
+}
+
+/// A character no font of the searched chain renders.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MissingGlyph {
+    /// The character no font of the chain renders.
+    pub character: char,
+    /// The family the text requested.
+    pub font: String,
+    /// The families the character was searched through.
+    pub chain: Vec<String>,
+}
+
+impl MissingGlyph {
+    /// The one-line diagnostic naming the character, the requested font, the
+    /// searched chain, the locale, and the text object it belongs to.
+    pub fn diagnostic(&self, text_object: u64, locale: &str) -> String {
+        format!(
+            "missing glyph '{}' for font \"{}\" (chain: {}, locale {}) in text object {}",
+            self.character,
+            self.font,
+            self.chain.join(" -> "),
+            locale,
+            text_object
+        )
+    }
 }
 
 impl FontLibrary {
@@ -109,6 +240,9 @@ impl FontLibrary {
             family: active_font_family(),
             loaded: Vec::new(),
             diagnostic: None,
+            chains: HashMap::new(),
+            missing: HashMap::new(),
+            registry_generation: font_registry_generation(),
         };
         if let Some(family) = library.family.clone() {
             library.ingest_project_font(&family);
@@ -172,6 +306,11 @@ impl FontLibrary {
         self.diagnostic.as_deref()
     }
 
+    /// The locale the library shapes with.
+    pub fn locale(&self) -> &str {
+        self.system.locale()
+    }
+
     /// Whether the database holds a face of that family.
     pub fn has_family(&self, family: &str) -> bool {
         self.system.db().faces().any(|face| {
@@ -181,9 +320,12 @@ impl FontLibrary {
         })
     }
 
-    /// Resolves a family name against the database, falling back to the bundled
-    /// font and naming the missing family in a diagnostic when it is absent.
+    /// Resolves a family name against the database, searching the fallback
+    /// chain of the family when the database does not hold it. A family the
+    /// chain does not cover falls back to the bundled font and names itself in
+    /// a diagnostic.
     pub fn resolve_family(&mut self, family: &str) -> bool {
+        self.sync_registry();
         if !self.has_family(family) {
             self.ingest_project_font(family);
         }
@@ -191,6 +333,26 @@ impl FontLibrary {
             self.family = Some(effective);
             self.diagnostic = None;
             return true;
+        }
+        let mut resolved: Option<(String, String)> = None;
+        {
+            self.ensure_chain(family);
+            let chain = self.chain_for(family).unwrap_or(&[]);
+            for name in chain.iter().skip(1) {
+                if let Some(effective) = self.effective_family(name) {
+                    resolved = Some((effective, chain.join(" -> ")));
+                    break;
+                }
+            }
+        }
+        if let Some((effective, chain)) = resolved {
+            let message = format!(
+                "font family \"{family}\" is not registered; the text falls back to \"{effective}\" through the chain {chain}"
+            );
+            eprintln!("{message}");
+            self.diagnostic = Some(message);
+            self.family = Some(effective);
+            return false;
         }
         if !self.has_family(BUNDLED_FONT_FAMILY) {
             self.load_bundled_font();
@@ -204,14 +366,123 @@ impl FontLibrary {
         false
     }
 
+    /// The first character of the text that no font of the searched chain
+    /// renders. The result is cached per family, so an unchanged text is
+    /// searched once.
+    pub fn missing_glyph(&mut self, requested: Option<&str>, text: &str) -> Option<MissingGlyph> {
+        if text.is_empty() {
+            return None;
+        }
+        self.sync_registry();
+        let key = requested
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or("");
+        let text_hash = hash_text(text);
+        if let Some(entry) = self.missing.get(key)
+            && entry.text_hash == text_hash
+        {
+            return entry.glyph.clone();
+        }
+        let glyph = self.find_missing_glyph(key, text);
+        self.missing.insert(
+            key.to_string(),
+            MissingGlyphEntry {
+                text_hash,
+                glyph: glyph.clone(),
+            },
+        );
+        glyph
+    }
+
+    /// Searches the chain of the family for a character no font of it renders.
+    fn find_missing_glyph(&mut self, family: &str, text: &str) -> Option<MissingGlyph> {
+        let chain_family = if family.is_empty() {
+            self.family.clone().unwrap_or_default()
+        } else {
+            family.to_string()
+        };
+        self.ensure_chain(&chain_family);
+        let chain: Vec<String> = self
+            .chain_for(&chain_family)
+            .map(<[String]>::to_vec)
+            .unwrap_or_default();
+        let faces = self.chain_face_ids(&chain);
+        if faces.is_empty() {
+            return None;
+        }
+        let style = TextStyle::new(16.0, 16.0, [1.0, 1.0, 1.0, 1.0]);
+        let layout = with_item_font_family(self, Some(family), |fonts| {
+            layout_text(fonts, text, None, &style)
+        });
+        for glyph in &layout.glyphs {
+            let unresolved =
+                glyph.cache_key.glyph_id == 0 || !faces.contains(&glyph.cache_key.font_id);
+            if unresolved {
+                let character = text[glyph.start..].chars().next().unwrap_or('\u{FFFD}');
+                return Some(MissingGlyph {
+                    character,
+                    font: family.to_string(),
+                    chain,
+                });
+            }
+        }
+        None
+    }
+
+    /// The faces of the fonts the chain covers, plus the resolved family.
+    fn chain_face_ids(&self, chain: &[String]) -> Vec<fontdb::ID> {
+        let mut names: Vec<String> = chain.to_vec();
+        if let Some(resolved) = self.family.as_ref() {
+            names.push(resolved.clone());
+        }
+        let mut ids = Vec::new();
+        for name in &names {
+            let effective = self.effective_family(name).unwrap_or_else(|| name.clone());
+            for face in self.system.db().faces() {
+                if face.families.iter().any(|(family, _)| family == &effective)
+                    && !ids.contains(&face.id)
+                {
+                    ids.push(face.id);
+                }
+            }
+        }
+        ids
+    }
+
+    /// The cached chain of a family, computed when the family is new.
+    fn chain_for(&self, family: &str) -> Option<&[String]> {
+        self.chains.get(family).map(Vec::as_slice)
+    }
+
+    /// Drops the cached chains when the registered project fonts changed.
+    fn sync_registry(&mut self) {
+        let generation = font_registry_generation();
+        if self.registry_generation == generation {
+            return;
+        }
+        self.registry_generation = generation;
+        self.chains.clear();
+        self.missing.clear();
+    }
+
+    fn ensure_chain(&mut self, family: &str) {
+        if self.chains.contains_key(family) {
+            return;
+        }
+        let chain = font_fallback_chain(family);
+        self.chains.insert(family.to_string(), chain);
+    }
+
     fn effective_family(&self, family: &str) -> Option<String> {
         if self.has_family(family) {
             return Some(family.to_string());
         }
-        let Ok(fonts) = project_fonts().lock() else {
+        let Ok(registry) = project_fonts().lock() else {
             return None;
         };
-        let entry = fonts
+        let entry = registry
+            .fonts
             .iter()
             .find(|font| font.families.iter().any(|name| name == family))?;
         entry
@@ -226,11 +497,11 @@ impl FontLibrary {
             return true;
         }
         let entry = {
-            let Ok(fonts) = project_fonts().lock() else {
+            let Ok(registry) = project_fonts().lock() else {
                 return false;
             };
             let mut found = None;
-            for font in fonts.iter() {
+            for font in &registry.fonts {
                 if font.families.iter().any(|name| name == family) {
                     found = Some((font.families.clone(), font.bytes.clone()));
                     break;
@@ -387,6 +658,8 @@ pub struct ShapedGlyph {
     pub baseline_y: f32,
     pub width: f32,
     pub color: [f32; 4],
+    /// The byte offset of the character cluster in the shaped text.
+    pub start: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -396,12 +669,14 @@ pub struct TextLayout {
     pub glyphs: Vec<ShapedGlyph>,
 }
 
-/// Style attributes a rich-text span carries (`<b>`, `<i>`, `<color=#RRGGBB[AA]>`).
+/// Style attributes a rich-text span carries (`<b>`, `<i>`, `<color=#RRGGBB[AA]>`, `<size=N>`).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct RichSpanStyle {
     pub bold: bool,
     pub italic: bool,
     pub color: Option<[f32; 4]>,
+    /// The font size the run is shaped with, `None` while the text size holds.
+    pub size: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -412,6 +687,8 @@ enum RichTag {
     ItalicClose,
     ColorOpen([f32; 4]),
     ColorClose,
+    SizeOpen(f32),
+    SizeClose,
 }
 
 fn scan_rich_tag(text: &str) -> Option<(usize, RichTag)> {
@@ -421,10 +698,28 @@ fn scan_rich_tag(text: &str) -> Option<(usize, RichTag)> {
         ("<i>", RichTag::ItalicOpen),
         ("</i>", RichTag::ItalicClose),
         ("</color>", RichTag::ColorClose),
+        ("</size>", RichTag::SizeClose),
     ] {
         if let Some(rest) = text.strip_prefix(pattern) {
             return Some((text.len() - rest.len(), tag));
         }
+    }
+    if let Some(rest) = text.strip_prefix("<size=") {
+        let value_len = rest
+            .as_bytes()
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit() || **byte == b'.')
+            .count();
+        if value_len == 0 || rest.as_bytes().get(value_len) != Some(&b'>') {
+            return None;
+        }
+        let Ok(size) = rest[..value_len].parse::<f32>() else {
+            return None;
+        };
+        if !size.is_finite() || size <= 0.0 {
+            return None;
+        }
+        return Some((6 + value_len + 1, RichTag::SizeOpen(size)));
     }
     let hex = text.strip_prefix("<color=#")?;
     let hex_len = hex
@@ -466,12 +761,14 @@ fn flush_rich_run(
 }
 
 /// Splits `text` into plain runs plus the active rich style, honoring
-/// `<b>`, `<i>` and `<color=#RRGGBB[AA]>` spans. Unknown markup stays literal.
+/// `<b>`, `<i>`, `<color=#RRGGBB[AA]>` and `<size=N>` spans. Unknown markup
+/// stays literal.
 pub fn parse_rich_spans(text: &str) -> Vec<(String, RichSpanStyle)> {
     let mut spans = Vec::new();
     let mut bold = 0usize;
     let mut italic = 0usize;
     let mut colors: Vec<[f32; 4]> = Vec::new();
+    let mut sizes: Vec<f32> = Vec::new();
     let mut run = String::new();
     let mut rest = text;
     while let Some(open) = rest.find('<') {
@@ -486,6 +783,7 @@ pub fn parse_rich_spans(text: &str) -> Vec<(String, RichSpanStyle)> {
                         bold: bold > 0,
                         italic: italic > 0,
                         color: colors.last().copied(),
+                        size: sizes.last().copied(),
                     },
                 );
                 match tag {
@@ -496,6 +794,10 @@ pub fn parse_rich_spans(text: &str) -> Vec<(String, RichSpanStyle)> {
                     RichTag::ColorOpen(color) => colors.push(color),
                     RichTag::ColorClose => {
                         colors.pop();
+                    }
+                    RichTag::SizeOpen(size) => sizes.push(size),
+                    RichTag::SizeClose => {
+                        sizes.pop();
                     }
                 }
                 rest = &after[len..];
@@ -514,6 +816,7 @@ pub fn parse_rich_spans(text: &str) -> Vec<(String, RichSpanStyle)> {
             bold: bold > 0,
             italic: italic > 0,
             color: colors.last().copied(),
+            size: sizes.last().copied(),
         },
     );
     spans
@@ -527,7 +830,11 @@ pub fn strip_rich_tags(text: &str) -> String {
         .collect()
 }
 
-fn rich_span_attrs<'a>(span: &RichSpanStyle, family: Option<&'a str>) -> Attrs<'a> {
+fn rich_span_attrs<'a>(
+    span: &RichSpanStyle,
+    family: Option<&'a str>,
+    line_ratio: f32,
+) -> Attrs<'a> {
     let mut attrs = family_attrs(family);
     if span.bold {
         attrs = attrs.weight(Weight::BOLD);
@@ -543,6 +850,9 @@ fn rich_span_attrs<'a>(span: &RichSpanStyle, family: Option<&'a str>) -> Attrs<'
             channel(b),
             channel(a),
         ));
+    }
+    if let Some(size) = span.size {
+        attrs = attrs.metrics(Metrics::new(size, (size * line_ratio).max(1.0)));
     }
     attrs
 }
@@ -561,6 +871,7 @@ fn span_attrs_for<'a>(
     system: &FontSystem,
     span: &RichSpanStyle,
     family: Option<&'a str>,
+    line_ratio: f32,
 ) -> Attrs<'a> {
     let mut supported = *span;
     if supported.bold || supported.italic {
@@ -573,7 +884,7 @@ fn span_attrs_for<'a>(
             supported.italic = false;
         }
     }
-    rich_span_attrs(&supported, family)
+    rich_span_attrs(&supported, family, line_ratio)
 }
 
 fn set_rich_spans<'a>(
@@ -581,13 +892,28 @@ fn set_rich_spans<'a>(
     system: &mut FontSystem,
     spans: &[(String, RichSpanStyle)],
     family: Option<&'a str>,
+    line_ratio: f32,
 ) {
-    let default_attrs = rich_span_attrs(&RichSpanStyle::default(), family);
+    let default_attrs = rich_span_attrs(&RichSpanStyle::default(), family, line_ratio);
     let span_attrs: Vec<(&str, Attrs<'a>)> = spans
         .iter()
-        .map(|(text, style)| (text.as_str(), span_attrs_for(system, style, family)))
+        .map(|(text, style)| {
+            (
+                text.as_str(),
+                span_attrs_for(system, style, family, line_ratio),
+            )
+        })
         .collect();
     buffer.set_rich_text(system, span_attrs, default_attrs, Shaping::Advanced);
+}
+
+/// The line height a run of a given size gets, relative to the text size.
+fn line_ratio(font_size: f32, line_height: f32) -> f32 {
+    if font_size > 0.0 && line_height > 0.0 {
+        line_height / font_size
+    } else {
+        1.0
+    }
 }
 
 pub fn layout_rich_text(
@@ -607,7 +933,14 @@ pub fn layout_rich_text(
     );
     buffer.set_size(&mut fonts.system, max_width, None);
     let family = fonts.family.clone();
-    set_rich_spans(&mut buffer, &mut fonts.system, spans, family.as_deref());
+    let ratio = line_ratio(font_size, style.line_height);
+    set_rich_spans(
+        &mut buffer,
+        &mut fonts.system,
+        spans,
+        family.as_deref(),
+        ratio,
+    );
     extract_buffer_layout(&buffer, style.color, (0.0, 0.0))
 }
 
@@ -646,7 +979,14 @@ pub fn layout_rich_text_in_box(
     };
     buffer.set_size(&mut fonts.system, effective_width, None);
     let family = fonts.family.clone();
-    set_rich_spans(&mut buffer, &mut fonts.system, spans, family.as_deref());
+    let ratio = line_ratio(font_size, line_height);
+    set_rich_spans(
+        &mut buffer,
+        &mut fonts.system,
+        spans,
+        family.as_deref(),
+        ratio,
+    );
     for line in &mut buffer.lines {
         line.set_align(None);
     }
@@ -763,6 +1103,7 @@ fn collect_boxed_runs(
                 baseline_y: run.line_y,
                 width: glyph.w,
                 color: resolve_glyph_color(glyph.color_opt, default_color),
+                start: glyph.start,
             });
         }
     }
@@ -787,6 +1128,7 @@ fn extract_buffer_layout(
                 baseline_y: run.line_y,
                 width: glyph.w,
                 color: resolve_glyph_color(glyph.color_opt, default_color),
+                start: glyph.start,
             });
         }
     }
@@ -1760,786 +2102,13 @@ pub fn build_geometry(quads: &[TexturedQuad]) -> (Vec<f32>, Vec<u32>) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn solid_mask(width: u32, height: u32, alpha: u8) -> Vec<u8> {
-        vec![alpha; (width * height) as usize]
-    }
-
-    #[test]
-    fn atlas_pack_fills_rows_then_wraps() {
-        let mut atlas = GlyphAtlas::new(16, 16);
-        let first = atlas.pack(8, 4);
-        let second = atlas.pack(7, 6);
-        let third = atlas.pack(8, 4);
-        assert_eq!(
-            first,
-            Some(AtlasRegion {
-                x: 0,
-                y: 0,
-                width: 8,
-                height: 4
-            })
-        );
-        assert_eq!(
-            second,
-            Some(AtlasRegion {
-                x: 9,
-                y: 0,
-                width: 7,
-                height: 6
-            })
-        );
-        assert_eq!(
-            third,
-            Some(AtlasRegion {
-                x: 0,
-                y: 7,
-                width: 8,
-                height: 4
-            })
-        );
-        assert_eq!(atlas.pack(17, 1), None);
-        assert_eq!(atlas.pack(1, 17), None);
-    }
-
-    #[test]
-    fn atlas_pack_reports_overflow() {
-        let mut atlas = GlyphAtlas::new(8, 4);
-        assert!(atlas.pack(8, 4).is_some());
-        assert_eq!(atlas.pack(1, 1), None);
-        assert_eq!(atlas.pack(0, 1), None);
-    }
-
-    #[test]
-    fn atlas_blit_writes_alpha_mask() -> Result<(), Box<dyn std::error::Error>> {
-        let mut atlas = GlyphAtlas::new(4, 4);
-        let region = atlas.pack(2, 2).ok_or("pack failed")?;
-        atlas.blit_mask(region, &solid_mask(2, 2, 128));
-        let pixel = atlas.image.get_pixel(1, 1);
-        assert_eq!(pixel, [255, 255, 255, 128]);
-        let outside = atlas.image.get_pixel(3, 3);
-        assert_eq!(outside, [0, 0, 0, 0]);
-        Ok(())
-    }
-
-    #[test]
-    fn atlas_uv_maps_region() {
-        let atlas = GlyphAtlas::new(8, 4);
-        let uv = atlas.uv(AtlasRegion {
-            x: 2,
-            y: 1,
-            width: 2,
-            height: 2,
-        });
-        assert_eq!(uv, [0.25, 0.25, 0.5, 0.75]);
-    }
-
-    fn synthetic_atlas() -> Result<(GlyphAtlas, AtlasRegion), Box<dyn std::error::Error>> {
-        let mut atlas = GlyphAtlas::new(4, 4);
-        let region = atlas.pack(2, 2).ok_or("pack failed")?;
-        atlas.blit_mask(region, &solid_mask(2, 2, 255));
-        Ok((atlas, region))
-    }
-
-    fn solid_quad(x: f32, y: f32, size: f32, uv: [f32; 4], color: [f32; 4]) -> TexturedQuad {
-        TexturedQuad {
-            x,
-            y,
-            width: size,
-            height: size,
-            uv,
-            color,
-        }
-    }
-
-    #[test]
-    fn draw_text_applies_quad_color() -> Result<(), Box<dyn std::error::Error>> {
-        let (atlas, region) = synthetic_atlas()?;
-        let uv = atlas.uv(region);
-        let quad = solid_quad(0.0, 0.0, 2.0, uv, [1.0, 0.0, 0.0, 1.0]);
-        let mut frame = Rgba8::new(2, 2);
-        draw_text(
-            &mut frame,
-            &atlas,
-            &[quad],
-            Rect {
-                x: 0.0,
-                y: 0.0,
-                width: 2.0,
-                height: 2.0,
-            },
-        );
-        assert_eq!(frame.get_pixel(0, 0), [255, 0, 0, 255]);
-        assert_eq!(frame.get_pixel(1, 1), [255, 0, 0, 255]);
-        Ok(())
-    }
-
-    #[test]
-    fn draw_text_honors_clip_rect() -> Result<(), Box<dyn std::error::Error>> {
-        let (atlas, region) = synthetic_atlas()?;
-        let uv = atlas.uv(region);
-        let quad = solid_quad(0.0, 0.0, 4.0, uv, [0.0, 0.0, 1.0, 1.0]);
-        let mut frame = Rgba8::new(4, 4);
-        for y in 0..4 {
-            for x in 0..4 {
-                let offset = ((y * 4 + x) * 4) as usize;
-                frame.pixels[offset] = 10;
-                frame.pixels[offset + 1] = 20;
-                frame.pixels[offset + 2] = 30;
-                frame.pixels[offset + 3] = 255;
-            }
-        }
-        draw_text(
-            &mut frame,
-            &atlas,
-            &[quad],
-            Rect {
-                x: 1.0,
-                y: 1.0,
-                width: 1.0,
-                height: 1.0,
-            },
-        );
-        assert_eq!(frame.get_pixel(1, 1), [0, 0, 255, 255]);
-        assert_eq!(frame.get_pixel(0, 0), [10, 20, 30, 255]);
-        assert_eq!(frame.get_pixel(3, 3), [10, 20, 30, 255]);
-        assert_eq!(frame.get_pixel(2, 1), [10, 20, 30, 255]);
-        Ok(())
-    }
-
-    #[test]
-    fn draw_text_alpha_blends_over_background() -> Result<(), Box<dyn std::error::Error>> {
-        let mut atlas = GlyphAtlas::new(4, 4);
-        let region = atlas.pack(2, 2).ok_or("pack failed")?;
-        atlas.blit_mask(region, &solid_mask(2, 2, 128));
-        let uv = atlas.uv(region);
-        let quad = solid_quad(0.0, 0.0, 2.0, uv, [1.0, 1.0, 1.0, 1.0]);
-        let mut frame = Rgba8::new(2, 2);
-        for y in 0..2 {
-            for x in 0..2 {
-                let offset = ((y * 2 + x) * 4) as usize;
-                frame.pixels[offset] = 100;
-                frame.pixels[offset + 1] = 100;
-                frame.pixels[offset + 2] = 100;
-                frame.pixels[offset + 3] = 255;
-            }
-        }
-        draw_text(
-            &mut frame,
-            &atlas,
-            &[quad],
-            Rect {
-                x: 0.0,
-                y: 0.0,
-                width: 2.0,
-                height: 2.0,
-            },
-        );
-        let pixel = frame.get_pixel(0, 0);
-        assert_eq!(pixel[0], 178);
-        Ok(())
-    }
-
-    #[test]
-    fn layout_of_empty_text_has_no_glyphs() {
-        let mut fonts = FontLibrary::new();
-        let style = TextStyle::new(16.0, 20.0, [1.0, 1.0, 1.0, 1.0]);
-        let layout = layout_text(&mut fonts, "", Some(100.0), &style);
-        assert!(layout.glyphs.is_empty());
-        assert_eq!(layout.width, 0.0);
-        assert_eq!(layout.height, 20.0);
-    }
-
-    #[test]
-    fn shaping_layout_and_atlas_are_deterministic() {
-        let mut fonts = FontLibrary::new();
-        if !fonts.load_system_fonts() {
-            return;
-        }
-        let style = TextStyle::new(24.0, 30.0, [1.0, 1.0, 1.0, 1.0]);
-        let first = layout_text(&mut fonts, "Hello, world!", None, &style);
-        let second = layout_text(&mut fonts, "Hello, world!", None, &style);
-        assert_eq!(first, second);
-        assert!(!first.glyphs.is_empty());
-        assert!(first.width > 0.0);
-        assert!(first.height > 0.0);
-
-        let wide = layout_text(&mut fonts, "hello world hello", Some(10000.0), &style);
-        let narrow = layout_text(&mut fonts, "hello world hello", Some(60.0), &style);
-        let wide_lines = wide
-            .glyphs
-            .iter()
-            .map(|g| g.baseline_y.to_bits())
-            .collect::<std::collections::BTreeSet<_>>();
-        let narrow_lines = narrow
-            .glyphs
-            .iter()
-            .map(|g| g.baseline_y.to_bits())
-            .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(wide_lines.len(), 1);
-        assert!(narrow_lines.len() > 1);
-
-        let mut cache = SwashCache::new();
-        let mut atlas_a = GlyphAtlas::new(256, 256);
-        let quads_a = shape_glyph_quads(&mut fonts, &mut cache, &mut atlas_a, &first);
-        let mut atlas_b = GlyphAtlas::new(256, 256);
-        let quads_b = shape_glyph_quads(&mut fonts, &mut cache, &mut atlas_b, &first);
-        assert!(!quads_a.is_empty());
-        assert_eq!(quads_a, quads_b);
-        assert_eq!(atlas_a, atlas_b);
-        assert!(atlas_a.image.pixels.chunks_exact(4).any(|px| px[3] > 0));
-    }
-
-    #[test]
-    fn smoke_packs_one_glyph_into_atlas() -> Result<(), Box<dyn std::error::Error>> {
-        let mut fonts = FontLibrary::new();
-        if !fonts.load_system_fonts() {
-            return Ok(());
-        }
-        let style = TextStyle::new(32.0, 40.0, [1.0, 1.0, 1.0, 1.0]);
-        let layout = layout_text(&mut fonts, "A", None, &style);
-        assert_eq!(layout.glyphs.len(), 1);
-        let mut cache = SwashCache::new();
-        let mut atlas = GlyphAtlas::new(64, 64);
-        let quads = shape_glyph_quads(&mut fonts, &mut cache, &mut atlas, &layout);
-        assert_eq!(quads.len(), 1);
-        let region = atlas
-            .region(&layout.glyphs[0].cache_key)
-            .ok_or("the atlas holds no region for the shaped glyph")?;
-        assert!(region.width > 0 && region.height > 0);
-        assert!(atlas.image.pixels.chunks_exact(4).any(|px| px[3] > 0));
-        Ok(())
-    }
-
-    fn measure_phrase_ink(
-        quads: &[TexturedQuad],
-        atlas: &GlyphAtlas,
-        columns: usize,
-    ) -> (usize, usize, usize, Vec<bool>) {
-        let mut inked_columns = vec![false; columns];
-        let mut inked = 0usize;
-        let mut blank = 0usize;
-        let mut partial = 0usize;
-        for quad in quads {
-            let region_x = (quad.uv[0] * atlas.image.width as f32).round() as u32;
-            let region_y = (quad.uv[1] * atlas.image.height as f32).round() as u32;
-            let region_width =
-                ((quad.uv[2] - quad.uv[0]) * atlas.image.width as f32).round() as u32;
-            let region_height =
-                ((quad.uv[3] - quad.uv[1]) * atlas.image.height as f32).round() as u32;
-            for row in 0..region_height {
-                for col in 0..region_width {
-                    let alpha = atlas.image.get_pixel(region_x + col, region_y + row)[3];
-                    let column = (quad.x + col as f32).floor() as usize;
-                    if column >= inked_columns.len() {
-                        continue;
-                    }
-                    if alpha == 0 {
-                        blank += 1;
-                    } else {
-                        inked_columns[column] = true;
-                        if alpha == 255 {
-                            inked += 1;
-                        } else {
-                            partial += 1;
-                        }
-                    }
-                }
-            }
-        }
-        (inked, blank, partial, inked_columns)
-    }
-
-    #[test]
-    fn shaped_phrase_coverage_is_letterform_like() -> Result<(), Box<dyn std::error::Error>> {
-        let mut fonts = FontLibrary::new();
-        if !fonts.load_system_fonts() {
-            return Err("no system fonts are available to shape the HUD phrase".into());
-        }
-        let style = TextStyle::new(28.0, 28.0, [1.0, 1.0, 1.0, 1.0]);
-        let layout = layout_text(&mut fonts, "Score: 0/4", None, &style);
-        let mut cache = SwashCache::new();
-        let mut atlas = GlyphAtlas::new(1024, 1024);
-        let quads = shape_glyph_quads(&mut fonts, &mut cache, &mut atlas, &layout);
-        assert!(!quads.is_empty(), "the phrase produced no glyph quads");
-        let columns = layout.width.ceil() as usize;
-        let (inked, blank, partial, inked_columns) = measure_phrase_ink(&quads, &atlas, columns);
-        assert!(inked + partial > 0, "the shaped phrase carries no ink");
-        assert!(
-            blank > 0,
-            "the shaped phrase fills every glyph pixel, which means solid blocks"
-        );
-        assert!(
-            partial > 0,
-            "the shaped mask is uniformly opaque, which means solid blocks"
-        );
-        assert!(
-            inked_columns.iter().any(|column| *column),
-            "no text column carries ink"
-        );
-        assert!(
-            inked_columns.iter().any(|column| !*column),
-            "every text column carries ink, which means solid blocks"
-        );
-        Ok(())
-    }
-
-    fn is_bundled_face(db: &fontdb::Database, id: fontdb::ID) -> bool {
-        db.with_face_data(id, |data, _index| data == BUNDLED_FONT)
-            .unwrap_or(false)
-    }
-
-    fn shapes_with_the_bundled_font(fonts: &FontLibrary, layout: &TextLayout) -> bool {
-        layout
-            .glyphs
-            .iter()
-            .all(|glyph| is_bundled_face(fonts.system.db(), glyph.cache_key.font_id))
-    }
-
-    #[test]
-    fn bundled_font_shapes_text_without_system_fonts() -> Result<(), Box<dyn std::error::Error>> {
-        let mut fonts = FontLibrary::new();
-        fonts.load_bundled_font();
-        fonts.set_family(Some(BUNDLED_FONT_FAMILY));
-        assert!(
-            fonts
-                .system
-                .db()
-                .faces()
-                .all(|face| matches!(&face.source, fontdb::Source::Binary(_))),
-            "the library must hold the bundled font alone"
-        );
-        let style = TextStyle::new(28.0, 28.0, [1.0, 1.0, 1.0, 1.0]);
-        let layout = layout_text(&mut fonts, "Score: 0/4", None, &style);
-        assert!(
-            !layout.glyphs.is_empty(),
-            "the phrase shaped into no glyphs"
-        );
-        assert!(
-            shapes_with_the_bundled_font(&fonts, &layout),
-            "the phrase was not shaped with the bundled font"
-        );
-        let mut cache = SwashCache::new();
-        let mut atlas = GlyphAtlas::new(1024, 1024);
-        let quads = shape_glyph_quads(&mut fonts, &mut cache, &mut atlas, &layout);
-        assert!(!quads.is_empty(), "the phrase produced no glyph quads");
-        assert!(atlas.image.pixels.chunks_exact(4).any(|px| px[3] > 0));
-        Ok(())
-    }
-
-    #[test]
-    fn bundled_font_wins_over_the_system_fonts() -> Result<(), Box<dyn std::error::Error>> {
-        let mut fonts = FontLibrary::new();
-        fonts.load_bundled_font();
-        fonts.set_family(Some(BUNDLED_FONT_FAMILY));
-        let faces_before = fonts.system.db().faces().count();
-        fonts.load_system_fonts();
-        if fonts.system.db().faces().count() == faces_before {
-            return Ok(());
-        }
-        let style = TextStyle::new(28.0, 28.0, [1.0, 1.0, 1.0, 1.0]);
-        let layout = layout_text(&mut fonts, "Score: 0/4", None, &style);
-        assert!(
-            !layout.glyphs.is_empty(),
-            "the phrase shaped into no glyphs"
-        );
-        assert!(
-            shapes_with_the_bundled_font(&fonts, &layout),
-            "a system font won the glyphs the bundled font has"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn glyph_packing_reuses_atlas_regions() {
-        let mut fonts = FontLibrary::new();
-        if !fonts.load_system_fonts() {
-            return;
-        }
-        let style = TextStyle::new(18.0, 24.0, [1.0, 1.0, 1.0, 1.0]);
-        let layout = layout_text(&mut fonts, "aaaa", None, &style);
-        let mut cache = SwashCache::new();
-        let mut atlas = GlyphAtlas::new(256, 256);
-        let quads_first = shape_glyph_quads(&mut fonts, &mut cache, &mut atlas, &layout);
-        let region_count = atlas.regions.len();
-        let quads_second = shape_glyph_quads(&mut fonts, &mut cache, &mut atlas, &layout);
-        assert_eq!(quads_first, quads_second);
-        assert_eq!(atlas.regions.len(), region_count);
-        assert!(region_count < quads_first.len() || quads_first.len() <= 4);
-    }
-
-    #[test]
-    fn default_layout_box_matches_legacy_layout_text_glyph_for_glyph() {
-        let mut fonts = FontLibrary::new();
-        fonts.load_bundled_font();
-        let style = TextStyle::new(18.0, 18.0, [1.0, 1.0, 1.0, 1.0]);
-        let legacy = layout_text(&mut fonts, "Score 0", None, &style);
-        let boxed = layout_text_in_box(
-            &mut fonts,
-            "Score 0",
-            &TextLayoutBox {
-                rect: Rect {
-                    x: 0.0,
-                    y: 0.0,
-                    width: 320.0,
-                    height: 28.0,
-                },
-                ..TextLayoutBox::default()
-            },
-            &style,
-        );
-        assert_eq!(legacy.glyphs, boxed.glyphs);
-    }
-
-    #[test]
-    fn layout_box_wraps_lines_when_wrap_is_enabled() {
-        let mut fonts = FontLibrary::new();
-        fonts.load_bundled_font();
-        let style = TextStyle::new(18.0, 18.0, [1.0, 1.0, 1.0, 1.0]);
-        let phrase = "Score 1000 Combo x4 Time 12.3";
-        let unwrapped = layout_text_in_box(
-            &mut fonts,
-            phrase,
-            &TextLayoutBox {
-                rect: Rect {
-                    x: 0.0,
-                    y: 0.0,
-                    width: 80.0,
-                    height: 80.0,
-                },
-                wrap: false,
-                ..TextLayoutBox::default()
-            },
-            &style,
-        );
-        let wrapped = layout_text_in_box(
-            &mut fonts,
-            phrase,
-            &TextLayoutBox {
-                rect: Rect {
-                    x: 0.0,
-                    y: 0.0,
-                    width: 80.0,
-                    height: 80.0,
-                },
-                wrap: true,
-                max_width: Some(80.0),
-                ..TextLayoutBox::default()
-            },
-            &style,
-        );
-        let unwrapped_baselines = unwrapped
-            .glyphs
-            .iter()
-            .map(|g| g.baseline_y.to_bits())
-            .collect::<std::collections::BTreeSet<_>>();
-        let wrapped_baselines = wrapped
-            .glyphs
-            .iter()
-            .map(|g| g.baseline_y.to_bits())
-            .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(unwrapped_baselines.len(), 1);
-        assert!(wrapped_baselines.len() >= 2);
-    }
-
-    #[test]
-    fn layout_box_aligns_horizontally_and_vertically() {
-        let mut fonts = FontLibrary::new();
-        fonts.load_bundled_font();
-        let style = TextStyle::new(18.0, 18.0, [1.0, 1.0, 1.0, 1.0]);
-        let rect = Rect {
-            x: 10.0,
-            y: 20.0,
-            width: 200.0,
-            height: 100.0,
-        };
-        let top_left = layout_text_in_box(
-            &mut fonts,
-            "PLAY",
-            &TextLayoutBox {
-                rect,
-                horizontal_align: HorizontalAlign::Left,
-                vertical_align: VerticalAlign::Top,
-                ..TextLayoutBox::default()
-            },
-            &style,
-        );
-        let center_middle = layout_text_in_box(
-            &mut fonts,
-            "PLAY",
-            &TextLayoutBox {
-                rect,
-                horizontal_align: HorizontalAlign::Center,
-                vertical_align: VerticalAlign::Middle,
-                ..TextLayoutBox::default()
-            },
-            &style,
-        );
-        let bottom_right = layout_text_in_box(
-            &mut fonts,
-            "PLAY",
-            &TextLayoutBox {
-                rect,
-                horizontal_align: HorizontalAlign::Right,
-                vertical_align: VerticalAlign::Bottom,
-                ..TextLayoutBox::default()
-            },
-            &style,
-        );
-        assert!(top_left.glyphs[0].x < center_middle.glyphs[0].x);
-        assert!(center_middle.glyphs[0].x < bottom_right.glyphs[0].x);
-        assert!(top_left.glyphs[0].y < center_middle.glyphs[0].y);
-        assert!(center_middle.glyphs[0].y < bottom_right.glyphs[0].y);
-    }
-
-    #[test]
-    fn layout_box_scales_line_height_by_line_spacing() {
-        let mut fonts = FontLibrary::new();
-        fonts.load_bundled_font();
-        let style = TextStyle::new(16.0, 16.0, [1.0, 1.0, 1.0, 1.0]);
-        let single_spaced = layout_text_in_box(
-            &mut fonts,
-            "Line A\nLine B",
-            &TextLayoutBox {
-                line_spacing: 1.0,
-                ..TextLayoutBox::default()
-            },
-            &style,
-        );
-        let double_spaced = layout_text_in_box(
-            &mut fonts,
-            "Line A\nLine B",
-            &TextLayoutBox {
-                line_spacing: 2.0,
-                ..TextLayoutBox::default()
-            },
-            &style,
-        );
-        let max_y_single = single_spaced
-            .glyphs
-            .iter()
-            .map(|g| g.baseline_y)
-            .fold(0.0f32, f32::max);
-        let max_y_double = double_spaced
-            .glyphs
-            .iter()
-            .map(|g| g.baseline_y)
-            .fold(0.0f32, f32::max);
-        assert!(max_y_double > max_y_single * 1.4);
-    }
-}
+#[path = "glyphs_tests.rs"]
+mod tests;
 
 #[cfg(test)]
-mod rich_text_tests {
-    use super::*;
-
-    fn test_fonts() -> FontLibrary {
-        let mut fonts = FontLibrary::new();
-        assert!(fonts.load_bundled_font());
-        fonts
-    }
-
-    #[test]
-    fn parse_splits_bold_italic_and_color_spans() {
-        let spans =
-            parse_rich_spans("plain <b>bold <i>both</i></b> <color=#FF8800>warm</color> end");
-        assert_eq!(spans.len(), 6);
-        assert_eq!(spans[0].0, "plain ");
-        assert_eq!(spans[0].1, RichSpanStyle::default());
-        assert_eq!(spans[1].0, "bold ");
-        assert!(spans[1].1.bold && !spans[1].1.italic);
-        assert_eq!(spans[2].0, "both");
-        assert!(spans[2].1.bold && spans[2].1.italic);
-        assert_eq!(spans[3].0, " ");
-        assert_eq!(spans[3].1, RichSpanStyle::default());
-        assert_eq!(spans[4].0, "warm");
-        let expected = [1.0, 0x88 as f32 / 255.0, 0.0, 1.0];
-        assert_eq!(spans[4].1.color, Some(expected));
-        assert_eq!(spans[5].0, " end");
-        assert_eq!(spans[5].1, RichSpanStyle::default());
-    }
-
-    #[test]
-    fn parse_leaves_unknown_tags_literal() {
-        let spans = parse_rich_spans("a<size=12>b</size><color=red>c");
-        assert_eq!(spans.len(), 1);
-        assert_eq!(spans[0].0, "a<size=12>b</size><color=red>c");
-    }
-
-    #[test]
-    fn parse_supports_eight_digit_color_alpha() {
-        let spans = parse_rich_spans("<color=#00FF0080>x</color>");
-        assert_eq!(spans.len(), 1);
-        assert_eq!(spans[0].1.color, Some([0.0, 1.0, 0.0, 0x80 as f32 / 255.0]));
-    }
-
-    #[test]
-    fn strip_rich_tags_removes_markup_only() {
-        assert_eq!(
-            strip_rich_tags("<b>bold</b> <color=#FF0000>x</color>"),
-            "bold x"
-        );
-        assert_eq!(strip_rich_tags("plain"), "plain");
-    }
-
-    #[test]
-    fn color_spans_yield_distinct_glyph_colors_in_layout() {
-        let mut fonts = test_fonts();
-        let spans = parse_rich_spans("ab <color=#00FF00>cd</color>");
-        let style = TextStyle::new(18.0, 18.0, [1.0, 1.0, 1.0, 1.0]);
-        let layout = layout_rich_text(&mut fonts, &spans, None, &style);
-        assert!(!layout.glyphs.is_empty());
-        let has_green = layout
-            .glyphs
-            .iter()
-            .any(|glyph| glyph.color == [0.0, 1.0, 0.0, 1.0]);
-        let has_default = layout
-            .glyphs
-            .iter()
-            .any(|glyph| glyph.color == [1.0, 1.0, 1.0, 1.0]);
-        assert!(has_green, "green span color missing");
-        assert!(has_default, "default color missing");
-    }
-
-    #[test]
-    fn bold_and_italic_spans_shape_into_runs() {
-        let mut fonts = test_fonts();
-        let spans = parse_rich_spans("<b>bold</b><i>it</i>plain");
-        assert!(spans[0].1.bold && !spans[0].1.italic);
-        assert!(spans[1].1.italic && !spans[1].1.bold);
-        assert!(!spans[2].1.bold && !spans[2].1.italic);
-        let style = TextStyle::new(18.0, 18.0, [1.0, 1.0, 1.0, 1.0]);
-        let layout = layout_rich_text(&mut fonts, &spans, None, &style);
-        assert_eq!(layout.glyphs.len(), "bolditplain".len());
-        let boxed = layout_rich_text_in_box(
-            &mut fonts,
-            &spans,
-            &TextLayoutBox {
-                wrap: true,
-                max_width: Some(40.0),
-                ..TextLayoutBox::default()
-            },
-            &style,
-        );
-        assert!(!boxed.glyphs.is_empty());
-        assert!(boxed.height > style.line_height);
-    }
-}
+#[path = "glyphs_rich_text_tests.rs"]
+mod rich_text_tests;
 
 #[cfg(test)]
-mod font_family_tests {
-    use super::*;
-
-    #[test]
-    fn named_font_family_resolves_and_shapes_with_that_family() {
-        let mut fonts = FontLibrary::new();
-        fonts.load_bundled_font();
-        assert!(fonts.resolve_family(BUNDLED_FONT_FAMILY));
-        assert_eq!(fonts.family(), Some(BUNDLED_FONT_FAMILY));
-        assert!(fonts.diagnostic().is_none());
-        let style = TextStyle::new(18.0, 18.0, [1.0, 1.0, 1.0, 1.0]);
-        let layout = layout_text(&mut fonts, "Hello", None, &style);
-        assert!(!layout.glyphs.is_empty());
-        let face = fonts.system.db().face(layout.glyphs[0].cache_key.font_id);
-        assert!(
-            face.is_some_and(|face| face
-                .families
-                .iter()
-                .any(|(name, _)| name == BUNDLED_FONT_FAMILY)),
-            "the glyphs were not shaped with the resolved family"
-        );
-    }
-
-    #[test]
-    fn missing_font_family_falls_back_to_the_bundled_font_with_a_diagnostic() {
-        let mut fonts = FontLibrary::new();
-        fonts.load_bundled_font();
-        assert!(!fonts.resolve_family("No Such Project Font"));
-        assert_eq!(fonts.family(), Some(BUNDLED_FONT_FAMILY));
-        let diagnostic = fonts.diagnostic().unwrap_or_default();
-        assert!(
-            diagnostic.contains("No Such Project Font"),
-            "the diagnostic must name the missing font: {diagnostic}"
-        );
-        let style = TextStyle::new(18.0, 18.0, [1.0, 1.0, 1.0, 1.0]);
-        let layout = layout_text(&mut fonts, "Hello", None, &style);
-        assert!(!layout.glyphs.is_empty());
-    }
-
-    #[test]
-    fn registered_project_font_resolves_under_its_declared_family() {
-        assert!(register_project_font("Project Sans", BUNDLED_FONT.to_vec()));
-        let mut fonts = FontLibrary::new();
-        assert!(fonts.resolve_family("Project Sans"));
-        assert_eq!(fonts.family(), Some(BUNDLED_FONT_FAMILY));
-        assert!(fonts.has_family(BUNDLED_FONT_FAMILY));
-        let style = TextStyle::new(18.0, 18.0, [1.0, 1.0, 1.0, 1.0]);
-        let layout = layout_text(&mut fonts, "Hello", None, &style);
-        assert!(!layout.glyphs.is_empty());
-    }
-
-    #[test]
-    fn text_libraries_adopt_a_family_activated_after_construction() {
-        let mut fonts = FontLibrary::new();
-        fonts.load_bundled_font();
-        assert!(register_project_font(
-            "Late Project Font",
-            BUNDLED_FONT.to_vec()
-        ));
-        set_active_font_family("Late Project Font");
-        fonts.sync_active_family();
-        // The alias resolves to the effective face family the library holds.
-        assert_eq!(fonts.family(), Some(BUNDLED_FONT_FAMILY));
-        assert!(fonts.has_family(BUNDLED_FONT_FAMILY));
-        let style = TextStyle::new(18.0, 18.0, [1.0, 1.0, 1.0, 1.0]);
-        let layout = layout_text(&mut fonts, "Hello", None, &style);
-        assert!(!layout.glyphs.is_empty());
-
-        // Clearing the active family must not reset an already-resolved library.
-        set_active_font_family("");
-        fonts.sync_active_family();
-        assert_eq!(fonts.family(), Some(BUNDLED_FONT_FAMILY));
-        set_active_font_family("");
-    }
-
-    #[test]
-    fn per_item_font_family_restores_the_previous_selection() {
-        let mut fonts = FontLibrary::new();
-        fonts.load_bundled_font();
-        fonts.set_family(Some(BUNDLED_FONT_FAMILY));
-        let style = TextStyle::new(18.0, 18.0, [1.0, 1.0, 1.0, 1.0]);
-        let layout = with_item_font_family(&mut fonts, Some("No Such Project Font"), |fonts| {
-            layout_text(fonts, "Hello", None, &style)
-        });
-        assert!(!layout.glyphs.is_empty());
-        assert_eq!(
-            fonts.family(),
-            Some(BUNDLED_FONT_FAMILY),
-            "the scoped selection must not leak into the library"
-        );
-        let diagnostic = fonts.diagnostic().unwrap_or_default();
-        assert!(
-            diagnostic.contains("No Such Project Font"),
-            "the diagnostic must name the missing font: {diagnostic}"
-        );
-    }
-
-    #[test]
-    fn items_without_a_font_family_keep_the_library_family() {
-        let mut fonts = FontLibrary::new();
-        fonts.load_bundled_font();
-        fonts.set_family(Some(BUNDLED_FONT_FAMILY));
-        let style = TextStyle::new(18.0, 18.0, [1.0, 1.0, 1.0, 1.0]);
-        let before = layout_text(&mut fonts, "Hello", None, &style);
-        let after = with_item_font_family(&mut fonts, None, |fonts| {
-            layout_text(fonts, "Hello", None, &style)
-        });
-        assert_eq!(
-            before, after,
-            "an item without a family must shape exactly as before"
-        );
-        assert_eq!(fonts.family(), Some(BUNDLED_FONT_FAMILY));
-    }
-}
+#[path = "glyphs_font_family_tests.rs"]
+mod font_family_tests;

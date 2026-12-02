@@ -554,6 +554,7 @@ pub struct AudioWorld {
     mixer: MixGraph,
     group_filters: GroupFilters,
     gameplay_paused: bool,
+    time_scale_paused: bool,
     audio_deferred: bool,
     music_streams: BTreeMap<MusicStreamId, MusicStream>,
     next_music_stream_id: MusicStreamId,
@@ -597,6 +598,7 @@ impl AudioWorld {
             mixer: MixGraph::default_graph(),
             group_filters: GroupFilters::new(),
             gameplay_paused: false,
+            time_scale_paused: false,
             audio_deferred: false,
             music_streams: BTreeMap::new(),
             next_music_stream_id: 1,
@@ -814,8 +816,19 @@ impl AudioWorld {
         self.gameplay_paused = paused;
     }
 
+    /// The mix stops for a frozen game (`Time.timeScale` 0) the same way it
+    /// stops for a paused listener. Both inputs report the same
+    /// `GameplayPaused` reason, and either one alone pauses the mix.
+    pub fn set_time_scale_paused(&mut self, paused: bool) {
+        self.time_scale_paused = paused;
+    }
+
+    fn mix_paused(&self) -> bool {
+        self.gameplay_paused || self.time_scale_paused
+    }
+
     pub fn is_gameplay_paused(&self) -> bool {
-        self.gameplay_paused
+        self.mix_paused()
     }
 
     fn resolved_group(&self, entity: EntityId) -> usize {
@@ -1538,7 +1551,7 @@ impl AudioWorld {
         if source.volume <= 0.0 {
             return Some(SilenceReason::ZeroVolume);
         }
-        if self.gameplay_paused && !self.mixer.is_pause_exempt(self.resolved_group(entity)) {
+        if self.mix_paused() && !self.mixer.is_pause_exempt(self.resolved_group(entity)) {
             return Some(SilenceReason::GameplayPaused);
         }
         if self.bus_is_muted(self.resolved_group(entity)) {
@@ -1731,7 +1744,7 @@ impl AudioWorld {
         for index in 0..self.source_order.len() {
             let entity = self.source_order[index];
             let group = self.resolved_group(entity);
-            if self.gameplay_paused && !self.mixer.is_pause_exempt(group) {
+            if self.mix_paused() && !self.mixer.is_pause_exempt(group) {
                 continue;
             }
             if self.inaudible_reason(entity).is_none() {

@@ -45,6 +45,32 @@
       ]
     },
     {
+      "id": "probe_audio_inaudible",
+      "scenario": "Scenarios/audio_inaudible.json",
+      "arguments": [],
+      "persistence": "shared",
+      "references": [
+        "References/README.md"
+      ],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
+      "id": "probe_video_playback",
+      "scenario": "Scenarios/video_playback.json",
+      "arguments": [],
+      "persistence": "shared",
+      "references": [
+        "References/README.md"
+      ],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
       "id": "probe_localization_editor",
       "scenario": "Scenarios/localization.json",
       "arguments": [],

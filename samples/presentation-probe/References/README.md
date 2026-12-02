@@ -26,7 +26,29 @@ fallback.
 
 `Assets/Scenes/Audio.unity` holds a camera with an audio listener and the
 `ProbeAudio` component, which plays the synthesized `ProbeTone` clip and
-samples the listener spectrum and output data every frame.
+samples the listener spectrum and output data every frame. The same component
+also plays two routing probes: a muted source and a spatialized source whose
+distance to the listener is past its `maxDistance`, so the probe logs the
+silence reason each source reports.
+
+## Video fixtures
+
+`Assets/Scenes/Video.unity` holds a camera and the `ProbeVideo` component,
+which drives a `VideoPlayer` over the clips in `Assets/StreamingAssets/` and
+logs the player events.
+
+Both clips were generated on the host with `ffmpeg` and are original,
+license-free content created for this sample:
+
+* `Assets/StreamingAssets/probe-clip.mp4` - 4428 bytes. Generated with
+  `ffmpeg -f lavfi -i testsrc=size=64x64:rate=25:duration=2 -c:v libx264
+  -pix_fmt yuv420p -y probe-clip.mp4`, which renders the `testsrc` pattern for
+  two seconds at 25 frames per second (50 frames, 64 by 64 pixels, H.264 in an
+  MP4 container).
+* `Assets/StreamingAssets/probe-corrupt.mp4` - 512 bytes. Generated with
+  `head -c 512 /dev/zero | tr '\0' 'X' > probe-corrupt.mp4`, a 512 byte file
+  of `X` bytes that carries no MP4 header, so the player reports the corrupt
+  container instead of playing it.
 
 ## UI fixtures
 

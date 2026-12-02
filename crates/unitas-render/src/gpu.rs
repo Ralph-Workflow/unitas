@@ -50,6 +50,8 @@ mod gpu_pipelines;
 mod gpu_shader;
 #[path = "gpu_surface.rs"]
 mod gpu_surface;
+#[path = "gpu_ui.rs"]
+mod gpu_ui;
 #[path = "mesh_instancing.rs"]
 mod mesh_instancing;
 #[path = "post.rs"]
@@ -761,7 +763,8 @@ impl Renderer {
     /// above one renders the scene into a multisampled attachment that
     /// resolves into the target the frame is read back from.
     pub fn set_sample_count(&self, sample_count: u32) {
-        self.sample_count.store(sample_count.max(1), Ordering::Relaxed);
+        self.sample_count
+            .store(sample_count.max(1), Ordering::Relaxed);
     }
 
     pub fn sample_count(&self) -> u32 {
@@ -1174,11 +1177,7 @@ impl Renderer {
         .map_or(1, |(count, _)| count)
     }
 
-    fn multisample_pipelines(
-        &self,
-        format: wgpu::TextureFormat,
-        sample_count: u32,
-    ) -> Pipelines {
+    fn multisample_pipelines(&self, format: wgpu::TextureFormat, sample_count: u32) -> Pipelines {
         let mut cache = lock(&self.multisample_pipelines);
         cache
             .entry((format, sample_count))
@@ -1224,7 +1223,11 @@ impl Renderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        self.draw_skybox_background_with_samples(&mut pass, target.scene_format, target.sample_count);
+        self.draw_skybox_background_with_samples(
+            &mut pass,
+            target.scene_format,
+            target.sample_count,
+        );
         let indices = opaque_order(items);
         self.draw_pass_indices(&mut pass, &target.pipelines, items, prepared, &indices);
     }
@@ -1335,9 +1338,11 @@ impl Renderer {
                 RenderPassKind::Sprites => {
                     self.encode_sprite_pass_with_resolve(
                         encoder,
-                        &[&target.scene_view],
-                        &target.depth_view,
-                        target.resolve_view.as_ref(),
+                        &SpritePassTargets {
+                            color_views: &[&target.scene_view],
+                            depth_view: &target.depth_view,
+                            resolve_target: target.resolve_view.as_ref(),
+                        },
                         passes.prepared_sprites,
                         &target.pipelines.sprite,
                         passes.items.len(),
@@ -1438,194 +1443,6 @@ impl Renderer {
         self.queue.submit(Some(encoder.finish()));
         let data = self.read_buffer(&readback)?;
         Ok(rgba_from_readback(&data, width, height, bytes_per_row))
-    }
-
-    fn draw_canvas_items(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        view: &wgpu::TextureView,
-        format: wgpu::TextureFormat,
-        size: (u32, u32),
-        canvas: &[CanvasUiItem],
-    ) {
-        if size.0 == 0 || size.1 == 0 {
-            return;
-        }
-        for run in ui_draw_runs(canvas) {
-            let items = &canvas[run.start..run.end];
-            match run.source {
-                UiTextureSource::Atlas => self.draw_ui_text_run(encoder, view, format, size, items),
-                UiTextureSource::Solid => {
-                    self.draw_ui_rect_run(encoder, view, format, size, items, None);
-                }
-                UiTextureSource::Sprite(image) => {
-                    self.draw_ui_rect_run(encoder, view, format, size, items, Some(image));
-                }
-            }
-        }
-    }
-
-    fn draw_ui_rect_run(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        view: &wgpu::TextureView,
-        format: wgpu::TextureFormat,
-        size: (u32, u32),
-        items: &[CanvasUiItem],
-        sprite: Option<&Rgba8>,
-    ) {
-        let Some(CanvasUiItem::Rect(first)) = items.first() else {
-            return;
-        };
-        let clip = resolve_ui_clip_rect(size.0, size.1, first.clip_rect);
-        if clip.width <= 0.0 || clip.height <= 0.0 {
-            return;
-        }
-        if items.len() == 1 {
-            if ui_rect_bounds(first.rect, size.0, size.1).is_none() {
-                return;
-            }
-            self.draw_ui_rects(encoder, view, format, size, std::slice::from_ref(first));
-            self.ui_draw_calls.fetch_add(1, Ordering::Relaxed);
-            return;
-        }
-        let mut quads = Vec::with_capacity(items.len());
-        for item in items {
-            let CanvasUiItem::Rect(rect) = item else {
-                continue;
-            };
-            let Some(bounds) = ui_rect_bounds(rect.rect, size.0, size.1) else {
-                continue;
-            };
-            quads.push(ui_batch_quad(rect, bounds));
-        }
-        if quads.is_empty() {
-            return;
-        }
-        let mut text = lock(&self.text);
-        let target = self.solid_ui_target(&mut text, format);
-        let mut frame = TextFrame {
-            encoder,
-            view,
-            frame: ui_frame_rect(size),
-            clip,
-        };
-        match sprite {
-            Some(image) => {
-                let resources = self.cached_ui_image(&target.pipeline, image);
-                target
-                    .pipeline
-                    .draw(&self.device, &self.queue, &resources, &mut frame, &quads);
-            }
-            None => {
-                let Some(resources) = &target.resources else {
-                    return;
-                };
-                target
-                    .pipeline
-                    .draw(&self.device, &self.queue, resources, &mut frame, &quads);
-            }
-        }
-        self.ui_draw_calls.fetch_add(1, Ordering::Relaxed);
-    }
-
-    fn cached_ui_image(&self, pipeline: &TextPipeline, image: &Rgba8) -> GlyphResources {
-        let key = rgba8_key(image);
-        let mut cache = lock(&self.cache);
-        if let Some(cached) = cache.ui_textures.get(&key) {
-            return cached.clone();
-        }
-        if cache.ui_textures.len() >= MAX_CACHED_RESOURCES {
-            cache.ui_textures.clear();
-        }
-        let resources = pipeline.upload_image(&self.device, &self.queue, image);
-        cache.ui_textures.insert(key, resources.clone());
-        cache.ui_texture_uploads += 1;
-        resources
-    }
-
-    fn retained_ui_sprite(
-        &self,
-        text: &mut TextState,
-        format: wgpu::TextureFormat,
-        image: &Rgba8,
-    ) -> Arc<GlyphResources> {
-        let key = rgba8_image_key(image);
-        if let Some(cached) = text.ui_sprite_resources.get(&key) {
-            return Arc::clone(cached);
-        }
-        let uploaded = {
-            let target = self.solid_ui_target(text, format);
-            target
-                .pipeline
-                .upload_image(&self.device, &self.queue, image)
-        };
-        let resources = Arc::new(uploaded);
-        if text.ui_sprite_resources.len() >= MAX_CACHED_RESOURCES {
-            text.ui_sprite_resources.clear();
-        }
-        text.ui_sprite_resources.insert(key, Arc::clone(&resources));
-        text.ui_sprite_uploads += 1;
-        resources
-    }
-
-    fn draw_ui_text_run(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        view: &wgpu::TextureView,
-        format: wgpu::TextureFormat,
-        size: (u32, u32),
-        items: &[CanvasUiItem],
-    ) {
-        if let [CanvasUiItem::Text(text)] = items {
-            self.draw_text_overlay(encoder, view, format, size, 1.0, std::slice::from_ref(text));
-            self.count_ui_text_draw(text);
-            return;
-        }
-        let mut texts: Vec<TextOverlayItem> = Vec::with_capacity(items.len());
-        for item in items {
-            let CanvasUiItem::Text(text) = item else {
-                continue;
-            };
-            texts.push(text.clone());
-        }
-        if texts.is_empty() {
-            return;
-        }
-        let drawn = texts
-            .iter()
-            .any(|text| !text.text.is_empty() && text.size_px > 0.0);
-        self.draw_text_overlay(encoder, view, format, size, 1.0, &texts);
-        if drawn {
-            self.ui_draw_calls.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-
-    fn count_ui_text_draw(&self, text: &TextOverlayItem) {
-        if !text.text.is_empty() && text.size_px > 0.0 {
-            self.ui_draw_calls.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-
-    fn solid_ui_target<'a>(
-        &self,
-        text: &'a mut TextState,
-        format: wgpu::TextureFormat,
-    ) -> &'a ImageTarget {
-        text.solid_targets.entry(format).or_insert_with(|| {
-            let pipeline = TextPipeline::new(&self.device, format);
-            let white = Rgba8 {
-                width: 1,
-                height: 1,
-                pixels: vec![255, 255, 255, 255],
-            };
-            let resources = pipeline.upload_image(&self.device, &self.queue, &white);
-            ImageTarget {
-                pipeline,
-                resources: Some(resources),
-                size: (1, 1),
-            }
-        })
     }
 
     fn render_offscreen_items(
@@ -2536,9 +2353,11 @@ impl Renderer {
     ) {
         self.encode_sprite_pass_with_resolve(
             encoder,
-            color_views,
-            depth_view,
-            None,
+            &SpritePassTargets {
+                color_views,
+                depth_view,
+                resolve_target: None,
+            },
             prepared,
             pipeline,
             instance_base,
@@ -2548,9 +2367,7 @@ impl Renderer {
     fn encode_sprite_pass_with_resolve(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        color_views: &[&wgpu::TextureView],
-        depth_view: &wgpu::TextureView,
-        resolve_target: Option<&wgpu::TextureView>,
+        targets: &SpritePassTargets<'_>,
         prepared: &[PreparedSprite],
         pipeline: &wgpu::RenderPipeline,
         instance_base: usize,
@@ -2560,13 +2377,14 @@ impl Renderer {
         }
         let state = lock(&self.uniforms);
         let shadow = lock(&self.shadow);
-        let attachments: Vec<Option<wgpu::RenderPassColorAttachment>> = color_views
+        let attachments: Vec<Option<wgpu::RenderPassColorAttachment>> = targets
+            .color_views
             .iter()
             .map(|view| {
                 Some(wgpu::RenderPassColorAttachment {
                     view,
                     depth_slice: None,
-                    resolve_target,
+                    resolve_target: targets.resolve_target,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Load,
                         store: wgpu::StoreOp::Store,
@@ -2578,7 +2396,7 @@ impl Renderer {
             label: Some("sprites"),
             color_attachments: &attachments,
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth_view,
+                view: targets.depth_view,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Load,
                     store: wgpu::StoreOp::Store,
@@ -2679,6 +2497,14 @@ struct PreparedDraw {
 struct PreparedSprite {
     mesh: MeshBuffers,
     bind: wgpu::BindGroup,
+}
+
+/// The attachments one sprite pass renders into: the color views, the depth
+/// buffer, and the optional multisample resolve target.
+struct SpritePassTargets<'a> {
+    color_views: &'a [&'a wgpu::TextureView],
+    depth_view: &'a wgpu::TextureView,
+    resolve_target: Option<&'a wgpu::TextureView>,
 }
 
 /// Identifies one retained sprite-run: the texture the run batches under,
@@ -3033,125 +2859,9 @@ fn rgba_from_readback(data: &[u8], width: u32, height: u32, bytes_per_row: u64) 
 mod tests;
 
 #[cfg(test)]
-mod msaa_tests {
-    use super::*;
-    use crate::camera::look_at;
-    use crate::mesh::cube;
-
-    fn mean_channel_error(left: &[u8], right: &[u8]) -> f32 {
-        if left.is_empty() || left.len() != right.len() {
-            return f32::MAX;
-        }
-        let total: u64 = left
-            .iter()
-            .zip(right.iter())
-            .map(|(a, b)| u64::from(a.abs_diff(*b)))
-            .sum();
-        total as f32 / left.len() as f32
-    }
-
-    #[test]
-    fn a_multisampled_offscreen_target_resolves_the_scene_it_draws() -> Result<(), RenderError> {
-        let Ok(renderer) = Renderer::new() else {
-            eprintln!("skipping GPU test, no GPU device available");
-            return Ok(());
-        };
-        let camera = Camera::perspective(60.0, 1.0, 0.1, 100.0);
-        let view = look_at(
-            Vec3::new(0.0, 0.0, 5.0),
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(0.0, 1.0, 0.0),
-        );
-        let light = DirectionalLight {
-            direction: Vec3::new(0.4, 0.7, 0.6),
-            color: [1.0, 1.0, 1.0],
-            intensity: 0.8,
-        };
-        let mesh = cube(1.5);
-        let instances = [GpuInstance {
-            mesh: &mesh,
-            model: Mat4::identity(),
-            color: [1.0, 1.0, 1.0],
-            lit: true,
-        }];
-        renderer.set_skybox_settings(SkyboxSettings {
-            enabled: true,
-            ..SkyboxSettings::default()
-        });
-        let scene = RenderScene {
-            camera: &camera,
-            view,
-            light: &light,
-            background: [0.05, 0.05, 0.08],
-        };
-        renderer.set_sample_count(1);
-        let single = renderer.render_offscreen_rgba_with_overlay(&instances, scene, (64, 64), &[])?;
-        renderer.set_sample_count(4);
-        let scope = renderer.device().push_error_scope(wgpu::ErrorFilter::Validation);
-        let multisampled = renderer.render_offscreen_rgba_with_overlay(&instances, scene, (64, 64), &[])?;
-        let validation = pollster::block_on(scope.pop());
-        assert!(
-            validation.is_none(),
-            "the multisampled frame must not raise a validation error: {validation:?}"
-        );
-        let mean_error = mean_channel_error(&single.pixels, &multisampled.pixels);
-        assert!(
-            mean_error <= GPU_CPU_MEAN_ERROR_TOLERANCE,
-            "the multisampled resolve mean error {mean_error} exceeds tolerance {GPU_CPU_MEAN_ERROR_TOLERANCE}"
-        );
-        assert_ne!(
-            single.pixels, multisampled.pixels,
-            "the multisampled resolve must antialias the silhouette the single-sample render leaves hard"
-        );
-        Ok(())
-    }
-}
+#[path = "gpu_msaa_tests.rs"]
+mod msaa_tests;
 
 #[cfg(test)]
-mod cull_tests {
-    use super::*;
-    use crate::camera::look_at;
-    use crate::mesh::cube;
-
-    #[test]
-    fn prepare_draw_items_culls_offscreen_instances() -> Result<(), RenderError> {
-        let Ok(renderer) = Renderer::new() else {
-            eprintln!("skipping GPU test, no GPU device available");
-            return Ok(());
-        };
-        let camera = Camera::perspective(60.0, 1.0, 0.1, 100.0);
-        let view = look_at(
-            Vec3::new(0.0, 0.0, 5.0),
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(0.0, 1.0, 0.0),
-        );
-        let light = DirectionalLight {
-            direction: Vec3::new(0.0, 0.0, -1.0),
-            color: [1.0, 1.0, 1.0],
-            intensity: 1.0,
-        };
-        let mesh = cube(0.5);
-        let instances = [
-            GpuInstance {
-                mesh: &mesh,
-                model: Mat4::identity(),
-                color: [1.0, 1.0, 1.0],
-                lit: false,
-            },
-            GpuInstance {
-                mesh: &mesh,
-                model: Mat4::from_cols_array([
-                    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0e6,
-                    1.0,
-                ]),
-                color: [1.0, 1.0, 1.0],
-                lit: false,
-            },
-        ];
-        let items = plain_draw_items(&instances);
-        let (prepared, _) = renderer.prepare_draw_items(&items, &[], &camera, view, &light)?;
-        assert!(prepared[0].visible);
-        assert!(!prepared[1].visible);
-        Ok(())
-    }
-}
+#[path = "gpu_cull_tests.rs"]
+mod cull_tests;

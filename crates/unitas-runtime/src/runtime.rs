@@ -19,9 +19,7 @@ use unitas_asset::scene::{
     RenderBinding, ScriptBinding, TrailBinding,
 };
 use unitas_asset::trail::TrailRendererBinding;
-use unitas_asset::urp_pipeline::{
-    ImportedRenderPipelineAsset, UrpPipelineAsset, UrpRenderingMode,
-};
+use unitas_asset::urp_pipeline::{ImportedRenderPipelineAsset, UrpPipelineAsset, UrpRenderingMode};
 use unitas_asset::{DEFAULT_FIXED_TIMESTEP, ProjectIdentity};
 use unitas_audio::mixer::MixGraph;
 use unitas_audio::{AudioClip, AudioSourceState, AudioWorld};
@@ -1412,8 +1410,8 @@ impl Runtime {
         };
         let renderer = urp_renderer_data(self, asset);
         for (camera, is_overlay) in &targets {
-            let deferred = renderer
-                .is_some_and(|data| data.rendering_mode == UrpRenderingMode::Deferred);
+            let deferred =
+                renderer.is_some_and(|data| data.rendering_mode == UrpRenderingMode::Deferred);
             if deferred && asset.msaa_sample_count > 1 {
                 unsupported.push(UnsupportedFeatureReport {
                     camera: camera.clone(),
@@ -2076,9 +2074,10 @@ impl Runtime {
             BuiltinWork::UpdateAudio => {
                 self.sync_audio_source_positions();
                 self.sync_audio_listener();
-                // Audio playback follows the scaled clock: a frozen game
-                // (timeScale 0) stops the transport, like Unity.
-                self.update_audio_transport(scaled_delta);
+                // The transport follows the unscaled clock: `Time.timeScale`
+                // never changes audio pitch or playback rate. A frozen game
+                // stops the mix through the gameplay pause instead.
+                self.update_audio_transport(delta_seconds);
             }
             BuiltinWork::UpdateCanvas => self.route_ui_pointer(),
             BuiltinWork::UpdateVideo => self.advance_all_video_players(delta_seconds),
@@ -2531,6 +2530,9 @@ impl Runtime {
 
     pub fn set_time_scale(&mut self, time_scale: f64) {
         self.time_scale = time_scale;
+        // A frozen game stops the mix the way a paused listener does, so the
+        // sources report the gameplay-paused reason instead of running on.
+        self.audio.set_time_scale_paused(time_scale == 0.0);
     }
 
     pub fn maximum_delta_time(&self) -> f64 {

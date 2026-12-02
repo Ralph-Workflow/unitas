@@ -1,0 +1,38 @@
+{
+  "name": "presentation-probe-audio-inaudible",
+  "steps": [
+    {
+      "load_scene": {
+        "path": "Assets/Scenes/Audio.unity"
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "tick": {
+        "frames": 30,
+        "delta_seconds": 0.016666666666666666
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "audio_muted_source_reason",
+      "after_step": 2,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] audio source muted reason Muted"
+    },
+    {
+      "id": "audio_distant_source_reason",
+      "after_step": 2,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] audio source distant reason OutOfRange"
+    }
+  ]
+}

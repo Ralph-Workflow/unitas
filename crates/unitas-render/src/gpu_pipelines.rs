@@ -91,9 +91,11 @@ pub(super) fn create_pipelines_with_samples(
     let blend_targets = [Some(blend_color_target(format))];
     let instanced = create_instanced_pipelines(device, layout, shader, format, sample_count);
     build_pipelines(
-        device,
-        layout,
-        shader,
+        &PipelineContext {
+            device,
+            layout,
+            shader,
+        },
         PipelineEntryPoints {
             lit: "fs_lit",
             unlit: "fs_unlit",
@@ -125,9 +127,11 @@ pub(super) fn create_capture_pipelines(
         independent_blend,
     );
     build_pipelines(
-        device,
-        layout,
-        shader,
+        &PipelineContext {
+            device,
+            layout,
+            shader,
+        },
         PipelineEntryPoints {
             lit: "fs_capture_lit",
             unlit: "fs_capture_unlit",
@@ -270,18 +274,20 @@ pub(super) fn create_post_sampler(device: &wgpu::Device) -> wgpu::Sampler {
     })
 }
 
+struct PipelineContext<'a> {
+    device: &'a wgpu::Device,
+    layout: &'a wgpu::PipelineLayout,
+    shader: &'a wgpu::ShaderModule,
+}
+
 fn build_scene_pipelines(
-    device: &wgpu::Device,
-    layout: &wgpu::PipelineLayout,
-    shader: &wgpu::ShaderModule,
+    context: &PipelineContext<'_>,
     entry_points: &PipelineEntryPoints<'_>,
     targets: &[Option<wgpu::ColorTargetState>],
     sample_count: u32,
 ) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
     let lit = build_pipeline(
-        device,
-        layout,
-        shader,
+        context,
         entry_points.lit,
         targets,
         "lit",
@@ -289,9 +295,7 @@ fn build_scene_pipelines(
         sample_count,
     );
     let unlit = build_pipeline(
-        device,
-        layout,
-        shader,
+        context,
         entry_points.unlit,
         targets,
         "unlit",
@@ -302,9 +306,7 @@ fn build_scene_pipelines(
 }
 
 fn build_blend_pipelines(
-    device: &wgpu::Device,
-    layout: &wgpu::PipelineLayout,
-    shader: &wgpu::ShaderModule,
+    context: &PipelineContext<'_>,
     entry_points: &PipelineEntryPoints<'_>,
     blend_targets: &[Option<wgpu::ColorTargetState>],
     sample_count: u32,
@@ -314,9 +316,7 @@ fn build_blend_pipelines(
     wgpu::RenderPipeline,
 ) {
     let lit_blend = build_pipeline(
-        device,
-        layout,
-        shader,
+        context,
         entry_points.lit,
         blend_targets,
         "lit-blend",
@@ -324,9 +324,7 @@ fn build_blend_pipelines(
         sample_count,
     );
     let unlit_blend = build_pipeline(
-        device,
-        layout,
-        shader,
+        context,
         entry_points.unlit,
         blend_targets,
         "unlit-blend",
@@ -334,9 +332,7 @@ fn build_blend_pipelines(
         sample_count,
     );
     let sprite = build_pipeline(
-        device,
-        layout,
-        shader,
+        context,
         entry_points.sprite,
         blend_targets,
         "sprite",
@@ -347,19 +343,16 @@ fn build_blend_pipelines(
 }
 
 fn build_pipelines(
-    device: &wgpu::Device,
-    layout: &wgpu::PipelineLayout,
-    shader: &wgpu::ShaderModule,
+    context: &PipelineContext<'_>,
     entry_points: PipelineEntryPoints<'_>,
     targets: &[Option<wgpu::ColorTargetState>],
     blend_targets: &[Option<wgpu::ColorTargetState>],
     instanced: InstancedPipelines,
     sample_count: u32,
 ) -> Pipelines {
-    let (lit, unlit) =
-        build_scene_pipelines(device, layout, shader, &entry_points, targets, sample_count);
+    let (lit, unlit) = build_scene_pipelines(context, &entry_points, targets, sample_count);
     let (lit_blend, unlit_blend, sprite) =
-        build_blend_pipelines(device, layout, shader, &entry_points, blend_targets, sample_count);
+        build_blend_pipelines(context, &entry_points, blend_targets, sample_count);
     Pipelines {
         lit,
         unlit,
@@ -371,9 +364,7 @@ fn build_pipelines(
 }
 
 fn build_pipeline(
-    device: &wgpu::Device,
-    layout: &wgpu::PipelineLayout,
-    shader: &wgpu::ShaderModule,
+    context: &PipelineContext<'_>,
     entry_point: &str,
     targets: &[Option<wgpu::ColorTargetState>],
     label: &'static str,
@@ -387,30 +378,32 @@ fn build_pipeline(
         stencil: wgpu::StencilState::default(),
         bias: wgpu::DepthBiasState::default(),
     };
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some(label),
-        layout: Some(layout),
-        vertex: wgpu::VertexState {
-            module: shader,
-            entry_point: Some("vs_main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[Some(VERTEX_LAYOUT)],
-        },
-        primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: Some(depth_stencil),
-        multisample: wgpu::MultisampleState {
-            count: sample_count,
-            ..Default::default()
-        },
-        fragment: Some(wgpu::FragmentState {
-            module: shader,
-            entry_point: Some(entry_point),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets,
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
+    context
+        .device
+        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(context.layout),
+            vertex: wgpu::VertexState {
+                module: context.shader,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(VERTEX_LAYOUT)],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(depth_stencil),
+            multisample: wgpu::MultisampleState {
+                count: sample_count,
+                ..Default::default()
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: context.shader,
+                entry_point: Some(entry_point),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets,
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
 }
 
 pub(super) fn create_shadow_resources(
@@ -824,8 +817,14 @@ pub(super) fn create_instanced_pipelines(
         lit: "fs_lit_instanced",
         unlit: "fs_unlit_instanced",
     };
-    let (lit, unlit) =
-        build_instanced_color_set(device, layout, shader, &entry_points, &targets, sample_count);
+    let (lit, unlit) = build_instanced_color_set(
+        device,
+        layout,
+        shader,
+        &entry_points,
+        &targets,
+        sample_count,
+    );
     InstancedPipelines::Scene { lit, unlit }
 }
 
@@ -843,14 +842,8 @@ pub(super) fn create_instanced_capture_pipelines(
         lit: "fs_capture_lit_instanced",
         unlit: "fs_capture_unlit_instanced",
     };
-    let (lit, unlit) = build_instanced_color_set(
-        device,
-        layout,
-        shader,
-        &entry_points,
-        &targets,
-        1,
-    );
+    let (lit, unlit) =
+        build_instanced_color_set(device, layout, shader, &entry_points, &targets, 1);
     InstancedPipelines::Capture { lit, unlit }
 }
 

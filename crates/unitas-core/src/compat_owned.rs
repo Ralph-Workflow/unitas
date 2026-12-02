@@ -2444,8 +2444,8 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 behavior: "runtime text layout shapes glyphs into a GlyphAtlas and renders alpha-blended text overlays",
                 location: "crates/unitas-render/src/glyphs.rs",
                 evidence: &[
-                    "crates/unitas-render/src/glyphs.rs::shaping_layout_and_atlas_are_deterministic",
-                    "crates/unitas-render/src/glyphs.rs::draw_text_alpha_blends_over_background",
+                    "crates/unitas-render/src/glyphs_tests.rs::shaping_layout_and_atlas_are_deterministic",
+                    "crates/unitas-render/src/glyphs_tests.rs::draw_text_alpha_blends_over_background",
                     "crates/unitas-runtime/src/ui.rs::label_text_layout_produces_glyph_quads_at_multiple_resolutions",
                 ],
                 missing: None,

@@ -9,8 +9,11 @@ namespace Unitas.Samples.PresentationProbe
         private const int OutputSize = 256;
         private const int ToneFrequency = 440;
         private const int ToneSamples = 44100;
+        private const int RoutingToneSamples = 441000;
 
         private AudioSource? _source;
+        private AudioSource? _mutedSource;
+        private AudioSource? _distantSource;
 
         private new void Start()
         {
@@ -21,6 +24,17 @@ namespace Unitas.Samples.PresentationProbe
             _source.clip = clip;
             _source.Play();
             Debug.Log("[probe] tone playing " + _source.isPlaying);
+            AudioClip routingClip = AudioClip.Create("ProbeRoutingTone", RoutingToneSamples, 1, ToneFrequency);
+            _mutedSource = gameObject.AddComponent<AudioSource>();
+            _mutedSource.clip = routingClip;
+            _mutedSource.mute = true;
+            _mutedSource.Play();
+            _distantSource = gameObject.AddComponent<AudioSource>();
+            _distantSource.clip = routingClip;
+            _distantSource.spatialBlend = 1f;
+            _distantSource.minDistance = 0.5f;
+            _distantSource.maxDistance = 1f;
+            _distantSource.Play();
         }
 
         private void OnAudioConfigurationChanged(bool deviceChanged)
@@ -30,6 +44,8 @@ namespace Unitas.Samples.PresentationProbe
 
         private new void Update()
         {
+            LogRouting("muted", _mutedSource);
+            LogRouting("distant", _distantSource);
             if (_source == null || !_source.isPlaying)
             {
                 return;
@@ -60,6 +76,16 @@ namespace Unitas.Samples.PresentationProbe
 
             float rms = Mathf.Sqrt(sum / output.Length);
             Debug.Log("[probe] output rms " + rms.ToString("F4", CultureInfo.InvariantCulture));
+        }
+
+        private static void LogRouting(string label, AudioSource? source)
+        {
+            if (source == null)
+            {
+                return;
+            }
+
+            Debug.Log("[probe] audio source " + label + " reason " + source.silenceReason + " state " + source.state);
         }
     }
 }

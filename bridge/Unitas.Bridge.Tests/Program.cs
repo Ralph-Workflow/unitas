@@ -1197,8 +1197,9 @@ namespace Unitas.Bridge.Tests
                     host.Tick(0.1);
                     double timeAfterZeroScaleTick = host.GetAudioTime(entityId);
                     Check.Equal("GetAudioTime is unchanged when Time.timeScale = 0", timeAfterInRangeTick, timeAfterZeroScaleTick);
-                    Check.Equal("SyncAudioBeforeTick restores active AudioListener pose", AudioSilenceReason.None.ToString(), host.GetAudioSilenceReason(entityId).ToString());
+                    Check.Equal("AudioSource.silenceReason is GameplayPaused while the game is frozen", AudioSilenceReason.GameplayPaused.ToString(), host.GetAudioSilenceReason(entityId).ToString());
                     Time.timeScale = 1f;
+                    Check.Equal("SyncAudioBeforeTick restores active AudioListener pose", AudioSilenceReason.None.ToString(), host.GetAudioSilenceReason(entityId).ToString());
 
                     host.SetPaused(true);
                     host.Tick(0.2);

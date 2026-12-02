@@ -521,6 +521,33 @@ fn setup_gameplay_pause_world() -> (AudioWorld, EntityId, EntityId, EntityId) {
 }
 
 #[test]
+fn a_frozen_time_scale_pauses_the_mix_like_a_paused_listener() {
+    let (mut world, music_entity, sfx_entity, menu_entity) = setup_gameplay_pause_world();
+
+    world.set_time_scale_paused(true);
+    assert!(world.is_gameplay_paused());
+    assert_eq!(
+        world.inaudible_reason(music_entity),
+        Some(SilenceReason::GameplayPaused)
+    );
+    assert_eq!(
+        world.inaudible_reason(sfx_entity),
+        Some(SilenceReason::GameplayPaused)
+    );
+    assert_eq!(world.inaudible_reason(menu_entity), None);
+
+    // The frozen-game input and the listener input are independent: clearing
+    // one leaves the other paused, and clearing both restores the mix.
+    world.set_gameplay_paused(true);
+    world.set_time_scale_paused(false);
+    assert!(world.is_gameplay_paused());
+    world.set_gameplay_paused(false);
+    assert!(!world.is_gameplay_paused());
+    assert_eq!(world.inaudible_reason(music_entity), None);
+    assert_eq!(world.inaudible_reason(sfx_entity), None);
+}
+
+#[test]
 fn gameplay_pause_silences_music_and_sfx_keeps_menu_and_freezes_gameplay() {
     let (mut world, music_entity, sfx_entity, menu_entity) = setup_gameplay_pause_world();
 
