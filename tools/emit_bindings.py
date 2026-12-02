@@ -17,6 +17,26 @@ ABI_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi.rs"
 LOCALIZATION_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_localization.rs"
 AUDIO_ANALYSIS_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_audio_analysis.rs"
 UI_EVENTS_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_ui_events.rs"
+EFFECTORS2D_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_effectors2d.rs"
+TRAILS_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_trails.rs"
+SCRIPTABLE_OBJECT_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/scriptable_object.rs"
+INPUT_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_input.rs"
+JOINTS_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_joints.rs"
+JOINTS2D_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_joints2d.rs"
+PLAYER_LOOP_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_player_loop.rs"
+QUERIES_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_queries.rs"
+SIMULATION_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_simulation.rs"
+PROFILER_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_profiler.rs"
+RENDER_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_render.rs"
+PHYSICS3D_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_physics3d.rs"
+PHYSICS2D_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_physics2d.rs"
+TERRAIN_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_terrain.rs"
+PARTICLES_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_particles.rs"
+CINEMACHINE_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/cinemachine.rs"
+PRESENTER_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/presenter.rs"
+UI_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_ui.rs"
+VIDEO_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_video.rs"
+NAVIGATION_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_navigation.rs"
 
 BEGIN_MARKER = "        // BEGIN GENERATED: tools/emit_bindings.py"
 END_MARKER = "        // END GENERATED: tools/emit_bindings.py"
@@ -62,10 +82,11 @@ class RustFn:
 @dataclass(frozen=True)
 class ExportMeta:
     name: str | None = None
-    accessibility: str = "public"
+    accessibility: str | None = None
     entry_point: str | None = None
     comment: str | None = None
     types: Mapping[str, str] = field(default_factory=dict)
+    params: Mapping[str, str] = field(default_factory=dict)
     skip: str | None = None
 
 
@@ -78,7 +99,9 @@ class TargetPair:
     prefix: str = ""
     indent: str = INDENT
     line_limit: int = LINE_LIMIT
+    accessibility: str = "public"
     params: Mapping[str, str] = field(default_factory=dict)
+    types: Mapping[str, str] = field(default_factory=dict)
     metadata: Mapping[str, ExportMeta] = field(default_factory=dict)
 
     @property
@@ -254,6 +277,387 @@ UI_EVENTS_PAIR = TargetPair(
     prefix="unitas_runtime_ui_events_",
 )
 
+PHYSICS2D_QUERIES_PAIR = TargetPair(
+    source=PHYSICS2D_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Physics2D.Queries.cs",
+    label="physics2d-queries",
+    line_limit=DECLARATION_LINE_LIMIT,
+    params={"handle": "runtime", "angle_deg": "angle"},
+    exports=(
+        "unitas_runtime_circle_cast2d",
+        "unitas_runtime_capsule_cast2d",
+    ),
+)
+
+EFFECTORS2D_PAIR = TargetPair(
+    source=EFFECTORS2D_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Effectors2D.cs",
+    label="effectors2d",
+    line_limit=DECLARATION_LINE_LIMIT,
+    accessibility="internal",
+    params={"handle": "runtime"},
+    exports=(
+        "unitas_runtime_collider2d_set_area_effector",
+        "unitas_runtime_collider2d_set_point_effector",
+        "unitas_runtime_collider2d_set_buoyancy_effector",
+    ),
+)
+
+TRAILS_PAIR = TargetPair(
+    source=TRAILS_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Trail.cs",
+    label="trails",
+    line_limit=DECLARATION_LINE_LIMIT,
+    accessibility="internal",
+    prefix="unitas_runtime_trail_",
+    metadata={
+        "unitas_runtime_trail_set_full_width_speed": ExportMeta(skip=NO_MANAGED_DECLARATION),
+    },
+)
+
+SCRIPTABLE_OBJECT_PAIR = TargetPair(
+    source=SCRIPTABLE_OBJECT_SOURCE,
+    target=BRIDGE / "RuntimeInterop.ScriptableObject.cs",
+    label="scriptable-object",
+    line_limit=DECLARATION_LINE_LIMIT,
+    params={"handle": "runtime"},
+    prefix="unitas_runtime_scriptable_object_",
+    metadata={
+        "unitas_runtime_scriptable_object_name_buffer": ExportMeta(types={"return": "IntPtr"}),
+    },
+)
+
+INPUT_GAMEPAD_PAIR = TargetPair(
+    source=INPUT_SOURCE,
+    target=BRIDGE / "RuntimeInterop.InputSystem.cs",
+    label="input-gamepad",
+    line_limit=DECLARATION_LINE_LIMIT,
+    accessibility="internal",
+    prefix="unitas_runtime_input_gamepad_",
+)
+
+JOINTS_3D_PAIR = TargetPair(
+    source=JOINTS_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Joints.cs",
+    label="joints-3d",
+    line_limit=DECLARATION_LINE_LIMIT,
+    params={"handle": "runtime"},
+    exports=(
+        "unitas_runtime_joint3d_set",
+        "unitas_runtime_joint3d_remove",
+        "unitas_runtime_body_rotation",
+    ),
+)
+
+JOINTS_2D_PAIR = TargetPair(
+    source=JOINTS2D_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Joints.cs",
+    label="joints-2d",
+    line_limit=DECLARATION_LINE_LIMIT,
+    params={"handle": "runtime"},
+    exports=(
+        "unitas_runtime_joint2d_set",
+        "unitas_runtime_joint2d_remove",
+        "unitas_runtime_body2d_position",
+    ),
+)
+
+PLAYER_LOOP_PAIR = TargetPair(
+    source=PLAYER_LOOP_SOURCE,
+    target=BRIDGE / "RuntimeInterop.PlayerLoop.cs",
+    label="player-loop",
+    line_limit=DECLARATION_LINE_LIMIT,
+    accessibility="private",
+    params={"handle": "runtime"},
+    prefix="unitas_runtime_player_loop_",
+    metadata={
+        "unitas_runtime_player_loop_buffer": ExportMeta(types={"return": "IntPtr"}),
+        "unitas_runtime_player_loop_register_custom_system": ExportMeta(
+            types={"callback": "PlayerLoopCustomCallback"},
+        ),
+    },
+)
+
+QUERIES_PAIR = TargetPair(
+    source=QUERIES_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Queries.cs",
+    label="queries",
+    line_limit=DECLARATION_LINE_LIMIT,
+    params={"handle": "runtime"},
+    exports=(
+        "unitas_runtime_capsule_cast",
+        "unitas_runtime_overlap_box",
+        "unitas_runtime_overlap_capsule",
+        "unitas_runtime_check_box",
+        "unitas_runtime_check_sphere",
+        "unitas_runtime_check_capsule",
+    ),
+)
+
+SIMULATION_PAIR = TargetPair(
+    source=SIMULATION_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Simulation.cs",
+    label="simulation",
+    line_limit=DECLARATION_LINE_LIMIT,
+    params={"handle": "runtime"},
+    prefix="unitas_runtime_physics",
+)
+
+PROFILER_PAIR = TargetPair(
+    source=PROFILER_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Profiler.cs",
+    label="profiler",
+    line_limit=DECLARATION_LINE_LIMIT,
+    accessibility="private",
+    exports=(
+        "unitas_runtime_profiler_start_capture",
+        "unitas_runtime_profiler_stop_capture",
+        "unitas_runtime_profiler_capture_size",
+        "unitas_runtime_profiler_capture_buffer",
+        "unitas_runtime_profiler_scratch_buffer",
+        "unitas_runtime_profiler_begin_sample",
+        "unitas_runtime_profiler_end_sample",
+    ),
+    metadata={
+        "unitas_runtime_profiler_capture_buffer": ExportMeta(types={"return": "IntPtr"}),
+        "unitas_runtime_profiler_scratch_buffer": ExportMeta(types={"return": "IntPtr"}),
+    },
+)
+
+SPRITE_PAIR = TargetPair(
+    source=RENDER_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Sprite.cs",
+    label="sprite",
+    line_limit=DECLARATION_LINE_LIMIT,
+    accessibility="internal",
+    exports=(
+        "unitas_runtime_sprite_create",
+        "unitas_runtime_sprite_set_color",
+        "unitas_runtime_sprite_set_sorting",
+        "unitas_runtime_sprite_set_flip",
+        "unitas_runtime_sprite_set_enabled",
+        "unitas_runtime_sprite_set_draw_mode",
+        "unitas_runtime_sprite_get_state",
+    ),
+)
+
+PHYSICS_SETTINGS_3D_PAIR = TargetPair(
+    source=PHYSICS3D_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Physics.Settings.cs",
+    label="physics-settings-3d",
+    line_limit=DECLARATION_LINE_LIMIT,
+    params={"handle": "runtime", "enabled": "autoSync"},
+    exports=(
+        "unitas_runtime_sync_transforms_3d",
+        "unitas_runtime_physics_set_auto_sync_transforms",
+        "unitas_runtime_physics_get_auto_sync_transforms",
+        "unitas_runtime_physics_set_queries_hit_triggers",
+        "unitas_runtime_physics_get_queries_hit_triggers",
+    ),
+)
+
+PHYSICS_SETTINGS_2D_PAIR = TargetPair(
+    source=PHYSICS2D_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Physics.Settings.cs",
+    label="physics-settings-2d",
+    line_limit=DECLARATION_LINE_LIMIT,
+    params={"handle": "runtime", "enabled": "autoSync"},
+    exports=(
+        "unitas_runtime_sync_transforms_2d",
+        "unitas_runtime_physics2d_set_auto_sync_transforms",
+        "unitas_runtime_physics2d_get_auto_sync_transforms",
+        "unitas_runtime_physics2d_set_queries_hit_triggers",
+        "unitas_runtime_physics2d_get_queries_hit_triggers",
+    ),
+)
+
+TERRAIN_PAIR = TargetPair(
+    source=TERRAIN_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Terrain.cs",
+    label="terrain",
+    line_limit=DECLARATION_LINE_LIMIT,
+    accessibility="internal",
+    prefix="unitas_runtime_terrain_",
+    types={"out_buffer": "IntPtr", "in_buffer": "IntPtr"},
+)
+
+PARTICLES_PAIR = TargetPair(
+    source=PARTICLES_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Particles.cs",
+    label="particles",
+    line_limit=DECLARATION_LINE_LIMIT,
+    accessibility="internal",
+    prefix="unitas_runtime_particle_system_",
+)
+
+CINEMACHINE_PAIR = TargetPair(
+    source=CINEMACHINE_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Cinemachine.cs",
+    label="cinemachine",
+    line_limit=DECLARATION_LINE_LIMIT,
+    accessibility="internal",
+    params={"delta": "deltaSeconds"},
+    prefix="unitas_cinemachine_",
+)
+
+DISPLAY_PAIR = TargetPair(
+    source=PRESENTER_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Display.cs",
+    label="display",
+    line_limit=DECLARATION_LINE_LIMIT,
+    prefix="unitas_runtime_display_",
+)
+
+RIGIDBODY_DEPTH_PAIR = TargetPair(
+    source=PHYSICS3D_SOURCE,
+    target=BRIDGE / "RuntimeInterop.RigidbodyDepth.cs",
+    label="rigidbody-depth",
+    line_limit=DECLARATION_LINE_LIMIT,
+    accessibility="internal",
+    exports=(
+        "unitas_runtime_body_angular_velocity",
+        "unitas_runtime_set_body_angular_velocity",
+        "unitas_runtime_add_body_torque",
+        "unitas_runtime_add_body_relative_force",
+        "unitas_runtime_add_body_relative_torque",
+        "unitas_runtime_add_body_force_at_position",
+        "unitas_runtime_add_body_explosion_force",
+        "unitas_runtime_body_sleep",
+        "unitas_runtime_body_wake_up",
+        "unitas_runtime_body_is_sleeping",
+        "unitas_runtime_body_set_interpolation",
+        "unitas_runtime_body_get_interpolation",
+        "unitas_runtime_body_set_constraints",
+        "unitas_runtime_body_get_constraints",
+    ),
+)
+
+UI_INPUT_FIELD_PAIR = TargetPair(
+    source=UI_SOURCE,
+    target=BRIDGE / "RuntimeInterop.UiInputField.cs",
+    label="ui-input-field",
+    line_limit=DECLARATION_LINE_LIMIT,
+    params={"handle": "runtime"},
+    exports=(
+        "unitas_runtime_input_char_event",
+        "unitas_runtime_ui_input_field_create",
+        "unitas_runtime_ui_input_field_set_text",
+        "unitas_runtime_ui_input_field_get_text",
+        "unitas_runtime_ui_input_field_set_placeholder",
+        "unitas_runtime_ui_input_field_set_interactable",
+        "unitas_runtime_ui_input_field_set_character_limit",
+        "unitas_runtime_ui_input_field_get_caret_position",
+        "unitas_runtime_ui_input_field_set_caret_position",
+        "unitas_runtime_ui_input_field_focus",
+        "unitas_runtime_ui_input_field_is_focused",
+        "unitas_runtime_ui_input_field_was_canceled",
+        "unitas_runtime_ui_input_field_take_value_changed",
+        "unitas_runtime_ui_input_field_take_end_edit",
+    ),
+    metadata={
+        "unitas_runtime_ui_input_field_set_text": ExportMeta(
+            params={"ptr": "textPointer", "len": "textLength"},
+        ),
+        "unitas_runtime_ui_input_field_set_placeholder": ExportMeta(
+            params={"ptr": "textPointer", "len": "textLength"},
+        ),
+    },
+)
+
+VIDEO_PAIR = TargetPair(
+    source=VIDEO_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Video.cs",
+    label="video",
+    line_limit=DECLARATION_LINE_LIMIT,
+    prefix="unitas_runtime_video_",
+)
+
+UI_PAIR = TargetPair(
+    source=UI_SOURCE,
+    target=BRIDGE / "RuntimeInterop.UI.cs",
+    label="ui",
+    line_limit=DECLARATION_LINE_LIMIT,
+    params={"handle": "runtime"},
+    exports=(
+        "unitas_runtime_ui_text_set",
+        "unitas_runtime_ui_text_style",
+        "unitas_runtime_ui_text_layout",
+        "unitas_runtime_ui_text_rich_set",
+        "unitas_runtime_ui_set_text_font",
+        "unitas_runtime_ui_register_font",
+        "unitas_runtime_ui_pointer_over",
+        "unitas_runtime_ui_element_enabled_set",
+        "unitas_runtime_ui_layout_group_set",
+        "unitas_runtime_ui_content_size_fitter_set",
+        "unitas_runtime_ui_rect_transform_set",
+        "unitas_runtime_ui_rect_transform_get",
+        "unitas_runtime_ui_rect_transform_corners_get",
+        "unitas_runtime_ui_canvas_group_set",
+        "unitas_runtime_ui_canvas_scaler_set",
+        "unitas_runtime_ui_slider_create",
+        "unitas_runtime_ui_slider_set_value",
+        "unitas_runtime_ui_slider_get_value",
+        "unitas_runtime_ui_slider_take_value_changed",
+        "unitas_runtime_ui_toggle_create",
+        "unitas_runtime_ui_toggle_set_value",
+        "unitas_runtime_ui_toggle_get",
+        "unitas_runtime_ui_toggle_take_value_changed",
+        "unitas_runtime_ui_scroll_rect_create",
+        "unitas_runtime_ui_scroll_rect_set_normalized",
+        "unitas_runtime_ui_scroll_rect_get_horizontal",
+        "unitas_runtime_ui_scroll_rect_get_vertical",
+    ),
+    metadata={
+        "unitas_runtime_ui_text_set": ExportMeta(
+            params={"ptr": "textPointer", "len": "textLength"},
+        ),
+        "unitas_runtime_ui_rect_transform_get": ExportMeta(params={"out_ptr": "outPointer"}),
+        "unitas_runtime_ui_rect_transform_corners_get": ExportMeta(
+            params={"out_ptr": "outPointer"},
+        ),
+    },
+)
+
+NAVIGATION_PAIR = TargetPair(
+    source=NAVIGATION_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Navigation.cs",
+    label="navigation",
+    line_limit=DECLARATION_LINE_LIMIT,
+    accessibility="internal",
+    prefix="unitas_runtime_navmesh_",
+    types={"out_buffer": "IntPtr", "in_buffer": "IntPtr"},
+    metadata={
+        "unitas_runtime_navmesh_bake_surface": ExportMeta(skip=NO_MANAGED_DECLARATION),
+        "unitas_runtime_navmesh_refresh_surfaces": ExportMeta(skip=NO_MANAGED_DECLARATION),
+    },
+)
+
+EXTENDED_PAIRS = (
+    PHYSICS2D_QUERIES_PAIR,
+    EFFECTORS2D_PAIR,
+    TRAILS_PAIR,
+    SCRIPTABLE_OBJECT_PAIR,
+    INPUT_GAMEPAD_PAIR,
+    JOINTS_3D_PAIR,
+    JOINTS_2D_PAIR,
+    PLAYER_LOOP_PAIR,
+    QUERIES_PAIR,
+    SIMULATION_PAIR,
+    PROFILER_PAIR,
+    SPRITE_PAIR,
+    PHYSICS_SETTINGS_3D_PAIR,
+    PHYSICS_SETTINGS_2D_PAIR,
+    TERRAIN_PAIR,
+    PARTICLES_PAIR,
+    CINEMACHINE_PAIR,
+    DISPLAY_PAIR,
+    RIGIDBODY_DEPTH_PAIR,
+    UI_INPUT_FIELD_PAIR,
+    VIDEO_PAIR,
+    UI_PAIR,
+    NAVIGATION_PAIR,
+)
+
 PAIRS = (
     JOBS_PAIR,
     ABI_CORE_PAIR,
@@ -265,6 +669,8 @@ PAIRS = (
     AUDIO_ANALYSIS_PAIR,
     UI_EVENTS_PAIR,
 )
+
+ALL_PAIRS = PAIRS + EXTENDED_PAIRS
 
 
 def _balanced(text: str, open_index: int) -> tuple[str, int]:
@@ -357,11 +763,18 @@ def managed_param_name(rust_name: str) -> str:
 
 def render_import(fn: RustFn, meta: ExportMeta, pair: TargetPair) -> str:
     indent = pair.indent
-    ret = "void" if fn.ret is None else cs_type(fn.ret, meta.types.get("return"))
+    accessibility = meta.accessibility or pair.accessibility
+    ret = (
+        "void"
+        if fn.ret is None
+        else cs_type(fn.ret, meta.types.get("return") or pair.types.get("return"))
+    )
     params = [
         (
-            pair.params.get(rust_name) or managed_param_name(rust_name),
-            cs_type(rust_type, meta.types.get(rust_name)),
+            pair.params.get(rust_name)
+            or meta.params.get(rust_name)
+            or managed_param_name(rust_name),
+            cs_type(rust_type, meta.types.get(rust_name) or pair.types.get(rust_name)),
         )
         for rust_name, rust_type in fn.params
     ]
@@ -373,14 +786,14 @@ def render_import(fn: RustFn, meta: ExportMeta, pair: TargetPair) -> str:
         attribute = f"{indent}// {meta.comment}\n{attribute}"
     name = meta.name or fn.name
     declaration = (
-        f"{indent}{meta.accessibility} static extern {ret} {name}("
+        f"{indent}{accessibility} static extern {ret} {name}("
         + ", ".join(f"{managed} {param}" for param, managed in params)
         + ");"
     )
     if len(declaration) <= pair.line_limit:
         return f"{attribute}\n{declaration}"
     body = ",\n".join(f"{indent}    {managed} {param}" for param, managed in params)
-    return f"{attribute}\n{indent}{meta.accessibility} static extern {ret} {name}(\n{body});"
+    return f"{attribute}\n{indent}{accessibility} static extern {ret} {name}(\n{body});"
 
 
 def render_pair_block(pair: TargetPair, functions: list[RustFn] | None = None) -> str:
@@ -497,7 +910,7 @@ def main(argv: list[str]) -> int:
             sys.stderr.write(USAGE)
             return 2
         index += 1
-    pairs = select_pairs(only)
+    pairs = select_pairs(only, ALL_PAIRS)
     if only is not None and not pairs:
         return 2
     if check:

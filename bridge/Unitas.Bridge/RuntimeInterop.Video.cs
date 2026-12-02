@@ -10,68 +10,70 @@ namespace Unitas.Bridge
         private const int VideoStateBlobBytes = 80;
         private const uint DefaultPrepareWaitTimeoutMs = 5000u;
 
-        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_create", CallingConvention = CallingConvention.Cdecl)]
+        // BEGIN GENERATED: tools/emit_bindings.py video
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern ulong unitas_runtime_video_create(ulong handle, ulong entity);
 
-        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_destroy", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_video_destroy(ulong handle, ulong player);
 
-        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_load_clip", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_video_load_clip(ulong handle, ulong player, ulong pathPtr, ulong pathLen);
 
-        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_prepare", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_video_prepare(ulong handle, ulong player);
 
-        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_wait_prepared", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_video_wait_prepared(ulong handle, ulong player, uint timeoutMs);
 
-        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_play", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_video_play(ulong handle, ulong player);
 
-        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_pause", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_video_pause(ulong handle, ulong player);
 
-        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_stop", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_video_stop(ulong handle, ulong player);
 
-        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_step_forward", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_video_step_forward(ulong handle, ulong player);
 
-        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_set_time", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_video_set_time(ulong handle, ulong player, double seconds);
 
-        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_set_frame", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_video_set_frame(ulong handle, ulong player, long frame);
 
-        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_set_looping", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_video_set_looping(ulong handle, ulong player, uint looping);
 
-        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_set_playback_speed", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_video_set_playback_speed(ulong handle, ulong player, float speed);
 
-        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_set_volume", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_video_set_volume(ulong handle, ulong player, float volume);
 
-        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_set_mute", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_video_set_mute(ulong handle, ulong player, uint mute);
 
-        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_set_audio_output_mode", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_video_set_audio_output_mode(ulong handle, ulong player, uint mode);
 
-        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_set_send_frame_ready_events", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_video_set_send_frame_ready_events(ulong handle, ulong player, uint enabled);
 
-        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_set_target_entity", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_video_set_target_entity(ulong handle, ulong player, ulong targetEntity);
 
-        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_advance", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_video_advance(ulong handle, ulong player, double deltaSeconds);
 
-        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_get_state", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_video_get_state(ulong handle, ulong player, ulong outPtr);
 
-        [DllImport(LibraryName, EntryPoint = "unitas_runtime_video_get_frame_rgba", CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_video_get_frame_rgba(ulong handle, ulong player);
+        // END GENERATED: tools/emit_bindings.py video
 
         private static readonly RuntimeVideoHost VideoHostInstance = CreateVideoHost();
 

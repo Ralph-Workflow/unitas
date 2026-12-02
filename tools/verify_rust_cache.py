@@ -101,8 +101,7 @@ def refresh_runtime_cdylib(
     command = [
         "cargo",
         "build",
-        "-p",
-        RUNTIME_CDYLIB_PACKAGE,
+        "--workspace",
         "--target-dir",
         str(target_dir),
     ]

@@ -5,6 +5,7 @@ namespace Unitas.Bridge
 {
     public static partial class RuntimeInterop
     {
+        // BEGIN GENERATED: tools/emit_bindings.py navigation
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int unitas_runtime_navmesh_agent_ensure(ulong handle, ulong entity);
 
@@ -87,24 +88,66 @@ namespace Unitas.Bridge
         internal static extern int unitas_runtime_navmesh_agent_get_velocity(ulong handle, ulong entity, IntPtr outBuffer);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern int unitas_runtime_navmesh_sample_position(ulong handle, double x, double y, double z, double maxDistance, int areaMask, IntPtr outBuffer);
+        internal static extern int unitas_runtime_navmesh_sample_position(
+            ulong handle,
+            double x,
+            double y,
+            double z,
+            double maxDistance,
+            int areaMask,
+            IntPtr outBuffer);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern int unitas_runtime_navmesh_raycast(ulong handle, double sx, double sy, double sz, double tx, double ty, double tz, int areaMask, IntPtr outBuffer);
+        internal static extern int unitas_runtime_navmesh_raycast(
+            ulong handle,
+            double sx,
+            double sy,
+            double sz,
+            double tx,
+            double ty,
+            double tz,
+            int areaMask,
+            IntPtr outBuffer);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern int unitas_runtime_navmesh_calculate_path(ulong handle, double sx, double sy, double sz, double tx, double ty, double tz, int areaMask, IntPtr outBuffer);
+        internal static extern int unitas_runtime_navmesh_calculate_path(
+            ulong handle,
+            double sx,
+            double sy,
+            double sz,
+            double tx,
+            double ty,
+            double tz,
+            int areaMask,
+            IntPtr outBuffer);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern int unitas_runtime_navmesh_obstacle_set_carving(ulong handle, ulong entity, byte carving, double cx, double cy, double cz, double sx, double sy, double sz);
+        internal static extern int unitas_runtime_navmesh_obstacle_set_carving(
+            ulong handle,
+            ulong entity,
+            byte carving,
+            double cx,
+            double cy,
+            double cz,
+            double sx,
+            double sy,
+            double sz);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int unitas_runtime_navmesh_obstacle_get_carving(ulong handle, ulong entity);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern int unitas_runtime_navmesh_obstacle_configure(ulong handle, ulong entity, byte enabled, byte carving, byte carveOnlyStationary, int shape, IntPtr inBuffer);
+        internal static extern int unitas_runtime_navmesh_obstacle_configure(
+            ulong handle,
+            ulong entity,
+            byte enabled,
+            byte carving,
+            byte carveOnlyStationary,
+            int shape,
+            IntPtr inBuffer);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int unitas_runtime_navmesh_set_surface_triangles(ulong handle, IntPtr inBuffer, uint triangleCount);
+        // END GENERATED: tools/emit_bindings.py navigation
     }
 }

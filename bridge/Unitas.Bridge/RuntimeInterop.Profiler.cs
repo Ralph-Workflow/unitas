@@ -22,6 +22,7 @@ namespace Unitas.Bridge
             Profiler.ProfilerHost = ProfilerHostInstance;
         }
 
+        // BEGIN GENERATED: tools/emit_bindings.py profiler
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int unitas_runtime_profiler_start_capture();
 
@@ -42,6 +43,7 @@ namespace Unitas.Bridge
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int unitas_runtime_profiler_end_sample();
+        // END GENERATED: tools/emit_bindings.py profiler
 
         private sealed class ProfilerHostImpl : IProfilerHost
         {

@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using Unitas.Bridge.Scripting;
 using UnityEngine;
 
@@ -24,11 +25,14 @@ namespace Unitas.Bridge.Tests
         private const int BindingWarmupCalls = 100000;
         private const int BindingMeasuredCalls = 1000000;
         private const uint BindingProbeKey = 0;
+        private const int PhysicsBindingWarmupCalls = 100000;
+        private const int PhysicsBindingMeasuredCalls = 1000000;
         private const int FrameWarmupTicks = 20;
         private const int FrameMeasuredTicks = 200;
         private const double FrameDeltaSeconds = 0.02;
         private const double CallCostCeilingMs = 0.000446;
         private const double BindingCallOverheadCeilingMs = 0.00023;
+        private const double PhysicsBindingCallOverheadCeilingMs = 0.001;
         private const double FrameAllocationCeilingBytes = 6566.88;
 
         public static void Run()
@@ -36,6 +40,7 @@ namespace Unitas.Bridge.Tests
             MeasureScriptingCallCost();
             MeasurePlayerLoopFrameAllocations();
             MeasureBindingCallOverhead();
+            MeasurePhysicsBindingCallOverhead();
         }
 
         private static void MeasureScriptingCallCost()
@@ -144,6 +149,64 @@ namespace Unitas.Bridge.Tests
                 Console.WriteLine(
                     "measurement=binding_call_overhead value_ms=" + Format(valueMs) +
                     " ceiling_ms=" + Format(BindingCallOverheadCeilingMs));
+            }
+            finally
+            {
+                RuntimeInterop.unitas_runtime_destroy(handle);
+            }
+        }
+
+        private static void MeasurePhysicsBindingCallOverhead()
+        {
+            ulong handle = RuntimeInterop.unitas_runtime_new();
+            Check.That("Physics binding call overhead native runtime handle is created", handle != 0);
+            if (handle == 0)
+            {
+                return;
+            }
+
+            try
+            {
+                ulong entity = RuntimeInterop.unitas_runtime_object_create(handle, 0, 0);
+                Check.That("Physics binding call probe entity is created", entity != 0);
+                int created = RuntimeInterop.unitas_runtime_object_create_body(handle, entity, 0, 0.45, 0.0, 0.0, 0.0, 0.0, 0);
+                Check.Equal("Physics binding call probe body is created", 0, created);
+                IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(handle, 24);
+                Check.That("Physics binding call probe path buffer is available", buffer != IntPtr.Zero);
+                if (entity == 0 || created != 0 || buffer == IntPtr.Zero)
+                {
+                    return;
+                }
+
+                int status = 0;
+                for (int index = 0; index < PhysicsBindingWarmupCalls; index++)
+                {
+                    status = RuntimeInterop.unitas_runtime_body_velocity(handle, entity, buffer);
+                }
+
+                Check.Equal("Physics binding call probe reads the body velocity", 0, status);
+                if (status != 0)
+                {
+                    return;
+                }
+
+                Stopwatch stopwatch = Stopwatch.StartNew();
+                for (int index = 0; index < PhysicsBindingMeasuredCalls; index++)
+                {
+                    status = RuntimeInterop.unitas_runtime_body_velocity(handle, entity, buffer);
+                }
+
+                stopwatch.Stop();
+                double valueMs = stopwatch.Elapsed.TotalMilliseconds / PhysicsBindingMeasuredCalls;
+                byte[] velocityBytes = new byte[24];
+                Marshal.Copy(buffer, velocityBytes, 0, velocityBytes.Length);
+                Console.WriteLine(
+                    "physics_binding_call_overhead calls: " + PhysicsBindingMeasuredCalls.ToString(CultureInfo.InvariantCulture) +
+                    ", observed body velocity x: " + BitConverter.ToDouble(velocityBytes, 0).ToString(CultureInfo.InvariantCulture) +
+                    ", observed call status: " + status.ToString(CultureInfo.InvariantCulture));
+                Console.WriteLine(
+                    "measurement=physics_binding_call_overhead value_ms=" + Format(valueMs) +
+                    " ceiling_ms=" + Format(PhysicsBindingCallOverheadCeilingMs));
             }
             finally
             {

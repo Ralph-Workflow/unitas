@@ -54,11 +54,12 @@ namespace Unitas.Bridge
         /// <summary>The runtime the player loop surface talks to, zero when none is attached.</summary>
         public static ulong PlayerLoopRuntime => _playerLoopRuntime;
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        private static extern ulong unitas_runtime_player_loop_default_tree(ulong runtime);
-
+        // BEGIN GENERATED: tools/emit_bindings.py player-loop
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         private static extern ulong unitas_runtime_player_loop_tree(ulong runtime);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern ulong unitas_runtime_player_loop_default_tree(ulong runtime);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         private static extern IntPtr unitas_runtime_player_loop_buffer(ulong runtime, ulong capacity);
@@ -80,10 +81,8 @@ namespace Unitas.Bridge
             ulong userData);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        private static extern int unitas_runtime_player_loop_unregister_custom_system(
-            ulong runtime,
-            ulong typeAddress,
-            ulong typeLength);
+        private static extern int unitas_runtime_player_loop_unregister_custom_system(ulong runtime, ulong typeAddress, ulong typeLength);
+        // END GENERATED: tools/emit_bindings.py player-loop
 
         /// <summary>The native player loop callback. It marshals to the managed update function.</summary>
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

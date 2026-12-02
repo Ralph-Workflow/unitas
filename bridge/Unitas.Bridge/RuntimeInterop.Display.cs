@@ -5,6 +5,7 @@ namespace Unitas.Bridge
 {
     public static partial class RuntimeInterop
     {
+        // BEGIN GENERATED: tools/emit_bindings.py display
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_display_reset();
 
@@ -46,6 +47,7 @@ namespace Unitas.Bridge
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern uint unitas_runtime_display_quit_requested();
+        // END GENERATED: tools/emit_bindings.py display
 
         public static void ApplyDisplayResolution(int width, int height, bool fullScreen)
         {

@@ -11,15 +11,41 @@ use super::{
     write_output,
 };
 
-static BODY_CONSTRAINTS_3D: Mutex<BTreeMap<(u64, u64), u32>> = Mutex::new(BTreeMap::new());
-static BODY_INTERPOLATION_3D: Mutex<BTreeMap<(u64, u64), u32>> = Mutex::new(BTreeMap::new());
+const PHYSICS_MAP_SHARDS: usize = 64;
+static BODY_CONSTRAINTS_3D: [Mutex<BTreeMap<(u64, u64), u32>>; PHYSICS_MAP_SHARDS] =
+    [const { Mutex::new(BTreeMap::new()) }; PHYSICS_MAP_SHARDS];
+static BODY_INTERPOLATION_3D: [Mutex<BTreeMap<(u64, u64), u32>>; PHYSICS_MAP_SHARDS] =
+    [const { Mutex::new(BTreeMap::new()) }; PHYSICS_MAP_SHARDS];
+
+/// Shards the two body maps by runtime handle, mirroring the registry shards in `abi.rs`,
+/// so a binding call locks one shard instead of one global map.
+fn physics_shard_index(handle: u64) -> usize {
+    (handle % PHYSICS_MAP_SHARDS as u64) as usize
+}
 
 fn constraints_for(handle: u64, entity: u64) -> u32 {
-    BODY_CONSTRAINTS_3D
+    BODY_CONSTRAINTS_3D[physics_shard_index(handle)]
         .lock()
         .ok()
         .and_then(|map| map.get(&(handle, entity)).copied())
         .unwrap_or(0)
+}
+fn set_constraints(handle: u64, entity: u64, constraints: u32) {
+    if let Ok(mut map) = BODY_CONSTRAINTS_3D[physics_shard_index(handle)].lock() {
+        map.insert((handle, entity), constraints);
+    }
+}
+fn interpolation_for(handle: u64, entity: u64) -> u32 {
+    BODY_INTERPOLATION_3D[physics_shard_index(handle)]
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&(handle, entity)).copied())
+        .unwrap_or(0)
+}
+fn set_interpolation(handle: u64, entity: u64, mode: u32) {
+    if let Ok(mut map) = BODY_INTERPOLATION_3D[physics_shard_index(handle)].lock() {
+        map.insert((handle, entity), mode);
+    }
 }
 
 fn mask_linear(v: [f64; 3], c: u32) -> [f64; 3] {
@@ -485,9 +511,7 @@ pub extern "C" fn unitas_runtime_body_set_interpolation(handle: u64, entity: u64
             return -4;
         }
         state.runtime.physics_mut().world_3d_mut().set_body_interpolation(id, interp);
-        if let Ok(mut map) = BODY_INTERPOLATION_3D.lock() {
-            map.insert((handle, entity), mode);
-        }
+        set_interpolation(handle, entity, mode);
         state.clear_error();
         0
     })
@@ -503,7 +527,7 @@ pub extern "C" fn unitas_runtime_body_get_interpolation(handle: u64, entity: u64
             return -4;
         }
         state.clear_error();
-        BODY_INTERPOLATION_3D.lock().ok().and_then(|m| m.get(&(handle, entity)).copied()).unwrap_or(0) as i32
+        interpolation_for(handle, entity) as i32
     })
     .unwrap_or_else(|code| code)
 }
@@ -517,9 +541,7 @@ pub extern "C" fn unitas_runtime_body_set_constraints(handle: u64, entity: u64, 
             state.set_error("body not found");
             return -4;
         }
-        if let Ok(mut map) = BODY_CONSTRAINTS_3D.lock() {
-            map.insert((handle, entity), constraints);
-        }
+        set_constraints(handle, entity, constraints);
         if let Some(v) = state.runtime.body_velocity(id) {
             let _ = state.runtime.set_body_velocity(id, mask_linear(v, constraints));
         }
@@ -692,4 +714,51 @@ pub extern "C" fn unitas_runtime_physics_get_queries_hit_triggers(handle: u64) -
     })
     .unwrap_or_else(|code| code)
 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Far above any live runtime handle, so the test cannot collide with entries
+    // written by another test in the same process.
+    const TEST_HANDLE: u64 = 0x7fff_ffff_ffff_ff00;
+    const TEST_ENTITY: u64 = 0x5150;
+
+    #[test]
+    fn abi_physics_3d_body_maps_shard_by_handle() {
+        assert!(physics_shard_index(TEST_HANDLE) < PHYSICS_MAP_SHARDS);
+        assert_ne!(
+            physics_shard_index(TEST_HANDLE),
+            physics_shard_index(TEST_HANDLE + 1)
+        );
+        assert_eq!(physics_shard_index(64), 0);
+        assert_eq!(physics_shard_index(65), 1);
+    }
+
+    #[test]
+    fn abi_physics_3d_constraints_and_interpolation_round_trip_per_handle() {
+        assert_eq!(constraints_for(TEST_HANDLE, TEST_ENTITY), 0);
+        assert_eq!(interpolation_for(TEST_HANDLE, TEST_ENTITY), 0);
+
+        set_constraints(TEST_HANDLE, TEST_ENTITY, 0b1010);
+        set_interpolation(TEST_HANDLE, TEST_ENTITY, 2);
+
+        assert_eq!(constraints_for(TEST_HANDLE, TEST_ENTITY), 0b1010);
+        assert_eq!(interpolation_for(TEST_HANDLE, TEST_ENTITY), 2);
+        assert_eq!(constraints_for(TEST_HANDLE + 1, TEST_ENTITY), 0);
+        assert_eq!(interpolation_for(TEST_HANDLE + 1, TEST_ENTITY), 0);
+
+        if let Ok(mut constraints) = BODY_CONSTRAINTS_3D[physics_shard_index(TEST_HANDLE)].lock() {
+            constraints.remove(&(TEST_HANDLE, TEST_ENTITY));
+        }
+        if let Ok(mut interpolation) =
+            BODY_INTERPOLATION_3D[physics_shard_index(TEST_HANDLE)].lock()
+        {
+            interpolation.remove(&(TEST_HANDLE, TEST_ENTITY));
+        }
+
+        assert_eq!(constraints_for(TEST_HANDLE, TEST_ENTITY), 0);
+        assert_eq!(interpolation_for(TEST_HANDLE, TEST_ENTITY), 0);
+    }
 }

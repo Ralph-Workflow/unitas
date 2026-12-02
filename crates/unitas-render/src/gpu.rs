@@ -21,10 +21,7 @@ use crate::model::{
 };
 use crate::render_graph::{PostChain, RenderGraph, RenderPassKind};
 use crate::shadow::{ShadowSettings, shadow_map_size};
-use crate::skybox::{
-    AmbientSettings, EnvironmentSettings, FogSettings, SkyboxSettings, create_skybox_pipeline,
-    draw_skybox,
-};
+use crate::skybox::{AmbientSettings, EnvironmentSettings, FogSettings, SkyboxSettings};
 use crate::sprite::{Sprite, sprite_quad, texture_runs};
 use crate::ui_pass::{UiTextureSource, ui_draw_runs};
 
@@ -32,9 +29,8 @@ use gpu_pipelines::{
     InstancedPipelines, build_instanced_shadow_pipeline, create_capture_pipelines,
     create_default_material_bind, create_global_layout, create_instance_layout,
     create_material_layout, create_material_sampler, create_pipelines,
-    create_pipelines_with_samples, create_scene_pipeline_layout, create_scene_shader,
-    create_shadow_layout, create_shadow_pipeline_layout, create_shadow_resources,
-    create_shadow_sampler,
+    create_scene_pipeline_layout, create_scene_shader, create_shadow_layout,
+    create_shadow_pipeline_layout, create_shadow_resources, create_shadow_sampler,
 };
 use mesh_instancing::{InstanceArena, MaterialId, OpaqueBatch, plan_opaque_batches};
 pub use retained::{RetainedObjectUpdate, RetainedUploadStats};
@@ -44,6 +40,8 @@ use retained::{RetainedSlots, SLOT_FLOATS, SlotRange, object_constants};
 mod gpu_capture;
 #[path = "gpu_lights.rs"]
 mod gpu_lights;
+#[path = "gpu_multisample.rs"]
+mod gpu_multisample;
 #[path = "gpu_pipelines.rs"]
 mod gpu_pipelines;
 #[path = "gpu_shader.rs"]
@@ -759,18 +757,6 @@ impl Renderer {
         self.v_sync_count.load(Ordering::Relaxed)
     }
 
-    /// The sample count the offscreen render target is created with. A count
-    /// above one renders the scene into a multisampled attachment that
-    /// resolves into the target the frame is read back from.
-    pub fn set_sample_count(&self, sample_count: u32) {
-        self.sample_count
-            .store(sample_count.max(1), Ordering::Relaxed);
-    }
-
-    pub fn sample_count(&self) -> u32 {
-        self.sample_count.load(Ordering::Relaxed)
-    }
-
     pub fn shadow_map_size(&self) -> u32 {
         let shadow = lock(&self.shadow);
         if shadow.settings.enabled {
@@ -1088,186 +1074,6 @@ impl Renderer {
         overlay: &[TextOverlayItem],
     ) -> Result<Rgba8, RenderError> {
         self.render_offscreen_items(material_draw_items(instances), scene, size, overlay, &[])
-    }
-
-    fn create_offscreen_target(
-        &self,
-        width: u32,
-        height: u32,
-        background: [f32; 3],
-    ) -> Result<OffscreenTarget, RenderError> {
-        let post_enabled = self.post_settings().enabled;
-        let scene_format = if post_enabled {
-            post::POST_SCENE_FORMAT
-        } else {
-            OFFSCREEN_FORMAT
-        };
-        let sample_count = self
-            .supported_sample_count(scene_format, self.sample_count())
-            .min(self.supported_sample_count(DEPTH_FORMAT, self.sample_count()));
-        let color_texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("offscreen-color"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: OFFSCREEN_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let depth_texture = self.create_depth_texture_with_samples(width, height, sample_count);
-        let color_view = color_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let depth_view = depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let (scene_view, resolve_view, pipelines) = if sample_count > 1 {
-            let scene_texture = self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("offscreen-scene-multisampled"),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count,
-                dimension: wgpu::TextureDimension::D2,
-                format: scene_format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            });
-            let scene_view = scene_texture.create_view(&wgpu::TextureViewDescriptor::default());
-            let resolve_view = if post_enabled {
-                self.post_scene_view((width, height))?
-            } else {
-                color_view.clone()
-            };
-            let pipelines = self.multisample_pipelines(scene_format, sample_count);
-            (scene_view, Some(resolve_view), pipelines)
-        } else {
-            let (scene_view, pipelines) = self.post_scene_target((width, height), &color_view)?;
-            (scene_view, None, pipelines)
-        };
-        Ok(OffscreenTarget {
-            color_texture,
-            color_view,
-            depth_view,
-            scene_view,
-            resolve_view,
-            scene_format,
-            sample_count,
-            pipelines,
-            background,
-            size: (width, height),
-        })
-    }
-
-    /// The largest sample count the device supports for a format that does not
-    /// exceed the requested one.
-    fn supported_sample_count(&self, format: wgpu::TextureFormat, requested: u32) -> u32 {
-        let flags = self.adapter.get_texture_format_features(format).flags;
-        [
-            (8, wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X8),
-            (4, wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4),
-            (2, wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X2),
-        ]
-        .into_iter()
-        .find(|(count, flag)| *count <= requested && flags.contains(*flag))
-        .map_or(1, |(count, _)| count)
-    }
-
-    fn multisample_pipelines(&self, format: wgpu::TextureFormat, sample_count: u32) -> Pipelines {
-        let mut cache = lock(&self.multisample_pipelines);
-        cache
-            .entry((format, sample_count))
-            .or_insert_with(|| {
-                create_pipelines_with_samples(
-                    &self.device,
-                    &self.pipeline_layout,
-                    &self.shader,
-                    format,
-                    sample_count,
-                )
-            })
-            .clone()
-    }
-
-    fn encode_offscreen_opaque_pass(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &OffscreenTarget,
-        items: &[DrawItem<'_>],
-        prepared: &[PreparedDraw],
-    ) {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("offscreen-opaque"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &target.scene_view,
-                depth_slice: None,
-                resolve_target: target.resolve_view.as_ref(),
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(background_color(target.background)),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &target.depth_view,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
-                    store: wgpu::StoreOp::Store,
-                }),
-                stencil_ops: None,
-            }),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        self.draw_skybox_background_with_samples(
-            &mut pass,
-            target.scene_format,
-            target.sample_count,
-        );
-        let indices = opaque_order(items);
-        self.draw_pass_indices(&mut pass, &target.pipelines, items, prepared, &indices);
-    }
-
-    /// Draws the procedural sky over the cleared target, before the geometry.
-    pub(crate) fn draw_skybox_background(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        format: wgpu::TextureFormat,
-    ) {
-        self.draw_skybox_background_with_samples(pass, format, 1);
-    }
-
-    pub(crate) fn draw_skybox_background_with_samples(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        format: wgpu::TextureFormat,
-        sample_count: u32,
-    ) {
-        if !lock(&self.lighting).environment.skybox.enabled {
-            return;
-        }
-        let pipeline = {
-            let mut pipelines = lock(&self.skybox_pipelines);
-            pipelines
-                .entry((format, sample_count))
-                .or_insert_with(|| {
-                    create_skybox_pipeline(
-                        &self.device,
-                        &self.global_layout,
-                        &self.shader,
-                        format,
-                        DEPTH_FORMAT,
-                        sample_count,
-                    )
-                })
-                .clone()
-        };
-        let state = lock(&self.uniforms);
-        draw_skybox(pass, &pipeline, &state.global_bind_group);
     }
 
     fn encode_offscreen_transparent_pass(
@@ -1622,33 +1428,6 @@ impl Renderer {
         );
         Ok(())
     }
-
-    fn create_depth_texture(&self, width: u32, height: u32) -> wgpu::Texture {
-        self.create_depth_texture_with_samples(width, height, 1)
-    }
-
-    fn create_depth_texture_with_samples(
-        &self,
-        width: u32,
-        height: u32,
-        sample_count: u32,
-    ) -> wgpu::Texture {
-        self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("depth"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count,
-            dimension: wgpu::TextureDimension::D2,
-            format: DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        })
-    }
-
     fn upload_mesh(
         &self,
         mesh: &Mesh,

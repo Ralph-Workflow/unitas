@@ -24,6 +24,7 @@ from tools import (
     verify,
     verify_device,
     verify_perf,
+    verify_rust_cache,
     verify_samples,
     verify_timed,
 )
@@ -398,6 +399,48 @@ def test_cargo_test_binaries_compile_into_an_isolated_target_dir() -> None:
     for key in verify.RUST_TEST_JOBSERVER_ENV_KEYS:
         assert key not in env
     assert "-C strip=symbols" in env["RUSTFLAGS"]
+
+
+def test_cargo_test_compile_and_cdylib_refresh_select_the_same_workspace_packages(
+    tmp_path: Path,
+) -> None:
+    commands: dict[str, list[str]] = {}
+
+    def fake_run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        commands[command[1]] = list(command)
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    with (
+        mock.patch.object(verify, "RUST_TEST_TARGET_DIR", tmp_path),
+        mock.patch("tools.verify.subprocess.run", side_effect=fake_run),
+        mock.patch("tools.verify_rust_cache.subprocess.run", side_effect=fake_run),
+    ):
+        code, binaries = verify.cargo_test_binaries()
+        cdylib_code = verify_rust_cache.refresh_runtime_cdylib(
+            tmp_path, repo_root=verify.REPO_ROOT, env={}
+        )
+    assert code == 0
+    assert binaries == []
+    assert cdylib_code == 0
+    assert sorted(commands) == ["build", "test"]
+    test_command = commands["test"]
+    cdylib_command = commands["build"]
+    assert test_command == [
+        "cargo",
+        "test",
+        *verify.CARGO_TEST_TARGETS,
+        "--no-run",
+        "--message-format=json",
+        "--target-dir",
+        str(tmp_path),
+    ]
+    assert cdylib_command == ["cargo", "build", "--workspace", "--target-dir", str(tmp_path)]
+    assert "--workspace" in test_command
+    assert "--workspace" in cdylib_command
+    assert "-p" not in cdylib_command
+    assert "--package" not in cdylib_command
+    assert test_command[test_command.index("--target-dir") + 1] == str(tmp_path)
+    assert cdylib_command[cdylib_command.index("--target-dir") + 1] == str(tmp_path)
 
 
 def test_rust_test_suite_limit_matches_the_recorded_suite_budget() -> None:

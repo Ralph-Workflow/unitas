@@ -4,6 +4,7 @@ namespace Unitas.Bridge
 {
     public static partial class RuntimeInterop
     {
+        // BEGIN GENERATED: tools/emit_bindings.py particles
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int unitas_runtime_particle_system_ensure(ulong handle, ulong entity);
 
@@ -39,5 +40,6 @@ namespace Unitas.Bridge
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int unitas_runtime_particle_system_particle_count(ulong handle, ulong entity);
+        // END GENERATED: tools/emit_bindings.py particles
     }
 }

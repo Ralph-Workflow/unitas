@@ -89,6 +89,12 @@ namespace Unitas.Bridge
         private readonly List<ulong> _fixedUpdatePhaseHandles = new List<ulong>();
         private readonly List<ulong> _updatePhaseHandles = new List<ulong>();
         private readonly List<ulong> _lateUpdatePhaseHandles = new List<ulong>();
+
+        // Reused across dispatches so the phase path does not allocate per call. The runtime
+        // dispatches a phase either as one batch or as per-script callbacks, never both, so two
+        // dispatches never share this buffer.
+        private readonly List<(MonoBehaviour Script, int Order, int Index)> _pendingDispatch =
+            new List<(MonoBehaviour Script, int Order, int Index)>();
         private bool _inputSystemUpdatedThisTick;
         private bool _isDisposed;
         private bool _isQuitting;
@@ -1186,8 +1192,8 @@ namespace Unitas.Bridge
 
         private void DispatchPhaseInExecutionOrder(List<ulong> phaseHandles, Action<MonoBehaviour> callback)
         {
-            List<(MonoBehaviour Script, int Order, int Index)> pending =
-                new List<(MonoBehaviour Script, int Order, int Index)>(phaseHandles.Count);
+            List<(MonoBehaviour Script, int Order, int Index)> pending = _pendingDispatch;
+            pending.Clear();
             for (int i = 0; i < phaseHandles.Count; i++)
             {
                 if (_scripts.TryGetValue(phaseHandles[i], out MonoBehaviour? script) && IsEligible(script))
@@ -1207,7 +1213,7 @@ namespace Unitas.Bridge
                 {
                     continue;
                 }
-                InvokeWithOrigin(script, () => callback(script));
+                InvokeWithOrigin(script, callback);
             }
         }
 
@@ -1844,12 +1850,31 @@ namespace Unitas.Bridge
 
         private static void InvokeWithOrigin(MonoBehaviour script, Action callback)
         {
+            InvokeWithOrigin(script, callback, null);
+        }
+
+        private static void InvokeWithOrigin(MonoBehaviour script, Action<MonoBehaviour> callback)
+        {
+            InvokeWithOrigin(script, null, callback);
+        }
+
+        // Fault isolation wrapper: the callback runs with the script as the log origin and a
+        // throwing script never stops the rest of the phase.
+        private static void InvokeWithOrigin(MonoBehaviour script, Action? callback, Action<MonoBehaviour>? scriptCallback)
+        {
             UnityEngine.Object? previousOrigin = LogRecorder.CurrentOrigin;
             LogRecorder.CurrentOrigin = script;
             SceneManager.EnterCallbackScope();
             try
             {
-                callback();
+                if (scriptCallback != null)
+                {
+                    scriptCallback(script);
+                }
+                else
+                {
+                    callback!();
+                }
             }
             catch (Exception ex) when (!(ex is OutOfMemoryException))
             {
@@ -1864,6 +1889,13 @@ namespace Unitas.Bridge
 
         private static void PumpFixedSafely()
         {
+            // With no coroutine and no pending continuation the pumps change nothing but still
+            // allocate a snapshot per call, so the warmed dispatch path skips them.
+            if (CoroutineScheduler.ActiveCount == 0 && UnitySynchronizationContext.PendingContinuationCount == 0)
+            {
+                return;
+            }
+
             SceneManager.EnterCallbackScope();
             try
             {
@@ -1882,6 +1914,13 @@ namespace Unitas.Bridge
 
         private static void PumpFrameSafely()
         {
+            if (CoroutineScheduler.ActiveCount == 0
+                && InvokeScheduler.ActiveCount == 0
+                && UnitySynchronizationContext.PendingContinuationCount == 0)
+            {
+                return;
+            }
+
             SceneManager.EnterCallbackScope();
             try
             {

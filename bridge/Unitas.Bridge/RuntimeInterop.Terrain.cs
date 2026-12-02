@@ -5,6 +5,7 @@ namespace Unitas.Bridge
 {
     public static partial class RuntimeInterop
     {
+        // BEGIN GENERATED: tools/emit_bindings.py terrain
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int unitas_runtime_terrain_ensure(ulong handle, ulong entity, uint resolution);
 
@@ -48,5 +49,6 @@ namespace Unitas.Bridge
             uint width,
             uint height,
             IntPtr inBuffer);
+        // END GENERATED: tools/emit_bindings.py terrain
     }
 }

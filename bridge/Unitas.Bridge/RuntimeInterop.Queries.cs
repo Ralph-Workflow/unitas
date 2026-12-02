@@ -4,6 +4,7 @@ namespace Unitas.Bridge
 {
     public static partial class RuntimeInterop
     {
+        // BEGIN GENERATED: tools/emit_bindings.py queries
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_capsule_cast(
             ulong runtime,
@@ -88,5 +89,6 @@ namespace Unitas.Bridge
             double radius,
             uint layerMask,
             int includeTriggers);
+        // END GENERATED: tools/emit_bindings.py queries
     }
 }

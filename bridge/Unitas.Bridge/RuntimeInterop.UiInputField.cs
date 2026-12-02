@@ -8,73 +8,49 @@ namespace Unitas.Bridge
 {
     public static partial class RuntimeInterop
     {
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_input_char_event")]
+        // BEGIN GENERATED: tools/emit_bindings.py ui-input-field
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_input_char_event(ulong runtime, uint codepoint);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_input_field_create")]
-        public static extern int unitas_runtime_ui_input_field_create(
-            ulong runtime,
-            ulong objectId,
-            uint interactable,
-            uint characterLimit,
-            float fontSize);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_ui_input_field_create(ulong runtime, ulong objectId, uint interactable, uint characterLimit, float fontSize);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_input_field_set_text")]
-        public static extern int unitas_runtime_ui_input_field_set_text(
-            ulong runtime,
-            ulong objectId,
-            ulong textPointer,
-            ulong textLength,
-            uint notify);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_ui_input_field_set_text(ulong runtime, ulong objectId, ulong textPointer, ulong textLength, uint notify);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_input_field_get_text")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_ui_input_field_get_text(ulong runtime, ulong objectId);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_input_field_set_placeholder")]
-        public static extern int unitas_runtime_ui_input_field_set_placeholder(
-            ulong runtime,
-            ulong objectId,
-            ulong textPointer,
-            ulong textLength);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_ui_input_field_set_placeholder(ulong runtime, ulong objectId, ulong textPointer, ulong textLength);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_input_field_set_interactable")]
-        public static extern int unitas_runtime_ui_input_field_set_interactable(
-            ulong runtime,
-            ulong objectId,
-            uint interactable);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_ui_input_field_set_interactable(ulong runtime, ulong objectId, uint interactable);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_input_field_set_character_limit")]
-        public static extern int unitas_runtime_ui_input_field_set_character_limit(
-            ulong runtime,
-            ulong objectId,
-            uint characterLimit);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_ui_input_field_set_character_limit(ulong runtime, ulong objectId, uint characterLimit);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_input_field_get_caret_position")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_ui_input_field_get_caret_position(ulong runtime, ulong objectId);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_input_field_set_caret_position")]
-        public static extern int unitas_runtime_ui_input_field_set_caret_position(
-            ulong runtime,
-            ulong objectId,
-            uint caretPosition);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_ui_input_field_set_caret_position(ulong runtime, ulong objectId, uint caretPosition);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_input_field_focus")]
-        public static extern int unitas_runtime_ui_input_field_focus(
-            ulong runtime,
-            ulong objectId,
-            uint focused);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_ui_input_field_focus(ulong runtime, ulong objectId, uint focused);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_input_field_is_focused")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_ui_input_field_is_focused(ulong runtime, ulong objectId);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_input_field_was_canceled")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_ui_input_field_was_canceled(ulong runtime, ulong objectId);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_input_field_take_value_changed")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_ui_input_field_take_value_changed(ulong runtime);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_input_field_take_end_edit")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_ui_input_field_take_end_edit(ulong runtime);
+        // END GENERATED: tools/emit_bindings.py ui-input-field
     }
 
     internal sealed partial class RuntimeUiProvider

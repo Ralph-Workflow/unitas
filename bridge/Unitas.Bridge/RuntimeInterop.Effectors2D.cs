@@ -4,6 +4,7 @@ namespace Unitas.Bridge
 {
     public static partial class RuntimeInterop
     {
+        // BEGIN GENERATED: tools/emit_bindings.py effectors2d
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int unitas_runtime_collider2d_set_area_effector(
             ulong runtime,
@@ -39,5 +40,6 @@ namespace Unitas.Bridge
             float flowMagnitude,
             float flowVariation,
             uint colliderMask);
+        // END GENERATED: tools/emit_bindings.py effectors2d
     }
 }

@@ -8,6 +8,7 @@ namespace Unitas.Bridge
 {
     public static partial class RuntimeInterop
     {
+        // BEGIN GENERATED: tools/emit_bindings.py cinemachine
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern ulong unitas_cinemachine_world_create();
 
@@ -18,17 +19,10 @@ namespace Unitas.Bridge
         internal static extern ulong unitas_cinemachine_world_buffer(ulong world, ulong capacity);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern ulong unitas_cinemachine_world_add_camera(
-            ulong world,
-            ulong nameAddress,
-            ulong nameLength,
-            int priority);
+        internal static extern ulong unitas_cinemachine_world_add_camera(ulong world, ulong nameAddress, ulong nameLength, int priority);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern int unitas_cinemachine_world_set_priority(
-            ulong world,
-            ulong camera,
-            int priority);
+        internal static extern int unitas_cinemachine_world_set_priority(ulong world, ulong camera, int priority);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int unitas_cinemachine_world_set_active(ulong world, ulong camera, byte active);
@@ -45,26 +39,13 @@ namespace Unitas.Bridge
             double damping);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern int unitas_cinemachine_world_set_look_at(
-            ulong world,
-            ulong camera,
-            byte hasLookAt,
-            ulong entity,
-            double damping);
+        internal static extern int unitas_cinemachine_world_set_look_at(ulong world, ulong camera, byte hasLookAt, ulong entity, double damping);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern int unitas_cinemachine_world_set_target_position(
-            ulong world,
-            ulong entity,
-            double x,
-            double y,
-            double z);
+        internal static extern int unitas_cinemachine_world_set_target_position(ulong world, ulong entity, double x, double y, double z);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern int unitas_cinemachine_world_set_default_blend(
-            ulong world,
-            int style,
-            double duration);
+        internal static extern int unitas_cinemachine_world_set_default_blend(ulong world, int style, double duration);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int unitas_cinemachine_world_set_custom_blend(
@@ -81,6 +62,7 @@ namespace Unitas.Bridge
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int unitas_cinemachine_world_state(ulong world, ulong address, ulong capacity);
+        // END GENERATED: tools/emit_bindings.py cinemachine
     }
 
     public sealed class RuntimeCinemachineProvider : ICinemachineProvider

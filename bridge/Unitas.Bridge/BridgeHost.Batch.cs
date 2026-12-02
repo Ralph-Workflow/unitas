@@ -31,6 +31,9 @@ namespace Unitas.Bridge
         // Reused across batches so the dispatch path does not allocate per call.
         private long[] _scriptBatchHandles = Array.Empty<long>();
 
+        // Reused across batches so the dispatch path does not allocate per call.
+        private readonly List<ulong> _scriptBatch = new List<ulong>();
+
         internal static void ScriptBatchDispatch(uint kind, IntPtr handles, IntPtr deltas, ulong len)
         {
             try
@@ -75,9 +78,11 @@ namespace Unitas.Bridge
 
             int count = checked((int)len);
             EnsureScriptBatchHandleCapacity(count);
+            EnsureScriptBatchCapacity(count);
             Marshal.Copy(handles, _scriptBatchHandles, 0, count);
 
-            List<ulong> batch = new List<ulong>(count);
+            List<ulong> batch = _scriptBatch;
+            batch.Clear();
             for (int index = 0; index < count; index++)
             {
                 batch.Add((ulong)_scriptBatchHandles[index]);
@@ -107,6 +112,16 @@ namespace Unitas.Bridge
             }
 
             _scriptBatchHandles = new long[Math.Max(count, _scriptBatchHandles.Length * 2)];
+        }
+
+        private void EnsureScriptBatchCapacity(int count)
+        {
+            if (count <= _scriptBatch.Capacity)
+            {
+                return;
+            }
+
+            _scriptBatch.Capacity = Math.Max(count, _scriptBatch.Capacity * 2);
         }
 
         private BridgeHost(bool managedOnly)

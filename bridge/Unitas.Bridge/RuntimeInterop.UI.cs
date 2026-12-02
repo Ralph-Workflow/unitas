@@ -8,13 +8,14 @@ namespace Unitas.Bridge
 {
     public static partial class RuntimeInterop
     {
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_text_set")]
+        // BEGIN GENERATED: tools/emit_bindings.py ui
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_ui_text_set(ulong runtime, ulong objectId, ulong textPointer, ulong textLength);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_text_style")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_ui_text_style(ulong runtime, ulong objectId, float fontSize, float r, float g, float b, float a);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_text_layout")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_ui_text_layout(
             ulong runtime,
             ulong objectId,
@@ -23,31 +24,22 @@ namespace Unitas.Bridge
             uint verticalOverflow,
             float lineSpacing);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_text_rich_set")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_ui_text_rich_set(ulong runtime, ulong objectId, uint richText);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_set_text_font")]
-        public static extern int unitas_runtime_ui_set_text_font(
-            ulong runtime,
-            ulong objectId,
-            ulong familyPointer,
-            ulong familyLength);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_ui_set_text_font(ulong runtime, ulong objectId, ulong familyPointer, ulong familyLength);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_register_font")]
-        public static extern int unitas_runtime_ui_register_font(
-            ulong runtime,
-            ulong familyPointer,
-            ulong familyLength,
-            ulong dataPointer,
-            ulong dataLength);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_ui_register_font(ulong runtime, ulong familyPointer, ulong familyLength, ulong dataPointer, ulong dataLength);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_pointer_over")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_ui_pointer_over(ulong runtime);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_element_enabled_set")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_ui_element_enabled_set(ulong runtime, ulong objectId, uint enabled);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_layout_group_set")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_ui_layout_group_set(
             ulong runtime,
             ulong objectId,
@@ -57,15 +49,10 @@ namespace Unitas.Bridge
             uint childAlignment,
             uint flags);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_content_size_fitter_set")]
-        public static extern int unitas_runtime_ui_content_size_fitter_set(
-            ulong runtime,
-            ulong objectId,
-            uint horizontalFit,
-            uint verticalFit,
-            uint enabled);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_ui_content_size_fitter_set(ulong runtime, ulong objectId, uint horizontalFit, uint verticalFit, uint enabled);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_rect_transform_set")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_ui_rect_transform_set(
             ulong runtime,
             ulong objectId,
@@ -80,19 +67,13 @@ namespace Unitas.Bridge
             float pivotX,
             float pivotY);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_rect_transform_get")]
-        public static extern int unitas_runtime_ui_rect_transform_get(
-            ulong runtime,
-            ulong objectId,
-            ulong outPointer);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_ui_rect_transform_get(ulong runtime, ulong objectId, ulong outPointer);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_rect_transform_corners_get")]
-        public static extern int unitas_runtime_ui_rect_transform_corners_get(
-            ulong runtime,
-            ulong objectId,
-            ulong outPointer);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_ui_rect_transform_corners_get(ulong runtime, ulong objectId, ulong outPointer);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_canvas_group_set")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_ui_canvas_group_set(
             ulong runtime,
             ulong objectId,
@@ -102,7 +83,7 @@ namespace Unitas.Bridge
             uint ignoreParentGroups,
             uint enabled);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_canvas_scaler_set")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_ui_canvas_scaler_set(
             ulong runtime,
             ulong objectId,
@@ -115,7 +96,7 @@ namespace Unitas.Bridge
             uint physicalUnit,
             float fallbackDpi);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_slider_create")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_ui_slider_create(
             ulong runtime,
             ulong objectId,
@@ -128,42 +109,28 @@ namespace Unitas.Bridge
             ulong fillId,
             ulong handleId);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_slider_set_value")]
-        public static extern int unitas_runtime_ui_slider_set_value(
-            ulong runtime,
-            ulong objectId,
-            float value,
-            uint notify);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_ui_slider_set_value(ulong runtime, ulong objectId, float value, uint notify);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_slider_get_value")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern float unitas_runtime_ui_slider_get_value(ulong runtime, ulong objectId);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_slider_take_value_changed")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_ui_slider_take_value_changed(ulong runtime);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_toggle_create")]
-        public static extern int unitas_runtime_ui_toggle_create(
-            ulong runtime,
-            ulong objectId,
-            uint isOn,
-            uint interactable,
-            ulong graphicId,
-            ulong groupId);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_ui_toggle_create(ulong runtime, ulong objectId, uint isOn, uint interactable, ulong graphicId, ulong groupId);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_toggle_set_value")]
-        public static extern int unitas_runtime_ui_toggle_set_value(
-            ulong runtime,
-            ulong objectId,
-            uint isOn,
-            uint notify);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_ui_toggle_set_value(ulong runtime, ulong objectId, uint isOn, uint notify);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_toggle_get")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_ui_toggle_get(ulong runtime, ulong objectId);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_toggle_take_value_changed")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_ui_toggle_take_value_changed(ulong runtime);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_scroll_rect_create")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_ui_scroll_rect_create(
             ulong runtime,
             ulong objectId,
@@ -173,18 +140,15 @@ namespace Unitas.Bridge
             uint vertical,
             float scrollSensitivity);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_scroll_rect_set_normalized")]
-        public static extern int unitas_runtime_ui_scroll_rect_set_normalized(
-            ulong runtime,
-            ulong objectId,
-            float x,
-            float y);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_ui_scroll_rect_set_normalized(ulong runtime, ulong objectId, float x, float y);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_scroll_rect_get_horizontal")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern float unitas_runtime_ui_scroll_rect_get_horizontal(ulong runtime, ulong objectId);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_scroll_rect_get_vertical")]
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern float unitas_runtime_ui_scroll_rect_get_vertical(ulong runtime, ulong objectId);
+        // END GENERATED: tools/emit_bindings.py ui
     }
 
     internal sealed partial class RuntimeUiProvider : UnityEngine.UI.IUiProvider, UnityEngine.UI.IRichTextUiProvider, UnityEngine.IRectTransformProvider

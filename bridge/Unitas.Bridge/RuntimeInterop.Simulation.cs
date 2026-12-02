@@ -4,6 +4,7 @@ namespace Unitas.Bridge
 {
     public static partial class RuntimeInterop
     {
+        // BEGIN GENERATED: tools/emit_bindings.py simulation
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_physics_set_simulation_mode(ulong runtime, uint mode);
 
@@ -21,5 +22,6 @@ namespace Unitas.Bridge
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_physics2d_simulate(ulong runtime, float stepSeconds);
+        // END GENERATED: tools/emit_bindings.py simulation
     }
 }
