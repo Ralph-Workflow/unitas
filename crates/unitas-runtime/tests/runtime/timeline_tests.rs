@@ -2,7 +2,8 @@ use std::error::Error;
 use std::path::Path;
 
 use unitas_animation::{
-    AnimationClip, CurveBinding, CurveBindingTarget, FloatCurve, Keyframe, WrapMode,
+    AnimationClip, AnimatorController, AnimatorState, CurveBinding, CurveBindingTarget, FloatCurve,
+    Keyframe, StateMotion, WrapMode,
 };
 use unitas_core::{EntityId, Transform};
 use unitas_runtime::Runtime;
@@ -119,6 +120,50 @@ fn rise_clip() -> AnimationClip {
             CurveBindingTarget::new("", "Transform", "localPosition.y"),
             FloatCurve::new(vec![Keyframe::linear(0.0, 0.0), Keyframe::linear(1.0, 1.0)]),
         )],
+        Vec::new(),
+    )
+}
+
+fn hold_clip() -> AnimationClip {
+    AnimationClip::new(
+        "clip",
+        1.0,
+        60.0,
+        WrapMode::ClampForever,
+        vec![CurveBinding::float(
+            CurveBindingTarget::new("", "Transform", "localPosition.y"),
+            FloatCurve::new(vec![Keyframe::linear(0.0, 0.0), Keyframe::linear(1.0, 1.0)]),
+        )],
+        Vec::new(),
+    )
+}
+
+fn competing_controller() -> AnimatorController {
+    let clip = AnimationClip::new(
+        "competing",
+        1.0,
+        60.0,
+        WrapMode::ClampForever,
+        vec![
+            CurveBinding::float(
+                CurveBindingTarget::new("", "Transform", "localPosition.y"),
+                FloatCurve::new(vec![
+                    Keyframe::linear(0.0, 0.0),
+                    Keyframe::linear(1.0, 0.25),
+                ]),
+            ),
+            CurveBinding::float(
+                CurveBindingTarget::new("", "Transform", "localPosition.x"),
+                FloatCurve::new(vec![Keyframe::linear(0.0, 0.0), Keyframe::linear(1.0, 0.5)]),
+            ),
+        ],
+        Vec::new(),
+    );
+    AnimatorController::new(
+        "competing",
+        Vec::new(),
+        vec![AnimatorState::new("competing", StateMotion::Clip(clip))],
+        0,
         Vec::new(),
     )
 }
@@ -463,6 +508,192 @@ fn timeline_animation_track_samples_the_clip_onto_the_bound_entity() -> Result<(
     assert_eq!(states.len(), 1);
     assert_eq!(states[0].entity, entity);
     assert_eq!(states[0].local_time, 0.5);
+    Ok(())
+}
+
+#[test]
+fn timeline_hold_wrap_mode_evaluates_the_terminal_clip_at_the_sequence_end()
+-> Result<(), Box<dyn Error>> {
+    let entity = EntityId::new(21);
+    let (mut world, player) = timeline_of(
+        vec![animation_track(entity, 0.0, 1.0)],
+        TimelineWrapMode::Hold,
+    )?;
+    world.register_clip("clip", hold_clip());
+    let mut animations = AnimationWorld::new();
+    animations.ensure_animator(entity, Transform::default());
+    world.player_mut(player).ok_or("player missing")?.play();
+    world.update(player, 1.0)?;
+    world.sample_animation(player, &mut animations)?;
+    let transform = animations
+        .transform(entity)
+        .ok_or("animator entry missing")?;
+    assert!(
+        (transform.translation[1] - 1.0).abs() < 1e-6,
+        "Wrap mode Hold keeps the last frame at the end"
+    );
+    let states = world
+        .player(player)
+        .ok_or("player missing")?
+        .active_animation_clips();
+    assert_eq!(states.len(), 1);
+    assert_eq!(states[0].entity, entity);
+    assert_eq!(states[0].local_time, 1.0);
+    Ok(())
+}
+
+#[test]
+fn timeline_hold_wrap_mode_keeps_the_last_frame_when_the_update_delta_overshoots_the_end()
+-> Result<(), Box<dyn Error>> {
+    let entity = EntityId::new(22);
+    let (mut world, player) = timeline_of(
+        vec![animation_track(entity, 0.0, 1.0)],
+        TimelineWrapMode::Hold,
+    )?;
+    world.register_clip("clip", hold_clip());
+    let mut animations = AnimationWorld::new();
+    animations.ensure_animator(entity, Transform::default());
+    world.player_mut(player).ok_or("player missing")?.play();
+    world.update(player, 5.0)?;
+    assert_eq!(time_of(&world, player)?, 1.0);
+    world.sample_animation(player, &mut animations)?;
+    let transform = animations
+        .transform(entity)
+        .ok_or("animator entry missing")?;
+    assert!(
+        (transform.translation[1] - 1.0).abs() < 1e-6,
+        "Wrap mode Hold keeps the last frame at the end"
+    );
+    Ok(())
+}
+
+#[test]
+fn timeline_hold_wrap_mode_keeps_a_looping_clip_on_its_last_frame()
+-> Result<(), Box<dyn Error>> {
+    let entity = EntityId::new(24);
+    let (mut world, player) = timeline_of(
+        vec![animation_track(entity, 0.0, 1.0)],
+        TimelineWrapMode::Hold,
+    )?;
+    world.register_clip("clip", rise_clip());
+    let mut animations = AnimationWorld::new();
+    animations.ensure_animator(entity, Transform::default());
+    world.player_mut(player).ok_or("player missing")?.play();
+    world.update(player, 1.0)?;
+    world.sample_animation(player, &mut animations)?;
+    let transform = animations
+        .transform(entity)
+        .ok_or("animator entry missing")?;
+    assert!(
+        (transform.translation[1] - 1.0).abs() < 1e-4,
+        "Wrap mode Hold keeps the last frame of a looping clip, not its first frame"
+    );
+    Ok(())
+}
+
+#[test]
+fn timeline_hold_wrap_mode_retains_the_last_frame_on_later_evaluations()
+-> Result<(), Box<dyn Error>> {
+    let entity = EntityId::new(23);
+    let (mut world, player) = timeline_of(
+        vec![animation_track(entity, 0.0, 1.0)],
+        TimelineWrapMode::Hold,
+    )?;
+    world.register_clip("clip", hold_clip());
+    let mut animations = AnimationWorld::new();
+    animations.ensure_animator(entity, Transform::default());
+    world.player_mut(player).ok_or("player missing")?.play();
+    world.update(player, 1.0)?;
+    world.sample_animation(player, &mut animations)?;
+    let held = animations
+        .transform(entity)
+        .ok_or("animator entry missing")?;
+    assert!(
+        (held.translation[1] - 1.0).abs() < 1e-6,
+        "Wrap mode Hold keeps the last frame at the end"
+    );
+    animations.set_transform(
+        entity,
+        Transform {
+            translation: [0.0, 0.25, 0.0],
+            ..Transform::default()
+        },
+    );
+    world.update(player, 0.5)?;
+    world.sample_animation(player, &mut animations)?;
+    let held = animations
+        .transform(entity)
+        .ok_or("animator entry missing")?;
+    assert!(
+        (held.translation[1] - 1.0).abs() < 1e-6,
+        "Wrap mode Hold keeps the last frame at the end on every later evaluation"
+    );
+    Ok(())
+}
+
+#[test]
+fn timeline_hold_pose_wins_over_a_competing_animator_at_the_sequence_end()
+-> Result<(), Box<dyn Error>> {
+    let mut runtime = Runtime::new()?;
+    runtime.load_cooked_scene_file(Path::new("tests/fixtures/scene_with_script.unity"))?;
+    let entity = {
+        let graph = runtime
+            .scene_graph_mut()
+            .ok_or("active scene graph missing")?;
+        graph.add_entity("Directed")
+    };
+    let directed = runtime.ensure_animator(entity.as_u64());
+    let controller = runtime
+        .animation_mut()
+        .register_controller(competing_controller());
+    runtime
+        .set_animator_controller(directed, controller)
+        .map_err(|message| -> Box<dyn Error> { message.into() })?;
+    runtime.timeline_mut().register_clip("clip", hold_clip());
+    let sequence = runtime.timeline_mut().register_sequence(TimelineSequence {
+        name: "cutscene".to_string(),
+        tracks: vec![animation_track(directed, 0.0, 1.0)],
+    });
+    let player = runtime
+        .timeline_mut()
+        .create_player(sequence, TimelineWrapMode::Hold)?;
+    runtime
+        .timeline_mut()
+        .player_mut(player)
+        .ok_or("timeline player missing")?
+        .play();
+    runtime.tick(0.0)?;
+    runtime.tick(0.5)?;
+    let graph = runtime.scene_graph().ok_or("active scene graph missing")?;
+    let transform = graph
+        .transform(directed)
+        .ok_or("directed transform missing")?;
+    assert!(
+        (transform.translation[1] - 0.5).abs() < 1e-6,
+        "the timeline pose must win over a competing animator"
+    );
+    runtime.tick(0.5)?;
+    let graph = runtime.scene_graph().ok_or("active scene graph missing")?;
+    let transform = graph
+        .transform(directed)
+        .ok_or("directed transform missing")?;
+    assert!(
+        (transform.translation[1] - 1.0).abs() < 1e-6,
+        "Wrap mode Hold keeps the last frame at the end over a competing animator"
+    );
+    assert!(
+        (transform.translation[0] - 0.5).abs() < 1e-6,
+        "the competing animator must keep driving the channels the timeline does not pose"
+    );
+    runtime.tick(0.5)?;
+    let graph = runtime.scene_graph().ok_or("active scene graph missing")?;
+    let transform = graph
+        .transform(directed)
+        .ok_or("directed transform missing")?;
+    assert!(
+        (transform.translation[1] - 1.0).abs() < 1e-6,
+        "Wrap mode Hold keeps the last frame at the end on every later frame"
+    );
     Ok(())
 }
 

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use unitas_animation::AnimationClip;
+use unitas_animation::{AnimationClip, WrapMode};
 use unitas_core::EntityId;
 
 use crate::animation::{AnimationWorld, apply_bindings_to_transform};
@@ -344,21 +344,25 @@ impl TimelinePlayer {
 
     pub fn active_animation_clips(&self) -> Vec<TimelineAnimationState> {
         let mut states = Vec::new();
+        let duration = self.duration();
         for track in &self.sequence.tracks {
             if track.kind != TimelineTrackKind::Animation {
                 continue;
             }
-            for clip in &track.clips {
+            let held = held_clip_index(track, duration);
+            for (index, clip) in track.clips.iter().enumerate() {
                 let TimelineClipPayload::Animation { entity, clip: name } = &clip.payload else {
                     continue;
                 };
-                if !self.clip_is_active(clip) {
+                let Some((local_time, _)) =
+                    self.animation_clip_local_time(track, index, duration, held)
+                else {
                     continue;
-                }
+                };
                 states.push(TimelineAnimationState {
                     entity: *entity,
                     clip: name.clone(),
-                    local_time: self.time - clip.start,
+                    local_time,
                 });
             }
         }
@@ -431,6 +435,44 @@ impl TimelinePlayer {
 
     fn clip_is_active(&self, clip: &TimelineClip) -> bool {
         clip.start <= self.time && self.time < clip.end()
+    }
+
+    fn animation_clip_local_time(
+        &self,
+        track: &TimelineTrack,
+        index: usize,
+        duration: f64,
+        held: Option<usize>,
+    ) -> Option<(f64, bool)> {
+        let clip = track.clips.get(index)?;
+        if clip.start <= self.time && self.time < clip.end() {
+            return Some((self.time - clip.start, false));
+        }
+        self.held_clip_local_time(track, index, duration, held)
+            .map(|local_time| (local_time, true))
+    }
+
+    fn held_clip_local_time(
+        &self,
+        track: &TimelineTrack,
+        index: usize,
+        duration: f64,
+        held: Option<usize>,
+    ) -> Option<f64> {
+        if self.wrap_mode != TimelineWrapMode::Hold {
+            return None;
+        }
+        if duration <= 0.0 || self.time < duration - TIME_EPSILON {
+            return None;
+        }
+        let clip = track.clips.get(index)?;
+        if (clip.end() - duration).abs() > TIME_EPSILON {
+            return None;
+        }
+        if held != Some(index) {
+            return None;
+        }
+        Some(clip.duration)
     }
 
     fn advance_once(&mut self, delta: f64, duration: f64) {
@@ -617,6 +659,30 @@ fn collect_signals(sequence: &TimelineSequence) -> Vec<SignalSpec> {
     specs
 }
 
+/// A held clip keeps its last frame: a clip that loops on its own must not wrap
+/// back to its first frame when the director holds it at the sequence end.
+fn held_frame_time(clip: &AnimationClip, local_time: f64) -> f32 {
+    let local = local_time as f32;
+    let duration = clip.effective_duration();
+    if !matches!(clip.wrap_mode, WrapMode::Loop | WrapMode::PingPong)
+        || duration <= 0.0
+        || local < duration
+    {
+        return local;
+    }
+    f32::from_bits(duration.to_bits().wrapping_sub(1))
+}
+
+fn held_clip_index(track: &TimelineTrack, duration: f64) -> Option<usize> {
+    let mut held = None;
+    for (index, clip) in track.clips.iter().enumerate() {
+        if (clip.end() - duration).abs() <= TIME_EPSILON {
+            held = Some(index);
+        }
+    }
+    held
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct TimelineWorld {
     sequences: BTreeMap<u64, TimelineSequence>,
@@ -715,23 +781,27 @@ impl TimelineWorld {
         let Some(timeline) = self.players.get(&player) else {
             return Err(TimelineError::UnknownPlayer(player));
         };
-        let now = timeline.time();
         let mut jobs = Vec::new();
+        let duration = timeline.duration();
         for (track_index, track) in timeline.sequence().tracks.iter().enumerate() {
             if track.kind != TimelineTrackKind::Animation {
                 continue;
             }
-            for clip in &track.clips {
+            let held = held_clip_index(track, duration);
+            for (index, clip) in track.clips.iter().enumerate() {
                 let TimelineClipPayload::Animation { entity, clip: name } = &clip.payload else {
                     continue;
                 };
-                if clip.start <= now && now < clip.end() {
-                    jobs.push((*entity, name.clone(), now - clip.start, track_index));
-                }
+                let Some((local_time, is_held)) =
+                    timeline.animation_clip_local_time(track, index, duration, held)
+                else {
+                    continue;
+                };
+                jobs.push((*entity, name.clone(), local_time, is_held, track_index));
             }
         }
         let mut findings = Vec::new();
-        for (entity, name, local_time, track_index) in jobs {
+        for (entity, name, local_time, is_held, track_index) in jobs {
             let Some(clip) = self.clips.get(&name) else {
                 findings.push(TimelineDiagnostic::MissingBinding {
                     track: TimelineTrackKind::Animation,
@@ -740,7 +810,12 @@ impl TimelineWorld {
                 });
                 continue;
             };
-            let sample = clip.sample(local_time as f32, local_time as f32);
+            let local_time = if is_held {
+                held_frame_time(clip, local_time)
+            } else {
+                local_time as f32
+            };
+            let sample = clip.sample(local_time, local_time);
             let initial = animations.transform(entity).cloned().unwrap_or_default();
             animations.ensure_animator(entity, initial);
             let Some(entry) = animations.entry_mut(entity) else {
