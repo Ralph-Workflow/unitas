@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using Unitas.Bridge.Scripting;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -18,6 +17,8 @@ namespace Unitas.Bridge
 
         private readonly IUnitasMessageHandler? _inner;
         private readonly HashSet<string> _observed = new HashSet<string>(StringComparer.Ordinal);
+
+        private readonly HashSet<string> _invoked = new HashSet<string>(StringComparer.Ordinal);
 
         private ScriptLifecycleProbe(IUnitasMessageHandler? inner)
         {
@@ -42,8 +43,19 @@ namespace Unitas.Bridge
             return _observed.Contains(phase);
         }
 
+        /// <summary>
+        /// True when the engine's own lifecycle body dispatched the phase. The engine's
+        /// body runs only when the script does not declare its own override of the
+        /// callback, so a phase the probe never saw means the script's override ran.
+        /// </summary>
+        public bool InvokedPhase(string phase)
+        {
+            return _invoked.Contains(phase);
+        }
+
         public bool Dispatch(string message)
         {
+            MarkInvoked(message);
             try
             {
                 IUnitasMessageHandler? inner = _inner;
@@ -65,6 +77,7 @@ namespace Unitas.Bridge
 
         public bool Dispatch<T>(string message, T argument)
         {
+            MarkInvoked(message);
             try
             {
                 IUnitasMessageHandler? inner = _inner;
@@ -85,14 +98,31 @@ namespace Unitas.Bridge
 
         private void Record(string message)
         {
+            if (IsLifecyclePhase(message))
+            {
+                _observed.Add(message);
+            }
+        }
+
+        private void MarkInvoked(string message)
+        {
+            if (IsLifecyclePhase(message))
+            {
+                _invoked.Add(message);
+            }
+        }
+
+        private static bool IsLifecyclePhase(string message)
+        {
             for (int i = 0; i < LifecyclePhases.Length; i++)
             {
                 if (string.Equals(LifecyclePhases[i], message, StringComparison.Ordinal))
                 {
-                    _observed.Add(message);
-                    return;
+                    return true;
                 }
             }
+
+            return false;
         }
     }
 
@@ -102,14 +132,21 @@ namespace Unitas.Bridge
     /// </summary>
     public static class ScriptLifecycle
     {
-        public static void InvokeWithOrigin(MonoBehaviour script, Action callback)
+        public static void InvokeWithOrigin(MonoBehaviour script, Action? callback, Action<MonoBehaviour>? scriptCallback)
         {
             UnityEngine.Object? previousOrigin = LogRecorder.CurrentOrigin;
             LogRecorder.CurrentOrigin = script;
             SceneManager.EnterCallbackScope();
             try
             {
-                callback();
+                if (scriptCallback != null)
+                {
+                    scriptCallback(script);
+                }
+                else
+                {
+                    callback!();
+                }
             }
             finally
             {
@@ -185,10 +222,11 @@ namespace Unitas.Bridge
                 return 0UL;
             }
 
-            SceneAttachment.AttachScriptToEntity(created, entity, created.GetType().Name);
+            string scriptName = ScriptTypeName(created);
+            SceneAttachment.AttachScriptToEntity(created, entity, scriptName);
             if (!SceneAttachment.HasSceneEntity(created.gameObject))
             {
-                RecordLifecycleFault(created.GetType().Name + ": the script did not bind to a native scene entity");
+                RecordLifecycleFault(scriptName + ": the script did not bind to a native scene entity");
             }
 
             ScriptLifecycleProbe probe = ScriptLifecycleProbe.Install(created);
@@ -246,18 +284,23 @@ namespace Unitas.Bridge
 
             try
             {
-                ScriptLifecycle.InvokeWithOrigin(entry.Script, () => callback(entry.Script));
+                ScriptLifecycle.InvokeWithOrigin(entry.Script, null, callback);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 Debug.LogException(ex, entry.Script);
-                Exception cause = ex is TargetInvocationException invocation && invocation.InnerException != null
-                    ? invocation.InnerException
+                // The wrapper a script's own glue can raise around the callback derives from
+                // ApplicationException; the inner exception carries the script's own fault.
+                Exception cause = ex is ApplicationException && ex.InnerException != null
+                    ? ex.InnerException
                     : ex;
-                RecordLifecycleFault(entry.Script.GetType().Name + "." + phase + ": " + cause.Message);
+                RecordLifecycleFault(ScriptTypeName(entry.Script) + "." + phase + ": " + cause.Message);
             }
 
-            if (!entry.Counted && (entry.Probe.ObservedPhase(phase) || DeclaresLifecycleOverride(entry.Script.GetType(), phase)))
+            // The script initialized when its own callback body ran: the engine dispatched
+            // the phase and the script's handler ran it, or the script overrode the
+            // callback, so the engine's dispatch never happened and the override ran.
+            if (!entry.Counted && (entry.Probe.ObservedPhase(phase) || !entry.Probe.InvokedPhase(phase)))
             {
                 entry.Counted = true;
                 InitializedScriptCount++;
@@ -265,15 +308,12 @@ namespace Unitas.Bridge
         }
 
         /// <summary>
-        /// True when the script declares its own override of the lifecycle callback, in
-        /// which case the engine's call ran the script's body instead of the dispatch.
+        /// The script's own type name for diagnostics, taken from the registry instead of
+        /// reflection; the GameObject's name is the fallback when no type is attached.
         /// </summary>
-        private static bool DeclaresLifecycleOverride(Type scriptType, string phase)
+        private static string ScriptTypeName(MonoBehaviour script)
         {
-            MethodInfo? method = scriptType.GetMethod(
-                phase,
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly);
-            return method != null && method.IsVirtual && method.GetBaseDefinition().DeclaringType != scriptType;
+            return ScriptGlueRegistry.GetAttachedRuntimeType(script)?.Name ?? script.name;
         }
 
         private sealed class LifecycleEntry

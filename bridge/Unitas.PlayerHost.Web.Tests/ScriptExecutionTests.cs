@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Reflection;
 using Unitas.Bridge;
 using Unitas.Bridge.Scripting;
 using UnityEngine;
@@ -9,11 +8,21 @@ using UnityEngine;
 namespace Unitas.PlayerHost.Web.Tests
 {
     /// <summary>
+    /// A probe whose own Awake callback the engine's lifecycle message reaches. The handler
+    /// calls the callback through this contract instead of resolving the method by name.
+    /// </summary>
+    public interface ILifecycleProbe
+    {
+        /// <summary>The probe's own Awake callback.</summary>
+        Action AwakeCallback { get; }
+    }
+
+    /// <summary>
     /// A scene-bound probe whose Awake mutates an observable counter. The probe stands in
     /// for a packaged game script: the engine binds it to a native scene entity and its
     /// Awake callback has to run before the host reports it initialized.
     /// </summary>
-    public sealed class LifecycleProbe : MonoBehaviour
+    public sealed class LifecycleProbe : MonoBehaviour, ILifecycleProbe
     {
         /// <summary>The guid the probe is packaged under.</summary>
         public const ulong GuidHi = 0x5052000000000000UL;
@@ -31,6 +40,9 @@ namespace Unitas.PlayerHost.Web.Tests
         }
 
         private static int _awakeCount;
+
+        /// <inheritdoc />
+        public Action AwakeCallback => Awake;
 
         private new void Awake()
         {
@@ -53,11 +65,14 @@ namespace Unitas.PlayerHost.Web.Tests
     /// <summary>
     /// A script whose Awake callback faults; the other scripts must keep running.
     /// </summary>
-    public sealed class FaultingProbe : MonoBehaviour
+    public sealed class FaultingProbe : MonoBehaviour, ILifecycleProbe
     {
         public const ulong GuidHi = 0x5052000000000000UL;
 
         public const ulong GuidLo = 0x0000000000000C03UL;
+
+        /// <inheritdoc />
+        public Action AwakeCallback => Awake;
 
         private new void Awake()
         {
@@ -71,11 +86,11 @@ namespace Unitas.PlayerHost.Web.Tests
     /// </summary>
     public sealed class LifecycleProbeHandler : IUnitasMessageHandler
     {
-        private readonly MonoBehaviour _target;
+        private readonly ILifecycleProbe? _target;
 
         public LifecycleProbeHandler(MonoBehaviour target)
         {
-            _target = target;
+            _target = target as ILifecycleProbe;
         }
 
         public bool Dispatch(string message)
@@ -85,15 +100,13 @@ namespace Unitas.PlayerHost.Web.Tests
                 return false;
             }
 
-            MethodInfo? awake = _target.GetType().GetMethod(
-                "Awake",
-                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
-            if (awake == null)
+            ILifecycleProbe? target = _target;
+            if (target == null)
             {
                 return false;
             }
 
-            awake.Invoke(_target, null);
+            target.AwakeCallback();
             return true;
         }
 
@@ -170,7 +183,7 @@ namespace Unitas.PlayerHost.Web.Tests
                 FaultingProbe.GuidHi,
                 FaultingProbe.GuidLo,
                 () => new FaultingProbe(),
-                instance => new LifecycleProbeHandler(instance));            ulong faultingHandle = faulted.CreateScript(11UL, FaultingProbe.GuidHi, FaultingProbe.GuidLo);
+                instance => new LifecycleProbeHandler(instance)); ulong faultingHandle = faulted.CreateScript(11UL, FaultingProbe.GuidHi, FaultingProbe.GuidLo);
             Check.That("the faulting probe binds to a native scene entity", faultingHandle != 0UL);
             faulted.Awake(faultingHandle);
             Check.Equal("the faulting script reports one lifecycle fault", 1, faulted.Result.LifecycleFaultCount);

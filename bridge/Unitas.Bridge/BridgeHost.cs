@@ -696,7 +696,7 @@ namespace Unitas.Bridge
                 if (_scripts.TryGetValue(handles[index], out MonoBehaviour? script) && IsEligible(script))
                 {
                     MonoBehaviour target = script!;
-                    InvokeWithOrigin(target, () => action(target));
+                    InvokeWithOrigin(target, action);
                 }
             }
         }
@@ -1869,17 +1869,7 @@ namespace Unitas.Bridge
         {
             try
             {
-                ScriptLifecycle.InvokeWithOrigin(script, () =>
-                {
-                    if (scriptCallback != null)
-                    {
-                        scriptCallback(script);
-                    }
-                    else
-                    {
-                        callback!();
-                    }
-                });
+                ScriptLifecycle.InvokeWithOrigin(script, callback, scriptCallback);
             }
             catch (Exception ex) when (!(ex is OutOfMemoryException))
             {

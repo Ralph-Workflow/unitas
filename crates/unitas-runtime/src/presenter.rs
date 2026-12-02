@@ -2009,8 +2009,9 @@ impl Runtime {
 }
 
 #[cfg(test)]
-#[path = "presenter_alloc_probe.rs"]
-mod alloc_probe;
-#[cfg(test)]
 #[path = "presenter_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "presenter_alloc_probe.rs"]
+mod alloc_probe;

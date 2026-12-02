@@ -310,23 +310,58 @@ namespace Unitas.PlayerHost.Web
         [JSImport("UnitasWeb.host.prefsWrite", "main.js")]
         private static partial int WriteBrowserPreferences(string content);
 
-        // The browser runtime calls these from native code; the WebAssembly runtime only
-        // allows a native-to-managed transition for an UnmanagedCallersOnly method, so the
-        // callbacks travel as unmanaged function pointers.
+        // The browser runtime calls these from native code, so each callback travels as an
+        // unmanaged function pointer the marshaller builds from a delegate.
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate ulong CreateScriptCallback(ulong entity, ulong guidHi, ulong guidLo);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate void ScriptHandleCallback(ulong handle);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate void ScriptDeltaCallback(ulong handle, double deltaSeconds);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate void ScriptPairCallback(ulong entityA, ulong entityB, uint phase);
+
+        // The native runtime keeps these function pointers for the host's lifetime, so the
+        // delegates that back them stay rooted here.
+        private static readonly CreateScriptCallback CreateScriptDelegate = OnCreateScript;
+
+        private static readonly ScriptHandleCallback AwakeDelegate = OnAwake;
+
+        private static readonly ScriptHandleCallback OnEnableDelegate = OnOnEnable;
+
+        private static readonly ScriptHandleCallback StartDelegate = OnStart;
+
+        private static readonly ScriptDeltaCallback FixedUpdateDelegate = OnFixedUpdate;
+
+        private static readonly ScriptDeltaCallback UpdateDelegate = OnUpdate;
+
+        private static readonly ScriptDeltaCallback LateUpdateDelegate = OnLateUpdate;
+
+        private static readonly ScriptHandleCallback OnDisableDelegate = OnOnDisable;
+
+        private static readonly ScriptHandleCallback DestroyDelegate = OnDestroy;
+
+        private static readonly ScriptPairCallback CollisionDelegate = OnCollision;
+
+        private static readonly ScriptPairCallback TriggerDelegate = OnTrigger;
+
         [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        private static unsafe extern int unitas_runtime_set_callbacks(
+        private static extern int unitas_runtime_set_callbacks(
             ulong runtime,
-            delegate* unmanaged[Cdecl]<ulong, ulong, ulong, ulong> createScript,
-            delegate* unmanaged[Cdecl]<ulong, void> awake,
-            delegate* unmanaged[Cdecl]<ulong, void> onEnable,
-            delegate* unmanaged[Cdecl]<ulong, void> start,
-            delegate* unmanaged[Cdecl]<ulong, double, void> fixedUpdate,
-            delegate* unmanaged[Cdecl]<ulong, double, void> update,
-            delegate* unmanaged[Cdecl]<ulong, double, void> lateUpdate,
-            delegate* unmanaged[Cdecl]<ulong, void> onDisable,
-            delegate* unmanaged[Cdecl]<ulong, void> destroy,
-            delegate* unmanaged[Cdecl]<ulong, ulong, uint, void> collision,
-            delegate* unmanaged[Cdecl]<ulong, ulong, uint, void> trigger);
+            CreateScriptCallback createScript,
+            ScriptHandleCallback awake,
+            ScriptHandleCallback onEnable,
+            ScriptHandleCallback start,
+            ScriptDeltaCallback fixedUpdate,
+            ScriptDeltaCallback update,
+            ScriptDeltaCallback lateUpdate,
+            ScriptHandleCallback onDisable,
+            ScriptHandleCallback destroy,
+            ScriptPairCallback collision,
+            ScriptPairCallback trigger);
 
         [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
         private static extern ulong unitas_runtime_audio_pending_stream_count(ulong handle);
@@ -438,25 +473,24 @@ namespace Unitas.PlayerHost.Web
         /// scene's script entities bind to managed scripts. The browser runtime calls these
         /// from native code, so they travel as unmanaged function pointers.
         /// </summary>
-        private static unsafe void InstallScriptCallbacks(ulong runtime, ScriptExecution scripts)
+        private static void InstallScriptCallbacks(ulong runtime, ScriptExecution scripts)
         {
             _scriptExecution = scripts;
             unitas_runtime_set_callbacks(
                 runtime,
-                &OnCreateScript,
-                &OnAwake,
-                &OnOnEnable,
-                &OnStart,
-                &OnFixedUpdate,
-                &OnUpdate,
-                &OnLateUpdate,
-                &OnOnDisable,
-                &OnDestroy,
-                &OnCollision,
-                &OnTrigger);
+                CreateScriptDelegate,
+                AwakeDelegate,
+                OnEnableDelegate,
+                StartDelegate,
+                FixedUpdateDelegate,
+                UpdateDelegate,
+                LateUpdateDelegate,
+                OnDisableDelegate,
+                DestroyDelegate,
+                CollisionDelegate,
+                TriggerDelegate);
         }
 
-        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
         private static ulong OnCreateScript(ulong entity, ulong guidHi, ulong guidLo)
         {
             try
@@ -472,21 +506,16 @@ namespace Unitas.PlayerHost.Web
             }
         }
 
-        // The browser runtime calls these from native code; the WebAssembly runtime only
-        // allows a native-to-managed transition for an UnmanagedCallersOnly method.
-        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
         private static void OnAwake(ulong handle)
         {
             GuardCallback(handle, static (scripts, id) => scripts.Awake(id));
         }
 
-        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
         private static void OnOnEnable(ulong handle)
         {
             GuardCallback(handle, static (scripts, id) => scripts.OnEnable(id));
         }
 
-        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
         private static void OnStart(ulong handle)
         {
             GuardCallback(handle, static (scripts, id) => scripts.Start(id));
@@ -513,37 +542,30 @@ namespace Unitas.PlayerHost.Web
         }
 
         // The per-frame gameplay lifecycle is out of the browser host's slice.
-        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
         private static void OnFixedUpdate(ulong handle, double fixedDeltaSeconds)
         {
         }
 
-        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
         private static void OnUpdate(ulong handle, double deltaSeconds)
         {
         }
 
-        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
         private static void OnLateUpdate(ulong handle, double deltaSeconds)
         {
         }
 
-        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
         private static void OnOnDisable(ulong handle)
         {
         }
 
-        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
         private static void OnDestroy(ulong handle)
         {
         }
 
-        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
         private static void OnCollision(ulong entityA, ulong entityB, uint phase)
         {
         }
 
-        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
         private static void OnTrigger(ulong entityA, ulong entityB, uint phase)
         {
         }

@@ -459,12 +459,12 @@ fn write_temp_visibility_scene(
 ) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
     let yaml = format!(
         "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n\
-            --- !u!1 &1000\nGameObject:\n  m_ObjectHideFlags: 0\n  m_Name: MainCamera\n\
-            --- !u!4 &1001\nTransform:\n  m_ObjectHideFlags: 0\n  m_GameObject: {{fileID: 1000}}\n  serializedVersion: 2\n  m_LocalRotation: {{x: 0, y: 0, z: 0, w: 1}}\n  m_LocalPosition: {{x: 0, y: 0, z: -10}}\n  m_LocalScale: {{x: 1, y: 1, z: 1}}\n  m_Children: []\n  m_Father: {{fileID: 0}}\n\
-            --- !u!1 &1500\nGameObject:\n  m_ObjectHideFlags: 0\n  m_Name: OtherCamera\n\
-            --- !u!4 &1501\nTransform:\n  m_ObjectHideFlags: 0\n  m_GameObject: {{fileID: 1500}}\n  serializedVersion: 2\n  m_LocalRotation: {{x: 0, y: 0, z: 0, w: 1}}\n  m_LocalPosition: {{x: 0, y: 0, z: 100}}\n  m_LocalScale: {{x: 1, y: 1, z: 1}}\n  m_Children: []\n  m_Father: {{fileID: 0}}\n\
-            --- !u!1 &2000\nGameObject:\n  m_ObjectHideFlags: 0\n  m_Name: Visible\n\
-            --- !u!4 &2001\nTransform:\n  m_ObjectHideFlags: 0\n  m_GameObject: {{fileID: 2000}}\n  serializedVersion: 2\n  m_LocalRotation: {{x: 0, y: 0, z: 0, w: 1}}\n  m_LocalPosition: {{x: {visible_x}, y: 0, z: 0}}\n  m_LocalScale: {{x: 1, y: 1, z: 1}}\n  m_Children: []\n  m_Father: {{fileID: 0}}\n"
+        --- !u!1 &1000\nGameObject:\n  m_ObjectHideFlags: 0\n  m_Name: MainCamera\n\
+        --- !u!4 &1001\nTransform:\n  m_ObjectHideFlags: 0\n  m_GameObject: {{fileID: 1000}}\n  serializedVersion: 2\n  m_LocalRotation: {{x: 0, y: 0, z: 0, w: 1}}\n  m_LocalPosition: {{x: 0, y: 0, z: -10}}\n  m_LocalScale: {{x: 1, y: 1, z: 1}}\n  m_Children: []\n  m_Father: {{fileID: 0}}\n\
+        --- !u!1 &1500\nGameObject:\n  m_ObjectHideFlags: 0\n  m_Name: OtherCamera\n\
+        --- !u!4 &1501\nTransform:\n  m_ObjectHideFlags: 0\n  m_GameObject: {{fileID: 1500}}\n  serializedVersion: 2\n  m_LocalRotation: {{x: 0, y: 0, z: 0, w: 1}}\n  m_LocalPosition: {{x: 0, y: 0, z: 100}}\n  m_LocalScale: {{x: 1, y: 1, z: 1}}\n  m_Children: []\n  m_Father: {{fileID: 0}}\n\
+        --- !u!1 &2000\nGameObject:\n  m_ObjectHideFlags: 0\n  m_Name: Visible\n\
+        --- !u!4 &2001\nTransform:\n  m_ObjectHideFlags: 0\n  m_GameObject: {{fileID: 2000}}\n  serializedVersion: 2\n  m_LocalRotation: {{x: 0, y: 0, z: 0, w: 1}}\n  m_LocalPosition: {{x: {visible_x}, y: 0, z: 0}}\n  m_LocalScale: {{x: 1, y: 1, z: 1}}\n  m_Children: []\n  m_Father: {{fileID: 0}}\n"
     );
     let dir = std::env::temp_dir().join(format!("unitas_rt_{name}_{}", std::process::id()));
     std::fs::create_dir_all(dir.join("Assets").join("Scenes"))?;
