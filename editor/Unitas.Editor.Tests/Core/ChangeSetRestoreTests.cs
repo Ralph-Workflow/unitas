@@ -26,12 +26,12 @@ namespace Unitas.Editor.Tests.Core
             {
                 string original = "original bytes\n";
                 File.WriteAllText(Path.Combine(project, "Assets", "Gone.txt"), original);
-                using McpHost host = NewHost(project);
-                ChangeSetStore store = NewStore(host);
+                using McpHost host = NewHost(project, out string agentSession);
+                _ = NewStore(host);
                 string personSession = NewPersonSession(host);
-                HoldFileOperations(
-                    host,
-                    store,
+                host.CallTool(
+                    agentSession,
+                    "test.file",
                     new JsonObject
                     {
                         ["operations"] = new JsonArray(
@@ -71,12 +71,12 @@ namespace Unitas.Editor.Tests.Core
                 string newMeta = "new meta\n";
                 File.WriteAllText(Path.Combine(project, "Assets", "Old.txt"), oldContent);
                 File.WriteAllText(Path.Combine(project, "Assets", "Old.txt.meta"), oldMeta);
-                using McpHost host = NewHost(project);
-                ChangeSetStore store = NewStore(host);
+                using McpHost host = NewHost(project, out string agentSession);
+                _ = NewStore(host);
                 string personSession = NewPersonSession(host);
-                HoldFileOperations(
-                    host,
-                    store,
+                host.CallTool(
+                    agentSession,
+                    "test.file",
                     new JsonObject
                     {
                         ["operations"] = new JsonArray(
@@ -124,12 +124,12 @@ namespace Unitas.Editor.Tests.Core
             string project = CreateProject("restore-create");
             try
             {
-                using McpHost host = NewHost(project);
-                ChangeSetStore store = NewStore(host);
+                using McpHost host = NewHost(project, out string agentSession);
+                _ = NewStore(host);
                 string personSession = NewPersonSession(host);
-                HoldFileOperations(
-                    host,
-                    store,
+                host.CallTool(
+                    agentSession,
+                    "test.file",
                     new JsonObject
                     {
                         ["operations"] = new JsonArray(
@@ -156,12 +156,12 @@ namespace Unitas.Editor.Tests.Core
             try
             {
                 File.WriteAllText(Path.Combine(project, "Assets", "Existing.txt"), "original\n");
-                using McpHost host = NewHost(project);
-                ChangeSetStore store = NewStore(host);
+                using McpHost host = NewHost(project, out string agentSession);
+                _ = NewStore(host);
                 string personSession = NewPersonSession(host);
-                HoldFileOperations(
-                    host,
-                    store,
+                host.CallTool(
+                    agentSession,
+                    "test.file",
                     new JsonObject
                     {
                         ["operations"] = new JsonArray(
@@ -189,12 +189,12 @@ namespace Unitas.Editor.Tests.Core
             string project = CreateProject("restore-unrestored");
             try
             {
-                using McpHost host = NewHost(project);
-                ChangeSetStore store = NewStore(host);
+                using McpHost host = NewHost(project, out string agentSession);
+                _ = NewStore(host);
                 string personSession = NewPersonSession(host);
-                HoldFileOperations(
-                    host,
-                    store,
+                host.CallTool(
+                    agentSession,
+                    "test.file",
                     new JsonObject
                     {
                         ["operations"] = new JsonArray(
@@ -226,12 +226,12 @@ namespace Unitas.Editor.Tests.Core
                 string sub = Path.Combine(project, "Sub");
                 Directory.CreateDirectory(Path.Combine(sub, "Assets"));
                 File.WriteAllText(Path.Combine(sub, "Assets", "Sub.txt"), "sub bytes\n");
-                using McpHost host = NewHost(project);
-                ChangeSetStore store = NewStore(host);
+                using McpHost host = NewHost(project, out string agentSession);
+                _ = NewStore(host);
                 string personSession = NewPersonSession(host);
-                HoldFileOperations(
-                    host,
-                    store,
+                host.CallTool(
+                    agentSession,
+                    "test.file",
                     new JsonObject
                     {
                         ["operations"] = new JsonArray(
@@ -271,12 +271,12 @@ namespace Unitas.Editor.Tests.Core
             };
         }
 
-        private static McpHost NewHost(string project)
+        private static McpHost NewHost(string project, out string agentSession)
         {
             McpHost host = new McpHost(new FixedClock(9_000), PersonCredential.FromToken("person-token"));
             host.OpenProject(project);
             UseAutoApplyPolicy(project);
-            string agentSession = host.CreateSession(new SessionIdentity("agent-a", "stdio", "person-1"));
+            agentSession = host.CreateSession(new SessionIdentity("agent-a", "stdio", "person-1"));
             host.GrantScope(agentSession, Scope.EditContent, GrantAuthority.Person);
             return host;
         }

@@ -7,7 +7,7 @@ namespace Unitas.Editor.Tests
 {
     public static class ScriptQueryToolsTests
     {
-        private const string ScriptGuid = "0123456789abcdef0123456789abcdef";
+        private const string ScriptGuid = "30000000000000000000000000000003";
 
         public static void Run()
         {

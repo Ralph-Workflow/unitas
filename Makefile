@@ -19,7 +19,7 @@ DOTNET_TEST_NATIVE_DIR := $(CURDIR)/.cache/unitas/gate-native
 DOTNET_TEST_NATIVE_LIB := $(DOTNET_TEST_NATIVE_DIR)/libunitas_runtime.dylib
 DOTNET_TEST_EDITOR_ABI_LIB := $(DOTNET_TEST_NATIVE_DIR)/libunitas_editor_abi.dylib
 CLIPPY_TARGET_DIR := $(CURDIR)/target/clippy
-EDITOR_TEST_SHARDS := AuditTests,BuildToolsTests,BuiltinDefaultsTests,ChangeReviewTests,ChangeReviewToolSurfaceTests,ReviewPolicyToolsTests,ClockTests,HeadlessCliTests,KnowledgeResourceTests,NativeToolBridgeTests,OperationStoreTests,OperationToolsTests,PersonRequestStoreTests,RegistryTests,ControlToolSeamTests,ControlToolArgumentTests,ScopeTests,SessionTests,ShellWorkspaceTests,ShellPlayTests,ShellSceneBindingTests,UntrustedContentTests \
+EDITOR_TEST_SHARDS := AuditTests,BuildToolsTests,BuiltinDefaultsTests,ChangeReviewTests,ChangeReviewToolSurfaceTests,ChangeSetRestoreTests,ReviewPolicyToolsTests,ClockTests,HeadlessCliTests,KnowledgeResourceTests,NativeToolBridgeTests,OperationStoreTests,OperationToolsTests,PersonRequestStoreTests,RegistryTests,ControlToolSeamTests,ControlToolArgumentTests,ScopeTests,SessionTests,ShellWorkspaceTests,ShellPlayTests,ShellSceneBindingTests,UntrustedContentTests \
 	ExecuteMethodToolsTests \
 	HttpTransportTests,LogsReadTests \
 	ScenarioToolsTests \
@@ -27,7 +27,7 @@ EDITOR_TEST_SHARDS := AuditTests,BuildToolsTests,BuiltinDefaultsTests,ChangeRevi
 	StdioTransportTests \
 	PlaySessionLifecycleTests \
 	PlayWorkerCrashTests \
-	PlayToolsTests \
+	PlayStateCompilationTests,PlayToolsTests \
 	ProfilerToolsTests \
 	PlayLiveCaptureTests,PlayPersonOnlyGrantTests,PlayRuntimeDisposalTests,PersonOnlyRequestTests \
 	AuthoringToolsTests,AssetToolsTests,ScriptAuthoringToolsTests,ScriptQueryToolsTests,PrefabToolsTests \

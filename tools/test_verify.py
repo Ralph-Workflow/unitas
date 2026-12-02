@@ -2100,7 +2100,7 @@ def test_lane_coverage_reports_configuration_and_unconfigured_front_ends() -> No
     lines = verify_samples.coverage_lines(manifests)
     text = "\n".join(lines)
     assert "coverage marble-rush scripted:" in text
-    assert "coverage 2d-platformer packaged_replay: not_configured" in text
+    assert "coverage 2d-platformer packaged_replay: 1 enabled, 0 disabled" in text
     assert "coverage roll-a-ball-urp packaged_replay: not_configured" in text
     assert "coverage marble-rush packaged_replay: 1 enabled" in text
     urp_scripted = next(
@@ -2279,12 +2279,12 @@ def test_invalid_manifest_data_fails_before_any_process_runs(tmp_path: Path) -> 
 def test_packaged_proof_uses_the_single_declared_contract() -> None:
     manifests = _sample_proof_manifests()
     contracts = verify_samples.packaged_contracts(manifests)
-    assert len(contracts) == 1
-    project, entry = contracts[0]
-    assert project == "marble-rush"
-    assert entry.id == "collect_all"
-    assert entry.packaged is not None
-    assert entry.packaged.assertions == (r"Pickup collected score (\d+)",)
+    by_project = dict(contracts)
+    assert set(by_project) == {"2d-platformer", "marble-rush"}
+    marble = by_project["marble-rush"]
+    assert marble.id == "collect_all"
+    assert marble.packaged is not None
+    assert marble.packaged.assertions == (r"Pickup collected score (\d+)",)
 
 
 def test_game_score_applies_the_declared_contract_assertions() -> None:
