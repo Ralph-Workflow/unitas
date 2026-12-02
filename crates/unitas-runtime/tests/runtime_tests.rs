@@ -36,5 +36,7 @@ mod source_project_settings_tests;
 mod subsystem_entry_tests;
 #[path = "runtime/terrain_tests.rs"]
 mod terrain_tests;
+#[path = "runtime/tilemap_delta_tests.rs"]
+mod tilemap_delta_tests;
 #[path = "runtime/timeline_tests.rs"]
 mod timeline_tests;

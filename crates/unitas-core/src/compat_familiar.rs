@@ -36,7 +36,7 @@ pub const FAMILIAR_BEHAVIOR_DIFFERENCES: &[FamiliarBehaviorDifferenceEntry] = &[
         feature_id: "CIN-001",
         owning_spec: "rendering-and-animation.md",
         differences: &[
-            "TimelineWorld::drive_animation drives bound AnimationWorld entities by gating animator playback speed and tracking clip local time rather than constructing an internal AnimationLayerMixerPlayable sub-graph per track.",
+            "TimelineWorld samples the animation clips its tracks name onto the bound entities' transforms from a name-keyed clip registry rather than constructing an internal AnimationLayerMixerPlayable sub-graph per track.",
             "CinemachineWorld resolves equal-priority active virtual cameras deterministically by a monotonically increasing activation counter and reports normalized linear blend progress elapsed / duration rather than custom AnimationCurve tangents.",
         ],
     },

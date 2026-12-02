@@ -11,6 +11,7 @@ use unitas_render::image::Image;
 
 use super::Runtime;
 use super::runtime_render::{RenderSprite, load_texture_image};
+use crate::physics::TilemapDeltaKind;
 
 const TILE_CELL_SIZE: [f32; 2] = [1.0, 1.0];
 const SCENE_TILE_ID_BASE: u64 = 1 << 48;
@@ -548,10 +549,16 @@ impl Runtime {
             .is_some_and(|tilemap| tilemap.cells.contains_key(&position));
         if occupied {
             self.update_tilemap_cell(handle, position, palette_index);
+            self.queue_tilemap_delta(handle, position, TilemapDeltaKind::Add);
             return true;
         }
-        self.add_tilemap_cell(handle, position, palette_index)
-            .is_none()
+        let added = self
+            .add_tilemap_cell(handle, position, palette_index)
+            .is_none();
+        if added {
+            self.queue_tilemap_delta(handle, position, TilemapDeltaKind::Add);
+        }
+        added
     }
 
     pub fn remove_render_tilemap_tile(&mut self, handle: u64, position: [i32; 3]) -> bool {
@@ -565,24 +572,44 @@ impl Runtime {
             cell.sprite
         };
         self.remove_render_sprite_at(index);
+        self.queue_tilemap_delta(handle, position, TilemapDeltaKind::Remove);
         true
     }
 
     pub fn clear_render_tilemap_tiles(&mut self, handle: u64) -> bool {
-        let indices = {
+        let (indices, cells) = {
             let Some(tilemap) = self.render.tilemaps.get_mut(&handle) else {
                 return false;
             };
             let mut indices: Vec<usize> = tilemap.cells.values().map(|cell| cell.sprite).collect();
             indices.sort_unstable();
             indices.reverse();
+            let cells: Vec<[i32; 2]> = tilemap
+                .cells
+                .keys()
+                .map(|position| [position[0], position[1]])
+                .collect();
             tilemap.cells.clear();
-            indices
+            (indices, cells)
         };
         for index in indices {
             self.remove_render_sprite_at(index);
         }
+        self.queue_tilemap_delta(handle, [0, 0, 0], TilemapDeltaKind::Clear(cells));
         true
+    }
+
+    fn queue_tilemap_delta(&mut self, handle: u64, position: [i32; 3], kind: TilemapDeltaKind) {
+        let Some(entity) = self
+            .render
+            .tilemaps
+            .get(&handle)
+            .and_then(|tilemap| tilemap.entity)
+        else {
+            return;
+        };
+        self.physics
+            .queue_tilemap_delta(entity, [position[0], position[1]], kind);
     }
 }
 

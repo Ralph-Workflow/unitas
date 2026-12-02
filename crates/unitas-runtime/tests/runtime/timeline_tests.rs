@@ -1,6 +1,11 @@
 use std::error::Error;
+use std::path::Path;
 
+use unitas_animation::{
+    AnimationClip, CurveBinding, CurveBindingTarget, FloatCurve, Keyframe, WrapMode,
+};
 use unitas_core::{EntityId, Transform};
+use unitas_runtime::Runtime;
 use unitas_runtime::animation::AnimationWorld;
 use unitas_runtime::cinemachine::{CameraBlend, CinemachineWorld, VirtualCamera};
 use unitas_runtime::timeline::{
@@ -102,6 +107,20 @@ fn shot_track(
             },
         }],
     }
+}
+
+fn rise_clip() -> AnimationClip {
+    AnimationClip::new(
+        "clip",
+        1.0,
+        60.0,
+        WrapMode::Loop,
+        vec![CurveBinding::float(
+            CurveBindingTarget::new("", "Transform", "localPosition.y"),
+            FloatCurve::new(vec![Keyframe::linear(0.0, 0.0), Keyframe::linear(1.0, 1.0)]),
+        )],
+        Vec::new(),
+    )
 }
 
 fn timeline_of(
@@ -410,20 +429,33 @@ fn timeline_audio_track_reports_the_playing_clip_and_volume() -> Result<(), Box<
 }
 
 #[test]
-fn timeline_animation_track_gates_the_bound_animator() -> Result<(), Box<dyn Error>> {
+fn timeline_animation_track_samples_the_clip_onto_the_bound_entity() -> Result<(), Box<dyn Error>> {
     let entity = EntityId::new(11);
     let (mut world, player) = timeline_of(
         vec![animation_track(entity, 1.0, 1.0)],
         TimelineWrapMode::Once,
     )?;
+    world.register_clip("clip", rise_clip());
     let mut animations = AnimationWorld::new();
     animations.ensure_animator(entity, Transform::default());
-    world.drive_animation(player, &mut animations)?;
-    assert_eq!(animations.speed(entity), Some(0.0));
+    world.sample_animation(player, &mut animations)?;
+    assert_eq!(
+        animations
+            .transform(entity)
+            .ok_or("animator entry missing")?
+            .translation[1],
+        0.0
+    );
     world.player_mut(player).ok_or("player missing")?.play();
     world.update(player, 1.5)?;
-    world.drive_animation(player, &mut animations)?;
-    assert_eq!(animations.speed(entity), Some(1.0));
+    world.sample_animation(player, &mut animations)?;
+    let transform = animations
+        .transform(entity)
+        .ok_or("animator entry missing")?;
+    assert!(
+        (transform.translation[1] - 0.5).abs() < 1e-6,
+        "the sampled clip must pose the bound entity"
+    );
     let states = world
         .player(player)
         .ok_or("player missing")?
@@ -431,6 +463,50 @@ fn timeline_animation_track_gates_the_bound_animator() -> Result<(), Box<dyn Err
     assert_eq!(states.len(), 1);
     assert_eq!(states[0].entity, entity);
     assert_eq!(states[0].local_time, 0.5);
+    Ok(())
+}
+
+#[test]
+fn cin_001_timeline_animation_track_samples_the_clip_in_the_frame_loop()
+-> Result<(), Box<dyn Error>> {
+    let mut runtime = Runtime::new()?;
+    runtime.load_cooked_scene_file(Path::new("tests/fixtures/scene_with_script.unity"))?;
+    let entity = {
+        let graph = runtime
+            .scene_graph_mut()
+            .ok_or("active scene graph missing")?;
+        let id = graph.add_entity("Directed");
+        if let Some(transform) = graph.transform_mut(id) {
+            transform.translation = [1.0, 0.0, 2.0];
+        }
+        id
+    };
+    let directed = runtime.ensure_animator(entity.as_u64());
+    runtime.timeline_mut().register_clip("clip", rise_clip());
+    let sequence = runtime.timeline_mut().register_sequence(TimelineSequence {
+        name: "cutscene".to_string(),
+        tracks: vec![animation_track(directed, 0.0, 2.0)],
+    });
+    let player = runtime
+        .timeline_mut()
+        .create_player(sequence, TimelineWrapMode::Once)?;
+    runtime
+        .timeline_mut()
+        .player_mut(player)
+        .ok_or("timeline player missing")?
+        .play();
+    runtime.tick(0.0)?;
+    runtime.tick(0.5)?;
+    let graph = runtime.scene_graph().ok_or("active scene graph missing")?;
+    let transform = graph
+        .transform(directed)
+        .ok_or("directed transform missing")?;
+    assert!(
+        (transform.translation[1] - 0.5).abs() < 1e-6,
+        "CIN-001: the timeline animation track must pose its bound entity every frame"
+    );
+    assert_eq!(transform.translation[0], 1.0);
+    assert_eq!(transform.translation[2], 2.0);
     Ok(())
 }
 
@@ -477,7 +553,7 @@ fn timeline_missing_bindings_identify_the_track_and_the_target() -> Result<(), B
     let mut animations = AnimationWorld::new();
     let mut cameras = CinemachineWorld::new();
     world.update(player, 0.1)?;
-    world.drive_animation(player, &mut animations)?;
+    world.sample_animation(player, &mut animations)?;
     world.drive_cinemachine(player, &mut cameras)?;
     let diagnostics = world.diagnostics();
     assert_eq!(diagnostics.len(), 3);
@@ -564,6 +640,7 @@ fn cin_001_outcome_33_combined_five_track_timeline_plays_pauses_seeks_completes_
     ] {
         let (mut world, player) = timeline_of(tracks.clone(), mode)?;
         world.register_entity(act_entity);
+        world.register_clip("clip", rise_clip());
         let mut animations = AnimationWorld::new();
         animations.ensure_animator(anim_entity, Transform::default());
         let mut cameras = CinemachineWorld::new();
@@ -574,11 +651,20 @@ fn cin_001_outcome_33_combined_five_track_timeline_plays_pauses_seeks_completes_
 
         world.player_mut(player).ok_or("player missing")?.play();
         world.update(player, 0.5)?;
-        world.drive_animation(player, &mut animations)?;
+        world.sample_animation(player, &mut animations)?;
         world.drive_cinemachine(player, &mut cameras)?;
         cameras.update(0.5);
 
-        assert_eq!(animations.speed(anim_entity), Some(1.0));
+        assert!(
+            (animations
+                .transform(anim_entity)
+                .ok_or("animator entry missing")?
+                .translation[1]
+                - 0.5)
+                .abs()
+                < 1e-6,
+            "CIN-001 outcome 33: the sampled clip must pose the bound entity"
+        );
         assert_eq!(
             world
                 .player(player)

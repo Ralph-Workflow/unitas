@@ -13,7 +13,7 @@ use unitas_physics::two_d::effector::BuoyancyEffector2D;
 use unitas_physics::two_d::{
     AreaEffector2D, BodyDesc2D, BodyId2D, BodyType2D, ColliderDesc2D, ColliderId2D,
     ContactFilter2D, ContactPoint2D, Effector2D, PlatformEffector2D, PointEffector2D, RaycastHit2D,
-    RoutedMessage2D, Shape2D, SurfaceEffector2D, World2D,
+    RoutedMessage2D, Shape2D, SurfaceEffector2D, TileColliderType2D, World2D,
 };
 use unitas_physics::wheel::Vehicle;
 use unitas_physics::{
@@ -68,6 +68,20 @@ pub struct CollisionPayload2D {
     pub contacts: Vec<ContactPoint2D>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum TilemapDeltaKind {
+    Add,
+    Remove,
+    Clear(Vec<[i32; 2]>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TilemapDelta {
+    pub entity: EntityId,
+    pub cell: [i32; 2],
+    pub kind: TilemapDeltaKind,
+}
+
 #[derive(Default)]
 pub struct PhysicsRuntimeWorld {
     world_3d: World,
@@ -80,6 +94,7 @@ pub struct PhysicsRuntimeWorld {
     world_anchor_2d: Option<BodyId2D>,
     vehicles: Vec<(EntityId, Vehicle)>,
     articulations: Vec<(EntityId, ArticulationBody)>,
+    tilemap_deltas: Vec<TilemapDelta>,
 }
 
 impl PhysicsRuntimeWorld {
@@ -95,6 +110,7 @@ impl PhysicsRuntimeWorld {
             world_anchor_2d: None,
             vehicles: Vec::new(),
             articulations: Vec::new(),
+            tilemap_deltas: Vec::new(),
         }
     }
 
@@ -120,6 +136,51 @@ impl PhysicsRuntimeWorld {
         self.colliders_2d.clear();
         self.joints_2d.clear();
         self.world_anchor_2d = None;
+        self.tilemap_deltas.clear();
+    }
+
+    pub fn queue_tilemap_delta(
+        &mut self,
+        entity: EntityId,
+        cell: [i32; 2],
+        kind: TilemapDeltaKind,
+    ) {
+        self.tilemap_deltas
+            .push(TilemapDelta { entity, cell, kind });
+    }
+
+    fn tilemap_collider_2d(&self, entity: EntityId) -> Option<ColliderId2D> {
+        self.colliders_2d
+            .get(&entity)?
+            .iter()
+            .copied()
+            .find(|id| self.world_2d.tilemap(*id).is_some())
+    }
+
+    fn drain_tilemap_deltas(&mut self) {
+        if self.tilemap_deltas.is_empty() {
+            return;
+        }
+        let deltas = std::mem::take(&mut self.tilemap_deltas);
+        for delta in deltas {
+            let Some(collider) = self.tilemap_collider_2d(delta.entity) else {
+                continue;
+            };
+            match delta.kind {
+                TilemapDeltaKind::Add => {
+                    self.world_2d
+                        .set_tilemap_tile(collider, delta.cell, TileColliderType2D::Grid);
+                }
+                TilemapDeltaKind::Remove => {
+                    self.world_2d.remove_tilemap_tile(collider, delta.cell);
+                }
+                TilemapDeltaKind::Clear(cells) => {
+                    for cell in cells {
+                        self.world_2d.remove_tilemap_tile(collider, cell);
+                    }
+                }
+            }
+        }
     }
 
     pub fn set_joint_3d(
@@ -669,6 +730,7 @@ impl PhysicsRuntimeWorld {
     }
 
     pub fn step_2d(&mut self, delta_seconds: f32) -> Vec<RoutedMessage2D> {
+        self.drain_tilemap_deltas();
         self.world_2d.step(delta_seconds);
         self.world_2d.drain_messages()
     }

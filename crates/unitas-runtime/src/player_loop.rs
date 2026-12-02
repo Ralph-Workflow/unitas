@@ -44,6 +44,9 @@ pub const UPDATE_AUDIO: &str = "UnityEngine.PlayerLoop.PostLateUpdate.UpdateAudi
 pub const UPDATE_CANVAS: &str = "UnityEngine.PlayerLoop.PostLateUpdate.UpdateCanvas";
 pub const SCRIPT_RUN_DELAYED_TASKS: &str =
     "UnityEngine.PlayerLoop.PostLateUpdate.ScriptRunDelayedTasks";
+pub const DIRECTOR_UPDATE: &str = "UnityEngine.PlayerLoop.Update.DirectorUpdate";
+pub const DIRECTOR_DEFERRED_EVALUATE: &str =
+    "UnityEngine.PlayerLoop.PreLateUpdate.DirectorDeferredEvaluate";
 
 /// The signature of a custom player loop system callback.
 pub type PlayerLoopCallback = extern "C" fn(user_data: u64, delta_seconds: f64);
@@ -190,6 +193,8 @@ pub enum BuiltinWork {
     UpdateCanvas,
     ScriptLateUpdate,
     InitPendingScripts,
+    DirectorUpdate,
+    DirectorDeferredEvaluate,
 }
 
 /// The work a node of the compiled tree carries.
@@ -340,6 +345,8 @@ pub fn builtin_work_for(type_name: &str) -> Option<BuiltinWork> {
         UPDATE_AUDIO => Some(BuiltinWork::UpdateAudio),
         UPDATE_CANVAS => Some(BuiltinWork::UpdateCanvas),
         SCRIPT_RUN_DELAYED_TASKS => Some(BuiltinWork::ScriptLateUpdate),
+        DIRECTOR_UPDATE => Some(BuiltinWork::DirectorUpdate),
+        DIRECTOR_DEFERRED_EVALUATE => Some(BuiltinWork::DirectorDeferredEvaluate),
         _ => None,
     }
 }

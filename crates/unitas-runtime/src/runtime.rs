@@ -74,6 +74,7 @@ use crate::player_loop::{
     PlayerLoopStep, PlayerLoopSystem, abi_profiler,
 };
 use crate::terrain::TerrainWorld;
+use crate::timeline::TimelineWorld;
 use crate::trails::{TrailDrawItem, TrailRuntimeWorld};
 use unitas_animation::SampledBinding;
 use unitas_jobs::JobSystem;
@@ -494,6 +495,7 @@ pub struct Runtime {
     pub(crate) cooked_audio_roots: Vec<PathBuf>,
     pub(crate) pending_audio_streams: Vec<(EntityId, String)>,
     pub(crate) animation: AnimationWorld,
+    pub(crate) timeline: TimelineWorld,
     pub(crate) input: InputState,
     pub(crate) render: RenderWorld,
     pub(crate) ui_screen_size: Option<[f32; 2]>,
@@ -564,6 +566,7 @@ impl Runtime {
             cooked_audio_roots: Vec::new(),
             pending_audio_streams: Vec::new(),
             animation: AnimationWorld::new(),
+            timeline: TimelineWorld::new(),
             animator_child_bindings: BTreeMap::new(),
             skeleton_ik_chains: BTreeMap::new(),
             input: InputState::with_default_axes(),
@@ -2076,6 +2079,8 @@ impl Runtime {
                 self.step_regular_animation_with_hook(scaled_delta, delta_seconds, hook);
             }
             BuiltinWork::LegacyFixedAnimationUpdate => self.step_fixed_animation_with_hook(hook),
+            BuiltinWork::DirectorUpdate => self.step_timeline_directors(scaled_delta),
+            BuiltinWork::DirectorDeferredEvaluate => self.apply_timeline_animation(),
             BuiltinWork::VFXUpdate => self.run_vfx_update(scaled_delta),
             BuiltinWork::UpdateAudio => {
                 self.sync_audio_source_positions();

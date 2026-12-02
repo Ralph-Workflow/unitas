@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use unitas_animation::AnimationClip;
 use unitas_core::EntityId;
 
-use crate::animation::AnimationWorld;
+use crate::animation::{AnimationWorld, apply_bindings_to_transform};
 use crate::cinemachine::{CameraBlend, CinemachineWorld};
+use crate::runtime::Runtime;
 
 const TIME_EPSILON: f64 = 1e-9;
 
@@ -620,6 +622,7 @@ pub struct TimelineWorld {
     sequences: BTreeMap<u64, TimelineSequence>,
     players: BTreeMap<u64, TimelinePlayer>,
     entities: BTreeSet<EntityId>,
+    clips: BTreeMap<String, AnimationClip>,
     diagnostics: Vec<TimelineDiagnostic>,
     next_sequence: u64,
     next_player: u64,
@@ -639,6 +642,14 @@ impl TimelineWorld {
 
     pub fn sequence(&self, handle: u64) -> Option<&TimelineSequence> {
         self.sequences.get(&handle)
+    }
+
+    pub fn register_clip(&mut self, name: impl Into<String>, clip: AnimationClip) {
+        self.clips.insert(name.into(), clip);
+    }
+
+    pub fn clip(&self, name: &str) -> Option<&AnimationClip> {
+        self.clips.get(name)
     }
 
     pub fn create_player(
@@ -685,7 +696,18 @@ impl TimelineWorld {
         Ok(())
     }
 
-    pub fn drive_animation(
+    pub fn player_handles(&self) -> Vec<u64> {
+        self.players.keys().copied().collect()
+    }
+
+    pub fn advance_all(&mut self, delta: f64) {
+        let handles = self.player_handles();
+        for handle in handles {
+            let _ = self.update(handle, delta);
+        }
+    }
+
+    pub fn sample_animation(
         &mut self,
         player: u64,
         animations: &mut AnimationWorld,
@@ -694,32 +716,39 @@ impl TimelineWorld {
             return Err(TimelineError::UnknownPlayer(player));
         };
         let now = timeline.time();
-        let mut targets: BTreeMap<EntityId, bool> = BTreeMap::new();
-        let mut findings = Vec::new();
+        let mut jobs = Vec::new();
         for (track_index, track) in timeline.sequence().tracks.iter().enumerate() {
             if track.kind != TimelineTrackKind::Animation {
                 continue;
             }
             for clip in &track.clips {
-                let TimelineClipPayload::Animation { entity, .. } = &clip.payload else {
+                let TimelineClipPayload::Animation { entity, clip: name } = &clip.payload else {
                     continue;
                 };
-                if animations.entry(*entity).is_none() {
-                    findings.push(TimelineDiagnostic::MissingBinding {
-                        track: TimelineTrackKind::Animation,
-                        track_index,
-                        target: entity.to_string(),
-                    });
-                    continue;
+                if clip.start <= now && now < clip.end() {
+                    jobs.push((*entity, name.clone(), now - clip.start, track_index));
                 }
-                let active = clip.start <= now && now < clip.end();
-                let entry = targets.entry(*entity).or_insert(false);
-                *entry = *entry || active;
             }
         }
-        for (entity, active) in targets {
-            let speed = if active { 1.0 } else { 0.0 };
-            let _ = animations.set_speed(entity, speed);
+        let mut findings = Vec::new();
+        for (entity, name, local_time, track_index) in jobs {
+            let Some(clip) = self.clips.get(&name) else {
+                findings.push(TimelineDiagnostic::MissingBinding {
+                    track: TimelineTrackKind::Animation,
+                    track_index,
+                    target: name,
+                });
+                continue;
+            };
+            let sample = clip.sample(local_time as f32, local_time as f32);
+            let initial = animations.transform(entity).cloned().unwrap_or_default();
+            animations.ensure_animator(entity, initial);
+            let Some(entry) = animations.entry_mut(entity) else {
+                continue;
+            };
+            let mut transform = entry.transform.clone();
+            let _ = apply_bindings_to_transform(entity, entry, &mut transform, &sample.bindings);
+            entry.transform = transform;
         }
         for finding in findings {
             self.push_diagnostic(finding);
@@ -788,5 +817,40 @@ impl TimelineWorld {
         if !self.diagnostics.contains(&diagnostic) {
             self.diagnostics.push(diagnostic);
         }
+    }
+}
+
+impl Runtime {
+    pub fn timeline(&self) -> &TimelineWorld {
+        &self.timeline
+    }
+
+    pub fn timeline_mut(&mut self) -> &mut TimelineWorld {
+        &mut self.timeline
+    }
+
+    pub(crate) fn step_timeline_directors(&mut self, scaled_delta: f64) {
+        self.timeline.advance_all(scaled_delta);
+    }
+
+    pub(crate) fn apply_timeline_animation(&mut self) {
+        for player in self.timeline.player_handles() {
+            let states = match self.timeline.player(player) {
+                Some(timeline) => timeline.active_animation_clips(),
+                None => continue,
+            };
+            for state in states {
+                if self.timeline.clip(&state.clip).is_none() {
+                    continue;
+                }
+                let entity = state.entity.as_u64();
+                if entity == 0 {
+                    continue;
+                }
+                self.ensure_animator(entity);
+            }
+            let _ = self.timeline.sample_animation(player, &mut self.animation);
+        }
+        self.flush_timeline_transform_writes();
     }
 }

@@ -873,7 +873,7 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 behavior: "a timeline drives bound animation and cameras",
                 location: "crates/unitas-runtime/src/timeline.rs",
                 evidence: &[
-                    "crates/unitas-runtime/tests/runtime/timeline_tests.rs::timeline_animation_track_gates_the_bound_animator",
+                    "crates/unitas-runtime/tests/runtime/timeline_tests.rs::cin_001_timeline_animation_track_samples_the_clip_in_the_frame_loop",
                 ],
                 missing: None,
             },

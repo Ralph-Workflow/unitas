@@ -335,7 +335,6 @@ def pair_functions(pair: TargetPair, functions: list[RustFn]) -> list[RustFn]:
 
 
 def present_pairs(pairs: tuple[TargetPair, ...] = PAIRS) -> tuple[TargetPair, ...]:
-    """Pairs whose native description exists; a family ships before its Rust exports."""
     return tuple(pair for pair in pairs if pair.source.exists())
 
 

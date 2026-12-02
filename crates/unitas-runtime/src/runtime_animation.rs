@@ -496,6 +496,14 @@ impl Runtime {
         false
     }
 
+    pub(crate) fn flush_timeline_transform_writes(&mut self) {
+        for entity in self.animation.take_pending_transform_writes() {
+            if !self.write_back_animator_transform(entity) {
+                self.animation.queue_transform_write(entity);
+            }
+        }
+    }
+
     pub(crate) fn apply_child_animator_bindings(
         &mut self,
         entity: EntityId,
