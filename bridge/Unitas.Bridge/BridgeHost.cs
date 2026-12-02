@@ -1582,6 +1582,10 @@ namespace Unitas.Bridge
             {
                 Debug.LogException(ex);
             }
+            finally
+            {
+                SceneManager.ExitCallbackScope();
+            }
         }
 
         private static void DispatchAnimatorIK(ulong handle, ulong entity, uint layerIndex)
@@ -1593,6 +1597,10 @@ namespace Unitas.Bridge
             catch (Exception ex) when (!(ex is OutOfMemoryException))
             {
                 Debug.LogException(ex);
+            }
+            finally
+            {
+                SceneManager.ExitCallbackScope();
             }
         }
 
@@ -1831,6 +1839,7 @@ namespace Unitas.Bridge
         {
             UnityEngine.Object? previousOrigin = LogRecorder.CurrentOrigin;
             LogRecorder.CurrentOrigin = script;
+            SceneManager.EnterCallbackScope();
             try
             {
                 callback();
@@ -1841,12 +1850,14 @@ namespace Unitas.Bridge
             }
             finally
             {
+                SceneManager.ExitCallbackScope();
                 LogRecorder.CurrentOrigin = previousOrigin;
             }
         }
 
         private static void PumpFixedSafely()
         {
+            SceneManager.EnterCallbackScope();
             try
             {
                 CoroutineScheduler.PumpFixed();
@@ -1856,10 +1867,15 @@ namespace Unitas.Bridge
             {
                 Debug.LogException(ex);
             }
+            finally
+            {
+                SceneManager.ExitCallbackScope();
+            }
         }
 
         private static void PumpFrameSafely()
         {
+            SceneManager.EnterCallbackScope();
             try
             {
                 CoroutineScheduler.PumpFrame();
@@ -1869,6 +1885,10 @@ namespace Unitas.Bridge
             catch (Exception ex) when (!(ex is OutOfMemoryException))
             {
                 Debug.LogException(ex);
+            }
+            finally
+            {
+                SceneManager.ExitCallbackScope();
             }
         }
 
@@ -1909,6 +1929,10 @@ namespace Unitas.Bridge
             catch (Exception ex) when (!(ex is OutOfMemoryException))
             {
                 Debug.LogException(ex);
+            }
+            finally
+            {
+                SceneManager.ExitCallbackScope();
             }
         }
 

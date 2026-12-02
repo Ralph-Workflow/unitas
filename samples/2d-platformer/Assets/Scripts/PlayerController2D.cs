@@ -390,46 +390,7 @@ namespace Unitas.Samples.Platformer2D
         {
             Debug.Log("Retry level");
             _retryReloadPending = true;
-            try
-            {
-                SceneManager.LoadScene(ResolveScenePath(), LoadSceneMode.Single);
-            }
-            catch (Exception ex)
-            {
-                _retryReloadPending = false;
-                Debug.LogError($"Retry reload failed: {ex.Message}");
-                ResetLevelInPlace();
-            }
-        }
-
-        private void ResetLevelInPlace()
-        {
-            Rigidbody2D? body = _body;
-            _failed = false;
-            _goalReached = false;
-            _heartsRemaining = StartingHearts;
-            _chainMultiplier = 0;
-            _chainTimer = 0f;
-            _levelTime = 0f;
-            _respawnStepsRemaining = 0;
-            _respawnStepsElapsed = 0;
-            _litCheckpoints.Clear();
-            RestoreEmbers();
-            _collectedEmbers.Clear();
-            _embersCollected = 0;
-            _glowScore = 0;
-            _respawnPosition = _startPosition;
-            if (body != null)
-            {
-                body.velocity = Vector2.zero;
-                body.simulated = true;
-                body.MovePosition(_startPosition);
-            }
-            transform.position = _startPosition;
-            Debug.Log($"Retry hearts: {_heartsRemaining}");
-            Debug.Log($"Retry embers: {_embersCollected}");
-            Debug.Log($"Retry timer: {_levelTime:F1}");
-            Debug.Log($"Retry checkpoints lit: {_litCheckpoints.Count}");
+            SceneManager.LoadScene(ResolveScenePath(), LoadSceneMode.Single);
         }
 
         private static string ResolveScenePath()

@@ -1,7 +1,8 @@
 {
   "name": "hazard_respawn",
   "absent_logs": [
-    "Ember restored: Ember_1"
+    "Ember restored: Ember_1",
+    "Retry reload failed:"
   ],
   "steps": [
     {
@@ -151,6 +152,42 @@
       "tick": {
         "frames": 30,
         "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "D",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 35,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "Space",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 20,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "Space",
+        "pressed": false
+      }
+    },
+    {
+      "inject_key": {
+        "key": "D",
+        "pressed": false
       }
     }
   ],
@@ -304,6 +341,13 @@
       "contains": "Retry level"
     },
     {
+      "id": "retry_level_reloaded",
+      "after_step": 25,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Level reloaded: Rootway"
+    },
+    {
       "id": "retry_hearts",
       "after_step": 25,
       "kind": "log",
@@ -344,10 +388,17 @@
       "tolerance": 0.3
     },
     {
+      "id": "retry_ember_one_recollected",
+      "after_step": 29,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Ember collected: 1 glow 100 chain x1"
+    },
+    {
       "id": "frame_count_sanity",
-      "after_step": 25,
+      "after_step": 31,
       "kind": "frame_count",
-      "expected": 491
+      "expected": 546
     }
   ]
 }
