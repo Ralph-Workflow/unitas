@@ -99,20 +99,24 @@ namespace UnityEngine.UI
 
         public Vector2 normalizedPosition
         {
-            get => _normalizedPosition;
+            get
+            {
+                PullNativeNormalizedPosition();
+                return _normalizedPosition;
+            }
             set => SetNormalizedPosition(value, sendCallback: true);
         }
 
         public float horizontalNormalizedPosition
         {
-            get => _normalizedPosition.x;
-            set => SetNormalizedPosition(new Vector2(value, _normalizedPosition.y), true);
+            get => normalizedPosition.x;
+            set => SetNormalizedPosition(new Vector2(value, normalizedPosition.y), true);
         }
 
         public float verticalNormalizedPosition
         {
-            get => _normalizedPosition.y;
-            set => SetNormalizedPosition(new Vector2(_normalizedPosition.x, value), true);
+            get => normalizedPosition.y;
+            set => SetNormalizedPosition(new Vector2(normalizedPosition.x, value), true);
         }
 
         public Vector2 velocity => Vector2.zero;
@@ -135,8 +139,33 @@ namespace UnityEngine.UI
 
         public bool HandleNativeScrollPositionChanged(Vector2 position)
         {
-            SetNormalizedPosition(position, sendCallback: true, pushNative: false);
+            _normalizedPosition = new Vector2(
+                Mathf.Clamp01(position.x),
+                Mathf.Clamp01(position.y));
+            onValueChanged.Invoke(_normalizedPosition);
             return true;
+        }
+
+        internal bool SyncNormalizedPositionFromNative(IUiProvider provider)
+        {
+            ulong objectId = NativeObjectId;
+            if (objectId == 0UL)
+            {
+                return false;
+            }
+
+            EnsureNativeSynced(provider);
+            if (!provider.TryGetScrollRectNormalizedPosition(objectId, out Vector2 nativePosition))
+            {
+                return false;
+            }
+
+            if (_normalizedPosition == nativePosition)
+            {
+                return false;
+            }
+
+            return HandleNativeScrollPositionChanged(nativePosition);
         }
 
         internal void EnsureNativeSynced(IUiProvider provider)
@@ -166,6 +195,19 @@ namespace UnityEngine.UI
                 objectId,
                 _normalizedPosition.x,
                 _normalizedPosition.y);
+        }
+
+        private void PullNativeNormalizedPosition()
+        {
+            if (!TryEnsureNativeSync(out IUiProvider provider, out ulong objectId))
+            {
+                return;
+            }
+
+            if (provider.TryGetScrollRectNormalizedPosition(objectId, out Vector2 nativePosition))
+            {
+                _normalizedPosition = nativePosition;
+            }
         }
 
         private void SetNormalizedPosition(Vector2 position, bool sendCallback, bool pushNative = true)
@@ -248,6 +290,50 @@ namespace UnityEngine.UI
         internal static void Register(ScrollRect scrollRect)
         {
             ScrollRects.Add(scrollRect);
+        }
+
+        internal static void SyncAll(IUiProvider provider)
+        {
+            for (int index = ScrollRects.Count - 1; index >= 0; index--)
+            {
+                ScrollRect scrollRect = ScrollRects[index];
+                if (scrollRect == null || scrollRect.IsDestroyed)
+                {
+                    ScrollRects.RemoveAt(index);
+                    continue;
+                }
+
+                if (scrollRect.NativeObjectId != 0UL)
+                {
+                    scrollRect.EnsureNativeSynced(provider);
+                }
+            }
+        }
+
+        internal static int SyncNativePositions(IUiProvider provider)
+        {
+            int changed = 0;
+            for (int index = ScrollRects.Count - 1; index >= 0; index--)
+            {
+                ScrollRect scrollRect = ScrollRects[index];
+                if (scrollRect == null || scrollRect.IsDestroyed)
+                {
+                    ScrollRects.RemoveAt(index);
+                    continue;
+                }
+
+                if (scrollRect.NativeObjectId == 0UL)
+                {
+                    continue;
+                }
+
+                if (scrollRect.SyncNormalizedPositionFromNative(provider))
+                {
+                    changed++;
+                }
+            }
+
+            return changed;
         }
 
         internal static ScrollRect? Find(ulong objectId)

@@ -465,7 +465,10 @@ namespace Unitas.Editor.Mcp
 
         // The play document runs in a worker: the editor instance never loads
         // or runs project code, so the scenario's world lives in the worker
-        // process and a crash there cannot take the editor down.
+        // process and a crash there cannot take the editor down. The prepared
+        // play document is staged beside the scenario and named by path: the
+        // durable control mode is the path form, and an inline document is
+        // rejected as bare "invalid request" by workers that only speak path.
         private static JsonObject RunPlayPhaseInWorker(
             string playText,
             string? projectRoot,
@@ -478,36 +481,66 @@ namespace Unitas.Editor.Mcp
                     "scenario.run could not resolve the project that owns the scenario scene; pass 'projectPath'");
             }
 
-            using WorkerProcess worker = WorkerProcess.StartDefault(null, null, projectRoot);
-            JsonObject answer;
+            string stagedPath = StagePlayDocument(playText, projectRoot, scenarioDirectory);
             try
             {
-                answer = worker.SendCommand(
-                    BuildWorkerRequest(playText, projectRoot, scenarioDirectory, editorResults));
-            }
-            catch (McpError error)
-            {
-                throw new McpError.InvalidRequest(
-                    "scenario.run failed in the play worker: " + error.Message + WorkerDiagnostics(worker));
-            }
+                using WorkerProcess worker = WorkerProcess.StartDefault(null, null, projectRoot);
+                JsonObject answer;
+                try
+                {
+                    answer = worker.SendCommand(BuildWorkerRequest(stagedPath, editorResults));
+                }
+                catch (McpError error)
+                {
+                    throw new McpError.InvalidRequest(
+                        "scenario.run failed in the play worker: " + error.Message + WorkerDiagnostics(worker));
+                }
 
-            return BuildPayload(answer, worker, projectRoot, editorResults);
+                return BuildPayload(answer, worker, projectRoot, editorResults);
+            }
+            finally
+            {
+                try
+                {
+                    File.Delete(stagedPath);
+                }
+                catch (IOException)
+                {
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
+            }
         }
 
-        private static JsonObject BuildWorkerRequest(
+        private static string StagePlayDocument(
             string playText,
             string projectRoot,
-            string scenarioDirectory,
-            JsonArray editorResults)
+            string scenarioDirectory)
         {
-            return new JsonObject
+            Directory.CreateDirectory(scenarioDirectory);
+            string stagedPath = Path.Combine(
+                scenarioDirectory,
+                ".unitas-scenario-play-" + Guid.NewGuid().ToString("N") + ".json");
+            File.WriteAllText(stagedPath, RewriteWorkerPaths(playText, projectRoot));
+            return stagedPath;
+        }
+
+        private static JsonObject BuildWorkerRequest(string scenarioPath, JsonArray editorResults)
+        {
+            JsonObject request = new JsonObject
             {
                 ["cmd"] = "scenario",
-                ["document"] = JsonNode.Parse(RewriteWorkerPaths(playText, projectRoot)),
-                ["base_directory"] = scenarioDirectory,
+                ["path"] = scenarioPath,
                 ["repeat"] = 1,
-                ["editor_ops"] = BuildEditorOps(editorResults),
             };
+            JsonArray editorOps = BuildEditorOps(editorResults);
+            if (editorOps.Count > 0)
+            {
+                request["editor_ops"] = editorOps;
+            }
+
+            return request;
         }
 
         // The worker resolves the document's scene paths against its own

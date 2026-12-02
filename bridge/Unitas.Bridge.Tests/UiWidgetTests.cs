@@ -25,8 +25,11 @@ namespace Unitas.Bridge.Tests
                 CanvasGroupRoundTripsThroughProvider(scenePath);
                 CanvasScalerRoundTripsThroughProvider(scenePath);
                 SliderRoundTripsAndPumpsNativeValueChanged(scenePath);
+                SliderSilentNativeUpdateIsVisibleBeforePump(scenePath);
                 ToggleRoundTripsAndPumpsNativeValueChanged(scenePath);
+                ToggleSilentNativeUpdateIsVisibleBeforePump(scenePath);
                 ScrollRectNormalizedPositionRoundTrips(scenePath);
+                ScrollRectSilentNativeUpdateIsVisibleBeforePump(scenePath);
             }
             finally
             {
@@ -202,11 +205,79 @@ namespace Unitas.Bridge.Tests
                     "Native SetSliderValue with notify enqueues a change",
                     0,
                     provider.SetSliderValue(slider.NativeObjectId, 0.75f, notify: true));
+                Check.Equal(
+                    "Slider.value reflects notified native update before pump",
+                    0.75f,
+                    slider.value);
+                Check.Equal(
+                    "Notified native slider update does not fire onValueChanged before pump",
+                    0,
+                    heardCount);
                 Ui.PumpClicks();
 
                 Check.Equal("Native-originated slider change pumps onValueChanged", 1, heardCount);
                 Check.Equal("Pumped slider onValueChanged carries 0.75", 0.75f, heard);
                 Check.Equal("Managed Slider.value follows the native change", 0.75f, slider.value);
+            }
+        }
+
+        private static void SliderSilentNativeUpdateIsVisibleBeforePump(string scenePath)
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                host.LoadScene(scenePath);
+                host.Tick(FrameSeconds);
+
+                IUiProvider? provider = Ui.Provider;
+                Check.That("Silent slider test installs the native uGUI provider", provider != null);
+                if (provider == null)
+                {
+                    return;
+                }
+
+                GameObject? owner = GameObject.Find(LabelObjectName);
+                Check.That("Silent slider test finds the scene label", owner != null);
+                if (owner == null)
+                {
+                    return;
+                }
+
+                Slider? slider = owner.AddComponent<Slider>();
+                Check.That("Silent slider test attaches a Slider", slider != null);
+                if (slider == null)
+                {
+                    return;
+                }
+
+                slider.minValue = 0f;
+                slider.maxValue = 1f;
+                slider.value = 0.25f;
+
+                int heardCount = 0;
+                slider.onValueChanged.AddListener(_ => heardCount++);
+
+                Check.Equal(
+                    "Silent native SetSliderValue returns success",
+                    0,
+                    provider.SetSliderValue(slider.NativeObjectId, 0.6f, notify: false));
+                Check.Equal(
+                    "Slider.value reflects silent native update before pump",
+                    0.6f,
+                    slider.value);
+                Check.Equal(
+                    "Silent native slider update does not fire onValueChanged before pump",
+                    0,
+                    heardCount);
+
+                Ui.PumpClicks();
+                Check.Equal(
+                    "Silent native slider update still does not fire onValueChanged after pump",
+                    0,
+                    heardCount);
+                Check.Equal(
+                    "Slider.value still matches silent native update after pump",
+                    0.6f,
+                    slider.value);
             }
         }
 
@@ -266,11 +337,74 @@ namespace Unitas.Bridge.Tests
                     "Native SetToggleValue with notify enqueues a change",
                     0,
                     provider.SetToggleValue(toggle.NativeObjectId, false, notify: true));
+                Check.That(
+                    "Toggle.isOn reflects notified native update before pump",
+                    !toggle.isOn);
+                Check.Equal(
+                    "Notified native toggle update does not fire onValueChanged before pump",
+                    0,
+                    heardCount);
                 Ui.PumpClicks();
 
                 Check.Equal("Native-originated toggle change pumps onValueChanged", 1, heardCount);
                 Check.That("Pumped toggle onValueChanged carries false", !heard);
                 Check.That("Managed Toggle.isOn follows the native change", !toggle.isOn);
+            }
+        }
+
+        private static void ToggleSilentNativeUpdateIsVisibleBeforePump(string scenePath)
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                host.LoadScene(scenePath);
+                host.Tick(FrameSeconds);
+
+                IUiProvider? provider = Ui.Provider;
+                Check.That("Silent toggle test installs the native uGUI provider", provider != null);
+                if (provider == null)
+                {
+                    return;
+                }
+
+                GameObject? owner = GameObject.Find(ButtonObjectName);
+                Check.That("Silent toggle test finds the scene button", owner != null);
+                if (owner == null)
+                {
+                    return;
+                }
+
+                Toggle? toggle = owner.AddComponent<Toggle>();
+                Check.That("Silent toggle test attaches a Toggle", toggle != null);
+                if (toggle == null)
+                {
+                    return;
+                }
+
+                toggle.isOn = false;
+
+                int heardCount = 0;
+                toggle.onValueChanged.AddListener(_ => heardCount++);
+
+                Check.Equal(
+                    "Silent native SetToggleValue returns success",
+                    0,
+                    provider.SetToggleValue(toggle.NativeObjectId, true, notify: false));
+                Check.That(
+                    "Toggle.isOn reflects silent native update before pump",
+                    toggle.isOn);
+                Check.Equal(
+                    "Silent native toggle update does not fire onValueChanged before pump",
+                    0,
+                    heardCount);
+
+                Ui.PumpClicks();
+                Check.Equal(
+                    "Silent native toggle update still does not fire onValueChanged after pump",
+                    0,
+                    heardCount);
+                Check.That(
+                    "Toggle.isOn still matches silent native update after pump",
+                    toggle.isOn);
             }
         }
 
@@ -304,9 +438,20 @@ namespace Unitas.Bridge.Tests
 
                 Check.That("ScrollRect binds to the native scene object", scroll.NativeObjectId != 0UL);
 
+                int heardCount = 0;
+                Vector2 heard = Vector2.zero;
+                scroll.onValueChanged.AddListener(position =>
+                {
+                    heard = position;
+                    heardCount++;
+                });
+
                 scroll.normalizedPosition = new Vector2(0.3f, 0.7f);
                 Check.Equal("Managed ScrollRect.normalizedPosition.x sticks", 0.3f, scroll.normalizedPosition.x);
                 Check.Equal("Managed ScrollRect.normalizedPosition.y sticks", 0.7f, scroll.normalizedPosition.y);
+                Check.Equal("Setting ScrollRect.normalizedPosition fires onValueChanged once", 1, heardCount);
+                Check.Equal("onValueChanged carries horizontal 0.3", 0.3f, heard.x);
+                Check.Equal("onValueChanged carries vertical 0.7", 0.7f, heard.y);
 
                 Check.That(
                     "TryGetScrollRectNormalizedPosition reads the native position",
@@ -315,6 +460,93 @@ namespace Unitas.Bridge.Tests
                         out Vector2 nativePosition));
                 Check.Equal("Native scroll horizontal matches 0.3", 0.3f, nativePosition.x);
                 Check.Equal("Native scroll vertical matches 0.7", 0.7f, nativePosition.y);
+
+                heardCount = 0;
+                Check.Equal(
+                    "Native SetScrollRectNormalizedPosition returns success",
+                    0,
+                    provider.SetScrollRectNormalizedPosition(scroll.NativeObjectId, 0.15f, 0.85f));
+                Ui.PumpClicks();
+                Check.Equal(
+                    "ScrollRect pull sync pumps onValueChanged for native position drift",
+                    1,
+                    heardCount);
+                Check.Equal("Pumped ScrollRect onValueChanged carries horizontal 0.15", 0.15f, heard.x);
+                Check.Equal("Pumped ScrollRect onValueChanged carries vertical 0.85", 0.85f, heard.y);
+                Check.Equal(
+                    "Managed ScrollRect.normalizedPosition.x follows native pull sync",
+                    0.15f,
+                    scroll.normalizedPosition.x);
+                Check.Equal(
+                    "Managed ScrollRect.normalizedPosition.y follows native pull sync",
+                    0.85f,
+                    scroll.normalizedPosition.y);
+            }
+        }
+
+        private static void ScrollRectSilentNativeUpdateIsVisibleBeforePump(string scenePath)
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                host.LoadScene(scenePath);
+                host.Tick(FrameSeconds);
+
+                IUiProvider? provider = Ui.Provider;
+                Check.That("Silent scroll rect test installs the native uGUI provider", provider != null);
+                if (provider == null)
+                {
+                    return;
+                }
+
+                GameObject? owner = GameObject.Find(LabelObjectName);
+                Check.That("Silent scroll rect test finds the scene label", owner != null);
+                if (owner == null)
+                {
+                    return;
+                }
+
+                ScrollRect? scroll = owner.AddComponent<ScrollRect>();
+                Check.That("Silent scroll rect test attaches a ScrollRect", scroll != null);
+                if (scroll == null)
+                {
+                    return;
+                }
+
+                scroll.normalizedPosition = new Vector2(0.3f, 0.7f);
+
+                int heardCount = 0;
+                scroll.onValueChanged.AddListener(_ => heardCount++);
+
+                Check.Equal(
+                    "Silent native SetScrollRectNormalizedPosition returns success",
+                    0,
+                    provider.SetScrollRectNormalizedPosition(scroll.NativeObjectId, 0.4f, 0.2f));
+                Check.Equal(
+                    "ScrollRect.normalizedPosition.x reflects silent native update before pump",
+                    0.4f,
+                    scroll.normalizedPosition.x);
+                Check.Equal(
+                    "ScrollRect.normalizedPosition.y reflects silent native update before pump",
+                    0.2f,
+                    scroll.normalizedPosition.y);
+                Check.Equal(
+                    "Silent native scroll update does not fire onValueChanged before pump",
+                    0,
+                    heardCount);
+
+                Ui.PumpClicks();
+                Check.Equal(
+                    "Silent native scroll update already mirrored by getter does not fire after pump",
+                    0,
+                    heardCount);
+                Check.Equal(
+                    "ScrollRect.normalizedPosition.x still matches silent native update after pump",
+                    0.4f,
+                    scroll.normalizedPosition.x);
+                Check.Equal(
+                    "ScrollRect.normalizedPosition.y still matches silent native update after pump",
+                    0.2f,
+                    scroll.normalizedPosition.y);
             }
         }
 

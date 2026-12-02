@@ -261,6 +261,7 @@ namespace UnityEngine.UI
             PumpInputFields(provider);
             PumpSliders(provider);
             PumpToggles(provider);
+            PumpScrollRects(provider);
 
             int count = provider.PollClicks(ClickBuffer);
             if (count <= 0)
@@ -342,6 +343,12 @@ namespace UnityEngine.UI
             }
 
             return Math.Max(0, count);
+        }
+
+        private static int PumpScrollRects(IUiProvider provider)
+        {
+            UiScrollRects.SyncAll(provider);
+            return UiScrollRects.SyncNativePositions(provider);
         }
 
         private static void DispatchClick(ulong objectId)

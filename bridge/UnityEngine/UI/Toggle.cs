@@ -33,7 +33,11 @@ namespace UnityEngine.UI
 
         public bool isOn
         {
-            get => _isOn;
+            get
+            {
+                PullNativeIsOn();
+                return _isOn;
+            }
             set => SetIsOn(value, sendCallback: true);
         }
 
@@ -87,7 +91,13 @@ namespace UnityEngine.UI
 
         public bool HandleNativeValueChanged(bool value)
         {
-            SetIsOn(value, sendCallback: true, pushNative: false);
+            _isOn = value;
+            if (_isOn && _group != null && _group.ToggleAllowedExclusive(this))
+            {
+                _group.NotifyToggleOn(this);
+            }
+
+            onValueChanged.Invoke(_isOn);
             return true;
         }
 
@@ -112,6 +122,19 @@ namespace UnityEngine.UI
                 _interactable && isActiveAndEnabled,
                 ResolveRelatedId(_graphic),
                 _group != null ? _group.NativeObjectId : 0UL);
+        }
+
+        private void PullNativeIsOn()
+        {
+            if (!TryEnsureNativeSync(out IUiProvider provider, out ulong objectId))
+            {
+                return;
+            }
+
+            if (provider.TryGetToggleIsOn(objectId, out bool nativeIsOn))
+            {
+                _isOn = nativeIsOn;
+            }
         }
 
         private void SetIsOn(bool value, bool sendCallback, bool pushNative = true)

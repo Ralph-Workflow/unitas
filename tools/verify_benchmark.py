@@ -34,6 +34,7 @@ EDITOR_DLL = (
 )
 SOLUTION = REPO_ROOT / "bridge" / "Unitas.sln"
 RUNTIME_LIBRARY = REPO_ROOT / "target" / "debug" / "libunitas_runtime.dylib"
+PLAYER_BINARY = REPO_ROOT / "target" / "debug" / "unitas-player"
 DATA_RELATIVE = Path("samples/marble-rush/Benchmarks/agent-authoring/bonus-pickup")
 DATA_DIR = REPO_ROOT / DATA_RELATIVE
 WORKSPACE_DATA_DIR = WORKSPACE_ROOT / DATA_RELATIVE
@@ -380,6 +381,34 @@ def check_inputs(criteria: list[Criterion]) -> bool:
 
 
 def build_lane(criteria: list[Criterion], env: dict[str, str]) -> bool:
+    for name, command in (
+        ("runtime-build", ["cargo", "build", "-p", "unitas-runtime"]),
+        (
+            "player-build",
+            ["cargo", "build", "-p", "unitas-build", "--bin", "unitas-player"],
+        ),
+    ):
+        build_rc, build_output = run_command(
+            command,
+            REPO_ROOT,
+            env,
+            BUILD_BUDGET_SECONDS,
+        )
+        if build_rc != 0:
+            emit(build_output)
+            return record(
+                criteria,
+                "build",
+                ok=False,
+                detail=f"the {name} step exited {build_rc}",
+            )
+    if not PLAYER_BINARY.is_file():
+        return record(
+            criteria,
+            "build",
+            ok=False,
+            detail=f"the player build produced no binary at {PLAYER_BINARY}",
+        )
     build_rc, build_output = run_command(
         ["dotnet", "build", str(SOLUTION), "--configuration", "Release"],
         REPO_ROOT,

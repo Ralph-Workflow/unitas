@@ -78,7 +78,11 @@ namespace UnityEngine.UI
 
         public float value
         {
-            get => _value;
+            get
+            {
+                PullNativeValue();
+                return _value;
+            }
             set => SetValue(value, sendCallback: true);
         }
 
@@ -86,8 +90,9 @@ namespace UnityEngine.UI
         {
             get
             {
+                float current = value;
                 float span = _maxValue - _minValue;
-                return span > 0f ? Mathf.Clamp01((_value - _minValue) / span) : 0f;
+                return span > 0f ? Mathf.Clamp01((current - _minValue) / span) : 0f;
             }
             set => SetValue(_minValue + Mathf.Clamp01(value) * (_maxValue - _minValue), true);
         }
@@ -150,7 +155,14 @@ namespace UnityEngine.UI
 
         public bool HandleNativeValueChanged(float nativeValue)
         {
-            SetValue(nativeValue, sendCallback: true, pushNative: false);
+            float clamped = Mathf.Clamp(nativeValue, Mathf.Min(_minValue, _maxValue), Mathf.Max(_minValue, _maxValue));
+            if (_wholeNumbers)
+            {
+                clamped = Mathf.Round(clamped);
+            }
+
+            _value = clamped;
+            onValueChanged.Invoke(_value);
             return true;
         }
 
@@ -179,6 +191,19 @@ namespace UnityEngine.UI
                 _interactable && isActiveAndEnabled,
                 ResolveRelatedId(_fillRect),
                 ResolveRelatedId(_handleRect));
+        }
+
+        private void PullNativeValue()
+        {
+            if (!TryEnsureNativeSync(out IUiProvider provider, out ulong objectId))
+            {
+                return;
+            }
+
+            if (provider.TryGetSliderValue(objectId, out float nativeValue))
+            {
+                _value = nativeValue;
+            }
         }
 
         private void SetValue(float value, bool sendCallback, bool pushNative = true)

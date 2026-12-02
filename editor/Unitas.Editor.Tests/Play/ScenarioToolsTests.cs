@@ -27,6 +27,8 @@ namespace Unitas.Editor.Tests.Play
             SubstituteCreatedFileIdReplacesAndRequiresCreate();
             HeadlessCliMapsScenarioOutcomeToExitCodes();
             CreateEditorStepBindsTheDestroyStepToTheAppliedFileId();
+            PlayWorkerPathFormSurvivesDocumentOnlyRejection();
+            RegisteredToolRunsBonusPickupAcceptanceWithoutInvalidRequest();
         }
 
         private static void CliArgsParsesRunScenarioOption()
@@ -198,6 +200,109 @@ namespace Unitas.Editor.Tests.Play
             }
 
             Check.That("scenario-run: missing scenario file is a reported tool error", reported);
+        }
+
+        // The play worker's path form is the durable scenario mode: an older
+        // control protocol rejects an inline document with bare "invalid
+        // request", which is the failure the agent-authoring benchmark saw.
+        // The editor must stage the prepared play document and name it by path.
+        private static void PlayWorkerPathFormSurvivesDocumentOnlyRejection()
+        {
+            string directory = Path.Combine(
+                Path.GetTempPath(),
+                "unitas-scenario-path-form-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            string? previousBinary = Environment.GetEnvironmentVariable(WorkerProcess.PlayerBinaryEnvVar);
+            try
+            {
+                Environment.SetEnvironmentVariable(
+                    WorkerProcess.PlayerBinaryEnvVar,
+                    WritePathOnlyPlayer(directory));
+                using McpHost host = CreateScenarioHost(out string sessionId);
+                string failure = string.Empty;
+                JsonObject? envelope = null;
+                try
+                {
+                    envelope = RunScenario(host, sessionId, WritePassingScenario(directory));
+                }
+                catch (Exception error)
+                {
+                    failure = error.Message;
+                }
+
+                Check.That(
+                    failure.Length == 0
+                        ? "scenario-run: path-form worker accepts the staged play document"
+                        : "scenario-run: path-form worker accepts the staged play document: " + failure,
+                    failure.Length == 0 && envelope != null);
+                if (envelope == null)
+                {
+                    return;
+                }
+
+                JsonObject content = (JsonObject)envelope["content"]!;
+                Check.Equal(
+                    "scenario-run: path-form worker report is passed",
+                    "passed",
+                    content["status"]?.GetValue<string>() ?? string.Empty);
+                Check.That(
+                    "scenario-run: path-form mode does not surface invalid request",
+                    !(content["error"]?.GetValue<string>() ?? string.Empty)
+                        .Contains("invalid request", StringComparison.Ordinal));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(WorkerProcess.PlayerBinaryEnvVar, previousBinary);
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+
+        // The agent-authoring acceptance document is the named scenario.run
+        // mode the benchmark drives: it must reach the worker and return a
+        // structured report instead of failing the play worker as invalid request.
+        private static void RegisteredToolRunsBonusPickupAcceptanceWithoutInvalidRequest()
+        {
+            using McpHost host = CreateScenarioHost(out string sessionId);
+            string projectRoot = ResolveRepoDirectory("samples/marble-rush");
+            string failure = string.Empty;
+            JsonObject? envelope = null;
+            try
+            {
+                envelope = (JsonObject)host.CallTool(
+                    sessionId,
+                    "scenario.run",
+                    new JsonObject
+                    {
+                        ["scenarioPath"] =
+                            "Benchmarks/agent-authoring/bonus-pickup/acceptance.scenario.json",
+                        ["projectPath"] = projectRoot,
+                    });
+            }
+            catch (Exception error)
+            {
+                failure = error.Message;
+            }
+
+            Check.That(
+                failure.Length == 0
+                    ? "scenario-run: bonus-pickup acceptance reaches the play worker"
+                    : "scenario-run: bonus-pickup acceptance reaches the play worker: " + failure,
+                failure.Length == 0 && envelope != null);
+            if (envelope == null)
+            {
+                return;
+            }
+
+            Check.That(
+                "scenario-run: bonus-pickup acceptance does not fail as invalid request",
+                !failure.Contains("invalid request", StringComparison.Ordinal));
+            JsonObject content = (JsonObject)envelope["content"]!;
+            Check.That(
+                "scenario-run: bonus-pickup acceptance returns a scenario report",
+                content["status"] != null);
+            Check.That(
+                "scenario-run: bonus-pickup acceptance reports checkpoints",
+                content["checkpoints"] is JsonArray checkpoints && checkpoints.Count == 3);
         }
 
         private static void SubstituteCreatedFileIdReplacesAndRequiresCreate()
@@ -568,6 +673,51 @@ namespace Unitas.Editor.Tests.Play
             };
             string path = Path.Combine(directory, "failing.scenario.json");
             File.WriteAllText(path, scenario.ToJsonString());
+            return path;
+        }
+
+        // A worker that speaks only the path form of the scenario command: an
+        // inline document is the pre-isolation protocol rejection the benchmark
+        // recorded as bare "invalid request".
+        private static string WritePathOnlyPlayer(string directory)
+        {
+            string path = Path.Combine(directory, "path-only-player.py");
+            File.WriteAllText(
+                path,
+                "#!/usr/bin/env python3\n"
+                + "import json, os, sys\n"
+                + "for raw in sys.stdin:\n"
+                + "    line = raw.strip()\n"
+                + "    if not line:\n"
+                + "        continue\n"
+                + "    request = json.loads(line)\n"
+                + "    if 'document' in request:\n"
+                + "        print(json.dumps({'ok': False, 'error': 'invalid request'}), flush=True)\n"
+                + "        continue\n"
+                + "    scenario_path = request.get('path')\n"
+                + "    if not isinstance(scenario_path, str) or not os.path.isfile(scenario_path):\n"
+                + "        print(json.dumps({'ok': False, 'error': 'invalid request'}), flush=True)\n"
+                + "        continue\n"
+                + "    with open(scenario_path, encoding='utf-8') as handle:\n"
+                + "        document = json.load(handle)\n"
+                + "    report = {\n"
+                + "        'scenario': document.get('name', 'path-only'),\n"
+                + "        'status': 'passed',\n"
+                + "        'setup': {'ok': True, 'scene': None, 'error': None},\n"
+                + "        'steps': [],\n"
+                + "        'checkpoints': [],\n"
+                + "        'messages': [],\n"
+                + "        'captures': [],\n"
+                + "        'repeatable': None,\n"
+                + "    }\n"
+                + "    print(json.dumps({'ok': True, 'report': report}), flush=True)\n");
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(
+                    path,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+
             return path;
         }
 
