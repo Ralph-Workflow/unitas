@@ -12,7 +12,9 @@ namespace Unitas.PlayerHost.Web
             int presentStatus,
             double nativeProfilerMs,
             int frameCount,
-            bool managedBoot)
+            bool managedBoot,
+            int scriptInitializedCount,
+            string scriptLoadFailureReason)
         {
             JsonObject facts = new JsonObject
             {
@@ -24,6 +26,8 @@ namespace Unitas.PlayerHost.Web
                 ["frameCount"] = frameCount,
                 ["managedBoot"] = managedBoot ? 1 : 0,
                 ["managedSceneObjectCount"] = sceneObjectCount,
+                ["scriptInitializedCount"] = scriptInitializedCount,
+                ["scriptLoadFailureReason"] = scriptLoadFailureReason ?? string.Empty,
             };
             return facts.ToJsonString();
         }

@@ -203,7 +203,8 @@ fn a_multisampled_live_surface_resolves_the_scene_it_draws() -> Result<(), Rende
 
     renderer.set_sample_count(4);
     let multisampled_texture = target(&renderer);
-    let multisampled_view = multisampled_texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let multisampled_view =
+        multisampled_texture.create_view(&wgpu::TextureViewDescriptor::default());
     let scope = renderer
         .device()
         .push_error_scope(wgpu::ErrorFilter::Validation);

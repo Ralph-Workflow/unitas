@@ -212,6 +212,8 @@ REPORT_FIELDS: tuple[str, ...] = (
 )
 
 SCENE_FACTS_PREFIX = "unitas-scene-facts "
+SCRIPT_INITIALIZED_COUNT_KEY = "scriptInitializedCount"
+SCRIPT_LOAD_FAILURE_REASON_KEY = "scriptLoadFailureReason"
 
 LANE_METADATA: tuple[tuple[str, str], ...] = (
     ("owner", "platforms"),
@@ -1037,6 +1039,30 @@ def cooked_request_path(report: dict[str, object]) -> str:
     return ""
 
 
+def script_failure_reason(facts: dict[str, object]) -> str | None:
+    if SCRIPT_INITIALIZED_COUNT_KEY not in facts:
+        return (
+            f"the unitas-scene-facts console line carries no {SCRIPT_INITIALIZED_COUNT_KEY}; "
+            "the lane requires the number of packaged game scripts the browser host "
+            "initialized"
+        )
+    load_failure = str(facts.get(SCRIPT_LOAD_FAILURE_REASON_KEY, ""))
+    if load_failure:
+        return (
+            f"the unitas-scene-facts console line carries "
+            f"{SCRIPT_LOAD_FAILURE_REASON_KEY}='{load_failure}'; the lane requires the "
+            "browser host to load the packaged game scripts and initialize them"
+        )
+    script_count = as_int(facts.get(SCRIPT_INITIALIZED_COUNT_KEY), 0)
+    if script_count <= 0:
+        return (
+            f"the unitas-scene-facts console line carries {SCRIPT_INITIALIZED_COUNT_KEY}="
+            f"{script_count}; the lane requires at least 1 packaged game script the browser "
+            "host initialized"
+        )
+    return None
+
+
 def managed_failure_reason(report: dict[str, object]) -> str | None:
     facts = scene_facts(report.get("console"))
     if facts is None:
@@ -1068,7 +1094,7 @@ def managed_failure_reason(report: dict[str, object]) -> str | None:
             f"managed code counted {managed_objects} scene objects; the native runtime "
             f"reports {native_objects}; the lane requires the two counts to agree"
         )
-    return None
+    return script_failure_reason(facts)
 
 
 def packaged_failure_reason(report: dict[str, object]) -> str | None:
@@ -1823,8 +1849,9 @@ def write_lane_success(report: dict[str, object]) -> None:
         f"OK verify-web (web-managed): the managed host booted and drove the scene load "
         f"(managedBoot={facts.get('managedBoot')}), counting "
         f"{facts.get('managedSceneObjectCount')} scene object(s) through the bindings, the "
-        f"same count the native runtime reports; the packaged app ships "
-        f"{report['module_bytes']} bytes of wasm and rendered its first frame "
+        f"same count the native runtime reports, and initialized "
+        f"{facts.get(SCRIPT_INITIALIZED_COUNT_KEY)} packaged game script(s); the packaged "
+        f"app ships {report['module_bytes']} bytes of wasm and rendered its first frame "
         f"{report['boot_milliseconds']:.0f}ms after page navigation start\n"
     )
     sys.stdout.write(

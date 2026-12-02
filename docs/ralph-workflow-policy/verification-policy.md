@@ -373,7 +373,7 @@ The named non-default profiles, each with the five required fields:
   time and a busy host can dampen noise but never mask a regression; fails
   hard when run; last run
   2026-11-26, recorded in the gate-lane review entry below; staleness horizon
-  one milestone. The lane reports nineteen measurements: import throughput,
+  one milestone. The lane reports twenty measurements: import throughput,
   scene load, physics step, 2D physics step (`physics2d_step`), particle eval, animation eval, the
   100,000-GameObject frame loop, `world_scale_100k` (the core scene graph
   holding 100,000 GameObjects, with handle lookup under churn, bulk hierarchy
@@ -387,7 +387,9 @@ The named non-default profiles, each with the five required fields:
   the fixed-capacity ring, against the measured refill budget),
   `binding_call_overhead` (the per-call
   cost of one C#-to-native binding call through the managed host's P/Invoke
-  boundary), and the five editor and MCP
+  boundary), `physics_binding_call_overhead` (the per-call cost of one
+  C#-to-native physics binding call that reads a body's velocity through the
+  managed host's P/Invoke boundary), and the five editor and MCP
   measurements `editor_startup` (editor process start to a responsive MCP
   state), `editor_project_open` (opening `samples/marble-rush` through the
   editor's MCP surface), `editor_hierarchy_search_100k` (the hierarchy query at

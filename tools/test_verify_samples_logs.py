@@ -457,6 +457,14 @@ def _drive_packaged(
         )
 
 
+def _sweep_failure_reason(payload: dict[str, object], frame_rates: list[float]) -> str:
+    try:
+        _drive_packaged(payload, frame_rates)
+    except verify_samples.PackagedProofError as error:
+        return str(error)
+    return ""
+
+
 def test_a_failed_frame_rate_sweep_fails_the_packaged_run() -> None:
     payload: dict[str, object] = {"report": {"status": "passed"}, "sweep": "fail"}
     _assert_packaged_proof_error("sweep", lambda: _drive_packaged(payload, [30.0, 60.0]))

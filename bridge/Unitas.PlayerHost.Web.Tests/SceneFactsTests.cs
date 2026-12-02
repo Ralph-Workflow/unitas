@@ -7,7 +7,7 @@ namespace Unitas.PlayerHost.Web.Tests
     {
         public static void Run()
         {
-            string facts = SceneFacts.Build(7, true, 3, 0, 12.5, 12, true);
+            string facts = SceneFacts.Build(7, true, 3, 0, 12.5, 12, true, 2, string.Empty);
             JsonNode? payload = JsonNode.Parse(facts);
             Check.That("the scene facts parse as a JSON object", payload is JsonObject);
             if (payload is not JsonObject sceneFacts)
@@ -30,11 +30,15 @@ namespace Unitas.PlayerHost.Web.Tests
             Check.That(
                 "the scene facts carry the native profiler total",
                 ReadDouble(sceneFacts, "nativeProfilerMs") == 12.5);
+            Check.Equal("the scene facts carry the initialized script count", 2, ReadInt(sceneFacts, "scriptInitializedCount"));
+            Check.That(
+                "the scene facts carry an empty script load failure reason",
+                (sceneFacts["scriptLoadFailureReason"]?.GetValue<string>() ?? "x").Length == 0);
             Check.That(
                 "the scene facts dropped the probe's input state",
                 sceneFacts["inputStateBefore"] is null && sceneFacts["inputStateAfter"] is null);
 
-            string failed = SceneFacts.Build(0, false, 0, -3, 0.0, 0, false);
+            string failed = SceneFacts.Build(0, false, 0, -3, 0.0, 0, false, 0, "the browser could not load the packaged game assembly");
             JsonNode? failedPayload = JsonNode.Parse(failed);
             Check.That("the failed scene facts parse as a JSON object", failedPayload is JsonObject);
             if (failedPayload is JsonObject failedFacts)
@@ -43,6 +47,10 @@ namespace Unitas.PlayerHost.Web.Tests
                 Check.Equal("the failed scene facts clear the scene ready flag", 0, ReadInt(failedFacts, "sceneReady"));
                 Check.Equal("the failed scene facts report no scene objects", 0, ReadInt(failedFacts, "managedSceneObjectCount"));
                 Check.Equal("the failed scene facts report the failed present", -3, ReadInt(failedFacts, "presentStatus"));
+                Check.Equal("the failed scene facts report no initialized script", 0, ReadInt(failedFacts, "scriptInitializedCount"));
+                Check.That(
+                    "the failed scene facts carry the script load failure reason",
+                    failedFacts["scriptLoadFailureReason"]?.GetValue<string>() == "the browser could not load the packaged game assembly");
             }
         }
 

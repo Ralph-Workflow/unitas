@@ -64,6 +64,7 @@ AUDIO_CALLBACK_CEILING_MS = round(
 AUDIO_REFILL = "audio_refill"
 BRIDGE_TESTS = "bridge/Unitas.Bridge.Tests/bin/Release/net8.0/Unitas.Bridge.Tests"
 BINDING_CALL_OVERHEAD = "binding_call_overhead"
+PHYSICS_BINDING_CALL_OVERHEAD = "physics_binding_call_overhead"
 EDITOR_TESTS = "editor/Unitas.Editor.Tests/bin/Release/net8.0/Unitas.Editor.Tests.dll"
 EDITOR_MEASUREMENT_CEILINGS_MS: dict[str, float] = {
     "editor_startup": 5000.0,
@@ -221,6 +222,13 @@ MEASUREMENTS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
+        PHYSICS_BINDING_CALL_OVERHEAD,
+        (
+            BRIDGE_TESTS,
+            "--perf",
+        ),
+    ),
+    (
         PLAYER_STARTUP,
         (
             sys.executable,
@@ -301,6 +309,7 @@ BYTES_MEASUREMENTS = frozenset({PLAYERLOOP_FRAME_ALLOCATIONS})
 MEASUREMENT_PRECISION: dict[str, int] = {
     SCRIPTING_CALL_COST: 6,
     BINDING_CALL_OVERHEAD: 6,
+    PHYSICS_BINDING_CALL_OVERHEAD: 6,
 }
 
 MEASUREMENT_LINE = re.compile(r"measurement=(\S+) value_ms=([0-9.]+) ceiling_ms=([0-9.]+)")
@@ -336,12 +345,13 @@ def help_text() -> str:
     return "\n".join(
         [
             "usage: verify_perf.py [--help] [--metadata]",
-            "Runs the nineteen perf measurements (import throughput, scene load, physics",
+            "Runs the twenty perf measurements (import throughput, scene load, physics",
             "step, 2D physics step, particle eval, animation eval, 100k GameObject frame loop,",
             "GameObject world scale, scripting call cost, PlayerLoop frame allocations,",
-            "binding call overhead, player startup, audio callback headroom, storage-backed",
-            "music refill, editor startup, editor project open, editor hierarchy search at the",
-            "scale floor, editor property edit and undo, and editor MCP round trip) and fails",
+            "binding call overhead, physics binding call overhead, player startup, audio",
+            "callback headroom, storage-backed music refill, editor startup, editor project",
+            "open, editor hierarchy search at the scale floor, editor property edit and undo,",
+            "and editor MCP round trip) and fails",
             "hard when any value breaches its ceiling. A time-valued measurement is judged on",
             "contention-adjusted time, so a host kept busy by processes outside the lane cannot",
             "fail a measurement, and one re-measure settles a breach. The contention discount",

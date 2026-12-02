@@ -251,8 +251,8 @@ pub const WEB_RUNTIME_WASM32_GAPS: [WebRuntimeCompileGap; 4] = [
     WebRuntimeCompileGap {
         crate_name: "unitas-runtime",
         version: "0.1.0",
-        dependency_chain: "unitas-runtime time source; the cfg(target_arch = \"wasm32\") zero-elapsed Instant stub in crates/unitas-runtime/src/time.rs",
-        failure_summary: "profiler and timing report zero elapsed on wasm32 until a browser time source replaces the stub Instant",
+        dependency_chain: "unitas-runtime time source; crates/unitas-runtime/src/time.rs keeps std::time::Instant for the shipping wasm32-unknown-emscripten target and cfg-gates the zero-elapsed Instant stub to wasm32-unknown-unknown, and crates/unitas-runtime/src/presenter.rs reads std::time::Instant directly for the device audio wall clock",
+        failure_summary: "profiler and timing report real elapsed time on the shipping web target wasm32-unknown-emscripten; the zero-elapsed Instant stub and the direct std::time::Instant read in crates/unitas-runtime/src/presenter.rs, which has no clock on wasm32-unknown-unknown, are confined to the non-shipping wasm32-unknown-unknown triple",
     },
     WebRuntimeCompileGap {
         crate_name: "unitas-runtime",

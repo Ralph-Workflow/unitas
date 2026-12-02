@@ -14,6 +14,17 @@ if TYPE_CHECKING:
 
 FRAME_LOOP = "frame_loop_100k"
 AUDIO_REFILL = "audio_refill"
+PHYSICS_BINDING_CALL_OVERHEAD = "physics_binding_call_overhead"
+BRIDGE_PERF_OUTPUT = (
+    "measurement=scripting_call_cost value_ms=0.000204 ceiling_ms=0.000446\n"
+    "measurement=playerloop_frame_allocations value_bytes=1030.400000 "
+    "ceiling_bytes=6566.880000\n"
+    "measurement=binding_call_overhead value_ms=0.001131 ceiling_ms=0.000230\n"
+    "measurement=physics_binding_call_overhead value_ms=0.000500 ceiling_ms=0.001000\n"
+)
+PHYSICS_CEILING_MS = 0.001
+PHYSICS_UNDER_CEILING_MS = 0.0005
+PHYSICS_OVER_CEILING_MS = 0.9
 MEASURED_VALUE = 1.0
 MEASURED_CEILING = 8.4
 CONTENDED_VALUE = 500.0
@@ -49,6 +60,55 @@ def test_the_lane_registers_the_storage_backed_music_refill_measurement() -> Non
         "perf_audio_refill",
     )
     assert "--ignored" in command
+
+
+def test_the_lane_registers_the_physics_binding_call_measurement() -> None:
+    registered = dict(verify_perf.MEASUREMENTS)
+    assert PHYSICS_BINDING_CALL_OVERHEAD in registered
+    assert registered[PHYSICS_BINDING_CALL_OVERHEAD] == (verify_perf.BRIDGE_TESTS, "--perf")
+
+
+def test_the_lane_accepts_an_under_ceiling_physics_binding_call_measurement() -> None:
+    completed = subprocess.CompletedProcess(
+        args=("bridge",),
+        returncode=0,
+        stdout=BRIDGE_PERF_OUTPUT,
+        stderr="",
+    )
+    with mock.patch("subprocess.run", return_value=completed):
+        check, failed = verify_perf.run_lane_measurement(
+            PHYSICS_BINDING_CALL_OVERHEAD,
+            ("bridge",),
+            {},
+        )
+    assert failed is False
+    assert check["ok"] is True
+    assert check["value"] == PHYSICS_UNDER_CEILING_MS
+    assert check["threshold"] == PHYSICS_CEILING_MS
+
+
+def test_the_lane_rejects_an_over_ceiling_physics_binding_call_measurement() -> None:
+    completed = subprocess.CompletedProcess(
+        args=("bridge",),
+        returncode=0,
+        stdout=BRIDGE_PERF_OUTPUT.replace(
+            f"value_ms={PHYSICS_UNDER_CEILING_MS:.6f}",
+            f"value_ms={PHYSICS_OVER_CEILING_MS:.6f}",
+        ),
+        stderr="",
+    )
+    with mock.patch("subprocess.run", return_value=completed) as run:
+        check, failed = verify_perf.run_lane_measurement(
+            PHYSICS_BINDING_CALL_OVERHEAD,
+            ("bridge",),
+            {},
+        )
+    bridge_runs = [call for call in run.call_args_list if call.args[0] == ["bridge"]]
+    assert len(bridge_runs) == RE_MEASURE_CALLS
+    assert failed is True
+    assert check["ok"] is False
+    assert check["threshold"] == PHYSICS_CEILING_MS
+    assert "breaches" in str(check["detail"])
 
 
 def test_a_breach_on_an_uncontended_host_fails_the_measurement() -> None:

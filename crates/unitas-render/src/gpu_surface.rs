@@ -47,6 +47,12 @@ struct SurfaceOverlays<'a> {
     canvas: &'a [CanvasUiItem],
 }
 
+/// The view the surface frame renders into and the size of that view.
+struct SurfaceFrameTarget<'a> {
+    view: &'a wgpu::TextureView,
+    size: (u32, u32),
+}
+
 struct SurfacePasses<'a> {
     graph: &'a RenderGraph,
     items: &'a [DrawItem<'a>],
@@ -120,7 +126,13 @@ impl Renderer {
         configuration.usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
         surface.configure(&self.device, &configuration);
         let mut state = lock(&self.surface);
-        let surface_state = self.ensure_surface_state(&mut state, configuration.format, (width, height));
+        let Some(surface_state) =
+            self.ensure_surface_state(&mut state, configuration.format, (width, height))
+        else {
+            return Err(RenderError::SurfaceUnavailable(
+                "the surface state was not created".to_string(),
+            ));
+        };
         surface_state.config_size = (width, height);
         Ok(configuration)
     }
@@ -237,7 +249,7 @@ impl Renderer {
         state: &'a mut Option<SurfaceState>,
         format: wgpu::TextureFormat,
         size: (u32, u32),
-    ) -> &'a mut SurfaceState {
+    ) -> Option<&'a mut SurfaceState> {
         let sample_count = self.effective_sample_count(format);
         let stale = match state.as_ref() {
             Some(existing) => existing.format != format || existing.sample_count != sample_count,
@@ -260,7 +272,7 @@ impl Renderer {
                 scene_size: (0, 0),
             });
         }
-        state.as_mut().expect("the surface state was just created")
+        state.as_mut()
     }
 
     /// Renders the surface path into a view with the surface pipelines. A
@@ -270,18 +282,16 @@ impl Renderer {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         surface_state: &mut SurfaceState,
-        output_view: &wgpu::TextureView,
-        size: (u32, u32),
+        target: SurfaceFrameTarget<'_>,
         items: &[DrawItem<'_>],
         scene: RenderScene<'_>,
         overlays: SurfaceOverlays<'_>,
     ) -> Result<(), RenderError> {
+        let size = target.size;
+        let output_view = target.view;
         if surface_state.depth_size != size {
-            surface_state.depth = self.create_depth_texture_with_samples(
-                size.0,
-                size.1,
-                surface_state.sample_count,
-            );
+            surface_state.depth =
+                self.create_depth_texture_with_samples(size.0, size.1, surface_state.sample_count);
             surface_state.depth_size = size;
         }
         let sample_count = surface_state.sample_count;
@@ -352,8 +362,10 @@ impl Renderer {
         self.encode_surface_frame(
             &mut encoder,
             surface_state,
-            &color_view,
-            size,
+            SurfaceFrameTarget {
+                view: &color_view,
+                size,
+            },
             &items,
             scene,
             overlays,
@@ -378,7 +390,11 @@ impl Renderer {
         }
         let items = material_draw_items(frame.instances);
         let mut state = lock(&self.surface);
-        let surface_state = self.ensure_surface_state(&mut state, format, size);
+        let Some(surface_state) = self.ensure_surface_state(&mut state, format, size) else {
+            return Err(RenderError::SurfaceUnavailable(
+                "the surface state was not created".to_string(),
+            ));
+        };
         let overlays = SurfaceOverlays {
             overlay: frame.overlay,
             canvas: frame.canvas,
@@ -391,8 +407,7 @@ impl Renderer {
         self.encode_surface_frame(
             &mut encoder,
             surface_state,
-            view,
-            size,
+            SurfaceFrameTarget { view, size },
             &items,
             frame.scene,
             overlays,
@@ -431,11 +446,7 @@ impl Renderer {
             self.view_pipelines(format)
         };
         let depth_texture = if sample_count > 1 {
-            Some(self.create_depth_texture_with_samples(
-                frame.size.0,
-                frame.size.1,
-                sample_count,
-            ))
+            Some(self.create_depth_texture_with_samples(frame.size.0, frame.size.1, sample_count))
         } else {
             None
         };

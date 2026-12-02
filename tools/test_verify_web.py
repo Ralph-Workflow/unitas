@@ -50,6 +50,8 @@ MOUSE_MODE_TRUSTED = "cdp-trusted"
 MOUSE_MODE_UNTRUSTED = "synthetic-untrusted"
 PREFS_KEY = "unity-web-prefs"
 PREFS_VALUE = '{"quality":"high"}'
+SCRIPT_INITIALIZED_COUNT = 2
+SCRIPT_LOAD_FAILURE = "the staged game assembly could not be loaded"
 
 
 def mouse_buttons_verdict() -> list[dict[str, object]]:
@@ -143,6 +145,8 @@ def managed_scene_facts() -> dict[str, object]:
         "sceneReady": 1,
         "managedBoot": MANAGED_BOOT,
         "managedSceneObjectCount": MANAGED_SCENE_OBJECT_COUNT,
+        "scriptInitializedCount": SCRIPT_INITIALIZED_COUNT,
+        "scriptLoadFailureReason": "",
     }
 
 
@@ -479,6 +483,44 @@ def test_a_managed_object_count_that_disagrees_with_the_native_count_fails_the_c
     assert reason is not None
     assert "counted 2 scene objects" in reason
     assert "reports 3" in reason
+
+
+def test_scene_facts_without_a_script_initialization_count_fail_the_managed_contract() -> None:
+    facts = managed_scene_facts()
+    del facts["scriptInitializedCount"]
+    report = facts_report(facts)
+    reason = verify_web.managed_failure_reason(report)
+    assert reason is not None
+    assert "scriptInitializedCount" in reason
+    assert "unitas-scene-facts" in reason
+
+
+def test_scene_facts_with_a_zero_script_initialization_count_fail_the_managed_contract() -> None:
+    report = facts_report({**managed_scene_facts(), "scriptInitializedCount": 0})
+    reason = verify_web.managed_failure_reason(report)
+    assert reason is not None
+    assert "scriptInitializedCount=0" in reason
+
+
+def test_scene_facts_with_a_script_load_failure_reason_fail_the_managed_contract() -> None:
+    report = facts_report(
+        {
+            **managed_scene_facts(),
+            "scriptInitializedCount": 0,
+            "scriptLoadFailureReason": SCRIPT_LOAD_FAILURE,
+        }
+    )
+    reason = verify_web.managed_failure_reason(report)
+    assert reason is not None
+    assert "scriptLoadFailureReason" in reason
+    assert SCRIPT_LOAD_FAILURE in reason
+
+
+def test_scene_facts_with_an_initialized_game_script_pass_the_managed_contract() -> None:
+    report = facts_report(
+        {**managed_scene_facts(), "scriptInitializedCount": 1, "scriptLoadFailureReason": ""}
+    )
+    assert verify_web.managed_failure_reason(report) is None
 
 
 def test_a_lane_report_without_a_packaged_module_size_fails_the_packaged_contract() -> None:

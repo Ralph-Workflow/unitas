@@ -103,7 +103,11 @@ impl Renderer {
         .map_or(1, |(count, _)| count)
     }
 
-    fn multisample_pipelines(&self, format: wgpu::TextureFormat, sample_count: u32) -> Pipelines {
+    pub(super) fn multisample_pipelines(
+        &self,
+        format: wgpu::TextureFormat,
+        sample_count: u32,
+    ) -> Pipelines {
         let mut cache = lock(&self.multisample_pipelines);
         cache
             .entry((format, sample_count))
@@ -199,7 +203,7 @@ impl Renderer {
         self.create_depth_texture_with_samples(width, height, 1)
     }
 
-    fn create_depth_texture_with_samples(
+    pub(super) fn create_depth_texture_with_samples(
         &self,
         width: u32,
         height: u32,

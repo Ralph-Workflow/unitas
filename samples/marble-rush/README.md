@@ -65,6 +65,24 @@ reported with its real state, never hidden.
   `public virtual`; without it the compiler reports CS0114.
 - Project settings for the Built-in render pipeline, Unity 2022.3.62f1.
 
+## Browser target — observed status
+
+**Browser scripting status: not yet demonstrated.** The `make verify-web` lane
+packages this sample's gameplay scene (`Assets/Scenes/MarbleRush.unity`) into the
+.NET WebAssembly player host, boots that packaged app in a real browser, and
+proves that the scene renders (the lane's frame-count floor and its
+canvas-pixel oracle), that browser input reaches the engine (a trusted key flip
+moves `keyState` 0 to 1 to 0), that the native profiler clock advances, and that
+the audio path emits a tone. The lane no longer accepts the managed host's boot
+flag as script evidence: the browser host loads this sample's packaged
+`Assembly-CSharp.dll` and its generated `Unitas.Generated.dll` glue and
+publishes `scriptInitializedCount`, the number of packaged game scripts the
+engine actually initialized, with `scriptLoadFailureReason` when that load
+fails. The lane rejects a payload that carries no script-initialization fact, a
+zero count, or a failure reason, so a green `make verify-web` run is the proof
+that this sample's game scripts ran in the browser; no such green run is
+recorded yet.
+
 ## Acceptance scenarios of the specification, and their real state
 
 | Scenario | State | Evidence |

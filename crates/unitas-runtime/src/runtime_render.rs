@@ -18,6 +18,7 @@ use unitas_render::image::{Image, Rgba8};
 use unitas_render::{
     AmbientSettings, Camera, DirectionalLight, EnvironmentSettings, FogKind, FogSettings, Light2D,
     Light2DKind, MAX_LIGHTS_2D, Mat4, Mesh, MeshAttributes, Renderer, SkyboxSettings, Vec3, cube,
+    cull::{Aabb, Frustum, visible},
     gpu::{GpuLight, GpuLightKind, MAX_GPU_LIGHTS},
     look_at,
 };
@@ -27,7 +28,10 @@ use super::{LoadedScene, Runtime};
 use crate::animation::is_sprite_renderer_sprite_binding;
 use crate::animation_math::normalize_vector;
 use crate::error::RenderError;
-use crate::presenter::{GpuCameraBinding, PresentationStats, scene_gpu_meshes};
+use crate::presenter::{
+    GpuCameraBinding, PresentationStats, scene_gpu_meshes, transform_to_mat4,
+    view_matrix_from_transform,
+};
 use crate::runtime_cooked::{BakedRenderInputs, BakedRenderMaterial, BakedRenderMesh, BakedSprite};
 
 pub const DEFAULT_MATERIAL_COLOR: [f32; 4] = [0.5, 0.5, 0.5, 1.0];
@@ -256,6 +260,7 @@ pub struct RenderWorld {
     material_generation: u64,
     sprite_generation: u64,
     light_generation: u64,
+    camera_generation: u64,
     sprite_rebuilds: AtomicU64,
     transform_queries: AtomicU64,
 }
@@ -286,6 +291,7 @@ impl Default for RenderWorld {
             material_generation: 0,
             sprite_generation: 0,
             light_generation: 0,
+            camera_generation: 0,
             sprite_rebuilds: AtomicU64::new(0),
             transform_queries: AtomicU64::new(0),
         }
@@ -308,6 +314,12 @@ impl RenderWorld {
 
     fn bump_light_generation(&mut self) {
         self.light_generation = self.light_generation.wrapping_add(1);
+    }
+
+    /// Records that a camera changed, so a reader that kept the camera can
+    /// tell that it went stale.
+    fn bump_camera_generation(&mut self) {
+        self.camera_generation = self.camera_generation.wrapping_add(1);
     }
 
     /// Records that a material changed, so a reader that kept it can tell
@@ -361,6 +373,11 @@ impl Runtime {
     /// The generation that changes when any material changes.
     pub fn material_generation(&self) -> u64 {
         self.render.material_generation
+    }
+
+    /// The generation that changes when a camera changes.
+    pub(crate) fn camera_generation(&self) -> u64 {
+        self.render.camera_generation
     }
 
     /// The revision of a material. The revision changes whenever the
@@ -527,6 +544,7 @@ impl Runtime {
                 viewport: None,
             },
         );
+        self.render.bump_camera_generation();
         handle
     }
 
@@ -534,6 +552,7 @@ impl Runtime {
         match self.render.cameras.get_mut(&handle) {
             Some(camera) => {
                 camera.params = params;
+                self.render.bump_camera_generation();
                 true
             }
             None => false,
@@ -1445,6 +1464,52 @@ impl Runtime {
             entity: camera.entity,
             params: camera.params,
         })
+    }
+    /// The frustum the active scene camera sees, so the submission seam can
+    /// leave the meshes the camera cannot see out of the frame. None when
+    /// the scene has no camera, so every mesh stays visible.
+    pub(crate) fn scene_camera_frustum(&self) -> Option<Frustum> {
+        let camera = self.scene_camera()?;
+        let view = match camera.entity {
+            Some(entity) => view_matrix_from_transform(&self.world_transform_of(entity)?),
+            None => GpuCameraBinding::default().view,
+        };
+        let projection = projection_for(&camera.params, self.camera_aspect());
+        Some(Frustum::from_view_projection(
+            &(projection.projection_matrix() * view),
+        ))
+    }
+    /// The aspect the camera renders with, so the frustum covers the frame
+    /// the camera draws.
+    fn camera_aspect(&self) -> f32 {
+        match self.render_viewport() {
+            Some((width, height)) if height > 0 => width.max(1) as f32 / height as f32,
+            _ => 16.0 / 9.0,
+        }
+    }
+    /// Whether the camera sees the renderable's mesh: a mesh without bounds
+    /// stays visible, because the camera cannot rule it out.
+    pub(crate) fn renderable_visible(
+        &self,
+        renderable: &SceneRenderable<'_>,
+        frustum: Option<&Frustum>,
+    ) -> bool {
+        let Some(frustum) = frustum else {
+            return true;
+        };
+        let Some(transform) = self.world_transform_of(renderable.entity) else {
+            return true;
+        };
+        let bounds = Aabb::from_positions(&renderable.mesh.positions);
+        visible(bounds.as_ref(), &transform_to_mat4(&transform), frustum)
+    }
+    /// Whether a renderer draws the entity, so a reader knows the entity's
+    /// move can change what the camera sees.
+    pub(crate) fn has_render_renderer(&self, entity: EntityId) -> bool {
+        self.render
+            .renderers
+            .values()
+            .any(|renderer| renderer.entity == Some(entity))
     }
 
     pub fn sprite_instances(&self) -> Vec<unitas_render::Sprite> {

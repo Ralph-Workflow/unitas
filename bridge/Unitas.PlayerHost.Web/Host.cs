@@ -381,8 +381,53 @@ namespace Unitas.PlayerHost.Web
                 return FailBoot(runtime, (int)PlayerHostStage.BootFailed);
             }
 
-            PublishSceneFacts(rootCount);
+            ScriptExecutionResult scripts = await LoadAndInitializeScriptsAsync().ConfigureAwait(true);
+            PublishSceneFacts(rootCount, scripts);
             return (int)PlayerHostStage.Ok;
+        }
+
+        /// <summary>
+        /// Loads the packaged game scripts from the bundle's managed payload and runs the
+        /// engine's script initialization over them. A payload that cannot be loaded or
+        /// initialized yields a failure reason instead of a count.
+        /// </summary>
+        private static async Task<ScriptExecutionResult> LoadAndInitializeScriptsAsync()
+        {
+            string sceneUrl = GetSceneUrl() ?? string.Empty;
+            try
+            {
+                byte[] game = await FetchManagedPayloadAsync(sceneUrl, ScriptExecution.GameAssemblyFileName).ConfigureAwait(true);
+                byte[] glue = await FetchManagedPayloadAsync(sceneUrl, ScriptExecution.GlueAssemblyFileName).ConfigureAwait(true);
+                return ScriptExecution.Run(game, glue);
+            }
+            catch (Exception ex)
+            {
+                return new ScriptExecutionResult(0, ex.Message);
+            }
+        }
+
+        private static async Task<byte[]> FetchManagedPayloadAsync(string sceneUrl, string fileName)
+        {
+            string encoded = await FetchBytesBase64(ManagedPayloadUrl(sceneUrl, fileName)).ConfigureAwait(true);
+            return string.IsNullOrEmpty(encoded)
+                ? Array.Empty<byte>()
+                : Convert.FromBase64String(encoded);
+        }
+
+        /// <summary>
+        /// The bundle's managed payload sits beside the cooked payload of the data
+        /// directory the scene url names.
+        /// </summary>
+        private static string ManagedPayloadUrl(string sceneUrl, string fileName)
+        {
+            const string cooked = "/Cooked/";
+            int marker = sceneUrl.IndexOf(cooked, StringComparison.Ordinal);
+            if (marker < 0)
+            {
+                return "Managed/" + fileName;
+            }
+
+            return string.Concat(sceneUrl.AsSpan(0, marker), "/Managed/", fileName);
         }
 
         private static async Task BindPendingStreamsAsync(ulong runtime)
@@ -503,7 +548,7 @@ namespace Unitas.PlayerHost.Web
             return dataRoot + cooked + artifactName.TrimStart('/');
         }
 
-        private static void PublishSceneFacts(int rootCount)
+        private static void PublishSceneFacts(int rootCount, ScriptExecutionResult scripts)
         {
             string facts = SceneFacts.Build(
                 rootCount,
@@ -512,7 +557,9 @@ namespace Unitas.PlayerHost.Web
                 _presentStatus,
                 NativeProfilerMs(),
                 _frameCount,
-                true);
+                rootCount > 0,
+                scripts.InitializedScriptCount,
+                scripts.FailureReason);
             JsonNode node = JsonNode.Parse(facts) ?? new JsonObject();
             node["audioSilentFrames"] = (long)AudioSilentFrames();
             node["audioUnderflow"] = (long)AudioUnderflow();

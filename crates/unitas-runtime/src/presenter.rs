@@ -768,6 +768,9 @@ struct SceneState {
     /// values.
     material_bases: HashMap<u64, (Option<Material>, [f32; 3])>,
     material_generation: Option<u64>,
+    /// The generation of the camera the staged meshes were built for, so a
+    /// changed camera restages the meshes it sees.
+    camera_generation: Option<u64>,
 }
 
 pub fn collect_gpu_material_instances_from<'b>(
@@ -877,9 +880,11 @@ pub fn effect_model_mat4(position: [f32; 3], size: f32) -> Mat4 {
 }
 
 pub fn scene_gpu_meshes(runtime: &Runtime) -> Vec<GpuMeshBinding> {
+    let frustum = runtime.scene_camera_frustum();
     runtime
         .scene_renderables()
         .iter()
+        .filter(|renderable| runtime.renderable_visible(renderable, frustum.as_ref()))
         .map(|renderable| {
             GpuMeshBinding::for_scene(
                 renderable.entity,
@@ -1181,9 +1186,24 @@ impl<'a> GpuFramePresenter<'a> {
         }
 
         let generation = runtime.renderer_set_generation();
-        if self.scene_generation != Some(generation) {
+        let camera_generation = runtime.camera_generation();
+        // The camera and the meshes it sees moved, so the staged meshes no
+        // longer match what the camera sees.
+        let camera_moved = runtime
+            .scene_camera()
+            .and_then(|camera| camera.entity)
+            .is_some_and(|entity| moved.contains(&entity));
+        let mesh_moved = moved
+            .iter()
+            .any(|entity| runtime.has_render_renderer(*entity));
+        if self.scene_generation != Some(generation)
+            || self.state.camera_generation != Some(camera_generation)
+            || camera_moved
+            || mesh_moved
+        {
             self.set_meshes(scene_gpu_meshes(runtime));
             self.scene_generation = Some(generation);
+            self.state.camera_generation = Some(camera_generation);
             self.seed_material_revisions(runtime);
         }
         for index in 0..self.meshes.len() {
