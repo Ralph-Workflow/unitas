@@ -1087,6 +1087,19 @@ def packaged_cooked_scene_path(
     return str(bundle_dir.resolve() / staged_path)
 
 
+def _rewrite_packaged_checkpoints(document: dict[str, object], scenario_dir: Path) -> None:
+    checkpoints = document.get("checkpoints")
+    if not isinstance(checkpoints, list):
+        return
+    for checkpoint in checkpoints:
+        if not isinstance(checkpoint, dict):
+            continue
+        reference = checkpoint.get("reference")
+        if not isinstance(reference, str) or Path(reference).is_absolute():
+            continue
+        checkpoint["reference"] = str((scenario_dir / reference).resolve())
+
+
 def packaged_scenario_document(
     scenario_path: Path,
     project_dir: Path,
@@ -1098,16 +1111,7 @@ def packaged_scenario_document(
         raise PackagedProofError(message)
     base_dir = scenario_working_directory(scenario_path, project_dir)
     scenes = bundle_manifest_scene_paths(bundle_dir)
-    scenario_dir = scenario_path.parent
-    checkpoints = document.get("checkpoints")
-    if isinstance(checkpoints, list):
-        for checkpoint in checkpoints:
-            if not isinstance(checkpoint, dict):
-                continue
-            reference = checkpoint.get("reference")
-            if not isinstance(reference, str) or Path(reference).is_absolute():
-                continue
-            checkpoint["reference"] = str((scenario_dir / reference).resolve())
+    _rewrite_packaged_checkpoints(document, scenario_path.parent)
     scene = document.get("scene")
     if isinstance(scene, str):
         document["scene"] = packaged_cooked_scene_path(
