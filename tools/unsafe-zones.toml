@@ -46,3 +46,35 @@ invariants = [
 ]
 unsafe_block_count = 7
 
+[[zones]]
+path = "bridge/Unitas.Bridge"
+language = "csharp"
+purpose = "The script lifecycle dispatcher reflects over the concrete script type to detect a declared lifecycle override and to unwrap the exception a reflective invocation raised, which no compile-time path can express because the script type is a project assembly type the bridge only sees at run time"
+invariants = [
+  "reflection is confined to ScriptLifecycle.cs: the type lookup inspects the script's own type for a lifecycle override declaration, and the exception unwrap only reads TargetInvocationException.InnerException",
+  "every reflective lookup is on the script instance's own type, so no assembly outside the bridge and the loaded project assemblies is inspected",
+  "a failed lookup is reported as a bounded lifecycle fault and never as an unhandled reflection exception",
+]
+unsafe_block_count = 0
+
+[[zones]]
+path = "bridge/Unitas.PlayerHost.Web"
+language = "csharp"
+purpose = "The WebAssembly player host registers the engine's script callbacks with the native runtime through unmanaged function pointers, because the browser runtime only allows a native-to-managed transition for an UnmanagedCallersOnly method"
+invariants = [
+  "the unsafe code is confined to Host.cs and covers only the unmanaged function-pointer signature of the callback registration and the call that installs it",
+  "every function pointer passed to the native runtime points at a static managed method that takes and returns blittable arguments only",
+  "no unsafe block dereferences a managed reference, reads a string, or touches a collection that the garbage collector can move",
+]
+unsafe_block_count = 2
+
+[[zones]]
+path = "bridge/Unitas.PlayerHost.Web.Tests"
+language = "csharp"
+purpose = "The browser script-execution test resolves the non-public Awake method of its own test target so it can assert the script lifecycle dispatch reaches a private override, which no compile-time path can express for a runtime-resolved script type"
+invariants = [
+  "reflection is confined to ScriptExecutionTests.cs and inspects only the test's own target type",
+  "the lookup names the Awake method explicitly with declared-only instance binding flags, so no other member of the type is reachable",
+  "a missing method is reported as a bounded test failure and never as an unhandled reflection exception",
+]
+unsafe_block_count = 2

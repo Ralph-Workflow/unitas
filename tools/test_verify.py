@@ -1492,6 +1492,29 @@ def test_banned_unsafe_is_exempt_inside_a_zone_and_reported_outside_one(
     assert "crates/zone-crate/lib.rs:6: transmute" in findings
 
 
+def test_banned_csharp_unsafe_is_exempt_inside_a_registered_zone_and_reported_outside_one(
+    tmp_path: Path,
+) -> None:
+    _write_zone_registry(
+        tmp_path,
+        "[[zones]]\n"
+        'path = "bridge/WebHost"\n'
+        'language = "csharp"\n'
+        'purpose = "the browser host passes unmanaged function pointers to the native runtime"\n'
+        'invariants = ["the unsafe code is confined to the callback registration"]\n',
+    )
+    source = "private static unsafe extern int Register(ulong runtime);\n"
+    zone = tmp_path / "bridge" / "WebHost"
+    zone.mkdir(parents=True)
+    (zone / "Host.cs").write_text(source, encoding="utf-8")
+    outside = tmp_path / "bridge" / "OtherHost"
+    outside.mkdir(parents=True)
+    (outside / "Host.cs").write_text(source, encoding="utf-8")
+    findings = verify.check_banned(tmp_path)
+    assert "bridge/OtherHost/Host.cs:1: unsafe block" in findings
+    assert "bridge/WebHost/Host.cs:1: unsafe block" not in findings
+
+
 def test_dependency_gate_allows_stdlib_only() -> None:
     assert verify.check_dependencies() == []
 

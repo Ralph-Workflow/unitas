@@ -42,7 +42,8 @@ pub fn capture_offscreen(
         // The capture renders through the presenter's camera, so the staging
         // seam culls against that camera and the capture's own dimensions.
         let camera = presenter.camera_binding().entity;
-        let frustum = camera.and_then(|entity| runtime.camera_frustum_for_entity(entity, (width, height)));
+        let frustum =
+            camera.and_then(|entity| runtime.camera_frustum_for_entity(entity, (width, height)));
         presenter.set_meshes(scene_gpu_meshes_for_frustum(runtime, frustum.as_ref()));
     }
     let (camera, view, background) = presenter.resolved_camera_and_view(runtime, width, height);

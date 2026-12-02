@@ -1,33 +1,46 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
-use rapier2d::geometry::ColliderHandle;
-use rapier2d::math::{Pose, Vector};
 use unitas_core::EntityId;
 
 use crate::event::Phase;
 use crate::matrix::{CollisionMatrix, LAYER_COUNT};
-use crate::two_d::backend::Backend;
 use crate::two_d::body::{
-    BodyDesc2D, BodyId2D, CollisionDetectionMode2D, ConstantForce2D, DistanceJoint2D, FixedJoint2D,
-    FrictionJoint2D, HingeJoint2D, Joint2D, JointId2D, RelativeJoint2D, Rigidbody2D,
-    RigidbodySleepMode2D, SliderJoint2D, SpringJoint2D, TargetJoint2D, WheelJoint2D,
+    BodyDesc2D, BodyId2D, BodyType2D, CollisionDetectionMode2D, ConstantForce2D, Joint2D,
+    JointId2D, Rigidbody2D, RigidbodySleepMode2D,
 };
 use crate::two_d::collider::{
-    compute_contact2d, convex_gap, dot2, inverse_transform_point2, length2, normal_angle_degrees,
-    normalize2, point_in_shape2d, raycast_shape2d, rotate_vec2, shape_convex_polygons,
-    shape_to_local_shapes_in_frame, shape_vertices_world, sub2, surface_normal_at_point,
-    transform_point2, Collider2D, ColliderDesc2D, ColliderId2D, PhysicsMaterial2D, Shape2D,
+    capsule_half_segment, compute_contact2d, convex_gap, dot2, inverse_transform_point2, length2,
+    normal_angle_degrees, normalize2, point_in_shape2d, raycast_shape2d, rotate_vec2,
+    shape_convex_polygons, shape_to_local_shapes_in_frame, shape_vertices_world, sub2,
+    surface_normal_at_point, transform_point2, Collider2D, ColliderDesc2D, ColliderId2D,
+    PhysicsMaterial2D, Shape2D,
 };
 use crate::two_d::composite::{
-    CompositeCollider2D, CompositeGenerationType2D, TileColliderType2D, TilemapCollider2D,
+    merge_composite_outlines, CompositeCollider2D, CompositeGenerationType2D,
+    CompositeGeometryType2D, TileColliderType2D, TilemapCollider2D,
 };
-use crate::two_d::effector::{Effector2D, PlatformEffector2D, SurfaceEffector2D};
+use crate::two_d::effector::{
+    AreaEffector2D, BuoyancyEffector2D, Effector2D, PlatformEffector2D, PointEffector2D,
+    SurfaceEffector2D,
+};
 use crate::two_d::event::{route_pair_messages_2d, ContactPoint2D, Endpoint2D, RoutedMessage2D};
+
+#[path = "contact_solver.rs"]
+mod contact_solver;
+#[path = "joint_solver.rs"]
+mod joint_solver;
 
 const DEFAULT_GRAVITY_2D: [f32; 2] = [0.0, -9.81];
 const DEFAULT_FIXED_TIMESTEP_2D: f32 = 0.02;
 const DEFAULT_MAX_TIMESTEP_2D: f32 = 0.333_333_34;
+const DEFAULT_SOLVER_ITERATIONS_2D: usize = 6;
+const DEFAULT_VELOCITY_ITERATIONS_2D: usize = 8;
+const DEFAULT_POSITION_ITERATIONS_2D: usize = 3;
+const SLEEP_LINEAR_THRESHOLD: f32 = 0.01;
+const SLEEP_ANGULAR_THRESHOLD: f32 = 0.01;
+const SLEEP_TIME_THRESHOLD: f32 = 0.5;
 
+/// A 2D capsule described by its size, axis and rotation, as used by shape casts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Capsule2D {
     pub size: [f32; 2],
@@ -46,6 +59,7 @@ pub struct ContactFilter2D {
     pub use_normal_angle: bool,
     pub min_normal_angle: f32,
     pub max_normal_angle: f32,
+    pub(crate) explicit_triggers: bool,
 }
 
 impl Default for ContactFilter2D {
@@ -60,17 +74,22 @@ impl Default for ContactFilter2D {
             use_normal_angle: false,
             min_normal_angle: 0.0,
             max_normal_angle: 360.0,
+            explicit_triggers: false,
         }
     }
 }
 
 impl ContactFilter2D {
     pub fn no_filter() -> Self {
-        Self::default()
+        Self {
+            explicit_triggers: true,
+            ..Self::default()
+        }
     }
 
     pub fn with_triggers(mut self, use_triggers: bool) -> Self {
         self.use_triggers = use_triggers;
+        self.explicit_triggers = true;
         self
     }
 
@@ -150,16 +169,6 @@ struct PairState2D {
     rel_vel_for_a: [f32; 2],
 }
 
-/// The mirror-side view of one narrow-phase contact pair.
-struct PairEndpoints2D {
-    id_a: ColliderId2D,
-    id_b: ColliderId2D,
-    col_a: Collider2D,
-    col_b: Collider2D,
-    ep_a: Endpoint2D,
-    ep_b: Endpoint2D,
-}
-
 /// A rider held at a fixed offset in the carrier's frame.
 #[derive(Clone, Copy, Debug)]
 struct RiderStick2D {
@@ -191,13 +200,12 @@ pub struct World2D {
     pass_through_pairs: BTreeSet<(ColliderId2D, ColliderId2D)>,
     messages: Vec<RoutedMessage2D>,
     default_material: PhysicsMaterial2D,
-    queries_start_in_colliders: bool,
-    queries_hit_triggers: bool,
-    callbacks_on_disable: bool,
-    auto_sync_transforms: bool,
     velocity_iterations: usize,
     position_iterations: usize,
-    backend: Backend,
+    queries_hit_triggers: bool,
+    queries_start_in_colliders: bool,
+    callbacks_on_disable: bool,
+    auto_sync_transforms: bool,
 }
 
 impl Default for World2D {
@@ -236,13 +244,12 @@ impl World2D {
             pass_through_pairs: BTreeSet::new(),
             messages: Vec::new(),
             default_material: PhysicsMaterial2D::default(),
-            queries_start_in_colliders: true,
+            velocity_iterations: DEFAULT_VELOCITY_ITERATIONS_2D,
+            position_iterations: DEFAULT_POSITION_ITERATIONS_2D,
             queries_hit_triggers: true,
+            queries_start_in_colliders: true,
             callbacks_on_disable: true,
             auto_sync_transforms: true,
-            velocity_iterations: 8,
-            position_iterations: 3,
-            backend: Backend::new(),
         }
     }
 
@@ -265,7 +272,6 @@ impl World2D {
         self.touching_pairs.clear();
         self.pass_through_pairs.clear();
         self.messages.clear();
-        self.backend = Backend::new();
     }
 
     pub fn velocity_iterations(&self) -> usize {
@@ -369,8 +375,6 @@ impl World2D {
         if self.auto_sync_transforms {
             body.query_position = position;
         }
-        self.backend
-            .set_body_pose(id, position, body.rotation, true);
         true
     }
 
@@ -382,8 +386,6 @@ impl World2D {
         if self.auto_sync_transforms {
             body.query_rotation = rotation;
         }
-        self.backend
-            .set_body_pose(id, body.position, rotation, true);
         true
     }
 
@@ -510,14 +512,18 @@ impl World2D {
     pub fn add_body(&mut self, desc: BodyDesc2D) -> BodyId2D {
         let id = BodyId2D::new(self.next_body_id);
         self.next_body_id += 1;
-        let body = Rigidbody2D::from_desc(id, desc.clone());
+        let body = Rigidbody2D::from_desc(id, desc);
         self.bodies.insert(id, body);
-        self.backend.add_body(id, &desc);
         id
     }
 
     pub fn body(&self, id: BodyId2D) -> Option<&Rigidbody2D> {
         self.bodies.get(&id)
+    }
+
+    /// The ids of every body in the world, in id order.
+    pub fn body_ids(&self) -> impl Iterator<Item = BodyId2D> + '_ {
+        self.bodies.keys().copied()
     }
 
     pub fn body_mut(&mut self, id: BodyId2D) -> Option<&mut Rigidbody2D> {
@@ -527,7 +533,6 @@ impl World2D {
     pub fn remove_body(&mut self, id: BodyId2D) -> bool {
         let existed = self.bodies.remove(&id).is_some();
         if existed {
-            self.backend.remove_body(id);
             for collider in self.colliders.values_mut() {
                 if collider.attached_body == Some(id) {
                     collider.attached_body = None;
@@ -545,17 +550,10 @@ impl World2D {
         let used_by_composite = desc.used_by_composite;
         let attached_body = desc.attached_body;
         let game_object = desc.game_object;
-        let mut collider = Collider2D::from_desc(id, desc.clone());
+        let mut collider = Collider2D::from_desc(id, desc);
         if collider.uses_default_material {
             collider.material = self.default_material;
         }
-        self.backend.add_collider(
-            id,
-            &desc,
-            collider.material,
-            collider.layer,
-            collider.attached_body,
-        );
         self.colliders.insert(id, collider);
         if used_by_composite {
             self.sync_composites_for_owner(attached_body, game_object);
@@ -574,9 +572,6 @@ impl World2D {
     pub fn remove_collider(&mut self, id: ColliderId2D) -> bool {
         let removed = self.colliders.remove(&id);
         let existed = removed.is_some();
-        if existed {
-            self.backend.remove_collider(id);
-        }
         if let Some(col) = removed {
             self.composites.remove(&id);
             self.tilemaps.remove(&id);
@@ -635,45 +630,24 @@ impl World2D {
 
         let all_ids: Vec<ColliderId2D> = self.colliders.keys().copied().collect();
         for other_id in all_ids {
-            if other_id == composite_collider {
-                continue;
+            if other_id != composite_collider {
+                self.collect_composite_member_shapes(
+                    other_id,
+                    &comp_col,
+                    (comp_center, comp_angle),
+                    &mut merged_shapes,
+                );
             }
-            let Some(other_col) = self.colliders.get(&other_id) else {
-                continue;
-            };
-            if !other_col.enabled || !other_col.active {
-                continue;
-            }
-            let same_owner = if comp_col.attached_body.is_some() {
-                other_col.attached_body == comp_col.attached_body
-            } else {
-                other_col.attached_body.is_none() && other_col.game_object == comp_col.game_object
-            };
-            if !same_owner {
-                continue;
-            }
-            let (other_center, other_angle) = self.collider_world_pose(other_col);
-            let rel_offset = inverse_transform_point2(other_center, comp_center, comp_angle);
-            let rel_angle = other_angle - comp_angle;
+        }
 
-            if let Some(tm) = self.tilemaps.get(&other_id) {
-                if tm.used_by_composite || other_col.used_by_composite {
-                    for tm_shape in tm.build_shapes() {
-                        merged_shapes.extend(shape_to_local_shapes_in_frame(
-                            &tm_shape, rel_offset, rel_angle,
-                        ));
-                    }
-                }
-                continue;
-            }
-
-            if other_col.used_by_composite {
-                merged_shapes.extend(shape_to_local_shapes_in_frame(
-                    &other_col.shape,
-                    rel_offset,
-                    rel_angle,
-                ));
-            }
+        let (geometry_type, vertex_distance) = self
+            .composites
+            .get(&composite_collider)
+            .map_or((CompositeGeometryType2D::Outlines, 0.000_05), |comp| {
+                (comp.geometry_type, comp.vertex_distance)
+            });
+        if geometry_type == CompositeGeometryType2D::Outlines {
+            merged_shapes = merge_composite_outlines(merged_shapes, vertex_distance);
         }
 
         if let Some(col_mut) = self.colliders.get_mut(&composite_collider) {
@@ -681,14 +655,52 @@ impl World2D {
                 shapes: merged_shapes,
             };
         }
-        if let Some(shape) = self
-            .colliders
-            .get(&composite_collider)
-            .map(|collider| collider.shape.clone())
-        {
-            self.backend.set_collider_shape(composite_collider, &shape);
-        }
         true
+    }
+
+    fn collect_composite_member_shapes(
+        &self,
+        other_id: ColliderId2D,
+        comp_col: &Collider2D,
+        comp_pose: ([f32; 2], f32),
+        merged_shapes: &mut Vec<Shape2D>,
+    ) {
+        let Some(other_col) = self.colliders.get(&other_id) else {
+            return;
+        };
+        if !other_col.enabled || !other_col.active {
+            return;
+        }
+        let same_owner = if comp_col.attached_body.is_some() {
+            other_col.attached_body == comp_col.attached_body
+        } else {
+            other_col.attached_body.is_none() && other_col.game_object == comp_col.game_object
+        };
+        if !same_owner {
+            return;
+        }
+        let (other_center, other_angle) = self.collider_world_pose(other_col);
+        let rel_offset = inverse_transform_point2(other_center, comp_pose.0, comp_pose.1);
+        let rel_angle = other_angle - comp_pose.1;
+
+        if let Some(tm) = self.tilemaps.get(&other_id) {
+            if tm.used_by_composite || other_col.used_by_composite {
+                for tm_shape in tm.build_shapes() {
+                    merged_shapes.extend(shape_to_local_shapes_in_frame(
+                        &tm_shape, rel_offset, rel_angle,
+                    ));
+                }
+            }
+            return;
+        }
+
+        if other_col.used_by_composite {
+            merged_shapes.extend(shape_to_local_shapes_in_frame(
+                &other_col.shape,
+                rel_offset,
+                rel_angle,
+            ));
+        }
     }
 
     pub fn attach_tilemap(&mut self, collider: ColliderId2D, tilemap: TilemapCollider2D) {
@@ -740,13 +752,6 @@ impl World2D {
             let shapes = tilemap.build_shapes();
             if let Some(col) = self.colliders.get_mut(&collider) {
                 col.shape = Shape2D::Composite { shapes };
-            }
-            if let Some(shape) = self
-                .colliders
-                .get(&collider)
-                .map(|collider| collider.shape.clone())
-            {
-                self.backend.set_collider_shape(collider, &shape);
             }
             return;
         }
@@ -904,15 +909,24 @@ impl World2D {
         self.step_count = self.step_count.wrapping_add(1);
         self.apply_constant_forces();
         self.apply_area_and_point_effectors(dt);
-        self.sync_bodies_to_backend(dt);
-        self.step_backend(dt);
-        self.sync_bodies_from_backend();
+        self.integrate_bodies(dt);
         self.apply_rider_sticks();
         self.solve_joints(dt);
-        let current_pairs = self.collect_contacts();
+        let current_pairs = self.solve_and_collect_contacts(dt);
         self.sync_transforms();
         self.emit_transition_messages(current_pairs);
-        self.backend.set_touching(self.touching_pairs.keys());
+        self.update_sleeping(dt);
+    }
+
+    fn effective_query_filter(&self, mut filter: ContactFilter2D) -> ContactFilter2D {
+        if !filter.explicit_triggers {
+            filter.use_triggers = self.queries_hit_triggers;
+        }
+        if !filter.use_layer_mask {
+            filter.use_layer_mask = true;
+            filter.layer_mask = self.layer_mask_for_layer(0);
+        }
+        filter
     }
 
     pub fn raycast(
@@ -922,6 +936,7 @@ impl World2D {
         max_distance: f32,
         filter: ContactFilter2D,
     ) -> Vec<RaycastHit2D> {
+        let filter = self.effective_query_filter(filter);
         if !max_distance.is_finite() || max_distance < 0.0 {
             return Vec::new();
         }
@@ -930,11 +945,7 @@ impl World2D {
         };
         let mut hits = Vec::new();
         for collider in self.colliders.values() {
-            if !self.is_collider_simulated(collider)
-                || !filter.matches_collider(collider)
-                || (!self.queries_hit_triggers && collider.is_trigger)
-                || (!filter.use_layer_mask && self.get_ignore_layer_collision(0, collider.layer))
-            {
+            if !self.is_collider_simulated(collider) || !filter.matches_collider(collider) {
                 continue;
             }
             let (center, angle) = self.collider_query_pose(collider);
@@ -987,12 +998,10 @@ impl World2D {
     }
 
     pub fn overlap_point(&self, point: [f32; 2], filter: ContactFilter2D) -> Vec<ColliderId2D> {
+        let filter = self.effective_query_filter(filter);
         let mut out = Vec::new();
         for collider in self.colliders.values() {
-            if !self.is_collider_simulated(collider)
-                || !filter.matches_collider(collider)
-                || (!self.queries_hit_triggers && collider.is_trigger)
-            {
+            if !self.is_collider_simulated(collider) || !filter.matches_collider(collider) {
                 continue;
             }
             let (center, angle) = self.collider_query_pose(collider);
@@ -1065,6 +1074,59 @@ impl World2D {
         self.overlap_shape(&probe, center, angle, filter)
     }
 
+    fn overlap_shape(
+        &self,
+        probe: &Shape2D,
+        probe_center: [f32; 2],
+        probe_angle: f32,
+        filter: ContactFilter2D,
+    ) -> Vec<ColliderId2D> {
+        let filter = self.effective_query_filter(filter);
+        let mut out = Vec::new();
+        for collider in self.colliders.values() {
+            if !self.is_collider_simulated(collider) || !filter.matches_collider(collider) {
+                continue;
+            }
+            let (center, angle) = self.collider_query_pose(collider);
+            let Some(contact) = compute_contact2d(
+                probe,
+                probe_center,
+                probe_angle,
+                &collider.shape,
+                center,
+                angle,
+            ) else {
+                continue;
+            };
+            let collider_normal = [-contact.normal[0], -contact.normal[1]];
+            if !filter.matches_normal_angle(collider_normal) {
+                continue;
+            }
+            out.push(collider.id);
+        }
+        out
+    }
+
+    pub fn box_cast(
+        &self,
+        center: [f32; 2],
+        half_extents: [f32; 2],
+        angle: f32,
+        direction: [f32; 2],
+        distance: f32,
+        filter: ContactFilter2D,
+    ) -> Vec<RaycastHit2D> {
+        if !half_extents[0].is_finite()
+            || !half_extents[1].is_finite()
+            || half_extents[0] < 0.0
+            || half_extents[1] < 0.0
+        {
+            return Vec::new();
+        }
+        let probe = Shape2D::Box { half_extents };
+        self.shape_cast_2d(&probe, center, angle, direction, distance, filter)
+    }
+
     pub fn circle_cast(
         &self,
         origin: [f32; 2],
@@ -1114,10 +1176,7 @@ impl World2D {
         distance: f32,
         filter: ContactFilter2D,
     ) -> Vec<RaycastHit2D> {
-        let mut filter = filter;
-        if !self.queries_hit_triggers {
-            filter.use_triggers = false;
-        }
+        let filter = self.effective_query_filter(filter);
         if distance.is_nan() || distance < 0.0 {
             return Vec::new();
         }
@@ -1141,8 +1200,9 @@ impl World2D {
                 continue;
             }
             if let Some(hit) = self.cast_probe_against_collider(
+                probe,
                 &probe_verts,
-                (center, dir, max_distance, distance),
+                (center, angle, dir, max_distance, distance),
                 collider,
                 &filter,
             ) {
@@ -1159,12 +1219,13 @@ impl World2D {
 
     fn cast_probe_against_collider(
         &self,
+        probe: &Shape2D,
         probe_verts: &[[f32; 2]],
-        sweep: ([f32; 2], [f32; 2], f32, f32),
+        sweep: ([f32; 2], f32, [f32; 2], f32, f32),
         collider: &Collider2D,
         filter: &ContactFilter2D,
     ) -> Option<RaycastHit2D> {
-        let (center, dir, max_distance, raw_distance) = sweep;
+        let (center, angle, dir, max_distance, raw_distance) = sweep;
         let (target_center, target_angle) = self.collider_query_pose(collider);
         let mut best: Option<(f32, [f32; 2])> = None;
         for outline in shape_convex_polygons(&collider.shape, target_center, target_angle) {
@@ -1183,7 +1244,17 @@ impl World2D {
             return None;
         }
         let hit_center = [center[0] + dir[0] * travel, center[1] + dir[1] * travel];
-        let (point, normal) = (hit_center, axis);
+        let (point, normal) = match compute_contact2d(
+            probe,
+            hit_center,
+            angle,
+            &collider.shape,
+            target_center,
+            target_angle,
+        ) {
+            Some(contact) => (contact.point, [-contact.normal[0], -contact.normal[1]]),
+            None => (hit_center, axis),
+        };
         if !filter.matches_normal_angle(normal) {
             return None;
         }
@@ -1200,138 +1271,6 @@ impl World2D {
                 0.0
             },
         })
-    }
-
-    fn overlap_shape(
-        &self,
-        probe: &Shape2D,
-        probe_center: [f32; 2],
-        probe_angle: f32,
-        filter: ContactFilter2D,
-    ) -> Vec<ColliderId2D> {
-        let mut out = Vec::new();
-        for collider in self.colliders.values() {
-            if !self.is_collider_simulated(collider) || !filter.matches_collider(collider) {
-                continue;
-            }
-            let (center, angle) = self.collider_query_pose(collider);
-            let Some(contact) = compute_contact2d(
-                probe,
-                probe_center,
-                probe_angle,
-                &collider.shape,
-                center,
-                angle,
-            ) else {
-                continue;
-            };
-            let collider_normal = [-contact.normal[0], -contact.normal[1]];
-            if !filter.matches_normal_angle(collider_normal) {
-                continue;
-            }
-            out.push(collider.id);
-        }
-        out
-    }
-
-    /// Sweeps a box along `direction` and reports every collider it reaches, nearest
-    /// first, filtered by the same rules the other 2D queries use.
-    pub fn box_cast(
-        &self,
-        center: [f32; 2],
-        half_extents: [f32; 2],
-        angle: f32,
-        direction: [f32; 2],
-        distance: f32,
-        filter: ContactFilter2D,
-    ) -> Vec<RaycastHit2D> {
-        if !distance.is_finite() || distance < 0.0 {
-            return Vec::new();
-        }
-        if !half_extents[0].is_finite()
-            || !half_extents[1].is_finite()
-            || half_extents[0] < 0.0
-            || half_extents[1] < 0.0
-        {
-            return Vec::new();
-        }
-        let Some(dir) = normalize2(direction) else {
-            return Vec::new();
-        };
-        let probe = Shape2D::Box { half_extents };
-        let probe_verts: Vec<[f32; 2]> = [
-            [-half_extents[0], -half_extents[1]],
-            [half_extents[0], -half_extents[1]],
-            [half_extents[0], half_extents[1]],
-            [-half_extents[0], half_extents[1]],
-        ]
-        .iter()
-        .map(|corner| transform_point2(*corner, center, angle))
-        .collect();
-
-        let mut hits = Vec::new();
-        for collider in self.colliders.values() {
-            if !self.is_collider_simulated(collider)
-                || !filter.matches_collider(collider)
-                || (!self.queries_hit_triggers && collider.is_trigger)
-                || (!filter.use_layer_mask && self.get_ignore_layer_collision(0, collider.layer))
-            {
-                continue;
-            }
-            let (target_center, target_angle) = self.collider_query_pose(collider);
-            let mut best: Option<(f32, [f32; 2])> = None;
-            for outline in shape_convex_polygons(&collider.shape, target_center, target_angle) {
-                if outline.len() < 2 {
-                    continue;
-                }
-                if let Some((travel, axis)) = box_cast_travel(&probe_verts, dir, distance, &outline)
-                {
-                    if best.is_none_or(|(best_travel, _)| travel < best_travel) {
-                        best = Some((travel, axis));
-                    }
-                }
-            }
-            let Some((travel, axis)) = best else {
-                continue;
-            };
-            if travel <= 0.0 && !self.queries_start_in_colliders {
-                continue;
-            }
-            let hit_center = [center[0] + dir[0] * travel, center[1] + dir[1] * travel];
-            let (point, normal) = match compute_contact2d(
-                &probe,
-                hit_center,
-                angle,
-                &collider.shape,
-                target_center,
-                target_angle,
-            ) {
-                Some(contact) => (contact.point, [-contact.normal[0], -contact.normal[1]]),
-                None => (hit_center, axis),
-            };
-            if !filter.matches_normal_angle(normal) {
-                continue;
-            }
-            hits.push(RaycastHit2D {
-                collider: collider.id,
-                body: collider.attached_body,
-                game_object: collider.game_object,
-                point,
-                normal,
-                distance: travel,
-                fraction: if distance > 0.0 {
-                    travel / distance
-                } else {
-                    0.0
-                },
-            });
-        }
-        hits.sort_by(|a, b| {
-            a.distance
-                .total_cmp(&b.distance)
-                .then(a.collider.cmp(&b.collider))
-        });
-        hits
     }
 
     fn is_collider_simulated(&self, collider: &Collider2D) -> bool {
@@ -1384,327 +1323,26 @@ impl World2D {
     }
 
     fn apply_constant_forces(&mut self) {
+        if self.constant_forces.is_empty() {
+            return;
+        }
         let entries: Vec<(BodyId2D, ConstantForce2D)> =
             self.constant_forces.iter().map(|(k, v)| (*k, *v)).collect();
         for (body_id, cf) in entries {
-            let Some(body) = self.bodies.get_mut(&body_id) else {
-                continue;
-            };
-            if !body.simulated || !body.is_dynamic() {
-                continue;
-            }
-            let rel_world = rotate_vec2(cf.relative_force, body.rotation);
-            let total_force = [cf.force[0] + rel_world[0], cf.force[1] + rel_world[1]];
-            if total_force[0] != 0.0 || total_force[1] != 0.0 {
-                body.add_force(total_force);
-            }
-            if cf.torque != 0.0 {
-                body.add_torque(cf.torque);
-            }
-        }
-    }
-
-    fn solve_joints(&mut self, dt: f32) {
-        if dt <= 0.0 || self.joints.is_empty() {
-            return;
-        }
-        let joint_entries: Vec<(JointId2D, Joint2D)> =
-            self.joints.iter().map(|(id, j)| (*id, *j)).collect();
-        let mut broken = Vec::new();
-
-        for (joint_id, joint) in joint_entries {
-            let broke = match joint {
-                Joint2D::Distance(dj) => self.solve_distance_joint(dj, dt),
-                Joint2D::Spring(sj) => self.solve_spring_joint(sj, dt),
-                Joint2D::Target(tj) => self.solve_target_joint(tj, dt),
-                Joint2D::Fixed(fj) => self.solve_fixed_joint(fj, dt),
-                Joint2D::Relative(rj) => self.solve_relative_joint(rj, dt),
-                Joint2D::Friction(frj) => self.solve_friction_joint(frj, dt),
-                Joint2D::Hinge(hj) => self.solve_hinge_joint(hj, dt),
-                Joint2D::Slider(slj) => self.solve_slider_joint(slj, dt),
-                Joint2D::Wheel(wj) => self.solve_wheel_joint(wj, dt),
-            };
-            if broke {
-                broken.push(joint_id);
-            }
-        }
-
-        for id in broken {
-            self.joints.remove(&id);
-            self.broken_joints.push(id);
-        }
-    }
-
-    fn solve_distance_joint(&mut self, dj: DistanceJoint2D, dt: f32) -> bool {
-        let (pos_a, rot_a, _) = self.body_pose_and_inv(dj.body_a);
-        let world_a = transform_point2(dj.anchor_a, pos_a, rot_a);
-        if let Some(bid_b) = dj.body_b {
-            let (pos_b, rot_b, inv_b) = self.body_pose_and_inv(bid_b);
-            if inv_b <= 0.0 {
-                return false;
-            }
-            let world_b = transform_point2(dj.anchor_b, pos_b, rot_b);
-            let delta = sub2(world_b, world_a);
-            let dist = length2(delta);
-            let err = dist - dj.distance.max(0.0);
-            if dj.max_distance_only && err <= 0.0 {
-                return false;
-            }
-            let reaction_force = (err.abs() / (inv_b * dt * dt)).min(1e9);
-            if dj.break_force.is_finite() && reaction_force > dj.break_force {
-                return true;
-            }
-            let dir = normalize2(delta).unwrap_or([1.0, 0.0]);
-            if let Some(b) = self.bodies.get_mut(&bid_b) {
-                b.position[0] -= dir[0] * err;
-                b.position[1] -= dir[1] * err;
-                let radial_v = dot2(b.linear_velocity, dir);
-                b.linear_velocity[0] -= dir[0] * radial_v;
-                b.linear_velocity[1] -= dir[1] * radial_v;
-            }
-        }
-        false
-    }
-
-    fn solve_spring_joint(&mut self, sj: SpringJoint2D, dt: f32) -> bool {
-        let (pos_a, rot_a, _) = self.body_pose_and_inv(sj.body_a);
-        let world_a = transform_point2(sj.anchor_a, pos_a, rot_a);
-        if let Some(bid_b) = sj.body_b {
-            let (pos_b, rot_b, inv_b) = self.body_pose_and_inv(bid_b);
-            if inv_b <= 0.0 {
-                return false;
-            }
-            let world_b = transform_point2(sj.anchor_b, pos_b, rot_b);
-            let delta = sub2(world_b, world_a);
-            let dist = length2(delta);
-            let stretch = dist - sj.distance.max(0.0);
-            let dir = normalize2(delta).unwrap_or([1.0, 0.0]);
-            let k = (sj.frequency.max(0.5) * std::f32::consts::TAU).powi(2) / inv_b;
-            let force_mag = -k * stretch;
-            if sj.break_force.is_finite() && force_mag.abs() > sj.break_force {
-                return true;
-            }
-            if let Some(b) = self.bodies.get_mut(&bid_b) {
-                let dv = force_mag * inv_b * dt;
-                b.linear_velocity[0] += dir[0] * dv;
-                b.linear_velocity[1] += dir[1] * dv;
-                let damp = (1.0 - sj.damping_ratio.clamp(0.0, 1.0) * dt).max(0.0);
-                b.linear_velocity[0] *= damp;
-                b.linear_velocity[1] *= damp;
-                b.position[0] += b.linear_velocity[0] * dt;
-                b.position[1] += b.linear_velocity[1] * dt;
-            }
-        }
-        false
-    }
-
-    fn solve_target_joint(&mut self, tj: TargetJoint2D, dt: f32) -> bool {
-        let (pos, rot, inv_m) = self.body_pose_and_inv(tj.body);
-        if inv_m <= 0.0 {
-            return false;
-        }
-        let world_anchor = transform_point2(tj.anchor, pos, rot);
-        let to_target = sub2(tj.target, world_anchor);
-        let dist = length2(to_target);
-        if dist <= 1e-6 {
-            return false;
-        }
-        let dir = [to_target[0] / dist, to_target[1] / dist];
-        let k = (tj.frequency.max(0.5) * std::f32::consts::TAU).powi(2) / inv_m;
-        let force_mag = (k * dist).min(tj.max_force.max(0.0));
-        if tj.break_force.is_finite() && force_mag > tj.break_force {
-            return true;
-        }
-        if let Some(b) = self.bodies.get_mut(&tj.body) {
-            let dv = force_mag * inv_m * dt;
-            b.linear_velocity[0] += dir[0] * dv;
-            b.linear_velocity[1] += dir[1] * dv;
-            b.position[0] += b.linear_velocity[0] * dt;
-            b.position[1] += b.linear_velocity[1] * dt;
-        }
-        false
-    }
-
-    fn solve_fixed_joint(&mut self, fj: FixedJoint2D, dt: f32) -> bool {
-        let (pos_a, rot_a, _) = self.body_pose_and_inv(fj.body_a);
-        if let Some(bid_b) = fj.body_b {
-            let (pos_b, rot_b, inv_b) = self.body_pose_and_inv(bid_b);
-            if inv_b <= 0.0 {
-                return false;
-            }
-            let target_pos = transform_point2(fj.local_offset, pos_a, rot_a);
-            let target_rot = rot_a + fj.reference_angle;
-            let pos_err = length2(sub2(target_pos, pos_b));
-            let rot_err = (target_rot - rot_b).abs();
-            if (fj.break_force.is_finite() && pos_err / (inv_b * dt * dt) > fj.break_force)
-                || (fj.break_torque.is_finite() && rot_err / (inv_b * dt * dt) > fj.break_torque)
-            {
-                return true;
-            }
-            if let Some(b) = self.bodies.get_mut(&bid_b) {
-                b.position = target_pos;
-                b.rotation = target_rot;
-                b.linear_velocity = [0.0, 0.0];
-                b.angular_velocity = 0.0;
-            }
-        }
-        false
-    }
-
-    fn solve_relative_joint(&mut self, rj: RelativeJoint2D, dt: f32) -> bool {
-        let (pos_a, rot_a, _) = self.body_pose_and_inv(rj.body_a);
-        if let Some(bid_b) = rj.body_b {
-            let (pos_b, rot_b, inv_b) = self.body_pose_and_inv(bid_b);
-            if inv_b <= 0.0 {
-                return false;
-            }
-            let desired_pos = transform_point2(rj.linear_offset, pos_a, rot_a);
-            let desired_rot = rot_a + rj.angular_offset;
-            let scale = rj.correction_scale.clamp(0.0, 1.0);
-            let delta_p = sub2(desired_pos, pos_b);
-            let max_disp = rj.max_force.max(0.0) * inv_b * dt * dt;
-            let disp_len = length2(delta_p);
-            let step_p = if disp_len > max_disp && disp_len > 1e-6 {
-                [
-                    delta_p[0] / disp_len * max_disp * scale,
-                    delta_p[1] / disp_len * max_disp * scale,
-                ]
-            } else {
-                [delta_p[0] * scale, delta_p[1] * scale]
-            };
-            let delta_r = (desired_rot - rot_b) * scale;
-            if let Some(b) = self.bodies.get_mut(&bid_b) {
-                b.position[0] += step_p[0];
-                b.position[1] += step_p[1];
-                b.rotation += delta_r;
-            }
-        }
-        false
-    }
-
-    fn solve_friction_joint(&mut self, frj: FrictionJoint2D, dt: f32) -> bool {
-        if let Some(bid_b) = frj.body_b {
-            let (_, _, inv_b) = self.body_pose_and_inv(bid_b);
-            if inv_b <= 0.0 {
-                return false;
-            }
-            if (frj.break_force.is_finite() && frj.max_force > frj.break_force)
-                || (frj.break_torque.is_finite() && frj.max_torque > frj.break_torque)
-            {
-                return true;
-            }
-            if let Some(b) = self.bodies.get_mut(&bid_b) {
-                let speed = length2(b.linear_velocity);
-                let max_dv = frj.max_force.max(0.0) * inv_b * dt;
-                if speed <= max_dv {
-                    b.linear_velocity = [0.0, 0.0];
-                } else if speed > 1e-6 {
-                    let factor = (speed - max_dv) / speed;
-                    b.linear_velocity[0] *= factor;
-                    b.linear_velocity[1] *= factor;
+            if let Some(body) = self.bodies.get_mut(&body_id) {
+                if !body.simulated || !body.is_dynamic() {
+                    continue;
                 }
-                let ang_speed = b.angular_velocity.abs();
-                let max_dw = frj.max_torque.max(0.0) * inv_b * dt;
-                if ang_speed <= max_dw {
-                    b.angular_velocity = 0.0;
-                } else {
-                    b.angular_velocity -= b.angular_velocity.signum() * max_dw;
+                let rel_world = rotate_vec2(cf.relative_force, body.rotation);
+                let total_force = [cf.force[0] + rel_world[0], cf.force[1] + rel_world[1]];
+                if total_force[0] != 0.0 || total_force[1] != 0.0 {
+                    body.add_force(total_force);
+                }
+                if cf.torque != 0.0 {
+                    body.add_torque(cf.torque);
                 }
             }
         }
-        false
-    }
-
-    fn solve_hinge_joint(&mut self, hj: HingeJoint2D, dt: f32) -> bool {
-        let (pos_a, rot_a, _) = self.body_pose_and_inv(hj.body_a);
-        let world_a = transform_point2(hj.anchor_a, pos_a, rot_a);
-        if let Some(bid_b) = hj.body_b {
-            let (_, _, inv_b) = self.body_pose_and_inv(bid_b);
-            if inv_b <= 0.0 {
-                return false;
-            }
-            if let Some(b) = self.bodies.get_mut(&bid_b) {
-                if hj.use_motor {
-                    let max_dw = hj.motor.max_motor_torque.max(0.0) * inv_b * dt;
-                    let diff = (hj.motor.motor_speed - b.angular_velocity).clamp(-max_dw, max_dw);
-                    b.angular_velocity += diff;
-                    b.rotation += b.angular_velocity * dt;
-                }
-                if hj.use_limits {
-                    let rel_angle = b.rotation - rot_a;
-                    let clamped = rel_angle.clamp(hj.limits.min, hj.limits.max);
-                    b.rotation = rot_a + clamped;
-                }
-                let rotated_anchor_b = rotate_vec2(hj.anchor_b, b.rotation);
-                b.position = sub2(world_a, rotated_anchor_b);
-            }
-        }
-        false
-    }
-
-    fn solve_slider_joint(&mut self, slj: SliderJoint2D, dt: f32) -> bool {
-        let (pos_a, rot_a, _) = self.body_pose_and_inv(slj.body_a);
-        let world_a = transform_point2(slj.anchor_a, pos_a, rot_a);
-        let axis_angle = rot_a + slj.angle_degrees.to_radians();
-        let axis = rotate_vec2([1.0, 0.0], axis_angle);
-        if let Some(bid_b) = slj.body_b {
-            let (_, _, inv_b) = self.body_pose_and_inv(bid_b);
-            if inv_b <= 0.0 {
-                return false;
-            }
-            if let Some(b) = self.bodies.get_mut(&bid_b) {
-                let rel = sub2(b.position, world_a);
-                let mut coord = dot2(rel, axis);
-                if slj.use_motor {
-                    let max_dv = slj.motor.max_motor_torque.max(0.0) * inv_b * dt;
-                    let v_along = dot2(b.linear_velocity, axis);
-                    let dv = (slj.motor.motor_speed - v_along).clamp(-max_dv, max_dv);
-                    let new_v = v_along + dv;
-                    b.linear_velocity = [axis[0] * new_v, axis[1] * new_v];
-                    coord += new_v * dt;
-                }
-                if slj.use_limits {
-                    coord = coord.clamp(slj.limits.min, slj.limits.max);
-                }
-                b.position = [world_a[0] + axis[0] * coord, world_a[1] + axis[1] * coord];
-            }
-        }
-        false
-    }
-
-    fn solve_wheel_joint(&mut self, wj: WheelJoint2D, dt: f32) -> bool {
-        let (pos_a, rot_a, _) = self.body_pose_and_inv(wj.body_a);
-        let world_a = transform_point2(wj.anchor_a, pos_a, rot_a);
-        let susp_angle = rot_a + wj.suspension_angle_degrees.to_radians();
-        let susp_axis = rotate_vec2([1.0, 0.0], susp_angle);
-        if let Some(bid_b) = wj.body_b {
-            let (_, _, inv_b) = self.body_pose_and_inv(bid_b);
-            if inv_b <= 0.0 {
-                return false;
-            }
-            if let Some(b) = self.bodies.get_mut(&bid_b) {
-                let rel = sub2(b.position, world_a);
-                let offset_along = dot2(rel, susp_axis);
-                let k = (wj.suspension_frequency.max(0.5) * std::f32::consts::TAU).powi(2) / inv_b;
-                let spring_acc = -k * offset_along * inv_b;
-                let v_along = dot2(b.linear_velocity, susp_axis) + spring_acc * dt;
-                let damp = (1.0 - wj.suspension_damping_ratio.clamp(0.0, 1.0) * dt).max(0.0);
-                let new_v_along = v_along * damp;
-                let new_coord = offset_along + new_v_along * dt;
-                b.linear_velocity = [susp_axis[0] * new_v_along, susp_axis[1] * new_v_along];
-                b.position = [
-                    world_a[0] + susp_axis[0] * new_coord,
-                    world_a[1] + susp_axis[1] * new_coord,
-                ];
-                if wj.use_motor {
-                    let max_dw = wj.motor.max_motor_torque.max(0.0) * inv_b * dt;
-                    let dw = (wj.motor.motor_speed - b.angular_velocity).clamp(-max_dw, max_dw);
-                    b.angular_velocity += dw;
-                    b.rotation += b.angular_velocity * dt;
-                }
-            }
-        }
-        false
     }
 
     fn body_pose_and_inv(&self, id: BodyId2D) -> ([f32; 2], f32, f32) {
@@ -1755,7 +1393,7 @@ impl World2D {
     }
 
     fn apply_area_and_point_effectors(&mut self, dt: f32) {
-        if dt <= 0.0 {
+        if dt <= 0.0 || self.effectors.is_empty() {
             return;
         }
         let collider_ids: Vec<ColliderId2D> = self.colliders.keys().copied().collect();
@@ -1783,126 +1421,194 @@ impl World2D {
                 if other_col_id == eff_col_id {
                     continue;
                 }
-                let Some(other_col) = self.colliders.get(other_col_id).cloned() else {
-                    continue;
-                };
-                if !self.is_collider_simulated(&other_col) {
-                    continue;
+                self.apply_effector_list_to_target(
+                    &eff_col,
+                    (eff_center, eff_angle),
+                    &eff_list,
+                    *other_col_id,
+                    dt,
+                );
+            }
+        }
+    }
+
+    fn apply_effector_list_to_target(
+        &mut self,
+        eff_col: &Collider2D,
+        eff_pose: ([f32; 2], f32),
+        eff_list: &[Effector2D],
+        other_col_id: ColliderId2D,
+        dt: f32,
+    ) {
+        let (eff_center, eff_angle) = eff_pose;
+        let Some(other_col) = self.colliders.get(&other_col_id).cloned() else {
+            return;
+        };
+        if !self.is_collider_simulated(&other_col) {
+            return;
+        }
+        let Some(other_body_id) = other_col.attached_body else {
+            return;
+        };
+        let (other_center, other_angle) = self.collider_world_pose(&other_col);
+        if compute_contact2d(
+            &eff_col.shape,
+            eff_center,
+            eff_angle,
+            &other_col.shape,
+            other_center,
+            other_angle,
+        )
+        .is_none()
+        {
+            return;
+        }
+        let other_layer = self.endpoint_for(&other_col).layer;
+        for effector in eff_list {
+            match effector {
+                Effector2D::Area(area) => {
+                    self.apply_area_effector_to_body(
+                        area,
+                        eff_angle,
+                        other_body_id,
+                        other_layer,
+                        dt,
+                    );
                 }
-                let Some(other_body_id) = other_col.attached_body else {
-                    continue;
-                };
-                let (other_center, other_angle) = self.collider_world_pose(&other_col);
-                if compute_contact2d(
-                    &eff_col.shape,
-                    eff_center,
-                    eff_angle,
-                    &other_col.shape,
-                    other_center,
-                    other_angle,
-                )
-                .is_none()
-                {
-                    continue;
+                Effector2D::Point(point_eff) => {
+                    self.apply_point_effector_to_body(
+                        point_eff,
+                        eff_center,
+                        other_center,
+                        other_body_id,
+                        other_layer,
+                        dt,
+                    );
                 }
-                let other_layer = self.endpoint_for(&other_col).layer;
-                for effector in &eff_list {
-                    match effector {
-                        Effector2D::Area(area) => {
-                            if !area.allows_layer(other_layer) {
-                                continue;
-                            }
-                            let force = area.force_vector(eff_angle);
-                            if let Some(body) = self.bodies.get_mut(&other_body_id) {
-                                if body.is_dynamic() && body.simulated {
-                                    body.add_force(force);
-                                    if area.drag > 0.0 {
-                                        let factor = (1.0 - area.drag * dt).max(0.0);
-                                        body.linear_velocity[0] *= factor;
-                                        body.linear_velocity[1] *= factor;
-                                    }
-                                    if area.angular_drag > 0.0 {
-                                        let factor = (1.0 - area.angular_drag * dt).max(0.0);
-                                        body.angular_velocity *= factor;
-                                    }
-                                }
-                            }
-                        }
-                        Effector2D::Point(point_eff) => {
-                            if !point_eff.allows_layer(other_layer) {
-                                continue;
-                            }
-                            let delta = sub2(other_center, eff_center);
-                            let dist = length2(delta);
-                            let dir = normalize2(delta).unwrap_or([1.0, 0.0]);
-                            let scaled_dist = (dist * point_eff.distance_scale).max(1.0);
-                            let mag = point_eff.force_magnitude / scaled_dist;
-                            let force = [dir[0] * mag, dir[1] * mag];
-                            if let Some(body) = self.bodies.get_mut(&other_body_id) {
-                                if body.is_dynamic() && body.simulated {
-                                    body.add_force(force);
-                                    if point_eff.drag > 0.0 {
-                                        let factor = (1.0 - point_eff.drag * dt).max(0.0);
-                                        body.linear_velocity[0] *= factor;
-                                        body.linear_velocity[1] *= factor;
-                                    }
-                                }
-                            }
-                        }
-                        Effector2D::Buoyancy(buoyancy) => {
-                            if !buoyancy.allows_layer(other_layer) {
-                                continue;
-                            }
-                            let surface_y = eff_center[1] + buoyancy.surface_level;
-                            let (min_y, max_y, area) = shape_vertical_bounds_and_area(
-                                &other_col.shape,
-                                other_center,
-                                other_angle,
-                            );
-                            if min_y >= surface_y || area <= 0.0 {
-                                continue;
-                            }
-                            let height = (max_y - min_y).max(1e-4);
-                            let submerged_fraction = ((surface_y - min_y) / height).clamp(0.0, 1.0);
-                            let displaced_volume = area * submerged_fraction;
-                            let grav_mag = length2(self.gravity);
-                            let effective_g = if grav_mag > 1e-5 { grav_mag } else { 9.81 };
-                            let upward_buoyancy =
-                                buoyancy.density.max(0.0) * displaced_volume * effective_g;
-                            let step_phase = (self.step_count as f32) * 0.7
-                                + (other_body_id.as_u64() as f32) * 1.3;
-                            let flow = buoyancy.flow_force_vector(step_phase);
-                            let total_force = [
-                                flow[0] * submerged_fraction,
-                                upward_buoyancy + flow[1] * submerged_fraction,
-                            ];
-                            if let Some(body) = self.bodies.get_mut(&other_body_id) {
-                                if body.is_dynamic() && body.simulated {
-                                    body.add_force(total_force);
-                                    if buoyancy.linear_drag > 0.0 {
-                                        let factor = (1.0
-                                            - buoyancy.linear_drag * submerged_fraction * dt)
-                                            .max(0.0);
-                                        body.linear_velocity[0] *= factor;
-                                        body.linear_velocity[1] *= factor;
-                                    }
-                                    if buoyancy.angular_drag > 0.0 {
-                                        let factor = (1.0
-                                            - buoyancy.angular_drag * submerged_fraction * dt)
-                                            .max(0.0);
-                                        body.angular_velocity *= factor;
-                                    }
-                                }
-                            }
-                        }
-                        Effector2D::Platform(_) | Effector2D::Surface(_) => {}
-                    }
+                Effector2D::Buoyancy(buoyancy) => {
+                    self.apply_buoyancy_effector_to_body(
+                        buoyancy,
+                        eff_center,
+                        (&other_col.shape, other_center, other_angle),
+                        other_body_id,
+                        other_layer,
+                        dt,
+                    );
+                }
+                Effector2D::Platform(_) | Effector2D::Surface(_) => {}
+            }
+        }
+    }
+
+    fn apply_area_effector_to_body(
+        &mut self,
+        area: &AreaEffector2D,
+        eff_angle: f32,
+        other_body_id: BodyId2D,
+        other_layer: u8,
+        dt: f32,
+    ) {
+        if !area.allows_layer(other_layer) {
+            return;
+        }
+        let force = area.force_vector(eff_angle);
+        if let Some(body) = self.bodies.get_mut(&other_body_id) {
+            if body.is_dynamic() && body.simulated {
+                body.add_force(force);
+                if area.drag > 0.0 {
+                    let factor = (1.0 - area.drag * dt).max(0.0);
+                    body.linear_velocity[0] *= factor;
+                    body.linear_velocity[1] *= factor;
+                }
+                if area.angular_drag > 0.0 {
+                    let factor = (1.0 - area.angular_drag * dt).max(0.0);
+                    body.angular_velocity *= factor;
+                }
+            }
+        }
+    }
+
+    fn apply_point_effector_to_body(
+        &mut self,
+        point_eff: &PointEffector2D,
+        eff_center: [f32; 2],
+        other_center: [f32; 2],
+        other_body_id: BodyId2D,
+        other_layer: u8,
+        dt: f32,
+    ) {
+        if !point_eff.allows_layer(other_layer) {
+            return;
+        }
+        let delta = sub2(other_center, eff_center);
+        let dist = length2(delta);
+        let dir = normalize2(delta).unwrap_or([1.0, 0.0]);
+        let scaled_dist = (dist * point_eff.distance_scale).max(1.0);
+        let mag = point_eff.force_magnitude / scaled_dist;
+        let force = [dir[0] * mag, dir[1] * mag];
+        if let Some(body) = self.bodies.get_mut(&other_body_id) {
+            if body.is_dynamic() && body.simulated {
+                body.add_force(force);
+                if point_eff.drag > 0.0 {
+                    let factor = (1.0 - point_eff.drag * dt).max(0.0);
+                    body.linear_velocity[0] *= factor;
+                    body.linear_velocity[1] *= factor;
+                }
+            }
+        }
+    }
+
+    fn apply_buoyancy_effector_to_body(
+        &mut self,
+        buoyancy: &BuoyancyEffector2D,
+        eff_center: [f32; 2],
+        other_geom: (&Shape2D, [f32; 2], f32),
+        other_body_id: BodyId2D,
+        other_layer: u8,
+        dt: f32,
+    ) {
+        if !buoyancy.allows_layer(other_layer) {
+            return;
+        }
+        let (other_shape, other_center, other_angle) = other_geom;
+        let surface_y = eff_center[1] + buoyancy.surface_level;
+        let (min_y, max_y, area) =
+            shape_vertical_bounds_and_area(other_shape, other_center, other_angle);
+        if min_y >= surface_y || area <= 0.0 {
+            return;
+        }
+        let height = (max_y - min_y).max(1e-4);
+        let submerged_fraction = ((surface_y - min_y) / height).clamp(0.0, 1.0);
+        let displaced_volume = area * submerged_fraction;
+        let grav_mag = length2(self.gravity);
+        let effective_g = if grav_mag > 1e-5 { grav_mag } else { 9.81 };
+        let upward_buoyancy = buoyancy.density.max(0.0) * displaced_volume * effective_g;
+        let step_phase = (self.step_count as f32) * 0.7 + (other_body_id.as_u64() as f32) * 1.3;
+        let flow = buoyancy.flow_force_vector(step_phase);
+        let total_force = [
+            flow[0] * submerged_fraction,
+            upward_buoyancy + flow[1] * submerged_fraction,
+        ];
+        if let Some(body) = self.bodies.get_mut(&other_body_id) {
+            if body.is_dynamic() && body.simulated {
+                body.add_force(total_force);
+                if buoyancy.linear_drag > 0.0 {
+                    let factor = (1.0 - buoyancy.linear_drag * submerged_fraction * dt).max(0.0);
+                    body.linear_velocity[0] *= factor;
+                    body.linear_velocity[1] *= factor;
+                }
+                if buoyancy.angular_drag > 0.0 {
+                    let factor = (1.0 - buoyancy.angular_drag * submerged_fraction * dt).max(0.0);
+                    body.angular_velocity *= factor;
                 }
             }
         }
     }
 
     fn apply_rider_sticks(&mut self) {
+        if self.riders.is_empty() {
+            return;
+        }
         let sticks: Vec<(BodyId2D, RiderStick2D)> =
             self.riders.iter().map(|(k, v)| (*k, *v)).collect();
         for (rider_id, stick) in sticks {
@@ -1928,105 +1634,163 @@ impl World2D {
         }
     }
 
-    fn sync_bodies_to_backend(&mut self, dt: f32) {
+    fn integrate_bodies(&mut self, dt: f32) {
+        let gravity = self.gravity;
+        let mut continuous_ids = Vec::new();
         for body in self.bodies.values_mut() {
+            if !body.simulated {
+                continue;
+            }
             body.previous_position = body.position;
             body.previous_rotation = body.rotation;
+            match body.body_type {
+                BodyType2D::Dynamic => {
+                    if integrate_dynamic_body_2d(body, gravity, dt) {
+                        continuous_ids.push(body.id);
+                    }
+                }
+                BodyType2D::Kinematic => {
+                    if integrate_kinematic_body_2d(body, dt) {
+                        continuous_ids.push(body.id);
+                    }
+                }
+                BodyType2D::Static => {}
+            }
         }
-        let ids: Vec<BodyId2D> = self.bodies.keys().copied().collect();
-        for id in ids {
-            let Some(body) = self.bodies.get(&id) else {
-                continue;
-            };
-            if !body.simulated {
+        for body_id in continuous_ids {
+            self.clamp_continuous_body_motion(body_id);
+        }
+    }
+
+    fn clamp_continuous_body_motion(&mut self, body_id: BodyId2D) {
+        let Some((prev_pos, curr_pos, rot)) = self
+            .bodies
+            .get(&body_id)
+            .map(|b| (b.previous_position, b.position, b.rotation))
+        else {
+            return;
+        };
+        let motion = sub2(curr_pos, prev_pos);
+        let travel = length2(motion);
+        if travel <= 1e-5 {
+            return;
+        }
+        let Some(dir) = normalize2(motion) else {
+            return;
+        };
+
+        let (own_colliders, other_colliders) = self.partition_ccd_colliders(body_id);
+        if own_colliders.is_empty() {
+            return;
+        }
+
+        let mut earliest_advance: Option<f32> = None;
+        for own in &own_colliders {
+            if let Some(advance) = self.earliest_ccd_advance_for_collider(
+                own,
+                (prev_pos, rot),
+                (dir, travel),
+                &other_colliders,
+            ) {
+                if earliest_advance.is_none_or(|best| advance < best) {
+                    earliest_advance = Some(advance);
+                }
+            }
+        }
+
+        if let Some(advance) = earliest_advance {
+            if let Some(body) = self.bodies.get_mut(&body_id) {
+                body.position = [
+                    prev_pos[0] + dir[0] * advance,
+                    prev_pos[1] + dir[1] * advance,
+                ];
+            }
+        }
+    }
+
+    fn partition_ccd_colliders(&self, body_id: BodyId2D) -> (Vec<Collider2D>, Vec<Collider2D>) {
+        let mut own = Vec::new();
+        let mut other = Vec::new();
+        for c in self.colliders.values() {
+            if c.is_trigger || !self.is_collider_simulated(c) {
                 continue;
             }
-            let position = body.move_target_position.unwrap_or(body.position);
-            let rotation = body.move_target_rotation.unwrap_or(body.rotation);
-            self.backend.set_body_pose(id, position, rotation, false);
-            let angular = if body.freeze_rotation {
-                0.0
+            if c.attached_body == Some(body_id) {
+                own.push(c.clone());
             } else {
-                body.angular_velocity
-            };
-            self.backend
-                .set_body_velocity(id, body.linear_velocity, angular, false);
-            self.backend.set_body_gravity_scale(id, body.gravity_scale);
-            self.backend
-                .set_body_damping(id, body.linear_drag, body.angular_drag);
-            self.backend
-                .set_body_freeze_rotation(id, body.freeze_rotation);
-            let continuous = body.collision_detection_mode == CollisionDetectionMode2D::Continuous;
-            self.backend.set_body_ccd(id, continuous);
-            let travel = body.linear_velocity[0].hypot(body.linear_velocity[1]) * dt;
-            self.backend
-                .set_body_soft_ccd(id, if continuous { travel } else { 0.0 });
-            self.backend.set_body_sleeping(id, body.sleeping);
-            self.backend.reset_forces(id);
-            if body.accumulated_force != [0.0, 0.0] {
-                self.backend.apply_force(id, body.accumulated_force);
-            }
-            if body.accumulated_torque != 0.0 {
-                self.backend.apply_torque(id, body.accumulated_torque);
+                other.push(c.clone());
             }
         }
-        for body in self.bodies.values_mut() {
-            body.accumulated_force = [0.0, 0.0];
-            body.accumulated_torque = 0.0;
-        }
-        for (&id, collider) in &self.colliders {
-            self.backend.set_collider_material(id, collider.material);
-        }
+        (own, other)
     }
 
-    fn step_backend(&mut self, dt: f32) {
-        let platforms = self.platform_handles();
-        self.backend
-            .step(self.gravity, dt, &self.collision_matrix, &platforms);
-    }
+    fn earliest_ccd_advance_for_collider(
+        &self,
+        own: &Collider2D,
+        body_pose: ([f32; 2], f32),
+        motion: ([f32; 2], f32),
+        other_colliders: &[Collider2D],
+    ) -> Option<f32> {
+        let (prev_pos, rot) = body_pose;
+        let (dir, travel) = motion;
+        let ep_own = self.endpoint_for(own);
+        let own_start = transform_point2(own.offset, prev_pos, rot);
+        let own_radius = shape_sweep_radius(&own.shape);
+        let mut earliest_advance: Option<f32> = None;
 
-    fn sync_bodies_from_backend(&mut self) {
-        let ids: Vec<BodyId2D> = self.bodies.keys().copied().collect();
-        for id in ids {
-            let Some(state) = self.backend.body_state(id) else {
-                continue;
-            };
-            let Some(body) = self.bodies.get_mut(&id) else {
-                continue;
-            };
-            if !body.simulated {
+        for other in other_colliders {
+            let pair_key = ordered_pair(own.id, other.id);
+            if self.ignored_pairs.contains(&pair_key) || self.pass_through_pairs.contains(&pair_key)
+            {
                 continue;
             }
-            body.position = state.position;
-            body.rotation = state.rotation;
-            body.linear_velocity = state.linear_velocity;
-            body.angular_velocity = if body.freeze_rotation {
-                0.0
-            } else {
-                state.angular_velocity
-            };
-            body.sleeping = state.sleeping && body.sleep_mode != RigidbodySleepMode2D::NeverSleep;
-            if let Some(target) = body.move_target_position.take() {
-                body.position = target;
+            let ep_other = self.endpoint_for(other);
+            if !self
+                .collision_matrix
+                .is_enabled(ep_own.layer as usize, ep_other.layer as usize)
+            {
+                continue;
             }
-            if let Some(target) = body.move_target_rotation.take() {
-                body.rotation = target;
+            let (other_center, other_angle) = self.collider_world_pose(other);
+            if compute_contact2d(
+                &own.shape,
+                own_start,
+                rot + own.rotation,
+                &other.shape,
+                other_center,
+                other_angle,
+            )
+            .is_some()
+            {
+                continue;
+            }
+            if let Some((hit_dist, _, hit_normal)) = raycast_shape2d(
+                own_start,
+                dir,
+                travel + own_radius,
+                &other.shape,
+                other_center,
+                other_angle,
+                false,
+            ) {
+                if let Some(plat) = self.platform_effector_for(other) {
+                    if !plat.allows_layer(ep_own.layer)
+                        || plat.should_pass_through(
+                            other_angle,
+                            hit_normal,
+                            [dir[0] * travel, dir[1] * travel],
+                        )
+                    {
+                        continue;
+                    }
+                }
+                let advance = (hit_dist - own_radius * 0.9).clamp(0.0, travel);
+                if earliest_advance.is_none_or(|best| advance < best) {
+                    earliest_advance = Some(advance);
+                }
             }
         }
-    }
-
-    fn platform_handles(&self) -> HashMap<ColliderHandle, PlatformEffector2D> {
-        let mut map = HashMap::new();
-        for (id, collider) in &self.colliders {
-            let Some(platform) = self.platform_effector_for(collider) else {
-                continue;
-            };
-            let Some(handle) = self.backend.collider_handle(*id) else {
-                continue;
-            };
-            map.insert(handle, platform);
-        }
-        map
+        earliest_advance
     }
 
     fn platform_effector_for(&self, collider: &Collider2D) -> Option<PlatformEffector2D> {
@@ -2037,6 +1801,29 @@ impl World2D {
         for eff in list {
             if let Effector2D::Platform(p) = eff {
                 return Some(*p);
+            }
+        }
+        None
+    }
+
+    /// Side-region rules of the platform effector that owns this contact, if any.
+    fn platform_side_rules(
+        &self,
+        col_a: &Collider2D,
+        angle_a: f32,
+        col_b: &Collider2D,
+        angle_b: f32,
+        normal_from_a_to_b: [f32; 2],
+    ) -> Option<(bool, bool)> {
+        if let Some(plat) = self.platform_effector_for(col_a) {
+            if plat.is_side_contact(angle_a, normal_from_a_to_b) {
+                return Some((plat.use_side_friction, plat.use_side_bounce));
+            }
+        }
+        if let Some(plat) = self.platform_effector_for(col_b) {
+            let normal_from_b_to_a = [-normal_from_a_to_b[0], -normal_from_a_to_b[1]];
+            if plat.is_side_contact(angle_b, normal_from_b_to_a) {
+                return Some((plat.use_side_friction, plat.use_side_bounce));
             }
         }
         None
@@ -2053,176 +1840,6 @@ impl World2D {
             }
         }
         None
-    }
-
-    fn collect_contacts(&mut self) -> BTreeMap<(ColliderId2D, ColliderId2D), PairState2D> {
-        let mut active_pairs: BTreeMap<(ColliderId2D, ColliderId2D), PairState2D> = BTreeMap::new();
-        let pairs: Vec<(ColliderHandle, ColliderHandle)> = self
-            .backend
-            .contact_pairs()
-            .filter(|pair| pair.has_any_active_contact())
-            .map(|pair| (pair.collider1, pair.collider2))
-            .collect();
-        for (first, second) in pairs {
-            self.insert_contact_pair(&mut active_pairs, first, second);
-        }
-        let triggers: Vec<(ColliderHandle, ColliderHandle)> = self
-            .backend
-            .intersection_pairs()
-            .into_iter()
-            .filter(|(_, _, intersecting)| *intersecting)
-            .map(|(first, second, _)| (first, second))
-            .collect();
-        for (first, second) in triggers {
-            self.insert_trigger_pair(&mut active_pairs, first, second);
-        }
-        active_pairs
-    }
-
-    fn insert_contact_pair(
-        &mut self,
-        active_pairs: &mut BTreeMap<(ColliderId2D, ColliderId2D), PairState2D>,
-        first: ColliderHandle,
-        second: ColliderHandle,
-    ) {
-        let Some(pair) = self.pair_endpoints(first, second) else {
-            return;
-        };
-        let (id_a, id_b) = (pair.id_a, pair.id_b);
-        let (col_a, col_b) = (&pair.col_a, &pair.col_b);
-        let (ep_a, ep_b) = (pair.ep_a, pair.ep_b);
-        let Some(contact) = self.backend_contact(first, second, id_a) else {
-            return;
-        };
-        let rel_vel = sub2(self.collider_velocity(col_b), self.collider_velocity(col_a));
-        let outward = [-contact.normal[0], -contact.normal[1]];
-        let angle_a = self.collider_world_pose(col_a).1;
-        let angle_b = self.collider_world_pose(col_b).1;
-        self.apply_surface_effector_on_pair(col_a, angle_a, col_b, ep_b.layer, outward);
-        self.apply_surface_effector_on_pair(
-            col_b,
-            angle_b,
-            col_a,
-            ep_a.layer,
-            [-outward[0], -outward[1]],
-        );
-        active_pairs.insert(
-            (id_a, id_b),
-            PairState2D {
-                is_trigger: false,
-                endpoint_a: ep_a,
-                endpoint_b: ep_b,
-                contacts_for_a: vec![contact],
-                rel_vel_for_a: rel_vel,
-            },
-        );
-    }
-
-    fn insert_trigger_pair(
-        &mut self,
-        active_pairs: &mut BTreeMap<(ColliderId2D, ColliderId2D), PairState2D>,
-        first: ColliderHandle,
-        second: ColliderHandle,
-    ) {
-        let Some(pair) = self.pair_endpoints(first, second) else {
-            return;
-        };
-        let (id_a, id_b) = (pair.id_a, pair.id_b);
-        let (col_a, col_b) = (&pair.col_a, &pair.col_b);
-        let (ep_a, ep_b) = (pair.ep_a, pair.ep_b);
-        if !ep_a.is_trigger && !ep_b.is_trigger {
-            return;
-        }
-        let rel_vel = sub2(self.collider_velocity(col_b), self.collider_velocity(col_a));
-        active_pairs.insert(
-            (id_a, id_b),
-            PairState2D {
-                is_trigger: true,
-                endpoint_a: ep_a,
-                endpoint_b: ep_b,
-                contacts_for_a: Vec::new(),
-                rel_vel_for_a: rel_vel,
-            },
-        );
-    }
-
-    fn pair_endpoints(
-        &self,
-        first: ColliderHandle,
-        second: ColliderHandle,
-    ) -> Option<PairEndpoints2D> {
-        let id_first = self.backend.collider_id(first)?;
-        let id_second = self.backend.collider_id(second)?;
-        let (id_a, id_b) = ordered_pair(id_first, id_second);
-        let col_a = self.colliders.get(&id_a)?.clone();
-        let col_b = self.colliders.get(&id_b)?.clone();
-        if self.ignored_pairs.contains(&(id_a, id_b)) {
-            return None;
-        }
-        if !self.is_collider_simulated(&col_a) || !self.is_collider_simulated(&col_b) {
-            return None;
-        }
-        if col_a.attached_body.is_some() && col_a.attached_body == col_b.attached_body {
-            return None;
-        }
-        let ep_a = self.endpoint_for(&col_a);
-        let ep_b = self.endpoint_for(&col_b);
-        if !self
-            .collision_matrix
-            .is_enabled(ep_a.layer as usize, ep_b.layer as usize)
-        {
-            return None;
-        }
-        Some(PairEndpoints2D {
-            id_a,
-            id_b,
-            col_a,
-            col_b,
-            ep_a,
-            ep_b,
-        })
-    }
-
-    fn backend_contact(
-        &self,
-        first: ColliderHandle,
-        second: ColliderHandle,
-        id_a: ColliderId2D,
-    ) -> Option<ContactPoint2D> {
-        let pair = self.backend.contact_pair(first, second)?;
-        let id_first = self.backend.collider_id(first)?;
-        let first_is_a = id_first == id_a;
-        let pose_first = self.backend.collider_world_pose(first)?;
-        let pose_second = self.backend.collider_world_pose(second)?;
-        let mut best: Option<(f32, [f32; 2], [f32; 2], f32)> = None;
-        for manifold in pair.manifolds() {
-            let normal = manifold.data.normal;
-            let raw = [normal.x, normal.y];
-            let normal_for_a = if first_is_a {
-                [-raw[0], -raw[1]]
-            } else {
-                [raw[0], raw[1]]
-            };
-            let sub_first = manifold.subshape_pos1();
-            let sub_second = manifold.subshape_pos2();
-            for point in &manifold.points {
-                let p1 = transformed_point(pose_first, sub_first, point.local_p1);
-                let p2 = transformed_point(pose_second, sub_second, point.local_p2);
-                let world = [0.5 * (p1[0] + p2[0]), 0.5 * (p1[1] + p2[1])];
-                let impulse = point.data.impulse;
-                let better = best.is_none_or(|(dist, _, _, _)| point.dist < dist);
-                if better {
-                    best = Some((point.dist, world, normal_for_a, impulse));
-                }
-            }
-        }
-        let (dist, world, normal_for_a, impulse) = best?;
-        Some(ContactPoint2D {
-            point: world,
-            normal: normal_for_a,
-            separation: dist,
-            normal_impulse: impulse.abs(),
-        })
     }
 
     fn apply_surface_effector_on_pair(
@@ -2319,6 +1936,120 @@ impl World2D {
 
         self.touching_pairs = current_pairs;
     }
+
+    fn update_sleeping(&mut self, dt: f32) {
+        for body in self.bodies.values_mut() {
+            if !body.simulated || !body.is_dynamic() || body.sleeping {
+                continue;
+            }
+            if body.sleep_mode == RigidbodySleepMode2D::NeverSleep {
+                body.sleep_timer = 0.0;
+                continue;
+            }
+            let speed_sq = dot2(body.linear_velocity, body.linear_velocity);
+            let ang_speed = body.angular_velocity.abs();
+            if speed_sq <= SLEEP_LINEAR_THRESHOLD * SLEEP_LINEAR_THRESHOLD
+                && ang_speed <= SLEEP_ANGULAR_THRESHOLD
+            {
+                body.sleep_timer += dt;
+                if body.sleep_timer >= SLEEP_TIME_THRESHOLD {
+                    body.sleep();
+                }
+            } else {
+                body.sleep_timer = 0.0;
+            }
+        }
+    }
+}
+
+fn shape_sweep_radius(shape: &Shape2D) -> f32 {
+    match shape {
+        Shape2D::Circle { radius } => radius.max(0.05),
+        Shape2D::Box { half_extents } => half_extents[0].min(half_extents[1]).max(0.05),
+        Shape2D::Capsule { radius, height, .. } => {
+            (capsule_half_segment(*radius, *height) + *radius).max(0.05)
+        }
+        Shape2D::Edge { .. } => 0.05,
+        Shape2D::Polygon { vertices } => {
+            if vertices.is_empty() {
+                0.05
+            } else {
+                let mut min_dist = f32::INFINITY;
+                for v in vertices {
+                    let d = length2(*v);
+                    if d < min_dist {
+                        min_dist = d;
+                    }
+                }
+                min_dist.max(0.05)
+            }
+        }
+        Shape2D::Composite { shapes } => shapes
+            .iter()
+            .map(shape_sweep_radius)
+            .fold(0.05f32, f32::max),
+    }
+}
+
+fn integrate_dynamic_body_2d(body: &mut Rigidbody2D, gravity: [f32; 2], dt: f32) -> bool {
+    if body.sleeping {
+        body.accumulated_force = [0.0, 0.0];
+        body.accumulated_torque = 0.0;
+        return false;
+    }
+    let inv_mass = body.inverse_mass();
+    let ax = gravity[0] * body.gravity_scale + body.accumulated_force[0] * inv_mass;
+    let ay = gravity[1] * body.gravity_scale + body.accumulated_force[1] * inv_mass;
+    body.linear_velocity[0] += ax * dt;
+    body.linear_velocity[1] += ay * dt;
+    if body.linear_drag > 0.0 {
+        let damp = (1.0 - body.linear_drag * dt).max(0.0);
+        body.linear_velocity[0] *= damp;
+        body.linear_velocity[1] *= damp;
+    }
+    body.angular_velocity += body.accumulated_torque * inv_mass * dt;
+    if body.angular_drag > 0.0 {
+        let damp = (1.0 - body.angular_drag * dt).max(0.0);
+        body.angular_velocity *= damp;
+    }
+    if body.freeze_rotation {
+        body.angular_velocity = 0.0;
+        body.move_target_rotation = None;
+    }
+    if let Some(target_pos) = body.move_target_position.take() {
+        body.position = target_pos;
+    } else {
+        body.position[0] += body.linear_velocity[0] * dt;
+        body.position[1] += body.linear_velocity[1] * dt;
+    }
+    if let Some(target_rot) = body.move_target_rotation.take() {
+        body.rotation = target_rot;
+    } else if !body.freeze_rotation {
+        body.rotation += body.angular_velocity * dt;
+    }
+    body.accumulated_force = [0.0, 0.0];
+    body.accumulated_torque = 0.0;
+    body.collision_detection_mode == CollisionDetectionMode2D::Continuous
+}
+
+fn integrate_kinematic_body_2d(body: &mut Rigidbody2D, dt: f32) -> bool {
+    if let Some(target_pos) = body.move_target_position.take() {
+        if dt > 1e-6 {
+            let dx = target_pos[0] - body.position[0];
+            let dy = target_pos[1] - body.position[1];
+            body.linear_velocity = [dx / dt, dy / dt];
+        }
+        body.position = target_pos;
+    } else {
+        body.position[0] += body.linear_velocity[0] * dt;
+        body.position[1] += body.linear_velocity[1] * dt;
+    }
+    if let Some(target_rot) = body.move_target_rotation.take() {
+        body.rotation = target_rot;
+    } else {
+        body.rotation += body.angular_velocity * dt;
+    }
+    body.collision_detection_mode == CollisionDetectionMode2D::Continuous
 }
 
 fn shape_vertical_bounds_and_area(
@@ -2331,72 +2062,52 @@ fn shape_vertical_bounds_and_area(
             let r = radius.max(0.0);
             (center[1] - r, center[1] + r, std::f32::consts::PI * r * r)
         }
-        Shape2D::Box { half_extents } => {
-            let hx = half_extents[0].max(0.0);
-            let hy = half_extents[1].max(0.0);
-            let locals = [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]];
-            let mut min_y = f32::INFINITY;
-            let mut max_y = f32::NEG_INFINITY;
-            for p in &locals {
-                let wp = transform_point2(*p, center, angle);
-                min_y = min_y.min(wp[1]);
-                max_y = max_y.max(wp[1]);
-            }
-            (min_y, max_y, 4.0 * hx * hy)
-        }
+        Shape2D::Box { half_extents } => box_vertical_bounds_and_area(*half_extents, center, angle),
         Shape2D::Edge { start, end } => {
             let a = transform_point2(*start, center, angle);
             let b = transform_point2(*end, center, angle);
             (a[1].min(b[1]), a[1].max(b[1]), 0.0)
         }
-        Shape2D::Capsule { .. } => {
+        Shape2D::Capsule { .. } | Shape2D::Polygon { .. } => {
             let Some(verts) = shape_vertices_world(shape, center, angle) else {
                 return (center[1], center[1], 0.0);
             };
-            polygon_vertical_bounds_and_area(&verts)
-        }
-        Shape2D::Polygon { vertices } => {
-            if vertices.len() < 3 {
-                return (center[1], center[1], 0.0);
+            if verts.len() < 3 {
+                (center[1], center[1], 0.0)
+            } else {
+                polygon_vertical_bounds_and_area(&verts)
             }
-            let mut verts = Vec::with_capacity(vertices.len());
-            for v in vertices {
-                verts.push(transform_point2(*v, center, angle));
-            }
-            polygon_vertical_bounds_and_area(&verts)
         }
         Shape2D::Composite { shapes } => {
             if shapes.is_empty() {
                 return (center[1], center[1], 0.0);
             }
-            let mut min_y = f32::INFINITY;
-            let mut max_y = f32::NEG_INFINITY;
-            let mut total_area = 0.0f32;
-            for sub in shapes {
-                let (s_min, s_max, s_area) = shape_vertical_bounds_and_area(sub, center, angle);
-                min_y = min_y.min(s_min);
-                max_y = max_y.max(s_max);
-                total_area += s_area;
-            }
-            (min_y, max_y, total_area)
+            shapes.iter().fold(
+                (f32::INFINITY, f32::NEG_INFINITY, 0.0f32),
+                |(min_y, max_y, area), sub| {
+                    let (s_min, s_max, s_area) = shape_vertical_bounds_and_area(sub, center, angle);
+                    (min_y.min(s_min), max_y.max(s_max), area + s_area)
+                },
+            )
         }
     }
 }
 
-fn transformed_point(pose: ([f32; 2], f32), subshape: Option<&Pose>, local: Vector) -> [f32; 2] {
-    let mut point = [local.x, local.y];
-    if let Some(sub) = subshape {
-        let (sin, cos) = sub.rotation.angle().sin_cos();
-        point = [
-            cos * point[0] - sin * point[1] + sub.translation.x,
-            sin * point[0] + cos * point[1] + sub.translation.y,
-        ];
-    }
-    let (sin, cos) = pose.1.sin_cos();
-    [
-        pose.0[0] + cos * point[0] - sin * point[1],
-        pose.0[1] + sin * point[0] + cos * point[1],
-    ]
+fn box_vertical_bounds_and_area(
+    half_extents: [f32; 2],
+    center: [f32; 2],
+    angle: f32,
+) -> (f32, f32, f32) {
+    let hx = half_extents[0].max(0.0);
+    let hy = half_extents[1].max(0.0);
+    let (min_y, max_y) = [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]].iter().fold(
+        (f32::INFINITY, f32::NEG_INFINITY),
+        |(min_y, max_y), p| {
+            let wy = transform_point2(*p, center, angle)[1];
+            (min_y.min(wy), max_y.max(wy))
+        },
+    );
+    (min_y, max_y, 4.0 * hx * hy)
 }
 
 fn ordered_pair(a: ColliderId2D, b: ColliderId2D) -> (ColliderId2D, ColliderId2D) {
@@ -2407,8 +2118,6 @@ fn ordered_pair(a: ColliderId2D, b: ColliderId2D) -> (ColliderId2D, ColliderId2D
     }
 }
 
-/// Conservative-advancement sweep of a translated box against a convex outline.
-/// Returns the travelled distance and the surface normal at the contact.
 fn box_cast_travel(
     probe_verts: &[[f32; 2]],
     dir: [f32; 2],

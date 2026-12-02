@@ -1077,15 +1077,19 @@ def script_failure_reason(facts: dict[str, object]) -> str | None:
             "requires every initialized packaged game script to be bound to a native "
             "scene entity"
         )
+    return script_lifecycle_fault_reason(facts)
+
+
+def script_lifecycle_fault_reason(facts: dict[str, object]) -> str | None:
     faults = as_int(facts.get(SCRIPT_LIFECYCLE_FAULT_COUNT_KEY), 0)
-    if faults > 0:
-        reason = str(facts.get(SCRIPT_LIFECYCLE_FAILURE_REASON_KEY, ""))
-        return (
-            f"the unitas-scene-facts console line carries {SCRIPT_LIFECYCLE_FAULT_COUNT_KEY}="
-            f"{faults} ('{reason}'); the lane requires the packaged game scripts' lifecycle "
-            "callbacks to run without a fault"
-        )
-    return None
+    if faults <= 0:
+        return None
+    reason = str(facts.get(SCRIPT_LIFECYCLE_FAILURE_REASON_KEY, ""))
+    return (
+        f"the unitas-scene-facts console line carries {SCRIPT_LIFECYCLE_FAULT_COUNT_KEY}="
+        f"{faults} ('{reason}'); the lane requires the packaged game scripts' lifecycle "
+        "callbacks to run without a fault"
+    )
 
 
 def managed_failure_reason(report: dict[str, object]) -> str | None:

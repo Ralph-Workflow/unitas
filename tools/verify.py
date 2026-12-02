@@ -1707,8 +1707,10 @@ def banned_source_findings(
     patterns = BANNED_SOURCE_PATTERNS.get(path.suffix, ())
     if not patterns:
         return []
-    exempt_unsafe = path.suffix == ".rs" and path_in_zones(relative, zone_paths)
     exempt_reflection = path.suffix == ".cs" and path_in_zones(relative, csharp_zone_paths)
+    exempt_unsafe = (path.suffix == ".rs" and path_in_zones(relative, zone_paths)) or (
+        exempt_reflection
+    )
     text = path.read_text(encoding="utf-8", errors="replace")
     findings: list[str] = []
     for label, pattern in patterns:
