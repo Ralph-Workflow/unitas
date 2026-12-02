@@ -520,7 +520,7 @@ fn best_fit_picks_the_largest_size_whose_wrapped_text_fits_the_rect() {
     let overrides = HashMap::from([(LABEL_ID, best_fit_override(text))]);
     let size = drawn_label_size(&canvas, &overrides);
     assert!(
-        size >= 10.0 && size <= 40.0,
+        (10.0..=40.0).contains(&size),
         "the size must stay inside the best-fit bounds: {size}"
     );
     assert!(

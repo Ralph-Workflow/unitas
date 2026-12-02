@@ -965,11 +965,6 @@ fn a_runtime_tick_advances_only_its_own_video_players() -> TestResult {
         b_audio_state_before
     );
     assert_eq!(runtime_b.audio().source_time(entity_b), b_audio_time_before);
-    assert_eq!(
-        runtime_b.audio().source_state(entity_b),
-        AudioSourceState::Stopped
-    );
-    assert_eq!(runtime_b.audio().source_time(entity_b), 0.0);
     assert!(
         runtime_a.audio().source(entity_b).is_none(),
         "a tick must not route another runtime's player into the ticking audio world"

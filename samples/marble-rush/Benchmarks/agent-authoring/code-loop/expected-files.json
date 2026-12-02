@@ -1,0 +1,11 @@
+{
+  "files": [
+    "samples/marble-rush/Assets/Prefabs/Pickup.prefab",
+    "samples/marble-rush/Assets/Scripts/CodeLoopProbe.cs",
+    "samples/marble-rush/Assets/Scripts/CodeLoopProbe.cs.meta",
+    "samples/marble-rush/Assets/Tests/CodeLoopProbe.Tests.asmdef",
+    "samples/marble-rush/Assets/Tests/CodeLoopProbe.Tests.asmdef.meta",
+    "samples/marble-rush/Assets/Tests/CodeLoopProbeTests.cs",
+    "samples/marble-rush/Assets/Tests/CodeLoopProbeTests.cs.meta"
+  ]
+}

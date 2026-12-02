@@ -48,7 +48,7 @@ struct SurfaceOverlays<'a> {
 }
 
 /// The view the surface frame renders into and the size of that view.
-struct SurfaceFrameTarget<'a> {
+struct SurfaceOutput<'a> {
     view: &'a wgpu::TextureView,
     size: (u32, u32),
 }
@@ -256,23 +256,22 @@ impl Renderer {
             None => true,
         };
         if stale {
-            let pipelines = if sample_count > 1 {
+            *state = None;
+        }
+        Some(state.get_or_insert_with(|| SurfaceState {
+            pipelines: if sample_count > 1 {
                 self.multisample_pipelines(format, sample_count)
             } else {
                 create_pipelines(&self.device, &self.pipeline_layout, &self.shader, format)
-            };
-            *state = Some(SurfaceState {
-                pipelines,
-                format,
-                config_size: size,
-                depth: self.create_depth_texture_with_samples(size.0, size.1, sample_count),
-                depth_size: size,
-                sample_count,
-                scene: None,
-                scene_size: (0, 0),
-            });
-        }
-        state.as_mut()
+            },
+            format,
+            config_size: size,
+            depth: self.create_depth_texture_with_samples(size.0, size.1, sample_count),
+            depth_size: size,
+            sample_count,
+            scene: None,
+            scene_size: (0, 0),
+        }))
     }
 
     /// Renders the surface path into a view with the surface pipelines. A
@@ -282,13 +281,12 @@ impl Renderer {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         surface_state: &mut SurfaceState,
-        target: SurfaceFrameTarget<'_>,
+        output: &SurfaceOutput<'_>,
         items: &[DrawItem<'_>],
         scene: RenderScene<'_>,
         overlays: SurfaceOverlays<'_>,
     ) -> Result<(), RenderError> {
-        let size = target.size;
-        let output_view = target.view;
+        let size = output.size;
         if surface_state.depth_size != size {
             surface_state.depth =
                 self.create_depth_texture_with_samples(size.0, size.1, surface_state.sample_count);
@@ -316,8 +314,8 @@ impl Renderer {
             .depth
             .create_view(&wgpu::TextureViewDescriptor::default());
         let target = SurfaceTarget {
-            color_view: scene_view.as_ref().unwrap_or(output_view),
-            resolve_view: scene_view.as_ref().map(|_| output_view),
+            color_view: scene_view.as_ref().unwrap_or(output.view),
+            resolve_view: scene_view.as_ref().map(|_| output.view),
             depth_view: &depth_view,
             pipelines: &surface_state.pipelines,
             format: surface_state.format,
@@ -362,7 +360,7 @@ impl Renderer {
         self.encode_surface_frame(
             &mut encoder,
             surface_state,
-            SurfaceFrameTarget {
+            &SurfaceOutput {
                 view: &color_view,
                 size,
             },
@@ -407,7 +405,7 @@ impl Renderer {
         self.encode_surface_frame(
             &mut encoder,
             surface_state,
-            SurfaceFrameTarget { view, size },
+            &SurfaceOutput { view, size },
             &items,
             frame.scene,
             overlays,

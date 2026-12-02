@@ -25,6 +25,32 @@ def _sample(name: str = "marble-rush") -> verify_benchmark.BenchmarkSample:
     )
 
 
+def _case_sample(case: str = "code-loop") -> verify_benchmark.BenchmarkSample:
+    return verify_benchmark.BenchmarkSample(
+        name="marble-rush",
+        data_relative=Path(f"samples/marble-rush/Benchmarks/agent-authoring/{case}"),
+        case=case,
+    )
+
+
+def _payload_root(tmp_path: Path) -> Path:
+    root = tmp_path / "samples/marble-rush/Benchmarks/agent-authoring/code-loop"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _write_payloads(tmp_path: Path, payloads: list[dict[str, object]]) -> Path:
+    path = _payload_root(tmp_path) / verify_benchmark.PAYLOADS_NAME
+    path.write_text(json.dumps({"payloads": payloads}), encoding="utf-8")
+    return path
+
+
+def _payload_criteria(
+    criteria: list[verify_benchmark.Criterion],
+) -> list[verify_benchmark.Criterion]:
+    return [criterion for criterion in criteria if criterion.name == "payloads-asserted"]
+
+
 def _manifest(project: str, entry_id: str, scenario: str) -> str:
     return json.dumps(
         {
@@ -36,7 +62,7 @@ def _manifest(project: str, entry_id: str, scenario: str) -> str:
 
 
 def test_benchmark_sample_table_resolves_both_evidenced_samples() -> None:
-    samples = verify_benchmark.BENCHMARK_SAMPLES
+    samples = [sample for sample in verify_benchmark.BENCHMARK_SAMPLES if not sample.case]
     assert [sample.name for sample in samples] == ["marble-rush", "roll-a-ball-urp"]
     workspaces: set[Path] = set()
     for sample in samples:
@@ -49,6 +75,29 @@ def test_benchmark_sample_table_resolves_both_evidenced_samples() -> None:
         assert sample.benchmark_report.name == f"benchmark-report-{sample.name}.json"
         assert sample.asset_prefix == f"samples/{sample.name}/"
         assert sample.data_prefix == f"samples/{sample.name}/Benchmarks/"
+
+
+def test_benchmark_sample_table_registers_the_code_loop_case() -> None:
+    samples = verify_benchmark.BENCHMARK_SAMPLES
+    assert [sample.identity for sample in samples] == [
+        "marble-rush",
+        "roll-a-ball-urp",
+        "marble-rush-code-loop",
+    ]
+    case_sample = samples[2]
+    assert case_sample.name == "marble-rush"
+    assert case_sample.case == "code-loop"
+    assert case_sample.data_relative == Path(
+        "samples/marble-rush/Benchmarks/agent-authoring/code-loop"
+    )
+    assert case_sample.asset_prefix == "samples/marble-rush/"
+    assert case_sample.data_prefix == "samples/marble-rush/Benchmarks/"
+    assert case_sample.workspace_root.name == "marble-rush-code-loop"
+    assert case_sample.lane_report.name == "report-marble-rush-code-loop.json"
+    assert case_sample.benchmark_report.name == "benchmark-report-marble-rush-code-loop.json"
+    assert case_sample.scenario_report_dir.name == "marble-rush-code-loop"
+    assert case_sample.persist_dir.name == "marble-rush-code-loop"
+    assert case_sample.workspace_root != samples[0].workspace_root
 
 
 def test_missing_sample_data_dir_is_a_recorded_failure() -> None:
@@ -221,7 +270,7 @@ def test_lane_report_ok_is_the_and_of_the_sample_reports(tmp_path: Path) -> None
 
 
 def test_lane_writes_per_sample_reports_and_one_merged_lane_report(tmp_path: Path) -> None:
-    report = {
+    report: dict[str, object] = {
         "steps": [
             {
                 "tool": "scenario.run",
@@ -240,8 +289,29 @@ def test_lane_writes_per_sample_reports_and_one_merged_lane_report(tmp_path: Pat
                 },
             },
             {"tool": "changes.reject", "ok": True},
+            {
+                "tool": "scripts.compile",
+                "ok": True,
+                "result": {
+                    "content": {
+                        "diagnostics": [{"code": "CS0103"}],
+                        "files": ["CodeLoopProbe.cs"],
+                    }
+                },
+            },
+            {
+                "tool": "scripts.query_symbols",
+                "ok": True,
+                "result": {"content": {"symbols": ["CodeLoopProbe"]}},
+            },
         ],
-        "tools": ["scenario.run", "changes.show", "changes.reject"],
+        "tools": [
+            "scenario.run",
+            "changes.show",
+            "changes.reject",
+            "scripts.compile",
+            "scripts.query_symbols",
+        ],
     }
     expected = {"samples/marble-rush/Assets/Scripts/BonusPickup.cs"}
     for name in (
@@ -251,6 +321,19 @@ def test_lane_writes_per_sample_reports_and_one_merged_lane_report(tmp_path: Pat
         "unitas-player",
     ):
         (tmp_path / name).write_text("stub", encoding="utf-8")
+    for sample in verify_benchmark.BENCHMARK_SAMPLES:
+        directory = tmp_path / sample.data_relative
+        directory.mkdir(parents=True, exist_ok=True)
+        for name in _DATA_FILES:
+            (directory / name).write_text("stub", encoding="utf-8")
+    _write_payloads(
+        tmp_path,
+        [
+            {"tool": "scripts.compile", "contains": ["CS0103", "CodeLoopProbe.cs"]},
+            {"tool": "scripts.query_symbols", "contains": ["CodeLoopProbe"]},
+        ],
+    )
+    rerun = mock.Mock(return_value=(True, "all 4 passed"))
 
     def fake_run_command(
         command: list[str],
@@ -288,6 +371,7 @@ def test_lane_writes_per_sample_reports_and_one_merged_lane_report(tmp_path: Pat
         return report
 
     with (
+        mock.patch.object(verify_benchmark, "REPO_ROOT", tmp_path),
         mock.patch.object(verify_benchmark, "REPORT_DIR", tmp_path),
         mock.patch.object(verify_benchmark, "LANE_REPORT", tmp_path / "report.json"),
         mock.patch.object(verify_benchmark, "WORKSPACE_ROOT", tmp_path / "workspaces"),
@@ -302,9 +386,7 @@ def test_lane_writes_per_sample_reports_and_one_merged_lane_report(tmp_path: Pat
         mock.patch.object(verify_benchmark, "prepare_workspace", fake_prepare_workspace),
         mock.patch.object(verify_benchmark, "content_snapshot", return_value={}),
         mock.patch.object(verify_benchmark, "run_benchmark", fake_run_benchmark),
-        mock.patch.object(
-            verify_benchmark, "rerun_sample_scenarios", return_value=(True, "all 4 passed")
-        ),
+        mock.patch.object(verify_benchmark, "rerun_sample_scenarios", rerun),
         mock.patch.object(verify_benchmark, "read_expected_paths", return_value=expected),
     ):
         exit_code = verify_benchmark.run_lane()
@@ -328,14 +410,51 @@ def test_lane_writes_per_sample_reports_and_one_merged_lane_report(tmp_path: Pat
         "sample-scenarios",
         "workspace-unchanged",
         "repository-samples-untouched",
+        "payloads-asserted",
     }
-    lane_level = {"inputs-present", "build", "benchmark-assembly"}
+    assert [call.args[0].identity for call in rerun.call_args_list] == [
+        "marble-rush",
+        "roll-a-ball-urp",
+    ]
+    project_names = [
+        "workspace-copied",
+        "benchmark-exit",
+        "credential-not-leaked",
+        "benchmark-report",
+        "steps-succeeded",
+        "tools-advertised",
+        "acceptance-scenario",
+        "expected-files",
+        "change-set-rejected",
+        "sample-scenarios",
+        "workspace-unchanged",
+        "repository-samples-untouched",
+    ]
+    case_names = [
+        "workspace-copied",
+        "benchmark-exit",
+        "credential-not-leaked",
+        "benchmark-report",
+        "steps-succeeded",
+        "tools-advertised",
+        "acceptance-scenario",
+        "expected-files",
+        "change-set-rejected",
+        "payloads-asserted",
+        "workspace-unchanged",
+        "repository-samples-untouched",
+    ]
+    expected_sample_names = {
+        "marble-rush": project_names,
+        "roll-a-ball-urp": project_names,
+        "marble-rush-code-loop": case_names,
+    }
     for sample in verify_benchmark.BENCHMARK_SAMPLES:
         sample_report = json.loads(
-            (tmp_path / f"report-{sample.name}.json").read_text(encoding="utf-8")
+            (tmp_path / f"report-{sample.identity}.json").read_text(encoding="utf-8")
         )
         sample_names = [criterion["name"] for criterion in sample_report["criteria"]]
-        assert sample_names == [name for name in names if name not in lane_level]
+        assert sample_names == expected_sample_names[sample.identity]
         assert sample_report["ok"] is True
 
 
@@ -491,3 +610,143 @@ def test_lane_runs_against_private_copies_of_the_native_libraries(tmp_path: Path
     assert env["UNITAS_EDITOR_ABI_LIBRARY"] == str(native / "libunitas_editor_abi.dylib")
     assert (native / "libunitas_runtime.dylib").read_bytes() == b"runtime"
     assert (native / "libunitas_editor_abi.dylib").read_bytes() == b"abi"
+
+
+def test_payload_criterion_passes_when_every_fragment_is_in_the_report(tmp_path: Path) -> None:
+    _write_payloads(
+        tmp_path,
+        [
+            {"tool": "scripts.compile", "contains": ["CS0103", "CodeLoopProbe.cs"]},
+            {"tool": "scripts.query_symbols", "contains": ["CodeLoopProbe"]},
+        ],
+    )
+    report: dict[str, object] = {
+        "steps": [
+            {
+                "tool": "scripts.compile",
+                "ok": True,
+                "result": {
+                    "content": {
+                        "diagnostics": [{"code": "CS0103"}],
+                        "files": ["CodeLoopProbe.cs"],
+                    }
+                },
+            },
+            {
+                "tool": "scripts.query_symbols",
+                "ok": True,
+                "result": {"content": {"symbols": ["CodeLoopProbe"]}},
+            },
+        ]
+    }
+    criteria: list[verify_benchmark.Criterion] = []
+    with mock.patch.object(verify_benchmark, "REPO_ROOT", tmp_path):
+        verify_benchmark.check_report_criteria(criteria, _case_sample(), report)
+    payloads = _payload_criteria(criteria)
+    assert len(payloads) == 1
+    assert payloads[0].ok is True
+    assert payloads[0].detail.startswith("marble-rush: ")
+
+
+def test_payload_criterion_fails_when_the_report_has_no_step_for_the_tool(tmp_path: Path) -> None:
+    _write_payloads(
+        tmp_path,
+        [{"tool": "scripts.query_symbols", "contains": ["CodeLoopProbe"]}],
+    )
+    report: dict[str, object] = {
+        "steps": [{"tool": "scripts.compile", "ok": True, "result": {"content": {}}}]
+    }
+    criteria: list[verify_benchmark.Criterion] = []
+    with mock.patch.object(verify_benchmark, "REPO_ROOT", tmp_path):
+        verify_benchmark.check_report_criteria(criteria, _case_sample(), report)
+    payloads = _payload_criteria(criteria)
+    assert len(payloads) == 1
+    assert payloads[0].ok is False
+    assert "scripts.query_symbols" in payloads[0].detail
+
+
+def test_payload_criterion_fails_when_a_fragment_is_missing_from_the_step_result(
+    tmp_path: Path,
+) -> None:
+    _write_payloads(
+        tmp_path,
+        [{"tool": "scripts.compile", "contains": ["CS0103", "CodeLoopProbe.cs"]}],
+    )
+    report: dict[str, object] = {
+        "steps": [
+            {
+                "tool": "scripts.compile",
+                "ok": True,
+                "result": {"content": {"diagnostics": [], "files": ["CodeLoopProbe.cs"]}},
+            }
+        ]
+    }
+    criteria: list[verify_benchmark.Criterion] = []
+    with mock.patch.object(verify_benchmark, "REPO_ROOT", tmp_path):
+        verify_benchmark.check_report_criteria(criteria, _case_sample(), report)
+    payloads = _payload_criteria(criteria)
+    assert len(payloads) == 1
+    assert payloads[0].ok is False
+    assert "CS0103" in payloads[0].detail
+
+
+def test_payload_criterion_fails_when_the_benchmark_wrote_no_report(tmp_path: Path) -> None:
+    _write_payloads(
+        tmp_path,
+        [{"tool": "scripts.compile", "contains": ["CS0103"]}],
+    )
+    criteria: list[verify_benchmark.Criterion] = []
+    with mock.patch.object(verify_benchmark, "REPO_ROOT", tmp_path):
+        verify_benchmark.check_report_criteria(criteria, _case_sample(), None)
+    payloads = _payload_criteria(criteria)
+    assert len(payloads) == 1
+    assert payloads[0].ok is False
+    assert "the benchmark wrote no report, so the payloads could not be checked" in (
+        payloads[0].detail
+    )
+
+
+def test_a_sample_without_the_payload_file_records_no_payload_criterion(tmp_path: Path) -> None:
+    report: dict[str, object] = {
+        "steps": [{"tool": "scenario.run", "ok": True, "result": {"content": {"status": "passed"}}}]
+    }
+    criteria: list[verify_benchmark.Criterion] = []
+    with mock.patch.object(verify_benchmark, "REPO_ROOT", tmp_path):
+        verify_benchmark.check_report_criteria(criteria, _sample(), report)
+    assert _payload_criteria(criteria) == []
+
+
+def test_a_case_sample_records_no_sample_scenarios_criterion(tmp_path: Path) -> None:
+    rerun = mock.Mock(return_value=(True, "all 1 sample scenarios passed"))
+    with (
+        mock.patch.object(verify_benchmark, "REPORT_DIR", tmp_path),
+        mock.patch.object(verify_benchmark, "WORKSPACE_ROOT", tmp_path / "workspaces"),
+        mock.patch.object(verify_benchmark, "prepare_workspace", return_value=True),
+        mock.patch.object(verify_benchmark, "content_snapshot", return_value={}),
+        mock.patch.object(
+            verify_benchmark, "run_benchmark", return_value={"steps": [], "tools": []}
+        ),
+        mock.patch.object(verify_benchmark, "rerun_sample_scenarios", rerun),
+    ):
+        recorded = verify_benchmark.run_sample(_case_sample(), {}, {})
+    assert rerun.call_count == 0
+    assert "sample-scenarios" not in [criterion.name for criterion in recorded]
+    assert (tmp_path / "report-marble-rush-code-loop.json").is_file()
+
+
+def test_the_project_sample_still_reruns_the_scripted_scenarios(tmp_path: Path) -> None:
+    rerun = mock.Mock(return_value=(True, "all 1 sample scenarios passed"))
+    with (
+        mock.patch.object(verify_benchmark, "REPORT_DIR", tmp_path),
+        mock.patch.object(verify_benchmark, "WORKSPACE_ROOT", tmp_path / "workspaces"),
+        mock.patch.object(verify_benchmark, "prepare_workspace", return_value=True),
+        mock.patch.object(verify_benchmark, "content_snapshot", return_value={}),
+        mock.patch.object(
+            verify_benchmark, "run_benchmark", return_value={"steps": [], "tools": []}
+        ),
+        mock.patch.object(verify_benchmark, "rerun_sample_scenarios", rerun),
+    ):
+        recorded = verify_benchmark.run_sample(_sample(), {}, {})
+    assert rerun.call_count == 1
+    assert "sample-scenarios" in [criterion.name for criterion in recorded]
+    assert (tmp_path / "report-marble-rush.json").is_file()

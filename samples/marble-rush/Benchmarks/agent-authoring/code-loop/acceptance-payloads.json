@@ -1,0 +1,71 @@
+{
+  "payloads": [
+    {
+      "tool": "scripts.write",
+      "contains": [
+        "Assets/Scripts/CodeLoopProbe.cs"
+      ]
+    },
+    {
+      "tool": "scripts.compile",
+      "contains": [
+        "CS0103",
+        "CodeLoopProbe.cs",
+        "last-valid"
+      ]
+    },
+    {
+      "tool": "scripts.query_symbols",
+      "contains": [
+        "CodeLoopProbe",
+        "probeValue"
+      ]
+    },
+    {
+      "tool": "prefab.attach_component",
+      "contains": [
+        "CodeLoopProbe",
+        "Pickup.prefab"
+      ]
+    },
+    {
+      "tool": "scripts.find_usages",
+      "contains": [
+        "CodeLoopProbe",
+        "Pickup.prefab"
+      ]
+    },
+    {
+      "tool": "tests.run",
+      "contains": [
+        "compileSucceeded",
+        "passed"
+      ]
+    },
+    {
+      "tool": "scenario.run",
+      "contains": [
+        "code_loop_probe_ready",
+        "passed"
+      ]
+    },
+    {
+      "tool": "play.enter",
+      "contains": [
+        "playSessionId"
+      ]
+    },
+    {
+      "tool": "play.state",
+      "contains": [
+        "scriptsHash"
+      ]
+    },
+    {
+      "tool": "changes.show",
+      "contains": [
+        "CodeLoopProbe.cs"
+      ]
+    }
+  ]
+}

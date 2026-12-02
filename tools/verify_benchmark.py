@@ -42,6 +42,7 @@ REQUEST_NAME = "REQUEST.md"
 PLAN_NAME = "agent-steps.json"
 ACCEPTANCE_NAME = "acceptance.scenario.json"
 EXPECTED_FILES_NAME = "expected-files.json"
+PAYLOADS_NAME = "acceptance-payloads.json"
 CREDENTIAL_VARIABLE = "UNITAS_PERSON_CREDENTIAL"
 BUILD_BUDGET_SECONDS = 900.0
 BENCHMARK_BUDGET_SECONDS = 900.0
@@ -55,6 +56,11 @@ EXPECTED_FILE_KEYS = ("files", "paths", "expectedFiles", "expected_files")
 class BenchmarkSample:
     name: str
     data_relative: Path
+    case: str = ""
+
+    @property
+    def identity(self) -> str:
+        return f"{self.name}-{self.case}" if self.case else self.name
 
     @property
     def asset_prefix(self) -> str:
@@ -70,7 +76,7 @@ class BenchmarkSample:
 
     @property
     def workspace_root(self) -> Path:
-        return WORKSPACE_ROOT / self.name
+        return WORKSPACE_ROOT / self.identity
 
     @property
     def workspace_samples(self) -> Path:
@@ -82,19 +88,19 @@ class BenchmarkSample:
 
     @property
     def lane_report(self) -> Path:
-        return REPORT_DIR / f"report-{self.name}.json"
+        return REPORT_DIR / f"report-{self.identity}.json"
 
     @property
     def benchmark_report(self) -> Path:
-        return REPORT_DIR / f"benchmark-report-{self.name}.json"
+        return REPORT_DIR / f"benchmark-report-{self.identity}.json"
 
     @property
     def scenario_report_dir(self) -> Path:
-        return SCENARIO_REPORT_DIR / self.name
+        return SCENARIO_REPORT_DIR / self.identity
 
     @property
     def persist_dir(self) -> Path:
-        return PERSIST_DIR / self.name
+        return PERSIST_DIR / self.identity
 
 
 BENCHMARK_SAMPLES: tuple[BenchmarkSample, ...] = (
@@ -105,6 +111,11 @@ BENCHMARK_SAMPLES: tuple[BenchmarkSample, ...] = (
     BenchmarkSample(
         name="roll-a-ball-urp",
         data_relative=Path("samples/roll-a-ball-urp/Benchmarks/agent-authoring/bonus-pickup"),
+    ),
+    BenchmarkSample(
+        name="marble-rush",
+        data_relative=Path("samples/marble-rush/Benchmarks/agent-authoring/code-loop"),
+        case="code-loop",
     ),
 )
 
@@ -140,6 +151,12 @@ class Criterion:
         return self.status == "passed"
 
 
+@dataclass(frozen=True)
+class PayloadAssertion:
+    tool: str
+    contains: tuple[str, ...]
+
+
 def emit(text: str) -> None:
     sys.stdout.write(text + "\n")
     sys.stdout.flush()
@@ -147,7 +164,7 @@ def emit(text: str) -> None:
 
 def metadata_text() -> str:
     lines = [f"{key}: {value}" for key, value in LANE_METADATA]
-    lines.append("samples: " + ", ".join(sample.name for sample in BENCHMARK_SAMPLES))
+    lines.append("samples: " + ", ".join(sample.identity for sample in BENCHMARK_SAMPLES))
     return "\n".join(lines)
 
 
@@ -634,6 +651,97 @@ def check_acceptance_step(steps: object) -> tuple[bool, str]:
     return False, "the report records no scenario.run step"
 
 
+def payload_assertion(entry: object) -> PayloadAssertion | None:
+    if not isinstance(entry, dict):
+        return None
+    tool = entry.get("tool")
+    contains = entry.get("contains")
+    if not isinstance(tool, str) or not isinstance(contains, list):
+        return None
+    fragments = [item for item in contains if isinstance(item, str)]
+    if len(fragments) != len(contains):
+        return None
+    return PayloadAssertion(tool=tool, contains=tuple(fragments))
+
+
+def read_payload_assertions(path: Path) -> list[PayloadAssertion] | None:
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(document, dict):
+        return None
+    entries = document.get("payloads")
+    if not isinstance(entries, list) or not entries:
+        return None
+    assertions: list[PayloadAssertion] = []
+    for entry in entries:
+        assertion = payload_assertion(entry)
+        if assertion is None:
+            return None
+        assertions.append(assertion)
+    return assertions
+
+
+def first_step_for_tool(steps: object, tool: str) -> dict[str, object] | None:
+    if not isinstance(steps, list):
+        return None
+    for step in steps:
+        if isinstance(step, dict) and step.get("tool") == tool:
+            return step
+    return None
+
+
+def check_payloads(
+    report: dict[str, object],
+    assertions: list[PayloadAssertion],
+) -> tuple[bool, str]:
+    steps = report.get("steps")
+    for assertion in assertions:
+        step = first_step_for_tool(steps, assertion.tool)
+        if step is None:
+            return False, f"the report records no {assertion.tool} step"
+        text = json.dumps(step.get("result"), sort_keys=True)
+        for fragment in assertion.contains:
+            if fragment not in text:
+                return False, f"the {assertion.tool} result carries no {fragment}"
+    return True, f"every one of the {len(assertions)} asserted payloads is in the report"
+
+
+def record_payload_criterion(
+    criteria: list[Criterion],
+    sample: BenchmarkSample,
+    report: dict[str, object] | None,
+) -> None:
+    path = sample.data_dir / PAYLOADS_NAME
+    if not path.is_file():
+        return
+    if report is None:
+        sample_record(
+            criteria,
+            sample,
+            "payloads-asserted",
+            ok=False,
+            detail="the benchmark wrote no report, so the payloads could not be checked",
+        )
+        return
+    assertions = read_payload_assertions(path)
+    if assertions is None:
+        sample_record(
+            criteria,
+            sample,
+            "payloads-asserted",
+            ok=False,
+            detail=(
+                f"{PAYLOADS_NAME} must hold a payloads array whose entries name a tool and "
+                "a contains array of strings"
+            ),
+        )
+        return
+    payloads_ok, payloads_detail = check_payloads(report, assertions)
+    sample_record(criteria, sample, "payloads-asserted", ok=payloads_ok, detail=payloads_detail)
+
+
 def check_report_criteria(
     criteria: list[Criterion],
     sample: BenchmarkSample,
@@ -654,6 +762,7 @@ def check_report_criteria(
                 ok=False,
                 detail="the benchmark wrote no report, so the criterion could not be checked",
             )
+        record_payload_criterion(criteria, sample, report)
         return
     steps = report.get("steps")
     steps_ok, steps_detail = check_steps(steps)
@@ -668,6 +777,7 @@ def check_report_criteria(
     sample_record(criteria, sample, "expected-files", ok=files_ok, detail=files_detail)
     rejected_ok, rejected_detail = check_rejected(steps)
     sample_record(criteria, sample, "change-set-rejected", ok=rejected_ok, detail=rejected_detail)
+    record_payload_criterion(criteria, sample, report)
 
 
 def workspace_scripted_records(workspace_root: Path) -> list[verify_samples.ScenarioRecord]:
@@ -831,8 +941,11 @@ def run_sample(
     workspace_snapshot = content_snapshot(sample.workspace_samples)
     report = run_benchmark(criteria, sample, env)
     check_report_criteria(criteria, sample, report)
-    scenarios_ok, scenarios_detail = rerun_sample_scenarios(sample, env)
-    sample_record(criteria, sample, "sample-scenarios", ok=scenarios_ok, detail=scenarios_detail)
+    if not sample.case:
+        scenarios_ok, scenarios_detail = rerun_sample_scenarios(sample, env)
+        sample_record(
+            criteria, sample, "sample-scenarios", ok=scenarios_ok, detail=scenarios_detail
+        )
     check_workspace_criteria(criteria, sample, workspace_snapshot, repository_snapshot)
     write_report(sample.lane_report, criteria, time.monotonic() - started)
     emit(f"sample report: {sample.lane_report}")
