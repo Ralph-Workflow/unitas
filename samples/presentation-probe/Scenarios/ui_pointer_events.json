@@ -88,56 +88,56 @@
   "checkpoints": [
     {
       "id": "ui_pointer_enter_first_button",
-      "after_step": 3,
+      "after_step": 4,
       "kind": "log",
       "severity": "log",
       "contains": "[probe] enter ProbeButtonA"
     },
     {
       "id": "ui_pointer_down_first_button",
-      "after_step": 5,
+      "after_step": 6,
       "kind": "log",
       "severity": "log",
       "contains": "[probe] down ProbeButtonA"
     },
     {
       "id": "ui_pointer_up_first_button",
-      "after_step": 7,
+      "after_step": 8,
       "kind": "log",
       "severity": "log",
       "contains": "[probe] up ProbeButtonA"
     },
     {
       "id": "ui_pointer_click_first_button",
-      "after_step": 7,
+      "after_step": 8,
       "kind": "log",
       "severity": "log",
       "contains": "[probe] click ProbeButtonA"
     },
     {
       "id": "ui_button_onclick_first_button",
-      "after_step": 7,
+      "after_step": 8,
       "kind": "log",
       "severity": "log",
       "contains": "[probe] onClick ProbeButtonA"
     },
     {
       "id": "ui_pointer_exit_first_button",
-      "after_step": 9,
+      "after_step": 10,
       "kind": "log",
       "severity": "log",
       "contains": "[probe] exit ProbeButtonA"
     },
     {
       "id": "ui_pointer_enter_second_button",
-      "after_step": 9,
+      "after_step": 10,
       "kind": "log",
       "severity": "log",
       "contains": "[probe] enter ProbeButtonB"
     },
     {
       "id": "ui_pointer_click_second_button",
-      "after_step": 13,
+      "after_step": 14,
       "kind": "log",
       "severity": "log",
       "contains": "[probe] click ProbeButtonB"

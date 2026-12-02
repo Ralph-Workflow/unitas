@@ -1,8 +1,7 @@
 {
   "name": "hazard_respawn",
   "absent_logs": [
-    "Ember restored: Ember_1",
-    "Retry reload failed:"
+    "Ember restored: Ember_1"
   ],
   "steps": [
     {

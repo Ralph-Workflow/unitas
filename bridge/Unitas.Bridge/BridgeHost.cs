@@ -1582,10 +1582,6 @@ namespace Unitas.Bridge
             {
                 Debug.LogException(ex);
             }
-            finally
-            {
-                SceneManager.ExitCallbackScope();
-            }
         }
 
         private static void DispatchAnimatorIK(ulong handle, ulong entity, uint layerIndex)
@@ -1597,10 +1593,6 @@ namespace Unitas.Bridge
             catch (Exception ex) when (!(ex is OutOfMemoryException))
             {
                 Debug.LogException(ex);
-            }
-            finally
-            {
-                SceneManager.ExitCallbackScope();
             }
         }
 
