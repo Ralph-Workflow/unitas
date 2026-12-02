@@ -239,8 +239,8 @@ pub const WEB_RUNTIME_WASM32_GAPS: [WebRuntimeCompileGap; 4] = [
     WebRuntimeCompileGap {
         crate_name: "unitas-runtime",
         version: "0.1.0",
-        dependency_chain: "unitas-runtime has no unitas-dotnet dependency, and libloading sits under [target.'cfg(not(target_arch = \"wasm32\"))'.dependencies] in crates/unitas-runtime/Cargo.toml",
-        failure_summary: "managed C# script execution is unavailable on web: the wasm32 runtime ships no managed scripting host and cannot dynamically load one",
+        dependency_chain: "managed scripting on web; bridge/Unitas.PlayerHost.Web/Unitas.PlayerHost.Web.csproj drops the Roslyn-backed Unitas.PlayerHost reference under -p:UnitasWebHost=true and compiles only PlayerHostStage.cs, so bridge/Unitas.Scripting is not shipped to the browser",
+        failure_summary: "the .NET runtime hosts in the browser through the .NET WebAssembly player host in bridge/Unitas.PlayerHost.Web, but project script compilation (Roslyn/AOT) is not shipped to the web target, so a project's game C# does not run in the browser yet",
     },
     WebRuntimeCompileGap {
         crate_name: "unitas-runtime",
@@ -257,8 +257,8 @@ pub const WEB_RUNTIME_WASM32_GAPS: [WebRuntimeCompileGap; 4] = [
     WebRuntimeCompileGap {
         crate_name: "unitas-runtime",
         version: "0.1.0",
-        dependency_chain: "unitas-runtime presenter, window, and input modules plus the unitas-render and unitas-audio device backends",
-        failure_summary: "rendering, input, and audio output are not wired on web yet: the packaged wasm module boots and ticks headlessly but cannot present frames, read browser input, or play sound",
+        dependency_chain: "browser host route; bridge/Unitas.PlayerHost.Web/Host.cs calls UnitasWebPresent and the unitas_runtime_input_* ABI, crates/unitas-runtime/src/web_presenter.rs presents frames through the wgpu GL/GLES path in crates/unitas-render/src/web.rs, and crates/unitas-audio/src/web_output.rs holds the ScriptProcessorNode audio ring",
+        failure_summary: "rendering, input, and audio output are wired through the browser host in bridge/Unitas.PlayerHost.Web: it presents frames through crates/unitas-runtime/src/web_presenter.rs, reads browser input, and mixes audio through the ScriptProcessorNode ring in crates/unitas-audio/src/web_output.rs; the raw unitas-web-module wasm32 staticlib carries no page glue and boots headlessly on its own",
     },
 ];
 

@@ -19,6 +19,8 @@ namespace Unitas.Bridge.Tests
             TestDeleteKeyAndDeleteAllLeaveSaveDataUnderTheArmedSaveDirectoryUntouched();
             TestPlayerPrefsSaveFailureReportsReasonAndErrorForQuotaAndInterruption();
             TestArmedPersistentDataPathComposesThePreferencesDirectoryApartFromSaveData();
+            TestBrowserStoreRoundTripsAcrossSimulatedHostRestart();
+            TestBrowserStoreQuotaFailureRaisesPlayerPrefsException();
         }
 
         public static void RunAll() => Run();
@@ -593,6 +595,111 @@ namespace Unitas.Bridge.Tests
                 Application.PersistentDataPathOverride = savedAppOverride;
                 PlayerPrefs.StorageDirectoryOverride = savedRoot;
                 PlayerPrefs.Reload();
+                CleanupTempRoot(tempDir);
+            }
+        }
+
+        private static void TestBrowserStoreRoundTripsAcrossSimulatedHostRestart()
+        {
+            string tempDir = CreateTempRoot();
+            string? savedRoot = PlayerPrefs.StorageDirectoryOverride;
+            string? savedAppOverride = Application.PersistentDataPathOverride;
+            var store = new Dictionary<string, string>(StringComparer.Ordinal);
+            PlayerPrefs.StorageDirectoryOverride = tempDir;
+            Application.PersistentDataPathOverride = null;
+            PlayerPrefs.BrowserReadStore = () => store.TryGetValue("prefs", out string? stored) ? stored : null;
+            PlayerPrefs.BrowserWriteStore = content =>
+            {
+                store["prefs"] = content;
+                return StorageFailureReason.None;
+            };
+            PlayerPrefs.Reload();
+            try
+            {
+                PlayerPrefs.SetString("browser_profile", "Voyager");
+                PlayerPrefs.SetInt("browser_score", 42);
+                PlayerPrefs.Save();
+
+                Check.That("the browser store receives the serialized preferences", store.ContainsKey("prefs"));
+                Check.That(
+                    "the desktop preferences file is not written while the browser store is installed",
+                    !File.Exists(Path.Combine(tempDir, "PlayerPrefs.ini")));
+
+                PlayerPrefs.DeleteAll();
+                PlayerPrefs.Reload();
+                Check.Equal(
+                    "the string survives a restart through the browser store",
+                    "Voyager",
+                    PlayerPrefs.GetString("browser_profile"));
+                Check.Equal(
+                    "the int survives a restart through the browser store",
+                    42,
+                    PlayerPrefs.GetInt("browser_score"));
+
+                PlayerPrefs.BrowserReadStore = null;
+                PlayerPrefs.BrowserWriteStore = null;
+                PlayerPrefs.Reload();
+                Check.Equal(
+                    "the desktop path does not read the browser store",
+                    string.Empty,
+                    PlayerPrefs.GetString("browser_profile"));
+
+                PlayerPrefs.SetString("desktop_profile", "Commander");
+                PlayerPrefs.Save();
+                Check.That(
+                    "the desktop preferences file is written once the browser store is uninstalled",
+                    File.Exists(Path.Combine(tempDir, "PlayerPrefs.ini")));
+            }
+            finally
+            {
+                PlayerPrefs.BrowserReadStore = null;
+                PlayerPrefs.BrowserWriteStore = null;
+                PlayerPrefs.Reload();
+                PlayerPrefs.StorageDirectoryOverride = savedRoot;
+                Application.PersistentDataPathOverride = savedAppOverride;
+                CleanupTempRoot(tempDir);
+            }
+        }
+
+        private static void TestBrowserStoreQuotaFailureRaisesPlayerPrefsException()
+        {
+            string tempDir = CreateTempRoot();
+            string? savedRoot = PlayerPrefs.StorageDirectoryOverride;
+            string? savedAppOverride = Application.PersistentDataPathOverride;
+            PlayerPrefs.StorageDirectoryOverride = tempDir;
+            Application.PersistentDataPathOverride = null;
+            PlayerPrefs.BrowserReadStore = () => null;
+            PlayerPrefs.BrowserWriteStore = _ => StorageFailureReason.QuotaExceeded;
+            PlayerPrefs.Reload();
+            try
+            {
+                PlayerPrefs.SetString("browser_quota", "value");
+                bool quotaFailed = false;
+                try
+                {
+                    PlayerPrefs.Save();
+                }
+                catch (PlayerPrefsException)
+                {
+                    quotaFailed = true;
+                }
+
+                Check.That("a quota failure through the browser store raises PlayerPrefsException", quotaFailed);
+                Check.Equal(
+                    "a quota failure through the browser store reports the QuotaExceeded failure reason",
+                    (int)StorageFailureReason.QuotaExceeded,
+                    (int)PlayerPrefs.LastSaveFailureReason);
+                Check.That(
+                    "a quota failure through the browser store reports an error",
+                    !string.IsNullOrEmpty(PlayerPrefs.LastSaveError));
+            }
+            finally
+            {
+                PlayerPrefs.BrowserReadStore = null;
+                PlayerPrefs.BrowserWriteStore = null;
+                PlayerPrefs.Reload();
+                PlayerPrefs.StorageDirectoryOverride = savedRoot;
+                Application.PersistentDataPathOverride = savedAppOverride;
                 CleanupTempRoot(tempDir);
             }
         }

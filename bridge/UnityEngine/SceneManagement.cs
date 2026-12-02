@@ -6,6 +6,9 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Unitas.Bridge.Tests")]
 [assembly: InternalsVisibleTo("Unitas.Editor")]
 [assembly: InternalsVisibleTo("Unitas.PlayerHost.Tests")]
+[assembly: InternalsVisibleTo("Unitas.PlayerHost.Web")]
+[assembly: InternalsVisibleTo("Unitas.PlayerHost.Web")]
+[assembly: InternalsVisibleTo("Unitas.PlayerHost.Web")]
 
 namespace UnityEngine
 {

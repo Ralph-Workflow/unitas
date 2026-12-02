@@ -46,6 +46,7 @@ namespace UnityEngine
 
         private static readonly Dictionary<string, PrefEntry> Cache = new Dictionary<string, PrefEntry>(StringComparer.Ordinal);
         private static bool _isLoaded;
+        private static bool _isLoadedFromBrowserStore;
         private static string? _loadedFilePath;
         private static string? _storageDirectoryOverride;
         private static PlayerPrefsLoadState _lastLoadState = PlayerPrefsLoadState.Absent;
@@ -128,9 +129,14 @@ namespace UnityEngine
 
         internal static string StorageFilePath => Path.Combine(ResolveStorageDirectory(), "PlayerPrefs.ini");
 
+        internal static Func<string?>? BrowserReadStore { get; set; }
+
+        internal static Func<string, StorageFailureReason>? BrowserWriteStore { get; set; }
+
         internal static void Reload()
         {
             _isLoaded = false;
+            _isLoadedFromBrowserStore = false;
             EnsureLoaded();
         }
 
@@ -261,6 +267,12 @@ namespace UnityEngine
         public static void Save()
         {
             EnsureLoaded();
+            if (BrowserWriteStore != null)
+            {
+                SaveToBrowserStore();
+                return;
+            }
+
             string targetPath = StorageFilePath;
             string directory = Path.GetDirectoryName(targetPath) ?? ResolveStorageDirectory();
             string tempPath = Path.Combine(directory, "PlayerPrefs.ini.tmp." + Guid.NewGuid().ToString("N"));
@@ -393,8 +405,60 @@ namespace UnityEngine
             return Path.GetFullPath(Path.Combine(baseFolder, "unitas", "DefaultCompany-UnitasProduct"));
         }
 
+        private static void SaveToBrowserStore()
+        {
+            string serialized = SerializeCache();
+            byte[] utf8Bytes = new UTF8Encoding(false).GetBytes(serialized);
+
+            if (_simulatedQuotaBytes >= 0 && utf8Bytes.LongLength > _simulatedQuotaBytes)
+            {
+                string quotaMessage = string.Concat(
+                    "Could not save PlayerPrefs to browser storage: storage quota exceeded (required ",
+                    utf8Bytes.LongLength.ToString(CultureInfo.InvariantCulture),
+                    " bytes, quota ",
+                    _simulatedQuotaBytes.ToString(CultureInfo.InvariantCulture),
+                    " bytes).");
+                _lastSaveFailureReason = StorageFailureReason.QuotaExceeded;
+                _lastSaveError = quotaMessage;
+                Debug.LogError(quotaMessage);
+                throw new PlayerPrefsException(quotaMessage, new IOException(quotaMessage));
+            }
+
+            StorageFailureReason reason;
+            try
+            {
+                reason = BrowserWriteStore!(serialized);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is NotSupportedException)
+            {
+                string errorMessage = "Could not save PlayerPrefs to browser storage: " + ex.Message;
+                _lastSaveFailureReason = StorageFailureReason.IoError;
+                _lastSaveError = errorMessage;
+                Debug.LogError(errorMessage);
+                throw new PlayerPrefsException(errorMessage, ex);
+            }
+
+            if (reason != StorageFailureReason.None)
+            {
+                string errorMessage = "Could not save PlayerPrefs to browser storage: " + reason;
+                _lastSaveFailureReason = reason;
+                _lastSaveError = errorMessage;
+                Debug.LogError(errorMessage);
+                throw new PlayerPrefsException(errorMessage, new IOException(errorMessage));
+            }
+
+            _lastSaveFailureReason = StorageFailureReason.None;
+            _lastSaveError = null;
+        }
+
         private static void EnsureLoaded()
         {
+            if (BrowserReadStore != null)
+            {
+                EnsureLoadedFromBrowserStore();
+                return;
+            }
+
             string currentPath = StorageFilePath;
             if (_isLoaded && string.Equals(_loadedFilePath, currentPath, StringComparison.Ordinal))
             {
@@ -439,6 +503,55 @@ namespace UnityEngine
             if (!TryDeserialize(content, out Dictionary<string, PrefEntry> parsed, out string reason))
             {
                 string msg = "PlayerPrefs corrupt file '" + currentPath + "': " + reason;
+                _lastLoadState = PlayerPrefsLoadState.Corrupt;
+                _lastLoadError = msg;
+                Debug.LogError(msg);
+                Debug.LogWarning(msg);
+                return;
+            }
+
+            _lastLoadState = PlayerPrefsLoadState.Loaded;
+            foreach (KeyValuePair<string, PrefEntry> pair in parsed)
+            {
+                Cache[pair.Key] = pair.Value;
+            }
+        }
+
+        private static void EnsureLoadedFromBrowserStore()
+        {
+            if (_isLoadedFromBrowserStore)
+            {
+                return;
+            }
+
+            Cache.Clear();
+            _isLoadedFromBrowserStore = true;
+            _lastLoadState = PlayerPrefsLoadState.Absent;
+            _lastLoadError = null;
+
+            string? content;
+            try
+            {
+                content = BrowserReadStore!();
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is NotSupportedException)
+            {
+                string msg = "PlayerPrefs failed to read browser storage: " + ex.Message;
+                _lastLoadState = PlayerPrefsLoadState.IoError;
+                _lastLoadError = msg;
+                Debug.LogError(msg);
+                Debug.LogWarning(msg);
+                return;
+            }
+
+            if (string.IsNullOrEmpty(content))
+            {
+                return;
+            }
+
+            if (!TryDeserialize(content!, out Dictionary<string, PrefEntry> parsed, out string reason))
+            {
+                string msg = "PlayerPrefs corrupt browser storage: " + reason;
                 _lastLoadState = PlayerPrefsLoadState.Corrupt;
                 _lastLoadError = msg;
                 Debug.LogError(msg);

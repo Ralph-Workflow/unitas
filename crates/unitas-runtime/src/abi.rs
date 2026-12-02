@@ -238,7 +238,11 @@ impl RuntimeState {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-static REGISTRY: Mutex<BTreeMap<u64, RuntimeState>> = Mutex::new(BTreeMap::new());
+const REGISTRY_SHARDS: usize = 64;
+
+#[cfg(not(target_arch = "wasm32"))]
+static REGISTRY: [Mutex<BTreeMap<u64, RuntimeState>>; REGISTRY_SHARDS] =
+    [const { Mutex::new(BTreeMap::new()) }; REGISTRY_SHARDS];
 
 #[cfg(target_arch = "wasm32")]
 thread_local! {
@@ -289,17 +293,39 @@ enum RegistryError {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn shard_index(handle: u64) -> usize {
+    (handle % REGISTRY_SHARDS as u64) as usize
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn with_registry<T>(
-    action: impl FnOnce(&mut BTreeMap<u64, RuntimeState>) -> T,
-) -> Result<T, RegistryError> {
-    let mut map = REGISTRY.lock().map_err(|_| RegistryError::Unavailable)?;
-    Ok(action(&mut map))
+    handle: Option<u64>,
+    mut action: impl FnMut(&mut BTreeMap<u64, RuntimeState>) -> Option<T>,
+) -> Result<Option<T>, RegistryError> {
+    match handle {
+        Some(handle) => {
+            let mut map = REGISTRY[shard_index(handle)]
+                .lock()
+                .map_err(|_| RegistryError::Unavailable)?;
+            Ok(action(&mut map))
+        }
+        None => {
+            for shard in &REGISTRY {
+                let mut map = shard.lock().map_err(|_| RegistryError::Unavailable)?;
+                if let Some(value) = action(&mut map) {
+                    return Ok(Some(value));
+                }
+            }
+            Ok(None)
+        }
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
 fn with_registry<T>(
-    action: impl FnOnce(&mut BTreeMap<u64, RuntimeState>) -> T,
-) -> Result<T, RegistryError> {
+    _handle: Option<u64>,
+    mut action: impl FnMut(&mut BTreeMap<u64, RuntimeState>) -> Option<T>,
+) -> Result<Option<T>, RegistryError> {
     REGISTRY.with(|cell| {
         let mut map = cell
             .try_borrow_mut()
@@ -314,13 +340,15 @@ pub extern "C" fn unitas_runtime_new() -> u64 {
         Ok(r) => r,
         Err(_) => return 0,
     };
-    match with_registry(|map| {
-        let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
+    let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
+    let mut runtime = Some(runtime);
+    match with_registry(Some(handle), |map| {
+        let runtime = runtime.take()?;
         map.insert(handle, RuntimeState::new(runtime));
-        handle
+        Some(handle)
     }) {
-        Ok(handle) => handle,
-        Err(_) => return 0,
+        Ok(Some(handle)) => handle,
+        _ => return 0,
     }
 }
 }
@@ -1090,19 +1118,22 @@ pub extern "C" fn unitas_runtime_error_message(handle: u64) -> usize {
     }) {
         return result;
     }
-    match with_registry(|map| {
+    match with_registry(Some(handle), |map| {
         let Some(state) = map.get(&handle) else {
+            return None;
+        };
+        Some(match state.last_error.as_ref() {
+            Some(bytes) => bytes.as_ptr() as usize,
+            None => 0,
+        })
+    }) {
+        Ok(Some(result)) => result,
+        Ok(None) => {
             if handle != 0 && INVALID_HANDLE_ERROR_TARGET.load(Ordering::Relaxed) == handle {
                 return INVALID_HANDLE_MESSAGE.as_ptr() as usize;
             }
-            return 0;
-        };
-        match state.last_error.as_ref() {
-            Some(bytes) => bytes.as_ptr() as usize,
-            None => 0,
+            0
         }
-    }) {
-        Ok(result) => result,
         Err(_) => return 0,
     }
 }
@@ -1229,7 +1260,7 @@ fn with_active_runtime<T>(action: impl Fn(&mut Runtime) -> Option<T>) -> Option<
 }
 
 fn with_registered_runtime<T>(action: impl Fn(&mut Runtime) -> Option<T>) -> Option<T> {
-    with_registry(|map| {
+    with_registry(None, |map| {
         for state in map.values_mut() {
             if let Some(value) = action(&mut state.runtime) {
                 return Some(value);
@@ -1237,7 +1268,8 @@ fn with_registered_runtime<T>(action: impl Fn(&mut Runtime) -> Option<T>) -> Opt
         }
         None
     })
-    .ok()?
+    .ok()
+    .flatten()
 }
 
 fn read_vec3_from_path_buffer(state: &RuntimeState, in_buffer: usize) -> Option<[f64; 3]> {
@@ -1464,7 +1496,9 @@ fn with_active_state<T>(handle: u64, action: impl FnOnce(&mut RuntimeState) -> T
 }
 
 fn take_from_registry(handle: u64) -> Option<RuntimeState> {
-    with_registry(|map| map.remove(&handle)).ok()?
+    with_registry(Some(handle), |map| map.remove(&handle))
+        .ok()
+        .flatten()
 }
 
 fn read_path_argument(handle: u64, address: usize, length: usize) -> Result<String, i32> {
@@ -1548,10 +1582,15 @@ fn run_scene_operation(
 }
 
 fn restore_to_registry(handle: u64, state: RuntimeState) -> bool {
-    with_registry(|map| {
-        map.insert(handle, state);
-    })
-    .is_ok()
+    let mut state = Some(state);
+    matches!(
+        with_registry(Some(handle), |map| {
+            let state = state.take()?;
+            map.insert(handle, state);
+            Some(())
+        }),
+        Ok(Some(()))
+    )
 }
 
 fn scene_name_from_input(text: &str) -> String {
@@ -1613,17 +1652,15 @@ pub(crate) fn with_runtime_state<T>(
     }) {
         return Ok(result);
     }
-    let Some(f) = action_opt else {
-        return Err(-1);
-    };
-    match with_registry(|map| {
+    match with_registry(Some(handle), |map| {
         let Some(state) = map.get_mut(&handle) else {
-            return Err(-1);
+            return None;
         };
-        Ok(f(state))
+        let f = action_opt.take()?;
+        Some(f(state))
     }) {
-        Ok(result) => result,
-        Err(_) => Err(-1),
+        Ok(Some(result)) => Ok(result),
+        _ => Err(-1),
     }
 }
 
@@ -1651,16 +1688,15 @@ fn with_runtime_state_err<T>(
     }) {
         return Ok(result);
     }
-    let Some(f) = action_opt else {
-        return Err(RuntimeError::NotFound);
-    };
-    match with_registry(|map| {
+    match with_registry(Some(handle), |map| {
         let Some(state) = map.get_mut(&handle) else {
-            return Err(RuntimeError::NotFound);
+            return None;
         };
-        Ok(f(state))
+        let f = action_opt.take()?;
+        Some(f(state))
     }) {
-        Ok(result) => result,
+        Ok(Some(result)) => Ok(result),
+        Ok(None) => Err(RuntimeError::NotFound),
         Err(_) => Err(RuntimeError::Poisoned),
     }
 }
@@ -1726,4 +1762,79 @@ fn read_u32_le(bytes: &[u8], offset: usize) -> u32 {
     let mut raw = [0u8; 4];
     raw.copy_from_slice(&bytes[offset..offset + 4]);
     u32::from_le_bytes(raw)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::input::{STATE_DOWN, STATE_PRESSED};
+
+    const CONCURRENT_CALLS: usize = 1_000_000;
+    const WATCHDOG: Duration = Duration::from_secs(120);
+    const FIRST_KEY: u32 = 32;
+    const SECOND_KEY: u32 = 33;
+
+    fn count_wrong_key_states(handle: u64, key: u32, expected: u32) -> usize {
+        let mut wrong = 0;
+        for _ in 0..CONCURRENT_CALLS {
+            if unitas_runtime_input_key_state(handle, key) != expected {
+                wrong += 1;
+            }
+        }
+        wrong
+    }
+
+    #[test]
+    fn concurrent_runtime_handles_serve_input_state_calls_from_separate_threads()
+    -> Result<(), Box<dyn Error>> {
+        let first = unitas_runtime_new();
+        let second = unitas_runtime_new();
+        assert_ne!(first, 0);
+        assert_ne!(second, 0);
+        assert_ne!(first, second);
+
+        assert_eq!(unitas_runtime_tick(first, 0.0), 0);
+        assert_eq!(unitas_runtime_tick(second, 0.0), 0);
+        assert_eq!(unitas_runtime_input_key_event(first, FIRST_KEY, 1), 0);
+        assert_eq!(unitas_runtime_input_key_event(second, SECOND_KEY, 1), 0);
+        assert_eq!(unitas_runtime_tick(first, 0.1), 0);
+        assert_eq!(unitas_runtime_tick(second, 0.1), 0);
+
+        let expected = STATE_DOWN | STATE_PRESSED;
+        assert_eq!(unitas_runtime_input_key_state(first, FIRST_KEY), expected);
+        assert_eq!(unitas_runtime_input_key_state(second, SECOND_KEY), expected);
+        assert_eq!(unitas_runtime_input_key_state(first, SECOND_KEY), 0);
+        assert_eq!(unitas_runtime_input_key_state(second, FIRST_KEY), 0);
+
+        let (sender, receiver) = mpsc::channel();
+        let second_sender = sender.clone();
+        let first_worker = thread::spawn(move || {
+            let _ = sender.send(count_wrong_key_states(first, FIRST_KEY, expected));
+        });
+        let second_worker = thread::spawn(move || {
+            let _ = second_sender.send(count_wrong_key_states(second, SECOND_KEY, expected));
+        });
+
+        let first_wrong = receiver.recv_timeout(WATCHDOG);
+        let second_wrong = receiver.recv_timeout(WATCHDOG);
+        let (Ok(first_wrong), Ok(second_wrong)) = (first_wrong, second_wrong) else {
+            return Err("a worker thread did not finish within the watchdog".into());
+        };
+        let _ = first_worker.join();
+        let _ = second_worker.join();
+        assert_eq!(first_wrong, 0, "the first handle reported a wrong key state");
+        assert_eq!(
+            second_wrong, 0,
+            "the second handle reported a wrong key state"
+        );
+
+        assert_eq!(unitas_runtime_destroy(first), 0);
+        assert_eq!(unitas_runtime_destroy(second), 0);
+        Ok(())
+    }
 }

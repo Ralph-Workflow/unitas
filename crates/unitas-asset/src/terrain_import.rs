@@ -24,36 +24,17 @@ pub const DEFAULT_DETAIL_DRY_COLOR: [f64; 4] = [205.0 / 255.0, 188.0 / 255.0, 26
 pub const DEFAULT_DETAIL_RENDER_MODE: i32 = 2;
 const UNITY_HEIGHTMAP_MAX_I16: f64 = 32766.0;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ImportedTerrainLayer {
     pub name: String,
     pub layer_guid: Option<String>,
     pub diffuse_texture_guid: Option<String>,
 }
 
-impl Default for ImportedTerrainLayer {
-    fn default() -> Self {
-        Self {
-            name: String::new(),
-            layer_guid: None,
-            diffuse_texture_guid: None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ImportedTreePrototype {
     pub prefab_guid: Option<String>,
     pub bend_factor: f64,
-}
-
-impl Default for ImportedTreePrototype {
-    fn default() -> Self {
-        Self {
-            prefab_guid: None,
-            bend_factor: DEFAULT_TREE_BEND_FACTOR,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -794,7 +775,7 @@ fn color4_or(node: Option<&Node>, default: [f64; 4]) -> [f64; 4] {
     };
     if let Some(rgba) = node.get("rgba").and_then(Node::as_i64) {
         let value = rgba as u32;
-        let r = f64::from((value >> 0) & 0xff) / 255.0;
+        let r = f64::from(value & 0xff) / 255.0;
         let g = f64::from((value >> 8) & 0xff) / 255.0;
         let b = f64::from((value >> 16) & 0xff) / 255.0;
         let a = f64::from((value >> 24) & 0xff) / 255.0;

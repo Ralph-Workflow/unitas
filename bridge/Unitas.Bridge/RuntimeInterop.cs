@@ -178,16 +178,9 @@ namespace Unitas.Bridge
 
         private static readonly TimeScaleHost TimeScaleHostImpl = new TimeScaleHost();
 
+        // BEGIN GENERATED: tools/emit_bindings.py abi-core
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_new")]
         private static extern ulong unitas_runtime_new_native();
-
-        public static ulong unitas_runtime_new()
-        {
-            ulong handle = unitas_runtime_new_native();
-            TimeScaleHostImpl.Attach(handle);
-            UnityEngine.Time.PushTimeScaleToHost();
-            return handle;
-        }
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern IntPtr unitas_runtime_path_buffer(ulong runtime, ulong capacity);
@@ -206,6 +199,40 @@ namespace Unitas.Bridge
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_root_count(ulong runtime);
+
+        // deltaSeconds is the unscaled wall delta; the runtime applies its own time scale.
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_tick(ulong runtime, double deltaSeconds);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_destroy")]
+        private static extern int unitas_runtime_destroy_native(ulong runtime);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr unitas_runtime_error_message(ulong runtime);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern double unitas_runtime_fixed_timestep(ulong runtime);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_set_time_scale(ulong runtime, double timeScale);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern double unitas_runtime_time_scale(ulong runtime);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_set_maximum_delta_time(ulong runtime, double seconds);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern double unitas_runtime_maximum_delta_time(ulong runtime);
+        // END GENERATED: tools/emit_bindings.py abi-core
+
+        public static ulong unitas_runtime_new()
+        {
+            ulong handle = unitas_runtime_new_native();
+            TimeScaleHostImpl.Attach(handle);
+            UnityEngine.Time.PushTimeScaleToHost();
+            return handle;
+        }
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_set_callbacks(
@@ -274,10 +301,6 @@ namespace Unitas.Bridge
         {
             return unitas_runtime_profiler_start_capture();
         }
-
-        // deltaSeconds is the unscaled wall delta; the runtime applies its own time scale.
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        public static extern int unitas_runtime_tick(ulong runtime, double deltaSeconds);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_raycast(
@@ -348,33 +371,12 @@ namespace Unitas.Bridge
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern IntPtr unitas_runtime_query_buffer(ulong runtime, uint capacity);
 
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_destroy")]
-        private static extern int unitas_runtime_destroy_native(ulong runtime);
-
         public static int unitas_runtime_destroy(ulong runtime)
         {
             int result = unitas_runtime_destroy_native(runtime);
             TimeScaleHostImpl.Detach(runtime);
             return result;
         }
-
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        public static extern IntPtr unitas_runtime_error_message(ulong runtime);
-
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        public static extern double unitas_runtime_fixed_timestep(ulong runtime);
-
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        public static extern int unitas_runtime_set_time_scale(ulong runtime, double timeScale);
-
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        public static extern double unitas_runtime_time_scale(ulong runtime);
-
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        public static extern int unitas_runtime_set_maximum_delta_time(ulong runtime, double seconds);
-
-        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        public static extern double unitas_runtime_maximum_delta_time(ulong runtime);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_body_position(ulong runtime, ulong entity, IntPtr outBuffer);

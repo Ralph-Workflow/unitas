@@ -25,6 +25,16 @@ namespace Unitas.PlayerHost.Web
 
         private const int OutputChannels = 2;
 
+        private const uint MouseButtonUnsupported = uint.MaxValue;
+
+        private const int PrefsStoreOk = 0;
+
+        private const int PrefsStoreQuotaExceeded = 1;
+
+        private const int PrefsStorePermissionDenied = 2;
+
+        private const int PrefsStoreIoError = 3;
+
         private static ulong _runtimeHandle;
         private static int _frameCount;
         private static int _presentStatus;
@@ -134,6 +144,83 @@ namespace Unitas.PlayerHost.Web
         }
 
         [JSExport]
+        public static void OnMouseButton(int button, bool pressed)
+        {
+            ulong runtime = _runtimeHandle;
+            if (runtime == 0UL)
+            {
+                return;
+            }
+
+            uint mouseButton = EngineMouseButton(button);
+            if (mouseButton == MouseButtonUnsupported)
+            {
+                return;
+            }
+
+            RuntimeInterop.unitas_runtime_input_mouse_button_event(runtime, mouseButton, pressed ? 1U : 0U);
+        }
+
+        [JSExport]
+        public static int MouseButtonState(int button)
+        {
+            ulong runtime = _runtimeHandle;
+            if (runtime == 0UL)
+            {
+                return 0;
+            }
+
+            uint mouseButton = EngineMouseButton(button);
+            if (mouseButton == MouseButtonUnsupported)
+            {
+                return 0;
+            }
+
+            return (int)RuntimeInterop.unitas_runtime_input_mouse_state(runtime, mouseButton);
+        }
+
+        [JSExport]
+        public static int SetPreference(string key, string value)
+        {
+            try
+            {
+                PlayerPrefs.SetString(key, value);
+                PlayerPrefs.Save();
+                return PrefsStoreOk;
+            }
+            catch (PlayerPrefsException)
+            {
+                return 1;
+            }
+        }
+
+        [JSExport]
+        public static string GetPreference(string key)
+        {
+            return PlayerPrefs.GetString(key, string.Empty);
+        }
+
+        [JSExport]
+        public static bool PrefsLoaded()
+        {
+            return PlayerPrefs.LastLoadState == PlayerPrefsLoadState.Loaded;
+        }
+
+        [JSExport]
+        public static int SavePrefs()
+        {
+            try
+            {
+                PlayerPrefs.Save();
+                return PrefsStoreOk;
+            }
+            catch (PlayerPrefsException)
+            {
+                return 1;
+            }
+        }
+
+        [JSExport]
         public static int KeyState()
         {
             ulong runtime = _runtimeHandle;
@@ -206,6 +293,12 @@ namespace Unitas.PlayerHost.Web
         [JSImport("UnitasWeb.host.drainedFrames", "main.js")]
         private static partial double DrainedFrames();
 
+        [JSImport("UnitasWeb.host.prefsRead", "main.js")]
+        private static partial string? ReadBrowserPreferences();
+
+        [JSImport("UnitasWeb.host.prefsWrite", "main.js")]
+        private static partial int WriteBrowserPreferences(string content);
+
         [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
         private static extern ulong unitas_runtime_audio_pending_stream_count(ulong handle);
 
@@ -235,6 +328,7 @@ namespace Unitas.PlayerHost.Web
 
         private static async Task<int> BootAsync()
         {
+            InstallBrowserPreferencesStore();
             byte[] sceneBytes = GetSceneBytes();
             if (sceneBytes.Length == 0)
             {
@@ -417,6 +511,7 @@ namespace Unitas.PlayerHost.Web
             node["audioSilentFrames"] = (long)AudioSilentFrames();
             node["audioUnderflow"] = (long)AudioUnderflow();
             node["drainedFrames"] = (long)DrainedFrames();
+            node["prefsLoaded"] = PrefsLoaded();
             Console.WriteLine("unitas-scene-facts " + node.ToJsonString());
         }
 
@@ -455,6 +550,34 @@ namespace Unitas.PlayerHost.Web
 
             Marshal.Copy(id, 0, buffer, id.Length);
             return RuntimeInterop.UnitasWebAttachCanvas(buffer, (UIntPtr)(nuint)id.Length);
+        }
+
+        private static uint EngineMouseButton(int browserButton)
+        {
+            switch (browserButton)
+            {
+                case 0: return 0U;
+                case 1: return 2U;
+                case 2: return 1U;
+                default: return MouseButtonUnsupported;
+            }
+        }
+
+        private static void InstallBrowserPreferencesStore()
+        {
+            PlayerPrefs.BrowserReadStore = ReadBrowserPreferences;
+            PlayerPrefs.BrowserWriteStore = content => BrowserStoreFailure(WriteBrowserPreferences(content));
+        }
+
+        private static StorageFailureReason BrowserStoreFailure(int code)
+        {
+            switch (code)
+            {
+                case PrefsStoreQuotaExceeded: return StorageFailureReason.QuotaExceeded;
+                case PrefsStorePermissionDenied: return StorageFailureReason.PermissionDenied;
+                case PrefsStoreIoError: return StorageFailureReason.IoError;
+                default: return StorageFailureReason.None;
+            }
         }
 
         private static uint EngineKey(int code)

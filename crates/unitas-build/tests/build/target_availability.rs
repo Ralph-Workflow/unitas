@@ -359,7 +359,7 @@ fn web_target_probes_wasm32_rust_target_and_chrome_and_reports_unavailable_when_
     assert_eq!(
         gaps.len(),
         4,
-        "the wasm32 runtime compiles cleanly, but the four runtime capability gaps that remain on web (managed scripting, video decode, profiler timing, rendering/input/audio) must stay recorded: {gaps:?}"
+        "the wasm32 runtime compiles cleanly, but the four runtime capability gaps that remain on web must stay recorded: managed script compilation does not reach the browser, video decode reports PlatformLimited, profiler timing reads a stub clock, and the raw wasm32 staticlib has no page glue: {gaps:?}"
     );
     for gap in gaps {
         assert!(!gap.crate_name.is_empty());
@@ -367,6 +367,26 @@ fn web_target_probes_wasm32_rust_target_and_chrome_and_reports_unavailable_when_
         assert!(!gap.dependency_chain.is_empty());
         assert!(!gap.failure_summary.is_empty());
     }
+    assert_eq!(
+        gaps[0].dependency_chain,
+        "managed scripting on web; bridge/Unitas.PlayerHost.Web/Unitas.PlayerHost.Web.csproj drops the Roslyn-backed Unitas.PlayerHost reference under -p:UnitasWebHost=true and compiles only PlayerHostStage.cs, so bridge/Unitas.Scripting is not shipped to the browser",
+        "the managed scripting gap must name the browser host publish that drops the Roslyn compiler"
+    );
+    assert_eq!(
+        gaps[0].failure_summary,
+        "the .NET runtime hosts in the browser through the .NET WebAssembly player host in bridge/Unitas.PlayerHost.Web, but project script compilation (Roslyn/AOT) is not shipped to the web target, so a project's game C# does not run in the browser yet",
+        "the managed scripting gap must record that the .NET runtime hosts in the browser while project script compilation does not reach the web target"
+    );
+    assert_eq!(
+        gaps[3].dependency_chain,
+        "browser host route; bridge/Unitas.PlayerHost.Web/Host.cs calls UnitasWebPresent and the unitas_runtime_input_* ABI, crates/unitas-runtime/src/web_presenter.rs presents frames through the wgpu GL/GLES path in crates/unitas-render/src/web.rs, and crates/unitas-audio/src/web_output.rs holds the ScriptProcessorNode audio ring",
+        "the present, input, and audio gap must name the browser host route that carries them"
+    );
+    assert_eq!(
+        gaps[3].failure_summary,
+        "rendering, input, and audio output are wired through the browser host in bridge/Unitas.PlayerHost.Web: it presents frames through crates/unitas-runtime/src/web_presenter.rs, reads browser input, and mixes audio through the ScriptProcessorNode ring in crates/unitas-audio/src/web_output.rs; the raw unitas-web-module wasm32 staticlib carries no page glue and boots headlessly on its own",
+        "the present, input, and audio gap must record that the browser host wires them and that only the page glue around the raw staticlib is missing"
+    );
     Ok(())
 }
 

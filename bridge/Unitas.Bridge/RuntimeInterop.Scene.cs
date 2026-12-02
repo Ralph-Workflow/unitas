@@ -5,6 +5,7 @@ namespace Unitas.Bridge
 {
     public static partial class RuntimeInterop
     {
+        // BEGIN GENERATED: tools/emit_bindings.py abi-scene
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_load_cooked_scene_file_mode(ulong runtime, IntPtr address, ulong length, uint mode);
 
@@ -25,5 +26,6 @@ namespace Unitas.Bridge
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_dont_destroy_on_load(ulong runtime, ulong entity);
+        // END GENERATED: tools/emit_bindings.py abi-scene
     }
 }

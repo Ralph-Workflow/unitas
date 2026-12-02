@@ -4,6 +4,7 @@ namespace Unitas.Bridge
 {
     public static partial class RuntimeInterop
     {
+        // BEGIN GENERATED: tools/emit_bindings.py abi-objects
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern ulong unitas_runtime_object_create(ulong handle, ulong nameAddress, ulong nameLength);
 
@@ -42,5 +43,6 @@ namespace Unitas.Bridge
             double halfZ,
             double height,
             uint isTrigger);
+        // END GENERATED: tools/emit_bindings.py abi-objects
     }
 }

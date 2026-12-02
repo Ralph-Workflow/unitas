@@ -4,6 +4,10 @@ const MAX_DELTA_SECONDS = 0.1
 const CANVAS_ID = 'unitas-canvas'
 const SCRIPT_BLOCK_FRAMES = 512
 const OUTPUT_CHANNELS = 2
+const PREFS_STORAGE_KEY = 'unitas.playerprefs'
+const PREFS_STORE_OK = 0
+const PREFS_STORE_QUOTA_EXCEEDED = 1
+const PREFS_STORE_IO_ERROR = 3
 
 function readSceneUrl() {
   const parameters = new URLSearchParams(window.location.search)
@@ -70,6 +74,9 @@ function attachInput(host) {
 
   window.addEventListener('keydown', (event) => host.OnKey(event.keyCode, true))
   window.addEventListener('keyup', (event) => host.OnKey(event.keyCode, false))
+  window.addEventListener('pointerdown', (event) => host.OnMouseButton(event.button, true))
+  window.addEventListener('pointerup', (event) => host.OnMouseButton(event.button, false))
+  window.addEventListener('contextmenu', (event) => event.preventDefault())
 
   if (typeof document === 'undefined') {
     return
@@ -78,6 +85,47 @@ function attachInput(host) {
   const canvas = document.getElementById(CANVAS_ID)
   if (canvas) {
     canvas.addEventListener('pointermove', (event) => host.OnPointerMove(event.clientX, event.clientY))
+  }
+}
+
+function installAutoSave(host) {
+  const flush = () => {
+    try {
+      if (typeof host.SavePrefs === 'function') {
+        host.SavePrefs()
+      }
+    } catch (_error) {
+      // The engine reports a storage failure through its own surface.
+    }
+  }
+  window.addEventListener('pagehide', flush)
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        flush()
+      }
+    })
+  }
+}
+
+function readPrefsStore() {
+  try {
+    return window.localStorage.getItem(PREFS_STORAGE_KEY)
+  } catch (_error) {
+    return null
+  }
+}
+
+function writePrefsStore(content) {
+  try {
+    window.localStorage.setItem(PREFS_STORAGE_KEY, content)
+    return PREFS_STORE_OK
+  } catch (error) {
+    const name = error && error.name ? error.name : ''
+    if (name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED') {
+      return PREFS_STORE_QUOTA_EXCEEDED
+    }
+    return PREFS_STORE_IO_ERROR
   }
 }
 
@@ -272,6 +320,10 @@ function publishState(booted, frameCount, error, host) {
     audioSilentFrames: counters ? counters.silentFrames : 0,
     audioUnderflow: counters ? counters.audioUnderflow : 0,
     drainedFrames: counters ? counters.drainedFrames : 0,
+    prefsLoaded: live && typeof host.PrefsLoaded === 'function' ? host.PrefsLoaded() : false,
+    mouseButtons: live && typeof host.MouseButtonState === 'function'
+      ? [host.MouseButtonState(0), host.MouseButtonState(1), host.MouseButtonState(2)]
+      : [0, 0, 0],
   }
 }
 
@@ -300,6 +352,8 @@ async function boot() {
         audioSilentFrames: () => (globalThis.__unitasAudioWbg ? globalThis.__unitasAudioWbg.counters.silentFrames : 0),
         audioUnderflow: () => (globalThis.__unitasAudioWbg ? globalThis.__unitasAudioWbg.counters.audioUnderflow : 0),
         drainedFrames: () => (globalThis.__unitasAudioWbg ? globalThis.__unitasAudioWbg.counters.drainedFrames : 0),
+        prefsRead: () => readPrefsStore(),
+        prefsWrite: (content) => writePrefsStore(content),
       }
     }
   })
@@ -314,6 +368,7 @@ async function boot() {
     installAudioWbg().startPull(host)
     publishState(true, 0, null, host)
     attachInput(host)
+    installAutoSave(host)
   }
 
   let previous = null
