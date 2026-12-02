@@ -1235,8 +1235,6 @@ class WebRequestHandler(http.server.SimpleHTTPRequestHandler):
         return content_type_for(Path(path))
 
     def end_headers(self) -> None:
-        # The browser player runs cross-origin isolated so the engine can use
-        # shared memory on the web target; every served resource is same-origin.
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
         if self.path.split("?", 1)[0].endswith(".wasm"):

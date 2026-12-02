@@ -22,8 +22,6 @@ BEGIN_MARKER = "        // BEGIN GENERATED: tools/emit_bindings.py"
 END_MARKER = "        // END GENERATED: tools/emit_bindings.py"
 INDENT = "        "
 LINE_LIMIT = 100
-# The hand-written interop partials keep one declaration per line until the line
-# grows past this width; the generated region reproduces that layout verbatim.
 DECLARATION_LINE_LIMIT = 160
 USAGE = "usage: emit_bindings.py [--check]\n"
 
@@ -63,8 +61,6 @@ class RustFn:
 
 @dataclass(frozen=True)
 class ExportMeta:
-    """Managed shape of one native export; the only place the C# side is described."""
-
     name: str | None = None
     accessibility: str = "public"
     entry_point: str | None = None
@@ -76,8 +72,6 @@ class ExportMeta:
 
 @dataclass(frozen=True)
 class TargetPair:
-    """One native source file bound into one generated region of one C# file."""
-
     source: Path
     target: Path
     label: str = ""

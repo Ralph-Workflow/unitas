@@ -1119,9 +1119,7 @@ pub extern "C" fn unitas_runtime_error_message(handle: u64) -> usize {
         return result;
     }
     match with_registry(Some(handle), |map| {
-        let Some(state) = map.get(&handle) else {
-            return None;
-        };
+        let state = map.get(&handle)?;
         Some(match state.last_error.as_ref() {
             Some(bytes) => bytes.as_ptr() as usize,
             None => 0,
@@ -1653,9 +1651,7 @@ pub(crate) fn with_runtime_state<T>(
         return Ok(result);
     }
     match with_registry(Some(handle), |map| {
-        let Some(state) = map.get_mut(&handle) else {
-            return None;
-        };
+        let state = map.get_mut(&handle)?;
         let f = action_opt.take()?;
         Some(f(state))
     }) {
@@ -1689,9 +1685,7 @@ fn with_runtime_state_err<T>(
         return Ok(result);
     }
     match with_registry(Some(handle), |map| {
-        let Some(state) = map.get_mut(&handle) else {
-            return None;
-        };
+        let state = map.get_mut(&handle)?;
         let f = action_opt.take()?;
         Some(f(state))
     }) {
@@ -1827,7 +1821,10 @@ mod tests {
         };
         let _ = first_worker.join();
         let _ = second_worker.join();
-        assert_eq!(first_wrong, 0, "the first handle reported a wrong key state");
+        assert_eq!(
+            first_wrong, 0,
+            "the first handle reported a wrong key state"
+        );
         assert_eq!(
             second_wrong, 0,
             "the second handle reported a wrong key state"
