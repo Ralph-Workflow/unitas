@@ -158,6 +158,43 @@ fn a_camera_far_plane_video_draws_an_overlay_sized_to_the_camera_frame()
 }
 
 #[test]
+fn a_camera_plane_overlay_belongs_to_the_runtime_that_owns_its_player()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut owner = Runtime::new()?;
+    let stranger = Runtime::new()?;
+    owner.register_render_camera(Some(EntityId::new(3)));
+    let entity = EntityId::new(7);
+    let player_id = owner.create_video_player(entity);
+    let rgba: Vec<u8> = vec![10, 20, 30, 255, 40, 50, 60, 255];
+    {
+        let player_arc = get_player_arc(player_id).ok_or("player missing")?;
+        let mut player = player_arc
+            .lock()
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::Other))?;
+        player.decoded = Some(Arc::new(DecodedVideoClip {
+            width: 2,
+            height: 1,
+            fps_num: 30,
+            fps_den: 1,
+            duration_micros: 66_666,
+            frames_rgba: vec![rgba.clone()],
+            audio: None,
+        }));
+    }
+    assert!(owner.play_video_player(player_id));
+    assert_eq!(
+        owner.video_camera_plane_overlays().len(),
+        1,
+        "the runtime that owns the player stages its overlay"
+    );
+    assert!(
+        stranger.video_camera_plane_overlays().is_empty(),
+        "a runtime never stages another runtime's camera-plane overlay"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_material_override_video_keeps_the_albedo_and_takes_no_camera_plane_overlay()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = Runtime::new()?;

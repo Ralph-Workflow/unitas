@@ -1090,7 +1090,7 @@ impl Runtime {
             let Ok(player) = player_arc.lock() else {
                 continue;
             };
-            if !player.alive {
+            if !player.alive || player.owner_runtime != self.video_owner {
                 continue;
             }
             if let Some(overlay) = &player.camera_plane_overlay {

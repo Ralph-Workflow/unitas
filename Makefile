@@ -43,7 +43,6 @@ verify:
 	while true; do \
 	mkdir -p "$(CURDIR)/target"; rm -f "$(VERIFY_CONTENTION_FILE)"; \
 	start=$$(date +%s); \
-	$(MAKE) --no-print-directory runtime-build || exit 1; \
 	python3 tools/verify.py contention sample "$(VERIFY_CONTENTION_FILE)" & cs=$$!; \
 	$(MAKE) --no-print-directory verify-scan-gates & p1=$$!; \
 	$(MAKE) --no-print-directory verify-static-gates & p2=$$!; \
@@ -176,10 +175,11 @@ dotnet-test-run:
 		python3 tools/verify.py timed dotnet-stage $(VERIFY_BUDGET_SECONDS) "$(CURDIR)/target/debug/unitas-player" --project "$(EDITOR_TEST_PROJECT)" --stage "$(EDITOR_TEST_BUNDLE)" > /dev/null & staging=$$!; \
 	fi; \
 	if [ -n "$$staging" ]; then wait $$staging || rc=1; fi; \
-	python3 tools/verify.py timed dotnet-test $(VERIFY_BUDGET_SECONDS) $(MAKE) --no-print-directory bridge-test-shards || rc=1; \
-	python3 tools/verify.py run-once dotnet-test-playerhost $(DOTNET_SHARD_TIMEOUT_SECONDS) env "UNITAS_RUNTIME_LIBRARY=$(DOTNET_TEST_NATIVE_LIB)" bridge/Unitas.PlayerHost.Tests/bin/Release/net8.0/Unitas.PlayerHost.Tests || rc=1; \
-	python3 tools/verify.py run-once dotnet-test-webhost $(DOTNET_SHARD_TIMEOUT_SECONDS) env "UNITAS_RUNTIME_LIBRARY=$(DOTNET_TEST_NATIVE_LIB)" "UNITAS_PLAYER_BUNDLE_DIR=$(EDITOR_TEST_BUNDLE)" bridge/Unitas.PlayerHost.Web.Tests/bin/Release/net8.0/Unitas.PlayerHost.Web.Tests || rc=1; \
-	python3 tools/verify.py timed dotnet-test-editor $(VERIFY_BUDGET_SECONDS) $(MAKE) --no-print-directory editor-test-shards || rc=1; \
+	( python3 tools/verify.py timed dotnet-test $(VERIFY_BUDGET_SECONDS) $(MAKE) --no-print-directory bridge-test-shards ) & p1=$$!; \
+	( python3 tools/verify.py run-once dotnet-test-playerhost $(DOTNET_SHARD_TIMEOUT_SECONDS) env "UNITAS_RUNTIME_LIBRARY=$(DOTNET_TEST_NATIVE_LIB)" bridge/Unitas.PlayerHost.Tests/bin/Release/net8.0/Unitas.PlayerHost.Tests ) & p2=$$!; \
+	( python3 tools/verify.py run-once dotnet-test-webhost $(DOTNET_SHARD_TIMEOUT_SECONDS) env "UNITAS_RUNTIME_LIBRARY=$(DOTNET_TEST_NATIVE_LIB)" "UNITAS_PLAYER_BUNDLE_DIR=$(EDITOR_TEST_BUNDLE)" bridge/Unitas.PlayerHost.Web.Tests/bin/Release/net8.0/Unitas.PlayerHost.Web.Tests ) & p3=$$!; \
+	( python3 tools/verify.py timed dotnet-test-editor $(VERIFY_BUDGET_SECONDS) $(MAKE) --no-print-directory editor-test-shards ) & p4=$$!; \
+	wait $$p1 || rc=1; wait $$p2 || rc=1; wait $$p3 || rc=1; wait $$p4 || rc=1; \
 	exit $$rc
 
 bridge-test-shards:

@@ -148,8 +148,10 @@ fn the_staged_meshes_follow_the_lowest_depth_camera() -> Result<(), Box<dyn Erro
         mesh.indices.clone(),
     );
     runtime.register_render_renderer(Some(visible), Some(mesh_handle), None);
-    let camera_handle = runtime.register_render_camera(Some(camera));
+    // ecb4a73 resolves an equal-depth tie in favour of the last
+    // registration, so the camera that draws the frame is registered last.
     let other_handle = runtime.register_render_camera(Some(other));
+    let camera_handle = runtime.register_render_camera(Some(camera));
     assert_eq!(
         scene_gpu_meshes(&runtime).len(),
         1,
