@@ -145,6 +145,52 @@ namespace Unitas.PlayerHost.Web
             _host.Start(handle);
         }
 
+        /// <summary>Runs the engine's FixedUpdate callback for a bound script.</summary>
+        public void FixedUpdate(ulong handle)
+        {
+            _host.FixedUpdate(handle);
+        }
+
+        /// <summary>Runs the engine's Update callback for a bound script.</summary>
+        public void Update(ulong handle)
+        {
+            _host.Update(handle);
+        }
+
+        /// <summary>Runs the engine's LateUpdate callback for a bound script.</summary>
+        public void LateUpdate(ulong handle)
+        {
+            _host.LateUpdate(handle);
+        }
+
+        /// <summary>Runs the engine's OnDisable callback for a bound script.</summary>
+        public void OnDisable(ulong handle)
+        {
+            _host.OnDisable(handle);
+        }
+
+        /// <summary>Runs the engine's OnDestroy callback for a bound script.</summary>
+        public void Destroy(ulong handle)
+        {
+            _host.Destroy(handle);
+        }
+
+        /// <summary>
+        /// Runs the engine's collision callbacks for the scripts bound to the two entities.
+        /// </summary>
+        public void Collision(ulong entityA, ulong entityB, uint phase)
+        {
+            _host.Collision(entityA, entityB, phase);
+        }
+
+        /// <summary>
+        /// Runs the engine's trigger callbacks for the scripts bound to the two entities.
+        /// </summary>
+        public void Trigger(ulong entityA, ulong entityB, uint phase)
+        {
+            _host.Trigger(entityA, entityB, phase);
+        }
+
         /// <summary>
         /// Writes the packaged payload where the engine's script machinery reads it from.
         /// </summary>

@@ -240,7 +240,7 @@ pub const WEB_RUNTIME_WASM32_GAPS: [WebRuntimeCompileGap; 4] = [
         crate_name: "unitas-runtime",
         version: "0.1.0",
         dependency_chain: "managed scripting on web; bridge/Unitas.PlayerHost.Web/Unitas.PlayerHost.Web.csproj drops the Roslyn-backed Unitas.PlayerHost reference under -p:UnitasWebHost=true and compiles only PlayerHostStage.cs, so bridge/Unitas.Scripting is not shipped to the browser",
-        failure_summary: "the .NET runtime hosts in the browser through the .NET WebAssembly player host in bridge/Unitas.PlayerHost.Web, which loads packaged Assembly-CSharp.dll and Unitas.Generated.dll and initializes scene-bound MonoBehaviours (Awake, OnEnable, Start); runtime Roslyn script compilation is not shipped to the web target and the full per-frame gameplay loop (Update, physics, input-driven gameplay) in the browser is not yet wired",
+        failure_summary: "the .NET runtime hosts in the browser through the .NET WebAssembly player host in bridge/Unitas.PlayerHost.Web, which loads packaged Assembly-CSharp.dll and Unitas.Generated.dll, initializes scene-bound MonoBehaviours (Awake, OnEnable, Start) and drives their per-frame callbacks (FixedUpdate, Update, LateUpdate) and contact callbacks (Collision, Trigger); runtime Roslyn script compilation is not shipped to the web target, and the browser host wires neither the managed clock nor the Input and Physics providers, so input-driven gameplay in the browser is not yet wired",
     },
     WebRuntimeCompileGap {
         crate_name: "unitas-runtime",

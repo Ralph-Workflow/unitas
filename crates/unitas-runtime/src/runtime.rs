@@ -470,6 +470,9 @@ pub struct Runtime {
     pub(crate) destroy_handle: Option<u64>,
     pub(crate) destroy_channel: Option<DestroyChannel>,
     pub(crate) player_loop: PlayerLoop,
+    // Whether a host installed a custom batch dispatcher for the per-frame script
+    // phases; without one the runtime drives the per-phase slots itself.
+    pub(crate) script_batch_dispatch_installed: bool,
     pub(crate) pending_physics_messages: Option<PhysicsMessages>,
     pub(crate) job_system: Arc<JobSystem>,
     pub(crate) extra_diagnostics: Vec<(EntityId, String)>,
@@ -533,6 +536,7 @@ impl Runtime {
             collision_payloads_2d: HashMap::new(),
             callbacks: None,
             animator_script_callbacks: None,
+            script_batch_dispatch_installed: false,
             script_batch_handles: Vec::new(),
             script_batch_deltas: Vec::new(),
             fixed_timestep: DEFAULT_FIXED_TIMESTEP,
@@ -1747,10 +1751,15 @@ impl Runtime {
     }
 
     pub fn set_callbacks(&mut self, callbacks: Callbacks) {
+        self.script_batch_dispatch_installed = !std::ptr::fn_addr_eq(
+            callbacks.script_batch_dispatch,
+            per_phase_script_dispatch as extern "C" fn(u32, usize, usize, u64),
+        );
         self.callbacks = Some(callbacks);
     }
 
     pub fn set_script_batch_dispatch(&mut self, batch: extern "C" fn(u32, usize, usize, u64)) {
+        self.script_batch_dispatch_installed = true;
         self.callbacks
             .get_or_insert_with(Callbacks::default)
             .script_batch_dispatch = batch;
@@ -1957,10 +1966,13 @@ impl Runtime {
         }
         let len = self.script_batch_handles.len() as u64;
         let batch = callbacks.script_batch_dispatch;
-        if std::ptr::fn_addr_eq(
-            batch,
-            per_phase_script_dispatch as extern "C" fn(u32, usize, usize, u64),
-        ) {
+        // A host that installed a custom batch dispatcher owns the per-frame dispatch;
+        // without one the runtime drives the per-phase slots itself. The flag answers
+        // that question because a function address comparison cannot: the wasm target
+        // stores function pointers as table indices that do not compare equal for the
+        // same function, so the comparison there always failed and the runtime called
+        // the default no-op dispatcher instead of the per-phase slots.
+        if !self.script_batch_dispatch_installed {
             let phase = match kind {
                 SCRIPT_PHASE_FIXED_UPDATE => callbacks.fixed_update,
                 SCRIPT_PHASE_UPDATE => callbacks.update,

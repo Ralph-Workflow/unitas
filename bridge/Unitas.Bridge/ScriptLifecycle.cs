@@ -162,7 +162,17 @@ namespace Unitas.Bridge
     /// </summary>
     public sealed class ScriptLifecycleHost
     {
+        private const uint CollisionPhaseEnter = 0;
+        private const uint CollisionPhaseStay = 1;
+        private const uint CollisionPhaseExit = 2;
+        private const uint ContactPhase2DFlag = 0x100;
+
         private readonly Dictionary<ulong, LifecycleEntry> _scripts = new Dictionary<ulong, LifecycleEntry>();
+        private readonly Dictionary<ulong, List<ulong>> _entityScriptHandles = new Dictionary<ulong, List<ulong>>();
+
+        // The game objects the browser host materialized for the entities of a contact that
+        // carry no script.
+        private readonly Dictionary<ulong, GameObject> _entityGameObjects = new Dictionary<ulong, GameObject>();
         private ulong _nextHandle = 1;
 
         /// <summary>
@@ -231,7 +241,14 @@ namespace Unitas.Bridge
 
             ScriptLifecycleProbe probe = ScriptLifecycleProbe.Install(created);
             ulong handle = _nextHandle++;
-            _scripts[handle] = new LifecycleEntry(created, probe);
+            _scripts[handle] = new LifecycleEntry(created, probe, entity);
+            if (!_entityScriptHandles.TryGetValue(entity, out List<ulong>? handles))
+            {
+                handles = new List<ulong>();
+                _entityScriptHandles[entity] = handles;
+            }
+
+            handles.Add(handle);
             SceneBoundScriptCount++;
             return handle;
         }
@@ -252,6 +269,61 @@ namespace Unitas.Bridge
         public void Start(ulong handle)
         {
             RunLifecycle(handle, "Start", static script => script.Start());
+        }
+
+        /// <summary>Runs the engine's FixedUpdate callback for a bound script.</summary>
+        public void FixedUpdate(ulong handle)
+        {
+            RunPhase(handle, "FixedUpdate", static script => script.FixedUpdate());
+        }
+
+        /// <summary>Runs the engine's Update callback for a bound script.</summary>
+        public void Update(ulong handle)
+        {
+            RunPhase(handle, "Update", static script => script.Update());
+        }
+
+        /// <summary>Runs the engine's LateUpdate callback for a bound script.</summary>
+        public void LateUpdate(ulong handle)
+        {
+            RunPhase(handle, "LateUpdate", static script => script.LateUpdate());
+        }
+
+        /// <summary>Runs the engine's OnDisable callback for a bound script.</summary>
+        public void OnDisable(ulong handle)
+        {
+            RunPhase(handle, "OnDisable", static script => script.OnDisable());
+        }
+
+        /// <summary>
+        /// Runs the engine's OnDestroy callback for a bound script and forgets the script:
+        /// the native runtime does not reach a script again after it destroyed it.
+        /// </summary>
+        public void Destroy(ulong handle)
+        {
+            RunPhase(handle, "OnDestroy", static script => script.OnDestroy());
+            if (!_scripts.TryGetValue(handle, out LifecycleEntry? entry))
+            {
+                return;
+            }
+
+            ForgetScript(handle, entry);
+        }
+
+        /// <summary>
+        /// Runs the engine's collision callbacks for the scripts bound to the two entities.
+        /// </summary>
+        public void Collision(ulong entityA, ulong entityB, uint phase)
+        {
+            DispatchContact(entityA, entityB, phase, isTrigger: false);
+        }
+
+        /// <summary>
+        /// Runs the engine's trigger callbacks for the scripts bound to the two entities.
+        /// </summary>
+        public void Trigger(ulong entityA, ulong entityB, uint phase)
+        {
+            DispatchContact(entityA, entityB, phase, isTrigger: true);
         }
 
         /// <summary>Records a failure that stopped the packaged scripts from running.</summary>
@@ -282,6 +354,34 @@ namespace Unitas.Bridge
                 return;
             }
 
+            InvokeScript(entry, phase, callback);
+
+            // The script initialized when its own callback body ran: the engine dispatched
+            // the phase and the script's handler ran it, or the script overrode the
+            // callback, so the engine's dispatch never happened and the override ran.
+            if (!entry.Counted && (entry.Probe.ObservedPhase(phase) || !entry.Probe.InvokedPhase(phase)))
+            {
+                entry.Counted = true;
+                InitializedScriptCount++;
+            }
+        }
+
+        // The per-frame phases run the script's own callback without initializing it: the
+        // engine's initialization phases are Awake, OnEnable and Start.
+        private void RunPhase(ulong handle, string phase, Action<MonoBehaviour> callback)
+        {
+            if (!_scripts.TryGetValue(handle, out LifecycleEntry? entry))
+            {
+                return;
+            }
+
+            InvokeScript(entry, phase, callback);
+        }
+
+        // Runs the script's own callback with the script as the log origin and contains the
+        // fault it raises, so one script never stops the other scripts.
+        private void InvokeScript(LifecycleEntry entry, string phase, Action<MonoBehaviour> callback)
+        {
             try
             {
                 ScriptLifecycle.InvokeWithOrigin(entry.Script, null, callback);
@@ -296,15 +396,163 @@ namespace Unitas.Bridge
                     : ex;
                 RecordLifecycleFault(ScriptTypeName(entry.Script) + "." + phase + ": " + cause.Message);
             }
+        }
 
-            // The script initialized when its own callback body ran: the engine dispatched
-            // the phase and the script's handler ran it, or the script overrode the
-            // callback, so the engine's dispatch never happened and the override ran.
-            if (!entry.Counted && (entry.Probe.ObservedPhase(phase) || !entry.Probe.InvokedPhase(phase)))
+        private void ForgetScript(ulong handle, LifecycleEntry entry)
+        {
+            if (_entityScriptHandles.TryGetValue(entry.Entity, out List<ulong>? handles))
             {
-                entry.Counted = true;
-                InitializedScriptCount++;
+                handles.Remove(handle);
+                if (handles.Count == 0)
+                {
+                    _entityScriptHandles.Remove(entry.Entity);
+                }
             }
+
+            _scripts.Remove(handle);
+        }
+
+        // The native runtime dispatches a contact to the scripts bound to both entities; the
+        // browser host resolves the recipients through the entities the scripts bound to.
+        private void DispatchContact(ulong entityA, ulong entityB, uint phase, bool isTrigger)
+        {
+            bool is2d = (phase & ContactPhase2DFlag) != 0;
+            uint phaseCode = phase & ~ContactPhase2DFlag;
+            DispatchContactToEntity(entityA, entityA, entityB, phaseCode, is2d, isTrigger);
+            if (entityB != entityA)
+            {
+                DispatchContactToEntity(entityB, entityA, entityB, phaseCode, is2d, isTrigger);
+            }
+        }
+
+        private void DispatchContactToEntity(ulong recipient, ulong entityA, ulong entityB, uint phase, bool is2d, bool isTrigger)
+        {
+            if (!_entityScriptHandles.TryGetValue(recipient, out List<ulong>? handles))
+            {
+                return;
+            }
+
+            ulong counterpart = recipient == entityA ? entityB : entityA;
+            GameObject? counterpartObject = GameObjectForEntity(counterpart);
+            ulong[] snapshot = handles.ToArray();
+            for (int i = 0; i < snapshot.Length; i++)
+            {
+                if (!_scripts.TryGetValue(snapshot[i], out LifecycleEntry? entry))
+                {
+                    continue;
+                }
+
+                if (isTrigger)
+                {
+                    DispatchTrigger(entry, phase, is2d);
+                }
+                else
+                {
+                    DispatchCollision(entry, counterpartObject, entityA, entityB, phase, is2d);
+                }
+            }
+        }
+
+        private void DispatchCollision(LifecycleEntry entry, GameObject? counterpart, ulong entityA, ulong entityB, uint phase, bool is2d)
+        {
+            if (is2d)
+            {
+                Collision2D contact = new Collision2D(counterpart, entityA, entityB);
+                switch (phase)
+                {
+                    case CollisionPhaseEnter:
+                        InvokeScript(entry, "OnCollisionEnter2D", script => script.OnCollisionEnter2D(contact));
+                        break;
+                    case CollisionPhaseStay:
+                        InvokeScript(entry, "OnCollisionStay2D", script => script.OnCollisionStay2D(contact));
+                        break;
+                    case CollisionPhaseExit:
+                        InvokeScript(entry, "OnCollisionExit2D", script => script.OnCollisionExit2D(contact));
+                        break;
+                }
+
+                return;
+            }
+
+            Collision collision = new Collision(counterpart, entityA, entityB);
+            switch (phase)
+            {
+                case CollisionPhaseEnter:
+                    InvokeScript(entry, "OnCollisionEnter", script => script.OnCollisionEnter(collision));
+                    break;
+                case CollisionPhaseStay:
+                    InvokeScript(entry, "OnCollisionStay", script => script.OnCollisionStay(collision));
+                    break;
+                case CollisionPhaseExit:
+                    InvokeScript(entry, "OnCollisionExit", script => script.OnCollisionExit(collision));
+                    break;
+            }
+        }
+
+        // The browser host holds no collider for the counterpart entity, so the managed
+        // callback takes the null counterpart the desktop host also passes when it cannot
+        // resolve one.
+        private void DispatchTrigger(LifecycleEntry entry, uint phase, bool is2d)
+        {
+            if (is2d)
+            {
+                switch (phase)
+                {
+                    case CollisionPhaseEnter:
+                        InvokeScript(entry, "OnTriggerEnter2D", script => script.OnTriggerEnter2D(null));
+                        break;
+                    case CollisionPhaseStay:
+                        InvokeScript(entry, "OnTriggerStay2D", script => script.OnTriggerStay2D(null));
+                        break;
+                    case CollisionPhaseExit:
+                        InvokeScript(entry, "OnTriggerExit2D", script => script.OnTriggerExit2D(null));
+                        break;
+                }
+
+                return;
+            }
+
+            switch (phase)
+            {
+                case CollisionPhaseEnter:
+                    InvokeScript(entry, "OnTriggerEnter", script => script.OnTriggerEnter(null));
+                    break;
+                case CollisionPhaseStay:
+                    InvokeScript(entry, "OnTriggerStay", script => script.OnTriggerStay(null));
+                    break;
+                case CollisionPhaseExit:
+                    InvokeScript(entry, "OnTriggerExit", script => script.OnTriggerExit(null));
+                    break;
+            }
+        }
+
+        // The browser host only knows the game objects the bound scripts live on; the
+        // counterpart entity of a contact gets the same fallback object the desktop host
+        // materializes when it has no parsed name for the entity, so the managed callback
+        // never sees a contact without a counterpart.
+        private GameObject? GameObjectForEntity(ulong entity)
+        {
+            if (_entityScriptHandles.TryGetValue(entity, out List<ulong>? handles)
+                && handles.Count > 0
+                && _scripts.TryGetValue(handles[0], out LifecycleEntry? entry))
+            {
+                return entry.Script.gameObject;
+            }
+
+            if (_entityGameObjects.TryGetValue(entity, out GameObject? existing) && existing != null && !existing.IsDestroyed)
+            {
+                return existing;
+            }
+
+            GameObject created;
+            using (GameObject.SuppressRuntimeCreation())
+            {
+                created = new GameObject("GameObject");
+            }
+
+            created.AssignNativeEntityId(entity);
+            _entityGameObjects[entity] = created;
+            return created;
         }
 
         /// <summary>
@@ -318,15 +566,18 @@ namespace Unitas.Bridge
 
         private sealed class LifecycleEntry
         {
-            public LifecycleEntry(MonoBehaviour script, ScriptLifecycleProbe probe)
+            public LifecycleEntry(MonoBehaviour script, ScriptLifecycleProbe probe, ulong entity)
             {
                 Script = script;
                 Probe = probe;
+                Entity = entity;
             }
 
             public MonoBehaviour Script { get; }
 
             public ScriptLifecycleProbe Probe { get; }
+
+            public ulong Entity { get; }
 
             public bool Counted { get; set; }
         }

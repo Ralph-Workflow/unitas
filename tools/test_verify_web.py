@@ -38,6 +38,7 @@ RGBA_CHANNELS = 4
 RGB_CHANNELS = 3
 BACKGROUND = (12, 34, 56)
 WEB_HOST_CALLBACK_COUNT = 11
+SCRIPT_UPDATE_COUNT = 34
 PAINT = (200, 100, 50)
 FIRST_PROFILER_MS = 10.0
 SECOND_PROFILER_MS = 14.5
@@ -152,7 +153,37 @@ def managed_scene_facts() -> dict[str, object]:
         "scriptLifecycleFaultCount": 0,
         "scriptLifecycleFailureReason": "",
         "scriptLoadFailureReason": "",
+        "scriptUpdateCount": SCRIPT_UPDATE_COUNT,
     }
+
+
+def test_scene_facts_without_a_script_update_count_fail_the_update_contract() -> None:
+    facts = managed_scene_facts()
+    del facts["scriptUpdateCount"]
+    report = facts_report(facts)
+    reason = verify_web.script_update_failure_reason(report)
+    assert reason is not None
+    assert "scriptUpdateCount" in reason
+    assert "unitas-scene-facts" in reason
+
+
+def test_scene_facts_with_a_zero_script_update_count_fail_the_update_contract() -> None:
+    report = facts_report({**managed_scene_facts(), "scriptUpdateCount": 0})
+    reason = verify_web.script_update_failure_reason(report)
+    assert reason is not None
+    assert "scriptUpdateCount=0" in reason
+
+
+def test_scene_facts_with_a_script_update_count_pass_the_update_contract() -> None:
+    report = facts_report({**managed_scene_facts(), "scriptUpdateCount": 34})
+    assert verify_web.script_update_failure_reason(report) is None
+
+
+def test_a_lane_report_without_scene_facts_fails_the_update_contract() -> None:
+    report = verify_web.build_report(ok_verdict(), "u", [])
+    reason = verify_web.script_update_failure_reason(report)
+    assert reason is not None
+    assert "unitas-scene-facts" in reason
 
 
 def test_the_mime_map_covers_the_packaged_web_assets() -> None:

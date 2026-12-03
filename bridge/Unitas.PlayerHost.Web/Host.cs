@@ -5,6 +5,7 @@ using System.Runtime.InteropServices.JavaScript;
 using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Threading;
 using System.Threading.Tasks;
 using Unitas.Bridge;
 using UnityEngine;
@@ -27,6 +28,9 @@ namespace Unitas.PlayerHost.Web
         private const int OutputChannels = 2;
 
         private const uint MouseButtonUnsupported = uint.MaxValue;
+
+        // The packaged game scripts' Update callbacks the engine dispatched in the browser.
+        private static long _updateCallbackCount;
 
         private const int PrefsStoreOk = 0;
 
@@ -535,40 +539,73 @@ namespace Unitas.PlayerHost.Web
             }
         }
 
-        // The per-frame gameplay lifecycle is out of the browser host's slice.
+        // Runs a contact callback behind the unmanaged boundary, where an exception would
+        // abort the browser runtime instead of the one script that raised it.
+        private static void GuardContact(ulong entityA, ulong entityB, uint phase, Action<ScriptExecution, ulong, ulong, uint> callback)
+        {
+            ScriptExecution? scripts = _scriptExecution;
+            if (scripts == null)
+            {
+                return;
+            }
+
+            try
+            {
+                callback(scripts, entityA, entityB, phase);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                scripts.RecordLifecycleFault("lifecycle callback: " + ex.Message);
+            }
+        }
+
+        // The native runtime calls the phase callback once per bound script, so the browser
+        // host runs each script as the runtime reaches it; the native contract does not
+        // need the desktop host's phase barrier.
         [UnmanagedCallersOnly]
         private static void OnFixedUpdate(ulong handle, double fixedDeltaSeconds)
         {
+            GuardCallback(handle, static (scripts, id) => scripts.FixedUpdate(id));
         }
 
         [UnmanagedCallersOnly]
         private static void OnUpdate(ulong handle, double deltaSeconds)
         {
+            GuardCallback(handle, static (scripts, id) =>
+            {
+                scripts.Update(id);
+                Interlocked.Increment(ref _updateCallbackCount);
+            });
         }
 
         [UnmanagedCallersOnly]
         private static void OnLateUpdate(ulong handle, double deltaSeconds)
         {
+            GuardCallback(handle, static (scripts, id) => scripts.LateUpdate(id));
         }
 
         [UnmanagedCallersOnly]
         private static void OnOnDisable(ulong handle)
         {
+            GuardCallback(handle, static (scripts, id) => scripts.OnDisable(id));
         }
 
         [UnmanagedCallersOnly]
         private static void OnDestroy(ulong handle)
         {
+            GuardCallback(handle, static (scripts, id) => scripts.Destroy(id));
         }
 
         [UnmanagedCallersOnly]
         private static void OnCollision(ulong entityA, ulong entityB, uint phase)
         {
+            GuardContact(entityA, entityB, phase, static (scripts, first, second, code) => scripts.Collision(first, second, code));
         }
 
         [UnmanagedCallersOnly]
         private static void OnTrigger(ulong entityA, ulong entityB, uint phase)
         {
+            GuardContact(entityA, entityB, phase, static (scripts, first, second, code) => scripts.Trigger(first, second, code));
         }
 
         private static async Task<byte[]> FetchManagedPayloadAsync(string sceneUrl, string fileName)
@@ -729,6 +766,7 @@ namespace Unitas.PlayerHost.Web
                 scripts.FailureReason,
                 scripts.LifecycleFailureReason);
             JsonNode node = JsonNode.Parse(facts) ?? new JsonObject();
+            node["scriptUpdateCount"] = Interlocked.Read(ref _updateCallbackCount);
             node["audioSilentFrames"] = (long)AudioSilentFrames();
             node["audioUnderflow"] = (long)AudioUnderflow();
             node["drainedFrames"] = (long)DrainedFrames();

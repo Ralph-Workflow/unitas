@@ -217,6 +217,7 @@ SCRIPT_SCENE_BOUND_COUNT_KEY = "scriptSceneBoundCount"
 SCRIPT_LIFECYCLE_FAULT_COUNT_KEY = "scriptLifecycleFaultCount"
 SCRIPT_LIFECYCLE_FAILURE_REASON_KEY = "scriptLifecycleFailureReason"
 SCRIPT_LOAD_FAILURE_REASON_KEY = "scriptLoadFailureReason"
+SCRIPT_UPDATE_COUNT_KEY = "scriptUpdateCount"
 
 LANE_METADATA: tuple[tuple[str, str], ...] = (
     ("owner", "platforms"),
@@ -1094,6 +1095,30 @@ def script_lifecycle_fault_reason(facts: dict[str, object]) -> str | None:
     )
 
 
+def script_update_failure_reason(report: dict[str, object]) -> str | None:
+    """Report why the packaged game scripts' per-frame callbacks did not run."""
+    facts = scene_facts(report.get("console"))
+    if facts is None:
+        return (
+            "the packaged web player published no unitas-scene-facts console line; the "
+            f"lane cannot see {SCRIPT_UPDATE_COUNT_KEY} without it"
+        )
+    if SCRIPT_UPDATE_COUNT_KEY not in facts:
+        return (
+            f"the unitas-scene-facts console line carries no {SCRIPT_UPDATE_COUNT_KEY}; "
+            "the lane requires the packaged game scripts' Update callbacks to run in "
+            "the browser"
+        )
+    updates = as_int(facts.get(SCRIPT_UPDATE_COUNT_KEY), 0)
+    if updates <= 0:
+        return (
+            f"the unitas-scene-facts console line carries {SCRIPT_UPDATE_COUNT_KEY}="
+            f"{updates}; the lane requires the packaged game scripts' Update callbacks "
+            "to run in the browser"
+        )
+    return None
+
+
 def managed_failure_reason(report: dict[str, object]) -> str | None:
     facts = scene_facts(report.get("console"))
     if facts is None:
@@ -1538,6 +1563,7 @@ def lane_failures(report: dict[str, object], *, packaged: bool) -> list[tuple[st
             ("web-clock", clock_failure_reason(report)),
             ("web-cooked", cooked_failure_reason(report)),
             ("web-managed", managed_failure_reason(report)),
+            ("web-script-update", script_update_failure_reason(report)),
             ("web-packaged", packaged_failure_reason(report)),
             ("web-canvas-rect", canvas_rect_failure_reason(report)),
             ("web-present", present_failure_reason(report)),

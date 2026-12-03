@@ -67,7 +67,7 @@ reported with its real state, never hidden.
 
 ## Browser target — observed status
 
-**Browser scripting status: scene-bound initialization demonstrated; full per-frame gameplay not yet demonstrated.** The `make verify-web` lane
+**Browser scripting status: scene-bound initialization and the per-frame script lifecycle demonstrated; input-driven gameplay still limited.** The `make verify-web` lane
 packages this sample's gameplay scene (`Assets/Scenes/MarbleRush.unity`) into the
 .NET WebAssembly player host, boots that packaged app in a real browser, and
 proves that the scene renders (the lane's frame-count floor and its
@@ -77,22 +77,32 @@ the audio path emits a tone. For managed scripting, the browser host loads this
 sample's packaged `Assembly-CSharp.dll` and its generated `Unitas.Generated.dll`
 glue into a collectible load context before the cooked scene loads, then installs
 the engine's script callbacks on the native runtime
-(`RuntimeInterop.unitas_runtime_set_callbacks` in
+(`RuntimeInterop.unitas_runtime_set_script_callback` in
 `bridge/Unitas.PlayerHost.Web/Host.cs`). The native runtime binds this scene's
 script entities to managed scripts through `ScriptLifecycleHost.CreateScript`
 (`bridge/Unitas.Bridge/ScriptLifecycle.cs`), which attaches each script to the
 native entity it belongs to (`SceneAttachment.AttachScriptToEntity`), and the
 native runtime then drives `Awake()`, `OnEnable()`, and `Start()` over those
-scripts with per-script exception containment. `unitas-scene-facts` publishes
+scripts with per-script exception containment. The browser host forwards the
+engine's per-frame and contact slots the same way: `FixedUpdate`, `Update`,
+`LateUpdate`, `OnDisable`, `Destroy`, `Collision`, and `Trigger` run the
+packaged scripts' own callback bodies, with the same exception containment at
+the unmanaged boundary. `unitas-scene-facts` publishes
 `scriptSceneBoundCount`, the number of packaged scripts the scene bound to a
 native scene entity, `scriptInitializedCount`, the number whose lifecycle
-callback actually ran script code, and `scriptLifecycleFaultCount` for scripts
+callback actually ran script code, `scriptUpdateCount`, the number of `Update`
+callbacks the engine dispatched to the packaged scripts, and
+`scriptLifecycleFaultCount` for scripts
 whose callback raised, with `scriptLoadFailureReason` when the payload itself
 cannot be loaded; the lane rejects a payload that carries no script fact, a zero
 initialized count, an initialized script that is not bound to a scene entity, a
-faulting lifecycle callback, or a load failure. Full per-frame gameplay in the
-browser (the per-frame `Update` loop, physics, and input-driven gameplay)
-remains a limitation and is not yet demonstrated.
+zero `Update` count, a
+faulting lifecycle callback, or a load failure. The browser host holds no
+managed scene mirror, so the counterpart of a contact carries the fallback game
+object the desktop host materializes for an entity it has no parsed name for,
+and it wires neither the managed clock nor the `Input` and `Physics` providers;
+input-driven gameplay in the browser (the `Time`/`Input` providers the gameplay
+scripts read) therefore remains a limitation and is not yet demonstrated.
 
 ## Acceptance scenarios of the specification, and their real state
 
