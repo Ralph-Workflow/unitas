@@ -16,6 +16,9 @@ const PLAIN_TEXT_ID: u64 = 330;
 /// names neither.
 fn cooked_ui_scene() -> CookedScene {
     CookedScene {
+        dropdowns: Vec::new(),
+        grid_layout_groups: Vec::new(),
+        aspect_ratio_fitters: Vec::new(),
         scene_name: String::from("CookedUiText"),
         digest: 0,
         nodes: vec![

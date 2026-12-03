@@ -30,6 +30,9 @@ fn empty_cooked_scene(name: &str) -> CookedScene {
         ui_elements: Vec::new(),
         layout_groups: Vec::new(),
         content_size_fitters: Vec::new(),
+        dropdowns: Vec::new(),
+        grid_layout_groups: Vec::new(),
+        aspect_ratio_fitters: Vec::new(),
         tilemaps: Vec::new(),
         project_settings: default_project(),
     }

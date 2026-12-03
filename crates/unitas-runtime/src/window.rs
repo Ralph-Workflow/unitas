@@ -242,6 +242,32 @@ pub fn should_exit_window_loop(runtime: &Runtime, config: &WindowConfig, frame_i
     false
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum FullScreenMode {
+    ExclusiveFullScreen = 0,
+    FullScreenWindow = 1,
+    MaximizedWindow = 2,
+    Windowed = 3,
+}
+
+impl FullScreenMode {
+    #[must_use]
+    pub fn from_u32(value: u32) -> Self {
+        match value {
+            0 => Self::ExclusiveFullScreen,
+            1 => Self::FullScreenWindow,
+            2 => Self::MaximizedWindow,
+            _ => Self::Windowed,
+        }
+    }
+
+    #[must_use]
+    pub fn is_full_screen(self) -> bool {
+        !matches!(self, Self::Windowed)
+    }
+}
+
 pub fn apply_window_resolution(
     window: &Window,
     presenter: &mut dyn FramePresenter,
@@ -249,14 +275,43 @@ pub fn apply_window_resolution(
     height: u32,
     full_screen: bool,
 ) {
-    let fullscreen_mode = if full_screen {
-        Some(Fullscreen::Borderless(None))
+    let mode = if full_screen {
+        FullScreenMode::FullScreenWindow
     } else {
-        None
+        FullScreenMode::Windowed
     };
-    window.set_fullscreen(fullscreen_mode);
-    if !full_screen {
-        let _ = window.request_inner_size(LogicalSize::new(width.max(1), height.max(1)));
+    apply_window_resolution_with_mode(window, presenter, width, height, mode);
+}
+
+pub fn apply_window_resolution_with_mode(
+    window: &Window,
+    presenter: &mut dyn FramePresenter,
+    width: u32,
+    height: u32,
+    mode: FullScreenMode,
+) {
+    match mode {
+        FullScreenMode::ExclusiveFullScreen => {
+            let exclusive = window
+                .current_monitor()
+                .or_else(|| window.primary_monitor())
+                .and_then(|monitor| monitor.video_modes().next())
+                .map(Fullscreen::Exclusive)
+                .or(Some(Fullscreen::Borderless(None)));
+            window.set_fullscreen(exclusive);
+        }
+        FullScreenMode::FullScreenWindow => {
+            window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+        }
+        FullScreenMode::MaximizedWindow => {
+            window.set_fullscreen(None);
+            window.set_maximized(true);
+        }
+        FullScreenMode::Windowed => {
+            window.set_fullscreen(None);
+            window.set_maximized(false);
+            let _ = window.request_inner_size(LogicalSize::new(width.max(1), height.max(1)));
+        }
     }
     presenter.resize(width.max(1), height.max(1));
 }

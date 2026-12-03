@@ -21,7 +21,11 @@ use crate::model::{
 };
 use crate::render_graph::{PostChain, RenderGraph, RenderPassKind};
 use crate::shadow::{ShadowSettings, shadow_map_size};
-use crate::skybox::{AmbientSettings, EnvironmentSettings, FogSettings, SkyboxSettings};
+use crate::skybox::{
+    AmbientSettings, EnvironmentSettings, FogSettings, SkyboxCubemap, SkyboxSettings,
+    create_default_skybox_cubemap_bind_group, create_skybox_cubemap_bind_group,
+    create_skybox_cubemap_layout,
+};
 use crate::sprite::{Sprite, sprite_quad, texture_runs};
 use crate::ui_pass::{UiTextureSource, ui_draw_runs};
 
@@ -185,6 +189,12 @@ pub struct RenderScene<'a> {
     pub view: Mat4,
     pub light: &'a DirectionalLight,
     pub background: [f32; 3],
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct OffscreenCameraPass<'a> {
+    pub instances: &'a [GpuMaterialInstance<'a>],
+    pub scene: RenderScene<'a>,
 }
 
 pub type GpuRenderer = Renderer;
@@ -419,6 +429,9 @@ pub struct Renderer {
     view_pipelines: Mutex<HashMap<wgpu::TextureFormat, Pipelines>>,
     multisample_pipelines: Mutex<HashMap<(wgpu::TextureFormat, u32), Pipelines>>,
     skybox_pipelines: Mutex<HashMap<(wgpu::TextureFormat, u32), wgpu::RenderPipeline>>,
+    skybox_cubemap_layout: wgpu::BindGroupLayout,
+    default_skybox_cubemap_bind_group: wgpu::BindGroup,
+    skybox_cubemap_bind_group: Mutex<Option<wgpu::BindGroup>>,
     view_depth: Mutex<Option<(u32, u32, wgpu::Texture)>>,
     text: Mutex<TextState>,
     capture_ui_state: Mutex<gpu_capture::CaptureUiState>,
@@ -722,6 +735,9 @@ impl Renderer {
         };
         let post = post::PostState::new(&device);
         let text = Self::create_text_state();
+        let skybox_cubemap_layout = create_skybox_cubemap_layout(&device);
+        let default_skybox_cubemap_bind_group =
+            create_default_skybox_cubemap_bind_group(&device, &queue, &skybox_cubemap_layout);
         Ok(Renderer {
             instance,
             adapter,
@@ -747,6 +763,9 @@ impl Renderer {
             view_pipelines: Mutex::new(HashMap::new()),
             multisample_pipelines: Mutex::new(HashMap::new()),
             skybox_pipelines: Mutex::new(HashMap::new()),
+            skybox_cubemap_layout,
+            default_skybox_cubemap_bind_group,
+            skybox_cubemap_bind_group: Mutex::new(None),
             view_depth: Mutex::new(None),
             text: Mutex::new(text),
             capture_ui_state: Mutex::new(gpu_capture::CaptureUiState::default()),
@@ -829,6 +848,25 @@ impl Renderer {
     pub fn set_skybox_settings(&self, settings: SkyboxSettings) {
         let mut state = lock(&self.lighting);
         state.environment.skybox = settings;
+    }
+
+    /// Uploads a cubemap for skybox rendering, or clears it to fall back to the procedural sky.
+    pub fn set_skybox_cubemap(&self, cubemap: Option<&SkyboxCubemap>) {
+        let bind_group = cubemap.map(|cube| {
+            create_skybox_cubemap_bind_group(
+                &self.device,
+                &self.queue,
+                &self.skybox_cubemap_layout,
+                cube,
+                true,
+            )
+        });
+        *lock(&self.skybox_cubemap_bind_group) = bind_group;
+    }
+
+    /// Returns true when a cubemap is bound for skybox rendering.
+    pub fn has_skybox_cubemap(&self) -> bool {
+        lock(&self.skybox_cubemap_bind_group).is_some()
     }
 
     /// Sets the fog applied to lit 3D surfaces.
@@ -1068,6 +1106,71 @@ impl Renderer {
         canvas: &[CanvasUiItem],
     ) -> Result<Rgba8, RenderError> {
         self.render_offscreen_items(material_draw_items(instances), scene, size, overlay, canvas)
+    }
+
+    pub fn render_offscreen_cameras_frame_rgba(
+        &self,
+        passes: &[OffscreenCameraPass<'_>],
+        size: (u32, u32),
+        overlay: &[TextOverlayItem],
+        canvas: &[CanvasUiItem],
+    ) -> Result<Rgba8, RenderError> {
+        let (width, height) = size;
+        if width == 0 || height == 0 || passes.is_empty() {
+            return Ok(Rgba8::new(width, height));
+        }
+        let shadows_enabled = self.prepare_shadow_map(width.max(height));
+        let post_enabled = self.post_settings().enabled;
+        let sprites = self.sprites();
+        let target = self.create_offscreen_target(width, height, passes[0].scene.background)?;
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("offscreen-multi-camera"),
+            });
+        let last_index = passes.len() - 1;
+        let mut last_graph = None;
+        for (index, camera_pass) in passes.iter().enumerate() {
+            let is_last = index == last_index;
+            let pass_overlay = if is_last { overlay } else { &[] };
+            let pass_canvas = if is_last { canvas } else { &[] };
+            let has_ui = !pass_overlay.is_empty() || !pass_canvas.is_empty();
+            let graph = RenderGraph::offscreen(has_ui, shadows_enabled)
+                .with_sprites(!sprites.is_empty())
+                .with_post(if post_enabled {
+                    PostChain::bloom_tonemap()
+                } else {
+                    PostChain::default()
+                });
+            let items = material_draw_items(camera_pass.instances);
+            let (prepared, prepared_sprites) = self.prepare_draw_items(
+                &items,
+                &sprites,
+                camera_pass.scene.camera,
+                camera_pass.scene.view,
+                camera_pass.scene.light,
+            )?;
+            let frame_passes = FramePasses {
+                graph: &graph,
+                items: &items,
+                prepared: &prepared,
+                prepared_sprites: &prepared_sprites,
+                view: camera_pass.scene.view,
+                overlay: pass_overlay,
+                canvas: pass_canvas,
+                post_enabled,
+                clear: clear_action(camera_pass.scene.camera.clear_flags),
+                scissor: viewport_scissor_rect(camera_pass.scene.camera.viewport_rect, size),
+            };
+            self.encode_offscreen_passes(&mut encoder, &target, &frame_passes);
+            if is_last {
+                last_graph = Some(graph);
+            }
+        }
+        if post_enabled && let Some(graph) = last_graph {
+            self.encode_offscreen_post(&mut encoder, &graph, &target, canvas, overlay)?;
+        }
+        self.read_offscreen_frame(encoder, &target, width, height)
     }
 
     pub fn render_offscreen_materials(
@@ -2827,3 +2930,61 @@ mod cull_tests;
 #[cfg(test)]
 #[path = "gpu_retained_tests.rs"]
 mod retained_tests;
+
+#[cfg(test)]
+mod multi_camera_tests {
+    use super::*;
+    use crate::camera::CameraClearFlags;
+
+    #[test]
+    fn two_camera_offscreen_capture_respects_viewport_and_clear_flags() {
+        let renderer_res = Renderer::new();
+        assert!(renderer_res.is_ok());
+        let Ok(renderer) = renderer_res else {
+            return;
+        };
+        let light = DirectionalLight {
+            direction: Vec3::new(0.0, -1.0, 0.0),
+            color: [1.0, 1.0, 1.0],
+            intensity: 1.0,
+        };
+        let mut cam_left = Camera::perspective(60.0, 1.0, 0.1, 100.0);
+        cam_left.clear_flags = CameraClearFlags::SolidColor;
+        cam_left.viewport_rect = [0.0, 0.0, 1.0, 1.0];
+
+        let mut cam_right = Camera::perspective(60.0, 1.0, 0.1, 100.0);
+        cam_right.depth = 1.0;
+        cam_right.clear_flags = CameraClearFlags::DepthOnly;
+        cam_right.viewport_rect = [0.5, 0.0, 0.5, 1.0];
+
+        let passes = [
+            OffscreenCameraPass {
+                instances: &[],
+                scene: RenderScene {
+                    camera: &cam_left,
+                    view: Mat4::identity(),
+                    light: &light,
+                    background: [1.0, 0.0, 0.0],
+                },
+            },
+            OffscreenCameraPass {
+                instances: &[],
+                scene: RenderScene {
+                    camera: &cam_right,
+                    view: Mat4::identity(),
+                    light: &light,
+                    background: [0.0, 1.0, 0.0],
+                },
+            },
+        ];
+
+        let rgba = renderer.render_offscreen_cameras_frame_rgba(&passes, (16, 16), &[], &[]);
+        assert!(rgba.is_ok());
+        let Ok(rgba) = rgba else {
+            return;
+        };
+        assert_eq!(rgba.width, 16);
+        assert_eq!(rgba.height, 16);
+        assert_eq!(rgba.pixels.len(), 16 * 16 * 4);
+    }
+}

@@ -99,7 +99,11 @@ namespace UnityEngine
 
         public static Action<int, int, bool>? ResolutionChangeHandler { get; set; }
 
+        public static Action<int, int, FullScreenMode>? ResolutionModeChangeHandler { get; set; }
+
         public static Action<bool>? FullScreenChangeHandler { get; set; }
+
+        public static Action<FullScreenMode>? FullScreenModeChangeHandler { get; set; }
 
         public static int width
         {
@@ -127,6 +131,7 @@ namespace UnityEngine
                 _fullScreen = value;
                 _fullScreenMode = value ? FullScreenMode.FullScreenWindow : FullScreenMode.Windowed;
                 FullScreenChangeHandler?.Invoke(_fullScreen);
+                FullScreenModeChangeHandler?.Invoke(_fullScreenMode);
             }
         }
 
@@ -138,6 +143,7 @@ namespace UnityEngine
                 _fullScreenMode = value;
                 _fullScreen = value != FullScreenMode.Windowed;
                 FullScreenChangeHandler?.Invoke(_fullScreen);
+                FullScreenModeChangeHandler?.Invoke(_fullScreenMode);
             }
         }
 
@@ -185,6 +191,7 @@ namespace UnityEngine
             _fullScreenMode = fullscreenMode;
             _fullScreen = fullscreenMode != FullScreenMode.Windowed;
             ResolutionChangeHandler?.Invoke(_width, _height, _fullScreen);
+            ResolutionModeChangeHandler?.Invoke(_width, _height, _fullScreenMode);
         }
 
         public static void ResetToDefaults()

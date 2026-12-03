@@ -23,8 +23,21 @@ pub(super) fn push_input_field_caret_item(
 ) {
     let caret_idx = UiInputFieldComponent::clamp_caret(&field.text, field.caret_position);
     let prefix = &field.text[..caret_idx];
+    let comp_prefix = if field.composition_text.is_empty() {
+        ""
+    } else if let Some((_, cursor_end)) = field.composition_cursor {
+        let clamped = UiInputFieldComponent::clamp_caret(&field.composition_text, cursor_end);
+        &field.composition_text[..clamped]
+    } else {
+        field.composition_text.as_str()
+    };
+    let full_prefix = if comp_prefix.is_empty() {
+        prefix.to_string()
+    } else {
+        format!("{prefix}{comp_prefix}")
+    };
     let prefix_width = measure_text_preferred(
-        prefix,
+        &full_prefix,
         font_px,
         field.color,
         None,

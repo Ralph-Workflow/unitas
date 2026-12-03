@@ -56,7 +56,7 @@ pub mod scene_physics;
 #[path = "scene_sprite.rs"]
 mod scene_sprite;
 #[path = "scene_ui.rs"]
-mod scene_ui;
+pub mod scene_ui;
 
 pub const AUDIO_SOURCE_CLASS: u32 = 82;
 pub const AUDIO_CLIP_CLASS: u32 = 83;

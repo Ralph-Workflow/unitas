@@ -83,10 +83,27 @@ pub fn collect_gpu_material_instances_from<'b>(
     models: &[Option<Mat4>],
     runtime: &'b Runtime,
 ) -> Vec<GpuMaterialInstance<'b>> {
+    collect_gpu_material_instances_for_culling_mask(meshes, models, runtime, u32::MAX)
+}
+
+pub fn collect_gpu_material_instances_for_culling_mask<'b>(
+    meshes: &'b [GpuMeshBinding],
+    models: &[Option<Mat4>],
+    runtime: &'b Runtime,
+    culling_mask: u32,
+) -> Vec<GpuMaterialInstance<'b>> {
     let mut instances = Vec::with_capacity(meshes.len());
     for (index, entry) in meshes.iter().enumerate() {
         if !entry.enabled {
             continue;
+        }
+        if culling_mask != u32::MAX
+            && let Some(entity) = entry.entity
+        {
+            let layer = runtime.entity_layer(entity);
+            if layer < 32 && (culling_mask & (1u32 << layer)) == 0 {
+                continue;
+            }
         }
         let model = match entry.entity {
             Some(_) => match models.get(index).copied().flatten() {
@@ -269,4 +286,141 @@ pub(crate) fn scene_gpu_meshes_for_frustum(
             )
         })
         .collect()
+}
+
+/// Builds GPU mesh bindings for `CameraFarPlane` video overlays targeting `camera_entity`.
+#[cfg(test)]
+pub fn video_camera_plane_bindings_for_camera(
+    runtime: &Runtime,
+    camera_entity: Option<EntityId>,
+) -> Vec<GpuMeshBinding> {
+    let overlays = runtime.video_camera_plane_overlays();
+    if overlays.is_empty() {
+        return Vec::new();
+    }
+    let (quad, quad_attributes) = particle_quad();
+    let basis = camera_entity
+        .and_then(|entity| runtime.entity_transform(entity))
+        .map(|transform| {
+            let view = view_matrix_from_transform(&transform);
+            (
+                transform.translation,
+                [view.get(0, 0), view.get(1, 0), view.get(2, 0)],
+                [view.get(0, 1), view.get(1, 1), view.get(2, 1)],
+                [view.get(0, 2), view.get(1, 2), view.get(2, 2)],
+            )
+        });
+    let (cam_pos, right, up, backward) = basis.unwrap_or((
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ));
+
+    let mut bindings = Vec::new();
+    for overlay in overlays {
+        if let (Some(target_cam), Some(selected_cam)) = (overlay.camera, camera_entity)
+            && target_cam != selected_cam
+        {
+            continue;
+        }
+        let center = [
+            cam_pos[0] - backward[0] * overlay.distance,
+            cam_pos[1] - backward[1] * overlay.distance,
+            cam_pos[2] - backward[2] * overlay.distance,
+        ];
+        let model = Mat4::from_cols_array([
+            right[0] * overlay.size[0],
+            right[1] * overlay.size[0],
+            right[2] * overlay.size[0],
+            0.0,
+            up[0] * overlay.size[1],
+            up[1] * overlay.size[1],
+            up[2] * overlay.size[1],
+            0.0,
+            backward[0],
+            backward[1],
+            backward[2],
+            0.0,
+            center[0],
+            center[1],
+            center[2],
+            1.0,
+        ]);
+        let material = Material {
+            albedo: Some((*overlay.texture).clone()),
+            normal: None,
+            emissive: None,
+            metallic: 0.0,
+            smoothness: 0.0,
+            alpha: 1.0,
+            blend: BlendMode::Opaque,
+        };
+        bindings.push(GpuMeshBinding {
+            entity: None,
+            mesh: quad.clone(),
+            attributes: Some(quad_attributes.clone()),
+            model,
+            color: [1.0, 1.0, 1.0],
+            material: Some(material),
+            material_handle: None,
+            lit: false,
+            enabled: true,
+        });
+    }
+    bindings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::video::{DecodedVideoClip, get_player_arc};
+    use std::sync::Arc;
+
+    #[test]
+    fn camera_far_plane_video_is_consumed_per_selected_camera()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut runtime = Runtime::new()?;
+        let cam_a = EntityId::new(3);
+        let cam_b = EntityId::new(4);
+        runtime.register_render_camera(Some(cam_a));
+        runtime.register_render_camera(Some(cam_b));
+
+        let video_entity = EntityId::new(7);
+        let player_id = runtime.create_video_player(video_entity);
+        let rgba: Vec<u8> = vec![10, 20, 30, 255, 40, 50, 60, 255];
+        {
+            let player_arc = get_player_arc(player_id).ok_or("player missing")?;
+            let mut player = player_arc
+                .lock()
+                .map_err(|_| std::io::Error::from(std::io::ErrorKind::Other))?;
+            player.decoded = Some(Arc::new(DecodedVideoClip {
+                width: 2,
+                height: 1,
+                fps_num: 30,
+                fps_den: 1,
+                duration_micros: 66_666,
+                frames_rgba: vec![rgba],
+                audio: None,
+            }));
+        }
+        assert!(runtime.play_video_player(player_id));
+
+        let bindings_a = video_camera_plane_bindings_for_camera(&runtime, Some(cam_a));
+        assert_eq!(
+            bindings_a.len(),
+            1,
+            "selected camera A receives the overlay"
+        );
+        let instances_a = collect_gpu_material_instances_from(&bindings_a, &[], &runtime);
+        assert_eq!(instances_a.len(), 1);
+        assert!(instances_a[0].material.albedo.is_some());
+
+        let bindings_b = video_camera_plane_bindings_for_camera(&runtime, Some(cam_b));
+        assert!(
+            bindings_b.is_empty(),
+            "non-selected camera B must not receive camera A's overlay"
+        );
+        Ok(())
+    }
 }

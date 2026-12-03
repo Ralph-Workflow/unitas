@@ -15,6 +15,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::collision::cook_collision_mesh;
 use crate::cooked_project::CookedProjectSettings;
+use crate::cooked_scene_components::{
+    cook_aspect_ratio_fitters, cook_dropdowns, cook_grid_layout_groups, CookedAspectRatioFitter,
+    CookedDropdown, CookedGridLayoutGroup,
+};
 use crate::cooked_scene_physics_2d::cook_physics_2d;
 use crate::meta::GuidIndex;
 use crate::model::artifact::{load_or_cook_mesh, CookedMesh};
@@ -918,6 +922,9 @@ pub struct CookedUi {
     pub ui_elements: Vec<CookedUiElement>,
     pub layout_groups: Vec<CookedLayoutGroup>,
     pub content_size_fitters: Vec<CookedContentSizeFitter>,
+    pub dropdowns: Vec<CookedDropdown>,
+    pub grid_layout_groups: Vec<CookedGridLayoutGroup>,
+    pub aspect_ratio_fitters: Vec<CookedAspectRatioFitter>,
 }
 
 /// The sole scene payload the player loads: the native graph, resolved
@@ -962,6 +969,12 @@ pub struct CookedScene {
     pub ui_elements: Vec<CookedUiElement>,
     pub layout_groups: Vec<CookedLayoutGroup>,
     pub content_size_fitters: Vec<CookedContentSizeFitter>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropdowns: Vec<CookedDropdown>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grid_layout_groups: Vec<CookedGridLayoutGroup>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aspect_ratio_fitters: Vec<CookedAspectRatioFitter>,
     pub tilemaps: Vec<CookedTilemap>,
     pub project_settings: CookedProjectSettings,
 }
@@ -1328,6 +1341,15 @@ impl CookedScene {
         for record in &self.content_size_fitters {
             ids.push(record.entity);
         }
+        for record in &self.dropdowns {
+            ids.push(record.entity);
+        }
+        for record in &self.grid_layout_groups {
+            ids.push(record.entity);
+        }
+        for record in &self.aspect_ratio_fitters {
+            ids.push(record.entity);
+        }
         ids
     }
 }
@@ -1451,12 +1473,24 @@ fn cook_scene(
         cook_navigation(&assembled.navigation);
     let terrains = cook_terrains(terrains)?;
     let ui_records = cook_ui(&assembled.ui, index)?;
-    let (canvases, rect_transforms, ui_elements, layout_groups, content_size_fitters) = (
+    let (
+        canvases,
+        rect_transforms,
+        ui_elements,
+        layout_groups,
+        content_size_fitters,
+        dropdowns,
+        grid_layout_groups,
+        aspect_ratio_fitters,
+    ) = (
         ui_records.canvases,
         ui_records.rect_transforms,
         ui_records.ui_elements,
         ui_records.layout_groups,
         ui_records.content_size_fitters,
+        ui_records.dropdowns,
+        ui_records.grid_layout_groups,
+        ui_records.aspect_ratio_fitters,
     );
     let tilemaps = cook_tilemaps(scene_path, index)?;
     let mut scene = CookedScene {
@@ -1487,6 +1521,9 @@ fn cook_scene(
         ui_elements,
         layout_groups,
         content_size_fitters,
+        dropdowns,
+        grid_layout_groups,
+        aspect_ratio_fitters,
         tilemaps,
         project_settings,
     };
@@ -2590,9 +2627,11 @@ fn cook_ui(
         ui_elements: elements,
         layout_groups: groups,
         content_size_fitters: fitters,
+        dropdowns: cook_dropdowns(ui),
+        grid_layout_groups: cook_grid_layout_groups(ui),
+        aspect_ratio_fitters: cook_aspect_ratio_fitters(ui),
     })
 }
-
 fn cook_tilemaps(
     scene_path: &Path,
     index: Option<&GuidIndex>,
@@ -2669,7 +2708,6 @@ fn cook_tilemaps(
     }
     Ok(cooked)
 }
-
 fn texture_by_reference(
     reference: &crate::database::tilemap::AssetReference,
     index: Option<&GuidIndex>,
@@ -2677,7 +2715,6 @@ fn texture_by_reference(
     let path = guid_path(index, &reference.guid)?;
     load_or_cook_texture(&path).map(|cooked| CookedTextureBlob::from_cooked(&cooked))
 }
-
 fn sprite_border(path: Option<&Path>) -> [f32; 4] {
     let Some(path) = path else {
         return [0.0; 4];

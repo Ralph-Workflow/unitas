@@ -1658,7 +1658,134 @@ fn apply_scene_filters(state: &mut RuntimeState, entity: EntityId) {
                     state.runtime.audio_mut().clear_echo_filter(entity);
                 }
             }
+            AudioFilterKind::Distortion => {
+                if filter.enabled {
+                    state
+                        .runtime
+                        .audio_mut()
+                        .set_distortion_filter(entity, filter.distortion_level);
+                } else {
+                    state.runtime.audio_mut().clear_distortion_filter(entity);
+                }
+            }
+            AudioFilterKind::Reverb => {
+                if filter.enabled {
+                    state.runtime.audio_mut().set_reverb_filter(
+                        entity,
+                        filter.reverb_room_size,
+                        filter.reverb_damping,
+                        filter.reverb_wet_level,
+                        filter.reverb_dry_level,
+                    );
+                } else {
+                    state.runtime.audio_mut().clear_reverb_filter(entity);
+                }
+            }
         }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn unitas_runtime_audio_set_distortion_filter(
+    handle: u64,
+    entity: u64,
+    enabled: u8,
+    distortion_level: f32,
+) -> i32 {
+    match with_runtime_state(handle, |state| {
+        let entity_id = EntityId::new(entity);
+        if enabled == 0 {
+            state.runtime.audio_mut().clear_distortion_filter(entity_id);
+            0
+        } else if state
+            .runtime
+            .audio_mut()
+            .set_distortion_filter(entity_id, distortion_level)
+        {
+            0
+        } else {
+            -1
+        }
+    }) {
+        Ok(rc) | Err(rc) => rc,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn unitas_runtime_audio_set_reverb_filter(
+    handle: u64,
+    entity: u64,
+    enabled: u8,
+    room_size: f32,
+    damping: f32,
+    wet_level: f32,
+    dry_level: f32,
+) -> i32 {
+    match with_runtime_state(handle, |state| {
+        let entity_id = EntityId::new(entity);
+        if enabled == 0 {
+            state.runtime.audio_mut().clear_reverb_filter(entity_id);
+            0
+        } else if state
+            .runtime
+            .audio_mut()
+            .set_reverb_filter(entity_id, room_size, damping, wet_level, dry_level)
+        {
+            0
+        } else {
+            -1
+        }
+    }) {
+        Ok(rc) | Err(rc) => rc,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn unitas_runtime_audio_set_reverb_zone(
+    handle: u64,
+    entity: u64,
+    x: f32,
+    y: f32,
+    z: f32,
+    min_distance: f32,
+    max_distance: f32,
+    enabled: u8,
+    room_size: f32,
+    damping: f32,
+    wet_level: f32,
+) -> i32 {
+    match with_runtime_state(handle, |state| {
+        if state.runtime.audio_mut().set_reverb_zone(
+            EntityId::new(entity),
+            unitas_audio::ReverbZone {
+                position: [x, y, z],
+                min_distance,
+                max_distance,
+                enabled: enabled != 0,
+                room_size,
+                damping,
+                wet_level,
+            },
+        ) {
+            0
+        } else {
+            -1
+        }
+    }) {
+        Ok(rc) | Err(rc) => rc,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn unitas_runtime_audio_clear_reverb_zone(handle: u64, entity: u64) -> i32 {
+    match with_runtime_state(handle, |state| {
+        state
+            .runtime
+            .audio_mut()
+            .clear_reverb_zone(EntityId::new(entity));
+        0
+    }) {
+        Ok(rc) | Err(rc) => rc,
     }
 }
 
@@ -2102,6 +2229,40 @@ mod tests {
             unitas_runtime_audio_silence_reason(handle, sfx),
             -1,
             "clearing the gameplay pause restores the source to audible"
+        );
+        assert_eq!(unitas_runtime_destroy(handle), 0);
+    }
+
+    #[test]
+    fn distortion_reverb_filter_and_reverb_zone_abi_round_trip() {
+        let handle = unitas_runtime_new();
+        let entity = 77_u64;
+        assert_eq!(
+            unitas_runtime_audio_set_distortion_filter(handle, entity, 1, 0.65),
+            0
+        );
+        assert_eq!(
+            unitas_runtime_audio_set_distortion_filter(handle, entity, 1, f32::NAN),
+            -1
+        );
+        assert_eq!(
+            unitas_runtime_audio_set_reverb_filter(handle, entity, 1, 0.7, 0.4, 0.5, 1.0),
+            0
+        );
+        assert_eq!(
+            unitas_runtime_audio_set_reverb_zone(
+                handle, entity, 1.0, 2.0, 3.0, 5.0, 15.0, 1, 0.8, 0.3, 0.6,
+            ),
+            0
+        );
+        assert_eq!(unitas_runtime_audio_clear_reverb_zone(handle, entity), 0);
+        assert_eq!(
+            unitas_runtime_audio_set_distortion_filter(handle, entity, 0, 0.0),
+            0
+        );
+        assert_eq!(
+            unitas_runtime_audio_set_reverb_filter(handle, entity, 0, 0.0, 0.0, 0.0, 1.0),
+            0
         );
         assert_eq!(unitas_runtime_destroy(handle), 0);
     }

@@ -686,6 +686,11 @@ pub(crate) fn audio_from_cooked(audio: &[CookedAudio]) -> Vec<AudioBinding> {
                             dry_db: filter.dry_db,
                             feedback_db: filter.feedback_db,
                             wet_db: filter.wet_db,
+                            distortion_level: 0.5,
+                            reverb_room_size: 0.5,
+                            reverb_damping: 0.5,
+                            reverb_wet_level: 0.5,
+                            reverb_dry_level: 1.0,
                         })
                         .collect(),
                 },
@@ -708,6 +713,8 @@ fn audio_filter_kind_from_code(code: u8) -> AudioFilterKind {
     match code {
         1 => AudioFilterKind::HighPass,
         2 => AudioFilterKind::Echo,
+        3 => AudioFilterKind::Distortion,
+        4 => AudioFilterKind::Reverb,
         _ => AudioFilterKind::LowPass,
     }
 }
@@ -1281,11 +1288,44 @@ pub(crate) fn ui_from_cooked(scene: &CookedScene) -> UiBinding {
                 enabled: fitter.enabled,
             })
             .collect(),
-        // The cooked payload carries no dropdown, grid or aspect ratio
-        // fitter records yet, so the binding starts empty.
-        dropdowns: Vec::new(),
-        grid_layout_groups: Vec::new(),
-        aspect_ratio_fitters: Vec::new(),
+        dropdowns: scene
+            .dropdowns
+            .iter()
+            .map(|dropdown| unitas_asset::scene_ui::UiDropdownComponent {
+                entity: entity(dropdown.entity),
+                options: dropdown.options.clone(),
+                selected_index: dropdown.selected_index,
+            })
+            .collect(),
+        grid_layout_groups: scene
+            .grid_layout_groups
+            .iter()
+            .map(|group| unitas_asset::scene_ui::UiGridLayoutGroupComponent {
+                entity: entity(group.entity),
+                cell_size: group.cell_size,
+                spacing: group.spacing,
+                constraint: unitas_asset::scene_ui::GridLayoutConstraint::from_u32(
+                    group.constraint as u32,
+                ),
+                constraint_count: group.constraint_count,
+                enabled: group.enabled,
+            })
+            .collect(),
+        aspect_ratio_fitters: scene
+            .aspect_ratio_fitters
+            .iter()
+            .map(
+                |fitter| unitas_asset::scene_ui::UiAspectRatioFitterComponent {
+                    entity: entity(fitter.entity),
+                    aspect_ratio: fitter.aspect_ratio,
+                    mode: unitas_asset::scene_ui::AspectRatioMode::from_u32(fitter.mode as u32),
+                    fit_mode: unitas_asset::scene_ui::AspectRatioFitMode::from_u32(
+                        fitter.fit_mode as u32,
+                    ),
+                    enabled: fitter.enabled,
+                },
+            )
+            .collect(),
     }
 }
 
@@ -1439,6 +1479,9 @@ mod baked_side_map_tests {
         bodies: Vec<CookedPhysicsBody>,
     ) -> CookedScene {
         CookedScene {
+            dropdowns: Vec::new(),
+            grid_layout_groups: Vec::new(),
+            aspect_ratio_fitters: Vec::new(),
             scene_name: String::from("probe"),
             digest: 0,
             nodes: vec![CookedNode {

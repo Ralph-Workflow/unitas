@@ -368,11 +368,30 @@ fn toward_light_direction(rotation: [f32; 4], travel: [f32; 3]) -> [f32; 3] {
 pub(crate) fn projection_for(params: &RenderCameraParams, aspect: f32) -> Camera {
     let near = params.near_clip_plane.max(0.001);
     let far = params.far_clip_plane.max(near + 0.001);
-    if params.orthographic {
+    let mut camera = if params.orthographic {
         Camera::orthographic(params.orthographic_size.max(0.001), aspect, near, far)
     } else {
         Camera::perspective(params.field_of_view.max(1.0), aspect, near, far)
-    }
+    };
+    camera.depth = params.depth;
+    camera.viewport_rect = params.viewport_rect;
+    camera.clear_flags = match params.clear_flags {
+        unitas_asset::scene::CameraClearFlags::Skybox => {
+            unitas_render::camera::CameraClearFlags::Skybox
+        }
+        unitas_asset::scene::CameraClearFlags::SolidColor => {
+            unitas_render::camera::CameraClearFlags::SolidColor
+        }
+        unitas_asset::scene::CameraClearFlags::Depth => {
+            unitas_render::camera::CameraClearFlags::DepthOnly
+        }
+        unitas_asset::scene::CameraClearFlags::None
+        | unitas_asset::scene::CameraClearFlags::Nothing => {
+            unitas_render::camera::CameraClearFlags::DontClear
+        }
+    };
+    camera.culling_mask = params.culling_mask;
+    camera
 }
 
 impl Runtime {
@@ -1494,10 +1513,45 @@ impl Runtime {
             params: camera.params,
         })
     }
-    /// The handle of the camera the scene renders through, so a caller can
-    /// ask for the frustum of the camera a frame draws with.
+    /// Ordered list of all registered cameras, sorted by `depth` ascending
+    /// (tie-broken by handle ascending).
+    pub fn ordered_scene_cameras(&self) -> Vec<(u64, SceneCamera)> {
+        let mut cameras: Vec<(u64, SceneCamera)> = self
+            .render
+            .cameras
+            .iter()
+            .map(|(&handle, camera)| {
+                (
+                    handle,
+                    SceneCamera {
+                        entity: camera.entity,
+                        params: camera.params,
+                    },
+                )
+            })
+            .collect();
+        cameras.sort_by(|a, b| {
+            a.1.params
+                .depth
+                .total_cmp(&b.1.params.depth)
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        cameras
+    }
+    /// The layer index (0..32) assigned to an entity, defaulting to 0.
+    pub(crate) fn entity_layer(&self, entity: EntityId) -> u32 {
+        self.navigation
+            .entity_layers()
+            .get(&entity)
+            .copied()
+            .unwrap_or(0)
+    }
+    /// The handle of the primary camera the scene renders through, so a caller
+    /// can ask for the frustum of the camera a frame draws with.
     pub(crate) fn scene_camera_handle(&self) -> Option<u64> {
-        self.render.cameras.keys().copied().max()
+        self.ordered_scene_cameras()
+            .first()
+            .map(|(handle, _)| *handle)
     }
     /// The entity a camera handle renders through.
     pub(crate) fn camera_entity(&self, camera: u64) -> Option<EntityId> {

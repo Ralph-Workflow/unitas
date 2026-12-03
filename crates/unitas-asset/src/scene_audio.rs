@@ -17,6 +17,13 @@ use super::{
 const LOW_PASS_FILTER_BODY: &str = "AudioLowPassFilter";
 const HIGH_PASS_FILTER_BODY: &str = "AudioHighPassFilter";
 const ECHO_FILTER_BODY: &str = "AudioEchoFilter";
+const DISTORTION_FILTER_BODY: &str = "AudioDistortionFilter";
+const REVERB_FILTER_BODY: &str = "AudioReverbFilter";
+const DEFAULT_DISTORTION_LEVEL: f32 = 0.5;
+const DEFAULT_REVERB_ROOM_SIZE: f32 = 0.5;
+const DEFAULT_REVERB_DAMPING: f32 = 0.5;
+const DEFAULT_REVERB_WET_LEVEL: f32 = 0.5;
+const DEFAULT_REVERB_DRY_LEVEL: f32 = 1.0;
 const DEFAULT_FILTER_CUTOFF_HZ: f32 = 5000.0;
 const DEFAULT_FILTER_RESONANCE_Q: f32 = 1.0;
 const DEFAULT_ECHO_DELAY_SECONDS: f32 = 0.5;
@@ -39,6 +46,8 @@ pub enum AudioFilterKind {
     LowPass,
     HighPass,
     Echo,
+    Distortion,
+    Reverb,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,6 +60,11 @@ pub struct AudioFilterComponent {
     pub dry_db: f32,
     pub feedback_db: f32,
     pub wet_db: f32,
+    pub distortion_level: f32,
+    pub reverb_room_size: f32,
+    pub reverb_damping: f32,
+    pub reverb_wet_level: f32,
+    pub reverb_dry_level: f32,
 }
 
 pub fn collect_audio_filters(
@@ -101,6 +115,12 @@ fn filter_body(document: &Document) -> Option<(AudioFilterKind, &Node)> {
     }
     if let Some(body) = document.root.get(ECHO_FILTER_BODY) {
         return Some((AudioFilterKind::Echo, body));
+    }
+    if let Some(body) = document.root.get(DISTORTION_FILTER_BODY) {
+        return Some((AudioFilterKind::Distortion, body));
+    }
+    if let Some(body) = document.root.get(REVERB_FILTER_BODY) {
+        return Some((AudioFilterKind::Reverb, body));
     }
     None
 }
@@ -155,6 +175,41 @@ fn audio_filter_component(kind: AudioFilterKind, body: &Node) -> AudioFilterComp
         DEFAULT_ECHO_WET_DB,
         |value| (MIN_ECHO_DB..=MAX_ECHO_WET_DB).contains(&value),
     );
+    let distortion_level = yaml_f32(
+        body.get("m_DistortionLevel")
+            .or_else(|| body.get("DistortionLevel"))
+            .or_else(|| body.get("distortionLevel")),
+        DEFAULT_DISTORTION_LEVEL,
+        |value| (0.0..=1.0).contains(&value),
+    );
+    let reverb_room_size = yaml_f32(
+        body.get("m_RoomSize")
+            .or_else(|| body.get("RoomSize"))
+            .or_else(|| body.get("roomSize")),
+        DEFAULT_REVERB_ROOM_SIZE,
+        |value| (0.0..=1.0).contains(&value),
+    );
+    let reverb_damping = yaml_f32(
+        body.get("m_Damping")
+            .or_else(|| body.get("Damping"))
+            .or_else(|| body.get("damping")),
+        DEFAULT_REVERB_DAMPING,
+        |value| (0.0..=1.0).contains(&value),
+    );
+    let reverb_wet_level = yaml_f32(
+        body.get("m_WetLevel")
+            .or_else(|| body.get("WetLevel"))
+            .or_else(|| body.get("wetLevel")),
+        DEFAULT_REVERB_WET_LEVEL,
+        |value| (0.0..=1.0).contains(&value),
+    );
+    let reverb_dry_level = yaml_f32(
+        body.get("m_DryLevel")
+            .or_else(|| body.get("DryLevel"))
+            .or_else(|| body.get("dryLevel")),
+        DEFAULT_REVERB_DRY_LEVEL,
+        |value| (0.0..=1.0).contains(&value),
+    );
     AudioFilterComponent {
         kind,
         enabled,
@@ -164,6 +219,11 @@ fn audio_filter_component(kind: AudioFilterKind, body: &Node) -> AudioFilterComp
         dry_db,
         feedback_db,
         wet_db,
+        distortion_level,
+        reverb_room_size,
+        reverb_damping,
+        reverb_wet_level,
+        reverb_dry_level,
     }
 }
 

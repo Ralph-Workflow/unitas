@@ -29,6 +29,7 @@ pub mod project_settings;
 pub mod project_settings_loader;
 pub mod project_settings_parse;
 pub mod scene;
+pub use scene::scene_ui;
 pub mod scene_save;
 pub mod scene_terrain;
 pub mod script_fields;

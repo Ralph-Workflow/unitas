@@ -23,6 +23,7 @@ use unitas_asset::urp_pipeline::{
 #[cfg(feature = "device")]
 use unitas_audio::output::DeviceOutput;
 use unitas_core::{ChangeKind, EntityId, Transform, rotate_vector};
+use unitas_render::gpu::OffscreenCameraPass;
 use unitas_render::{
     Camera, DirectionalLight, GpuMaterialInstance, Image, Light2D, Mat4, Material, PostSettings,
     RenderError, RenderScene, Renderer, ShadowSettings, SurfaceFrame, TextOverlayItem, Vec3,
@@ -41,8 +42,8 @@ pub(crate) mod gpu_scene;
 
 pub(crate) use gpu_scene::scene_gpu_meshes_for_frustum;
 pub use gpu_scene::{
-    GpuMeshBinding, collect_gpu_material_instances_from, effect_model_mat4, gpu_material_for,
-    scene_gpu_meshes,
+    GpuMeshBinding, collect_gpu_material_instances_for_culling_mask,
+    collect_gpu_material_instances_from, effect_model_mat4, gpu_material_for, scene_gpu_meshes,
 };
 
 #[cfg(feature = "device")]
@@ -588,6 +589,15 @@ impl From<RenderError> for WindowError {
     fn from(error: RenderError) -> Self {
         WindowError::Render(error.to_string())
     }
+}
+
+pub struct StagedCameraPass<'a> {
+    pub handle: u64,
+    pub entity: Option<EntityId>,
+    pub camera: Camera,
+    pub view: Mat4,
+    pub background: [f32; 3],
+    pub instances: Vec<GpuMaterialInstance<'a>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1495,6 +1505,84 @@ impl<'a> GpuFramePresenter<'a> {
         collect_gpu_material_instances_from(&self.meshes, &self.state.models, runtime)
     }
 
+    /// Stages ordered per-camera passes (sorted by camera depth ascending)
+    /// with each camera's projection, view, background, and culling-mask
+    /// filtered instances.
+    pub fn stage_camera_passes<'b>(
+        &'b mut self,
+        runtime: &'b Runtime,
+        width: u32,
+        height: u32,
+    ) -> Vec<StagedCameraPass<'b>> {
+        let material_generation = runtime.material_generation();
+        if self.state.material_generation != Some(material_generation) {
+            self.state.material_generation = Some(material_generation);
+            self.refresh_materials(runtime);
+        }
+        let fallback = if runtime.ordered_scene_cameras().is_empty() {
+            Some(self.resolved_camera_and_view(runtime, width, height))
+        } else {
+            None
+        };
+        self.stage_camera_passes_ref(runtime, width, height, fallback)
+    }
+
+    fn stage_camera_passes_ref<'b>(
+        &'b self,
+        runtime: &'b Runtime,
+        width: u32,
+        height: u32,
+        fallback: Option<(Camera, Mat4, [f32; 3])>,
+    ) -> Vec<StagedCameraPass<'b>> {
+        let aspect = if height > 0 {
+            width.max(1) as f32 / height as f32
+        } else {
+            1.0
+        };
+        let ordered = runtime.ordered_scene_cameras();
+        if let Some((camera, view, background)) = fallback {
+            let instances = collect_gpu_material_instances_for_culling_mask(
+                &self.meshes,
+                &self.state.models,
+                runtime,
+                camera.culling_mask,
+            );
+            return vec![StagedCameraPass {
+                handle: 0,
+                entity: self.camera_binding.entity,
+                camera,
+                view,
+                background,
+                instances,
+            }];
+        }
+        ordered
+            .into_iter()
+            .map(|(handle, scene_cam)| {
+                let camera = crate::runtime::projection_for(&scene_cam.params, aspect);
+                let view = scene_cam
+                    .entity
+                    .and_then(|entity| runtime.entity_transform(entity))
+                    .map(|transform| view_matrix_from_transform(&transform))
+                    .unwrap_or(self.camera_binding.view);
+                let instances = collect_gpu_material_instances_for_culling_mask(
+                    &self.meshes,
+                    &self.state.models,
+                    runtime,
+                    camera.culling_mask,
+                );
+                StagedCameraPass {
+                    handle,
+                    entity: scene_cam.entity,
+                    camera,
+                    view,
+                    background: scene_cam.params.background_color,
+                    instances,
+                }
+            })
+            .collect()
+    }
+
     pub fn render_offscreen(
         &mut self,
         runtime: &Runtime,
@@ -1506,8 +1594,6 @@ impl<'a> GpuFramePresenter<'a> {
         self.renderer
             .set_sample_count(msaa_sample_count_for_runtime(runtime));
         self.refresh_scene(runtime);
-        let (camera, view, background) = self.resolved_camera_and_view(runtime, width, height);
-        let instances = self.collect_gpu_material_instances(runtime);
         let ambient = if self.ambient == [0.0, 0.0, 0.0] {
             runtime.ambient()
         } else {
@@ -1516,18 +1602,36 @@ impl<'a> GpuFramePresenter<'a> {
         self.renderer.set_scene_lighting(&self.lights, ambient);
         self.renderer.set_lights_2d(&self.lights_2d);
         self.apply_environment(runtime);
-        let scene = RenderScene {
-            camera: &camera,
-            view,
-            light: &self.light,
-            background,
-        };
         let canvas = canvas_ui_items(runtime, width, height);
-        let rgba = self.renderer.render_offscreen_materials_frame_rgba(
-            &instances,
-            scene,
+        let light = self.light;
+        let overlay = self.overlay.clone();
+        let material_generation = runtime.material_generation();
+        if self.state.material_generation != Some(material_generation) {
+            self.state.material_generation = Some(material_generation);
+            self.refresh_materials(runtime);
+        }
+        let fallback = if runtime.ordered_scene_cameras().is_empty() {
+            Some(self.resolved_camera_and_view(runtime, width, height))
+        } else {
+            None
+        };
+        let staged_passes = self.stage_camera_passes_ref(runtime, width, height, fallback);
+        let offscreen_passes: Vec<OffscreenCameraPass<'_>> = staged_passes
+            .iter()
+            .map(|pass| OffscreenCameraPass {
+                instances: &pass.instances,
+                scene: RenderScene {
+                    camera: &pass.camera,
+                    view: pass.view,
+                    light: &light,
+                    background: pass.background,
+                },
+            })
+            .collect();
+        let rgba = self.renderer.render_offscreen_cameras_frame_rgba(
+            &offscreen_passes,
             (width, height),
-            &self.overlay,
+            &overlay,
             &canvas,
         )?;
         Ok(Image::from_rgba8(rgba))

@@ -41,6 +41,8 @@ pub use render_graph::{
     PostChain, PostPassKind, RenderGraph, RenderGraphPass, RenderPassKind, RenderTargetKind,
 };
 pub use shadow::{ShadowSettings, light_view_projection, next_power_of_two, shadow_map_size};
-pub use skybox::{AmbientSettings, EnvironmentSettings, FogKind, FogSettings, SkyboxSettings};
+pub use skybox::{
+    AmbientSettings, EnvironmentSettings, FogKind, FogSettings, SkyboxCubemap, SkyboxSettings,
+};
 pub use sprite::{Sprite, sort_sprites, sprite_quad};
 pub use ui_pass::SpriteRef;

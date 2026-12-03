@@ -2291,6 +2291,49 @@ fn skybox_draws_a_zenith_gradient_and_a_sun_disc() -> Result<(), Box<dyn std::er
 }
 
 #[test]
+fn skybox_cubemap_samples_directional_faces() -> Result<(), Box<dyn std::error::Error>> {
+    let renderer = match renderer_or_skip() {
+        Some(renderer) => renderer,
+        None => return Ok(()),
+    };
+    let face_colors: [[u8; 4]; 6] = [
+        [255, 0, 0, 255],   // +X red
+        [0, 255, 0, 255],   // -X green
+        [0, 0, 255, 255],   // +Y blue
+        [255, 255, 0, 255], // -Y yellow
+        [0, 255, 255, 255], // +Z cyan
+        [255, 0, 255, 255], // -Z magenta
+    ];
+    let faces = std::array::from_fn(|i| face_colors[i].repeat(4));
+    let cubemap = crate::SkyboxCubemap::new(2, faces)?;
+    renderer.set_skybox_cubemap(Some(&cubemap));
+    assert!(renderer.has_skybox_cubemap());
+    renderer.set_skybox_settings(SkyboxSettings {
+        enabled: true,
+        ..SkyboxSettings::default()
+    });
+    let instances: [MeshInstance; 0] = [];
+    let frame = renderer.render_offscreen(
+        &instances,
+        &camera(),
+        view(),
+        &light(),
+        BACKGROUND,
+        (WIDTH, HEIGHT),
+    )?;
+    let center = frame.get_pixel(WIDTH / 2, HEIGHT / 2);
+    // Default `view()` looks along +Z, so the center pixel samples the +Z face (cyan).
+    assert!(
+        center[1] >= 240 && center[2] >= 240 && center[0] <= 15,
+        "looking along +Z must sample the +Z cyan cubemap face, got {center:?}"
+    );
+    renderer.set_skybox_cubemap(None);
+    assert!(!renderer.has_skybox_cubemap());
+    renderer.set_skybox_settings(SkyboxSettings::default());
+    Ok(())
+}
+
+#[test]
 fn particle_billboard_additive_batch_is_brighter_than_the_alpha_batch()
 -> Result<(), Box<dyn std::error::Error>> {
     let renderer = match renderer_or_skip() {

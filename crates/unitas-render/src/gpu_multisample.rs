@@ -192,6 +192,7 @@ impl Renderer {
                     create_skybox_pipeline(
                         &self.device,
                         &self.global_layout,
+                        &self.skybox_cubemap_layout,
                         &self.shader,
                         format,
                         DEPTH_FORMAT,
@@ -201,7 +202,16 @@ impl Renderer {
                 .clone()
         };
         let state = lock(&self.uniforms);
-        draw_skybox(pass, &pipeline, &state.global_bind_group);
+        let cubemap_bind = lock(&self.skybox_cubemap_bind_group);
+        let skybox_cubemap_bind_group = cubemap_bind
+            .as_ref()
+            .unwrap_or(&self.default_skybox_cubemap_bind_group);
+        draw_skybox(
+            pass,
+            &pipeline,
+            &state.global_bind_group,
+            skybox_cubemap_bind_group,
+        );
     }
 
     pub(super) fn create_depth_texture(&self, width: u32, height: u32) -> wgpu::Texture {

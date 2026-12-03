@@ -424,9 +424,16 @@ fn vs_skybox(@builtin(vertex_index) index: u32) -> SkyboxOut {
     return out;
 }
 
+@group(1) @binding(0) var skybox_cube: texture_cube<f32>;
+@group(1) @binding(1) var skybox_sampler: sampler;
+@group(1) @binding(2) var<uniform> skybox_params: vec4<f32>;
+
 @fragment
 fn fs_skybox(sky: SkyboxOut) -> @location(0) vec4<f32> {
     let dir = normalize(sky.ray);
+    if skybox_params.x > 0.5 {
+        return textureSample(skybox_cube, skybox_sampler, dir);
+    }
     let height = clamp(dir.y, -1.0, 1.0);
     var color = mix(globals.sky_horizon.rgb, globals.sky_zenith.rgb, clamp(height, 0.0, 1.0));
     color = mix(color, globals.sky_horizon.rgb * 0.5, clamp(-height, 0.0, 1.0));

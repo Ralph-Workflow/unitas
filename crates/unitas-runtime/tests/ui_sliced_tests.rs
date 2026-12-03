@@ -13,6 +13,9 @@ const SPRITE_GUID: &str = "33333333333333333333333333333333";
 
 fn binding(image: UiImageComponent) -> UiBinding {
     UiBinding {
+        dropdowns: Vec::new(),
+        grid_layout_groups: Vec::new(),
+        aspect_ratio_fitters: Vec::new(),
         canvases: vec![CanvasComponent {
             entity: CANVAS_ID,
             render_mode: CanvasRenderMode::ScreenSpaceOverlay,
@@ -42,9 +45,6 @@ fn binding(image: UiImageComponent) -> UiBinding {
         elements: vec![UiElementComponent::Image(image)],
         layout_groups: Vec::new(),
         content_size_fitters: Vec::new(),
-        dropdowns: Vec::new(),
-        grid_layout_groups: Vec::new(),
-        aspect_ratio_fitters: Vec::new(),
     }
 }
 

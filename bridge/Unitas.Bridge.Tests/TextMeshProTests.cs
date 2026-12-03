@@ -34,6 +34,7 @@ Transform:
             RichTextReachesTheNativeTextEngine();
             AttachedTmpBindsNativeTextItem();
             OverflowModeReachesTheProvider();
+            TmpTextInfoAndPreferredMetricsReflectNativeAbi();
         }
 
         private static void TmpSettersReachTheProvider()
@@ -199,6 +200,53 @@ Transform:
                         "The native text engine refuses an unknown text object",
                         -4,
                         rich.SetTextRichText(999999UL, true));
+                }
+            }
+            finally
+            {
+                Directory.Delete(tempDir, true);
+            }
+        }
+
+        private static void TmpTextInfoAndPreferredMetricsReflectNativeAbi()
+        {
+            string tempDir = Path.Combine(
+                Path.GetTempPath(),
+                "unitas_bridge_tmp_textinfo_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            string scenePath = Path.Combine(tempDir, "tmp_textinfo.unity");
+            File.WriteAllText(scenePath, EmptySceneYaml);
+            try
+            {
+                using (BridgeHost host = new BridgeHost())
+                {
+                    host.LoadScene(scenePath);
+                    host.Tick(FrameSeconds);
+
+                    GameObject owner = new GameObject("TmpTextInfoLabel");
+                    TextMeshProUGUI label = owner.AddComponent<TextMeshProUGUI>();
+                    Check.That("AddComponent attaches TextMeshProUGUI for textInfo", label != null);
+                    if (label == null)
+                    {
+                        return;
+                    }
+
+                    label.fontSize = 20f;
+                    label.text = "Hello world\nSecond line";
+                    host.Tick(FrameSeconds);
+
+                    TMP_TextInfo info = label.textInfo;
+                    Check.That("TMP_Text.textInfo is non-null", info != null);
+                    if (info == null)
+                    {
+                        return;
+                    }
+
+                    Check.Equal("TMP textInfo characterCount matches native ABI", 23, info.characterCount);
+                    Check.Equal("TMP textInfo wordCount matches native ABI", 4, info.wordCount);
+                    Check.Equal("TMP textInfo lineCount matches native ABI", 2, info.lineCount);
+                    Check.That("TMP preferredWidth is positive for non-empty text", label.preferredWidth > 0f);
+                    Check.Equal("TMP preferredHeight reflects resolvedFontSize * lineCount", 40f, label.preferredHeight);
                 }
             }
             finally

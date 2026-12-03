@@ -543,6 +543,17 @@ struct SourceRender<'a> {
     pitch_base: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReverbZone {
+    pub position: [f32; 3],
+    pub min_distance: f32,
+    pub max_distance: f32,
+    pub enabled: bool,
+    pub room_size: f32,
+    pub damping: f32,
+    pub wet_level: f32,
+}
+
 pub struct AudioWorld {
     clips: BTreeMap<AudioClipId, AudioClip>,
     failed_clips: BTreeMap<AudioClipId, String>,
@@ -566,6 +577,7 @@ pub struct AudioWorld {
     speed_of_sound: f32,
     filters: BTreeMap<EntityId, FilterChain>,
     reverb: Option<Reverb>,
+    reverb_zones: BTreeMap<EntityId, ReverbZone>,
     reverb_send: Vec<f32>,
     lowpass_group_scratch: Vec<usize>,
     lowpass_bus_scratch: Vec<Vec<f32>>,
@@ -610,6 +622,7 @@ impl AudioWorld {
             speed_of_sound: DEFAULT_SPEED_OF_SOUND,
             filters: BTreeMap::new(),
             reverb: None,
+            reverb_zones: BTreeMap::new(),
             reverb_send: Vec::new(),
             lowpass_group_scratch: Vec::new(),
             lowpass_bus_scratch: Vec::new(),
@@ -1186,6 +1199,45 @@ impl AudioWorld {
         true
     }
 
+    pub fn set_distortion_filter(&mut self, entity: EntityId, distortion_level: f32) -> bool {
+        if !distortion_level.is_finite() {
+            return false;
+        }
+        self.ensure_source(entity);
+        let sample_rate = self.effective_sample_rate();
+        let chain = self
+            .filters
+            .entry(entity)
+            .or_insert_with(|| FilterChain::new(sample_rate));
+        chain.set_distortion(distortion_level);
+        true
+    }
+
+    pub fn set_reverb_filter(
+        &mut self,
+        entity: EntityId,
+        room_size: f32,
+        damping: f32,
+        wet_level: f32,
+        dry_level: f32,
+    ) -> bool {
+        if !room_size.is_finite()
+            || !damping.is_finite()
+            || !wet_level.is_finite()
+            || !dry_level.is_finite()
+        {
+            return false;
+        }
+        self.ensure_source(entity);
+        let sample_rate = self.effective_sample_rate();
+        let chain = self
+            .filters
+            .entry(entity)
+            .or_insert_with(|| FilterChain::new(sample_rate));
+        chain.set_reverb(room_size, damping, wet_level, dry_level);
+        true
+    }
+
     pub fn clear_filters(&mut self, entity: EntityId) {
         self.filters.remove(&entity);
     }
@@ -1202,10 +1254,67 @@ impl AudioWorld {
         }
     }
 
+    pub fn clear_distortion_filter(&mut self, entity: EntityId) {
+        if let Some(chain) = self.filters.get_mut(&entity) {
+            chain.clear_distortion();
+        }
+    }
+
     pub fn clear_echo_filter(&mut self, entity: EntityId) {
         if let Some(chain) = self.filters.get_mut(&entity) {
             chain.clear_echo();
         }
+    }
+
+    pub fn clear_reverb_filter(&mut self, entity: EntityId) {
+        if let Some(chain) = self.filters.get_mut(&entity) {
+            chain.clear_reverb();
+        }
+    }
+
+    pub fn set_reverb_zone(&mut self, entity: EntityId, zone: ReverbZone) -> bool {
+        let ReverbZone {
+            position,
+            min_distance,
+            max_distance,
+            enabled,
+            room_size,
+            damping,
+            wet_level,
+        } = zone;
+        if position.iter().any(|value| !value.is_finite())
+            || !min_distance.is_finite()
+            || !max_distance.is_finite()
+            || !room_size.is_finite()
+            || !damping.is_finite()
+            || !wet_level.is_finite()
+        {
+            return false;
+        }
+        let min_d = min_distance.max(0.0);
+        let max_d = max_distance.max(min_d);
+        let zone = ReverbZone {
+            position,
+            min_distance: min_d,
+            max_distance: max_d,
+            enabled,
+            room_size: room_size.clamp(0.0, 1.0),
+            damping: damping.clamp(0.0, 1.0),
+            wet_level: wet_level.clamp(0.0, 1.0),
+        };
+        self.reverb_zones.insert(entity, zone);
+        if enabled && self.reverb.is_none() {
+            self.set_reverb(zone.room_size, zone.damping, zone.wet_level);
+        }
+        true
+    }
+
+    pub fn clear_reverb_zone(&mut self, entity: EntityId) {
+        self.reverb_zones.remove(&entity);
+    }
+
+    pub fn reverb_zone(&self, entity: EntityId) -> Option<&ReverbZone> {
+        self.reverb_zones.get(&entity)
     }
 
     pub fn has_filters(&self, entity: EntityId) -> bool {
@@ -1922,6 +2031,7 @@ impl AudioWorld {
             master_volume,
             music_streams,
             reverb,
+            reverb_zones,
             reverb_send,
             ..
         } = self;
@@ -1938,7 +2048,7 @@ impl AudioWorld {
         };
         let mut chain = filters.get_mut(&entity);
         let reverb_mix = if reverb.is_some() {
-            source.reverb_mix
+            source.reverb_mix * compute_reverb_zone_send(source.position, reverb_zones)
         } else {
             0.0
         };
@@ -2026,6 +2136,7 @@ impl AudioWorld {
             mixer,
             master_volume,
             reverb,
+            reverb_zones,
             reverb_send,
             ..
         } = self;
@@ -2043,7 +2154,7 @@ impl AudioWorld {
         };
         let mut chain = filters.get_mut(&entity);
         let reverb_mix = if reverb.is_some() {
-            source.reverb_mix
+            source.reverb_mix * compute_reverb_zone_send(source.position, reverb_zones)
         } else {
             0.0
         };
@@ -2230,6 +2341,42 @@ fn apply_filter_chain(chain: Option<&mut FilterChain>, left: f32, right: f32) ->
     match chain {
         Some(filter) => filter.process(left, right),
         None => (left, right),
+    }
+}
+
+fn compute_reverb_zone_send(
+    source_position: [f32; 3],
+    zones: &BTreeMap<EntityId, ReverbZone>,
+) -> f32 {
+    if zones.is_empty() {
+        return 1.0;
+    }
+    let mut best = 0.0_f32;
+    let mut any_enabled = false;
+    for zone in zones.values() {
+        if !zone.enabled {
+            continue;
+        }
+        any_enabled = true;
+        let dx = source_position[0] - zone.position[0];
+        let dy = source_position[1] - zone.position[1];
+        let dz = source_position[2] - zone.position[2];
+        let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+        let send = if dist <= zone.min_distance {
+            1.0
+        } else if dist >= zone.max_distance || zone.max_distance <= zone.min_distance {
+            0.0
+        } else {
+            (zone.max_distance - dist) / (zone.max_distance - zone.min_distance)
+        };
+        if send > best {
+            best = send;
+        }
+    }
+    if any_enabled {
+        best
+    } else {
+        1.0
     }
 }
 

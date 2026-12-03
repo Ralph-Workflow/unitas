@@ -424,12 +424,114 @@ fn scaled_delay(tuning: usize, channel: usize, sample_rate: u32) -> usize {
         .max(1)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DistortionFilter {
+    distortion_level: f32,
+}
+
+impl DistortionFilter {
+    pub fn new(distortion_level: f32) -> Self {
+        let mut filter = Self {
+            distortion_level: 0.5,
+        };
+        filter.configure(distortion_level);
+        filter
+    }
+
+    pub fn distortion_level(&self) -> f32 {
+        self.distortion_level
+    }
+
+    pub fn configure(&mut self, distortion_level: f32) {
+        self.distortion_level = if distortion_level.is_finite() {
+            distortion_level.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+    }
+
+    pub fn process(&self, left: f32, right: f32) -> (f32, f32) {
+        if self.distortion_level <= 0.0 {
+            return (left, right);
+        }
+        let k = 2.0 * self.distortion_level / (1.0 - self.distortion_level.min(0.999));
+        let shape = |x: f32| -> f32 { x * (1.0 + k) / (1.0 + k * x.abs()) };
+        (shape(left), shape(right))
+    }
+
+    pub fn reset(&mut self) {}
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReverbFilter {
+    reverb: Reverb,
+    dry_level: f32,
+}
+
+impl ReverbFilter {
+    pub fn new(
+        sample_rate: u32,
+        room_size: f32,
+        damping: f32,
+        wet_level: f32,
+        dry_level: f32,
+    ) -> Self {
+        Self {
+            reverb: Reverb::new(sample_rate, room_size, damping, wet_level),
+            dry_level: if dry_level.is_finite() {
+                dry_level.clamp(0.0, 1.0)
+            } else {
+                1.0
+            },
+        }
+    }
+
+    pub fn room_size(&self) -> f32 {
+        self.reverb.room_size()
+    }
+
+    pub fn damping(&self) -> f32 {
+        self.reverb.damping()
+    }
+
+    pub fn wet_level(&self) -> f32 {
+        self.reverb.wet_level()
+    }
+
+    pub fn dry_level(&self) -> f32 {
+        self.dry_level
+    }
+
+    pub fn configure(&mut self, room_size: f32, damping: f32, wet_level: f32, dry_level: f32) {
+        self.reverb.configure(room_size, damping, wet_level);
+        self.dry_level = if dry_level.is_finite() {
+            dry_level.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+    }
+
+    pub fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
+        let (wet_l, wet_r) = self.reverb.process(left, right);
+        (
+            left * self.dry_level + wet_l,
+            right * self.dry_level + wet_r,
+        )
+    }
+
+    pub fn reset(&mut self) {
+        self.reverb.reset();
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct FilterChain {
     sample_rate: u32,
     low_pass: Option<Biquad>,
     high_pass: Option<Biquad>,
+    distortion: Option<DistortionFilter>,
     echo: Option<EchoFilter>,
+    reverb: Option<ReverbFilter>,
 }
 
 impl FilterChain {
@@ -438,7 +540,9 @@ impl FilterChain {
             sample_rate: sample_rate.max(1),
             low_pass: None,
             high_pass: None,
+            distortion: None,
             echo: None,
+            reverb: None,
         }
     }
 
@@ -471,6 +575,28 @@ impl FilterChain {
         self.echo = Some(echo);
     }
 
+    pub fn set_distortion(&mut self, distortion_level: f32) {
+        match self.distortion.as_mut() {
+            Some(existing) => existing.configure(distortion_level),
+            None => self.distortion = Some(DistortionFilter::new(distortion_level)),
+        }
+    }
+
+    pub fn set_reverb(&mut self, room_size: f32, damping: f32, wet_level: f32, dry_level: f32) {
+        match self.reverb.as_mut() {
+            Some(existing) => existing.configure(room_size, damping, wet_level, dry_level),
+            None => {
+                self.reverb = Some(ReverbFilter::new(
+                    self.sample_rate,
+                    room_size,
+                    damping,
+                    wet_level,
+                    dry_level,
+                ));
+            }
+        }
+    }
+
     pub fn clear_low_pass(&mut self) {
         self.low_pass = None;
     }
@@ -479,12 +605,24 @@ impl FilterChain {
         self.high_pass = None;
     }
 
+    pub fn clear_distortion(&mut self) {
+        self.distortion = None;
+    }
+
     pub fn clear_echo(&mut self) {
         self.echo = None;
     }
 
+    pub fn clear_reverb(&mut self) {
+        self.reverb = None;
+    }
+
     pub fn is_active(&self) -> bool {
-        self.low_pass.is_some() || self.high_pass.is_some() || self.echo.is_some()
+        self.low_pass.is_some()
+            || self.high_pass.is_some()
+            || self.distortion.is_some()
+            || self.echo.is_some()
+            || self.reverb.is_some()
     }
 
     pub fn set_sample_rate(&mut self, sample_rate: u32) {
@@ -515,6 +653,16 @@ impl FilterChain {
             );
             self.echo = Some(rebuilt);
         }
+        if let Some(reverb) = self.reverb.take() {
+            let rebuilt = ReverbFilter::new(
+                rate,
+                reverb.room_size(),
+                reverb.damping(),
+                reverb.wet_level(),
+                reverb.dry_level(),
+            );
+            self.reverb = Some(rebuilt);
+        }
     }
 
     pub fn reset(&mut self) {
@@ -526,9 +674,17 @@ impl FilterChain {
             biquad.reset();
             self.high_pass = Some(biquad);
         }
+        if let Some(mut distortion) = self.distortion {
+            distortion.reset();
+            self.distortion = Some(distortion);
+        }
         if let Some(mut echo) = self.echo.take() {
             echo.reset();
             self.echo = Some(echo);
+        }
+        if let Some(mut reverb) = self.reverb.take() {
+            reverb.reset();
+            self.reverb = Some(reverb);
         }
     }
 
@@ -543,11 +699,55 @@ impl FilterChain {
             out_left = biquad.process(0, out_left);
             out_right = biquad.process(1, out_right);
         }
+        if let Some(distortion) = self.distortion.as_ref() {
+            let (dist_left, dist_right) = distortion.process(out_left, out_right);
+            out_left = dist_left;
+            out_right = dist_right;
+        }
         if let Some(echo) = self.echo.as_mut() {
             let (delayed_left, delayed_right) = echo.process(out_left, out_right);
             out_left = delayed_left;
             out_right = delayed_right;
         }
+        if let Some(reverb) = self.reverb.as_mut() {
+            let (rev_left, rev_right) = reverb.process(out_left, out_right);
+            out_left = rev_left;
+            out_right = rev_right;
+        }
         (out_left, out_right)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distortion_filter_bypasses_at_zero_and_saturates_above_zero() {
+        let bypass = DistortionFilter::new(0.0);
+        assert_eq!(bypass.process(0.5, -0.5), (0.5, -0.5));
+
+        let active = DistortionFilter::new(0.8);
+        let (l, r) = active.process(0.5, -0.5);
+        assert!(l > 0.5 && l < 1.0);
+        assert!(r < -0.5 && r > -1.0);
+    }
+
+    #[test]
+    fn filter_chain_processes_low_pass_distortion_echo_and_reverb_in_order() {
+        let mut chain = FilterChain::new(48000);
+        assert!(!chain.is_active());
+        chain.set_low_pass(1000.0, 1.0);
+        chain.set_distortion(0.5);
+        chain.set_reverb(0.6, 0.4, 0.5, 1.0);
+        assert!(chain.is_active());
+        let (l, r) = chain.process(0.8, -0.8);
+        assert!(l.is_finite() && r.is_finite());
+        assert!(l.abs() > 0.0 && r.abs() > 0.0);
+
+        chain.clear_distortion();
+        chain.clear_reverb();
+        chain.clear_low_pass();
+        assert!(!chain.is_active());
     }
 }

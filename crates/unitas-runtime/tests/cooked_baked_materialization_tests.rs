@@ -15,6 +15,9 @@ const NO_RUNTIME_MESH_INPUT_STUB: &str = "no runtime mesh input";
 
 fn empty_scene(name: &str) -> CookedScene {
     CookedScene {
+        dropdowns: Vec::new(),
+        grid_layout_groups: Vec::new(),
+        aspect_ratio_fitters: Vec::new(),
         scene_name: name.to_string(),
         digest: 0,
         nodes: Vec::new(),

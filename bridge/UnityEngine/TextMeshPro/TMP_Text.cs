@@ -20,6 +20,7 @@ namespace TMPro
         private TextOverflowModes _overflowMode = TextOverflowModes.Overflow;
         private bool _richText;
         private Font? _font;
+        private readonly TMP_TextInfo _textInfo = new TMP_TextInfo();
 
         public string text
         {
@@ -93,6 +94,55 @@ namespace TMPro
             {
                 _font = value;
                 ApplyFont();
+            }
+        }
+
+        public TMP_TextInfo textInfo
+        {
+            get
+            {
+                RefreshTextInfo();
+                return _textInfo;
+            }
+        }
+
+        public float preferredWidth
+        {
+            get
+            {
+                IUiProvider? provider = Ui.Provider;
+                ulong objectId = NativeObjectId;
+                if (provider != null
+                    && objectId != 0UL
+                    && provider.TryGetTextMetrics(objectId, out _, out float layoutWidth))
+                {
+                    return layoutWidth;
+                }
+
+                return 0f;
+            }
+        }
+
+        public float preferredHeight
+        {
+            get
+            {
+                IUiProvider? provider = Ui.Provider;
+                ulong objectId = NativeObjectId;
+                if (provider != null
+                    && objectId != 0UL
+                    && provider.TryGetTextMetrics(
+                        objectId,
+                        out float resolvedFontSize,
+                        out _,
+                        out _,
+                        out _,
+                        out uint lineCount))
+                {
+                    return lineCount > 0 ? resolvedFontSize * lineCount : 0f;
+                }
+
+                return 0f;
             }
         }
 
@@ -202,6 +252,29 @@ namespace TMPro
             }
 
             provider.SetTextFont(objectId, _font?.family ?? string.Empty);
+        }
+
+        private void RefreshTextInfo()
+        {
+            IUiProvider? provider = Ui.Provider;
+            ulong objectId = NativeObjectId;
+            if (provider != null
+                && objectId != 0UL
+                && provider.TryGetTextMetrics(
+                    objectId,
+                    out _,
+                    out _,
+                    out uint characterCount,
+                    out uint wordCount,
+                    out uint lineCount))
+            {
+                _textInfo.characterCount = (int)characterCount;
+                _textInfo.wordCount = (int)wordCount;
+                _textInfo.lineCount = (int)lineCount;
+                return;
+            }
+
+            _textInfo.Clear();
         }
     }
 }

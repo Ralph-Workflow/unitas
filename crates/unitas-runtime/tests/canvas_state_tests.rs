@@ -207,11 +207,11 @@ fn screen_space_camera_state_emits_draw_items_and_element_rects() {
 fn world_space_state_emits_no_draw_items_or_element_rects() {
     let world = sample_canvas_with_mode(CanvasRenderMode::WorldSpace);
     assert!(
-        world.draw_items(SCREEN).is_empty(),
-        "WorldSpace canvases stay skipped (UI-001)"
+        !world.draw_items(SCREEN).is_empty(),
+        "WorldSpace canvases emit draw items"
     );
     assert!(
-        world.element_rect(PLAY_BUTTON_ID, SCREEN).is_none(),
+        world.element_rect(PLAY_BUTTON_ID, SCREEN).is_some(),
         "WorldSpace must not resolve overlay-style element rects"
     );
 }

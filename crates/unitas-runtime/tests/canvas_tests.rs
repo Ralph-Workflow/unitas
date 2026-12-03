@@ -231,20 +231,82 @@ fn screen_space_camera_canvas_layouts_and_draws_like_overlay() -> Result<(), Box
 }
 
 #[test]
-fn world_space_canvas_emits_no_draw_items() -> Result<(), Box<dyn Error>> {
+fn world_space_canvas_emits_draw_items_and_hit_tests_through_camera() -> Result<(), Box<dyn Error>>
+{
     let stream = unitas_asset::unity_yaml::parse(&ui_scene_with_render_mode(2))?;
     let assembled = unitas_asset::scene::assemble_scene_bundle(&stream)?;
     assert_eq!(
         assembled.ui.canvases[0].render_mode,
         CanvasRenderMode::WorldSpace
     );
-    let state = CanvasState::new(assembled.ui);
+    let mut state = CanvasState::new(assembled.ui);
     let items = state.draw_items([1600.0, 1200.0]);
     assert!(
-        items.is_empty(),
-        "WorldSpace canvases stay skipped (UI-001); got {} draw items",
-        items.len()
+        !items.is_empty(),
+        "WorldSpace canvas should emit draw items through camera projection"
     );
+    assert_items_drawable(&items);
+
+    // Apply a shifted camera transform and verify projected rect moves accordingly.
+    let shifted_cam = unitas_runtime::canvas::WorldCameraTransform::from_view_projection([
+        1.0 / 800.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0 / 600.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -0.001,
+        0.0,
+        0.25,
+        0.0,
+        0.0,
+        1.0,
+    ]);
+    state.set_world_camera(Some(shifted_cam));
+    let shifted_items = state.draw_items([1600.0, 1200.0]);
+    assert_eq!(shifted_items.len(), items.len());
+    assert!(
+        (shifted_items[0].rect_px[0] - items[0].rect_px[0] - 200.0).abs() < 1.0,
+        "camera X translation should shift projected rect_px[0] by +200px: {} vs {}",
+        shifted_items[0].rect_px[0],
+        items[0].rect_px[0]
+    );
+    Ok(())
+}
+
+#[test]
+fn input_field_ime_preedit_renders_inline_text_underline_and_shifted_caret()
+-> Result<(), Box<dyn Error>> {
+    let stream = unitas_asset::unity_yaml::parse(&ui_scene_with_render_mode(0))?;
+    let assembled = unitas_asset::scene::assemble_scene_bundle(&stream)?;
+    let field_entity = assembled.ui.elements[0].entity();
+    let mut state = CanvasState::new(assembled.ui);
+    state.set_input_field(unitas_runtime::canvas::UiInputFieldComponent {
+        entity: field_entity,
+        text: "hi".to_string(),
+        caret_position: 2,
+        ..Default::default()
+    });
+    state.focus_input_field(field_entity, true);
+    state.set_input_field_preedit(field_entity, "ka", Some((0, 2)));
+    let items = state.draw_items([1600.0, 1200.0]);
+    let has_preedit_text = items
+        .iter()
+        .any(|item| item.text.as_ref().is_some_and(|t| t.text == "hika"));
+    assert!(
+        has_preedit_text,
+        "expected inline preedit text 'hika' in draw items"
+    );
+    state.clear_input_field_preedit(field_entity);
+    let cleared_items = state.draw_items([1600.0, 1200.0]);
+    let has_committed_only = cleared_items
+        .iter()
+        .any(|item| item.text.as_ref().is_some_and(|t| t.text == "hi"));
+    assert!(has_committed_only, "expected 'hi' after clearing preedit");
     Ok(())
 }
 
@@ -280,6 +342,9 @@ fn canvas_fixture_draws_ui_items_with_draw_order_ids() -> Result<(), Box<dyn Err
 #[test]
 fn canvas_binding_without_a_canvas_yields_no_items() {
     let binding = UiBinding {
+        dropdowns: Vec::new(),
+        grid_layout_groups: Vec::new(),
+        aspect_ratio_fitters: Vec::new(),
         canvases: Vec::new(),
         rect_transforms: vec![rect_transform(
             [0.5, 0.5],
@@ -423,7 +488,9 @@ fn input_field_handles_char_entry_caret_movement_deletion_and_submit_cancel_even
         elements: Vec::new(),
         layout_groups: Vec::new(),
         content_size_fitters: Vec::new(),
-        ..Default::default()
+        dropdowns: Vec::new(),
+        grid_layout_groups: Vec::new(),
+        aspect_ratio_fitters: Vec::new(),
     });
     state.ensure_canvas_and_rect(field_entity, screen_size);
     state.set_input_field(UiInputFieldComponent {
@@ -508,7 +575,9 @@ fn input_field_headless_canvas_capture_renders_entered_text_and_caret() {
         )],
         layout_groups: Vec::new(),
         content_size_fitters: Vec::new(),
-        ..Default::default()
+        dropdowns: Vec::new(),
+        grid_layout_groups: Vec::new(),
+        aspect_ratio_fitters: Vec::new(),
     });
     state.ensure_canvas_and_rect(field_entity, screen_size);
     state.ensure_canvas_and_rect(button_entity, screen_size);
@@ -679,7 +748,9 @@ fn panel_binding() -> UiBinding {
         ],
         layout_groups: Vec::new(),
         content_size_fitters: Vec::new(),
-        ..Default::default()
+        dropdowns: Vec::new(),
+        grid_layout_groups: Vec::new(),
+        aspect_ratio_fitters: Vec::new(),
     }
 }
 
@@ -1049,6 +1120,9 @@ fn rich_text_preferred_size_matches_rich_layout_not_stripped_plain() {
     bold_ingest_transform.anchored_position = [0.0, -40.0];
 
     let binding = UiBinding {
+        dropdowns: Vec::new(),
+        grid_layout_groups: Vec::new(),
+        aspect_ratio_fitters: Vec::new(),
         canvases: vec![CanvasComponent {
             entity: canvas_id,
             render_mode: CanvasRenderMode::ScreenSpaceOverlay,
@@ -1146,6 +1220,9 @@ fn rich_text_preferred_size_matches_the_boxed_draw_layout() {
     text_transform.entity = text_id;
     text_transform.parent = Some(canvas_id);
     let binding = UiBinding {
+        dropdowns: Vec::new(),
+        grid_layout_groups: Vec::new(),
+        aspect_ratio_fitters: Vec::new(),
         canvases: vec![CanvasComponent {
             entity: canvas_id,
             render_mode: CanvasRenderMode::ScreenSpaceOverlay,
@@ -1255,6 +1332,9 @@ fn rich_text_preferred_size_uses_the_stretched_anchor_width() {
     bold_ingest_transform.entity = bold_ingest_id;
     bold_ingest_transform.anchored_position = [0.0, -40.0];
     let binding = UiBinding {
+        dropdowns: Vec::new(),
+        grid_layout_groups: Vec::new(),
+        aspect_ratio_fitters: Vec::new(),
         canvases: vec![CanvasComponent {
             entity: canvas_id,
             render_mode: CanvasRenderMode::ScreenSpaceOverlay,
@@ -1385,7 +1465,9 @@ fn ellipsis_label_binding(size: [f32; 2], text: &str) -> UiBinding {
         })],
         layout_groups: Vec::new(),
         content_size_fitters: Vec::new(),
-        ..Default::default()
+        dropdowns: Vec::new(),
+        grid_layout_groups: Vec::new(),
+        aspect_ratio_fitters: Vec::new(),
     }
 }
 
