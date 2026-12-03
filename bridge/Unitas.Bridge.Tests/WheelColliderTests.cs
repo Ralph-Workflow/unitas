@@ -12,7 +12,9 @@ namespace Unitas.Bridge.Tests
     /// Proves the managed WheelCollider against the native wheel ABI: a cooked scene
     /// with a rigidbody and four child wheels materializes four managed components,
     /// the members round-trip through the per-wheel exports, the ground hit matches
-    /// the native buffer, and a runtime attached wheel grows the vehicle.
+    /// the native buffer, a runtime attached wheel grows the vehicle, and the motor
+    /// torque, the brake torque and the steer angle of a cooked wheel reach the
+    /// native wheel and come back from it.
     /// </summary>
     public static class WheelColliderTests
     {
@@ -43,6 +45,8 @@ namespace Unitas.Bridge.Tests
             string stagedScenePath = Path.Combine(tempDir, "Cooked", "scene-0000000000000001.ucsn");
             Directory.CreateDirectory(Path.GetDirectoryName(stagedScenePath)!);
             File.WriteAllBytes(stagedScenePath, CookedSceneBytes(CookedSceneJson()));
+            string masslessScenePath = Path.Combine(tempDir, "massless_scene.ucsn");
+            File.WriteAllBytes(masslessScenePath, CookedSceneBytes(CookedSceneJson(0.0)));
 
             try
             {
@@ -58,6 +62,10 @@ namespace Unitas.Bridge.Tests
                 TestWheelCrossingsDoNotAllocate(scenePath);
                 TestStagedSceneDrivesItsWheels(stagedScenePath);
                 TestZeroReleaseClearsTheNativeWheel(scenePath);
+                TestCookedWheelControlReachesTheNativeWheel(scenePath);
+                TestCookedWheelControlZeroClearsTheNativeWheel(scenePath);
+                TestRejectedControlIsNotReportedAsAccepted(scenePath);
+                TestRejectedControlKeepsThePushedValueWithoutANativeVehicle(masslessScenePath);
             }
             finally
             {
@@ -626,6 +634,202 @@ namespace Unitas.Bridge.Tests
             }
         }
 
+        /// <summary>
+        /// The controls a game writes on a cooked kart reach the native wheel: the
+        /// description the native wheel holds carries the motor torque, the brake
+        /// torque and the steer angle, and the component reads the three controls
+        /// back from the native wheel.
+        /// </summary>
+        private static void TestCookedWheelControlReachesTheNativeWheel(string scenePath)
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                host.LoadScene(scenePath);
+
+                WheelCollider? wheel = FrontLeftWheel();
+                if (wheel == null)
+                {
+                    Check.That("The driven wheel of the cooked kart exists", false);
+                    return;
+                }
+
+                IWheelProvider? provider = WheelProvider.Provider;
+                Check.That("The wheel provider is the running host", provider != null);
+                if (provider == null)
+                {
+                    return;
+                }
+
+                wheel.motorTorque = 500f;
+                wheel.brakeTorque = 100f;
+                wheel.steerAngle = 12f;
+
+                Check.That(
+                    "The native wheel holds the controls of the cooked wheel",
+                    provider.TryReadWheelDesc(wheel.VehicleEntity, wheel.WheelIndex, out WheelSpec desc));
+                Check.Equal("The native wheel holds the motor torque", 500f, desc.motorTorque);
+                Check.Equal("The native wheel holds the brake torque", 100f, desc.brakeTorque);
+                Check.Equal("The native wheel holds the steer angle", 12f, desc.steerAngle);
+
+                Check.Equal("The wheel reads the motor torque from the native wheel", 500f, wheel.motorTorque);
+                Check.Equal("The wheel reads the brake torque from the native wheel", 100f, wheel.brakeTorque);
+                Check.Equal("The wheel reads the steer angle from the native wheel", 12f, wheel.steerAngle);
+
+                host.Shutdown();
+            }
+        }
+
+        /// <summary>
+        /// Clearing a control of a cooked kart reaches the native wheel: the
+        /// description the native wheel holds shows the cleared control and keeps
+        /// the controls that were not cleared, so a cleared control never stays on
+        /// the native wheel.
+        /// </summary>
+        private static void TestCookedWheelControlZeroClearsTheNativeWheel(string scenePath)
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                host.LoadScene(scenePath);
+
+                WheelCollider? wheel = FrontLeftWheel();
+                if (wheel == null)
+                {
+                    Check.That("The wheel of the clear scene exists", false);
+                    return;
+                }
+
+                IWheelProvider? provider = WheelProvider.Provider;
+                Check.That("The wheel provider is the running host", provider != null);
+                if (provider == null)
+                {
+                    return;
+                }
+
+                wheel.motorTorque = 500f;
+                wheel.brakeTorque = 100f;
+                wheel.steerAngle = 30f;
+
+                wheel.motorTorque = 0f;
+                Check.That(
+                    "The native wheel holds the description of the cleared motor torque",
+                    provider.TryReadWheelDesc(wheel.VehicleEntity, wheel.WheelIndex, out WheelSpec motorCleared));
+                Check.Equal("The native wheel clears the motor torque", 0f, motorCleared.motorTorque);
+                Check.Equal("The native wheel keeps the brake torque", 100f, motorCleared.brakeTorque);
+                Check.Equal("The native wheel keeps the steer angle", 30f, motorCleared.steerAngle);
+
+                wheel.brakeTorque = 0f;
+                Check.That(
+                    "The native wheel holds the description of the cleared brake torque",
+                    provider.TryReadWheelDesc(wheel.VehicleEntity, wheel.WheelIndex, out WheelSpec brakeCleared));
+                Check.Equal("The native wheel clears the brake torque", 0f, brakeCleared.brakeTorque);
+                Check.Equal("The native wheel keeps the steer angle", 30f, brakeCleared.steerAngle);
+
+                wheel.steerAngle = 0f;
+                Check.That(
+                    "The native wheel holds the description of the cleared steer angle",
+                    provider.TryReadWheelDesc(wheel.VehicleEntity, wheel.WheelIndex, out WheelSpec steerCleared));
+                Check.Equal("The native wheel clears the steer angle", 0f, steerCleared.steerAngle);
+
+                Check.Equal("The wheel reads the cleared motor torque", 0f, wheel.motorTorque);
+                Check.Equal("The wheel reads the cleared brake torque", 0f, wheel.brakeTorque);
+                Check.Equal("The wheel reads the cleared steer angle", 0f, wheel.steerAngle);
+
+                host.Shutdown();
+            }
+        }
+
+        /// <summary>
+        /// The native rejects a control its description does not accept, so the
+        /// wheel keeps the controls the native wheel holds: a rejected steer angle
+        /// is never reported as the steer angle of the wheel.
+        /// </summary>
+        private static void TestRejectedControlIsNotReportedAsAccepted(string scenePath)
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                host.LoadScene(scenePath);
+
+                WheelCollider? wheel = FrontLeftWheel();
+                if (wheel == null)
+                {
+                    Check.That("The wheel of the reject scene exists", false);
+                    return;
+                }
+
+                IWheelProvider? provider = WheelProvider.Provider;
+                Check.That("The wheel provider is the running host", provider != null);
+                if (provider == null)
+                {
+                    return;
+                }
+
+                wheel.motorTorque = 500f;
+                wheel.brakeTorque = 100f;
+                wheel.steerAngle = 12f;
+
+                // The native validates the whole description of the push, so a steer
+                // angle that is not a number is rejected and the wheel keeps the
+                // controls the native wheel holds.
+                wheel.steerAngle = float.NaN;
+
+                Check.That(
+                    "The native wheel holds the controls of the rejected push",
+                    provider.TryReadWheelDesc(wheel.VehicleEntity, wheel.WheelIndex, out WheelSpec desc));
+                Check.Equal("The native wheel keeps the accepted motor torque", 500f, desc.motorTorque);
+                Check.Equal("The native wheel keeps the accepted brake torque", 100f, desc.brakeTorque);
+                Check.Equal("The native wheel keeps the accepted steer angle", 12f, desc.steerAngle);
+
+                Check.That("The rejected steer angle is no number on the wheel", !float.IsNaN(wheel.steerAngle));
+                Check.Equal("The wheel reads the last accepted steer angle", 12f, wheel.steerAngle);
+                Check.Equal("The wheel reads the last accepted motor torque", 500f, wheel.motorTorque);
+                Check.Equal("The wheel reads the last accepted brake torque", 100f, wheel.brakeTorque);
+
+                host.Shutdown();
+            }
+        }
+
+        /// <summary>
+        /// A kart the native gives no vehicle to has no native wheel to read the
+        /// description back from, so the rejected control push leaves the wheel
+        /// with the control it pushed: the readback of the wheel reports a control
+        /// the native wheel never accepted. This pins the gap in the managed
+        /// control channel.
+        /// </summary>
+        private static void TestRejectedControlKeepsThePushedValueWithoutANativeVehicle(string masslessScenePath)
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                host.LoadScene(masslessScenePath);
+
+                WheelCollider? wheel = FrontLeftWheel();
+                if (wheel == null)
+                {
+                    Check.That("The kart without a native vehicle materializes its wheel", false);
+                    return;
+                }
+
+                IWheelProvider? provider = WheelProvider.Provider;
+                Check.That("The wheel provider is the running host", provider != null);
+                if (provider == null)
+                {
+                    return;
+                }
+
+                Check.That(
+                    "The kart without a native vehicle holds no native wheel",
+                    !provider.TryReadWheelDesc(wheel.VehicleEntity, wheel.WheelIndex, out _));
+
+                wheel.motorTorque = 500f;
+
+                Check.Equal("The wheel keeps the motor torque it pushed", 500f, wheel.motorTorque);
+                Check.That(
+                    "The kart without a native vehicle still holds no native wheel",
+                    !provider.TryReadWheelDesc(wheel.VehicleEntity, wheel.WheelIndex, out _));
+
+                host.Shutdown();
+            }
+        }
+
         /// <summary>The front left wheel of the cooked kart.</summary>
         private static WheelCollider? FrontLeftWheel()
         {
@@ -697,7 +901,12 @@ namespace Unitas.Bridge.Tests
             return count;
         }
 
-        private static string CookedSceneJson()
+        /// <summary>
+        /// The cooked scene of a kart. The mass of the kart body names the mass the
+        /// native gives the vehicle of the kart, so a kart without a mass has no
+        /// native wheel vehicle.
+        /// </summary>
+        private static string CookedSceneJson(double kartMass = 100.0)
         {
             StringBuilder json = new StringBuilder();
             json.Append("{\"scene_name\":\"WheelScene\",\"digest\":0,\"nodes\":[");
@@ -715,7 +924,7 @@ namespace Unitas.Bridge.Tests
             json.Append("],\"scripts\":[],\"bodies\":[");
             json.Append(Body(0, null, BoxCollider(20.0, 1.0, 20.0, 0.0, -0.5, 0.0), null));
             json.Append(',');
-            json.Append(Body(1, Rigidbody(100.0), BoxCollider(0.4, 0.4, 0.4, 0.0, 0.0, 0.0), null));
+            json.Append(Body(1, Rigidbody(kartMass), BoxCollider(0.4, 0.4, 0.4, 0.0, 0.0, 0.0), null));
             json.Append(',');
             json.Append(Body(2, null, null, Wheel()));
             json.Append(',');

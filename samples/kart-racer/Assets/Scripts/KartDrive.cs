@@ -16,6 +16,7 @@ namespace Unitas.Samples.KartRacer
         private const float DefaultMaxBrakeDistance = 6f;
         private const float ReverseSpeedThreshold = 0.5f;
         private const float BrakeStopSpeed = 0.5f;
+        private const float BrakeEntrySpeed = 5f;
 
         [SerializeField]
         private float maxMotorTorque = DefaultMaxMotorTorque;
@@ -153,6 +154,10 @@ namespace Unitas.Samples.KartRacer
             {
                 _brakeStarted = true;
                 _brakeStart = body.position;
+                // The brake distance only means something if the kart was moving when the brake went on.
+                float entrySpeed = body.velocity.magnitude;
+                string entryVerdict = entrySpeed >= BrakeEntrySpeed ? "sufficient" : "insufficient";
+                Debug.Log($"Kart brake entry speed {entrySpeed:F1} m/s {entryVerdict}");
             }
 
             if (_brakeReported)
