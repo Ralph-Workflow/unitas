@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using UnityEngine;
 
@@ -12,16 +11,6 @@ namespace Unitas.Bridge
         private const int WheelStateCount = 17;
         private const int WheelPoseCount = 7;
 
-        /// <summary>The wheels of one native vehicle, in native wheel order.</summary>
-        private sealed class VehicleWheelSlot
-        {
-            public int NativeIndex;
-            public WheelCollider? Component;
-            public Vector3 LocalPosition;
-        }
-
-        private readonly Dictionary<ulong, List<VehicleWheelSlot>> _vehicleWheels = new Dictionary<ulong, List<VehicleWheelSlot>>();
-
         /// <summary>
         /// Appends a wheel to the native vehicle of the entity. The entity without a
         /// vehicle gets one, the entity with a vehicle keeps its wheels. The
@@ -33,11 +22,6 @@ namespace Unitas.Bridge
             if (vehicleEntity == 0)
             {
                 return false;
-            }
-
-            if (!TryReadWheelCount(vehicleEntity, out int count))
-            {
-                count = 0;
             }
 
             double[] values = new double[WheelParamCount];
@@ -66,7 +50,15 @@ namespace Unitas.Bridge
                 return false;
             }
 
-            index = count;
+            // The appended wheel is the last wheel of the vehicle, so its index is
+            // the number of wheels the vehicle holds after the append. Reading the
+            // count after the append keeps the index the wheel really took.
+            if (!TryReadWheelCount(vehicleEntity, out int count) || count <= 0)
+            {
+                return false;
+            }
+
+            index = count - 1;
             return true;
         }
 
@@ -205,26 +197,6 @@ namespace Unitas.Bridge
         }
 
         /// <summary>
-        /// Registers a wheel of a scene vehicle. The native wheel order is the cooked
-        /// record order, so the slot keeps the index the native uses for that wheel.
-        /// </summary>
-        internal void RegisterSceneWheel(ulong vehicleEntity, int nativeIndex, WheelCollider component, Vector3 localPosition)
-        {
-            if (!_vehicleWheels.TryGetValue(vehicleEntity, out List<VehicleWheelSlot>? slots))
-            {
-                slots = new List<VehicleWheelSlot>();
-                _vehicleWheels[vehicleEntity] = slots;
-            }
-
-            slots.Add(new VehicleWheelSlot
-            {
-                NativeIndex = nativeIndex,
-                Component = component,
-                LocalPosition = localPosition,
-            });
-        }
-
-        /// <summary>
         /// Binds a runtime attached component to the native wheel of its vehicle.
         /// The native vehicle keeps the wheels it has, so an attached wheel grows
         /// the vehicle instead of replacing it.
@@ -253,7 +225,6 @@ namespace Unitas.Bridge
             }
 
             component.BindWheel(vehicleEntity, index);
-            RegisterSceneWheel(vehicleEntity, index, component, spec.center);
             return true;
         }
 

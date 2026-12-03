@@ -174,10 +174,12 @@ namespace Unitas.Bridge
         }
 
         /// <summary>
-        /// Creates the managed wheel components of the cooked scene. The native builds
-        /// the wheel vehicle of the nearest rigidbody ancestor, in the order the
-        /// cooked bodies name their wheels, so the component of a wheel is matched to
-        /// its native wheel by the position of the wheel in the vehicle.
+        /// Creates the managed wheel components of the cooked scene. The native
+        /// builds the wheel vehicle of the nearest rigidbody ancestor and appends
+        /// the wheel of every binding to it in the order the cooked bodies name
+        /// them, so the Nth wheel of a vehicle is the Nth native wheel of that
+        /// vehicle. The binding is ordinal: a wheel is addressed by its place in
+        /// the vehicle, never by the position it stands at.
         /// </summary>
         private void MaterializeCookedWheelComponents()
         {
@@ -212,18 +214,11 @@ namespace Unitas.Bridge
                 WireSceneParent(pair.Key, root);
                 List<CookedWheelRecord> slots = pair.Value;
 
-                Vector3[] positions = new Vector3[slots.Count];
-                for (int index = 0; index < slots.Count; index++)
-                {
-                    GameObject owner = EnsureSceneGameObject(slots[index].Entity);
-                    WireSceneParent(slots[index].Entity, owner);
-                    positions[index] = WheelLocalPosition(owner, root, slots[index].Center);
-                }
-
                 for (int index = 0; index < slots.Count; index++)
                 {
                     CookedWheelRecord record = slots[index];
                     GameObject owner = EnsureSceneGameObject(record.Entity);
+                    WireSceneParent(record.Entity, owner);
                     WheelCollider wheel = new WheelCollider();
                     wheel.ApplySpec(new WheelSpec
                     {
@@ -240,15 +235,7 @@ namespace Unitas.Bridge
                         center = record.Center,
                     });
                     owner.AttachComponent(wheel, typeof(WheelCollider));
-
-                    int nativeIndex = MatchWheelIndex(positions, positions[index]);
-                    if (nativeIndex < 0)
-                    {
-                        nativeIndex = index;
-                    }
-
-                    wheel.BindWheel(pair.Key, nativeIndex);
-                    RegisterSceneWheel(pair.Key, nativeIndex, wheel, positions[index]);
+                    wheel.BindWheel(pair.Key, index);
                 }
             }
         }
@@ -284,21 +271,6 @@ namespace Unitas.Bridge
             }
 
             return position;
-        }
-
-        private static int MatchWheelIndex(Vector3[] positions, Vector3 position)
-        {
-            for (int index = 0; index < positions.Length; index++)
-            {
-                if (Math.Abs(positions[index].x - position.x) < 0.0001f
-                    && Math.Abs(positions[index].y - position.y) < 0.0001f
-                    && Math.Abs(positions[index].z - position.z) < 0.0001f)
-                {
-                    return index;
-                }
-            }
-
-            return -1;
         }
 
         private void MaterializeCookedCollider(ulong entity, JsonElement record)

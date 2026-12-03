@@ -1256,6 +1256,216 @@ WheelCollider:
 ";
 
 #[test]
+fn probe_standalone_vehicle_settle() -> Result<(), Box<dyn Error>> {
+    use unitas_physics::wheel::{SuspensionSpring, Vehicle, WheelCollider, WheelDesc, WheelFrictionCurve};
+    use unitas_physics::{BodyDesc, BodyRole, ColliderShape, Shape, World};
+
+    let mut world = World::new();
+    let ground = BodyDesc {
+        position: [0.0, -0.5, 0.0],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        mass: 0.0,
+        velocity: [0.0; 3],
+        use_gravity: false,
+        is_trigger: false,
+        collider_shape: ColliderShape::Primitive(Shape::Box {
+            half_extents: [10.0, 0.5, 10.0],
+        }),
+        layer: 1,
+        role: BodyRole::Static,
+        friction: 0.6,
+        restitution: 0.0,
+        collision_detection_mode: unitas_physics::CollisionDetectionMode3D::Discrete,
+    };
+    world.add_body(EntityId::new(1), ground)?;
+    let desc = WheelDesc::new(0.35, 0.3)?
+        .with_mass(20.0)
+        .with_suspension_spring(SuspensionSpring::new(35_000.0, 4_500.0, 0.5))
+        .with_forward_friction(WheelFrictionCurve::new(0.4, 1.0, 0.8, 0.5, 1.0))
+        .with_sideways_friction(WheelFrictionCurve::new(0.4, 1.0, 0.8, 0.5, 1.0));
+    let wheel = WheelCollider::new(desc, [0.0, -0.35, 0.0])?;
+    let mut vehicle = Vehicle::new(100.0, vec![wheel])?.with_position([0.0, 0.87, 0.0]);
+    for tick in 0..240 {
+        vehicle.step(&world, 0.02)?;
+        let wheel = vehicle.wheel(0).expect("wheel");
+        eprintln!(
+            "standalone tick {tick} y {:.6} compression {:.6} vy {:.6} |v| {:.6} grounded {}",
+            vehicle.position()[1],
+            wheel.compression(),
+            vehicle.velocity()[1],
+            (vehicle.velocity()[0] * vehicle.velocity()[0]
+                + vehicle.velocity()[1] * vehicle.velocity()[1]
+                + vehicle.velocity()[2] * vehicle.velocity()[2])
+            .sqrt(),
+            wheel.is_grounded(),
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn probe_four_wheel_standalone_drift() -> Result<(), Box<dyn Error>> {
+    use unitas_physics::wheel::{SuspensionSpring, Vehicle, WheelCollider, WheelDesc};
+    use unitas_physics::{BodyDesc, BodyRole, ColliderShape, Shape, World};
+
+    let mut world = World::new();
+    let ground = BodyDesc {
+        position: [0.0, -0.5, 0.0],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        mass: 0.0,
+        velocity: [0.0; 3],
+        use_gravity: false,
+        is_trigger: false,
+        collider_shape: ColliderShape::Primitive(Shape::Box {
+            half_extents: [50.0, 0.5, 50.0],
+        }),
+        layer: 1,
+        role: BodyRole::Static,
+        friction: 0.6,
+        restitution: 0.0,
+        collision_detection_mode: unitas_physics::CollisionDetectionMode3D::Discrete,
+    };
+    world.add_body(EntityId::new(1), ground)?;
+    let desc = WheelDesc::new(0.35, 0.3)?
+        .with_mass(30.0)
+        .with_suspension_spring(SuspensionSpring::new(40_000.0, 4_000.0, 0.5));
+    let wheels = vec![
+        WheelCollider::new(desc, [-0.8, 0.0, 1.2])?,
+        WheelCollider::new(desc, [0.8, 0.0, 1.2])?,
+        WheelCollider::new(desc, [-0.8, 0.0, -1.2])?,
+        WheelCollider::new(desc, [0.8, 0.0, -1.2])?,
+    ];
+    let mut vehicle = Vehicle::new(1000.0, wheels)?.with_position([0.0, 0.45, 0.0]);
+    for tick in 0..240 {
+        vehicle.step(&world, 1.0 / 120.0)?;
+        if tick % 20 == 0 || tick == 239 {
+            let hit = vehicle.wheel(0).and_then(|wheel| wheel.ground_hit());
+            eprintln!(
+                "four tick {tick} pos {:.6} {:.6} {:.6} vel {:.6} {:.6} {:.6} rot {:.6} hit {:?}",
+                vehicle.position()[0],
+                vehicle.position()[1],
+                vehicle.position()[2],
+                vehicle.velocity()[0],
+                vehicle.velocity()[1],
+                vehicle.velocity()[2],
+                vehicle.rotation()[3],
+                hit.map(|hit| hit.point),
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn probe_vehicle_settle_no_side_grip() -> Result<(), Box<dyn Error>> {
+    let scene = VEHICLE_RIDE_HEIGHT_SCENE.replace(
+        "m_SidewaysFriction: {m_ExtremumSlip: 0.4, m_ExtremumValue: 1, m_AsymptoteSlip: 0.8, m_AsymptoteValue: 0.5, m_Stiffness: 1}",
+        "m_SidewaysFriction: {m_ExtremumSlip: 0.4, m_ExtremumValue: 0, m_AsymptoteSlip: 0.8, m_AsymptoteValue: 0, m_Stiffness: 1}",
+    );
+    let mut runtime = load_temp_scene("vehicle_noside", &scene)?;
+    let vehicle = entity_by_name(&runtime, "Vehicle")?;
+    let expected = analytic_ride_height_compression();
+    for tick in 0..240 {
+        runtime.tick(VEHICLE_LOOP_TICK)?;
+        let physics = runtime.physics_mut();
+        let wheel = physics
+            .vehicle(vehicle)
+            .and_then(|vehicle| vehicle.wheel(0))
+            .ok_or("the wheel vehicle was dropped")?;
+        let chassis = physics
+            .world_3d()
+            .position(vehicle)
+            .ok_or("the vehicle has no body")?;
+        let velocity = physics
+            .world_3d()
+            .velocity(vehicle)
+            .ok_or("the vehicle has no velocity")?;
+        if tick % 10 == 0 || tick > 230 {
+            let rotation = physics
+                .world_3d()
+                .rotation(vehicle)
+                .ok_or("the vehicle has no rotation")?;
+            let angular = physics
+                .world_3d()
+                .angular_velocity(vehicle)
+                .ok_or("the vehicle has no angular velocity")?;
+            eprintln!(
+                "noside tick {tick} y {:.6} compression {:.6} err {:.6} vy {:.6} vx {:.6} vz {:.6} rot {:.6} {:.6} {:.6} {:.6} |w| {:.6}",
+                chassis[1],
+                wheel.compression(),
+                (wheel.compression() - expected).abs(),
+                velocity[1],
+                velocity[0],
+                velocity[2],
+                rotation[0],
+                rotation[1],
+                rotation[2],
+                rotation[3],
+                (angular[0] * angular[0] + angular[1] * angular[1] + angular[2] * angular[2]).sqrt(),
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn probe_vehicle_settle_trajectory() -> Result<(), Box<dyn Error>> {
+    let mut runtime = load_temp_scene("vehicle_probe", VEHICLE_RIDE_HEIGHT_SCENE)?;
+    let vehicle = entity_by_name(&runtime, "Vehicle")?;
+    let expected = analytic_ride_height_compression();
+    let expected_chassis = analytic_ride_height_chassis();
+    eprintln!("analytic compression {expected} chassis {expected_chassis}");
+    for tick in 0..240 {
+        let pre = runtime
+            .physics_mut()
+            .world_3d()
+            .position(vehicle)
+            .ok_or("the vehicle has no body")?;
+        runtime.tick(VEHICLE_LOOP_TICK)?;
+        let physics = runtime.physics_mut();
+        let wheel = physics
+            .vehicle(vehicle)
+            .and_then(|vehicle| vehicle.wheel(0))
+            .ok_or("the wheel vehicle was dropped")?;
+        let chassis = physics
+            .world_3d()
+            .position(vehicle)
+            .ok_or("the vehicle has no body")?;
+        let velocity = physics
+            .world_3d()
+            .velocity(vehicle)
+            .ok_or("the vehicle has no velocity")?;
+        let implied = 1.0 - wheel.compression();
+        let rotation = physics
+            .world_3d()
+            .rotation(vehicle)
+            .ok_or("the vehicle has no rotation")?;
+        let angular = physics
+            .world_3d()
+            .angular_velocity(vehicle)
+            .ok_or("the vehicle has no angular velocity")?;
+        eprintln!(
+            "tick {tick} pre_y {:.6} post_y {:.6} x {:.6} z {:.6} compression {:.6} implied_y {:.6} vy {:.6} vx {:.6} vz {:.6} |w| {:.6} rot {:.4} {:.4} {:.4} {:.4}",
+            pre[1],
+            chassis[1],
+            chassis[0],
+            chassis[2],
+            wheel.compression(),
+            implied,
+            velocity[1],
+            velocity[0],
+            velocity[2],
+            (angular[0] * angular[0] + angular[1] * angular[1] + angular[2] * angular[2]).sqrt(),
+            rotation[0],
+            rotation[1],
+            rotation[2],
+            rotation[3],
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn vehicle_settles_at_the_analytic_ride_height_through_the_player_loop()
 -> Result<(), Box<dyn Error>> {
     let mut runtime = load_temp_scene("vehicle_ride_height", VEHICLE_RIDE_HEIGHT_SCENE)?;

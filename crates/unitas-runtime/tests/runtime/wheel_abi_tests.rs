@@ -2,11 +2,12 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 
 use unitas_runtime::{
-    Runtime, test_read_path_buffer, test_write_path_buffer, unitas_runtime_body_position,
-    unitas_runtime_body_rotation, unitas_runtime_destroy, unitas_runtime_load_cooked_scene_file,
-    unitas_runtime_new, unitas_runtime_path_buffer, unitas_runtime_tick,
-    unitas_runtime_wheel_append_at, unitas_runtime_wheel_configure_at, unitas_runtime_wheel_count,
-    unitas_runtime_wheel_create, unitas_runtime_wheel_pose_at, unitas_runtime_wheel_state_at,
+    Runtime, test_read_path_buffer, test_read_wheel_desc, test_write_path_buffer,
+    unitas_runtime_body_position, unitas_runtime_body_rotation, unitas_runtime_destroy,
+    unitas_runtime_load_cooked_scene_file, unitas_runtime_new, unitas_runtime_path_buffer,
+    unitas_runtime_tick, unitas_runtime_wheel_append_at, unitas_runtime_wheel_configure_at,
+    unitas_runtime_wheel_count, unitas_runtime_wheel_create, unitas_runtime_wheel_pose_at,
+    unitas_runtime_wheel_state_at,
 };
 
 const VEHICLE_NAME: &str = "Vehicle";
@@ -24,6 +25,8 @@ const EXPECTED_COMPRESSION: f64 =
 const EXPECTED_WHEEL_Y: f64 =
     VEHICLE_BODY_Y + WHEEL_LOCAL_Y - (SUSPENSION_DISTANCE - EXPECTED_COMPRESSION);
 const STEER_DEGREES: f64 = 30.0;
+const MOTOR_TORQUE: f64 = 120.0;
+const BRAKE_TORQUE: f64 = 40.0;
 const WHEEL_COUNT: usize = 2;
 const STATE_VALUES: usize = 17;
 const POSE_VALUES: usize = 7;
@@ -520,6 +523,98 @@ fn wheel_configure_at_reaches_only_the_indexed_wheel() -> Result<(), Box<dyn Err
         [other_pose[3], other_pose[4], other_pose[5], other_pose[6]],
         body_rotation,
         "the unconfigured wheel rotation",
+    );
+    assert_eq!(unitas_runtime_destroy(handle), 0);
+    let _ = std::fs::remove_file(path);
+    Ok(())
+}
+
+#[test]
+fn wheel_configure_at_releases_the_control_of_the_indexed_wheel() -> Result<(), Box<dyn Error>> {
+    let (handle, vehicle, path) = loaded_vehicle("release")?;
+    assert_eq!(
+        wheel_configure(
+            handle,
+            vehicle,
+            0,
+            &[MOTOR_TORQUE, BRAKE_TORQUE, STEER_DEGREES]
+        )?,
+        0,
+        "the wheel configuration failed"
+    );
+    assert_eq!(
+        test_read_wheel_desc(handle, vehicle, 0)?,
+        [MOTOR_TORQUE, BRAKE_TORQUE, STEER_DEGREES],
+        "the wheel did not take the configured control"
+    );
+    assert_eq!(
+        test_read_wheel_desc(handle, vehicle, 1)?,
+        [0.0, 0.0, 0.0],
+        "the configuration reached the other wheel"
+    );
+    assert_eq!(
+        wheel_configure(handle, vehicle, 0, &[0.0, 0.0, 0.0])?,
+        0,
+        "the wheel release failed"
+    );
+    assert_eq!(
+        test_read_wheel_desc(handle, vehicle, 0)?,
+        [0.0, 0.0, 0.0],
+        "the wheel kept the control of the previous configuration"
+    );
+    assert_eq!(unitas_runtime_destroy(handle), 0);
+    let _ = std::fs::remove_file(path);
+    Ok(())
+}
+
+#[test]
+fn wheel_configure_at_clears_each_control_on_its_own() -> Result<(), Box<dyn Error>> {
+    let (handle, vehicle, path) = loaded_vehicle("clear")?;
+    let configured = [MOTOR_TORQUE, BRAKE_TORQUE, STEER_DEGREES];
+    assert_eq!(
+        wheel_configure(handle, vehicle, 0, &configured)?,
+        0,
+        "the wheel configuration failed"
+    );
+    assert_eq!(
+        wheel_configure(handle, vehicle, 0, &[0.0, BRAKE_TORQUE, STEER_DEGREES])?,
+        0,
+        "the wheel configuration failed"
+    );
+    assert_eq!(
+        test_read_wheel_desc(handle, vehicle, 0)?,
+        [0.0, BRAKE_TORQUE, STEER_DEGREES],
+        "the motor torque was not cleared"
+    );
+    assert_eq!(
+        wheel_configure(handle, vehicle, 0, &configured)?,
+        0,
+        "the wheel configuration failed"
+    );
+    assert_eq!(
+        wheel_configure(handle, vehicle, 0, &[MOTOR_TORQUE, 0.0, STEER_DEGREES])?,
+        0,
+        "the wheel configuration failed"
+    );
+    assert_eq!(
+        test_read_wheel_desc(handle, vehicle, 0)?,
+        [MOTOR_TORQUE, 0.0, STEER_DEGREES],
+        "the brake torque was not cleared"
+    );
+    assert_eq!(
+        wheel_configure(handle, vehicle, 0, &configured)?,
+        0,
+        "the wheel configuration failed"
+    );
+    assert_eq!(
+        wheel_configure(handle, vehicle, 0, &[MOTOR_TORQUE, BRAKE_TORQUE, 0.0])?,
+        0,
+        "the wheel configuration failed"
+    );
+    assert_eq!(
+        test_read_wheel_desc(handle, vehicle, 0)?,
+        [MOTOR_TORQUE, BRAKE_TORQUE, 0.0],
+        "the steer angle was not cleared"
     );
     assert_eq!(unitas_runtime_destroy(handle), 0);
     let _ = std::fs::remove_file(path);

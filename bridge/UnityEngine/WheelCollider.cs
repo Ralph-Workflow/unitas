@@ -180,17 +180,17 @@ namespace UnityEngine
         }
 
         /// <summary>Reads the world pose of the wheel.</summary>
-        public bool GetWorldPose(out Vector3 position, out Quaternion rotation)
+        public void GetWorldPose(out Vector3 position, out Quaternion rotation)
         {
             position = Vector3.zero;
             rotation = Quaternion.identity;
             IWheelProvider? provider = WheelProvider.Provider;
             if (_vehicleEntity == 0 || _wheelIndex < 0 || provider == null)
             {
-                return false;
+                return;
             }
 
-            return provider.TryReadWheelPose(_vehicleEntity, _wheelIndex, out position, out rotation);
+            provider.TryReadWheelPose(_vehicleEntity, _wheelIndex, out position, out rotation);
         }
 
         /// <summary>Reads the contact the wheel makes with the ground.</summary>

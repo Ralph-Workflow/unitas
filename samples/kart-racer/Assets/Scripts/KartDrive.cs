@@ -116,11 +116,9 @@ namespace Unitas.Samples.KartRacer
                     continue;
                 }
 
-                if (_wheels[index].GetWorldPose(out Vector3 position, out Quaternion rotation))
-                {
-                    visual.position = position;
-                    visual.rotation = rotation;
-                }
+                _wheels[index].GetWorldPose(out Vector3 position, out Quaternion rotation);
+                visual.position = position;
+                visual.rotation = rotation;
             }
         }
 

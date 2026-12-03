@@ -19,8 +19,18 @@ namespace Unitas.Bridge.Tests
         private const string KartName = "Kart";
         private const string GroundName = "Ground";
         private const string FrontLeftWheelName = "WheelFL";
+        private const string TwinKartName = "TwinKart";
         private const int TickCount = 20;
         private const float TickDelta = 0.02f;
+
+        /// <summary>The four wheels of the twin kart, in the body order of the scene.</summary>
+        private static readonly string[] TwinWheelNames =
+        {
+            "TwinWheelA",
+            "TwinWheelB",
+            "TwinWheelC",
+            "TwinWheelD",
+        };
 
         public static void Run()
         {
@@ -28,14 +38,23 @@ namespace Unitas.Bridge.Tests
             Directory.CreateDirectory(tempDir);
             string scenePath = Path.Combine(tempDir, "wheel_scene.ucsn");
             File.WriteAllBytes(scenePath, CookedSceneBytes(CookedSceneJson()));
+            string twinScenePath = Path.Combine(tempDir, "twin_scene.ucsn");
+            File.WriteAllBytes(twinScenePath, CookedSceneBytes(TwinSceneJson()));
+            string stagedScenePath = Path.Combine(tempDir, "Cooked", "scene-0000000000000001.ucsn");
+            Directory.CreateDirectory(Path.GetDirectoryName(stagedScenePath)!);
+            File.WriteAllBytes(stagedScenePath, CookedSceneBytes(CookedSceneJson()));
 
             try
             {
                 TestCookedSceneMaterializesWheels(scenePath);
+                TestCoincidentWheelsBindToDistinctNativeWheels(twinScenePath);
+                TestCoincidentWheelsDriveOnlyTheirOwnNativeWheel(twinScenePath);
                 TestDrivenWheelReadsTheGroundedState(scenePath);
                 TestWheelReadsItsWorldPose(scenePath);
                 TestGroundedWheelReportsItsGroundHit(scenePath);
                 TestDynamicAttachGrowsTheVehicle(scenePath);
+                TestStagedSceneDrivesItsWheels(stagedScenePath);
+                TestZeroReleaseClearsTheNativeWheel(scenePath);
             }
             finally
             {
@@ -72,6 +91,125 @@ namespace Unitas.Bridge.Tests
                 }
 
                 Check.Equal("The four wheels address four distinct native wheels", 4, Distinct(indices));
+                host.Shutdown();
+            }
+        }
+
+        /// <summary>
+        /// The wheels of a vehicle that stand at the same place keep their own native
+        /// wheel: the binding is ordinal, so the Nth wheel of the vehicle is the Nth
+        /// native wheel of that vehicle.
+        /// </summary>
+        private static void TestCoincidentWheelsBindToDistinctNativeWheels(string scenePath)
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                host.LoadScene(scenePath);
+
+                GameObject? kart = GameObject.Find(TwinKartName);
+                Check.That("The cooked scene materializes the twin kart", kart != null);
+                if (kart == null)
+                {
+                    return;
+                }
+
+                Component[] components = kart.GetComponentsInChildren(typeof(WheelCollider), true);
+                Check.Equal("The twin kart materializes four managed wheels", 4, components.Length);
+
+                for (int index = 0; index < TwinWheelNames.Length; index++)
+                {
+                    WheelCollider? wheel = TwinWheel(TwinWheelNames[index]);
+                    Check.That("The twin kart materializes the wheel " + TwinWheelNames[index], wheel != null);
+                    if (wheel == null)
+                    {
+                        continue;
+                    }
+
+                    Check.Equal(
+                        "The wheel " + TwinWheelNames[index] + " binds the native wheel of its body order",
+                        index,
+                        wheel.WheelIndex);
+                }
+
+                IWheelProvider? provider = WheelProvider.Provider;
+                Check.That("The wheel provider is the running host", provider != null);
+                if (provider == null)
+                {
+                    return;
+                }
+
+                Check.That(
+                    "The twin kart owns four native wheels",
+                    provider.TryReadWheelCount(kart.NativeEntityId, out int count) && count == 4);
+
+                host.Shutdown();
+            }
+        }
+
+        /// <summary>
+        /// The wheels of a vehicle that stand at the same place drive independently:
+        /// the motor torque of one wheel reaches its own native wheel only.
+        /// </summary>
+        private static void TestCoincidentWheelsDriveOnlyTheirOwnNativeWheel(string scenePath)
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                host.LoadScene(scenePath);
+
+                WheelCollider? driven = TwinWheel(TwinWheelNames[1]);
+                Check.That("The driven wheel of the twin kart exists", driven != null);
+                if (driven == null)
+                {
+                    return;
+                }
+
+                driven.motorTorque = 500f;
+                Tick(host, TickCount);
+
+                Check.That("The driven twin wheel spins on its motor torque", driven.rpm > 0f);
+
+                for (int index = 0; index < TwinWheelNames.Length; index++)
+                {
+                    if (index == 1)
+                    {
+                        continue;
+                    }
+
+                    WheelCollider? idle = TwinWheel(TwinWheelNames[index]);
+                    Check.That("The undriven twin wheel " + TwinWheelNames[index] + " exists", idle != null);
+                    if (idle == null)
+                    {
+                        continue;
+                    }
+
+                    Check.Equal("The undriven twin wheel " + TwinWheelNames[index] + " stays still", 0f, idle.rpm);
+                }
+
+                IWheelProvider? provider = WheelProvider.Provider;
+                Check.That("The wheel provider is the running host", provider != null);
+                if (provider == null)
+                {
+                    return;
+                }
+
+                Check.That(
+                    "The native wheel of the driven twin wheel spins",
+                    provider.TryReadWheelState(driven.VehicleEntity, driven.WheelIndex, out WheelState drivenState)
+                        && drivenState.rpm > 0f);
+
+                for (int index = 0; index < TwinWheelNames.Length; index++)
+                {
+                    if (index == 1)
+                    {
+                        continue;
+                    }
+
+                    Check.That(
+                        "The native wheel " + index.ToString(CultureInfo.InvariantCulture) + " of the twin kart stays still",
+                        provider.TryReadWheelState(driven.VehicleEntity, index, out WheelState idleState)
+                            && idleState.rpm == 0f);
+                }
+
                 host.Shutdown();
             }
         }
@@ -135,7 +273,7 @@ namespace Unitas.Bridge.Tests
 
                 Tick(host, TickCount);
 
-                Check.That("The wheel reads its world pose", wheel.GetWorldPose(out Vector3 position, out Quaternion rotation));
+                wheel.GetWorldPose(out Vector3 position, out Quaternion rotation);
 
                 IWheelProvider? provider = WheelProvider.Provider;
                 Check.That("The wheel provider is the running host", provider != null);
@@ -262,6 +400,84 @@ namespace Unitas.Bridge.Tests
                     "The native wheel holds the state of the attached wheel",
                     provider.TryReadWheelState(appended.VehicleEntity, appended.WheelIndex, out WheelState native));
                 Check.Equal("The attached wheel is grounded in the native wheel", native.isGrounded, appended.isGrounded);
+                Check.That("The attached wheel spins on its motor torque", appended.rpm > 0f);
+
+                host.Shutdown();
+            }
+        }
+
+        /// <summary>
+        /// The staged payload of a bundle carries the cooked scene the player loads:
+        /// the player host reads the same bytes the editor cooks, so the managed
+        /// wheels of a staged scene exist and can be driven.
+        /// </summary>
+        private static void TestStagedSceneDrivesItsWheels(string stagedScenePath)
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                host.LoadScene(stagedScenePath);
+
+                GameObject? kart = GameObject.Find(KartName);
+                Check.That("The staged scene materializes the kart", kart != null);
+                if (kart == null)
+                {
+                    return;
+                }
+
+                Component[] components = kart.GetComponentsInChildren(typeof(WheelCollider), true);
+                Check.Equal("The staged scene materializes four managed wheels", 4, components.Length);
+
+                WheelCollider? wheel = FrontLeftWheel();
+                Check.That("The staged scene materializes the driven wheel", wheel != null);
+                if (wheel == null)
+                {
+                    return;
+                }
+
+                wheel.motorTorque = 500f;
+                Tick(host, TickCount);
+
+                Check.That("The staged wheel spins on its motor torque", wheel.rpm > 0f);
+
+                host.Shutdown();
+            }
+        }
+
+        /// <summary>
+        /// The controls a game sets are pushed to the native wheel on every set, so
+        /// the native wheel releases the motor torque, the brake torque and the
+        /// steer angle the managed side clears.
+        /// </summary>
+        private static void TestZeroReleaseClearsTheNativeWheel(string scenePath)
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                host.LoadScene(scenePath);
+
+                WheelCollider? wheel = FrontLeftWheel();
+                if (wheel == null)
+                {
+                    Check.That("The wheel of the release scene exists", false);
+                    return;
+                }
+
+                wheel.motorTorque = 500f;
+                wheel.brakeTorque = 100f;
+                wheel.steerAngle = 30f;
+                Tick(host, TickCount);
+
+                Check.That("The released wheel spins on its motor torque", wheel.rpm > 0f);
+                Check.That("The steered wheel reports its ground hit", wheel.GetGroundHit(out WheelHit steered));
+                Check.That("The steered wheel points its contact along the steer", Near(steered.forwardDir, 0.5, 0.0, 0.866));
+
+                wheel.motorTorque = 0f;
+                wheel.brakeTorque = 0f;
+                wheel.steerAngle = 0f;
+                Tick(host, TickCount);
+
+                Check.Equal("The native wheel clears the motor torque", 0f, wheel.rpm);
+                Check.That("The released wheel reports its ground hit", wheel.GetGroundHit(out WheelHit released));
+                Check.That("The released wheel points its contact along the kart", Near(released.forwardDir, 0.0, 0.0, 1.0));
 
                 host.Shutdown();
             }
@@ -271,6 +487,13 @@ namespace Unitas.Bridge.Tests
         private static WheelCollider? FrontLeftWheel()
         {
             GameObject? owner = GameObject.Find(FrontLeftWheelName);
+            return owner?.GetComponent<WheelCollider>();
+        }
+
+        /// <summary>The named wheel of the twin kart.</summary>
+        private static WheelCollider? TwinWheel(string name)
+        {
+            GameObject? owner = GameObject.Find(name);
             return owner?.GetComponent<WheelCollider>();
         }
 
@@ -358,16 +581,52 @@ namespace Unitas.Bridge.Tests
             json.Append(Body(4, null, null, Wheel()));
             json.Append(',');
             json.Append(Body(5, null, null, Wheel()));
-            json.Append("],\"colliders_2d\":[],\"effectors_2d\":[],\"audio\":[],\"cameras\":[],\"mesh_renderers\":[],\"lights\":[],");
-            json.Append("\"environment\":null,\"sprites\":[],\"particles\":[],\"trails\":[],\"animators\":[],\"nav_agents\":[],");
-            json.Append("\"nav_obstacles\":[],\"nav_links\":[],\"nav_surfaces\":[],\"terrains\":[],\"canvases\":[],");
-            json.Append("\"rect_transforms\":[],\"ui_elements\":[],\"layout_groups\":[],\"content_size_fitters\":[],\"tilemaps\":[],");
-            json.Append("\"project_settings\":{\"fixed_timestep\":0.02,\"gravity\":[0.0,-9.81,0.0],\"axes\":[],");
-            json.Append("\"identity\":{\"company_name\":null,\"product_name\":null,\"bundle_version\":null,\"active_color_space\":0},");
-            json.Append("\"physics\":null,\"physics_2d\":null,");
-            json.Append("\"quality\":{\"current_quality\":0,\"levels\":[],\"per_platform_default_quality\":[]},");
-            json.Append("\"graphics\":null,\"pipeline_assets\":[]}}");
+            json.Append(CookedSceneTail());
             return json.ToString();
+        }
+
+        /// <summary>
+        /// The cooked scene of a vehicle whose four wheels stand at the same place:
+        /// the parent body carries the rigidbody and no wheel, and every wheel is
+        /// its own body record with one wheel record whose centre is the origin.
+        /// </summary>
+        private static string TwinSceneJson()
+        {
+            StringBuilder json = new StringBuilder();
+            json.Append("{\"scene_name\":\"TwinScene\",\"digest\":0,\"nodes\":[");
+            json.Append(Node(0, GroundName, 0.0, 0.0, 0.0, null));
+            json.Append(',');
+            json.Append(Node(1, TwinKartName, 0.0, 0.9, 6.0, null));
+            for (int index = 0; index < TwinWheelNames.Length; index++)
+            {
+                json.Append(',');
+                json.Append(Node(index + 2, TwinWheelNames[index], 0.0, -0.35, 0.0, 1));
+            }
+            json.Append("],\"scripts\":[],\"bodies\":[");
+            json.Append(Body(0, null, BoxCollider(20.0, 1.0, 20.0, 0.0, -0.5, 0.0), null));
+            json.Append(',');
+            json.Append(Body(1, Rigidbody(100.0), BoxCollider(0.4, 0.4, 0.4, 0.0, 0.0, 0.0), null));
+            for (int index = 0; index < TwinWheelNames.Length; index++)
+            {
+                json.Append(',');
+                json.Append(Body(index + 2, null, null, Wheel()));
+            }
+            json.Append(CookedSceneTail());
+            return json.ToString();
+        }
+
+        /// <summary>The sections every cooked scene carries after its bodies.</summary>
+        private static string CookedSceneTail()
+        {
+            return "],\"colliders_2d\":[],\"effectors_2d\":[],\"audio\":[],\"cameras\":[],\"mesh_renderers\":[],\"lights\":[],"
+                + "\"environment\":null,\"sprites\":[],\"particles\":[],\"trails\":[],\"animators\":[],\"nav_agents\":[],"
+                + "\"nav_obstacles\":[],\"nav_links\":[],\"nav_surfaces\":[],\"terrains\":[],\"canvases\":[],"
+                + "\"rect_transforms\":[],\"ui_elements\":[],\"layout_groups\":[],\"content_size_fitters\":[],\"tilemaps\":[],"
+                + "\"project_settings\":{\"fixed_timestep\":0.02,\"gravity\":[0.0,-9.81,0.0],\"axes\":[],"
+                + "\"identity\":{\"company_name\":null,\"product_name\":null,\"bundle_version\":null,\"active_color_space\":0},"
+                + "\"physics\":null,\"physics_2d\":null,"
+                + "\"quality\":{\"current_quality\":0,\"levels\":[],\"per_platform_default_quality\":[]},"
+                + "\"graphics\":null,\"pipeline_assets\":[]}}";
         }
 
         private static string Node(long id, string name, double x, double y, double z, long? parent)

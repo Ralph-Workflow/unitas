@@ -2,6 +2,7 @@ use unitas_core::EntityId;
 use unitas_physics::wheel::{SuspensionSpring, Vehicle, WheelCollider, WheelDesc};
 
 use crate::abi::abi_joints::read_f64_slice;
+use crate::error::RuntimeError;
 
 const WHEEL_PARAM_COUNT: usize = 12;
 const WHEEL_CONFIG_COUNT: usize = 3;
@@ -150,20 +151,33 @@ pub extern "C" fn unitas_runtime_wheel_configure_at(
             return -2;
         };
         let desc = wheel.desc_mut();
-        if values[0] != 0.0 {
-            *desc = desc.with_motor_torque(values[0]);
-        }
-        if values[1] != 0.0 {
-            *desc = desc.with_brake_torque(values[1]);
-        }
-        if values[2] != 0.0 {
-            *desc = desc.with_steer_angle(values[2]);
-        }
+        *desc = desc
+            .with_motor_torque(values[0])
+            .with_brake_torque(values[1])
+            .with_steer_angle(values[2]);
         state.clear_error();
         0
     })
     .unwrap_or_else(|code| code)
 }
+}
+
+/// The motor torque, brake torque and steer angle the wheel of the entity carries.
+pub fn test_read_wheel_desc(
+    handle: u64,
+    entity: u64,
+    index: usize,
+) -> Result<[f64; 3], RuntimeError> {
+    super::with_runtime_state_err(handle, |state| {
+        let vehicle = state
+            .runtime
+            .physics_mut()
+            .vehicle(EntityId::new(entity))
+            .ok_or(RuntimeError::NotFound)?;
+        let wheel = vehicle.wheel(index).ok_or(RuntimeError::NotFound)?;
+        let desc = wheel.desc();
+        Ok([desc.motor_torque, desc.brake_torque, desc.steer_angle_deg])
+    })?
 }
 
 ffi_export! {

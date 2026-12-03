@@ -685,14 +685,21 @@ fn step_grounded_wheel(
         sideways_slip,
         compression,
     });
-    let force = add(
-        add(
-            scale(forward_dir, longitudinal),
-            scale(sideways_dir, lateral),
-        ),
-        scale(normal, normal_force),
+    let tire_force = add(
+        scale(forward_dir, longitudinal),
+        scale(sideways_dir, lateral),
     );
-    (force, cross(contact_lever, force))
+    // The suspension force acts along the suspension axis at the wheel
+    // attachment; the tire forces act at the contact. Putting the suspension
+    // force on the contact normal instead tips a leaning vehicle over.
+    let suspension_force = scale([-down[0], -down[1], -down[2]], normal_force);
+    let axle_lever = subtract(attachment, frame.position);
+    let force = add(tire_force, suspension_force);
+    let torque = add(
+        cross(contact_lever, tire_force),
+        cross(axle_lever, suspension_force),
+    );
+    (force, torque)
 }
 
 fn step_airborne_wheel(
@@ -805,7 +812,17 @@ fn compute_wheel_tire_forces(
     let lateral_grip = desc.sideways_friction.evaluate(sideways_slip.abs())
         * load
         * desc.sideways_friction.stiffness;
-    let lateral = -sign_of(sideways_speed) * lateral_grip;
+    // A tire with no drive torque sticks: the sideways force grows with the
+    // slip until the friction curve reaches its extremum slip and the tire
+    // slides at the limit. Holding the limit for any nonzero slip applies a
+    // step impulse larger than the slip it reacts to, reverses the slip
+    // inside the step and pumps the vehicle sideways.
+    let stick = if desc.sideways_friction.extremum_slip > 0.0 {
+        (sideways_slip.abs() / desc.sideways_friction.extremum_slip).min(1.0)
+    } else {
+        1.0
+    };
+    let lateral = -sign_of(sideways_speed) * lateral_grip * stick;
 
     if sliding {
         let brake_torque = desc.brake_torque * sign_of(wheel.angular_velocity);
