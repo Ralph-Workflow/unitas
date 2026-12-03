@@ -6,10 +6,16 @@ namespace Unitas.Bridge
 {
     public sealed partial class BridgeHost : IWheelProvider
     {
-        private const int WheelParamCount = 12;
-        private const int WheelConfigCount = 3;
+        private const int WheelParamCount = 13;
+        private const int WheelDescCount = 9;
         private const int WheelStateCount = 17;
         private const int WheelPoseCount = 7;
+
+        private static readonly Func<ulong, ulong, UIntPtr, ulong, int> WheelStateCrossing =
+            RuntimeInterop.unitas_runtime_wheel_state_at;
+
+        private static readonly Func<ulong, ulong, UIntPtr, ulong, int> WheelPoseCrossing =
+            RuntimeInterop.unitas_runtime_wheel_pose_at;
 
         /// <summary>
         /// Appends a wheel to the native vehicle of the entity. The entity without a
@@ -24,27 +30,13 @@ namespace Unitas.Bridge
                 return false;
             }
 
-            double[] values = new double[WheelParamCount];
-            values[0] = vehicleMass;
-            values[1] = spec.radius;
-            values[2] = spec.suspensionDistance;
-            values[3] = spec.spring;
-            values[4] = spec.damper;
-            values[5] = spec.targetPosition;
-            values[6] = spec.motorTorque;
-            values[7] = spec.brakeTorque;
-            values[8] = spec.steerAngle;
-            values[9] = spec.center.x;
-            values[10] = spec.center.y;
-            values[11] = spec.center.z;
-
-            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, (ulong)(values.Length * sizeof(double)));
+            IntPtr buffer = WheelBuffer(WheelParamCount);
             if (buffer == IntPtr.Zero)
             {
                 return false;
             }
 
-            Marshal.Copy(values, 0, buffer, values.Length);
+            WriteWheelParam(buffer, vehicleMass, spec);
             if (RuntimeInterop.unitas_runtime_wheel_append_at(_runtimeHandle, vehicleEntity, (ulong)buffer) != 0)
             {
                 return false;
@@ -62,25 +54,20 @@ namespace Unitas.Bridge
             return true;
         }
 
-        public bool TryConfigureWheel(ulong vehicleEntity, int index, float motorTorque, float brakeTorque, float steerAngle)
+        public bool TryConfigureWheel(ulong vehicleEntity, int index, WheelSpec spec)
         {
             if (vehicleEntity == 0 || index < 0)
             {
                 return false;
             }
 
-            double[] values = new double[WheelConfigCount];
-            values[0] = motorTorque;
-            values[1] = brakeTorque;
-            values[2] = steerAngle;
-
-            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, (ulong)(values.Length * sizeof(double)));
+            IntPtr buffer = WheelBuffer(WheelDescCount);
             if (buffer == IntPtr.Zero)
             {
                 return false;
             }
 
-            Marshal.Copy(values, 0, buffer, values.Length);
+            WriteWheelDesc(buffer, 0, spec);
             return RuntimeInterop.unitas_runtime_wheel_configure_at(
                 _runtimeHandle,
                 vehicleEntity,
@@ -88,22 +75,47 @@ namespace Unitas.Bridge
                 (ulong)buffer) == 0;
         }
 
+        public bool TryReadWheelDesc(ulong vehicleEntity, int index, out WheelSpec desc)
+        {
+            desc = default;
+            if (!TryReadWheelBuffer(vehicleEntity, index, WheelDescCount, out IntPtr buffer))
+            {
+                return false;
+            }
+
+            if (RuntimeInterop.unitas_runtime_wheel_desc_at(
+                _runtimeHandle,
+                vehicleEntity,
+                (UIntPtr)(uint)index,
+                (ulong)buffer) != 0)
+            {
+                return false;
+            }
+
+            desc = ReadWheelDesc(buffer);
+            return true;
+        }
+
         public bool TryReadWheelState(ulong vehicleEntity, int index, out WheelState state)
         {
             state = default;
-            double[]? values = ReadWheelBuffer(vehicleEntity, index, WheelStateCount, RuntimeInterop.unitas_runtime_wheel_state_at);
-            if (values == null)
+            if (!TryReadWheelBuffer(vehicleEntity, index, WheelStateCount, out IntPtr buffer))
+            {
+                return false;
+            }
+
+            if (WheelStateCrossing(_runtimeHandle, vehicleEntity, (UIntPtr)(uint)index, (ulong)buffer) != 0)
             {
                 return false;
             }
 
             state = new WheelState
             {
-                isGrounded = values[0] != 0.0,
-                compression = (float)values[1],
-                rpm = (float)values[2],
-                forwardSlip = (float)values[3],
-                sidewaysSlip = (float)values[4],
+                isGrounded = ReadWheelValue(buffer, 0) != 0.0,
+                compression = (float)ReadWheelValue(buffer, 1),
+                rpm = (float)ReadWheelValue(buffer, 2),
+                forwardSlip = (float)ReadWheelValue(buffer, 3),
+                sidewaysSlip = (float)ReadWheelValue(buffer, 4),
             };
             return true;
         }
@@ -111,20 +123,36 @@ namespace Unitas.Bridge
         public bool TryReadWheelHit(ulong vehicleEntity, int index, out WheelHit hit)
         {
             hit = default;
-            double[]? values = ReadWheelBuffer(vehicleEntity, index, WheelStateCount, RuntimeInterop.unitas_runtime_wheel_state_at);
-            if (values == null)
+            if (!TryReadWheelBuffer(vehicleEntity, index, WheelStateCount, out IntPtr buffer))
+            {
+                return false;
+            }
+
+            if (WheelStateCrossing(_runtimeHandle, vehicleEntity, (UIntPtr)(uint)index, (ulong)buffer) != 0)
             {
                 return false;
             }
 
             hit = new WheelHit
             {
-                point = new Vector3((float)values[5], (float)values[6], (float)values[7]),
-                normal = new Vector3((float)values[8], (float)values[9], (float)values[10]),
-                forwardDir = new Vector3((float)values[11], (float)values[12], (float)values[13]),
-                sidewaysDir = new Vector3((float)values[14], (float)values[15], (float)values[16]),
-                forwardSlip = (float)values[3],
-                sidewaysSlip = (float)values[4],
+                point = new Vector3(
+                    (float)ReadWheelValue(buffer, 5),
+                    (float)ReadWheelValue(buffer, 6),
+                    (float)ReadWheelValue(buffer, 7)),
+                normal = new Vector3(
+                    (float)ReadWheelValue(buffer, 8),
+                    (float)ReadWheelValue(buffer, 9),
+                    (float)ReadWheelValue(buffer, 10)),
+                forwardDir = new Vector3(
+                    (float)ReadWheelValue(buffer, 11),
+                    (float)ReadWheelValue(buffer, 12),
+                    (float)ReadWheelValue(buffer, 13)),
+                sidewaysDir = new Vector3(
+                    (float)ReadWheelValue(buffer, 14),
+                    (float)ReadWheelValue(buffer, 15),
+                    (float)ReadWheelValue(buffer, 16)),
+                forwardSlip = (float)ReadWheelValue(buffer, 3),
+                sidewaysSlip = (float)ReadWheelValue(buffer, 4),
             };
             return true;
         }
@@ -133,14 +161,25 @@ namespace Unitas.Bridge
         {
             position = Vector3.zero;
             rotation = Quaternion.identity;
-            double[]? values = ReadWheelBuffer(vehicleEntity, index, WheelPoseCount, RuntimeInterop.unitas_runtime_wheel_pose_at);
-            if (values == null)
+            if (!TryReadWheelBuffer(vehicleEntity, index, WheelPoseCount, out IntPtr buffer))
             {
                 return false;
             }
 
-            position = new Vector3((float)values[0], (float)values[1], (float)values[2]);
-            rotation = new Quaternion((float)values[3], (float)values[4], (float)values[5], (float)values[6]);
+            if (WheelPoseCrossing(_runtimeHandle, vehicleEntity, (UIntPtr)(uint)index, (ulong)buffer) != 0)
+            {
+                return false;
+            }
+
+            position = new Vector3(
+                (float)ReadWheelValue(buffer, 0),
+                (float)ReadWheelValue(buffer, 1),
+                (float)ReadWheelValue(buffer, 2));
+            rotation = new Quaternion(
+                (float)ReadWheelValue(buffer, 3),
+                (float)ReadWheelValue(buffer, 4),
+                (float)ReadWheelValue(buffer, 5),
+                (float)ReadWheelValue(buffer, 6));
             return true;
         }
 
@@ -152,7 +191,7 @@ namespace Unitas.Bridge
                 return false;
             }
 
-            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, (ulong)sizeof(double));
+            IntPtr buffer = WheelBuffer(1);
             if (buffer == IntPtr.Zero)
             {
                 return false;
@@ -163,37 +202,8 @@ namespace Unitas.Bridge
                 return false;
             }
 
-            double[] values = new double[1];
-            Marshal.Copy(buffer, values, 0, 1);
-            count = (int)values[0];
+            count = (int)ReadWheelValue(buffer, 0);
             return true;
-        }
-
-        private double[]? ReadWheelBuffer(
-            ulong vehicleEntity,
-            int index,
-            int count,
-            Func<ulong, ulong, UIntPtr, ulong, int> call)
-        {
-            if (vehicleEntity == 0 || index < 0)
-            {
-                return null;
-            }
-
-            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, (ulong)(count * sizeof(double)));
-            if (buffer == IntPtr.Zero)
-            {
-                return null;
-            }
-
-            if (call(_runtimeHandle, vehicleEntity, (UIntPtr)(uint)index, (ulong)buffer) != 0)
-            {
-                return null;
-            }
-
-            double[] values = new double[count];
-            Marshal.Copy(buffer, values, 0, count);
-            return values;
         }
 
         /// <summary>
@@ -228,10 +238,11 @@ namespace Unitas.Bridge
             return true;
         }
 
-        /// <summary>The vehicle a wheel belongs to: the nearest ancestor with a rigidbody.</summary>
+        /// <summary>The vehicle a wheel belongs to: the nearest rigidbody, itself
+        /// included.</summary>
         private static GameObject ResolveVehicleRoot(GameObject owner)
         {
-            Transform? current = owner.transform.parent;
+            Transform? current = owner.transform;
             while (current != null)
             {
                 GameObject? candidate = current.gameObject;
@@ -271,6 +282,76 @@ namespace Unitas.Bridge
             }
 
             return 1f;
+        }
+
+        private IntPtr WheelBuffer(int count)
+        {
+            return RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, (ulong)(count * sizeof(double)));
+        }
+
+        private bool TryReadWheelBuffer(ulong vehicleEntity, int index, int count, out IntPtr buffer)
+        {
+            buffer = IntPtr.Zero;
+            if (vehicleEntity == 0 || index < 0)
+            {
+                return false;
+            }
+
+            buffer = WheelBuffer(count);
+            return buffer != IntPtr.Zero;
+        }
+
+        private static void WriteWheelValue(IntPtr buffer, int index, double value)
+        {
+            Marshal.WriteInt64(buffer, index * sizeof(double), BitConverter.DoubleToInt64Bits(value));
+        }
+
+        private static double ReadWheelValue(IntPtr buffer, int index)
+        {
+            return BitConverter.Int64BitsToDouble(Marshal.ReadInt64(buffer, index * sizeof(double)));
+        }
+
+        /// <summary>The description of the wheel, the mass of the vehicle and the
+        /// place of the wheel in the order the native parameter buffer carries
+        /// them.</summary>
+        private static void WriteWheelParam(IntPtr buffer, float vehicleMass, WheelSpec spec)
+        {
+            WriteWheelDesc(buffer, 0, spec);
+            WriteWheelValue(buffer, 9, vehicleMass);
+            WriteWheelValue(buffer, 10, spec.center.x);
+            WriteWheelValue(buffer, 11, spec.center.y);
+            WriteWheelValue(buffer, 12, spec.center.z);
+        }
+
+        /// <summary>The description of the wheel in the order the native description
+        /// buffer carries it.</summary>
+        private static void WriteWheelDesc(IntPtr buffer, int offset, WheelSpec spec)
+        {
+            WriteWheelValue(buffer, offset + 0, spec.radius);
+            WriteWheelValue(buffer, offset + 1, spec.mass);
+            WriteWheelValue(buffer, offset + 2, spec.suspensionDistance);
+            WriteWheelValue(buffer, offset + 3, spec.spring);
+            WriteWheelValue(buffer, offset + 4, spec.damper);
+            WriteWheelValue(buffer, offset + 5, spec.targetPosition);
+            WriteWheelValue(buffer, offset + 6, spec.motorTorque);
+            WriteWheelValue(buffer, offset + 7, spec.brakeTorque);
+            WriteWheelValue(buffer, offset + 8, spec.steerAngle);
+        }
+
+        private static WheelSpec ReadWheelDesc(IntPtr buffer)
+        {
+            return new WheelSpec
+            {
+                radius = (float)ReadWheelValue(buffer, 0),
+                mass = (float)ReadWheelValue(buffer, 1),
+                suspensionDistance = (float)ReadWheelValue(buffer, 2),
+                spring = (float)ReadWheelValue(buffer, 3),
+                damper = (float)ReadWheelValue(buffer, 4),
+                targetPosition = (float)ReadWheelValue(buffer, 5),
+                motorTorque = (float)ReadWheelValue(buffer, 6),
+                brakeTorque = (float)ReadWheelValue(buffer, 7),
+                steerAngle = (float)ReadWheelValue(buffer, 8),
+            };
         }
     }
 }

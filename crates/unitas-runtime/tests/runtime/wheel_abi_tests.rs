@@ -2,12 +2,12 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 
 use unitas_runtime::{
-    Runtime, test_read_path_buffer, test_read_wheel_desc, test_write_path_buffer,
-    unitas_runtime_body_position, unitas_runtime_body_rotation, unitas_runtime_destroy,
-    unitas_runtime_load_cooked_scene_file, unitas_runtime_new, unitas_runtime_path_buffer,
-    unitas_runtime_tick, unitas_runtime_wheel_append_at, unitas_runtime_wheel_configure_at,
-    unitas_runtime_wheel_count, unitas_runtime_wheel_create, unitas_runtime_wheel_pose_at,
-    unitas_runtime_wheel_state_at,
+    Runtime, test_read_path_buffer, test_read_wheel_configuration, test_read_wheel_desc,
+    test_write_path_buffer, unitas_runtime_body_position, unitas_runtime_body_rotation,
+    unitas_runtime_destroy, unitas_runtime_load_cooked_scene_file, unitas_runtime_new,
+    unitas_runtime_path_buffer, unitas_runtime_tick, unitas_runtime_wheel_append_at,
+    unitas_runtime_wheel_configure_at, unitas_runtime_wheel_count, unitas_runtime_wheel_create,
+    unitas_runtime_wheel_desc_at, unitas_runtime_wheel_pose_at, unitas_runtime_wheel_state_at,
 };
 
 const VEHICLE_NAME: &str = "Vehicle";
@@ -31,12 +31,15 @@ const WHEEL_COUNT: usize = 2;
 const STATE_VALUES: usize = 17;
 const POSE_VALUES: usize = 7;
 const COUNT_VALUES: usize = 1;
-const PARAM_VALUES: usize = 12;
-const CONFIG_VALUES: usize = 3;
+const PARAM_VALUES: usize = 13;
+const CONFIG_VALUES: usize = 9;
+const DESC_VALUES: usize = 9;
 const CREATED_ENTITY: u64 = 42;
 const UNKNOWN_ENTITY: u64 = 4242;
 const TOLERANCE: f64 = 1e-6;
 const CONTACT_TOLERANCE: f64 = 1e-2;
+const VEHICLE_MASS: f64 = 100.0;
+const WHEEL_MASS: f64 = 20.0;
 
 const WHEEL_SCENE: &str = r"%YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
@@ -297,8 +300,49 @@ fn wheel_append(handle: u64, entity: u64, params: &[f64]) -> Result<i32, Box<dyn
     Ok(unitas_runtime_wheel_append_at(handle, entity, address))
 }
 
-const WHEEL_PARAMS: [f64; 12] = [
-    100.0, 0.35, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 0.0, -0.35, 0.75,
+fn wheel_desc(handle: u64, entity: u64, index: usize) -> Result<(i32, Vec<f64>), Box<dyn Error>> {
+    let address = wheel_address(handle, DESC_VALUES * 8)?;
+    let code = unitas_runtime_wheel_desc_at(handle, entity, index, address);
+    let values = if code == 0 {
+        read_values(handle, DESC_VALUES)?
+    } else {
+        Vec::new()
+    };
+    Ok((code, values))
+}
+
+/// The description of the wheel of the cooked scene with the three controls
+/// the caller names.
+fn wheel_config(motor: f64, brake: f64, steer: f64) -> [f64; CONFIG_VALUES] {
+    [
+        WHEEL_RADIUS,
+        WHEEL_MASS,
+        SUSPENSION_DISTANCE,
+        35_000.0,
+        4_500.0,
+        0.5,
+        motor,
+        brake,
+        steer,
+    ]
+}
+
+/// The description of the wheel, the mass of the vehicle and the place of the
+/// wheel, in the order the parameter buffer carries them.
+const WHEEL_PARAMS: [f64; PARAM_VALUES] = [
+    WHEEL_RADIUS,
+    WHEEL_MASS,
+    SUSPENSION_DISTANCE,
+    35_000.0,
+    4_500.0,
+    0.5,
+    0.0,
+    0.0,
+    0.0,
+    VEHICLE_MASS,
+    0.0,
+    -0.35,
+    0.75,
 ];
 
 fn add(first: [f64; 3], second: [f64; 3]) -> [f64; 3] {
@@ -476,7 +520,7 @@ fn wheel_configure_at_reaches_only_the_indexed_wheel() -> Result<(), Box<dyn Err
     let (handle, vehicle, path) = loaded_vehicle("configure")?;
     let (_, body_rotation) = body_transform(handle, vehicle)?;
     assert_eq!(
-        wheel_configure(handle, vehicle, 0, &[0.0, 0.0, STEER_DEGREES])?,
+        wheel_configure(handle, vehicle, 0, &wheel_config(0.0, 0.0, STEER_DEGREES))?,
         0,
         "the wheel configuration failed"
     );
@@ -537,7 +581,7 @@ fn wheel_configure_at_releases_the_control_of_the_indexed_wheel() -> Result<(), 
             handle,
             vehicle,
             0,
-            &[MOTOR_TORQUE, BRAKE_TORQUE, STEER_DEGREES]
+            &wheel_config(MOTOR_TORQUE, BRAKE_TORQUE, STEER_DEGREES)
         )?,
         0,
         "the wheel configuration failed"
@@ -553,7 +597,7 @@ fn wheel_configure_at_releases_the_control_of_the_indexed_wheel() -> Result<(), 
         "the configuration reached the other wheel"
     );
     assert_eq!(
-        wheel_configure(handle, vehicle, 0, &[0.0, 0.0, 0.0])?,
+        wheel_configure(handle, vehicle, 0, &wheel_config(0.0, 0.0, 0.0))?,
         0,
         "the wheel release failed"
     );
@@ -570,14 +614,19 @@ fn wheel_configure_at_releases_the_control_of_the_indexed_wheel() -> Result<(), 
 #[test]
 fn wheel_configure_at_clears_each_control_on_its_own() -> Result<(), Box<dyn Error>> {
     let (handle, vehicle, path) = loaded_vehicle("clear")?;
-    let configured = [MOTOR_TORQUE, BRAKE_TORQUE, STEER_DEGREES];
+    let configured = wheel_config(MOTOR_TORQUE, BRAKE_TORQUE, STEER_DEGREES);
     assert_eq!(
         wheel_configure(handle, vehicle, 0, &configured)?,
         0,
         "the wheel configuration failed"
     );
     assert_eq!(
-        wheel_configure(handle, vehicle, 0, &[0.0, BRAKE_TORQUE, STEER_DEGREES])?,
+        wheel_configure(
+            handle,
+            vehicle,
+            0,
+            &wheel_config(0.0, BRAKE_TORQUE, STEER_DEGREES)
+        )?,
         0,
         "the wheel configuration failed"
     );
@@ -592,7 +641,12 @@ fn wheel_configure_at_clears_each_control_on_its_own() -> Result<(), Box<dyn Err
         "the wheel configuration failed"
     );
     assert_eq!(
-        wheel_configure(handle, vehicle, 0, &[MOTOR_TORQUE, 0.0, STEER_DEGREES])?,
+        wheel_configure(
+            handle,
+            vehicle,
+            0,
+            &wheel_config(MOTOR_TORQUE, 0.0, STEER_DEGREES)
+        )?,
         0,
         "the wheel configuration failed"
     );
@@ -607,7 +661,12 @@ fn wheel_configure_at_clears_each_control_on_its_own() -> Result<(), Box<dyn Err
         "the wheel configuration failed"
     );
     assert_eq!(
-        wheel_configure(handle, vehicle, 0, &[MOTOR_TORQUE, BRAKE_TORQUE, 0.0])?,
+        wheel_configure(
+            handle,
+            vehicle,
+            0,
+            &wheel_config(MOTOR_TORQUE, BRAKE_TORQUE, 0.0)
+        )?,
         0,
         "the wheel configuration failed"
     );
@@ -628,7 +687,7 @@ fn wheel_count_reports_the_wheel_count_of_every_vehicle() -> Result<(), Box<dyn 
     assert_eq!(code, 0, "the wheel count call failed");
     assert_eq!(count[0], WHEEL_COUNT as f64, "the wheel count is wrong");
     let params = [
-        100.0, 0.35, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 0.0, -0.35, 0.75,
+        0.35, 20.0, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 100.0, 0.0, -0.35, 0.75,
     ];
     assert_eq!(
         wheel_create(handle, CREATED_ENTITY, &params)?,
@@ -714,7 +773,7 @@ fn wheel_append_at_rejects_an_invalid_entity_buffer_and_description() -> Result<
         "the foreign append buffer was accepted"
     );
     let invalid = [
-        100.0, 0.0, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 0.0, -0.35, 0.75,
+        0.0, 20.0, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 100.0, 0.0, -0.35, 0.75,
     ];
     assert_eq!(
         wheel_append(handle, CREATED_ENTITY, &invalid)?,
@@ -734,7 +793,7 @@ fn wheel_state_at_reports_zero_hit_fields_for_an_airborne_wheel() -> Result<(), 
         return Err(String::from("the runtime handle creation failed").into());
     }
     let params = [
-        100.0, 0.35, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 0.0, -0.35, 0.75,
+        0.35, 20.0, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 100.0, 0.0, -0.35, 0.75,
     ];
     assert_eq!(
         wheel_create(handle, CREATED_ENTITY, &params)?,
@@ -761,7 +820,12 @@ fn wheel_calls_reject_an_out_of_range_wheel_index() -> Result<(), Box<dyn Error>
     assert_eq!(state_code, -2, "the out of range state call was accepted");
     let (pose_code, _) = wheel_pose(handle, vehicle, WHEEL_COUNT)?;
     assert_eq!(pose_code, -2, "the out of range pose call was accepted");
-    let configure_code = wheel_configure(handle, vehicle, WHEEL_COUNT, &[120.0, 0.0, 15.0])?;
+    let configure_code = wheel_configure(
+        handle,
+        vehicle,
+        WHEEL_COUNT,
+        &wheel_config(120.0, 0.0, 15.0),
+    )?;
     assert_eq!(
         configure_code, -2,
         "the out of range configuration call was accepted"
@@ -791,8 +855,14 @@ fn wheel_calls_reject_a_buffer_that_is_not_the_path_buffer() -> Result<(), Box<d
         -2,
         "the foreign count buffer was accepted"
     );
+    let desc_address = wheel_address(handle, DESC_VALUES * 8)?;
+    assert_eq!(
+        unitas_runtime_wheel_desc_at(handle, vehicle, 0, desc_address + 8),
+        -2,
+        "the foreign desc buffer was accepted"
+    );
     let config_address = wheel_address(handle, CONFIG_VALUES * 8)?;
-    write_values(handle, &[120.0, 0.0, 15.0])?;
+    write_values(handle, &wheel_config(120.0, 0.0, 15.0))?;
     assert_eq!(
         unitas_runtime_wheel_configure_at(handle, vehicle, 0, config_address + 8),
         -2,
@@ -802,7 +872,7 @@ fn wheel_calls_reject_a_buffer_that_is_not_the_path_buffer() -> Result<(), Box<d
     write_values(
         handle,
         &[
-            100.0, 0.35, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 0.0, -0.35, 0.75,
+            0.35, 20.0, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 100.0, 0.0, -0.35, 0.75,
         ],
     )?;
     assert_eq!(
@@ -825,6 +895,11 @@ fn wheel_calls_report_an_entity_without_a_wheel_vehicle() -> Result<(), Box<dyn 
     }
     load_scene(handle, &path)?;
     tick(handle)?;
+    let (desc_code, _) = wheel_desc(handle, ground, 0)?;
+    assert_eq!(
+        desc_code, -4,
+        "the desc call accepted an entity without a vehicle"
+    );
     let (state_code, _) = wheel_state(handle, ground, 0)?;
     assert_eq!(
         state_code, -4,
@@ -840,7 +915,7 @@ fn wheel_calls_report_an_entity_without_a_wheel_vehicle() -> Result<(), Box<dyn 
         count_code, -4,
         "the count call accepted an entity without a vehicle"
     );
-    let configure_code = wheel_configure(handle, ground, 0, &[120.0, 0.0, 15.0])?;
+    let configure_code = wheel_configure(handle, ground, 0, &wheel_config(120.0, 0.0, 15.0))?;
     assert_eq!(
         configure_code, -4,
         "the configuration call accepted an entity without a vehicle"
@@ -849,6 +924,148 @@ fn wheel_calls_report_an_entity_without_a_wheel_vehicle() -> Result<(), Box<dyn 
     assert_eq!(
         unknown_code, -4,
         "the state call accepted an unknown entity"
+    );
+    assert_eq!(unitas_runtime_destroy(handle), 0);
+    let _ = std::fs::remove_file(path);
+    Ok(())
+}
+
+#[test]
+fn wheel_create_keeps_the_wheel_mass_apart_from_the_vehicle_mass() -> Result<(), Box<dyn Error>> {
+    let handle = unitas_runtime_new();
+    if handle == 0 {
+        return Err(String::from("the runtime handle creation failed").into());
+    }
+    assert_eq!(
+        wheel_create(handle, CREATED_ENTITY, &WHEEL_PARAMS)?,
+        0,
+        "the wheel creation failed"
+    );
+    let (desc, vehicle_mass) = test_read_wheel_configuration(handle, CREATED_ENTITY, 0)?;
+    assert_close(desc[1], WHEEL_MASS, "the wheel desc mass");
+    assert_close(vehicle_mass, VEHICLE_MASS, "the vehicle mass");
+    assert_eq!(unitas_runtime_destroy(handle), 0);
+    Ok(())
+}
+
+#[test]
+fn wheel_append_at_keeps_the_vehicle_mass_of_the_vehicle_it_joins() -> Result<(), Box<dyn Error>> {
+    let handle = unitas_runtime_new();
+    if handle == 0 {
+        return Err(String::from("the runtime handle creation failed").into());
+    }
+    assert_eq!(
+        wheel_create(handle, CREATED_ENTITY, &WHEEL_PARAMS)?,
+        0,
+        "the wheel creation failed"
+    );
+    let mut params = WHEEL_PARAMS;
+    params[9] = 999.0;
+    params[1] = 5.0;
+    assert_eq!(
+        wheel_append(handle, CREATED_ENTITY, &params)?,
+        0,
+        "the wheel append failed"
+    );
+    let (desc, vehicle_mass) = test_read_wheel_configuration(handle, CREATED_ENTITY, 1)?;
+    assert_close(desc[1], 5.0, "the appended wheel desc mass");
+    assert_close(
+        vehicle_mass,
+        VEHICLE_MASS,
+        "the vehicle mass of the joined vehicle",
+    );
+    let (first, _) = test_read_wheel_configuration(handle, CREATED_ENTITY, 0)?;
+    assert_close(first[1], WHEEL_MASS, "the first wheel desc mass");
+    assert_eq!(unitas_runtime_destroy(handle), 0);
+    Ok(())
+}
+
+#[test]
+fn wheel_desc_at_reports_the_description_of_the_wheel() -> Result<(), Box<dyn Error>> {
+    let (handle, vehicle, path) = loaded_vehicle("desc")?;
+    let (code, desc) = wheel_desc(handle, vehicle, 0)?;
+    assert_eq!(code, 0, "the wheel desc call failed");
+    assert_close(desc[0], WHEEL_RADIUS, "the wheel radius");
+    assert_close(desc[1], WHEEL_MASS, "the wheel mass");
+    assert_close(desc[2], SUSPENSION_DISTANCE, "the suspension distance");
+    assert_close(desc[3], 35_000.0, "the wheel spring");
+    assert_close(desc[4], 4_500.0, "the wheel damper");
+    assert_close(desc[5], 0.5, "the wheel target position");
+    assert_close(desc[6], 0.0, "the wheel motor torque");
+    assert_close(desc[7], 0.0, "the wheel brake torque");
+    assert_close(desc[8], 0.0, "the wheel steer angle");
+    assert_eq!(unitas_runtime_destroy(handle), 0);
+    let _ = std::fs::remove_file(path);
+    Ok(())
+}
+
+#[test]
+fn wheel_configure_at_writes_the_whole_description_of_the_indexed_wheel()
+-> Result<(), Box<dyn Error>> {
+    let (handle, vehicle, path) = loaded_vehicle("configure_desc")?;
+    let configured = [
+        0.5,
+        12.0,
+        0.4,
+        30_000.0,
+        3_000.0,
+        0.25,
+        MOTOR_TORQUE,
+        BRAKE_TORQUE,
+        STEER_DEGREES,
+    ];
+    assert_eq!(
+        wheel_configure(handle, vehicle, 0, &configured)?,
+        0,
+        "the wheel configuration failed"
+    );
+    let (desc, _) = test_read_wheel_configuration(handle, vehicle, 0)?;
+    assert_close(desc[0], 0.5, "the configured radius");
+    assert_close(desc[1], 12.0, "the configured mass");
+    assert_close(desc[2], 0.4, "the configured suspension distance");
+    assert_close(desc[3], 30_000.0, "the configured spring");
+    assert_close(desc[4], 3_000.0, "the configured damper");
+    assert_close(desc[5], 0.25, "the configured target position");
+    assert_close(desc[6], MOTOR_TORQUE, "the configured motor torque");
+    assert_close(desc[7], BRAKE_TORQUE, "the configured brake torque");
+    assert_close(desc[8], STEER_DEGREES, "the configured steer angle");
+    let (other, _) = test_read_wheel_configuration(handle, vehicle, 1)?;
+    assert_close(other[0], WHEEL_RADIUS, "the radius of the other wheel");
+    assert_close(other[1], WHEEL_MASS, "the mass of the other wheel");
+    assert_close(other[8], 0.0, "the steer angle of the other wheel");
+    assert_eq!(unitas_runtime_destroy(handle), 0);
+    let _ = std::fs::remove_file(path);
+    Ok(())
+}
+
+#[test]
+fn wheel_desc_at_rejects_an_out_of_range_index_and_an_unknown_entity() -> Result<(), Box<dyn Error>>
+{
+    let (handle, vehicle, path) = loaded_vehicle("desc_index")?;
+    let (code, _) = wheel_desc(handle, vehicle, WHEEL_COUNT)?;
+    assert_eq!(code, -2, "the out of range desc call was accepted");
+    let (unknown_code, _) = wheel_desc(handle, UNKNOWN_ENTITY, 0)?;
+    assert_eq!(unknown_code, -4, "the desc call accepted an unknown entity");
+    assert_eq!(unitas_runtime_destroy(handle), 0);
+    let _ = std::fs::remove_file(path);
+    Ok(())
+}
+
+#[test]
+fn wheel_configure_at_rejects_an_invalid_description() -> Result<(), Box<dyn Error>> {
+    let (handle, vehicle, path) = loaded_vehicle("configure_invalid")?;
+    let mut invalid = wheel_config(MOTOR_TORQUE, BRAKE_TORQUE, STEER_DEGREES);
+    invalid[0] = 0.0;
+    assert_eq!(
+        wheel_configure(handle, vehicle, 0, &invalid)?,
+        -4,
+        "the invalid wheel description was accepted"
+    );
+    let (desc, _) = test_read_wheel_configuration(handle, vehicle, 0)?;
+    assert_close(
+        desc[0],
+        WHEEL_RADIUS,
+        "the rejected description changed the wheel",
     );
     assert_eq!(unitas_runtime_destroy(handle), 0);
     let _ = std::fs::remove_file(path);

@@ -702,11 +702,11 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
             },
             OwnedCapabilityPart {
                 behavior: "a wheel collider is reachable from the managed C# surface",
-                location: "bridge/UnityEngine/Collider.cs",
-                evidence: &[],
-                missing: Some(
-                    "the managed C# surface has no WheelCollider class: the only wheel type the bridge declares is the 2D WheelJoint2D (bridge/UnityEngine/Joints2D.Extended.cs:269, bridge/Unitas.Bridge.Tests/JointTests.2D.cs:54), so a Unity script cannot create or drive a wheel collider",
-                ),
+                location: "bridge/UnityEngine/WheelCollider.cs",
+                evidence: &[
+                    "bridge/Unitas.Bridge.Tests/WheelColliderTests.cs::WheelColliderTests",
+                ],
+                missing: None,
             },
             OwnedCapabilityPart {
                 behavior: "an articulation body is reachable from a Unity scene and from the runtime: the import yields an articulation component (crates/unitas-asset/src/scene.rs:441), the runtime attaches the body (crates/unitas-runtime/src/runtime_physics.rs:111), and the runtime entry point is crates/unitas-runtime/src/abi_articulation.rs:37",

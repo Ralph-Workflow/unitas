@@ -1255,6 +1255,10 @@ WheelCollider:
   m_Center: {x: 0, y: 0, z: 0}
 ";
 
+// The kart sample's authored geometry: a 150 kg chassis over four wheels
+// with a 35000 N/m spring, a 4500 N.s/m damper, a 0.5 target position and
+// the wheel corners at +/-0.85 x and +/-1.15 z.
+
 #[test]
 fn probe_standalone_vehicle_settle() -> Result<(), Box<dyn Error>> {
     use unitas_physics::wheel::{
@@ -1567,6 +1571,7 @@ fn vehicle_drives_forward_under_motor_torque_through_the_player_loop() -> Result
     );
     Ok(())
 }
+
 fn f64_bytes(values: &[f64]) -> Vec<u8> {
     values
         .iter()
@@ -1588,8 +1593,10 @@ fn wheel_and_articulation_abi_create_configure_and_report_state() -> Result<(), 
         return Err(String::from("runtime handle creation failed").into());
     }
 
+    // radius, wheel mass, suspension distance, spring, damper, target
+    // position, motor torque, brake torque, steer angle, vehicle mass, centre
     let wheel_params = [
-        100.0, 0.35, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 0.0, -0.35, 0.75,
+        0.35, 100.0, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 100.0, 0.0, -0.35, 0.75,
     ];
     let wheel_address = u64::try_from(unitas_runtime_path_buffer(
         handle,
@@ -1601,7 +1608,9 @@ fn wheel_and_articulation_abi_create_configure_and_report_state() -> Result<(), 
     test_write_path_buffer(handle, &f64_bytes(&wheel_params))?;
     assert_eq!(unitas_runtime_wheel_create(handle, 42, wheel_address), 0);
 
-    let wheel_config = [120.0, 0.0, 15.0];
+    let wheel_config = [
+        0.35, 100.0, 0.3, 35_000.0, 4_500.0, 0.5, 120.0, 0.0, 15.0,
+    ];
     let config_address = u64::try_from(unitas_runtime_path_buffer(
         handle,
         (wheel_config.len() * 8) as u64,

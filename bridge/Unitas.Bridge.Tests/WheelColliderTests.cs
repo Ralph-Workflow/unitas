@@ -53,6 +53,9 @@ namespace Unitas.Bridge.Tests
                 TestWheelReadsItsWorldPose(scenePath);
                 TestGroundedWheelReportsItsGroundHit(scenePath);
                 TestDynamicAttachGrowsTheVehicle(scenePath);
+                TestNestedRigidbodyOwnsItsWheel(scenePath);
+                TestWheelSettingsReachTheNativeWheel(scenePath);
+                TestWheelCrossingsDoNotAllocate(scenePath);
                 TestStagedSceneDrivesItsWheels(stagedScenePath);
                 TestZeroReleaseClearsTheNativeWheel(scenePath);
             }
@@ -401,6 +404,146 @@ namespace Unitas.Bridge.Tests
                     provider.TryReadWheelState(appended.VehicleEntity, appended.WheelIndex, out WheelState native));
                 Check.Equal("The attached wheel is grounded in the native wheel", native.isGrounded, appended.isGrounded);
                 Check.That("The attached wheel spins on its motor torque", appended.rpm > 0f);
+
+                host.Shutdown();
+            }
+        }
+
+        /// <summary>
+        /// A wheel that stands on a rigidbody of its own belongs to that rigidbody,
+        /// not to the rigidbody of an ancestor: the owner of the wheel is resolved
+        /// from the wheel itself outwards.
+        /// </summary>
+        private static void TestNestedRigidbodyOwnsItsWheel(string scenePath)
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                host.LoadScene(scenePath);
+
+                GameObject outer = new GameObject("OuterBody");
+                outer.AddComponent<Rigidbody>().mass = 100f;
+
+                GameObject inner = new GameObject("InnerBody");
+                inner.transform.SetParent(outer.transform, false);
+                inner.AddComponent<Rigidbody>().mass = 50f;
+
+                WheelCollider wheel = inner.AddComponent<WheelCollider>();
+
+                Check.Equal(
+                    "The wheel belongs to the rigidbody of its own object",
+                    inner.NativeEntityId,
+                    wheel.VehicleEntity);
+                Check.That("The wheel is bound to a native wheel", wheel.WheelIndex >= 0);
+
+                IWheelProvider? provider = WheelProvider.Provider;
+                Check.That("The wheel provider is the running host", provider != null);
+                if (provider == null)
+                {
+                    return;
+                }
+
+                Check.That(
+                    "The rigidbody of the ancestor owns no wheel",
+                    !provider.TryReadWheelCount(outer.NativeEntityId, out _));
+                Check.That(
+                    "The rigidbody of the wheel holds the wheel",
+                    provider.TryReadWheelCount(inner.NativeEntityId, out int innerCount) && innerCount == 1);
+
+                host.Shutdown();
+            }
+        }
+
+        /// <summary>
+        /// The settings a game writes reach the native wheel: the description the
+        /// native wheel holds carries them, and the component reads them back from
+        /// the native wheel.
+        /// </summary>
+        private static void TestWheelSettingsReachTheNativeWheel(string scenePath)
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                host.LoadScene(scenePath);
+
+                GameObject vehicle = new GameObject("ConfiguredVehicle");
+                vehicle.transform.position = new Vector3(0f, 0.9f, 8f);
+                Rigidbody body = vehicle.AddComponent<Rigidbody>();
+                body.mass = 100f;
+                vehicle.AddComponent<BoxCollider>();
+
+                GameObject wheelObject = new GameObject("ConfiguredWheel");
+                wheelObject.transform.SetParent(vehicle.transform, false);
+                WheelCollider wheel = wheelObject.AddComponent<WheelCollider>();
+
+                IWheelProvider? provider = WheelProvider.Provider;
+                Check.That("The wheel provider is the running host", provider != null);
+                if (provider == null)
+                {
+                    return;
+                }
+
+                Check.That(
+                    "The native wheel holds the description of the wheel",
+                    provider.TryReadWheelDesc(wheel.VehicleEntity, wheel.WheelIndex, out WheelSpec desc));
+                Check.Equal("The native wheel holds the wheel mass", 20f, desc.mass);
+
+                wheel.motorTorque = 500f;
+                wheel.brakeTorque = 100f;
+                wheel.steerAngle = 12f;
+                wheel.radius = 0.5f;
+
+                Check.That(
+                    "The native wheel holds the settings of the wheel",
+                    provider.TryReadWheelDesc(wheel.VehicleEntity, wheel.WheelIndex, out WheelSpec changed));
+                Check.Equal("The native wheel holds the motor torque", 500f, changed.motorTorque);
+                Check.Equal("The native wheel holds the brake torque", 100f, changed.brakeTorque);
+                Check.Equal("The native wheel holds the steer angle", 12f, changed.steerAngle);
+                Check.Equal("The native wheel holds the radius", 0.5f, changed.radius);
+                Check.Equal("The component reads the motor torque from the native wheel", 500f, wheel.motorTorque);
+                Check.Equal("The component reads the steer angle from the native wheel", 12f, wheel.steerAngle);
+                Check.Equal("The component reads the radius from the native wheel", 0.5f, wheel.radius);
+
+                host.Shutdown();
+            }
+        }
+
+        /// <summary>
+        /// The wheel crossings hand their values to the native buffer without a
+        /// managed array, so a wheel that is read every frame allocates nothing.
+        /// </summary>
+        private static void TestWheelCrossingsDoNotAllocate(string scenePath)
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                host.LoadScene(scenePath);
+
+                WheelCollider? wheel = FrontLeftWheel();
+                if (wheel == null)
+                {
+                    Check.That("The wheel of the allocation scene exists", false);
+                    return;
+                }
+
+                // Warm up: the first crossing pays the one-time costs of the call path.
+                wheel.motorTorque = 100f;
+                Check.That("The wheel reads its state", wheel.rpm >= 0f);
+
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                for (int step = 0; step < 32; step++)
+                {
+                    wheel.motorTorque = 100f + step;
+                    float rpm = wheel.rpm;
+                    wheel.steerAngle = 5f;
+                    float radius = wheel.radius;
+                    if (rpm < 0f || radius < 0f)
+                    {
+                        break;
+                    }
+                }
+                long delta = GC.GetAllocatedBytesForCurrentThread() - before;
+
+                Check.That(
+                    "The wheel crossings allocate no managed memory (delta " + delta.ToString(CultureInfo.InvariantCulture) + " bytes)",
+                    delta == 0);
 
                 host.Shutdown();
             }

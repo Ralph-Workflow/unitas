@@ -40,6 +40,7 @@
   "unitas_runtime_wheel_configure_at": "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n        public static extern int unitas_runtime_wheel_configure_at(ulong runtime, ulong entity, UIntPtr index, ulong inBuffer);",
   "unitas_runtime_wheel_count": "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n        public static extern int unitas_runtime_wheel_count(ulong runtime, ulong entity, ulong outBuffer);",
   "unitas_runtime_wheel_create": "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n        public static extern int unitas_runtime_wheel_create(ulong runtime, ulong entity, ulong inBuffer);",
+  "unitas_runtime_wheel_desc_at": "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n        public static extern int unitas_runtime_wheel_desc_at(ulong runtime, ulong entity, UIntPtr index, ulong outBuffer);",
   "unitas_runtime_wheel_pose_at": "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n        public static extern int unitas_runtime_wheel_pose_at(ulong runtime, ulong entity, UIntPtr index, ulong outBuffer);",
   "unitas_runtime_wheel_state_at": "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n        public static extern int unitas_runtime_wheel_state_at(ulong runtime, ulong entity, UIntPtr index, ulong outBuffer);"
 }

@@ -44,7 +44,9 @@ namespace UnityEngine
     {
         bool TryAppendWheel(ulong vehicleEntity, float vehicleMass, WheelSpec spec, out int index);
 
-        bool TryConfigureWheel(ulong vehicleEntity, int index, float motorTorque, float brakeTorque, float steerAngle);
+        bool TryConfigureWheel(ulong vehicleEntity, int index, WheelSpec spec);
+
+        bool TryReadWheelDesc(ulong vehicleEntity, int index, out WheelSpec desc);
 
         bool TryReadWheelState(ulong vehicleEntity, int index, out WheelState state);
 
@@ -65,7 +67,8 @@ namespace UnityEngine
 
     /// <summary>
     /// A wheel of a vehicle. The managed component holds the authored parameters and
-    /// reads its state and pose from the native wheel it is bound to.
+    /// reads its configuration, its state and its pose from the native wheel it is
+    /// bound to.
     /// </summary>
     public sealed class WheelCollider : Component
     {
@@ -79,24 +82,33 @@ namespace UnityEngine
             damper = 4500f,
             targetPosition = 0.5f,
         };
-        private float _motorTorque;
-        private float _brakeTorque;
-        private float _steerAngle;
         private ulong _vehicleEntity;
         private int _wheelIndex = -1;
 
         public float radius
         {
-            get => _spec.radius;
-            set => _spec.radius = value;
+            get => LiveSpec().radius;
+            set
+            {
+                _spec.radius = value;
+                PushConfiguration();
+            }
         }
 
         public float mass
         {
-            get => _spec.mass;
-            set => _spec.mass = value;
+            get => LiveSpec().mass;
+            set
+            {
+                _spec.mass = value;
+                PushConfiguration();
+            }
         }
 
+        /// <summary>
+        /// The drag of the wheel. The native wheel does not carry it, so the component
+        /// keeps the authored value.
+        /// </summary>
         public float damping
         {
             get => _spec.damping;
@@ -105,28 +117,48 @@ namespace UnityEngine
 
         public float suspensionDistance
         {
-            get => _spec.suspensionDistance;
-            set => _spec.suspensionDistance = value;
+            get => LiveSpec().suspensionDistance;
+            set
+            {
+                _spec.suspensionDistance = value;
+                PushConfiguration();
+            }
         }
 
         public float spring
         {
-            get => _spec.spring;
-            set => _spec.spring = value;
+            get => LiveSpec().spring;
+            set
+            {
+                _spec.spring = value;
+                PushConfiguration();
+            }
         }
 
         public float damper
         {
-            get => _spec.damper;
-            set => _spec.damper = value;
+            get => LiveSpec().damper;
+            set
+            {
+                _spec.damper = value;
+                PushConfiguration();
+            }
         }
 
         public float targetPosition
         {
-            get => _spec.targetPosition;
-            set => _spec.targetPosition = value;
+            get => LiveSpec().targetPosition;
+            set
+            {
+                _spec.targetPosition = value;
+                PushConfiguration();
+            }
         }
 
+        /// <summary>
+        /// The place of the wheel in its vehicle. The native wheel binds its place
+        /// when the wheel joins the vehicle, so the component keeps the authored one.
+        /// </summary>
         public Vector3 center
         {
             get => _spec.center;
@@ -135,30 +167,30 @@ namespace UnityEngine
 
         public float motorTorque
         {
-            get => _motorTorque;
+            get => LiveSpec().motorTorque;
             set
             {
-                _motorTorque = value;
+                _spec.motorTorque = value;
                 PushConfiguration();
             }
         }
 
         public float brakeTorque
         {
-            get => _brakeTorque;
+            get => LiveSpec().brakeTorque;
             set
             {
-                _brakeTorque = value;
+                _spec.brakeTorque = value;
                 PushConfiguration();
             }
         }
 
         public float steerAngle
         {
-            get => _steerAngle;
+            get => LiveSpec().steerAngle;
             set
             {
-                _steerAngle = value;
+                _spec.steerAngle = value;
                 PushConfiguration();
             }
         }
@@ -223,9 +255,6 @@ namespace UnityEngine
         internal void ApplySpec(WheelSpec spec)
         {
             _spec = spec;
-            _motorTorque = spec.motorTorque;
-            _brakeTorque = spec.brakeTorque;
-            _steerAngle = spec.steerAngle;
         }
 
         /// <summary>Binds the component to the wheel of a native vehicle.</summary>
@@ -238,6 +267,31 @@ namespace UnityEngine
         internal ulong VehicleEntity => _vehicleEntity;
 
         internal int WheelIndex => _wheelIndex;
+
+        /// <summary>The description the native wheel holds, or the authored one.</summary>
+        private WheelSpec LiveSpec()
+        {
+            if (!TryReadDesc(out WheelSpec desc))
+            {
+                return _spec;
+            }
+
+            desc.damping = _spec.damping;
+            desc.center = _spec.center;
+            return desc;
+        }
+
+        private bool TryReadDesc(out WheelSpec desc)
+        {
+            desc = default;
+            IWheelProvider? provider = WheelProvider.Provider;
+            if (_vehicleEntity == 0 || _wheelIndex < 0 || provider == null)
+            {
+                return false;
+            }
+
+            return provider.TryReadWheelDesc(_vehicleEntity, _wheelIndex, out desc);
+        }
 
         private bool TryReadState(out WheelState state)
         {
@@ -259,7 +313,19 @@ namespace UnityEngine
                 return;
             }
 
-            provider.TryConfigureWheel(_vehicleEntity, _wheelIndex, _motorTorque, _brakeTorque, _steerAngle);
+            if (provider.TryConfigureWheel(_vehicleEntity, _wheelIndex, _spec))
+            {
+                return;
+            }
+
+            // The native wheel rejected the description, so the component keeps the
+            // description the native wheel holds.
+            if (provider.TryReadWheelDesc(_vehicleEntity, _wheelIndex, out WheelSpec desc))
+            {
+                desc.damping = _spec.damping;
+                desc.center = _spec.center;
+                _spec = desc;
+            }
         }
     }
 }
