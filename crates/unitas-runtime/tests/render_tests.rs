@@ -892,9 +892,10 @@ fn a_live_material_change_refreshes_only_the_slots_that_draw_it() -> Result<(), 
         .last()
         .cloned()
         .ok_or("the changed frame presented no material")?;
+    // The instance colour is RGBA with an alpha of one since 95e6a92.
     let shared_after: Vec<_> = after
         .iter()
-        .filter(|entry| entry.0 == vec![0.1, 0.9, 0.3])
+        .filter(|entry| entry.0 == vec![0.1, 0.9, 0.3, 1.0])
         .collect();
     assert_eq!(
         shared_after.len(),
@@ -907,7 +908,7 @@ fn a_live_material_change_refreshes_only_the_slots_that_draw_it() -> Result<(), 
     }
     let untouched: Vec<_> = after
         .iter()
-        .filter(|entry| entry.0 == vec![0.9, 0.1, 0.1])
+        .filter(|entry| entry.0 == vec![0.9, 0.1, 0.1, 1.0])
         .collect();
     assert_eq!(
         untouched.len(),
@@ -1080,7 +1081,7 @@ fn a_binding_override_survives_the_material_refresh() -> Result<(), Box<dyn Erro
     );
     let refreshed: Vec<_> = after
         .iter()
-        .filter(|entry| entry.0 == vec![0.1, 0.9, 0.3])
+        .filter(|entry| entry.0 == vec![0.1, 0.9, 0.3, 1.0])
         .collect();
     assert_eq!(
         refreshed.len(),
