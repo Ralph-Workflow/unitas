@@ -71,6 +71,7 @@ fn list_diagnostics(args: &Value) -> Result<Value, String> {
                 blocked.identifier
             ),
             "location": blocked.identifier,
+            "path": blocked.identifier,
         }));
     }
     for modification in &open_report.package_modifications {
@@ -80,6 +81,7 @@ fn list_diagnostics(args: &Value) -> Result<Value, String> {
             "identifier": modification.package,
             "message": modification.message,
             "location": modification.package,
+            "path": modification.package,
         }));
     }
     for entry in &project.inventory().entries {
@@ -97,6 +99,7 @@ fn list_diagnostics(args: &Value) -> Result<Value, String> {
                 state.label()
             ),
             "location": entry.path.to_string_lossy(),
+            "path": entry.path.to_string_lossy(),
             "state": state.label(),
         }));
     }

@@ -9,6 +9,7 @@ namespace Unitas.Editor.Mcp
     {
         public const string CompileOrigin = "unitas://scripts/compile";
         public const string DiagnoseOrigin = "unitas://scripts/diagnose";
+        public const string CompileCategory = "compile";
 
         public static void Register(McpHost host)
         {
@@ -77,6 +78,7 @@ namespace Unitas.Editor.Mcp
             int warningCount = 0;
             foreach (ScriptDiagnostic diagnostic in result.Diagnostics)
             {
+                string severity = SeverityLabel(diagnostic.Severity);
                 if (diagnostic.Severity == ScriptDiagnosticSeverity.Error)
                 {
                     errorCount++;
@@ -86,16 +88,18 @@ namespace Unitas.Editor.Mcp
                     warningCount++;
                 }
 
+                string file = RelativeDiagnosticFile(root, diagnostic.File);
                 diagnostics.Add(new JsonObject
                 {
                     ["identifier"] = diagnostic.Id,
-                    ["severity"] = SeverityLabel(diagnostic.Severity),
+                    ["severity"] = severity,
                     ["message"] = diagnostic.Message,
                     ["assembly"] = diagnostic.Assembly,
-                    ["file"] = RelativeDiagnosticFile(root, diagnostic.File),
+                    ["file"] = file,
                     ["line"] = diagnostic.Line,
                     ["column"] = diagnostic.Column,
                 });
+                host.Diagnostics.Ingest(severity, CompileCategory, file, diagnostic.Message, CompileOrigin);
             }
 
             JsonArray activeAssemblies = new JsonArray();

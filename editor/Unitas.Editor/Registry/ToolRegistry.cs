@@ -166,6 +166,23 @@ namespace Unitas.Editor.Mcp
             tools.Add(definition.Name, new RegisteredTool(definition, handler));
         }
 
+        public ToolHandler? FindHandler(string name)
+        {
+            return tools.TryGetValue(name, out RegisteredTool? tool) ? tool.Handler : null;
+        }
+
+        public bool ReplaceHandler(string name, ToolHandler handler)
+        {
+            ArgumentNullException.ThrowIfNull(handler);
+            if (!tools.TryGetValue(name, out RegisteredTool? tool))
+            {
+                return false;
+            }
+
+            tools[name] = new RegisteredTool(tool.Definition, handler);
+            return true;
+        }
+
         public IReadOnlyList<ToolDefinition> Definitions()
         {
             List<ToolDefinition> definitions = new List<ToolDefinition>();

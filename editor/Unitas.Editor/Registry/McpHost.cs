@@ -15,6 +15,7 @@ namespace Unitas.Editor.Mcp
         private readonly AuditLog auditLog;
         private readonly IPersonCredential personCredential;
         private readonly PersonRequestStore personRequests;
+        private readonly DiagnosticsStore diagnostics;
 
         // shortcut: the Contract's Authorizer exposes no session lookup, so the host
         // mirrors each session's identity at creation time for audit records; revisit
@@ -53,6 +54,7 @@ namespace Unitas.Editor.Mcp
             tools = new ToolRegistry();
             resources = new ResourceRegistry();
             operations = new OperationStore();
+            diagnostics = new DiagnosticsStore(clock);
         }
 
         public IClock Clock => clock;
@@ -64,6 +66,8 @@ namespace Unitas.Editor.Mcp
         public IPersonCredential PersonCredential => personCredential;
 
         public PersonRequestStore PersonRequests => personRequests;
+
+        public DiagnosticsStore Diagnostics => diagnostics;
 
         public string? CurrentSessionId => currentSessionId;
 
@@ -186,6 +190,16 @@ namespace Unitas.Editor.Mcp
         public void RegisterTool(ToolDefinition definition, ToolHandler handler)
         {
             tools.Register(definition, handler);
+        }
+
+        public ToolHandler? FindToolHandler(string name)
+        {
+            return tools.FindHandler(name);
+        }
+
+        public bool ReplaceToolHandler(string name, ToolHandler handler)
+        {
+            return tools.ReplaceHandler(name, handler);
         }
 
         public void RegisterResource(ResourceDefinition definition, ResourceReader reader)

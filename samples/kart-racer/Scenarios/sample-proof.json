@@ -117,6 +117,48 @@
         "scripted",
         "packaged_replay"
       ]
+    },
+    {
+      "id": "brake_packaged",
+      "scenario": "Scenarios/brake.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "packaged": {
+        "assertions": [
+          "Kart brake stop distance",
+          "over 6.0 m bound",
+          "m/s sufficient"
+        ]
+      },
+      "front_ends": [
+        "scripted",
+        "packaged_replay"
+      ]
+    },
+    {
+      "id": "steer_packaged",
+      "scenario": "Scenarios/steer.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "packaged": {
+        "assertions": [
+          "Lap 1 completed"
+        ]
+      },
+      "front_ends": [
+        "scripted",
+        "packaged_replay"
+      ]
     }
   ]
 }

@@ -374,6 +374,8 @@ namespace Unitas.Editor.Mcp
             ExecuteMethodTools.Register(host);
             CommandPaletteTools.Register(host);
             host.TryRegisterNativeLibrary();
+            DiagnosticsTools.Register(host);
+            playSessions.AttachDiagnostics(host.Diagnostics);
         }
 
         public static McpHost CreateHostWithDefaults()

@@ -503,6 +503,30 @@ namespace UnityEngine
             }
         }
 
+        internal static void DestroyPendingDestroys()
+        {
+            List<PendingDestroy>? due = null;
+            lock (s_registryLock)
+            {
+                if (s_pendingDestroys.Count == 0)
+                {
+                    return;
+                }
+
+                due = new List<PendingDestroy>(s_pendingDestroys);
+                s_pendingDestroys.Clear();
+            }
+
+            for (int index = 0; index < due.Count; index++)
+            {
+                Object target = due[index].Target;
+                if (!target._destroyed && !target._unassignedReference)
+                {
+                    DestroyNow(target);
+                }
+            }
+        }
+
         private sealed class PendingDestroy
         {
             internal PendingDestroy(Object target, float deadline)

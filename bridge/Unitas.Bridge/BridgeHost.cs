@@ -628,6 +628,7 @@ namespace Unitas.Bridge
                 _sceneCameras.Clear();
                 _sceneAudioSources.Clear();
                 _sceneUiComponents.Clear();
+                UnityEngine.Object.DestroyPendingDestroys();
                 StopAllSafely();
                 if (ReferenceEquals(Physics.Provider, this))
                 {

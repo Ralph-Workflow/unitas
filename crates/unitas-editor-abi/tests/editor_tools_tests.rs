@@ -12,6 +12,7 @@ const MATERIAL_GUID: &str = "11111111111111111111111111111111";
 const TEXT_GUID: &str = "22222222222222222222222222222222";
 const SCENE_GUID: &str = "33333333333333333333333333333333";
 const SCRIPT_GUID: &str = "44444444444444444444444444444444";
+const BOOTSTRAP_GUID: &str = "66666666666666666666666666666666";
 
 const MATERIAL: &str = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!21 &2100000\nMaterial:\n  serializedVersion: 6\n  m_Name: Brick\n";
 const SCENE: &str = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!29 &1\nScene:\n  m_Name: Main\n--- !u!1 &1000\nGameObject:\n  m_Name: Cube\n  m_Material: {fileID: 2100000, guid: 11111111111111111111111111111111, type: 2}\n";
@@ -468,6 +469,37 @@ fn diagnostics_list_reports_the_trust_blocked_script() -> TestResult {
         entry["category"] == json!("import")
             && entry["severity"] == json!("warning")
             && entry["state"] == json!("blocked by trust")
+            && entry["location"] == json!("Assets/Scripts/Player.cs")
+            && entry["path"] == entry["location"]
+    }));
+    Ok(())
+}
+
+#[test]
+fn diagnostics_list_reports_the_path_of_the_trust_entry() -> TestResult {
+    let root = temp_dir("diagnostics_trust")?;
+    build_project(&root)?;
+    write_file(
+        &root.join("Assets/Scripts/Bootstrap.cs"),
+        "[InitializeOnLoad]\npublic class Bootstrap {}\n",
+    )?;
+    write_file(
+        &root.join("Assets/Scripts/Bootstrap.cs.meta"),
+        &meta_with_labels(BOOTSTRAP_GUID, "MonoImporter:", &[]),
+    )?;
+    let table = table()?;
+
+    let diagnostics = table.invoke("diagnostics.list", &project_args(&root));
+    assert_eq!(diagnostics["error"], json!(null));
+    let entries = diagnostics["diagnostics"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(entries.iter().any(|entry| {
+        entry["category"] == json!("trust")
+            && entry["identifier"] == json!("initialize-on-load script")
+            && entry["location"] == json!("Assets/Scripts/Bootstrap.cs")
+            && entry["path"] == entry["location"]
     }));
     Ok(())
 }

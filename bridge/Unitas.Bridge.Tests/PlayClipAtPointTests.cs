@@ -15,6 +15,7 @@ namespace Unitas.Bridge.Tests
             TestMixShowsEnergyAtPosition();
             TestPositionAffectsAttenuationAndPan();
             TestTempVoiceAbsentAfterClipEnds();
+            TestPendingDestroyDoesNotLeakIntoNextHost();
         }
 
         private static void TestNullClipNoops()
@@ -112,6 +113,43 @@ namespace Unitas.Bridge.Tests
                     "no AudioSource remains after PlayClipAtPoint cleanup",
                     0,
                     remaining.Length);
+            }
+        }
+
+        private static void TestPendingDestroyDoesNotLeakIntoNextHost()
+        {
+            GameObject leftover = new GameObject("Dead host audio");
+            AudioSource leftoverSource = leftover.AddComponent<AudioSource>();
+            using (BridgeHost host = new BridgeHost())
+            {
+                UnityEngine.Object.Destroy(leftoverSource, 0.5f);
+                host.Tick(0.1f);
+            }
+
+            Check.That(
+                "a destroy queued by a dead host dies with that host",
+                leftoverSource == null);
+
+            using (BridgeHost host = new BridgeHost())
+            {
+                host.Tick(1.0f);
+                Check.That(
+                    "the next host keeps no AudioSource of the dead host",
+                    UnityEngine.Object.FindObjectsOfType<AudioSource>().Length == 0);
+
+                UnityEngine.Object.DestroyImmediate(leftover);
+                int before = UnityEngine.Object.FindObjectsOfType<AudioSource>().Length;
+                AudioClip clip = AudioClip.Create("ClipAtPointAfterDeadHost", ClipFrames, 1, SampleRate);
+                AudioSource.PlayClipAtPoint(clip, new Vector3(0f, 0f, 1f), 1f);
+                host.MixAudio(ClipFrames + 4);
+                host.Tick(clip.length + 0.05);
+                Check.That(
+                    "the next host destroys its own one shot audio",
+                    GameObject.Find("One shot audio") == null);
+                Check.Equal(
+                    "the next host's one shot cleanup leaves no AudioSource behind",
+                    before,
+                    UnityEngine.Object.FindObjectsOfType<AudioSource>().Length);
             }
         }
 

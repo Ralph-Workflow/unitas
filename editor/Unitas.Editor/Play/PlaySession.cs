@@ -13,12 +13,15 @@ namespace Unitas.Editor.Mcp
         public const string StatePaused = "paused";
         public const string StateStopped = "stopped";
         public const string StateSessionEnded = "session-ended";
+        public const string CrashOrigin = "unitas://play/crash";
+        public const string CrashCategory = "play";
 
         // The worker opens its debug adapter at the first instrumented hit, so a
         // connection attempt that fails right away means the adapter is not up yet.
         private static readonly TimeSpan DebugConnectProbe = TimeSpan.FromMilliseconds(250);
 
         private readonly IPlayWorker worker;
+        private readonly DiagnosticsStore? diagnostics;
         private readonly object sessionLock = new object();
         private readonly object debugLock = new object();
         private readonly Dictionary<string, PendingBreakpoint> pendingBreakpoints =
@@ -31,7 +34,8 @@ namespace Unitas.Editor.Mcp
             string ownerSessionId,
             string operationId,
             IPlayWorker worker,
-            int? debugPort = null)
+            int? debugPort = null,
+            DiagnosticsStore? diagnostics = null)
         {
             ArgumentNullException.ThrowIfNull(playSessionId);
             ArgumentNullException.ThrowIfNull(ownerSessionId);
@@ -42,6 +46,7 @@ namespace Unitas.Editor.Mcp
             OwnerSessionId = ownerSessionId;
             OperationId = operationId;
             this.worker = worker;
+            this.diagnostics = diagnostics;
             DebugPort = debugPort;
             State = StatePaused;
             DeltaSeconds = 1.0 / 60.0;
@@ -474,7 +479,26 @@ namespace Unitas.Editor.Mcp
         private void MarkSessionEndedLocked()
         {
             State = StateSessionEnded;
+            if (Crashed)
+            {
+                return;
+            }
+
             Crashed = true;
+            IngestCrashTailLocked();
+        }
+
+        private void IngestCrashTailLocked()
+        {
+            if (diagnostics == null || worker is not IPlayWorkerErrorLog errorLog)
+            {
+                return;
+            }
+
+            foreach (string line in errorLog.LastErrorLines)
+            {
+                diagnostics.Ingest("error", CrashCategory, string.Empty, line, CrashOrigin);
+            }
         }
 
         private JsonObject BuildStatePayloadLocked()
@@ -627,6 +651,7 @@ namespace Unitas.Editor.Mcp
         private readonly Dictionary<string, string> activeByOwner =
             new Dictionary<string, string>(StringComparer.Ordinal);
         private readonly object managerLock = new object();
+        private DiagnosticsStore? diagnosticsStore;
         private long nextPlaySessionId;
 
         public PlaySessionManager()
@@ -647,6 +672,15 @@ namespace Unitas.Editor.Mcp
 
         public PlayWorkerFactory WorkerFactory => bundleDir => workerFactory(bundleDir, null);
 
+        public void AttachDiagnostics(DiagnosticsStore store)
+        {
+            ArgumentNullException.ThrowIfNull(store);
+            lock (managerLock)
+            {
+                diagnosticsStore = store;
+            }
+        }
+
         public PlaySession StartSession(
             string ownerSessionId,
             string operationId,
@@ -663,7 +697,7 @@ namespace Unitas.Editor.Mcp
             {
                 nextPlaySessionId++;
                 string playSessionId = "play-session-" + nextPlaySessionId;
-                session = new PlaySession(playSessionId, ownerSessionId, operationId, worker, debugPort);
+                session = new PlaySession(playSessionId, ownerSessionId, operationId, worker, debugPort, diagnosticsStore);
                 sessions[playSessionId] = session;
                 activeByOwner[ownerSessionId] = playSessionId;
             }
