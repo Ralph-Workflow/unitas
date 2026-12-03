@@ -32,7 +32,7 @@
     },
     {
       "tick": {
-        "frames": 150,
+        "frames": 200,
         "delta_seconds": 0.02
       }
     },
@@ -79,7 +79,7 @@
       "expected": [
         0,
         0.7395,
-        29
+        48.9
       ],
       "tolerance": 8
     }

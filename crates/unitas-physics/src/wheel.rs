@@ -322,6 +322,20 @@ pub struct Vehicle {
     substep_speed_threshold: f64,
     steps_below_threshold: usize,
     steps_above_threshold: usize,
+    contact_storage: ContactStorage,
+}
+
+/// The storage of the wheel contacts of a tick. The vehicle owns it so a
+/// warmed tick reuses the buffer instead of allocating a new one. It holds
+/// no simulation state of its own, so it takes no part in the equality of
+/// a vehicle.
+#[derive(Clone, Debug, Default)]
+struct ContactStorage(Vec<Option<crate::query::QueryHit>>);
+
+impl PartialEq for ContactStorage {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
 }
 
 impl Vehicle {
@@ -347,6 +361,7 @@ impl Vehicle {
             substep_speed_threshold: 5.0,
             steps_below_threshold: 1,
             steps_above_threshold: 1,
+            contact_storage: ContactStorage::default(),
         })
     }
 
@@ -611,12 +626,15 @@ impl Vehicle {
             layer_mask: self.layer_mask,
         };
         // One sphere cast per wheel per tick, taken from the snapshot
-        // attachment points.
-        let hits: Vec<Option<crate::query::QueryHit>> = self
-            .wheels
-            .iter()
-            .map(|wheel| cast_wheel(world, &snapshot, wheel))
-            .collect();
+        // attachment points. The contacts live in the storage of the
+        // vehicle, which is sized to the wheel count once and reused by
+        // every later tick, so a warmed tick does not allocate.
+        let wheel_count = self.wheels.len();
+        self.contact_storage.0.resize(wheel_count, None);
+        let storage = &mut self.contact_storage.0;
+        for (index, wheel) in self.wheels.iter().enumerate() {
+            storage[index] = cast_wheel(world, &snapshot, wheel);
+        }
         let step = delta_seconds / substeps as f64;
         let inertia = self.effective_inertia(world);
         let damping_scale = self.damping_scale(step, inertia);
@@ -625,14 +643,15 @@ impl Vehicle {
         let mut transient = snapshot.clone();
         let mut force = [0.0; 3];
         let mut torque = [0.0; 3];
+        let hits = &self.contact_storage.0;
         for _ in 0..substeps {
             let mut wheel_force = [0.0; 3];
             let mut wheel_torque = [0.0; 3];
             for (index, wheel) in self.wheels.iter_mut().enumerate() {
                 let (current_force, current_torque) = step_wheel(
                     wheel,
-                    &transient,
                     &snapshot,
+                    &transient,
                     world,
                     step,
                     damping_scale,
@@ -802,10 +821,12 @@ fn cast_wheel(
 }
 
 /// The forces of one wheel against the chassis frame `frame`, which carries
-/// the geometry and the suspension, and the chassis frame `motion`, which
-/// carries the motion the tire reacts to. The two frames differ while the
-/// transient predictor advances its own state: the wheel spin stays slaved
-/// to the motion of the real body.
+/// the geometry of the wheel and the motion the tire reacts to, and the
+/// chassis frame `motion`, which carries the motion the damper rate is
+/// evaluated on. The two frames differ while the transient predictor
+/// advances its own state: the wheel spin stays slaved to the motion of the
+/// real body, and the contact the wheel was cast from stays the contact the
+/// suspension measures.
 fn step_wheel(
     wheel: &mut WheelCollider,
     frame: &VehicleFrame,
@@ -875,14 +896,11 @@ fn step_grounded_wheel(
     let desc = wheel.desc;
     let (normal, forward_dir, sideways_dir) = wheel_contact_axes(&desc, frame, down, hit.normal);
     let (compression, normal_force) =
-        compute_wheel_suspension(&desc, frame, world, hit, attachment, down, damping_scale);
+        compute_wheel_suspension(&desc, motion, world, hit, attachment, down, damping_scale);
     let contact_lever = subtract(hit.point, frame.position);
     // The tire reacts to the motion of the real body, so the wheel spin
     // stays slaved to the forward speed the world integrates.
-    let contact_velocity = add(
-        motion.velocity,
-        cross(motion.angular_velocity, contact_lever),
-    );
+    let contact_velocity = add(frame.velocity, cross(frame.angular_velocity, contact_lever));
     let (forward_speed, sideways_speed) = (
         dot(contact_velocity, forward_dir),
         dot(contact_velocity, sideways_dir),
@@ -974,7 +992,7 @@ fn wheel_contact_axes(
 
 fn compute_wheel_suspension(
     desc: &WheelDesc,
-    frame: &VehicleFrame,
+    motion: &VehicleFrame,
     world: &World,
     hit: &crate::query::QueryHit,
     attachment: [f64; 3],
@@ -985,10 +1003,10 @@ fn compute_wheel_suspension(
     let suspension_length = hit.distance.clamp(0.0, desc.suspension_distance);
     let compression =
         (desc.suspension_distance - suspension_length).clamp(0.0, desc.suspension_distance);
-    let attachment_lever = subtract(attachment, frame.position);
+    let attachment_lever = subtract(attachment, motion.position);
     let attachment_velocity = add(
-        frame.velocity,
-        cross(frame.angular_velocity, attachment_lever),
+        motion.velocity,
+        cross(motion.angular_velocity, attachment_lever),
     );
     let ground_velocity = world.velocity(hit.entity).unwrap_or([0.0; 3]);
     let compression_rate = dot(subtract(attachment_velocity, ground_velocity), down);
@@ -1166,5 +1184,118 @@ fn sign_of(value: f64) -> f64 {
         -1.0
     } else {
         0.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{BodyDesc, BodyRole, ColliderShape, CollisionDetectionMode3D, Shape};
+
+    const STEP: f64 = 1.0 / 120.0;
+    const GROUND: EntityId = EntityId::new(1);
+    const ALL_LAYERS: u32 = 1;
+
+    fn test_wheel(local_position: [f64; 3]) -> Result<WheelCollider, WheelError> {
+        let desc = WheelDesc::new(0.35, 0.3)?
+            .with_mass(30.0)
+            .with_suspension_spring(SuspensionSpring::new(40_000.0, 4_000.0, 0.5));
+        WheelCollider::new(desc, local_position)
+    }
+
+    /// A vehicle whose damper modes put the modal ratio above one, so the
+    /// tick takes the substepped path that keeps the wheel contacts.
+    fn substepped_vehicle() -> Result<Vehicle, WheelError> {
+        let wheels = vec![
+            test_wheel([-0.8, 0.0, 1.2])?,
+            test_wheel([0.8, 0.0, 1.2])?,
+            test_wheel([-0.8, 0.0, -1.2])?,
+            test_wheel([0.8, 0.0, -1.2])?,
+        ];
+        Ok(Vehicle::new(200.0, wheels)?.with_position([0.0, 0.45, 0.0]))
+    }
+
+    fn flat_ground_world() -> Result<World, crate::PhysicsError> {
+        let mut world = World::new();
+        world.add_body(
+            GROUND,
+            BodyDesc {
+                position: [0.0, -0.5, 0.0],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                mass: 0.0,
+                velocity: [0.0; 3],
+                use_gravity: false,
+                is_trigger: false,
+                collider_shape: ColliderShape::Primitive(Shape::Box {
+                    half_extents: [50.0, 0.5, 50.0],
+                }),
+                layer: ALL_LAYERS,
+                role: BodyRole::Static,
+                friction: 0.6,
+                restitution: 0.0,
+                collision_detection_mode: CollisionDetectionMode3D::Discrete,
+            },
+        )?;
+        Ok(world)
+    }
+
+    /// The vehicle keeps the wheel contacts of a tick in a storage of its
+    /// own, so a warmed tick reuses the buffer instead of allocating a new
+    /// one. The storage holds one contact per wheel, and a warmed tick
+    /// leaves its buffer, its size and its contents untouched.
+    #[test]
+    fn a_warmed_vehicle_tick_reuses_its_contact_storage() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let world = flat_ground_world()?;
+        let mut vehicle = substepped_vehicle()?;
+        for _ in 0..8 {
+            vehicle.tire_and_suspension_forces(&world, STEP)?;
+        }
+        let storage = vehicle.contact_storage.0.as_ptr();
+        let capacity = vehicle.contact_storage.0.capacity();
+        let contacts = vehicle.contact_storage.0.clone();
+        vehicle.tire_and_suspension_forces(&world, STEP)?;
+        assert_eq!(
+            vehicle.contact_storage.0.len(),
+            vehicle.wheels.len(),
+            "the storage holds one contact per wheel"
+        );
+        assert_eq!(
+            vehicle.contact_storage.0.as_ptr(),
+            storage,
+            "the warmed tick must reuse the contact storage"
+        );
+        assert_eq!(
+            vehicle.contact_storage.0.capacity(),
+            capacity,
+            "the warmed tick must not grow the contact storage"
+        );
+        assert_eq!(
+            vehicle.contact_storage.0, contacts,
+            "the storage must hold the contacts of the last tick"
+        );
+        for index in 0..vehicle.wheels.len() {
+            assert!(
+                vehicle.contact_storage.0[index].is_some(),
+                "the wheel {index} must keep the contact of the last tick"
+            );
+            if let Some(hit) = &vehicle.contact_storage.0[index] {
+                assert_eq!(
+                    hit.entity, GROUND,
+                    "the wheel {index} must rest on the ground"
+                );
+            }
+        }
+        // The storage follows the tick: a vehicle lifted off the ground
+        // stores no contact.
+        vehicle.set_pose([0.0, 5.0, 0.0], [0.0, 0.0, 0.0, 1.0]);
+        vehicle.tire_and_suspension_forces(&world, STEP)?;
+        for index in 0..vehicle.wheels.len() {
+            assert!(
+                vehicle.contact_storage.0[index].is_none(),
+                "the wheel {index} must store no contact while the vehicle flies"
+            );
+        }
+        Ok(())
     }
 }

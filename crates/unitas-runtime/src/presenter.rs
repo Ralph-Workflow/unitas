@@ -218,6 +218,15 @@ impl DisplaySettingsState {
         self.pending_window_reconfigure.take()
     }
 
+    /// Reports the queued window reconfigure without consuming it.
+    ///
+    /// The take is one-shot, so a caller that only needs to know whether a
+    /// reconfigure is still queued reads it here and leaves it for the
+    /// window that applies it.
+    pub fn pending_window_reconfigure(&self) -> Option<(u32, u32, bool)> {
+        self.pending_window_reconfigure
+    }
+
     pub fn take_pending_v_sync_count(&mut self) -> Option<u32> {
         self.pending_v_sync_count.take()
     }

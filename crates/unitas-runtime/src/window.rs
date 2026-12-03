@@ -54,6 +54,10 @@ pub use crate::presenter::{
     unitas_runtime_display_v_sync_count, unitas_runtime_display_width, v_sync_count_for_runtime,
     view_matrix_from_transform, with_display_settings,
 };
+pub use crate::window_services::{
+    apply_ime_commit, apply_ime_preedit, apply_text_input, end_frame_with_pacing,
+    take_pending_window_reconfigure,
+};
 
 pub const DEFAULT_WINDOW_TITLE: &str = "unitas";
 pub const DEFAULT_WINDOW_WIDTH: u32 = 1280;
@@ -183,48 +187,6 @@ pub fn frame_pacing_wait_duration(
 ) -> Option<Duration> {
     let interval = frame_pacing_interval(target_frame_rate, v_sync_count)?;
     interval.checked_sub(elapsed).filter(|wait| !wait.is_zero())
-}
-
-/// Ends a frame: request the next redraw, then wait out the frame budget.
-///
-/// The redraw goes out before the wait because a display that paces the
-/// redraw delivers the next frame only on its next tick; a request issued
-/// after the wait misses that tick, so every frame spans two display
-/// intervals and the sustained frame rate halves.
-pub fn end_frame_with_pacing(
-    wait: Option<Duration>,
-    request_redraw: &mut dyn FnMut(),
-    pump_audio: &mut dyn FnMut(),
-) {
-    request_redraw();
-    let Some(wait) = wait else {
-        return;
-    };
-    let deadline = Instant::now() + wait;
-    loop {
-        let now = Instant::now();
-        if now >= deadline {
-            break;
-        }
-        pump_audio();
-        let remaining = deadline.saturating_duration_since(now);
-        let slice = remaining.min(Duration::from_millis(5));
-        if slice.is_zero() {
-            break;
-        }
-        std::thread::sleep(slice);
-    }
-}
-
-/// Takes the pending window reconfigure when a window can apply it.
-///
-/// A reconfigure that arrives before the window exists stays queued, so the
-/// window opens with the requested resolution instead of the default one.
-pub fn take_pending_window_reconfigure(window_ready: bool) -> Option<(u32, u32, bool)> {
-    if !window_ready {
-        return None;
-    }
-    with_display_settings(|display| display.take_pending_window_reconfigure())
 }
 
 pub fn should_exit_window_loop(runtime: &Runtime, config: &WindowConfig, frame_index: u64) -> bool {
@@ -878,25 +840,6 @@ pub fn apply_key_event(input: &mut InputState, physical_key: PhysicalKey, state:
     input.inject_key(key, state == ElementState::Pressed);
 }
 
-pub fn apply_text_input(input: &mut InputState, text: &str) {
-    for ch in text.chars() {
-        if !ch.is_control() {
-            input.queue_char_event(ch);
-        }
-    }
-}
-
-/// Routes an IME commit into the char queue the text field reads.
-pub fn apply_ime_commit(input: &mut InputState, text: &str) {
-    apply_text_input(input, text);
-    apply_ime_preedit(input, "", None);
-}
-
-/// Stores the IME composition the window shows over the focused text field.
-pub fn apply_ime_preedit(input: &mut InputState, text: &str, caret: Option<(usize, usize)>) {
-    input.set_ime_preedit(text, caret);
-}
-
 impl Runtime {
     /// True when a UI text field holds the focus, so the window can allow
     /// IME input for it.
@@ -1533,7 +1476,7 @@ mod tests {
         assert_eq!(unitas_runtime_display_set_resolution(800, 600, 1), 0);
         assert_eq!(take_pending_window_reconfigure(false), None);
         assert_eq!(
-            with_display_settings(|display| display.take_pending_window_reconfigure()),
+            with_display_settings(|display| display.pending_window_reconfigure()),
             Some((800, 600, true)),
             "a reconfigure that arrives before the window exists must stay queued"
         );

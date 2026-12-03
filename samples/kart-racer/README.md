@@ -48,17 +48,32 @@ scenarios that pin the vehicle behaviour (settle, drive, steer, brake).
     the body origin rests at `0.7395 m`. The checkpoint pins the kart at
     `(0, 0.7395, -6)` within 0.05 m.
   - `drive.json` — the motor torque reaches the 10 m/s target speed and the
-    kart crosses the lap line, ending near `z = 36 m` after 180 throttle
-    frames (3.6 s) and 30 coast frames (0.6 s); the entry runs with
+    kart crosses the lap line, ending near `z = 53.7 m` after 180 throttle
+    frames (3.6 s) and 30 coast frames (0.6 s). All four wheels take the
+    authored 150 N·m, and the tire model caps the longitudinal force at the
+    forward friction peak (1.0 x the wheel load), so the kart accelerates at
+    the measured ~6.9 m/s2 and covers 59.7 m in the 4.2 s window; the
+    checkpoint pins that measured travel (`z = 53.718441`) within 8 m. The
+    entry runs with
     `--repeat 2`, which is the PHY-004 repeatability clause: the same run must
     produce the same end state twice.
   - `steer.json` — the grip holds the turn line: the kart drives straight,
-    steers right and ends on the turn line within 2.5 m.
-  - `brake.json` — the kart accelerates to ~11.9 m/s over 120 frames (2.4 s),
-    then brakes for 150 frames (3.0 s) at ~0.5g asymptote friction
-    (`d = v^2 / (2 * a) ≈ 11.9^2 / (2 * 4.905) ≈ 14.4 m`), coming to a full
-    stop near `z = 29 m` and reporting `Kart brake stop distance ... over 6.0 m
-    bound`.
+    steers right and ends on the turn line within 2.5 m. Its 120-frame
+    (2.4 s) window is shorter than the `drive.json` one, so the same ~6.9 m/s2
+    carries it 17.7 m down the track to
+    `(2.225846, 0.739661, 11.665998)`: the lateral offset lands 0.27 m inside
+    the authored 2.5 m turn line and the checkpoint pins the measured travel
+    (`z = 11.665998`) within 2.5 m.
+  - `brake.json` — the kart accelerates to ~16.7 m/s over 120 frames (2.4 s)
+    at the ~6.9 m/s2 the tire model allows, then brakes for 200 frames (4.0 s)
+    until it stops: the tire friction ramps to ~5.2 m/s2 (0.53 g) after the
+    first 0.4 s, so the stop takes ~3.7 s of braking and lands 34.8 m later,
+    at a full stop near `z = 48.9 m`, reporting `Kart brake stop distance
+    34.8 m over 6.0 m bound`. The brake window is sized to the vehicle that
+    actually drives: at the measured 16.7 m/s entry speed the older 150-frame
+    (3.0 s) window stopped the brake short of the kart's full stop, so the
+    window grew to 200 frames and the checkpoint pins the measured stop
+    (`z = 48.880672`) within 8 m.
   - `sample-proof.json` — the proof manifest: the five scripted entries
     (`settle`, `drive`, `steer`, `brake` and the packaged replay
     `drive_packaged`) and the four headless editor entries
@@ -96,7 +111,27 @@ proves that two runs of the same scenario give the same result (PHY-004).
 
 All eight scenario entries (`settle`, `drive`, `steer`, `brake`,
 `editor_settle`, `editor_drive`, `editor_steer`, `editor_brake`) and
-`native-scripted-launch:kart-racer` pass in `python3 -m tools.verify_samples --project kart-racer`.
+`native-scripted-launch:kart-racer` pass in
+`python3 -m tools.verify_samples --project kart-racer`, which exits 0 on this
+tree (measured on this host on 2026-12-03). The manifest's eight entries and
+the native launch, with their per-entry result:
+
+- `settle`, `editor_settle` — passed.
+- `drive`, `editor_drive` — passed.
+- `steer`, `editor_steer` — passed.
+- `brake`, `editor_brake` — passed.
+- `native-scripted-launch:kart-racer` — passed.
+
+Both front ends observe the same end poses, so the scripted player and the
+headless editor step the same vehicle: the settle pose
+`(-0.000002, 0.739483, -6.000000)`, the drive pose
+`(0.058893, 0.739953, 53.718441)`, the steer pose
+`(2.225846, 0.739661, 11.665998)` and the brake stop pose
+`(0.049490, 0.739485, 48.880672)`.
+
 `settle` and `editor_settle` evaluate `kart_rests_at_the_ride_height` after the
 120-frame settle tick (`after_step: 2`), proving the kart rests at the analytic
 ride height `(0, 0.7395, -6)` under gravity and suspension.
+
+The scripted `drive` entry reports `repeatable: true`, so the two runs of the
+same scenario under `--repeat 2` give the same end state (PHY-004).

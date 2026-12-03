@@ -45,6 +45,7 @@ pub mod ui;
 pub mod video;
 pub mod web_presenter;
 pub mod window;
+pub mod window_services;
 
 pub use abi::*;
 pub use abi_video::*;

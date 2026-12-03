@@ -2,9 +2,11 @@
 //! IME ingestion into the char queue.
 
 use unitas_runtime::input::InputState;
-use unitas_runtime::window::{
-    apply_ime_commit, apply_ime_preedit, end_frame_with_pacing, take_pending_window_reconfigure,
+use unitas_runtime::presenter::{
     unitas_runtime_display_reset, unitas_runtime_display_set_resolution, with_display_settings,
+};
+use unitas_runtime::window_services::{
+    apply_ime_commit, apply_ime_preedit, end_frame_with_pacing, take_pending_window_reconfigure,
 };
 
 #[test]
@@ -34,7 +36,7 @@ fn pending_window_reconfigure_stays_queued_until_a_window_can_apply_it() {
     assert_eq!(unitas_runtime_display_set_resolution(800, 600, 1), 0);
     assert_eq!(take_pending_window_reconfigure(false), None);
     assert_eq!(
-        with_display_settings(|display| display.take_pending_window_reconfigure()),
+        with_display_settings(|display| display.pending_window_reconfigure()),
         Some((800, 600, true)),
         "a reconfigure that arrives before the window exists must stay queued"
     );

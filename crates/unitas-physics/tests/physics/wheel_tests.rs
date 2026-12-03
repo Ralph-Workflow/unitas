@@ -215,6 +215,70 @@ fn motor_torque_accelerates_the_vehicle() -> Result<(), WheelError> {
     Ok(())
 }
 
+/// A wheel of a vehicle whose wheels stand at the same place, built like the
+/// wheel of a cooked kart scene.
+fn coincident_wheel(local_position: [f64; 3]) -> Result<WheelCollider, WheelError> {
+    let desc = WheelDesc::new(WHEEL_RADIUS, SUSPENSION_DISTANCE)?
+        .with_mass(20.0)
+        .with_suspension_spring(SuspensionSpring::new(35_000.0, 4_500.0, 0.5))
+        .with_forward_friction(WheelFrictionCurve::new(0.2, 1.0, 0.8, 0.75, 1.5))
+        .with_sideways_friction(WheelFrictionCurve::new(0.2, 1.0, 0.8, 0.75, 1.5));
+    WheelCollider::new(desc, local_position)
+}
+
+/// The wheels of a vehicle that stand at the same place keep the contact they
+/// were cast from: the driven wheel spins on its motor torque even though the
+/// body it belongs to stands still.
+#[test]
+fn a_driven_wheel_of_a_vehicle_with_coincident_wheels_spins() -> Result<(), WheelError> {
+    let mut world = flat_ground_world();
+    let body = EntityId::new(2);
+    world
+        .add_body(
+            body,
+            BodyDesc {
+                position: [0.0, 0.9, 0.0],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                mass: 100.0,
+                velocity: [0.0; 3],
+                use_gravity: true,
+                is_trigger: false,
+                collider_shape: ColliderShape::Primitive(Shape::Box {
+                    half_extents: [0.2, 0.2, 0.2],
+                }),
+                layer: ALL_LAYERS,
+                role: BodyRole::Kinematic,
+                friction: 0.6,
+                restitution: 0.0,
+                collision_detection_mode: unitas_physics::CollisionDetectionMode3D::Discrete,
+            },
+        )
+        .map_err(|_| WheelError::InvalidVehicle)?;
+    let wheels = vec![
+        coincident_wheel([0.0, -0.35, 0.0])?,
+        coincident_wheel([0.0, -0.35, 0.0])?,
+        coincident_wheel([0.0, -0.35, 0.0])?,
+        coincident_wheel([0.0, -0.35, 0.0])?,
+    ];
+    let mut vehicle = Vehicle::new(100.0, wheels)?
+        .with_position([0.0, 0.9, 0.0])
+        .with_excluded_entity(body);
+    let driven = vehicle.wheel_mut(1).ok_or(WheelError::InvalidVehicle)?;
+    driven.desc_mut().has_motor = true;
+    driven.desc_mut().motor_torque = 500.0;
+
+    for _ in 0..20 {
+        vehicle.tire_and_suspension_forces(&world, 0.02)?;
+    }
+
+    let rpm = vehicle.wheel(1).ok_or(WheelError::InvalidVehicle)?.rpm();
+    assert!(
+        rpm > 0.0,
+        "the driven wheel of the vehicle with coincident wheels did not spin"
+    );
+    Ok(())
+}
+
 #[test]
 fn wheel_without_motor_produces_no_drive() -> Result<(), WheelError> {
     let world = flat_ground_world();
