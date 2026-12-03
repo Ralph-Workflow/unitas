@@ -126,6 +126,23 @@ namespace UnityEngine
             return false;
         }
 
+        bool TryGetTouching2D(ulong a, ulong b, out bool touching)
+        {
+            touching = false;
+            return false;
+        }
+
+        bool TrySetCollisionIgnore2D(ulong a, ulong b, bool ignore)
+        {
+            return false;
+        }
+
+        bool TryGetCollisionIgnore2D(ulong a, ulong b, out bool ignore)
+        {
+            ignore = false;
+            return false;
+        }
+
         void SyncTransforms2D()
         {
         }
@@ -291,6 +308,41 @@ namespace UnityEngine
                 return !enabled;
             }
             return (s_fallbackLayerMasks[layer1] & (1 << layer2)) == 0;
+        }
+
+        // Pair-ignore semantics follow spec acceptance 14 (PHY-002) in docs/product-specification/physics-navigation-terrain.md and the engine primitive in crates/unitas-physics/src/two_d/world.rs (ignore_collision, get_ignore_collision).
+        /// <summary>Stops or resumes collision callbacks between two 2D colliders.</summary>
+        public static void IgnoreCollision(Collider2D collider1, Collider2D collider2, bool ignore = true)
+        {
+            IPhysics2DProvider? provider = Provider;
+            if (provider == null || collider1 == null || collider2 == null)
+            {
+                return;
+            }
+            ulong first = collider1.NativeEntityId;
+            ulong second = collider2.NativeEntityId;
+            if (first == 0 || second == 0)
+            {
+                return;
+            }
+            provider.TrySetCollisionIgnore2D(first, second, ignore);
+        }
+
+        /// <summary>Reports whether collision callbacks between two 2D colliders are ignored.</summary>
+        public static bool GetIgnoreCollision(Collider2D collider1, Collider2D collider2)
+        {
+            IPhysics2DProvider? provider = Provider;
+            if (provider == null || collider1 == null || collider2 == null)
+            {
+                return false;
+            }
+            ulong first = collider1.NativeEntityId;
+            ulong second = collider2.NativeEntityId;
+            if (first == 0 || second == 0)
+            {
+                return false;
+            }
+            return provider.TryGetCollisionIgnore2D(first, second, out bool ignore) && ignore;
         }
 
         public static int GetLayerCollisionMask(int layer)

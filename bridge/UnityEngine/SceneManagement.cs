@@ -183,11 +183,12 @@ namespace UnityEngine.SceneManagement
     public enum LocalPhysicsMode
     {
         None = 0,
-        PhysicsMode2D = 0,
         Physics2D = 1,
-        PhysicsMode3D = 1,
-        PhysicsMode2D3D = 2,
         Physics3D = 2,
+        Physics2D3D = 3,
+        PhysicsMode2D = Physics2D,
+        PhysicsMode3D = Physics3D,
+        PhysicsMode2D3D = Physics2D3D,
     }
 
     public struct LoadSceneParameters
@@ -281,6 +282,16 @@ namespace UnityEngine.SceneManagement
 
         public override string ToString() => name;
 
+        /// <summary>
+        /// The physics scene this scene simulates in. A scene loaded with a
+        /// local physics mode owns one and advances it on its own.
+        /// </summary>
+        public PhysicsScene GetPhysicsScene()
+        {
+            ISceneHost? host = SceneManager.Host;
+            return host is ISceneLocalPhysicsHost localHost ? localHost.GetPhysicsScene(handle) : default;
+        }
+
         public static bool operator ==(Scene left, Scene right) => left.Equals(right);
 
         public static bool operator !=(Scene left, Scene right) => !left.Equals(right);
@@ -307,6 +318,20 @@ namespace UnityEngine.SceneManagement
         void UnloadScene(string sceneName);
 
         void DontDestroyOnLoad(ulong entity);
+    }
+
+    /// <summary>
+    /// The scene operations a host adds when it can give a scene its own
+    /// physics world. A host that does not implement it loads every scene into
+    /// the default physics world.
+    /// </summary>
+    public interface ISceneLocalPhysicsHost
+    {
+        /// <summary>Loads a scene with the physics mode the load asks for.</summary>
+        Scene LoadScene(string scenePath, LoadSceneMode mode, LocalPhysicsMode localPhysicsMode);
+
+        /// <summary>The physics scene of a loaded scene, or an invalid one.</summary>
+        PhysicsScene GetPhysicsScene(int sceneHandle);
     }
 
     public static class SceneManager
@@ -574,7 +599,10 @@ namespace UnityEngine.SceneManagement
 
         public static Scene LoadScene(string sceneName) => LoadScene(sceneName, LoadSceneMode.Single);
 
-        public static Scene LoadScene(string sceneName, LoadSceneMode mode)
+        public static Scene LoadScene(string sceneName, LoadSceneMode mode) =>
+            LoadScene(sceneName, mode, LocalPhysicsMode.None);
+
+        public static Scene LoadScene(string sceneName, LoadSceneMode mode, LocalPhysicsMode localPhysicsMode)
         {
             if (sceneName == null)
             {
@@ -585,17 +613,17 @@ namespace UnityEngine.SceneManagement
             string scenePath = ResolveAndCheckBuildList(host, sceneName);
             if (_callbackDepth > 0)
             {
-                DeferredCallbackQueue.Add(() => ExecuteHostLoad(host, scenePath, mode));
+                DeferredCallbackQueue.Add(() => ExecuteHostLoad(host, scenePath, mode, localPhysicsMode));
                 return new Scene(ExtractShortName(scenePath), scenePath, -1, false, 0, 0);
             }
 
-            return ExecuteHostLoad(host, scenePath, mode);
+            return ExecuteHostLoad(host, scenePath, mode, localPhysicsMode);
         }
 
         public static Scene LoadScene(string sceneName, LoadSceneParameters parameters)
         {
             string requested = string.IsNullOrEmpty(parameters.loadScene) ? sceneName : parameters.loadScene;
-            return LoadScene(requested, parameters.loadSceneMode);
+            return LoadScene(requested, parameters.loadSceneMode, parameters.localPhysicsMode);
         }
 
         public static bool UnloadScene(string sceneName)
@@ -640,10 +668,17 @@ namespace UnityEngine.SceneManagement
         public static AsyncOperation LoadSceneAsync(string sceneName, LoadSceneParameters parameters)
         {
             string requested = string.IsNullOrEmpty(parameters.loadScene) ? sceneName : parameters.loadScene;
-            return LoadSceneAsync(requested, parameters.loadSceneMode, true);
+            return LoadSceneAsync(requested, parameters.loadSceneMode, parameters.localPhysicsMode, true);
         }
 
-        public static AsyncOperation LoadSceneAsync(string sceneName, LoadSceneMode mode, bool allowSceneActivation)
+        public static AsyncOperation LoadSceneAsync(string sceneName, LoadSceneMode mode, bool allowSceneActivation) =>
+            LoadSceneAsync(sceneName, mode, LocalPhysicsMode.None, allowSceneActivation);
+
+        public static AsyncOperation LoadSceneAsync(
+            string sceneName,
+            LoadSceneMode mode,
+            LocalPhysicsMode localPhysicsMode,
+            bool allowSceneActivation)
         {
             if (sceneName == null)
             {
@@ -666,7 +701,7 @@ namespace UnityEngine.SceneManagement
                     _capturingAsyncLoad = operation;
                     try
                     {
-                        ExecuteHostLoad(host, scenePath, mode);
+                        ExecuteHostLoad(host, scenePath, mode, localPhysicsMode);
                     }
                     finally
                     {
@@ -680,12 +715,12 @@ namespace UnityEngine.SceneManagement
                 _capturingAsyncLoad = operation;
                 try
                 {
-                    ExecuteHostLoad(host, scenePath, mode);
+                    ExecuteHostLoad(host, scenePath, mode, localPhysicsMode);
                 }
                 catch (SceneManagementException ex) when (IsCallbackReentrancyRejection(ex))
                 {
                     operation.ClearDeferredSceneLoadedEvent();
-                    operation.SetDeferredActivation(() => ExecuteHostLoad(host, scenePath, mode));
+                    operation.SetDeferredActivation(() => ExecuteHostLoad(host, scenePath, mode, localPhysicsMode));
                 }
                 finally
                 {
@@ -886,10 +921,16 @@ namespace UnityEngine.SceneManagement
         private static bool IsCallbackReentrancyRejection(SceneManagementException ex) =>
             ex.Message.Contains("inside a runtime callback", StringComparison.OrdinalIgnoreCase);
 
-        private static Scene ExecuteHostLoad(ISceneHost host, string scenePath, LoadSceneMode mode)
+        private static Scene ExecuteHostLoad(
+            ISceneHost host,
+            string scenePath,
+            LoadSceneMode mode,
+            LocalPhysicsMode localPhysicsMode)
         {
             Scene previousActive = host.GetActiveScene();
-            Scene loaded = host.LoadScene(scenePath, mode);
+            Scene loaded = host is ISceneLocalPhysicsHost localHost
+                ? localHost.LoadScene(scenePath, mode, localPhysicsMode)
+                : host.LoadScene(scenePath, mode);
             Scene newActive = host.GetActiveScene();
             if (previousActive != newActive && newActive.IsValid())
             {

@@ -70,6 +70,36 @@ namespace UnityEngine
             }
         }
 
+        internal ulong NativeEntityId
+        {
+            get
+            {
+                GameObject? owner = OwnerOrNull;
+                return owner == null || owner.IsDestroyed ? 0UL : owner.NativeEntityId;
+            }
+        }
+
+        /// <summary>Reports whether this collider is touching another collider.</summary>
+        public bool IsTouching(Collider2D other)
+        {
+            if (other == null)
+            {
+                return false;
+            }
+            IPhysics2DProvider? provider = Physics2D.Provider;
+            if (provider == null)
+            {
+                return false;
+            }
+            ulong first = NativeEntityId;
+            ulong second = other.NativeEntityId;
+            if (first == 0 || second == 0)
+            {
+                return false;
+            }
+            return provider.TryGetTouching2D(first, second, out bool touching) && touching;
+        }
+
         public CompositeCollider2D? composite
         {
             get

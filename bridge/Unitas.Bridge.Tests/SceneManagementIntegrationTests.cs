@@ -19,6 +19,44 @@ namespace Unitas.Bridge.Tests
         private const string BetaSceneName = "scene_beta";
         private const string AlphaSceneFile = "scene_alpha.unity";
         private const string BetaSceneFile = "scene_beta.unity";
+        private const string LocalPhysicsGuid = "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0";
+
+        private const string LocalPhysicsSceneYaml = @"%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &100
+GameObject:
+  m_Component:
+  - component: {fileID: 101}
+  - component: {fileID: 102}
+  - component: {fileID: 103}
+  - component: {fileID: 104}
+  m_Name: LocalBody
+  m_Layer: 0
+  m_IsActive: 1
+--- !u!4 &101
+Transform:
+  m_GameObject: {fileID: 100}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 2, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+--- !u!54 &102
+Rigidbody:
+  m_GameObject: {fileID: 100}
+  m_Mass: 1
+  m_UseGravity: 0
+  m_IsKinematic: 0
+--- !u!135 &103
+SphereCollider:
+  m_GameObject: {fileID: 100}
+  m_Radius: 0.5
+  m_IsTrigger: 0
+  m_Center: {x: 0, y: 0, z: 0}
+--- !u!114 &104
+MonoBehaviour:
+  m_GameObject: {fileID: 100}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0, type: 3}
+";
 
         public static void Run()
         {
@@ -33,6 +71,7 @@ namespace Unitas.Bridge.Tests
             FailedUnloadLeavesSceneSetIntact();
             FailedAsyncLoadAndUnloadLeaveSceneSetIntact();
             LoadByNameAndByBuildIndex();
+            LocalPhysicsSceneSimulatesIndependentlyOfTheDefaultScene();
         }
 
         private static void SingleLoadReplacesSceneSet()
@@ -635,6 +674,69 @@ namespace Unitas.Bridge.Tests
             return host;
         }
 
+        private static void LocalPhysicsSceneSimulatesIndependentlyOfTheDefaultScene()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "unitas_local_physics_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            string scenePath = Path.Combine(tempDir, "local_physics.unity");
+            File.WriteAllText(scenePath, LocalPhysicsSceneYaml);
+
+            SimulationMode savedMode = Physics.simulationMode;
+            try
+            {
+                ScriptGlueRegistry.Clear();
+                LocalPhysicsProbe probe = new LocalPhysicsProbe();
+                ScriptGlueRegistry.Register(LocalPhysicsGuid, () => probe);
+
+                using (BridgeHost host = new BridgeHost())
+                {
+                    LoadedSceneFileProvider provider = new LoadedSceneFileProvider();
+                    provider.SetSceneRoot(scenePath);
+                    host.Provider = provider;
+
+                    LoadSceneParameters parameters = new LoadSceneParameters(LoadSceneMode.Single, LocalPhysicsMode.Physics3D);
+                    Scene loaded = SceneManager.LoadScene("local_physics", parameters);
+                    host.Tick(0.02);
+                    Check.Equal("the local physics scene loads one scene", 1, SceneManager.sceneCount);
+
+                    PhysicsScene physicsScene = loaded.GetPhysicsScene();
+                    Check.That("a scene loaded with a local physics mode owns a physics scene", physicsScene.IsValid());
+
+                    Rigidbody? body = probe.gameObject.GetComponent<Rigidbody>();
+                    Check.That("the local physics scene has a rigidbody", body != null);
+                    if (body == null)
+                    {
+                        return;
+                    }
+
+                    body.velocity = new Vector3(0f, -5f, 0f);
+                    float yBefore = body.position.y;
+                    Check.Equal("the local physics scene starts its body at its authored pose", 2f, yBefore);
+
+                    Physics.simulationMode = SimulationMode.Script;
+                    Physics.Simulate(0.1f);
+                    Check.Equal("the global Physics.Simulate does not advance the local physics scene", yBefore, body.position.y);
+                    Check.Equal(
+                        "the default physics scene does not report the local physics scene's body",
+                        0,
+                        Physics.OverlapSphere(new Vector3(0f, 2f, 0f), 2f, ~0, QueryTriggerInteraction.UseGlobal).Length);
+
+                    physicsScene.Simulate(0.1f);
+                    Check.That("the local physics scene advances on its own step", body.position.y < yBefore - 0.4f);
+                }
+            }
+            finally
+            {
+                Physics.simulationMode = savedMode;
+                ScriptGlueRegistry.Clear();
+                LogRecorder.Clear();
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, true);
+                }
+            }
+        }
+
         private static int IndexOfSceneFile(IReadOnlyList<string> paths, string fileName)
         {
             for (int i = 0; i < paths.Count; i++)
@@ -700,5 +802,13 @@ namespace Unitas.Bridge.Tests
             scenePath = _scenePaths[buildIndex];
             return true;
         }
+    }
+
+    /// <summary>
+    /// The script of the body in the local physics scene. The bridge syncs the
+    /// simulated pose of a scripted body into its transform.
+    /// </summary>
+    public sealed class LocalPhysicsProbe : MonoBehaviour
+    {
     }
 }

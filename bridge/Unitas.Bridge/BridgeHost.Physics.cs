@@ -857,6 +857,79 @@ namespace Unitas.Bridge
             return true;
         }
 
+        public bool TryGetTouching2D(ulong a, ulong b, out bool touching)
+        {
+            touching = false;
+            if (_isDisposed || a == 0 || b == 0)
+            {
+                return false;
+            }
+            int result = NativePhysics2DInterop.unitas_runtime_collider2d_is_touching(
+                _runtimeHandle,
+                a,
+                b);
+            if (result < 0)
+            {
+                return false;
+            }
+            touching = result != 0;
+            return true;
+        }
+
+        public bool TrySetCollisionIgnore2D(ulong a, ulong b, bool ignore)
+        {
+            if (_isDisposed || a == 0 || b == 0)
+            {
+                return false;
+            }
+            return NativePhysics2DInterop.unitas_runtime_collider2d_ignore_collision(
+                _runtimeHandle,
+                a,
+                b,
+                ignore ? 1u : 0u) == 0;
+        }
+
+        public bool TryGetCollisionIgnore2D(ulong a, ulong b, out bool ignore)
+        {
+            ignore = false;
+            if (_isDisposed || a == 0 || b == 0)
+            {
+                return false;
+            }
+            int result = NativePhysics2DInterop.unitas_runtime_collider2d_get_ignore_collision(
+                _runtimeHandle,
+                a,
+                b);
+            if (result < 0)
+            {
+                return false;
+            }
+            ignore = result != 0;
+            return true;
+        }
+
+        private static class NativePhysics2DInterop
+        {
+            [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
+            public static extern int unitas_runtime_collider2d_is_touching(
+                ulong runtime,
+                ulong first,
+                ulong second);
+
+            [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
+            public static extern int unitas_runtime_collider2d_ignore_collision(
+                ulong runtime,
+                ulong first,
+                ulong second,
+                uint ignore);
+
+            [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
+            public static extern int unitas_runtime_collider2d_get_ignore_collision(
+                ulong runtime,
+                ulong first,
+                ulong second);
+        }
+
         private Collider2D[] ReadCollider2DArray(int count)
         {
             if (count <= 0)

@@ -1,9 +1,10 @@
 using System;
+using System.Runtime.InteropServices;
 using UnityEngine;
 
 namespace Unitas.Bridge
 {
-    public sealed partial class BridgeHost : IPhysicsSimulationProvider
+    public sealed partial class BridgeHost : IPhysicsSimulationProvider, ILocalPhysicsProvider
     {
         private SimulationMode _simulationMode3D = SimulationMode.FixedUpdate;
         private SimulationMode2D _simulationMode2D = SimulationMode2D.FixedUpdate;
@@ -135,5 +136,37 @@ namespace Unitas.Bridge
             SyncSimulatedTransforms();
             return true;
         }
+
+        /// <summary>
+        /// Advances a physics scene that owns a world of its own. The default
+        /// physics scene does not advance with it.
+        /// </summary>
+        public bool SimulateLocalPhysicsScene(int sceneHandle, float step)
+        {
+            if (_isDisposed || _runtimeHandle == 0 || sceneHandle <= 0 || !float.IsFinite(step) || step <= 0f)
+            {
+                return false;
+            }
+            SyncRuntimeObjectsBeforeTick();
+            int result = RuntimeInterop.unitas_runtime_local_physics_simulate(_runtimeHandle, (uint)sceneHandle, step);
+            if (result != 0)
+            {
+                return false;
+            }
+            SyncSimulatedTransforms();
+            return true;
+        }
+    }
+
+    public static partial class RuntimeInterop
+    {
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int unitas_runtime_local_physics_begin_scene(ulong runtime, uint mode);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int unitas_runtime_local_physics_discard_scene(ulong runtime, uint sceneId);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int unitas_runtime_local_physics_simulate(ulong runtime, uint sceneId, double stepSeconds);
     }
 }

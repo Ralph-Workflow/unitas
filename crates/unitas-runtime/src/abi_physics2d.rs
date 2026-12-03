@@ -892,6 +892,87 @@ pub extern "C" fn unitas_runtime_collision_contact_2d(
 }
 
 ffi_export! {
+pub extern "C" fn unitas_runtime_collider2d_is_touching(
+    handle: u64,
+    first: u64,
+    second: u64,
+) -> i32 {
+    match with_runtime_state(handle, |state| {
+        let first_colliders = collider_ids_2d(state, first);
+        let second_colliders = collider_ids_2d(state, second);
+        if first_colliders.is_empty() || second_colliders.is_empty() {
+            state.set_error("collider not found");
+            return -4;
+        }
+        let world = state.runtime.physics_mut().world_2d();
+        i32::from(first_colliders.iter().any(|one| {
+            second_colliders
+                .iter()
+                .any(|two| world.is_touching(*one, *two))
+        }))
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_collider2d_ignore_collision(
+    handle: u64,
+    first: u64,
+    second: u64,
+    ignore: u32,
+) -> i32 {
+    match with_runtime_state(handle, |state| {
+        let first_colliders = collider_ids_2d(state, first);
+        let second_colliders = collider_ids_2d(state, second);
+        if first_colliders.is_empty() || second_colliders.is_empty() {
+            state.set_error("collider not found");
+            return -4;
+        }
+        let world = state.runtime.physics_mut().world_2d_mut();
+        for one in &first_colliders {
+            for two in &second_colliders {
+                world.ignore_collision(*one, *two, ignore != 0);
+            }
+        }
+        state.clear_error();
+        0
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_collider2d_get_ignore_collision(
+    handle: u64,
+    first: u64,
+    second: u64,
+) -> i32 {
+    match with_runtime_state(handle, |state| {
+        let first_colliders = collider_ids_2d(state, first);
+        let second_colliders = collider_ids_2d(state, second);
+        if first_colliders.is_empty() || second_colliders.is_empty() {
+            state.set_error("collider not found");
+            return -4;
+        }
+        let world = state.runtime.physics_mut().world_2d();
+        i32::from(first_colliders.iter().any(|one| {
+            second_colliders
+                .iter()
+                .any(|two| world.get_ignore_collision(*one, *two))
+        }))
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
 pub extern "C" fn unitas_runtime_physics2d_clear(handle: u64) -> i32 {
     match with_runtime_state(handle, |state| {
         state.runtime.physics_mut().clear_2d();
@@ -1165,6 +1246,14 @@ fn write_query_records_2d(state: &mut RuntimeState) {
         state.query_buffer_2d[offset + 24..offset + 28]
             .copy_from_slice(&record.normal[1].to_le_bytes());
     }
+}
+
+fn collider_ids_2d(state: &mut RuntimeState, entity: u64) -> Vec<ColliderId2D> {
+    state
+        .runtime
+        .physics_mut()
+        .collider_ids_2d(EntityId::new(entity))
+        .to_vec()
 }
 
 fn with_collision_payload_2d<T>(

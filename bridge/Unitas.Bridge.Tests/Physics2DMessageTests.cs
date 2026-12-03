@@ -66,6 +66,39 @@ namespace Unitas.Bridge.Tests
         }
     }
 
+    public sealed class IgnoreCollisionProbe2DScript : MonoBehaviour
+    {
+        public int CollisionEnterCount { get; private set; }
+        public int CollisionStayCount { get; private set; }
+        public int CollisionExitCount { get; private set; }
+        public Collider2D? SelfCollider { get; private set; }
+        public Collider2D? OtherCollider { get; private set; }
+
+        public override void OnCollisionEnter2D(Collision2D collision)
+        {
+            CollisionEnterCount++;
+            Capture(collision);
+        }
+
+        public override void OnCollisionStay2D(Collision2D collision)
+        {
+            CollisionStayCount++;
+            Capture(collision);
+        }
+
+        public override void OnCollisionExit2D(Collision2D collision)
+        {
+            CollisionExitCount++;
+            Capture(collision);
+        }
+
+        private void Capture(Collision2D collision)
+        {
+            SelfCollider = gameObject.GetComponent<Collider2D>();
+            OtherCollider = collision.gameObject?.GetComponent<Collider2D>();
+        }
+    }
+
     public sealed class TimeScaleProbe2DScript : MonoBehaviour
     {
         public int FixedUpdateCount { get; private set; }
@@ -186,11 +219,14 @@ namespace Unitas.Bridge.Tests
         private const ulong PlatformProbeGuidLo = 0x0000000000000005UL;
         private const ulong RiderProbeGuidLo = 0x0000000000000006UL;
         private const ulong WickEndToEndProbeGuidLo = 0x0000000000000007UL;
+        private const ulong IgnoreCollisionProbeGuidLo = 0x0000000000000008UL;
 
         public static void Run()
         {
             TestOnTriggerEnter2DFiresOnceAfterFixedUpdateAndBeforeUpdate();
             TestOnCollisionEnter2DReportsContactNormalPointingAwayFromSurface();
+            TestIsTouchingReportsContactAndIgnoreCollisionStopsCollisionMessages();
+            TestIsTouchingAndIgnoreCollisionTolerateMissingColliders();
             TestTimeScaleZeroHalts2DSimulationWhileUnscaledTimeAdvances();
             TestSimulatedFalseRemoves2DBodyFromContactsAndQueries();
             TestKinematicMovePositionInFixedUpdateCarriesRestingRiderWithBoundedDrift();
@@ -281,6 +317,126 @@ namespace Unitas.Bridge.Tests
                 Check.That(
                     "Landing collision.normal points upward away from ground surface (y > 0.9, |x| < 0.05)",
                     probe.SummaryNormal.y > 0.9f && Math.Abs(probe.SummaryNormal.x) < 0.05f);
+            }
+            finally
+            {
+                ScriptGlueRegistry.Clear();
+                Time.timeScale = savedScale;
+                CleanupDirectory(tempDir);
+            }
+        }
+
+        private static void TestIsTouchingReportsContactAndIgnoreCollisionStopsCollisionMessages()
+        {
+            string tempDir = CreateTempSceneDirectory("ignore_collision");
+            string scenePath = Path.Combine(tempDir, "ignore_collision.unity");
+            File.WriteAllText(scenePath, IgnoreCollisionSceneYaml);
+
+            float savedScale = Time.timeScale;
+            Time.timeScale = 1f;
+            IgnoreCollisionProbe2DScript probe = new IgnoreCollisionProbe2DScript();
+            ScriptGlueRegistry.Clear();
+            ScriptGlueRegistry.Register(ProbeGuidHi, IgnoreCollisionProbeGuidLo, () => probe);
+
+            try
+            {
+                using (BridgeHost host = new BridgeHost())
+                {
+                    host.LoadScene(scenePath);
+                    for (int tick = 0; tick < 30 && probe.CollisionEnterCount == 0; tick++)
+                    {
+                        host.Tick(0.02);
+                    }
+
+                    Check.Equal("Falling 2D body receives OnCollisionEnter2D", 1, probe.CollisionEnterCount);
+                    Check.That("Probe resolves its own collider", probe.SelfCollider != null);
+                    Check.That("Probe resolves the ground collider", probe.OtherCollider != null);
+                    Check.That(
+                        "IsTouching reports true while the colliders touch",
+                        probe.SelfCollider!.IsTouching(probe.OtherCollider!));
+                    Check.That(
+                        "IsTouching reports true from the ground collider too",
+                        probe.OtherCollider!.IsTouching(probe.SelfCollider!));
+                    Check.That(
+                        "GetIgnoreCollision is false before the pair is ignored",
+                        !Physics2D.GetIgnoreCollision(probe.SelfCollider!, probe.OtherCollider!));
+
+                    for (int tick = 0; tick < 30 && probe.CollisionStayCount == 0; tick++)
+                    {
+                        host.Tick(0.02);
+                    }
+
+                    Check.That(
+                        "The touching pair receives OnCollisionStay2D before the ignore",
+                        probe.CollisionStayCount > 0);
+
+                    Physics2D.IgnoreCollision(probe.SelfCollider!, probe.OtherCollider!, true);
+                    Check.That(
+                        "GetIgnoreCollision reports the ignored pair",
+                        Physics2D.GetIgnoreCollision(probe.SelfCollider!, probe.OtherCollider!));
+
+                    int enterBefore = probe.CollisionEnterCount;
+                    int stayBefore = probe.CollisionStayCount;
+                    int exitBefore = probe.CollisionExitCount;
+                    for (int tick = 0; tick < 5; tick++)
+                    {
+                        host.Tick(0.02);
+                    }
+
+                    Check.Equal("Ignored pair delivers no further OnCollisionEnter2D", enterBefore, probe.CollisionEnterCount);
+                    Check.Equal("Ignored pair delivers no further OnCollisionStay2D", stayBefore, probe.CollisionStayCount);
+                    Check.Equal("Ignored pair delivers no further OnCollisionExit2D", exitBefore, probe.CollisionExitCount);
+                    Check.That(
+                        "IsTouching reports false once the pair is ignored",
+                        !probe.SelfCollider!.IsTouching(probe.OtherCollider!));
+
+                    Physics2D.IgnoreCollision(probe.SelfCollider!, probe.OtherCollider!, false);
+                    Check.That(
+                        "Clearing the ignore restores the pair",
+                        !Physics2D.GetIgnoreCollision(probe.SelfCollider!, probe.OtherCollider!));
+                    host.Shutdown();
+                }
+            }
+            finally
+            {
+                ScriptGlueRegistry.Clear();
+                Time.timeScale = savedScale;
+                CleanupDirectory(tempDir);
+            }
+        }
+
+        private static void TestIsTouchingAndIgnoreCollisionTolerateMissingColliders()
+        {
+            string tempDir = CreateTempSceneDirectory("missing_collider");
+            string scenePath = Path.Combine(tempDir, "missing_collider.unity");
+            File.WriteAllText(scenePath, IgnoreCollisionSceneYaml);
+
+            float savedScale = Time.timeScale;
+            Time.timeScale = 1f;
+            IgnoreCollisionProbe2DScript probe = new IgnoreCollisionProbe2DScript();
+            ScriptGlueRegistry.Clear();
+            ScriptGlueRegistry.Register(ProbeGuidHi, IgnoreCollisionProbeGuidLo, () => probe);
+
+            try
+            {
+                using (BridgeHost host = new BridgeHost())
+                {
+                    host.LoadScene(scenePath);
+                    host.Tick(0.02);
+
+                    Collider2D? self = probe.gameObject.GetComponent<Collider2D>();
+                    Check.That("Scene collider resolves", self != null);
+                    Check.That("IsTouching tolerates a null collider", !self!.IsTouching(null!));
+                    Check.That("GetIgnoreCollision tolerates a null collider", !Physics2D.GetIgnoreCollision(self, null!));
+                    Physics2D.IgnoreCollision(self, null!, true);
+                    Check.That("Ignoring a null collider leaves the pair unignored", !Physics2D.GetIgnoreCollision(self, self));
+
+                    BoxCollider2D detached = new BoxCollider2D();
+                    Check.That("IsTouching tolerates a collider with no body", !self.IsTouching(detached));
+                    Physics2D.IgnoreCollision(self, detached, true);
+                    Check.That("Ignoring a collider with no body leaves the pair unignored", !Physics2D.GetIgnoreCollision(self, self));
+                    host.Shutdown();
+                }
             }
             finally
             {
@@ -777,6 +933,74 @@ MonoBehaviour:
   m_GameObject: {fileID: 100}
   m_Enabled: 1
   m_Script: {fileID: 11500000, guid: 44004400440044000000000000000002, type: 3}
+--- !u!1 &200
+GameObject:
+  m_ObjectHideFlags: 0
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 201}
+  - component: {fileID: 202}
+  m_Layer: 0
+  m_Name: Ground2D
+  m_IsActive: 1
+--- !u!4 &201
+Transform:
+  m_GameObject: {fileID: 200}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!61 &202
+BoxCollider2D:
+  m_GameObject: {fileID: 200}
+  m_IsTrigger: 0
+  m_Offset: {x: 0, y: 0}
+  m_Size: {x: 6, y: 1}
+";
+
+        private const string IgnoreCollisionSceneYaml = @"%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &100
+GameObject:
+  m_ObjectHideFlags: 0
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 101}
+  - component: {fileID: 102}
+  - component: {fileID: 103}
+  - component: {fileID: 104}
+  m_Layer: 0
+  m_Name: FallingBox2D
+  m_IsActive: 1
+--- !u!4 &101
+Transform:
+  m_GameObject: {fileID: 100}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 1.2, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!50 &102
+Rigidbody2D:
+  m_GameObject: {fileID: 100}
+  m_BodyType: 0
+  m_Simulated: 1
+  m_Mass: 1
+  m_GravityScale: 1
+  m_Interpolate: 0
+  m_CollisionDetection: 0
+--- !u!61 &103
+BoxCollider2D:
+  m_GameObject: {fileID: 100}
+  m_IsTrigger: 0
+  m_Offset: {x: 0, y: 0}
+  m_Size: {x: 1, y: 1}
+--- !u!114 &104
+MonoBehaviour:
+  m_GameObject: {fileID: 100}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: 44004400440044000000000000000008, type: 3}
 --- !u!1 &200
 GameObject:
   m_ObjectHideFlags: 0

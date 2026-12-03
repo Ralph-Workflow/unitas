@@ -1,0 +1,105 @@
+{
+  "name": "kart_race",
+  "steps": [
+    {
+      "load_scene": {
+        "path": "Assets/Scenes/KartTrack.unity"
+      }
+    },
+    {
+      "tick": {
+        "frames": 100,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "Return",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "Return",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 900,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "R",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 60,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "R",
+        "pressed": false
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "the_grid_waits_behind_the_start_line",
+      "after_step": 2,
+      "kind": "transform_position",
+      "object": "Kart",
+      "expected": [
+        0,
+        0.7395,
+        -6
+      ],
+      "tolerance": 0.05
+    },
+    {
+      "id": "the_race_starts",
+      "after_step": 6,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Race started"
+    },
+    {
+      "id": "the_karts_complete_the_last_lap",
+      "after_step": 6,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Lap 3 completed"
+    },
+    {
+      "id": "the_race_has_a_result",
+      "after_step": 6,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Race results: 1."
+    },
+    {
+      "id": "the_restart_reloads_the_grid",
+      "after_step": 8,
+      "kind": "transform_position",
+      "object": "Kart",
+      "expected": [
+        0,
+        0.7395,
+        -6
+      ],
+      "tolerance": 0.05
+    }
+  ]
+}

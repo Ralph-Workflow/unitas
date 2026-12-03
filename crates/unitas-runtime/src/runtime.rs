@@ -83,6 +83,8 @@ pub(crate) mod ui_components;
 pub(crate) mod runtime_animation;
 #[path = "runtime_input.rs"]
 mod runtime_input;
+#[path = "runtime_local_physics.rs"]
+mod runtime_local_physics;
 #[path = "runtime_navigation.rs"]
 mod runtime_navigation;
 #[path = "runtime_physics.rs"]
@@ -734,6 +736,7 @@ impl Runtime {
         records: CookedSceneRecords,
         entity_base: u64,
         entity_layers: &std::collections::BTreeMap<EntityId, u32>,
+        local_scene: Option<u32>,
     ) -> Result<(LoadedScene, Vec<(EntityId, u32)>), RuntimeError> {
         let CookedSceneRecords {
             graph,
@@ -774,7 +777,7 @@ impl Runtime {
         crate::runtime_cooked::register_reverb_zones(self.audio_mut(), cooked, entity_base, &graph);
         self.register_scene_post_volumes(cooked, entity_base);
         let rigidbodies = collect_scene_rigidbodies(&physics, entity_base);
-        self.register_scene_bodies(&bodies, &descs, &rigidbodies)?;
+        self.register_scene_bodies_in_local_world(&bodies, &descs, &rigidbodies, local_scene)?;
         let terrains = crate::runtime_cooked::terrain_bindings_from_cooked(cooked);
         self.register_scene_terrains(&terrains, entity_base, &graph, &mut diagnostics);
         self.register_scene_navigation(
@@ -2526,7 +2529,7 @@ impl Runtime {
     }
 
     pub fn body_position(&self, entity: EntityId) -> Option<[f64; 3]> {
-        if let Some(pos) = self.physics.world_3d().position(entity) {
+        if let Some(pos) = self.physics.position_of(entity) {
             return Some(pos);
         }
         if let Some(pos_2d) = self.physics.body_position_2d(entity) {
@@ -2539,7 +2542,7 @@ impl Runtime {
     }
 
     pub fn body_velocity(&self, entity: EntityId) -> Option<[f64; 3]> {
-        self.physics.world_3d().velocity(entity)
+        self.physics.velocity_of(entity)
     }
 
     pub fn set_body_position(
@@ -2547,8 +2550,8 @@ impl Runtime {
         entity: EntityId,
         position: [f64; 3],
     ) -> Result<(), RuntimeError> {
-        if self.physics.world_3d().body_role(entity) == Some(BodyRole::Kinematic)
-            && let Some(current) = self.physics.world_3d().position(entity)
+        if self.physics.body_role_of(entity) == Some(BodyRole::Kinematic)
+            && let Some(current) = self.physics.position_of(entity)
         {
             let body_delta = distance3(position, current);
             if body_delta > KINEMATIC_TRANSFORM_SNAP_LIMIT {
@@ -2568,8 +2571,8 @@ impl Runtime {
                 return self.teleport_body_position(entity, position);
             }
         }
-        self.physics.world_3d_mut().set_position(entity, position)?;
-        let applied = self.physics.world_3d().position(entity).unwrap_or(position);
+        self.physics.set_position(entity, position)?;
+        let applied = self.physics.position_of(entity).unwrap_or(position);
         self.write_back_body_transform(entity, applied);
         Ok(())
     }
@@ -2579,9 +2582,7 @@ impl Runtime {
         entity: EntityId,
         position: [f64; 3],
     ) -> Result<(), RuntimeError> {
-        self.physics
-            .world_3d_mut()
-            .teleport_position(entity, position)?;
+        self.physics.teleport_position(entity, position)?;
         self.write_back_body_transform(entity, position);
         Ok(())
     }
@@ -2591,9 +2592,7 @@ impl Runtime {
         entity: EntityId,
         position: [f64; 3],
     ) -> Result<(), RuntimeError> {
-        self.physics
-            .world_3d_mut()
-            .move_position(entity, position)?;
+        self.physics.move_position(entity, position)?;
         self.write_back_body_transform(entity, position);
         Ok(())
     }
@@ -2613,7 +2612,7 @@ impl Runtime {
         entity: EntityId,
         velocity: [f64; 3],
     ) -> Result<(), RuntimeError> {
-        self.physics.world_3d_mut().set_velocity(entity, velocity)?;
+        self.physics.set_velocity(entity, velocity)?;
         Ok(())
     }
 
@@ -2622,7 +2621,7 @@ impl Runtime {
         entity: EntityId,
         rotation: [f64; 4],
     ) -> Result<(), RuntimeError> {
-        self.physics.world_3d_mut().set_rotation(entity, rotation)?;
+        self.physics.set_rotation(entity, rotation)?;
         self.write_back_body_rotation(entity, rotation);
         Ok(())
     }
@@ -2633,7 +2632,7 @@ impl Runtime {
         force: [f64; 3],
         mode: ForceMode,
     ) -> Result<(), RuntimeError> {
-        self.physics.world_3d_mut().add_force(entity, force, mode)?;
+        self.physics.add_force(entity, force, mode)?;
         Ok(())
     }
 
@@ -2642,19 +2641,17 @@ impl Runtime {
         entity: EntityId,
         rotation: [f64; 4],
     ) -> Result<(), RuntimeError> {
-        self.physics
-            .world_3d_mut()
-            .teleport_rotation(entity, rotation)?;
+        self.physics.teleport_rotation(entity, rotation)?;
         self.write_back_body_rotation(entity, rotation);
         Ok(())
     }
 
     pub fn body_role(&self, entity: EntityId) -> Option<BodyRole> {
-        self.physics.world_3d().body_role(entity)
+        self.physics.body_role_of(entity)
     }
 
     pub fn body_is_dynamic(&self, entity: EntityId) -> bool {
-        self.physics.world_3d().body_role(entity) == Some(BodyRole::Dynamic)
+        self.physics.body_role_of(entity) == Some(BodyRole::Dynamic)
     }
 
     pub fn character_controller_config(
@@ -2790,7 +2787,8 @@ impl Runtime {
     pub(crate) fn sync_kinematic_transforms(&mut self) {
         for scene in &self.scenes {
             for (entity, offset) in &scene.body_offsets {
-                if self.physics.world_3d().body_role(*entity) != Some(BodyRole::Kinematic) {
+                let role = self.physics.body_role_of(*entity);
+                if role != Some(BodyRole::Kinematic) {
                     continue;
                 }
                 let Some(world_transform) = scene.graph.world_transform(*entity) else {
@@ -2801,7 +2799,7 @@ impl Runtime {
                     f64::from(world_transform.translation[1]) + f64::from(offset[1]),
                     f64::from(world_transform.translation[2]) + f64::from(offset[2]),
                 ];
-                let should_update = match self.physics.world_3d().position(*entity) {
+                let should_update = match self.physics.position_of(*entity) {
                     Some(current) => {
                         (graph_pos[0] - current[0]).abs() > 1e-6
                             || (graph_pos[1] - current[1]).abs() > 1e-6
@@ -2810,7 +2808,7 @@ impl Runtime {
                     None => false,
                 };
                 if should_update {
-                    let _ = self.physics.world_3d_mut().set_position(*entity, graph_pos);
+                    let _ = self.physics.set_position(*entity, graph_pos);
                 }
                 let graph_rotation = normalize_rotation(world_transform.rotation);
                 let graph_rotation = [
@@ -2819,15 +2817,12 @@ impl Runtime {
                     f64::from(graph_rotation[2]),
                     f64::from(graph_rotation[3]),
                 ];
-                let rotation_changed = match self.physics.world_3d().rotation(*entity) {
+                let rotation_changed = match self.physics.rotation_of(*entity) {
                     Some(current) => !rotations_equivalent(current, graph_rotation),
                     None => false,
                 };
                 if rotation_changed {
-                    let _ = self
-                        .physics
-                        .world_3d_mut()
-                        .set_rotation(*entity, graph_rotation);
+                    let _ = self.physics.set_rotation(*entity, graph_rotation);
                 }
             }
         }
@@ -2895,10 +2890,11 @@ impl Runtime {
     pub(crate) fn write_back_dynamic_transforms(&mut self) {
         for scene in &mut self.scenes {
             for (entity, offset) in &scene.body_offsets {
-                if self.physics.world_3d().body_role(*entity) != Some(BodyRole::Dynamic) {
+                let role = self.physics.body_role_of(*entity);
+                if role != Some(BodyRole::Dynamic) {
                     continue;
                 }
-                let Some(world_pos) = self.physics.world_3d().position(*entity) else {
+                let Some(world_pos) = self.physics.position_of(*entity) else {
                     continue;
                 };
                 let world_translation = [

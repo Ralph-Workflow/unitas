@@ -574,6 +574,287 @@ PrefabInstance:
     m_AddedGameObjects: []
     m_AddedComponents: []
   m_SourcePrefab: {fileID: 100100000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+--- !u!1001 &1000000091
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: 2400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: m_Name
+      value: Kart2
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: -2
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0.74
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: -9
+      objectReference: {fileID: 0}
+    - target: {fileID: 11400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: autopilot
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 11400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: speedMultiplier
+      value: 0.99
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+--- !u!1001 &1000000092
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: 2400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: m_Name
+      value: Kart3
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: 2
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0.74
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: -9
+      objectReference: {fileID: 0}
+    - target: {fileID: 11400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: autopilot
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 11400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: speedMultiplier
+      value: 0.98
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+--- !u!1001 &1000000093
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: 2400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: m_Name
+      value: Kart4
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: -2
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0.74
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: -14
+      objectReference: {fileID: 0}
+    - target: {fileID: 11400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: autopilot
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 11400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: speedMultiplier
+      value: 0.97
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+--- !u!1001 &1000000094
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: 2400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: m_Name
+      value: Kart5
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: 2
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0.74
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: -14
+      objectReference: {fileID: 0}
+    - target: {fileID: 11400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: autopilot
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 11400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: speedMultiplier
+      value: 0.96
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+--- !u!1001 &1000000095
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: 2400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: m_Name
+      value: Kart6
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: -2
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0.74
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: -18
+      objectReference: {fileID: 0}
+    - target: {fileID: 11400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: autopilot
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 11400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+      propertyPath: speedMultiplier
+      value: 0.95
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
+--- !u!1 &1000000150
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1000000151}
+  - component: {fileID: 1000000152}
+  m_Layer: 0
+  m_Name: LapTrigger2
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1000000151
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000000150}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 1, z: 40}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!65 &1000000152
+BoxCollider:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000000150}
+  m_Material: {fileID: 0}
+  m_IncludeLayers:
+    m_Bits: 0
+  m_ExcludeLayers:
+    m_Bits: 0
+  m_LayerOverridePriority: 0
+  m_IsTrigger: 1
+  m_ProvidesContacts: 0
+  serializedVersion: 3
+  m_Size: {x: 24, y: 2, z: 1}
+  m_Center: {x: 0, y: 0, z: 0}
+--- !u!1 &1000000160
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1000000161}
+  - component: {fileID: 1000000162}
+  m_Layer: 0
+  m_Name: LapTrigger3
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1000000161
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000000160}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 1, z: 80}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!65 &1000000162
+BoxCollider:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000000160}
+  m_Material: {fileID: 0}
+  m_IncludeLayers:
+    m_Bits: 0
+  m_ExcludeLayers:
+    m_Bits: 0
+  m_LayerOverridePriority: 0
+  m_IsTrigger: 1
+  m_ProvidesContacts: 0
+  serializedVersion: 3
+  m_Size: {x: 24, y: 2, z: 1}
+  m_Center: {x: 0, y: 0, z: 0}
 --- !u!1 &1000000100
 GameObject:
   m_ObjectHideFlags: 0
@@ -732,5 +1013,92 @@ MonoBehaviour:
   m_Name:
   m_EditorClassIdentifier:
   m_Text: Lap 0
+  m_FontSize: 18
+  m_Color: {r: 1, g: 1, b: 1, a: 1}
+--- !u!1 &1000000130
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1000000131}
+  - component: {fileID: 1000000132}
+  m_Layer: 0
+  m_Name: RaceManager
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1000000131
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000000130}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!114 &1000000132
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000000130}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+--- !u!1 &1000000140
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1000000141}
+  - component: {fileID: 1000000142}
+  m_Layer: 5
+  m_Name: ResultsLabel
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!224 &1000000141
+RectTransform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000000140}
+  m_Father: {fileID: 1000000101}
+  m_AnchorMin: {x: 0, y: 1}
+  m_AnchorMax: {x: 0, y: 1}
+  m_AnchoredPosition: {x: 16, y: -76}
+  m_SizeDelta: {x: 640, y: 28}
+  m_Pivot: {x: 0, y: 1}
+--- !u!114 &1000000142
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000000140}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5f7201a12d95ffc409449d95f23cf332, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  m_Text: Standings: the grid is on the track
   m_FontSize: 18
   m_Color: {r: 1, g: 1, b: 1, a: 1}

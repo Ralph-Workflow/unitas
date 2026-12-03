@@ -5,7 +5,8 @@ namespace Unitas.Samples.KartRacer
     /// <summary>
     /// Drives the kart: the injected axes set the motor torque, the brake torque
     /// and the steer angle of the wheel colliders, and the wheel visuals follow
-    /// the poses the physics engine reports.
+    /// the poses the physics engine reports. A grid kart drives itself around
+    /// the track once the race starts.
     /// </summary>
     public class KartDrive : MonoBehaviour
     {
@@ -17,6 +18,11 @@ namespace Unitas.Samples.KartRacer
         private const float ReverseSpeedThreshold = 0.5f;
         private const float BrakeStopSpeed = 0.5f;
         private const float BrakeEntrySpeed = 5f;
+
+        // The grid driver: the pace it keeps over the lap markers of the
+        // straight test track.
+        private const float AiTargetSpeed = 8f;
+        private const int MaxLaps = 3;
 
         [SerializeField]
         private float maxMotorTorque = DefaultMaxMotorTorque;
@@ -33,6 +39,12 @@ namespace Unitas.Samples.KartRacer
         [SerializeField]
         private float maxBrakeDistance = DefaultMaxBrakeDistance;
 
+        [SerializeField]
+        private bool autopilot;
+
+        [SerializeField]
+        private float speedMultiplier = 1f;
+
         private WheelCollider[] _wheels = new WheelCollider[0];
         private Transform?[] _wheelVisuals = new Transform?[0];
         private Rigidbody? _body;
@@ -42,6 +54,13 @@ namespace Unitas.Samples.KartRacer
         private bool _brakeStarted;
         private bool _brakeReported;
         private Vector3 _brakeStart;
+        private bool _isPlayerKart;
+        private bool _autopilot;
+        private bool _ownsReports;
+        private bool _finished;
+        private float _pace = 1f;
+        private RaceManager? _raceManager;
+        private RaceLogic? _raceLogic;
 
         private new void Awake()
         {
@@ -53,6 +72,16 @@ namespace Unitas.Samples.KartRacer
                 Transform wheelTransform = _wheels[index].transform;
                 _wheelVisuals[index] = wheelTransform.childCount > 0 ? wheelTransform.GetChild(0) : null;
             }
+
+            _raceLogic = GetComponent<RaceLogic>();
+            _isPlayerKart = RaceManager.IsPlayerKart(gameObject.name);
+            // The engine hands the script the authored defaults of the prefab
+            // and not the values a prefab instance overrides in the scene, so
+            // every kart that is not the player's kart is a grid kart that
+            // drives itself.
+            _autopilot = autopilot || !_isPlayerKart;
+            _ownsReports = _isPlayerKart;
+            _pace = ResolvePace();
         }
 
         private new void Update()
@@ -70,11 +99,101 @@ namespace Unitas.Samples.KartRacer
             }
 
             bool handbrake = Input.GetKey(KeyCode.Space);
-            ApplyDrive(throttle, steer, handbrake);
+
+            if (_raceManager == null)
+            {
+                _raceManager = Object.FindObjectOfType<RaceManager>();
+                if (_raceManager != null)
+                {
+                    _raceManager.RegisterKart(gameObject.name);
+                }
+            }
+
+            bool racing = _raceManager != null && _raceManager.IsRacing;
+            bool playerInput = throttle != 0f || steer != 0f || handbrake;
+
+            if (racing && (_autopilot || (_isPlayerKart && !playerInput)))
+            {
+                DriveGridKart();
+            }
+            else if (!racing && !_isPlayerKart)
+            {
+                // The grid waits behind the start line until the race starts.
+                ApplyDrive(0f, 0f, false);
+            }
+            else
+            {
+                ApplyDrive(throttle, steer, handbrake);
+            }
+
             SyncWheelVisuals();
-            ReportTargetSpeed();
-            ReportBrakeStop();
-            ReportSteer(steer);
+            if (_ownsReports)
+            {
+                ReportTargetSpeed();
+                ReportBrakeStop();
+                ReportSteer(steer);
+            }
+        }
+
+        /// <summary>
+        /// The pace of the grid slot. The engine hands the script the authored
+        /// defaults of the prefab and not the values a prefab instance
+        /// overrides in the scene, so the slot reads its pace from its name.
+        /// </summary>
+        private float ResolvePace()
+        {
+            if (_isPlayerKart)
+            {
+                return speedMultiplier;
+            }
+
+            int slot = GridSlot(gameObject.name);
+            return slot > 0 ? 1f - 0.01f * (slot - 1) : speedMultiplier;
+        }
+
+        private static int GridSlot(string kartName)
+        {
+            int slot = 0;
+            for (int index = 0; index < kartName.Length; index++)
+            {
+                char character = kartName[index];
+                if (character < '0' || character > '9')
+                {
+                    return slot;
+                }
+
+                slot = (slot * 10) + (character - '0');
+            }
+
+            return slot;
+        }
+
+        /// <summary>
+        /// Drives the grid kart down the track: it holds its pace over the lap
+        /// markers and brakes to a stop once it completed the last lap.
+        /// </summary>
+        private void DriveGridKart()
+        {
+            Rigidbody? body = _body;
+            if (body == null)
+            {
+                return;
+            }
+
+            if (_raceLogic != null && _raceLogic.LapCount >= MaxLaps)
+            {
+                _finished = true;
+            }
+
+            if (_finished)
+            {
+                ApplyDrive(0f, 0f, true);
+                return;
+            }
+
+            float speed = body.velocity.magnitude;
+            float throttle = speed < AiTargetSpeed * _pace ? 1f : 0f;
+            ApplyDrive(throttle, 0f, false);
         }
 
         private void ApplyDrive(float throttle, float steer, bool handbrake)

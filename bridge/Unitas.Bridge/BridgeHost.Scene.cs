@@ -10,8 +10,11 @@ using UnityEngine.SceneManagement;
 
 namespace Unitas.Bridge
 {
-    public sealed partial class BridgeHost : IDisposable, IPhysicsProvider, IPhysics2DProvider, ICharacterControllerProvider, IInputProvider, ISceneHost, IApplicationHost, IAudioProvider, IRuntimeObjectProvider
+    public sealed partial class BridgeHost : IDisposable, IPhysicsProvider, IPhysics2DProvider, ICharacterControllerProvider, IInputProvider, ISceneHost, ISceneLocalPhysicsHost, IApplicationHost, IAudioProvider, IRuntimeObjectProvider
     {
+        /// <summary>The local physics scene of every loaded scene that owns one, keyed by the scene handle.</summary>
+        private readonly Dictionary<int, int> _localPhysicsScenes = new Dictionary<int, int>();
+
         public void LoadScene(string path)
         {
             ThrowIfDisposed();
@@ -79,10 +82,14 @@ namespace Unitas.Bridge
             FlushDestroyedObjects();
         }
 
-        public Scene LoadScene(string scenePath, LoadSceneMode mode)
+        public Scene LoadScene(string scenePath, LoadSceneMode mode) =>
+            LoadScene(scenePath, mode, LocalPhysicsMode.None);
+
+        public Scene LoadScene(string scenePath, LoadSceneMode mode, LocalPhysicsMode localPhysicsMode)
         {
             ThrowIfDisposed();
             ArgumentNullException.ThrowIfNull(scenePath);
+            int localPhysicsScene = BeginLocalPhysicsScene(localPhysicsMode);
             RunPreSceneRuntimeInitialization();
             RunRuntimeInitializeLoadTypeOnce(RuntimeInitializeLoadType.BeforeSceneLoad);
 
@@ -99,10 +106,12 @@ namespace Unitas.Bridge
             }
             catch (SceneManagementException)
             {
+                DiscardLocalPhysicsScene(localPhysicsScene);
                 throw;
             }
             catch (Exception ex) when (!(ex is OutOfMemoryException))
             {
+                DiscardLocalPhysicsScene(localPhysicsScene);
                 throw new SceneManagementException("Failed to load scene '" + scenePath + "': " + ex.Message, ex);
             }
 
@@ -161,7 +170,52 @@ namespace Unitas.Bridge
                 RunRuntimeInitializeLoadTypeOnce(RuntimeInitializeLoadType.AfterSceneLoad);
             }
             FlushDestroyedObjects();
+            if (mode == LoadSceneMode.Single)
+            {
+                _localPhysicsScenes.Clear();
+            }
+            if (localPhysicsScene > 0)
+            {
+                _localPhysicsScenes[loaded.handle] = localPhysicsScene;
+            }
             return loaded;
+        }
+
+        /// <summary>
+        /// Creates the local physics scene a load asks for and returns its
+        /// handle, or zero when the scene shares the default physics world.
+        /// </summary>
+        private int BeginLocalPhysicsScene(LocalPhysicsMode localPhysicsMode)
+        {
+            if (localPhysicsMode == LocalPhysicsMode.None)
+            {
+                return 0;
+            }
+            int localScene = RuntimeInterop.unitas_runtime_local_physics_begin_scene(_runtimeHandle, (uint)localPhysicsMode);
+            if (localScene <= 0)
+            {
+                throw new SceneManagementException(
+                    "Failed to create a local physics scene (error code " + localScene.ToString(CultureInfo.InvariantCulture) + ").");
+            }
+            return localScene;
+        }
+
+        /// <summary>Drops a local physics scene whose load did not reach the runtime.</summary>
+        private void DiscardLocalPhysicsScene(int localScene)
+        {
+            if (localScene <= 0)
+            {
+                return;
+            }
+            RuntimeInterop.unitas_runtime_local_physics_discard_scene(_runtimeHandle, (uint)localScene);
+        }
+
+        /// <summary>The physics scene of a loaded scene, or an invalid one.</summary>
+        public PhysicsScene GetPhysicsScene(int sceneHandle)
+        {
+            return _localPhysicsScenes.TryGetValue(sceneHandle, out int localScene)
+                ? new PhysicsScene(localScene)
+                : default;
         }
 
         /// <summary>

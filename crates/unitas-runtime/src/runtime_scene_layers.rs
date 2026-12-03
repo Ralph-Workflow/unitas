@@ -48,10 +48,23 @@ impl Runtime {
             .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
         let settings = cooked_project_settings(&cooked.project_settings);
         let records = CookedSceneRecords::from_cooked(&cooked)?;
+        // A load consumes the pending local physics scene, so a load that
+        // fails leaves none behind for the next one.
+        let local_scene = self.physics.take_pending_local_scene();
         self.prepare_scene_load(mode, &settings, &mut hook);
+        if mode == LoadSceneMode::Single {
+            // A single load replaces the scene set, so the local physics
+            // scenes of the replaced scenes go with it.
+            self.physics.clear_local_scenes_except(local_scene);
+        }
         let entity_base = self.next_entity_base();
-        let loaded =
-            self.materialize_cooked_scene(&cooked, records, entity_base, &entity_layers)?;
+        let loaded = self.materialize_cooked_scene(
+            &cooked,
+            records,
+            entity_base,
+            &entity_layers,
+            local_scene,
+        )?;
         let (scene, entity_layers) = loaded;
         self.finish_scene_load(scene, entity_layers)
     }

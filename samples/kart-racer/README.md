@@ -2,8 +2,9 @@
 
 `samples/kart-racer` is the Unity `2022.3.62f1` project skeleton for the kart
 racer, the sixth game of the product specification. It is the first slice of
-suite game 06: one flat test track, one drivable kart, and the scripted
-scenarios that pin the vehicle behaviour (settle, drive, steer, brake).
+suite game 06: one flat test track, a six kart grid, and the scripted
+scenarios that pin the vehicle behaviour (settle, drive, steer, brake) and the
+race (gate, grid, finish order, restart).
 
 ## Demonstrated in this project
 
@@ -21,9 +22,16 @@ scenarios that pin the vehicle behaviour (settle, drive, steer, brake).
   - `BarrierLeft` and `BarrierRight` (1 m x 2 m x 120 m `BoxCollider`s) that
     keep the kart on the track.
   - `LapTrigger`, a trigger `BoxCollider` across the start and finish line at
-    `z = 0`; crossing it counts a lap.
-  - The `Kart` prefab instance at `(0, 0.74, -6)`, in front of the lap line.
-  - The HUD (`HudCanvas` with the `SpeedLabel` and `LapLabel` texts).
+    `z = 0`; crossing it counts a lap. `LapTrigger2` (`z = 40`) and
+    `LapTrigger3` (`z = 80`) are the lap markers further down the track.
+  - The `Kart` prefab instance at `(0, 0.74, -6)`, in front of the lap line,
+    and the five grid karts `Kart2` to `Kart6` in a staggered two column grid
+    beside and behind it.
+  - `RaceManager`, the scene scoped race script that holds the grid during
+    the pre-race, releases it on the start key, collects the finish order and
+    restarts the scene on the R key.
+  - The HUD (`HudCanvas` with the `SpeedLabel` and `LapLabel` texts and the
+    `ResultsLabel` line that carries the race standings).
 - **Kart prefab (`Assets/Prefabs/Kart.prefab`)**:
   - A `Rigidbody` (150 kg) with a `BoxCollider` body (1.2 m x 0.4 m x 2.4 m)
     and a `KartBodyVisual` child that carries the `Kart` material.
@@ -37,10 +45,18 @@ scenarios that pin the vehicle behaviour (settle, drive, steer, brake).
     `Horizontal` axes, sets the motor torque, the brake torque and the steer
     angle of every wheel (the front wheels steer), syncs each wheel visual from
     `WheelCollider.GetWorldPose`, and reports the target speed and the brake
-    stop distance in the log.
-  - `RaceLogic.cs` counts the laps from the `LapTrigger` trigger events and
-    writes the speed and the lap counter into the HUD texts.
-- **Playtest Scenarios (`Scenarios/`, five files)**:
+    stop distance in the log. A grid kart adds the `autopilot` flag and the
+    `speedMultiplier` pace: it holds its own pace down the track and brakes
+    to a stop once it completed the last lap.
+  - `RaceLogic.cs` counts the laps from the `LapTrigger` trigger events, caps
+    the race at three laps, reports the finish to the `RaceManager` and writes
+    the speed, the lap counter and the race standings into the HUD texts. Only
+    the player's kart writes the shared HUD, so the five grid karts do not
+    fight over the same labels.
+  - `RaceManager.cs` holds the grid behind the start line during the
+    pre-race, releases it when the start key is pressed, logs the finish order
+    and reloads the track scene when the R key is pressed.
+- **Playtest Scenarios (`Scenarios/`, six files)**:
   - `settle.json` — the kart rests on its suspension at the analytic ride
     height: the suspension carries the 150 kg body on four springs, so the
     compression is `0.5 * 0.3 + 150 * 9.81 / (4 * 35000) = 0.1605 m`, the
@@ -76,12 +92,19 @@ scenarios that pin the vehicle behaviour (settle, drive, steer, brake).
     (3.0 s) window stopped the brake short of the kart's full stop, so the
     window grew to 200 frames and the checkpoint pins the measured stop
     (`z = 48.880672`) within 8 m.
-  - `sample-proof.json` — the proof manifest: the seven scripted entries
-    (`settle`, `drive`, `steer`, `brake` and the packaged replays
-    `drive_packaged`, `brake_packaged` and `steer_packaged`) and the four
+  - `race.json` — the six kart race: the grid waits behind the start line
+    during the two second pre-race, the start key releases it, every kart
+    runs three laps over the lap markers and brakes to a stop, the race
+    manager logs the finish order, and the R key reloads the track so the
+    grid is back on its marks.
+  - `sample-proof.json` — the proof manifest: the nine scripted entries
+    (`settle`, `drive`, `steer`, `brake`, the packaged replays
+    `drive_packaged`, `brake_packaged` and `steer_packaged`, and the race
+    entries `race` and `race_packaged`) and the five
     headless editor
     entries (`editor_settle`, `editor_drive`, `editor_steer`,
-    `editor_brake`). `drive` carries `--repeat 2`, so the lane also proves
+    `editor_brake` and `editor_race`). `drive` carries `--repeat 2`, so the
+    lane also proves
     that two runs of the same scenario give the same result.
     `drive_packaged` replays `Scenarios/drive.json` against the packaged
     player and asserts that the kart reached its target speed and completed
@@ -91,7 +114,12 @@ scenarios that pin the vehicle behaviour (settle, drive, steer, brake).
     the three log lines the scenario itself pins. `steer_packaged` replays
     `Scenarios/steer.json` against the packaged player and asserts that the
     kart reported the steer angle it applied, which the scenario pins with
-    its own log checkpoint next to the turn line it holds.
+    its own log checkpoint next to the turn line it holds. The `race` entry
+    replays `Scenarios/race.json` in the scripted front end, `editor_race`
+    replays it in the headless editor front end and `race_packaged` replays
+    it against the packaged player; the packaged entry asserts that the race
+    started, that a
+    kart completed the third lap and that the race logged its result.
 
 ## How to run it
 
@@ -114,21 +142,25 @@ addresses every wheel on its own, and the managed `WheelCollider` binding
 the bridge suite.
 
 The proof manifest registers every authored scenario in the scripted and the
-headless editor front end: `settle`, `drive`, `steer`, `brake` and the
-packaged replays `drive_packaged`, `brake_packaged` and `steer_packaged` in the
-scripted front
-end, and `editor_settle`, `editor_drive`, `editor_steer` and
-`editor_brake` in the headless editor front end. `drive` runs with
-`--repeat 2`, so the lane also proves that two runs of the same scenario give
-the same result (PHY-004).
+headless editor front end: `settle`, `drive`, `steer`, `brake`, the packaged
+replays `drive_packaged`, `brake_packaged` and `steer_packaged` and the race
+`race` in the scripted front end, `editor_settle`, `editor_drive`,
+`editor_steer`, `editor_brake` and `editor_race` in the headless editor front
+end, and the race `race_packaged` in the packaged replay front end. `drive`
+runs with `--repeat 2`, so the lane also proves that two runs of the same
+scenario give the same result (PHY-004).
 
-All eleven scenario entries (`settle`, `drive`, `steer`, `brake`,
-`drive_packaged`, `brake_packaged`, `steer_packaged`, `editor_settle`,
-`editor_drive`,
-`editor_steer`, `editor_brake`) and `native-scripted-launch:kart-racer` pass
-in `python3 -m tools.verify_samples --project kart-racer`, which exits 0 on
-this tree (measured on this host on 2026-12-03). The manifest's eleven entries
-and the native launch, with their per-entry result:
+Each proof entry names one front end family, as the repo's manifest contract
+requires: the entries claimed by the scripted front end and the entries
+claimed by the headless editor front end are disjoint sets.
+
+All fourteen scenario entries (`settle`, `drive`, `steer`, `brake`,
+`drive_packaged`, `brake_packaged`, `steer_packaged`, `race`, `race_packaged`,
+`editor_settle`, `editor_drive`, `editor_steer`, `editor_brake`,
+`editor_race`) and `native-scripted-launch:kart-racer`
+pass in `python3 -m tools.verify_samples --project kart-racer`, which exits 0
+on this tree (measured on this host on 2026-12-04). The manifest's fourteen
+entries and the native launch, with their per-entry result:
 
 - `settle`, `editor_settle` — passed.
 - `drive`, `editor_drive` — passed.
@@ -140,6 +172,10 @@ and the native launch, with their per-entry result:
   replay `packaged-kart-racer:brake_packaged` — passed.
 - `steer_packaged` — passed in the scripted front end, and the packaged
   replay `packaged-kart-racer:steer_packaged` — passed.
+- `race` — passed in the scripted front end.
+- `editor_race` — passed in the headless editor front end.
+- `race_packaged` — passed in the scripted front end, and the packaged
+  replay `packaged-kart-racer:race_packaged` — passed.
 - `native-scripted-launch:kart-racer` — passed.
 
 Both front ends observe the same end poses, so the scripted player and the
@@ -155,3 +191,34 @@ ride height `(0, 0.7395, -6)` under gravity and suspension.
 
 The scripted `drive` entry reports `repeatable: true`, so the two runs of the
 same scenario under `--repeat 2` give the same end state (PHY-004).
+
+### What the race proves and what it does not
+
+The `race` scenario proves the race flow over six karts: the grid waits
+behind the start line during the pre-race, the start key releases it, every
+kart runs three laps over the lap markers and brakes to a stop, the race
+manager logs the finish order of all six karts, and the R key reloads the
+track so the grid is back on its marks.
+
+Two limits of the engine shape that race, and both are engine gaps rather
+than sample gaps:
+
+- **The vehicle model has no yaw response.** A steered kart slides sideways
+  (the wheels slip and the chassis keeps its heading), so a kart cannot
+  drive a closed circuit on this track. The lap count therefore runs over the
+  lap markers (`LapTrigger` at `z = 0`, `LapTrigger2` at `z = 40`,
+  `LapTrigger3` at `z = 80`) and a three lap race is an 80 m run over the
+  straight track. A circuit lap needs the vehicle model to yaw, which is an
+  engine change outside this slice.
+- **The engine does not hand a prefab instance its serialized values to the
+  script.** The scene authors `autopilot` and `speedMultiplier` on every grid
+  instance, but the bridge only reads the prefab defaults, so a grid slot
+  resolves its role and its pace from its instance name (`Kart` is the
+  player's kart, `Kart2` to `Kart6` are the grid karts). The authored values
+  match what the name resolves, so an editor run of the same scene behaves
+  the same way.
+
+What is still open for scenario S2 is the recorded-input replay: the race
+script drives the grid from the game code, not from a recorded input stream
+that the front ends replay. The `race` entry proves the race flow, not the
+replay of a recorded race.

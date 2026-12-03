@@ -25,6 +25,8 @@ mod abi_input;
 mod abi_jobs;
 #[path = "abi_joints.rs"]
 pub mod abi_joints;
+#[path = "abi_local_physics.rs"]
+mod abi_local_physics;
 #[path = "abi_navigation.rs"]
 mod abi_navigation;
 #[path = "abi_particles.rs"]
@@ -58,6 +60,7 @@ pub use abi_effectors2d::*;
 pub use abi_input::*;
 pub use abi_jobs::*;
 pub use abi_joints::*;
+pub use abi_local_physics::*;
 pub use abi_navigation::*;
 pub use abi_particles::*;
 pub use abi_physics2d::*;

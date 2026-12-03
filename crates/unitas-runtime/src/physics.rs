@@ -82,6 +82,29 @@ pub struct TilemapDelta {
     pub kind: TilemapDeltaKind,
 }
 
+/// The physics mode a scene is loaded with. A scene that owns a local physics
+/// scene simulates on its own, apart from the default physics scene.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalPhysicsMode {
+    /// The scene shares the default physics scene.
+    None = 0,
+    /// The scene owns a local 2D physics scene.
+    Physics2D = 1,
+    /// The scene owns a local 3D physics scene.
+    Physics3D = 2,
+    /// The scene owns a local 2D and a local 3D physics scene.
+    Physics2D3D = 3,
+}
+
+/// A physics scene that owns a world of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalPhysicsScene {
+    /// The handle the host uses to simulate this scene.
+    pub id: u32,
+    /// The mode the scene was loaded with.
+    pub mode: LocalPhysicsMode,
+}
+
 #[derive(Default)]
 pub struct PhysicsRuntimeWorld {
     world_3d: World,
@@ -95,6 +118,18 @@ pub struct PhysicsRuntimeWorld {
     vehicles: Vec<(EntityId, Vehicle)>,
     articulations: Vec<(EntityId, ArticulationBody)>,
     tilemap_deltas: Vec<TilemapDelta>,
+    /// The worlds of the scenes that were loaded with a local physics mode.
+    /// Each one simulates on its own, so the default world never sees its bodies.
+    local_worlds: HashMap<u32, World>,
+    /// The local physics scenes and the mode each one was loaded with.
+    local_scenes: HashMap<u32, LocalPhysicsScene>,
+    /// The local world a scene load registers its bodies into.
+    load_target: Option<u32>,
+    /// The local scene the next scene load materializes into.
+    pending_local_scene: Option<u32>,
+    /// The local world that owns an entity, so a body read reaches its world.
+    local_entities: HashMap<EntityId, u32>,
+    next_local_scene_id: u32,
 }
 
 impl PhysicsRuntimeWorld {
@@ -111,6 +146,12 @@ impl PhysicsRuntimeWorld {
             vehicles: Vec::new(),
             articulations: Vec::new(),
             tilemap_deltas: Vec::new(),
+            local_worlds: HashMap::new(),
+            local_scenes: HashMap::new(),
+            load_target: None,
+            pending_local_scene: None,
+            local_entities: HashMap::new(),
+            next_local_scene_id: 0,
         }
     }
 
@@ -119,7 +160,13 @@ impl PhysicsRuntimeWorld {
     }
 
     pub fn world_3d_mut(&mut self) -> &mut World {
-        &mut self.world_3d
+        match self.load_target {
+            Some(id) => match self.local_worlds.get_mut(&id) {
+                Some(world) => world,
+                None => &mut self.world_3d,
+            },
+            None => &mut self.world_3d,
+        }
     }
 
     pub fn world_2d(&self) -> &World2D {
@@ -128,6 +175,196 @@ impl PhysicsRuntimeWorld {
 
     pub fn world_2d_mut(&mut self) -> &mut World2D {
         &mut self.world_2d
+    }
+
+    /// Creates a local physics scene and returns its handle. The scene owns a
+    /// world of its own, so the default world never sees its bodies.
+    pub fn create_local_scene(&mut self, mode: LocalPhysicsMode) -> u32 {
+        self.next_local_scene_id += 1;
+        let id = self.next_local_scene_id;
+        self.local_scenes.insert(id, LocalPhysicsScene { id, mode });
+        self.local_worlds.insert(id, World::new());
+        id
+    }
+
+    /// Marks a local scene as the target of the next scene load.
+    pub fn set_pending_local_scene(&mut self, id: u32) -> bool {
+        if !self.local_scenes.contains_key(&id) {
+            return false;
+        }
+        self.pending_local_scene = Some(id);
+        true
+    }
+
+    /// The local scene the next scene load materializes into.
+    pub fn take_pending_local_scene(&mut self) -> Option<u32> {
+        self.pending_local_scene.take()
+    }
+
+    /// Points the body registration at a local world while a scene loads.
+    pub fn begin_local_world_load(&mut self, id: u32) {
+        self.load_target = Some(id);
+    }
+
+    /// Restores the body registration to the default world.
+    pub fn end_local_world_load(&mut self) {
+        self.load_target = None;
+    }
+
+    /// The local physics scene with the given handle.
+    pub fn local_scene(&self, id: u32) -> Option<LocalPhysicsScene> {
+        self.local_scenes.get(&id).copied()
+    }
+
+    /// The world a local physics scene owns.
+    pub fn local_world(&self, id: u32) -> Option<&World> {
+        self.local_worlds.get(&id)
+    }
+
+    /// The world a local physics scene owns, for the scene that simulates on it.
+    pub fn local_world_mut(&mut self, id: u32) -> Option<&mut World> {
+        self.local_worlds.get_mut(&id)
+    }
+
+    /// Drops a local physics scene and the world it owns.
+    pub fn remove_local_scene(&mut self, id: u32) {
+        self.local_scenes.remove(&id);
+        if let Some(world) = self.local_worlds.remove(&id) {
+            let entities: Vec<EntityId> = world.body_entities().collect();
+            for entity in entities {
+                self.local_entities.remove(&entity);
+            }
+        }
+        if self.pending_local_scene == Some(id) {
+            self.pending_local_scene = None;
+        }
+    }
+
+    /// Drops every local physics scene except the one the current load fills.
+    pub fn clear_local_scenes_except(&mut self, keep: Option<u32>) {
+        let stale: Vec<u32> = self
+            .local_scenes
+            .keys()
+            .copied()
+            .filter(|id| Some(*id) != keep)
+            .collect();
+        for id in stale {
+            self.remove_local_scene(id);
+        }
+    }
+
+    /// Records the entities a local world owns, so a body read reaches it.
+    pub fn note_local_world_entities(&mut self, id: u32) {
+        let Some(world) = self.local_worlds.get(&id) else {
+            return;
+        };
+        let entities: Vec<EntityId> = world.body_entities().collect();
+        for entity in entities {
+            self.local_entities.insert(entity, id);
+        }
+    }
+
+    /// The world that owns an entity: its local world, or the default world.
+    pub fn world_of(&self, entity: EntityId) -> &World {
+        match self.local_entities.get(&entity) {
+            Some(id) => self.local_worlds.get(id).unwrap_or(&self.world_3d),
+            None => &self.world_3d,
+        }
+    }
+
+    /// The world that owns an entity, for a body write.
+    pub fn world_of_mut(&mut self, entity: EntityId) -> &mut World {
+        let local = self.local_entities.get(&entity).copied();
+        if let Some(world) = local.and_then(|id| self.local_worlds.get_mut(&id)) {
+            return world;
+        }
+        &mut self.world_3d
+    }
+
+    /// The pose of a body in the world that owns it.
+    pub fn position_of(&self, entity: EntityId) -> Option<[f64; 3]> {
+        self.world_of(entity).position(entity)
+    }
+
+    /// The velocity of a body in the world that owns it.
+    pub fn velocity_of(&self, entity: EntityId) -> Option<[f64; 3]> {
+        self.world_of(entity).velocity(entity)
+    }
+
+    /// The rotation of a body in the world that owns it.
+    pub fn rotation_of(&self, entity: EntityId) -> Option<[f64; 4]> {
+        self.world_of(entity).rotation(entity)
+    }
+
+    /// The role of a body in the world that owns it.
+    pub fn body_role_of(&self, entity: EntityId) -> Option<BodyRole> {
+        self.world_of(entity).body_role(entity)
+    }
+
+    /// Sets the pose of a body in the world that owns it.
+    pub fn set_position(
+        &mut self,
+        entity: EntityId,
+        position: [f64; 3],
+    ) -> Result<(), PhysicsError> {
+        self.world_of_mut(entity).set_position(entity, position)
+    }
+
+    /// Moves a body to a pose in the world that owns it.
+    pub fn teleport_position(
+        &mut self,
+        entity: EntityId,
+        position: [f64; 3],
+    ) -> Result<(), PhysicsError> {
+        self.world_of_mut(entity)
+            .teleport_position(entity, position)
+    }
+
+    /// Moves a body towards a pose in the world that owns it.
+    pub fn move_position(
+        &mut self,
+        entity: EntityId,
+        position: [f64; 3],
+    ) -> Result<(), PhysicsError> {
+        self.world_of_mut(entity).move_position(entity, position)
+    }
+
+    /// Sets the velocity of a body in the world that owns it.
+    pub fn set_velocity(
+        &mut self,
+        entity: EntityId,
+        velocity: [f64; 3],
+    ) -> Result<(), PhysicsError> {
+        self.world_of_mut(entity).set_velocity(entity, velocity)
+    }
+
+    /// Sets the rotation of a body in the world that owns it.
+    pub fn set_rotation(
+        &mut self,
+        entity: EntityId,
+        rotation: [f64; 4],
+    ) -> Result<(), PhysicsError> {
+        self.world_of_mut(entity).set_rotation(entity, rotation)
+    }
+
+    /// Turns a body to a rotation in the world that owns it.
+    pub fn teleport_rotation(
+        &mut self,
+        entity: EntityId,
+        rotation: [f64; 4],
+    ) -> Result<(), PhysicsError> {
+        self.world_of_mut(entity)
+            .teleport_rotation(entity, rotation)
+    }
+
+    /// Adds a force to a body in the world that owns it.
+    pub fn add_force(
+        &mut self,
+        entity: EntityId,
+        force: [f64; 3],
+        mode: ForceMode,
+    ) -> Result<(), PhysicsError> {
+        self.world_of_mut(entity).add_force(entity, force, mode)
     }
 
     pub fn clear_2d(&mut self) {
