@@ -1408,7 +1408,7 @@ fn cook_scene(
 ) -> Result<CookedScene, CookedSceneError> {
     let project_settings = crate::cooked_project::discover_project(scene_path);
     let nodes = cook_nodes(&assembled.graph);
-    let scripts = cook_scripts(&assembled.scripts);
+    let scripts = cook_scripts(&assembled.scripts, scene_path)?;
     let bodies = cook_bodies(&assembled.physics)?;
     let (colliders_2d, effectors_2d) = cook_physics_2d(&assembled.physics_2d);
     let audio = cook_audio(
@@ -1511,15 +1511,31 @@ fn cook_nodes(graph: &unitas_core::SceneGraph) -> Vec<CookedNode> {
     nodes
 }
 
-fn cook_scripts(scripts: &[crate::scene::ScriptBinding]) -> Vec<CookedScript> {
-    scripts
-        .iter()
-        .map(|script| CookedScript {
+fn cook_scripts(
+    scripts: &[crate::scene::ScriptBinding],
+    scene_path: &Path,
+) -> Result<Vec<CookedScript>, CookedSceneError> {
+    let mut cooked = Vec::with_capacity(scripts.len());
+    for script in scripts {
+        if !crate::meta::is_valid_script_guid(&script.guid) {
+            return Err(CookedSceneError::Payload {
+                section: "scripts",
+                reason: format!(
+                    "scene {} binds script guid {} on entity {}, which is not a 32-character \
+                     hexadecimal Unity GUID",
+                    scene_path.display(),
+                    script.guid,
+                    script.entity.as_u64()
+                ),
+            });
+        }
+        cooked.push(CookedScript {
             entity: script.entity.as_u64(),
             guid: script.guid.clone(),
             fields: script.fields.clone(),
-        })
-        .collect()
+        });
+    }
+    Ok(cooked)
 }
 
 fn cook_bodies(

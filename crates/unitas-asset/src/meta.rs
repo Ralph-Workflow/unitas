@@ -72,6 +72,13 @@ pub fn is_valid_guid(guid: &str) -> bool {
     !guid.is_empty() && guid.chars().all(|character| character.is_ascii_hexdigit())
 }
 
+/// A Unity script identity is exactly 32 hexadecimal characters. A shorter or
+/// longer value can never name an asset, so it is a malformed reference
+/// rather than a missing one.
+pub fn is_valid_script_guid(guid: &str) -> bool {
+    guid.len() == 32 && is_valid_guid(guid)
+}
+
 pub fn parse_meta_text(text: &str, path: &Path) -> Result<String, MetaError> {
     let value = match guid_from_meta_text(text) {
         Some(value) => value,

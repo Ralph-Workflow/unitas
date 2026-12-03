@@ -1388,3 +1388,41 @@ fn changing_a_light_range_perturbs_the_content_digest() -> Result<(), Box<dyn st
     assert_ne!(cooked.digest, original);
     Ok(())
 }
+
+/// A scene binds its scripts by GUID. A truncated GUID can never name an
+/// asset, so the cooker must reject it while cooking and name both the
+/// asset and the offending GUID, instead of letting the player discover it.
+const MALFORMED_SCRIPT_GUID_SCENE: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1
+GameObject: {m_Name: Broken, m_Layer: 0}
+--- !u!114 &2
+MonoBehaviour: {m_GameObject: {fileID: 1}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3, type: 3}}
+";
+
+#[test]
+fn a_malformed_script_guid_fails_the_cook_and_names_the_asset_and_the_guid(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir().join(format!(
+        "unitas_malformed_script_guid_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("Assets"))?;
+    let scene = root.join("Assets/Broken.unity");
+    std::fs::write(&scene, MALFORMED_SCRIPT_GUID_SCENE)?;
+
+    let Err(CookedSceneError::Payload { section, reason }) = cook_scene_file(&scene, None) else {
+        return Err("a malformed script guid must fail the cook".into());
+    };
+    assert_eq!(section, "scripts");
+    assert!(
+        reason.contains(&scene.display().to_string()),
+        "the diagnostic must name the asset it came from: {reason}"
+    );
+    assert!(
+        reason.contains("d4f60718293a4b5c6d7e8f9a0b1c2d3"),
+        "the diagnostic must name the malformed guid: {reason}"
+    );
+    Ok(())
+}
