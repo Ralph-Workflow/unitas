@@ -26,8 +26,8 @@ use crate::ui::UiTextItem;
 
 use self::helpers::{
     DrawModifiers, SubtreeLayoutContext, apply_content_size_fitter, canvas_rect_to_pixels,
-    intersect_clip, layout_group_preferred_size, measure_text_preferred, navigation_direction,
-    next_char_boundary, prev_char_boundary, push_input_field_caret_item,
+    intersect_clip, layout_group_preferred_size, measure_text_layout, measure_text_preferred,
+    navigation_direction, next_char_boundary, prev_char_boundary, push_input_field_caret_item,
     resolve_layout_group_children, step_focus,
 };
 
@@ -243,6 +243,12 @@ pub struct TextMetrics {
     pub resolved_size: f32,
     /// The measured width of the laid-out text, in canvas units.
     pub width: f32,
+    /// The characters the layout shaped, counted in Unicode code points.
+    pub character_count: u32,
+    /// The whitespace-delimited words the layout shaped.
+    pub word_count: u32,
+    /// The lines the layout broke the shaped text into.
+    pub line_count: u32,
 }
 /// The largest font size whose wrapped text fits the rect, bounded by the
 /// best-fit minimum and maximum.
@@ -1754,7 +1760,7 @@ impl CanvasState {
             ),
             _ => font_size * scale,
         };
-        let measured = measure_text_preferred(
+        let measured = measure_text_layout(
             content,
             size_px,
             color,
@@ -1765,7 +1771,10 @@ impl CanvasState {
         );
         Some(TextMetrics {
             resolved_size: size_px / scale,
-            width: measured[0] / scale,
+            width: measured.width / scale,
+            character_count: measured.character_count,
+            word_count: measured.word_count,
+            line_count: measured.line_count,
         })
     }
     /// The diagnostic of the character no font of the text's chain renders.

@@ -1,3 +1,5 @@
+use unitas_render::glyphs::count_characters_and_words;
+
 use super::{
     CanvasRect, ContentSizeFitMode, EntityId, FontLibrary, GAMEPAD_BUTTON_DPAD_DOWN,
     GAMEPAD_BUTTON_DPAD_LEFT, GAMEPAD_BUTTON_DPAD_RIGHT, GAMEPAD_BUTTON_DPAD_UP, HashMap,
@@ -164,11 +166,48 @@ pub(super) fn measure_text_preferred(
     layout: TextLayoutConfig,
     box_size: [f32; 2],
 ) -> [f32; 2] {
+    let measured = measure_text_layout(content, font_size, color, family, rich_text, layout, box_size);
+    [measured.width, measured.height]
+}
+
+/// The measurements of a laid-out text: its size and the counts of the
+/// characters, the words and the lines it laid out.
+pub(super) struct MeasuredText {
+    pub(super) width: f32,
+    pub(super) height: f32,
+    pub(super) character_count: u32,
+    pub(super) word_count: u32,
+    pub(super) line_count: u32,
+}
+
+/// Measures a text the draw path lays out and counts what it laid out.
+pub(super) fn measure_text_layout(
+    content: &str,
+    font_size: f32,
+    color: [f32; 4],
+    family: Option<&str>,
+    rich_text: bool,
+    layout: TextLayoutConfig,
+    box_size: [f32; 2],
+) -> MeasuredText {
     if content.is_empty() || font_size <= 0.0 {
-        return [0.0, 0.0];
+        return MeasuredText {
+            width: 0.0,
+            height: 0.0,
+            character_count: 0,
+            word_count: 0,
+            line_count: 0,
+        };
     }
     let Ok(mut fonts) = runtime_fonts::ui_fonts().lock() else {
-        return [content.len() as f32 * font_size * 0.6, font_size];
+        let (character_count, word_count) = count_characters_and_words(content);
+        return MeasuredText {
+            width: content.len() as f32 * font_size * 0.6,
+            height: font_size,
+            character_count,
+            word_count,
+            line_count: u32::from(character_count > 0),
+        };
     };
     fonts.sync_active_family();
     let wrap = layout.horizontal_overflow == HorizontalWrapMode::Wrap;
@@ -195,7 +234,13 @@ pub(super) fn measure_text_preferred(
             layout_text_in_box(fonts, content, &layout_box, &style)
         }
     });
-    [measured.width, measured.height.max(font_size)]
+    MeasuredText {
+        width: measured.width,
+        height: measured.height.max(font_size),
+        character_count: measured.character_count,
+        word_count: measured.word_count,
+        line_count: measured.line_count,
+    }
 }
 
 pub(super) fn ensure_rich_weight_faces(fonts: &mut FontLibrary, family: Option<&str>) {

@@ -63,7 +63,10 @@ fn scroll_canvas() -> CanvasState {
         ],
         layout_groups: Vec::new(),
         content_size_fitters: Vec::new(),
-    })
+                dropdowns: Vec::new(),
+            grid_layout_groups: Vec::new(),
+            aspect_ratio_fitters: Vec::new(),
+})
 }
 
 fn scroll_at(normalized: [f32; 2]) -> UiScrollRectComponent {
@@ -289,7 +292,10 @@ fn text_canvas(text: &str, label_size: [f32; 2]) -> CanvasState {
         })],
         layout_groups: Vec::new(),
         content_size_fitters: Vec::new(),
-    })
+                dropdowns: Vec::new(),
+            grid_layout_groups: Vec::new(),
+            aspect_ratio_fitters: Vec::new(),
+})
 }
 
 fn ellipsis_override(text: &str) -> TextOverride {

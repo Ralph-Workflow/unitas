@@ -5,7 +5,7 @@ use crate::dependencies::{ImportDiagnostic, ImportOutcome};
 use crate::texture::exr::decode_exr;
 use crate::texture::hdr::decode_hdr;
 use crate::texture::jpeg::{decode_jpeg, has_jpeg_signature};
-use crate::texture::png::decode_png;
+use crate::texture::png::{decode_png, has_png_signature};
 use crate::texture::psd::{
     decode_psd, has_psd_signature, parse_psd_document, PsdDocument, PsdLayer,
 };
@@ -102,6 +102,7 @@ pub enum TextureImportError {
     CorruptData(String),
     UnsupportedFormat(String),
     InvalidMetaText(String),
+    InvalidCubemapLayout(String),
 }
 
 impl fmt::Display for TextureImportError {
@@ -162,6 +163,9 @@ impl fmt::Display for TextureImportError {
             TextureImportError::InvalidMetaText(message) => {
                 write!(formatter, "invalid texture meta text: {message}")
             }
+            TextureImportError::InvalidCubemapLayout(message) => {
+                write!(formatter, "invalid cubemap layout: {message}")
+            }
         }
     }
 }
@@ -180,6 +184,10 @@ pub enum TextureImporterType {
     DirectionalLightmap,
     Shadowmask,
     SingleChannel,
+    /// unitas extension: a cube texture. Unity has no `TextureImporterType`
+    /// value for it (it uses `textureShape: 2`), so the code sits outside
+    /// Unity's range and never collides with a Unity meta.
+    Cubemap,
 }
 
 impl TextureImporterType {
@@ -195,6 +203,7 @@ impl TextureImporterType {
             TextureImporterType::SingleChannel => 10,
             TextureImporterType::Shadowmask => 11,
             TextureImporterType::DirectionalLightmap => 12,
+            TextureImporterType::Cubemap => 13,
         }
     }
 
@@ -210,6 +219,7 @@ impl TextureImporterType {
             10 => Some(TextureImporterType::SingleChannel),
             11 => Some(TextureImporterType::Shadowmask),
             12 => Some(TextureImporterType::DirectionalLightmap),
+            13 => Some(TextureImporterType::Cubemap),
             _ => None,
         }
     }
@@ -634,7 +644,11 @@ impl TextureImportSettings {
                     TextureImportError::InvalidMetaText(format!("textureType {code}"))
                 })?
             }
-            None => TextureImporterType::Default,
+            None => match meta_value(text, "textureShape") {
+                // Unity marks a cube texture with `textureShape: 2`.
+                Some(raw) if raw.trim() == "2" => TextureImporterType::Cubemap,
+                _ => TextureImporterType::Default,
+            },
         };
         let srgb = meta_bool(text, "sRGBTexture")?;
         let max_size = meta_u32(text, "maxTextureSize")?;
@@ -1154,6 +1168,18 @@ pub fn decode_texture(bytes: &[u8], file_name: &str) -> Result<DecodedTexture, T
     }
     if lower.ends_with(".hdr") {
         return decode_hdr(bytes);
+    }
+    if lower.ends_with(".cubemap") {
+        if has_png_signature(bytes) {
+            return decode_png(bytes);
+        }
+        if has_jpeg_signature(bytes) {
+            return decode_jpeg(bytes);
+        }
+        // A TGA carries no signature, so it is the last resort.
+        return decode_tga(bytes).map_err(|error| {
+            TextureImportError::UnsupportedFormat(format!("{file_name}: {error}"))
+        });
     }
     Err(TextureImportError::UnsupportedFormat(file_name.to_string()))
 }

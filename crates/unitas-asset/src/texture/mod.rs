@@ -1,4 +1,5 @@
 pub mod artifact;
+pub mod cubemap;
 pub mod exr;
 pub mod hdr;
 pub mod import;
@@ -14,4 +15,8 @@ pub use artifact::{
     CookedTextureEntry, CookedTextureManifest, TextureArtifact, COOKED_DIR_NAME,
     COOKED_MANIFEST_FILENAME, COOKED_MANIFEST_FORMAT, COOKED_MANIFEST_FORMAT_VERSION,
     COOKED_TEXTURE_FORMAT_VERSION, COOKED_TEXTURE_MAGIC, TEXTURE_IMPORTER_VERSION,
+};
+pub use cubemap::{
+    import_cubemap, is_cubemap_source, split_cross_faces, CubemapImport, CUBEMAP_FACE_COUNT,
+    CUBEMAP_FACE_ORDER,
 };

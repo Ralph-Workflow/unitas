@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use unitas_asset::cooked_scene::CookedTextureBlob;
 use unitas_asset::scene::{
-    AmbientMode, CameraComponent, FogKind as SceneFogKind, LightComponent, MeshRendererComponent,
-    RenderBinding, SceneEnvironment, SceneLightKind, SpriteDrawMode, SpriteRendererComponent,
+    AmbientMode, CameraClearFlags, CameraComponent, FogKind as SceneFogKind, LightComponent,
+    MeshRendererComponent, RenderBinding, SceneEnvironment, SceneLightKind, SpriteDrawMode,
+    SpriteRendererComponent,
 };
 use unitas_asset::texture::import::TextureImportSettings;
 use unitas_core::{EntityId, IDENTITY_ROTATION, SceneChange, SceneGraph, Transform, rotate_vector};
@@ -44,6 +45,13 @@ pub struct RenderCameraParams {
     pub near_clip_plane: f32,
     pub far_clip_plane: f32,
     pub background_color: [f32; 3],
+    /// The camera's place in the render order, lowest depth draws first.
+    pub depth: f32,
+    /// The normalized viewport rectangle (x, y, width, height).
+    pub viewport_rect: [f32; 4],
+    pub clear_flags: CameraClearFlags,
+    /// The layer mask the camera renders, one bit per layer.
+    pub culling_mask: u32,
 }
 
 impl Default for RenderCameraParams {
@@ -55,6 +63,10 @@ impl Default for RenderCameraParams {
             near_clip_plane: 0.3,
             far_clip_plane: 1000.0,
             background_color: [0.0; 3],
+            depth: 0.0,
+            viewport_rect: [0.0, 0.0, 1.0, 1.0],
+            clear_flags: CameraClearFlags::Skybox,
+            culling_mask: u32::MAX,
         }
     }
 }
@@ -88,7 +100,8 @@ impl RenderMaterial {
 pub struct RenderCamera {
     pub entity: Option<EntityId>,
     pub params: RenderCameraParams,
-    pub viewport: Option<(u32, u32)>,
+    /// The size of the frame the camera last drew.
+    pub frame_size: Option<(u32, u32)>,
 }
 
 /// The camera and the frame size the runtime draws, so every staging seam
@@ -367,7 +380,7 @@ impl Runtime {
         self.render
             .cameras
             .values()
-            .find_map(|camera| camera.viewport)
+            .find_map(|camera| camera.frame_size)
     }
 
     pub(crate) fn renderer_set_generation(&self) -> u64 {
@@ -561,7 +574,7 @@ impl Runtime {
             RenderCamera {
                 entity,
                 params,
-                viewport: None,
+                frame_size: None,
             },
         );
         self.render.bump_camera_generation();
@@ -953,6 +966,10 @@ impl Runtime {
                 near_clip_plane: camera.near_clip_plane,
                 far_clip_plane: camera.far_clip_plane,
                 background_color: camera.background_color,
+                depth: camera.depth,
+                viewport_rect: camera.viewport_rect,
+                clear_flags: camera.clear_flags,
+                culling_mask: camera.culling_mask,
             };
             self.render.camera_defaults.insert(entity, params);
             let handle = self.create_render_camera(Some(entity));
@@ -1661,7 +1678,7 @@ impl Runtime {
             .map_err(|error| RenderError::DeviceFailed(error.to_string()))?
             .to_bmp_bytes();
         if let Some(camera_state) = self.render.cameras.get_mut(&camera) {
-            camera_state.viewport = Some((width, height));
+            camera_state.frame_size = Some((width, height));
         }
         Ok(bytes)
     }
@@ -1718,7 +1735,7 @@ impl Runtime {
             bytes.extend_from_slice(&id.to_le_bytes());
         }
         if let Some(camera_state) = self.render.cameras.get_mut(&camera) {
-            camera_state.viewport = Some((width, height));
+            camera_state.frame_size = Some((width, height));
         }
         Ok(bytes)
     }
@@ -1783,7 +1800,7 @@ impl Runtime {
             Some(state) => *state,
             None => return Err(RenderError::UnknownHandle),
         };
-        let (width, height) = match state.viewport {
+        let (width, height) = match state.frame_size {
             Some(viewport) => viewport,
             None => {
                 return Err(RenderError::InvalidArgument(
@@ -1823,7 +1840,7 @@ impl Runtime {
             Some(state) => *state,
             None => return Err(RenderError::UnknownHandle),
         };
-        let (width, height) = match state.viewport {
+        let (width, height) = match state.frame_size {
             Some(viewport) => viewport,
             None => {
                 return Err(RenderError::InvalidArgument(

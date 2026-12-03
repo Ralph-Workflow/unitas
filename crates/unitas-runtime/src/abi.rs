@@ -103,8 +103,8 @@ use crate::runtime::{LoadSceneMode, QueryRecord, QueryRecord2D, RenderCameraPara
 const QUERY_RECORD_SIZE: usize = 64;
 const QUERY_RECORD_2D_SIZE: usize = 32;
 const ANIMATOR_STATE_INFO_SIZE: usize = 80;
-const CAMERA_BLOB_SIZE: usize = 32;
-const CAMERA_BLOB_FLOATS: usize = 8;
+const CAMERA_BLOB_SIZE: usize = 48;
+const CAMERA_BLOB_FLOATS: usize = 12;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]

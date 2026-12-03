@@ -157,6 +157,7 @@ MonoBehaviour: {m_GameObject: {fileID: 1}, m_Enabled: 1, m_Script: {fileID: 1150
             })],
             layout_groups: Vec::new(),
             content_size_fitters: Vec::new(),
+            ..Default::default()
         };
         binding.shift_entity_ids(100);
         assert_eq!(binding.canvases[0].entity, EntityId::new(100));

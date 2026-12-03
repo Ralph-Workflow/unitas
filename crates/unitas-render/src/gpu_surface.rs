@@ -1,4 +1,4 @@
-use crate::camera::Camera;
+use crate::camera::{Camera, ClearAction, clear_action, viewport_scissor_rect};
 use crate::glyphs::{
     FontLibrary, GlyphAtlas, Rect, SwashCache, TextFrame, TextPipeline, TexturedQuad,
 };
@@ -8,6 +8,7 @@ use crate::model::{DirectionalLight, MeshInstance};
 use crate::render_graph::{RenderGraph, RenderPassKind};
 
 use super::gpu_pipelines::create_pipelines;
+use super::set_camera_viewport;
 use super::{
     CanvasRect, CanvasUiItem, DrawItem, GpuInstance, GpuMaterialInstance, ImageTarget, Pipelines,
     PreparedDraw, PreparedSprite, RenderError, RenderScene, Renderer, SpritePassTargets,
@@ -61,6 +62,8 @@ struct SurfacePasses<'a> {
     view: Mat4,
     background: [f32; 3],
     overlay: &'a [TextOverlayItem],
+    clear: ClearAction,
+    scissor: [u32; 4],
 }
 
 #[must_use]
@@ -520,9 +523,7 @@ impl Renderer {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         target: &SurfaceTarget<'_>,
-        items: &[DrawItem<'_>],
-        prepared: &[PreparedDraw],
-        background: [f32; 3],
+        passes: &SurfacePasses<'_>,
     ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("surface-opaque"),
@@ -531,14 +532,22 @@ impl Renderer {
                 depth_slice: None,
                 resolve_target: target.resolve_view,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(background_color(background)),
+                    load: if passes.clear.clear_color {
+                        wgpu::LoadOp::Clear(background_color(passes.background))
+                    } else {
+                        wgpu::LoadOp::Load
+                    },
                     store: wgpu::StoreOp::Store,
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: target.depth_view,
                 depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
+                    load: if passes.clear.clear_depth {
+                        wgpu::LoadOp::Clear(1.0)
+                    } else {
+                        wgpu::LoadOp::Load
+                    },
                     store: wgpu::StoreOp::Store,
                 }),
                 stencil_ops: None,
@@ -547,17 +556,17 @@ impl Renderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        set_camera_viewport(&mut pass, passes.scissor);
         self.draw_skybox_background_with_samples(&mut pass, target.format, target.sample_count);
-        let indices = opaque_order(items);
-        self.draw_pass_indices(&mut pass, target.pipelines, items, prepared, &indices);
+        let indices = opaque_order(passes.items);
+        self.draw_pass_indices(&mut pass, target.pipelines, passes.items, passes.prepared, &indices);
     }
 
     fn encode_surface_transparent_pass(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         target: &SurfaceTarget<'_>,
-        items: &[DrawItem<'_>],
-        prepared: &[PreparedDraw],
+        passes: &SurfacePasses<'_>,
         indices: &[usize],
     ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -583,7 +592,14 @@ impl Renderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        self.draw_pass_indices(&mut pass, target.pipelines, items, prepared, indices);
+        set_camera_viewport(&mut pass, passes.scissor);
+        self.draw_pass_indices(
+            &mut pass,
+            target.pipelines,
+            passes.items,
+            passes.prepared,
+            indices,
+        );
     }
 
     fn encode_surface_sprite_pass(
@@ -618,24 +634,12 @@ impl Renderer {
                     self.encode_shadow_pass(encoder, passes.items, passes.prepared);
                 }
                 RenderPassKind::Opaque => {
-                    self.encode_surface_opaque_pass(
-                        encoder,
-                        target,
-                        passes.items,
-                        passes.prepared,
-                        passes.background,
-                    );
+                    self.encode_surface_opaque_pass(encoder, target, passes);
                 }
                 RenderPassKind::Transparent => {
                     let indices = transparent_order(passes.items, passes.view);
                     if !indices.is_empty() {
-                        self.encode_surface_transparent_pass(
-                            encoder,
-                            target,
-                            passes.items,
-                            passes.prepared,
-                            &indices,
-                        );
+                        self.encode_surface_transparent_pass(encoder, target, passes, &indices);
                     }
                 }
                 RenderPassKind::Sprites => {
@@ -670,7 +674,12 @@ impl Renderer {
         overlays: SurfaceOverlays<'_>,
     ) -> Result<(), RenderError> {
         let mut camera = *scene.camera;
-        camera.aspect = target.size.0 as f32 / target.size.1 as f32;
+        let scissor = viewport_scissor_rect(camera.viewport_rect, target.size);
+        camera.aspect = if scissor[2] > 0 && scissor[3] > 0 {
+            scissor[2] as f32 / scissor[3] as f32
+        } else {
+            target.size.0 as f32 / target.size.1 as f32
+        };
         let shadows_enabled = self.prepare_shadow_map(target.size.0.max(target.size.1));
         let sprites = self.sprites();
         let (prepared, prepared_sprites) =
@@ -685,6 +694,8 @@ impl Renderer {
             view: scene.view,
             background: scene.background,
             overlay: overlays.overlay,
+            clear: clear_action(camera.clear_flags),
+            scissor,
         };
         self.encode_surface_passes(encoder, &target, &passes);
         self.draw_canvas_items(

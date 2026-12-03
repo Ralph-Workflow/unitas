@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::camera::Camera;
+use crate::camera::{Camera, ClearAction, clear_action, viewport_scissor_rect};
 use crate::capture::CaptureInstance;
 use crate::cull::{Aabb, Frustum, visible};
 use crate::glyphs::{
@@ -520,6 +520,21 @@ fn camera_world_position(view: Mat4) -> Vec3 {
     )
 }
 
+pub(super) fn set_camera_viewport(pass: &mut wgpu::RenderPass<'_>, scissor: [u32; 4]) {
+    if scissor[2] == 0 || scissor[3] == 0 {
+        return;
+    }
+    pass.set_scissor_rect(scissor[0], scissor[1], scissor[2], scissor[3]);
+    pass.set_viewport(
+        scissor[0] as f32,
+        scissor[1] as f32,
+        scissor[2] as f32,
+        scissor[3] as f32,
+        0.0,
+        1.0,
+    );
+}
+
 struct FramePasses<'a> {
     graph: &'a RenderGraph,
     items: &'a [DrawItem<'a>],
@@ -529,6 +544,8 @@ struct FramePasses<'a> {
     overlay: &'a [TextOverlayItem],
     canvas: &'a [CanvasUiItem],
     post_enabled: bool,
+    clear: ClearAction,
+    scissor: [u32; 4],
 }
 
 struct OffscreenTarget {
@@ -1151,6 +1168,7 @@ impl Renderer {
         items: &[DrawItem<'_>],
         prepared: &[PreparedDraw],
         indices: &[usize],
+        scissor: [u32; 4],
     ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("offscreen-transparent"),
@@ -1175,7 +1193,63 @@ impl Renderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        set_camera_viewport(&mut pass, scissor);
         self.draw_pass_indices(&mut pass, &target.pipelines, items, prepared, indices);
+    }
+
+    fn encode_offscreen_opaque_pass_for_camera(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &OffscreenTarget,
+        items: &[DrawItem<'_>],
+        prepared: &[PreparedDraw],
+        clear: ClearAction,
+        scissor: [u32; 4],
+    ) {
+        let full_target = scissor == [0, 0, target.size.0, target.size.1];
+        if full_target && clear.clear_color && clear.clear_depth {
+            self.encode_offscreen_opaque_pass(encoder, target, items, prepared);
+            return;
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("offscreen-opaque"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &target.scene_view,
+                depth_slice: None,
+                resolve_target: target.resolve_view.as_ref(),
+                ops: wgpu::Operations {
+                    load: if clear.clear_color {
+                        wgpu::LoadOp::Clear(background_color(target.background))
+                    } else {
+                        wgpu::LoadOp::Load
+                    },
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &target.depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: if clear.clear_depth {
+                        wgpu::LoadOp::Clear(1.0)
+                    } else {
+                        wgpu::LoadOp::Load
+                    },
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        set_camera_viewport(&mut pass, scissor);
+        self.draw_skybox_background_with_samples(
+            &mut pass,
+            target.scene_format,
+            target.sample_count,
+        );
+        let indices = opaque_order(items);
+        self.draw_pass_indices(&mut pass, &target.pipelines, items, prepared, &indices);
     }
 
     fn encode_offscreen_passes(
@@ -1190,11 +1264,13 @@ impl Renderer {
                     self.encode_shadow_pass(encoder, passes.items, passes.prepared);
                 }
                 RenderPassKind::Opaque => {
-                    self.encode_offscreen_opaque_pass(
+                    self.encode_offscreen_opaque_pass_for_camera(
                         encoder,
                         target,
                         passes.items,
                         passes.prepared,
+                        passes.clear,
+                        passes.scissor,
                     );
                 }
                 RenderPassKind::Transparent => {
@@ -1206,6 +1282,7 @@ impl Renderer {
                             passes.items,
                             passes.prepared,
                             &indices,
+                            passes.scissor,
                         );
                     }
                 }
@@ -1397,6 +1474,8 @@ impl Renderer {
             overlay,
             canvas,
             post_enabled,
+            clear: clear_action(scene.camera.clear_flags),
+            scissor: viewport_scissor_rect(scene.camera.viewport_rect, size),
         };
         self.encode_offscreen_passes(&mut encoder, &target, &passes);
         if post_enabled {

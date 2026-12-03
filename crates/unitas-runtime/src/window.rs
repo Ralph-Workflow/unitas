@@ -24,7 +24,7 @@ use gilrs::{Axis, Button, Error as GilrsError, EventType, GamepadId, Gilrs};
 use unitas_audio::output::DeviceOutput;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
@@ -183,6 +183,48 @@ pub fn frame_pacing_wait_duration(
 ) -> Option<Duration> {
     let interval = frame_pacing_interval(target_frame_rate, v_sync_count)?;
     interval.checked_sub(elapsed).filter(|wait| !wait.is_zero())
+}
+
+/// Ends a frame: request the next redraw, then wait out the frame budget.
+///
+/// The redraw goes out before the wait because a display that paces the
+/// redraw delivers the next frame only on its next tick; a request issued
+/// after the wait misses that tick, so every frame spans two display
+/// intervals and the sustained frame rate halves.
+pub fn end_frame_with_pacing(
+    wait: Option<Duration>,
+    request_redraw: &mut dyn FnMut(),
+    pump_audio: &mut dyn FnMut(),
+) {
+    request_redraw();
+    let Some(wait) = wait else {
+        return;
+    };
+    let deadline = Instant::now() + wait;
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        pump_audio();
+        let remaining = deadline.saturating_duration_since(now);
+        let slice = remaining.min(Duration::from_millis(5));
+        if slice.is_zero() {
+            break;
+        }
+        std::thread::sleep(slice);
+    }
+}
+
+/// Takes the pending window reconfigure when a window can apply it.
+///
+/// A reconfigure that arrives before the window exists stays queued, so the
+/// window opens with the requested resolution instead of the default one.
+pub fn take_pending_window_reconfigure(window_ready: bool) -> Option<(u32, u32, bool)> {
+    if !window_ready {
+        return None;
+    }
+    with_display_settings(|display| display.take_pending_window_reconfigure())
 }
 
 pub fn should_exit_window_loop(runtime: &Runtime, config: &WindowConfig, frame_index: u64) -> bool {
@@ -421,6 +463,7 @@ struct WindowApp<'a> {
     gamepad: Option<Arc<Mutex<GamepadBackend>>>,
     focus_pause: FocusPause,
     pause_audio_on_focus_loss: bool,
+    ime_allowed: bool,
 }
 
 impl<'a> WindowApp<'a> {
@@ -458,6 +501,7 @@ impl<'a> WindowApp<'a> {
             gamepad,
             focus_pause: FocusPause::default(),
             pause_audio_on_focus_loss: config.pause_audio_on_focus_loss,
+            ime_allowed: false,
         }
     }
 
@@ -513,8 +557,7 @@ impl<'a> WindowApp<'a> {
             return;
         }
         self.frame_index += 1;
-        let pending_window =
-            with_display_settings(|display| display.take_pending_window_reconfigure());
+        let pending_window = take_pending_window_reconfigure(self.window.is_some());
         if let (Some((req_w, req_h, req_fs)), Some(window)) = (pending_window, &self.window) {
             let window = Arc::clone(window);
             apply_window_resolution(&window, self.presenter, req_w, req_h, req_fs);
@@ -538,8 +581,7 @@ impl<'a> WindowApp<'a> {
             event_loop.exit();
             return;
         }
-        let post_update_window =
-            with_display_settings(|display| display.take_pending_window_reconfigure());
+        let post_update_window = take_pending_window_reconfigure(self.window.is_some());
         if let (Some((req_w, req_h, req_fs)), Some(window)) = (post_update_window, &self.window) {
             let window = Arc::clone(window);
             apply_window_resolution(&window, self.presenter, req_w, req_h, req_fs);
@@ -550,42 +592,46 @@ impl<'a> WindowApp<'a> {
             event_loop.exit();
             return;
         }
-        let Some(window) = &self.window else {
+        let Some(window) = self.window.clone() else {
             return;
         };
         if self.presenting_started.is_none() {
             self.presenting_started = Some(Instant::now());
         }
-        self.presenter.present(window, self.runtime, &frame);
+        self.presenter.present(&window, self.runtime, &frame);
         self.presented_frames += 1;
         self.presenting_finished = Some(Instant::now());
         // Present and the pacing sleep can outlive one audio callback; refill
         // from wall-clock debt so the device handoff does not run dry.
         self.presenter.pump_audio(self.runtime, 0.0);
+        self.sync_ime_allowance();
         let (target_fps, vsync) =
             with_display_settings(|display| (display.target_frame_rate(), display.v_sync_count()));
-        if let Some(wait) = frame_pacing_wait_duration(target_fps, vsync, frame_started.elapsed()) {
-            let deadline = Instant::now() + wait;
-            loop {
-                let now = Instant::now();
-                if now >= deadline {
-                    break;
-                }
-                self.presenter.pump_audio(self.runtime, 0.0);
-                let remaining = deadline.saturating_duration_since(now);
-                let slice = remaining.min(Duration::from_millis(5));
-                if slice.is_zero() {
-                    break;
-                }
-                std::thread::sleep(slice);
-            }
-        }
-        window.request_redraw();
+        let wait = frame_pacing_wait_duration(target_fps, vsync, frame_started.elapsed());
+        end_frame_with_pacing(
+            wait,
+            &mut || {
+                window.request_redraw();
+            },
+            &mut || self.presenter.pump_audio(self.runtime, 0.0),
+        );
         if should_exit_window_loop(self.runtime, &self.config, self.frame_index) {
             self.presenter.end_session();
             with_display_settings(|display| display.clear_quit_request());
             event_loop.exit();
         }
+    }
+
+    /// Allows IME input while a UI text field holds the focus.
+    fn sync_ime_allowance(&mut self) {
+        let allowed = self.runtime.has_focused_ui_input_field();
+        if allowed == self.ime_allowed {
+            return;
+        }
+        if let Some(window) = &self.window {
+            window.set_ime_allowed(allowed);
+        }
+        self.ime_allowed = allowed;
     }
 }
 
@@ -594,9 +640,10 @@ impl ApplicationHandler for WindowApp<'_> {
         if self.window.is_some() {
             return;
         }
+        let (width, height) = with_display_settings(|display| (display.width(), display.height()));
         let attributes = Window::default_attributes()
             .with_title(self.config.title.clone())
-            .with_inner_size(LogicalSize::new(self.config.width, self.config.height))
+            .with_inner_size(LogicalSize::new(width.max(1), height.max(1)))
             .with_resizable(self.config.resizable);
         match event_loop.create_window(attributes) {
             Ok(window) => {
@@ -678,6 +725,15 @@ impl ApplicationHandler for WindowApp<'_> {
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 apply_scroll(self.runtime.input_mut(), delta);
+            }
+            WindowEvent::Ime(Ime::Commit(text)) => {
+                apply_ime_commit(self.runtime.input_mut(), &text);
+            }
+            WindowEvent::Ime(Ime::Preedit(text, caret)) => {
+                apply_ime_preedit(self.runtime.input_mut(), &text, caret);
+            }
+            WindowEvent::Ime(Ime::Disabled) => {
+                apply_ime_preedit(self.runtime.input_mut(), "", None);
             }
             WindowEvent::RedrawRequested => self.frame(event_loop),
             _ => {}
@@ -772,6 +828,32 @@ pub fn apply_text_input(input: &mut InputState, text: &str) {
         if !ch.is_control() {
             input.queue_char_event(ch);
         }
+    }
+}
+
+/// Routes an IME commit into the char queue the text field reads.
+pub fn apply_ime_commit(input: &mut InputState, text: &str) {
+    apply_text_input(input, text);
+    apply_ime_preedit(input, "", None);
+}
+
+/// Stores the IME composition the window shows over the focused text field.
+pub fn apply_ime_preedit(input: &mut InputState, text: &str, caret: Option<(usize, usize)>) {
+    input.set_ime_preedit(text, caret);
+}
+
+impl Runtime {
+    /// True when a UI text field holds the focus, so the window can allow
+    /// IME input for it.
+    pub fn has_focused_ui_input_field(&self) -> bool {
+        let screen_size = self.ui_screen_size();
+        self.scenes.iter().any(|scene| {
+            scene
+                .ui
+                .canvas()
+                .focused_button(screen_size)
+                .is_some_and(|entity| scene.ui.input_field(entity).is_some())
+        })
     }
 }
 
@@ -958,6 +1040,10 @@ mod tests {
                 near_clip_plane: 0.1,
                 far_clip_plane: 100.0,
                 background_color: [0.0, 0.0, 0.0],
+                depth: 0.0,
+                viewport_rect: [0.0, 0.0, 1.0, 1.0],
+                clear_flags: unitas_asset::scene::CameraClearFlags::Skybox,
+                culling_mask: u32::MAX,
             },
         ));
         let sprite_entity = runtime.create_runtime_object("PresentSprite")?;
@@ -1369,6 +1455,48 @@ mod tests {
         assert_eq!(wait, Some(std::time::Duration::from_millis(15)));
         let no_wait = frame_pacing_wait_duration(50, 0, std::time::Duration::from_millis(25));
         assert_eq!(no_wait, None);
+    }
+
+    #[test]
+    fn pacing_requests_the_next_redraw_before_it_waits() {
+        let steps = std::cell::RefCell::new(Vec::new());
+        end_frame_with_pacing(
+            Some(std::time::Duration::from_millis(1)),
+            &mut || steps.borrow_mut().push("redraw"),
+            &mut || steps.borrow_mut().push("pump"),
+        );
+        assert_eq!(
+            steps.borrow().first(),
+            Some(&"redraw"),
+            "the redraw must go out before the pacing wait, or the frame misses a display tick"
+        );
+    }
+
+    #[test]
+    fn pending_window_reconfigure_stays_queued_until_a_window_can_apply_it() {
+        unitas_runtime_display_reset();
+        assert_eq!(unitas_runtime_display_set_resolution(800, 600, 1), 0);
+        assert_eq!(take_pending_window_reconfigure(false), None);
+        assert_eq!(
+            with_display_settings(|display| display.take_pending_window_reconfigure()),
+            Some((800, 600, true)),
+            "a reconfigure that arrives before the window exists must stay queued"
+        );
+        assert_eq!(take_pending_window_reconfigure(true), Some((800, 600, true)));
+        unitas_runtime_display_reset();
+    }
+
+    #[test]
+    fn ime_commit_queues_the_characters_and_the_preedit_is_retrievable() {
+        let mut input = input_state();
+        apply_ime_preedit(&mut input, "にほ", Some((6, 6)));
+        assert_eq!(input.ime_preedit(), String::from("にほ"));
+        assert_eq!(input.ime_preedit_caret(), Some((6, 6)));
+
+        apply_ime_commit(&mut input, "本");
+        assert_eq!(input.take_frame_chars(), vec!['本']);
+        assert_eq!(input.ime_preedit(), String::new());
+        assert_eq!(input.ime_preedit_caret(), None);
     }
 
     #[test]

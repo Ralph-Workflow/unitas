@@ -10,6 +10,7 @@ use crate::dependencies::{
 use crate::import_cache::{ImportCache, ImportCacheError};
 use crate::json::{self, JsonValue};
 use crate::meta::guid_from_meta_text;
+use crate::texture::cubemap::{self, CubemapImport};
 use crate::texture::import::{
     import_texture, import_texture_for_target, texture_to_rgba8, TextureFormat, TextureImportError,
     TextureImportResult, TextureImportSettings, TexturePlatformFormat,
@@ -122,6 +123,10 @@ pub struct CookedTexture {
     pub channels: u8,
     pub srgb: bool,
     pub normal_map: bool,
+    /// The number of faces the payload holds: 1 for a flat texture, 6 for a
+    /// cubemap. The faces follow `CUBEMAP_FACE_ORDER` and each one is
+    /// `width * height * channels` bytes.
+    pub face_count: u32,
     pub rgba: Vec<u8>,
 }
 
@@ -134,7 +139,30 @@ impl CookedTexture {
             channels: RGBA8_CHANNELS,
             srgb: !result.settings.is_linear(),
             normal_map: result.settings.is_normal_map(),
+            face_count: 1,
             rgba: texture_to_rgba8(&result.texture),
+        }
+    }
+
+    /// Cooks the six faces of an imported cubemap; `width` and `height` are
+    /// the size of one face and `rgba` holds the faces back to back in
+    /// `CUBEMAP_FACE_ORDER`.
+    pub fn from_cubemap_import(import: &CubemapImport) -> Self {
+        let width = import.faces.first().map(|face| face.width).unwrap_or(0);
+        let height = import.faces.first().map(|face| face.height).unwrap_or(0);
+        let mut rgba = Vec::new();
+        for face in &import.faces {
+            rgba.extend_from_slice(&texture_to_rgba8(face));
+        }
+        CookedTexture {
+            format_version: COOKED_TEXTURE_FORMAT_VERSION,
+            width,
+            height,
+            channels: RGBA8_CHANNELS,
+            srgb: !import.settings.is_linear(),
+            normal_map: import.settings.is_normal_map(),
+            face_count: u32::try_from(import.faces.len()).unwrap_or(0),
+            rgba,
         }
     }
 
@@ -148,7 +176,9 @@ impl CookedTexture {
         out.push(self.channels);
         out.push(u8::from(self.srgb));
         out.push(u8::from(self.normal_map));
-        out.push(0);
+        // Byte 19 was reserved in format v1; it carries the face count now,
+        // and 0 still reads as the legacy single-face texture.
+        out.push(u8::try_from(self.face_count).unwrap_or(u8::MAX));
         out.extend_from_slice(&payload_len.to_le_bytes());
         out.extend_from_slice(&self.rgba);
         out
@@ -175,10 +205,15 @@ impl CookedTexture {
         }
         let srgb = bytes.get(17).copied().unwrap_or(0) != 0;
         let normal_map = bytes.get(18).copied().unwrap_or(0) != 0;
+        let face_count = match bytes.get(19).copied().unwrap_or(0) {
+            0 => 1,
+            value => u32::from(value),
+        };
         let payload_len = read_u32_le(bytes, 20)? as usize;
         let expected_len = (width as usize)
             .checked_mul(height as usize)
             .and_then(|pixels| pixels.checked_mul(RGBA8_CHANNELS as usize))
+            .and_then(|pixels| pixels.checked_mul(face_count as usize))
             .ok_or_else(|| {
                 TextureImportError::CorruptData("cooked dimensions overflow".to_string())
             })?;
@@ -202,6 +237,7 @@ impl CookedTexture {
             channels,
             srgb,
             normal_map,
+            face_count,
             rgba: payload.to_vec(),
         })
     }
@@ -380,7 +416,17 @@ pub fn is_texture_source_path(path: &Path) -> bool {
     };
     matches!(
         ext.to_ascii_lowercase().as_str(),
-        "png" | "jpg" | "jpeg" | "tga" | "targa" | "gif" | "psd" | "psb" | "exr" | "hdr"
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "tga"
+            | "targa"
+            | "gif"
+            | "psd"
+            | "psb"
+            | "exr"
+            | "hdr"
+            | "cubemap"
     )
 }
 
@@ -511,17 +557,29 @@ fn cook_single_candidate(
         .and_then(|name| name.to_str())
         .unwrap_or("texture.png");
     let settings = TextureImportSettings::from_meta_text(&candidate.metadata).unwrap_or_default();
-    let imported = match import_texture(&candidate.source, file_name, &settings) {
-        Ok(imported) => imported,
-        Err(error) => {
-            return ImportOutcome::failed(ImportDiagnostic::new(
-                asset_key,
-                error.to_string(),
-                "the texture stays failed",
-            ));
+    let cooked = if cubemap::is_cubemap_source(file_name, &settings) {
+        match cubemap::import_cubemap(&candidate.source, file_name, &settings) {
+            Ok(imported) => CookedTexture::from_cubemap_import(&imported),
+            Err(error) => {
+                return ImportOutcome::failed(ImportDiagnostic::new(
+                    asset_key,
+                    error.to_string(),
+                    "the cubemap stays failed",
+                ));
+            }
+        }
+    } else {
+        match import_texture(&candidate.source, file_name, &settings) {
+            Ok(imported) => CookedTexture::from_import(&imported),
+            Err(error) => {
+                return ImportOutcome::failed(ImportDiagnostic::new(
+                    asset_key,
+                    error.to_string(),
+                    "the texture stays failed",
+                ));
+            }
         }
     };
-    let cooked = CookedTexture::from_import(&imported);
     let encoded = cooked.encode();
     let content_hash = format!("{:016x}", fnv1a_hash(&encoded));
     let cooked_filename = format!("{}_{}.utex", sanitize_id(&candidate.guid), content_hash);

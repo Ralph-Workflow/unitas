@@ -377,6 +377,27 @@ pub struct CookedCamera {
     pub near_clip_plane: f32,
     pub far_clip_plane: f32,
     pub background_color: [f32; 3],
+    /// The camera's place in the render order, lowest depth draws first.
+    #[serde(default)]
+    pub depth: f32,
+    /// The normalized viewport rectangle (x, y, width, height).
+    #[serde(default = "default_camera_viewport_rect")]
+    pub viewport_rect: [f32; 4],
+    /// The clear mode code, in Unity's own numbering.
+    #[serde(default = "default_camera_clear_flags")]
+    pub clear_flags: u8,
+    /// The layer mask the camera renders, one bit per layer.
+    #[serde(default = "default_camera_culling_mask")]
+    pub culling_mask: u32,
+}
+fn default_camera_viewport_rect() -> [f32; 4] {
+    [0.0, 0.0, 1.0, 1.0]
+}
+fn default_camera_clear_flags() -> u8 {
+    crate::scene::CameraClearFlags::Skybox.code()
+}
+fn default_camera_culling_mask() -> u32 {
+    u32::MAX
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1867,6 +1888,10 @@ fn cook_cameras(cameras: &[crate::scene::CameraComponent]) -> Vec<CookedCamera> 
             near_clip_plane: camera.near_clip_plane,
             far_clip_plane: camera.far_clip_plane,
             background_color: camera.background_color,
+            depth: camera.depth,
+            viewport_rect: camera.viewport_rect,
+            clear_flags: camera.clear_flags.code(),
+            culling_mask: camera.culling_mask,
         })
         .collect()
 }

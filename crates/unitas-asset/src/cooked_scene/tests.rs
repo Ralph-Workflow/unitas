@@ -555,3 +555,30 @@ fn a_payload_cooked_before_the_2d_sections_existed_still_decodes(
     );
     Ok(())
 }
+
+#[test]
+fn a_camera_cooked_before_the_contract_existed_still_decodes(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let camera: CookedCamera = serde_json::from_str(
+        r#"{"entity":7,"orthographic":false,"orthographic_size":5.0,"field_of_view":60.0,"near_clip_plane":0.3,"far_clip_plane":1000.0,"background_color":[0.0,0.0,0.0]}"#,
+    )?;
+    assert_eq!(
+        camera.depth, 0.0,
+        "a camera without a depth decodes at depth zero"
+    );
+    assert_eq!(
+        camera.viewport_rect,
+        [0.0, 0.0, 1.0, 1.0],
+        "a camera without a viewport rectangle decodes with the whole frame"
+    );
+    assert_eq!(
+        camera.clear_flags, 1,
+        "a camera without a clear mode decodes with the skybox"
+    );
+    assert_eq!(
+        camera.culling_mask,
+        u32::MAX,
+        "a camera without a layer mask decodes with every layer"
+    );
+    Ok(())
+}

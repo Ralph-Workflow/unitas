@@ -7,7 +7,7 @@ namespace Unitas.Bridge
 {
     public sealed class RuntimeRenderProvider : IRenderProvider
     {
-        private const int CameraBlobFloats = 8;
+        private const int CameraBlobFloats = 12;
         private const int CameraBlobBytes = CameraBlobFloats * sizeof(float);
         private const int ScreenPointFloats = 3;
         private const int RayFloats = 6;
@@ -87,24 +87,28 @@ namespace Unitas.Bridge
             return RuntimeInterop.unitas_runtime_camera_create(_runtimeHandle, entityId);
         }
 
-        public void UpdateCamera(ulong cameraHandle, float orthographicSize, float fieldOfView, float nearClipPlane, float farClipPlane, Color backgroundColor)
+        public void UpdateCamera(ulong cameraHandle, float orthographicSize, float fieldOfView, float nearClipPlane, float farClipPlane, Color backgroundColor, float depth, Rect rect, CameraClearFlags clearFlags, int cullingMask)
         {
             if (_runtimeHandle == 0UL || cameraHandle == 0UL)
             {
                 return;
             }
 
-            float[] blob = new float[CameraBlobFloats];
-            blob[0] = orthographicSize;
-            blob[1] = fieldOfView;
-            blob[2] = nearClipPlane;
-            blob[3] = farClipPlane;
-            blob[4] = backgroundColor.r;
-            blob[5] = backgroundColor.g;
-            blob[6] = backgroundColor.b;
-            blob[7] = 0f;
+            byte[] blob = new byte[CameraBlobBytes];
+            WriteSingle(blob, 0, orthographicSize);
+            WriteSingle(blob, 4, fieldOfView);
+            WriteSingle(blob, 8, nearClipPlane);
+            WriteSingle(blob, 12, farClipPlane);
+            WriteSingle(blob, 16, depth);
+            WriteSingle(blob, 20, (float)clearFlags);
+            WriteInt32(blob, 24, cullingMask);
+            WriteSingle(blob, 28, rect.x);
+            WriteSingle(blob, 32, rect.y);
+            WriteSingle(blob, 36, rect.width);
+            WriteSingle(blob, 40, rect.height);
+            WriteInt32(blob, 44, PackBackground(backgroundColor));
             IntPtr buffer = AcquirePathBuffer(CameraBlobBytes);
-            Marshal.Copy(blob, 0, buffer, CameraBlobFloats);
+            Marshal.Copy(blob, 0, buffer, CameraBlobBytes);
             int result = RuntimeInterop.unitas_runtime_camera_update(_runtimeHandle, cameraHandle, buffer);
             ThrowIfFailed(result, "Failed to update native camera");
         }
@@ -349,6 +353,20 @@ namespace Unitas.Bridge
             return bytes;
         }
 
+        /// The background colour travels as one packed slot, eight bits per
+        /// channel, the way the framebuffer holds it.
+        private static int PackBackground(Color color)
+        {
+            int red = (int)Math.Round(Math.Clamp(color.r, 0f, 1f) * 255f);
+            int green = (int)Math.Round(Math.Clamp(color.g, 0f, 1f) * 255f);
+            int blue = (int)Math.Round(Math.Clamp(color.b, 0f, 1f) * 255f);
+            return red | (green << 8) | (blue << 16);
+        }
+        private static void WriteInt32(byte[] bytes, int offset, int value)
+        {
+            byte[] encoded = BitConverter.GetBytes(value);
+            Buffer.BlockCopy(encoded, 0, bytes, offset, IndexBytes);
+        }
         private static void WriteSingle(byte[] bytes, int offset, float value)
         {
             byte[] encoded = BitConverter.GetBytes(value);

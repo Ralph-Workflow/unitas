@@ -16,7 +16,7 @@ use unitas_runtime::{
 };
 
 const QUERY_RECORD_BYTES: usize = 64;
-const CAMERA_BLOB_BYTES: usize = 32;
+const CAMERA_BLOB_BYTES: usize = 48;
 const ANIMATOR_STATE_INFO_BYTES: usize = 80;
 
 type CreateScriptCallback = extern "C" fn(u64, u64, u64) -> u64;
@@ -107,7 +107,7 @@ fn assert_function_pointer<T>() {
 #[test]
 fn blob_record_sizes_match_the_managed_buffers() {
     assert_eq!(QUERY_RECORD_BYTES, size_of::<[u64; 8]>());
-    assert_eq!(CAMERA_BLOB_BYTES, size_of::<[f32; 8]>());
+    assert_eq!(CAMERA_BLOB_BYTES, size_of::<[f32; 12]>());
     assert_eq!(ANIMATOR_STATE_INFO_BYTES, size_of::<[u32; 20]>());
     assert_eq!(
         TRAIL_SETTINGS_FLOATS * size_of::<f32>(),

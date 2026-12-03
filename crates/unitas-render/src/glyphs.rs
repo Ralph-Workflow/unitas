@@ -675,6 +675,12 @@ pub struct TextLayout {
     pub width: f32,
     pub height: f32,
     pub glyphs: Vec<ShapedGlyph>,
+    /// The characters the layout shaped, counted in Unicode code points.
+    pub character_count: u32,
+    /// The whitespace-delimited words the layout shaped.
+    pub word_count: u32,
+    /// The lines the layout broke the shaped text into.
+    pub line_count: u32,
 }
 
 /// Style attributes a rich-text span carries (`<b>`, `<i>`, `<color=#RRGGBB[AA]>`, `<size=N>`).
@@ -915,6 +921,45 @@ fn set_rich_spans<'a>(
     buffer.set_rich_text(system, span_attrs, default_attrs, Shaping::Advanced);
 }
 
+/// The characters of the text a layout shapes and the whitespace-delimited
+/// words among them, counted in one pass over its runs. The characters are
+/// Unicode code points and a word that spans two runs stays one word.
+fn count_runs(runs: &[&str]) -> (u32, u32) {
+    let mut characters = 0;
+    let mut words = 0;
+    let mut in_word = false;
+    for run in runs {
+        for ch in run.chars() {
+            characters += 1;
+            if ch.is_whitespace() {
+                in_word = false;
+            } else if !in_word {
+                in_word = true;
+                words += 1;
+            }
+        }
+    }
+    (characters, words)
+}
+
+/// The characters of a text and the whitespace-delimited words among them.
+pub fn count_characters_and_words(text: &str) -> (u32, u32) {
+    count_runs(&[text])
+}
+
+/// Fills the counts of a layout with the text it shaped and the lines the
+/// shaped buffer broke that text into.
+fn apply_counts(layout: &mut TextLayout, runs: &[&str], buffer: &Buffer) {
+    let (character_count, word_count) = count_runs(runs);
+    layout.character_count = character_count;
+    layout.word_count = word_count;
+    layout.line_count = if character_count == 0 {
+        0
+    } else {
+        buffer.lines.len() as u32
+    };
+}
+
 /// The line height a run of a given size gets, relative to the text size.
 fn line_ratio(font_size: f32, line_height: f32) -> f32 {
     if font_size > 0.0 && line_height > 0.0 {
@@ -949,7 +994,10 @@ pub fn layout_rich_text(
         family.as_deref(),
         ratio,
     );
-    extract_buffer_layout(&buffer, style.color, (0.0, 0.0))
+    let mut layout = extract_buffer_layout(&buffer, style.color, (0.0, 0.0));
+    let runs: Vec<&str> = spans.iter().map(|(text, _)| text.as_str()).collect();
+    apply_counts(&mut layout, &runs, &buffer);
+    layout
 }
 
 pub fn layout_rich_text_in_box(
@@ -999,7 +1047,10 @@ pub fn layout_rich_text_in_box(
         line.set_align(None);
     }
     buffer.shape_until_scroll(&mut fonts.system, false);
-    collect_boxed_runs(&buffer, layout_box, style.color)
+    let mut layout = collect_boxed_runs(&buffer, layout_box, style.color);
+    let runs: Vec<&str> = spans.iter().map(|(text, _)| text.as_str()).collect();
+    apply_counts(&mut layout, &runs, &buffer);
+    layout
 }
 
 pub fn layout_text(
@@ -1025,7 +1076,9 @@ pub fn layout_text(
         family_attrs(family.as_deref()),
         Shaping::Advanced,
     );
-    extract_buffer_layout(&buffer, style.color, (0.0, 0.0))
+    let mut layout = extract_buffer_layout(&buffer, style.color, (0.0, 0.0));
+    apply_counts(&mut layout, &[text], &buffer);
+    layout
 }
 
 pub fn layout_text_in_box(
@@ -1071,7 +1124,9 @@ pub fn layout_text_in_box(
         line.set_align(None);
     }
     buffer.shape_until_scroll(&mut fonts.system, false);
-    collect_boxed_runs(&buffer, layout_box, style.color)
+    let mut layout = collect_boxed_runs(&buffer, layout_box, style.color);
+    apply_counts(&mut layout, &[text], &buffer);
+    layout
 }
 
 fn collect_boxed_runs(
@@ -1095,6 +1150,7 @@ fn collect_boxed_runs(
         width: max_line_width,
         height: total_height,
         glyphs: Vec::new(),
+        ..TextLayout::default()
     };
     for run in buffer.layout_runs() {
         let dx = match layout_box.horizontal_align {
@@ -2120,3 +2176,48 @@ mod rich_text_tests;
 #[cfg(test)]
 #[path = "glyphs_font_family_tests.rs"]
 mod font_family_tests;
+
+#[cfg(test)]
+mod counts_tests {
+    use super::*;
+
+    fn fonts() -> FontLibrary {
+        let mut fonts = FontLibrary::new();
+        fonts.load_bundled_font();
+        fonts
+    }
+
+    #[test]
+    fn the_layout_counts_the_characters_the_words_and_the_lines_it_shaped() {
+        let mut fonts = fonts();
+        let style = TextStyle::new(24.0, 30.0, [1.0, 1.0, 1.0, 1.0]);
+        let layout = layout_text(&mut fonts, "Hello brave world\nsecond line", None, &style);
+        assert_eq!(layout.character_count, 29);
+        assert_eq!(layout.word_count, 5);
+        assert!(
+            layout.line_count > 1,
+            "a multi-line text must lay out more than one line: {}",
+            layout.line_count
+        );
+    }
+
+    #[test]
+    fn the_layout_of_an_empty_text_counts_nothing() {
+        let mut fonts = fonts();
+        let style = TextStyle::new(24.0, 30.0, [1.0, 1.0, 1.0, 1.0]);
+        let layout = layout_text(&mut fonts, "", None, &style);
+        assert_eq!(layout.character_count, 0);
+        assert_eq!(layout.word_count, 0);
+        assert_eq!(layout.line_count, 0);
+    }
+
+    #[test]
+    fn the_layout_counts_exclude_the_rich_text_markup() {
+        let mut fonts = fonts();
+        let style = TextStyle::new(24.0, 30.0, [1.0, 1.0, 1.0, 1.0]);
+        let spans = parse_rich_spans("<b>Hi</b> there");
+        let layout = layout_rich_text(&mut fonts, &spans, None, &style);
+        assert_eq!(layout.character_count, 8);
+        assert_eq!(layout.word_count, 2);
+    }
+}

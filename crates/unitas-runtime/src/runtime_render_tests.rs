@@ -566,3 +566,24 @@ fn a_first_wide_frame_draws_the_mesh_the_wide_frustum_sees()
     }
     Ok(())
 }
+
+#[test]
+fn render_camera_defaults_match_unity() {
+    let defaults = RenderCameraParams::default();
+    assert_eq!(defaults.depth, 0.0, "a default camera draws at depth zero");
+    assert_eq!(
+        defaults.viewport_rect, [0.0, 0.0, 1.0, 1.0],
+        "a default camera draws into the whole frame"
+    );
+    assert_eq!(
+        defaults.clear_flags,
+        CameraClearFlags::Skybox,
+        "a default camera clears with the skybox"
+    );
+    assert_eq!(
+        defaults.culling_mask,
+        u32::MAX,
+        "a default camera renders every layer"
+    );
+}
+

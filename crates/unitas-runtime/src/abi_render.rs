@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use unitas_asset::scene::SpriteDrawMode;
+use unitas_asset::scene::{CameraClearFlags, SpriteDrawMode};
 use unitas_render::Light2DKind;
 use unitas_render::gpu::GpuLightKind;
 
@@ -16,6 +16,37 @@ const SORTING_GROUP_STATE_INTS: usize = 3;
 const SORTING_GROUP_STATE_BYTES: usize = SORTING_GROUP_STATE_INTS * 4;
 const LIGHT2D_STATE_FLOATS: usize = 14;
 const LIGHT2D_STATE_BYTES: usize = LIGHT2D_STATE_FLOATS * 4;
+/// The blob slots that carry a packed bit pattern rather than a float.
+const CAMERA_BLOB_CULLING_MASK_SLOT: usize = 6;
+const CAMERA_BLOB_BACKGROUND_SLOT: usize = 11;
+
+/// The camera settings a managed blob carries. The culling mask and the
+/// background colour travel as packed bit patterns in their slots, so the
+/// blob is read as bytes rather than as floats.
+pub(crate) fn unpack_camera_blob(bytes: &[u8]) -> RenderCameraParams {
+    let mut values = [0.0f32; CAMERA_BLOB_FLOATS];
+    for (index, value) in values.iter_mut().enumerate() {
+        *value = read_f32_le(bytes, index * 4);
+    }
+    let culling_mask = read_u32_le(bytes, CAMERA_BLOB_CULLING_MASK_SLOT * 4);
+    let background = read_u32_le(bytes, CAMERA_BLOB_BACKGROUND_SLOT * 4);
+    RenderCameraParams {
+        orthographic: values[0] > 0.0,
+        orthographic_size: values[0],
+        field_of_view: values[1],
+        near_clip_plane: values[2],
+        far_clip_plane: values[3],
+        depth: values[4],
+        clear_flags: CameraClearFlags::from_code(values[5].clamp(0.0, 255.0) as u8),
+        culling_mask,
+        viewport_rect: [values[7], values[8], values[9], values[10]],
+        background_color: [
+            (background & 0xff) as f32 / 255.0,
+            ((background >> 8) & 0xff) as f32 / 255.0,
+            ((background >> 16) & 0xff) as f32 / 255.0,
+        ],
+    }
+}
 
 ffi_export! {
 pub extern "C" fn unitas_runtime_render_buffer(handle: u64, capacity: u64) -> u64 {
@@ -273,21 +304,10 @@ pub extern "C" fn unitas_runtime_render_camera_update(
             return -2;
         }
         if state.path_buffer.len() - offset < CAMERA_BLOB_SIZE {
-            state.set_error("-2 invalid argument: camera blob is shorter than 32 bytes");
+            state.set_error("-2 invalid argument: camera blob is shorter than 48 bytes");
             return -2;
         }
-        let mut values = [0.0f32; CAMERA_BLOB_FLOATS];
-        for (index, value) in values.iter_mut().enumerate() {
-            *value = read_f32_le(&state.path_buffer, offset + index * 4);
-        }
-        let params = RenderCameraParams {
-            orthographic: values[0] > 0.0,
-            orthographic_size: values[0],
-            field_of_view: values[1],
-            near_clip_plane: values[2],
-            far_clip_plane: values[3],
-            background_color: [values[4], values[5], values[6]],
-        };
+        let params = unpack_camera_blob(&state.path_buffer[offset..offset + CAMERA_BLOB_SIZE]);
         if state.runtime.update_render_camera(camera, params) {
             state.clear_error();
             0
@@ -1594,4 +1614,65 @@ mod light_update_tests {
         );
         assert_eq!(unitas_runtime_destroy(handle), 0);
     }
+}
+
+#[cfg(test)]
+mod camera_update_tests {
+    use super::*;
+
+#[test]
+fn render_camera_blob_carries_the_camera_contract() {
+    let params = RenderCameraParams {
+        orthographic: true,
+        orthographic_size: 2.0,
+        field_of_view: 60.0,
+        near_clip_plane: 0.1,
+        far_clip_plane: 100.0,
+        background_color: [1.0, 0.0, 0.0],
+        depth: 3.0,
+        viewport_rect: [0.1, 0.2, 0.5, 0.25],
+        clear_flags: CameraClearFlags::SolidColor,
+        culling_mask: 0x0f0f_0f0f,
+    };
+    let mut blob = [0u8; CAMERA_BLOB_SIZE];
+    let floats = [
+        params.orthographic_size,
+        params.field_of_view,
+        params.near_clip_plane,
+        params.far_clip_plane,
+        params.depth,
+        params.clear_flags.code() as f32,
+    ];
+    for (index, value) in floats.iter().enumerate() {
+        let offset = index * 4;
+        blob[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    for (index, value) in params.viewport_rect.iter().enumerate() {
+        let offset = (7 + index) * 4;
+        blob[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    blob[24..28].copy_from_slice(&params.culling_mask.to_le_bytes());
+    blob[44..48].copy_from_slice(&255u32.to_le_bytes());
+
+    let unpacked = unpack_camera_blob(&blob);
+    assert!(unpacked.orthographic, "the blob keeps the projection kind");
+    assert_eq!(unpacked.depth, 3.0, "the blob carries the camera depth");
+    assert_eq!(
+        unpacked.viewport_rect, [0.1, 0.2, 0.5, 0.25],
+        "the blob carries the viewport rectangle"
+    );
+    assert_eq!(
+        unpacked.clear_flags,
+        CameraClearFlags::SolidColor,
+        "the blob carries the clear mode"
+    );
+    assert_eq!(
+        unpacked.culling_mask, 0x0f0f_0f0f,
+        "the blob carries the culling mask"
+    );
+    assert_eq!(
+        unpacked.background_color, [1.0, 0.0, 0.0],
+        "the blob carries the background colour"
+    );
+}
 }

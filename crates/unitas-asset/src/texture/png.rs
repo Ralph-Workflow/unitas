@@ -21,6 +21,10 @@ enum Transparency {
     Palette(Vec<u8>),
 }
 
+pub fn has_png_signature(bytes: &[u8]) -> bool {
+    bytes.len() >= SIGNATURE.len() && bytes[..SIGNATURE.len()] == SIGNATURE
+}
+
 pub fn decode_png(bytes: &[u8]) -> Result<DecodedTexture, TextureImportError> {
     if bytes.len() < SIGNATURE.len() || bytes[..SIGNATURE.len()] != SIGNATURE {
         return Err(TextureImportError::InvalidSignature);

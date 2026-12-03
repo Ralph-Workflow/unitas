@@ -17,7 +17,7 @@ use unitas_audio::{AudioClip, AudioSourceState, AudioWorld};
 use unitas_core::EntityId;
 use unitas_render::image::{Image, Rgba8};
 
-use crate::runtime::Runtime;
+use crate::runtime::{Runtime, SceneCamera};
 use crate::time::Instant;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -263,6 +263,24 @@ pub enum VideoPlayerState {
     Failed,
 }
 
+/// The camera-plane overlay a `CameraFarPlane` video player draws: the
+/// decoded frame as a textured quad in front of the active camera, sized to
+/// the camera frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VideoCameraPlaneOverlay {
+    /// The entity the video player draws the frame for.
+    pub entity: EntityId,
+    /// The decoded frame the quad shows.
+    pub texture: Arc<Image>,
+    /// The width and height of the quad in world units, sized to the camera
+    /// frame at the overlay distance.
+    pub size: [f32; 2],
+    /// How far in front of the camera the quad sits, in world units.
+    pub distance: f32,
+    /// The camera the quad was sized for.
+    pub camera: Option<EntityId>,
+}
+
 enum WorkerStatus {
     Idle {
         generation: u64,
@@ -317,6 +335,7 @@ struct VideoPlayerInternal {
     audio_attached: bool,
     pending_events: VideoEvents,
     last_error: Option<String>,
+    camera_plane_overlay: Option<VideoCameraPlaneOverlay>,
 }
 
 fn video_players_map() -> &'static Mutex<BTreeMap<u64, Arc<Mutex<VideoPlayerInternal>>>> {
@@ -362,6 +381,7 @@ fn new_video_player_internal(owner_entity: EntityId, owner_runtime: u64) -> Vide
         audio_attached: false,
         pending_events: VideoEvents::default(),
         last_error: None,
+        camera_plane_overlay: None,
     }
 }
 
@@ -1946,7 +1966,9 @@ impl Runtime {
             return;
         };
         // A target that draws with a scene renderer takes the frame as the
-        // albedo of its material; any other target takes it as a sprite.
+        // albedo of its material; any other target draws it on the camera
+        // plane, the way a CameraFarPlane video player does, and keeps the
+        // sprite fallback.
         if self.has_render_renderer(target_entity) {
             let image = Image::from_rgba8(Rgba8 {
                 width,
@@ -1967,7 +1989,89 @@ impl Runtime {
             }
             return;
         }
+        if let Some(camera) = self.scene_camera() {
+            let overlay =
+                self.camera_plane_overlay(camera, target_entity, width, height, rgba.clone());
+            self.set_video_camera_plane_overlay(player_id, overlay);
+        }
         let _ = self.set_runtime_sprite_pixels(target_entity, width, height, rgba);
+    }
+
+    /// The camera-plane overlay a `CameraFarPlane` video player draws: the
+    /// decoded frame as a quad in front of the given camera, sized to the
+    /// camera frame.
+    fn camera_plane_overlay(
+        &self,
+        camera: SceneCamera,
+        entity: EntityId,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> VideoCameraPlaneOverlay {
+        let params = camera.params;
+        let [screen_width, screen_height] = self.ui_screen_size();
+        let aspect = if screen_height > 0.0 {
+            screen_width / screen_height
+        } else {
+            1.0
+        };
+        let distance = params.far_clip_plane.max(params.near_clip_plane);
+        let frame_height = if params.orthographic {
+            2.0 * params.orthographic_size.max(0.001)
+        } else {
+            2.0 * distance * (params.field_of_view.max(1.0) * 0.5).to_radians().tan()
+        };
+        VideoCameraPlaneOverlay {
+            entity,
+            texture: Arc::new(Image::from_rgba8(Rgba8 {
+                width,
+                height,
+                pixels: rgba,
+            })),
+            size: [frame_height * aspect, frame_height],
+            distance,
+            camera: camera.entity,
+        }
+    }
+
+    /// Publishes the camera-plane overlay the player draws.
+    fn set_video_camera_plane_overlay(&mut self, player_id: u64, overlay: VideoCameraPlaneOverlay) {
+        let Some(player_arc) = get_player_arc(player_id) else {
+            return;
+        };
+        let Ok(mut player) = player_arc.lock() else {
+            return;
+        };
+        player.camera_plane_overlay = Some(overlay);
+    }
+
+    /// The camera-plane overlay the player draws, when the video draws on the
+    /// camera plane.
+    pub fn video_camera_plane_overlay(&self, player_id: u64) -> Option<VideoCameraPlaneOverlay> {
+        let player_arc = get_player_arc(player_id)?;
+        let player = player_arc.lock().ok()?;
+        player.camera_plane_overlay.clone()
+    }
+
+    /// The camera-plane overlays the live video players draw, so a staging
+    /// seam can place every overlay in front of the camera it draws with.
+    pub fn video_camera_plane_overlays(&self) -> Vec<VideoCameraPlaneOverlay> {
+        let Ok(map) = video_players_map().lock() else {
+            return Vec::new();
+        };
+        let mut overlays = Vec::new();
+        for player_arc in map.values() {
+            let Ok(player) = player_arc.lock() else {
+                continue;
+            };
+            if !player.alive {
+                continue;
+            }
+            if let Some(overlay) = &player.camera_plane_overlay {
+                overlays.push(overlay.clone());
+            }
+        }
+        overlays
     }
 }
 
@@ -2957,6 +3061,113 @@ mod tests {
                 .iter()
                 .all(|sprite| sprite.entity != target),
             "a renderer target takes no sprite"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_camera_far_plane_video_draws_an_overlay_sized_to_the_camera_frame()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut runtime = Runtime::new()?;
+        let camera_entity = EntityId::new(3);
+        runtime.register_render_camera(Some(camera_entity));
+        let entity = EntityId::new(7);
+        let player_id = runtime.create_video_player(entity);
+        let rgba: Vec<u8> = vec![10, 20, 30, 255, 40, 50, 60, 255];
+        {
+            let player_arc = get_player_arc(player_id).ok_or("player missing")?;
+            let mut player = player_arc
+                .lock()
+                .map_err(|_| std::io::Error::from(std::io::ErrorKind::Other))?;
+            player.decoded = Some(Arc::new(DecodedVideoClip {
+                width: 2,
+                height: 1,
+                fps_num: 30,
+                fps_den: 1,
+                duration_micros: 66_666,
+                frames_rgba: vec![rgba.clone()],
+                audio: None,
+            }));
+        }
+        assert!(runtime.play_video_player(player_id));
+        let overlay = runtime
+            .video_camera_plane_overlay(player_id)
+            .ok_or("the camera plane overlay is missing")?;
+        assert_eq!(overlay.entity, entity);
+        assert_eq!(overlay.camera, Some(camera_entity));
+        assert_eq!(overlay.texture.width, 2);
+        assert_eq!(overlay.texture.height, 1);
+        assert_eq!(overlay.texture.pixels, vec![[10, 20, 30], [40, 50, 60]]);
+        // The quad sits on the far plane of the camera and covers the camera
+        // frame there.
+        let [screen_width, screen_height] = runtime.ui_screen_size();
+        let aspect = screen_width / screen_height;
+        let expected_height = 2.0 * 1000.0 * (30.0f32.to_radians().tan());
+        assert!(
+            (overlay.distance - 1000.0).abs() < 1e-3,
+            "the quad sits at the far plane, got {}",
+            overlay.distance
+        );
+        assert!(
+            (overlay.size[1] - expected_height).abs() < 1e-2,
+            "the quad is as tall as the camera frame, got {}",
+            overlay.size[1]
+        );
+        assert!(
+            (overlay.size[0] - expected_height * aspect).abs() < 1e-2,
+            "the quad is as wide as the camera frame, got {}",
+            overlay.size[0]
+        );
+        assert!(
+            runtime
+                .render
+                .sprites
+                .iter()
+                .any(|sprite| sprite.entity == entity),
+            "the sprite fallback still draws the frame"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_material_override_video_keeps_the_albedo_and_takes_no_camera_plane_overlay()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut runtime = Runtime::new()?;
+        runtime.register_render_camera(Some(EntityId::new(3)));
+        let owner = EntityId::new(7);
+        let target = EntityId::new(11);
+        let material = runtime.register_render_material([1.0, 1.0, 1.0, 1.0]);
+        let _renderer = runtime.register_render_renderer(Some(target), None, Some(material));
+        let player_id = runtime.create_video_player(owner);
+        assert!(runtime.set_video_player_target_entity(player_id, target));
+        let rgba: Vec<u8> = vec![10, 20, 30, 255, 40, 50, 60, 255];
+        {
+            let player_arc = get_player_arc(player_id).ok_or("player missing")?;
+            let mut player = player_arc
+                .lock()
+                .map_err(|_| std::io::Error::from(std::io::ErrorKind::Other))?;
+            player.decoded = Some(Arc::new(DecodedVideoClip {
+                width: 2,
+                height: 1,
+                fps_num: 30,
+                fps_den: 1,
+                duration_micros: 66_666,
+                frames_rgba: vec![rgba.clone()],
+                audio: None,
+            }));
+        }
+        assert!(runtime.play_video_player(player_id));
+        let albedo = runtime
+            .render_material(material)
+            .ok_or("material missing")?
+            .albedo
+            .as_ref()
+            .ok_or("albedo missing")?;
+        assert_eq!(albedo.width, 2);
+        assert_eq!(albedo.pixels, vec![[10, 20, 30], [40, 50, 60]]);
+        assert!(
+            runtime.video_camera_plane_overlay(player_id).is_none(),
+            "a material override video takes no camera plane overlay"
         );
         Ok(())
     }

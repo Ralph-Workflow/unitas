@@ -4,6 +4,15 @@ using System.IO;
 
 namespace UnityEngine
 {
+    /// The camera's clear mode. The values are Unity's own.
+    public enum CameraClearFlags
+    {
+        None = 0,
+        Skybox = 1,
+        SolidColor = 2,
+        Depth = 3,
+        Nothing = 4,
+    }
     public interface IRenderProvider
     {
         ulong CreateMesh(Vector3[] vertices, Vector3[] normals, int[] triangles);
@@ -16,7 +25,7 @@ namespace UnityEngine
 
         ulong CreateCamera(ulong entityId);
 
-        void UpdateCamera(ulong cameraHandle, float orthographicSize, float fieldOfView, float nearClipPlane, float farClipPlane, Color backgroundColor);
+        void UpdateCamera(ulong cameraHandle, float orthographicSize, float fieldOfView, float nearClipPlane, float farClipPlane, Color backgroundColor, float depth, Rect rect, CameraClearFlags clearFlags, int cullingMask);
 
         Vector3 WorldToScreenPoint(ulong cameraHandle, Vector3 worldPoint);
 
@@ -57,6 +66,10 @@ namespace UnityEngine
         private float _nearClipPlane = DefaultNearClipPlane;
         private float _farClipPlane = DefaultFarClipPlane;
         private Color _backgroundColor = Color.black;
+        private float _depth;
+        private Rect _rect = new Rect(0f, 0f, 1f, 1f);
+        private CameraClearFlags _clearFlags = CameraClearFlags.Skybox;
+        private int _cullingMask = ~0;
         private int _pixelWidth = DefaultPixelWidth;
         private int _pixelHeight = DefaultPixelHeight;
 
@@ -120,6 +133,42 @@ namespace UnityEngine
             set
             {
                 _backgroundColor = value;
+                PushSettings();
+            }
+        }
+        public float depth
+        {
+            get => _depth;
+            set
+            {
+                _depth = value;
+                PushSettings();
+            }
+        }
+        public Rect rect
+        {
+            get => _rect;
+            set
+            {
+                _rect = value;
+                PushSettings();
+            }
+        }
+        public CameraClearFlags clearFlags
+        {
+            get => _clearFlags;
+            set
+            {
+                _clearFlags = value;
+                PushSettings();
+            }
+        }
+        public int cullingMask
+        {
+            get => _cullingMask;
+            set
+            {
+                _cullingMask = value;
                 PushSettings();
             }
         }
@@ -266,7 +315,11 @@ namespace UnityEngine
                 _fieldOfView,
                 _nearClipPlane,
                 _farClipPlane,
-                _backgroundColor);
+                _backgroundColor,
+                _depth,
+                _rect,
+                _clearFlags,
+                _cullingMask);
         }
 
         private ulong EnsureNativeCamera()

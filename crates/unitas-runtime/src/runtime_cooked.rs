@@ -724,6 +724,10 @@ pub(crate) fn render_from_cooked(scene: &CookedScene) -> RenderBinding {
             near_clip_plane: camera.near_clip_plane,
             far_clip_plane: camera.far_clip_plane,
             background_color: camera.background_color,
+            depth: camera.depth,
+            viewport_rect: camera.viewport_rect,
+            clear_flags: unitas_asset::scene::CameraClearFlags::from_code(camera.clear_flags),
+            culling_mask: camera.culling_mask,
         })
         .collect();
     let renderers = scene
@@ -1277,6 +1281,11 @@ pub(crate) fn ui_from_cooked(scene: &CookedScene) -> UiBinding {
                 enabled: fitter.enabled,
             })
             .collect(),
+        // The cooked payload carries no dropdown, grid or aspect ratio
+        // fitter records yet, so the binding starts empty.
+        dropdowns: Vec::new(),
+        grid_layout_groups: Vec::new(),
+        aspect_ratio_fitters: Vec::new(),
     }
 }
 

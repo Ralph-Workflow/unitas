@@ -124,6 +124,9 @@ const DEFAULT_CAMERA_NEAR_CLIP_PLANE: f32 = 0.3;
 const DEFAULT_CAMERA_FAR_CLIP_PLANE: f32 = 1000.0;
 const DEFAULT_CAMERA_ORTHOGRAPHIC_SIZE: f32 = 5.0;
 const DEFAULT_CAMERA_BACKGROUND_COLOR: [f32; 3] = [0.19215687, 0.3019608, 0.4745098];
+const DEFAULT_CAMERA_DEPTH: f32 = 0.0;
+const DEFAULT_CAMERA_VIEWPORT_RECT: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+const DEFAULT_CAMERA_CULLING_MASK: u32 = u32::MAX;
 const DEFAULT_RENDERER_ENABLED: bool = true;
 const DEFAULT_MATERIAL_COLOR: [f32; 4] = [0.5, 0.5, 0.5, 1.0];
 const DEFAULT_LIGHT_INTENSITY: f32 = 1.0;
@@ -484,6 +487,34 @@ impl Default for AudioSourceComponent {
 
 pub type AudioBinding = (EntityId, AudioSourceComponent);
 
+/// The camera's clear mode. The numeric values are Unity's own, so a scene,
+/// a cooked payload and the managed bridge name the same mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum CameraClearFlags {
+    None = 0,
+    #[default]
+    Skybox = 1,
+    SolidColor = 2,
+    Depth = 3,
+    Nothing = 4,
+}
+impl CameraClearFlags {
+    /// The mode a numeric code names, defaulting to the skybox for a code
+    /// that names no mode.
+    pub fn from_code(code: u8) -> Self {
+        match code {
+            0 => CameraClearFlags::None,
+            2 => CameraClearFlags::SolidColor,
+            3 => CameraClearFlags::Depth,
+            4 => CameraClearFlags::Nothing,
+            _ => CameraClearFlags::Skybox,
+        }
+    }
+    pub fn code(self) -> u8 {
+        self as u8
+    }
+}
 #[derive(Debug, Clone, PartialEq)]
 pub struct CameraComponent {
     pub entity: EntityId,
@@ -493,6 +524,13 @@ pub struct CameraComponent {
     pub near_clip_plane: f32,
     pub far_clip_plane: f32,
     pub background_color: [f32; 3],
+    /// The camera's place in the render order, lowest depth draws first.
+    pub depth: f32,
+    /// The normalized viewport rectangle (x, y, width, height).
+    pub viewport_rect: [f32; 4],
+    pub clear_flags: CameraClearFlags,
+    /// The layer mask the camera renders, one bit per layer.
+    pub culling_mask: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2119,7 +2157,65 @@ fn camera_component(entity: EntityId, body: &Node) -> CameraComponent {
             body.get("m_BackGroundColor"),
             DEFAULT_CAMERA_BACKGROUND_COLOR,
         ),
+        depth: yaml_f32(
+            body.get("m_Depth").or_else(|| body.get("depth")),
+            DEFAULT_CAMERA_DEPTH,
+            |_value| true,
+        ),
+        viewport_rect: camera_viewport_rect(body),
+        clear_flags: CameraClearFlags::from_code(yaml_u8(
+            body.get("m_ClearFlags").or_else(|| body.get("clear flags")),
+            CameraClearFlags::Skybox.code(),
+        )),
+        culling_mask: camera_culling_mask(body),
     }
+}
+/// The normalized viewport rectangle a camera draws into, defaulting to the
+/// whole frame.
+fn camera_viewport_rect(body: &Node) -> [f32; 4] {
+    if let Some(rect) = body.get("m_NormalizedViewPortRect") {
+        let values = [
+            rect.get("x").and_then(Node::as_f64),
+            rect.get("y").and_then(Node::as_f64),
+            rect.get("width").and_then(Node::as_f64),
+            rect.get("height").and_then(Node::as_f64),
+        ];
+        if let [Some(x), Some(y), Some(width), Some(height)] = values {
+            return [x as f32, y as f32, width as f32, height as f32];
+        }
+    }
+    if let Some(viewport) = body.get("m_Viewport") {
+        let offset = viewport.get("m_Offset");
+        let size = viewport.get("m_Size");
+        let values = [
+            offset.and_then(|node| node.get("x")).and_then(Node::as_f64),
+            offset.and_then(|node| node.get("y")).and_then(Node::as_f64),
+            size.and_then(|node| node.get("x")).and_then(Node::as_f64),
+            size.and_then(|node| node.get("y")).and_then(Node::as_f64),
+        ];
+        if let [Some(x), Some(y), Some(width), Some(height)] = values {
+            return [x as f32, y as f32, width as f32, height as f32];
+        }
+    }
+    DEFAULT_CAMERA_VIEWPORT_RECT
+}
+/// The layer mask a camera renders, defaulting to every layer.
+fn camera_culling_mask(body: &Node) -> u32 {
+    let node = match body
+        .get("m_CullingMask")
+        .or_else(|| body.get("culling mask"))
+    {
+        Some(node) => node,
+        None => return DEFAULT_CAMERA_CULLING_MASK,
+    };
+    let bits = match node.get("m_Bits").and_then(Node::as_i64) {
+        Some(bits) => bits,
+        None => match node.as_i64() {
+            Some(bits) => bits,
+            None => return DEFAULT_CAMERA_CULLING_MASK,
+        },
+    };
+    u32::try_from(bits as u64).unwrap_or(DEFAULT_CAMERA_CULLING_MASK)
 }
 
 #[derive(Debug, Clone, PartialEq)]

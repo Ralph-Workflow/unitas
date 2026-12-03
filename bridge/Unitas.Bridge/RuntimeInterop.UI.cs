@@ -163,7 +163,10 @@ namespace Unitas.Bridge
             ulong runtime,
             ulong objectId,
             out float resolvedFontSize,
-            out float layoutWidth);
+            out float layoutWidth,
+            out uint characterCount,
+            out uint wordCount,
+            out uint lineCount);
 
         [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "unitas_runtime_ui_text_missing_glyph_get")]
         internal static extern int TextMissingGlyphGet(ulong runtime, ulong objectId);
@@ -262,13 +265,36 @@ namespace Unitas.Bridge
             out float resolvedFontSize,
             out float layoutWidth)
         {
+            return TryGetTextMetrics(
+                objectId,
+                out resolvedFontSize,
+                out layoutWidth,
+                out _,
+                out _,
+                out _);
+        }
+
+        public bool TryGetTextMetrics(
+            ulong objectId,
+            out float resolvedFontSize,
+            out float layoutWidth,
+            out uint characterCount,
+            out uint wordCount,
+            out uint lineCount)
+        {
             resolvedFontSize = 0f;
             layoutWidth = 0f;
+            characterCount = 0;
+            wordCount = 0;
+            lineCount = 0;
             return UiTextBindings.TextMetricsGet(
                 _runtimeHandle,
                 objectId,
                 out resolvedFontSize,
-                out layoutWidth) == 0;
+                out layoutWidth,
+                out characterCount,
+                out wordCount,
+                out lineCount) == 0;
         }
 
         public bool TryGetTextMissingGlyph(ulong objectId, out string diagnostic)

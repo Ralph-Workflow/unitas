@@ -12,7 +12,7 @@ use crate::canvas::{
 
 use super::{
     RuntimeState, path_buffer_offset, read_path_buffer, with_runtime_state, write_float_output,
-    write_string_to_path_buffer,
+    write_output, write_string_to_path_buffer,
 };
 
 ffi_export! {
@@ -105,11 +105,25 @@ pub extern "C" fn unitas_runtime_ui_text_metrics_get(
     object_id: u64,
     resolved_font_size: *mut f32,
     layout_width: *mut f32,
+    character_count: *mut u32,
+    word_count: *mut u32,
+    line_count: *mut u32,
 ) -> i32 {
-    if object_id == 0 || resolved_font_size.is_null() || layout_width.is_null() {
+    if object_id == 0
+        || resolved_font_size.is_null()
+        || layout_width.is_null()
+        || character_count.is_null()
+        || word_count.is_null()
+        || line_count.is_null()
+    {
         return -2;
     }
-    if !write_float_output(resolved_font_size, 0.0) || !write_float_output(layout_width, 0.0) {
+    if !write_float_output(resolved_font_size, 0.0)
+        || !write_float_output(layout_width, 0.0)
+        || !write_output(character_count, 0)
+        || !write_output(word_count, 0)
+        || !write_output(line_count, 0)
+    {
         return -2;
     }
     match with_runtime_state(runtime, |state| {
@@ -119,6 +133,9 @@ pub extern "C" fn unitas_runtime_ui_text_metrics_get(
         };
         if !write_float_output(resolved_font_size, metrics.resolved_size)
             || !write_float_output(layout_width, metrics.width)
+            || !write_output(character_count, metrics.character_count)
+            || !write_output(word_count, metrics.word_count)
+            || !write_output(line_count, metrics.line_count)
         {
             state.set_error("text metrics output pointer is null");
             return -2;

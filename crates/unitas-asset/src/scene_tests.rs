@@ -85,6 +85,7 @@ fn shifting_the_ui_binding_moves_every_object_id() -> Result<(), Box<dyn Error>>
         })],
         layout_groups: Vec::new(),
         content_size_fitters: Vec::new(),
+        ..Default::default()
     };
     binding.shift_entity_ids(100);
     assert_eq!(binding.canvases[0].entity, EntityId::new(100));
@@ -179,5 +180,74 @@ fn ui_scene_exposes_layout_groups_and_content_size_fitter() -> Result<(), Box<dy
     assert_eq!((f.entity, f.enabled), (EntityId::new(0), true));
     assert_eq!(f.horizontal_fit, ContentSizeFitMode::MinSize);
     assert_eq!(f.vertical_fit, ContentSizeFitMode::PreferredSize);
+    Ok(())
+}
+
+const CAMERA_SCENE: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1
+GameObject: {m_Name: MainCamera, m_Layer: 0}
+--- !u!4 &2
+Transform: {m_GameObject: {fileID: 1}, m_Father: {fileID: 0}, m_Children: []}
+--- !u!20 &3
+Camera: {m_GameObject: {fileID: 1}, m_ClearFlags: 2, m_BackGroundColor: {r: 0.1, g: 0.2, b: 0.3, a: 0}, m_NormalizedViewPortRect: {x: 0.1, y: 0.2, width: 0.5, height: 0.25}, near clip plane: 0.3, far clip plane: 1000, field of view: 60, orthographic: 0, orthographic size: 5, m_Depth: 3, m_CullingMask: {serializedVersion: 2, m_Bits: 4294967295}}
+";
+
+const PLAIN_CAMERA_SCENE: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1
+GameObject: {m_Name: MainCamera, m_Layer: 0}
+--- !u!4 &2
+Transform: {m_GameObject: {fileID: 1}, m_Father: {fileID: 0}, m_Children: []}
+--- !u!20 &3
+Camera: {m_GameObject: {fileID: 1}, near clip plane: 0.3, far clip plane: 1000, field of view: 60, orthographic: 0, orthographic size: 5}
+";
+
+#[test]
+fn camera_scene_exposes_its_depth_viewport_clear_flags_and_culling_mask(
+) -> Result<(), Box<dyn Error>> {
+    let stream = unity_yaml::parse(CAMERA_SCENE)?;
+    let assembled = assemble_scene_bundle(&stream)?;
+    let camera = assembled.render.cameras.first().ok_or("missing camera")?;
+    assert_eq!(camera.depth, 3.0, "the camera keeps its authored depth");
+    assert_eq!(
+        camera.viewport_rect,
+        [0.1, 0.2, 0.5, 0.25],
+        "the camera keeps its authored viewport rectangle"
+    );
+    assert_eq!(
+        camera.clear_flags,
+        CameraClearFlags::SolidColor,
+        "the camera keeps its authored clear mode"
+    );
+    assert_eq!(
+        camera.culling_mask,
+        u32::MAX,
+        "the camera keeps its authored layer mask"
+    );
+    Ok(())
+}
+
+#[test]
+fn camera_scene_without_the_contract_fields_matches_unity_defaults() -> Result<(), Box<dyn Error>> {
+    let stream = unity_yaml::parse(PLAIN_CAMERA_SCENE)?;
+    let assembled = assemble_scene_bundle(&stream)?;
+    let camera = assembled.render.cameras.first().ok_or("missing camera")?;
+    assert_eq!(camera.depth, 0.0, "a camera without a depth draws at zero");
+    assert_eq!(
+        camera.viewport_rect,
+        [0.0, 0.0, 1.0, 1.0],
+        "a camera without a viewport draws into the whole frame"
+    );
+    assert_eq!(
+        camera.clear_flags,
+        CameraClearFlags::Skybox,
+        "a camera without a clear mode clears with the skybox"
+    );
+    assert_eq!(
+        camera.culling_mask,
+        u32::MAX,
+        "a camera without a layer mask renders every layer"
+    );
     Ok(())
 }

@@ -182,6 +182,104 @@ pub struct UiContentSizeFitterComponent {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct UiDropdownComponent {
+    pub entity: EntityId,
+    pub options: Vec<String>,
+    pub selected_index: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GridLayoutConstraint {
+    #[default]
+    Flexible,
+    FixedColumns,
+    FixedRows,
+}
+
+impl GridLayoutConstraint {
+    pub const fn from_u32(code: u32) -> Self {
+        match code {
+            1 => Self::FixedColumns,
+            2 => Self::FixedRows,
+            _ => Self::Flexible,
+        }
+    }
+
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::Flexible => 0,
+            Self::FixedColumns => 1,
+            Self::FixedRows => 2,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct UiGridLayoutGroupComponent {
+    pub entity: EntityId,
+    pub cell_size: [f32; 2],
+    pub spacing: [f32; 2],
+    pub constraint: GridLayoutConstraint,
+    pub constraint_count: i32,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AspectRatioMode {
+    #[default]
+    WidthControlsHeight,
+    HeightControlsWidth,
+}
+
+impl AspectRatioMode {
+    pub const fn from_u32(code: u32) -> Self {
+        match code {
+            1 => Self::HeightControlsWidth,
+            _ => Self::WidthControlsHeight,
+        }
+    }
+
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::WidthControlsHeight => 0,
+            Self::HeightControlsWidth => 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AspectRatioFitMode {
+    #[default]
+    FitInParent,
+    EnvelopeParent,
+}
+
+impl AspectRatioFitMode {
+    pub const fn from_u32(code: u32) -> Self {
+        match code {
+            1 => Self::EnvelopeParent,
+            _ => Self::FitInParent,
+        }
+    }
+
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::FitInParent => 0,
+            Self::EnvelopeParent => 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct UiAspectRatioFitterComponent {
+    pub entity: EntityId,
+    pub aspect_ratio: f32,
+    pub mode: AspectRatioMode,
+    pub fit_mode: AspectRatioFitMode,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum UiElementComponent {
     Image(UiImageComponent),
     Text(UiTextComponent),
@@ -261,6 +359,9 @@ pub struct UiBinding {
     pub elements: Vec<UiElementComponent>,
     pub layout_groups: Vec<UiLayoutGroupComponent>,
     pub content_size_fitters: Vec<UiContentSizeFitterComponent>,
+    pub dropdowns: Vec<UiDropdownComponent>,
+    pub grid_layout_groups: Vec<UiGridLayoutGroupComponent>,
+    pub aspect_ratio_fitters: Vec<UiAspectRatioFitterComponent>,
 }
 
 impl UiBinding {
@@ -330,6 +431,15 @@ impl UiBinding {
             group.entity = EntityId::new(base + group.entity.as_u64());
         }
         for fitter in &mut self.content_size_fitters {
+            fitter.entity = EntityId::new(base + fitter.entity.as_u64());
+        }
+        for dropdown in &mut self.dropdowns {
+            dropdown.entity = EntityId::new(base + dropdown.entity.as_u64());
+        }
+        for grid in &mut self.grid_layout_groups {
+            grid.entity = EntityId::new(base + grid.entity.as_u64());
+        }
+        for fitter in &mut self.aspect_ratio_fitters {
             fitter.entity = EntityId::new(base + fitter.entity.as_u64());
         }
     }
@@ -742,7 +852,19 @@ fn collect_ui_mono_behaviour(
         CONTENT_SIZE_FITTER_SCRIPT_GUID => binding
             .content_size_fitters
             .push(parse_content_size_fitter(entity, body)),
-        _ => {}
+        _ => collect_unmatched_ui_component(entity, body, binding),
+    }
+}
+
+fn collect_unmatched_ui_component(entity: EntityId, body: &Node, binding: &mut UiBinding) {
+    if let Some(dropdown) = parse_dropdown(entity, body) {
+        binding.dropdowns.push(dropdown);
+    }
+    if let Some(grid) = parse_grid_layout_group(entity, body) {
+        binding.grid_layout_groups.push(grid);
+    }
+    if let Some(fitter) = parse_aspect_ratio_fitter(entity, body) {
+        binding.aspect_ratio_fitters.push(fitter);
     }
 }
 
@@ -782,6 +904,58 @@ fn parse_content_size_fitter(entity: EntityId, body: &Node) -> UiContentSizeFitt
             .unwrap_or(ContentSizeFitMode::Unconstrained),
         enabled: yaml_bool(body.get("m_Enabled"), DEFAULT_UI_ENABLED),
     }
+}
+
+fn parse_dropdown(entity: EntityId, body: &Node) -> Option<UiDropdownComponent> {
+    let options_node = body.get("m_Options")?;
+    let options = options_node
+        .as_sequence()
+        .map(|sequence| {
+            sequence
+                .iter()
+                .map(|option| {
+                    option
+                        .get("m_Text")
+                        .and_then(Node::as_str)
+                        .unwrap_or_default()
+                        .to_string()
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(UiDropdownComponent {
+        entity,
+        options,
+        selected_index: yaml_i32(body.get("m_SelectedIndex"), 0),
+    })
+}
+
+fn parse_grid_layout_group(entity: EntityId, body: &Node) -> Option<UiGridLayoutGroupComponent> {
+    let cell_size = body.get("m_CellSize")?;
+    Some(UiGridLayoutGroupComponent {
+        entity,
+        cell_size: vector2_or(Some(cell_size), [0.0, 0.0]),
+        spacing: vector2_or(body.get("m_Spacing"), [0.0, 0.0]),
+        constraint: GridLayoutConstraint::from_u32(yaml_u32(body.get("m_Constraint"), 0)),
+        constraint_count: yaml_i32(body.get("m_ConstraintCount"), 0),
+        enabled: yaml_bool(body.get("m_Enabled"), DEFAULT_UI_ENABLED),
+    })
+}
+
+fn parse_aspect_ratio_fitter(
+    entity: EntityId,
+    body: &Node,
+) -> Option<UiAspectRatioFitterComponent> {
+    let aspect_ratio = body.get("m_AspectRatio")?;
+    Some(UiAspectRatioFitterComponent {
+        entity,
+        aspect_ratio: yaml_f32(Some(aspect_ratio), 1.0, |value| {
+            value.is_finite() && value > 0.0
+        }),
+        mode: AspectRatioMode::from_u32(yaml_u32(body.get("m_AspectMode"), 0)),
+        fit_mode: AspectRatioFitMode::from_u32(yaml_u32(body.get("m_AspectControl"), 0)),
+        enabled: yaml_bool(body.get("m_Enabled"), DEFAULT_UI_ENABLED),
+    })
 }
 
 fn canvas_render_mode(node: Option<&Node>) -> CanvasRenderMode {
@@ -1096,6 +1270,9 @@ MonoBehaviour: {m_GameObject: {fileID: 1}, m_Enabled: 1, m_Script: {fileID: 1150
             })],
             layout_groups: Vec::new(),
             content_size_fitters: Vec::new(),
+            dropdowns: Vec::new(),
+            grid_layout_groups: Vec::new(),
+            aspect_ratio_fitters: Vec::new(),
         };
         binding.shift_entity_ids(100);
         assert_eq!(binding.canvases[0].entity, EntityId::new(100));
@@ -1190,6 +1367,85 @@ MonoBehaviour: {m_GameObject: {fileID: 5}, m_Enabled: 1, m_Script: {fileID: 1150
         assert_eq!((f.entity, f.enabled), (EntityId::new(0), true));
         assert_eq!(f.horizontal_fit, ContentSizeFitMode::MinSize);
         assert_eq!(f.vertical_fit, ContentSizeFitMode::PreferredSize);
+        Ok(())
+    }
+
+    const NEW_COMPONENT_SCENE: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1
+GameObject: {m_Name: Menu, m_Layer: 5}
+--- !u!224 &2
+RectTransform: {m_GameObject: {fileID: 1}, m_Father: {fileID: 0}, m_SizeDelta: {x: 300, y: 200}}
+--- !u!114 &3
+MonoBehaviour:
+  m_GameObject: {fileID: 1}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, type: 3}
+  m_Options:
+  - m_Text: One
+    m_Images: []
+  - m_Text: Two
+    m_Images: []
+  m_SelectedIndex: 1
+--- !u!114 &4
+MonoBehaviour:
+  m_GameObject: {fileID: 1}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, type: 3}
+  m_CellSize: {x: 100, y: 50}
+  m_Spacing: {x: 8, y: 4}
+  m_Constraint: 1
+  m_ConstraintCount: 3
+--- !u!114 &5
+MonoBehaviour:
+  m_GameObject: {fileID: 1}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: cccccccccccccccccccccccccccccccc, type: 3}
+  m_AspectMode: 1
+  m_AspectControl: 1
+  m_AspectRatio: 1.5
+";
+
+    #[test]
+    fn ui_scene_exposes_dropdowns_grid_groups_and_aspect_fitters() -> Result<(), Box<dyn Error>> {
+        let assembled = assemble_scene_bundle(&unity_yaml::parse(NEW_COMPONENT_SCENE)?)?;
+        let dropdown = assembled
+            .ui
+            .dropdowns
+            .first()
+            .ok_or("the scene has no dropdown")?;
+        assert_eq!(dropdown.entity, EntityId::new(0));
+        assert_eq!(dropdown.options, vec!["One", "Two"]);
+        assert_eq!(dropdown.selected_index, 1);
+        let grid = assembled
+            .ui
+            .grid_layout_groups
+            .first()
+            .ok_or("the scene has no grid layout group")?;
+        assert_eq!(grid.entity, EntityId::new(0));
+        assert_eq!(grid.cell_size, [100.0, 50.0]);
+        assert_eq!(grid.spacing, [8.0, 4.0]);
+        assert_eq!(grid.constraint, GridLayoutConstraint::FixedColumns);
+        assert_eq!(grid.constraint_count, 3);
+        assert!(grid.enabled);
+        let fitter = assembled
+            .ui
+            .aspect_ratio_fitters
+            .first()
+            .ok_or("the scene has no aspect ratio fitter")?;
+        assert_eq!(fitter.entity, EntityId::new(0));
+        assert_eq!(fitter.aspect_ratio, 1.5);
+        assert_eq!(fitter.mode, AspectRatioMode::HeightControlsWidth);
+        assert_eq!(fitter.fit_mode, AspectRatioFitMode::EnvelopeParent);
+        Ok(())
+    }
+
+    #[test]
+    fn a_legacy_ui_scene_decodes_without_the_new_components() -> Result<(), Box<dyn Error>> {
+        let assembled = assemble_scene_bundle(&unity_yaml::parse(UI_SCENE)?)?;
+        assert!(assembled.ui.dropdowns.is_empty());
+        assert!(assembled.ui.grid_layout_groups.is_empty());
+        assert!(assembled.ui.aspect_ratio_fitters.is_empty());
         Ok(())
     }
 }

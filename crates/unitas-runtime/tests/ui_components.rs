@@ -18,7 +18,8 @@ use unitas_runtime::{
     unitas_runtime_ui_screen_dpi_set, unitas_runtime_ui_set_text_font,
     unitas_runtime_ui_slider_create, unitas_runtime_ui_slider_get_value,
     unitas_runtime_ui_slider_set_value, unitas_runtime_ui_slider_take_value_changed,
-    unitas_runtime_ui_text_missing_glyph_get, unitas_runtime_ui_text_set,
+    unitas_runtime_ui_text_missing_glyph_get, unitas_runtime_ui_text_metrics_get,
+    unitas_runtime_ui_text_set,
     unitas_runtime_ui_toggle_create, unitas_runtime_ui_toggle_get,
     unitas_runtime_ui_toggle_set_value, unitas_runtime_ui_toggle_take_value_changed,
 };
@@ -775,6 +776,80 @@ fn the_ui_abi_drives_toggles_sliders_scalers_groups_and_masks() -> Result<(), Bo
         -2,
         "a negative dpi is rejected"
     );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    Ok(())
+}
+
+/// The metrics the ABI reports carry the counts of the text the runtime laid
+/// out: the characters it shaped, the words among them and the lines.
+#[test]
+fn the_text_metrics_abi_reports_the_counts_of_the_text_it_laid_out() -> Result<(), Box<dyn Error>> {
+    let (temp_dir, scene_path) = write_scene("metrics")?;
+    let scene = scene_path
+        .to_str()
+        .ok_or(String::from("non-utf8 temp path"))?
+        .to_string();
+    let label = entity_id_for(&scene_path, "ScoreLabel")?;
+
+    let handle = unitas_runtime_new();
+    if handle == 0 {
+        return Err(String::from("runtime handle creation failed").into());
+    }
+    let address = unitas_runtime_path_buffer(handle, 512);
+    if address == 0 {
+        return Err(String::from("path buffer allocation failed").into());
+    }
+    test_write_path_buffer(handle, scene.as_bytes())?;
+    assert_eq!(
+        unitas_runtime_load_cooked_scene_file(handle, address, scene.len() as u64),
+        0
+    );
+
+    let mut resolved_font_size = 0.0f32;
+    let mut layout_width = 0.0f32;
+    let mut character_count = 0u32;
+    let mut word_count = 0u32;
+    let mut line_count = 0u32;
+    assert_eq!(
+        unitas_runtime_ui_text_metrics_get(
+            handle,
+            label,
+            &mut resolved_font_size,
+            &mut layout_width,
+            &mut character_count,
+            &mut word_count,
+            &mut line_count,
+        ),
+        0
+    );
+    assert_eq!(character_count, 7, "the label carries the text 'Score 0'");
+    assert_eq!(word_count, 2, "the text 'Score 0' holds two words");
+    assert_eq!(line_count, 1, "the text 'Score 0' holds one line");
+
+    // The text the runtime takes is the text the metrics count.
+    let buffer = u64::try_from(address)?;
+    let text = "Score 0\nLevel 1";
+    test_write_path_buffer(handle, text.as_bytes())?;
+    assert_eq!(
+        unitas_runtime_ui_text_set(handle, label, buffer, text.len() as u64),
+        0
+    );
+    assert_eq!(
+        unitas_runtime_ui_text_metrics_get(
+            handle,
+            label,
+            &mut resolved_font_size,
+            &mut layout_width,
+            &mut character_count,
+            &mut word_count,
+            &mut line_count,
+        ),
+        0
+    );
+    assert_eq!(character_count, 15);
+    assert_eq!(word_count, 4);
+    assert_eq!(line_count, 2);
 
     let _ = std::fs::remove_dir_all(&temp_dir);
     Ok(())

@@ -150,6 +150,9 @@ fn sample_canvas() -> CanvasState {
         ],
         layout_groups: Vec::new(),
         content_size_fitters: Vec::new(),
+        aspect_ratio_fitters: Vec::new(),
+        dropdowns: Vec::new(),
+        grid_layout_groups: Vec::new(),
     };
     CanvasState::new(binding)
 }
@@ -493,6 +496,9 @@ fn layout_group_test_binding(
             vertical_fit: ContentSizeFitMode::PreferredSize,
             enabled: true,
         }],
+        aspect_ratio_fitters: Vec::new(),
+        dropdowns: Vec::new(),
+        grid_layout_groups: Vec::new(),
     }
 }
 
@@ -754,6 +760,9 @@ fn two_label_font_canvas() -> CanvasState {
         ],
         layout_groups: Vec::new(),
         content_size_fitters: Vec::new(),
+        aspect_ratio_fitters: Vec::new(),
+        dropdowns: Vec::new(),
+        grid_layout_groups: Vec::new(),
     };
     CanvasState::new(binding)
 }

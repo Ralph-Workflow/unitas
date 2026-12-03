@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::dependencies::{AssetImportState, ImportDiagnostic, ImportOutcome};
 use crate::font::{self, FontImportSettings};
 use crate::project::{build_inventory, AssetEntry, AssetKind, Project};
+use crate::texture::import::TextureImportSettings;
 use crate::unity_yaml::{self, Node};
 
 #[path = "tilemap/mod.rs"]
@@ -325,6 +326,7 @@ fn identify_extension_family(
                 .partially_usable(),
             ),
         }),
+        "cubemap" => Some(identify_cubemap_family(bytes, asset_label, meta_text)),
         "pict" | "pct" | "pic" | "iff" => Some(IdentifiedAssetFamily {
             family: RecognizedAssetFamily::Texture2D,
             outcome: ImportOutcome::failed(ImportDiagnostic::new(
@@ -353,6 +355,28 @@ fn identify_extension_family(
     }
 }
 
+fn identify_cubemap_family(
+    bytes: &[u8],
+    asset_label: &str,
+    meta_text: Option<&str>,
+) -> IdentifiedAssetFamily {
+    let settings = meta_text
+        .map(|text| TextureImportSettings::from_meta_text(text).unwrap_or_default())
+        .unwrap_or_default();
+    let outcome = match crate::texture::cubemap::import_cubemap(bytes, asset_label, &settings) {
+        Ok(_) => ImportOutcome::ready(),
+        Err(error) => ImportOutcome::failed(ImportDiagnostic::new(
+            asset_label,
+            error.to_string(),
+            "the cubemap cannot be imported; its content stays unavailable",
+        )),
+    };
+    IdentifiedAssetFamily {
+        family: RecognizedAssetFamily::Cubemap,
+        outcome,
+    }
+}
+
 fn ready_extension_family(ext: &str) -> Option<RecognizedAssetFamily> {
     let family = match ext {
         "mask" => RecognizedAssetFamily::AvatarMask,
@@ -376,7 +400,6 @@ fn ready_extension_family(ext: &str) -> Option<RecognizedAssetFamily> {
         "inputactions" => RecognizedAssetFamily::InputActions,
         "terrainlayer" => RecognizedAssetFamily::TerrainLayer,
         "lighting" => RecognizedAssetFamily::LightingSettings,
-        "cubemap" => RecognizedAssetFamily::Cubemap,
         "flare" => RecognizedAssetFamily::Flare,
         "rendertexture" => RecognizedAssetFamily::RenderTexture,
         "preset" => RecognizedAssetFamily::Preset,

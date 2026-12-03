@@ -1,0 +1,290 @@
+use serde::{Deserialize, Serialize};
+use unitas_core::EntityId;
+
+use crate::unity_yaml::{Node, Stream};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AudioReverbZoneComponent {
+    pub center: [f32; 3],
+    pub size: [f32; 3],
+    pub min_distance: f32,
+    pub max_distance: f32,
+    pub mix: f32,
+    pub decay_time: f32,
+    pub density: f32,
+    pub room: f32,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CookedDropdown {
+    pub entity: u64,
+    pub options: Vec<String>,
+    pub selected_index: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CookedGridLayoutGroup {
+    pub entity: u64,
+    pub cell_size: [f32; 2],
+    pub spacing: [f32; 2],
+    pub constraint: u8,
+    pub constraint_count: i32,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CookedAspectRatioFitter {
+    pub entity: u64,
+    pub aspect_ratio: f32,
+    pub mode: u8,
+    pub fit_mode: u8,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CookedAudioReverbZone {
+    pub entity: u64,
+    pub center: [f32; 3],
+    pub size: [f32; 3],
+    pub min_distance: f32,
+    pub max_distance: f32,
+    pub mix: f32,
+    pub decay_time: f32,
+    pub density: f32,
+    pub room: f32,
+    pub enabled: bool,
+}
+
+pub fn cook_dropdowns(ui: &crate::scene::UiBinding) -> Vec<CookedDropdown> {
+    ui.dropdowns
+        .iter()
+        .map(|dropdown| CookedDropdown {
+            entity: dropdown.entity.as_u64(),
+            options: dropdown.options.clone(),
+            selected_index: dropdown.selected_index,
+        })
+        .collect()
+}
+
+pub fn cook_grid_layout_groups(ui: &crate::scene::UiBinding) -> Vec<CookedGridLayoutGroup> {
+    ui.grid_layout_groups
+        .iter()
+        .map(|group| CookedGridLayoutGroup {
+            entity: group.entity.as_u64(),
+            cell_size: group.cell_size,
+            spacing: group.spacing,
+            constraint: group.constraint.as_u8(),
+            constraint_count: group.constraint_count,
+            enabled: group.enabled,
+        })
+        .collect()
+}
+
+pub fn cook_aspect_ratio_fitters(ui: &crate::scene::UiBinding) -> Vec<CookedAspectRatioFitter> {
+    ui.aspect_ratio_fitters
+        .iter()
+        .map(|fitter| CookedAspectRatioFitter {
+            entity: fitter.entity.as_u64(),
+            aspect_ratio: fitter.aspect_ratio,
+            mode: fitter.mode.as_u8(),
+            fit_mode: fitter.fit_mode.as_u8(),
+            enabled: fitter.enabled,
+        })
+        .collect()
+}
+
+pub fn cook_reverb_zones(
+    zones: &[(EntityId, AudioReverbZoneComponent)],
+) -> Vec<CookedAudioReverbZone> {
+    zones
+        .iter()
+        .map(|(entity, zone)| CookedAudioReverbZone {
+            entity: entity.as_u64(),
+            center: zone.center,
+            size: zone.size,
+            min_distance: zone.min_distance,
+            max_distance: zone.max_distance,
+            mix: zone.mix,
+            decay_time: zone.decay_time,
+            density: zone.density,
+            room: zone.room,
+            enabled: zone.enabled,
+        })
+        .collect()
+}
+
+const REVERB_ZONE_BODY: &str = "AudioReverbZone";
+const DEFAULT_REVERB_CENTER: [f32; 3] = [0.0, 0.0, 0.0];
+const DEFAULT_REVERB_SIZE: [f32; 3] = [10.0, 10.0, 10.0];
+const DEFAULT_REVERB_MIN_DISTANCE: f32 = 1.0;
+const DEFAULT_REVERB_MAX_DISTANCE: f32 = 20.0;
+const DEFAULT_REVERB_MIX: f32 = 1.0;
+const DEFAULT_REVERB_DECAY_TIME: f32 = 1.0;
+const DEFAULT_REVERB_DENSITY: f32 = 1.0;
+const DEFAULT_REVERB_ROOM: f32 = 0.0;
+
+pub fn collect_audio_reverb_zones(stream: &Stream) -> Vec<(i64, AudioReverbZoneComponent)> {
+    let mut zones = Vec::new();
+    for document in &stream.documents {
+        if document.stripped {
+            continue;
+        }
+        let Some(body) = document.root.get(REVERB_ZONE_BODY) else {
+            continue;
+        };
+        let Some(file_id) = body
+            .get("m_GameObject")
+            .and_then(|node| node.get("fileID"))
+            .and_then(Node::as_i64)
+        else {
+            continue;
+        };
+        zones.push((file_id, audio_reverb_zone_component(body)));
+    }
+    zones
+}
+
+fn audio_reverb_zone_component(body: &Node) -> AudioReverbZoneComponent {
+    AudioReverbZoneComponent {
+        center: vector3_or(body.get("m_Center"), DEFAULT_REVERB_CENTER),
+        size: vector3_or(body.get("m_Size"), DEFAULT_REVERB_SIZE),
+        min_distance: f32_or(body.get("m_MinDistance"), DEFAULT_REVERB_MIN_DISTANCE),
+        max_distance: f32_or(body.get("m_MaxDistance"), DEFAULT_REVERB_MAX_DISTANCE),
+        mix: f32_or(body.get("m_Mix"), DEFAULT_REVERB_MIX),
+        decay_time: f32_or(body.get("m_DecayTime"), DEFAULT_REVERB_DECAY_TIME),
+        density: f32_or(body.get("m_Density"), DEFAULT_REVERB_DENSITY),
+        room: f32_or(body.get("m_Room"), DEFAULT_REVERB_ROOM),
+        enabled: bool_or(body.get("m_Enabled"), true),
+    }
+}
+
+fn vector3_or(node: Option<&Node>, default: [f32; 3]) -> [f32; 3] {
+    let Some(node) = node else {
+        return default;
+    };
+    [
+        f32_or(node.get("x"), default[0]),
+        f32_or(node.get("y"), default[1]),
+        f32_or(node.get("z"), default[2]),
+    ]
+}
+
+fn f32_or(node: Option<&Node>, default: f32) -> f32 {
+    match node.and_then(Node::as_f64) {
+        Some(value) if value.is_finite() && value.abs() <= f64::from(f32::MAX) => value as f32,
+        _ => default,
+    }
+}
+
+fn bool_or(node: Option<&Node>, default: bool) -> bool {
+    match node.and_then(Node::as_i64) {
+        Some(value) => value != 0,
+        None => default,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::assemble_scene_bundle;
+    use crate::unity_yaml;
+    use std::error::Error;
+
+    const COMPONENT_SCENE: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1
+GameObject: {m_Name: Menu, m_Layer: 5}
+--- !u!224 &2
+RectTransform: {m_GameObject: {fileID: 1}, m_Father: {fileID: 0}, m_SizeDelta: {x: 300, y: 200}}
+--- !u!114 &3
+MonoBehaviour:
+  m_GameObject: {fileID: 1}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, type: 3}
+  m_Options:
+  - m_Text: One
+    m_Images: []
+  - m_Text: Two
+    m_Images: []
+  m_SelectedIndex: 1
+--- !u!114 &4
+MonoBehaviour:
+  m_GameObject: {fileID: 1}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, type: 3}
+  m_CellSize: {x: 100, y: 50}
+  m_Spacing: {x: 8, y: 4}
+  m_Constraint: 1
+  m_ConstraintCount: 3
+--- !u!114 &5
+MonoBehaviour:
+  m_GameObject: {fileID: 1}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: cccccccccccccccccccccccccccccccc, type: 3}
+  m_AspectMode: 1
+  m_AspectControl: 1
+  m_AspectRatio: 1.5
+";
+
+    const LEGACY_SCENE: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1
+GameObject: {m_Name: Legacy, m_Layer: 5}
+--- !u!4 &2
+Transform: {m_GameObject: {fileID: 1}, m_Father: {fileID: 0}}
+";
+
+    #[test]
+    fn cook_bakes_the_new_ui_components() -> Result<(), Box<dyn Error>> {
+        let assembled = assemble_scene_bundle(&unity_yaml::parse(COMPONENT_SCENE)?)?;
+        let dropdowns = cook_dropdowns(&assembled.ui);
+        assert_eq!(dropdowns.len(), 1);
+        assert_eq!(dropdowns[0].entity, 0);
+        assert_eq!(dropdowns[0].options, vec!["One", "Two"]);
+        assert_eq!(dropdowns[0].selected_index, 1);
+        let grids = cook_grid_layout_groups(&assembled.ui);
+        assert_eq!(grids.len(), 1);
+        assert_eq!(grids[0].cell_size, [100.0, 50.0]);
+        assert_eq!(grids[0].spacing, [8.0, 4.0]);
+        assert_eq!(grids[0].constraint, 1);
+        assert_eq!(grids[0].constraint_count, 3);
+        assert!(grids[0].enabled);
+        let fitters = cook_aspect_ratio_fitters(&assembled.ui);
+        assert_eq!(fitters.len(), 1);
+        assert_eq!(fitters[0].aspect_ratio, 1.5);
+        assert_eq!(fitters[0].mode, 1);
+        assert_eq!(fitters[0].fit_mode, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn reverb_zones_are_parsed_against_their_game_object() -> Result<(), Box<dyn Error>> {
+        let yaml = "%YAML 1.1\n--- !u!1 &10\nGameObject:\n  m_Name: Hall\n--- !u!4 &11\nTransform:\n  m_GameObject: {fileID: 10}\n  m_Father: {fileID: 0}\n--- !u!89 &12\nAudioReverbZone:\n  m_GameObject: {fileID: 10}\n  m_Enabled: 1\n  m_MinDistance: 2\n  m_MaxDistance: 40\n  m_Center: {x: 0, y: 1, z: 2}\n  m_Size: {x: 10, y: 12, z: 14}\n  m_Mix: 0.75\n  m_DecayTime: 2.5\n  m_Density: 0.5\n  m_Room: 0.25\n";
+        let stream = unity_yaml::parse(yaml)?;
+        let zones = collect_audio_reverb_zones(&stream);
+        assert_eq!(zones.len(), 1);
+        let (file_id, zone) = &zones[0];
+        assert_eq!(*file_id, 10);
+        assert_eq!(zone.center, [0.0, 1.0, 2.0]);
+        assert_eq!(zone.size, [10.0, 12.0, 14.0]);
+        assert_eq!(zone.min_distance, 2.0);
+        assert_eq!(zone.max_distance, 40.0);
+        assert_eq!(zone.mix, 0.75);
+        assert_eq!(zone.decay_time, 2.5);
+        assert_eq!(zone.density, 0.5);
+        assert_eq!(zone.room, 0.25);
+        assert!(zone.enabled);
+        Ok(())
+    }
+
+    #[test]
+    fn a_legacy_scene_cooks_to_empty_new_component_sections() -> Result<(), Box<dyn Error>> {
+        let assembled = assemble_scene_bundle(&unity_yaml::parse(LEGACY_SCENE)?)?;
+        assert!(cook_dropdowns(&assembled.ui).is_empty());
+        assert!(cook_grid_layout_groups(&assembled.ui).is_empty());
+        assert!(cook_aspect_ratio_fitters(&assembled.ui).is_empty());
+        assert!(cook_reverb_zones(&[]).is_empty());
+        Ok(())
+    }
+}

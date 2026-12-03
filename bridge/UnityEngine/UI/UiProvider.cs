@@ -86,6 +86,25 @@ namespace UnityEngine.UI
             return false;
         }
 
+        /// The metrics of a text element and the counts of the text it laid
+        /// out: the characters it shaped, the whitespace-delimited words
+        /// among them and the lines it broke them into.
+        bool TryGetTextMetrics(
+            ulong objectId,
+            out float resolvedFontSize,
+            out float layoutWidth,
+            out uint characterCount,
+            out uint wordCount,
+            out uint lineCount)
+        {
+            resolvedFontSize = 0f;
+            layoutWidth = 0f;
+            characterCount = 0;
+            wordCount = 0;
+            lineCount = 0;
+            return false;
+        }
+
         bool TryGetTextMissingGlyph(ulong objectId, out string diagnostic)
         {
             diagnostic = string.Empty;

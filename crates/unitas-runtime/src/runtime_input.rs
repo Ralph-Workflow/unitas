@@ -4,7 +4,15 @@ use std::sync::{Mutex, OnceLock};
 use super::Runtime;
 use crate::input::InputState;
 
-type CharQueueMap = HashMap<usize, (Vec<char>, Vec<char>)>;
+#[derive(Default)]
+struct ImeState {
+    queued: Vec<char>,
+    ready: Vec<char>,
+    preedit: String,
+    preedit_caret: Option<(usize, usize)>,
+}
+
+type CharQueueMap = HashMap<usize, ImeState>;
 
 static CHAR_QUEUES: OnceLock<Mutex<CharQueueMap>> = OnceLock::new();
 
@@ -19,8 +27,36 @@ impl InputState {
         }
         let key = std::ptr::from_ref(self) as usize;
         if let Ok(mut map) = char_queues().lock() {
-            map.entry(key).or_default().0.push(ch);
+            map.entry(key).or_default().queued.push(ch);
         }
+    }
+
+    /// Stores the IME composition the window shows over the focused field.
+    pub fn set_ime_preedit(&mut self, text: &str, caret: Option<(usize, usize)>) {
+        let key = std::ptr::from_ref(self) as usize;
+        if let Ok(mut map) = char_queues().lock() {
+            let state = map.entry(key).or_default();
+            state.preedit = text.to_string();
+            state.preedit_caret = caret;
+        }
+    }
+
+    /// The IME composition text the window shows over the focused field.
+    pub fn ime_preedit(&self) -> String {
+        let key = std::ptr::from_ref(self) as usize;
+        let Ok(map) = char_queues().lock() else {
+            return String::new();
+        };
+        map.get(&key).map_or_else(String::new, |state| state.preedit.clone())
+    }
+
+    /// The byte range of the composition caret inside the preedit text.
+    pub fn ime_preedit_caret(&self) -> Option<(usize, usize)> {
+        let key = std::ptr::from_ref(self) as usize;
+        let Ok(map) = char_queues().lock() else {
+            return None;
+        };
+        map.get(&key).and_then(|state| state.preedit_caret)
     }
 
     pub fn inject_char(&mut self, ch: char) {
@@ -35,10 +71,10 @@ impl InputState {
         let Some(entry) = map.get_mut(&key) else {
             return Vec::new();
         };
-        if !entry.0.is_empty() {
-            entry.1 = std::mem::take(&mut entry.0);
+        if !entry.queued.is_empty() {
+            entry.ready = std::mem::take(&mut entry.queued);
         }
-        std::mem::take(&mut entry.1)
+        std::mem::take(&mut entry.ready)
     }
 
     pub fn take_frame_chars(&self) -> Vec<char> {
@@ -61,6 +97,16 @@ impl Runtime {
 
     pub fn input_char_event(&mut self, ch: char) {
         self.input.queue_char_event(ch);
+    }
+
+    /// The IME composition text the window shows over the focused field.
+    pub fn ime_preedit(&self) -> String {
+        self.input.ime_preedit()
+    }
+
+    /// The byte range of the composition caret inside the preedit text.
+    pub fn ime_preedit_caret(&self) -> Option<(usize, usize)> {
+        self.input.ime_preedit_caret()
     }
 
     pub fn input_mouse_button_event(&mut self, button: u32, pressed: bool) {
@@ -146,8 +192,23 @@ mod tests {
     };
     use crate::input::{
         GAMEPAD_AXIS_COUNT, GAMEPAD_AXIS_LEFT_X, GAMEPAD_AXIS_RIGHT_Y, GAMEPAD_BUTTON_NORTH,
-        GAMEPAD_BUTTON_SOUTH, STATE_DOWN, STATE_PRESSED, STATE_RELEASED,
+        GAMEPAD_BUTTON_SOUTH, InputState, STATE_DOWN, STATE_PRESSED, STATE_RELEASED,
     };
+
+    #[test]
+    fn ime_preedit_is_stored_next_to_the_char_queue() {
+        let mut input = InputState::with_default_axes();
+        input.set_ime_preedit("にほ", Some((6, 6)));
+        assert_eq!(input.ime_preedit(), String::from("にほ"));
+        assert_eq!(input.ime_preedit_caret(), Some((6, 6)));
+
+        input.queue_char_event('a');
+        assert_eq!(input.take_frame_chars(), vec!['a']);
+
+        input.set_ime_preedit("", None);
+        assert_eq!(input.ime_preedit(), String::new());
+        assert_eq!(input.ime_preedit_caret(), None);
+    }
 
     fn assert_gamepad_release_and_disconnect(handle: u64) {
         assert_eq!(unitas_runtime_tick(handle, 1.0 / 60.0), 0);
