@@ -13,6 +13,9 @@ const RAD_PER_MINUTE: f64 = 60.0 / std::f64::consts::TAU;
 /// The most substeps the transient predictor runs for one tick.
 const MAX_SUBSTEPS: usize = 15;
 const MAX_TRANSIENT_ANGULAR_GROWTH: f64 = 2.0;
+/// The wheel spread below which the wheels share one place and the vehicle
+/// has no wheelbase to resist the drive reaction.
+const COINCIDENT_WHEEL_SPREAD: f64 = 0.05;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WheelError {
@@ -609,6 +612,34 @@ impl Vehicle {
         }
     }
 
+    /// The angular speed the transient predictor may add to the chassis state
+    /// it starts from. A vehicle whose wheels stand at the same place has no
+    /// wheelbase to resist the drive reaction, so the chassis torque turns the
+    /// predictor over and the runaway suspension force destroys the wheel
+    /// contact geometry. The predictor bounds the rotation it adds to the
+    /// chassis motion it starts from, so a runaway stays a bounded prediction.
+    /// A vehicle with a wheelbase resists the reaction itself, so its
+    /// prediction stays unbounded and its tire forces keep their own bound.
+    fn transient_angular_limit(&self, snapshot: &VehicleFrame) -> f64 {
+        if self.wheel_spread() <= COINCIDENT_WHEEL_SPREAD {
+            magnitude(snapshot.angular_velocity) + MAX_TRANSIENT_ANGULAR_GROWTH
+        } else {
+            f64::INFINITY
+        }
+    }
+
+    /// The largest distance between any two wheel attachment points.
+    fn wheel_spread(&self) -> f64 {
+        let mut spread: f64 = 0.0;
+        for (index, wheel) in self.wheels.iter().enumerate() {
+            for other in &self.wheels[index + 1..] {
+                let delta = subtract(wheel.local_position(), other.local_position());
+                spread = spread.max(magnitude(delta));
+            }
+        }
+        spread
+    }
+
     /// The tire and suspension forces of a tick, evaluated in substeps on a
     /// transient chassis state that the predictor advances and discards.
     fn substepped_forces(
@@ -664,13 +695,6 @@ impl Vehicle {
             torque = add(torque, wheel_torque);
             // The transient carries the world gravity, which the runtime
             // world applies to the real body on its own.
-            // The predictor carries the chassis state of one tick. A vehicle
-            // whose wheels stand at the same place has no wheelbase to
-            // resist the drive reaction, so the chassis torque turns the
-            // predictor over and the runaway suspension force destroys the
-            // wheel contact geometry. The predictor bounds the rotation it
-            // adds to the chassis motion it starts from, so a runaway stays
-            // a bounded prediction.
             integrate_frame(
                 &mut transient,
                 add(gravity, wheel_force),
@@ -678,7 +702,7 @@ impl Vehicle {
                 step,
                 mass,
                 inertia,
-                magnitude(snapshot.angular_velocity) + MAX_TRANSIENT_ANGULAR_GROWTH,
+                self.transient_angular_limit(&snapshot),
             );
         }
         let count = substeps as f64;

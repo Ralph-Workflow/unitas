@@ -2633,7 +2633,7 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 evidence: &[
                     "crates/unitas-build/tests/build/build_and_launch.rs::end_to_end_build_report_determinism_and_headless_player_launch",
                     "crates/unitas-build/tests/build/build_and_launch.rs::failed_build_validation_and_missing_source_scene_produce_failed_build_report",
-                    "crates/unitas-build/src/package.rs::desktop_packaging_stages_three_targets_with_build_reports",
+                    "crates/unitas-build/src/package.rs::desktop_packaging_stages_the_host_target_with_a_build_report",
                     "crates/unitas-editor-abi/src/build_tools.rs::build_player_stages_a_bundle_and_writes_the_licensing_record",
                 ],
                 missing: None,

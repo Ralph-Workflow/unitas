@@ -87,7 +87,7 @@ def test_timed_gate_passes_a_command_that_finishes_inside_its_budget() -> None:
 
 def test_timed_gate_terminates_a_command_past_its_budget(tmp_path: Path) -> None:
     marker = tmp_path / "grandchild.txt"
-    grandchild_record_delay_seconds = 5
+    grandchild_record_delay_seconds = 2
     grandchild = (
         f"import pathlib, time\ntime.sleep({grandchild_record_delay_seconds})\n"
         f"pathlib.Path({str(marker)!r}).write_text('alive')\n"
@@ -110,7 +110,7 @@ def test_timed_gate_reaps_a_descendant_that_forks_during_the_kill_sweep(
     forked = tmp_path / "forked.txt"
     release = tmp_path / "release.txt"
     descendant = tmp_path / "descendant.py"
-    descendant_record_delay_seconds = 2.0
+    descendant_record_delay_seconds = 1.0
     descendant.write_text(
         "import pathlib\n"
         "import sys\n"
