@@ -152,23 +152,26 @@ fn the_staged_meshes_follow_the_lowest_depth_camera() -> Result<(), Box<dyn Erro
     // registration, so the camera that draws the frame is registered last.
     let other_handle = runtime.register_render_camera(Some(other));
     let camera_handle = runtime.register_render_camera(Some(camera));
+    // The staged meshes follow the camera with the lowest depth, so each
+    // camera's own depth decides which one draws the frame.
+    let base_params = runtime.ordered_scene_cameras()[0].1.params;
+    let mut camera_params = base_params;
+    camera_params.depth = -1.0;
+    assert!(runtime.set_render_camera_params(camera_handle, camera_params));
     assert_eq!(
         scene_gpu_meshes(&runtime).len(),
         1,
-        "the camera sees the mesh in front of it"
+        "the camera that sees the mesh stages it when it draws the frame"
     );
-    // f9e1e01 made the scene camera the lowest-depth camera, so the camera
-    // that looks away takes the lower depth to draw the frame.
-    let base_params = runtime.ordered_scene_cameras()[0].1.params;
     let mut other_params = base_params;
-    other_params.depth = -1.0;
+    other_params.depth = -2.0;
     assert!(runtime.set_render_camera_params(other_handle, other_params));
     assert!(
         scene_gpu_meshes(&runtime).is_empty(),
         "the camera that looks away stages no mesh when it draws the frame"
     );
     let mut camera_params = base_params;
-    camera_params.depth = -2.0;
+    camera_params.depth = -3.0;
     assert!(runtime.set_render_camera_params(camera_handle, camera_params));
     assert_eq!(
         scene_gpu_meshes(&runtime).len(),

@@ -387,7 +387,7 @@ fn windows_x86_64_toolchain(target: BuildTarget) -> TargetToolchain {
             ),
         ],
         resolving_action: String::from(
-            "install the mingw-w64 cross toolchain with 'brew install mingw-w64', add the Rust target with 'rustup target add x86_64-pc-windows-gnu', and restore the .NET runtime pack with 'dotnet restore -r win-x64', then package the player on a Windows x86-64 host where unitas builds that target",
+            "install the mingw-w64 cross toolchain with 'brew install mingw-w64', add the Rust target with 'rustup target add x86_64-pc-windows-gnu', and restore the .NET runtime pack with 'dotnet restore -r win-x64', then re-run the packaging on this host, where the cross build produces the Windows x86-64 player",
         ),
     }
 }
@@ -419,7 +419,7 @@ fn windows_arm64_toolchain(target: BuildTarget) -> TargetToolchain {
             ),
         ],
         resolving_action: String::from(
-            "install the mingw-w64 cross toolchain with 'brew install mingw-w64', add the Rust target with 'rustup target add aarch64-pc-windows-gnu', and restore the .NET runtime pack with 'dotnet restore -r win-arm64', then package the player on a Windows ARM64 host where unitas builds that target",
+            "install the mingw-w64 cross toolchain with 'brew install mingw-w64', add the Rust target with 'rustup target add aarch64-pc-windows-gnu', and restore the .NET runtime pack with 'dotnet restore -r win-arm64', then re-run the packaging on this host, where the cross build produces the Windows ARM64 player",
         ),
     }
 }
@@ -445,7 +445,7 @@ fn linux_x86_64_toolchain(target: BuildTarget) -> TargetToolchain {
             ),
         ],
         resolving_action: String::from(
-            "build the player in a Linux x86-64 environment that provides x86_64-linux-gnu-gcc (the 'rust:1.93' container image provides one), add the Rust target with 'rustup target add x86_64-unknown-linux-gnu', and restore the .NET runtime pack with 'dotnet restore -r linux-x64', then package the player on that Linux x86-64 host where unitas builds that target",
+            "provide a Linux x86-64 cross toolchain that provides x86_64-linux-gnu-gcc (the 'rust:1.93' container image provides one), add the Rust target with 'rustup target add x86_64-unknown-linux-gnu', and restore the .NET runtime pack with 'dotnet restore -r linux-x64', then re-run the packaging on this host, where the cross build produces the Linux x86-64 player",
         ),
     }
 }
@@ -471,7 +471,7 @@ fn linux_arm64_toolchain(target: BuildTarget) -> TargetToolchain {
             ),
         ],
         resolving_action: String::from(
-            "build the player in a Linux ARM64 environment that provides aarch64-linux-gnu-gcc (the 'rust:1.93' container image provides one), add the Rust target with 'rustup target add aarch64-unknown-linux-gnu', and restore the .NET runtime pack with 'dotnet restore -r linux-arm64', then package the player on that Linux ARM64 host where unitas builds that target",
+            "provide a Linux ARM64 cross toolchain that provides aarch64-linux-gnu-gcc (the 'rust:1.93' container image provides one), add the Rust target with 'rustup target add aarch64-unknown-linux-gnu', and restore the .NET runtime pack with 'dotnet restore -r linux-arm64', then re-run the packaging on this host, where the cross build produces the Linux ARM64 player",
         ),
     }
 }
