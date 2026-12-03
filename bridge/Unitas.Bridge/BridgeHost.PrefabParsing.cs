@@ -332,6 +332,7 @@ namespace Unitas.Bridge
             state.CurrentModificationTarget = string.Empty;
             state.CurrentModificationTargetGuid = string.Empty;
             state.CurrentModificationProperty = null;
+            ResetSceneWheelState(state);
         }
 
         private static void ApplyPrefabLineToState(PrefabFileInfo info, SceneDocumentParseState state, string line)
@@ -362,6 +363,10 @@ namespace Unitas.Bridge
             else if (state.CurrentClassId == 65 || state.CurrentClassId == 135 || state.CurrentClassId == 136)
             {
                 ApplyPrefabColliderLine(state, line);
+            }
+            else if (state.CurrentClassId == WHEEL_COLLIDER_CLASS)
+            {
+                ApplyWheelColliderLine(state, line);
             }
             else if (state.CurrentClassId == PREFAB_INSTANCE_CLASS && state.CurrentPrefabInstance != null)
             {
@@ -502,6 +507,10 @@ namespace Unitas.Bridge
                     state.CurrentLocalRotation,
                     state.CurrentLocalScale));
             }
+            else if (state.CurrentClassId == WHEEL_COLLIDER_CLASS && state.CurrentGameObjectFileId.Length > 0)
+            {
+                info.WheelColliders.Add(WheelRecordFromState(state));
+            }
             else
             {
                 FlushPrefabPhysicsDocument(
@@ -588,6 +597,14 @@ namespace Unitas.Bridge
                 if (localGoEntities.TryGetValue(r.GameObjectFileId, out ulong entity))
                 {
                     _sceneCapsuleColliders[entity] = new SceneCapsuleColliderMetadata(r.Radius, r.Height, r.Direction, r.Center, r.IsTrigger);
+                }
+            }
+            for (int i = 0; i < file.WheelColliders.Count; i++)
+            {
+                ParsedWheelColliderRecord r = file.WheelColliders[i];
+                if (localGoEntities.TryGetValue(r.GameObjectFileId, out ulong entity))
+                {
+                    _sceneWheels.Add(new SceneWheelRecord(entity, WheelSpecFromRecord(r)));
                 }
             }
         }
