@@ -209,10 +209,9 @@ fn private_bundle_with_options(
 fn the_scenario_reply_wait_fits_inside_the_runner_binary_limit() {
     assert!(
         SCENARIO_CONTROL_REPLY_TIMEOUT < RUNNER_MAX_BINARY_LIMIT,
-        "the scenario wait ({:?}) must stay below the runner's kill limit ({:?}) so this \
-         binary reports its own failure instead of being killed",
-        SCENARIO_CONTROL_REPLY_TIMEOUT,
-        RUNNER_MAX_BINARY_LIMIT
+        "the scenario wait ({SCENARIO_CONTROL_REPLY_TIMEOUT:?}) must stay below the runner's kill \
+         limit ({RUNNER_MAX_BINARY_LIMIT:?}) so this binary reports its own failure instead of \
+         being killed"
     );
 }
 
