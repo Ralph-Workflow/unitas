@@ -9,7 +9,7 @@ use unitas_animation::curve::AssetReference;
 use unitas_asset::meta::GuidIndex;
 use unitas_asset::scene::SpriteDrawMode;
 use unitas_core::{EntityId, Transform};
-use unitas_render::image::{Image, Rgba8};
+use unitas_render::image::Image;
 
 use crate::animation::is_sprite_renderer_sprite_binding;
 
@@ -209,29 +209,6 @@ impl Runtime {
         });
         let border = sprite_border_from_meta(texture_path);
         self.upsert_runtime_sprite_entry(entity, texture, size, border);
-        true
-    }
-
-    pub fn set_runtime_sprite_pixels(
-        &mut self,
-        entity: EntityId,
-        width: u32,
-        height: u32,
-        rgba: Vec<u8>,
-    ) -> bool {
-        if entity.as_u64() == 0 || rgba.len() < (width as usize) * (height as usize) * 4 {
-            return false;
-        }
-        let image = Image::from_rgba8(Rgba8 {
-            width,
-            height,
-            pixels: rgba,
-        });
-        let size = [
-            image.width as f32 / SPRITE_PIXELS_PER_UNIT,
-            image.height as f32 / SPRITE_PIXELS_PER_UNIT,
-        ];
-        self.upsert_runtime_sprite_entry(entity, Some(Arc::new(image)), size, [0.0; 4]);
         true
     }
 

@@ -651,6 +651,9 @@ fn video_players_advance_once_per_tick() -> TestResult {
     let hook: VideoDecodeHook = Arc::new(|_cooked: &CookedVideo| Ok(pump_clip(30, 8)));
 
     let mut runtime = Runtime::new()?;
+    // f9e1e01 draws a CameraFarPlane video player on the camera plane, so
+    // the runtime needs a camera for the frame to land on.
+    runtime.register_render_camera(Some(EntityId::new(100)));
     let first_entity = EntityId::new(101);
     let second_entity = EntityId::new(102);
     let first_player = runtime.create_video_player(first_entity);
@@ -674,7 +677,14 @@ fn video_players_advance_once_per_tick() -> TestResult {
         .ok_or("missing second player snapshot")?;
     assert_eq!(first_before.current_frame, 0);
     assert_eq!(second_before.current_frame, 0);
-    let generation_before = runtime.sprite_texture_generation();
+    let overlay_before = runtime
+        .video_camera_plane_overlay(first_player)
+        .ok_or("missing camera plane overlay")?;
+    assert_eq!(
+        overlay_before.texture.pixels,
+        vec![[0, 0, 0]],
+        "the overlay starts on the first frame"
+    );
 
     for _ in 0..TICKS {
         runtime.tick(DELTA)?;
@@ -700,14 +710,17 @@ fn video_players_advance_once_per_tick() -> TestResult {
     assert!((first_after.current_time - expected_time).abs() < 1e-9);
     assert!((second_after.current_time - expected_time).abs() < 1e-9);
 
-    // The advanced frames reached the target entities' runtime sprites.
-    assert!(runtime.sprite_texture_generation() > generation_before);
-    for entity in [first_entity, second_entity] {
-        let sprite = runtime
-            .runtime_sprite_state(entity)
-            .ok_or("missing target sprite")?;
-        assert_eq!(sprite[9], 1.0, "expected a texture on the target entity");
-        assert_eq!(sprite[10], 1.0, "expected the frame texture width");
+    // The advanced frames reached the camera plane overlay: f9e1e01 draws a
+    // CameraFarPlane video player on the camera plane instead of a sprite.
+    for player in [first_player, second_player] {
+        let overlay = runtime
+            .video_camera_plane_overlay(player)
+            .ok_or("missing camera plane overlay")?;
+        assert_eq!(
+            overlay.texture.pixels,
+            vec![[u8::try_from(TICKS % 256).unwrap_or_default(), 0, 0]],
+            "the overlay carries the advanced frame"
+        );
     }
 
     let _ = fs::remove_dir_all(&temp);
@@ -1001,6 +1014,10 @@ fn destroying_one_runtime_player_leaves_the_other_runtime_player_playing() -> Te
 
     let mut runtime_a = Runtime::new()?;
     let mut runtime_b = Runtime::new()?;
+    // f9e1e01 draws a CameraFarPlane video player on the camera plane, so
+    // each runtime needs a camera for its frame to land on.
+    runtime_a.register_render_camera(Some(EntityId::new(210)));
+    runtime_b.register_render_camera(Some(EntityId::new(214)));
     let entity_a = EntityId::new(211);
     let target_a = EntityId::new(212);
     let entity_b = EntityId::new(213);
@@ -1029,7 +1046,16 @@ fn destroying_one_runtime_player_leaves_the_other_runtime_player_playing() -> Te
         .video_player_snapshot(player_b)
         .ok_or("missing second player snapshot")?;
     assert_eq!(after_b.current_frame, 1);
-    assert!(runtime_b.runtime_sprite_state(entity_b).is_some());
+    // f9e1e01 draws a CameraFarPlane video player on the camera plane instead
+    // of a sprite, so the surviving player publishes its overlay.
+    assert!(
+        runtime_b.video_camera_plane_overlay(player_b).is_some(),
+        "the surviving player publishes its camera plane overlay"
+    );
+    assert!(
+        runtime_a.video_camera_plane_overlay(player_a).is_none(),
+        "the destroyed player's camera plane overlay is gone"
+    );
 
     // A tick on the runtime that lost its player still leaves the other
     // runtime's player alone.

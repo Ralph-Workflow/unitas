@@ -134,7 +134,7 @@ fn a_mesh_the_camera_cannot_see_is_not_staged() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn the_staged_meshes_follow_the_camera() -> Result<(), Box<dyn Error>> {
+fn the_staged_meshes_follow_the_lowest_depth_camera() -> Result<(), Box<dyn Error>> {
     let scene = temp_scene("camera")?;
     let mut runtime = Runtime::new()?;
     runtime.load_cooked_scene_file(&scene)?;
@@ -148,16 +148,30 @@ fn the_staged_meshes_follow_the_camera() -> Result<(), Box<dyn Error>> {
         mesh.indices.clone(),
     );
     runtime.register_render_renderer(Some(visible), Some(mesh_handle), None);
-    runtime.register_render_camera(Some(camera));
+    let camera_handle = runtime.register_render_camera(Some(camera));
+    let other_handle = runtime.register_render_camera(Some(other));
     assert_eq!(
         scene_gpu_meshes(&runtime).len(),
         1,
         "the camera sees the mesh in front of it"
     );
-    runtime.register_render_camera(Some(other));
+    // f9e1e01 made the scene camera the lowest-depth camera, so the camera
+    // that looks away takes the lower depth to draw the frame.
+    let base_params = runtime.ordered_scene_cameras()[0].1.params;
+    let mut other_params = base_params;
+    other_params.depth = -1.0;
+    assert!(runtime.set_render_camera_params(other_handle, other_params));
     assert!(
         scene_gpu_meshes(&runtime).is_empty(),
-        "the camera that looks away stages no mesh"
+        "the camera that looks away stages no mesh when it draws the frame"
+    );
+    let mut camera_params = base_params;
+    camera_params.depth = -2.0;
+    assert!(runtime.set_render_camera_params(camera_handle, camera_params));
+    assert_eq!(
+        scene_gpu_meshes(&runtime).len(),
+        1,
+        "the camera the frame draws with stages the mesh it sees"
     );
     let _ = std::fs::remove_dir_all(scene.parent().unwrap_or(&scene));
     Ok(())

@@ -288,9 +288,36 @@ pub(crate) fn scene_gpu_meshes_for_frustum(
         .collect()
 }
 
+/// The fraction of the overlay distance the quad is drawn at. The overlay
+/// distance is the camera's far clip plane, and a fragment exactly at the
+/// far plane fails the depth test the material pipeline uses, so the quad
+/// is drawn just inside it.
+const CAMERA_PLANE_DEPTH_FRACTION: f32 = 0.99;
+
+/// The average colour of a video frame. The capture path draws geometry
+/// without materials, so the overlay carries the frame's flat colour for
+/// that path; the material path ignores it, because the overlay's albedo is
+/// black.
+fn average_color(image: &Image) -> [f32; 3] {
+    if image.pixels.is_empty() {
+        return [0.0; 3];
+    }
+    let mut sum = [0f64; 3];
+    for pixel in &image.pixels {
+        for channel in 0..3 {
+            sum[channel] += f64::from(pixel[channel]);
+        }
+    }
+    let count = image.pixels.len() as f64;
+    [
+        (sum[0] / count / 255.0) as f32,
+        (sum[1] / count / 255.0) as f32,
+        (sum[2] / count / 255.0) as f32,
+    ]
+}
+
 /// Builds GPU mesh bindings for `CameraFarPlane` video overlays targeting `camera_entity`.
-#[cfg(test)]
-pub fn video_camera_plane_bindings_for_camera(
+pub(crate) fn video_camera_plane_bindings_for_camera(
     runtime: &Runtime,
     camera_entity: Option<EntityId>,
 ) -> Vec<GpuMeshBinding> {
@@ -324,10 +351,13 @@ pub fn video_camera_plane_bindings_for_camera(
         {
             continue;
         }
+        // The overlay sits at the camera's far plane, where the depth test
+        // rejects it, so it is drawn just inside the far plane.
+        let distance = overlay.distance * CAMERA_PLANE_DEPTH_FRACTION;
         let center = [
-            cam_pos[0] - backward[0] * overlay.distance,
-            cam_pos[1] - backward[1] * overlay.distance,
-            cam_pos[2] - backward[2] * overlay.distance,
+            cam_pos[0] - backward[0] * distance,
+            cam_pos[1] - backward[1] * distance,
+            cam_pos[2] - backward[2] * distance,
         ];
         let model = Mat4::from_cols_array([
             right[0] * overlay.size[0],
@@ -347,10 +377,15 @@ pub fn video_camera_plane_bindings_for_camera(
             center[2],
             1.0,
         ]);
+        // The camera-plane overlay is unlit: the video texture is the
+        // emissive map of a black surface, so the frame is added at full
+        // intensity and the scene lights do not shade it. A material
+        // without an albedo binds the renderer's white default, which would
+        // add the ambient term to every channel of the frame.
         let material = Material {
-            albedo: Some((*overlay.texture).clone()),
+            albedo: Some(Image::new(1, 1)),
+            emissive: Some((*overlay.texture).clone()),
             normal: None,
-            emissive: None,
             metallic: 0.0,
             smoothness: 0.0,
             alpha: 1.0,
@@ -361,7 +396,7 @@ pub fn video_camera_plane_bindings_for_camera(
             mesh: quad.clone(),
             attributes: Some(quad_attributes.clone()),
             model,
-            color: [1.0, 1.0, 1.0],
+            color: average_color(&overlay.texture),
             material: Some(material),
             material_handle: None,
             lit: false,
@@ -421,6 +456,56 @@ mod tests {
             bindings_b.is_empty(),
             "non-selected camera B must not receive camera A's overlay"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_staged_frame_draws_the_camera_plane_video_in_front_of_its_camera()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut runtime = Runtime::new()?;
+        let camera_entity = runtime.create_runtime_object("OverlayCamera")?;
+        runtime.set_runtime_object_transform(
+            camera_entity,
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+        )?;
+        let camera = runtime.register_render_camera(Some(camera_entity));
+
+        let video_entity = runtime.create_runtime_object("OverlayVideo")?;
+        let player_id = runtime.create_video_player(video_entity);
+        {
+            let player_arc = get_player_arc(player_id).ok_or("player missing")?;
+            let mut player = player_arc
+                .lock()
+                .map_err(|_| std::io::Error::from(std::io::ErrorKind::Other))?;
+            player.decoded = Some(Arc::new(DecodedVideoClip {
+                width: 2,
+                height: 1,
+                fps_num: 30,
+                fps_den: 1,
+                duration_micros: 66_666,
+                frames_rgba: vec![vec![255, 0, 0, 255, 255, 0, 0, 255]],
+                audio: None,
+            }));
+        }
+        assert!(runtime.play_video_player(player_id));
+
+        let mut presenter = match crate::presenter::GpuFramePresenter::from_new_renderer() {
+            Ok(presenter) => presenter,
+            Err(error) => {
+                eprintln!("skipping GPU overlay test, no GPU device available: {error}");
+                return Ok(());
+            }
+        };
+        presenter.stage_meshes_for_camera(&runtime, Some(camera), 64, 64);
+        let frame = presenter.render_offscreen(&runtime, 64, 64)?;
+        let center = frame.get_pixel(32, 32);
+        assert!(
+            center[0] > 200 && center[1] < 40 && center[2] < 40,
+            "expected the staged frame to draw the red video frame, got {center:?}"
+        );
+        assert!(runtime.destroy_video_player(player_id));
         Ok(())
     }
 }

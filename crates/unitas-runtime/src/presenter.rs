@@ -907,14 +907,24 @@ impl<'a> GpuFramePresenter<'a> {
     ) {
         let frustum =
             camera.and_then(|camera| runtime.camera_frustum_for(camera, Some((width, height))));
-        self.restage_meshes(
-            runtime,
-            scene_gpu_meshes_for_frustum(runtime, frustum.as_ref()),
-        );
+        let mut staged = scene_gpu_meshes_for_frustum(runtime, frustum.as_ref());
+        staged.extend(self.video_overlay_bindings(runtime, camera));
+        self.restage_meshes(runtime, staged);
         self.scene_generation = Some(runtime.renderer_set_generation());
         self.state.camera_generation = Some(runtime.camera_generation());
         self.staged_camera = camera;
         self.staged_viewport = Some((width, height));
+    }
+    /// The camera-plane video overlays the frame draws with: the decoded
+    /// frame of every live video player, drawn in front of the camera the
+    /// frame draws with.
+    fn video_overlay_bindings(
+        &self,
+        runtime: &Runtime,
+        camera: Option<u64>,
+    ) -> Vec<GpuMeshBinding> {
+        let camera_entity = camera.and_then(|camera| runtime.camera_entity(camera));
+        gpu_scene::video_camera_plane_bindings_for_camera(runtime, camera_entity)
     }
     /// Replaces the staged bindings with the ones the scene holds, keeping
     /// the configuration the caller made to them: a binding the caller hid
@@ -1003,7 +1013,9 @@ impl<'a> GpuFramePresenter<'a> {
     }
 
     pub fn bind_scene(&mut self, runtime: &Runtime) {
-        self.set_meshes(scene_gpu_meshes(runtime));
+        let mut meshes = scene_gpu_meshes(runtime);
+        meshes.extend(self.video_overlay_bindings(runtime, runtime.scene_camera_handle()));
+        self.set_meshes(meshes);
         self.scene_generation = Some(runtime.renderer_set_generation());
         self.seed_material_revisions(runtime);
         self.staged_camera = runtime.scene_camera_handle();
@@ -1158,10 +1170,9 @@ impl<'a> GpuFramePresenter<'a> {
             || mesh_moved
         {
             let frustum = self.staged_frustum(runtime);
-            self.restage_meshes(
-                runtime,
-                scene_gpu_meshes_for_frustum(runtime, frustum.as_ref()),
-            );
+            let mut staged = scene_gpu_meshes_for_frustum(runtime, frustum.as_ref());
+            staged.extend(self.video_overlay_bindings(runtime, self.staged_camera));
+            self.restage_meshes(runtime, staged);
             self.scene_generation = Some(generation);
             self.state.camera_generation = Some(camera_generation);
         }
