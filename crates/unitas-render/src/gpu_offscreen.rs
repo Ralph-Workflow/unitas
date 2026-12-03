@@ -147,8 +147,12 @@ impl Renderer {
             )?;
             let scissor =
                 viewport_scissor_rect(camera_pass.scene.camera.viewport_rect, target.size);
-            let camera_target =
-                self.camera_target(index, target.size, camera_pass.scene.background)?;
+            let camera_target = self.camera_target(
+                index,
+                target.size,
+                camera_pass.scene.background,
+                settings.enabled,
+            )?;
             let frame_passes = FramePasses {
                 graph: &graph,
                 items: &items,
@@ -182,9 +186,16 @@ impl Renderer {
                     settings,
                 )?;
             } else {
+                // The camera renders without its own post chain, so its
+                // intermediate keeps the format of the shared target and the
+                // composite copies the pixels unchanged.
+                let source = camera_target
+                    .resolve_view
+                    .as_ref()
+                    .unwrap_or(&camera_target.scene_view);
                 self.encode_camera_composite(
                     &mut encoder,
-                    &camera_target.scene_view,
+                    source,
                     &target.color_view,
                     OFFSCREEN_FORMAT,
                     scissor,

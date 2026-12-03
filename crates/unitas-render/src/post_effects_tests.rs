@@ -289,6 +289,66 @@ fn the_two_cameras_keep_their_own_post_settings() {
 }
 
 #[test]
+fn a_multi_camera_frame_without_post_matches_the_single_camera_frame() {
+    let Some(renderer) = renderer() else {
+        return;
+    };
+    let mesh = cube(1.0);
+    let draws = instances(&mesh);
+    let camera = camera([0.0, 0.0, 1.0, 1.0]);
+    let light = light();
+    let background = [0.1f32, 0.2, 0.3];
+    let scene = RenderScene {
+        camera: &camera,
+        view: view(),
+        light: &light,
+        background,
+    };
+    let single_res = renderer.render_offscreen_cameras_frame_rgba(
+        &[OffscreenCameraPass {
+            instances: &draws,
+            scene,
+            post: PostSettings::default(),
+        }],
+        SIZE,
+        &[],
+        &[],
+    );
+    assert!(
+        single_res.is_ok(),
+        "the single camera frame renders: {single_res:?}"
+    );
+    let Ok(single) = single_res else { return };
+    let passes = [
+        OffscreenCameraPass {
+            instances: &draws,
+            scene,
+            post: PostSettings::default(),
+        },
+        OffscreenCameraPass {
+            instances: &draws,
+            scene,
+            post: PostSettings::default(),
+        },
+    ];
+    let multi_res = renderer.render_offscreen_cameras_frame_rgba(&passes, SIZE, &[], &[]);
+    assert!(
+        multi_res.is_ok(),
+        "the two camera frame renders: {multi_res:?}"
+    );
+    let Ok(multi) = multi_res else { return };
+    for y in 0..SIZE.1 {
+        for x in 0..SIZE.0 {
+            assert_eq!(
+                pixel(&multi, x, y),
+                pixel(&single, x, y),
+                "the two camera frame changed the pixel at {x},{y}"
+            );
+        }
+    }
+}
+
+#[test]
 fn the_extended_default_renders_the_same_frame_as_the_plain_default() {
     let Some(renderer) = renderer() else {
         return;

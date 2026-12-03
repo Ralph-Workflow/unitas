@@ -100,15 +100,22 @@ impl Renderer {
         index: usize,
         size: (u32, u32),
         background: [f32; 3],
+        post_enabled: bool,
     ) -> Result<OffscreenTarget, RenderError> {
         let (width, height) = size;
+        let scene_format = if post_enabled {
+            post::POST_SCENE_FORMAT
+        } else {
+            OFFSCREEN_FORMAT
+        };
         let sample_count = self
-            .supported_sample_count(post::POST_SCENE_FORMAT, self.sample_count())
+            .supported_sample_count(scene_format, self.sample_count())
             .min(self.supported_sample_count(DEPTH_FORMAT, self.sample_count()));
         let mut pool = lock(&self.camera_targets);
         if let Some(target) = pool.get(index)
             && target.size == size
             && target.sample_count == sample_count
+            && target.scene_format == scene_format
         {
             let mut target = target.clone();
             target.background = background;
@@ -124,7 +131,7 @@ impl Renderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: post::POST_SCENE_FORMAT,
+            format: scene_format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
@@ -142,7 +149,7 @@ impl Renderer {
                 mip_level_count: 1,
                 sample_count,
                 dimension: wgpu::TextureDimension::D2,
-                format: post::POST_SCENE_FORMAT,
+                format: scene_format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
             });
@@ -150,10 +157,15 @@ impl Renderer {
             (
                 scene_view,
                 Some(color_view.clone()),
-                self.multisample_pipelines(post::POST_SCENE_FORMAT, sample_count),
+                self.multisample_pipelines(scene_format, sample_count),
             )
         } else {
-            (color_view.clone(), None, self.post_scene_pipelines())
+            let pipelines = if post_enabled {
+                self.post_scene_pipelines()
+            } else {
+                self.offscreen_pipelines.clone()
+            };
+            (color_view.clone(), None, pipelines)
         };
         let target = OffscreenTarget {
             color_texture,
@@ -161,7 +173,7 @@ impl Renderer {
             depth_view,
             scene_view,
             resolve_view,
-            scene_format: post::POST_SCENE_FORMAT,
+            scene_format,
             sample_count,
             pipelines,
             background,
