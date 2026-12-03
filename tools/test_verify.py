@@ -39,10 +39,10 @@ _SCORE_FROM_ASSERTION = 7
 MEASURED_CEILING = 8.4
 
 
-def test_repository_gates_report_no_findings() -> None:
+def test_every_registered_gate_has_a_make_leg() -> None:
+    makefile = (verify.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
     for name in sorted(verify.GATES):
-        findings = verify.GATES[name]()
-        assert findings == [], f"{name} reported findings: {findings}"
+        assert f"tools/verify.py {name}" in makefile, f"{name} has no Makefile leg"
 
 
 def test_pytest_command_matches_the_xdist_availability() -> None:
