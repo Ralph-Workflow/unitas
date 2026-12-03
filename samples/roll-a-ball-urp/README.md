@@ -14,12 +14,13 @@ carry the namespace `Unitas.Samples.RollABall` instead of
 `Unitas.Samples.MarbleRush`, the gameplay scene is `RollABall.unity` instead
 of `MarbleRush.unity`, and the product name is `RollABallURP`
 (`com.unitas.rollaballurp`). Everything else in `Assets/` is the Built-in
-sample's content: of this project's 45 asset files, 21 are byte-identical to
-`samples/marble-rush/Assets/`, 19 differ only in the URP property names of the
-five materials or in the namespace and log prefix of the fourteen scripts,
-the three scenes are the Built-in scenes with the Built-in sample's music
-objects left out, and the two `Assets/Settings/` files are the URP pipeline
-assets this variant adds.
+sample's content: of this project's 45 asset files, 19 are byte-identical to
+`samples/marble-rush/Assets/`, 23 differ only in the URP property names of the
+five materials, in the namespace and log prefix of the fourteen scripts, or in
+the music objects of the four scenes (`Arena2`, `Arena3`, `PhysicsLab` and
+`Title`), and the three files this variant owns are the renamed
+`Assets/Scenes/RollABall.unity` and the two `Assets/Settings/` URP pipeline
+assets.
 
 ## What differs from the Built-in variant
 
@@ -45,17 +46,16 @@ assets this variant adds.
 
 `make verify-samples` runs nine of this project's scenarios in the scripting
 host (`tools/verify_samples.py`): the open-and-inspect scenario, the quality
-sweep, the six S8 checkpoint scenarios below and the collect-all scenario. The six S8 checkpoint
-scenarios pass with every checkpoint green; the open-and-inspect scenario
-passes as before; the quality sweep's three approved references predate the
-engine's current text rendering and no longer reproduce — see 'What is not
-demonstrated'. The project's proof records and disabled-scenario reasons live
-in `Scenarios/sample-proof.json`.
+sweep, the six S8 checkpoint scenarios below and the collect-all scenario. All
+nine pass with every checkpoint green, the quality sweep's three capture
+checkpoints included (0 of 65 536 pixels differ in each pair). The project's
+proof records and disabled-scenario reasons live in
+`Scenarios/sample-proof.json`.
 
 | Scenario | Lane step | Checkpoints | Evidence |
 |---|---|---|---|
 | `Scenarios/s1_open_and_inspect.scenario.json` | `urp_s1_open_and_inspect` | 6 of 6 | The project opens and runs: the scene loads twice, `Pickup_1` resolves at its serialized spot `(3, 0.75, 3)` after both opens, `PlayerBall` rests on the arena floor at `(0, 0.5, 0)`, the prefab variant resolves through its GUID (`[roll-a-ball] gold variant applied added=GoldAura value=PickupVisualGold`), and the frame count is 6. The scenario runs with `--repeat 2` and declares `absent_logs: ["unsupported", "Unsupported"]`, so an unsupported-feature log line fails the step. |
-| `Scenarios/s8_quality_sweep.scenario.json` | `urp_s8_quality_sweep` | 3 of 3 | The three `render_capture` checkpoints compare the arena against the approved references below at `tolerance: 0.005`: `quality-low`, `quality-medium`, `quality-high`. The captures are the `wgpu` render-graph renders of `Assets/Scenes/RollABall.unity` at the Low, Medium and High levels this project's `QualitySettings.asset` declares. The three references were re-approved on 2026-11-30 from fresh captures of this project's own runs after the engine's rich-text bold-face metrics change (`95dc6c2`) made the 2026-11-28 approvals stale; the fresh captures reproduce the approved files byte for byte and the 0.005 tolerance is unchanged (provenance in `References/README.md`). |
+| `Scenarios/s8_quality_sweep.scenario.json` | `urp_s8_quality_sweep` | 3 of 3 | The three `render_capture` checkpoints compare the arena against the approved references below at `tolerance: 0.005`: `quality-low`, `quality-medium`, `quality-high`. The captures are the `wgpu` render-graph renders of `Assets/Scenes/RollABall.unity` at the Low, Medium and High levels this project's `QualitySettings.asset` declares. The three references were re-approved on 2026-12-01 from fresh captures of this project's own runs after the canvas/UI drift commits (`66c90a5`, `b3e66e6`, `8dcd328`) made the 2026-11-30 rich-text approvals stale; the fresh captures reproduce the approved files byte for byte and the 0.005 tolerance is unchanged (provenance in `References/README.md`). |
 | `Scenarios/s8_title_checkpoint.scenario.json` | `s8_title_checkpoint` | 1 of 1 | The `title-screen` checkpoint captures the **title scene** (`Assets/Scenes/Title.unity`): the `MARBLE RUSH` title panel, the `SETTINGS` panel and the version line, with the attract ghost already running its route (`Attract ghost replay started`, `Attract ghost replay looped 1 steps 29`). The scenario loads `Title.unity` and ticks 2 + 24 + 80 frames, the pattern this project's own `Scenarios/attract_ghost.json` uses. The capture compares against the approved reference at `tolerance: 0.005`; the scenario runs with `--repeat 2`. |
 | `Scenarios/s8_arena_countdown.scenario.json` | `s8_arena_countdown` | 2 of 2 | `countdown-2-logged` finds the `Countdown 2` line in the log, and `arena-at-countdown` captures the arena of `Assets/Scenes/RollABall.unity` at that moment (`Score 0`, `Combo x1`, `Time 0.0`) against the approved reference at `tolerance: 0.005`. The scenario runs with `--repeat 2`. |
 | `Scenarios/s8_arena2_countdown.scenario.json` | `s8_arena2_countdown` | 2 of 2 | The same two checkpoints for `Assets/Scenes/Arena2.unity`: the `Countdown 2` line, and the second arena's picture against its own approved reference. The scenario runs with `--repeat 2`. |
