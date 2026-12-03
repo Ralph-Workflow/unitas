@@ -572,7 +572,8 @@ fn render_camera_defaults_match_unity() {
     let defaults = RenderCameraParams::default();
     assert_eq!(defaults.depth, 0.0, "a default camera draws at depth zero");
     assert_eq!(
-        defaults.viewport_rect, [0.0, 0.0, 1.0, 1.0],
+        defaults.viewport_rect,
+        [0.0, 0.0, 1.0, 1.0],
         "a default camera draws into the whole frame"
     );
     assert_eq!(
@@ -586,4 +587,3 @@ fn render_camera_defaults_match_unity() {
         "a default camera renders every layer"
     );
 }
-

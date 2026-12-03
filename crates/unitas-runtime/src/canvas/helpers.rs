@@ -166,7 +166,9 @@ pub(super) fn measure_text_preferred(
     layout: TextLayoutConfig,
     box_size: [f32; 2],
 ) -> [f32; 2] {
-    let measured = measure_text_layout(content, font_size, color, family, rich_text, layout, box_size);
+    let measured = measure_text_layout(
+        content, font_size, color, family, rich_text, layout, box_size,
+    );
     [measured.width, measured.height]
 }
 

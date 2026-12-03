@@ -18,9 +18,8 @@ use unitas_runtime::{
     unitas_runtime_ui_screen_dpi_set, unitas_runtime_ui_set_text_font,
     unitas_runtime_ui_slider_create, unitas_runtime_ui_slider_get_value,
     unitas_runtime_ui_slider_set_value, unitas_runtime_ui_slider_take_value_changed,
-    unitas_runtime_ui_text_missing_glyph_get, unitas_runtime_ui_text_metrics_get,
-    unitas_runtime_ui_text_set,
-    unitas_runtime_ui_toggle_create, unitas_runtime_ui_toggle_get,
+    unitas_runtime_ui_text_metrics_get, unitas_runtime_ui_text_missing_glyph_get,
+    unitas_runtime_ui_text_set, unitas_runtime_ui_toggle_create, unitas_runtime_ui_toggle_get,
     unitas_runtime_ui_toggle_set_value, unitas_runtime_ui_toggle_take_value_changed,
 };
 
@@ -815,11 +814,11 @@ fn the_text_metrics_abi_reports_the_counts_of_the_text_it_laid_out() -> Result<(
         unitas_runtime_ui_text_metrics_get(
             handle,
             label,
-            &mut resolved_font_size,
-            &mut layout_width,
-            &mut character_count,
-            &mut word_count,
-            &mut line_count,
+            &raw mut resolved_font_size,
+            &raw mut layout_width,
+            &raw mut character_count,
+            &raw mut word_count,
+            &raw mut line_count,
         ),
         0
     );
@@ -839,11 +838,11 @@ fn the_text_metrics_abi_reports_the_counts_of_the_text_it_laid_out() -> Result<(
         unitas_runtime_ui_text_metrics_get(
             handle,
             label,
-            &mut resolved_font_size,
-            &mut layout_width,
-            &mut character_count,
-            &mut word_count,
-            &mut line_count,
+            &raw mut resolved_font_size,
+            &raw mut layout_width,
+            &raw mut character_count,
+            &raw mut word_count,
+            &raw mut line_count,
         ),
         0
     );

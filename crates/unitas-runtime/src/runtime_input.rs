@@ -47,7 +47,8 @@ impl InputState {
         let Ok(map) = char_queues().lock() else {
             return String::new();
         };
-        map.get(&key).map_or_else(String::new, |state| state.preedit.clone())
+        map.get(&key)
+            .map_or_else(String::new, |state| state.preedit.clone())
     }
 
     /// The byte range of the composition caret inside the preedit text.

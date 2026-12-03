@@ -1981,6 +1981,350 @@ fn vehicle_cooked_authored_kart_four_wheels_drive_forward_and_settle() -> Result
     Ok(())
 }
 
+/// The authored kart rebuilt for the runtime loop: the 150 kg chassis over
+/// four wheels with the authored radius, mass, spring, damper, suspension
+/// distance and target position, the wheels at the authored corners 0.25 m
+/// below the chassis origin, and the ground plane the sample drives on.
+///
+/// The damper of the authored kart fixes the substep count of the transient
+/// predictor at the runtime tick of 0.02 s. The vertical mode runs
+/// 0.02 * 4 * 4500 / 150 = 2.40, the pitch mode
+/// 0.02 * 4 * 4500 * 1.15 * 1.15 / 69.25 = 6.87 and the roll mode
+/// 0.02 * 4 * 4500 * 0.85 * 0.85 / 39.25 = 6.63. The worst mode asks for
+/// n = ceil(6.87) = 7 substeps, and every substep runs the damper at
+/// 6.87 / 7 = 0.98, inside the stable bound of one.
+const KART_RIDE_HEIGHT_SCENE: &str = r"%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &100
+GameObject:
+  m_Component:
+  - component: {fileID: 101}
+  - component: {fileID: 102}
+  m_Layer: 0
+  m_Name: Ground
+--- !u!4 &101
+Transform:
+  m_GameObject: {fileID: 100}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: -0.5, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!65 &102
+BoxCollider:
+  m_GameObject: {fileID: 100}
+  m_Size: {x: 40, y: 1, z: 400}
+  m_Center: {x: 0, y: 0, z: 0}
+--- !u!1 &200
+GameObject:
+  m_Component:
+  - component: {fileID: 201}
+  - component: {fileID: 202}
+  - component: {fileID: 203}
+  m_Layer: 0
+  m_Name: Kart
+--- !u!4 &201
+Transform:
+  m_GameObject: {fileID: 200}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0.74, z: -6}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children:
+  - {fileID: 301}
+  - {fileID: 311}
+  - {fileID: 321}
+  - {fileID: 331}
+  m_Father: {fileID: 0}
+--- !u!54 &202
+Rigidbody:
+  m_GameObject: {fileID: 200}
+  m_Mass: 150
+  m_UseGravity: 1
+--- !u!65 &203
+BoxCollider:
+  m_GameObject: {fileID: 200}
+  m_Size: {x: 1.2, y: 0.4, z: 2.4}
+  m_Center: {x: 0, y: 0, z: 0}
+--- !u!1 &300
+GameObject:
+  m_Component:
+  - component: {fileID: 301}
+  - component: {fileID: 302}
+  m_Layer: 0
+  m_Name: WheelFL
+--- !u!4 &301
+Transform:
+  m_GameObject: {fileID: 300}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: -0.85, y: -0.25, z: 1.15}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 201}
+--- !u!140 &302
+WheelCollider:
+  m_GameObject: {fileID: 300}
+  m_Mass: 20
+  m_Radius: 0.35
+  m_Damping: 0.25
+  m_SuspensionDistance: 0.3
+  m_SuspensionSpring: {m_Spring: 35000, m_Damper: 4500, m_TargetPosition: 0.5}
+  m_ForwardFriction: {m_ExtremumSlip: 0.4, m_ExtremumValue: 1, m_AsymptoteSlip: 0.8, m_AsymptoteValue: 0.5, m_Stiffness: 1}
+  m_SidewaysFriction: {m_ExtremumSlip: 0.4, m_ExtremumValue: 1, m_AsymptoteSlip: 0.8, m_AsymptoteValue: 0.5, m_Stiffness: 1}
+  m_MotorTorque: 0
+  m_BrakeTorque: 0
+  m_SteerAngle: 0
+  m_Center: {x: 0, y: 0, z: 0}
+--- !u!1 &310
+GameObject:
+  m_Component:
+  - component: {fileID: 311}
+  - component: {fileID: 312}
+  m_Layer: 0
+  m_Name: WheelFR
+--- !u!4 &311
+Transform:
+  m_GameObject: {fileID: 310}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0.85, y: -0.25, z: 1.15}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 201}
+--- !u!140 &312
+WheelCollider:
+  m_GameObject: {fileID: 310}
+  m_Mass: 20
+  m_Radius: 0.35
+  m_Damping: 0.25
+  m_SuspensionDistance: 0.3
+  m_SuspensionSpring: {m_Spring: 35000, m_Damper: 4500, m_TargetPosition: 0.5}
+  m_ForwardFriction: {m_ExtremumSlip: 0.4, m_ExtremumValue: 1, m_AsymptoteSlip: 0.8, m_AsymptoteValue: 0.5, m_Stiffness: 1}
+  m_SidewaysFriction: {m_ExtremumSlip: 0.4, m_ExtremumValue: 1, m_AsymptoteSlip: 0.8, m_AsymptoteValue: 0.5, m_Stiffness: 1}
+  m_MotorTorque: 0
+  m_BrakeTorque: 0
+  m_SteerAngle: 0
+  m_Center: {x: 0, y: 0, z: 0}
+--- !u!1 &320
+GameObject:
+  m_Component:
+  - component: {fileID: 321}
+  - component: {fileID: 322}
+  m_Layer: 0
+  m_Name: WheelRL
+--- !u!4 &321
+Transform:
+  m_GameObject: {fileID: 320}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: -0.85, y: -0.25, z: -1.15}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 201}
+--- !u!140 &322
+WheelCollider:
+  m_GameObject: {fileID: 320}
+  m_Mass: 20
+  m_Radius: 0.35
+  m_Damping: 0.25
+  m_SuspensionDistance: 0.3
+  m_SuspensionSpring: {m_Spring: 35000, m_Damper: 4500, m_TargetPosition: 0.5}
+  m_ForwardFriction: {m_ExtremumSlip: 0.4, m_ExtremumValue: 1, m_AsymptoteSlip: 0.8, m_AsymptoteValue: 0.5, m_Stiffness: 1}
+  m_SidewaysFriction: {m_ExtremumSlip: 0.4, m_ExtremumValue: 1, m_AsymptoteSlip: 0.8, m_AsymptoteValue: 0.5, m_Stiffness: 1}
+  m_MotorTorque: 0
+  m_BrakeTorque: 0
+  m_SteerAngle: 0
+  m_Center: {x: 0, y: 0, z: 0}
+--- !u!1 &330
+GameObject:
+  m_Component:
+  - component: {fileID: 331}
+  - component: {fileID: 332}
+  m_Layer: 0
+  m_Name: WheelRR
+--- !u!4 &331
+Transform:
+  m_GameObject: {fileID: 330}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0.85, y: -0.25, z: -1.15}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 201}
+--- !u!140 &332
+WheelCollider:
+  m_GameObject: {fileID: 330}
+  m_Mass: 20
+  m_Radius: 0.35
+  m_Damping: 0.25
+  m_SuspensionDistance: 0.3
+  m_SuspensionSpring: {m_Spring: 35000, m_Damper: 4500, m_TargetPosition: 0.5}
+  m_ForwardFriction: {m_ExtremumSlip: 0.4, m_ExtremumValue: 1, m_AsymptoteSlip: 0.8, m_AsymptoteValue: 0.5, m_Stiffness: 1}
+  m_SidewaysFriction: {m_ExtremumSlip: 0.4, m_ExtremumValue: 1, m_AsymptoteSlip: 0.8, m_AsymptoteValue: 0.5, m_Stiffness: 1}
+  m_MotorTorque: 0
+  m_BrakeTorque: 0
+  m_SteerAngle: 0
+  m_Center: {x: 0, y: 0, z: 0}
+";
+
+/// The number of ticks the kart scenarios run.
+const KART_SCENARIO_TICKS: usize = 120;
+/// The tail window the kart scenarios measure their rest state over.
+const KART_SCENARIO_TAIL_TICKS: usize = 30;
+/// The ride height the kart holds at rest.
+const KART_SCENARIO_RIDE_HEIGHT_TOLERANCE: f64 = 0.05;
+/// The drift the kart may not show at rest.
+const KART_SCENARIO_DRIFT_TOLERANCE: f64 = 0.05;
+/// The speed the kart may not keep at rest.
+const KART_SCENARIO_REST_SPEED: f64 = 0.01;
+/// The forward travel the driven kart has to make.
+const KART_SCENARIO_MIN_FORWARD_TRAVEL: f64 = 1.0;
+/// The share of the forward travel the kart may spend sideways.
+const KART_SCENARIO_MAX_LATERAL_RATIO: f64 = 0.1;
+/// The difference two identical kart runs may not show.
+const KART_SCENARIO_REPEAT_TOLERANCE: f64 = 1e-9;
+/// The lane the kart starts on.
+const KART_SCENARIO_START_Z: f64 = -6.0;
+
+#[test]
+fn kart_rests_at_ride_height_without_drift_through_the_player_loop()
+-> Result<(), Box<dyn Error>> {
+    let mut runtime = load_temp_scene("kart_rest", KART_RIDE_HEIGHT_SCENE)?;
+    let kart = entity_by_name(&runtime, "Kart")?;
+    let expected_height = kart_analytic_ride_height();
+    let mut worst_speed = 0.0_f64;
+    let mut worst_height_error = 0.0_f64;
+    let mut worst_drift = 0.0_f64;
+    for tick in 0..KART_SCENARIO_TICKS {
+        runtime.tick(VEHICLE_LOOP_TICK)?;
+        if tick + KART_SCENARIO_TAIL_TICKS < KART_SCENARIO_TICKS {
+            continue;
+        }
+        let physics = runtime.physics_mut();
+        let position = physics
+            .world_3d()
+            .position(kart)
+            .ok_or("the kart has no body")?;
+        let velocity = physics
+            .world_3d()
+            .velocity(kart)
+            .ok_or("the kart has no velocity")?;
+        worst_speed = worst_speed.max(
+            (velocity[0] * velocity[0] + velocity[1] * velocity[1] + velocity[2] * velocity[2])
+                .sqrt(),
+        );
+        worst_height_error = worst_height_error.max((position[1] - expected_height).abs());
+        worst_drift = worst_drift
+            .max(position[0].abs())
+            .max((position[2] - KART_SCENARIO_START_Z).abs());
+    }
+    let grounded = {
+        let physics = runtime.physics_mut();
+        let vehicle = physics
+            .vehicle(kart)
+            .ok_or("the kart vehicle was dropped")?;
+        vehicle.grounded_wheel_count()
+    };
+    assert_eq!(
+        grounded, 4,
+        "the kart did not rest on all four wheels: {grounded} wheels are grounded"
+    );
+    assert!(
+        worst_height_error <= KART_SCENARIO_RIDE_HEIGHT_TOLERANCE,
+        "the kart did not hold its analytic ride height: expected {expected_height}, worst error {worst_height_error} over the last {KART_SCENARIO_TAIL_TICKS} ticks"
+    );
+    assert!(
+        worst_drift <= KART_SCENARIO_DRIFT_TOLERANCE,
+        "the kart drifted at rest: worst drift {worst_drift} m over the last {KART_SCENARIO_TAIL_TICKS} ticks"
+    );
+    assert!(
+        worst_speed < KART_SCENARIO_REST_SPEED,
+        "the kart was still moving at rest: worst speed {worst_speed} m/s over the last {KART_SCENARIO_TAIL_TICKS} ticks"
+    );
+    Ok(())
+}
+
+/// The end state of one driven kart run.
+struct KartDriveSample {
+    start: [f64; 3],
+    end: [f64; 3],
+    forward_dir: [f64; 3],
+    sideways_dir: [f64; 3],
+}
+
+/// One driven kart run through the player loop: the authored motor torque on
+/// every wheel of the kart, then the ticks the scenario runs.
+fn run_kart_drive() -> Result<KartDriveSample, Box<dyn Error>> {
+    let mut runtime = load_temp_scene("kart_drive", KART_RIDE_HEIGHT_SCENE)?;
+    let kart = entity_by_name(&runtime, "Kart")?;
+    {
+        let physics = runtime.physics_mut();
+        let vehicle = physics
+            .vehicle_mut(kart)
+            .ok_or("the kart vehicle was dropped")?;
+        for wheel in vehicle.wheels_mut() {
+            let desc = wheel.desc_mut();
+            *desc = desc.with_motor_torque(KART_MOTOR_TORQUE);
+        }
+    }
+    let start = runtime
+        .physics_mut()
+        .world_3d()
+        .position(kart)
+        .ok_or("the kart has no body")?;
+    for _ in 0..KART_SCENARIO_TICKS {
+        runtime.tick(VEHICLE_LOOP_TICK)?;
+    }
+    let physics = runtime.physics_mut();
+    let wheel = physics
+        .vehicle(kart)
+        .and_then(|vehicle| vehicle.wheel(0))
+        .ok_or("the wheel vehicle was dropped")?;
+    let hit = wheel
+        .ground_hit()
+        .ok_or("the driven kart lost its ground contact")?;
+    Ok(KartDriveSample {
+        start,
+        end: physics
+            .world_3d()
+            .position(kart)
+            .ok_or("the kart has no body")?,
+        forward_dir: hit.forward_dir,
+        sideways_dir: hit.sideways_dir,
+    })
+}
+
+#[test]
+fn kart_drives_forward_and_repeats_under_motor_torque_through_the_player_loop()
+-> Result<(), Box<dyn Error>> {
+    let first = run_kart_drive()?;
+    let second = run_kart_drive()?;
+    let displacement = [
+        first.end[0] - first.start[0],
+        first.end[1] - first.start[1],
+        first.end[2] - first.start[2],
+    ];
+    let forward_travel = displacement[0] * first.forward_dir[0]
+        + displacement[1] * first.forward_dir[1]
+        + displacement[2] * first.forward_dir[2];
+    let lateral_travel = displacement[0] * first.sideways_dir[0]
+        + displacement[1] * first.sideways_dir[1]
+        + displacement[2] * first.sideways_dir[2];
+    assert!(
+        forward_travel > KART_SCENARIO_MIN_FORWARD_TRAVEL,
+        "the kart did not travel forward under motor torque: forward travel {forward_travel} m, displacement {displacement:?}"
+    );
+    assert!(
+        lateral_travel.abs() <= KART_SCENARIO_MAX_LATERAL_RATIO * forward_travel,
+        "the kart slid sideways instead of driving forward: forward travel {forward_travel} m, lateral travel {lateral_travel} m"
+    );
+    for axis in 0..3 {
+        assert!(
+            (first.end[axis] - second.end[axis]).abs() <= KART_SCENARIO_REPEAT_TOLERANCE,
+            "two identical kart runs ended at different poses on axis {axis}: {} and {}",
+            first.end[axis],
+            second.end[axis]
+        );
+    }
+    Ok(())
+}
+
 fn f64_bytes(values: &[f64]) -> Vec<u8> {
     values
         .iter()

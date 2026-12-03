@@ -559,7 +559,13 @@ impl Renderer {
         set_camera_viewport(&mut pass, passes.scissor);
         self.draw_skybox_background_with_samples(&mut pass, target.format, target.sample_count);
         let indices = opaque_order(passes.items);
-        self.draw_pass_indices(&mut pass, target.pipelines, passes.items, passes.prepared, &indices);
+        self.draw_pass_indices(
+            &mut pass,
+            target.pipelines,
+            passes.items,
+            passes.prepared,
+            &indices,
+        );
     }
 
     fn encode_surface_transparent_pass(

@@ -107,13 +107,21 @@ drive runs both observe `(-0.255, 0.739, -6.0)`. The drive entry runs with
 `--repeat 2` and the two runs agree (`repeatable: true`), so the
 repeatability clause holds.
 
-`settle` and `editor_settle` are green: the kart rests at the analytic ride
-height in the scripted front end and in the headless editor front end. Their
-checkpoint is evaluated at the end of the settle tick (the second and last
-step of the scenario), so it pins the pose the kart rests in and not the
-pose the scene loads it in (`(0, 0.74, -6)`); the follow-up wave tightens
-the height tolerance so the check can tell a settled suspension from a kart
-that never dropped.
+The whole kart lane is red today, `settle` and `editor_settle` included
+(measured on this host on 2026-12-03): the kart settles at the analytic ride
+height but drifts sideways, so `settle` observes `(-0.36, 0.74, -6)` and
+misses the 0.05 m box at `(0, 0.7395, -6)`. The checkpoint is evaluated at
+the end of the settle tick (the second and last step of the scenario), so it
+pins the pose the kart rests in and not the pose the scene loads it in
+(`(0, 0.74, -6)`); the follow-up wave tightens the height tolerance so the
+check can tell a settled suspension from a kart that never dropped.
 
-The expected positions in the scenarios stay the analytic values above until
-the follow-up wave re-tunes them against the vehicle that actually drives.
+The native side carries the same defect as a committed test: the runtime
+test `vehicle_cooked_authored_kart_four_wheels_drive_forward_and_settle`
+(`crates/unitas-runtime/tests/runtime/physics_tests.rs`) fails with "the
+driven kart lost its ground contact", and the two oracle tests
+`kart_rests_at_ride_height_without_drift_through_the_player_loop` and
+`kart_drives_forward_and_repeats_under_motor_torque_through_the_player_loop`
+fail on the same root cause. The expected positions in the scenarios stay
+the analytic values above until the follow-up wave re-tunes them against the
+vehicle that actually drives.

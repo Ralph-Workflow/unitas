@@ -1620,59 +1620,61 @@ mod light_update_tests {
 mod camera_update_tests {
     use super::*;
 
-#[test]
-fn render_camera_blob_carries_the_camera_contract() {
-    let params = RenderCameraParams {
-        orthographic: true,
-        orthographic_size: 2.0,
-        field_of_view: 60.0,
-        near_clip_plane: 0.1,
-        far_clip_plane: 100.0,
-        background_color: [1.0, 0.0, 0.0],
-        depth: 3.0,
-        viewport_rect: [0.1, 0.2, 0.5, 0.25],
-        clear_flags: CameraClearFlags::SolidColor,
-        culling_mask: 0x0f0f_0f0f,
-    };
-    let mut blob = [0u8; CAMERA_BLOB_SIZE];
-    let floats = [
-        params.orthographic_size,
-        params.field_of_view,
-        params.near_clip_plane,
-        params.far_clip_plane,
-        params.depth,
-        params.clear_flags.code() as f32,
-    ];
-    for (index, value) in floats.iter().enumerate() {
-        let offset = index * 4;
-        blob[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-    }
-    for (index, value) in params.viewport_rect.iter().enumerate() {
-        let offset = (7 + index) * 4;
-        blob[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-    }
-    blob[24..28].copy_from_slice(&params.culling_mask.to_le_bytes());
-    blob[44..48].copy_from_slice(&255u32.to_le_bytes());
+    #[test]
+    fn render_camera_blob_carries_the_camera_contract() {
+        let params = RenderCameraParams {
+            orthographic: true,
+            orthographic_size: 2.0,
+            field_of_view: 60.0,
+            near_clip_plane: 0.1,
+            far_clip_plane: 100.0,
+            background_color: [1.0, 0.0, 0.0],
+            depth: 3.0,
+            viewport_rect: [0.1, 0.2, 0.5, 0.25],
+            clear_flags: CameraClearFlags::SolidColor,
+            culling_mask: 0x0f0f_0f0f,
+        };
+        let mut blob = [0u8; CAMERA_BLOB_SIZE];
+        let floats = [
+            params.orthographic_size,
+            params.field_of_view,
+            params.near_clip_plane,
+            params.far_clip_plane,
+            params.depth,
+            params.clear_flags.code() as f32,
+        ];
+        for (index, value) in floats.iter().enumerate() {
+            let offset = index * 4;
+            blob[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        for (index, value) in params.viewport_rect.iter().enumerate() {
+            let offset = (7 + index) * 4;
+            blob[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        blob[24..28].copy_from_slice(&params.culling_mask.to_le_bytes());
+        blob[44..48].copy_from_slice(&255u32.to_le_bytes());
 
-    let unpacked = unpack_camera_blob(&blob);
-    assert!(unpacked.orthographic, "the blob keeps the projection kind");
-    assert_eq!(unpacked.depth, 3.0, "the blob carries the camera depth");
-    assert_eq!(
-        unpacked.viewport_rect, [0.1, 0.2, 0.5, 0.25],
-        "the blob carries the viewport rectangle"
-    );
-    assert_eq!(
-        unpacked.clear_flags,
-        CameraClearFlags::SolidColor,
-        "the blob carries the clear mode"
-    );
-    assert_eq!(
-        unpacked.culling_mask, 0x0f0f_0f0f,
-        "the blob carries the culling mask"
-    );
-    assert_eq!(
-        unpacked.background_color, [1.0, 0.0, 0.0],
-        "the blob carries the background colour"
-    );
-}
+        let unpacked = unpack_camera_blob(&blob);
+        assert!(unpacked.orthographic, "the blob keeps the projection kind");
+        assert_eq!(unpacked.depth, 3.0, "the blob carries the camera depth");
+        assert_eq!(
+            unpacked.viewport_rect,
+            [0.1, 0.2, 0.5, 0.25],
+            "the blob carries the viewport rectangle"
+        );
+        assert_eq!(
+            unpacked.clear_flags,
+            CameraClearFlags::SolidColor,
+            "the blob carries the clear mode"
+        );
+        assert_eq!(
+            unpacked.culling_mask, 0x0f0f_0f0f,
+            "the blob carries the culling mask"
+        );
+        assert_eq!(
+            unpacked.background_color,
+            [1.0, 0.0, 0.0],
+            "the blob carries the background colour"
+        );
+    }
 }

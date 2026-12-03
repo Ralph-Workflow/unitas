@@ -240,6 +240,9 @@ mod tests {
             viewport_scissor_rect([0.5, 0.5, 0.75, 0.75], (100, 50)),
             [50, 25, 50, 25]
         );
-        assert_eq!(viewport_scissor_rect([0.0, 0.0, 1.0, 1.0], (0, 0)), [0, 0, 0, 0]);
+        assert_eq!(
+            viewport_scissor_rect([0.0, 0.0, 1.0, 1.0], (0, 0)),
+            [0, 0, 0, 0]
+        );
     }
 }

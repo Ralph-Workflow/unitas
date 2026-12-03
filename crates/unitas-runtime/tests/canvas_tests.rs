@@ -298,6 +298,7 @@ fn canvas_binding_without_a_canvas_yields_no_items() {
         })],
         layout_groups: Vec::new(),
         content_size_fitters: Vec::new(),
+        ..Default::default()
     };
     let items: Vec<UiDrawItem> = CanvasState::new(binding).draw_items([800.0, 600.0]);
     assert!(items.is_empty());
@@ -422,6 +423,7 @@ fn input_field_handles_char_entry_caret_movement_deletion_and_submit_cancel_even
         elements: Vec::new(),
         layout_groups: Vec::new(),
         content_size_fitters: Vec::new(),
+        ..Default::default()
     });
     state.ensure_canvas_and_rect(field_entity, screen_size);
     state.set_input_field(UiInputFieldComponent {
@@ -506,6 +508,7 @@ fn input_field_headless_canvas_capture_renders_entered_text_and_caret() {
         )],
         layout_groups: Vec::new(),
         content_size_fitters: Vec::new(),
+        ..Default::default()
     });
     state.ensure_canvas_and_rect(field_entity, screen_size);
     state.ensure_canvas_and_rect(button_entity, screen_size);
@@ -676,6 +679,7 @@ fn panel_binding() -> UiBinding {
         ],
         layout_groups: Vec::new(),
         content_size_fitters: Vec::new(),
+        ..Default::default()
     }
 }
 
@@ -1079,6 +1083,7 @@ fn rich_text_preferred_size_matches_rich_layout_not_stripped_plain() {
             vertical_fit: ContentSizeFitMode::PreferredSize,
             enabled: true,
         }],
+        ..Default::default()
     };
 
     let mut rich = CanvasState::new(binding);
@@ -1164,6 +1169,7 @@ fn rich_text_preferred_size_matches_the_boxed_draw_layout() {
             vertical_fit: ContentSizeFitMode::PreferredSize,
             enabled: true,
         }],
+        ..Default::default()
     };
     let mut canvas = CanvasState::new(binding);
     assert!(canvas.set_text_rich(text_id, true));
@@ -1283,6 +1289,7 @@ fn rich_text_preferred_size_uses_the_stretched_anchor_width() {
             vertical_fit: ContentSizeFitMode::PreferredSize,
             enabled: true,
         }],
+        ..Default::default()
     };
     let mut canvas = CanvasState::new(binding);
     assert!(canvas.set_text_font(text_id, FAMILY));
@@ -1378,6 +1385,7 @@ fn ellipsis_label_binding(size: [f32; 2], text: &str) -> UiBinding {
         })],
         layout_groups: Vec::new(),
         content_size_fitters: Vec::new(),
+        ..Default::default()
     }
 }
 

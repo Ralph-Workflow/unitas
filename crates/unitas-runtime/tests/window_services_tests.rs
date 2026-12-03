@@ -38,7 +38,10 @@ fn pending_window_reconfigure_stays_queued_until_a_window_can_apply_it() {
         Some((800, 600, true)),
         "a reconfigure that arrives before the window exists must stay queued"
     );
-    assert_eq!(take_pending_window_reconfigure(true), Some((800, 600, true)));
+    assert_eq!(
+        take_pending_window_reconfigure(true),
+        Some((800, 600, true))
+    );
     unitas_runtime_display_reset();
 }
 

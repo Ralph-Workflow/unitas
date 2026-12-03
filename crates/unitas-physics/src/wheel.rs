@@ -10,6 +10,8 @@ const DEFAULT_SUSPENSION_DISTANCE: f64 = 0.3;
 const MINIMUM_BODY_DIMENSION: f64 = 0.5;
 const BUMP_STOP_FACTOR: f64 = 10.0;
 const RAD_PER_MINUTE: f64 = 60.0 / std::f64::consts::TAU;
+/// The most substeps the transient predictor runs for one tick.
+const MAX_SUBSTEPS: usize = 15;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WheelError {
@@ -487,26 +489,54 @@ impl Vehicle {
         delta_seconds: f64,
     ) -> Result<([f64; 3], [f64; 3]), WheelError> {
         let gravity = world.gravity();
-        self.wheel_forces(world, delta_seconds, scale(gravity, self.mass), 1.0)
+        let damping_scale = self.damping_scale(delta_seconds);
+        self.wheel_forces(world, delta_seconds, scale(gravity, self.mass), damping_scale)
     }
 
+    /// The tire and suspension forces of a tick. The world owns the gravity
+    /// on this path, so the returned force carries the tire and suspension
+    /// forces alone.
+    ///
+    /// A damper force of `c * v` turns a body moving at `v` into
+    /// `v * (1 - dt * c / m)`, which grows without bound once `dt * c / m`
+    /// passes two. The runtime integrates the chassis explicitly, so the
+    /// forces of a tick whose damper ratio passes that bound are evaluated
+    /// on a transient chassis state instead: the predictor advances that
+    /// state in substeps and hands the world the average of the substep
+    /// forces, which carries the impulse the substepped run produced. The
+    /// real body is never touched by the predictor.
     pub fn tire_and_suspension_forces(
         &mut self,
         world: &World,
         delta_seconds: f64,
     ) -> Result<([f64; 3], [f64; 3]), WheelError> {
-        let damping_scale = self.damping_scale(delta_seconds);
-        self.wheel_forces(world, delta_seconds, [0.0; 3], damping_scale)
+        if !delta_seconds.is_finite() || delta_seconds <= 0.0 {
+            return Err(WheelError::InvalidDeltaTime(delta_seconds));
+        }
+        let substeps = self.substep_count(delta_seconds);
+        if substeps == 1 {
+            let damping_scale = self.damping_scale(delta_seconds);
+            return self.wheel_forces(world, delta_seconds, [0.0; 3], damping_scale);
+        }
+        self.substepped_forces(world, delta_seconds, substeps)
     }
 
-    /// An explicit damper force of `c * v` turns a body moving at `v` into
-    /// `v * (1 - dt * c / m)`, which grows without bound once `dt * c / m`
-    /// passes two. The runtime integrates the chassis explicitly, so beyond
-    /// that bound the damper takes its implicit share, which keeps the update
-    /// monotonic. The damper acts along the body's up axis at every wheel, so
-    /// it damps the vertical, pitch and roll modes with different effective
-    /// masses; the worst mode sets the share.
-    fn damping_scale(&self, delta_seconds: f64) -> f64 {
+    /// The number of substeps the transient predictor runs for a tick: the
+    /// worst of the vertical, pitch and roll damper modes decides how many
+    /// substeps keep the explicit damper update inside its stable bound.
+    fn substep_count(&self, delta_seconds: f64) -> usize {
+        let ratio = self.modal_ratio(delta_seconds);
+        if !ratio.is_finite() || ratio <= 1.0 {
+            return 1;
+        }
+        (ratio.ceil() as usize).clamp(1, MAX_SUBSTEPS)
+    }
+
+    /// The worst of the three damper modes of the vehicle: the damper acts
+    /// along the body's up axis at every wheel, so it damps the vertical,
+    /// pitch and roll modes with different effective masses, and the worst
+    /// mode sets the share the damper may take.
+    fn modal_ratio(&self, delta_seconds: f64) -> f64 {
         let mut vertical = 0.0;
         let mut pitch = 0.0;
         let mut roll = 0.0;
@@ -518,7 +548,7 @@ impl Vehicle {
             roll += damping * position[0] * position[0];
         }
         if vertical <= 0.0 {
-            return 1.0;
+            return 0.0;
         }
         let mass = self.mass.max(1.0);
         let mut ratio = delta_seconds * vertical / mass;
@@ -528,6 +558,14 @@ impl Vehicle {
         if self.inertia[2] > 0.0 {
             ratio = ratio.max(delta_seconds * roll / self.inertia[2]);
         }
+        ratio
+    }
+
+    /// The share of the damper force an explicit integrator may take at the
+    /// step it is evaluated on: the full damper while the modal ratio stays
+    /// inside the stable bound, and the implicit share beyond it.
+    fn damping_scale(&self, delta_seconds: f64) -> f64 {
+        let ratio = self.modal_ratio(delta_seconds);
         if ratio <= 1.0 {
             1.0
         } else {
@@ -536,6 +574,70 @@ impl Vehicle {
             // bound on the safe side of the estimate.
             1.0 / (1.0 + 2.0 * ratio)
         }
+    }
+
+    /// The tire and suspension forces of a tick, evaluated in substeps on a
+    /// transient chassis state that the predictor advances and discards.
+    fn substepped_forces(
+        &mut self,
+        world: &World,
+        delta_seconds: f64,
+        substeps: usize,
+    ) -> Result<([f64; 3], [f64; 3]), WheelError> {
+        let snapshot = VehicleFrame {
+            position: self.position,
+            velocity: self.velocity,
+            rotation: self.rotation,
+            angular_velocity: self.angular_velocity,
+            excluded_entity: self.excluded_entity,
+            layer_mask: self.layer_mask,
+        };
+        // One sphere cast per wheel per tick, taken from the snapshot
+        // attachment points.
+        let hits: Vec<Option<crate::query::QueryHit>> = self
+            .wheels
+            .iter()
+            .map(|wheel| cast_wheel(world, &snapshot, wheel))
+            .collect();
+        let step = delta_seconds / substeps as f64;
+        let damping_scale = self.damping_scale(step);
+        let gravity = scale(world.gravity(), self.mass);
+        let mass = self.mass;
+        let inertia = self.inertia;
+        let mut transient = snapshot.clone();
+        let mut force = [0.0; 3];
+        let mut torque = [0.0; 3];
+        for _ in 0..substeps {
+            let mut wheel_force = [0.0; 3];
+            let mut wheel_torque = [0.0; 3];
+            for (index, wheel) in self.wheels.iter_mut().enumerate() {
+                let (current_force, current_torque) = step_wheel(
+                    wheel,
+                    &transient,
+                    &snapshot,
+                    world,
+                    step,
+                    damping_scale,
+                    hits[index].as_ref(),
+                );
+                wheel_force = add(wheel_force, current_force);
+                wheel_torque = add(wheel_torque, current_torque);
+            }
+            force = add(force, wheel_force);
+            torque = add(torque, wheel_torque);
+            // The transient carries the world gravity, which the runtime
+            // world applies to the real body on its own.
+            integrate_frame(
+                &mut transient,
+                add(gravity, wheel_force),
+                wheel_torque,
+                step,
+                mass,
+                inertia,
+            );
+        }
+        let count = substeps as f64;
+        Ok((scale(force, 1.0 / count), scale(torque, 1.0 / count)))
     }
 
     fn wheel_forces(
@@ -559,8 +661,16 @@ impl Vehicle {
         let mut force = base;
         let mut torque = [0.0; 3];
         for wheel in &mut self.wheels {
-            let (wheel_force, wheel_torque) =
-                step_wheel(wheel, &frame, world, delta_seconds, damping_scale);
+            let hit = cast_wheel(world, &frame, wheel);
+            let (wheel_force, wheel_torque) = step_wheel(
+                wheel,
+                &frame,
+                &frame,
+                world,
+                delta_seconds,
+                damping_scale,
+                hit.as_ref(),
+            );
             force = add(force, wheel_force);
             torque = add(torque, wheel_torque);
         }
@@ -609,6 +719,7 @@ impl Vehicle {
     }
 }
 
+#[derive(Clone)]
 struct VehicleFrame {
     position: [f64; 3],
     velocity: [f64; 3],
@@ -638,21 +749,20 @@ fn body_inertia(mass: f64, wheels: &[WheelCollider]) -> [f64; 3] {
     ]
 }
 
-fn step_wheel(
-    wheel: &mut WheelCollider,
-    frame: &VehicleFrame,
+/// The ground contact of one wheel, cast from the attachment point of a
+/// chassis frame.
+fn cast_wheel(
     world: &World,
-    delta_seconds: f64,
-    damping_scale: f64,
-) -> ([f64; 3], [f64; 3]) {
+    frame: &VehicleFrame,
+    wheel: &WheelCollider,
+) -> Option<crate::query::QueryHit> {
     let desc = wheel.desc;
-    let inertia = desc.mass * desc.radius * desc.radius;
     let attachment = add(
         frame.position,
         rotate_vector(frame.rotation, wheel.local_position),
     );
     let down = rotate_vector(frame.rotation, [0.0, -1.0, 0.0]);
-    let hit = world
+    world
         .sphere_cast(
             attachment,
             desc.radius,
@@ -662,7 +772,30 @@ fn step_wheel(
             false,
         )
         .into_iter()
-        .find(|candidate| Some(candidate.entity) != frame.excluded_entity);
+        .find(|candidate| Some(candidate.entity) != frame.excluded_entity)
+}
+
+/// The forces of one wheel against the chassis frame `frame`, which carries
+/// the geometry and the suspension, and the chassis frame `motion`, which
+/// carries the motion the tire reacts to. The two frames differ while the
+/// transient predictor advances its own state: the wheel spin stays slaved
+/// to the motion of the real body.
+fn step_wheel(
+    wheel: &mut WheelCollider,
+    frame: &VehicleFrame,
+    motion: &VehicleFrame,
+    world: &World,
+    delta_seconds: f64,
+    damping_scale: f64,
+    hit: Option<&crate::query::QueryHit>,
+) -> ([f64; 3], [f64; 3]) {
+    let desc = wheel.desc;
+    let inertia = desc.mass * desc.radius * desc.radius;
+    let attachment = add(
+        frame.position,
+        rotate_vector(frame.rotation, wheel.local_position),
+    );
+    let down = rotate_vector(frame.rotation, [0.0, -1.0, 0.0]);
     let motor_torque = if desc.has_motor {
         desc.motor_torque
     } else {
@@ -674,6 +807,7 @@ fn step_wheel(
     step_grounded_wheel(
         wheel,
         frame,
+        motion,
         world,
         delta_seconds,
         GroundedWheelInputs {
@@ -683,7 +817,7 @@ fn step_wheel(
             down,
             damping_scale,
         },
-        &hit,
+        hit,
     )
 }
 
@@ -699,6 +833,7 @@ struct GroundedWheelInputs {
 fn step_grounded_wheel(
     wheel: &mut WheelCollider,
     frame: &VehicleFrame,
+    motion: &VehicleFrame,
     world: &World,
     delta_seconds: f64,
     inputs: GroundedWheelInputs,
@@ -716,7 +851,12 @@ fn step_grounded_wheel(
     let (compression, normal_force) =
         compute_wheel_suspension(&desc, frame, world, hit, attachment, down, damping_scale);
     let contact_lever = subtract(hit.point, frame.position);
-    let contact_velocity = add(frame.velocity, cross(frame.angular_velocity, contact_lever));
+    // The tire reacts to the motion of the real body, so the wheel spin
+    // stays slaved to the forward speed the world integrates.
+    let contact_velocity = add(
+        motion.velocity,
+        cross(motion.angular_velocity, contact_lever),
+    );
     let (forward_speed, sideways_speed) = (
         dot(contact_velocity, forward_dir),
         dot(contact_velocity, sideways_dir),
@@ -910,6 +1050,51 @@ fn rotation_derivative(rotation: [f64; 4], angular_velocity: [f64; 3]) -> [f64; 
         ],
         rotation,
     )
+}
+
+/// The explicit step the transient predictor advances its chassis state
+/// with: the same update the real body takes, so the average of the
+/// substep forces carries the impulse the substepped run produced.
+fn integrate_frame(
+    frame: &mut VehicleFrame,
+    force: [f64; 3],
+    torque: [f64; 3],
+    delta_seconds: f64,
+    mass: f64,
+    inertia: [f64; 3],
+) {
+    let acceleration = [
+        force[0] / mass,
+        force[1] / mass,
+        force[2] / mass,
+    ];
+    frame.velocity = add(frame.velocity, scale(acceleration, delta_seconds));
+    frame.position = add(frame.position, scale(frame.velocity, delta_seconds));
+
+    let momentum = [
+        inertia[0] * frame.angular_velocity[0],
+        inertia[1] * frame.angular_velocity[1],
+        inertia[2] * frame.angular_velocity[2],
+    ];
+    let gyroscopic = cross(frame.angular_velocity, momentum);
+    let angular_acceleration = [
+        (torque[0] - gyroscopic[0]) / inertia[0],
+        (torque[1] - gyroscopic[1]) / inertia[1],
+        (torque[2] - gyroscopic[2]) / inertia[2],
+    ];
+    frame.angular_velocity = add(
+        frame.angular_velocity,
+        scale(angular_acceleration, delta_seconds),
+    );
+
+    let derivative = rotation_derivative(frame.rotation, frame.angular_velocity);
+    let integrated = [
+        frame.rotation[0] + 0.5 * delta_seconds * derivative[0],
+        frame.rotation[1] + 0.5 * delta_seconds * derivative[1],
+        frame.rotation[2] + 0.5 * delta_seconds * derivative[2],
+        frame.rotation[3] + 0.5 * delta_seconds * derivative[3],
+    ];
+    frame.rotation = normalize_rotation(integrated);
 }
 
 fn cross(first: [f64; 3], second: [f64; 3]) -> [f64; 3] {
