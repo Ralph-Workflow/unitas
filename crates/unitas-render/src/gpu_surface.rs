@@ -7,6 +7,8 @@ use crate::math::Mat4;
 use crate::model::{DirectionalLight, MeshInstance};
 use crate::render_graph::{RenderGraph, RenderPassKind};
 
+use super::post::PostSettings;
+
 use super::gpu_pipelines::create_pipelines;
 use super::set_camera_viewport;
 use super::{
@@ -23,6 +25,9 @@ pub struct SurfaceFrame<'a> {
     pub size: (u32, u32),
     pub overlay: &'a [TextOverlayItem],
     pub canvas: &'a [CanvasUiItem],
+    /// The post settings of this camera. A camera that does not enable post
+    /// of its own falls back to the renderer global settings.
+    pub post: PostSettings,
 }
 
 struct SurfaceTarget<'a> {

@@ -1525,6 +1525,8 @@ mod baked_side_map_tests {
             grid_layout_groups: Vec::new(),
             aspect_ratio_fitters: Vec::new(),
             reverb_zones: Vec::new(),
+            volumes: Vec::new(),
+            volume_profiles: Vec::new(),
             scene_name: String::from("probe"),
             digest: 0,
             nodes: vec![CookedNode {

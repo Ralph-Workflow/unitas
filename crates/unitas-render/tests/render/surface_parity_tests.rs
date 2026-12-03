@@ -207,6 +207,8 @@ fn the_surface_path_shows_the_same_image_as_the_offscreen_path() {
         size: SIZE,
         overlay: &[],
         canvas: &[],
+
+        post: unitas_render::PostSettings::default(),
     };
     if renderer
         .render_frame_to_view(&view, format, &frame)
@@ -257,6 +259,8 @@ fn the_surface_path_shows_the_same_image_as_the_blit_path_in_the_surface_format(
         size: SIZE,
         overlay: &[],
         canvas: &[],
+
+        post: unitas_render::PostSettings::default(),
     };
     if renderer
         .render_frame_to_view(&surface_view, format, &frame)
@@ -287,6 +291,8 @@ fn render_frame_pixels(
         size: SIZE,
         overlay: &[],
         canvas: &canvas_items(canvas_rects, &[]),
+
+        post: unitas_render::PostSettings::default(),
     };
     if renderer
         .render_frame_to_view(&view, format, &frame)
@@ -400,6 +406,8 @@ fn render_surface_pixels(
         size: SIZE,
         overlay: &[],
         canvas: &canvas_items(gpu_rects, gpu_texts),
+
+        post: unitas_render::PostSettings::default(),
     };
     if renderer
         .render_frame_to_view(&surface_view, format, &frame)

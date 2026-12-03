@@ -1322,6 +1322,7 @@ mod sky_tests {
             size: SIZE,
             overlay: &[],
             canvas: &[],
+            post: crate::gpu::post::PostSettings::default(),
         };
         renderer.render_frame_to_view(&view, OFFSCREEN_FORMAT, &frame)?;
         read_pixels(renderer, &texture)

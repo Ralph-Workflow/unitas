@@ -27,11 +27,15 @@ use crate::scene::AnimatorBinding;
 use crate::scene::AssembledScene;
 use crate::scene_terrain::TerrainBinding;
 use crate::texture::artifact::{load_or_cook_texture, CookedTexture};
+use crate::volume_import::VolumeImport;
 use unitas_animation::{AnimationClip, AnimatorController, PropertyCurve, StateMotion};
 
 pub use crate::cooked_scene_physics_2d::{
     CookedCollider2D, CookedColliderShape2D, CookedEffector2D, CookedEffectorKind2D,
     CookedRigidbody2D,
+};
+pub use crate::volume_import::{
+    CookedVolume, CookedVolumeProfile, VolumeComponentKind, VolumeDiagnostic, VolumeOverride,
 };
 
 pub const COOKED_SCENE_MAGIC: [u8; 4] = *b"UCSN";
@@ -980,6 +984,12 @@ pub struct CookedScene {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aspect_ratio_fitters: Vec<CookedAspectRatioFitter>,
     pub tilemaps: Vec<CookedTilemap>,
+    /// Optional: a payload cooked before the volume sections existed carries
+    /// no section and still decodes, with no volumes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub volumes: Vec<CookedVolume>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub volume_profiles: Vec<CookedVolumeProfile>,
     pub project_settings: CookedProjectSettings,
 }
 
@@ -1357,6 +1367,9 @@ impl CookedScene {
         for record in &self.reverb_zones {
             ids.push(record.entity);
         }
+        for record in &self.volumes {
+            ids.push(record.entity);
+        }
         ids
     }
 }
@@ -1378,7 +1391,15 @@ pub fn cook_scene_from_stream(
     index: Option<&GuidIndex>,
 ) -> Result<CookedScene, CookedSceneError> {
     let terrains = crate::scene_terrain::collect_scene_terrains(stream, index);
-    cook_scene(scene_name, assembled, scene_path, index, &terrains)
+    let volumes = crate::volume_import::import_scene_volumes(
+        stream,
+        index,
+        &assembled.graph,
+        &assembled.entity_layers,
+    );
+    cook_scene(
+        scene_name, assembled, scene_path, index, &terrains, &volumes,
+    )
 }
 
 /// Cook from a scene file, parsing it once and resolving every dependency.
@@ -1427,12 +1448,25 @@ pub fn cook_scene_file(
     };
     let index = index.or(discovered.as_ref());
     let terrains = crate::scene_terrain::collect_scene_terrains(&stream, index);
+    let volumes = crate::volume_import::import_scene_volumes(
+        &stream,
+        index,
+        &assembled.graph,
+        &assembled.entity_layers,
+    );
     let scene_name = scene_path
         .file_stem()
         .and_then(|stem| stem.to_str())
         .unwrap_or("scene")
         .to_string();
-    cook_scene(&scene_name, &assembled, scene_path, index, &terrains)
+    cook_scene(
+        &scene_name,
+        &assembled,
+        scene_path,
+        index,
+        &terrains,
+        &volumes,
+    )
 }
 
 /// Cook from a scene file, discovering the owning project the way the scene
@@ -1458,6 +1492,7 @@ fn cook_scene(
     scene_path: &Path,
     index: Option<&GuidIndex>,
     terrains: &[TerrainBinding],
+    volumes: &VolumeImport,
 ) -> Result<CookedScene, CookedSceneError> {
     let project_settings = crate::cooked_project::discover_project(scene_path);
     let nodes = cook_nodes(&assembled.graph);
@@ -1534,6 +1569,8 @@ fn cook_scene(
         grid_layout_groups,
         aspect_ratio_fitters,
         tilemaps,
+        volumes: volumes.components.clone(),
+        volume_profiles: volumes.profiles.clone(),
         project_settings,
     };
     scene.digest = scene_digest(&scene);

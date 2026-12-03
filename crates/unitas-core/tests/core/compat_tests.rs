@@ -1835,3 +1835,69 @@ fn cmp_002_ui_001_records_the_runtime_rect_transform_slice() {
         );
     }
 }
+
+#[test]
+fn cmp_002_the_post_processing_matrix_row_is_partially_supported_and_names_the_delivered_effects_and_the_missing_ones(
+) {
+    let matrix = lookup_package_matrix("com.unity.postprocessing");
+    assert!(
+        matrix.is_some(),
+        "CMP-002: the Post Processing v2 package must stay listed in the package matrix"
+    );
+    if let Some(matrix) = matrix {
+        assert_eq!(
+            matrix.state,
+            CompatibilityState::PartiallySupported,
+            "CMP-002: the Post Processing v2 package must not be reported Supported while only a subset of its effects is delivered"
+        );
+        assert_eq!(matrix.package_id, "com.unity.postprocessing");
+        assert_eq!(matrix.display_name, "Post Processing v2");
+        assert_eq!(matrix.version_line, "3.x");
+        assert_eq!(matrix.tier, Tier::Native);
+        assert_eq!(matrix.owning_spec, "rendering-and-animation.md");
+        assert_eq!(matrix.owning_feature_id, "REN-003");
+
+        let notes = matrix.state_notes.to_lowercase().replace("colour", "color");
+        assert!(
+            notes.contains("; not implemented: "),
+            "CMP-002: the Post Processing v2 notes must separate the delivered effects from the missing ones: {}",
+            matrix.state_notes
+        );
+        if let Some((delivered, missing)) = notes.split_once("; not implemented: ") {
+            for effect in [
+                "tonemapping",
+                "bloom",
+                "vignette",
+                "color adjustments",
+                "per-camera volume blending",
+            ] {
+                assert!(
+                    delivered.contains(effect),
+                    "CMP-002: the Post Processing v2 notes must name the delivered effect '{}': {}",
+                    effect,
+                    matrix.state_notes
+                );
+            }
+
+            let missing_effects: Vec<&str> = missing.split(", ").map(str::trim).collect();
+            for effect in [
+                "depth of field",
+                "motion blur",
+                "ambient occlusion",
+                "grain",
+                "chromatic aberration",
+                "screen-space reflections",
+                "color curves",
+                "screen-space ambient occlusion",
+                "lens and flare distortion",
+            ] {
+                assert!(
+                    missing_effects.contains(&effect),
+                    "CMP-002: the Post Processing v2 notes must name the missing effect '{}' as its own item: {}",
+                    effect,
+                    matrix.state_notes
+                );
+            }
+        }
+    }
+}

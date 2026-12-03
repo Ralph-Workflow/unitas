@@ -453,6 +453,18 @@ struct PostParams {
     direction_x: f32,
     direction_y: f32,
     reserved: f32,
+    tonemap_mode: f32,
+    contrast: f32,
+    post_exposure: f32,
+    white_balance_temperature: f32,
+    white_balance_tint: f32,
+    vignette_intensity: f32,
+    vignette_smoothness: f32,
+    reserved2: f32,
+    color_filter: vec4<f32>,
+    lift: vec4<f32>,
+    gamma: vec4<f32>,
+    gain: vec4<f32>,
 };
 @group(0) @binding(0) var source_tex: texture_2d<f32>;
 @group(0) @binding(1) var source_sampler: sampler;
@@ -479,6 +491,46 @@ fn aces_fit_raw(value: f32) -> f32 {
 }
 fn aces_fit(value: f32) -> f32 {
     return max(0.0, aces_fit_raw(value) / aces_fit_raw(1.0));
+}
+fn neutral_tonemap(value: f32) -> f32 {
+    return value / (1.0 + value);
+}
+fn tone_curve(color: vec3<f32>) -> vec3<f32> {
+    if (params.tonemap_mode < 1.5) {
+        return vec3<f32>(
+            neutral_tonemap(color.r),
+            neutral_tonemap(color.g),
+            neutral_tonemap(color.b)
+        );
+    }
+    return vec3<f32>(aces_fit(color.r), aces_fit(color.g), aces_fit(color.b));
+}
+fn white_balance_scale(temperature: f32, tint: f32) -> vec3<f32> {
+    let warm = temperature * 0.1;
+    let green = tint * 0.1;
+    return vec3<f32>(
+        (1.0 + warm) * (1.0 - 0.5 * green),
+        1.0 + green,
+        (1.0 - warm) * (1.0 - 0.5 * green)
+    );
+}
+fn lift_gamma_gain(color: vec3<f32>) -> vec3<f32> {
+    let value = max(params.lift.rgb * color * params.gain.rgb, vec3<f32>(0.0, 0.0, 0.0));
+    return pow(value, vec3<f32>(1.0, 1.0, 1.0) / max(params.gamma.rgb, vec3<f32>(0.0001, 0.0001, 0.0001)));
+}
+fn colour_adjust(color: vec3<f32>) -> vec3<f32> {
+    var value = color * white_balance_scale(params.white_balance_temperature, params.white_balance_tint);
+    value = value * params.color_filter.rgb;
+    value = value * params.post_exposure;
+    value = (value - vec3<f32>(0.5, 0.5, 0.5)) * params.contrast + vec3<f32>(0.5, 0.5, 0.5);
+    return lift_gamma_gain(value);
+}
+fn vignette_factor(uv: vec2<f32>) -> f32 {
+    let delta = uv * 2.0 - vec2<f32>(1.0, 1.0);
+    let distance = length(delta);
+    let edge = 1.0 - clamp(params.vignette_smoothness, 0.0, 1.0);
+    let t = clamp((distance - edge) / max(1.0 - edge, 0.0001), 0.0, 1.0);
+    return 1.0 - params.vignette_intensity * (t * t * (3.0 - 2.0 * t));
 }
 @fragment
 fn fs_bright(vertex: PostVertex) -> @location(0) vec4<f32> {
@@ -507,11 +559,33 @@ fn fs_blur(vertex: PostVertex) -> @location(0) vec4<f32> {
     return vec4<f32>(blur_sample(vertex.uv), 1.0);
 }
 @fragment
+fn fs_colour(vertex: PostVertex) -> @location(0) vec4<f32> {
+    let scene = textureSampleLevel(source_tex, source_sampler, vertex.uv, 0.0).rgb;
+    return vec4<f32>(colour_adjust(scene), 1.0);
+}
+@fragment
+fn fs_composite(vertex: PostVertex) -> @location(0) vec4<f32> {
+    let scene = textureSampleLevel(source_tex, source_sampler, vertex.uv, 0.0).rgb;
+    let bloom = textureSampleLevel(bloom_tex, source_sampler, vertex.uv, 0.0).rgb;
+    let color = (scene + bloom * params.intensity) * params.exposure;
+    return vec4<f32>(color, 1.0);
+}
+@fragment
 fn fs_tonemap(vertex: PostVertex) -> @location(0) vec4<f32> {
     let scene = textureSampleLevel(source_tex, source_sampler, vertex.uv, 0.0).rgb;
     let bloom = textureSampleLevel(bloom_tex, source_sampler, vertex.uv, 0.0).rgb;
     let color = (scene + bloom * params.intensity) * params.exposure;
-    return vec4<f32>(aces_fit(color.r), aces_fit(color.g), aces_fit(color.b), 1.0);
+    return vec4<f32>(tone_curve(color), 1.0);
+}
+@fragment
+fn fs_vignette(vertex: PostVertex) -> @location(0) vec4<f32> {
+    let scene = textureSampleLevel(source_tex, source_sampler, vertex.uv, 0.0).rgb;
+    return vec4<f32>(scene * vignette_factor(vertex.uv), 1.0);
+}
+@fragment
+fn fs_copy(vertex: PostVertex) -> @location(0) vec4<f32> {
+    let scene = textureSampleLevel(source_tex, source_sampler, vertex.uv, 0.0).rgb;
+    return vec4<f32>(scene, 1.0);
 }
 ";
 pub(super) const ATTRIBUTES: [wgpu::VertexAttribute; 5] = [

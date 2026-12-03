@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::camera::{Camera, ClearAction, clear_action, viewport_scissor_rect};
+use crate::camera::{Camera, CameraClearFlags, ClearAction, clear_action, viewport_scissor_rect};
 use crate::capture::CaptureInstance;
 use crate::cull::{Aabb, Frustum, visible};
 use crate::glyphs::{
@@ -28,6 +28,7 @@ use crate::skybox::{
 };
 use crate::sprite::{Sprite, sprite_quad, texture_runs};
 use crate::ui_pass::{UiTextureSource, ui_draw_runs};
+use post::PostSettings;
 
 use gpu_pipelines::{
     InstancedPipelines, build_instanced_shadow_pipeline, create_capture_pipelines,
@@ -46,6 +47,8 @@ mod gpu_capture;
 mod gpu_lights;
 #[path = "gpu_multisample.rs"]
 mod gpu_multisample;
+#[path = "gpu_offscreen.rs"]
+mod gpu_offscreen;
 #[path = "gpu_pipelines.rs"]
 mod gpu_pipelines;
 #[path = "gpu_shader.rs"]
@@ -197,6 +200,9 @@ pub struct RenderScene<'a> {
 pub struct OffscreenCameraPass<'a> {
     pub instances: &'a [GpuMaterialInstance<'a>],
     pub scene: RenderScene<'a>,
+    /// The post settings of this camera. A camera that does not enable post
+    /// of its own falls back to the renderer global settings.
+    pub post: PostSettings,
 }
 
 pub type GpuRenderer = Renderer;
@@ -452,6 +458,8 @@ pub struct Renderer {
     ui_draw_calls: AtomicU32,
     instances: Mutex<InstanceState>,
     post: Mutex<post::PostState>,
+    /// The private intermediates of the cameras of a multi camera frame.
+    camera_targets: Mutex<Vec<OffscreenTarget>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -564,6 +572,7 @@ struct FramePasses<'a> {
     scissor: [u32; 4],
 }
 
+#[derive(Clone)]
 struct OffscreenTarget {
     color_texture: wgpu::Texture,
     color_view: wgpu::TextureView,
@@ -787,6 +796,7 @@ impl Renderer {
             ui_draw_calls: AtomicU32::new(0),
             instances: Mutex::new(instances),
             post: Mutex::new(post),
+            camera_targets: Mutex::new(Vec::new()),
         })
     }
 
@@ -1107,69 +1117,32 @@ impl Renderer {
         self.render_offscreen_items(material_draw_items(instances), scene, size, overlay, canvas)
     }
 
-    pub fn render_offscreen_cameras_frame_rgba(
+    fn clear_offscreen_target(
         &self,
-        passes: &[OffscreenCameraPass<'_>],
-        size: (u32, u32),
-        overlay: &[TextOverlayItem],
-        canvas: &[CanvasUiItem],
-    ) -> Result<Rgba8, RenderError> {
-        let (width, height) = size;
-        if width == 0 || height == 0 || passes.is_empty() {
-            return Ok(Rgba8::new(width, height));
+        encoder: &mut wgpu::CommandEncoder,
+        target: &OffscreenTarget,
+        background: [f32; 3],
+        flags: CameraClearFlags,
+    ) {
+        if !clear_action(flags).clear_color {
+            return;
         }
-        let shadows_enabled = self.prepare_shadow_map(width.max(height));
-        let post_enabled = self.post_settings().enabled;
-        let sprites = self.sprites();
-        let target = self.create_offscreen_target(width, height, passes[0].scene.background)?;
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("offscreen-multi-camera"),
-            });
-        let last_index = passes.len() - 1;
-        let mut last_graph = None;
-        for (index, camera_pass) in passes.iter().enumerate() {
-            let is_last = index == last_index;
-            let pass_overlay = if is_last { overlay } else { &[] };
-            let pass_canvas = if is_last { canvas } else { &[] };
-            let has_ui = !pass_overlay.is_empty() || !pass_canvas.is_empty();
-            let graph = RenderGraph::offscreen(has_ui, shadows_enabled)
-                .with_sprites(!sprites.is_empty())
-                .with_post(if post_enabled {
-                    PostChain::bloom_tonemap()
-                } else {
-                    PostChain::default()
-                });
-            let items = material_draw_items(camera_pass.instances);
-            let (prepared, prepared_sprites) = self.prepare_draw_items(
-                &items,
-                &sprites,
-                camera_pass.scene.camera,
-                camera_pass.scene.view,
-                camera_pass.scene.light,
-            )?;
-            let frame_passes = FramePasses {
-                graph: &graph,
-                items: &items,
-                prepared: &prepared,
-                prepared_sprites: &prepared_sprites,
-                view: camera_pass.scene.view,
-                overlay: pass_overlay,
-                canvas: pass_canvas,
-                post_enabled,
-                clear: clear_action(camera_pass.scene.camera.clear_flags),
-                scissor: viewport_scissor_rect(camera_pass.scene.camera.viewport_rect, size),
-            };
-            self.encode_offscreen_passes(&mut encoder, &target, &frame_passes);
-            if is_last {
-                last_graph = Some(graph);
-            }
-        }
-        if post_enabled && let Some(graph) = last_graph {
-            self.encode_offscreen_post(&mut encoder, &graph, &target, canvas, overlay)?;
-        }
-        self.read_offscreen_frame(encoder, &target, width, height)
+        let _ = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("offscreen-clear"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &target.color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(background_color(background)),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
     }
 
     pub fn render_offscreen_materials(
@@ -1432,13 +1405,18 @@ impl Renderer {
         target: &OffscreenTarget,
         canvas: &[CanvasUiItem],
         overlay: &[TextOverlayItem],
+        settings: PostSettings,
     ) -> Result<(), RenderError> {
         self.encode_post_chain(
             encoder,
             graph.post_passes(),
-            &target.color_view,
-            OFFSCREEN_FORMAT,
-            target.size,
+            post::PostChainTarget {
+                source: &target.scene_view,
+                output: &target.color_view,
+                output_format: OFFSCREEN_FORMAT,
+                size: target.size,
+            },
+            settings,
         )?;
         self.draw_canvas_items(
             encoder,
@@ -1554,12 +1532,8 @@ impl Renderer {
         let has_ui = !overlay.is_empty() || !canvas.is_empty();
         let graph = RenderGraph::offscreen(has_ui, shadows_enabled)
             .with_sprites(!sprites.is_empty())
-            .with_post(if post_enabled {
-                PostChain::bloom_tonemap()
-            } else {
-                PostChain::default()
-            });
-        let target = self.create_offscreen_target(width, height, scene.background)?;
+            .with_post(PostChain::for_settings(&self.post_settings()));
+        let target = self.create_offscreen_target(width, height, scene.background, post_enabled)?;
         let (prepared, prepared_sprites) =
             self.prepare_draw_items(&items, sprites, scene.camera, scene.view, scene.light)?;
         let mut encoder = self
@@ -1581,7 +1555,14 @@ impl Renderer {
         };
         self.encode_offscreen_passes(&mut encoder, &target, &passes);
         if post_enabled {
-            self.encode_offscreen_post(&mut encoder, &graph, &target, canvas, overlay)?;
+            self.encode_offscreen_post(
+                &mut encoder,
+                &graph,
+                &target,
+                canvas,
+                overlay,
+                self.post_settings(),
+            )?;
         }
         self.read_offscreen_frame(encoder, &target, width, height)
     }
@@ -2965,6 +2946,7 @@ mod multi_camera_tests {
                     light: &light,
                     background: [1.0, 0.0, 0.0],
                 },
+                post: PostSettings::default(),
             },
             OffscreenCameraPass {
                 instances: &[],
@@ -2974,6 +2956,7 @@ mod multi_camera_tests {
                     light: &light,
                     background: [0.0, 1.0, 0.0],
                 },
+                post: PostSettings::default(),
             },
         ];
 

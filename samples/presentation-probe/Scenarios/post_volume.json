@@ -1,0 +1,46 @@
+{
+  "name": "presentation-probe-post-volume",
+  "steps": [
+    {
+      "load_scene": {
+        "path": "Assets/Scenes/PostVolume.unity"
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "tick": {
+        "frames": 30,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "tick": {
+        "frames": 30,
+        "delta_seconds": 0.016666666666666666
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "post_volume_scene_ready",
+      "after_step": 2,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] post volume scene ready"
+    },
+    {
+      "id": "post_volume_render",
+      "after_step": 4,
+      "kind": "render_capture",
+      "camera": "Main Camera",
+      "width": 256,
+      "height": 256,
+      "expected_non_background_pixels": 1000
+    }
+  ]
+}

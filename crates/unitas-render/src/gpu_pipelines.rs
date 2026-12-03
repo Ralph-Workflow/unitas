@@ -173,7 +173,11 @@ pub(super) fn create_capture_pipelines(
 pub(super) struct PostPipelines {
     pub bright: wgpu::RenderPipeline,
     pub blur: wgpu::RenderPipeline,
+    pub colour: wgpu::RenderPipeline,
+    pub composite: wgpu::RenderPipeline,
     pub tonemap: wgpu::RenderPipeline,
+    pub vignette: wgpu::RenderPipeline,
+    pub copy: wgpu::RenderPipeline,
 }
 
 pub(super) fn create_post_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
@@ -235,6 +239,14 @@ pub(super) fn create_post_pipelines(
     PostPipelines {
         bright: create_post_pipeline(device, &pipeline_layout, shader, "fs_bright", scene_format),
         blur: create_post_pipeline(device, &pipeline_layout, shader, "fs_blur", scene_format),
+        colour: create_post_pipeline(device, &pipeline_layout, shader, "fs_colour", scene_format),
+        composite: create_post_pipeline(
+            device,
+            &pipeline_layout,
+            shader,
+            "fs_composite",
+            output_format,
+        ),
         tonemap: create_post_pipeline(
             device,
             &pipeline_layout,
@@ -242,6 +254,14 @@ pub(super) fn create_post_pipelines(
             "fs_tonemap",
             output_format,
         ),
+        vignette: create_post_pipeline(
+            device,
+            &pipeline_layout,
+            shader,
+            "fs_vignette",
+            output_format,
+        ),
+        copy: create_post_pipeline(device, &pipeline_layout, shader, "fs_copy", output_format),
     }
 }
 

@@ -1846,6 +1846,7 @@ fn draw_canvas(
             size,
             overlay: &[],
             canvas,
+            post: crate::gpu::post::PostSettings::default(),
         },
     )
 }

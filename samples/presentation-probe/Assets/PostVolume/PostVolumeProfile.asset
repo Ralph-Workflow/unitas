@@ -1,0 +1,84 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Name: PostVolumeProfile
+  m_EditorClassIdentifier:
+  m_Script: {fileID: 11500000, guid: 7e1a0000000000000000000000000013, type: 3}
+  m_Components:
+  - component: {fileID: 11400001}
+  - component: {fileID: 11400002}
+  - component: {fileID: 11400003}
+  - component: {fileID: 11400004}
+--- !u!114 &11400001
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Name: PostVolumeProfile (Tonemapping)
+  m_EditorClassIdentifier:
+  m_Script: {fileID: 11500000, guid: 7e1a0000000000000000000000000014, type: 3}
+  m_Active: 1
+  mode: 2
+--- !u!114 &11400002
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Name: PostVolumeProfile (Bloom)
+  m_EditorClassIdentifier:
+  m_Script: {fileID: 11500000, guid: 7e1a0000000000000000000000000015, type: 3}
+  m_Active: 1
+  intensity: 1.2
+  threshold: 0.85
+--- !u!114 &11400003
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Name: PostVolumeProfile (ColorAdjustments)
+  m_EditorClassIdentifier:
+  m_Script: {fileID: 11500000, guid: 7e1a0000000000000000000000000016, type: 3}
+  m_Active: 1
+  postExposure: 0.25
+  contrast: 12
+  colorFilter: {r: 1, g: 0.95, b: 0.88, a: 1}
+  colorTemperature: 6500
+  colorTint: 0
+  lift: {r: 0, g: 0, b: 0}
+  gamma: {r: 1, g: 1, b: 1}
+  gain: {r: 1, g: 1, b: 1}
+--- !u!114 &11400004
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Name: PostVolumeProfile (Vignette)
+  m_EditorClassIdentifier:
+  m_Script: {fileID: 11500000, guid: 7e1a0000000000000000000000000017, type: 3}
+  m_Active: 1
+  intensity: 0.35
+  smoothness: 0.4

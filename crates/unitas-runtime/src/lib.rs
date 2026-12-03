@@ -24,6 +24,7 @@ pub mod physics;
 pub mod physics2d_colliders;
 pub mod physics_settings;
 pub mod player_loop;
+pub mod post_volumes;
 pub mod presenter;
 pub mod resources;
 mod runtime;

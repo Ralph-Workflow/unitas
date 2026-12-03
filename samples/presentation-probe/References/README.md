@@ -89,3 +89,31 @@ components the `ProbeText` component reads, each 480 by 40 pixels wide:
   into `Mixed Size Text`, so the laid-out width carries the larger run.
 * `ProbePlainText` - the plain label. Its text is `Mixed Size Text` without
   the size run, so the two widths can be compared.
+
+## Post-processing volume fixtures
+
+`Assets/Scenes/PostVolume.unity` holds the `Main Camera` the scenario
+captures, a directional `Key Light`, a lit `LitCube`, the `ProbePostVolume`
+component, and the two volumes the scenario proves:
+
+* `Global Volume` - a global `Volume` with priority 0 that references
+  `Assets/PostVolume/PostVolumeProfile.asset`.
+* `Local Volume` - a local `Volume` with priority 10 that references
+  `Assets/PostVolume/PostVolumeLocalProfile.asset` and sits on the cube.
+
+`Assets/PostVolume/PostVolumeProfile.asset` is the global profile. Its
+overrides carry the serialized field names the importer reads: a tonemapping
+override (`mode`, 2 for ACES), a bloom override (`intensity`, `threshold`), a
+color adjustments override (`postExposure`, `contrast`, `colorFilter`,
+`colorTemperature`, `colorTint`, `lift`, `gamma`, `gain`) and a vignette
+override (`intensity`, `smoothness`).
+`Assets/PostVolume/PostVolumeLocalProfile.asset` carries the local profile:
+a vignette override with different values, so the higher priority local
+volume changes the vignette the camera renders.
+
+The `ProbePostVolume` component logs `[probe] post volume scene ready` when
+the scene starts. The `post_volume_scene_ready` checkpoint of
+`Scenarios/post_volume.json` proves the scene loaded and its scripts ran;
+the `post_volume_render` capture proves the camera renders the lit cube with
+the volume effects applied. The capture's reference image and its tolerance
+are added when the capture is approved.

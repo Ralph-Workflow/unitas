@@ -34,6 +34,8 @@ fn cooked_zone_scene() -> CookedScene {
         effectors_2d: Vec::new(),
         rigidbodies_2d: Vec::new(),
         audio: Vec::new(),
+        volume_profiles: Vec::new(),
+        volumes: Vec::new(),
         reverb_zones: vec![CookedAudioReverbZone {
             entity: ZONE_ID,
             center: [1.0, 2.0, 3.0],

@@ -40,6 +40,7 @@ pub mod trust;
 pub mod unity_yaml;
 pub mod urp_pipeline;
 pub mod video_import;
+pub mod volume_import;
 
 pub use collision::{CollisionCookError, CollisionMesh};
 
@@ -86,4 +87,9 @@ pub use urp_pipeline::{
     parse_urp_pipeline_asset_stream, parse_urp_renderer_data, parse_urp_renderer_data_stream,
     ImportedRenderPipelineAsset, PipelineAssetKind, UrpPipelineAsset, UrpPipelineError,
     UrpRendererData, UrpRenderingMode,
+};
+pub use volume_import::{
+    collect_scene_volumes, import_scene_volumes, parse_volume_profile_file,
+    parse_volume_profile_stream, CookedVolume, CookedVolumeProfile, VolumeComponentKind,
+    VolumeDiagnostic, VolumeImport, VolumeOverride,
 };

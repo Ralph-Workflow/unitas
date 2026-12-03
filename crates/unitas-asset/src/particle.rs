@@ -660,6 +660,8 @@ mod tests {
             grid_layout_groups: Vec::new(),
             aspect_ratio_fitters: Vec::new(),
             tilemaps: Vec::new(),
+            volumes: Vec::new(),
+            volume_profiles: Vec::new(),
             project_settings: crate::cooked_project::default_project(),
         };
         scene.digest = scene_digest(&scene);

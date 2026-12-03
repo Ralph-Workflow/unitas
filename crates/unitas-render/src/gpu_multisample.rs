@@ -23,8 +23,8 @@ impl Renderer {
         width: u32,
         height: u32,
         background: [f32; 3],
+        post_enabled: bool,
     ) -> Result<OffscreenTarget, RenderError> {
-        let post_enabled = self.post_settings().enabled;
         let scene_format = if post_enabled {
             post::POST_SCENE_FORMAT
         } else {
@@ -74,7 +74,8 @@ impl Renderer {
             let pipelines = self.multisample_pipelines(scene_format, sample_count);
             (scene_view, Some(resolve_view), pipelines)
         } else {
-            let (scene_view, pipelines) = self.post_scene_target((width, height), &color_view)?;
+            let (scene_view, pipelines) =
+                self.post_scene_target((width, height), &color_view, post_enabled)?;
             (scene_view, None, pipelines)
         };
         Ok(OffscreenTarget {
@@ -89,6 +90,89 @@ impl Renderer {
             background,
             size: (width, height),
         })
+    }
+
+    /// The private intermediate of one camera of a multi camera frame. The
+    /// post chain of that camera runs on it, so no camera sees the pixels of
+    /// another one.
+    pub(super) fn camera_target(
+        &self,
+        index: usize,
+        size: (u32, u32),
+        background: [f32; 3],
+    ) -> Result<OffscreenTarget, RenderError> {
+        let (width, height) = size;
+        let sample_count = self
+            .supported_sample_count(post::POST_SCENE_FORMAT, self.sample_count())
+            .min(self.supported_sample_count(DEPTH_FORMAT, self.sample_count()));
+        let mut pool = lock(&self.camera_targets);
+        if let Some(target) = pool.get(index)
+            && target.size == size
+            && target.sample_count == sample_count
+        {
+            let mut target = target.clone();
+            target.background = background;
+            return Ok(target);
+        }
+        let color_texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("camera-post-color"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: post::POST_SCENE_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let color_view = color_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let depth_texture = self.create_depth_texture_with_samples(width, height, sample_count);
+        let depth_view = depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let (scene_view, resolve_view, pipelines) = if sample_count > 1 {
+            let scene_texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("camera-post-scene-multisampled"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count,
+                dimension: wgpu::TextureDimension::D2,
+                format: post::POST_SCENE_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            let scene_view = scene_texture.create_view(&wgpu::TextureViewDescriptor::default());
+            (
+                scene_view,
+                Some(color_view.clone()),
+                self.multisample_pipelines(post::POST_SCENE_FORMAT, sample_count),
+            )
+        } else {
+            (color_view.clone(), None, self.post_scene_pipelines())
+        };
+        let target = OffscreenTarget {
+            color_texture,
+            color_view,
+            depth_view,
+            scene_view,
+            resolve_view,
+            scene_format: post::POST_SCENE_FORMAT,
+            sample_count,
+            pipelines,
+            background,
+            size,
+        };
+        if index < pool.len() {
+            pool[index] = target.clone();
+        } else {
+            pool.push(target.clone());
+        }
+        Ok(target)
     }
 
     fn supported_sample_count(&self, format: wgpu::TextureFormat, requested: u32) -> u32 {

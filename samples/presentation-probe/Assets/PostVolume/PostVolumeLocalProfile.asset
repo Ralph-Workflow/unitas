@@ -1,0 +1,31 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Name: PostVolumeLocalProfile
+  m_EditorClassIdentifier:
+  m_Script: {fileID: 11500000, guid: 7e1a0000000000000000000000000013, type: 3}
+  m_Components:
+  - component: {fileID: 11400001}
+--- !u!114 &11400001
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Name: PostVolumeLocalProfile (Vignette)
+  m_EditorClassIdentifier:
+  m_Script: {fileID: 11500000, guid: 7e1a0000000000000000000000000017, type: 3}
+  m_Active: 1
+  intensity: 0.6
+  smoothness: 0.15

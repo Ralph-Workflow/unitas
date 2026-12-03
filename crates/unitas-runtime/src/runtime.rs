@@ -772,6 +772,7 @@ impl Runtime {
         );
         self.register_cooked_audio_clips(&cooked.audio, entity_base, &mut diagnostics);
         crate::runtime_cooked::register_reverb_zones(self.audio_mut(), cooked, entity_base, &graph);
+        self.register_scene_post_volumes(cooked, entity_base);
         let rigidbodies = collect_scene_rigidbodies(&physics, entity_base);
         self.register_scene_bodies(&bodies, &descs, &rigidbodies)?;
         let terrains = crate::runtime_cooked::terrain_bindings_from_cooked(cooked);

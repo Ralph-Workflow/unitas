@@ -20,4 +20,7 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Scenes/Text.unity
     guid: 7e1a000000000000000000000000000d
+  - enabled: 1
+    path: Assets/Scenes/PostVolume.unity
+    guid: 7e1a0000000000000000000000000010
   m_configObjects: {}

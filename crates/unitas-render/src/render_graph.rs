@@ -27,7 +27,12 @@ pub enum PostPassKind {
     Bright,
     BlurHorizontal,
     BlurVertical,
+    /// The colour adjustments and the white balance of one camera.
+    ColourAdjust,
+    /// The scene and the bloom without a tone curve.
+    Composite,
     Tonemap,
+    Vignette,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PostChain {
@@ -43,6 +48,29 @@ impl PostChain {
                 PostPassKind::Tonemap,
             ],
         }
+    }
+    /// The chain of one camera. The colour adjustments run before the bloom,
+    /// the tone curve after it and the vignette last.
+    pub fn for_settings(settings: &crate::gpu::post::PostSettings) -> Self {
+        let mut passes = Vec::new();
+        if !settings.enabled {
+            return Self::default();
+        }
+        if settings.colour_adjust_active() {
+            passes.push(PostPassKind::ColourAdjust);
+        }
+        passes.push(PostPassKind::Bright);
+        passes.push(PostPassKind::BlurHorizontal);
+        passes.push(PostPassKind::BlurVertical);
+        if settings.tonemapping_active() {
+            passes.push(PostPassKind::Tonemap);
+        } else {
+            passes.push(PostPassKind::Composite);
+        }
+        if settings.vignette_active() {
+            passes.push(PostPassKind::Vignette);
+        }
+        Self { passes }
     }
     pub fn passes(&self) -> &[PostPassKind] {
         &self.passes

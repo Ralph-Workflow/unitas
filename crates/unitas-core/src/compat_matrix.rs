@@ -49,10 +49,10 @@ pub const SUPPORTED_PACKAGE_MATRIX: &[PackageMatrixEntry] = &[
         display_name: "Post Processing v2",
         version_line: "3.x",
         tier: Tier::Native,
-        state: CompatibilityState::Supported,
+        state: CompatibilityState::PartiallySupported,
         owning_spec: "rendering-and-animation.md",
         owning_feature_id: "REN-003",
-        state_notes: "Supported",
+        state_notes: "Partially supported: tonemapping (Neutral and ACES modes, None to disable), bloom (intensity and threshold), color adjustments (post exposure, contrast, color filter, white balance temperature and tint, lift-gamma-gain), vignette (intensity and smoothness), and per-camera volume blending (global volumes by priority, local volumes by distance falloff over their blend radius, and the PPv2 camera layer weight); not implemented: depth of field, motion blur, ambient occlusion, grain, chromatic aberration, screen-space reflections, color curves, screen-space ambient occlusion, lens and flare distortion",
     },
     PackageMatrixEntry {
         package_id: "com.unity.2d.sprite",

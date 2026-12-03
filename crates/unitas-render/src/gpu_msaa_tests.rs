@@ -195,6 +195,8 @@ fn a_multisampled_live_surface_resolves_the_scene_it_draws() -> Result<(), Rende
         size,
         overlay: &[],
         canvas: &[],
+
+        post: crate::gpu::post::PostSettings::default(),
     };
 
     renderer.set_sample_count(1);

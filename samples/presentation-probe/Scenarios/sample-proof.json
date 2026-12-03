@@ -114,6 +114,49 @@
         "scripted",
         "packaged_replay"
       ]
+    },
+    {
+      "id": "probe_post_volume",
+      "scenario": "Scenarios/post_volume.json",
+      "arguments": [],
+      "persistence": "shared",
+      "references": [
+        "References/README.md"
+      ],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
+      "id": "probe_post_volume_editor",
+      "scenario": "Scenarios/post_volume.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
+    },
+    {
+      "id": "probe_post_volume_packaged",
+      "scenario": "Scenarios/post_volume.json",
+      "arguments": [],
+      "persistence": "shared",
+      "references": [
+        "References/README.md"
+      ],
+      "enabled": true,
+      "packaged": {
+        "assertions": [
+          "\\[probe\\] post volume scene ready"
+        ]
+      },
+      "front_ends": [
+        "scripted",
+        "packaged_replay"
+      ]
     }
   ]
 }

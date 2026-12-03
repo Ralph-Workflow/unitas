@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use unitas_asset::cooked_scene::CookedTextureBlob;
+use unitas_asset::cooked_scene::{
+    CookedScene, CookedTextureBlob, CookedVolume, CookedVolumeProfile, VolumeComponentKind,
+    VolumeOverride,
+};
 use unitas_asset::meta::GuidIndex;
 use unitas_asset::scene::{
     AmbientMode, CameraClearFlags, CameraComponent, FogKind as SceneFogKind, LightComponent,
@@ -28,10 +31,15 @@ use super::runtime_tilemap::RenderTilemap;
 use super::{LoadedScene, Runtime};
 use crate::animation_math::normalize_vector;
 use crate::error::RenderError;
+use crate::post_volumes::{CameraPostLayer, VolumeContribution, VolumeProfileOverrides};
 use crate::presenter::{
     GpuCameraBinding, PresentationStats, transform_to_mat4, view_matrix_from_transform,
 };
 use crate::runtime_cooked::{BakedRenderInputs, BakedRenderMaterial, BakedRenderMesh, BakedSprite};
+use crate::runtime_reports::{
+    POST_VOLUME_KIND_POST_PROCESS_LAYER, POST_VOLUME_KIND_POST_PROCESS_VOLUME,
+    POST_VOLUME_KIND_VOLUME, PostVolumeDiagnostic,
+};
 
 #[path = "runtime_render/sprites.rs"]
 mod sprites;
@@ -263,6 +271,27 @@ struct CameraBasis {
     view: Mat4,
 }
 
+/// The post-processing volumes of the loaded scene: the components the
+/// scene authors, the typed overrides of the profiles they reference and the
+/// diagnostics the import raised.
+#[derive(Clone, Debug, Default)]
+pub struct ScenePostVolumes {
+    components: Vec<CookedVolume>,
+    profiles: HashMap<String, VolumeProfileOverrides>,
+    diagnostics: Vec<PostVolumeDiagnostic>,
+}
+
+/// One post-processing volume of the loaded scene: the contribution it makes
+/// to a camera's blend and the kind of the component that authored it.
+#[derive(Clone, Debug)]
+pub struct ScenePostVolume {
+    /// The contribution the volume makes.
+    pub contribution: VolumeContribution,
+    /// The kind of the authored component: `volume`, `post-process-volume`
+    /// or `post-process-layer`.
+    pub kind: String,
+}
+
 #[derive(Debug)]
 pub struct RenderWorld {
     meshes: HashMap<u64, RenderMesh>,
@@ -289,6 +318,11 @@ pub struct RenderWorld {
     sprite_texture_cache: HashMap<PathBuf, Arc<Image>>,
     camera_defaults: HashMap<EntityId, RenderCameraParams>,
     light_defaults: HashMap<EntityId, RenderLight>,
+    /// The post-processing volumes of the loaded scene.
+    post_volumes: ScenePostVolumes,
+    /// The revision of the scene's post-processing volume set, bumped
+    /// whenever the set changes.
+    post_volume_revision: u64,
     effect_mesh: Mesh,
     next_handle: u64,
     renderer_set_generation: u64,
@@ -323,6 +357,8 @@ impl Default for RenderWorld {
             sprite_texture_cache: HashMap::new(),
             camera_defaults: HashMap::new(),
             light_defaults: HashMap::new(),
+            post_volumes: ScenePostVolumes::default(),
+            post_volume_revision: 0,
             effect_mesh: cube(1.0),
             next_handle: 0,
             renderer_set_generation: 0,
@@ -367,6 +403,63 @@ impl RenderWorld {
         *revision = revision.wrapping_add(1);
         self.material_generation = self.material_generation.wrapping_add(1);
     }
+}
+
+/// The name the report spells an authored volume component kind with.
+fn post_volume_kind(kind: VolumeComponentKind) -> &'static str {
+    match kind {
+        VolumeComponentKind::Volume => POST_VOLUME_KIND_VOLUME,
+        VolumeComponentKind::PostProcessVolume => POST_VOLUME_KIND_POST_PROCESS_VOLUME,
+        VolumeComponentKind::PostProcessLayer => POST_VOLUME_KIND_POST_PROCESS_LAYER,
+    }
+}
+
+/// The typed overrides of a volume profile. An override whose schema the
+/// importer does not know never reaches the blend: the import reports it.
+fn profile_overrides(profile: &CookedVolumeProfile) -> VolumeProfileOverrides {
+    let mut overrides = VolumeProfileOverrides::default();
+    for override_ in &profile.overrides {
+        match override_ {
+            VolumeOverride::Tonemapping { mode } => {
+                overrides.tonemapping_mode = Some(*mode);
+            }
+            VolumeOverride::Bloom {
+                intensity,
+                threshold,
+            } => {
+                overrides.bloom_intensity = Some(*intensity);
+                overrides.bloom_threshold = Some(*threshold);
+            }
+            VolumeOverride::ColorAdjustments {
+                post_exposure,
+                contrast,
+                color_filter,
+                color_temperature,
+                color_tint,
+                lift,
+                gamma,
+                gain,
+            } => {
+                overrides.post_exposure = Some(*post_exposure);
+                overrides.contrast = Some(*contrast);
+                overrides.color_filter = Some([color_filter[0], color_filter[1], color_filter[2]]);
+                overrides.white_balance_temperature = Some(*color_temperature);
+                overrides.white_balance_tint = Some(*color_tint);
+                overrides.lift = Some(*lift);
+                overrides.gamma = Some(*gamma);
+                overrides.gain = Some(*gain);
+            }
+            VolumeOverride::Vignette {
+                intensity,
+                smoothness,
+            } => {
+                overrides.vignette_intensity = Some(*intensity);
+                overrides.vignette_smoothness = Some(*smoothness);
+            }
+            VolumeOverride::Unknown { .. } => {}
+        }
+    }
+    overrides
 }
 
 // Convention: the toward-light vector points from the scene towards the light
@@ -986,6 +1079,125 @@ impl Runtime {
             diagnostics.extend(self.populate_scene_tilemaps(scene_path, entity_base));
         }
         diagnostics
+    }
+
+    /// Registers the post-processing volumes of a loaded scene: the
+    /// components the scene authors, mapped onto the typed overrides of the
+    /// profiles they reference. A component without a profile is reported
+    /// and contributes nothing.
+    pub(crate) fn register_scene_post_volumes(&mut self, cooked: &CookedScene, entity_base: u64) {
+        let mut volumes = ScenePostVolumes::default();
+        for component in &cooked.volumes {
+            let mut component = component.clone();
+            component.entity += entity_base;
+            if component.kind != VolumeComponentKind::PostProcessLayer
+                && component.profile_guid.is_none()
+            {
+                volumes.diagnostics.push(PostVolumeDiagnostic {
+                    profile_guid: String::new(),
+                    override_name: String::new(),
+                    message: format!(
+                        "post processing volume on entity {} references no profile",
+                        component.entity
+                    ),
+                });
+            }
+            volumes.components.push(component);
+        }
+        for profile in &cooked.volume_profiles {
+            volumes
+                .profiles
+                .insert(profile.guid.clone(), profile_overrides(profile));
+            for diagnostic in &profile.diagnostics {
+                volumes.diagnostics.push(PostVolumeDiagnostic {
+                    profile_guid: diagnostic.profile_guid.clone(),
+                    override_name: diagnostic.override_name.clone(),
+                    message: diagnostic.message.clone(),
+                });
+            }
+        }
+        self.render.post_volumes = volumes;
+        self.render.post_volume_revision = self.render.post_volume_revision.wrapping_add(1);
+    }
+
+    /// The post-processing volume components of the loaded scene.
+    pub fn scene_post_volumes(&self) -> &[CookedVolume] {
+        &self.render.post_volumes.components
+    }
+
+    /// The revision of the scene's post-processing volume set. The runtime
+    /// bumps it whenever the set changes, so a camera only blends again
+    /// when the volumes did.
+    pub fn post_volume_revision(&self) -> u64 {
+        self.render.post_volume_revision
+    }
+
+    /// The problems the scene's post-processing volumes raised.
+    pub fn post_volume_diagnostics(&self) -> &[PostVolumeDiagnostic] {
+        &self.render.post_volumes.diagnostics
+    }
+
+    /// The post-processing volumes of the loaded scene, as the contributions
+    /// they make to a camera's blend. A volume the scene gives no profile
+    /// contributes nothing.
+    pub fn post_volume_contributions(&self) -> Vec<ScenePostVolume> {
+        let mut volumes = Vec::new();
+        for component in &self.render.post_volumes.components {
+            if component.kind == VolumeComponentKind::PostProcessLayer {
+                continue;
+            }
+            let Some(guid) = component.profile_guid.clone() else {
+                continue;
+            };
+            let Some(overrides) = self.render.post_volumes.profiles.get(&guid) else {
+                continue;
+            };
+            volumes.push(ScenePostVolume {
+                contribution: VolumeContribution {
+                    profile_guid: guid,
+                    is_global: component.is_global,
+                    weight: component.weight,
+                    priority: component.priority,
+                    blend_distance: component.blend_distance,
+                    shape_center: self.post_volume_center(component.entity),
+                    shape_half_extents: [0.0; 3],
+                    overrides: overrides.clone(),
+                },
+                kind: post_volume_kind(component.kind).to_string(),
+            });
+        }
+        volumes
+    }
+
+    /// The post-processing layer of a camera: the PPv2
+    /// `PostProcessLayer` component on the camera's entity.
+    pub fn camera_post_layer(&self, entity: Option<EntityId>) -> Option<CameraPostLayer> {
+        let entity = entity?;
+        let component = self
+            .render
+            .post_volumes
+            .components
+            .iter()
+            .find(|component| {
+                component.kind == VolumeComponentKind::PostProcessLayer
+                    && component.entity == entity.as_u64()
+            })?;
+        let guid = component.profile_guid.clone()?;
+        let overrides = self.render.post_volumes.profiles.get(&guid)?.clone();
+        Some(CameraPostLayer {
+            profile_guid: guid,
+            weight: component.weight,
+            overrides,
+        })
+    }
+
+    /// The centre of a volume's shape: the position of the entity that owns
+    /// the volume component.
+    fn post_volume_center(&self, entity: u64) -> [f32; 3] {
+        self.scene_graph()
+            .and_then(|graph| graph.world_transform(EntityId::new(entity)))
+            .map(|transform| transform.translation)
+            .unwrap_or([0.0, 0.0, 0.0])
     }
 
     fn populate_scene_cameras(&mut self, cameras: &[CameraComponent], entity_base: u64) {

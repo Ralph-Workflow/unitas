@@ -347,6 +347,8 @@ fn baked_record_count(scene: &CookedScene) -> usize {
         + scene.layout_groups.len()
         + scene.content_size_fitters.len()
         + scene.tilemaps.len()
+        + scene.volumes.len()
+        + scene.volume_profiles.len()
         + 1
 }
 
@@ -390,6 +392,8 @@ mod tests {
             grid_layout_groups: Vec::new(),
             aspect_ratio_fitters: Vec::new(),
             tilemaps: Vec::new(),
+            volumes: Vec::new(),
+            volume_profiles: Vec::new(),
             project_settings: default_project(),
         }
     }

@@ -28,6 +28,8 @@ fn empty_scene(name: &str) -> CookedScene {
         rigidbodies_2d: Vec::new(),
         audio: Vec::new(),
         reverb_zones: Vec::new(),
+        volume_profiles: Vec::new(),
+        volumes: Vec::new(),
         cameras: Vec::new(),
         mesh_renderers: Vec::new(),
         lights: Vec::new(),

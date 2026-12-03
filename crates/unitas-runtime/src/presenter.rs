@@ -37,7 +37,18 @@ use crate::canvas::WorldCameraTransform;
 use crate::canvas_gpu::canvas_ui_items;
 #[cfg(feature = "device")]
 use crate::input::InputState;
+use crate::post_volumes::{
+    BlendedPost, BlendedPostFields, CameraPostLayer, PostBlendCache, VolumeContribution,
+    VolumeContributorReport,
+};
+use crate::runtime::runtime_render::ScenePostVolume;
 use crate::runtime::{RenderCameraParams, RenderLight};
+
+pub use crate::runtime_reports::{
+    POST_VOLUME_KIND_POST_PROCESS_LAYER, POST_VOLUME_KIND_POST_PROCESS_VOLUME,
+    POST_VOLUME_KIND_VOLUME, PostVolumeBlendedFields, PostVolumeCameraReport,
+    PostVolumeContributor, PostVolumeDiagnostic, PostVolumeReport,
+};
 
 pub(crate) mod gpu_scene;
 
@@ -418,6 +429,143 @@ pub fn post_settings_for_runtime(runtime: &Runtime) -> PostSettings {
         .map_or_else(PostSettings::default, post_settings_for_quality)
 }
 
+/// The base fields a camera's post blend starts from: the settings the
+/// camera renders with when no volume applies.
+pub fn blended_fields_from_post(settings: &PostSettings) -> BlendedPostFields {
+    BlendedPostFields {
+        tonemapping_mode: settings.tonemapping_mode,
+        bloom_intensity: settings.bloom_intensity,
+        bloom_threshold: settings.bloom_threshold,
+        post_exposure: settings.post_exposure,
+        contrast: settings.contrast,
+        color_filter: settings.color_filter,
+        white_balance_temperature: settings.white_balance_temperature,
+        white_balance_tint: settings.white_balance_tint,
+        lift: settings.lift,
+        gamma: settings.gamma,
+        gain: settings.gain,
+        vignette_intensity: settings.vignette_intensity,
+        vignette_smoothness: settings.vignette_smoothness,
+    }
+}
+
+/// The settings a camera renders with after its volumes blended over the
+/// base settings. The settings the blend does not own, the enable flag and
+/// the exposure, stay as they were.
+pub fn post_settings_from_blended(
+    base: &PostSettings,
+    blended: &BlendedPostFields,
+) -> PostSettings {
+    PostSettings {
+        enabled: base.enabled,
+        exposure: base.exposure,
+        bloom_threshold: blended.bloom_threshold,
+        bloom_intensity: blended.bloom_intensity,
+        tonemapping_mode: blended.tonemapping_mode,
+        color_filter: blended.color_filter,
+        contrast: blended.contrast,
+        post_exposure: blended.post_exposure,
+        white_balance_temperature: blended.white_balance_temperature,
+        white_balance_tint: blended.white_balance_tint,
+        lift: blended.lift,
+        gamma: blended.gamma,
+        gain: blended.gain,
+        vignette_intensity: blended.vignette_intensity,
+        vignette_smoothness: blended.vignette_smoothness,
+    }
+}
+
+/// The position a camera blends its post volumes from: the position of the
+/// entity the camera belongs to.
+fn camera_position(runtime: &Runtime, entity: Option<EntityId>) -> [f32; 3] {
+    entity
+        .and_then(|entity| runtime.entity_transform(entity))
+        .map(|transform| transform.translation)
+        .unwrap_or([0.0, 0.0, 0.0])
+}
+
+/// The name of a camera, as the report spells it.
+fn camera_name(runtime: &Runtime, entity: Option<EntityId>, handle: u64) -> String {
+    entity
+        .and_then(|entity| runtime.scene_graph().and_then(|graph| graph.entity(entity)))
+        .map(|entity| entity.name.clone())
+        .unwrap_or_else(|| format!("camera {handle}"))
+}
+
+/// What one camera's post blend was made of: the volumes that took part,
+/// the camera's own layer and the blended parameters.
+fn post_volume_camera_report(
+    camera: String,
+    handle: u64,
+    blended: &BlendedPost,
+    volumes: &[ScenePostVolume],
+    layer: Option<&CameraPostLayer>,
+) -> PostVolumeCameraReport {
+    let contributors = blended
+        .contributors
+        .iter()
+        .map(|contributor| PostVolumeContributor {
+            profile_guid: contributor.profile_guid.clone(),
+            kind: contributor_kind(volumes, contributor),
+            is_global: contributor.is_global,
+            priority: contributor.priority,
+            weight: contributor.weight,
+            applied: contributor.applied,
+        })
+        .collect();
+    PostVolumeCameraReport {
+        camera,
+        camera_handle: handle,
+        contributors,
+        layer: layer.map(|layer| PostVolumeContributor {
+            profile_guid: layer.profile_guid.clone(),
+            kind: POST_VOLUME_KIND_POST_PROCESS_LAYER.to_string(),
+            is_global: false,
+            priority: 0.0,
+            weight: layer.weight,
+            applied: layer.weight > 0.0,
+        }),
+        fields: post_volume_blended_fields(&blended.fields),
+    }
+}
+
+/// The kind of the volume component a contributor came from.
+fn contributor_kind(volumes: &[ScenePostVolume], contributor: &VolumeContributorReport) -> String {
+    volumes
+        .iter()
+        .find(|volume| {
+            volume.contribution.profile_guid == contributor.profile_guid
+                && volume.contribution.priority == contributor.priority
+                && volume.contribution.is_global == contributor.is_global
+        })
+        .or_else(|| {
+            volumes
+                .iter()
+                .find(|volume| volume.contribution.profile_guid == contributor.profile_guid)
+        })
+        .map(|volume| volume.kind.clone())
+        .unwrap_or_default()
+}
+
+/// The blended parameters of a camera, as the report spells them.
+fn post_volume_blended_fields(fields: &BlendedPostFields) -> PostVolumeBlendedFields {
+    PostVolumeBlendedFields {
+        tonemapping_mode: fields.tonemapping_mode,
+        bloom_intensity: fields.bloom_intensity,
+        bloom_threshold: fields.bloom_threshold,
+        post_exposure: fields.post_exposure,
+        contrast: fields.contrast,
+        color_filter: fields.color_filter,
+        white_balance_temperature: fields.white_balance_temperature,
+        white_balance_tint: fields.white_balance_tint,
+        lift: fields.lift,
+        gamma: fields.gamma,
+        gain: fields.gain,
+        vignette_intensity: fields.vignette_intensity,
+        vignette_smoothness: fields.vignette_smoothness,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum EffectiveRenderPipeline {
     BuiltIn,
@@ -609,6 +757,9 @@ pub struct StagedCameraPass<'a> {
     pub view: Mat4,
     pub background: [f32; 3],
     pub instances: Vec<GpuMaterialInstance<'a>>,
+    /// The post settings this camera renders with: the blend of the
+    /// scene's post-processing volumes over the presenter's settings.
+    pub post: PostSettings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -813,6 +964,13 @@ pub struct GpuFramePresenter<'a> {
     overlay_drawn: bool,
     audio_paused: bool,
     last_error: Option<WindowError>,
+    /// The blended post settings of every camera, by camera handle.
+    blended_posts: HashMap<u64, PostSettings>,
+    /// The cache that keeps a camera's post blend until the volumes, the
+    /// camera or the camera's position change.
+    post_blend_cache: PostBlendCache,
+    /// What the last post blend was made of.
+    post_volume_report: PostVolumeReport,
 }
 
 impl<'a> GpuFramePresenter<'a> {
@@ -854,6 +1012,9 @@ impl<'a> GpuFramePresenter<'a> {
             overlay_drawn: false,
             audio_paused: false,
             last_error: None,
+            blended_posts: HashMap::new(),
+            post_blend_cache: PostBlendCache::new(),
+            post_volume_report: PostVolumeReport::default(),
         }
     }
 
@@ -1328,6 +1489,92 @@ impl<'a> GpuFramePresenter<'a> {
         self.renderer.post_settings()
     }
 
+    /// Blends the scene's post-processing volumes for every camera and
+    /// keeps the result until the volumes, the camera or the camera's
+    /// position change.
+    fn refresh_post_volumes(&mut self, runtime: &Runtime) {
+        let base = self.renderer.post_settings();
+        let fields = blended_fields_from_post(&base);
+        let volumes = runtime.post_volume_contributions();
+        let contributions: Vec<VolumeContribution> = volumes
+            .iter()
+            .map(|volume| volume.contribution.clone())
+            .collect();
+        let revision = runtime.post_volume_revision();
+        let mut blended_posts = HashMap::new();
+        let mut report = PostVolumeReport {
+            diagnostics: runtime.post_volume_diagnostics().to_vec(),
+            ..PostVolumeReport::default()
+        };
+        let cameras = runtime.ordered_scene_cameras();
+        if cameras.is_empty() {
+            // The frame draws through the presenter's own camera when the
+            // scene has none.
+            let entity = self.camera_binding.entity;
+            let position = camera_position(runtime, entity);
+            let layer = runtime.camera_post_layer(entity);
+            let blended = self.post_blend_cache.evaluate(
+                0,
+                position,
+                revision,
+                &fields,
+                &contributions,
+                layer.as_ref(),
+            );
+            blended_posts.insert(0, post_settings_from_blended(&base, &blended.fields));
+            report.cameras.push(post_volume_camera_report(
+                String::from("presenter camera"),
+                0,
+                blended,
+                &volumes,
+                layer.as_ref(),
+            ));
+        }
+        for (handle, camera) in cameras {
+            let position = camera_position(runtime, camera.entity);
+            let layer = runtime.camera_post_layer(camera.entity);
+            let blended = self.post_blend_cache.evaluate(
+                handle,
+                position,
+                revision,
+                &fields,
+                &contributions,
+                layer.as_ref(),
+            );
+            blended_posts.insert(handle, post_settings_from_blended(&base, &blended.fields));
+            report.cameras.push(post_volume_camera_report(
+                camera_name(runtime, camera.entity, handle),
+                handle,
+                blended,
+                &volumes,
+                layer.as_ref(),
+            ));
+        }
+        self.blended_posts = blended_posts;
+        self.post_volume_report = report;
+    }
+
+    /// The blended post settings of a camera: its own blend when the scene
+    /// has volumes, the presenter's settings otherwise.
+    fn post_settings_for_camera(&self, handle: u64) -> PostSettings {
+        self.blended_posts
+            .get(&handle)
+            .copied()
+            .unwrap_or_else(|| self.renderer.post_settings())
+    }
+
+    /// What the last post blend was made of: the contributing volumes, the
+    /// camera's own layer, the blended parameters and the diagnostics the
+    /// volumes raised.
+    pub fn post_volume_report(&self) -> &PostVolumeReport {
+        &self.post_volume_report
+    }
+
+    /// How many times a camera's post blend actually ran.
+    pub fn post_blend_evaluations(&self) -> u64 {
+        self.post_blend_cache.evaluation_count()
+    }
+
     pub fn shadow_settings(&self) -> ShadowSettings {
         self.renderer.shadow_settings()
     }
@@ -1541,6 +1788,7 @@ impl<'a> GpuFramePresenter<'a> {
             self.state.material_generation = Some(material_generation);
             self.refresh_materials(runtime);
         }
+        self.refresh_post_volumes(runtime);
         let fallback = if runtime.ordered_scene_cameras().is_empty() {
             Some(self.resolved_camera_and_view(runtime, width, height))
         } else {
@@ -1576,6 +1824,7 @@ impl<'a> GpuFramePresenter<'a> {
                 view,
                 background,
                 instances,
+                post: self.post_settings_for_camera(0),
             }];
         }
         ordered
@@ -1600,6 +1849,7 @@ impl<'a> GpuFramePresenter<'a> {
                     view,
                     background: scene_cam.params.background_color,
                     instances,
+                    post: self.post_settings_for_camera(handle),
                 }
             })
             .collect()
@@ -1637,6 +1887,7 @@ impl<'a> GpuFramePresenter<'a> {
         } else {
             None
         };
+        self.refresh_post_volumes(runtime);
         let staged_passes = self.stage_camera_passes_ref(runtime, width, height, fallback);
         let offscreen_passes: Vec<OffscreenCameraPass<'_>> = staged_passes
             .iter()
@@ -1648,6 +1899,7 @@ impl<'a> GpuFramePresenter<'a> {
                     light: &light,
                     background: pass.background,
                 },
+                post: pass.post,
             })
             .collect();
         let rgba = self.renderer.render_offscreen_cameras_frame_rgba(
@@ -1796,6 +2048,7 @@ impl<'a> GpuFramePresenter<'a> {
         }
         let overlay_items = self.current_overlay();
         self.refresh_scene(runtime);
+        self.refresh_post_volumes(runtime);
         // The live window path honors the same MSAA request the offscreen and
         // capture paths honor.
         self.renderer
@@ -1840,6 +2093,7 @@ impl<'a> GpuFramePresenter<'a> {
             size: (width, height),
             overlay: &overlay_items,
             canvas: &canvas,
+            post: self.post_settings_for_camera(self.staged_camera.unwrap_or(0)),
         };
         let Some(render) = self.surface_render.as_mut() else {
             self.last_error = Some(WindowError::Render(String::from(

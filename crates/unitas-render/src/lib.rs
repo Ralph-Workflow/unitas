@@ -9,6 +9,8 @@ pub mod math;
 pub mod mesh;
 pub mod model;
 pub mod particles;
+#[cfg(test)]
+mod post_effects_tests;
 pub mod render_graph;
 pub mod shadow;
 pub mod skybox;

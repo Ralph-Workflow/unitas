@@ -190,6 +190,8 @@ fn capture_ui_pixels(
         size: SIZE,
         overlay: &[],
         canvas: &canvas_items(rects, texts),
+
+        post: unitas_render::PostSettings::default(),
     };
     renderer.render_frame_to_view(&view, format, &frame)?;
     let pixels = read_view(renderer, &texture, SIZE.0, SIZE.1);
