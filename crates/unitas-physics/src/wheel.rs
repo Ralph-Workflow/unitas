@@ -12,6 +12,7 @@ const BUMP_STOP_FACTOR: f64 = 10.0;
 const RAD_PER_MINUTE: f64 = 60.0 / std::f64::consts::TAU;
 /// The most substeps the transient predictor runs for one tick.
 const MAX_SUBSTEPS: usize = 15;
+const MAX_TRANSIENT_ANGULAR_GROWTH: f64 = 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WheelError {
@@ -644,6 +645,13 @@ impl Vehicle {
             torque = add(torque, wheel_torque);
             // The transient carries the world gravity, which the runtime
             // world applies to the real body on its own.
+            // The predictor carries the chassis state of one tick. A vehicle
+            // whose wheels stand at the same place has no wheelbase to
+            // resist the drive reaction, so the chassis torque turns the
+            // predictor over and the runaway suspension force destroys the
+            // wheel contact geometry. The predictor bounds the rotation it
+            // adds to the chassis motion it starts from, so a runaway stays
+            // a bounded prediction.
             integrate_frame(
                 &mut transient,
                 add(gravity, wheel_force),
@@ -651,6 +659,7 @@ impl Vehicle {
                 step,
                 mass,
                 inertia,
+                magnitude(snapshot.angular_velocity) + MAX_TRANSIENT_ANGULAR_GROWTH,
             );
         }
         let count = substeps as f64;
@@ -1090,6 +1099,7 @@ fn integrate_frame(
     delta_seconds: f64,
     mass: f64,
     inertia: [f64; 3],
+    angular_limit: f64,
 ) {
     let acceleration = [force[0] / mass, force[1] / mass, force[2] / mass];
     frame.velocity = add(frame.velocity, scale(acceleration, delta_seconds));
@@ -1110,6 +1120,9 @@ fn integrate_frame(
         frame.angular_velocity,
         scale(angular_acceleration, delta_seconds),
     );
+    // The rotation follows the angular velocity the step just produced, so
+    // the velocity has to stay inside its bound before the rotation reads it.
+    frame.angular_velocity = clamp_magnitude(frame.angular_velocity, angular_limit);
 
     let derivative = rotation_derivative(frame.rotation, frame.angular_velocity);
     let integrated = [
@@ -1131,6 +1144,19 @@ fn cross(first: [f64; 3], second: [f64; 3]) -> [f64; 3] {
 
 fn scale(vector: [f64; 3], factor: f64) -> [f64; 3] {
     [vector[0] * factor, vector[1] * factor, vector[2] * factor]
+}
+
+fn clamp_magnitude(vector: [f64; 3], maximum: f64) -> [f64; 3] {
+    let length = magnitude(vector);
+    if length > maximum && length > 0.0 {
+        scale(vector, maximum / length)
+    } else {
+        vector
+    }
+}
+
+fn magnitude(vector: [f64; 3]) -> f64 {
+    (vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]).sqrt()
 }
 
 fn sign_of(value: f64) -> f64 {

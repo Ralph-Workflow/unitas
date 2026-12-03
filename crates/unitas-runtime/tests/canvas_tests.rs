@@ -363,7 +363,6 @@ fn canvas_binding_without_a_canvas_yields_no_items() {
         })],
         layout_groups: Vec::new(),
         content_size_fitters: Vec::new(),
-        ..Default::default()
     };
     let items: Vec<UiDrawItem> = CanvasState::new(binding).draw_items([800.0, 600.0]);
     assert!(items.is_empty());
@@ -1157,7 +1156,6 @@ fn rich_text_preferred_size_matches_rich_layout_not_stripped_plain() {
             vertical_fit: ContentSizeFitMode::PreferredSize,
             enabled: true,
         }],
-        ..Default::default()
     };
 
     let mut rich = CanvasState::new(binding);
@@ -1246,7 +1244,6 @@ fn rich_text_preferred_size_matches_the_boxed_draw_layout() {
             vertical_fit: ContentSizeFitMode::PreferredSize,
             enabled: true,
         }],
-        ..Default::default()
     };
     let mut canvas = CanvasState::new(binding);
     assert!(canvas.set_text_rich(text_id, true));
@@ -1369,7 +1366,6 @@ fn rich_text_preferred_size_uses_the_stretched_anchor_width() {
             vertical_fit: ContentSizeFitMode::PreferredSize,
             enabled: true,
         }],
-        ..Default::default()
     };
     let mut canvas = CanvasState::new(binding);
     assert!(canvas.set_text_font(text_id, FAMILY));
