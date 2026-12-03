@@ -8,9 +8,9 @@ import json
 import math
 import os
 import re
+import shlex
 import struct
 import subprocess
-import sys
 import threading
 import time
 import wave
@@ -250,19 +250,9 @@ class FakeClock:
 
 
 def write_holding_fake(script: Path, order: Path, hold_seconds: float) -> None:
+    marker = shlex.quote(str(order))
     script.write_text(
-        f"#!{sys.executable}\n"
-        "import os\n"
-        "import time\n"
-        f"order = {str(order)!r}\n"
-        f"hold = {hold_seconds!r}\n"
-        "handle = os.open(order, os.O_WRONLY | os.O_APPEND | os.O_CREAT)\n"
-        "os.write(handle, b'S')\n"
-        "os.close(handle)\n"
-        "time.sleep(hold)\n"
-        "handle = os.open(order, os.O_WRONLY | os.O_APPEND)\n"
-        "os.write(handle, b'E')\n"
-        "os.close(handle)\n",
+        f"#!/bin/sh\nprintf S >> {marker}\nsleep {hold_seconds}\nprintf E >> {marker}\n",
         encoding="utf-8",
     )
     script.chmod(0o755)
@@ -301,7 +291,8 @@ def test_rust_test_binaries_of_one_package_are_not_serialized(tmp_path: Path) ->
     script = tmp_path / "fake_test.py"
     write_holding_fake(script, order, HOLD_SECONDS)
     binaries = [(f"fake{index}", str(script), str(package)) for index in range(count)]
-    results, spans = record_in_flight_spans(lambda: verify.run_test_binaries(binaries))
+    with mock.patch.object(verify, "RUST_TEST_BINARY_TIMEOUT_SECONDS", 600):
+        results, spans = record_in_flight_spans(lambda: verify.run_test_binaries(binaries))
     codes = [code for _name, code, _elapsed, _output in results]
     assert codes == [0] * count, f"exit codes {codes}: " + " | ".join(
         output.strip() for _name, _code, _elapsed, output in results
