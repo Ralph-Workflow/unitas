@@ -344,3 +344,160 @@ fn starvation_declicks_through_the_device_handoff() {
         (BUFFER_FRAMES - STARVED_FRAMES) as u64
     );
 }
+
+/// The shapes a starved callback can take: an empty pull, a pull shorter
+/// than the declick window, repeated starvation, and a partial starvation.
+#[test]
+fn an_empty_pull_ramps_down_instead_of_hard_zeroing() {
+    let ring = SampleRing::new(4096);
+
+    let healthy = tone_block(BUFFER_FRAMES, 0);
+    ring.push(&healthy);
+    let mut played = vec![0.0f32; BUFFER_FRAMES * OUTPUT_CHANNELS];
+    assert_eq!(ring.fill(&mut played), BUFFER_FRAMES);
+    let last = played[played.len() - OUTPUT_CHANNELS];
+    assert!(
+        last.abs() > 0.1,
+        "the tone must be live at the seam, got {last}"
+    );
+
+    // The ring is dry: the pull gets no audio at all.
+    let mut starved = vec![0.0f32; BUFFER_FRAMES * OUTPUT_CHANNELS];
+    assert_eq!(ring.fill(&mut starved), 0);
+    assert_eq!(
+        starved[0], last,
+        "the starved pull must ramp down from the value the callback emitted last"
+    );
+
+    // The ramp reaches silence inside the declick window.
+    let ramp = mono(&starved);
+    let silent_at = ramp
+        .iter()
+        .position(|sample| *sample == 0.0)
+        .unwrap_or(ramp.len());
+    assert!(
+        silent_at <= DECLICK_FADE_FRAMES,
+        "the ramp must reach silence within {DECLICK_FADE_FRAMES} frames, got {silent_at}"
+    );
+
+    let mut seam = played.clone();
+    seam.extend_from_slice(&starved);
+    assert!(
+        max_step(&seam) <= MAX_SEAM_STEP,
+        "seam step {} over the bound",
+        max_step(&seam)
+    );
+    assert!(
+        max_i16_step(&seam) <= MAX_SEAM_STEP,
+        "i16 seam step {} over the bound",
+        max_i16_step(&seam)
+    );
+    assert!(starved.iter().all(|sample| (-1.0..=1.0).contains(sample)));
+
+    assert_eq!(ring.silent_frames(), BUFFER_FRAMES as u64);
+    assert_eq!(ring.underflow_frames(), 1);
+}
+
+#[test]
+fn a_short_callback_is_shaped_instead_of_left_verbatim() {
+    const SHORT: usize = 32;
+    let ring = SampleRing::new(4096);
+
+    ring.push(&tone_block(SHORT, 0));
+    let mut played = vec![0.0f32; SHORT * OUTPUT_CHANNELS];
+    assert_eq!(ring.fill(&mut played), SHORT);
+
+    // The ring is dry and the callback buffer cannot carry a full declick
+    // window: the shortfall still ramps instead of hard-zeroing.
+    let mut starved = vec![0.0f32; SHORT * OUTPUT_CHANNELS];
+    assert_eq!(ring.fill(&mut starved), 0);
+    let last = played[played.len() - OUTPUT_CHANNELS];
+    assert_eq!(
+        starved[0], last,
+        "a short starved callback must ramp down from the seam value"
+    );
+    assert!(
+        starved[0].abs() > 0.1,
+        "the short starved callback must not hard-zero, got {}",
+        starved[0]
+    );
+
+    let mut seam = played.clone();
+    seam.extend_from_slice(&starved);
+    assert!(
+        max_step(&seam) <= MAX_SEAM_STEP,
+        "seam step {} over the bound",
+        max_step(&seam)
+    );
+    assert_eq!(ring.underflow_frames(), 1);
+}
+
+#[test]
+fn repeated_starvation_keeps_the_seam_inside_the_bound() {
+    let ring = SampleRing::new(4096);
+
+    ring.push(&tone_block(BUFFER_FRAMES, 0));
+    let mut played = vec![0.0f32; BUFFER_FRAMES * OUTPUT_CHANNELS];
+    assert_eq!(ring.fill(&mut played), BUFFER_FRAMES);
+
+    let mut first = vec![0.0f32; BUFFER_FRAMES * OUTPUT_CHANNELS];
+    assert_eq!(ring.fill(&mut first), 0);
+    let mut second = vec![0.0f32; BUFFER_FRAMES * OUTPUT_CHANNELS];
+    assert_eq!(ring.fill(&mut second), 0);
+
+    let mut seam = played.clone();
+    seam.extend_from_slice(&first);
+    seam.extend_from_slice(&second);
+    assert!(
+        max_step(&seam) <= MAX_SEAM_STEP,
+        "seam step {} over the bound",
+        max_step(&seam)
+    );
+    assert!(
+        max_i16_step(&seam) <= MAX_SEAM_STEP,
+        "i16 seam step {} over the bound",
+        max_i16_step(&seam)
+    );
+    assert!(first.iter().all(|sample| (-1.0..=1.0).contains(sample)));
+    assert!(second.iter().all(|sample| (-1.0..=1.0).contains(sample)));
+    assert_eq!(ring.underflow_frames(), 2);
+    assert_eq!(ring.silent_frames(), 2 * BUFFER_FRAMES as u64);
+}
+
+#[test]
+fn a_partial_starvation_ramps_the_shortfall_down() {
+    const PARTIAL: usize = 30;
+    let ring = SampleRing::new(4096);
+
+    let partial = tone_block(PARTIAL, 0);
+    ring.push(&partial);
+    let mut out = vec![0.0f32; BUFFER_FRAMES * OUTPUT_CHANNELS];
+    assert_eq!(ring.fill(&mut out), PARTIAL);
+
+    // The delivered audio is verbatim: too little of it to fade without a
+    // tear, so the shortfall carries the ramp instead.
+    assert_eq!(&out[..PARTIAL * OUTPUT_CHANNELS], &partial[..]);
+    let seam = out[PARTIAL * OUTPUT_CHANNELS];
+    assert_eq!(
+        seam,
+        out[(PARTIAL - 1) * OUTPUT_CHANNELS],
+        "the shortfall must start at the last delivered value"
+    );
+    assert!(
+        max_step(&out) <= MAX_SEAM_STEP,
+        "seam step {} over the bound",
+        max_step(&out)
+    );
+    assert!(
+        max_i16_step(&out) <= MAX_SEAM_STEP,
+        "i16 seam step {} over the bound",
+        max_i16_step(&out)
+    );
+    assert!(out.iter().all(|sample| (-1.0..=1.0).contains(sample)));
+    assert_eq!(
+        ring.silent_frames(),
+        (BUFFER_FRAMES - PARTIAL) as u64,
+        "the counters must count the shortfall exactly"
+    );
+    assert_eq!(ring.underflow_frames(), 1);
+}

@@ -118,11 +118,12 @@ pub struct Light2D {
 
 pub const MAX_LIGHTS_2D: usize = 16;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum BlendMode {
     #[default]
     Opaque,
     Blend,
+    Additive,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -165,6 +166,6 @@ impl Default for Material {
 pub fn effective_alpha(material: &Material) -> f32 {
     match material.blend {
         BlendMode::Opaque => 1.0,
-        BlendMode::Blend => material.alpha.clamp(0.0, 1.0),
+        BlendMode::Blend | BlendMode::Additive => material.alpha.clamp(0.0, 1.0),
     }
 }

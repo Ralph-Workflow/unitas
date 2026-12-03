@@ -2379,7 +2379,12 @@ fn instance_arena_survives_a_frame_without_opaque_meshes() {
     };
     let device = renderer.device();
     let queue = renderer.queue();
-    let record = mesh_instancing::record_bytes(&Mat4::identity(), [1.0, 1.0, 1.0, 1.0], 1);
+    let record = mesh_instancing::record_bytes(
+        &Mat4::identity(),
+        [1.0, 1.0, 1.0, 1.0],
+        1,
+        [0.0, 0.0, 1.0, 1.0],
+    );
     let mut arena = mesh_instancing::InstanceArena::new(device);
     arena.update(device, queue, &[record]);
     arena.update(device, queue, &[]);

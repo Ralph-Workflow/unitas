@@ -3,6 +3,7 @@ use super::post::POST_PARAMS_SIZE;
 use super::solid_texture;
 use super::{DEPTH_FORMAT, GLOBAL_FLOATS, INSTANCE_FLOATS, Pipelines};
 use crate::light_2d::LIGHTS_2D_BYTES;
+use crate::model::BlendMode;
 
 /// The anisotropy cap of the samplers that filter mipmapped color textures.
 const MAX_ANISOTROPY: u16 = 4;
@@ -15,21 +16,50 @@ fn color_target(format: wgpu::TextureFormat) -> wgpu::ColorTargetState {
     }
 }
 
+fn alpha_blend_state() -> wgpu::BlendState {
+    wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::SrcAlpha,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        },
+        alpha: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        },
+    }
+}
+
+/// The blend state of an additive pass: the source colour adds to the
+/// destination colour.
+fn additive_blend_state() -> wgpu::BlendState {
+    wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        },
+        alpha: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        },
+    }
+}
+
 fn blend_color_target(format: wgpu::TextureFormat) -> wgpu::ColorTargetState {
     wgpu::ColorTargetState {
         format,
-        blend: Some(wgpu::BlendState {
-            color: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::SrcAlpha,
-                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                operation: wgpu::BlendOperation::Add,
-            },
-            alpha: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::One,
-                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                operation: wgpu::BlendOperation::Add,
-            },
-        }),
+        blend: Some(alpha_blend_state()),
+        write_mask: wgpu::ColorWrites::ALL,
+    }
+}
+
+fn additive_color_target(format: wgpu::TextureFormat) -> wgpu::ColorTargetState {
+    wgpu::ColorTargetState {
+        format,
+        blend: Some(additive_blend_state()),
         write_mask: wgpu::ColorWrites::ALL,
     }
 }
@@ -51,13 +81,13 @@ fn capture_mrt_targets(
     color_format: wgpu::TextureFormat,
     id_format: wgpu::TextureFormat,
     independent_blend: bool,
-    alpha_blend: bool,
+    color_blend: Option<wgpu::BlendState>,
 ) -> [Option<wgpu::ColorTargetState>; 2] {
     if independent_blend {
-        let color = if alpha_blend {
-            blend_color_target(color_format)
-        } else {
-            color_target(color_format)
+        let color = wgpu::ColorTargetState {
+            format: color_format,
+            blend: color_blend,
+            write_mask: wgpu::ColorWrites::ALL,
         };
         [Some(color), Some(id_target(id_format))]
     } else {
@@ -66,8 +96,6 @@ fn capture_mrt_targets(
 }
 
 struct PipelineEntryPoints<'a> {
-    lit: &'a str,
-    unlit: &'a str,
     sprite: &'a str,
 }
 
@@ -87,7 +115,6 @@ pub(super) fn create_pipelines_with_samples(
     format: wgpu::TextureFormat,
     sample_count: u32,
 ) -> Pipelines {
-    let targets = [Some(color_target(format))];
     let blend_targets = [Some(blend_color_target(format))];
     let instanced = create_instanced_pipelines(device, layout, shader, format, sample_count);
     build_pipelines(
@@ -97,11 +124,8 @@ pub(super) fn create_pipelines_with_samples(
             shader,
         },
         PipelineEntryPoints {
-            lit: "fs_lit",
-            unlit: "fs_unlit",
             sprite: "fs_sprite",
         },
-        &targets,
         &blend_targets,
         instanced,
         sample_count,
@@ -116,8 +140,12 @@ pub(super) fn create_capture_pipelines(
     id_format: wgpu::TextureFormat,
     independent_blend: bool,
 ) -> Pipelines {
-    let targets = capture_mrt_targets(color_format, id_format, independent_blend, false);
-    let blend_targets = capture_mrt_targets(color_format, id_format, independent_blend, true);
+    let blend_targets = capture_mrt_targets(
+        color_format,
+        id_format,
+        independent_blend,
+        Some(alpha_blend_state()),
+    );
     let instanced = create_instanced_capture_pipelines(
         device,
         layout,
@@ -133,11 +161,8 @@ pub(super) fn create_capture_pipelines(
             shader,
         },
         PipelineEntryPoints {
-            lit: "fs_capture_lit",
-            unlit: "fs_capture_unlit",
             sprite: "fs_capture_sprite",
         },
-        &targets,
         &blend_targets,
         instanced,
         1,
@@ -280,84 +305,31 @@ struct PipelineContext<'a> {
     shader: &'a wgpu::ShaderModule,
 }
 
-fn build_scene_pipelines(
-    context: &PipelineContext<'_>,
-    entry_points: &PipelineEntryPoints<'_>,
-    targets: &[Option<wgpu::ColorTargetState>],
-    sample_count: u32,
-) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
-    let lit = build_pipeline(
-        context,
-        entry_points.lit,
-        targets,
-        "lit",
-        true,
-        sample_count,
-    );
-    let unlit = build_pipeline(
-        context,
-        entry_points.unlit,
-        targets,
-        "unlit",
-        true,
-        sample_count,
-    );
-    (lit, unlit)
-}
-
 fn build_blend_pipelines(
     context: &PipelineContext<'_>,
     entry_points: &PipelineEntryPoints<'_>,
     blend_targets: &[Option<wgpu::ColorTargetState>],
     sample_count: u32,
-) -> (
-    wgpu::RenderPipeline,
-    wgpu::RenderPipeline,
-    wgpu::RenderPipeline,
-) {
-    let lit_blend = build_pipeline(
-        context,
-        entry_points.lit,
-        blend_targets,
-        "lit-blend",
-        false,
-        sample_count,
-    );
-    let unlit_blend = build_pipeline(
-        context,
-        entry_points.unlit,
-        blend_targets,
-        "unlit-blend",
-        false,
-        sample_count,
-    );
-    let sprite = build_pipeline(
+) -> wgpu::RenderPipeline {
+    build_pipeline(
         context,
         entry_points.sprite,
         blend_targets,
         "sprite",
         false,
         sample_count,
-    );
-    (lit_blend, unlit_blend, sprite)
+    )
 }
 
 fn build_pipelines(
     context: &PipelineContext<'_>,
     entry_points: PipelineEntryPoints<'_>,
-    targets: &[Option<wgpu::ColorTargetState>],
     blend_targets: &[Option<wgpu::ColorTargetState>],
     instanced: InstancedPipelines,
     sample_count: u32,
 ) -> Pipelines {
-    let (lit, unlit) = build_scene_pipelines(context, &entry_points, targets, sample_count);
-    let (lit_blend, unlit_blend, sprite) =
-        build_blend_pipelines(context, &entry_points, blend_targets, sample_count);
+    let sprite = build_blend_pipelines(context, &entry_points, blend_targets, sample_count);
     Pipelines {
-        lit,
-        unlit,
-        lit_blend,
-        unlit_blend,
         sprite,
         instanced,
     }
@@ -668,17 +640,47 @@ pub(super) fn create_default_material_bind(
     })
 }
 
-/// The instanced pipelines one render target set draws opaque meshes with.
+/// The instanced pipelines one render target set draws meshes with.
+#[derive(Clone)]
+pub(super) struct InstancedPipelineSet {
+    pub lit: wgpu::RenderPipeline,
+    pub unlit: wgpu::RenderPipeline,
+    pub lit_blend: wgpu::RenderPipeline,
+    pub unlit_blend: wgpu::RenderPipeline,
+    pub lit_additive: wgpu::RenderPipeline,
+    pub unlit_additive: wgpu::RenderPipeline,
+}
+
+impl InstancedPipelineSet {
+    /// The pipeline one batch draws with: its lit state and its blend mode
+    /// pick the pipeline.
+    pub(super) fn pipeline(&self, lit: bool, blend: BlendMode) -> &wgpu::RenderPipeline {
+        match (lit, blend) {
+            (true, BlendMode::Opaque) => &self.lit,
+            (false, BlendMode::Opaque) => &self.unlit,
+            (true, BlendMode::Blend) => &self.lit_blend,
+            (false, BlendMode::Blend) => &self.unlit_blend,
+            (true, BlendMode::Additive) => &self.lit_additive,
+            (false, BlendMode::Additive) => &self.unlit_additive,
+        }
+    }
+}
+
+/// The instanced pipelines one render target set draws meshes with.
 #[derive(Clone)]
 pub(super) enum InstancedPipelines {
-    Scene {
-        lit: wgpu::RenderPipeline,
-        unlit: wgpu::RenderPipeline,
-    },
-    Capture {
-        lit: wgpu::RenderPipeline,
-        unlit: wgpu::RenderPipeline,
-    },
+    Scene(InstancedPipelineSet),
+    Capture(InstancedPipelineSet),
+}
+
+impl InstancedPipelines {
+    /// The pipeline set of the target set.
+    pub(super) fn set(&self) -> &InstancedPipelineSet {
+        match self {
+            InstancedPipelines::Scene(set) => set,
+            InstancedPipelines::Capture(set) => set,
+        }
+    }
 }
 
 const INSTANCED_BUFFERS: [Option<wgpu::VertexBufferLayout<'static>>; 2] =
@@ -688,6 +690,8 @@ struct InstancedEntryPoints<'a> {
     vertex: &'a str,
     lit: &'a str,
     unlit: &'a str,
+    additive_lit: &'a str,
+    additive_unlit: &'a str,
 }
 
 struct InstancedPipelineShape<'a> {
@@ -776,32 +780,84 @@ fn build_instanced_color_set(
     shader: &wgpu::ShaderModule,
     entry_points: &InstancedEntryPoints<'_>,
     targets: &[Option<wgpu::ColorTargetState>],
+    blend_targets: &[Option<wgpu::ColorTargetState>],
+    additive_targets: &[Option<wgpu::ColorTargetState>],
     sample_count: u32,
-) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
-    (
-        build_instanced_color_pipeline(
-            (device, layout, shader),
-            InstancedColorShape {
-                entry_points,
-                fragment_entry: entry_points.lit,
-                targets,
-                label: "instanced-lit",
-                depth_write: true,
-                sample_count,
-            },
-        ),
-        build_instanced_color_pipeline(
-            (device, layout, shader),
-            InstancedColorShape {
-                entry_points,
-                fragment_entry: entry_points.unlit,
-                targets,
-                label: "instanced-unlit",
-                depth_write: true,
-                sample_count,
-            },
-        ),
-    )
+) -> InstancedPipelineSet {
+    let lit = build_instanced_color_pipeline(
+        (device, layout, shader),
+        InstancedColorShape {
+            entry_points,
+            fragment_entry: entry_points.lit,
+            targets,
+            label: "instanced-lit",
+            depth_write: true,
+            sample_count,
+        },
+    );
+    let unlit = build_instanced_color_pipeline(
+        (device, layout, shader),
+        InstancedColorShape {
+            entry_points,
+            fragment_entry: entry_points.unlit,
+            targets,
+            label: "instanced-unlit",
+            depth_write: true,
+            sample_count,
+        },
+    );
+    let lit_blend = build_instanced_color_pipeline(
+        (device, layout, shader),
+        InstancedColorShape {
+            entry_points,
+            fragment_entry: entry_points.lit,
+            targets: blend_targets,
+            label: "instanced-lit-blend",
+            depth_write: false,
+            sample_count,
+        },
+    );
+    let unlit_blend = build_instanced_color_pipeline(
+        (device, layout, shader),
+        InstancedColorShape {
+            entry_points,
+            fragment_entry: entry_points.unlit,
+            targets: blend_targets,
+            label: "instanced-unlit-blend",
+            depth_write: false,
+            sample_count,
+        },
+    );
+    let lit_additive = build_instanced_color_pipeline(
+        (device, layout, shader),
+        InstancedColorShape {
+            entry_points,
+            fragment_entry: entry_points.additive_lit,
+            targets: additive_targets,
+            label: "instanced-lit-additive",
+            depth_write: false,
+            sample_count,
+        },
+    );
+    let unlit_additive = build_instanced_color_pipeline(
+        (device, layout, shader),
+        InstancedColorShape {
+            entry_points,
+            fragment_entry: entry_points.additive_unlit,
+            targets: additive_targets,
+            label: "instanced-unlit-additive",
+            depth_write: false,
+            sample_count,
+        },
+    );
+    InstancedPipelineSet {
+        lit,
+        unlit,
+        lit_blend,
+        unlit_blend,
+        lit_additive,
+        unlit_additive,
+    }
 }
 
 pub(super) fn create_instanced_pipelines(
@@ -812,20 +868,26 @@ pub(super) fn create_instanced_pipelines(
     sample_count: u32,
 ) -> InstancedPipelines {
     let targets = [Some(color_target(format))];
+    let blend_targets = [Some(blend_color_target(format))];
+    let additive_targets = [Some(additive_color_target(format))];
     let entry_points = InstancedEntryPoints {
         vertex: "vs_main_instanced",
         lit: "fs_lit_instanced",
         unlit: "fs_unlit_instanced",
+        additive_lit: "fs_lit_instanced_additive",
+        additive_unlit: "fs_unlit_instanced_additive",
     };
-    let (lit, unlit) = build_instanced_color_set(
+    let set = build_instanced_color_set(
         device,
         layout,
         shader,
         &entry_points,
         &targets,
+        &blend_targets,
+        &additive_targets,
         sample_count,
     );
-    InstancedPipelines::Scene { lit, unlit }
+    InstancedPipelines::Scene(set)
 }
 
 pub(super) fn create_instanced_capture_pipelines(
@@ -836,15 +898,42 @@ pub(super) fn create_instanced_capture_pipelines(
     id_format: wgpu::TextureFormat,
     independent_blend: bool,
 ) -> InstancedPipelines {
-    let targets = capture_mrt_targets(color_format, id_format, independent_blend, false);
+    let targets = capture_mrt_targets(
+        color_format,
+        id_format,
+        independent_blend,
+        Some(wgpu::BlendState::REPLACE),
+    );
+    let blend_targets = capture_mrt_targets(
+        color_format,
+        id_format,
+        independent_blend,
+        Some(alpha_blend_state()),
+    );
+    let additive_targets = capture_mrt_targets(
+        color_format,
+        id_format,
+        independent_blend,
+        Some(additive_blend_state()),
+    );
     let entry_points = InstancedEntryPoints {
         vertex: "vs_main_instanced",
         lit: "fs_capture_lit_instanced",
         unlit: "fs_capture_unlit_instanced",
+        additive_lit: "fs_capture_lit_instanced",
+        additive_unlit: "fs_capture_unlit_instanced",
     };
-    let (lit, unlit) =
-        build_instanced_color_set(device, layout, shader, &entry_points, &targets, 1);
-    InstancedPipelines::Capture { lit, unlit }
+    let set = build_instanced_color_set(
+        device,
+        layout,
+        shader,
+        &entry_points,
+        &targets,
+        &blend_targets,
+        &additive_targets,
+        1,
+    );
+    InstancedPipelines::Capture(set)
 }
 
 pub(super) fn build_instanced_shadow_pipeline(
@@ -883,7 +972,7 @@ mod capture_mrt_tests {
             wgpu::TextureFormat::Rgba8UnormSrgb,
             wgpu::TextureFormat::R32Uint,
             false,
-            true,
+            Some(super::alpha_blend_state()),
         );
         assert!(matches!(
             targets[0].as_ref().map(|target| target.blend.is_none()),
@@ -905,7 +994,7 @@ mod capture_mrt_tests {
             wgpu::TextureFormat::Rgba8UnormSrgb,
             wgpu::TextureFormat::R32Uint,
             true,
-            false,
+            Some(wgpu::BlendState::REPLACE),
         );
         assert!(matches!(
             targets[0].as_ref().map(|target| target.blend.is_some()),

@@ -1,15 +1,19 @@
 use std::collections::HashMap;
 
 use crate::math::Mat4;
+use crate::model::BlendMode;
 
 use super::{DrawItem, MaterialKey, PreparedDraw};
 
-/// Bytes in one mesh instance record: four model columns, rgba colour, object id.
-pub(crate) const INSTANCE_RECORD_SIZE: usize = 96;
+/// Bytes in one mesh instance record: four model columns, rgba colour, object
+/// id, and the uv rect the instance samples.
+pub(crate) const INSTANCE_RECORD_SIZE: usize = 112;
 
 const MODEL_BYTES: usize = 64;
 const COLOR_BYTES: usize = 16;
 const ID_BYTES: usize = 4;
+const UV_BYTES: usize = 16;
+const UV_OFFSET: usize = MODEL_BYTES + COLOR_BYTES + ID_BYTES + 12;
 
 /// Identity of the material binding one draw uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -18,12 +22,14 @@ pub(crate) enum MaterialId {
     Key(MaterialKey),
 }
 
-/// Identity of one opaque batch: prepared mesh, material binding, lit state.
+/// Identity of one opaque batch: prepared mesh, material binding, lit state,
+/// and the blend the batch draws with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct BatchKey {
     pub mesh: u64,
     pub material: MaterialId,
     pub lit: bool,
+    pub blend: BlendMode,
 }
 
 /// One opaque batch: its members in opaque order and its instance range.
@@ -35,11 +41,12 @@ pub(crate) struct OpaqueBatch {
     pub count: u32,
 }
 
-/// The 96-byte instance record of one object.
+/// The 112-byte instance record of one object.
 pub(crate) fn record_bytes(
     model: &Mat4,
     color: [f32; 4],
     object_id: u32,
+    uv_rect: [f32; 4],
 ) -> [u8; INSTANCE_RECORD_SIZE] {
     let mut bytes = [0u8; INSTANCE_RECORD_SIZE];
     bytes[0..MODEL_BYTES].copy_from_slice(bytemuck::cast_slice::<f32, u8>(model.as_array()));
@@ -47,23 +54,25 @@ pub(crate) fn record_bytes(
         .copy_from_slice(bytemuck::cast_slice::<f32, u8>(&color));
     bytes[MODEL_BYTES + COLOR_BYTES..MODEL_BYTES + COLOR_BYTES + ID_BYTES]
         .copy_from_slice(&object_id.to_le_bytes());
+    bytes[UV_OFFSET..UV_OFFSET + UV_BYTES]
+        .copy_from_slice(bytemuck::cast_slice::<f32, u8>(&uv_rect));
     bytes
 }
 
-/// Groups the opaque items into batches and builds their instance records.
+/// Groups the items of one pass into batches and builds their instance
+/// records.
 ///
-/// Batches keep the order of their first member in the opaque order and the
-/// members of a batch keep the opaque order, so the frame stays deterministic.
-pub(crate) fn plan_opaque_batches(
+/// Batches keep the order of their first member in the given order and the
+/// members of a batch keep that order, so the frame stays deterministic.
+pub(crate) fn plan_batches(
     items: &[DrawItem<'_>],
     prepared: &[PreparedDraw],
+    order: &[usize],
 ) -> (Vec<OpaqueBatch>, Vec<[u8; INSTANCE_RECORD_SIZE]>) {
     let mut batches: Vec<OpaqueBatch> = Vec::new();
     let mut lookup: HashMap<BatchKey, usize> = HashMap::new();
-    for (index, item) in items.iter().enumerate() {
-        if item.alpha < 1.0 {
-            continue;
-        }
+    for &index in order {
+        let item = &items[index];
         let Some(mesh) = &prepared[index].mesh else {
             continue;
         };
@@ -71,6 +80,7 @@ pub(crate) fn plan_opaque_batches(
             mesh: mesh.id,
             material: prepared[index].material_id,
             lit: item.instance.lit,
+            blend: item.blend(),
         };
         match lookup.get(&key) {
             Some(&batch) => batches[batch].members.push(index),
@@ -102,6 +112,7 @@ pub(crate) fn plan_opaque_batches(
                     item.alpha,
                 ],
                 item.object_id,
+                item.uv_rect,
             ));
         }
     }

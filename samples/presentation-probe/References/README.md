@@ -59,6 +59,21 @@ resolution of 800 by 600, so `ProbeButtonA` covers the screen rectangle from
 160 to 320 pixels and `ProbeButtonB` the rectangle from 480 to 640 pixels at
 the vertical centre.
 
+## Video material-override reference
+
+`video_material_override.bmp` is the reference of the
+`video_material_override_render` checkpoint of `Scenarios/video_playback.json`:
+the 640x360 capture of `Assets/Scenes/Video.unity` taken while the
+material-override player is paused on frame 12 of `probe-clip.mp4`, with an
+allowed fraction of differing pixels of 0.02.
+
+It is the capture the scenario runner writes itself on every run of the lane,
+so it is a real capture of the scene rather than a drawn file. At the time of
+approval the picture shows the scene background with the `VideoQuad` rendered
+black: the decoded frame does not reach the quad yet, so the reference pins
+the geometry and the background of the capture and not the video picture.
+Re-approve the file once the decoded frame is visible on the quad.
+
 ## Text fixtures
 
 `Assets/Scenes/Text.unity` holds a `ProbeCanvas` with the four legacy `Text`

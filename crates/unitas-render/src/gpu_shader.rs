@@ -66,6 +66,7 @@ struct Lights2D {
 
 struct InstancedInputs {
     @location(15) @interpolate(flat) object_id: u32,
+    @location(16) uv_rect: vec4<f32>,
 };
 
 struct VertexOut {
@@ -152,7 +153,7 @@ fn vs_main_instanced(
     out.normal = select(vec3<f32>(0.0, 0.0, 0.0), transformed / len, len > 1e-8);
     out.tangent = (model * vec4<f32>(tangent, 0.0)).xyz;
     out.color = instance_color.rgb;
-    out.uv = uv;
+    out.uv = inst_inputs.uv_rect.xy + uv * inst_inputs.uv_rect.zw;
     out.world_pos = world.xyz;
     out.alpha = instance_color.a;
     out.instance_object_id = inst_inputs.object_id;
@@ -298,6 +299,16 @@ fn fs_lit_instanced(vs_out: VertexOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_unlit_instanced(vs_out: VertexOut) -> @location(0) vec4<f32> {
     return vec4<f32>(apply_fog(vs_out.color, vs_out.world_pos), vs_out.alpha);
+}
+
+@fragment
+fn fs_lit_instanced_additive(vs_out: VertexOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(surface_color(vs_out) * vs_out.alpha, vs_out.alpha);
+}
+
+@fragment
+fn fs_unlit_instanced_additive(vs_out: VertexOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(apply_fog(vs_out.color, vs_out.world_pos) * vs_out.alpha, vs_out.alpha);
 }
 
 fn sprite_light(world_xy: vec2<f32>) -> vec3<f32> {
@@ -530,7 +541,7 @@ pub(super) const VERTEX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::Vertex
     attributes: &ATTRIBUTES,
 };
 
-pub(super) const MESH_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 6] = [
+pub(super) const MESH_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 7] = [
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x4,
         offset: 0,
@@ -561,11 +572,16 @@ pub(super) const MESH_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 6] = [
         offset: 80,
         shader_location: 15,
     },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 96,
+        shader_location: 16,
+    },
 ];
 
 pub(super) const MESH_INSTANCE_LAYOUT: wgpu::VertexBufferLayout<'static> =
     wgpu::VertexBufferLayout {
-        array_stride: 96,
+        array_stride: 112,
         step_mode: wgpu::VertexStepMode::Instance,
         attributes: &MESH_INSTANCE_ATTRIBUTES,
     };
@@ -591,9 +607,9 @@ mod tests {
             .iter()
             .map(|attribute| attribute.offset)
             .collect();
-        assert_eq!(locations, vec![10, 11, 12, 13, 14, 15]);
-        assert_eq!(offsets, vec![0, 16, 32, 48, 64, 80]);
-        assert_eq!(MESH_INSTANCE_LAYOUT.array_stride, 96);
+        assert_eq!(locations, vec![10, 11, 12, 13, 14, 15, 16]);
+        assert_eq!(offsets, vec![0, 16, 32, 48, 64, 80, 96]);
+        assert_eq!(MESH_INSTANCE_LAYOUT.array_stride, 112);
         assert_eq!(
             MESH_INSTANCE_LAYOUT.step_mode,
             wgpu::VertexStepMode::Instance

@@ -32,7 +32,7 @@ use gpu_pipelines::{
     create_scene_pipeline_layout, create_scene_shader, create_shadow_layout,
     create_shadow_pipeline_layout, create_shadow_resources, create_shadow_sampler,
 };
-use mesh_instancing::{InstanceArena, MaterialId, OpaqueBatch, plan_opaque_batches};
+use mesh_instancing::{InstanceArena, MaterialId, OpaqueBatch, plan_batches};
 pub use retained::{RetainedObjectUpdate, RetainedUploadStats};
 use retained::{RetainedSlots, SLOT_FLOATS, SlotRange, object_constants};
 
@@ -324,10 +324,6 @@ where
 
 #[derive(Clone)]
 struct Pipelines {
-    lit: wgpu::RenderPipeline,
-    unlit: wgpu::RenderPipeline,
-    lit_blend: wgpu::RenderPipeline,
-    unlit_blend: wgpu::RenderPipeline,
     sprite: wgpu::RenderPipeline,
     instanced: InstancedPipelines,
 }
@@ -391,10 +387,11 @@ struct SceneLightingState {
     environment: EnvironmentSettings,
 }
 
-/// The instance buffer and the opaque batches of the frame being drawn.
+/// The instance buffer and the batches of the frame being drawn.
 struct InstanceState {
     arena: InstanceArena,
     plan: Vec<OpaqueBatch>,
+    transparent_plan: Vec<OpaqueBatch>,
 }
 
 pub struct Renderer {
@@ -435,6 +432,7 @@ pub struct Renderer {
     object_upload_slots: AtomicU32,
     opaque_batches: AtomicU32,
     opaque_instances: AtomicU32,
+    transparent_batches: AtomicU32,
     ui_draw_calls: AtomicU32,
     instances: Mutex<InstanceState>,
     post: Mutex<post::PostState>,
@@ -703,6 +701,7 @@ impl Renderer {
         let instances = InstanceState {
             arena: InstanceArena::new(&device),
             plan: Vec::new(),
+            transparent_plan: Vec::new(),
         };
         let post = post::PostState::new(&device);
         let text = Self::create_text_state();
@@ -744,6 +743,7 @@ impl Renderer {
             object_upload_slots: AtomicU32::new(0),
             opaque_batches: AtomicU32::new(0),
             opaque_instances: AtomicU32::new(0),
+            transparent_batches: AtomicU32::new(0),
             ui_draw_calls: AtomicU32::new(0),
             instances: Mutex::new(instances),
             post: Mutex::new(post),
@@ -888,6 +888,12 @@ impl Renderer {
     /// Instances drawn by those opaque batches in the most recent rendered frame.
     pub fn opaque_instance_count(&self) -> u32 {
         self.opaque_instances.load(Ordering::Relaxed)
+    }
+
+    /// Instanced batches submitted by the transparent pass in the most recent
+    /// rendered frame.
+    pub fn transparent_batch_count(&self) -> u32 {
+        self.transparent_batches.load(Ordering::Relaxed)
     }
 
     pub fn ui_draw_call_count(&self) -> u32 {
@@ -1976,17 +1982,29 @@ impl Renderer {
                 &frustum,
             );
         }
-        let (plan, records) = plan_opaque_batches(items, &prepared);
+        let (plan, records) = plan_batches(items, &prepared, &opaque_order(items));
+        let (mut transparent_plan, transparent_records) =
+            plan_batches(items, &prepared, &transparent_order(items, view));
         let batch_count = plan.len() as u32;
         let instance_count: u32 = plan.iter().map(|batch| batch.count).sum();
+        let transparent_count = transparent_plan.len() as u32;
+        let mut records = records;
+        let offset = records.len() as u32;
+        for batch in &mut transparent_plan {
+            batch.first += offset;
+        }
+        records.extend(transparent_records);
         {
             let mut instances = lock(&self.instances);
             instances.arena.update(&self.device, &self.queue, &records);
             instances.plan = plan;
+            instances.transparent_plan = transparent_plan;
         }
         self.opaque_batches.store(batch_count, Ordering::Relaxed);
         self.opaque_instances
             .store(instance_count, Ordering::Relaxed);
+        self.transparent_batches
+            .store(transparent_count, Ordering::Relaxed);
         let sprite_slot = items.len();
         let mut state = lock(&self.uniforms);
         let needed = items
@@ -2071,34 +2089,27 @@ impl Renderer {
         }
     }
 
-    /// Draws the opaque batches with the instanced pipelines.
+    /// Draws the batches of one pass with the instanced pipelines.
     ///
     /// One batch is one instanced draw over the instances of every member, and
     /// the culled members are skipped without breaking the batch apart.
-    fn draw_opaque_batches(
+    fn draw_batches(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         pipelines: &Pipelines,
         prepared: &[PreparedDraw],
         state: &UniformState,
+        plan: &[OpaqueBatch],
     ) {
-        let (plan, instances) = {
-            let instances = lock(&self.instances);
-            (instances.plan.clone(), instances.arena.buffer().clone())
-        };
-        for batch in &plan {
+        let instances = lock(&self.instances).arena.buffer().clone();
+        for batch in plan {
             let Some(member) = batch.members.first() else {
                 continue;
             };
             let Some(mesh) = &prepared[*member].mesh else {
                 continue;
             };
-            let pipeline = match (&pipelines.instanced, batch.key.lit) {
-                (InstancedPipelines::Scene { lit, .. }, true) => lit,
-                (InstancedPipelines::Scene { unlit, .. }, false) => unlit,
-                (InstancedPipelines::Capture { lit, .. }, true) => lit,
-                (InstancedPipelines::Capture { unlit, .. }, false) => unlit,
-            };
+            let pipeline = pipelines.instanced.set().pipeline(batch.key.lit, batch.key.blend);
             pass.set_pipeline(pipeline);
             let material_bind = prepared[*member]
                 .material_bind
@@ -2153,43 +2164,18 @@ impl Renderer {
         let shadow = lock(&self.shadow);
         pass.set_bind_group(0, &state.global_bind_group, &[]);
         pass.set_bind_group(3, &shadow.bind_group, &[]);
-        if indices
+        let transparent = indices
             .iter()
-            .all(|index| items[*index].alpha >= 1.0 && items[*index].uv_rect == FULL_UV_RECT)
-        {
-            self.draw_opaque_batches(pass, pipelines, prepared, &state);
-            return;
-        }
-        for &index in indices {
-            let item = &items[index];
-            let mesh = match &prepared[index].mesh {
-                Some(mesh) => mesh,
-                None => continue,
-            };
-            if !prepared[index].visible {
-                continue;
+            .any(|index| items[*index].is_translucent());
+        let plan = {
+            let instances = lock(&self.instances);
+            if transparent {
+                instances.transparent_plan.clone()
+            } else {
+                instances.plan.clone()
             }
-            pass.set_bind_group(
-                1,
-                &state.instance_bind_group,
-                &[object_slot_byte_offset(prepared[index].slot) as u32],
-            );
-            let material_bind = prepared[index]
-                .material_bind
-                .as_ref()
-                .unwrap_or(&self.material_bind);
-            pass.set_bind_group(2, material_bind, &[]);
-            let pipeline = match (item.instance.lit, item.alpha < 1.0) {
-                (true, true) => &pipelines.lit_blend,
-                (true, false) => &pipelines.lit,
-                (false, true) => &pipelines.unlit_blend,
-                (false, false) => &pipelines.unlit,
-            };
-            pass.set_pipeline(pipeline);
-            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..mesh.index_count, 0, 0..1);
-        }
+        };
+        self.draw_batches(pass, pipelines, prepared, &state, &plan);
     }
 
     fn encode_sprite_pass(
@@ -2445,6 +2431,7 @@ fn material_key(material: &Material) -> MaterialKey {
         blend: match &material.blend {
             BlendMode::Opaque => 0,
             BlendMode::Blend => 1,
+            BlendMode::Additive => 2,
         },
     }
 }
@@ -2489,6 +2476,28 @@ struct DrawItem<'a> {
     uv_rect: [f32; 4],
     object_id: u32,
     slot: usize,
+}
+
+impl<'a> DrawItem<'a> {
+    /// The blend the item draws with: the blend mode of its material.
+    pub(crate) fn blend(&self) -> BlendMode {
+        match self.material {
+            Some(material) => material.blend,
+            None => {
+                if self.alpha < 1.0 {
+                    BlendMode::Blend
+                } else {
+                    BlendMode::Opaque
+                }
+            }
+        }
+    }
+
+    /// Whether the item draws in the transparent pass: a translucent item or
+    /// an item whose material blends.
+    pub(crate) fn is_translucent(&self) -> bool {
+        self.alpha < 1.0 || self.blend() != BlendMode::Opaque
+    }
 }
 
 fn plain_draw_items<'a>(instances: &[GpuInstance<'a>]) -> Vec<DrawItem<'a>> {
@@ -2604,7 +2613,7 @@ fn opaque_order(items: &[DrawItem<'_>]) -> Vec<usize> {
     items
         .iter()
         .enumerate()
-        .filter_map(|(index, item)| (item.alpha >= 1.0).then_some(index))
+        .filter_map(|(index, item)| (!item.is_translucent()).then_some(index))
         .collect()
 }
 
@@ -2612,7 +2621,7 @@ fn transparent_order(items: &[DrawItem<'_>], view: Mat4) -> Vec<usize> {
     let mut translucent: Vec<usize> = items
         .iter()
         .enumerate()
-        .filter_map(|(index, item)| (item.alpha < 1.0).then_some(index))
+        .filter_map(|(index, item)| item.is_translucent().then_some(index))
         .collect();
     translucent.sort_by(|&a, &b| {
         let depth_a = view

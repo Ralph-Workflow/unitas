@@ -50,6 +50,14 @@ pub struct SampleRing {
     // starvation. Zero means the ring plays continuously. Only the callback
     // thread touches it, so the relaxed discipline of the counters holds.
     ramp_up_remaining: AtomicU32,
+    // The value the callback emitted last, and the silence ramp that follows
+    // a starvation: the ramp starts at that value and reaches silence over
+    // DECLICK_FADE_FRAMES frames, so a pull that gets no audio at all ramps
+    // down instead of hard-zeroing a live tone.
+    last_emitted: AtomicU32,
+    tail_start: AtomicU32,
+    tail_done: AtomicU32,
+    tail_active: AtomicU32,
 }
 
 impl SampleRing {
@@ -72,6 +80,10 @@ impl SampleRing {
             silent_frames: AtomicU64::new(0),
             underflow_frames: AtomicU64::new(0),
             ramp_up_remaining: AtomicU32::new(0),
+            last_emitted: AtomicU32::new(0),
+            tail_start: AtomicU32::new(0),
+            tail_done: AtomicU32::new(0),
+            tail_active: AtomicU32::new(0),
         }
     }
 
@@ -153,48 +165,95 @@ impl SampleRing {
         available
     }
     /// Shapes a starvation seam so the callback never hard-zeros a tone: the
-    /// starved pull fades its delivered tail toward silence and the next pull
-    /// ramps the resumed audio back up. Atomics only, no locks and no
-    /// allocation: this runs inside the device callback.
+    /// starved pull fades its delivered tail toward silence, a pull that gets
+    /// too little audio to fade ramps the shortfall down from the value the
+    /// callback emitted last, and the next pull ramps the resumed audio back
+    /// up. Atomics only, no locks and no allocation: this runs inside the
+    /// device callback.
     fn apply_declick(&self, out: &mut [f32], available: usize, capacity_frames: usize) {
-        // A ramp needs a full window inside the callback buffer; a shorter
-        // buffer cannot carry one, so its frames stay verbatim.
-        if capacity_frames < DECLICK_FADE_FRAMES {
+        if capacity_frames == 0 {
             return;
         }
         let starved = available < capacity_frames;
         let mut remaining = self.ramp_up_remaining.load(Ordering::Relaxed);
-        if !starved && remaining == 0 {
-            return;
-        }
-        if available > 0 {
-            if remaining > 0 {
-                // The audio resumes from silence: ramp the first window up.
-                let ramp = DECLICK_FADE_FRAMES as u32;
-                let frames = available.min(DECLICK_FADE_FRAMES);
-                for frame in 0..frames {
-                    let gain =
-                        (ramp.saturating_sub(remaining) + frame as u32 + 1) as f32 / ramp as f32;
-                    scale_frame(out, frame, gain);
-                }
-                remaining = remaining.saturating_sub(frames as u32);
+
+        // The resumed audio ramps up from the silence the starvation left.
+        if remaining > 0 && available > 0 {
+            let previous = f32::from_bits(self.last_emitted.load(Ordering::Relaxed));
+            let first = out[0];
+            let ratio = previous / first;
+            let floor = 1.0 / DECLICK_FADE_FRAMES as f32;
+            // The ramp starts where the silence ended, so the seam is a ramp
+            // and not a step, and it never starts below the floor that keeps
+            // a full window of ramp.
+            let start_level = if ratio.is_finite() && ratio > 0.0 {
+                ratio.clamp(floor, 1.0)
+            } else {
+                floor
+            };
+            let frames = available.min(DECLICK_FADE_FRAMES);
+            for frame in 0..frames {
+                let t = (frame + 1) as f32 / DECLICK_FADE_FRAMES as f32;
+                scale_frame(out, frame, start_level + (1.0 - start_level) * t);
             }
-            if starved {
-                // The ring ran short: fade the delivered tail toward silence
-                // so the zero that follows it is not a step.
-                let fade = DECLICK_FADE_FRAMES.min(available);
-                let start = available - fade;
-                let span = (fade - 1).max(1) as f32;
-                for offset in 0..fade {
-                    let gain = (fade - 1 - offset) as f32 / span;
-                    scale_frame(out, start + offset, gain);
-                }
+            remaining = remaining.saturating_sub(frames as u32);
+        }
+
+        // A starvation with a full window of delivered audio fades that tail
+        // toward silence, so the frames behind it are already at silence.
+        if starved && available >= DECLICK_FADE_FRAMES {
+            let fade = DECLICK_FADE_FRAMES;
+            let start = available - fade;
+            let span = (fade - 1).max(1) as f32;
+            for offset in 0..fade {
+                let gain = (fade - 1 - offset) as f32 / span;
+                scale_frame(out, start + offset, gain);
             }
         }
+
         if starved {
+            // Delivered audio sets the seam the silence ramp starts from.
+            if available > 0 {
+                self.tail_active.store(0, Ordering::Relaxed);
+            }
+            if self.tail_active.load(Ordering::Relaxed) == 0 {
+                let seam = if available > 0 {
+                    out[available - 1]
+                } else {
+                    f32::from_bits(self.last_emitted.load(Ordering::Relaxed))
+                };
+                self.tail_start.store(seam.to_bits(), Ordering::Relaxed);
+                self.tail_done.store(0, Ordering::Relaxed);
+                self.tail_active.store(1, Ordering::Relaxed);
+            }
+            // The shortfall carries the ramp down from the seam value.
+            let start = f32::from_bits(self.tail_start.load(Ordering::Relaxed));
+            let mut done = self.tail_done.load(Ordering::Relaxed);
+            for frame in available..capacity_frames {
+                if done >= DECLICK_FADE_FRAMES as u32 {
+                    break;
+                }
+                let level = 1.0 - done as f32 / DECLICK_FADE_FRAMES as f32;
+                let index = frame * OUTPUT_CHANNELS;
+                out[index] = start * level;
+                if let Some(sample) = out.get_mut(index + 1) {
+                    *sample = start * level;
+                }
+                done += 1;
+            }
+            self.tail_done.store(done, Ordering::Relaxed);
+            if done >= DECLICK_FADE_FRAMES as u32 {
+                self.tail_active.store(0, Ordering::Relaxed);
+            }
             // The next audio resumes from silence and ramps up over a window.
             remaining = DECLICK_FADE_FRAMES as u32;
+        } else {
+            // Continuous playback carries no silence ramp.
+            self.tail_active.store(0, Ordering::Relaxed);
         }
+
+        let last = out[capacity_frames - 1];
+        self.last_emitted.store(last.to_bits(), Ordering::Relaxed);
         self.ramp_up_remaining.store(remaining, Ordering::Relaxed);
     }
 
@@ -217,6 +276,10 @@ impl SampleRing {
         self.write_frame.store(0, Ordering::Release);
         self.read_frame.store(0, Ordering::Release);
         self.ramp_up_remaining.store(0, Ordering::Relaxed);
+        self.last_emitted.store(0, Ordering::Relaxed);
+        self.tail_start.store(0, Ordering::Relaxed);
+        self.tail_done.store(0, Ordering::Relaxed);
+        self.tail_active.store(0, Ordering::Relaxed);
     }
 
     pub fn pending_frames(&self) -> usize {
