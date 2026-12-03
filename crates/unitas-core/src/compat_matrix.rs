@@ -142,7 +142,7 @@ pub const SUPPORTED_PACKAGE_MATRIX: &[PackageMatrixEntry] = &[
         state: CompatibilityState::Supported,
         owning_spec: "ui-audio-input.md",
         owning_feature_id: "UI-001",
-        state_notes: "Supported: RectTransform anchors, pivot, sizeDelta, and anchoredPosition are settable at runtime and resolve screen-space overlay rectangles, with the resolved world corners readable from the same native rect model",
+        state_notes: "Supported: RectTransform anchors, pivot, sizeDelta, and anchoredPosition are settable at runtime and resolve screen-space overlay rectangles, with the resolved world corners readable from the same native rect model; Toggle, Slider, ScrollRect, InputField, and CanvasGroup controls serialize in a cooked scene and decode into the runtime canvas state, and the canvas pass draws the toggle check graphic and the slider fill and handle",
     },
     PackageMatrixEntry {
         package_id: "com.unity.textmeshpro",

@@ -1581,6 +1581,34 @@ impl Runtime {
             .any(|renderer| renderer.entity == Some(entity))
     }
 
+    /// The material the entity's scene renderer draws with, when the entity
+    /// has a renderer that draws with one.
+    pub(crate) fn scene_renderer_material(&self, entity: EntityId) -> Option<u64> {
+        self.render
+            .renderers
+            .values()
+            .find(|renderer| renderer.entity == Some(entity))
+            .and_then(|renderer| renderer.material)
+    }
+
+    /// Writes an image into the albedo of the material the entity's scene
+    /// renderer draws with and bumps that material's revision, so the
+    /// presenter re-uploads the material to the GPU on the next frame.
+    pub(crate) fn set_scene_renderer_albedo(&mut self, entity: EntityId, image: Image) -> bool {
+        let Some(handle) = self.scene_renderer_material(entity) else {
+            return false;
+        };
+        let Some(material) = self.render.materials.get_mut(&handle) else {
+            return false;
+        };
+        if material.albedo.as_ref() == Some(&image) {
+            return true;
+        }
+        material.albedo = Some(image);
+        self.render.bump_material_revision(handle);
+        true
+    }
+
     pub(crate) fn render_frame(
         &mut self,
         camera: u64,

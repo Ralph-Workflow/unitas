@@ -37,7 +37,7 @@ use crate::canvas_gpu::canvas_ui_items;
 use crate::input::InputState;
 use crate::runtime::{RenderCameraParams, RenderLight};
 
-mod gpu_scene;
+pub(crate) mod gpu_scene;
 
 pub(crate) use gpu_scene::scene_gpu_meshes_for_frustum;
 pub use gpu_scene::{

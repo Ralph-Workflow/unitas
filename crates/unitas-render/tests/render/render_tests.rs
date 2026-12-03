@@ -536,22 +536,25 @@ fn material_instances<'a>(
             mesh,
             attributes: Some(attributes),
             model: scaled_translated_model(1.0, Vec3::new(-2.0, 0.0, 0.0)),
-            color: [1.0, 1.0, 1.0],
+            color: [1.0, 1.0, 1.0, 1.0],
             material: flat,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
         GpuMaterialInstance {
             mesh,
             attributes: Some(attributes),
             model: scaled_translated_model(1.0, Vec3::new(0.0, 0.0, 0.0)),
-            color: [1.0, 1.0, 1.0],
+            color: [1.0, 1.0, 1.0, 1.0],
             material: flat,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
         GpuMaterialInstance {
             mesh,
             attributes: Some(attributes),
             model: scaled_translated_model(1.0, Vec3::new(2.0, 0.0, 0.0)),
-            color: [1.0, 1.0, 1.0],
+            color: [1.0, 1.0, 1.0, 1.0],
             material: textured,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
     ]
 }

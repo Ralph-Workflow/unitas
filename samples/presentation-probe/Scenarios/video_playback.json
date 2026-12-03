@@ -72,6 +72,23 @@
       "kind": "log",
       "severity": "log",
       "contains": "[probe] video error received VideoPlayer playback failed"
+    },
+    {
+      "id": "video_material_override_presented",
+      "after_step": 3,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] video material override presented frame 12"
+    },
+    {
+      "id": "video_material_override_render",
+      "after_step": 5,
+      "kind": "render_capture",
+      "camera": "Main Camera",
+      "width": 640,
+      "height": 360,
+      "reference": "../References/video_material_override.bmp",
+      "tolerance": 0.02
     }
   ]
 }

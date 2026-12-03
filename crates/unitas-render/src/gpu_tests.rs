@@ -4,6 +4,7 @@ use crate::camera::look_at;
 use crate::capture::CaptureInstance;
 use crate::mesh::cube;
 use crate::model::{BlendMode, Material};
+use crate::particles::particle_quad;
 use crate::render_graph::RenderTargetKind;
 use crate::skybox::FogKind;
 
@@ -583,8 +584,9 @@ fn textured_quad_samples_expected_texels() -> Result<(), Box<dyn std::error::Err
         mesh: &mesh,
         attributes: Some(&attributes),
         model: Mat4::identity(),
-        color: [1.0, 1.0, 1.0],
+        color: [1.0, 1.0, 1.0, 1.0],
         material: &material,
+        uv_rect: [0.0, 0.0, 1.0, 1.0],
     }];
     let unlit_ambient = DirectionalLight {
         direction: Vec3::new(0.4, 0.7, 0.6),
@@ -629,8 +631,9 @@ fn emissive_is_visible_with_a_black_albedo_and_no_light() -> Result<(), Box<dyn 
         mesh: &mesh,
         attributes: Some(&attributes),
         model: Mat4::identity(),
-        color: [0.0, 0.0, 0.0],
+        color: [0.0, 0.0, 0.0, 1.0],
         material: &material,
+        uv_rect: [0.0, 0.0, 1.0, 1.0],
     }];
     let unlit_ambient = DirectionalLight {
         direction: Vec3::new(0.4, 0.7, 0.6),
@@ -724,15 +727,17 @@ fn blended_center_pixel(renderer: &Renderer) -> Result<[u8; 3], Box<dyn std::err
             mesh: &quad,
             attributes: None,
             model: model(Vec3::new(0.0, 0.0, -1.0), 1.0),
-            color: [1.0, 0.0, 0.0],
+            color: [1.0, 0.0, 0.0, 1.0],
             material: &transparent_mat,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
         GpuMaterialInstance {
             mesh: &quad,
             attributes: None,
             model: model(Vec3::ZERO, 1.0),
-            color: [0.0, 0.0, 1.0],
+            color: [0.0, 0.0, 1.0, 1.0],
             material: &opaque_mat,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
     ];
     let unlit_ambient = DirectionalLight {
@@ -1498,7 +1503,13 @@ fn retained_model(translation: f32) -> Mat4 {
 }
 
 fn retained_constants(slot: u32, translation: f32) -> [f32; retained::CONSTANT_FLOATS] {
-    retained::object_constants(retained_model(translation), [1.0, 1.0, 1.0], 1.0, slot + 1)
+    retained::object_constants(
+        retained_model(translation),
+        [1.0, 1.0, 1.0],
+        1.0,
+        slot + 1,
+        FULL_UV_RECT,
+    )
 }
 
 fn flush_pending(slots: &mut retained::RetainedSlots) {
@@ -1674,7 +1685,8 @@ fn retained_removal_and_slot_reuse_plan_only_the_new_constants() {
             .all(|value| *value == 0.0)
     );
     flush_pending(&mut slots);
-    let reused = retained::object_constants(retained_model(42.0), [1.0, 1.0, 1.0], 1.0, 99);
+    let reused =
+        retained::object_constants(retained_model(42.0), [1.0, 1.0, 1.0], 1.0, 99, FULL_UV_RECT);
     assert!(slots.set_constants(1, &reused));
     let writes = planned_object_writes(&slots);
     assert_eq!(writes.len(), 1);
@@ -1722,8 +1734,9 @@ fn retained_draw_items_keep_their_slot_and_object_id() {
             mesh: &mesh,
             attributes: None,
             model: retained_model(1.0),
-            color: [0.5, 0.25, 0.75],
+            color: [0.5, 0.25, 0.75, 1.0],
             material,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
     }];
     let items = retained_draw_items(&draws);
@@ -2059,15 +2072,17 @@ fn opaque_batches_split_on_lit_state_and_material_binding() -> Result<(), Box<dy
                 mesh: &mesh,
                 attributes: None,
                 model: model(Vec3::new(-1.2, 0.0, 0.0), 1.0),
-                color: [1.0, 0.0, 0.0],
+                color: [1.0, 0.0, 0.0, 1.0],
                 material: &matte,
+                uv_rect: [0.0, 0.0, 1.0, 1.0],
             },
             GpuMaterialInstance {
                 mesh: &mesh,
                 attributes: None,
                 model: model(Vec3::new(1.2, 0.0, 0.0), 1.0),
-                color: [0.0, 1.0, 0.0],
+                color: [0.0, 1.0, 0.0, 1.0],
                 material: &smooth,
+                uv_rect: [0.0, 0.0, 1.0, 1.0],
             },
         ];
         renderer.render_offscreen_materials(
@@ -2099,15 +2114,17 @@ fn opaque_batches_split_on_lit_state_and_material_binding() -> Result<(), Box<dy
                 mesh: &mesh,
                 attributes: None,
                 model: model(Vec3::new(-1.2, 0.0, 0.0), 1.0),
-                color: [1.0, 0.0, 0.0],
+                color: [1.0, 0.0, 0.0, 1.0],
                 material: &matte,
+                uv_rect: [0.0, 0.0, 1.0, 1.0],
             },
             GpuMaterialInstance {
                 mesh: &mesh,
                 attributes: None,
                 model: model(Vec3::new(1.2, 0.0, 0.0), 1.0),
-                color: [0.0, 1.0, 0.0],
+                color: [0.0, 1.0, 0.0, 1.0],
                 material: &matte,
+                uv_rect: [0.0, 0.0, 1.0, 1.0],
             },
         ];
         renderer.render_offscreen_materials(
@@ -2150,22 +2167,25 @@ fn blended_and_shadow_casting_objects_keep_their_render_paths()
             mesh: &mesh,
             attributes: None,
             model: model(Vec3::new(-1.2, 0.0, 0.0), 1.0),
-            color: [0.0, 0.0, 1.0],
+            color: [0.0, 0.0, 1.0, 1.0],
             material: &matte,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
         GpuMaterialInstance {
             mesh: &mesh,
             attributes: None,
             model: model(Vec3::new(1.2, 0.0, 0.0), 1.0),
-            color: [0.0, 0.0, 1.0],
+            color: [0.0, 0.0, 1.0, 1.0],
             material: &matte,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
         GpuMaterialInstance {
             mesh: &mesh,
             attributes: None,
             model: model(Vec3::new(-1.2, 0.0, -1.0), 1.0),
-            color: [1.0, 0.0, 0.0],
+            color: [1.0, 0.0, 0.0, 1.0],
             material: &blended,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
     ];
     let ambient_only = DirectionalLight {
@@ -2996,5 +3016,88 @@ fn fog_tints_far_surfaces_more_and_exp2_is_denser_than_exp()
     );
     renderer.set_fog_settings(FogSettings::default());
     renderer.set_scene_lighting(&[], [0.0, 0.0, 0.0]);
+    Ok(())
+}
+
+#[test]
+fn particle_billboard_honours_its_uv_rect_and_its_alpha() -> Result<(), Box<dyn std::error::Error>>
+{
+    let renderer = match renderer_or_skip() {
+        Some(renderer) => renderer,
+        None => return Ok(()),
+    };
+    let (mesh, attributes) = particle_quad();
+    let mut texture = Image::new(2, 2);
+    texture.pixels[0] = [255, 0, 0];
+    texture.pixels[1] = [0, 255, 0];
+    texture.pixels[2] = [0, 0, 255];
+    texture.pixels[3] = [255, 255, 255];
+    let material = Material {
+        albedo: Some(texture),
+        ..Material::plain()
+    };
+    let unlit = DirectionalLight {
+        direction: Vec3::new(0.4, 0.7, 0.6),
+        color: [1.0, 1.0, 1.0],
+        intensity: 0.0,
+    };
+    let model = Mat4::from_cols_array([
+        2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ]);
+    let render = |alpha: f32, uv_rect: [f32; 4]| {
+        let instances = [GpuMaterialInstance {
+            mesh,
+            attributes: Some(attributes),
+            model,
+            color: [1.0, 1.0, 1.0, alpha],
+            material: &material,
+            uv_rect,
+        }];
+        renderer.render_offscreen_materials(
+            &instances,
+            &camera(),
+            view(),
+            &unlit,
+            [0.0, 0.0, 0.0],
+            (32, 32),
+        )
+    };
+
+    // The opaque quad draws a run of its own and shows the whole texture.
+    let opaque = render(1.0, FULL_UV_RECT)?;
+    assert_eq!(renderer.opaque_instance_count(), 1);
+    let opaque_pixel = opaque.get_pixel(16, 16);
+    assert!(
+        opaque_pixel[0] > 0 || opaque_pixel[1] > 0 || opaque_pixel[2] > 0,
+        "the opaque particle quad must cover the frame, pixel {opaque_pixel:?}"
+    );
+
+    // The alpha of the particle modulates the pixels it draws.
+    let transparent = render(0.0, FULL_UV_RECT)?;
+    assert_eq!(
+        transparent.get_pixel(16, 16),
+        [0, 0, 0],
+        "a particle with no alpha must leave the frame untouched"
+    );
+    let blended = render(0.5, FULL_UV_RECT)?;
+    let blended_pixel = blended.get_pixel(16, 16);
+    assert!(
+        blended_pixel[0] < opaque_pixel[0] && blended_pixel[1] < opaque_pixel[1],
+        "the alpha of the particle must scale the pixels it draws, opaque {opaque_pixel:?} blended {blended_pixel:?}"
+    );
+
+    // The uv rectangle of the particle selects the part of the texture it draws.
+    let top_left = render(1.0, [0.0, 0.0, 0.5, 0.5])?;
+    let top_left_pixel = top_left.get_pixel(16, 16);
+    assert!(
+        top_left_pixel[0] > 200 && top_left_pixel[1] < 40 && top_left_pixel[2] < 40,
+        "the uv rectangle must select the red quarter of the texture, pixel {top_left_pixel:?}"
+    );
+    let bottom_right = render(1.0, [0.5, 0.5, 0.5, 0.5])?;
+    let bottom_right_pixel = bottom_right.get_pixel(16, 16);
+    assert!(
+        bottom_right_pixel[0] > 200 && bottom_right_pixel[1] > 200 && bottom_right_pixel[2] > 200,
+        "the uv rectangle must select the white quarter of the texture, pixel {bottom_right_pixel:?}"
+    );
     Ok(())
 }

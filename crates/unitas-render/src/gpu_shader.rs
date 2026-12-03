@@ -34,6 +34,7 @@ struct InstanceData {
     model: mat4x4<f32>,
     color: vec4<f32>,
     flags: vec4<f32>,
+    uv_rect: vec4<f32>,
 };
 
 struct MaterialParams {
@@ -106,7 +107,7 @@ fn vs_main(
     out.normal = select(vec3<f32>(0.0, 0.0, 0.0), transformed / len, len > 1e-8);
     out.tangent = (inst.model * vec4<f32>(tangent, 0.0)).xyz;
     out.color = inst.color.rgb * vcolor.rgb;
-    out.uv = uv;
+    out.uv = inst.uv_rect.xy + uv * inst.uv_rect.zw;
     out.world_pos = world.xyz;
     out.alpha = inst.color.a * vcolor.a;
     return out;

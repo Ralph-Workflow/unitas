@@ -609,6 +609,7 @@ fn panel_binding() -> UiBinding {
         UiElementComponent::Image(image) => image.entity = entity,
         UiElementComponent::Text(text) => text.entity = entity,
         UiElementComponent::Button(button) => button.entity = entity,
+        _ => {}
     };
     let mut panel_image = plain_image([0.1, 0.1, 0.1, 1.0]);
     set_entity(&mut panel_image, PANEL_ID);

@@ -136,6 +136,21 @@ impl UiComponents {
                 UiElementComponent::Button(button) => button.entity == entity,
                 UiElementComponent::Image(image) => image.entity == entity,
                 UiElementComponent::Text(_) => false,
+                UiElementComponent::Toggle {
+                    entity: control, ..
+                }
+                | UiElementComponent::Slider {
+                    entity: control, ..
+                }
+                | UiElementComponent::ScrollRect {
+                    entity: control, ..
+                }
+                | UiElementComponent::InputField {
+                    entity: control, ..
+                }
+                | UiElementComponent::CanvasGroup {
+                    entity: control, ..
+                } => *control == entity,
             })
     }
 

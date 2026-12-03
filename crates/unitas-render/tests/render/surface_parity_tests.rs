@@ -151,8 +151,9 @@ fn scene<'a>(
             mesh,
             attributes: None,
             model: Mat4::from_cols_array(values),
-            color: [0.8, 0.4, 0.2],
+            color: [0.8, 0.4, 0.2, 1.0],
             material: &DEFAULT_MATERIAL,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
         GpuMaterialInstance {
             mesh,
@@ -162,8 +163,9 @@ fn scene<'a>(
                 shifted[12] = 1.5;
                 shifted
             }),
-            color: [0.2, 0.6, 0.9],
+            color: [0.2, 0.6, 0.9, 1.0],
             material: &DEFAULT_MATERIAL,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
     ];
     let scene = RenderScene {

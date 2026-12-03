@@ -801,7 +801,7 @@ impl CanvasState {
             .iter()
             .map(|rect| (rect.entity, rect.clone()))
             .collect();
-        Self {
+        let mut state = Self {
             binding,
             rects,
             focused: None,
@@ -837,7 +837,133 @@ impl CanvasState {
             screen_dpi: 0.0,
             layout_group_overrides: RwLock::new(HashMap::new()),
             fitter_overrides: RwLock::new(HashMap::new()),
+        };
+        state.load_controls();
+        state
+    }
+
+    /// The controls the scene authored, loaded into the runtime's control
+    /// maps so the draw and input paths see them.
+    fn load_controls(&mut self) {
+        let elements = std::mem::take(&mut self.binding.elements);
+        for element in &elements {
+            match element {
+                UiElementComponent::Toggle {
+                    entity,
+                    is_on,
+                    interactable,
+                    enabled,
+                    graphic,
+                    group,
+                } => {
+                    self.set_toggle(UiToggleComponent {
+                        entity: *entity,
+                        is_on: *is_on,
+                        interactable: *interactable,
+                        enabled: *enabled,
+                        graphic: *graphic,
+                        group: *group,
+                    });
+                }
+                UiElementComponent::Slider {
+                    entity,
+                    value,
+                    min_value,
+                    max_value,
+                    whole_numbers,
+                    interactable,
+                    enabled,
+                    direction,
+                    fill_rect,
+                    handle_rect,
+                } => {
+                    self.set_slider(UiSliderComponent {
+                        entity: *entity,
+                        value: *value,
+                        min_value: *min_value,
+                        max_value: *max_value,
+                        whole_numbers: *whole_numbers,
+                        interactable: *interactable,
+                        enabled: *enabled,
+                        direction: SliderDirection::from_u32(u32::from(*direction))
+                            .unwrap_or_default(),
+                        fill_rect: *fill_rect,
+                        handle_rect: *handle_rect,
+                    });
+                }
+                UiElementComponent::ScrollRect {
+                    entity,
+                    content,
+                    viewport,
+                    horizontal,
+                    vertical,
+                    scroll_sensitivity,
+                    normalized_position,
+                    enabled,
+                } => {
+                    self.set_scroll_rect(UiScrollRectComponent {
+                        entity: *entity,
+                        content: *content,
+                        viewport: *viewport,
+                        horizontal: *horizontal,
+                        vertical: *vertical,
+                        scroll_sensitivity: *scroll_sensitivity,
+                        normalized_position: *normalized_position,
+                        enabled: *enabled,
+                    });
+                }
+                UiElementComponent::InputField {
+                    entity,
+                    text,
+                    placeholder,
+                    caret_position,
+                    interactable,
+                    character_limit,
+                    color,
+                    placeholder_color,
+                    background_color,
+                    font_size,
+                    enabled,
+                } => {
+                    self.set_input_field(UiInputFieldComponent {
+                        entity: *entity,
+                        text: text.clone(),
+                        placeholder: placeholder.clone(),
+                        caret_position: *caret_position,
+                        interactable: *interactable,
+                        character_limit: *character_limit,
+                        color: *color,
+                        placeholder_color: *placeholder_color,
+                        background_color: *background_color,
+                        font_size: *font_size,
+                        enabled: *enabled,
+                        editing_original_text: None,
+                        was_canceled: false,
+                    });
+                }
+                UiElementComponent::CanvasGroup {
+                    entity,
+                    alpha,
+                    interactable,
+                    blocks_raycasts,
+                    ignore_parent_groups,
+                    enabled,
+                } => {
+                    self.set_canvas_group(UiCanvasGroupComponent {
+                        entity: *entity,
+                        alpha: *alpha,
+                        interactable: *interactable,
+                        blocks_raycasts: *blocks_raycasts,
+                        ignore_parent_groups: *ignore_parent_groups,
+                        enabled: *enabled,
+                    });
+                }
+                UiElementComponent::Image(_)
+                | UiElementComponent::Text(_)
+                | UiElementComponent::Button(_) => {}
+            }
         }
+        self.binding.elements = elements;
     }
 
     pub fn binding(&self) -> &UiBinding {
@@ -1712,6 +1838,10 @@ impl CanvasState {
         true
     }
 
+    pub fn canvas_group(&self, entity: EntityId) -> Option<&UiCanvasGroupComponent> {
+        self.canvas_groups.get(&entity)
+    }
+
     fn applicable_groups(&self, entity: EntityId) -> Vec<&UiCanvasGroupComponent> {
         let mut groups = Vec::new();
         if let Some(chain) = self.chain_to_canvas(entity) {
@@ -2276,6 +2406,11 @@ impl CanvasState {
                 self.push_text_draw_items(text, rect_px, scale, texts, modifiers, items);
             }
             UiElementComponent::Button(_) => {}
+            UiElementComponent::Toggle { .. }
+            | UiElementComponent::Slider { .. }
+            | UiElementComponent::ScrollRect { .. }
+            | UiElementComponent::InputField { .. }
+            | UiElementComponent::CanvasGroup { .. } => {}
         }
     }
 

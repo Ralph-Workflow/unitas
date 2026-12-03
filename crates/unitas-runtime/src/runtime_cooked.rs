@@ -1063,6 +1063,158 @@ fn register_cooked_ui_sprite(entity_id: u64, sprite: Option<&CookedTextureBlob>)
     Some(guid)
 }
 
+/// The cooked ui elements become the runtime ui element components.
+fn ui_elements_from_cooked(scene: &CookedScene) -> Vec<UiElementComponent> {
+    scene
+        .ui_elements
+        .iter()
+        .map(|element| match element {
+            CookedUiElement::Image {
+                entity: id,
+                color,
+                sprite,
+                enabled,
+                draw_mode,
+                sprite_border,
+            } => UiElementComponent::Image(UiImageComponent {
+                entity: entity(*id),
+                color: *color,
+                sprite_guid: register_cooked_ui_sprite(*id, sprite.as_ref()),
+                enabled: *enabled,
+                draw_mode: draw_mode_from_code(*draw_mode),
+                sprite_border: *sprite_border,
+            }),
+            CookedUiElement::Text {
+                entity: id,
+                text,
+                color,
+                font_size,
+                enabled,
+                best_fit,
+                rich_text,
+            } => UiElementComponent::Text(UiTextComponent {
+                entity: entity(*id),
+                text: text.clone(),
+                color: *color,
+                font_size: *font_size,
+                enabled: *enabled,
+                best_fit: best_fit.map(|best_fit| TextBestFit {
+                    enabled: best_fit.enabled,
+                    min_size: best_fit.min_size,
+                    max_size: best_fit.max_size,
+                }),
+                rich_text: *rich_text,
+            }),
+            CookedUiElement::Button {
+                entity: id,
+                target_graphic,
+                interactable,
+            } => UiElementComponent::Button(UiButtonComponent {
+                entity: entity(*id),
+                target_graphic: target_graphic.map(entity),
+                interactable: *interactable,
+            }),
+            CookedUiElement::Toggle {
+                entity: id,
+                is_on,
+                interactable,
+                enabled,
+                graphic,
+                group,
+            } => UiElementComponent::Toggle {
+                entity: entity(*id),
+                is_on: *is_on,
+                interactable: *interactable,
+                enabled: *enabled,
+                graphic: graphic.map(entity),
+                group: group.map(entity),
+            },
+            CookedUiElement::Slider {
+                entity: id,
+                value,
+                min_value,
+                max_value,
+                whole_numbers,
+                interactable,
+                enabled,
+                direction,
+                fill_rect,
+                handle_rect,
+            } => UiElementComponent::Slider {
+                entity: entity(*id),
+                value: *value,
+                min_value: *min_value,
+                max_value: *max_value,
+                whole_numbers: *whole_numbers,
+                interactable: *interactable,
+                enabled: *enabled,
+                direction: *direction,
+                fill_rect: fill_rect.map(entity),
+                handle_rect: handle_rect.map(entity),
+            },
+            CookedUiElement::ScrollRect {
+                entity: id,
+                content,
+                viewport,
+                horizontal,
+                vertical,
+                scroll_sensitivity,
+                normalized_position,
+                enabled,
+            } => UiElementComponent::ScrollRect {
+                entity: entity(*id),
+                content: content.map(entity),
+                viewport: viewport.map(entity),
+                horizontal: *horizontal,
+                vertical: *vertical,
+                scroll_sensitivity: *scroll_sensitivity,
+                normalized_position: *normalized_position,
+                enabled: *enabled,
+            },
+            CookedUiElement::InputField {
+                entity: id,
+                text,
+                placeholder,
+                caret_position,
+                interactable,
+                character_limit,
+                color,
+                placeholder_color,
+                background_color,
+                font_size,
+                enabled,
+            } => UiElementComponent::InputField {
+                entity: entity(*id),
+                text: text.clone(),
+                placeholder: placeholder.clone(),
+                caret_position: *caret_position,
+                interactable: *interactable,
+                character_limit: *character_limit,
+                color: *color,
+                placeholder_color: *placeholder_color,
+                background_color: *background_color,
+                font_size: *font_size,
+                enabled: *enabled,
+            },
+            CookedUiElement::CanvasGroup {
+                entity: id,
+                alpha,
+                interactable,
+                blocks_raycasts,
+                ignore_parent_groups,
+                enabled,
+            } => UiElementComponent::CanvasGroup {
+                entity: entity(*id),
+                alpha: *alpha,
+                interactable: *interactable,
+                blocks_raycasts: *blocks_raycasts,
+                ignore_parent_groups: *ignore_parent_groups,
+                enabled: *enabled,
+            },
+        })
+        .collect()
+}
+
 pub(crate) fn ui_from_cooked(scene: &CookedScene) -> UiBinding {
     UiBinding {
         canvases: scene
@@ -1093,57 +1245,7 @@ pub(crate) fn ui_from_cooked(scene: &CookedScene) -> UiBinding {
                 pivot: rect.pivot,
             })
             .collect(),
-        elements: scene
-            .ui_elements
-            .iter()
-            .map(|element| match element {
-                CookedUiElement::Image {
-                    entity: id,
-                    color,
-                    sprite,
-                    enabled,
-                    draw_mode,
-                    sprite_border,
-                } => UiElementComponent::Image(UiImageComponent {
-                    entity: entity(*id),
-                    color: *color,
-                    sprite_guid: register_cooked_ui_sprite(*id, sprite.as_ref()),
-                    enabled: *enabled,
-                    draw_mode: draw_mode_from_code(*draw_mode),
-                    sprite_border: *sprite_border,
-                }),
-                CookedUiElement::Text {
-                    entity: id,
-                    text,
-                    color,
-                    font_size,
-                    enabled,
-                    best_fit,
-                    rich_text,
-                } => UiElementComponent::Text(UiTextComponent {
-                    entity: entity(*id),
-                    text: text.clone(),
-                    color: *color,
-                    font_size: *font_size,
-                    enabled: *enabled,
-                    best_fit: best_fit.map(|best_fit| TextBestFit {
-                        enabled: best_fit.enabled,
-                        min_size: best_fit.min_size,
-                        max_size: best_fit.max_size,
-                    }),
-                    rich_text: *rich_text,
-                }),
-                CookedUiElement::Button {
-                    entity: id,
-                    target_graphic,
-                    interactable,
-                } => UiElementComponent::Button(UiButtonComponent {
-                    entity: entity(*id),
-                    target_graphic: target_graphic.map(entity),
-                    interactable: *interactable,
-                }),
-            })
-            .collect(),
+        elements: ui_elements_from_cooked(scene),
         layout_groups: scene
             .layout_groups
             .iter()
@@ -1437,4 +1539,226 @@ mod baked_side_map_tests {
         assert!(meshes[&3][0].convex);
         assert_eq!(meshes[&3][0].indices, vec![0, 1, 2]);
     }
+}
+
+#[cfg(test)]
+mod cooked_canvas_tests {
+    use super::*;
+    use crate::canvas::{CanvasState, SliderDirection};
+    use unitas_asset::cooked_scene::{CookedScene, CookedUiElement, cook_scene_file};
+
+    const SCREEN: [f32; 2] = [800.0, 600.0];
+
+    fn control_entity(
+        scene: &CookedScene,
+        pick: impl Fn(&CookedUiElement) -> bool,
+        name: &str,
+    ) -> Result<EntityId, Box<dyn std::error::Error>> {
+        let element = scene
+            .ui_elements
+            .iter()
+            .find(|element| pick(element))
+            .ok_or_else(|| format!("the cooked scene has no {name}"))?;
+        Ok(match element {
+            CookedUiElement::Image { entity, .. }
+            | CookedUiElement::Text { entity, .. }
+            | CookedUiElement::Button { entity, .. }
+            | CookedUiElement::Toggle { entity, .. }
+            | CookedUiElement::Slider { entity, .. }
+            | CookedUiElement::ScrollRect { entity, .. }
+            | CookedUiElement::InputField { entity, .. }
+            | CookedUiElement::CanvasGroup { entity, .. } => EntityId::new(*entity),
+        })
+    }
+
+    #[test]
+    fn a_cooked_control_scene_reaches_the_canvas_state() -> Result<(), Box<dyn std::error::Error>> {
+        let root = std::env::temp_dir().join(format!(
+            "unitas_runtime_cooked_controls_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Assets"))?;
+        let scene_path = root.join("Assets/Controls.unity");
+        std::fs::write(&scene_path, CONTROL_SCENE)?;
+        let cooked = cook_scene_file(&scene_path, None)?;
+        let bytes = cooked.encode()?;
+        let decoded = CookedScene::decode(&bytes)?;
+        let state = CanvasState::new(ui_from_cooked(&decoded));
+
+        let toggle_entity = control_entity(
+            &decoded,
+            |element| matches!(element, CookedUiElement::Toggle { .. }),
+            "toggle",
+        )?;
+        let toggle = state
+            .toggle(toggle_entity)
+            .ok_or("the canvas state has no toggle")?;
+        assert!(toggle.is_on);
+        assert!(toggle.interactable);
+        assert!(toggle.enabled);
+        assert!(toggle.graphic.is_some());
+        assert_eq!(toggle.group, None);
+
+        let slider_entity = control_entity(
+            &decoded,
+            |element| matches!(element, CookedUiElement::Slider { .. }),
+            "slider",
+        )?;
+        let slider = state
+            .slider(slider_entity)
+            .ok_or("the canvas state has no slider")?;
+        assert_eq!(slider.value, 0.25);
+        assert_eq!(slider.min_value, 0.0);
+        assert_eq!(slider.max_value, 1.0);
+        assert!(!slider.whole_numbers);
+        assert!(slider.interactable);
+        assert!(slider.enabled);
+        assert_eq!(slider.direction, SliderDirection::LeftToRight);
+        assert!(slider.fill_rect.is_some());
+        assert!(slider.handle_rect.is_some());
+
+        let scroll_entity = control_entity(
+            &decoded,
+            |element| matches!(element, CookedUiElement::ScrollRect { .. }),
+            "scroll rect",
+        )?;
+        let scroll = state
+            .scroll_rect(scroll_entity)
+            .ok_or("the canvas state has no scroll rect")?;
+        assert!(scroll.content.is_some());
+        assert!(scroll.viewport.is_some());
+        assert!(scroll.horizontal);
+        assert!(!scroll.vertical);
+        assert_eq!(scroll.scroll_sensitivity, 20.0);
+        assert!(scroll.enabled);
+
+        let field_entity = control_entity(
+            &decoded,
+            |element| matches!(element, CookedUiElement::InputField { .. }),
+            "input field",
+        )?;
+        let field = state
+            .input_field(field_entity)
+            .ok_or("the canvas state has no input field")?;
+        assert_eq!(field.text, "Ada");
+        assert_eq!(field.placeholder, "Name");
+        assert_eq!(field.character_limit, 12);
+        assert!(field.interactable);
+        assert!(field.enabled);
+
+        let group_entity = control_entity(
+            &decoded,
+            |element| matches!(element, CookedUiElement::CanvasGroup { .. }),
+            "canvas group",
+        )?;
+        let group = state
+            .canvas_group(group_entity)
+            .ok_or("the canvas state has no canvas group")?;
+        assert_eq!(group.alpha, 0.5);
+        assert!(group.interactable);
+        assert!(group.blocks_raycasts);
+        assert!(!group.ignore_parent_groups);
+        assert!(group.enabled);
+
+        let items = state.draw_items(SCREEN);
+        let drawn = |color: [f32; 4]| {
+            items
+                .iter()
+                .find(|item| item.color == color)
+                .ok_or("the canvas did not draw the expected run")
+        };
+        let check_mark = drawn([0.0, 1.0, 0.0, 1.0])?;
+        assert_eq!(check_mark.rect_px[2], 20.0);
+        let fill = drawn([0.0, 0.0, 1.0, 1.0])?;
+        assert_eq!(fill.rect_px[2], 50.0);
+        let dimmed = drawn([1.0, 0.0, 1.0, 0.5])?;
+        assert_eq!(dimmed.rect_px[2], 100.0);
+        let _ = std::fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    const CONTROL_SCENE: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1
+GameObject: {m_Name: Hud, m_Layer: 5}
+--- !u!224 &2
+RectTransform: {m_GameObject: {fileID: 1}, m_Father: {fileID: 0}, m_AnchorMin: {x: 0, y: 0}, m_AnchorMax: {x: 1, y: 1}, m_SizeDelta: {x: 0, y: 0}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!223 &3
+Canvas: {m_GameObject: {fileID: 1}, m_RenderMode: 0, m_SortingOrder: 0}
+--- !u!1 &4
+GameObject: {m_Name: SoundToggle, m_Layer: 5}
+--- !u!224 &5
+RectTransform: {m_GameObject: {fileID: 4}, m_Father: {fileID: 2}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_AnchoredPosition: {x: 20, y: -20}, m_SizeDelta: {x: 40, y: 40}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!1 &6
+GameObject: {m_Name: CheckMark, m_Layer: 5}
+--- !u!224 &7
+RectTransform: {m_GameObject: {fileID: 6}, m_Father: {fileID: 5}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_SizeDelta: {x: 20, y: 20}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!114 &8
+MonoBehaviour: {m_GameObject: {fileID: 6}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}, m_Color: {r: 0, g: 1, b: 0, a: 1}}
+--- !u!114 &9
+MonoBehaviour: {m_GameObject: {fileID: 4}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 9085046f02f69544eb97fd06b6048fe2, type: 3}, m_IsOn: 1, m_Interactable: 1, m_Graphic: {fileID: 8}}
+--- !u!1 &10
+GameObject: {m_Name: VolumeSlider, m_Layer: 5}
+--- !u!224 &11
+RectTransform: {m_GameObject: {fileID: 10}, m_Father: {fileID: 2}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_AnchoredPosition: {x: 20, y: -80}, m_SizeDelta: {x: 200, y: 20}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!1 &12
+GameObject: {m_Name: Fill, m_Layer: 5}
+--- !u!224 &13
+RectTransform: {m_GameObject: {fileID: 12}, m_Father: {fileID: 11}, m_AnchorMin: {x: 0, y: 0}, m_AnchorMax: {x: 0, y: 1}, m_SizeDelta: {x: 200, y: 0}, m_Pivot: {x: 0, y: 0.5}}
+--- !u!114 &14
+MonoBehaviour: {m_GameObject: {fileID: 12}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}, m_Color: {r: 0, g: 0, b: 1, a: 1}}
+--- !u!1 &15
+GameObject: {m_Name: Handle, m_Layer: 5}
+--- !u!224 &16
+RectTransform: {m_GameObject: {fileID: 15}, m_Father: {fileID: 11}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_SizeDelta: {x: 20, y: 20}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!114 &17
+MonoBehaviour: {m_GameObject: {fileID: 15}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}, m_Color: {r: 1, g: 1, b: 0, a: 1}}
+--- !u!114 &18
+MonoBehaviour: {m_GameObject: {fileID: 10}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 67db9e8f0e2ae9c40bc1e2b64352a6b4, type: 3}, m_Value: 0.25, m_MinValue: 0, m_MaxValue: 1, m_WholeNumbers: 0, m_Interactable: 1, m_Direction: 0, m_FillRect: {fileID: 13}, m_HandleRect: {fileID: 16}}
+--- !u!1 &19
+GameObject: {m_Name: LogView, m_Layer: 5}
+--- !u!224 &20
+RectTransform: {m_GameObject: {fileID: 19}, m_Father: {fileID: 2}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_AnchoredPosition: {x: 20, y: -120}, m_SizeDelta: {x: 300, y: 120}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!1 &21
+GameObject: {m_Name: Viewport, m_Layer: 5}
+--- !u!224 &22
+RectTransform: {m_GameObject: {fileID: 21}, m_Father: {fileID: 20}, m_AnchorMin: {x: 0, y: 0}, m_AnchorMax: {x: 0, y: 1}, m_SizeDelta: {x: 300, y: 120}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!1 &23
+GameObject: {m_Name: Content, m_Layer: 5}
+--- !u!224 &24
+RectTransform: {m_GameObject: {fileID: 23}, m_Father: {fileID: 22}, m_AnchorMin: {x: 0, y: 0}, m_AnchorMax: {x: 0, y: 1}, m_SizeDelta: {x: 300, y: 400}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!114 &25
+MonoBehaviour: {m_GameObject: {fileID: 19}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 1aa08ab6e0800fa44ae55d278d1423e3, type: 3}, m_Content: {fileID: 24}, m_Viewport: {fileID: 22}, m_Horizontal: 1, m_Vertical: 0, m_ScrollSensitivity: 20}
+--- !u!1 &26
+GameObject: {m_Name: NameField, m_Layer: 5}
+--- !u!224 &27
+RectTransform: {m_GameObject: {fileID: 26}, m_Father: {fileID: 2}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_AnchoredPosition: {x: 20, y: -260}, m_SizeDelta: {x: 200, y: 24}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!1 &28
+GameObject: {m_Name: FieldText, m_Layer: 5}
+--- !u!224 &29
+RectTransform: {m_GameObject: {fileID: 28}, m_Father: {fileID: 27}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_SizeDelta: {x: 200, y: 24}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!114 &30
+MonoBehaviour: {m_GameObject: {fileID: 28}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 5f7201a12d95ffc409449d95f23cf332, type: 3}, m_Text: \"Ada\", m_FontSize: 16, m_Color: {r: 1, g: 1, b: 1, a: 1}}
+--- !u!1 &31
+GameObject: {m_Name: Placeholder, m_Layer: 5}
+--- !u!224 &32
+RectTransform: {m_GameObject: {fileID: 31}, m_Father: {fileID: 27}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_SizeDelta: {x: 200, y: 24}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!114 &33
+MonoBehaviour: {m_GameObject: {fileID: 31}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 5f7201a12d95ffc409449d95f23cf332, type: 3}, m_Text: \"Name\", m_FontSize: 16, m_Color: {r: 0.6, g: 0.6, b: 0.6, a: 0.85}}
+--- !u!114 &34
+MonoBehaviour: {m_GameObject: {fileID: 26}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 2da0c512f12947e489f739169773d7ca, type: 3}, m_Text: {fileID: 30}, m_Placeholder: {fileID: 33}, m_CharacterLimit: 12, m_Interactable: 1}
+--- !u!1 &35
+GameObject: {m_Name: Dimmed, m_Layer: 5}
+--- !u!224 &36
+RectTransform: {m_GameObject: {fileID: 35}, m_Father: {fileID: 2}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_SizeDelta: {x: 100, y: 40}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!1 &37
+GameObject: {m_Name: DimmedImage, m_Layer: 5}
+--- !u!224 &38
+RectTransform: {m_GameObject: {fileID: 37}, m_Father: {fileID: 36}, m_AnchorMin: {x: 0, y: 0}, m_AnchorMax: {x: 1, y: 1}, m_SizeDelta: {x: 0, y: 0}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!114 &39
+MonoBehaviour: {m_GameObject: {fileID: 37}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}, m_Color: {r: 1, g: 0, b: 1, a: 1}}
+--- !u!114 &40
+MonoBehaviour: {m_GameObject: {fileID: 35}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 0dc44c1031e13a943bb63640046fad76, type: 3}, m_Alpha: 0.5, m_Interactable: 1, m_BlocksRaycasts: 1, m_IgnoreParentGroups: 0}
+";
 }

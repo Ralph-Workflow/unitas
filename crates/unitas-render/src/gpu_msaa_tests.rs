@@ -161,8 +161,9 @@ fn a_multisampled_live_surface_resolves_the_scene_it_draws() -> Result<(), Rende
         mesh: &mesh,
         attributes: None,
         model: Mat4::identity(),
-        color: [1.0, 1.0, 1.0],
+        color: [1.0, 1.0, 1.0, 1.0],
         material: &material,
+        uv_rect: [0.0, 0.0, 1.0, 1.0],
     }];
     let scene = RenderScene {
         camera: &camera,

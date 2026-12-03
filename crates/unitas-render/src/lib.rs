@@ -8,6 +8,7 @@ mod light_2d;
 pub mod math;
 pub mod mesh;
 pub mod model;
+pub mod particles;
 pub mod render_graph;
 pub mod shadow;
 pub mod skybox;
@@ -24,8 +25,9 @@ pub use gpu::post::{
     luminance, tonemap,
 };
 pub use gpu::{
-    CanvasRect, CanvasUiItem, GPU_CPU_MEAN_ERROR_TOLERANCE, GpuInstance, GpuMaterialInstance,
-    GpuRenderer, RenderError, RenderScene, Renderer, SurfaceFrame, TextOverlayItem,
+    CanvasRect, CanvasUiItem, FULL_UV_RECT, GPU_CPU_MEAN_ERROR_TOLERANCE, GpuInstance,
+    GpuMaterialInstance, GpuRenderer, RenderError, RenderScene, Renderer, SurfaceFrame,
+    TextOverlayItem,
 };
 pub use image::{Image, Rgba8};
 pub use math::{Mat4, Vec3, Vec4};
@@ -34,6 +36,7 @@ pub use model::{
     BlendMode, DEFAULT_MATERIAL, DirectionalLight, Light2D, Light2DKind, MAX_LIGHTS_2D, Material,
     MaterialInstance, MeshInstance, effective_alpha,
 };
+pub use particles::{PARTICLE_MATERIAL, particle_quad};
 pub use render_graph::{
     PostChain, PostPassKind, RenderGraph, RenderGraphPass, RenderPassKind, RenderTargetKind,
 };

@@ -1,12 +1,13 @@
 use unitas_core::{EntityId, Transform};
 use unitas_render::{
-    BlendMode, DEFAULT_MATERIAL, GpuMaterialInstance, Image, Mat4, Material, Mesh, MeshAttributes,
+    BlendMode, DEFAULT_MATERIAL, FULL_UV_RECT, GpuMaterialInstance, Image, Mat4, Material, Mesh,
+    MeshAttributes, PARTICLE_MATERIAL, particle_quad,
 };
 
 use crate::Runtime;
 use crate::runtime::RenderMaterial;
 
-use super::transform_to_mat4;
+use super::{transform_to_mat4, view_matrix_from_transform};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct GpuMeshBinding {
@@ -97,18 +98,22 @@ pub fn collect_gpu_material_instances_from<'b>(
             mesh: &entry.mesh,
             attributes: entry.attributes.as_ref(),
             model,
-            color: entry.color,
+            color: [entry.color[0], entry.color[1], entry.color[2], 1.0],
             material: entry.material.as_ref().unwrap_or(&DEFAULT_MATERIAL),
+            uv_rect: FULL_UV_RECT,
         });
     }
     let effect_mesh = runtime.effect_mesh();
+    let (quad, quad_attributes) = particle_quad();
+    let basis = particle_camera_basis(runtime);
     for item in runtime.particle_draw_list() {
         instances.push(GpuMaterialInstance {
-            mesh: effect_mesh,
-            attributes: None,
-            model: effect_model_mat4(item.position, item.size),
-            color: [item.color[0], item.color[1], item.color[2]],
-            material: &DEFAULT_MATERIAL,
+            mesh: quad,
+            attributes: Some(quad_attributes),
+            model: billboard_mat4(item.position, item.size, basis),
+            color: item.color,
+            material: &PARTICLE_MATERIAL,
+            uv_rect: item.uv_rect,
         });
     }
     for item in runtime.trail_draw_list() {
@@ -116,11 +121,56 @@ pub fn collect_gpu_material_instances_from<'b>(
             mesh: effect_mesh,
             attributes: None,
             model: effect_model_mat4(item.position, item.width),
-            color: [item.color[0], item.color[1], item.color[2]],
+            color: [item.color[0], item.color[1], item.color[2], 1.0],
             material: &DEFAULT_MATERIAL,
+            uv_rect: FULL_UV_RECT,
         });
     }
     instances
+}
+
+/// The axes of the camera the frame draws with: the right and up axes of its
+/// view, and the axis that points away from it.
+pub(crate) type CameraBasis = ([f32; 3], [f32; 3], [f32; 3]);
+
+/// The camera axes a particle billboard faces.
+pub(crate) fn particle_camera_basis(runtime: &Runtime) -> CameraBasis {
+    let transform = runtime
+        .scene_camera()
+        .and_then(|camera| camera.entity)
+        .and_then(|entity| runtime.entity_transform(entity));
+    let Some(transform) = transform else {
+        return ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    };
+    let view = view_matrix_from_transform(&transform);
+    (
+        [view.get(0, 0), view.get(1, 0), view.get(2, 0)],
+        [view.get(0, 1), view.get(1, 1), view.get(2, 1)],
+        [view.get(0, 2), view.get(1, 2), view.get(2, 2)],
+    )
+}
+
+/// The model matrix of a camera-facing quad of the given size.
+pub(crate) fn billboard_mat4(position: [f32; 3], size: f32, basis: CameraBasis) -> Mat4 {
+    let (right, up, backward) = basis;
+    Mat4::from_cols_array([
+        right[0] * size,
+        right[1] * size,
+        right[2] * size,
+        0.0,
+        up[0] * size,
+        up[1] * size,
+        up[2] * size,
+        0.0,
+        backward[0],
+        backward[1],
+        backward[2],
+        0.0,
+        position[0],
+        position[1],
+        position[2],
+        1.0,
+    ])
 }
 
 /// The material the draw call binds: the maps the scene material decoded and

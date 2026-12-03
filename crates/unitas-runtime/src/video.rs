@@ -15,6 +15,7 @@ use libloading::Library;
 use unitas_asset::video_import::{CookedVideo, load_or_cook_video};
 use unitas_audio::{AudioClip, AudioSourceState, AudioWorld};
 use unitas_core::EntityId;
+use unitas_render::image::{Image, Rgba8};
 
 use crate::runtime::Runtime;
 use crate::time::Instant;
@@ -1944,6 +1945,28 @@ impl Runtime {
         let Some((target_entity, width, height, rgba)) = frame_to_present else {
             return;
         };
+        // A target that draws with a scene renderer takes the frame as the
+        // albedo of its material; any other target takes it as a sprite.
+        if self.has_render_renderer(target_entity) {
+            let image = Image::from_rgba8(Rgba8 {
+                width,
+                height,
+                pixels: rgba,
+            });
+            if !self.set_scene_renderer_albedo(target_entity, image) {
+                let name = self
+                    .entity_name(target_entity)
+                    .unwrap_or("unnamed")
+                    .to_string();
+                let message = format!(
+                    "VideoPlayer material override target '{}' (entity {}) has no material for the decoded frame",
+                    name,
+                    target_entity.as_u64()
+                );
+                self.record_video_diagnostic(target_entity, message);
+            }
+            return;
+        }
         let _ = self.set_runtime_sprite_pixels(target_entity, width, height, rgba);
     }
 }
@@ -2884,6 +2907,56 @@ mod tests {
             !std::env::temp_dir()
                 .join("unitas_runtime_video_frames")
                 .exists()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_video_frame_updates_the_target_material_and_fabricates_no_sprite()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut runtime = Runtime::new()?;
+        let owner = EntityId::new(7);
+        let target = EntityId::new(11);
+        let material = runtime.register_render_material([1.0, 1.0, 1.0, 1.0]);
+        let _renderer = runtime.register_render_renderer(Some(target), None, Some(material));
+        let player_id = runtime.create_video_player(owner);
+        assert!(runtime.set_video_player_target_entity(player_id, target));
+        let revision = runtime.material_revision(material);
+        let rgba: Vec<u8> = vec![10, 20, 30, 255, 40, 50, 60, 255];
+        {
+            let player_arc = get_player_arc(player_id).ok_or("player missing")?;
+            let mut player = player_arc
+                .lock()
+                .map_err(|_| std::io::Error::from(std::io::ErrorKind::Other))?;
+            player.decoded = Some(Arc::new(DecodedVideoClip {
+                width: 2,
+                height: 1,
+                fps_num: 30,
+                fps_den: 1,
+                duration_micros: 66_666,
+                frames_rgba: vec![rgba.clone()],
+                audio: None,
+            }));
+        }
+        assert!(runtime.play_video_player(player_id));
+        let material_state = runtime
+            .render_material(material)
+            .ok_or("material missing")?;
+        let albedo = material_state.albedo.as_ref().ok_or("albedo missing")?;
+        assert_eq!(albedo.width, 2);
+        assert_eq!(albedo.height, 1);
+        assert_eq!(albedo.pixels, vec![[10, 20, 30], [40, 50, 60]]);
+        assert!(
+            runtime.material_revision(material) > revision,
+            "the written frame bumps the material revision"
+        );
+        assert!(
+            runtime
+                .render
+                .sprites
+                .iter()
+                .all(|sprite| sprite.entity != target),
+            "a renderer target takes no sprite"
         );
         Ok(())
     }

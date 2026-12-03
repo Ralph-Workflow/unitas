@@ -2,8 +2,10 @@ use unitas_render::RenderError;
 use unitas_render::RenderScene;
 use unitas_render::capture::{CaptureFrame, CaptureInstance};
 use unitas_render::gpu::CaptureUiOverlay;
+use unitas_render::particle_quad;
 
 use crate::canvas_gpu::canvas_ui_items;
+use crate::presenter::gpu_scene::{billboard_mat4, particle_camera_basis};
 use crate::presenter::{
     GpuFramePresenter, effect_model_mat4, scene_gpu_meshes_for_frustum, transform_to_mat4,
 };
@@ -95,12 +97,14 @@ fn capture_instances<'a>(
         });
     }
     let effect_mesh = runtime.effect_mesh();
+    let (particle_mesh, _particle_attributes) = particle_quad();
+    let particle_basis = particle_camera_basis(runtime);
     for item in runtime.particle_draw_list() {
         let name = runtime.entity_name(item.entity).unwrap_or(UNNAMED_OBJECT);
         instances.push(CaptureInstance {
             name,
-            mesh: effect_mesh,
-            model: effect_model_mat4(item.position, item.size),
+            mesh: particle_mesh,
+            model: billboard_mat4(item.position, item.size, particle_basis),
             color: [item.color[0], item.color[1], item.color[2]],
             lit: true,
         });

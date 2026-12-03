@@ -13,6 +13,8 @@ pub mod mixer;
 pub mod output;
 pub mod producer;
 pub mod ring;
+#[cfg(test)]
+mod starvation_tests;
 pub mod tap;
 #[cfg(target_arch = "wasm32")]
 pub mod web_output;

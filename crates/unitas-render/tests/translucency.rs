@@ -163,15 +163,17 @@ fn translucent_quads_are_drawn_back_to_front() -> Result<(), Box<dyn std::error:
             mesh: &mesh,
             attributes: None,
             model: translated(0.0, 0.0, -0.5),
-            color: [1.0, 0.0, 0.0],
+            color: [1.0, 0.0, 0.0, 1.0],
             material: &red,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
         GpuMaterialInstance {
             mesh: &mesh,
             attributes: None,
             model: translated(0.0, 0.0, 0.5),
-            color: [0.0, 0.0, 1.0],
+            color: [0.0, 0.0, 1.0, 1.0],
             material: &blue,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
     ];
     let far_first = [near_first[1], near_first[0]];
@@ -230,15 +232,17 @@ fn translucent_and_opaque_instances<'a>(
             mesh,
             attributes: None,
             model: translated(0.0, 0.0, 1.0),
-            color: [1.0, 0.0, 0.0],
+            color: [1.0, 0.0, 0.0, 1.0],
             material: translucent,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
         GpuMaterialInstance {
             mesh,
             attributes: None,
             model: translated(0.0, 0.0, -0.5),
-            color: [0.0, 0.0, 1.0],
+            color: [0.0, 0.0, 1.0, 1.0],
             material: opaque,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
     ]
 }
@@ -269,8 +273,9 @@ fn nearer_opaque_occludes_farther_translucent_and_alpha_boundaries_hold()
         mesh: &mesh,
         attributes: None,
         model: translated(0.0, 0.0, -0.5),
-        color: [1.0, 0.0, 0.0],
+        color: [1.0, 0.0, 0.0, 1.0],
         material: &invisible,
+        uv_rect: [0.0, 0.0, 1.0, 1.0],
     }];
     let zero_alpha_image = renderer.render_offscreen_materials(
         &zero_alpha_instances,

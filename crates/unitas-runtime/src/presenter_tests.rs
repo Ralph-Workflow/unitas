@@ -855,3 +855,53 @@ fn audio_mix_hook_replaces_the_bound_runtime_mix() -> Result<(), Box<dyn std::er
     );
     Ok(())
 }
+
+#[test]
+fn particle_billboards_draw_as_quads_with_their_own_alpha_and_uv_rect() {
+    use unitas_core::EntityId;
+    use unitas_physics::particles::EmitParams;
+    use unitas_render::particle_quad;
+
+    use super::gpu_scene::collect_gpu_material_instances_from;
+
+    let Ok(mut runtime) = Runtime::new() else {
+        return;
+    };
+    let entity = EntityId::new(7);
+    runtime.particles_mut().ensure_system(entity);
+    let params = EmitParams {
+        start_color: [1.0, 0.5, 0.25, 0.25],
+        start_size: 2.0,
+        ..EmitParams::default()
+    };
+    assert!(runtime.particles_mut().emit_with_params(entity, params, 3));
+    let items = runtime.particle_draw_list();
+    assert_eq!(items.len(), 3);
+
+    let instances = collect_gpu_material_instances_from(&[], &[], &runtime);
+    let (quad, _) = particle_quad();
+    let effect_mesh = runtime.effect_mesh();
+    let billboards: Vec<_> = instances
+        .iter()
+        .filter(|instance| std::ptr::eq(instance.mesh, quad))
+        .collect();
+    assert_eq!(
+        billboards.len(),
+        items.len(),
+        "every particle draws a billboard quad, instances {instances:?}"
+    );
+    for (instance, item) in billboards.iter().zip(items) {
+        assert!(
+            !std::ptr::eq(instance.mesh, effect_mesh),
+            "a particle must not draw the effect cube"
+        );
+        assert_eq!(instance.color[3], item.color[3]);
+        assert_eq!(instance.uv_rect, item.uv_rect);
+    }
+    assert!(
+        !instances
+            .iter()
+            .any(|instance| std::ptr::eq(instance.mesh, effect_mesh)),
+        "the particle cube path must be gone from the presenter"
+    );
+}

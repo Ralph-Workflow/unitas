@@ -10,6 +10,10 @@ use crate::OUTPUT_CHANNELS;
 // have taken.
 const PUSH_WAIT_DEADLINE: Duration = Duration::from_millis(250);
 const PUSH_YIELD_INTERVAL: u32 = 64;
+/// Frames the declick ramp spans: the starved output fades toward silence
+/// over this many delivered frames and the resumed output ramps back up over
+/// the same span, so a starvation seam stays a fade instead of a tear.
+pub const DECLICK_FADE_FRAMES: usize = 64;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PushReport {
@@ -42,6 +46,10 @@ pub struct SampleRing {
     callback_frames: AtomicU64,
     silent_frames: AtomicU64,
     underflow_frames: AtomicU64,
+    // Frames of resumed audio still to ramp up from silence after a
+    // starvation. Zero means the ring plays continuously. Only the callback
+    // thread touches it, so the relaxed discipline of the counters holds.
+    ramp_up_remaining: AtomicU32,
 }
 
 impl SampleRing {
@@ -63,6 +71,7 @@ impl SampleRing {
             callback_frames: AtomicU64::new(0),
             silent_frames: AtomicU64::new(0),
             underflow_frames: AtomicU64::new(0),
+            ramp_up_remaining: AtomicU32::new(0),
         }
     }
 
@@ -140,7 +149,53 @@ impl SampleRing {
         if silent > 0 {
             self.underflow_frames.fetch_add(1, Ordering::Relaxed);
         }
+        self.apply_declick(out, available, capacity_frames);
         available
+    }
+    /// Shapes a starvation seam so the callback never hard-zeros a tone: the
+    /// starved pull fades its delivered tail toward silence and the next pull
+    /// ramps the resumed audio back up. Atomics only, no locks and no
+    /// allocation: this runs inside the device callback.
+    fn apply_declick(&self, out: &mut [f32], available: usize, capacity_frames: usize) {
+        // A ramp needs a full window inside the callback buffer; a shorter
+        // buffer cannot carry one, so its frames stay verbatim.
+        if capacity_frames < DECLICK_FADE_FRAMES {
+            return;
+        }
+        let starved = available < capacity_frames;
+        let mut remaining = self.ramp_up_remaining.load(Ordering::Relaxed);
+        if !starved && remaining == 0 {
+            return;
+        }
+        if available > 0 {
+            if remaining > 0 {
+                // The audio resumes from silence: ramp the first window up.
+                let ramp = DECLICK_FADE_FRAMES as u32;
+                let frames = available.min(DECLICK_FADE_FRAMES);
+                for frame in 0..frames {
+                    let gain =
+                        (ramp.saturating_sub(remaining) + frame as u32 + 1) as f32 / ramp as f32;
+                    scale_frame(out, frame, gain);
+                }
+                remaining = remaining.saturating_sub(frames as u32);
+            }
+            if starved {
+                // The ring ran short: fade the delivered tail toward silence
+                // so the zero that follows it is not a step.
+                let fade = DECLICK_FADE_FRAMES.min(available);
+                let start = available - fade;
+                let span = (fade - 1).max(1) as f32;
+                for offset in 0..fade {
+                    let gain = (fade - 1 - offset) as f32 / span;
+                    scale_frame(out, start + offset, gain);
+                }
+            }
+        }
+        if starved {
+            // The next audio resumes from silence and ramps up over a window.
+            remaining = DECLICK_FADE_FRAMES as u32;
+        }
+        self.ramp_up_remaining.store(remaining, Ordering::Relaxed);
     }
 
     /// Drains into `out` exactly like [`Self::fill`] but returns the pull
@@ -161,6 +216,7 @@ impl SampleRing {
     pub fn reset(&self) {
         self.write_frame.store(0, Ordering::Release);
         self.read_frame.store(0, Ordering::Release);
+        self.ramp_up_remaining.store(0, Ordering::Relaxed);
     }
 
     pub fn pending_frames(&self) -> usize {
@@ -218,6 +274,17 @@ impl SampleRing {
         let write = self.write_frame.load(Ordering::Relaxed);
         let read = self.read_frame.load(Ordering::Acquire);
         write.saturating_sub(read) < self.capacity_frames
+    }
+}
+
+/// Scales one interleaved frame; the declick keeps both channels in step.
+fn scale_frame(out: &mut [f32], frame: usize, gain: f32) {
+    let index = frame * OUTPUT_CHANNELS;
+    if let Some(sample) = out.get_mut(index) {
+        *sample *= gain;
+    }
+    if let Some(sample) = out.get_mut(index + 1) {
+        *sample *= gain;
     }
 }
 

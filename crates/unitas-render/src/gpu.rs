@@ -68,7 +68,7 @@ const VERTEX_STRIDE: u64 = 60;
 const UNIFORM_SLOT: u64 = 256;
 const GLOBAL_SLOT: u64 = 1024;
 const GLOBAL_FLOATS: usize = 236;
-const INSTANCE_FLOATS: usize = 24;
+const INSTANCE_FLOATS: usize = 28;
 const _: () = assert!(SLOT_FLOATS * 4 == UNIFORM_SLOT as usize);
 const COPY_ROW_ALIGNMENT: u64 = 256;
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -133,9 +133,15 @@ pub struct GpuMaterialInstance<'a> {
     pub mesh: &'a Mesh,
     pub attributes: Option<&'a MeshAttributes>,
     pub model: Mat4,
-    pub color: [f32; 3],
+    /// The colour of the instance, with its alpha in the fourth channel.
+    pub color: [f32; 4],
     pub material: &'a Material,
+    /// The sub-rectangle of the material albedo this instance draws.
+    pub uv_rect: [f32; 4],
 }
+
+/// The uv rectangle that draws the whole albedo of a material.
+pub const FULL_UV_RECT: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RetainedDraw<'a> {
@@ -150,8 +156,9 @@ impl<'a> From<MaterialInstance<'a>> for GpuMaterialInstance<'a> {
             mesh: instance.mesh,
             attributes: instance.attributes,
             model: instance.model,
-            color: instance.color,
+            color: [instance.color[0], instance.color[1], instance.color[2], 1.0],
             material: instance.material,
+            uv_rect: FULL_UV_RECT,
         }
     }
 }
@@ -165,8 +172,9 @@ where
             mesh: instance.mesh,
             attributes: instance.attributes,
             model: instance.model,
-            color: instance.color,
+            color: [instance.color[0], instance.color[1], instance.color[2], 1.0],
             material: instance.material,
+            uv_rect: FULL_UV_RECT,
         }
     }
 }
@@ -1935,8 +1943,13 @@ impl Renderer {
             state.retained.remove_slot(*slot as usize);
         }
         for update in updates {
-            let constants =
-                object_constants(update.model, update.color, update.alpha, update.object_id);
+            let constants = object_constants(
+                update.model,
+                update.color,
+                update.alpha,
+                update.object_id,
+                FULL_UV_RECT,
+            );
             state
                 .retained
                 .set_constants(update.slot as usize, &constants);
@@ -1994,13 +2007,14 @@ impl Renderer {
                 item.instance.color,
                 item.alpha,
                 item.object_id,
+                item.uv_rect,
             );
             state.retained.set_constants(item.slot, &constants);
         }
         if !sprites.is_empty() {
             state.retained.set_constants(
                 sprite_slot,
-                &object_constants(Mat4::identity(), [1.0, 1.0, 1.0], 1.0, 0),
+                &object_constants(Mat4::identity(), [1.0, 1.0, 1.0], 1.0, 0, FULL_UV_RECT),
             );
         }
         self.flush_retained(&mut state);
@@ -2139,7 +2153,10 @@ impl Renderer {
         let shadow = lock(&self.shadow);
         pass.set_bind_group(0, &state.global_bind_group, &[]);
         pass.set_bind_group(3, &shadow.bind_group, &[]);
-        if indices.iter().all(|index| items[*index].alpha >= 1.0) {
+        if indices
+            .iter()
+            .all(|index| items[*index].alpha >= 1.0 && items[*index].uv_rect == FULL_UV_RECT)
+        {
             self.draw_opaque_batches(pass, pipelines, prepared, &state);
             return;
         }
@@ -2469,6 +2486,7 @@ struct DrawItem<'a> {
     attributes: Option<&'a MeshAttributes>,
     material: Option<&'a Material>,
     alpha: f32,
+    uv_rect: [f32; 4],
     object_id: u32,
     slot: usize,
 }
@@ -2482,6 +2500,7 @@ fn plain_draw_items<'a>(instances: &[GpuInstance<'a>]) -> Vec<DrawItem<'a>> {
             attributes: None,
             material: None,
             alpha: 1.0,
+            uv_rect: FULL_UV_RECT,
             object_id: 0,
             slot,
         })
@@ -2496,12 +2515,13 @@ fn material_draw_items<'a>(instances: &[GpuMaterialInstance<'a>]) -> Vec<DrawIte
             instance: GpuInstance {
                 mesh: instance.mesh,
                 model: instance.model,
-                color: instance.color,
+                color: [instance.color[0], instance.color[1], instance.color[2]],
                 lit: true,
             },
             attributes: instance.attributes,
             material: Some(instance.material),
-            alpha: effective_alpha(instance.material),
+            alpha: instance.color[3] * effective_alpha(instance.material),
+            uv_rect: instance.uv_rect,
             object_id: 0,
             slot,
         })
@@ -2522,6 +2542,7 @@ fn capture_draw_items<'a>(instances: &[CaptureInstance<'a>]) -> Vec<DrawItem<'a>
             attributes: None,
             material: None,
             alpha: 1.0,
+            uv_rect: FULL_UV_RECT,
             object_id: (slot + 1) as u32,
             slot,
         })
@@ -2535,12 +2556,17 @@ fn retained_draw_items<'a>(draws: &[RetainedDraw<'a>]) -> Vec<DrawItem<'a>> {
             instance: GpuInstance {
                 mesh: draw.instance.mesh,
                 model: draw.instance.model,
-                color: draw.instance.color,
+                color: [
+                    draw.instance.color[0],
+                    draw.instance.color[1],
+                    draw.instance.color[2],
+                ],
                 lit: true,
             },
             attributes: draw.instance.attributes,
             material: Some(draw.instance.material),
-            alpha: effective_alpha(draw.instance.material),
+            alpha: draw.instance.color[3] * effective_alpha(draw.instance.material),
+            uv_rect: draw.instance.uv_rect,
             object_id: draw.object_id,
             slot: draw.slot as usize,
         })

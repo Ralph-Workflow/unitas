@@ -22,6 +22,17 @@ use super::{
 const DEFAULT_UI_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const DEFAULT_UI_FONT_SIZE: f32 = 14.0;
 const DEFAULT_UI_ENABLED: bool = true;
+const DEFAULT_UI_ALPHA: f32 = 1.0;
+const DEFAULT_SCROLL_SENSITIVITY: f32 = 1.0;
+const DEFAULT_INPUT_FONT_SIZE: f32 = 16.0;
+const DEFAULT_INPUT_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+const DEFAULT_PLACEHOLDER_COLOR: [f32; 4] = [0.6, 0.6, 0.6, 0.85];
+const DEFAULT_INPUT_BACKGROUND_COLOR: [f32; 4] = [0.16, 0.18, 0.24, 1.0];
+const TOGGLE_SCRIPT_GUID: &str = "9085046f02f69544eb97fd06b6048fe2";
+const SLIDER_SCRIPT_GUID: &str = "67db9e8f0e2ae9c40bc1e2b64352a6b4";
+const SCROLL_RECT_SCRIPT_GUID: &str = "1aa08ab6e0800fa44ae55d278d1423e3";
+const INPUT_FIELD_SCRIPT_GUID: &str = "2da0c512f12947e489f739169773d7ca";
+const CANVAS_GROUP_SCRIPT_GUID: &str = "0dc44c1031e13a943bb63640046fad76";
 const DEFAULT_UI_BEST_FIT_MIN: f32 = 10.0;
 const DEFAULT_UI_BEST_FIT_MAX: f32 = 40.0;
 const DEFAULT_UI_RICH_TEXT: bool = true;
@@ -175,6 +186,57 @@ pub enum UiElementComponent {
     Image(UiImageComponent),
     Text(UiTextComponent),
     Button(UiButtonComponent),
+    Toggle {
+        entity: EntityId,
+        is_on: bool,
+        interactable: bool,
+        enabled: bool,
+        graphic: Option<EntityId>,
+        group: Option<EntityId>,
+    },
+    Slider {
+        entity: EntityId,
+        value: f32,
+        min_value: f32,
+        max_value: f32,
+        whole_numbers: bool,
+        interactable: bool,
+        enabled: bool,
+        direction: u8,
+        fill_rect: Option<EntityId>,
+        handle_rect: Option<EntityId>,
+    },
+    ScrollRect {
+        entity: EntityId,
+        content: Option<EntityId>,
+        viewport: Option<EntityId>,
+        horizontal: bool,
+        vertical: bool,
+        scroll_sensitivity: f32,
+        normalized_position: [f32; 2],
+        enabled: bool,
+    },
+    InputField {
+        entity: EntityId,
+        text: String,
+        placeholder: String,
+        caret_position: usize,
+        interactable: bool,
+        character_limit: usize,
+        color: [f32; 4],
+        placeholder_color: [f32; 4],
+        background_color: [f32; 4],
+        font_size: f32,
+        enabled: bool,
+    },
+    CanvasGroup {
+        entity: EntityId,
+        alpha: f32,
+        interactable: bool,
+        blocks_raycasts: bool,
+        ignore_parent_groups: bool,
+        enabled: bool,
+    },
 }
 
 impl UiElementComponent {
@@ -183,6 +245,11 @@ impl UiElementComponent {
             Self::Image(image) => image.entity,
             Self::Text(text) => text.entity,
             Self::Button(button) => button.entity,
+            Self::Toggle { entity, .. }
+            | Self::Slider { entity, .. }
+            | Self::ScrollRect { entity, .. }
+            | Self::InputField { entity, .. }
+            | Self::CanvasGroup { entity, .. } => *entity,
         }
     }
 }
@@ -220,6 +287,42 @@ impl UiBinding {
                     button.target_graphic = button
                         .target_graphic
                         .map(|target| EntityId::new(base + target.as_u64()));
+                }
+                UiElementComponent::Toggle {
+                    entity,
+                    graphic,
+                    group,
+                    ..
+                } => {
+                    *entity = EntityId::new(base + entity.as_u64());
+                    *graphic = graphic.map(|target| EntityId::new(base + target.as_u64()));
+                    *group = group.map(|target| EntityId::new(base + target.as_u64()));
+                }
+                UiElementComponent::Slider {
+                    entity,
+                    fill_rect,
+                    handle_rect,
+                    ..
+                } => {
+                    *entity = EntityId::new(base + entity.as_u64());
+                    *fill_rect = fill_rect.map(|target| EntityId::new(base + target.as_u64()));
+                    *handle_rect = handle_rect.map(|target| EntityId::new(base + target.as_u64()));
+                }
+                UiElementComponent::ScrollRect {
+                    entity,
+                    content,
+                    viewport,
+                    ..
+                } => {
+                    *entity = EntityId::new(base + entity.as_u64());
+                    *content = content.map(|target| EntityId::new(base + target.as_u64()));
+                    *viewport = viewport.map(|target| EntityId::new(base + target.as_u64()));
+                }
+                UiElementComponent::InputField { entity, .. } => {
+                    *entity = EntityId::new(base + entity.as_u64());
+                }
+                UiElementComponent::CanvasGroup { entity, .. } => {
+                    *entity = EntityId::new(base + entity.as_u64());
                 }
             }
         }
@@ -284,6 +387,7 @@ pub(super) fn collect_ui(
             .copied();
     }
     binding.rect_transforms = rects.into_iter().map(|(_, rect)| rect).collect();
+    collectors.rects = rect_entities;
     for doc in &stream.documents {
         if doc.stripped || doc.class_id != MONO_BEHAVIOUR_CLASS {
             continue;
@@ -302,6 +406,7 @@ pub(super) fn collect_ui(
         let Some(entity) = component_entity(body, game_objects, instance_roots) else {
             continue;
         };
+        collectors.components.insert(doc.file_id, entity);
         collect_ui_mono_behaviour(
             doc.file_id,
             entity,
@@ -312,20 +417,112 @@ pub(super) fn collect_ui(
             &mut collectors,
         );
     }
-    for (slot, target) in collectors.button_targets {
+    for (slot, target) in std::mem::take(&mut collectors.button_targets) {
         if let Some(entity) = collectors.graphics.get(&target).copied() {
             if let Some(UiElementComponent::Button(button)) = binding.elements.get_mut(slot) {
                 button.target_graphic = Some(entity);
             }
         }
     }
+    resolve_ui_references(&collectors, &mut binding);
     binding
+}
+
+/// The component references a control carries, resolved after every
+/// document is read so a control may name a component declared later.
+#[derive(Clone, Copy)]
+enum UiReference {
+    ToggleGraphic,
+    ToggleGroup,
+    SliderFill,
+    SliderHandle,
+    ScrollContent,
+    ScrollViewport,
+    InputText,
+    InputPlaceholder,
 }
 
 #[derive(Default)]
 struct UiCollectors {
     graphics: HashMap<i64, EntityId>,
+    components: HashMap<i64, EntityId>,
+    rects: HashMap<i64, EntityId>,
     button_targets: Vec<(usize, i64)>,
+    references: Vec<(usize, UiReference, i64)>,
+}
+
+fn resolve_ui_references(collectors: &UiCollectors, binding: &mut UiBinding) {
+    for (slot, kind, target) in &collectors.references {
+        let component = collectors.components.get(target).copied();
+        let rect = collectors.rects.get(target).copied();
+        let source = match kind {
+            UiReference::InputText | UiReference::InputPlaceholder => {
+                component.and_then(|entity| text_source(binding, entity))
+            }
+            _ => None,
+        };
+        let Some(element) = binding.elements.get_mut(*slot) else {
+            continue;
+        };
+        match (kind, element) {
+            (UiReference::ToggleGraphic, UiElementComponent::Toggle { graphic, .. }) => {
+                *graphic = component;
+            }
+            (UiReference::ToggleGroup, UiElementComponent::Toggle { group, .. }) => {
+                *group = component;
+            }
+            (UiReference::SliderFill, UiElementComponent::Slider { fill_rect, .. }) => {
+                *fill_rect = rect;
+            }
+            (UiReference::SliderHandle, UiElementComponent::Slider { handle_rect, .. }) => {
+                *handle_rect = rect;
+            }
+            (UiReference::ScrollContent, UiElementComponent::ScrollRect { content, .. }) => {
+                *content = rect;
+            }
+            (UiReference::ScrollViewport, UiElementComponent::ScrollRect { viewport, .. }) => {
+                *viewport = rect;
+            }
+            (
+                UiReference::InputText,
+                UiElementComponent::InputField {
+                    text,
+                    color,
+                    font_size,
+                    ..
+                },
+            ) => {
+                if let Some(source) = source {
+                    *text = source.text;
+                    *color = source.color;
+                    *font_size = source.font_size;
+                }
+            }
+            (
+                UiReference::InputPlaceholder,
+                UiElementComponent::InputField {
+                    placeholder,
+                    placeholder_color,
+                    ..
+                },
+            ) => {
+                if let Some(source) = source {
+                    *placeholder = source.text;
+                    *placeholder_color = source.color;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The text a control's label carries, taken from the text element the
+/// control names.
+fn text_source(binding: &UiBinding, entity: EntityId) -> Option<UiTextComponent> {
+    binding.elements.iter().find_map(|element| match element {
+        UiElementComponent::Text(text) if text.entity == entity => Some(text.clone()),
+        _ => None,
+    })
 }
 
 fn parse_rect_transform(entity: EntityId, body: &Node) -> RectTransformComponent {
@@ -402,6 +599,118 @@ fn collect_ui_mono_behaviour(
             if let Ok(Some(target)) = reference_id(body.get("m_TargetGraphic")) {
                 collectors.button_targets.push((index, target));
             }
+        }
+        TOGGLE_SCRIPT_GUID => {
+            let index = binding.elements.len();
+            binding.elements.push(UiElementComponent::Toggle {
+                entity,
+                is_on: yaml_bool(body.get("m_IsOn"), false),
+                interactable: yaml_bool(body.get("m_Interactable"), DEFAULT_UI_ENABLED),
+                enabled: yaml_bool(body.get("m_Enabled"), DEFAULT_UI_ENABLED),
+                graphic: None,
+                group: None,
+            });
+            if let Ok(Some(target)) = reference_id(body.get("m_Graphic")) {
+                collectors
+                    .references
+                    .push((index, UiReference::ToggleGraphic, target));
+            }
+            if let Ok(Some(target)) = reference_id(body.get("m_Group")) {
+                collectors
+                    .references
+                    .push((index, UiReference::ToggleGroup, target));
+            }
+        }
+        SLIDER_SCRIPT_GUID => {
+            let index = binding.elements.len();
+            binding.elements.push(UiElementComponent::Slider {
+                entity,
+                value: yaml_f32(body.get("m_Value"), 0.0, f32::is_finite),
+                min_value: yaml_f32(body.get("m_MinValue"), 0.0, f32::is_finite),
+                max_value: yaml_f32(body.get("m_MaxValue"), 1.0, f32::is_finite),
+                whole_numbers: yaml_bool(body.get("m_WholeNumbers"), false),
+                interactable: yaml_bool(body.get("m_Interactable"), DEFAULT_UI_ENABLED),
+                enabled: yaml_bool(body.get("m_Enabled"), DEFAULT_UI_ENABLED),
+                direction: yaml_u32(body.get("m_Direction"), 0).min(3) as u8,
+                fill_rect: None,
+                handle_rect: None,
+            });
+            if let Ok(Some(target)) = reference_id(body.get("m_FillRect")) {
+                collectors
+                    .references
+                    .push((index, UiReference::SliderFill, target));
+            }
+            if let Ok(Some(target)) = reference_id(body.get("m_HandleRect")) {
+                collectors
+                    .references
+                    .push((index, UiReference::SliderHandle, target));
+            }
+        }
+        SCROLL_RECT_SCRIPT_GUID => {
+            let index = binding.elements.len();
+            binding.elements.push(UiElementComponent::ScrollRect {
+                entity,
+                content: None,
+                viewport: None,
+                horizontal: yaml_bool(body.get("m_Horizontal"), true),
+                vertical: yaml_bool(body.get("m_Vertical"), true),
+                scroll_sensitivity: yaml_f32(
+                    body.get("m_ScrollSensitivity"),
+                    DEFAULT_SCROLL_SENSITIVITY,
+                    |value| value > 0.0,
+                ),
+                normalized_position: [0.0, 0.0],
+                enabled: yaml_bool(body.get("m_Enabled"), DEFAULT_UI_ENABLED),
+            });
+            if let Ok(Some(target)) = reference_id(body.get("m_Content")) {
+                collectors
+                    .references
+                    .push((index, UiReference::ScrollContent, target));
+            }
+            if let Ok(Some(target)) = reference_id(body.get("m_Viewport")) {
+                collectors
+                    .references
+                    .push((index, UiReference::ScrollViewport, target));
+            }
+        }
+        INPUT_FIELD_SCRIPT_GUID => {
+            let index = binding.elements.len();
+            binding.elements.push(UiElementComponent::InputField {
+                entity,
+                text: String::new(),
+                placeholder: String::new(),
+                caret_position: 0,
+                interactable: yaml_bool(body.get("m_Interactable"), DEFAULT_UI_ENABLED),
+                character_limit: usize::try_from(yaml_u32(body.get("m_CharacterLimit"), 0))
+                    .unwrap_or(0),
+                color: DEFAULT_INPUT_COLOR,
+                placeholder_color: DEFAULT_PLACEHOLDER_COLOR,
+                background_color: DEFAULT_INPUT_BACKGROUND_COLOR,
+                font_size: DEFAULT_INPUT_FONT_SIZE,
+                enabled: yaml_bool(body.get("m_Enabled"), DEFAULT_UI_ENABLED),
+            });
+            if let Ok(Some(target)) = reference_id(body.get("m_Text")) {
+                collectors
+                    .references
+                    .push((index, UiReference::InputText, target));
+            }
+            if let Ok(Some(target)) = reference_id(body.get("m_Placeholder")) {
+                collectors
+                    .references
+                    .push((index, UiReference::InputPlaceholder, target));
+            }
+        }
+        CANVAS_GROUP_SCRIPT_GUID => {
+            binding.elements.push(UiElementComponent::CanvasGroup {
+                entity,
+                alpha: yaml_f32(body.get("m_Alpha"), DEFAULT_UI_ALPHA, |value| {
+                    (0.0..=1.0).contains(&value)
+                }),
+                interactable: yaml_bool(body.get("m_Interactable"), DEFAULT_UI_ENABLED),
+                blocks_raycasts: yaml_bool(body.get("m_BlocksRaycasts"), DEFAULT_UI_ENABLED),
+                ignore_parent_groups: yaml_bool(body.get("m_IgnoreParentGroups"), false),
+                enabled: yaml_bool(body.get("m_Enabled"), DEFAULT_UI_ENABLED),
+            });
         }
         CANVAS_SCALER_SCRIPT_GUID => {
             if let Some(canvas) = binding.canvases.iter_mut().find(|c| c.entity == entity) {
@@ -528,6 +837,203 @@ GameObject: {m_Name: ScoreLabel, m_Layer: 5}
 RectTransform: {m_GameObject: {fileID: 8}, m_Father: {fileID: 2}, m_AnchorMin: {x: 0, y: 1}, m_AnchorMax: {x: 0, y: 1}, m_AnchoredPosition: {x: 16, y: -12}, m_SizeDelta: {x: 320, y: 28}, m_Pivot: {x: 0, y: 1}}
 --- !u!114 &10
 MonoBehaviour: {m_GameObject: {fileID: 8}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 5f7201a12d95ffc409449d95f23cf332, type: 3}, m_Text: \"Score 0\", m_FontSize: 18, m_Color: {r: 1, g: 1, b: 1, a: 1}}
+";
+
+    #[test]
+    fn ui_scene_exposes_the_full_control_set() -> Result<(), Box<dyn Error>> {
+        let stream = unity_yaml::parse(CONTROL_SCENE)?;
+        let assembled = assemble_scene_bundle(&stream)?;
+        let elements = &assembled.ui.elements;
+        let image = |color: [f32; 4]| {
+            elements
+                .iter()
+                .find_map(|element| match element {
+                    UiElementComponent::Image(image) if image.color == color => Some(image.entity),
+                    _ => None,
+                })
+                .ok_or("the scene has no image with the expected color")
+        };
+        let toggle = elements
+            .iter()
+            .find(|element| matches!(*element, UiElementComponent::Toggle { .. }))
+            .ok_or("the scene has no toggle")?;
+        assert!(matches!(
+            toggle,
+            UiElementComponent::Toggle {
+                is_on: true,
+                interactable: true,
+                enabled: true,
+                ..
+            }
+        ));
+        let UiElementComponent::Toggle { graphic, group, .. } = toggle else {
+            return Err("the toggle lost its shape".into());
+        };
+        assert_eq!(*graphic, Some(image([0.0, 1.0, 0.0, 1.0])?));
+        assert_eq!(*group, None);
+        let slider = elements
+            .iter()
+            .find(|element| matches!(*element, UiElementComponent::Slider { .. }))
+            .ok_or("the scene has no slider")?;
+        assert!(matches!(
+            slider,
+            UiElementComponent::Slider {
+                value,
+                min_value,
+                max_value,
+                whole_numbers: false,
+                interactable: true,
+                enabled: true,
+                direction: 0,
+                ..
+            } if *value == 0.25 && *min_value == 0.0 && *max_value == 1.0
+        ));
+        let UiElementComponent::Slider {
+            fill_rect,
+            handle_rect,
+            ..
+        } = slider
+        else {
+            return Err("the slider lost its shape".into());
+        };
+        assert_eq!(*fill_rect, Some(image([0.0, 0.0, 1.0, 1.0])?));
+        assert_eq!(*handle_rect, Some(image([1.0, 1.0, 0.0, 1.0])?));
+        let scroll = elements
+            .iter()
+            .find(|element| matches!(*element, UiElementComponent::ScrollRect { .. }))
+            .ok_or("the scene has no scroll rect")?;
+        assert!(matches!(
+            scroll,
+            UiElementComponent::ScrollRect {
+                horizontal: true,
+                vertical: false,
+                scroll_sensitivity,
+                enabled: true,
+                ..
+            } if *scroll_sensitivity == 20.0
+        ));
+        let UiElementComponent::ScrollRect {
+            content, viewport, ..
+        } = scroll
+        else {
+            return Err("the scroll rect lost its shape".into());
+        };
+        assert!(content.is_some() && viewport.is_some());
+        let field = elements
+            .iter()
+            .find(|element| matches!(*element, UiElementComponent::InputField { .. }))
+            .ok_or("the scene has no input field")?;
+        assert!(matches!(
+            field,
+            UiElementComponent::InputField {
+                text,
+                placeholder,
+                interactable: true,
+                character_limit: 12,
+                enabled: true,
+                ..
+            } if text == "Ada" && placeholder == "Name"
+        ));
+        let group = elements
+            .iter()
+            .find(|element| matches!(*element, UiElementComponent::CanvasGroup { .. }))
+            .ok_or("the scene has no canvas group")?;
+        assert!(matches!(
+            group,
+            UiElementComponent::CanvasGroup {
+                alpha,
+                interactable: true,
+                blocks_raycasts: true,
+                ignore_parent_groups: false,
+                enabled: true,
+                ..
+            } if *alpha == 0.5
+        ));
+        Ok(())
+    }
+
+    const CONTROL_SCENE: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1
+GameObject: {m_Name: Hud, m_Layer: 5}
+--- !u!224 &2
+RectTransform: {m_GameObject: {fileID: 1}, m_Father: {fileID: 0}, m_AnchorMin: {x: 0, y: 0}, m_AnchorMax: {x: 1, y: 1}, m_SizeDelta: {x: 0, y: 0}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!223 &3
+Canvas: {m_GameObject: {fileID: 1}, m_RenderMode: 0, m_SortingOrder: 0}
+--- !u!1 &4
+GameObject: {m_Name: SoundToggle, m_Layer: 5}
+--- !u!224 &5
+RectTransform: {m_GameObject: {fileID: 4}, m_Father: {fileID: 2}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_AnchoredPosition: {x: 20, y: -20}, m_SizeDelta: {x: 40, y: 40}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!1 &6
+GameObject: {m_Name: CheckMark, m_Layer: 5}
+--- !u!224 &7
+RectTransform: {m_GameObject: {fileID: 6}, m_Father: {fileID: 5}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_SizeDelta: {x: 20, y: 20}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!114 &8
+MonoBehaviour: {m_GameObject: {fileID: 6}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}, m_Color: {r: 0, g: 1, b: 0, a: 1}}
+--- !u!114 &9
+MonoBehaviour: {m_GameObject: {fileID: 4}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 9085046f02f69544eb97fd06b6048fe2, type: 3}, m_IsOn: 1, m_Interactable: 1, m_Graphic: {fileID: 8}}
+--- !u!1 &10
+GameObject: {m_Name: VolumeSlider, m_Layer: 5}
+--- !u!224 &11
+RectTransform: {m_GameObject: {fileID: 10}, m_Father: {fileID: 2}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_AnchoredPosition: {x: 20, y: -80}, m_SizeDelta: {x: 200, y: 20}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!1 &12
+GameObject: {m_Name: Fill, m_Layer: 5}
+--- !u!224 &13
+RectTransform: {m_GameObject: {fileID: 12}, m_Father: {fileID: 11}, m_AnchorMin: {x: 0, y: 0}, m_AnchorMax: {x: 0, y: 1}, m_SizeDelta: {x: 200, y: 0}, m_Pivot: {x: 0, y: 0.5}}
+--- !u!114 &14
+MonoBehaviour: {m_GameObject: {fileID: 12}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}, m_Color: {r: 0, g: 0, b: 1, a: 1}}
+--- !u!1 &15
+GameObject: {m_Name: Handle, m_Layer: 5}
+--- !u!224 &16
+RectTransform: {m_GameObject: {fileID: 15}, m_Father: {fileID: 11}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_SizeDelta: {x: 20, y: 20}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!114 &17
+MonoBehaviour: {m_GameObject: {fileID: 15}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}, m_Color: {r: 1, g: 1, b: 0, a: 1}}
+--- !u!114 &18
+MonoBehaviour: {m_GameObject: {fileID: 10}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 67db9e8f0e2ae9c40bc1e2b64352a6b4, type: 3}, m_Value: 0.25, m_MinValue: 0, m_MaxValue: 1, m_WholeNumbers: 0, m_Interactable: 1, m_Direction: 0, m_FillRect: {fileID: 13}, m_HandleRect: {fileID: 16}}
+--- !u!1 &19
+GameObject: {m_Name: LogView, m_Layer: 5}
+--- !u!224 &20
+RectTransform: {m_GameObject: {fileID: 19}, m_Father: {fileID: 2}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_AnchoredPosition: {x: 20, y: -120}, m_SizeDelta: {x: 300, y: 120}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!1 &21
+GameObject: {m_Name: Viewport, m_Layer: 5}
+--- !u!224 &22
+RectTransform: {m_GameObject: {fileID: 21}, m_Father: {fileID: 20}, m_AnchorMin: {x: 0, y: 0}, m_AnchorMax: {x: 0, y: 1}, m_SizeDelta: {x: 300, y: 120}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!1 &23
+GameObject: {m_Name: Content, m_Layer: 5}
+--- !u!224 &24
+RectTransform: {m_GameObject: {fileID: 23}, m_Father: {fileID: 22}, m_AnchorMin: {x: 0, y: 0}, m_AnchorMax: {x: 0, y: 1}, m_SizeDelta: {x: 300, y: 400}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!114 &25
+MonoBehaviour: {m_GameObject: {fileID: 19}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 1aa08ab6e0800fa44ae55d278d1423e3, type: 3}, m_Content: {fileID: 24}, m_Viewport: {fileID: 22}, m_Horizontal: 1, m_Vertical: 0, m_ScrollSensitivity: 20}
+--- !u!1 &26
+GameObject: {m_Name: NameField, m_Layer: 5}
+--- !u!224 &27
+RectTransform: {m_GameObject: {fileID: 26}, m_Father: {fileID: 2}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_AnchoredPosition: {x: 20, y: -260}, m_SizeDelta: {x: 200, y: 24}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!1 &28
+GameObject: {m_Name: FieldText, m_Layer: 5}
+--- !u!224 &29
+RectTransform: {m_GameObject: {fileID: 28}, m_Father: {fileID: 27}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_SizeDelta: {x: 200, y: 24}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!114 &30
+MonoBehaviour: {m_GameObject: {fileID: 28}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 5f7201a12d95ffc409449d95f23cf332, type: 3}, m_Text: \"Ada\", m_FontSize: 16, m_Color: {r: 1, g: 1, b: 1, a: 1}}
+--- !u!1 &31
+GameObject: {m_Name: Placeholder, m_Layer: 5}
+--- !u!224 &32
+RectTransform: {m_GameObject: {fileID: 31}, m_Father: {fileID: 27}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_SizeDelta: {x: 200, y: 24}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!114 &33
+MonoBehaviour: {m_GameObject: {fileID: 31}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 5f7201a12d95ffc409449d95f23cf332, type: 3}, m_Text: \"Name\", m_FontSize: 16, m_Color: {r: 0.6, g: 0.6, b: 0.6, a: 0.85}}
+--- !u!114 &34
+MonoBehaviour: {m_GameObject: {fileID: 26}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 2da0c512f12947e489f739169773d7ca, type: 3}, m_Text: {fileID: 30}, m_Placeholder: {fileID: 33}, m_CharacterLimit: 12, m_Interactable: 1}
+--- !u!1 &35
+GameObject: {m_Name: Dimmed, m_Layer: 5}
+--- !u!224 &36
+RectTransform: {m_GameObject: {fileID: 35}, m_Father: {fileID: 2}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_SizeDelta: {x: 100, y: 40}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!1 &37
+GameObject: {m_Name: DimmedImage, m_Layer: 5}
+--- !u!224 &38
+RectTransform: {m_GameObject: {fileID: 37}, m_Father: {fileID: 36}, m_AnchorMin: {x: 0, y: 0}, m_AnchorMax: {x: 1, y: 1}, m_SizeDelta: {x: 0, y: 0}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!114 &39
+MonoBehaviour: {m_GameObject: {fileID: 37}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}, m_Color: {r: 1, g: 0, b: 1, a: 1}}
+--- !u!114 &40
+MonoBehaviour: {m_GameObject: {fileID: 35}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 0dc44c1031e13a943bb63640046fad76, type: 3}, m_Alpha: 0.5, m_Interactable: 1, m_BlocksRaycasts: 1, m_IgnoreParentGroups: 0}
 ";
 
     const BUTTON_SCENE: &str = "%YAML 1.1

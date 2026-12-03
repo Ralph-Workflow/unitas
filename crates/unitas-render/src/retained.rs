@@ -1,7 +1,7 @@
 use crate::math::Mat4;
 
 pub(crate) const SLOT_FLOATS: usize = 64;
-pub(crate) const CONSTANT_FLOATS: usize = 24;
+pub(crate) const CONSTANT_FLOATS: usize = 28;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RetainedObjectUpdate {
@@ -137,10 +137,12 @@ pub(crate) fn object_constants(
     color: [f32; 3],
     alpha: f32,
     object_id: u32,
+    uv_rect: [f32; 4],
 ) -> [f32; CONSTANT_FLOATS] {
     let mut constants = [0.0f32; CONSTANT_FLOATS];
     constants[..16].copy_from_slice(model.as_array());
     constants[16..20].copy_from_slice(&[color[0], color[1], color[2], alpha]);
     constants[20] = object_id as f32;
+    constants[24..28].copy_from_slice(&uv_rect);
     constants
 }

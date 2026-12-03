@@ -764,6 +764,57 @@ pub enum CookedUiElement {
         target_graphic: Option<u64>,
         interactable: bool,
     },
+    Toggle {
+        entity: u64,
+        is_on: bool,
+        interactable: bool,
+        enabled: bool,
+        graphic: Option<u64>,
+        group: Option<u64>,
+    },
+    Slider {
+        entity: u64,
+        value: f32,
+        min_value: f32,
+        max_value: f32,
+        whole_numbers: bool,
+        interactable: bool,
+        enabled: bool,
+        direction: u8,
+        fill_rect: Option<u64>,
+        handle_rect: Option<u64>,
+    },
+    ScrollRect {
+        entity: u64,
+        content: Option<u64>,
+        viewport: Option<u64>,
+        horizontal: bool,
+        vertical: bool,
+        scroll_sensitivity: f32,
+        normalized_position: [f32; 2],
+        enabled: bool,
+    },
+    InputField {
+        entity: u64,
+        text: String,
+        placeholder: String,
+        caret_position: usize,
+        interactable: bool,
+        character_limit: usize,
+        color: [f32; 4],
+        placeholder_color: [f32; 4],
+        background_color: [f32; 4],
+        font_size: f32,
+        enabled: bool,
+    },
+    CanvasGroup {
+        entity: u64,
+        alpha: f32,
+        interactable: bool,
+        blocks_raycasts: bool,
+        ignore_parent_groups: bool,
+        enabled: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1110,20 +1161,7 @@ impl CookedScene {
             counted += 1;
         }
         record_count("bindings", counted)?;
-        for element in &self.ui_elements {
-            let id = match element {
-                CookedUiElement::Image { entity, .. }
-                | CookedUiElement::Text { entity, .. }
-                | CookedUiElement::Button { entity, .. } => *entity,
-            };
-            if !ids.contains(&id) {
-                return Err(CookedSceneError::Payload {
-                    section: "ui_elements",
-                    reason: format!("element names missing entity {id}"),
-                });
-            }
-        }
-        record_count("ui_elements", self.ui_elements.len())?;
+        self.validate_ui_elements(&ids)?;
         for tilemap in &self.tilemaps {
             for cell in &tilemap.cells {
                 if cell.tile_index >= 0 && (cell.tile_index as usize) >= tilemap.tiles.len() {
@@ -1170,6 +1208,41 @@ impl CookedScene {
                 record_count("detail_patch_layers", patch.layer_indices.len())?;
             }
         }
+        Ok(())
+    }
+
+    /// The ui element records name entities that exist and carry known members.
+    fn validate_ui_elements(&self, ids: &BTreeSet<u64>) -> Result<(), CookedSceneError> {
+        for element in &self.ui_elements {
+            let id = match element {
+                CookedUiElement::Image { entity, .. }
+                | CookedUiElement::Text { entity, .. }
+                | CookedUiElement::Button { entity, .. }
+                | CookedUiElement::Toggle { entity, .. }
+                | CookedUiElement::Slider { entity, .. }
+                | CookedUiElement::ScrollRect { entity, .. }
+                | CookedUiElement::InputField { entity, .. }
+                | CookedUiElement::CanvasGroup { entity, .. } => *entity,
+            };
+            if !ids.contains(&id) {
+                return Err(CookedSceneError::Payload {
+                    section: "ui_elements",
+                    reason: format!("element names missing entity {id}"),
+                });
+            }
+            if let CookedUiElement::Slider {
+                entity, direction, ..
+            } = element
+            {
+                if *direction > 3 {
+                    return Err(CookedSceneError::Payload {
+                        section: "ui_elements",
+                        reason: format!("slider {entity} names unknown direction {direction}"),
+                    });
+                }
+            }
+        }
+        record_count("ui_elements", self.ui_elements.len())?;
         Ok(())
     }
 
@@ -2349,6 +2422,103 @@ fn cook_ui(
                 target_graphic: button.target_graphic.map(|id| id.as_u64()),
                 interactable: button.interactable,
             },
+            crate::scene::UiElementComponent::Toggle {
+                entity,
+                is_on,
+                interactable,
+                enabled,
+                graphic,
+                group,
+            } => CookedUiElement::Toggle {
+                entity: entity.as_u64(),
+                is_on: *is_on,
+                interactable: *interactable,
+                enabled: *enabled,
+                graphic: graphic.map(|id| id.as_u64()),
+                group: group.map(|id| id.as_u64()),
+            },
+            crate::scene::UiElementComponent::Slider {
+                entity,
+                value,
+                min_value,
+                max_value,
+                whole_numbers,
+                interactable,
+                enabled,
+                direction,
+                fill_rect,
+                handle_rect,
+            } => CookedUiElement::Slider {
+                entity: entity.as_u64(),
+                value: *value,
+                min_value: *min_value,
+                max_value: *max_value,
+                whole_numbers: *whole_numbers,
+                interactable: *interactable,
+                enabled: *enabled,
+                direction: *direction,
+                fill_rect: fill_rect.map(|id| id.as_u64()),
+                handle_rect: handle_rect.map(|id| id.as_u64()),
+            },
+            crate::scene::UiElementComponent::ScrollRect {
+                entity,
+                content,
+                viewport,
+                horizontal,
+                vertical,
+                scroll_sensitivity,
+                normalized_position,
+                enabled,
+            } => CookedUiElement::ScrollRect {
+                entity: entity.as_u64(),
+                content: content.map(|id| id.as_u64()),
+                viewport: viewport.map(|id| id.as_u64()),
+                horizontal: *horizontal,
+                vertical: *vertical,
+                scroll_sensitivity: *scroll_sensitivity,
+                normalized_position: *normalized_position,
+                enabled: *enabled,
+            },
+            crate::scene::UiElementComponent::InputField {
+                entity,
+                text,
+                placeholder,
+                caret_position,
+                interactable,
+                character_limit,
+                color,
+                placeholder_color,
+                background_color,
+                font_size,
+                enabled,
+            } => CookedUiElement::InputField {
+                entity: entity.as_u64(),
+                text: text.clone(),
+                placeholder: placeholder.clone(),
+                caret_position: *caret_position,
+                interactable: *interactable,
+                character_limit: *character_limit,
+                color: *color,
+                placeholder_color: *placeholder_color,
+                background_color: *background_color,
+                font_size: *font_size,
+                enabled: *enabled,
+            },
+            crate::scene::UiElementComponent::CanvasGroup {
+                entity,
+                alpha,
+                interactable,
+                blocks_raycasts,
+                ignore_parent_groups,
+                enabled,
+            } => CookedUiElement::CanvasGroup {
+                entity: entity.as_u64(),
+                alpha: *alpha,
+                interactable: *interactable,
+                blocks_raycasts: *blocks_raycasts,
+                ignore_parent_groups: *ignore_parent_groups,
+                enabled: *enabled,
+            },
         })
         .collect();
     let groups = ui
@@ -2594,6 +2764,295 @@ mod tests {
             project_settings: default_project(),
         }
     }
+
+    #[test]
+    fn cooks_the_full_control_set() -> Result<(), Box<dyn std::error::Error>> {
+        let root =
+            std::env::temp_dir().join(format!("unitas_cooked_control_set_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Assets"))?;
+        let scene_path = root.join("Assets/Controls.unity");
+        std::fs::write(&scene_path, CONTROL_SCENE)?;
+        let cooked = cook_scene_file(&scene_path, None)?;
+        let toggle = cooked
+            .ui_elements
+            .iter()
+            .find_map(|element| match element {
+                CookedUiElement::Toggle {
+                    is_on,
+                    interactable,
+                    enabled,
+                    graphic,
+                    group,
+                    ..
+                } => Some((*is_on, *interactable, *enabled, *graphic, *group)),
+                _ => None,
+            })
+            .ok_or("the cooked scene has no toggle")?;
+        assert!(toggle.0);
+        assert!(toggle.1);
+        assert!(toggle.2);
+        assert!(toggle.3.is_some());
+        assert_eq!(toggle.4, None);
+        let slider = cooked
+            .ui_elements
+            .iter()
+            .find_map(|element| match element {
+                CookedUiElement::Slider {
+                    value,
+                    min_value,
+                    max_value,
+                    whole_numbers,
+                    direction,
+                    fill_rect,
+                    handle_rect,
+                    ..
+                } => Some((
+                    *value,
+                    *min_value,
+                    *max_value,
+                    *whole_numbers,
+                    *direction,
+                    *fill_rect,
+                    *handle_rect,
+                )),
+                _ => None,
+            })
+            .ok_or("the cooked scene has no slider")?;
+        assert_eq!(slider.0, 0.25);
+        assert_eq!(slider.1, 0.0);
+        assert_eq!(slider.2, 1.0);
+        assert!(!slider.3);
+        assert_eq!(slider.4, 0);
+        assert!(slider.5.is_some() && slider.6.is_some());
+        let scroll = cooked
+            .ui_elements
+            .iter()
+            .find_map(|element| match element {
+                CookedUiElement::ScrollRect {
+                    content,
+                    viewport,
+                    horizontal,
+                    vertical,
+                    scroll_sensitivity,
+                    ..
+                } => Some((
+                    *content,
+                    *viewport,
+                    *horizontal,
+                    *vertical,
+                    *scroll_sensitivity,
+                )),
+                _ => None,
+            })
+            .ok_or("the cooked scene has no scroll rect")?;
+        assert!(scroll.0.is_some() && scroll.1.is_some());
+        assert!(scroll.2);
+        assert!(!scroll.3);
+        assert_eq!(scroll.4, 20.0);
+        let field = cooked
+            .ui_elements
+            .iter()
+            .find_map(|element| match element {
+                CookedUiElement::InputField {
+                    text,
+                    placeholder,
+                    character_limit,
+                    interactable,
+                    ..
+                } => Some((
+                    text.clone(),
+                    placeholder.clone(),
+                    *character_limit,
+                    *interactable,
+                )),
+                _ => None,
+            })
+            .ok_or("the cooked scene has no input field")?;
+        assert_eq!(field.0, "Ada");
+        assert_eq!(field.1, "Name");
+        assert_eq!(field.2, 12);
+        assert!(field.3);
+        let group = cooked
+            .ui_elements
+            .iter()
+            .find_map(|element| match element {
+                CookedUiElement::CanvasGroup {
+                    alpha,
+                    interactable,
+                    blocks_raycasts,
+                    ignore_parent_groups,
+                    ..
+                } => Some((
+                    *alpha,
+                    *interactable,
+                    *blocks_raycasts,
+                    *ignore_parent_groups,
+                )),
+                _ => None,
+            })
+            .ok_or("the cooked scene has no canvas group")?;
+        assert_eq!(group.0, 0.5);
+        assert!(group.1);
+        assert!(group.2);
+        assert!(!group.3);
+        let bytes = cooked.encode()?;
+        let decoded = CookedScene::decode(&bytes)?;
+        assert_eq!(decoded.ui_elements.len(), cooked.ui_elements.len());
+        let _ = std::fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    #[test]
+    fn a_v5_payload_that_holds_only_image_text_and_button_still_decodes(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let root = std::env::temp_dir().join(format!(
+            "unitas_cooked_old_v5_payload_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Assets"))?;
+        let scene_path = root.join("Assets/Legacy.unity");
+        std::fs::write(&scene_path, LEGACY_SCENE)?;
+        let cooked = cook_scene_file(&scene_path, None)?;
+        let body = serde_json::to_string(&cooked)?;
+        assert!(
+            !body.contains("\"Toggle\"")
+                && !body.contains("\"Slider\"")
+                && !body.contains("\"ScrollRect\"")
+                && !body.contains("\"InputField\"")
+                && !body.contains("\"CanvasGroup\""),
+            "an old payload must not carry the new control variants"
+        );
+        let bytes = cooked.encode()?;
+        assert_eq!(
+            u32::from_le_bytes(bytes[4..8].try_into()?),
+            COOKED_SCENE_VERSION,
+            "the payload keeps the v5 envelope"
+        );
+        let decoded = CookedScene::decode(&bytes)?;
+        assert_eq!(decoded.ui_elements.len(), 3);
+        assert!(matches!(
+            decoded.ui_elements[0],
+            CookedUiElement::Image { .. }
+        ));
+        assert!(matches!(
+            decoded.ui_elements[1],
+            CookedUiElement::Text { .. }
+        ));
+        assert!(matches!(
+            decoded.ui_elements[2],
+            CookedUiElement::Button { .. }
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    const LEGACY_SCENE: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1
+GameObject: {m_Name: Panel, m_Layer: 5}
+--- !u!224 &2
+RectTransform: {m_GameObject: {fileID: 1}, m_Father: {fileID: 0}, m_SizeDelta: {x: 200, y: 100}}
+--- !u!1 &3
+GameObject: {m_Name: Face, m_Layer: 5}
+--- !u!224 &4
+RectTransform: {m_GameObject: {fileID: 3}, m_Father: {fileID: 2}, m_SizeDelta: {x: 200, y: 100}}
+--- !u!114 &5
+MonoBehaviour: {m_GameObject: {fileID: 3}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}, m_Color: {r: 1, g: 1, b: 1, a: 1}}
+--- !u!1 &6
+GameObject: {m_Name: Caption, m_Layer: 5}
+--- !u!224 &7
+RectTransform: {m_GameObject: {fileID: 6}, m_Father: {fileID: 2}, m_SizeDelta: {x: 200, y: 30}}
+--- !u!114 &8
+MonoBehaviour: {m_GameObject: {fileID: 6}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 5f7201a12d95ffc409449d95f23cf332, type: 3}, m_Text: \"Play\", m_FontSize: 18, m_Color: {r: 1, g: 1, b: 1, a: 1}}
+--- !u!114 &9
+MonoBehaviour: {m_GameObject: {fileID: 1}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 4e29b1a8efbd4b44bb3f3716e73f07ff, type: 3}, m_TargetGraphic: {fileID: 5}, m_Interactable: 1}
+";
+
+    const CONTROL_SCENE: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1
+GameObject: {m_Name: Hud, m_Layer: 5}
+--- !u!224 &2
+RectTransform: {m_GameObject: {fileID: 1}, m_Father: {fileID: 0}, m_AnchorMin: {x: 0, y: 0}, m_AnchorMax: {x: 1, y: 1}, m_SizeDelta: {x: 0, y: 0}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!223 &3
+Canvas: {m_GameObject: {fileID: 1}, m_RenderMode: 0, m_SortingOrder: 0}
+--- !u!1 &4
+GameObject: {m_Name: SoundToggle, m_Layer: 5}
+--- !u!224 &5
+RectTransform: {m_GameObject: {fileID: 4}, m_Father: {fileID: 2}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_AnchoredPosition: {x: 20, y: -20}, m_SizeDelta: {x: 40, y: 40}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!1 &6
+GameObject: {m_Name: CheckMark, m_Layer: 5}
+--- !u!224 &7
+RectTransform: {m_GameObject: {fileID: 6}, m_Father: {fileID: 5}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_SizeDelta: {x: 20, y: 20}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!114 &8
+MonoBehaviour: {m_GameObject: {fileID: 6}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}, m_Color: {r: 0, g: 1, b: 0, a: 1}}
+--- !u!114 &9
+MonoBehaviour: {m_GameObject: {fileID: 4}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 9085046f02f69544eb97fd06b6048fe2, type: 3}, m_IsOn: 1, m_Interactable: 1, m_Graphic: {fileID: 8}}
+--- !u!1 &10
+GameObject: {m_Name: VolumeSlider, m_Layer: 5}
+--- !u!224 &11
+RectTransform: {m_GameObject: {fileID: 10}, m_Father: {fileID: 2}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_AnchoredPosition: {x: 20, y: -80}, m_SizeDelta: {x: 200, y: 20}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!1 &12
+GameObject: {m_Name: Fill, m_Layer: 5}
+--- !u!224 &13
+RectTransform: {m_GameObject: {fileID: 12}, m_Father: {fileID: 11}, m_AnchorMin: {x: 0, y: 0}, m_AnchorMax: {x: 0, y: 1}, m_SizeDelta: {x: 200, y: 0}, m_Pivot: {x: 0, y: 0.5}}
+--- !u!114 &14
+MonoBehaviour: {m_GameObject: {fileID: 12}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}, m_Color: {r: 0, g: 0, b: 1, a: 1}}
+--- !u!1 &15
+GameObject: {m_Name: Handle, m_Layer: 5}
+--- !u!224 &16
+RectTransform: {m_GameObject: {fileID: 15}, m_Father: {fileID: 11}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_SizeDelta: {x: 20, y: 20}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!114 &17
+MonoBehaviour: {m_GameObject: {fileID: 15}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}, m_Color: {r: 1, g: 1, b: 0, a: 1}}
+--- !u!114 &18
+MonoBehaviour: {m_GameObject: {fileID: 10}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 67db9e8f0e2ae9c40bc1e2b64352a6b4, type: 3}, m_Value: 0.25, m_MinValue: 0, m_MaxValue: 1, m_WholeNumbers: 0, m_Interactable: 1, m_Direction: 0, m_FillRect: {fileID: 13}, m_HandleRect: {fileID: 16}}
+--- !u!1 &19
+GameObject: {m_Name: LogView, m_Layer: 5}
+--- !u!224 &20
+RectTransform: {m_GameObject: {fileID: 19}, m_Father: {fileID: 2}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_AnchoredPosition: {x: 20, y: -120}, m_SizeDelta: {x: 300, y: 120}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!1 &21
+GameObject: {m_Name: Viewport, m_Layer: 5}
+--- !u!224 &22
+RectTransform: {m_GameObject: {fileID: 21}, m_Father: {fileID: 20}, m_AnchorMin: {x: 0, y: 0}, m_AnchorMax: {x: 0, y: 1}, m_SizeDelta: {x: 300, y: 120}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!1 &23
+GameObject: {m_Name: Content, m_Layer: 5}
+--- !u!224 &24
+RectTransform: {m_GameObject: {fileID: 23}, m_Father: {fileID: 22}, m_AnchorMin: {x: 0, y: 0}, m_AnchorMax: {x: 0, y: 1}, m_SizeDelta: {x: 300, y: 400}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!114 &25
+MonoBehaviour: {m_GameObject: {fileID: 19}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 1aa08ab6e0800fa44ae55d278d1423e3, type: 3}, m_Content: {fileID: 24}, m_Viewport: {fileID: 22}, m_Horizontal: 1, m_Vertical: 0, m_ScrollSensitivity: 20}
+--- !u!1 &26
+GameObject: {m_Name: NameField, m_Layer: 5}
+--- !u!224 &27
+RectTransform: {m_GameObject: {fileID: 26}, m_Father: {fileID: 2}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_AnchoredPosition: {x: 20, y: -260}, m_SizeDelta: {x: 200, y: 24}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!1 &28
+GameObject: {m_Name: FieldText, m_Layer: 5}
+--- !u!224 &29
+RectTransform: {m_GameObject: {fileID: 28}, m_Father: {fileID: 27}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_SizeDelta: {x: 200, y: 24}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!114 &30
+MonoBehaviour: {m_GameObject: {fileID: 28}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 5f7201a12d95ffc409449d95f23cf332, type: 3}, m_Text: \"Ada\", m_FontSize: 16, m_Color: {r: 1, g: 1, b: 1, a: 1}}
+--- !u!1 &31
+GameObject: {m_Name: Placeholder, m_Layer: 5}
+--- !u!224 &32
+RectTransform: {m_GameObject: {fileID: 31}, m_Father: {fileID: 27}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_SizeDelta: {x: 200, y: 24}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!114 &33
+MonoBehaviour: {m_GameObject: {fileID: 31}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 5f7201a12d95ffc409449d95f23cf332, type: 3}, m_Text: \"Name\", m_FontSize: 16, m_Color: {r: 0.6, g: 0.6, b: 0.6, a: 0.85}}
+--- !u!114 &34
+MonoBehaviour: {m_GameObject: {fileID: 26}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 2da0c512f12947e489f739169773d7ca, type: 3}, m_Text: {fileID: 30}, m_Placeholder: {fileID: 33}, m_CharacterLimit: 12, m_Interactable: 1}
+--- !u!1 &35
+GameObject: {m_Name: Dimmed, m_Layer: 5}
+--- !u!224 &36
+RectTransform: {m_GameObject: {fileID: 35}, m_Father: {fileID: 2}, m_AnchorMin: {x: 0, y: 0.5}, m_AnchorMax: {x: 0, y: 0.5}, m_SizeDelta: {x: 100, y: 40}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!1 &37
+GameObject: {m_Name: DimmedImage, m_Layer: 5}
+--- !u!224 &38
+RectTransform: {m_GameObject: {fileID: 37}, m_Father: {fileID: 36}, m_AnchorMin: {x: 0, y: 0}, m_AnchorMax: {x: 1, y: 1}, m_SizeDelta: {x: 0, y: 0}, m_Pivot: {x: 0.5, y: 0.5}}
+--- !u!114 &39
+MonoBehaviour: {m_GameObject: {fileID: 37}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}, m_Color: {r: 1, g: 0, b: 1, a: 1}}
+--- !u!114 &40
+MonoBehaviour: {m_GameObject: {fileID: 35}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 0dc44c1031e13a943bb63640046fad76, type: 3}, m_Alpha: 0.5, m_Interactable: 1, m_BlocksRaycasts: 1, m_IgnoreParentGroups: 0}
+";
 
     #[test]
     fn validate_rejects_cell_naming_tile_beyond_baked_tiles() {

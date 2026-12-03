@@ -40,8 +40,9 @@ fn scene<'a>(
         mesh,
         attributes: None,
         model: Mat4::from_cols_array(values),
-        color: [0.8, 0.4, 0.2],
+        color: [0.8, 0.4, 0.2, 1.0],
         material: &unitas_render::model::DEFAULT_MATERIAL,
+        uv_rect: [0.0, 0.0, 1.0, 1.0],
     }];
     let scene = RenderScene {
         camera,
@@ -221,7 +222,7 @@ fn capture_instances<'a>(
                 name: "scene",
                 mesh: instance.mesh,
                 model: instance.model,
-                color: instance.color,
+                color: [instance.color[0], instance.color[1], instance.color[2]],
                 lit: true,
             },
         )
