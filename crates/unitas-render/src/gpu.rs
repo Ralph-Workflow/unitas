@@ -2479,7 +2479,7 @@ struct DrawItem<'a> {
     slot: usize,
 }
 
-impl<'a> DrawItem<'a> {
+impl DrawItem<'_> {
     /// The blend the item draws with: the blend mode of its material.
     ///
     /// An item whose alpha is below one blends even when its material is

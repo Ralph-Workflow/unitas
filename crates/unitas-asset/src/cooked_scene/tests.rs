@@ -380,9 +380,9 @@ Tilemap:
   m_GameObject: {fileID: 600}
   m_Tiles:
   - m_X: 0
-m_Y: 0
-m_Z: 0
-m_TileIndex: 0
+    m_Y: 0
+    m_Z: 0
+    m_TileIndex: 0
   m_TileAssetArray: []
 ";
     let root = std::env::temp_dir().join(format!(

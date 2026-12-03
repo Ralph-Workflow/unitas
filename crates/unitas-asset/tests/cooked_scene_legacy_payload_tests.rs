@@ -48,17 +48,18 @@ fn legacy_v5_payload_with_version(version: u32) -> Vec<u8> {
 }
 
 #[test]
-fn the_frozen_header_describes_the_frozen_body() {
+fn the_frozen_header_describes_the_frozen_body() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(&LEGACY_V5_HEADER[..4], &COOKED_SCENE_MAGIC);
     assert_eq!(
-        u32::from_le_bytes(LEGACY_V5_HEADER[4..8].try_into().unwrap()),
+        u32::from_le_bytes(LEGACY_V5_HEADER[4..8].try_into()?),
         COOKED_SCENE_VERSION
     );
-    let length = u64::from_le_bytes(LEGACY_V5_HEADER[8..16].try_into().unwrap());
+    let length = u64::from_le_bytes(LEGACY_V5_HEADER[8..16].try_into()?);
     assert_eq!(length as usize, LEGACY_V5_BODY.len());
-    let digest = u64::from_le_bytes(LEGACY_V5_HEADER[16..24].try_into().unwrap());
+    let digest = u64::from_le_bytes(LEGACY_V5_HEADER[16..24].try_into()?);
     assert_eq!(checksum_of(LEGACY_V5_BODY.as_bytes()), digest);
     assert!(LEGACY_V5_HEADER[24..].iter().all(|byte| *byte == 0));
+    Ok(())
 }
 
 #[test]
@@ -83,24 +84,26 @@ fn a_pre_change_v5_payload_still_decodes() -> Result<(), Box<dyn std::error::Err
     assert_eq!(decoded.scene_name, "Legacy");
     assert_eq!(decoded.ui_elements.len(), 3);
 
-    let image = match &decoded.ui_elements[0] {
-        CookedUiElement::Image {
-            entity,
-            color,
-            sprite,
-            enabled,
-            draw_mode,
-            sprite_border,
-        } => (
-            *entity,
-            *color,
-            sprite.is_none(),
-            *enabled,
-            *draw_mode,
-            *sprite_border,
-        ),
-        other => panic!("the first ui element is not an image: {other:?}"),
+    let element = &decoded.ui_elements[0];
+    let CookedUiElement::Image {
+        entity,
+        color,
+        sprite,
+        enabled,
+        draw_mode,
+        sprite_border,
+    } = element
+    else {
+        return Err(format!("the first ui element is not an image: {element:?}").into());
     };
+    let image = (
+        *entity,
+        *color,
+        sprite.is_none(),
+        *enabled,
+        *draw_mode,
+        *sprite_border,
+    );
     assert_eq!(image.0, 1);
     assert_eq!(image.1, [1.0, 1.0, 1.0, 1.0]);
     assert!(image.2, "the legacy image carries no baked sprite");
@@ -108,26 +111,28 @@ fn a_pre_change_v5_payload_still_decodes() -> Result<(), Box<dyn std::error::Err
     assert_eq!(image.4, 0);
     assert_eq!(image.5, [0.0, 0.0, 0.0, 0.0]);
 
-    let text = match &decoded.ui_elements[1] {
-        CookedUiElement::Text {
-            entity,
-            text,
-            color,
-            font_size,
-            enabled,
-            best_fit,
-            rich_text,
-        } => (
-            *entity,
-            text.clone(),
-            *color,
-            *font_size,
-            *enabled,
-            best_fit.is_none(),
-            *rich_text,
-        ),
-        other => panic!("the second ui element is not a text: {other:?}"),
+    let element = &decoded.ui_elements[1];
+    let CookedUiElement::Text {
+        entity,
+        text,
+        color,
+        font_size,
+        enabled,
+        best_fit,
+        rich_text,
+    } = element
+    else {
+        return Err(format!("the second ui element is not a text: {element:?}").into());
     };
+    let text = (
+        *entity,
+        text.clone(),
+        *color,
+        *font_size,
+        *enabled,
+        best_fit.is_none(),
+        *rich_text,
+    );
     assert_eq!(text.0, 2);
     assert_eq!(text.1, "Play");
     assert_eq!(text.2, [1.0, 1.0, 1.0, 1.0]);
@@ -136,14 +141,16 @@ fn a_pre_change_v5_payload_still_decodes() -> Result<(), Box<dyn std::error::Err
     assert!(text.5);
     assert!(text.6, "Unity legacy text honours rich text by default");
 
-    let button = match &decoded.ui_elements[2] {
-        CookedUiElement::Button {
-            entity,
-            target_graphic,
-            interactable,
-        } => (*entity, *target_graphic, *interactable),
-        other => panic!("the third ui element is not a button: {other:?}"),
+    let element = &decoded.ui_elements[2];
+    let CookedUiElement::Button {
+        entity,
+        target_graphic,
+        interactable,
+    } = element
+    else {
+        return Err(format!("the third ui element is not a button: {element:?}").into());
     };
+    let button = (*entity, *target_graphic, *interactable);
     assert_eq!(button.0, 0);
     assert_eq!(button.1, Some(1));
     assert!(button.2);
@@ -158,26 +165,29 @@ fn the_decoded_ui_elements_land_in_the_runtime_facing_structure(
     let ids = decoded.entity_ids();
     // Every ui record names an entity the runtime builds a node for.
     for element in &decoded.ui_elements {
-        let entity = match element {
-            CookedUiElement::Image { entity, .. }
-            | CookedUiElement::Text { entity, .. }
-            | CookedUiElement::Button { entity, .. } => *entity,
-            other => panic!("a pre-change payload holds a new variant: {other:?}"),
+        let (CookedUiElement::Image { entity, .. }
+        | CookedUiElement::Text { entity, .. }
+        | CookedUiElement::Button { entity, .. }) = element
+        else {
+            return Err(format!("a pre-change payload holds a new variant: {element:?}").into());
         };
+        let entity = *entity;
         assert!(
             ids.contains(&entity),
             "ui record names missing entity {entity}"
         );
     }
     // The button still points at the image it drives.
-    let image_entity = match &decoded.ui_elements[0] {
-        CookedUiElement::Image { entity, .. } => *entity,
-        other => panic!("the first ui element is not an image: {other:?}"),
+    let element = &decoded.ui_elements[0];
+    let CookedUiElement::Image { entity, .. } = element else {
+        return Err(format!("the first ui element is not an image: {element:?}").into());
     };
-    let target = match &decoded.ui_elements[2] {
-        CookedUiElement::Button { target_graphic, .. } => *target_graphic,
-        other => panic!("the third ui element is not a button: {other:?}"),
+    let image_entity = *entity;
+    let element = &decoded.ui_elements[2];
+    let CookedUiElement::Button { target_graphic, .. } = element else {
+        return Err(format!("the third ui element is not a button: {element:?}").into());
     };
+    let target = *target_graphic;
     assert_eq!(target, Some(image_entity));
     Ok(())
 }
@@ -194,9 +204,11 @@ fn the_current_encoder_reproduces_the_frozen_bytes() -> Result<(), Box<dyn std::
 }
 
 #[test]
-fn an_older_payload_version_is_rejected_with_the_recook_error() {
-    let error = CookedScene::decode(&legacy_v5_payload_with_version(4))
-        .expect_err("a v4 payload must not decode");
+fn an_older_payload_version_is_rejected_with_the_recook_error(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let Err(error) = CookedScene::decode(&legacy_v5_payload_with_version(4)) else {
+        return Err("a v4 payload must not decode".into());
+    };
     assert!(
         matches!(error, CookedSceneError::UnsupportedVersion(4)),
         "expected the unsupported version error, got {error:?}"
@@ -210,12 +222,15 @@ fn an_older_payload_version_is_rejected_with_the_recook_error() {
         message.contains("recook the scene"),
         "the error tells the player what to do: {message}"
     );
+    Ok(())
 }
 
 #[test]
-fn a_newer_payload_version_is_rejected_with_the_recook_error() {
-    let error = CookedScene::decode(&legacy_v5_payload_with_version(6))
-        .expect_err("a v6 payload must not decode");
+fn a_newer_payload_version_is_rejected_with_the_recook_error(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let Err(error) = CookedScene::decode(&legacy_v5_payload_with_version(6)) else {
+        return Err("a v6 payload must not decode".into());
+    };
     assert!(
         matches!(error, CookedSceneError::UnsupportedVersion(6)),
         "expected the unsupported version error, got {error:?}"
@@ -224,16 +239,21 @@ fn a_newer_payload_version_is_rejected_with_the_recook_error() {
         error.to_string().contains("recook the scene"),
         "the error tells the player what to do: {error}"
     );
+    Ok(())
 }
 
 #[test]
-fn a_corrupted_legacy_payload_is_rejected_by_the_checksum() {
+fn a_corrupted_legacy_payload_is_rejected_by_the_checksum() -> Result<(), Box<dyn std::error::Error>>
+{
     let mut bytes = legacy_v5_payload();
     let last = bytes.len() - 1;
     bytes[last] ^= 0xff;
-    let error = CookedScene::decode(&bytes).expect_err("a corrupted payload must not decode");
+    let Err(error) = CookedScene::decode(&bytes) else {
+        return Err("a corrupted payload must not decode".into());
+    };
     assert!(
         matches!(error, CookedSceneError::ChecksumMismatch { .. }),
         "expected the checksum error, got {error:?}"
     );
+    Ok(())
 }

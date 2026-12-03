@@ -771,16 +771,28 @@ fn build_instanced_color_pipeline(
     )
 }
 
-fn build_instanced_color_set(
-    device: &wgpu::Device,
-    layout: &wgpu::PipelineLayout,
-    shader: &wgpu::ShaderModule,
-    entry_points: &InstancedEntryPoints<'_>,
-    targets: &[Option<wgpu::ColorTargetState>],
-    blend_targets: &[Option<wgpu::ColorTargetState>],
-    additive_targets: &[Option<wgpu::ColorTargetState>],
+struct InstancedColorSetInputs<'a> {
+    device: &'a wgpu::Device,
+    layout: &'a wgpu::PipelineLayout,
+    shader: &'a wgpu::ShaderModule,
+    entry_points: &'a InstancedEntryPoints<'a>,
+    targets: &'a [Option<wgpu::ColorTargetState>],
+    blend_targets: &'a [Option<wgpu::ColorTargetState>],
+    additive_targets: &'a [Option<wgpu::ColorTargetState>],
     sample_count: u32,
-) -> InstancedPipelineSet {
+}
+
+fn build_instanced_color_set(inputs: InstancedColorSetInputs<'_>) -> InstancedPipelineSet {
+    let InstancedColorSetInputs {
+        device,
+        layout,
+        shader,
+        entry_points,
+        targets,
+        blend_targets,
+        additive_targets,
+        sample_count,
+    } = inputs;
     let lit = build_instanced_color_pipeline(
         (device, layout, shader),
         InstancedColorShape {
@@ -874,16 +886,16 @@ pub(super) fn create_instanced_pipelines(
         additive_lit: "fs_lit_instanced_additive",
         additive_unlit: "fs_unlit_instanced_additive",
     };
-    let set = build_instanced_color_set(
+    let set = build_instanced_color_set(InstancedColorSetInputs {
         device,
         layout,
         shader,
-        &entry_points,
-        &targets,
-        &blend_targets,
-        &additive_targets,
+        entry_points: &entry_points,
+        targets: &targets,
+        blend_targets: &blend_targets,
+        additive_targets: &additive_targets,
         sample_count,
-    );
+    });
     InstancedPipelines::Scene(set)
 }
 
@@ -920,16 +932,16 @@ pub(super) fn create_instanced_capture_pipelines(
         additive_lit: "fs_capture_lit_instanced",
         additive_unlit: "fs_capture_unlit_instanced",
     };
-    let set = build_instanced_color_set(
+    let set = build_instanced_color_set(InstancedColorSetInputs {
         device,
         layout,
         shader,
-        &entry_points,
-        &targets,
-        &blend_targets,
-        &additive_targets,
-        1,
-    );
+        entry_points: &entry_points,
+        targets: &targets,
+        blend_targets: &blend_targets,
+        additive_targets: &additive_targets,
+        sample_count: 1,
+    });
     InstancedPipelines::Capture(set)
 }
 
