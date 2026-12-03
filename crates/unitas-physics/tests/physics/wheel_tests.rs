@@ -10,6 +10,11 @@ const STEP: f64 = 1.0 / 120.0;
 const WHEEL_RADIUS: f64 = 0.35;
 const WHEEL_MASS: f64 = 30.0;
 const SUSPENSION_DISTANCE: f64 = 0.3;
+const VEHICLE_MASS: f64 = 1000.0;
+const SPRING_STIFFNESS: f64 = 40_000.0;
+const DAMPER_STIFFNESS: f64 = 4_000.0;
+const SPRING_TARGET_POSITION: f64 = 0.5;
+const VEHICLE_REST_HEIGHT: f64 = 0.45;
 const SETTLE_STEPS: usize = 240;
 const MOTOR_TORQUE: f64 = 100.0;
 const SPIN_STEPS: usize = 120;
@@ -54,6 +59,18 @@ fn four_wheel_vehicle() -> Result<Vehicle, WheelError> {
         test_wheel([0.8, 0.0, -1.2])?,
     ];
     Ok(Vehicle::new(1000.0, wheels)?.with_position([0.0, 0.45, 0.0]))
+}
+
+fn sprung_vehicle() -> Result<Vehicle, WheelError> {
+    let desc = WheelDesc::new(WHEEL_RADIUS, SUSPENSION_DISTANCE)?
+        .with_mass(WHEEL_MASS)
+        .with_suspension_spring(SuspensionSpring::new(
+            SPRING_STIFFNESS,
+            DAMPER_STIFFNESS,
+            SPRING_TARGET_POSITION,
+        ));
+    let wheel = WheelCollider::new(desc, [0.0, 0.0, 0.0])?;
+    Ok(Vehicle::new(VEHICLE_MASS, vec![wheel])?.with_position([0.0, VEHICLE_REST_HEIGHT, 0.0]))
 }
 
 fn settle(vehicle: &mut Vehicle, world: &World) -> Result<(), WheelError> {
@@ -354,6 +371,68 @@ fn vehicle_step_rejects_a_non_positive_delta_time() -> Result<(), WheelError> {
         Err(WheelError::InvalidDeltaTime(_))
     ));
     assert!(vehicle.step(&world, STEP).is_ok());
+    Ok(())
+}
+
+#[test]
+fn tire_and_suspension_forces_omits_the_mass_gravity_base_term() -> Result<(), WheelError> {
+    let world = flat_ground_world();
+    let mut vehicle = sprung_vehicle()?;
+    let (tire_force, tire_torque) = vehicle.tire_and_suspension_forces(&world, STEP)?;
+    let mut baseline = sprung_vehicle()?;
+    let (suspension_force, suspension_torque) = baseline.suspension_forces(&world, STEP)?;
+
+    let suspension_length = VEHICLE_REST_HEIGHT - WHEEL_RADIUS;
+    let compression = SUSPENSION_DISTANCE - suspension_length;
+    let rest_compression = SPRING_TARGET_POSITION * SUSPENSION_DISTANCE;
+    let expected_spring_force = SPRING_STIFFNESS * (compression - rest_compression);
+
+    assert!(
+        (tire_force[1] - expected_spring_force).abs() < 0.01,
+        "tire force {tire_force:?} did not match the spring force {expected_spring_force}"
+    );
+    assert!(
+        tire_force[0].abs() < 1e-9 && tire_force[2].abs() < 1e-9,
+        "a wheel at rest must not push sideways, got {tire_force:?}"
+    );
+
+    let gravity_term = VEHICLE_MASS * world.gravity()[1];
+    assert!(
+        (suspension_force[1] - tire_force[1] - gravity_term).abs() < 1e-6,
+        "suspension force {suspension_force:?} did not carry the gravity term {gravity_term} on top of {tire_force:?}"
+    );
+    assert!(
+        (suspension_force[1] - (expected_spring_force + gravity_term)).abs() < 0.01,
+        "suspension force {suspension_force:?} did not match the spring force plus gravity"
+    );
+    assert!(
+        suspension_torque
+            .iter()
+            .zip(tire_torque.iter())
+            .all(|(suspension, tire)| (suspension - tire).abs() < 1e-9),
+        "the gravity term must not torque the body, got {suspension_torque:?} and {tire_torque:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn tire_and_suspension_forces_rejects_a_non_positive_delta_time() -> Result<(), WheelError> {
+    let world = flat_ground_world();
+    let mut vehicle = sprung_vehicle()?;
+
+    assert!(matches!(
+        vehicle.tire_and_suspension_forces(&world, 0.0),
+        Err(WheelError::InvalidDeltaTime(_))
+    ));
+    assert!(matches!(
+        vehicle.tire_and_suspension_forces(&world, -0.1),
+        Err(WheelError::InvalidDeltaTime(_))
+    ));
+    assert!(matches!(
+        vehicle.tire_and_suspension_forces(&world, f64::NAN),
+        Err(WheelError::InvalidDeltaTime(_))
+    ));
+    assert!(vehicle.tire_and_suspension_forces(&world, STEP).is_ok());
     Ok(())
 }
 

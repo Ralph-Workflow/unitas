@@ -1,0 +1,62 @@
+{
+  "name": "kart_drive",
+  "steps": [
+    {
+      "load_scene": {
+        "path": "Assets/Scenes/KartTrack.unity"
+      }
+    },
+    {
+      "inject_key": {
+        "key": "W",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 180,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "W",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 30,
+        "delta_seconds": 0.02
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "kart_reaches_the_target_speed",
+      "after_step": 3,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Kart target speed 10.0 m/s reached"
+    },
+    {
+      "id": "kart_crosses_the_lap_line",
+      "after_step": 3,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Lap 1 completed"
+    },
+    {
+      "id": "kart_drives_down_the_track",
+      "after_step": 4,
+      "kind": "transform_position",
+      "object": "Kart",
+      "expected": [
+        0,
+        0.7395,
+        8
+      ],
+      "tolerance": 8
+    }
+  ]
+}

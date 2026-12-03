@@ -246,10 +246,8 @@ impl Runtime {
 
     fn step_3d_into_pending(&mut self, delta_seconds: f64) -> Result<(), RuntimeError> {
         self.sync_kinematic_transforms();
-        self.physics.world_3d_mut().step(delta_seconds)?;
+        let (events, trigger_events) = self.physics.step_3d(delta_seconds)?;
         self.write_back_dynamic_transforms();
-        let events = self.physics.world_3d_mut().drain_events();
-        let trigger_events = self.physics.world_3d_mut().drain_trigger_events();
         match &mut self.pending_physics_messages {
             Some(messages) => {
                 messages.events.extend(events);

@@ -62,6 +62,9 @@ pub const FAMILIAR_BEHAVIOR_DIFFERENCES: &[FamiliarBehaviorDifferenceEntry] = &[
         owning_spec: "physics-navigation-terrain.md",
         differences: &[
             "WheelCollider uses unitas's deterministic sphere-cast suspension and piecewise-linear slip solver rather than PhysX 4.1's vehicle SDK solver; trajectories are repeatable per target but not bit-for-bit identical to Unity 2022.3 LTS.",
+            "The managed WheelCollider exposes motorTorque, brakeTorque, steerAngle, isGrounded, rpm, GetWorldPose and GetGroundHit with Unity 2022.3 LTS names and signatures; its collider and force members are native-absent and are not stubbed, and GetGroundHit returns a WheelHit carrying point, normal, forwardDir, sidewaysDir, forwardSlip and sidewaysSlip.",
+            "Motor torque, brake torque and steer angle written on a WheelCollider are read by the simulation on the next physics step rather than applied in the writing frame.",
+            "The vehicle body weight is applied by the world exactly once: the per-wheel suspension force carries the spring and damper response only, so the loaded ride height equals the authored target position plus the analytic spring deflection under the body weight.",
             "ArticulationBody steps hierarchical Revolute and Prismatic joint chains deterministically in reduced coordinates with PD target drives clamped to [lower, upper].",
             "Cloth simulates a deterministic Verlet particle grid with distance constraints, gravity, damping, ClearTransformMotion, and collision resolution exclusively against assigned ClothCollider capsules.",
         ],

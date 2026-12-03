@@ -629,6 +629,10 @@ namespace UnityEngine
                     capsule.height,
                     capsule.isTrigger);
             }
+            else if (component is WheelCollider wheel && provider is IWheelProvider wheelProvider)
+            {
+                wheelProvider.TryAttachWheel(_nativeEntityId, wheel);
+            }
         }
 
         public ComponentOperationResult TryRemoveComponentForAgent(Component component)

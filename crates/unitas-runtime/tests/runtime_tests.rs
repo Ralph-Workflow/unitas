@@ -40,3 +40,5 @@ mod terrain_tests;
 mod tilemap_delta_tests;
 #[path = "runtime/timeline_tests.rs"]
 mod timeline_tests;
+#[path = "runtime/wheel_abi_tests.rs"]
+mod wheel_abi_tests;

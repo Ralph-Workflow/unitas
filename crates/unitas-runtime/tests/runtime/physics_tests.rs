@@ -962,7 +962,7 @@ GameObject:
 Transform:
   m_GameObject: {fileID: 200}
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0.7, z: 0}
+  m_LocalPosition: {x: 0, y: 0.87, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_Children:
   - {fileID: 301}
@@ -988,7 +988,7 @@ GameObject:
 Transform:
   m_GameObject: {fileID: 300}
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: -0.35, z: 0.75}
+  m_LocalPosition: {x: 0, y: -0.35, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_Children: []
   m_Father: {fileID: 201}
@@ -1149,6 +1149,211 @@ fn wheel_and_articulation_scene_components_cook_into_runtime_bodies_and_step()
     Ok(())
 }
 
+// The analytic vehicle: a 100 kg body over one centered wheel with a
+// 35000 N/m spring over a 0.3 m suspension whose target position is 0.5.
+const VEHICLE_BODY_MASS: f64 = 100.0;
+const VEHICLE_WHEEL_COUNT: f64 = 1.0;
+const VEHICLE_SUSPENSION_SPRING: f64 = 35_000.0;
+const VEHICLE_SUSPENSION_DISTANCE: f64 = 0.3;
+const VEHICLE_TARGET_POSITION: f64 = 0.5;
+const VEHICLE_WHEEL_RADIUS: f64 = 0.35;
+const WORLD_GRAVITY: f64 = 9.81;
+const VEHICLE_LOOP_TICK: f64 = 0.02;
+const VEHICLE_SETTLE_TICKS: usize = 120;
+
+/// The analytic loaded ride height: the spring carries the vehicle weight on
+/// top of the rest compression the target position asks for.
+fn analytic_ride_height_compression() -> f64 {
+    VEHICLE_TARGET_POSITION * VEHICLE_SUSPENSION_DISTANCE
+        + VEHICLE_BODY_MASS * WORLD_GRAVITY
+            / (VEHICLE_WHEEL_COUNT * VEHICLE_SUSPENSION_SPRING)
+}
+
+/// The chassis height the analytic ride height puts the body at.
+fn analytic_ride_height_chassis() -> f64 {
+    VEHICLE_WHEEL_RADIUS * 2.0 + VEHICLE_SUSPENSION_DISTANCE
+        - analytic_ride_height_compression()
+}
+
+/// One wheel centered under a wide body, so the suspension force has no lever
+/// arm and the body settles instead of pitching.
+const VEHICLE_RIDE_HEIGHT_SCENE: &str = r"%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &100
+GameObject:
+  m_Component:
+  - component: {fileID: 101}
+  - component: {fileID: 102}
+  m_Layer: 0
+  m_Name: Ground
+--- !u!4 &101
+Transform:
+  m_GameObject: {fileID: 100}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: -0.5, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!65 &102
+BoxCollider:
+  m_GameObject: {fileID: 100}
+  m_Size: {x: 20, y: 1, z: 20}
+  m_Center: {x: 0, y: 0, z: 0}
+--- !u!1 &200
+GameObject:
+  m_Component:
+  - component: {fileID: 201}
+  - component: {fileID: 202}
+  - component: {fileID: 203}
+  m_Layer: 0
+  m_Name: Vehicle
+--- !u!4 &201
+Transform:
+  m_GameObject: {fileID: 200}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0.87, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children:
+  - {fileID: 301}
+  m_Father: {fileID: 0}
+--- !u!54 &202
+Rigidbody:
+  m_GameObject: {fileID: 200}
+  m_Mass: 100
+  m_UseGravity: 1
+--- !u!65 &203
+BoxCollider:
+  m_GameObject: {fileID: 200}
+  m_Size: {x: 2, y: 0.4, z: 2}
+  m_Center: {x: 0, y: 0, z: 0}
+--- !u!1 &300
+GameObject:
+  m_Component:
+  - component: {fileID: 301}
+  - component: {fileID: 302}
+  m_Layer: 0
+  m_Name: Wheel
+--- !u!4 &301
+Transform:
+  m_GameObject: {fileID: 300}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: -0.35, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 201}
+--- !u!140 &302
+WheelCollider:
+  m_GameObject: {fileID: 300}
+  m_Mass: 20
+  m_Radius: 0.35
+  m_Damping: 0.25
+  m_SuspensionDistance: 0.3
+  m_SuspensionSpring: {m_Spring: 35000, m_Damper: 4500, m_TargetPosition: 0.5}
+  m_ForwardFriction: {m_ExtremumSlip: 0.4, m_ExtremumValue: 1, m_AsymptoteSlip: 0.8, m_AsymptoteValue: 0.5, m_Stiffness: 1}
+  m_SidewaysFriction: {m_ExtremumSlip: 0.4, m_ExtremumValue: 1, m_AsymptoteSlip: 0.8, m_AsymptoteValue: 0.5, m_Stiffness: 1}
+  m_MotorTorque: 0
+  m_BrakeTorque: 0
+  m_SteerAngle: 0
+  m_Center: {x: 0, y: 0, z: 0}
+";
+
+#[test]
+fn vehicle_settles_at_the_analytic_ride_height_through_the_player_loop()
+-> Result<(), Box<dyn Error>> {
+    let mut runtime = load_temp_scene("vehicle_ride_height", VEHICLE_RIDE_HEIGHT_SCENE)?;
+    let vehicle = entity_by_name(&runtime, "Vehicle")?;
+    let expected = analytic_ride_height_compression();
+    let expected_chassis = analytic_ride_height_chassis();
+    let mut closest = f64::INFINITY;
+    let mut closest_height = f64::INFINITY;
+    let mut grounded_at_closest = false;
+    for _ in 0..VEHICLE_SETTLE_TICKS {
+        runtime.tick(VEHICLE_LOOP_TICK)?;
+        let physics = runtime.physics_mut();
+        let wheel = physics
+            .vehicle(vehicle)
+            .and_then(|vehicle| vehicle.wheel(0))
+            .ok_or("the wheel vehicle was dropped")?;
+        let chassis = physics
+            .world_3d()
+            .position(vehicle)
+            .ok_or("the vehicle has no body")?;
+        let error = (wheel.compression() - expected).abs();
+        if error < closest {
+            closest = error;
+            closest_height = (chassis[1] - expected_chassis).abs();
+            grounded_at_closest = wheel.is_grounded();
+        }
+    }
+    assert!(
+        grounded_at_closest,
+        "the wheel never found the ground under the settled vehicle"
+    );
+    assert!(
+        closest <= 0.004,
+        "the vehicle never reached the analytic ride height: expected {expected}, closest {closest}"
+    );
+    assert!(
+        closest_height <= 0.01,
+        "the chassis height did not match the analytic ride height: expected {expected_chassis}, closest error {closest_height}"
+    );
+    Ok(())
+}
+
+#[test]
+fn vehicle_drives_forward_under_motor_torque_through_the_player_loop()
+-> Result<(), Box<dyn Error>> {
+    let mut runtime = load_temp_scene("vehicle_drive", VEHICLE_RIDE_HEIGHT_SCENE)?;
+    let vehicle = entity_by_name(&runtime, "Vehicle")?;
+    {
+        let physics = runtime.physics_mut();
+        let vehicle_runtime = physics
+            .vehicle_mut(vehicle)
+            .ok_or("the wheel vehicle was dropped")?;
+        let wheel = vehicle_runtime.wheel_mut(0).ok_or("the wheel collider was dropped")?;
+        let desc = wheel.desc_mut();
+        *desc = desc.with_motor_torque(200.0);
+    }
+    let start = runtime
+        .physics_mut()
+        .world_3d()
+        .position(vehicle)
+        .ok_or("the vehicle has no body")?;
+    for _ in 0..60 {
+        runtime.tick(VEHICLE_LOOP_TICK)?;
+    }
+    let (end, rpm, forward_slip) = {
+        let physics = runtime.physics_mut();
+        let wheel = physics
+            .vehicle(vehicle)
+            .and_then(|vehicle| vehicle.wheel(0))
+            .ok_or("the wheel vehicle was dropped")?;
+        (
+            physics
+                .world_3d()
+                .position(vehicle)
+                .ok_or("the vehicle has no body")?,
+            wheel.rpm(),
+            wheel
+                .ground_hit()
+                .map(|hit| hit.forward_slip)
+                .ok_or("the driven wheel lost its ground contact")?,
+        )
+    };
+    assert!(
+        rpm > 0.0,
+        "the motor torque did not spin the wheel up through the player loop: rpm {rpm}"
+    );
+    assert!(
+        forward_slip > 0.0,
+        "the driven wheel did not drive forward: forward slip {forward_slip}"
+    );
+    assert!(
+        (end[0] - start[0]).abs() + (end[2] - start[2]).abs() > 0.01,
+        "the vehicle did not move through the player loop: start {start:?}, end {end:?}"
+    );
+    Ok(())
+}
 fn f64_bytes(values: &[f64]) -> Vec<u8> {
     values
         .iter()
@@ -1161,8 +1366,8 @@ fn wheel_and_articulation_abi_create_configure_and_report_state() -> Result<(), 
     use unitas_runtime::{
         test_read_path_buffer, test_write_path_buffer, unitas_runtime_articulation_configure,
         unitas_runtime_articulation_create, unitas_runtime_articulation_state, unitas_runtime_new,
-        unitas_runtime_path_buffer, unitas_runtime_wheel_configure, unitas_runtime_wheel_create,
-        unitas_runtime_wheel_state,
+        unitas_runtime_path_buffer, unitas_runtime_wheel_configure_at, unitas_runtime_wheel_count,
+        unitas_runtime_wheel_create, unitas_runtime_wheel_state_at,
     };
 
     let handle = unitas_runtime_new();
@@ -1190,24 +1395,28 @@ fn wheel_and_articulation_abi_create_configure_and_report_state() -> Result<(), 
     ))?;
     test_write_path_buffer(handle, &f64_bytes(&wheel_config))?;
     assert_eq!(
-        unitas_runtime_wheel_configure(handle, 42, config_address),
+        unitas_runtime_wheel_configure_at(handle, 42, 0, config_address),
         0
     );
 
-    let state_address = u64::try_from(unitas_runtime_path_buffer(handle, 32))?;
-    assert_eq!(unitas_runtime_wheel_state(handle, 42, state_address), 0);
-    let mut state_bytes = [0u8; 32];
+    let state_address = u64::try_from(unitas_runtime_path_buffer(handle, 17 * 8))?;
+    assert_eq!(unitas_runtime_wheel_state_at(handle, 42, 0, state_address), 0);
+    let mut state_bytes = [0u8; 17 * 8];
     test_read_path_buffer(handle, &mut state_bytes)?;
-    let wheel_state = [
-        f64::from_le_bytes(state_bytes[0..8].try_into()?),
-        f64::from_le_bytes(state_bytes[8..16].try_into()?),
-        f64::from_le_bytes(state_bytes[16..24].try_into()?),
-        f64::from_le_bytes(state_bytes[24..32].try_into()?),
-    ];
-    assert_eq!(wheel_state[3], 1.0, "the created vehicle has no wheel");
+    let grounded = f64::from_le_bytes(state_bytes[0..8].try_into()?);
     assert_eq!(
-        wheel_state[0], 0.0,
+        grounded, 0.0,
         "the created wheel reported ground contact"
+    );
+
+    let count_address = u64::try_from(unitas_runtime_path_buffer(handle, 8))?;
+    assert_eq!(unitas_runtime_wheel_count(handle, 42, count_address), 0);
+    let mut count_bytes = [0u8; 8];
+    test_read_path_buffer(handle, &mut count_bytes)?;
+    assert_eq!(
+        f64::from_le_bytes(count_bytes),
+        1.0,
+        "the created vehicle has no wheel"
     );
 
     let articulation_params = [

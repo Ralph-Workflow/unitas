@@ -1,0 +1,80 @@
+{
+  "name": "kart_brake",
+  "steps": [
+    {
+      "load_scene": {
+        "path": "Assets/Scenes/KartTrack.unity"
+      }
+    },
+    {
+      "inject_key": {
+        "key": "W",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 120,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "W",
+        "pressed": false
+      }
+    },
+    {
+      "inject_key": {
+        "key": "Space",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 120,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "Space",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 30,
+        "delta_seconds": 0.02
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "kart_reports_the_brake_stop",
+      "after_step": 5,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Kart brake stop distance"
+    },
+    {
+      "id": "kart_stops_within_the_distance_bound",
+      "after_step": 5,
+      "kind": "log",
+      "severity": "log",
+      "contains": "within 6.0 m bound"
+    },
+    {
+      "id": "kart_stops_on_the_track",
+      "after_step": 7,
+      "kind": "transform_position",
+      "object": "Kart",
+      "expected": [
+        0,
+        0.7395,
+        10
+      ],
+      "tolerance": 8
+    }
+  ]
+}

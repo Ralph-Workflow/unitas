@@ -177,6 +177,7 @@ namespace Unitas.Bridge.Tests
                 ("PixelPerfectCameraTests.Run", () => PixelPerfectCameraTests.Run()),
                 ("NavigationTests.Run", () => NavigationTests.Run()),
                 ("TerrainTests.Run", () => TerrainTests.Run()),
+                ("WheelColliderTests", () => WheelColliderTests.Run()),
             };
 
             if (TryRunSingleNamedSuite(args, suite, out int namedExit))

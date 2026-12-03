@@ -291,7 +291,9 @@ impl PhysicsRuntimeWorld {
                 world.velocity(*entity).unwrap_or([0.0; 3]),
                 world.angular_velocity(*entity).unwrap_or([0.0; 3]),
             );
-            let Ok((force, torque)) = vehicle.suspension_forces(world, delta_seconds) else {
+            // The world already applies gravity to the body, so the vehicle
+            // only adds the tire and suspension forces.
+            let Ok((force, torque)) = vehicle.tire_and_suspension_forces(world, delta_seconds) else {
                 continue;
             };
             let _ = world.add_force(*entity, force, ForceMode::Force);
@@ -308,7 +310,9 @@ impl PhysicsRuntimeWorld {
 
     pub fn set_vehicle(&mut self, entity: EntityId, vehicle: Vehicle) {
         self.vehicles.retain(|(existing, _)| *existing != entity);
-        self.vehicles.push((entity, vehicle));
+        // The wheel suspension cast must not hit the body the wheels belong to.
+        self.vehicles
+            .push((entity, vehicle.with_excluded_entity(entity)));
     }
 
     pub fn vehicle_mut(&mut self, entity: EntityId) -> Option<&mut Vehicle> {

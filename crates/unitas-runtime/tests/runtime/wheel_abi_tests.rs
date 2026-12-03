@@ -1,0 +1,667 @@
+use std::error::Error;
+use std::path::{Path, PathBuf};
+
+use unitas_runtime::{
+    Runtime, test_read_path_buffer, test_write_path_buffer, unitas_runtime_body_position,
+    unitas_runtime_body_rotation, unitas_runtime_destroy, unitas_runtime_load_cooked_scene_file,
+    unitas_runtime_new, unitas_runtime_path_buffer, unitas_runtime_tick,
+    unitas_runtime_wheel_configure_at, unitas_runtime_wheel_count, unitas_runtime_wheel_create,
+    unitas_runtime_wheel_pose_at, unitas_runtime_wheel_state_at,
+};
+
+const VEHICLE_NAME: &str = "Vehicle";
+const GROUND_NAME: &str = "Ground";
+const TICK_DELTA: f64 = 0.02;
+const TICK_COUNT: usize = 4;
+const VEHICLE_BODY_Y: f64 = 0.9;
+const WHEEL_LOCAL_Y: f64 = -0.35;
+const WHEEL_LOCAL_Z: f64 = 0.75;
+const WHEEL_RADIUS: f64 = 0.35;
+const SUSPENSION_DISTANCE: f64 = 0.3;
+const GROUND_TOP: f64 = 0.0;
+const EXPECTED_COMPRESSION: f64 =
+    SUSPENSION_DISTANCE - (VEHICLE_BODY_Y + WHEEL_LOCAL_Y - WHEEL_RADIUS);
+const EXPECTED_WHEEL_Y: f64 =
+    VEHICLE_BODY_Y + WHEEL_LOCAL_Y - (SUSPENSION_DISTANCE - EXPECTED_COMPRESSION);
+const STEER_DEGREES: f64 = 30.0;
+const WHEEL_COUNT: usize = 2;
+const STATE_VALUES: usize = 17;
+const POSE_VALUES: usize = 7;
+const COUNT_VALUES: usize = 1;
+const PARAM_VALUES: usize = 12;
+const CONFIG_VALUES: usize = 3;
+const CREATED_ENTITY: u64 = 42;
+const UNKNOWN_ENTITY: u64 = 4242;
+const TOLERANCE: f64 = 1e-6;
+const CONTACT_TOLERANCE: f64 = 1e-2;
+
+const WHEEL_SCENE: &str = r"%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &100
+GameObject:
+  m_Component:
+  - component: {fileID: 101}
+  - component: {fileID: 102}
+  m_Layer: 0
+  m_Name: Ground
+--- !u!4 &101
+Transform:
+  m_GameObject: {fileID: 100}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: -0.5, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!65 &102
+BoxCollider:
+  m_GameObject: {fileID: 100}
+  m_Size: {x: 20, y: 1, z: 20}
+  m_Center: {x: 0, y: 0, z: 0}
+--- !u!1 &200
+GameObject:
+  m_Component:
+  - component: {fileID: 201}
+  - component: {fileID: 202}
+  - component: {fileID: 203}
+  m_Layer: 0
+  m_Name: Vehicle
+--- !u!4 &201
+Transform:
+  m_GameObject: {fileID: 200}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0.9, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children:
+  - {fileID: 301}
+  - {fileID: 401}
+  m_Father: {fileID: 0}
+--- !u!54 &202
+Rigidbody:
+  m_GameObject: {fileID: 200}
+  m_Mass: 100
+  m_UseGravity: 1
+  m_IsKinematic: 1
+--- !u!65 &203
+BoxCollider:
+  m_GameObject: {fileID: 200}
+  m_Size: {x: 0.4, y: 0.4, z: 0.4}
+  m_Center: {x: 0, y: 0, z: 0}
+--- !u!1 &300
+GameObject:
+  m_Component:
+  - component: {fileID: 301}
+  - component: {fileID: 302}
+  m_Layer: 0
+  m_Name: WheelFront
+--- !u!4 &301
+Transform:
+  m_GameObject: {fileID: 300}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: -0.35, z: 0.75}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 201}
+--- !u!140 &302
+WheelCollider:
+  m_GameObject: {fileID: 300}
+  m_Mass: 20
+  m_Radius: 0.35
+  m_Damping: 0.25
+  m_SuspensionDistance: 0.3
+  m_SuspensionSpring: {m_Spring: 35000, m_Damper: 4500, m_TargetPosition: 0.5}
+  m_ForwardFriction: {m_ExtremumSlip: 0.4, m_ExtremumValue: 1, m_AsymptoteSlip: 0.8, m_AsymptoteValue: 0.5, m_Stiffness: 1}
+  m_SidewaysFriction: {m_ExtremumSlip: 0.4, m_ExtremumValue: 1, m_AsymptoteSlip: 0.8, m_AsymptoteValue: 0.5, m_Stiffness: 1}
+  m_MotorTorque: 0
+  m_BrakeTorque: 0
+  m_SteerAngle: 0
+  m_Center: {x: 0, y: 0, z: 0}
+--- !u!1 &400
+GameObject:
+  m_Component:
+  - component: {fileID: 401}
+  - component: {fileID: 402}
+  m_Layer: 0
+  m_Name: WheelRear
+--- !u!4 &401
+Transform:
+  m_GameObject: {fileID: 400}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: -0.35, z: -0.75}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 201}
+--- !u!140 &402
+WheelCollider:
+  m_GameObject: {fileID: 400}
+  m_Mass: 20
+  m_Radius: 0.35
+  m_Damping: 0.25
+  m_SuspensionDistance: 0.3
+  m_SuspensionSpring: {m_Spring: 35000, m_Damper: 4500, m_TargetPosition: 0.5}
+  m_ForwardFriction: {m_ExtremumSlip: 0.4, m_ExtremumValue: 1, m_AsymptoteSlip: 0.8, m_AsymptoteValue: 0.5, m_Stiffness: 1}
+  m_SidewaysFriction: {m_ExtremumSlip: 0.4, m_ExtremumValue: 1, m_AsymptoteSlip: 0.8, m_AsymptoteValue: 0.5, m_Stiffness: 1}
+  m_MotorTorque: 0
+  m_BrakeTorque: 0
+  m_SteerAngle: 0
+  m_Center: {x: 0, y: 0, z: 0}
+";
+
+fn scene_path(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let path = std::env::temp_dir().join(format!(
+        "unitas_wheel_abi_{name}_{}.unity",
+        std::process::id()
+    ));
+    std::fs::write(&path, WHEEL_SCENE)?;
+    Ok(path)
+}
+
+fn entity_id_for(path: &Path, name: &str) -> Result<u64, Box<dyn Error>> {
+    let mut runtime = Runtime::new()?;
+    runtime.load_cooked_scene_file(path)?;
+    let graph = runtime
+        .scene_graph()
+        .ok_or("the cooked scene has no scene graph")?;
+    for id in graph.breadth_first_order() {
+        if let Some(entity) = graph.entity(id)
+            && entity.name == name
+        {
+            return Ok(id.as_u64());
+        }
+    }
+    Err(format!("no entity named {name}").into())
+}
+
+fn path_address(handle: u64, bytes: usize) -> Result<usize, Box<dyn Error>> {
+    let address = unitas_runtime_path_buffer(handle, bytes as u64);
+    if address == 0 {
+        return Err(String::from("the path buffer allocation failed").into());
+    }
+    Ok(address)
+}
+
+fn wheel_address(handle: u64, bytes: usize) -> Result<u64, Box<dyn Error>> {
+    Ok(u64::try_from(path_address(handle, bytes)?)?)
+}
+
+fn write_values(handle: u64, values: &[f64]) -> Result<(), Box<dyn Error>> {
+    let bytes: Vec<u8> = values
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect();
+    test_write_path_buffer(handle, &bytes)?;
+    Ok(())
+}
+
+fn read_values(handle: u64, count: usize) -> Result<Vec<f64>, Box<dyn Error>> {
+    let mut bytes = vec![0u8; count * 8];
+    test_read_path_buffer(handle, &mut bytes)?;
+    let mut values = Vec::with_capacity(count);
+    for chunk in bytes.chunks_exact(8) {
+        values.push(f64::from_le_bytes(chunk.try_into()?));
+    }
+    Ok(values)
+}
+
+fn load_scene(handle: u64, path: &Path) -> Result<(), Box<dyn Error>> {
+    let text = path.to_string_lossy().into_owned();
+    let address = path_address(handle, text.len() + 1)?;
+    test_write_path_buffer(handle, text.as_bytes())?;
+    let code = unitas_runtime_load_cooked_scene_file(handle, address, u64::try_from(text.len())?);
+    if code != 0 {
+        return Err(format!("the scene load failed with {code}").into());
+    }
+    Ok(())
+}
+
+fn tick(handle: u64) -> Result<(), Box<dyn Error>> {
+    if unitas_runtime_tick(handle, TICK_DELTA) != 0 {
+        return Err(String::from("the runtime tick failed").into());
+    }
+    Ok(())
+}
+
+fn body_transform(handle: u64, entity: u64) -> Result<([f64; 3], [f64; 4]), Box<dyn Error>> {
+    let address = path_address(handle, 32)?;
+    if unitas_runtime_body_position(handle, entity, address) != 0 {
+        return Err(String::from("the body position read failed").into());
+    }
+    let position = read_values(handle, 3)?;
+    if unitas_runtime_body_rotation(handle, entity, u64::try_from(address)?) != 0 {
+        return Err(String::from("the body rotation read failed").into());
+    }
+    let rotation = read_values(handle, 4)?;
+    Ok((
+        [position[0], position[1], position[2]],
+        [rotation[0], rotation[1], rotation[2], rotation[3]],
+    ))
+}
+
+fn wheel_state(handle: u64, entity: u64, index: usize) -> Result<(i32, Vec<f64>), Box<dyn Error>> {
+    let address = wheel_address(handle, STATE_VALUES * 8)?;
+    let code = unitas_runtime_wheel_state_at(handle, entity, index, address);
+    let values = if code == 0 {
+        read_values(handle, STATE_VALUES)?
+    } else {
+        Vec::new()
+    };
+    Ok((code, values))
+}
+
+fn wheel_pose(handle: u64, entity: u64, index: usize) -> Result<(i32, Vec<f64>), Box<dyn Error>> {
+    let address = wheel_address(handle, POSE_VALUES * 8)?;
+    let code = unitas_runtime_wheel_pose_at(handle, entity, index, address);
+    let values = if code == 0 {
+        read_values(handle, POSE_VALUES)?
+    } else {
+        Vec::new()
+    };
+    Ok((code, values))
+}
+
+fn wheel_count(handle: u64, entity: u64) -> Result<(i32, Vec<f64>), Box<dyn Error>> {
+    let address = wheel_address(handle, COUNT_VALUES * 8)?;
+    let code = unitas_runtime_wheel_count(handle, entity, address);
+    let values = if code == 0 {
+        read_values(handle, COUNT_VALUES)?
+    } else {
+        Vec::new()
+    };
+    Ok((code, values))
+}
+
+fn wheel_create(handle: u64, entity: u64, params: &[f64]) -> Result<i32, Box<dyn Error>> {
+    let address = wheel_address(handle, PARAM_VALUES * 8)?;
+    write_values(handle, params)?;
+    Ok(unitas_runtime_wheel_create(handle, entity, address))
+}
+
+fn wheel_configure(
+    handle: u64,
+    entity: u64,
+    index: usize,
+    config: &[f64],
+) -> Result<i32, Box<dyn Error>> {
+    let address = wheel_address(handle, CONFIG_VALUES * 8)?;
+    write_values(handle, config)?;
+    Ok(unitas_runtime_wheel_configure_at(
+        handle, entity, index, address,
+    ))
+}
+
+fn add(first: [f64; 3], second: [f64; 3]) -> [f64; 3] {
+    [
+        first[0] + second[0],
+        first[1] + second[1],
+        first[2] + second[2],
+    ]
+}
+
+fn subtract(first: [f64; 3], second: [f64; 3]) -> [f64; 3] {
+    [
+        first[0] - second[0],
+        first[1] - second[1],
+        first[2] - second[2],
+    ]
+}
+
+fn scale(vector: [f64; 3], factor: f64) -> [f64; 3] {
+    [vector[0] * factor, vector[1] * factor, vector[2] * factor]
+}
+
+fn dot(first: [f64; 3], second: [f64; 3]) -> f64 {
+    first[0] * second[0] + first[1] * second[1] + first[2] * second[2]
+}
+
+fn cross(first: [f64; 3], second: [f64; 3]) -> [f64; 3] {
+    [
+        first[1] * second[2] - first[2] * second[1],
+        first[2] * second[0] - first[0] * second[2],
+        first[0] * second[1] - first[1] * second[0],
+    ]
+}
+
+fn normalize(vector: [f64; 3]) -> [f64; 3] {
+    let length = dot(vector, vector).sqrt();
+    if length <= 0.0 {
+        return vector;
+    }
+    scale(vector, 1.0 / length)
+}
+
+fn multiply_rotation(first: [f64; 4], second: [f64; 4]) -> [f64; 4] {
+    [
+        first[3] * second[0] + first[0] * second[3] + first[1] * second[2] - first[2] * second[1],
+        first[3] * second[1] - first[0] * second[2] + first[1] * second[3] + first[2] * second[0],
+        first[3] * second[2] + first[0] * second[1] - first[1] * second[0] + first[2] * second[3],
+        first[3] * second[3] - first[0] * second[0] - first[1] * second[1] - first[2] * second[2],
+    ]
+}
+
+fn rotate_vector(rotation: [f64; 4], vector: [f64; 3]) -> [f64; 3] {
+    let rotated = multiply_rotation(
+        multiply_rotation(rotation, [vector[0], vector[1], vector[2], 0.0]),
+        [-rotation[0], -rotation[1], -rotation[2], rotation[3]],
+    );
+    [rotated[0], rotated[1], rotated[2]]
+}
+
+fn steer_rotation(steer_degrees: f64) -> [f64; 4] {
+    let half = steer_degrees.to_radians() * 0.5;
+    [0.0, half.sin(), 0.0, half.cos()]
+}
+
+fn expected_wheel_position(
+    body_position: [f64; 3],
+    body_rotation: [f64; 4],
+    local_position: [f64; 3],
+    compression: f64,
+) -> [f64; 3] {
+    let attachment = add(body_position, rotate_vector(body_rotation, local_position));
+    let down = rotate_vector(body_rotation, [0.0, -1.0, 0.0]);
+    let extension = (SUSPENSION_DISTANCE - compression).max(0.0);
+    add(attachment, scale(down, extension))
+}
+
+fn assert_close(actual: f64, expected: f64, label: &str) {
+    assert!(
+        (actual - expected).abs() <= TOLERANCE,
+        "{label}: expected {expected}, got {actual}"
+    );
+}
+
+fn assert_contact_close(actual: f64, expected: f64, label: &str) {
+    assert!(
+        (actual - expected).abs() <= CONTACT_TOLERANCE,
+        "{label}: expected {expected}, got {actual}"
+    );
+}
+
+fn assert_contact_vector_close(actual: [f64; 3], expected: [f64; 3], label: &str) {
+    for index in 0..3 {
+        assert_contact_close(actual[index], expected[index], label);
+    }
+}
+
+fn assert_vector_close(actual: [f64; 3], expected: [f64; 3], label: &str) {
+    for index in 0..3 {
+        assert_close(actual[index], expected[index], label);
+    }
+}
+
+fn assert_rotation_close(actual: [f64; 4], expected: [f64; 4], label: &str) {
+    for index in 0..4 {
+        assert_close(actual[index], expected[index], label);
+    }
+}
+
+fn loaded_vehicle(name: &str) -> Result<(u64, u64, PathBuf), Box<dyn Error>> {
+    let path = scene_path(name)?;
+    let vehicle = entity_id_for(&path, VEHICLE_NAME)?;
+    let handle = unitas_runtime_new();
+    if handle == 0 {
+        return Err(String::from("the runtime handle creation failed").into());
+    }
+    load_scene(handle, &path)?;
+    for _ in 0..TICK_COUNT {
+        tick(handle)?;
+    }
+    Ok((handle, vehicle, path))
+}
+
+#[test]
+fn wheel_state_at_reports_the_grounded_wheel_and_its_pose() -> Result<(), Box<dyn Error>> {
+    let (handle, vehicle, path) = loaded_vehicle("grounded")?;
+    let (body_position, body_rotation) = body_transform(handle, vehicle)?;
+    assert_close(body_position[1], VEHICLE_BODY_Y, "the vehicle body height");
+    let (code, state) = wheel_state(handle, vehicle, 0)?;
+    assert_eq!(code, 0, "the wheel state call failed");
+    assert_eq!(state[0], 1.0, "the wheel is not grounded");
+    assert_contact_close(state[1], EXPECTED_COMPRESSION, "the wheel compression");
+    assert_close(state[2], 0.0, "the wheel rpm");
+    assert_close(state[3], 0.0, "the forward slip");
+    assert_close(state[4], 0.0, "the sideways slip");
+    assert_contact_close(state[5], body_position[0], "the hit point x");
+    assert_contact_close(state[6], GROUND_TOP, "the hit point y");
+    assert_contact_close(
+        (state[7] - body_position[2]).abs(),
+        WHEEL_LOCAL_Z,
+        "the hit point z",
+    );
+    let normal = [state[8], state[9], state[10]];
+    assert_contact_vector_close(normal, [0.0, 1.0, 0.0], "the hit normal");
+    let forward = [state[11], state[12], state[13]];
+    assert_contact_vector_close(forward, [0.0, 0.0, 1.0], "the forward direction");
+    let sideways = [state[14], state[15], state[16]];
+    assert_contact_vector_close(
+        sideways,
+        normalize(cross(normal, forward)),
+        "the sideways direction",
+    );
+    let (pose_code, pose) = wheel_pose(handle, vehicle, 0)?;
+    assert_eq!(pose_code, 0, "the wheel pose call failed");
+    let side = if state[7] >= body_position[2] {
+        1.0
+    } else {
+        -1.0
+    };
+    let local_position = [0.0, WHEEL_LOCAL_Y, side * WHEEL_LOCAL_Z];
+    let expected = expected_wheel_position(body_position, body_rotation, local_position, state[1]);
+    assert_vector_close([pose[0], pose[1], pose[2]], expected, "the wheel position");
+    assert_contact_close(pose[1], EXPECTED_WHEEL_Y, "the wheel height");
+    assert_rotation_close(
+        [pose[3], pose[4], pose[5], pose[6]],
+        body_rotation,
+        "the wheel rotation",
+    );
+    assert_eq!(unitas_runtime_destroy(handle), 0);
+    let _ = std::fs::remove_file(path);
+    Ok(())
+}
+
+#[test]
+fn wheel_configure_at_reaches_only_the_indexed_wheel() -> Result<(), Box<dyn Error>> {
+    let (handle, vehicle, path) = loaded_vehicle("configure")?;
+    let (_, body_rotation) = body_transform(handle, vehicle)?;
+    assert_eq!(
+        wheel_configure(handle, vehicle, 0, &[0.0, 0.0, STEER_DEGREES])?,
+        0,
+        "the wheel configuration failed"
+    );
+    tick(handle)?;
+    let (steered_code, steered) = wheel_state(handle, vehicle, 0)?;
+    assert_eq!(steered_code, 0, "the wheel state call failed");
+    let (other_code, other) = wheel_state(handle, vehicle, 1)?;
+    assert_eq!(other_code, 0, "the wheel state call failed");
+    let radians = STEER_DEGREES.to_radians();
+    assert_contact_vector_close(
+        [steered[11], steered[12], steered[13]],
+        normalize(subtract(
+            rotate_vector(body_rotation, [radians.sin(), 0.0, radians.cos()]),
+            scale(
+                [steered[8], steered[9], steered[10]],
+                dot(
+                    rotate_vector(body_rotation, [radians.sin(), 0.0, radians.cos()]),
+                    [steered[8], steered[9], steered[10]],
+                ),
+            ),
+        )),
+        "the steered forward direction",
+    );
+    assert_contact_vector_close(
+        [other[11], other[12], other[13]],
+        rotate_vector(body_rotation, [0.0, 0.0, 1.0]),
+        "the unconfigured forward direction",
+    );
+    let (steered_pose_code, steered_pose) = wheel_pose(handle, vehicle, 0)?;
+    assert_eq!(steered_pose_code, 0, "the wheel pose call failed");
+    let (other_pose_code, other_pose) = wheel_pose(handle, vehicle, 1)?;
+    assert_eq!(other_pose_code, 0, "the wheel pose call failed");
+    assert_rotation_close(
+        [
+            steered_pose[3],
+            steered_pose[4],
+            steered_pose[5],
+            steered_pose[6],
+        ],
+        multiply_rotation(body_rotation, steer_rotation(STEER_DEGREES)),
+        "the steered wheel rotation",
+    );
+    assert_rotation_close(
+        [other_pose[3], other_pose[4], other_pose[5], other_pose[6]],
+        body_rotation,
+        "the unconfigured wheel rotation",
+    );
+    assert_eq!(unitas_runtime_destroy(handle), 0);
+    let _ = std::fs::remove_file(path);
+    Ok(())
+}
+
+#[test]
+fn wheel_count_reports_the_wheel_count_of_every_vehicle() -> Result<(), Box<dyn Error>> {
+    let (handle, vehicle, path) = loaded_vehicle("count")?;
+    let (code, count) = wheel_count(handle, vehicle)?;
+    assert_eq!(code, 0, "the wheel count call failed");
+    assert_eq!(count[0], WHEEL_COUNT as f64, "the wheel count is wrong");
+    let params = [
+        100.0, 0.35, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 0.0, -0.35, 0.75,
+    ];
+    assert_eq!(
+        wheel_create(handle, CREATED_ENTITY, &params)?,
+        0,
+        "the wheel creation failed"
+    );
+    let (created_code, created_count) = wheel_count(handle, CREATED_ENTITY)?;
+    assert_eq!(created_code, 0, "the wheel count call failed");
+    assert_eq!(created_count[0], 1.0, "the created vehicle has one wheel");
+    assert_eq!(unitas_runtime_destroy(handle), 0);
+    let _ = std::fs::remove_file(path);
+    Ok(())
+}
+
+#[test]
+fn wheel_state_at_reports_zero_hit_fields_for_an_airborne_wheel() -> Result<(), Box<dyn Error>> {
+    let handle = unitas_runtime_new();
+    if handle == 0 {
+        return Err(String::from("the runtime handle creation failed").into());
+    }
+    let params = [
+        100.0, 0.35, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 0.0, -0.35, 0.75,
+    ];
+    assert_eq!(
+        wheel_create(handle, CREATED_ENTITY, &params)?,
+        0,
+        "the wheel creation failed"
+    );
+    for _ in 0..TICK_COUNT {
+        tick(handle)?;
+    }
+    let (code, state) = wheel_state(handle, CREATED_ENTITY, 0)?;
+    assert_eq!(code, 0, "the wheel state call failed");
+    assert_eq!(state[0], 0.0, "the airborne wheel reported ground contact");
+    for value in &state {
+        assert_close(*value, 0.0, "the airborne wheel state");
+    }
+    assert_eq!(unitas_runtime_destroy(handle), 0);
+    Ok(())
+}
+
+#[test]
+fn wheel_calls_reject_an_out_of_range_wheel_index() -> Result<(), Box<dyn Error>> {
+    let (handle, vehicle, path) = loaded_vehicle("index")?;
+    let (state_code, _) = wheel_state(handle, vehicle, WHEEL_COUNT)?;
+    assert_eq!(state_code, -2, "the out of range state call was accepted");
+    let (pose_code, _) = wheel_pose(handle, vehicle, WHEEL_COUNT)?;
+    assert_eq!(pose_code, -2, "the out of range pose call was accepted");
+    let configure_code = wheel_configure(handle, vehicle, WHEEL_COUNT, &[120.0, 0.0, 15.0])?;
+    assert_eq!(
+        configure_code, -2,
+        "the out of range configuration call was accepted"
+    );
+    assert_eq!(unitas_runtime_destroy(handle), 0);
+    let _ = std::fs::remove_file(path);
+    Ok(())
+}
+
+#[test]
+fn wheel_calls_reject_a_buffer_that_is_not_the_path_buffer() -> Result<(), Box<dyn Error>> {
+    let (handle, vehicle, path) = loaded_vehicle("buffer")?;
+    let address = wheel_address(handle, STATE_VALUES * 8)?;
+    let foreign = address + 8;
+    assert_eq!(
+        unitas_runtime_wheel_state_at(handle, vehicle, 0, foreign),
+        -2,
+        "the foreign state buffer was accepted"
+    );
+    assert_eq!(
+        unitas_runtime_wheel_pose_at(handle, vehicle, 0, foreign),
+        -2,
+        "the foreign pose buffer was accepted"
+    );
+    assert_eq!(
+        unitas_runtime_wheel_count(handle, vehicle, foreign),
+        -2,
+        "the foreign count buffer was accepted"
+    );
+    let config_address = wheel_address(handle, CONFIG_VALUES * 8)?;
+    write_values(handle, &[120.0, 0.0, 15.0])?;
+    assert_eq!(
+        unitas_runtime_wheel_configure_at(handle, vehicle, 0, config_address + 8),
+        -2,
+        "the foreign configuration buffer was accepted"
+    );
+    let param_address = wheel_address(handle, PARAM_VALUES * 8)?;
+    write_values(
+        handle,
+        &[
+            100.0, 0.35, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 0.0, -0.35, 0.75,
+        ],
+    )?;
+    assert_eq!(
+        unitas_runtime_wheel_create(handle, CREATED_ENTITY, param_address + 8),
+        -2,
+        "the foreign creation buffer was accepted"
+    );
+    assert_eq!(unitas_runtime_destroy(handle), 0);
+    let _ = std::fs::remove_file(path);
+    Ok(())
+}
+
+#[test]
+fn wheel_calls_report_an_entity_without_a_wheel_vehicle() -> Result<(), Box<dyn Error>> {
+    let path = scene_path("no_vehicle")?;
+    let ground = entity_id_for(&path, GROUND_NAME)?;
+    let handle = unitas_runtime_new();
+    if handle == 0 {
+        return Err(String::from("the runtime handle creation failed").into());
+    }
+    load_scene(handle, &path)?;
+    tick(handle)?;
+    let (state_code, _) = wheel_state(handle, ground, 0)?;
+    assert_eq!(
+        state_code, -4,
+        "the state call accepted an entity without a vehicle"
+    );
+    let (pose_code, _) = wheel_pose(handle, ground, 0)?;
+    assert_eq!(
+        pose_code, -4,
+        "the pose call accepted an entity without a vehicle"
+    );
+    let (count_code, _) = wheel_count(handle, ground)?;
+    assert_eq!(
+        count_code, -4,
+        "the count call accepted an entity without a vehicle"
+    );
+    let configure_code = wheel_configure(handle, ground, 0, &[120.0, 0.0, 15.0])?;
+    assert_eq!(
+        configure_code, -4,
+        "the configuration call accepted an entity without a vehicle"
+    );
+    let (unknown_code, _) = wheel_state(handle, UNKNOWN_ENTITY, 0)?;
+    assert_eq!(
+        unknown_code, -4,
+        "the state call accepted an unknown entity"
+    );
+    assert_eq!(unitas_runtime_destroy(handle), 0);
+    let _ = std::fs::remove_file(path);
+    Ok(())
+}

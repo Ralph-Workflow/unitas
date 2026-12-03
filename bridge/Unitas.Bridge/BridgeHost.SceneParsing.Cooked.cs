@@ -97,7 +97,208 @@ namespace Unitas.Bridge
                 {
                     MaterializeCookedCollider(entity, collider);
                 }
+
+                MaterializeCookedWheelRecords(entity, record);
             }
+
+            MaterializeCookedWheelComponents();
+        }
+
+        /// <summary>The authored parameters of one cooked wheel.</summary>
+        private struct CookedWheelRecord
+        {
+            public ulong Entity;
+            public float Radius;
+            public float Mass;
+            public float Damping;
+            public float SuspensionDistance;
+            public float Spring;
+            public float Damper;
+            public float TargetPosition;
+            public float MotorTorque;
+            public float BrakeTorque;
+            public float SteerAngle;
+            public Vector3 Center;
+        }
+
+        private readonly List<CookedWheelRecord> _cookedWheelRecords = new List<CookedWheelRecord>();
+
+        private void MaterializeCookedWheelRecords(ulong entity, JsonElement record)
+        {
+            if (!record.TryGetProperty("wheels", out JsonElement wheels) || wheels.ValueKind != JsonValueKind.Array)
+            {
+                return;
+            }
+
+            foreach (JsonElement wheel in wheels.EnumerateArray())
+            {
+                CookedWheelRecord parsed = new CookedWheelRecord
+                {
+                    Entity = entity,
+                    Radius = (float)wheel.GetProperty("radius").GetDouble(),
+                    Mass = (float)wheel.GetProperty("mass").GetDouble(),
+                    Damping = (float)wheel.GetProperty("damping").GetDouble(),
+                    SuspensionDistance = (float)wheel.GetProperty("suspension_distance").GetDouble(),
+                    Spring = (float)wheel.GetProperty("spring").GetDouble(),
+                    Damper = (float)wheel.GetProperty("damper").GetDouble(),
+                    TargetPosition = (float)wheel.GetProperty("target_position").GetDouble(),
+                    MotorTorque = (float)wheel.GetProperty("motor_torque").GetDouble(),
+                    BrakeTorque = (float)wheel.GetProperty("brake_torque").GetDouble(),
+                    SteerAngle = (float)wheel.GetProperty("steer_angle").GetDouble(),
+                    Center = ReadVector3(wheel.GetProperty("center")),
+                };
+                if (!IsUsableCookedWheel(parsed))
+                {
+                    continue;
+                }
+
+                _cookedWheelRecords.Add(parsed);
+            }
+        }
+
+        /// <summary>
+        /// Keeps the wheels the native wheel vehicle accepts. The native drops a wheel
+        /// whose description is invalid, so the managed side drops the same wheels to
+        /// keep the wheel indices aligned.
+        /// </summary>
+        private static bool IsUsableCookedWheel(CookedWheelRecord wheel)
+        {
+            return wheel.Radius > 0f
+                && wheel.Mass > 0f
+                && wheel.SuspensionDistance > 0f
+                && wheel.Spring >= 0f
+                && wheel.Damper >= 0f
+                && wheel.TargetPosition >= 0f
+                && wheel.TargetPosition <= 1f
+                && wheel.BrakeTorque >= 0f;
+        }
+
+        /// <summary>
+        /// Creates the managed wheel components of the cooked scene. The native builds
+        /// the wheel vehicle of the nearest rigidbody ancestor, in the order the
+        /// cooked bodies name their wheels, so the component of a wheel is matched to
+        /// its native wheel by the position of the wheel in the vehicle.
+        /// </summary>
+        private void MaterializeCookedWheelComponents()
+        {
+            List<CookedWheelRecord> records = new List<CookedWheelRecord>(_cookedWheelRecords);
+            _cookedWheelRecords.Clear();
+            if (records.Count == 0)
+            {
+                return;
+            }
+
+            Dictionary<ulong, List<CookedWheelRecord>> vehicleWheels = new Dictionary<ulong, List<CookedWheelRecord>>();
+            foreach (CookedWheelRecord record in records)
+            {
+                ulong vehicleEntity = ResolveCookedVehicleEntity(record.Entity);
+                if (vehicleEntity == 0)
+                {
+                    continue;
+                }
+
+                if (!vehicleWheels.TryGetValue(vehicleEntity, out List<CookedWheelRecord>? slots))
+                {
+                    slots = new List<CookedWheelRecord>();
+                    vehicleWheels[vehicleEntity] = slots;
+                }
+
+                slots.Add(record);
+            }
+
+            foreach (KeyValuePair<ulong, List<CookedWheelRecord>> pair in vehicleWheels)
+            {
+                GameObject root = EnsureSceneGameObject(pair.Key);
+                WireSceneParent(pair.Key, root);
+                List<CookedWheelRecord> slots = pair.Value;
+
+                Vector3[] positions = new Vector3[slots.Count];
+                for (int index = 0; index < slots.Count; index++)
+                {
+                    GameObject owner = EnsureSceneGameObject(slots[index].Entity);
+                    WireSceneParent(slots[index].Entity, owner);
+                    positions[index] = WheelLocalPosition(owner, root, slots[index].Center);
+                }
+
+                for (int index = 0; index < slots.Count; index++)
+                {
+                    CookedWheelRecord record = slots[index];
+                    GameObject owner = EnsureSceneGameObject(record.Entity);
+                    WheelCollider wheel = new WheelCollider();
+                    wheel.ApplySpec(new WheelSpec
+                    {
+                        radius = record.Radius,
+                        mass = record.Mass,
+                        damping = record.Damping,
+                        suspensionDistance = record.SuspensionDistance,
+                        spring = record.Spring,
+                        damper = record.Damper,
+                        targetPosition = record.TargetPosition,
+                        motorTorque = record.MotorTorque,
+                        brakeTorque = record.BrakeTorque,
+                        steerAngle = record.SteerAngle,
+                        center = record.Center,
+                    });
+                    owner.AttachComponent(wheel, typeof(WheelCollider));
+
+                    int nativeIndex = MatchWheelIndex(positions, positions[index]);
+                    if (nativeIndex < 0)
+                    {
+                        nativeIndex = index;
+                    }
+
+                    wheel.BindWheel(pair.Key, nativeIndex);
+                    RegisterSceneWheel(pair.Key, nativeIndex, wheel, positions[index]);
+                }
+            }
+        }
+
+        /// <summary>The vehicle a wheel belongs to: the nearest ancestor with a rigidbody.</summary>
+        private ulong ResolveCookedVehicleEntity(ulong entity)
+        {
+            ulong current = entity;
+            while (true)
+            {
+                if (_sceneRigidbodies.ContainsKey(current))
+                {
+                    return current;
+                }
+
+                if (!_sceneParentEntities.TryGetValue(current, out ulong parent))
+                {
+                    return 0;
+                }
+
+                current = parent;
+            }
+        }
+
+        private static Vector3 WheelLocalPosition(GameObject owner, GameObject root, Vector3 center)
+        {
+            Vector3 position = center;
+            Transform? current = owner.transform;
+            while (current != null && !ReferenceEquals(current.gameObject, root))
+            {
+                position += current.localPosition;
+                current = current.parent;
+            }
+
+            return position;
+        }
+
+        private static int MatchWheelIndex(Vector3[] positions, Vector3 position)
+        {
+            for (int index = 0; index < positions.Length; index++)
+            {
+                if (Math.Abs(positions[index].x - position.x) < 0.0001f
+                    && Math.Abs(positions[index].y - position.y) < 0.0001f
+                    && Math.Abs(positions[index].z - position.z) < 0.0001f)
+                {
+                    return index;
+                }
+            }
+
+            return -1;
         }
 
         private void MaterializeCookedCollider(ulong entity, JsonElement record)

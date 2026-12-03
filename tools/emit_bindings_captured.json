@@ -35,5 +35,10 @@
   "unitas_runtime_set_time_scale": "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n        public static extern int unitas_runtime_set_time_scale(ulong runtime, double timeScale);",
   "unitas_runtime_tick": "        // deltaSeconds is the unscaled wall delta; the runtime applies its own time scale.\n        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n        public static extern int unitas_runtime_tick(ulong runtime, double deltaSeconds);",
   "unitas_runtime_time_scale": "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n        public static extern double unitas_runtime_time_scale(ulong runtime);",
-  "unitas_runtime_unload_scene": "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n        public static extern int unitas_runtime_unload_scene(ulong runtime, IntPtr address, ulong length);"
+  "unitas_runtime_unload_scene": "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n        public static extern int unitas_runtime_unload_scene(ulong runtime, IntPtr address, ulong length);",
+  "unitas_runtime_wheel_configure_at": "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n        public static extern int unitas_runtime_wheel_configure_at(ulong runtime, ulong entity, UIntPtr index, ulong inBuffer);",
+  "unitas_runtime_wheel_count": "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n        public static extern int unitas_runtime_wheel_count(ulong runtime, ulong entity, ulong outBuffer);",
+  "unitas_runtime_wheel_create": "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n        public static extern int unitas_runtime_wheel_create(ulong runtime, ulong entity, ulong inBuffer);",
+  "unitas_runtime_wheel_pose_at": "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n        public static extern int unitas_runtime_wheel_pose_at(ulong runtime, ulong entity, UIntPtr index, ulong outBuffer);",
+  "unitas_runtime_wheel_state_at": "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n        public static extern int unitas_runtime_wheel_state_at(ulong runtime, ulong entity, UIntPtr index, ulong outBuffer);"
 }

@@ -1,0 +1,30 @@
+{
+  "name": "kart_settle",
+  "steps": [
+    {
+      "load_scene": {
+        "path": "Assets/Scenes/KartTrack.unity"
+      }
+    },
+    {
+      "tick": {
+        "frames": 120,
+        "delta_seconds": 0.02
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "kart_rests_at_the_ride_height",
+      "after_step": 1,
+      "kind": "transform_position",
+      "object": "Kart",
+      "expected": [
+        0,
+        0.7395,
+        -6
+      ],
+      "tolerance": 0.05
+    }
+  ]
+}

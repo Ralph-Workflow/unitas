@@ -486,11 +486,28 @@ impl Vehicle {
         world: &World,
         delta_seconds: f64,
     ) -> Result<([f64; 3], [f64; 3]), WheelError> {
+        let gravity = world.gravity();
+        self.wheel_forces(world, delta_seconds, scale(gravity, self.mass))
+    }
+
+    pub fn tire_and_suspension_forces(
+        &mut self,
+        world: &World,
+        delta_seconds: f64,
+    ) -> Result<([f64; 3], [f64; 3]), WheelError> {
+        self.wheel_forces(world, delta_seconds, [0.0; 3])
+    }
+
+    fn wheel_forces(
+        &mut self,
+        world: &World,
+        delta_seconds: f64,
+        base: [f64; 3],
+    ) -> Result<([f64; 3], [f64; 3]), WheelError> {
         if !delta_seconds.is_finite() || delta_seconds <= 0.0 {
             return Err(WheelError::InvalidDeltaTime(delta_seconds));
         }
         let frame = VehicleFrame {
-            mass: self.mass,
             position: self.position,
             velocity: self.velocity,
             rotation: self.rotation,
@@ -498,12 +515,7 @@ impl Vehicle {
             excluded_entity: self.excluded_entity,
             layer_mask: self.layer_mask,
         };
-        let gravity = world.gravity();
-        let mut force = [
-            frame.mass * gravity[0],
-            frame.mass * gravity[1],
-            frame.mass * gravity[2],
-        ];
+        let mut force = base;
         let mut torque = [0.0; 3];
         for wheel in &mut self.wheels {
             let (wheel_force, wheel_torque) = step_wheel(wheel, &frame, world, delta_seconds);
@@ -556,7 +568,6 @@ impl Vehicle {
 }
 
 struct VehicleFrame {
-    mass: f64,
     position: [f64; 3],
     velocity: [f64; 3],
     rotation: [f64; 4],

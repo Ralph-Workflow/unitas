@@ -37,6 +37,7 @@ PRESENTER_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/presenter.rs"
 UI_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_ui.rs"
 VIDEO_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_video.rs"
 NAVIGATION_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_navigation.rs"
+WHEEL_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_wheel.rs"
 
 BEGIN_MARKER = "        // BEGIN GENERATED: tools/emit_bindings.py"
 END_MARKER = "        // END GENERATED: tools/emit_bindings.py"
@@ -632,6 +633,15 @@ NAVIGATION_PAIR = TargetPair(
     },
 )
 
+WHEEL_PAIR = TargetPair(
+    source=WHEEL_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Wheel.cs",
+    label="wheel",
+    line_limit=DECLARATION_LINE_LIMIT,
+    params={"handle": "runtime"},
+    prefix="unitas_runtime_wheel_",
+)
+
 EXTENDED_PAIRS = (
     PHYSICS2D_QUERIES_PAIR,
     EFFECTORS2D_PAIR,
@@ -668,6 +678,7 @@ PAIRS = (
     LOCALIZATION_PAIR,
     AUDIO_ANALYSIS_PAIR,
     UI_EVENTS_PAIR,
+    WHEEL_PAIR,
 )
 
 ALL_PAIRS = PAIRS + EXTENDED_PAIRS
