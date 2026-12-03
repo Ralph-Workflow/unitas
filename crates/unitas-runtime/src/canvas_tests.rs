@@ -322,6 +322,15 @@ fn drawn_label_size(canvas: &CanvasState, overrides: &HashMap<EntityId, TextOver
         .unwrap_or_default()
 }
 
+fn text_override(text: &str) -> TextOverride {
+    TextOverride {
+        text: text.to_string(),
+        font_size: 14.0,
+        color: [1.0, 1.0, 1.0, 1.0],
+        layout: TextLayoutConfig::default(),
+    }
+}
+
 fn best_fit_override(text: &str) -> TextOverride {
     TextOverride {
         text: text.to_string(),
@@ -695,7 +704,7 @@ fn text_metrics_measure_a_width_that_grows_with_the_content() {
 fn text_metrics_name_the_character_no_font_renders() {
     let mut canvas = text_canvas("\u{E000}", [200.0, 40.0]);
     assert!(canvas.set_text_font(LABEL_ID, BUNDLED_FONT_FAMILY));
-    let diagnostic = canvas.text_missing_glyph(LABEL_ID);
+    let diagnostic = canvas.text_missing_glyph(LABEL_ID, &HashMap::new());
     assert!(
         diagnostic
             .as_deref()
@@ -707,5 +716,58 @@ fn text_metrics_name_the_character_no_font_renders() {
             .as_deref()
             .is_some_and(|diagnostic| diagnostic.contains(BUNDLED_FONT_FAMILY)),
         "the diagnostic must name the font: {diagnostic:?}"
+    );
+}
+#[test]
+fn text_missing_glyph_names_the_character_the_override_replaces() {
+    let mut canvas = text_canvas("Ready", [200.0, 40.0]);
+    assert!(canvas.set_text_font(LABEL_ID, BUNDLED_FONT_FAMILY));
+    let overrides = HashMap::from([(LABEL_ID, text_override("\u{E000}"))]);
+    let diagnostic = canvas.text_missing_glyph(LABEL_ID, &overrides);
+    assert!(
+        diagnostic
+            .as_deref()
+            .is_some_and(|diagnostic| diagnostic.contains('\u{E000}')),
+        "the diagnostic must name the character the override renders: {diagnostic:?}"
+    );
+    assert!(
+        diagnostic
+            .as_deref()
+            .is_some_and(|diagnostic| diagnostic.contains(BUNDLED_FONT_FAMILY)),
+        "the diagnostic must name the font: {diagnostic:?}"
+    );
+}
+#[test]
+fn text_missing_glyph_clears_when_the_override_returns_to_renderable_text() {
+    let mut canvas = text_canvas("Ready", [200.0, 40.0]);
+    assert!(canvas.set_text_font(LABEL_ID, BUNDLED_FONT_FAMILY));
+    let missing = HashMap::from([(LABEL_ID, text_override("\u{E000}"))]);
+    assert!(
+        canvas.text_missing_glyph(LABEL_ID, &missing).is_some(),
+        "the overridden content must be reported as missing a glyph"
+    );
+    let rendered = HashMap::from([(LABEL_ID, text_override("Ready"))]);
+    assert!(
+        canvas.text_missing_glyph(LABEL_ID, &rendered).is_none(),
+        "the content every font renders must report no missing glyph"
+    );
+}
+#[test]
+fn text_missing_glyph_without_an_override_reads_the_binding_text() {
+    let mut canvas = text_canvas("Ready", [200.0, 40.0]);
+    assert!(canvas.set_text_font(LABEL_ID, BUNDLED_FONT_FAMILY));
+    assert!(
+        canvas
+            .text_missing_glyph(LABEL_ID, &HashMap::new())
+            .is_none(),
+        "the binding text every font renders must report no missing glyph"
+    );
+    let mut missing_canvas = text_canvas("\u{E000}", [200.0, 40.0]);
+    assert!(missing_canvas.set_text_font(LABEL_ID, BUNDLED_FONT_FAMILY));
+    assert!(
+        missing_canvas
+            .text_missing_glyph(LABEL_ID, &HashMap::new())
+            .is_some(),
+        "the binding text no font renders must be reported"
     );
 }

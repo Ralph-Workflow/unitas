@@ -1589,6 +1589,11 @@ impl CanvasState {
     pub fn text_best_fit(&self, entity: EntityId) -> Option<&BestFitConfig> {
         self.text_best_fit.get(&entity)
     }
+    /// The content the draw path renders and the metrics query measures: the
+    /// live override when one exists, the scene binding otherwise.
+    fn effective_text<'a>(binding: &'a str, state: Option<&'a TextOverride>) -> &'a str {
+        state.map_or(binding, |state| state.text.as_str())
+    }
     /// The metrics of a text element: the font size the draw path resolves
     /// for it and the width that layout measures, both in canvas units.
     pub fn text_metrics(
@@ -1614,7 +1619,7 @@ impl CanvasState {
         let family = self.text_fonts.get(&entity).map(String::as_str);
         let state = texts.get(&entity);
         let layout = state.map_or_else(TextLayoutConfig::default, |state| state.layout);
-        let content = state.map_or(text.text.as_str(), |state| state.text.as_str());
+        let content = Self::effective_text(text.text.as_str(), state);
         let font_size = state.map_or(text.font_size, |state| state.font_size);
         let color = state.map_or(text.color, |state| state.color);
         let size_px = match self.text_best_fit.get(&entity) {
@@ -1638,7 +1643,11 @@ impl CanvasState {
         })
     }
     /// The diagnostic of the character no font of the text's chain renders.
-    pub fn text_missing_glyph(&self, entity: EntityId) -> Option<String> {
+    pub fn text_missing_glyph(
+        &self,
+        entity: EntityId,
+        texts: &HashMap<EntityId, TextOverride>,
+    ) -> Option<String> {
         let text = self
             .binding
             .elements
@@ -1648,10 +1657,11 @@ impl CanvasState {
                 _ => None,
             })?;
         let family = self.text_fonts.get(&entity).map(String::as_str);
+        let content = Self::effective_text(text.text.as_str(), texts.get(&entity));
         let Ok(mut fonts) = runtime_fonts::ui_fonts().lock() else {
             return None;
         };
-        let missing = fonts.missing_glyph(family, text.text.as_str())?;
+        let missing = fonts.missing_glyph(family, content)?;
         Some(missing.diagnostic(entity.as_u64(), fonts.locale()))
     }
 
@@ -2332,7 +2342,7 @@ impl CanvasState {
             return;
         }
         let state = texts.get(&text.entity);
-        let content = state.map_or(text.text.as_str(), |state| state.text.as_str());
+        let content = Self::effective_text(text.text.as_str(), state);
         let mut color = state.map_or(text.color, |state| state.color);
         color[3] *= modifiers.alpha;
         let font_size = state.map_or(text.font_size, |state| state.font_size);
@@ -2849,7 +2859,7 @@ impl CanvasState {
             }
             let state = texts.get(&text.entity);
             let rich_text = self.texts_rich.get(&entity).copied().unwrap_or(false);
-            let content = state.map_or(text.text.as_str(), |s| s.text.as_str());
+            let content = Self::effective_text(text.text.as_str(), state);
             let font_size = state.map_or(text.font_size, |s| s.font_size);
             let color = state.map_or(text.color, |s| s.color);
             let family = self.text_fonts.get(&entity).map(String::as_str);

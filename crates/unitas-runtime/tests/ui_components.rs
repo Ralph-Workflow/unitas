@@ -4,6 +4,7 @@
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
+use unitas_render::glyphs::BUNDLED_FONT_FAMILY;
 use unitas_runtime::abi_ui_events::unitas_runtime_ui_events_poll;
 use unitas_runtime::input::{KEY_RETURN, KEY_TAB};
 use unitas_runtime::{
@@ -14,9 +15,10 @@ use unitas_runtime::{
     unitas_runtime_render_frame, unitas_runtime_tick, unitas_runtime_ui_canvas_group_set,
     unitas_runtime_ui_canvas_scaler_set, unitas_runtime_ui_element_enabled_set,
     unitas_runtime_ui_pointer_over, unitas_runtime_ui_rect_mask_set,
-    unitas_runtime_ui_screen_dpi_set, unitas_runtime_ui_slider_create,
-    unitas_runtime_ui_slider_get_value, unitas_runtime_ui_slider_set_value,
-    unitas_runtime_ui_slider_take_value_changed, unitas_runtime_ui_text_set,
+    unitas_runtime_ui_screen_dpi_set, unitas_runtime_ui_set_text_font,
+    unitas_runtime_ui_slider_create, unitas_runtime_ui_slider_get_value,
+    unitas_runtime_ui_slider_set_value, unitas_runtime_ui_slider_take_value_changed,
+    unitas_runtime_ui_text_missing_glyph_get, unitas_runtime_ui_text_set,
     unitas_runtime_ui_toggle_create, unitas_runtime_ui_toggle_get,
     unitas_runtime_ui_toggle_set_value, unitas_runtime_ui_toggle_take_value_changed,
 };
@@ -305,6 +307,98 @@ fn the_canvas_draws_its_text_and_takes_a_new_content() -> Result<(), Box<dyn Err
         .ok_or(String::from("the canvas draws no text"))?;
     assert_eq!(text.size_px, 24.0);
     assert_eq!(text.color, [1.0, 0.5, 0.25, 1.0]);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    Ok(())
+}
+
+#[test]
+fn the_missing_glyph_diagnostic_follows_the_text_the_runtime_takes() -> Result<(), Box<dyn Error>> {
+    let (temp_dir, scene_path) = write_scene("glyph")?;
+    let mut runtime = Runtime::new()?;
+    runtime.load_cooked_scene_file(&scene_path)?;
+    let label = entity_id(&runtime, "ScoreLabel")?;
+
+    assert!(
+        runtime.ui_text_missing_glyph(label).is_none(),
+        "the authored text every font renders must report no missing glyph"
+    );
+
+    assert!(runtime.set_ui_text(label, "\u{E000}"));
+    let diagnostic = runtime
+        .ui_text_missing_glyph(label)
+        .ok_or(String::from("the runtime reports no missing glyph"))?;
+    assert!(
+        diagnostic.contains('\u{E000}'),
+        "the diagnostic must name the character: {diagnostic}"
+    );
+
+    assert!(runtime.set_ui_text(label, "Score 0"));
+    assert!(
+        runtime.ui_text_missing_glyph(label).is_none(),
+        "the text every font renders again must report no missing glyph"
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    Ok(())
+}
+
+/// The native reproduction of the stale diagnostic: a text object that takes
+/// U+E000 through the runtime text-set path reports the character and the
+/// font no font of the chain renders.
+#[test]
+fn the_missing_glyph_abi_reports_the_character_the_runtime_set() -> Result<(), Box<dyn Error>> {
+    let (temp_dir, scene_path) = write_scene("glyph_abi")?;
+    let scene = scene_path
+        .to_str()
+        .ok_or(String::from("non-utf8 temp path"))?
+        .to_string();
+    let label = entity_id_for(&scene_path, "ScoreLabel")?;
+
+    let handle = unitas_runtime_new();
+    if handle == 0 {
+        return Err(String::from("runtime handle creation failed").into());
+    }
+    let address = unitas_runtime_path_buffer(handle, 512);
+    if address == 0 {
+        return Err(String::from("path buffer allocation failed").into());
+    }
+    test_write_path_buffer(handle, scene.as_bytes())?;
+    assert_eq!(
+        unitas_runtime_load_cooked_scene_file(handle, address, scene.len() as u64),
+        0
+    );
+
+    // The family the text shapes with, so the diagnostic names the font.
+    let buffer = u64::try_from(address)?;
+    test_write_path_buffer(handle, BUNDLED_FONT_FAMILY.as_bytes())?;
+    assert_eq!(
+        unitas_runtime_ui_set_text_font(handle, label, buffer, BUNDLED_FONT_FAMILY.len() as u64),
+        0
+    );
+
+    test_write_path_buffer(handle, "\u{E000}".as_bytes())?;
+    assert_eq!(
+        unitas_runtime_ui_text_set(handle, label, buffer, "\u{E000}".len() as u64),
+        0
+    );
+
+    let length = unitas_runtime_ui_text_missing_glyph_get(handle, label);
+    assert!(
+        length > 0,
+        "the diagnostic of the character no font renders must not be empty"
+    );
+    let mut bytes = vec![0u8; length as usize];
+    test_read_path_buffer(handle, &mut bytes)?;
+    let diagnostic = String::from_utf8(bytes)?;
+    assert!(
+        diagnostic.contains('\u{E000}'),
+        "the diagnostic must name the character: {diagnostic}"
+    );
+    assert!(
+        diagnostic.contains(BUNDLED_FONT_FAMILY),
+        "the diagnostic must name the font: {diagnostic}"
+    );
 
     let _ = std::fs::remove_dir_all(&temp_dir);
     Ok(())

@@ -143,10 +143,12 @@ impl Runtime {
             return None;
         }
         let entity = EntityId::new(object_id);
-        self.scenes
-            .iter()
-            .rev()
-            .find_map(|scene| scene.ui.canvas().text_missing_glyph(entity))
+        self.scenes.iter().rev().find_map(|scene| {
+            scene
+                .ui
+                .canvas()
+                .text_missing_glyph(entity, scene.ui.text_overrides())
+        })
     }
     /// Sets the best-fit bounds a text element sizes itself within.
     pub fn set_ui_text_best_fit(

@@ -1712,7 +1712,66 @@ namespace Unitas.Bridge
             {
                 return string.Empty;
             }
-            return line.Substring(colon + 1).Trim().Trim('"', '\'');
+            return UnescapeYamlString(line.Substring(colon + 1).Trim().Trim('"', '\''));
+        }
+
+        /// Decodes the escapes a Unity YAML double-quoted scalar carries, so a
+        /// private-use character the scene authors as an escape reaches the text
+        /// the renderer draws instead of the literal escape sequence.
+        private static string UnescapeYamlString(string value)
+        {
+            if (!value.Contains('\\', StringComparison.Ordinal))
+            {
+                return value;
+            }
+
+            var builder = new System.Text.StringBuilder(value.Length);
+            for (int index = 0; index < value.Length; index++)
+            {
+                char character = value[index];
+                if (character != '\\' || index + 1 >= value.Length)
+                {
+                    builder.Append(character);
+                    continue;
+                }
+
+                char escaped = value[++index];
+                switch (escaped)
+                {
+                    case 'u':
+                        if (index + 4 < value.Length
+                            && int.TryParse(
+                                value.AsSpan(index + 1, 4),
+                                System.Globalization.NumberStyles.HexNumber,
+                                System.Globalization.CultureInfo.InvariantCulture,
+                                out int code)
+                            && code <= 0x10FFFF)
+                        {
+                            builder.Append(char.ConvertFromUtf32(code));
+                            index += 4;
+                        }
+                        else
+                        {
+                            builder.Append(escaped);
+                        }
+
+                        break;
+                    case 'n':
+                        builder.Append('\n');
+                        break;
+                    case 't':
+                        builder.Append('\t');
+                        break;
+                    case 'r':
+                        builder.Append('\r');
+                        break;
+                    default:
+                        builder.Append(escaped);
+                        break;
+                }
+            }
+
+            return builder.ToString();
         }
 
         private static Color ParseColorValue(string line, Color fallback)
