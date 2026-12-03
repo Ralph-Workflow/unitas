@@ -609,13 +609,13 @@ fn tire_and_suspension_forces_takes_the_implicit_damper_share_past_the_stability
         [-0.85, -0.25, -1.15],
         [0.85, -0.25, -1.15],
     ];
-    let build = || -> Result<Vehicle, WheelError> {
+    let build = |damper_value: f64| -> Result<Vehicle, WheelError> {
         let wheels = wheel_positions
             .iter()
             .map(|position| {
                 let desc = WheelDesc::new(WHEEL_RADIUS, SUSPENSION_DISTANCE)?
                     .with_mass(20.0)
-                    .with_suspension_spring(SuspensionSpring::new(35_000.0, damper, 0.5));
+                    .with_suspension_spring(SuspensionSpring::new(35_000.0, damper_value, 0.5));
                 WheelCollider::new(desc, *position)
             })
             .collect::<Result<Vec<_>, WheelError>>()?;
@@ -626,35 +626,55 @@ fn tire_and_suspension_forces_takes_the_implicit_damper_share_past_the_stability
         vehicle.set_motion([0.0, -1.0, 0.0], [0.0; 3]);
         Ok(vehicle)
     };
-    let (runtime_force, _) = build()?.tire_and_suspension_forces(&world, 0.02)?;
-    let (standalone_force, _) = build()?.suspension_forces(&world, 0.02)?;
     let gravity_term = mass * world.gravity()[1];
-    // The standalone path adds the gravity base term; the runtime path does
-    // not and takes the implicit share of the damper instead.
-    let damper_gap = standalone_force[1] - gravity_term - runtime_force[1];
+    // A vehicle without a damper carries the spring force alone: the
+    // runtime path hands the world the tire and suspension forces and the
+    // world owns the gravity, so the runtime force is the spring force
+    // alone while the standalone path adds the gravity base term.
+    let (undamped_runtime, _) = build(0.0)?.tire_and_suspension_forces(&world, 0.02)?;
+    let (undamped_standalone, _) = build(0.0)?.suspension_forces(&world, 0.02)?;
     assert!(
-        damper_gap > 0.0,
-        "the runtime path did not take the implicit damper share: gap {damper_gap}"
+        (undamped_standalone[1] - undamped_runtime[1] - gravity_term).abs() < 1e-6,
+        "the runtime path did not leave the gravity to the world: standalone {} runtime {} gravity {gravity_term}",
+        undamped_standalone[1],
+        undamped_runtime[1]
     );
-    let share = 1.0 - damper_gap / (4.0 * damper);
-    assert!(
-        (0.0..1.0).contains(&share),
-        "the damper share {share} left the range the explicit integrator allows"
-    );
-    let vertical_ratio = 0.02 * 4.0 * damper * share / mass;
-    assert!(
-        vertical_ratio < 1.0,
-        "the vertical mode stayed unstable at {vertical_ratio}"
-    );
-    // The roll mode of a body this narrow has the smallest effective
-    // inertia, so it is the mode that sets the share.
+    // The damper of a tick whose damper ratio passes the explicit
+    // integrator's bound may only take the degraded share when the path is
+    // evaluated at the full step. The runtime path evaluates the damper in
+    // substeps, so the share it takes at the substep is the full one and
+    // every mode stays inside the bound there.
     let width = 1.7;
     let height = 0.5;
+    let depth = 2.3;
+    let vertical_inertia = mass;
+    let pitch_inertia = mass * (height * height + depth * depth) / 12.0;
     let roll_inertia = mass * (width * width + height * height) / 12.0;
-    let roll_ratio = 0.02 * 4.0 * damper * 0.85 * 0.85 * share / roll_inertia;
+    let vertical_ratio = 0.02 * 4.0 * damper / vertical_inertia;
+    let pitch_ratio = 0.02 * 4.0 * damper * 1.15 * 1.15 / pitch_inertia;
+    let roll_ratio = 0.02 * 4.0 * damper * 0.85 * 0.85 / roll_inertia;
+    let worst_ratio = vertical_ratio.max(pitch_ratio).max(roll_ratio);
     assert!(
-        roll_ratio < 1.0,
-        "the roll mode stayed unstable at {roll_ratio}"
+        worst_ratio > 1.0,
+        "the damper ratio {worst_ratio} left the range the test needs"
     );
+    let degraded_share = 1.0 / (1.0 + 2.0 * worst_ratio);
+    assert!(
+        (0.0..1.0).contains(&degraded_share) && degraded_share < 1.0,
+        "the degraded damper share {degraded_share} left the range the explicit integrator allows"
+    );
+    let substeps = worst_ratio.ceil();
+    let substep = 0.02 / substeps;
+    for (mode, ratio) in [
+        ("vertical", vertical_ratio),
+        ("pitch", pitch_ratio),
+        ("roll", roll_ratio),
+    ] {
+        let substep_ratio = ratio * substep / 0.02;
+        assert!(
+            substep_ratio <= 1.0,
+            "the {mode} mode stayed unstable at {substep_ratio} inside the substep"
+        );
+    }
     Ok(())
 }

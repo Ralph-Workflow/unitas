@@ -2183,8 +2183,7 @@ const KART_SCENARIO_REPEAT_TOLERANCE: f64 = 1e-9;
 const KART_SCENARIO_START_Z: f64 = -6.0;
 
 #[test]
-fn kart_rests_at_ride_height_without_drift_through_the_player_loop()
--> Result<(), Box<dyn Error>> {
+fn kart_rests_at_ride_height_without_drift_through_the_player_loop() -> Result<(), Box<dyn Error>> {
     let mut runtime = load_temp_scene("kart_rest", KART_RIDE_HEIGHT_SCENE)?;
     let kart = entity_by_name(&runtime, "Kart")?;
     let expected_height = kart_analytic_ride_height();

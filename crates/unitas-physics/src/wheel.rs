@@ -489,8 +489,13 @@ impl Vehicle {
         delta_seconds: f64,
     ) -> Result<([f64; 3], [f64; 3]), WheelError> {
         let gravity = world.gravity();
-        let damping_scale = self.damping_scale(delta_seconds);
-        self.wheel_forces(world, delta_seconds, scale(gravity, self.mass), damping_scale)
+        let damping_scale = self.damping_scale(delta_seconds, self.inertia);
+        self.wheel_forces(
+            world,
+            delta_seconds,
+            scale(gravity, self.mass),
+            damping_scale,
+        )
     }
 
     /// The tire and suspension forces of a tick. The world owns the gravity
@@ -513,19 +518,31 @@ impl Vehicle {
         if !delta_seconds.is_finite() || delta_seconds <= 0.0 {
             return Err(WheelError::InvalidDeltaTime(delta_seconds));
         }
-        let substeps = self.substep_count(delta_seconds);
+        let substeps = self.substep_count(delta_seconds, world);
         if substeps == 1 {
-            let damping_scale = self.damping_scale(delta_seconds);
+            let damping_scale = self.damping_scale(delta_seconds, self.inertia);
             return self.wheel_forces(world, delta_seconds, [0.0; 3], damping_scale);
         }
         self.substepped_forces(world, delta_seconds, substeps)
     }
 
+    /// The inertia the world integrates the chassis with. The world owns the
+    /// body the vehicle belongs to, so its inertia decides how fast the
+    /// chassis reacts to a torque; the substep count and the transient state
+    /// have to follow it, or the transient damps a mode the world does not
+    /// have.
+    fn effective_inertia(&self, world: &World) -> [f64; 3] {
+        self.excluded_entity
+            .and_then(|entity| world.angular_inertia(entity))
+            .filter(|inertia| inertia.iter().all(|value| *value > 0.0))
+            .unwrap_or(self.inertia)
+    }
+
     /// The number of substeps the transient predictor runs for a tick: the
     /// worst of the vertical, pitch and roll damper modes decides how many
     /// substeps keep the explicit damper update inside its stable bound.
-    fn substep_count(&self, delta_seconds: f64) -> usize {
-        let ratio = self.modal_ratio(delta_seconds);
+    fn substep_count(&self, delta_seconds: f64, world: &World) -> usize {
+        let ratio = self.modal_ratio(delta_seconds, self.effective_inertia(world));
         if !ratio.is_finite() || ratio <= 1.0 {
             return 1;
         }
@@ -536,7 +553,7 @@ impl Vehicle {
     /// along the body's up axis at every wheel, so it damps the vertical,
     /// pitch and roll modes with different effective masses, and the worst
     /// mode sets the share the damper may take.
-    fn modal_ratio(&self, delta_seconds: f64) -> f64 {
+    fn modal_ratio(&self, delta_seconds: f64, inertia: [f64; 3]) -> f64 {
         let mut vertical = 0.0;
         let mut pitch = 0.0;
         let mut roll = 0.0;
@@ -552,11 +569,11 @@ impl Vehicle {
         }
         let mass = self.mass.max(1.0);
         let mut ratio = delta_seconds * vertical / mass;
-        if self.inertia[0] > 0.0 {
-            ratio = ratio.max(delta_seconds * pitch / self.inertia[0]);
+        if inertia[0] > 0.0 {
+            ratio = ratio.max(delta_seconds * pitch / inertia[0]);
         }
-        if self.inertia[2] > 0.0 {
-            ratio = ratio.max(delta_seconds * roll / self.inertia[2]);
+        if inertia[2] > 0.0 {
+            ratio = ratio.max(delta_seconds * roll / inertia[2]);
         }
         ratio
     }
@@ -564,8 +581,8 @@ impl Vehicle {
     /// The share of the damper force an explicit integrator may take at the
     /// step it is evaluated on: the full damper while the modal ratio stays
     /// inside the stable bound, and the implicit share beyond it.
-    fn damping_scale(&self, delta_seconds: f64) -> f64 {
-        let ratio = self.modal_ratio(delta_seconds);
+    fn damping_scale(&self, delta_seconds: f64, inertia: [f64; 3]) -> f64 {
+        let ratio = self.modal_ratio(delta_seconds, inertia);
         if ratio <= 1.0 {
             1.0
         } else {
@@ -600,10 +617,10 @@ impl Vehicle {
             .map(|wheel| cast_wheel(world, &snapshot, wheel))
             .collect();
         let step = delta_seconds / substeps as f64;
-        let damping_scale = self.damping_scale(step);
+        let inertia = self.effective_inertia(world);
+        let damping_scale = self.damping_scale(step, inertia);
         let gravity = scale(world.gravity(), self.mass);
         let mass = self.mass;
-        let inertia = self.inertia;
         let mut transient = snapshot.clone();
         let mut force = [0.0; 3];
         let mut torque = [0.0; 3];
@@ -1024,7 +1041,18 @@ fn compute_wheel_tire_forces(
     } else {
         1.0
     };
-    let lateral = -sign_of(sideways_speed) * lateral_grip * stick;
+    let raw_lateral = lateral_grip * stick;
+    // A sideways impulse larger than the sideways speed it reacts to
+    // reverses that speed inside the step, and the reversed slip drives the
+    // tire the other way: the kart pumps itself sideways. The tire may only
+    // take a small share of the impulse that would arrest the sideways
+    // speed.
+    let max_arrest = if delta_seconds > 0.0 {
+        0.05 * (load / 9.81) * sideways_speed.abs() / delta_seconds
+    } else {
+        raw_lateral
+    };
+    let lateral = -sign_of(sideways_speed) * raw_lateral.min(max_arrest);
 
     if sliding {
         let brake_torque = desc.brake_torque * sign_of(wheel.angular_velocity);
@@ -1063,11 +1091,7 @@ fn integrate_frame(
     mass: f64,
     inertia: [f64; 3],
 ) {
-    let acceleration = [
-        force[0] / mass,
-        force[1] / mass,
-        force[2] / mass,
-    ];
+    let acceleration = [force[0] / mass, force[1] / mass, force[2] / mass];
     frame.velocity = add(frame.velocity, scale(acceleration, delta_seconds));
     frame.position = add(frame.position, scale(frame.velocity, delta_seconds));
 
