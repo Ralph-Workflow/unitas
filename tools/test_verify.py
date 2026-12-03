@@ -378,6 +378,16 @@ def test_rust_test_compile_env_strips_symbols_from_test_binaries() -> None:
     assert "-C strip=symbols" in env["RUSTFLAGS"]
 
 
+def test_rust_test_binaries_cap_their_own_test_threads() -> None:
+    env = verify.rust_test_child_env({"PATH": "/usr/bin"})
+    assert env["RUST_TEST_THREADS"] == str(verify.RUST_TEST_THREADS_PER_BINARY)
+    assert verify.RUST_TEST_THREADS_PER_BINARY >= 1
+    assert (
+        verify.RUST_TEST_CONCURRENCY * verify.RUST_TEST_THREADS_PER_BINARY
+        <= verify.RUST_TEST_MAX_HOST_THREADS
+    )
+
+
 def test_cargo_test_binaries_compile_into_an_isolated_target_dir() -> None:
     captured: dict[str, object] = {}
 

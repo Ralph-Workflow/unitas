@@ -37,6 +37,7 @@ TINY_CANVAS_EDGE = 8
 RGBA_CHANNELS = 4
 RGB_CHANNELS = 3
 BACKGROUND = (12, 34, 56)
+WEB_HOST_CALLBACK_COUNT = 11
 PAINT = (200, 100, 50)
 FIRST_PROFILER_MS = 10.0
 SECOND_PROFILER_MS = 14.5
@@ -1564,3 +1565,26 @@ def test_the_self_check_mode_skips_the_served_header_mouse_and_prefs_checks() ->
     assert "web-served-headers" in labels
     assert "web-mouse-buttons" in labels
     assert "web-prefs-persistence" in labels
+
+
+def test_every_native_callback_target_is_marked_unmanaged_callers_only() -> None:
+    path = verify_web.REPO_ROOT / "bridge" / "Unitas.PlayerHost.Web" / "Host.cs"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    targets: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if not stripped.startswith("&On"):
+            continue
+        targets.append(stripped[1:].rstrip(",);"))
+    assert len(targets) == WEB_HOST_CALLBACK_COUNT
+    for target in targets:
+        declaration = None
+        for index, line in enumerate(lines):
+            if f" {target}(" in line and "private static" in line:
+                declaration = index
+                break
+        assert declaration is not None, target
+        marker_index = declaration - 1
+        while marker_index >= 0 and not lines[marker_index].strip():
+            marker_index -= 1
+        assert lines[marker_index].strip().startswith("[UnmanagedCallersOnly"), target

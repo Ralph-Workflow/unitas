@@ -492,6 +492,8 @@ RUST_TEST_BINARIES_MANIFEST_NAME = "unitas-rust-test-binaries.json"
 RUST_TEST_HEAVY_PACKAGE_CONCURRENCY = 7
 RUST_TEST_HEAVY_GLOBAL_CONCURRENCY = 12
 RUST_TEST_HEAVIEST_PACKAGE_BINARIES = 5
+RUST_TEST_MAX_HOST_THREADS = max(4 * (os.cpu_count() or 4), RUST_TEST_CONCURRENCY)
+RUST_TEST_THREADS_PER_BINARY = max(1, min(2, RUST_TEST_MAX_HOST_THREADS // RUST_TEST_CONCURRENCY))
 RUST_TEST_HEAVY_PACKAGES = ("unitas-build", "unitas-editor-abi", "unitas-runtime", "unitas-render")
 NO_LIVE_WINDOW: ContentionWindow | None = None
 LANE_LIMIT_FACTS = (
@@ -2474,6 +2476,7 @@ def rust_test_child_env(
     env = dict(os.environ if source is None else source)
     for key in RUST_TEST_JOBSERVER_ENV_KEYS:
         env.pop(key, None)
+    env["RUST_TEST_THREADS"] = str(RUST_TEST_THREADS_PER_BINARY)
     return env
 
 
