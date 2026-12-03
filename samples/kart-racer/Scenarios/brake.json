@@ -65,6 +65,13 @@
       "contains": "within 6.0 m bound"
     },
     {
+      "id": "kart_brakes_from_a_driving_kart",
+      "after_step": 6,
+      "kind": "log",
+      "severity": "log",
+      "contains": "m/s sufficient"
+    },
+    {
       "id": "kart_stops_on_the_track",
       "after_step": 8,
       "kind": "transform_position",

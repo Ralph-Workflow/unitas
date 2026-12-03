@@ -109,10 +109,11 @@ repeatability clause holds.
 
 `settle` and `editor_settle` are green: the kart rests at the analytic ride
 height in the scripted front end and in the headless editor front end. Their
-checkpoint is evaluated at the end of the scene load, before the settle
-tick, so it pins the pose the scene loads the kart in (`(0, 0.74, -6)`);
-the follow-up wave moves it to the end of the settle tick, where it is a
-real rest-height proof.
+checkpoint is evaluated at the end of the settle tick (the second and last
+step of the scenario), so it pins the pose the kart rests in and not the
+pose the scene loads it in (`(0, 0.74, -6)`); the follow-up wave tightens
+the height tolerance so the check can tell a settled suspension from a kart
+that never dropped.
 
 The expected positions in the scenarios stay the analytic values above until
 the follow-up wave re-tunes them against the vehicle that actually drives.
