@@ -26,6 +26,7 @@ namespace Unitas.Editor.Tests
                 ("ClockTests", ClockTests.Run),
                 ("DebugToolsTests", DebugToolsTests.Run),
                 ("DebugSessionTests", DebugSessionTests.Run),
+                ("DiagnosticsToolsTests", DiagnosticsToolsTests.Run),
                 ("HeadlessCliTests", HeadlessCliTests.Run),
                 ("HttpTransportTests", HttpTransportTests.Run),
                 ("NativeToolBridgeTests", NativeToolBridgeTests.Run),

@@ -139,26 +139,6 @@
         "scripted",
         "packaged_replay"
       ]
-    },
-    {
-      "id": "steer_packaged",
-      "scenario": "Scenarios/steer.json",
-      "arguments": [
-        "--repeat",
-        "2"
-      ],
-      "persistence": null,
-      "references": [],
-      "enabled": true,
-      "packaged": {
-        "assertions": [
-          "Lap 1 completed"
-        ]
-      },
-      "front_ends": [
-        "scripted",
-        "packaged_replay"
-      ]
     }
   ]
 }
