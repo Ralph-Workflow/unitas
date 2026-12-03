@@ -156,9 +156,9 @@ fn platformer_2d_project_opens_current_with_supported_compatibility_and_2d_setti
          {TEXTMESHPRO_PACKAGE_ID}: the sample declares the TextMeshPro package for its \
          not-yet-implemented TXT-001 scenarios (S2, S9), the engine implements the first \
          TextMeshPro text slice (text content, font size, color, alignment, font family, and the \
-         rich-text flag), and the remaining TXT-001 parts (TMP_FontAsset, SDF shaders, TMP \
-         rich-text tag parsing, textInfo, sprite assets, complex-script and \
-         bidirectional layout mode selection, and IME) stay honestly missing; every other \
+         rich-text flag), and the remaining TXT-001 parts (TMP_FontAsset, SDF shaders, sprite assets, \
+         complex-script and bidirectional layout mode selection, and IME) stay honestly \
+         missing; every other \
          package the sample declares must be Supported"
     );
     let ugui_state = compatibility

@@ -139,6 +139,26 @@
         "scripted",
         "packaged_replay"
       ]
+    },
+    {
+      "id": "steer_packaged",
+      "scenario": "Scenarios/steer.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "packaged": {
+        "assertions": [
+          "Kart steer angle 28.0 deg applied"
+        ]
+      },
+      "front_ends": [
+        "scripted",
+        "packaged_replay"
+      ]
     }
   ]
 }

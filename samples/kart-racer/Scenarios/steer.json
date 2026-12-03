@@ -51,6 +51,13 @@
   ],
   "checkpoints": [
     {
+      "id": "kart_reports_the_steer_angle",
+      "after_step": 5,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Kart steer angle 28.0 deg applied"
+    },
+    {
       "id": "kart_holds_the_turn_line",
       "after_step": 8,
       "kind": "transform_position",

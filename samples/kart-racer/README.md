@@ -63,7 +63,9 @@ scenarios that pin the vehicle behaviour (settle, drive, steer, brake).
     carries it 17.7 m down the track to
     `(2.225846, 0.739661, 11.665998)`: the lateral offset lands 0.27 m inside
     the authored 2.5 m turn line and the checkpoint pins the measured travel
-    (`z = 11.665998`) within 2.5 m.
+    (`z = 11.665998`) within 2.5 m. The scenario also pins the log line
+    `Kart steer angle 28.0 deg applied`, which the kart reports once when it
+    turns the front wheels.
   - `brake.json` — the kart accelerates to ~16.7 m/s over 120 frames (2.4 s)
     at the ~6.9 m/s2 the tire model allows, then brakes for 200 frames (4.0 s)
     until it stops: the tire friction ramps to ~5.2 m/s2 (0.53 g) after the
@@ -74,9 +76,10 @@ scenarios that pin the vehicle behaviour (settle, drive, steer, brake).
     (3.0 s) window stopped the brake short of the kart's full stop, so the
     window grew to 200 frames and the checkpoint pins the measured stop
     (`z = 48.880672`) within 8 m.
-  - `sample-proof.json` — the proof manifest: the six scripted entries
+  - `sample-proof.json` — the proof manifest: the seven scripted entries
     (`settle`, `drive`, `steer`, `brake` and the packaged replays
-    `drive_packaged` and `brake_packaged`) and the four headless editor
+    `drive_packaged`, `brake_packaged` and `steer_packaged`) and the four
+    headless editor
     entries (`editor_settle`, `editor_drive`, `editor_steer`,
     `editor_brake`). `drive` carries `--repeat 2`, so the lane also proves
     that two runs of the same scenario give the same result.
@@ -85,13 +88,10 @@ scenarios that pin the vehicle behaviour (settle, drive, steer, brake).
     lap 1. `brake_packaged` replays `Scenarios/brake.json` against the
     packaged player and asserts that the kart reported its brake stop
     distance over the 6.0 m bound from a sufficient 16.7 m/s entry speed —
-    the three log lines the scenario itself pins. The steer scenario has no
-    packaged contract: `Scenarios/steer.json` pins the turn line with a
-    `transform_position` checkpoint and no log checkpoint, and the packaged
-    player emits only the generic `Lap 1 completed` and `Kart target speed
-    10.0 m/s reached` lines for it, neither of which is the steer
-    condition, so there is no log line a packaged assertion could honestly
-    match yet.
+    the three log lines the scenario itself pins. `steer_packaged` replays
+    `Scenarios/steer.json` against the packaged player and asserts that the
+    kart reported the steer angle it applied, which the scenario pins with
+    its own log checkpoint next to the turn line it holds.
 
 ## How to run it
 
@@ -115,17 +115,19 @@ the bridge suite.
 
 The proof manifest registers every authored scenario in the scripted and the
 headless editor front end: `settle`, `drive`, `steer`, `brake` and the
-packaged replays `drive_packaged` and `brake_packaged` in the scripted front
+packaged replays `drive_packaged`, `brake_packaged` and `steer_packaged` in the
+scripted front
 end, and `editor_settle`, `editor_drive`, `editor_steer` and
 `editor_brake` in the headless editor front end. `drive` runs with
 `--repeat 2`, so the lane also proves that two runs of the same scenario give
 the same result (PHY-004).
 
-All ten scenario entries (`settle`, `drive`, `steer`, `brake`,
-`drive_packaged`, `brake_packaged`, `editor_settle`, `editor_drive`,
+All eleven scenario entries (`settle`, `drive`, `steer`, `brake`,
+`drive_packaged`, `brake_packaged`, `steer_packaged`, `editor_settle`,
+`editor_drive`,
 `editor_steer`, `editor_brake`) and `native-scripted-launch:kart-racer` pass
 in `python3 -m tools.verify_samples --project kart-racer`, which exits 0 on
-this tree (measured on this host on 2026-12-03). The manifest's ten entries
+this tree (measured on this host on 2026-12-03). The manifest's eleven entries
 and the native launch, with their per-entry result:
 
 - `settle`, `editor_settle` — passed.
@@ -136,6 +138,8 @@ and the native launch, with their per-entry result:
   replay `packaged-kart-racer:drive_packaged` — passed.
 - `brake_packaged` — passed in the scripted front end, and the packaged
   replay `packaged-kart-racer:brake_packaged` — passed.
+- `steer_packaged` — passed in the scripted front end, and the packaged
+  replay `packaged-kart-racer:steer_packaged` — passed.
 - `native-scripted-launch:kart-racer` — passed.
 
 Both front ends observe the same end poses, so the scripted player and the

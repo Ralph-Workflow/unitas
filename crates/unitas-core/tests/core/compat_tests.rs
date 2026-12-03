@@ -1618,8 +1618,6 @@ fn cmp_002_txt_001_splits_the_demonstrated_textmeshpro_slice_and_never_reports_t
         for expected in [
             "TMP_FontAsset",
             "SDF shaders",
-            "TMP rich-text tag parsing",
-            "textInfo",
             "sprite assets",
             "complex-script and bidirectional text layout mode selection",
             "IME",
@@ -1629,6 +1627,14 @@ fn cmp_002_txt_001_splits_the_demonstrated_textmeshpro_slice_and_never_reports_t
                 "CMP-002: the remaining TextMeshPro gap must still name '{expected}': {gap}"
             );
         }
+        assert!(
+            !gap.contains("TMP rich-text tag parsing"),
+            "CMP-002: the remaining TextMeshPro gap must not claim TMP rich-text tag parsing, which TXT-001 now records as demonstrated: {gap}"
+        );
+        assert!(
+            !gap.contains("textInfo"),
+            "CMP-002: the remaining TextMeshPro gap must not claim textInfo, which TXT-001 now records as demonstrated: {gap}"
+        );
         assert!(
             !gap.contains("ellipsis overflow"),
             "CMP-002: the remaining TextMeshPro gap must not claim ellipsis overflow, which TXT-001 now records as demonstrated: {gap}"

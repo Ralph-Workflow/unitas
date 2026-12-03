@@ -37,6 +37,7 @@ namespace Unitas.Samples.KartRacer
         private Transform?[] _wheelVisuals = new Transform?[0];
         private Rigidbody? _body;
         private bool _targetSpeedReported;
+        private bool _steerReported;
         private bool _braking;
         private bool _brakeStarted;
         private bool _brakeReported;
@@ -73,6 +74,7 @@ namespace Unitas.Samples.KartRacer
             SyncWheelVisuals();
             ReportTargetSpeed();
             ReportBrakeStop();
+            ReportSteer(steer);
         }
 
         private void ApplyDrive(float throttle, float steer, bool handbrake)
@@ -176,6 +178,17 @@ namespace Unitas.Samples.KartRacer
                 ? $"within {maxBrakeDistance:F1} m bound"
                 : $"over {maxBrakeDistance:F1} m bound";
             Debug.Log($"Kart brake stop distance {distance:F1} m {verdict}");
+        }
+
+        private void ReportSteer(float steer)
+        {
+            if (_steerReported || steer == 0f)
+            {
+                return;
+            }
+
+            _steerReported = true;
+            Debug.Log($"Kart steer angle {steer * maxSteerAngle:F1} deg applied");
         }
 
         // The front wheels are the ones the kart drives with: they sit ahead of
