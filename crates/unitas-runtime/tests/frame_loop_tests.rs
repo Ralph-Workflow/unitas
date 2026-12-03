@@ -13,8 +13,8 @@ use unitas_runtime::{
     unitas_runtime_animator_attach, unitas_runtime_animator_controller_create,
     unitas_runtime_animator_set_controller, unitas_runtime_animator_state_info,
     unitas_runtime_load_cooked_scene_file, unitas_runtime_maximum_delta_time, unitas_runtime_new,
-    unitas_runtime_path_buffer, unitas_runtime_set_callbacks,
-    unitas_runtime_set_maximum_delta_time, unitas_runtime_tick,
+    unitas_runtime_path_buffer, unitas_runtime_set_maximum_delta_time,
+    unitas_runtime_set_script_callback, unitas_runtime_tick,
 };
 
 const SCENE_WITH_SCRIPT: &str = "tests/fixtures/scene_with_script.unity";
@@ -254,22 +254,27 @@ fn frame_loop_animator_evaluation_precedes_the_late_update_dispatch() -> Result<
             normalized_times: Vec::new(),
         });
     }
-    let callback_code = unitas_runtime_set_callbacks(
-        handle,
-        probe_create,
-        frame_noop_u64,
-        frame_noop_u64,
-        frame_noop_u64,
-        frame_noop_f64,
-        frame_noop_f64,
-        probe_late_update,
-        frame_noop_u64,
-        frame_noop_u64,
-        probe_collision,
-        probe_trigger,
-    );
-    if callback_code != 0 {
-        return Err(format!("callback registration failed with code {callback_code}").into());
+    let slots: [(u32, usize); 11] = [
+        (0, probe_create as *const () as usize),
+        (1, frame_noop_u64 as *const () as usize),
+        (2, frame_noop_u64 as *const () as usize),
+        (3, frame_noop_u64 as *const () as usize),
+        (4, frame_noop_f64 as *const () as usize),
+        (5, frame_noop_f64 as *const () as usize),
+        (6, probe_late_update as *const () as usize),
+        (7, frame_noop_u64 as *const () as usize),
+        (8, frame_noop_u64 as *const () as usize),
+        (9, probe_collision as *const () as usize),
+        (10, probe_trigger as *const () as usize),
+    ];
+    for (slot, cb) in slots {
+        let callback_code = unitas_runtime_set_script_callback(handle, slot, cb);
+        if callback_code != 0 {
+            return Err(format!(
+                "callback registration failed on slot {slot} with code {callback_code}"
+            )
+            .into());
+        }
     }
     if unitas_runtime_tick(handle, 0.0) != 0 || unitas_runtime_tick(handle, 0.5) != 0 {
         return Err(String::from("tick failed").into());
@@ -518,4 +523,19 @@ fn frame_loop_parallel_animation_slice_dispatches_across_multiple_workers_with_b
         );
     }
     Ok(())
+}
+
+#[test]
+fn frame_loop_set_script_callback_rejects_bad_inputs() {
+    let handle = unitas_runtime_new();
+    assert_ne!(handle, 0);
+    assert_eq!(
+        unitas_runtime_set_script_callback(0, 0, probe_create as *const () as usize),
+        -1
+    );
+    assert_eq!(
+        unitas_runtime_set_script_callback(handle, 11, probe_create as *const () as usize),
+        -2
+    );
+    assert_eq!(unitas_runtime_set_script_callback(handle, 0, 0), -2);
 }

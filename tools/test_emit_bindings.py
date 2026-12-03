@@ -316,7 +316,7 @@ def test_skip_inventory_names_every_remaining_export() -> None:
     }
     inventory = {entry.name for entry in skip_inventory()}
     assert inventory == covered - generated_exports()
-    assert "unitas_runtime_set_callbacks" in inventory
+    assert "unitas_runtime_set_script_callback" in inventory
     assert "unitas_runtime_set_script_batch_dispatch" in inventory
 
 

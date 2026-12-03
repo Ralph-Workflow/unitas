@@ -98,10 +98,7 @@ use crate::jobs::job_system;
 use crate::physics::CollisionPayload2D;
 use crate::player_loop::{self, CustomSystemPosition};
 pub use crate::runtime::CharacterMoveRequest;
-use crate::runtime::{
-    Callbacks, LoadSceneMode, QueryRecord, QueryRecord2D, RenderCameraParams, Runtime,
-    per_phase_script_dispatch,
-};
+use crate::runtime::{LoadSceneMode, QueryRecord, QueryRecord2D, RenderCameraParams, Runtime};
 
 const QUERY_RECORD_SIZE: usize = 64;
 const QUERY_RECORD_2D_SIZE: usize = 32;
@@ -1028,36 +1025,55 @@ pub extern "C" fn unitas_runtime_object_create_body(
 }
 }
 
+pub const SCRIPT_CALLBACK_SLOT_CREATE: u32 = 0;
+pub const SCRIPT_CALLBACK_SLOT_AWAKE: u32 = 1;
+pub const SCRIPT_CALLBACK_SLOT_ON_ENABLE: u32 = 2;
+pub const SCRIPT_CALLBACK_SLOT_START: u32 = 3;
+pub const SCRIPT_CALLBACK_SLOT_FIXED_UPDATE: u32 = 4;
+pub const SCRIPT_CALLBACK_SLOT_UPDATE: u32 = 5;
+pub const SCRIPT_CALLBACK_SLOT_LATE_UPDATE: u32 = 6;
+pub const SCRIPT_CALLBACK_SLOT_ON_DISABLE: u32 = 7;
+pub const SCRIPT_CALLBACK_SLOT_DESTROY: u32 = 8;
+pub const SCRIPT_CALLBACK_SLOT_COLLISION: u32 = 9;
+pub const SCRIPT_CALLBACK_SLOT_TRIGGER: u32 = 10;
+
 ffi_export! {
-pub extern "C" fn unitas_runtime_set_callbacks(
+pub extern "C" fn unitas_runtime_set_script_callback(
     handle: u64,
-    create: extern "C" fn(u64, u64, u64) -> u64,
-    awake: extern "C" fn(u64),
-    on_enable: extern "C" fn(u64),
-    start: extern "C" fn(u64),
-    fixed_update: extern "C" fn(u64, f64),
-    update: extern "C" fn(u64, f64),
-    late_update: extern "C" fn(u64, f64),
-    on_disable: extern "C" fn(u64),
-    destroy: extern "C" fn(u64),
-    collision: extern "C" fn(u64, u64, u32),
-    trigger: extern "C" fn(u64, u64, u32),
+    slot: u32,
+    callback: usize,
 ) -> i32 {
     match with_runtime_state(handle, |state| {
-        state.runtime.set_callbacks(Callbacks {
-            create_script: create,
-            awake,
-            on_enable,
-            start,
-            fixed_update,
-            update,
-            late_update,
-            on_disable,
-            destroy,
-            collision,
-            trigger,
-            script_batch_dispatch: per_phase_script_dispatch,
-        });
+        fn fn_ptr<T: Copy>(addr: usize) -> T {
+            #[repr(C)]
+            union FnPtr<T: Copy> {
+                addr: usize,
+                func: T,
+            }
+            // SAFETY: registered unitas-runtime unsafe zone; caller passes a non-null C-ABI function pointer matching T.
+            unsafe { FnPtr { addr }.func }
+        }
+        if callback == 0 {
+            return -2;
+        }
+        let callbacks = state
+            .runtime
+            .callbacks
+            .get_or_insert_with(crate::runtime::Callbacks::default);
+        match slot {
+            0 => callbacks.create_script = fn_ptr(callback),
+            1 => callbacks.awake = fn_ptr(callback),
+            2 => callbacks.on_enable = fn_ptr(callback),
+            3 => callbacks.start = fn_ptr(callback),
+            4 => callbacks.fixed_update = fn_ptr(callback),
+            5 => callbacks.update = fn_ptr(callback),
+            6 => callbacks.late_update = fn_ptr(callback),
+            7 => callbacks.on_disable = fn_ptr(callback),
+            8 => callbacks.destroy = fn_ptr(callback),
+            9 => callbacks.collision = fn_ptr(callback),
+            10 => callbacks.trigger = fn_ptr(callback),
+            _ => return -2,
+        }
         state.clear_error();
         0
     }) {

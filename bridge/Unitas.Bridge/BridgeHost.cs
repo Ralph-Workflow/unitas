@@ -34,6 +34,19 @@ namespace Unitas.Bridge
         private const int PLATFORM_EFFECTOR2D_CLASS = 251;
         private const int SURFACE_EFFECTOR2D_CLASS = 252;
 
+        // Slots of the native script callback table; the runtime indexes its callback table by them.
+        private const uint ScriptCallbackSlotCreate = 0;
+        private const uint ScriptCallbackSlotAwake = 1;
+        private const uint ScriptCallbackSlotOnEnable = 2;
+        private const uint ScriptCallbackSlotStart = 3;
+        private const uint ScriptCallbackSlotFixedUpdate = 4;
+        private const uint ScriptCallbackSlotUpdate = 5;
+        private const uint ScriptCallbackSlotLateUpdate = 6;
+        private const uint ScriptCallbackSlotOnDisable = 7;
+        private const uint ScriptCallbackSlotDestroy = 8;
+        private const uint ScriptCallbackSlotCollision = 9;
+        private const uint ScriptCallbackSlotTrigger = 10;
+
         private readonly ulong _runtimeHandle;
         private readonly Dictionary<ulong, MonoBehaviour> _scripts = new Dictionary<ulong, MonoBehaviour>();
         private readonly Dictionary<ulong, ulong> _entityScripts = new Dictionary<ulong, ulong>();
@@ -183,28 +196,33 @@ namespace Unitas.Bridge
             _collisionCallback = OnCollision;
             _triggerCallback = OnTrigger;
 
-            int result = RuntimeInterop.unitas_runtime_set_callbacks(
-                _runtimeHandle,
-                _createScriptCallback,
-                _awakeCallback,
-                _onEnableCallback,
-                _startCallback,
-                _fixedUpdateCallback,
-                _updateCallback,
-                _lateUpdateCallback,
-                _onDisableCallback,
-                _destroyCallback,
-                _collisionCallback,
-                _triggerCallback);
-
-            if (result != 0)
+            // Per-slot registration: the runtime keeps one function pointer per script callback
+            // slot, so every delegate is handed over as its native address. The delegate fields
+            // above keep the marshalled delegates alive for as long as the runtime holds them.
+            unsafe
             {
-                string? error = GetErrorMessage();
-                if (string.IsNullOrEmpty(error))
-                {
-                    throw new InvalidOperationException("Failed to set callbacks on native runtime (error code " + result.ToString(CultureInfo.InvariantCulture) + ").");
-                }
-                throw new InvalidOperationException("Failed to set callbacks on native runtime (error code " + result.ToString(CultureInfo.InvariantCulture) + "): " + error);
+                int result = RuntimeInterop.unitas_runtime_set_script_callback(_runtimeHandle, ScriptCallbackSlotCreate, (void*)Marshal.GetFunctionPointerForDelegate(_createScriptCallback));
+                ThrowIfScriptCallbackRegistrationFailed(ScriptCallbackSlotCreate, result);
+                result = RuntimeInterop.unitas_runtime_set_script_callback(_runtimeHandle, ScriptCallbackSlotAwake, (void*)Marshal.GetFunctionPointerForDelegate(_awakeCallback));
+                ThrowIfScriptCallbackRegistrationFailed(ScriptCallbackSlotAwake, result);
+                result = RuntimeInterop.unitas_runtime_set_script_callback(_runtimeHandle, ScriptCallbackSlotOnEnable, (void*)Marshal.GetFunctionPointerForDelegate(_onEnableCallback));
+                ThrowIfScriptCallbackRegistrationFailed(ScriptCallbackSlotOnEnable, result);
+                result = RuntimeInterop.unitas_runtime_set_script_callback(_runtimeHandle, ScriptCallbackSlotStart, (void*)Marshal.GetFunctionPointerForDelegate(_startCallback));
+                ThrowIfScriptCallbackRegistrationFailed(ScriptCallbackSlotStart, result);
+                result = RuntimeInterop.unitas_runtime_set_script_callback(_runtimeHandle, ScriptCallbackSlotFixedUpdate, (void*)Marshal.GetFunctionPointerForDelegate(_fixedUpdateCallback));
+                ThrowIfScriptCallbackRegistrationFailed(ScriptCallbackSlotFixedUpdate, result);
+                result = RuntimeInterop.unitas_runtime_set_script_callback(_runtimeHandle, ScriptCallbackSlotUpdate, (void*)Marshal.GetFunctionPointerForDelegate(_updateCallback));
+                ThrowIfScriptCallbackRegistrationFailed(ScriptCallbackSlotUpdate, result);
+                result = RuntimeInterop.unitas_runtime_set_script_callback(_runtimeHandle, ScriptCallbackSlotLateUpdate, (void*)Marshal.GetFunctionPointerForDelegate(_lateUpdateCallback));
+                ThrowIfScriptCallbackRegistrationFailed(ScriptCallbackSlotLateUpdate, result);
+                result = RuntimeInterop.unitas_runtime_set_script_callback(_runtimeHandle, ScriptCallbackSlotOnDisable, (void*)Marshal.GetFunctionPointerForDelegate(_onDisableCallback));
+                ThrowIfScriptCallbackRegistrationFailed(ScriptCallbackSlotOnDisable, result);
+                result = RuntimeInterop.unitas_runtime_set_script_callback(_runtimeHandle, ScriptCallbackSlotDestroy, (void*)Marshal.GetFunctionPointerForDelegate(_destroyCallback));
+                ThrowIfScriptCallbackRegistrationFailed(ScriptCallbackSlotDestroy, result);
+                result = RuntimeInterop.unitas_runtime_set_script_callback(_runtimeHandle, ScriptCallbackSlotCollision, (void*)Marshal.GetFunctionPointerForDelegate(_collisionCallback));
+                ThrowIfScriptCallbackRegistrationFailed(ScriptCallbackSlotCollision, result);
+                result = RuntimeInterop.unitas_runtime_set_script_callback(_runtimeHandle, ScriptCallbackSlotTrigger, (void*)Marshal.GetFunctionPointerForDelegate(_triggerCallback));
+                ThrowIfScriptCallbackRegistrationFailed(ScriptCallbackSlotTrigger, result);
             }
 
             RegisterScriptBatchDispatch();
@@ -258,6 +276,21 @@ namespace Unitas.Bridge
 
             _isDomainReloadDisabled = DomainReloadDisabled;
             RunPreSceneRuntimeInitialization();
+        }
+
+        private void ThrowIfScriptCallbackRegistrationFailed(uint slot, int result)
+        {
+            if (result == 0)
+            {
+                return;
+            }
+
+            string? error = GetErrorMessage();
+            if (string.IsNullOrEmpty(error))
+            {
+                throw new InvalidOperationException("Failed to set script callback (slot " + slot.ToString(CultureInfo.InvariantCulture) + ") on native runtime (error code " + result.ToString(CultureInfo.InvariantCulture) + ").");
+            }
+            throw new InvalidOperationException("Failed to set script callback (slot " + slot.ToString(CultureInfo.InvariantCulture) + ") on native runtime (error code " + result.ToString(CultureInfo.InvariantCulture) + "): " + error);
         }
 
         public void LoadGlueAssembly(string assemblyPath)

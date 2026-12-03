@@ -684,7 +684,7 @@ namespace Unitas.Editor.Tests.Play
             string path = Path.Combine(directory, "path-only-player.py");
             File.WriteAllText(
                 path,
-                "#!/usr/bin/env python3\n"
+                "#!/usr/bin/python3\n"
                 + "import json, os, sys\n"
                 + "for raw in sys.stdin:\n"
                 + "    line = raw.strip()\n"

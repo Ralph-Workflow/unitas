@@ -1573,9 +1573,9 @@ def test_every_native_callback_target_is_marked_unmanaged_callers_only() -> None
     targets: list[str] = []
     for line in lines:
         stripped = line.strip()
-        if not stripped.startswith("&On"):
+        if "&On" not in stripped:
             continue
-        targets.append(stripped[1:].rstrip(",);"))
+        targets.append(stripped.split("&", 1)[1].rstrip(",);"))
     assert len(targets) == WEB_HOST_CALLBACK_COUNT
     for target in targets:
         declaration = None

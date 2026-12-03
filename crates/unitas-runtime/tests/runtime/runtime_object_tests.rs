@@ -11,7 +11,7 @@ use unitas_runtime::{
     unitas_runtime_mark_destroyed, unitas_runtime_new, unitas_runtime_object_attach_script,
     unitas_runtime_object_create, unitas_runtime_object_create_body, unitas_runtime_object_parent,
     unitas_runtime_object_set_parent, unitas_runtime_object_set_transform,
-    unitas_runtime_path_buffer, unitas_runtime_scene_count, unitas_runtime_set_callbacks,
+    unitas_runtime_path_buffer, unitas_runtime_scene_count, unitas_runtime_set_script_callback,
     unitas_runtime_tick,
 };
 
@@ -306,23 +306,21 @@ fn runtime_object_abi_exports_round_trip_and_validate_arguments() -> Result<(), 
         unitas_runtime_load_cooked_scene_file(handle, scene_addr, scene_len),
         0
     );
-    assert_eq!(
-        unitas_runtime_set_callbacks(
-            handle,
-            obj_create_script,
-            obj_awake,
-            obj_on_enable,
-            obj_start,
-            obj_fixed_update,
-            obj_update,
-            obj_late_update,
-            obj_on_disable,
-            obj_destroy,
-            obj_collision,
-            obj_trigger,
-        ),
-        0
-    );
+    for (slot, cb) in [
+        (0u32, obj_create_script as *const () as usize),
+        (1, obj_awake as *const () as usize),
+        (2, obj_on_enable as *const () as usize),
+        (3, obj_start as *const () as usize),
+        (4, obj_fixed_update as *const () as usize),
+        (5, obj_update as *const () as usize),
+        (6, obj_late_update as *const () as usize),
+        (7, obj_on_disable as *const () as usize),
+        (8, obj_destroy as *const () as usize),
+        (9, obj_collision as *const () as usize),
+        (10, obj_trigger as *const () as usize),
+    ] {
+        assert_eq!(unitas_runtime_set_script_callback(handle, slot, cb), 0);
+    }
 
     assert_eq!(unitas_runtime_tick(handle, 0.02), 0);
     clear_obj_events();

@@ -77,6 +77,7 @@ namespace Unitas.Editor.Mcp
         private readonly Process process;
         private readonly TimeSpan commandTimeout;
         private readonly object syncLock = new object();
+        private readonly object errorLock = new object();
         private readonly Queue<string> errorLines = new Queue<string>();
         private bool disposed;
         private bool exitedObserved;
@@ -206,7 +207,7 @@ namespace Unitas.Editor.Mcp
         {
             get
             {
-                lock (syncLock)
+                lock (errorLock)
                 {
                     return new List<string>(errorLines);
                 }
@@ -220,7 +221,7 @@ namespace Unitas.Editor.Mcp
                 return;
             }
 
-            lock (syncLock)
+            lock (errorLock)
             {
                 errorLines.Enqueue(e.Data);
                 while (errorLines.Count > ErrorLineRingCapacity)
@@ -541,10 +542,23 @@ namespace Unitas.Editor.Mcp
                 // stream that may still deliver a late line.
                 _ = readTask.ContinueWith(static task => _ = task.Exception, TaskScheduler.Default);
                 Kill();
+                int? pid = ProcessId;
+                string pidPart = pid.HasValue ? (" (pid " + pid.Value + ")") : string.Empty;
+                string exitPart = observedExitCode.HasValue
+                    ? (" (exit code " + observedExitCode.Value + ")")
+                    : (exitedObserved ? " (exited)" : " (still running)");
+                IReadOnlyList<string> stderr = LastErrorLines;
+                string stderrPart = stderr.Count > 0
+                    ? ("; stderr: " + string.Join(" | ", stderr))
+                    : string.Empty;
                 throw new McpError.InvalidRequest(
-                    "play session ended: worker did not answer within "
+                    "play session ended: worker"
+                    + pidPart
+                    + " did not answer within "
                     + commandTimeout.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture)
-                    + " seconds");
+                    + " seconds"
+                    + exitPart
+                    + stderrPart);
             }
 
             return readTask.GetAwaiter().GetResult();

@@ -147,7 +147,7 @@ ABI_CORE_PAIR = TargetPair(
         "unitas_runtime_load_scene_mode",
         "unitas_runtime_load_cooked_scene_bytes_mode",
         "unitas_runtime_root_count",
-        "unitas_runtime_set_callbacks",
+        "unitas_runtime_set_script_callback",
         "unitas_runtime_set_script_batch_dispatch",
         "unitas_runtime_tick",
         "unitas_runtime_destroy",
@@ -172,8 +172,8 @@ ABI_CORE_PAIR = TargetPair(
         "unitas_runtime_load_scene_bytes": ExportMeta(types={"address": "IntPtr"}),
         "unitas_runtime_load_scene_mode": ExportMeta(skip=NO_MANAGED_DECLARATION),
         "unitas_runtime_load_cooked_scene_bytes_mode": ExportMeta(types={"address": "IntPtr"}),
-        "unitas_runtime_set_callbacks": ExportMeta(
-            skip="callback parameter: the managed signature takes the callback delegate table",
+        "unitas_runtime_set_script_callback": ExportMeta(
+            skip="callback parameter: the managed signature takes a script callback delegate",
         ),
         "unitas_runtime_set_script_batch_dispatch": ExportMeta(
             skip="callback parameter: the managed signature takes a batch dispatch delegate",

@@ -517,7 +517,7 @@ fn runtime_abi_input_injection_and_queries_round_trip_across_frames() -> Result<
 fn runtime_abi_supports_reentrant_input_queries_inside_tick_callbacks() -> Result<(), Box<dyn Error>>
 {
     use std::sync::atomic::{AtomicU64, Ordering};
-    use unitas_runtime::unitas_runtime_set_callbacks;
+    use unitas_runtime::unitas_runtime_set_script_callback;
 
     static REENTRANT_HANDLE: AtomicU64 = AtomicU64::new(0);
     static OBSERVED_KEY_MASK: AtomicU64 = AtomicU64::new(0);
@@ -545,23 +545,21 @@ fn runtime_abi_supports_reentrant_input_queries_inside_tick_callbacks() -> Resul
     assert_ne!(handle, 0);
     REENTRANT_HANDLE.store(handle, Ordering::SeqCst);
 
-    assert_eq!(
-        unitas_runtime_set_callbacks(
-            handle,
-            on_create,
-            noop_u64,
-            noop_u64,
-            noop_u64,
-            noop_fixed,
-            on_update,
-            noop_fixed,
-            noop_u64,
-            noop_u64,
-            noop_collision,
-            noop_collision,
-        ),
-        0
-    );
+    for (slot, cb) in [
+        (0u32, on_create as *const () as usize),
+        (1, noop_u64 as *const () as usize),
+        (2, noop_u64 as *const () as usize),
+        (3, noop_u64 as *const () as usize),
+        (4, noop_fixed as *const () as usize),
+        (5, on_update as *const () as usize),
+        (6, noop_fixed as *const () as usize),
+        (7, noop_u64 as *const () as usize),
+        (8, noop_u64 as *const () as usize),
+        (9, noop_collision as *const () as usize),
+        (10, noop_collision as *const () as usize),
+    ] {
+        assert_eq!(unitas_runtime_set_script_callback(handle, slot, cb), 0);
+    }
 
     let scene_bytes = b"tests/fixtures/scene_with_script.unity";
     let buf_addr = unitas_runtime_path_buffer(handle, scene_bytes.len() as u64);

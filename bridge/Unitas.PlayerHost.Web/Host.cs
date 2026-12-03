@@ -317,19 +317,10 @@ namespace Unitas.PlayerHost.Web
         // addresses directly instead of a marshalled delegate.
 
         [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        private static unsafe extern int unitas_runtime_set_callbacks(
+        private static unsafe extern int unitas_runtime_set_script_callback(
             ulong runtime,
-            delegate* unmanaged<ulong, ulong, ulong, ulong> createScript,
-            delegate* unmanaged<ulong, void> awake,
-            delegate* unmanaged<ulong, void> onEnable,
-            delegate* unmanaged<ulong, void> start,
-            delegate* unmanaged<ulong, double, void> fixedUpdate,
-            delegate* unmanaged<ulong, double, void> update,
-            delegate* unmanaged<ulong, double, void> lateUpdate,
-            delegate* unmanaged<ulong, void> onDisable,
-            delegate* unmanaged<ulong, void> destroy,
-            delegate* unmanaged<ulong, ulong, uint, void> collision,
-            delegate* unmanaged<ulong, ulong, uint, void> trigger);
+            uint slot,
+            void* callback);
 
         [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
         private static extern ulong unitas_runtime_audio_pending_stream_count(ulong handle);
@@ -444,19 +435,50 @@ namespace Unitas.PlayerHost.Web
         private static unsafe void InstallScriptCallbacks(ulong runtime, ScriptExecution scripts)
         {
             _scriptExecution = scripts;
-            unitas_runtime_set_callbacks(
+            unitas_runtime_set_script_callback(
                 runtime,
-                &OnCreateScript,
-                &OnAwake,
-                &OnOnEnable,
-                &OnStart,
-                &OnFixedUpdate,
-                &OnUpdate,
-                &OnLateUpdate,
-                &OnOnDisable,
-                &OnDestroy,
-                &OnCollision,
-                &OnTrigger);
+                0,
+                (delegate* unmanaged<ulong, ulong, ulong, ulong>)&OnCreateScript);
+            unitas_runtime_set_script_callback(
+                runtime,
+                1,
+                (delegate* unmanaged<ulong, void>)&OnAwake);
+            unitas_runtime_set_script_callback(
+                runtime,
+                2,
+                (delegate* unmanaged<ulong, void>)&OnOnEnable);
+            unitas_runtime_set_script_callback(
+                runtime,
+                3,
+                (delegate* unmanaged<ulong, void>)&OnStart);
+            unitas_runtime_set_script_callback(
+                runtime,
+                4,
+                (delegate* unmanaged<ulong, double, void>)&OnFixedUpdate);
+            unitas_runtime_set_script_callback(
+                runtime,
+                5,
+                (delegate* unmanaged<ulong, double, void>)&OnUpdate);
+            unitas_runtime_set_script_callback(
+                runtime,
+                6,
+                (delegate* unmanaged<ulong, double, void>)&OnLateUpdate);
+            unitas_runtime_set_script_callback(
+                runtime,
+                7,
+                (delegate* unmanaged<ulong, void>)&OnOnDisable);
+            unitas_runtime_set_script_callback(
+                runtime,
+                8,
+                (delegate* unmanaged<ulong, void>)&OnDestroy);
+            unitas_runtime_set_script_callback(
+                runtime,
+                9,
+                (delegate* unmanaged<ulong, ulong, uint, void>)&OnCollision);
+            unitas_runtime_set_script_callback(
+                runtime,
+                10,
+                (delegate* unmanaged<ulong, ulong, uint, void>)&OnTrigger);
         }
 
         [UnmanagedCallersOnly]

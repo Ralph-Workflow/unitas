@@ -295,12 +295,14 @@ namespace Unitas.Editor.Tests.Play
         // command gives up on the worker and reports the session as ended.
         private static void WorkerThatNeverAnswersEndsTheSession()
         {
+            const string stderrMarker = "worker-timeout-stderr-marker";
             using WorkerProcess silent = new WorkerProcess(
                 "/bin/sh",
-                new List<string> { "-c", "cat > /dev/null" },
+                new List<string> { "-c", "echo " + stderrMarker + " >&2; cat > /dev/null" },
                 null,
                 TimeSpan.FromMilliseconds(300));
 
+            int? pid = silent.ProcessId;
             McpError.InvalidRequest? error = null;
             try
             {
@@ -317,6 +319,18 @@ namespace Unitas.Editor.Tests.Play
             Check.That(
                 "worker_timeout: the report names the unanswered worker",
                 error != null && error.Message.Contains("did not answer", StringComparison.Ordinal));
+            Check.That(
+                "worker_timeout: the report includes the worker pid",
+                error != null && pid.HasValue && error.Message.Contains("pid " + pid.Value, StringComparison.Ordinal));
+            Check.That(
+                "worker_timeout: the report includes the worker exit state",
+                error != null
+                && (error.Message.Contains("exit code", StringComparison.Ordinal)
+                    || error.Message.Contains("(exited)", StringComparison.Ordinal)
+                    || error.Message.Contains("(still running)", StringComparison.Ordinal)));
+            Check.That(
+                "worker_timeout: the report includes the stderr marker",
+                error != null && error.Message.Contains(stderrMarker, StringComparison.Ordinal));
         }
 
         public static void PersonOnlyGrantRefusedWithoutCredentialOrOverStdioAndAllowedWithCredential()

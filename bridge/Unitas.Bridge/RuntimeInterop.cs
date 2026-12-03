@@ -239,20 +239,12 @@ namespace Unitas.Bridge
             return handle;
         }
 
+        // Hand-written: the generator skips this export's managed declaration, because the
+        // callback travels as a raw function pointer. The slot numbers index the runtime's
+        // script callback table: create, awake, onEnable, start, fixedUpdate, update,
+        // lateUpdate, onDisable, destroy, collision, trigger.
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        public static extern int unitas_runtime_set_callbacks(
-            ulong runtime,
-            CreateScriptCallback createScript,
-            AwakeCallback awake,
-            OnEnableCallback onEnable,
-            StartCallback start,
-            FixedUpdateCallback fixedUpdate,
-            UpdateCallback update,
-            LateUpdateCallback lateUpdate,
-            OnDisableCallback onDisable,
-            DestroyCallback destroy,
-            CollisionCallback collision,
-            TriggerCallback trigger);
+        public static unsafe extern int unitas_runtime_set_script_callback(ulong runtime, uint slot, void* callback);
 
         // Contract C2 batch entry; registered separately so the callbacks table ABI stays stable.
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]

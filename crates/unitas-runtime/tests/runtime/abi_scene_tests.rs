@@ -12,8 +12,9 @@ use unitas_runtime::{
     unitas_runtime_load_cooked_scene_file_mode, unitas_runtime_new, unitas_runtime_path_buffer,
     unitas_runtime_product_name, unitas_runtime_project_version, unitas_runtime_scene_count,
     unitas_runtime_scene_name, unitas_runtime_set_active_scene, unitas_runtime_set_body_position,
-    unitas_runtime_set_body_velocity, unitas_runtime_set_callbacks, unitas_runtime_set_time_scale,
-    unitas_runtime_tick, unitas_runtime_time_scale, unitas_runtime_unload_scene,
+    unitas_runtime_set_body_velocity, unitas_runtime_set_script_callback,
+    unitas_runtime_set_time_scale, unitas_runtime_tick, unitas_runtime_time_scale,
+    unitas_runtime_unload_scene,
 };
 
 const SCENE_A: &str = "tests/fixtures/scene_with_script.unity";
@@ -278,20 +279,21 @@ fn abi_scene_teardown_callbacks_can_call_back_into_the_runtime() -> Result<(), B
     let handle = new_handle()?;
     CALLBACK_HANDLE.store(handle, Ordering::SeqCst);
     NESTED_CALLS.store(0, Ordering::SeqCst);
-    unitas_runtime_set_callbacks(
-        handle,
-        nested_create,
-        nested_noop,
-        nested_noop,
-        nested_noop,
-        nested_noop_f64,
-        nested_noop_f64,
-        nested_noop_f64,
-        nested_on_disable,
-        nested_noop,
-        nested_collision,
-        nested_collision,
-    );
+    for (slot, cb) in [
+        (0u32, nested_create as *const () as usize),
+        (1, nested_noop as *const () as usize),
+        (2, nested_noop as *const () as usize),
+        (3, nested_noop as *const () as usize),
+        (4, nested_noop_f64 as *const () as usize),
+        (5, nested_noop_f64 as *const () as usize),
+        (6, nested_noop_f64 as *const () as usize),
+        (7, nested_on_disable as *const () as usize),
+        (8, nested_noop as *const () as usize),
+        (9, nested_collision as *const () as usize),
+        (10, nested_collision as *const () as usize),
+    ] {
+        assert_eq!(unitas_runtime_set_script_callback(handle, slot, cb), 0);
+    }
 
     assert_eq!(load_scene_mode(handle, SCENE_A, 0)?, 0);
     assert_eq!(unitas_runtime_set_time_scale(handle, 0.25), 0);
