@@ -864,7 +864,7 @@ fn a_live_material_change_refreshes_only_the_slots_that_draw_it() -> Result<(), 
     assert_eq!(before.len(), 3, "the scene binds one slot per mesh");
     let shared_before: Vec<_> = before
         .iter()
-        .filter(|entry| entry.0 == vec![0.2, 0.4, 0.8])
+        .filter(|entry| entry.0 == vec![0.2, 0.4, 0.8, 1.0])
         .collect();
     assert_eq!(
         shared_before.len(),
@@ -1075,7 +1075,7 @@ fn a_binding_override_survives_the_material_refresh() -> Result<(), Box<dyn Erro
     );
     assert_eq!(
         overridden[0].0,
-        vec![0.2, 0.4, 0.8],
+        vec![0.2, 0.4, 0.8, 1.0],
         "the overridden renderer keeps the colour it carried"
     );
     let refreshed: Vec<_> = after

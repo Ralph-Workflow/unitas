@@ -618,6 +618,12 @@ struct VehicleFrame {
     layer_mask: u32,
 }
 
+struct WheelStepContext {
+    drive: (f64, f64),
+    pose: ([f64; 3], [f64; 3]),
+    damping_scale: f64,
+}
+
 fn body_inertia(mass: f64, wheels: &[WheelCollider]) -> [f64; 3] {
     let mut extent_x = 0.0_f64;
     let mut extent_y = 0.0_f64;
@@ -676,10 +682,12 @@ fn step_wheel(
         frame,
         world,
         delta_seconds,
-        (motor_torque, inertia),
-        (attachment, down),
         &hit,
-        damping_scale,
+        WheelStepContext {
+            drive: (motor_torque, inertia),
+            pose: (attachment, down),
+            damping_scale,
+        },
     )
 }
 
@@ -688,17 +696,22 @@ fn step_grounded_wheel(
     frame: &VehicleFrame,
     world: &World,
     delta_seconds: f64,
-    drive: (f64, f64),
-    pose: ([f64; 3], [f64; 3]),
     hit: &crate::query::QueryHit,
-    damping_scale: f64,
+    context: WheelStepContext,
 ) -> ([f64; 3], [f64; 3]) {
-    let (motor_torque, inertia) = drive;
-    let (attachment, down) = pose;
+    let (motor_torque, inertia) = context.drive;
+    let (attachment, down) = context.pose;
     let desc = wheel.desc;
     let (normal, forward_dir, sideways_dir) = wheel_contact_axes(&desc, frame, down, hit.normal);
-    let (compression, normal_force) =
-        compute_wheel_suspension(&desc, frame, world, hit, attachment, down, damping_scale);
+    let (compression, normal_force) = compute_wheel_suspension(
+        &desc,
+        frame,
+        world,
+        hit,
+        attachment,
+        down,
+        context.damping_scale,
+    );
     let contact_lever = subtract(hit.point, frame.position);
     let contact_velocity = add(frame.velocity, cross(frame.angular_velocity, contact_lever));
     let (forward_speed, sideways_speed) = (

@@ -179,6 +179,7 @@ namespace Unitas.Bridge.Tests
                 ("TerrainTests.Run", () => TerrainTests.Run()),
                 ("WheelColliderTests", () => WheelColliderTests.Run()),
                 ("CookedRigidbody2DTests", () => CookedRigidbody2DTests.Run()),
+                ("CookedCollider2DTests", () => CookedCollider2DTests.Run()),
             };
 
             if (TryRunSingleNamedSuite(args, suite, out int namedExit))

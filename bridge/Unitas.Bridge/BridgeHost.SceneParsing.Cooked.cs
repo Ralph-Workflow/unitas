@@ -41,6 +41,8 @@ namespace Unitas.Bridge
             MaterializeCookedNodes(nodes);
             MaterializeCookedBodies(RequiredCookedArray(root, "bodies"));
             MaterializeCookedRigidbodies2D(root);
+            MaterializeCookedColliders2D(root);
+            MaterializeCookedEffectors2D(root);
             MaterializeCookedCameras(RequiredCookedArray(root, "cameras"));
             MaterializeCookedAudio(RequiredCookedArray(root, "audio"));
             MaterializeCookedUi(root);
@@ -69,6 +71,160 @@ namespace Unitas.Bridge
                     ToRigidbodyInterpolation2D(record.GetProperty("interpolation").GetInt32()),
                     ToCollisionDetectionMode2D(record.GetProperty("collision_detection").GetInt32()),
                     (RigidbodyConstraints2D)record.GetProperty("constraints").GetInt32());
+            }
+        }
+
+        /// <summary>
+        /// Reads the 2D colliders of a cooked payload. The section is optional, so a
+        /// payload cooked before the 2D colliders existed still loads. The payload
+        /// brings the native colliders, so the bridge mirrors them into managed
+        /// components instead of declaring them again: a second native box or circle
+        /// collider would report every trigger of the scene twice.
+        /// </summary>
+        private void MaterializeCookedColliders2D(JsonElement root)
+        {
+            if (!root.TryGetProperty("colliders_2d", out JsonElement records) || records.ValueKind != JsonValueKind.Array)
+            {
+                return;
+            }
+
+            foreach (JsonElement record in records.EnumerateArray())
+            {
+                if (!record.GetProperty("enabled").GetBoolean())
+                {
+                    continue;
+                }
+
+                ulong entity = CookedEntity(record.GetProperty("entity"));
+                ApplyCookedSceneLayer(entity, record.GetProperty("layer").GetInt32());
+                Vector2 offset = ReadVector2(record.GetProperty("offset"));
+                bool isTrigger = record.GetProperty("is_trigger").GetBoolean();
+                bool usedByEffector = record.GetProperty("used_by_effector").GetBoolean();
+                bool usedByComposite = record.GetProperty("used_by_composite").GetBoolean();
+                JsonElement shape = record.GetProperty("shape");
+                GameObject owner = EnsureSceneGameObject(entity);
+                WireSceneParent(entity, owner);
+                if (shape.TryGetProperty("Box", out JsonElement box))
+                {
+                    BoxCollider2D collider = CookedCollider<BoxCollider2D>(owner);
+                    collider.size = ReadVector2(box.GetProperty("size"));
+                    ApplyCookedColliderState(collider, offset, isTrigger, usedByEffector, usedByComposite);
+                }
+                else if (shape.TryGetProperty("Circle", out JsonElement circle))
+                {
+                    CircleCollider2D collider = CookedCollider<CircleCollider2D>(owner);
+                    collider.radius = circle.GetProperty("radius").GetSingle();
+                    ApplyCookedColliderState(collider, offset, isTrigger, usedByEffector, usedByComposite);
+                }
+                else if (shape.TryGetProperty("Capsule", out JsonElement capsule))
+                {
+                    CapsuleCollider2D collider = CookedCollider<CapsuleCollider2D>(owner);
+                    collider.direction = capsule.GetProperty("direction").GetInt32();
+                    collider.size = ReadVector2(capsule.GetProperty("size"));
+                    ApplyCookedColliderState(collider, offset, isTrigger, usedByEffector, usedByComposite);
+                }
+                else if (shape.TryGetProperty("Polygon", out JsonElement polygon))
+                {
+                    PolygonCollider2D collider = CookedCollider<PolygonCollider2D>(owner);
+                    collider.points = ReadVector2Array(polygon.GetProperty("vertices"));
+                    ApplyCookedColliderState(collider, offset, isTrigger, usedByEffector, usedByComposite);
+                }
+                else if (shape.TryGetProperty("Edge", out JsonElement edge))
+                {
+                    EdgeCollider2D collider = CookedCollider<EdgeCollider2D>(owner);
+                    collider.points = ReadVector2Array(edge.GetProperty("points"));
+                    ApplyCookedColliderState(collider, offset, isTrigger, usedByEffector, usedByComposite);
+                }
+                else if (shape.TryGetProperty("Composite", out JsonElement composite))
+                {
+                    CompositeCollider2D collider = CookedCollider<CompositeCollider2D>(owner);
+                    collider.geometryType = (CompositeCollider2D.GeometryType)composite.GetProperty("geometry_type").GetInt32();
+                    collider.generationType = (CompositeCollider2D.GenerationType)composite.GetProperty("generation_type").GetInt32();
+                    ApplyCookedColliderState(collider, offset, isTrigger, usedByEffector, false);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Reads the 2D effectors of a cooked payload. The section is optional, so a
+        /// payload cooked before the 2D effectors existed still loads. The payload
+        /// brings the native effectors, so the bridge only mirrors them into managed
+        /// components.
+        /// </summary>
+        private void MaterializeCookedEffectors2D(JsonElement root)
+        {
+            if (!root.TryGetProperty("effectors_2d", out JsonElement records) || records.ValueKind != JsonValueKind.Array)
+            {
+                return;
+            }
+
+            foreach (JsonElement record in records.EnumerateArray())
+            {
+                if (!record.GetProperty("enabled").GetBoolean())
+                {
+                    continue;
+                }
+
+                ulong entity = CookedEntity(record.GetProperty("entity"));
+                JsonElement kind = record.GetProperty("kind");
+                GameObject owner = EnsureSceneGameObject(entity);
+                WireSceneParent(entity, owner);
+                if (kind.TryGetProperty("Platform", out JsonElement platform))
+                {
+                    PlatformEffector2D effector = owner.GetComponent<PlatformEffector2D>() ?? owner.AddComponent<PlatformEffector2D>();
+                    effector.useOneWay = platform.GetProperty("use_one_way").GetBoolean();
+                    effector.surfaceArc = platform.GetProperty("surface_arc").GetSingle();
+                    effector.rotationalOffset = platform.GetProperty("rotational_offset").GetSingle();
+                    effector.sideArc = platform.GetProperty("side_arc").GetSingle();
+                    effector.useSideFriction = platform.GetProperty("use_side_friction").GetBoolean();
+                    effector.useSideBounce = platform.GetProperty("use_side_bounce").GetBoolean();
+                }
+                else if (kind.TryGetProperty("Surface", out JsonElement surface))
+                {
+                    SurfaceEffector2D effector = owner.GetComponent<SurfaceEffector2D>() ?? owner.AddComponent<SurfaceEffector2D>();
+                    effector.speed = surface.GetProperty("speed").GetSingle();
+                    effector.forceScale = surface.GetProperty("force_scale").GetSingle();
+                    effector.useFriction = surface.GetProperty("use_friction").GetBoolean();
+                    effector.useBounce = surface.GetProperty("use_bounce").GetBoolean();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Keeps the layer a cooked object carries, so the managed object and the
+        /// native collider of a 2D object report the layer the scene names.
+        /// </summary>
+        private void ApplyCookedSceneLayer(ulong entity, int layer)
+        {
+            if (layer != 0 && !_sceneObjectLayers.ContainsKey(entity))
+            {
+                _sceneObjectLayers[entity] = layer;
+            }
+        }
+
+        /// <summary>The managed collider of a cooked object.</summary>
+        private static T CookedCollider<T>(GameObject owner) where T : Component, new()
+        {
+            T? existing = owner.GetComponent<T>();
+            return existing ?? owner.AddComponent<T>();
+        }
+
+        /// <summary>
+        /// Applies the state a cooked collider carries to its managed component.
+        /// </summary>
+        private static void ApplyCookedColliderState(
+            Collider2D collider,
+            Vector2 offset,
+            bool isTrigger,
+            bool usedByEffector,
+            bool usedByComposite)
+        {
+            collider.offset = offset;
+            collider.isTrigger = isTrigger;
+            collider.usedByEffector = usedByEffector;
+            if (usedByComposite)
+            {
+                collider.usedByComposite = true;
             }
         }
 
@@ -495,6 +651,17 @@ namespace Unitas.Bridge
             float x = values.Current.GetSingle();
             values.MoveNext();
             return new Vector2(x, values.Current.GetSingle());
+        }
+
+        private static Vector2[] ReadVector2Array(JsonElement value)
+        {
+            List<Vector2> points = new List<Vector2>();
+            foreach (JsonElement point in value.EnumerateArray())
+            {
+                points.Add(ReadVector2(point));
+            }
+
+            return points.ToArray();
         }
 
         private static Vector3 ReadVector3(JsonElement value)

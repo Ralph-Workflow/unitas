@@ -1096,7 +1096,6 @@ def script_lifecycle_fault_reason(facts: dict[str, object]) -> str | None:
 
 
 def script_update_failure_reason(report: dict[str, object]) -> str | None:
-    """Report why the packaged game scripts' per-frame callbacks did not run."""
     facts = scene_facts(report.get("console"))
     if facts is None:
         return (

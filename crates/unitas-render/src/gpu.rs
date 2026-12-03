@@ -2733,3 +2733,7 @@ mod msaa_tests;
 #[cfg(test)]
 #[path = "gpu_cull_tests.rs"]
 mod cull_tests;
+
+#[cfg(test)]
+#[path = "gpu_retained_tests.rs"]
+mod retained_tests;
