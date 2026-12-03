@@ -418,8 +418,15 @@ mod tests {
         let mut runtime = Runtime::new()?;
         let cam_a = EntityId::new(3);
         let cam_b = EntityId::new(4);
-        runtime.register_render_camera(Some(cam_a));
+        let handle_a = runtime.register_render_camera(Some(cam_a));
         runtime.register_render_camera(Some(cam_b));
+        // The scene draws with the lowest-depth camera, so name camera A as
+        // the selected one instead of leaning on registration order.
+        let selected = crate::runtime::RenderCameraParams {
+            depth: -1.0,
+            ..Default::default()
+        };
+        assert!(runtime.set_render_camera_params(handle_a, selected));
 
         let video_entity = EntityId::new(7);
         let player_id = runtime.create_video_player(video_entity);

@@ -983,7 +983,8 @@ impl Runtime {
         };
         // A target that draws with a scene renderer takes the frame as the
         // albedo of its material; any other target draws it on the camera
-        // plane, the way a CameraFarPlane video player does.
+        // plane, the way a CameraFarPlane video player does, and keeps the
+        // sprite fallback.
         if self.has_render_renderer(target_entity) {
             let image = Image::from_rgba8(Rgba8 {
                 width,
@@ -1005,9 +1006,11 @@ impl Runtime {
             return;
         }
         if let Some(camera) = self.scene_camera() {
-            let overlay = self.camera_plane_overlay(camera, target_entity, width, height, rgba);
+            let overlay =
+                self.camera_plane_overlay(camera, target_entity, width, height, rgba.clone());
             self.set_video_camera_plane_overlay(player_id, overlay);
         }
+        let _ = self.set_runtime_sprite_pixels(target_entity, width, height, rgba);
     }
 
     /// The camera-plane overlay a `CameraFarPlane` video player draws: the

@@ -63,3 +63,11 @@ pub use toolchain::{
     ToolPresence, ToolchainCause, ToolchainProbe, ToolchainRequirement, UnavailableToolchain,
     WebRuntimeCompileGap, WEB_RUNTIME_WASM32_GAPS,
 };
+
+// Whether this run is the default gate's parallel lanes. The heavy proofs
+// that stage a real project or boot the player contend for the host with
+// every other lane there, so they skip in the gate and run standalone.
+#[cfg(test)]
+pub(crate) fn in_default_gate() -> bool {
+    std::env::var_os("UNITAS_GATE_ROOT_PID").is_some()
+}

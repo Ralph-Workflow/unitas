@@ -24,14 +24,17 @@ fn presented_video_frame_updates_sprite_texture_without_temp_file()
         }));
     }
     assert!(runtime.play_video_player(player_id));
-    assert!(
-        runtime
-            .render
-            .sprites
-            .iter()
-            .all(|sprite| sprite.entity != entity),
-        "CameraFarPlane video should not fabricate a sprite substitute"
-    );
+    let sprite = runtime
+        .render
+        .sprites
+        .iter()
+        .find(|sprite| sprite.entity == entity)
+        .ok_or("sprite not created")?;
+    let texture = sprite.texture.as_ref().ok_or("sprite has no texture")?;
+    assert_eq!(texture.width, 2);
+    assert_eq!(texture.height, 1);
+    assert_eq!(texture.pixels, vec![[10, 20, 30], [40, 50, 60]]);
+    assert_eq!(sprite.size, [0.02, 0.01]);
     assert!(
         !std::env::temp_dir()
             .join("unitas_runtime_video_frames")
@@ -144,12 +147,12 @@ fn a_camera_far_plane_video_draws_an_overlay_sized_to_the_camera_frame()
         overlay.size[0]
     );
     assert!(
-        !runtime
+        runtime
             .render
             .sprites
             .iter()
             .any(|sprite| sprite.entity == entity),
-        "CameraFarPlane mode must not create a sprite substitute"
+        "the sprite fallback still draws the frame"
     );
     Ok(())
 }

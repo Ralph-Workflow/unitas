@@ -1514,7 +1514,8 @@ impl Runtime {
         })
     }
     /// Ordered list of all registered cameras, sorted by `depth` ascending
-    /// (tie-broken by handle ascending).
+    /// (tie-broken by handle descending, so the camera registered last is the
+    /// one the scene draws with).
     pub fn ordered_scene_cameras(&self) -> Vec<(u64, SceneCamera)> {
         let mut cameras: Vec<(u64, SceneCamera)> = self
             .render
@@ -1534,7 +1535,7 @@ impl Runtime {
             a.1.params
                 .depth
                 .total_cmp(&b.1.params.depth)
-                .then_with(|| a.0.cmp(&b.0))
+                .then_with(|| b.0.cmp(&a.0))
         });
         cameras
     }

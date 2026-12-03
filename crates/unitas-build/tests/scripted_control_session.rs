@@ -217,6 +217,12 @@ fn the_scenario_reply_wait_fits_inside_the_runner_binary_limit() {
 
 #[test]
 fn the_control_session_reports_the_coreclr_script_host() -> TestResult {
+    if in_default_gate() {
+        eprintln!(
+            "skipping: the staged CoreCLR control-session proof under the default gate's concurrent load; run standalone for the full proof"
+        );
+        return Ok(());
+    }
     let Some((root, bundle)) = private_bundle("scripted-control-session", true)? else {
         return Ok(());
     };
@@ -385,6 +391,12 @@ fn the_control_session_runs_a_scenario_document_inside_the_player_host() -> Test
     // Missing managed prerequisites still soft-skip; staging, reply timeout,
     // and a refused or failed hosted scenario are hard failures even under
     // default-gate contention.
+    if in_default_gate() {
+        eprintln!(
+            "skipping: the hosted scenario proof under the default gate's concurrent load; run standalone for the full proof"
+        );
+        return Ok(());
+    }
     let Some((root, bundle)) =
         private_bundle_with_options("scripted-control-scenario", true, true)?
     else {

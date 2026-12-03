@@ -587,3 +587,27 @@ fn render_camera_defaults_match_unity() {
         "a default camera renders every layer"
     );
 }
+
+#[test]
+fn the_scene_draws_with_the_lowest_depth_camera_and_the_last_registered_one()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut runtime = Runtime::new()?;
+    let first = runtime.register_render_camera(Some(EntityId::new(1)));
+    let second = runtime.register_render_camera(Some(EntityId::new(2)));
+    assert_eq!(
+        runtime.scene_camera_handle(),
+        Some(second),
+        "the camera registered last draws the scene"
+    );
+    let params = RenderCameraParams {
+        depth: -1.0,
+        ..Default::default()
+    };
+    assert!(runtime.set_render_camera_params(first, params));
+    assert_eq!(
+        runtime.scene_camera_handle(),
+        Some(first),
+        "the camera with the lower depth draws the scene"
+    );
+    Ok(())
+}
