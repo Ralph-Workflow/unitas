@@ -255,7 +255,7 @@ verify-samples:
 	@echo "owner: editor and engine proof"
 	@echo "trigger: changes to bridge script compilation/play pipeline or samples/"
 	@echo "lane: make verify-samples"
-	@echo "evidence: scenario report JSONs, packaged-player build-report assertions, and lane exit status"
+	@echo "evidence: manifest coverage lines, scenario report JSONs, the packaged-player build report and artifact-identity assertion, the packaged replay verdict, and lane exit status"
 	@echo "review: when a second sample game gains real scripts"
 	@PYTHONDONTWRITEBYTECODE=1 python3 -B -m tools.verify_samples
 

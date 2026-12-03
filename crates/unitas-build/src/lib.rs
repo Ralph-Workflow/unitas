@@ -28,9 +28,9 @@ pub use bundle::{
 pub use config::{BuildConfiguration, BuildMode, BuildValidationError, ProductIdentity};
 pub use package::{
     attempt_desktop_target, attempt_desktop_targets, desktop_package_targets, has_wasm_magic_bytes,
-    managed_web_host_publish_dir, package_desktop_target, package_desktop_targets,
-    package_linux_app, package_macos_app, package_web_app, package_windows_app, PackageError,
-    PackagedApp, PackagedPlayer, PackagedTarget, WASM_MAGIC_BYTES, WEB_INDEX_HTML_FILENAME,
+    locate_player_binary_for_target, managed_web_host_publish_dir, package_linux_app,
+    package_macos_app, package_web_app, package_windows_app, PackageError, PackagedApp,
+    PackagedPlayer, PackagedTarget, WASM_MAGIC_BYTES, WEB_INDEX_HTML_FILENAME,
     WEB_MANAGED_MODULE_RELATIVE_PATH, WEB_SCENE_URL_FILENAME,
 };
 pub use player::{

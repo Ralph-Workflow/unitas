@@ -2,7 +2,8 @@
   "project": "kart-racer",
   "front_ends": [
     "scripted",
-    "headless_editor"
+    "headless_editor",
+    "packaged_replay"
   ],
   "entries": [
     {
@@ -94,6 +95,27 @@
       "enabled": true,
       "front_ends": [
         "headless_editor"
+      ]
+    },
+    {
+      "id": "drive_packaged",
+      "scenario": "Scenarios/drive.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "packaged": {
+        "assertions": [
+          "Kart target speed 10.0 m/s reached",
+          "Lap 1 completed"
+        ]
+      },
+      "front_ends": [
+        "scripted",
+        "packaged_replay"
       ]
     }
   ]

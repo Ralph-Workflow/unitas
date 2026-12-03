@@ -199,6 +199,66 @@ fn a_missing_cross_toolchain_is_recorded_with_the_tool_the_range_and_the_fix() -
 }
 
 #[test]
+fn a_cross_target_with_its_declared_toolchain_is_available_and_a_target_without_one_is_not(
+) -> TestResult {
+    let forced_windows = required_toolchain(BuildTarget::WINDOWS_X86_64)
+        .requirements
+        .iter()
+        .map(|requirement| ToolchainRequirement {
+            presence: ToolPresence::Present,
+            ..requirement.clone()
+        })
+        .collect::<Vec<_>>();
+    let availability = evaluate_availability(
+        BuildTarget::WINDOWS_X86_64,
+        &forced_windows,
+        "install the windows cross toolchain",
+    );
+    assert!(
+        availability.is_available(),
+        "a windows target whose declared toolchain is installed is cross-buildable, not externally unavailable: {:?}",
+        availability.unavailable
+    );
+    assert!(availability.unavailable.is_none());
+    assert_eq!(availability.state(), "available");
+
+    let macos = macos_target_without_cross_toolchain();
+    let forced_macos = required_toolchain(macos)
+        .requirements
+        .iter()
+        .map(|requirement| ToolchainRequirement {
+            presence: ToolPresence::Present,
+            ..requirement.clone()
+        })
+        .collect::<Vec<_>>();
+    let availability = evaluate_availability(
+        macos,
+        &forced_macos,
+        "run the packaging on the target's own host",
+    );
+    assert!(!availability.is_available());
+    let unavailable = availability
+        .unavailable
+        .as_ref()
+        .ok_or("a target without a declared cross toolchain records no cause")?;
+    assert_eq!(unavailable.cause, ToolchainCause::CurrentHost);
+    assert!(!unavailable.tool.is_empty());
+    assert!(!unavailable.required_range.is_empty());
+    assert!(!unavailable.resolving_action.is_empty());
+    Ok(())
+}
+
+// The macOS target that is not this host: the platform whose toolchain the
+// product declares for its own hosts only, never as a cross toolchain.
+fn macos_target_without_cross_toolchain() -> BuildTarget {
+    if BuildTarget::current_host() == Some(BuildTarget::MACOS_ARM64) {
+        BuildTarget::MACOS_X86_64
+    } else {
+        BuildTarget::MACOS_ARM64
+    }
+}
+
+#[test]
 fn windows_and_linux_packaging_name_the_cross_toolchain_each_target_requires() -> TestResult {
     let windows = required_toolchain(BuildTarget::WINDOWS_X86_64);
     let windows_tools: Vec<&str> = windows
@@ -253,12 +313,13 @@ fn desktop_packaging_outcome_builds_supported_target_and_records_externally_unav
     ));
     let _ = std::fs::remove_dir_all(&workspace);
     std::fs::create_dir_all(&workspace)?;
-    let config = host_config();
+    let config = unitas_build::marble_rush_build_configuration(None)?;
     let results = unitas_build::package::attempt_desktop_targets(&config, &workspace)?;
     assert_eq!(results.len(), 3);
 
     for outcome in &results {
         assert_desktop_packaging_outcome(outcome)?;
+        assert_packaged_artifacts_are_target_true(outcome, &config.product_name)?;
     }
 
     let (_, host_report) = match unitas_build::build_project_for_host(
@@ -305,6 +366,141 @@ fn assert_desktop_packaging_outcome(outcome: &unitas_build::DesktopPackageOutcom
     let target_report = BuildReport::read_from_file(&outcome.build_report_path)?;
     assert_eq!(target_report.target, outcome.target);
     assert_eq!(target_report.desktop_packaging.len(), 3);
+    Ok(())
+}
+
+// The artifact a desktop package ships must be the target's own artifact: the
+// target's executable format, the target's runtime library, and no artifact at
+// all for a target the host cannot build.
+fn assert_packaged_artifacts_are_target_true(
+    outcome: &unitas_build::DesktopPackageOutcome,
+    product_name: &str,
+) -> TestResult {
+    let target = outcome.target;
+    let host = BuildTarget::current_host().unwrap_or_else(BuildTarget::host);
+    let target_library = target.runtime_library_filename();
+    if !outcome.is_packaged() {
+        assert!(outcome.app_path.is_none());
+        assert!(outcome.launch_artifact.is_none());
+        let unavailable = outcome
+            .unavailable
+            .as_ref()
+            .ok_or("an externally unavailable target records no cause")?;
+        assert!(!unavailable.tool.is_empty());
+        assert!(!unavailable.required_range.is_empty());
+        assert!(!unavailable.resolving_action.is_empty());
+        let target_dir = outcome
+            .build_report_path
+            .parent()
+            .ok_or("the build report has no parent directory")?;
+        for entry in std::fs::read_dir(target_dir)? {
+            let entry = entry?;
+            assert!(
+                !entry.path().is_dir(),
+                "an externally unavailable target stages no application directory at '{}'",
+                entry.path().display()
+            );
+        }
+        return Ok(());
+    }
+
+    let app_path = outcome
+        .app_path
+        .as_ref()
+        .ok_or("a packaged target records no application directory")?;
+    let launch_artifact = outcome
+        .launch_artifact
+        .as_ref()
+        .ok_or("a packaged target records no launch artifact")?;
+    assert!(app_path.is_dir());
+    assert!(launch_artifact.is_file());
+
+    let executable = packaged_executable(app_path, target, product_name)
+        .ok_or("the packaged target carries no player executable")?;
+    assert_executable_matches_target(&executable, target)?;
+
+    for foreign in [
+        BuildTarget::WINDOWS_X86_64,
+        BuildTarget::MACOS_ARM64,
+        BuildTarget::LINUX_X86_64,
+    ] {
+        if foreign == target {
+            continue;
+        }
+        let foreign_library = foreign.runtime_library_filename();
+        assert!(
+            !package_carries(app_path, foreign_library),
+            "the {} package must carry no foreign runtime library '{}'",
+            target.os_name(),
+            foreign_library
+        );
+    }
+    if target != host || unitas_build::bundle::locate_runtime_library_for_target(target).is_some() {
+        assert!(
+            package_carries(app_path, target_library),
+            "the {} package must carry the target's runtime library '{}'",
+            target.os_name(),
+            target_library
+        );
+    }
+    Ok(())
+}
+
+fn packaged_executable(
+    app_path: &std::path::Path,
+    target: BuildTarget,
+    product_name: &str,
+) -> Option<PathBuf> {
+    match target.os() {
+        TargetOs::MacOs => Some(
+            app_path
+                .join("Contents")
+                .join("MacOS")
+                .join("unitas-player"),
+        ),
+        TargetOs::Windows => Some(app_path.join(format!("{product_name}.exe"))),
+        TargetOs::Linux => Some(app_path.join(product_name)),
+        TargetOs::Web => None,
+    }
+}
+
+fn package_carries(app_path: &std::path::Path, file_name: &str) -> bool {
+    fn search(directory: &std::path::Path, file_name: &str) -> bool {
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            return false;
+        };
+        entries.flatten().any(|entry| {
+            let path = entry.path();
+            if path.is_dir() {
+                search(&path, file_name)
+            } else {
+                path.file_name().and_then(|name| name.to_str()) == Some(file_name)
+            }
+        })
+    }
+    search(app_path, file_name)
+}
+
+fn assert_executable_matches_target(path: &std::path::Path, target: BuildTarget) -> TestResult {
+    let bytes = std::fs::read(path)?;
+    let matches = match target.os() {
+        TargetOs::Windows => bytes.starts_with(b"MZ"),
+        TargetOs::Linux => bytes.starts_with(&[0x7f, b'E', b'L', b'F']),
+        TargetOs::MacOs => {
+            bytes.len() >= 4
+                && matches!(
+                    &bytes[0..4],
+                    [0xcf | 0xce, 0xfa, 0xed, 0xfe] | [0xca, 0xfe, 0xba, 0xbe]
+                )
+        }
+        TargetOs::Web => true,
+    };
+    assert!(
+        matches,
+        "the packaged executable at '{}' does not carry the {} binary format",
+        path.display(),
+        target.os_name()
+    );
     Ok(())
 }
 

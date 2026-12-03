@@ -59,12 +59,14 @@ scenarios that pin the vehicle behaviour (settle, drive, steer, brake).
     (`d = v^2 / (2 * a) ≈ 11.9^2 / (2 * 4.905) ≈ 14.4 m`), coming to a full
     stop near `z = 29 m` and reporting `Kart brake stop distance ... over 6.0 m
     bound`.
-  - `sample-proof.json` — the proof manifest: the four scripted entries
-    (`settle`, `drive`, `steer`, `brake`) and the four headless editor entries
+  - `sample-proof.json` — the proof manifest: the five scripted entries
+    (`settle`, `drive`, `steer`, `brake` and the packaged replay
+    `drive_packaged`) and the four headless editor entries
     (`editor_settle`, `editor_drive`, `editor_steer`, `editor_brake`). `drive`
     carries `--repeat 2`, so the lane also proves that two runs of the same
-    scenario give the same result. The `packaged_replay` front end is honestly
-    omitted: the packaged proof comes with the build slice that follows.
+    scenario give the same result. `drive_packaged` replays `Scenarios/drive.json`
+    against the packaged player and asserts that the kart reached its target
+    speed and completed lap 1.
 
 ## How to run it
 

@@ -82,7 +82,14 @@ fn scene_json(twin: bool) -> String {
         json.push_str(&node(1, "Kart", 0.0, 0.9, 6.0, None));
         for index in 0..4 {
             json.push(',');
-            json.push_str(&node(index + 2, &format!("Wheel{index}"), 0.0, -0.35, 0.0, Some(1)));
+            json.push_str(&node(
+                index + 2,
+                &format!("Wheel{index}"),
+                0.0,
+                -0.35,
+                0.0,
+                Some(1),
+            ));
         }
     } else {
         json.push_str(&node(1, "Kart", 0.0, 0.9, 0.0, None));
@@ -225,7 +232,11 @@ fn a_spread_wheelbase_drives_the_wheel_that_carries_the_torque() -> Result<(), B
         .vehicle(kart)
         .ok_or("the kart vehicle was dropped")?;
     assert!(
-        vehicle.wheel(1).ok_or("the kart vehicle has no second wheel")?.rpm() > 0.0,
+        vehicle
+            .wheel(1)
+            .ok_or("the kart vehicle has no second wheel")?
+            .rpm()
+            > 0.0,
         "the driven wheel of the spread kart did not spin"
     );
     for index in [0, 2, 3] {

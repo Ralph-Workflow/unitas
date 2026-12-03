@@ -17,7 +17,7 @@ use unitas_build::player::{
     DEFAULT_DEVICE_VERIFY_HEIGHT, DEFAULT_DEVICE_VERIFY_WIDTH,
 };
 use unitas_build::{
-    launch_bundle, load_and_validate_bundle_manifest, package_desktop_targets,
+    attempt_desktop_targets, launch_bundle, load_and_validate_bundle_manifest,
     stage_bundle_for_host, BuildConfiguration, BuildMode, BuildTarget, WindowedLaunchOptions,
     STARTUP_FAILURE_EXIT_CODE,
 };
@@ -432,29 +432,37 @@ fn run_stage(output_dir: &Path, project_dir: &Path, script_debugging: bool) -> E
 }
 
 fn run_package_desktop(output_dir: &Path, config: &BuildConfiguration) -> ExitCode {
-    let packaged = match package_desktop_targets(config, output_dir) {
-        Ok(packaged) => packaged,
+    let outcomes = match attempt_desktop_targets(config, output_dir) {
+        Ok(outcomes) => outcomes,
         Err(error) => {
             eprintln!("unitas-player packaging failed: {error}");
             return ExitCode::from(STARTUP_FAILURE_EXIT_CODE);
         }
     };
-    for target in &packaged {
+    for outcome in &outcomes {
+        let label = outcome.target.os_name();
+        if let Some(unavailable) = outcome.unavailable.as_ref() {
+            println!(
+                "build_report[{label}]={}",
+                outcome.build_report_path.display()
+            );
+            println!("unavailable[{label}]={}", unavailable.tool);
+            println!("resolving_action[{label}]={}", unavailable.resolving_action);
+            continue;
+        }
+        let (Some(app_path), Some(launch_artifact)) = (&outcome.app_path, &outcome.launch_artifact)
+        else {
+            eprintln!(
+                "unitas-player packaging failed: target '{label}' recorded no package and no unavailable cause"
+            );
+            return ExitCode::from(STARTUP_FAILURE_EXIT_CODE);
+        };
+        println!("packaged_app[{label}]={}", app_path.display());
         println!(
-            "packaged_app[{}]={}",
-            target.label,
-            target.app_path.display()
+            "build_report[{label}]={}",
+            outcome.build_report_path.display()
         );
-        println!(
-            "build_report[{}]={}",
-            target.label,
-            target.build_report_path.display()
-        );
-        println!(
-            "launch_artifact[{}]={}",
-            target.label,
-            target.launch_artifact.display()
-        );
+        println!("launch_artifact[{label}]={}", launch_artifact.display());
     }
     ExitCode::SUCCESS
 }

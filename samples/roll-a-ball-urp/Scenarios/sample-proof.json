@@ -2,7 +2,8 @@
   "project": "roll-a-ball-urp",
   "front_ends": [
     "scripted",
-    "headless_editor"
+    "headless_editor",
+    "packaged_replay"
   ],
   "entries": [
     {
@@ -135,10 +136,16 @@
       "arguments": [],
       "persistence": null,
       "references": [],
-      "enabled": false,
-      "reason": "Unwired: copy of the Built-in sample's scenario never wired into the samples lane and never run by this project (README, 'What is not demonstrated').",
+      "enabled": true,
+      "packaged": {
+        "assertions": [
+          "All 12 pickups collected",
+          "Results panel shown"
+        ]
+      },
       "front_ends": [
-        "scripted"
+        "scripted",
+        "packaged_replay"
       ]
     },
     {

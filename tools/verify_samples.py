@@ -287,7 +287,8 @@ LANE_METADATA: tuple[tuple[str, str], ...] = (
     (
         "evidence",
         "manifest coverage lines, per-scenario report JSONs, the packaged-player "
-        "build report and replay verdict, and lane exit status",
+        "build report, the packaged artifact-identity assertion and the replay "
+        "verdict, and lane exit status",
     ),
     ("review", "when a second sample game gains real scripts"),
 )
@@ -299,7 +300,9 @@ def emit(text: str) -> None:
 
 
 def metadata_text() -> str:
-    return "\n".join(f"{key}: {value}" for key, value in LANE_METADATA)
+    lines = [f"{key}: {value}" for key, value in LANE_METADATA]
+    lines.extend(coverage_lines(sample_manifest.load_manifests(REPO_ROOT)))
+    return "\n".join(lines)
 
 
 def help_text() -> str:
@@ -1240,6 +1243,27 @@ def packaged_player_scenario(
 
 PACKAGE_TARGETS: tuple[str, ...] = ("macos", "windows", "linux")
 LAUNCHED_PACKAGE_TARGET: str = "macos"
+PACKAGE_TARGET_RUNTIME_LIBRARY: dict[str, str] = {
+    "macos": RUNTIME_LIBRARY_FILENAME,
+    "windows": "unitas_runtime.dll",
+    "linux": "libunitas_runtime.so",
+}
+PACKAGE_TARGET_ARTIFACT_MAGIC: dict[str, tuple[bytes, ...]] = {
+    "macos": (
+        b"\xcf\xfa\xed\xfe",
+        b"\xce\xfa\xed\xfe",
+        b"\xce\xed\xfa\xfe",
+        b"\xfe\xed\xfa\xcf",
+        b"\xca\xfe\xba\xbe",
+        b"\xbe\xba\xfe\xca",
+        b"\xca\xfe\xba\xbf",
+        b"\xbf\xba\xfe\xca",
+    ),
+    "windows": (b"MZ",),
+    "linux": (b"\x7fELF",),
+}
+EXTERNALLY_UNAVAILABLE_STATE = "externally_unavailable"
+MACOS_LAUNCHER_BINARY_RE = re.compile(r'exec\s+"\$here/([^"]+)"')
 
 
 def package_output_lines(lines: list[str], key: str, target: str) -> list[str]:
@@ -1345,18 +1369,201 @@ def check_packaged_runtime_library(target: str, app_path: Path) -> None:
         emit(f"packaged {target} artifact carries no {BUNDLE_MANIFEST_NAME}")
         message = f"packaged {target} artifact carries no bundle manifest"
         raise PackagedProofError(message)
-    runtime_library = bundle_dir / RUNTIME_LIBRARY_FILENAME
+    filename = PACKAGE_TARGET_RUNTIME_LIBRARY[target]
+    runtime_library = bundle_dir / filename
     if not runtime_library.is_file():
-        emit(f"packaged {target} layout at {bundle_dir} lacks {RUNTIME_LIBRARY_FILENAME}")
+        emit(f"packaged {target} layout at {bundle_dir} lacks {filename}")
         message = f"packaged {target} layout lacks the runtime library"
         raise PackagedProofError(message)
-    emit(f"packaged {target} layout carries {RUNTIME_LIBRARY_FILENAME} at {runtime_library}")
+    emit(f"packaged {target} layout carries {filename} at {runtime_library}")
 
 
-def check_packaged_target(target: str, lines: list[str]) -> tuple[Path, Path]:
-    packaged = package_output_lines(lines, "packaged_app", target)
-    reports = package_output_lines(lines, "build_report", target)
-    launchers = package_output_lines(lines, "launch_artifact", target)
+def artifact_magic(path: Path) -> bytes:
+    try:
+        with path.open("rb") as handle:
+            return handle.read(4)
+    except OSError as error:
+        emit(f"artifact at {path} does not read: {error}")
+        message = "artifact does not read"
+        raise PackagedProofError(message) from error
+
+
+def launched_binary(target: str, path: Path) -> Path | None:
+    if target != "macos":
+        return None
+    try:
+        script = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    match = MACOS_LAUNCHER_BINARY_RE.search(script)
+    if match is None:
+        return None
+    candidate = path.parent / match.group(1)
+    return candidate if candidate.is_file() else None
+
+
+def check_artifact_magic(target: str, path: Path) -> None:
+    expected = PACKAGE_TARGET_ARTIFACT_MAGIC[target]
+    magic = artifact_magic(path)
+    if any(magic.startswith(candidate) for candidate in expected):
+        return
+    binary = launched_binary(target, path)
+    if binary is not None:
+        binary_magic = artifact_magic(binary)
+        if any(binary_magic.startswith(candidate) for candidate in expected):
+            emit(
+                f"the {target} launcher at {path} runs {binary}, "
+                f"which carries the target's file magic"
+            )
+            return
+    emit(f"the {target} launch artifact at {path} carries foreign file magic {magic!r}")
+    message = f"the {target} launch artifact is not a {target} executable"
+    raise PackagedProofError(message)
+
+
+def report_target_entry(
+    report: dict[str, object], key: str, target: str
+) -> dict[str, object] | None:
+    entries = report.get(key)
+    if not isinstance(entries, list):
+        return None
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        identifier = entry.get("target")
+        if isinstance(identifier, str) and identifier.startswith(f"{target}-"):
+            record: dict[str, object] = {str(name): value for name, value in entry.items()}
+            return record
+    return None
+
+
+def unavailable_report_record(target: str, report: dict[str, object]) -> dict[str, object] | None:
+    for key in ("desktop_packaging", "target_availability"):
+        entry = report_target_entry(report, key, target)
+        if entry is not None and entry.get("state") == EXTERNALLY_UNAVAILABLE_STATE:
+            return entry
+    return None
+
+
+def check_unavailable_report(target: str, report: dict[str, object]) -> None:
+    report_target = report.get("target")
+    if not isinstance(report_target, str) or not report_target.startswith(f"{target}-"):
+        emit(f"the {target} build report names target {report_target!r}")
+        message = f"the {target} build report names another target"
+        raise PackagedProofError(message)
+    record = unavailable_report_record(target, report)
+    if record is None:
+        emit(f"the {target} build report records no unavailable toolchain")
+        message = f"the {target} build report records no unavailable toolchain"
+        raise PackagedProofError(message)
+    recorded_tool = record.get("tool")
+    required_range = record.get("required_range")
+    recorded_action = record.get("resolving_action")
+    if not isinstance(recorded_tool, str) or not recorded_tool.strip():
+        emit(f"the {target} build report records no unavailable tool")
+        message = f"the {target} build report records no unavailable tool"
+        raise PackagedProofError(message)
+    if not isinstance(required_range, str) or not required_range.strip():
+        emit(f"the {target} build report records no required toolchain range")
+        message = f"the {target} build report records no required toolchain range"
+        raise PackagedProofError(message)
+    if not isinstance(recorded_action, str) or not recorded_action.strip():
+        emit(f"the {target} build report records no resolving action")
+        message = f"the {target} build report records no resolving action"
+        raise PackagedProofError(message)
+    presented = (
+        record.get("app_path"),
+        record.get("launch_artifact"),
+        report.get("output_location"),
+        report.get("launch_artifact"),
+    )
+    if any(presented):
+        emit(f"the {target} build report presents an artifact for an unavailable target")
+        message = f"the {target} build report presents an artifact for an unavailable target"
+        raise PackagedProofError(message)
+    emit(
+        f"unavailable {target}: {recorded_tool} requires {required_range}; "
+        f"resolving action: {recorded_action}"
+    )
+
+
+def check_unavailable_target(
+    target: str,
+    reports: list[str],
+    unavailable: list[str],
+    resolving: list[str],
+) -> None:
+    if len(reports) != 1:
+        message = f"packaging output lacks one build_report for {target}"
+        raise PackagedProofError(message)
+    if len(unavailable) != 1 or len(resolving) != 1:
+        emit(f"the unavailable claim for {target} lacks its tool or resolving action")
+        message = f"the unavailable claim for {target} lacks its tool or resolving action"
+        raise PackagedProofError(message)
+    tool = unavailable[0].removeprefix(f"unavailable[{target}]=")
+    action = resolving[0].removeprefix(f"resolving_action[{target}]=")
+    if not tool.strip() or not action.strip():
+        emit(f"the unavailable claim for {target} names no tool or resolving action")
+        message = f"the unavailable claim for {target} names no tool or resolving action"
+        raise PackagedProofError(message)
+    report_path = Path(reports[0].removeprefix(f"build_report[{target}]="))
+    if not report_path.is_file():
+        emit(f"build report missing at {report_path}")
+        message = "build report missing"
+        raise PackagedProofError(message)
+    report = read_package_report(report_path)
+    check_unavailable_report(target, report)
+
+
+def check_packaged_report_outcome(target: str, report: dict[str, object]) -> tuple[int, str]:
+    outcome = report.get("outcome")
+    if outcome != "succeeded":
+        emit(f"the {target} build report records outcome {outcome!r}")
+        message = f"the {target} build report does not record a succeeded build"
+        raise PackagedProofError(message)
+    findings = report.get("compatibility_findings")
+    if not isinstance(findings, list) or not findings:
+        emit("build report has no compatibility findings")
+        message = "empty compatibility findings"
+        raise PackagedProofError(message)
+    licensing = report.get("licensing")
+    if not isinstance(licensing, dict) or not licensing.get("governing_license"):
+        emit("build report has no license record")
+        message = "missing license record"
+        raise PackagedProofError(message)
+    entry = report_target_entry(report, "desktop_packaging", target)
+    if entry is not None and entry.get("state") == EXTERNALLY_UNAVAILABLE_STATE:
+        emit(f"the {target} build report records the target as externally unavailable")
+        message = f"the {target} build report contradicts the packaged artifact"
+        raise PackagedProofError(message)
+    return len(findings), str(licensing["governing_license"])
+
+
+def check_launch_artifact_identity(target: str, report: dict[str, object], path: Path) -> None:
+    if not path.is_file():
+        emit(f"launch artifact missing at {path}")
+        message = "launch artifact missing"
+        raise PackagedProofError(message)
+    check_artifact_magic(target, path)
+    recorded = report.get("launch_artifact")
+    if not isinstance(recorded, str) or not recorded:
+        emit(f"the {target} build report records no launch artifact")
+        message = f"the {target} build report records no launch artifact"
+        raise PackagedProofError(message)
+    if Path(recorded).resolve() != path.resolve():
+        emit(
+            f"the {target} build report records {recorded} while the packaging output names {path}"
+        )
+        message = f"the {target} build report and the packaging output disagree on the artifact"
+        raise PackagedProofError(message)
+
+
+def check_packaged_artifact(
+    target: str,
+    packaged: list[str],
+    reports: list[str],
+    launchers: list[str],
+) -> tuple[Path, Path]:
     if len(packaged) != 1 or len(reports) != 1 or len(launchers) != 1:
         message = (
             f"packaging output lacks one packaged_app/build_report/launch_artifact set for {target}"
@@ -1374,21 +1581,13 @@ def check_packaged_target(target: str, lines: list[str]) -> tuple[Path, Path]:
         raise PackagedProofError(message)
     report = read_package_report(report_path)
     check_package_report_fields(target, report)
-    findings = report.get("compatibility_findings")
-    if not isinstance(findings, list) or not findings:
-        emit("build report has no compatibility findings")
-        message = "empty compatibility findings"
-        raise PackagedProofError(message)
-    licensing = report.get("licensing")
-    if not isinstance(licensing, dict) or not licensing.get("governing_license"):
-        emit("build report has no license record")
-        message = "missing license record"
-        raise PackagedProofError(message)
+    finding_count, license_name = check_packaged_report_outcome(target, report)
+    launch_artifact = Path(launchers[0].removeprefix(f"launch_artifact[{target}]="))
+    check_launch_artifact_identity(target, report, launch_artifact)
     if target == LAUNCHED_PACKAGE_TARGET:
         emit(
             f"packaged artifact: {app_path}; build report: {report_path} "
-            f"({len(findings)} compatibility findings, license "
-            f"{licensing['governing_license']})"
+            f"({finding_count} compatibility findings, license {license_name})"
         )
     else:
         check_package_not_launched(target, report)
@@ -1398,7 +1597,23 @@ def check_packaged_target(target: str, lines: list[str]) -> tuple[Path, Path]:
             f"on this machine)"
         )
     check_packaged_runtime_library(target, app_path)
-    return Path(launchers[0].removeprefix(f"launch_artifact[{target}]=")), app_path
+    return launch_artifact, app_path
+
+
+def check_packaged_target(target: str, lines: list[str]) -> tuple[Path | None, Path | None]:
+    packaged = package_output_lines(lines, "packaged_app", target)
+    reports = package_output_lines(lines, "build_report", target)
+    launchers = package_output_lines(lines, "launch_artifact", target)
+    unavailable = package_output_lines(lines, "unavailable", target)
+    resolving = package_output_lines(lines, "resolving_action", target)
+    if not packaged and not launchers:
+        check_unavailable_target(target, reports, unavailable, resolving)
+        return None, None
+    if unavailable or resolving:
+        emit(f"the packaging output mixes a packaged and an unavailable claim for {target}")
+        message = f"the packaging output mixes a packaged and an unavailable claim for {target}"
+        raise PackagedProofError(message)
+    return check_packaged_artifact(target, packaged, reports, launchers)
 
 
 def check_packaged_report(log_path: Path) -> tuple[Path, Path]:
@@ -1411,8 +1626,14 @@ def check_packaged_report(log_path: Path) -> tuple[Path, Path]:
     app_paths: dict[str, Path] = {}
     for target in PACKAGE_TARGETS:
         launch_artifact, app_path = check_packaged_target(target, lines)
+        if launch_artifact is None or app_path is None:
+            continue
         launch_artifacts[target] = launch_artifact
         app_paths[target] = app_path
+    if LAUNCHED_PACKAGE_TARGET not in app_paths:
+        emit(f"the host target {LAUNCHED_PACKAGE_TARGET} was not packaged")
+        message = f"the host target {LAUNCHED_PACKAGE_TARGET} was not packaged"
+        raise PackagedProofError(message)
     bundle_dir = packaged_bundle_dir(app_paths[LAUNCHED_PACKAGE_TARGET])
     if bundle_dir is None:
         emit(f"packaged artifact carries no {BUNDLE_MANIFEST_NAME}")

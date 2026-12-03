@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use crate::bundle::{
     BundleManifest, BUNDLE_MANIFEST_FILENAME, DEVELOPMENT_DIAGNOSTICS_MARKER_FILENAME,
-    MANAGED_DIR_NAME, PROJECT_SETTINGS_DIR_NAME, RUNTIME_LIBRARY_FILENAME,
+    MANAGED_DIR_NAME, PROJECT_SETTINGS_DIR_NAME,
 };
 use crate::config::BuildConfiguration;
 use crate::cooked::COOKED_DIR_NAME;
@@ -22,7 +22,10 @@ use crate::report::{
     DESKTOP_PACKAGE_STATE_EXTERNALLY_UNAVAILABLE, DESKTOP_PACKAGE_STATE_PACKAGED, STARTUP_BASIS,
 };
 use crate::targets::{BuildTarget, TargetOs};
-use crate::toolchain::{probe_target_availability, target_availability_report};
+use crate::toolchain::{
+    probe_target_availability, required_toolchain, target_availability_report, TargetAvailability,
+    ToolchainCause, UnavailableToolchain,
+};
 use unitas_asset::cooked_scene::{CookedAudioClip, CookedScene};
 
 pub const APP_BUNDLE_EXTENSION: &str = "app";
@@ -165,6 +168,34 @@ pub fn locate_player_binary() -> Option<PathBuf> {
     candidates.into_iter().find(|candidate| candidate.is_file())
 }
 
+// The player binary of the target: the host's own binary for a host build,
+// the binary the target's build directory holds for a cross build.
+pub fn locate_player_binary_for_target(target: BuildTarget) -> Option<PathBuf> {
+    let host = BuildTarget::current_host().unwrap_or_else(BuildTarget::host);
+    if target.os() == TargetOs::Web || target == host {
+        return locate_player_binary();
+    }
+    let root = workspace_root()?;
+    let name = player_binary_filename(target);
+    let mut candidates = Vec::new();
+    for profile in ["debug", "release"] {
+        candidates.push(
+            root.join("target")
+                .join(target.rust_triple())
+                .join(profile)
+                .join(name),
+        );
+    }
+    candidates.into_iter().find(|candidate| candidate.is_file())
+}
+
+fn player_binary_filename(target: BuildTarget) -> &'static str {
+    match target.os() {
+        TargetOs::Windows => "unitas-player.exe",
+        TargetOs::MacOs | TargetOs::Linux | TargetOs::Web => PLAYER_BINARY_FILENAME,
+    }
+}
+
 pub fn package_macos_app(
     manifest: &BundleManifest,
     staged_dir: &Path,
@@ -184,7 +215,7 @@ pub fn package_macos_app(
     create_dir_all(&macos_dir)?;
     create_dir_all(&resources_dir)?;
 
-    copy_staged_bundle(staged_dir, &resources_dir)?;
+    copy_staged_bundle(staged_dir, &resources_dir, manifest.target)?;
 
     let player_binary_path = macos_dir.join(PLAYER_BINARY_FILENAME);
     copy_file(player_binary, &player_binary_path)?;
@@ -298,7 +329,7 @@ pub fn package_web_app(
     let base_name = bundle_name(&manifest.product_name);
     let data_dir = package_dir.join(format!("{base_name}{DATA_DIR_SUFFIX}"));
     create_dir_all(&data_dir)?;
-    copy_staged_bundle(staged_dir, &data_dir)?;
+    copy_staged_bundle(staged_dir, &data_dir, manifest.target)?;
     if let Some(text) = license_text {
         if text.is_file() {
             copy_file(text, &data_dir.join(LICENSE_TEXT_FILENAME))?;
@@ -507,7 +538,7 @@ fn package_player_directory(
     let data_dir = app_dir.join(format!("{base_name}{DATA_DIR_SUFFIX}"));
     create_dir_all(&data_dir)?;
 
-    copy_staged_bundle(staged_dir, &data_dir)?;
+    copy_staged_bundle(staged_dir, &data_dir, target)?;
 
     let executable_path = app_dir.join(target.executable_name(&manifest.product_name));
     copy_file(player_binary, &executable_path)?;
@@ -546,11 +577,11 @@ pub fn desktop_package_targets() -> Vec<BuildTarget> {
     ]
 }
 
-pub fn package_desktop_target(
+fn packaged_desktop_outcome(
     config: &BuildConfiguration,
     target: BuildTarget,
     output_dir: &Path,
-) -> Result<PackagedTarget, PackageError> {
+) -> Result<DesktopPackageOutcome, PackageError> {
     let label = target.os_name().to_string();
     let target_dir = output_dir.join(&label);
     reset_package_dir(&target_dir)?;
@@ -582,21 +613,29 @@ pub fn package_desktop_target(
 
     let host = BuildTarget::current_host().unwrap_or_else(BuildTarget::host);
     let launched = target == host;
+    let outcome = DesktopPackageOutcome {
+        target,
+        state: String::from(DESKTOP_PACKAGE_STATE_PACKAGED),
+        app_path: Some(app_path),
+        launch_artifact: Some(launch_artifact.clone()),
+        build_report_path: target_dir.join(BUILD_REPORT_FILENAME),
+        launched,
+        unavailable: None,
+    };
     let report = finalize_packaged_target_report(
         report,
         target,
-        host,
         output_dir,
         &target_dir,
         &launch_artifact,
         &config.product_name,
+        Some(&outcome),
     );
 
-    let build_report_path = target_dir.join(BUILD_REPORT_FILENAME);
     report
-        .write_to_file(&build_report_path)
+        .write_to_file(&outcome.build_report_path)
         .map_err(|error| PackageError::Io {
-            path: build_report_path.clone(),
+            path: outcome.build_report_path.clone(),
             message: error.to_string(),
         })?;
 
@@ -605,14 +644,7 @@ pub fn package_desktop_target(
         message: error.to_string(),
     })?;
 
-    Ok(PackagedTarget {
-        target,
-        label,
-        app_path,
-        launch_artifact,
-        build_report_path,
-        launched,
-    })
+    Ok(outcome)
 }
 
 fn package_staged_target_app(
@@ -622,10 +654,11 @@ fn package_staged_target_app(
     staged_dir: &Path,
     target_dir: &Path,
 ) -> Result<(PathBuf, PathBuf), PackageError> {
-    let player_binary =
-        locate_player_binary().ok_or_else(|| PackageError::MissingPlayerBinary {
+    let player_binary = locate_player_binary_for_target(target).ok_or_else(|| {
+        PackageError::MissingPlayerBinary {
             path: PathBuf::from(PLAYER_BINARY_FILENAME),
-        })?;
+        }
+    })?;
     let licensing = licensing_record(&config.application_identifier);
     let license_text = workspace_root().map(|root| root.join("LICENSE"));
 
@@ -686,12 +719,13 @@ fn package_staged_target_app(
 fn finalize_packaged_target_report(
     mut report: BuildReport,
     target: BuildTarget,
-    host: BuildTarget,
     output_dir: &Path,
     target_dir: &Path,
     launch_artifact: &Path,
     product_name: &str,
+    actual: Option<&DesktopPackageOutcome>,
 ) -> BuildReport {
+    let host = BuildTarget::current_host().unwrap_or_else(BuildTarget::host);
     if target != host {
         let reason = format!(
             "the {target} package was staged on this {host} host but not launched: \
@@ -715,11 +749,8 @@ fn finalize_packaged_target_report(
     report.output_location = Some(target_dir.to_path_buf());
     report.launch_artifact = Some(launch_artifact.to_path_buf());
     let availability = target_availability_report();
-    let desktop_packaging = crate::player::desktop_packaging_outcomes_from_availability(
-        &availability,
-        output_dir,
-        product_name,
-    );
+    let desktop_packaging =
+        desktop_packaging_outcomes(&availability, output_dir, product_name, actual);
     report
         .with_target_availability(availability)
         .with_desktop_packaging(desktop_packaging)
@@ -759,15 +790,14 @@ pub fn package_web_target(
     let (app_path, launch_artifact) =
         package_staged_target_app(config, target, &staged, &staged_dir, &target_dir)?;
 
-    let host = BuildTarget::current_host().unwrap_or_else(BuildTarget::host);
     let report = finalize_packaged_target_report(
         report,
         target,
-        host,
         output_dir,
         &target_dir,
         &launch_artifact,
         &config.product_name,
+        None,
     );
 
     let build_report_path = target_dir.join(BUILD_REPORT_FILENAME);
@@ -793,51 +823,144 @@ pub fn package_web_target(
     })
 }
 
-pub fn package_desktop_targets(
-    config: &BuildConfiguration,
-    output_dir: &Path,
-) -> Result<Vec<PackagedTarget>, PackageError> {
-    let mut packaged = Vec::new();
-    for target in desktop_package_targets() {
-        packaged.push(package_desktop_target(config, target, output_dir)?);
-    }
-    Ok(packaged)
-}
-
 pub fn attempt_desktop_target(
     config: &BuildConfiguration,
     target: BuildTarget,
     output_dir: &Path,
 ) -> Result<DesktopPackageOutcome, PackageError> {
     let availability = probe_target_availability(target);
-    if availability.is_available() {
-        let packaged = package_desktop_target(config, target, output_dir)?;
-        return Ok(DesktopPackageOutcome {
-            target,
-            state: String::from(DESKTOP_PACKAGE_STATE_PACKAGED),
-            app_path: Some(packaged.app_path),
-            launch_artifact: Some(packaged.launch_artifact),
-            build_report_path: packaged.build_report_path,
-            launched: packaged.launched,
-            unavailable: None,
-        });
+    let unavailable = match availability.unavailable.clone() {
+        Some(unavailable) => Some(unavailable),
+        None => build_target_artifacts(target).err(),
+    };
+    match unavailable {
+        Some(unavailable) => unavailable_desktop_outcome(config, target, output_dir, unavailable),
+        None => packaged_desktop_outcome(config, target, output_dir),
     }
+}
 
+// The player binary and the runtime library the target's package ships: the
+// host's own artifacts for a host build, artifacts built for the target when
+// the target declares a cross toolchain.
+fn build_target_artifacts(target: BuildTarget) -> Result<(), UnavailableToolchain> {
+    let host = BuildTarget::current_host().unwrap_or_else(BuildTarget::host);
+    if target == host {
+        return Ok(());
+    }
+    let Some(root) = workspace_root() else {
+        return Err(cross_build_failure(
+            target,
+            "the unitas workspace root could not be located, so the cross build cannot run",
+        ));
+    };
+    let triple = target.rust_triple();
+    let builds = [
+        ("unitas-build", vec!["--bin", "unitas-player"]),
+        ("unitas-runtime", vec!["--lib"]),
+    ];
+    for (package, selection) in builds {
+        let mut command = Command::new("cargo");
+        command.current_dir(&root);
+        command.args(["build", "-p", package]);
+        command.args(&selection);
+        command.args(["--target", triple]);
+        let output = command.output().map_err(|error| {
+            cross_build_failure(
+                target,
+                &format!("the cargo cross build could not run: {error}"),
+            )
+        })?;
+        if !output.status.success() {
+            return Err(cross_build_failure(
+                target,
+                &cross_build_error_text(&String::from_utf8_lossy(&output.stderr)),
+            ));
+        }
+    }
+    if locate_player_binary_for_target(target).is_none() {
+        return Err(cross_build_failure(
+            target,
+            "the cross build produced no player binary for the target",
+        ));
+    }
+    if crate::bundle::locate_runtime_library_for_target(target).is_none() {
+        return Err(cross_build_failure(
+            target,
+            "the cross build produced no runtime library for the target",
+        ));
+    }
+    Ok(())
+}
+
+fn cross_build_failure(target: BuildTarget, detail: &str) -> UnavailableToolchain {
+    let triple = target.rust_triple();
+    let required_range = required_toolchain(target)
+        .requirements
+        .iter()
+        .find(|requirement| requirement.tool == "rustc")
+        .map_or_else(
+            || format!("rustc with the {triple} standard library"),
+            |requirement| requirement.required_range.clone(),
+        );
+    UnavailableToolchain {
+        cause: ToolchainCause::BuildFailed,
+        tool: String::from("rustc"),
+        version_found: None,
+        required_range,
+        resolving_action: format!(
+            "fix the {triple} cross build and package the target again: {detail}"
+        ),
+    }
+}
+
+fn cross_build_error_text(stderr: &str) -> String {
+    let errors: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.to_ascii_lowercase().contains("error"))
+        .collect();
+    let selected: Vec<&str> = if errors.is_empty() {
+        let lines: Vec<&str> = stderr
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        lines[lines.len().saturating_sub(4)..].to_vec()
+    } else {
+        errors.iter().take(6).copied().collect()
+    };
+    selected.join(" ").trim().to_string()
+}
+
+fn unavailable_desktop_outcome(
+    config: &BuildConfiguration,
+    target: BuildTarget,
+    output_dir: &Path,
+    unavailable: UnavailableToolchain,
+) -> Result<DesktopPackageOutcome, PackageError> {
     let label = target.os_name().to_string();
     let target_dir = output_dir.join(&label);
+    reset_package_dir(&target_dir)?;
     create_dir_all(&target_dir)?;
 
     let mut target_config = config.clone();
     target_config.target = target;
 
-    let unavailable = availability.unavailable.clone();
-    let diagnostic = unavailable_target_diagnostic(target, unavailable.as_ref());
+    let diagnostic = unavailable_target_diagnostic(target, Some(&unavailable));
 
     let all_availability = target_availability_report();
-    let desktop_packaging = crate::player::desktop_packaging_outcomes_from_availability(
+    let outcome = DesktopPackageOutcome {
+        target,
+        state: String::from(DESKTOP_PACKAGE_STATE_EXTERNALLY_UNAVAILABLE),
+        app_path: None,
+        launch_artifact: None,
+        build_report_path: target_dir.join(BUILD_REPORT_FILENAME),
+        launched: false,
+        unavailable: Some(unavailable),
+    };
+    let desktop_packaging = desktop_packaging_outcomes(
         &all_availability,
         output_dir,
         &config.product_name,
+        Some(&outcome),
     );
 
     let report = BuildReport::failed(&target_config, 0, vec![diagnostic])
@@ -845,23 +968,37 @@ pub fn attempt_desktop_target(
         .with_target_availability(all_availability)
         .with_desktop_packaging(desktop_packaging);
 
-    let build_report_path = target_dir.join(BUILD_REPORT_FILENAME);
     report
-        .write_to_file(&build_report_path)
+        .write_to_file(&outcome.build_report_path)
         .map_err(|error| PackageError::Io {
-            path: build_report_path.clone(),
+            path: outcome.build_report_path.clone(),
             message: error.to_string(),
         })?;
 
-    Ok(DesktopPackageOutcome {
-        target,
-        state: String::from(DESKTOP_PACKAGE_STATE_EXTERNALLY_UNAVAILABLE),
-        app_path: None,
-        launch_artifact: None,
-        build_report_path,
-        launched: false,
-        unavailable,
-    })
+    Ok(outcome)
+}
+
+// The desktop packaging record of every desktop target, with the target's own
+// outcome replacing the record the availability probe alone would predict.
+fn desktop_packaging_outcomes(
+    availability: &[TargetAvailability],
+    output_dir: &Path,
+    product_name: &str,
+    actual: Option<&DesktopPackageOutcome>,
+) -> Vec<DesktopPackageOutcome> {
+    let mut outcomes = crate::player::desktop_packaging_outcomes_from_availability(
+        availability,
+        output_dir,
+        product_name,
+    );
+    if let Some(actual) = actual {
+        for outcome in &mut outcomes {
+            if outcome.target == actual.target {
+                *outcome = actual.clone();
+            }
+        }
+    }
+    outcomes
 }
 
 fn unavailable_target_diagnostic(
@@ -986,16 +1123,20 @@ fn xml_escape(value: &str) -> String {
         .replace('>', "&gt;")
 }
 
-fn copy_staged_bundle(staged_dir: &Path, resources_dir: &Path) -> Result<(), PackageError> {
+fn copy_staged_bundle(
+    staged_dir: &Path,
+    resources_dir: &Path,
+    target: BuildTarget,
+) -> Result<(), PackageError> {
     let manifest = staged_dir.join(BUNDLE_MANIFEST_FILENAME);
     if manifest.is_file() {
         copy_file(&manifest, &resources_dir.join(BUNDLE_MANIFEST_FILENAME))?;
     }
-    let runtime_library = staged_dir.join(RUNTIME_LIBRARY_FILENAME);
+    let runtime_library = staged_dir.join(target.runtime_library_filename());
     if runtime_library.is_file() {
         copy_file(
             &runtime_library,
-            &resources_dir.join(RUNTIME_LIBRARY_FILENAME),
+            &resources_dir.join(target.runtime_library_filename()),
         )?;
     }
     let assets = staged_dir.join(STAGED_ASSETS_DIR_NAME);
@@ -1101,9 +1242,7 @@ mod tests {
     use std::process::Command;
 
     use super::*;
-    use crate::bundle::{
-        stage_bundle_for_host, BUNDLE_MANIFEST_FILENAME, RUNTIME_LIBRARY_FILENAME,
-    };
+    use crate::bundle::{stage_bundle_for_host, BUNDLE_MANIFEST_FILENAME};
     use crate::config::{BuildConfiguration, BuildMode};
     use crate::cooked::CookedSceneManifest;
     use crate::licensing::licensing_record;
@@ -1402,8 +1541,11 @@ mod tests {
         Ok(())
     }
 
-    fn plant_staged_runtime_library(staged_dir: &Path) -> Result<PathBuf, Box<dyn Error>> {
-        let path = staged_dir.join(RUNTIME_LIBRARY_FILENAME);
+    fn plant_staged_runtime_library(
+        staged_dir: &Path,
+        target: BuildTarget,
+    ) -> Result<PathBuf, Box<dyn Error>> {
+        let path = staged_dir.join(target.runtime_library_filename());
         fs::write(&path, b"staged-runtime-library-bytes")?;
         Ok(path)
     }
@@ -1421,7 +1563,9 @@ mod tests {
         )
         .with_mode(BuildMode::Development);
         let staged = stage_bundle_for_host(&config, &output_dir, Some(BuildTarget::MACOS_ARM64))?;
-        plant_staged_runtime_library(&output_dir)?;
+        plant_staged_runtime_library(&output_dir, BuildTarget::MACOS_ARM64)?;
+        plant_staged_runtime_library(&output_dir, BuildTarget::WINDOWS_X86_64)?;
+        plant_staged_runtime_library(&output_dir, BuildTarget::LINUX_X86_64)?;
         let licensing = licensing_record("com.unitas.packaged");
         let dummy = dummy_player_binary(&output_dir)?;
         let macos_player = locate_player_binary()
@@ -1436,8 +1580,18 @@ mod tests {
             None,
         )?;
         assert!(
-            macos.resources_dir.join(RUNTIME_LIBRARY_FILENAME).is_file(),
-            "macOS Resources must contain {RUNTIME_LIBRARY_FILENAME}"
+            macos
+                .resources_dir
+                .join(BuildTarget::MACOS_ARM64.runtime_library_filename())
+                .is_file(),
+            "macOS Resources must contain the macOS runtime library"
+        );
+        assert!(
+            !macos
+                .resources_dir
+                .join(BuildTarget::WINDOWS_X86_64.runtime_library_filename())
+                .is_file(),
+            "the macOS package carries no Windows runtime library"
         );
 
         let windows = package_windows_app(
@@ -1449,8 +1603,11 @@ mod tests {
             None,
         )?;
         assert!(
-            windows.data_dir.join(RUNTIME_LIBRARY_FILENAME).is_file(),
-            "Windows data directory must contain {RUNTIME_LIBRARY_FILENAME}"
+            windows
+                .data_dir
+                .join(BuildTarget::WINDOWS_X86_64.runtime_library_filename())
+                .is_file(),
+            "Windows data directory must contain the Windows runtime library"
         );
 
         let linux = package_linux_app(
@@ -1462,8 +1619,11 @@ mod tests {
             None,
         )?;
         assert!(
-            linux.data_dir.join(RUNTIME_LIBRARY_FILENAME).is_file(),
-            "Linux data directory must contain {RUNTIME_LIBRARY_FILENAME}"
+            linux
+                .data_dir
+                .join(BuildTarget::LINUX_X86_64.runtime_library_filename())
+                .is_file(),
+            "Linux data directory must contain the Linux runtime library"
         );
 
         let _ = fs::remove_dir_all(&output_dir);
@@ -1471,68 +1631,62 @@ mod tests {
     }
 
     #[test]
-    fn desktop_packaging_stages_three_targets_with_build_reports() -> Result<(), Box<dyn Error>> {
+    fn desktop_packaging_stages_the_host_target_with_a_build_report() -> Result<(), Box<dyn Error>>
+    {
         let output_dir = test_output_dir("desktop_targets")?;
+        let host = BuildTarget::current_host().unwrap_or_else(BuildTarget::host);
         let config = BuildConfiguration::new(
             vec![fixture_scene()],
             "Unitas",
             "PackagedGame",
             "com.unitas.packaged",
             "1.0.0",
-            BuildTarget::MACOS_ARM64,
+            host,
         );
-        let packaged = package_desktop_targets(&config, &output_dir)?;
-        let labels = packaged
-            .iter()
-            .map(|target| target.label.as_str())
-            .collect::<Vec<_>>();
-        assert_eq!(labels, vec!["macos", "windows", "linux"]);
-
-        for target in &packaged {
-            assert_packaged_target_report(target)?;
-        }
-
-        let windows = packaged
-            .iter()
-            .find(|target| target.label == "windows")
-            .ok_or("the packaging staged no windows target")?;
-        assert!(!windows.launched);
-        let windows_report = BuildReport::read_from_file(&windows.build_report_path)?;
-        assert!(!windows_report.startup_time.is_measured());
-        assert!(windows_report
-            .warnings
-            .iter()
-            .any(|warning| warning.code == "package.not_launched"));
-        let _ = fs::remove_dir_all(&output_dir);
-        Ok(())
-    }
-
-    fn assert_packaged_target_report(target: &PackagedTarget) -> Result<(), Box<dyn Error>> {
-        assert!(target.app_path.is_dir());
-        assert!(target.launch_artifact.is_file());
-        assert!(target.build_report_path.is_file());
-        let target_dir = target
-            .app_path
+        let outcome = attempt_desktop_target(&config, host, &output_dir)?;
+        assert_eq!(outcome.target, host);
+        assert!(outcome.build_report_path.is_file());
+        let target_dir = outcome
+            .build_report_path
             .parent()
             .ok_or("the packaged app has no parent directory")?;
         assert_eq!(
-            target.build_report_path,
+            outcome.build_report_path,
             target_dir.join(BUILD_REPORT_FILENAME)
         );
         assert!(!target_dir.join(STAGED_DIR_NAME).exists());
 
-        let report = BuildReport::read_from_file(&target.build_report_path)?;
-        assert_eq!(report.target, target.target);
-        assert!(!report.build_identifier.is_empty());
+        let report = BuildReport::read_from_file(&outcome.build_report_path)?;
+        assert_eq!(report.target, host);
         assert_eq!(report.included_scenes.len(), 1);
-        assert!(!report.assets.is_empty());
-        assert!(report.total_size_bytes > 0);
-        assert!(!report.major_contributors.is_empty());
-        assert!(report
-            .major_contributors
-            .iter()
-            .all(|contributor| !contributor.path.is_empty()));
-        assert!(report.licensing.is_some());
+        if outcome.is_packaged() {
+            assert!(outcome.app_path.as_ref().is_some_and(|path| path.is_dir()));
+            assert!(outcome
+                .launch_artifact
+                .as_ref()
+                .is_some_and(|path| path.is_file()));
+            assert!(!report.build_identifier.is_empty());
+            assert!(!report.assets.is_empty());
+            assert!(report.total_size_bytes > 0);
+            assert!(!report.major_contributors.is_empty());
+            assert!(report
+                .major_contributors
+                .iter()
+                .all(|contributor| !contributor.path.is_empty()));
+            assert!(report.licensing.is_some());
+        } else {
+            assert!(outcome.app_path.is_none());
+            assert!(outcome.launch_artifact.is_none());
+            assert!(report.launch_artifact.is_none());
+            let unavailable = outcome
+                .unavailable
+                .as_ref()
+                .ok_or("an externally unavailable target records no cause")?;
+            assert!(!unavailable.tool.is_empty());
+            assert!(!unavailable.required_range.is_empty());
+            assert!(!unavailable.resolving_action.is_empty());
+        }
+        let _ = fs::remove_dir_all(&output_dir);
         Ok(())
     }
 

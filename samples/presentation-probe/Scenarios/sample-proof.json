@@ -2,7 +2,8 @@
   "project": "presentation-probe",
   "front_ends": [
     "scripted",
-    "headless_editor"
+    "headless_editor",
+    "packaged_replay"
   ],
   "entries": [
     {
@@ -92,6 +93,26 @@
       "enabled": true,
       "front_ends": [
         "headless_editor"
+      ]
+    },
+    {
+      "id": "probe_text_features_packaged",
+      "scenario": "Scenarios/text_features.json",
+      "arguments": [],
+      "persistence": "shared",
+      "references": [
+        "References/README.md"
+      ],
+      "enabled": true,
+      "packaged": {
+        "assertions": [
+          "\\[probe\\] text best fit configured",
+          "\\[probe\\] text layout width plain"
+        ]
+      },
+      "front_ends": [
+        "scripted",
+        "packaged_replay"
       ]
     }
   ]

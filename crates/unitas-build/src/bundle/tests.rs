@@ -228,10 +228,6 @@ fn staged_desktop_launcher_is_the_player_binary() -> Result<(), Box<dyn std::err
     let main_scene = scenes_dir.join("Main.unity");
     fs::write(&main_scene, sample_unity_scene("MainRoot"))?;
 
-    let player_binary =
-        package::locate_player_binary().ok_or("the unitas player binary has not been built")?;
-    let player_binary_bytes = fs::read(&player_binary)?;
-
     for (target, launcher_name) in [
         (BuildTarget::WINDOWS_X86_64, "PackagedGame.exe"),
         (BuildTarget::LINUX_X86_64, "PackagedGame"),
@@ -245,32 +241,45 @@ fn staged_desktop_launcher_is_the_player_binary() -> Result<(), Box<dyn std::err
             target,
         );
         let output_dir = workspace.join(format!("out_{}", target.identifier()));
-        let staged = stage_bundle_for_host(&config, &output_dir, Some(target))?;
+        match stage_bundle_for_host(&config, &output_dir, Some(target)) {
+            Ok(staged) => {
+                assert_eq!(
+                    staged
+                        .launch_artifact_path
+                        .file_name()
+                        .and_then(|name| name.to_str()),
+                    Some(launcher_name)
+                );
+                let target_binary = package::locate_player_binary_for_target(target)
+                    .ok_or("the target's player binary has not been built")?;
+                assert_eq!(
+                    fs::read(&staged.launch_artifact_path)?,
+                    fs::read(&target_binary)?,
+                    "the staged launcher of {target} is not the target's player binary"
+                );
 
-        assert_eq!(
-            staged
-                .launch_artifact_path
-                .file_name()
-                .and_then(|name| name.to_str()),
-            Some(launcher_name)
-        );
-        assert_eq!(
-            fs::read(&staged.launch_artifact_path)?,
-            player_binary_bytes,
-            "the staged launcher of {target} is not the player binary"
-        );
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = fs::metadata(&staged.launch_artifact_path)?
-                .permissions()
-                .mode();
-            assert_eq!(
-                mode & 0o111,
-                0o111,
-                "the staged launcher of {target} is not executable"
-            );
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mode = fs::metadata(&staged.launch_artifact_path)?
+                        .permissions()
+                        .mode();
+                    assert_eq!(
+                        mode & 0o111,
+                        0o111,
+                        "the staged launcher of {target} is not executable"
+                    );
+                }
+            }
+            Err(BundleError::Io { message, .. }) => {
+                assert!(
+                    message.contains("the unitas player binary has not been built"),
+                    "staging a bundle for {target} without the target's player binary must fail descriptively, got: {message}"
+                );
+            }
+            Err(error) => {
+                return Err(Box::new(error));
+            }
         }
     }
 

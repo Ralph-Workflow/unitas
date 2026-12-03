@@ -224,6 +224,19 @@ impl BuildTarget {
         format!("{}-{}", self.os.as_str(), self.arch.as_str())
     }
 
+    // The runtime library's file name on the target's platform: the file the
+    // packaged player loads in process, named as the target's platform names
+    // it. The web player hosts no native runtime library and keeps the host's
+    // library, which the web package carries unchanged.
+    pub const fn runtime_library_filename(self) -> &'static str {
+        match self.os {
+            TargetOs::Windows => "unitas_runtime.dll",
+            TargetOs::MacOs => "libunitas_runtime.dylib",
+            TargetOs::Linux => "libunitas_runtime.so",
+            TargetOs::Web => crate::bundle::RUNTIME_LIBRARY_FILENAME,
+        }
+    }
+
     pub fn executable_name(self, product_name: &str) -> String {
         let base = if product_name.trim().is_empty() {
             "unitas-player"

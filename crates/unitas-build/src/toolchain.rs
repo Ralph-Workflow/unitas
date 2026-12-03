@@ -10,6 +10,7 @@ pub const TOOLCHAIN_EXTERNALLY_UNAVAILABLE: &str = "externally_unavailable";
 pub enum ToolchainCause {
     CurrentHost,
     MissingToolchain,
+    BuildFailed,
 }
 
 impl ToolchainCause {
@@ -17,6 +18,7 @@ impl ToolchainCause {
         match self {
             ToolchainCause::CurrentHost => "current_host",
             ToolchainCause::MissingToolchain => "missing_toolchain",
+            ToolchainCause::BuildFailed => "build_failed",
         }
     }
 
@@ -24,6 +26,7 @@ impl ToolchainCause {
         match name {
             "current_host" => Some(ToolchainCause::CurrentHost),
             "missing_toolchain" => Some(ToolchainCause::MissingToolchain),
+            "build_failed" => Some(ToolchainCause::BuildFailed),
             _ => None,
         }
     }
@@ -79,6 +82,7 @@ pub enum ToolPresence {
         env_var: String,
         default_path: String,
     },
+    Present,
 }
 
 impl ToolPresence {
@@ -108,6 +112,7 @@ impl ToolPresence {
                     std::path::PathBuf::from,
                 )
                 .exists(),
+            ToolPresence::Present => true,
         }
     }
 }
@@ -576,7 +581,10 @@ pub fn evaluate_availability(
             resolving_action: resolving_action.to_string(),
         })
         .or_else(|| {
-            if target.os() == TargetOs::Web || BuildTarget::current_host() == Some(target) {
+            if target.os() == TargetOs::Web
+                || BuildTarget::current_host() == Some(target)
+                || declares_cross_toolchain(target)
+            {
                 None
             } else {
                 Some(UnavailableToolchain {
@@ -597,6 +605,14 @@ pub fn evaluate_availability(
         tools,
         unavailable,
     }
+}
+
+/// A target whose platform declares a cross toolchain is cross-buildable
+/// wherever that toolchain is installed: the packaging builds the player and
+/// the runtime library for the target instead of reporting the host's own
+/// artifacts under the target's name.
+fn declares_cross_toolchain(target: BuildTarget) -> bool {
+    matches!(target.os(), TargetOs::Windows | TargetOs::Linux)
 }
 
 pub fn probe_target_availability(target: BuildTarget) -> TargetAvailability {

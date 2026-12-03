@@ -43,9 +43,9 @@ assets this variant adds.
 
 ## What the samples lane demonstrates
 
-`make verify-samples` runs eight of this project's scenarios in the scripting
+`make verify-samples` runs nine of this project's scenarios in the scripting
 host (`tools/verify_samples.py`): the open-and-inspect scenario, the quality
-sweep and the six S8 checkpoint scenarios below. The six S8 checkpoint
+sweep, the six S8 checkpoint scenarios below and the collect-all scenario. The six S8 checkpoint
 scenarios pass with every checkpoint green; the open-and-inspect scenario
 passes as before; the quality sweep's three approved references predate the
 engine's current text rendering and no longer reproduce — see 'What is not
@@ -69,11 +69,12 @@ three-run byte-identity evidence and their inspection verdict are recorded in
 
 ## What is not demonstrated
 
-- **The other 40 scenarios of this project are not in any lane.** The
+- **The other 39 scenarios of this project are not in any lane.** The
   project's `Scenarios/` directory holds 48 scenario files; the lane runs
-  eight of them. The remaining 40 are copies of the Built-in sample's
-  scenarios that were never wired into `tools/verify_samples.py` and have
-  never been run by this project's own lane.
+  nine of them, the collect-all scenario included. The remaining 39 are
+  copies of the Built-in sample's scenarios that were never wired into
+  `tools/verify_samples.py` and have never been run by this project's own
+  lane.
 - **The render-pipeline asset is not exercised by the engine's renderer, and
   the captures show it.** The three approved captures are byte-identical to
   the Built-in sample's three quality captures (0 of 65 536 pixels differ in

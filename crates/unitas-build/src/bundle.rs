@@ -451,6 +451,7 @@ pub fn stage_bundle_for_host(
     config
         .validate_with_host(host)
         .map_err(BundleError::Validation)?;
+    let build_target = host.unwrap_or_else(BuildTarget::host);
 
     // The stage that runs now owns the compile hash the bundle reports: the
     // hash of an earlier stage must not survive it.
@@ -463,7 +464,13 @@ pub fn stage_bundle_for_host(
         entries: Vec::new(),
     };
     let mut diagnostics: Vec<String> = Vec::new();
-    let script_host = stage_project_payload(config, output_dir, &mut staged, &mut diagnostics)?;
+    let script_host = stage_project_payload(
+        config,
+        output_dir,
+        runtime_library_target(build_target),
+        &mut staged,
+        &mut diagnostics,
+    )?;
     // Every bundle stages the cooked form of its scenes: the desktop
     // player, the web player and the control session all load the cooked
     // payload, never the Unity source.
@@ -582,6 +589,7 @@ fn write_cooked_scenes(
 fn stage_project_payload(
     config: &BuildConfiguration,
     output_dir: &Path,
+    library_target: BuildTarget,
     staged: &mut StagedSceneBundle,
     diagnostics: &mut Vec<String>,
 ) -> Result<ScriptHost, BundleError> {
@@ -601,6 +609,7 @@ fn stage_project_payload(
             script_host = ScriptHost::CoreClr;
             stage_runtime_library(
                 output_dir,
+                library_target,
                 &mut staged.entries,
                 &mut staged.total_content_bytes,
                 diagnostics,
@@ -704,7 +713,8 @@ fn resolve_launch_artifact(
     match macos_application(manifest, output_dir)? {
         Some(application) => Ok((application.executable_path, Some(application.app_path))),
         None => {
-            let Some(player_binary) = package::locate_player_binary() else {
+            let Some(player_binary) = package::locate_player_binary_for_target(manifest.target)
+            else {
                 return Err(BundleError::Io {
                     path: output_dir.to_path_buf(),
                     message: String::from("the unitas player binary has not been built"),
@@ -816,18 +826,20 @@ fn project_has_scripts(project_root: &Path) -> bool {
 /// self-contained: the library travels with the content it hosts.
 fn stage_runtime_library(
     output_dir: &Path,
+    target: BuildTarget,
     entries: &mut Vec<BundleManifestEntry>,
     total_content_bytes: &mut u64,
     diagnostics: &mut Vec<String>,
 ) {
-    let Some(source) = locate_runtime_library() else {
+    let filename = target.runtime_library_filename();
+    let Some(source) = locate_runtime_library_for_target(target) else {
         diagnostics.push(format!(
-            "the runtime library '{RUNTIME_LIBRARY_FILENAME}' was not found; the packaged \
+            "the runtime library '{filename}' was not found; the packaged \
              player cannot host scripts without it"
         ));
         return;
     };
-    let destination = output_dir.join(RUNTIME_LIBRARY_FILENAME);
+    let destination = output_dir.join(filename);
     // Link instead of copy when the volume allows it: every fresh inode of an
     // ad-hoc-signed library pays a cold kernel code-signature validation
     // measured in tens of seconds, while a linked inode reuses the build
@@ -875,7 +887,7 @@ fn stage_runtime_library(
     entries.push(BundleManifestEntry {
         index: entries.len(),
         source_path: source.to_string_lossy().replace('\\', "/"),
-        staged_path: RUNTIME_LIBRARY_FILENAME.to_string(),
+        staged_path: filename.to_string(),
         content_hash,
         size_bytes,
         root_object_count: 0,
@@ -904,6 +916,37 @@ fn link_runtime_library(source: &Path, destination: &Path) -> Result<(), std::io
         fs::set_permissions(destination, permissions)?;
     }
     Ok(())
+}
+
+// The web player hosts no native runtime library of its own: the web package
+// keeps the host's library, the artifact the web build stages today.
+fn runtime_library_target(host: BuildTarget) -> BuildTarget {
+    if host.os() == TargetOs::Web {
+        BuildTarget::current_host().unwrap_or_else(BuildTarget::host)
+    } else {
+        host
+    }
+}
+
+// The runtime library of the target: the host's own artifact for a host
+// build, the artifact the target's build directory holds for a cross build.
+pub fn locate_runtime_library_for_target(target: BuildTarget) -> Option<PathBuf> {
+    let host = BuildTarget::current_host().unwrap_or_else(BuildTarget::host);
+    if target == host {
+        return locate_runtime_library();
+    }
+    let root = licensing::workspace_root()?;
+    let filename = target.runtime_library_filename();
+    let mut candidates = Vec::new();
+    for profile in ["debug", "release"] {
+        candidates.push(
+            root.join("target")
+                .join(target.rust_triple())
+                .join(profile)
+                .join(filename),
+        );
+    }
+    select_newest_existing_file(&candidates)
 }
 
 fn locate_runtime_library() -> Option<PathBuf> {
@@ -1515,7 +1558,7 @@ fn macos_application(
     if manifest.target.os != TargetOs::MacOs || manifest.mode == BuildMode::Development {
         return Ok(None);
     }
-    let Some(player_binary) = package::locate_player_binary() else {
+    let Some(player_binary) = package::locate_player_binary_for_target(manifest.target) else {
         return Ok(None);
     };
     let app_path = output_dir.join(format!(

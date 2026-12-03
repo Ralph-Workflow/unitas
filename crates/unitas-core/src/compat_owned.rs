@@ -2678,7 +2678,7 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 missing: None,
             },
             OwnedCapabilityPart {
-                behavior: "web wasm32 target compiles unitas-runtime to a WebAssembly module (wasm32-unknown-unknown) verified in the device lane, and web packaging stages the published managed host payload (index.html, main.js, scene.url, and the _framework .wasm module with the \\0asm magic header) as the web player",
+                behavior: "web wasm32 target compiles unitas-runtime to a WebAssembly module (wasm32-unknown-emscripten) verified in the web lane, and web packaging stages the published managed host payload (index.html, main.js, scene.url, and the _framework .wasm module with the \\0asm magic header) as the web player",
                 location: "crates/unitas-build/src/package.rs",
                 evidence: &[
                     "crates/unitas-build/src/package.rs::packaged_web_app_stages_the_managed_host_payload",

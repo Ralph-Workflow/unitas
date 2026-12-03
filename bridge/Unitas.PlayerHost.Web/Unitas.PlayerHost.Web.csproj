@@ -19,8 +19,10 @@
     <WasmImportStubsPath>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)obj/unitas_wasm_import_stubs.js'))</WasmImportStubsPath>
     <EglPlatformStubsPath>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../tools/emscripten_egl_platform_stubs.js'))</EglPlatformStubsPath>
     <!-- The staged archive carries wasm-bindgen placeholder imports (wgpu/web-sys) that no
-         browser module provides; link no-op stubs so instantiation succeeds while browser
-         rendering is not wired. GLES-on-Emscripten also needs WebGL2 plus EGL 1.5 platform
+         browser module provides; link no-op stubs so instantiation succeeds. The browser host
+         then drives the engine through the wasm ABI: it presents frames on the wgpu GL/GLES
+         path, reads browser input, mixes audio through the ScriptProcessorNode ring, and runs
+         the packaged game scripts. GLES-on-Emscripten also needs WebGL2 plus EGL 1.5 platform
          entry points that forward to Emscripten's EGL 1.4 display/window surface path. -->
     <EmccExtraLDFlags>-sMAX_WEBGL_VERSION=2 -sFULL_ES3=1 --js-library &quot;$(WasmImportStubsPath)&quot; --js-library &quot;$(EglPlatformStubsPath)&quot;</EmccExtraLDFlags>
   </PropertyGroup>
