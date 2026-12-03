@@ -74,14 +74,18 @@ scenarios that pin the vehicle behaviour (settle, drive, steer, brake).
     (3.0 s) window stopped the brake short of the kart's full stop, so the
     window grew to 200 frames and the checkpoint pins the measured stop
     (`z = 48.880672`) within 8 m.
-  - `sample-proof.json` — the proof manifest: the five scripted entries
-    (`settle`, `drive`, `steer`, `brake` and the packaged replay
-    `drive_packaged`) and the four headless editor entries
+  - `sample-proof.json` — the proof manifest: the seven scripted entries
+    (`settle`, `drive`, `steer`, `brake` and the packaged replays
+    `drive_packaged`, `brake_packaged` and `steer_packaged`) and the four
+    headless editor entries
     (`editor_settle`, `editor_drive`, `editor_steer`, `editor_brake`). `drive`
     carries `--repeat 2`, so the lane also proves that two runs of the same
     scenario give the same result. `drive_packaged` replays `Scenarios/drive.json`
     against the packaged player and asserts that the kart reached its target
-    speed and completed lap 1.
+    speed and completed lap 1. `brake_packaged` replays `Scenarios/brake.json`
+    against the packaged player and asserts the measured brake stop distance
+    and entry speed; `steer_packaged` replays `Scenarios/steer.json` and
+    asserts lap 1.
 
 ## How to run it
 
@@ -104,17 +108,19 @@ addresses every wheel on its own, and the managed `WheelCollider` binding
 the bridge suite.
 
 The proof manifest registers every authored scenario in both front ends:
-`settle`, `drive`, `steer`, `brake` and the packaged replay `drive_packaged`
-in the scripted front end, and `editor_settle`, `editor_drive`,
-`editor_steer` and `editor_brake` in the headless editor front end. `drive`
+`settle`, `drive`, `steer`, `brake` and the packaged replays `drive_packaged`,
+`brake_packaged` and `steer_packaged` in the scripted front end, and
+`editor_settle`, `editor_drive`, `editor_steer` and `editor_brake` in the
+headless editor front end. `drive`
 runs with `--repeat 2`, so the lane also proves that two runs of the same
 scenario give the same result (PHY-004).
 
-All nine scenario entries (`settle`, `drive`, `steer`, `brake`,
-`drive_packaged`, `editor_settle`, `editor_drive`, `editor_steer`,
-`editor_brake`) and `native-scripted-launch:kart-racer` pass in
+All eleven scenario entries (`settle`, `drive`, `steer`, `brake`,
+`drive_packaged`, `brake_packaged`, `steer_packaged`, `editor_settle`,
+`editor_drive`, `editor_steer`, `editor_brake`) and
+`native-scripted-launch:kart-racer` pass in
 `python3 -m tools.verify_samples --project kart-racer`, which exits 0 on this
-tree (measured on this host on 2026-12-03). The manifest's nine entries and
+tree (measured on this host on 2026-12-03). The manifest's eleven entries and
 the native launch, with their per-entry result:
 
 - `settle`, `editor_settle` — passed.
@@ -122,6 +128,7 @@ the native launch, with their per-entry result:
 - `steer`, `editor_steer` — passed.
 - `brake`, `editor_brake` — passed.
 - `drive_packaged` — passed.
+- `brake_packaged`, `steer_packaged` — passed.
 - `native-scripted-launch:kart-racer` — passed.
 
 Both front ends observe the same end poses, so the scripted player and the

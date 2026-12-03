@@ -2135,7 +2135,7 @@ def test_lane_coverage_reports_configuration_and_unconfigured_front_ends() -> No
     assert "coverage marble-rush scripted:" in text
     assert "coverage 2d-platformer packaged_replay: 1 enabled, 0 disabled" in text
     assert "coverage roll-a-ball-urp packaged_replay: 1 enabled, 0 disabled" in text
-    assert "coverage kart-racer packaged_replay: 1 enabled, 0 disabled" in text
+    assert "coverage kart-racer packaged_replay: 3 enabled, 0 disabled" in text
     assert "coverage presentation-probe packaged_replay: 1 enabled, 0 disabled" in text
     assert "coverage marble-rush packaged_replay: 1 enabled" in text
     platformer_packaged = next(

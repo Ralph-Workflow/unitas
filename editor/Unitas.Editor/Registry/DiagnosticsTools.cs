@@ -26,7 +26,7 @@ namespace Unitas.Editor.Mcp
         {
             return new ToolDefinition(
                 ToolName,
-                "List the trust, package, import, script, and play diagnostics of the open project",
+                "Show the trust, package, import, script, and play diagnostics of the open project",
                 new JsonObject
                 {
                     ["type"] = "object",
