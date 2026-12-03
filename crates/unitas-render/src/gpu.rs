@@ -1411,10 +1411,13 @@ impl Renderer {
             encoder,
             graph.post_passes(),
             post::PostChainTarget {
-                source: &target.scene_view,
+                // The resolved image of the frame, never the multisampled
+                // texture the scene rendered into.
+                source: target.resolve_view.as_ref().unwrap_or(&target.scene_view),
                 output: &target.color_view,
                 output_format: OFFSCREEN_FORMAT,
                 size: target.size,
+                scissor: None,
             },
             settings,
         )?;

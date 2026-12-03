@@ -3,7 +3,6 @@ use super::{
     RenderError, RenderGraph, Renderer, Rgba8, Sprite, TextOverlayItem, clear_action,
     material_draw_items, post, viewport_scissor_rect,
 };
-use crate::gpu::post::POST_SCENE_FORMAT;
 
 struct UiOverlays<'a> {
     overlay: &'a [TextOverlayItem],
@@ -165,30 +164,32 @@ impl Renderer {
                 scissor,
             };
             self.encode_offscreen_passes(&mut encoder, &camera_target, &frame_passes);
-            let source = if settings.enabled {
-                let output = self.post_output_view(target.size)?;
+            if settings.enabled {
+                // The chain of the camera writes its own region of the shared
+                // target, so no camera sees the pixels of another one.
                 self.encode_post_chain(
                     &mut encoder,
                     graph.post_passes(),
                     post::PostChainTarget {
-                        source: &camera_target.scene_view,
-                        output: &output,
-                        output_format: POST_SCENE_FORMAT,
+                        // The resolved image of the camera, never the
+                        // multisampled texture the scene rendered into.
+                        source: &camera_target.color_view,
+                        output: &target.color_view,
+                        output_format: OFFSCREEN_FORMAT,
                         size: target.size,
+                        scissor: Some(scissor),
                     },
                     settings,
                 )?;
-                output
             } else {
-                camera_target.scene_view.clone()
-            };
-            self.encode_camera_composite(
-                &mut encoder,
-                &source,
-                &target.color_view,
-                OFFSCREEN_FORMAT,
-                scissor,
-            )?;
+                self.encode_camera_composite(
+                    &mut encoder,
+                    &camera_target.scene_view,
+                    &target.color_view,
+                    OFFSCREEN_FORMAT,
+                    scissor,
+                )?;
+            }
             if is_last {
                 self.draw_canvas_items(
                     &mut encoder,

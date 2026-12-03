@@ -44,6 +44,8 @@ pub(super) struct PostChainTarget<'a> {
     pub(super) output: &'a wgpu::TextureView,
     pub(super) output_format: wgpu::TextureFormat,
     pub(super) size: (u32, u32),
+    /// The region of the output the chain writes. `None` writes all of it.
+    pub(super) scissor: Option<[u32; 4]>,
 }
 
 /// The post settings of one camera. Every field but `enabled` keeps the
@@ -341,7 +343,6 @@ struct PostTargets {
 enum EffectTexture {
     Graded,
     Tonemapped,
-    Output,
 }
 
 impl EffectTexture {
@@ -349,7 +350,6 @@ impl EffectTexture {
         match self {
             EffectTexture::Graded => "post-graded",
             EffectTexture::Tonemapped => "post-tonemapped",
-            EffectTexture::Output => "post-output",
         }
     }
 }
@@ -371,7 +371,6 @@ pub(super) struct PostState {
     targets: Option<PostTargets>,
     graded: Option<EffectView>,
     tonemapped: Option<EffectView>,
-    output: Option<EffectView>,
 }
 
 impl PostState {
@@ -392,7 +391,6 @@ impl PostState {
             targets: None,
             graded: None,
             tonemapped: None,
-            output: None,
         }
     }
 
@@ -460,7 +458,6 @@ impl PostState {
         let slot = match texture {
             EffectTexture::Graded => &mut self.graded,
             EffectTexture::Tonemapped => &mut self.tonemapped,
-            EffectTexture::Output => &mut self.output,
         };
         if let Some(effect) = slot
             && effect.size == size
@@ -604,6 +601,7 @@ fn encode_post_pass(
     pipeline: &wgpu::RenderPipeline,
     view: &wgpu::TextureView,
     bind: &wgpu::BindGroup,
+    scissor: Option<[u32; 4]>,
 ) {
     let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("post"),
@@ -621,6 +619,9 @@ fn encode_post_pass(
         occlusion_query_set: None,
         multiview_mask: None,
     });
+    if let Some(rect) = scissor {
+        render_pass.set_scissor_rect(rect[0], rect[1], rect[2], rect[3]);
+    }
     render_pass.set_pipeline(pipeline);
     render_pass.set_bind_group(0, bind, &[]);
     render_pass.draw(0..3, 0..1);
@@ -713,16 +714,6 @@ impl Renderer {
         Ok(())
     }
 
-    /// The full size texture the post chain of a camera writes its result to.
-    pub(super) fn post_output_view(
-        &self,
-        size: (u32, u32),
-    ) -> Result<wgpu::TextureView, RenderError> {
-        let mut state = lock(&self.post);
-        state.ensure_targets(&self.device, size)?;
-        Ok(state.effect_view(&self.device, size, EffectTexture::Output))
-    }
-
     /// The post chain of one camera. The settings carry the parameters of the
     /// passes and the passes themselves say which effects run.
     pub(super) fn encode_post_chain(
@@ -737,6 +728,7 @@ impl Renderer {
             output,
             output_format,
             size,
+            scissor,
         } = target;
         if passes.is_empty() {
             return Ok(());
@@ -759,7 +751,7 @@ impl Renderer {
                 PostPassKind::ColourAdjust => {
                     let graded = state.effect_view(&self.device, size, EffectTexture::Graded);
                     let bind = state.bind_group(&self.device, &current, &current, SLOT_COLOUR);
-                    encode_post_pass(encoder, &scene_pipelines.colour, &graded, &bind);
+                    encode_post_pass(encoder, &scene_pipelines.colour, &graded, &bind, None);
                     current = graded;
                 }
                 PostPassKind::Bright => {
@@ -769,6 +761,7 @@ impl Renderer {
                         &scene_pipelines.bright,
                         &targets.bloom_views[0],
                         &bind,
+                        None,
                     );
                 }
                 PostPassKind::BlurHorizontal => {
@@ -783,6 +776,7 @@ impl Renderer {
                         &scene_pipelines.blur,
                         &targets.bloom_views[1],
                         &bind,
+                        None,
                     );
                 }
                 PostPassKind::BlurVertical => {
@@ -797,6 +791,7 @@ impl Renderer {
                         &scene_pipelines.blur,
                         &targets.bloom_views[0],
                         &bind,
+                        None,
                     );
                 }
                 PostPassKind::Composite => {
@@ -809,9 +804,21 @@ impl Renderer {
                     if vignette_follows {
                         let tonemapped =
                             state.effect_view(&self.device, size, EffectTexture::Tonemapped);
-                        encode_post_pass(encoder, &scene_pipelines.composite, &tonemapped, &bind);
+                        encode_post_pass(
+                            encoder,
+                            &scene_pipelines.composite,
+                            &tonemapped,
+                            &bind,
+                            None,
+                        );
                     } else {
-                        encode_post_pass(encoder, &output_pipelines.composite, output, &bind);
+                        encode_post_pass(
+                            encoder,
+                            &output_pipelines.composite,
+                            output,
+                            &bind,
+                            scissor,
+                        );
                     }
                 }
                 PostPassKind::Tonemap => {
@@ -824,9 +831,21 @@ impl Renderer {
                     if vignette_follows {
                         let tonemapped =
                             state.effect_view(&self.device, size, EffectTexture::Tonemapped);
-                        encode_post_pass(encoder, &scene_pipelines.tonemap, &tonemapped, &bind);
+                        encode_post_pass(
+                            encoder,
+                            &scene_pipelines.tonemap,
+                            &tonemapped,
+                            &bind,
+                            None,
+                        );
                     } else {
-                        encode_post_pass(encoder, &output_pipelines.tonemap, output, &bind);
+                        encode_post_pass(
+                            encoder,
+                            &output_pipelines.tonemap,
+                            output,
+                            &bind,
+                            scissor,
+                        );
                     }
                 }
                 PostPassKind::Vignette => {
@@ -841,7 +860,7 @@ impl Renderer {
                     }
                     let bind =
                         state.bind_group(&self.device, &tonemapped, &tonemapped, SLOT_VIGNETTE);
-                    encode_post_pass(encoder, &output_pipelines.vignette, output, &bind);
+                    encode_post_pass(encoder, &output_pipelines.vignette, output, &bind, scissor);
                 }
             }
         }
@@ -928,6 +947,7 @@ impl Renderer {
                 output: &output_view,
                 output_format: format,
                 size: frame.size,
+                scissor: None,
             },
             settings,
         )?;
