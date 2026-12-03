@@ -2518,7 +2518,7 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 location: "crates/unitas-render/src/glyphs.rs",
                 evidence: &[],
                 missing: Some(
-                    "TMP_FontAsset, SDF shaders, TMP rich-text tag parsing, textInfo, sprite assets, complex-script and bidirectional text layout mode selection, and IME text entry are not implemented",
+                    "TMP_FontAsset, SDF shaders, sprite assets, complex-script and bidirectional text layout mode selection, and IME text entry are not implemented",
                 ),
             },
         ],

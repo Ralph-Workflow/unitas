@@ -10,6 +10,7 @@ from pathlib import Path
 GATE_CACHE_ROOT = Path.home() / ".cache" / "unitas"
 WORKTREE_CACHE_KEY_LEN = 12
 RUNTIME_CDYLIB_PACKAGE = "unitas-runtime"
+RUNTIME_CDYLIB_FEATURES = "device"
 RUNTIME_CDYLIB_FILENAMES = (
     "libunitas_runtime.dylib",
     "libunitas_runtime.so",
@@ -101,7 +102,10 @@ def refresh_runtime_cdylib(
     command = [
         "cargo",
         "build",
-        "--workspace",
+        "-p",
+        RUNTIME_CDYLIB_PACKAGE,
+        "--features",
+        RUNTIME_CDYLIB_FEATURES,
         "--target-dir",
         str(target_dir),
     ]

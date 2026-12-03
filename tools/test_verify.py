@@ -411,7 +411,7 @@ def test_cargo_test_binaries_compile_into_an_isolated_target_dir() -> None:
     assert "-C strip=symbols" in env["RUSTFLAGS"]
 
 
-def test_cargo_test_compile_and_cdylib_refresh_select_the_same_workspace_packages(
+def test_cargo_test_compile_covers_the_workspace_and_cdylib_refresh_builds_only_the_dylib(
     tmp_path: Path,
 ) -> None:
     commands: dict[str, list[str]] = {}
@@ -444,13 +444,44 @@ def test_cargo_test_compile_and_cdylib_refresh_select_the_same_workspace_package
         "--target-dir",
         str(tmp_path),
     ]
-    assert cdylib_command == ["cargo", "build", "--workspace", "--target-dir", str(tmp_path)]
+    assert cdylib_command == [
+        "cargo",
+        "build",
+        "-p",
+        verify_rust_cache.RUNTIME_CDYLIB_PACKAGE,
+        "--features",
+        verify_rust_cache.RUNTIME_CDYLIB_FEATURES,
+        "--target-dir",
+        str(tmp_path),
+    ]
     assert "--workspace" in test_command
-    assert "--workspace" in cdylib_command
-    assert "-p" not in cdylib_command
+    assert "--workspace" not in cdylib_command
     assert "--package" not in cdylib_command
     assert test_command[test_command.index("--target-dir") + 1] == str(tmp_path)
     assert cdylib_command[cdylib_command.index("--target-dir") + 1] == str(tmp_path)
+
+
+def test_cargo_test_compile_does_not_rebuild_the_workspace_for_the_runtime_cdylib(
+    tmp_path: Path,
+) -> None:
+    commands: list[list[str]] = []
+
+    def fake_run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        commands.append(list(command))
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    with (
+        mock.patch.object(verify, "RUST_TEST_TARGET_DIR", tmp_path),
+        mock.patch("tools.verify_rust_cache.subprocess.run", side_effect=fake_run),
+    ):
+        code = verify_rust_cache.refresh_runtime_cdylib(
+            tmp_path, repo_root=verify.REPO_ROOT, env={}
+        )
+    assert code == 0
+    assert len(commands) == 1
+    assert commands[0][:4] == ["cargo", "build", "-p", "unitas-runtime"]
+    assert commands[0][4:6] == ["--features", "device"]
+    assert "--workspace" not in commands[0]
 
 
 def test_rust_test_suite_limit_matches_the_recorded_suite_budget() -> None:
