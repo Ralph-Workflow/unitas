@@ -261,7 +261,13 @@ namespace Unitas.Bridge.Tests
                 + "],"
                 + "\"checkpoints\": ["
                 + "{ \"id\": \"shot\", \"after_step\": 3, \"kind\": \"render_capture\", \"camera\": \"Main Camera\","
-                + " \"width\": 64, \"height\": 64, \"expected_non_background_pixels\": 4096 }"
+                // The fixture's camera stands exactly on its quad's plane, so the
+                // quad is edge-on and the capture is half quad, half background:
+                // 2080 of the 4096 pixels differ from the camera's declared
+                // background. The old 4096 required every pixel to differ from
+                // it, which the renderer used to satisfy by drawing the quad's
+                // far half as well.
+                + " \"width\": 64, \"height\": 64, \"expected_non_background_pixels\": 2080 }"
                 + "]"
                 + "}";
         }

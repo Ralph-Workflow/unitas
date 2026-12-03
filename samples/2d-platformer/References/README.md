@@ -62,3 +62,15 @@ The frame holds 116 064 non-background pixels.
 The declared tolerances of 0.0 are unchanged. The approved files are the
 exact captures the lane produces today, and the lane still fails when a
 capture differs from either of them by any pixel.
+
+## What the 2026-12-03 approval changed
+
+The renderer now culls the back faces of the scene's backdrop, so the region
+the backdrop used to cover shows the camera's declared background colour
+instead. `rootway_render.bmp` and `hud_render.bmp` are re-approved against the
+captures the lane wrote on 2026-12-03; the tolerances are unchanged.
+
+In `hud_render.bmp` the frame keeps the same 112 927 background-quad pixels
+and the same HUD pixels as the 2026-12-02 approval, and the 114 294 pixels
+that used to hold the black back face now hold the camera's declared
+background `(20, 28, 41)`.

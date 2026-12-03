@@ -409,3 +409,14 @@ Diffs against the prior on-disk file were localized to bbox `x=161..201`,
 `y=135..158`. Capture size `196662` bytes (256x256). Approving verification:
 the scenario compares `0/65536` differing pixels against the new reference at
 the unchanged `0.005` tolerance. The other eight references are untouched.
+
+## What the 2026-12-03 re-approval changed
+
+The renderer now culls the back faces of the scene's backdrop, so every
+capture that used to show that backdrop from behind now shows the camera's
+declared background colour in that region instead. The nine re-approved files
+- `s8_arena_countdown.bmp`, `s8_arena2_countdown.bmp`,
+`s8_arena3_countdown.bmp`, `s8_arena_x5_checkpoint.bmp`, `s8_quality_low.bmp`,
+`s8_quality_medium.bmp`, `s8_quality_high.bmp`,
+`s8_results_gold_checkpoint.bmp` and `s8_title_checkpoint.bmp` - are the
+captures the lane wrote on 2026-12-03, and the tolerances are unchanged.

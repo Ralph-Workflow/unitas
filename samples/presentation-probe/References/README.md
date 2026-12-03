@@ -68,11 +68,18 @@ material-override player is paused on frame 12 of `probe-clip.mp4`, with an
 allowed fraction of differing pixels of 0.02.
 
 It is the capture the scenario runner writes itself on every run of the lane,
-so it is a real capture of the scene rather than a drawn file. At the time of
-approval the picture shows the scene background with the `VideoQuad` rendered
-black: the decoded frame does not reach the quad yet, so the reference pins
-the geometry and the background of the capture and not the video picture.
-Re-approve the file once the decoded frame is visible on the quad.
+so it is a real capture of the scene rather than a drawn file. The earlier
+reference was approved while the picture still showed the scene background
+with the `VideoQuad` rendered black: the scene's camera-plane video player
+did not draw into the capture yet, so that reference pinned the geometry and
+the background of the capture and not a video picture. The picture changed
+when the camera-plane video work landed: the scene's `CameraFarPlane` player
+now draws its decoded frame across the lower half of the capture, and the
+camera's declared background colour fills the rest. The `VideoQuad` itself
+still renders black in this scene: the material-override player writes the
+decoded frame into the quad's material, and the scene carries no Light, so
+the quad's lit material has nothing to shade it with. The picture is stable:
+two consecutive runs of the lane produce this capture byte for byte.
 
 ## Text fixtures
 

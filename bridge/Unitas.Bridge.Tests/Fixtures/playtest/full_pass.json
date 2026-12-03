@@ -14,6 +14,6 @@
     { "id": "moved", "after_step": 2, "kind": "transform_position", "object": "Ball", "expected": [1.0, 0.5, 0.0], "tolerance": 0.05 },
     { "id": "logged", "after_step": 2, "kind": "log", "severity": "log", "contains": "started" },
     { "id": "frame", "after_step": 2, "kind": "frame_count", "expected": 31 },
-    { "id": "shot", "after_step": 2, "kind": "render_capture", "camera": "Main Camera", "width": 64, "height": 64, "expected_non_background_pixels": 4096 }
+    { "id": "shot", "after_step": 2, "kind": "render_capture", "camera": "Main Camera", "width": 64, "height": 64, "expected_non_background_pixels": 2080 }
   ]
 }
