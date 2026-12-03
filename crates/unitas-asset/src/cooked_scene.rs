@@ -911,8 +911,12 @@ pub struct CookedScene {
     pub nodes: Vec<CookedNode>,
     pub scripts: Vec<CookedScript>,
     pub bodies: Vec<CookedPhysicsBody>,
+    /// Optional: a payload cooked before the 2D colliders existed carries no
+    /// section and still decodes, with no colliders.
     #[serde(default)]
     pub colliders_2d: Vec<CookedCollider2D>,
+    /// Optional: a payload cooked before the 2D effectors existed carries no
+    /// section and still decodes, with no effectors.
     #[serde(default)]
     pub effectors_2d: Vec<CookedEffector2D>,
     #[serde(default)]

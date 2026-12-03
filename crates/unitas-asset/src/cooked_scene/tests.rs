@@ -520,3 +520,38 @@ fn terrain_splat_tree_detail_payload_round_trips_on_v5() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[test]
+fn a_payload_cooked_before_the_2d_sections_existed_still_decodes(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let scene = empty_cooked_scene("legacy-2d-sections");
+    let mut body = serde_json::to_value(&scene)?;
+    let object = body
+        .as_object_mut()
+        .ok_or("the cooked body is not a JSON object")?;
+    assert!(object.contains_key("colliders_2d"));
+    assert!(object.contains_key("effectors_2d"));
+    object.retain(|key, _| key != "colliders_2d" && key != "effectors_2d");
+    assert!(!object.contains_key("colliders_2d"));
+    assert!(!object.contains_key("effectors_2d"));
+    let payload = serde_json::to_vec(&body)?;
+    let mut bytes = Vec::with_capacity(HEADER_SIZE + payload.len());
+    bytes.extend_from_slice(&COOKED_SCENE_MAGIC);
+    bytes.extend_from_slice(&COOKED_SCENE_VERSION.to_le_bytes());
+    bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    let mut digest = [0u8; 32];
+    digest[..8].copy_from_slice(&checksum_of(&payload).to_le_bytes());
+    bytes.extend_from_slice(&digest);
+    bytes.extend_from_slice(&payload);
+    let decoded = CookedScene::decode(&bytes)?;
+    assert_eq!(decoded.scene_name, "legacy-2d-sections");
+    assert!(
+        decoded.colliders_2d.is_empty(),
+        "a payload without the 2D colliders section decodes with no colliders"
+    );
+    assert!(
+        decoded.effectors_2d.is_empty(),
+        "a payload without the 2D effectors section decodes with no effectors"
+    );
+    Ok(())
+}
