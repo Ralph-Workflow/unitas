@@ -5,17 +5,20 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use unitas_asset::cooked_scene::CookedTextureBlob;
+use unitas_asset::meta::GuidIndex;
 use unitas_asset::scene::{
     AmbientMode, CameraClearFlags, CameraComponent, FogKind as SceneFogKind, LightComponent,
     MeshRendererComponent, RenderBinding, SceneEnvironment, SceneLightKind, SpriteDrawMode,
     SpriteRendererComponent,
 };
+use unitas_asset::texture::CUBEMAP_FACE_COUNT;
 use unitas_asset::texture::import::TextureImportSettings;
 use unitas_core::{EntityId, IDENTITY_ROTATION, SceneChange, SceneGraph, Transform, rotate_vector};
 use unitas_render::image::Image;
 use unitas_render::{
     AmbientSettings, Camera, DirectionalLight, EnvironmentSettings, FogKind, FogSettings, Light2D,
-    Light2DKind, MAX_LIGHTS_2D, Mat4, Mesh, MeshAttributes, Renderer, SkyboxSettings, Vec3, cube,
+    Light2DKind, MAX_LIGHTS_2D, Mat4, Mesh, MeshAttributes, Renderer, SkyboxCubemap,
+    SkyboxSettings, Vec3, cube,
     cull::{Aabb, Frustum, visible},
     gpu::{GpuLight, GpuLightKind, MAX_GPU_LIGHTS},
     look_at,
@@ -274,6 +277,12 @@ pub struct RenderWorld {
     pub(crate) tilemaps: HashMap<u64, RenderTilemap>,
     ambient: [f32; 3],
     environment: Option<SceneEnvironment>,
+    /// The cubemap the scene's skybox material resolved to, bound for the
+    /// sky pass.
+    skybox_cubemap: Option<Arc<SkyboxCubemap>>,
+    /// The assets of the project the scene belongs to, so the skybox
+    /// material can be resolved to the file that holds it.
+    skybox_asset_paths: HashMap<String, PathBuf>,
     pub(crate) sprites: Vec<RenderSprite>,
     sorting_groups: HashMap<EntityId, RenderSortingGroup>,
     pub(crate) sprite_asset_paths: HashMap<String, PathBuf>,
@@ -306,6 +315,8 @@ impl Default for RenderWorld {
             tilemaps: HashMap::new(),
             ambient: [0.0; 3],
             environment: None,
+            skybox_cubemap: None,
+            skybox_asset_paths: HashMap::new(),
             sprites: Vec::new(),
             sorting_groups: HashMap::new(),
             sprite_asset_paths: HashMap::new(),
@@ -928,14 +939,16 @@ impl Runtime {
             None => ([0.0, 1.0, 0.0], [1.0, 1.0, 1.0], 0.0),
         };
         let skybox = SkyboxSettings {
-            // A scene that names a cubemap skybox material keeps the clear
-            // colour: unitas renders only the procedural gradient sky.
-            enabled: environment.skybox_material_guid.is_none(),
+            // A scene that names a cubemap skybox material draws that
+            // cubemap; a scene without one keeps the procedural sky.
+            enabled: environment.skybox_material_guid.is_none()
+                || self.render.skybox_cubemap.is_some(),
             zenith_color: color4(environment.ambient_sky_color),
             horizon_color: color4(environment.ambient_equator_color),
             sun_direction,
             sun_color: color4(sun_color),
             sun_disc_intensity,
+            cubemap: self.render.skybox_cubemap.clone(),
         };
         EnvironmentSettings {
             ambient,
@@ -1173,6 +1186,7 @@ impl Runtime {
         diagnostics: &mut Vec<(EntityId, String)>,
     ) {
         self.render.environment = environment.cloned();
+        self.render.skybox_cubemap = None;
         let Some(environment) = environment else {
             return;
         };
@@ -1183,13 +1197,115 @@ impl Runtime {
             self.set_ambient_light(environment.ambient_sky_color);
         }
         if let Some(guid) = environment.skybox_material_guid.as_deref() {
-            diagnostics.push((
-                EntityId::new(0),
-                format!(
-                    "the scene names the skybox material {guid} that unitas cannot render; the background keeps the clear colour"
-                ),
+            match self.resolve_skybox_cubemap(guid) {
+                Ok(cubemap) => {
+                    self.render.skybox_cubemap = Some(Arc::new(cubemap));
+                }
+                Err(message) => diagnostics.push((EntityId::new(0), message)),
+            }
+        }
+    }
+
+    /// Resolves the skybox material the scene names into the six-face
+    /// cubemap the sky samples. A material that is missing or malformed
+    /// keeps the clear colour and says why.
+    fn resolve_skybox_cubemap(&mut self, guid: &str) -> Result<SkyboxCubemap, String> {
+        let unrenderable = format!(
+            "the scene names the skybox material {guid} that unitas cannot render; the background keeps the clear colour"
+        );
+        let Some(material_path) = self.skybox_asset_path(guid) else {
+            return Err(unrenderable);
+        };
+        let material = unitas_asset::material::parse_material(&material_path)
+            .map_err(|error| format!("{unrenderable}: {error}"))?;
+        let Some(texture_guid) = material.main_tex_guid.as_deref() else {
+            return Err(format!("{unrenderable}: it names no texture"));
+        };
+        let Some(texture_path) = self.skybox_asset_path(texture_guid) else {
+            return Err(format!(
+                "{unrenderable}: the texture {texture_guid} is not in the project"
+            ));
+        };
+        let Some(cooked) = unitas_asset::texture::load_or_cook_texture(&texture_path) else {
+            return Err(format!(
+                "{unrenderable}: the texture {} cannot be cooked",
+                texture_path.display()
+            ));
+        };
+        if cooked.face_count != CUBEMAP_FACE_COUNT as u32 {
+            return Err(format!(
+                "{unrenderable}: the texture {} holds {} faces, not the six a cubemap sky needs",
+                texture_path.display(),
+                cooked.face_count
             ));
         }
+        let face_bytes = (cooked.width as usize) * (cooked.height as usize) * 4;
+        let mut faces: [Vec<u8>; CUBEMAP_FACE_COUNT] = std::array::from_fn(|_| Vec::new());
+        for (index, face) in faces.iter_mut().enumerate() {
+            let start = index * face_bytes;
+            let Some(chunk) = cooked.rgba.get(start..start + face_bytes) else {
+                return Err(format!(
+                    "{unrenderable}: the texture {} is malformed",
+                    texture_path.display()
+                ));
+            };
+            *face = chunk.to_vec();
+        }
+        SkyboxCubemap::new(cooked.width, faces).map_err(|error| format!("{unrenderable}: {error}"))
+    }
+
+    /// The file the given asset guid names, in the project the scene
+    /// belongs to.
+    fn skybox_asset_path(&mut self, guid: &str) -> Option<PathBuf> {
+        let lower = guid.trim().to_ascii_lowercase();
+        if let Some(path) = self.render.sprite_asset_paths.get(&lower) {
+            return Some(path.clone());
+        }
+        if self.render.skybox_asset_paths.is_empty() {
+            self.render.skybox_asset_paths = self.build_skybox_asset_paths();
+        }
+        self.render.skybox_asset_paths.get(&lower).cloned()
+    }
+
+    /// Indexes the assets of the project the scene belongs to.
+    fn build_skybox_asset_paths(&self) -> HashMap<String, PathBuf> {
+        let mut paths = HashMap::new();
+        for root in self.project_asset_roots() {
+            let Ok(index) = GuidIndex::build(&root) else {
+                continue;
+            };
+            for (guid, path) in index.iter() {
+                paths
+                    .entry(guid.to_ascii_lowercase())
+                    .or_insert_with(|| path.to_path_buf());
+            }
+        }
+        paths
+    }
+
+    /// The asset roots of the project the loaded scene belongs to.
+    fn project_asset_roots(&self) -> Vec<PathBuf> {
+        let mut roots = Vec::new();
+        // The first cooked root is the directory the scene lives in.
+        let Some(scene_dir) = self.cooked_audio_roots.first() else {
+            return roots;
+        };
+        for ancestor in scene_dir.ancestors() {
+            if ancestor.file_name().and_then(|name| name.to_str()) == Some("Assets") {
+                roots.push(ancestor.to_path_buf());
+                break;
+            }
+            if ancestor.join("ProjectSettings").is_dir() {
+                let assets = ancestor.join("Assets");
+                roots.push(if assets.is_dir() {
+                    assets
+                } else {
+                    ancestor.to_path_buf()
+                });
+                break;
+            }
+        }
+        roots
     }
 
     fn import_scene_mesh(

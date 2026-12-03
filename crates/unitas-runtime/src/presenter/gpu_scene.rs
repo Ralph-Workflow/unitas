@@ -92,6 +92,20 @@ pub fn collect_gpu_material_instances_for_culling_mask<'b>(
     runtime: &'b Runtime,
     culling_mask: u32,
 ) -> Vec<GpuMaterialInstance<'b>> {
+    let mut instances = instances_for_bindings(meshes, models, runtime, culling_mask);
+    instances.extend(particle_and_trail_instances(runtime));
+    instances
+}
+
+/// The instances of the given bindings alone, so a caller that stages its
+/// own bindings draws them without the particle and trail instances of the
+/// scene.
+pub(super) fn instances_for_bindings<'b>(
+    meshes: &'b [GpuMeshBinding],
+    models: &[Option<Mat4>],
+    runtime: &'b Runtime,
+    culling_mask: u32,
+) -> Vec<GpuMaterialInstance<'b>> {
     let mut instances = Vec::with_capacity(meshes.len());
     for (index, entry) in meshes.iter().enumerate() {
         if !entry.enabled {
@@ -121,6 +135,13 @@ pub fn collect_gpu_material_instances_for_culling_mask<'b>(
             uv_rect: FULL_UV_RECT,
         });
     }
+    instances
+}
+
+/// The particle and trail instances of the scene, which draw with the
+/// camera axes of the frame.
+fn particle_and_trail_instances(runtime: &Runtime) -> Vec<GpuMaterialInstance<'_>> {
+    let mut instances = Vec::new();
     let effect_mesh = runtime.effect_mesh();
     let (quad, quad_attributes) = particle_quad();
     let basis = particle_camera_basis(runtime);
@@ -288,11 +309,11 @@ pub(crate) fn scene_gpu_meshes_for_frustum(
         .collect()
 }
 
-/// The fraction of the overlay distance the quad is drawn at. The overlay
-/// distance is the camera's far clip plane, and a fragment exactly at the
-/// far plane fails the depth test the material pipeline uses, so the quad
-/// is drawn just inside it.
-const CAMERA_PLANE_DEPTH_FRACTION: f32 = 0.99;
+/// The fraction of the far plane the camera-plane overlay is pulled in by.
+///
+/// A quad exactly on the far plane shares the depth of the cleared depth
+/// buffer, so the depth test drops it and the video never draws.
+const FAR_PLANE_INSET: f32 = 0.001;
 
 /// The average colour of a video frame. The capture path draws geometry
 /// without materials, so the overlay carries the frame's flat colour for
@@ -317,7 +338,7 @@ fn average_color(image: &Image) -> [f32; 3] {
 }
 
 /// Builds GPU mesh bindings for `CameraFarPlane` video overlays targeting `camera_entity`.
-pub(crate) fn video_camera_plane_bindings_for_camera(
+pub fn video_camera_plane_bindings_for_camera(
     runtime: &Runtime,
     camera_entity: Option<EntityId>,
 ) -> Vec<GpuMeshBinding> {
@@ -351,22 +372,24 @@ pub(crate) fn video_camera_plane_bindings_for_camera(
         {
             continue;
         }
-        // The overlay sits at the camera's far plane, where the depth test
-        // rejects it, so it is drawn just inside the far plane.
-        let distance = overlay.distance * CAMERA_PLANE_DEPTH_FRACTION;
+        // The quad is pulled in from the far plane and scaled with it, so it
+        // still covers the camera frame at the depth it draws at.
+        let inset = 1.0 - FAR_PLANE_INSET;
+        let distance = overlay.distance * inset;
+        let size = [overlay.size[0] * inset, overlay.size[1] * inset];
         let center = [
             cam_pos[0] - backward[0] * distance,
             cam_pos[1] - backward[1] * distance,
             cam_pos[2] - backward[2] * distance,
         ];
         let model = Mat4::from_cols_array([
-            right[0] * overlay.size[0],
-            right[1] * overlay.size[0],
-            right[2] * overlay.size[0],
+            right[0] * size[0],
+            right[1] * size[0],
+            right[2] * size[0],
             0.0,
-            up[0] * overlay.size[1],
-            up[1] * overlay.size[1],
-            up[2] * overlay.size[1],
+            up[0] * size[1],
+            up[1] * size[1],
+            up[2] * size[1],
             0.0,
             backward[0],
             backward[1],
@@ -409,8 +432,264 @@ pub(crate) fn video_camera_plane_bindings_for_camera(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime::RenderCameraParams;
     use crate::video::{DecodedVideoClip, get_player_arc};
     use std::sync::Arc;
+
+    /// A runtime with a camera and a video player whose frame is decoded, so
+    /// the camera-plane overlay of the player exists.
+    fn runtime_with_camera_plane_video(
+        camera_params: RenderCameraParams,
+        camera_position: [f32; 3],
+    ) -> Result<(Runtime, EntityId, u64), Box<dyn std::error::Error>> {
+        let mut runtime = Runtime::new()?;
+        // The camera needs a runtime object, so its world transform can be set.
+        let camera_entity = runtime.create_runtime_object("Camera")?;
+        let camera = runtime.register_render_camera(Some(camera_entity));
+        assert!(runtime.set_render_camera_params(camera, camera_params));
+        runtime.set_runtime_object_transform(
+            camera_entity,
+            camera_position.map(f64::from),
+            [0.0, 0.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+        )?;
+        let video_entity = EntityId::new(7);
+        let player_id = runtime.create_video_player(video_entity);
+        let rgba: Vec<u8> = vec![10, 20, 30, 255, 40, 50, 60, 255];
+        {
+            let player_arc = get_player_arc(player_id).ok_or("player missing")?;
+            let mut player = player_arc
+                .lock()
+                .map_err(|_| std::io::Error::from(std::io::ErrorKind::Other))?;
+            player.decoded = Some(Arc::new(DecodedVideoClip {
+                width: 2,
+                height: 1,
+                fps_num: 30,
+                fps_den: 1,
+                duration_micros: 66_666,
+                frames_rgba: vec![rgba],
+                audio: None,
+            }));
+        }
+        assert!(runtime.play_video_player(player_id));
+        Ok((runtime, camera_entity, player_id))
+    }
+
+    /// The length of a column of the model matrix.
+    fn column_length(model: &Mat4, column: usize) -> f32 {
+        let axis = [
+            model.get(0, column),
+            model.get(1, column),
+            model.get(2, column),
+        ];
+        (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt()
+    }
+
+    #[test]
+    fn the_camera_plane_video_draws_for_its_authored_target_camera()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut runtime = Runtime::new()?;
+        let camera_a = EntityId::new(3);
+        let camera_b = EntityId::new(4);
+        runtime.register_render_camera(Some(camera_a));
+        runtime.register_render_camera(Some(camera_b));
+        let video_entity = EntityId::new(7);
+        let player_id = runtime.create_video_player(video_entity);
+        // The player targets the camera it draws for.
+        assert!(runtime.set_video_player_target_entity(player_id, camera_b));
+        let rgba: Vec<u8> = vec![10, 20, 30, 255, 40, 50, 60, 255];
+        {
+            let player_arc = get_player_arc(player_id).ok_or("player missing")?;
+            let mut player = player_arc
+                .lock()
+                .map_err(|_| std::io::Error::from(std::io::ErrorKind::Other))?;
+            player.decoded = Some(Arc::new(DecodedVideoClip {
+                width: 2,
+                height: 1,
+                fps_num: 30,
+                fps_den: 1,
+                duration_micros: 66_666,
+                frames_rgba: vec![rgba],
+                audio: None,
+            }));
+        }
+        assert!(runtime.play_video_player(player_id));
+
+        let overlay = runtime
+            .video_camera_plane_overlay(player_id)
+            .ok_or("the camera plane overlay is missing")?;
+        assert_eq!(
+            overlay.camera,
+            Some(camera_b),
+            "the overlay belongs to the camera the player targets"
+        );
+        let bindings_b = video_camera_plane_bindings_for_camera(&runtime, Some(camera_b));
+        assert_eq!(
+            bindings_b.len(),
+            1,
+            "the targeted camera draws the video overlay"
+        );
+        assert!(
+            video_camera_plane_bindings_for_camera(&runtime, Some(camera_a)).is_empty(),
+            "the other camera must not draw the video of another camera"
+        );
+        // The player map is process wide, so the player is destroyed here:
+        // a live player would place its overlay in the next test's camera.
+        assert!(runtime.destroy_video_player(player_id));
+        Ok(())
+    }
+
+    #[test]
+    fn the_camera_plane_overlay_is_sized_and_placed_by_its_camera()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let camera_position = [23.0, 0.0, 0.0];
+        let (mut runtime, camera_entity, player_id) = runtime_with_camera_plane_video(
+            RenderCameraParams {
+                field_of_view: 45.0,
+                far_clip_plane: 100.0,
+                ..RenderCameraParams::default()
+            },
+            camera_position,
+        )?;
+        let overlay = runtime
+            .video_camera_plane_overlay(player_id)
+            .ok_or("the camera plane overlay is missing")?;
+        // The overlay covers the frame of the camera: its height is the frame
+        // height at the far plane of the camera.
+        let expected_height = 2.0 * 100.0 * (45.0f32.to_radians() * 0.5).tan();
+        assert!(
+            (overlay.size[1] - expected_height).abs() < 1e-2,
+            "the overlay is as tall as the camera frame, got {}",
+            overlay.size[1]
+        );
+        let [screen_width, screen_height] = runtime.ui_screen_size();
+        let aspect = screen_width / screen_height;
+        assert!(
+            (overlay.size[0] - expected_height * aspect).abs() < 1e-2,
+            "the overlay is as wide as the camera frame, got {}",
+            overlay.size[0]
+        );
+
+        let bindings = video_camera_plane_bindings_for_camera(&runtime, Some(camera_entity));
+        // The video players of the other tests share the process-wide player
+        // map, so the binding of this camera is the one at this camera's place.
+        let binding = bindings
+            .iter()
+            .find(|binding| (binding.model.get(3, 0) - camera_position[0]).abs() < 1e-2)
+            .ok_or("the overlay has no binding")?;
+        let inset = 1.0 - FAR_PLANE_INSET;
+        assert!(
+            (column_length(&binding.model, 0) - overlay.size[0] * inset).abs() < 1e-3,
+            "the quad is as wide as the camera frame"
+        );
+        assert!(
+            (column_length(&binding.model, 1) - overlay.size[1] * inset).abs() < 1e-3,
+            "the quad is as tall as the camera frame"
+        );
+        let center = [
+            binding.model.get(3, 0),
+            binding.model.get(3, 1),
+            binding.model.get(3, 2),
+        ];
+        let distance = [
+            center[0] - camera_position[0],
+            center[1] - camera_position[1],
+            center[2] - camera_position[2],
+        ];
+        let length =
+            (distance[0] * distance[0] + distance[1] * distance[1] + distance[2] * distance[2])
+                .sqrt();
+        assert!(
+            (length - overlay.distance * inset).abs() < 1e-3,
+            "the quad sits at the far plane of the camera, got {length}"
+        );
+        // The player map is process wide, so the player is destroyed here:
+        // a live player would place its overlay in the next test's camera.
+        assert!(runtime.destroy_video_player(player_id));
+        Ok(())
+    }
+
+    #[test]
+    fn the_camera_plane_overlay_follows_the_camera_transform()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let camera_position = [10.0, 0.0, 0.0];
+        let (mut runtime, camera_entity, player_id) =
+            runtime_with_camera_plane_video(RenderCameraParams::default(), camera_position)?;
+        let bindings = video_camera_plane_bindings_for_camera(&runtime, Some(camera_entity));
+        let binding = bindings
+            .iter()
+            .find(|binding| (binding.model.get(3, 0) - camera_position[0]).abs() < 1e-2)
+            .ok_or("the overlay has no binding")?;
+        let center = [
+            binding.model.get(3, 0),
+            binding.model.get(3, 1),
+            binding.model.get(3, 2),
+        ];
+        assert!(
+            (center[0] - 10.0).abs() < 1e-3,
+            "the overlay sits in front of its camera, got {}",
+            center[0]
+        );
+        // The player map is process wide, so the player is destroyed here:
+        // a live player would place its overlay in the next test's camera.
+        assert!(runtime.destroy_video_player(player_id));
+        Ok(())
+    }
+
+    #[test]
+    fn the_window_frame_draws_the_camera_plane_video() -> Result<(), Box<dyn std::error::Error>> {
+        let renderer = match unitas_render::Renderer::new() {
+            Ok(renderer) => Arc::new(renderer),
+            Err(error) => {
+                eprintln!("skipping GPU window video test, no GPU device available: {error}");
+                return Ok(());
+            }
+        };
+        let camera_position = [37.0, 0.0, 0.0];
+        let (mut runtime, _camera_entity, player_id) =
+            runtime_with_camera_plane_video(RenderCameraParams::default(), camera_position)?;
+        // The camera-plane overlay of this player sits in front of this
+        // camera; the other video draws of the scene ride other instances.
+        let mut presenter = crate::presenter::GpuFramePresenter::new(renderer);
+        presenter.bind_scene(&runtime);
+        let video_instances = Arc::new(std::sync::Mutex::new(0usize));
+        {
+            let video_instances = Arc::clone(&video_instances);
+            presenter.set_surface_render_hook(Box::new(move |_renderer, frame| {
+                let mut guard = video_instances
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                *guard = frame
+                    .instances
+                    .iter()
+                    .filter(|instance| (instance.model.get(3, 0) - camera_position[0]).abs() < 1e-2)
+                    .count();
+                Ok(())
+            }));
+        }
+        let info = crate::presenter::FrameInfo {
+            frame_index: 1,
+            width: 64,
+            height: 64,
+            delta_seconds: 1.0 / 60.0,
+        };
+        presenter.present_window_frame(&runtime, &info);
+        assert!(
+            presenter.take_last_error().is_none(),
+            "the windowed present failed"
+        );
+        assert!(
+            *video_instances
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                >= 1,
+            "the window frame must draw the camera plane video overlay"
+        );
+        // The player map is process wide, so the player is destroyed here:
+        // a live player would place its overlay in the next test's camera.
+        assert!(runtime.destroy_video_player(player_id));
+        Ok(())
+    }
 
     #[test]
     fn camera_far_plane_video_is_consumed_per_selected_camera()
@@ -463,6 +742,9 @@ mod tests {
             bindings_b.is_empty(),
             "non-selected camera B must not receive camera A's overlay"
         );
+        // The player map is process wide, so the player is destroyed here:
+        // a live player would place its overlay in the next test's camera.
+        assert!(runtime.destroy_video_player(player_id));
         Ok(())
     }
 

@@ -50,6 +50,8 @@ mod gpu_multisample;
 mod gpu_pipelines;
 #[path = "gpu_shader.rs"]
 mod gpu_shader;
+#[path = "gpu_skybox.rs"]
+mod gpu_skybox;
 #[path = "gpu_surface.rs"]
 mod gpu_surface;
 #[path = "gpu_ui.rs"]
@@ -432,6 +434,7 @@ pub struct Renderer {
     skybox_cubemap_layout: wgpu::BindGroupLayout,
     default_skybox_cubemap_bind_group: wgpu::BindGroup,
     skybox_cubemap_bind_group: Mutex<Option<wgpu::BindGroup>>,
+    bound_skybox_cubemap: Mutex<Option<Arc<SkyboxCubemap>>>,
     view_depth: Mutex<Option<(u32, u32, wgpu::Texture)>>,
     text: Mutex<TextState>,
     capture_ui_state: Mutex<gpu_capture::CaptureUiState>,
@@ -766,6 +769,7 @@ impl Renderer {
             skybox_cubemap_layout,
             default_skybox_cubemap_bind_group,
             skybox_cubemap_bind_group: Mutex::new(None),
+            bound_skybox_cubemap: Mutex::new(None),
             view_depth: Mutex::new(None),
             text: Mutex::new(text),
             capture_ui_state: Mutex::new(gpu_capture::CaptureUiState::default()),
@@ -844,12 +848,6 @@ impl Renderer {
         state.ambient = ambient;
     }
 
-    /// Sets the procedural sky drawn behind the scene.
-    pub fn set_skybox_settings(&self, settings: SkyboxSettings) {
-        let mut state = lock(&self.lighting);
-        state.environment.skybox = settings;
-    }
-
     /// Uploads a cubemap for skybox rendering, or clears it to fall back to the procedural sky.
     pub fn set_skybox_cubemap(&self, cubemap: Option<&SkyboxCubemap>) {
         let bind_group = cubemap.map(|cube| {
@@ -862,6 +860,7 @@ impl Renderer {
             )
         });
         *lock(&self.skybox_cubemap_bind_group) = bind_group;
+        *lock(&self.bound_skybox_cubemap) = cubemap.map(|cube| Arc::new(cube.clone()));
     }
 
     /// Returns true when a cubemap is bound for skybox rendering.
@@ -882,7 +881,7 @@ impl Renderer {
     }
 
     pub fn skybox_settings(&self) -> SkyboxSettings {
-        lock(&self.lighting).environment.skybox
+        lock(&self.lighting).environment.skybox.clone()
     }
 
     pub fn fog_settings(&self) -> FogSettings {
@@ -2044,7 +2043,7 @@ impl Renderer {
             (
                 lighting.lights.clone(),
                 lighting.ambient,
-                lighting.environment,
+                lighting.environment.clone(),
             )
         };
         pack_globals_uniform(&PackGlobalsUniformParams {

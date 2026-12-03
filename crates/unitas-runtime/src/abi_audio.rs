@@ -1747,6 +1747,9 @@ pub extern "C" fn unitas_runtime_audio_set_reverb_zone(
     x: f32,
     y: f32,
     z: f32,
+    size_x: f32,
+    size_y: f32,
+    size_z: f32,
     min_distance: f32,
     max_distance: f32,
     enabled: u8,
@@ -1759,6 +1762,7 @@ pub extern "C" fn unitas_runtime_audio_set_reverb_zone(
             EntityId::new(entity),
             unitas_audio::ReverbZone {
                 position: [x, y, z],
+                size: [size_x, size_y, size_z],
                 min_distance,
                 max_distance,
                 enabled: enabled != 0,
@@ -2251,7 +2255,7 @@ mod tests {
         );
         assert_eq!(
             unitas_runtime_audio_set_reverb_zone(
-                handle, entity, 1.0, 2.0, 3.0, 5.0, 15.0, 1, 0.8, 0.3, 0.6,
+                handle, entity, 1.0, 2.0, 3.0, 10.0, 10.0, 10.0, 5.0, 15.0, 1, 0.8, 0.3, 0.6,
             ),
             0
         );

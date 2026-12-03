@@ -2244,8 +2244,9 @@ fn skybox_draws_a_zenith_gradient_and_a_sun_disc() -> Result<(), Box<dyn std::er
         sun_direction: [0.0, 0.0, 1.0],
         sun_color: [1.0, 0.95, 0.8, 1.0],
         sun_disc_intensity: 1.0,
+        cubemap: None,
     };
-    renderer.set_skybox_settings(settings);
+    renderer.set_skybox_settings(settings.clone());
     let frame = renderer.render_offscreen(
         &instances,
         &camera(),

@@ -33,6 +33,7 @@ use unitas_render::{
 use winit::window::Window;
 
 use crate::Runtime;
+use crate::canvas::WorldCameraTransform;
 use crate::canvas_gpu::canvas_ui_items;
 #[cfg(feature = "device")]
 use crate::input::InputState;
@@ -44,6 +45,7 @@ pub(crate) use gpu_scene::scene_gpu_meshes_for_frustum;
 pub use gpu_scene::{
     GpuMeshBinding, collect_gpu_material_instances_for_culling_mask,
     collect_gpu_material_instances_from, effect_model_mat4, gpu_material_for, scene_gpu_meshes,
+    video_camera_plane_bindings_for_camera,
 };
 
 #[cfg(feature = "device")]
@@ -1772,6 +1774,7 @@ impl<'a> GpuFramePresenter<'a> {
             callback(runtime, frame)?;
         }
         self.apply_pending_display_settings(runtime);
+        feed_canvas_presentation(runtime, frame);
         self.mix_and_push_audio(runtime, frame.delta_seconds);
         // The next frame's UpdateAudio must not mix again while this
         // producer keeps owning every frame's transport mix.
@@ -1802,8 +1805,19 @@ impl<'a> GpuFramePresenter<'a> {
             self.state.sprites_dirty = false;
         }
         let (camera, view, background) = self.resolved_camera_and_view(runtime, width, height);
-        let instances =
+        // The camera-plane video overlays draw for the camera of the frame,
+        // so the video of a player that targets this camera reaches the
+        // window.
+        let video_bindings =
+            video_camera_plane_bindings_for_camera(runtime, self.camera_binding.entity);
+        let mut instances =
             collect_gpu_material_instances_from(&self.meshes, &self.state.models, runtime);
+        instances.extend(gpu_scene::instances_for_bindings(
+            &video_bindings,
+            &[],
+            runtime,
+            u32::MAX,
+        ));
         let light = self.light;
         let ambient = if self.ambient == [0.0, 0.0, 0.0] {
             runtime.ambient()
@@ -1859,8 +1873,16 @@ impl<'a> GpuFramePresenter<'a> {
         self.renderer
             .set_sample_count(msaa_sample_count_for_runtime(runtime));
         let (camera, view, background) = self.resolved_camera_and_view(runtime, width, height);
-        let instances =
+        let video_bindings =
+            video_camera_plane_bindings_for_camera(runtime, self.camera_binding.entity);
+        let mut instances =
             collect_gpu_material_instances_from(&self.meshes, &self.state.models, runtime);
+        instances.extend(gpu_scene::instances_for_bindings(
+            &video_bindings,
+            &[],
+            runtime,
+            u32::MAX,
+        ));
         self.renderer.set_scene_lighting(&self.lights, ambient);
         self.renderer.set_lights_2d(&self.lights_2d);
         let canvas = canvas_ui_items(runtime, width, height);
@@ -1896,6 +1918,48 @@ impl<'a> GpuFramePresenter<'a> {
 }
 
 pub type GpuWindowPresenter<'a> = GpuFramePresenter<'a>;
+
+/// Feeds the canvas the transform of the camera of the frame and the
+/// composition of the IME, so a world-space canvas draws through the camera
+/// and a composition draws in the focused field.
+pub fn feed_canvas_presentation(runtime: &mut Runtime, frame: &FrameInfo) {
+    let world_camera = world_camera_transform(runtime, frame);
+    let preedit = runtime.ime_preedit();
+    let preedit_caret = runtime.ime_preedit_caret();
+    let screen_size = [frame.width as f32, frame.height as f32];
+    for scene in &mut runtime.scenes {
+        let canvas = scene.ui.canvas_mut();
+        canvas.set_world_camera(world_camera);
+        let focused = canvas
+            .focused_button(screen_size)
+            .filter(|entity| canvas.input_field(*entity).is_some());
+        if let Some(entity) = focused {
+            canvas.set_input_field_preedit(entity, &preedit, preedit_caret);
+        }
+    }
+}
+
+/// The view-projection of the camera of the frame, so a world-space canvas
+/// draws through the camera the frame draws with.
+fn world_camera_transform(runtime: &Runtime, frame: &FrameInfo) -> Option<WorldCameraTransform> {
+    let aspect = if frame.height > 0 {
+        frame.width.max(1) as f32 / frame.height as f32
+    } else {
+        1.0
+    };
+    let (_, scene_camera) = runtime.ordered_scene_cameras().into_iter().next()?;
+    let projection =
+        crate::runtime::projection_for(&scene_camera.params, aspect).projection_matrix();
+    let view = scene_camera
+        .entity
+        .and_then(|entity| runtime.entity_transform(entity))
+        .map(|transform| view_matrix_from_transform(&transform))
+        .unwrap_or_else(Mat4::identity);
+    let view_projection = projection.mul_mat4(&view);
+    Some(WorldCameraTransform::from_view_projection(
+        *view_projection.as_array(),
+    ))
+}
 
 pub fn transform_to_mat4(transform: &Transform) -> Mat4 {
     let rotation = transform.rotation;

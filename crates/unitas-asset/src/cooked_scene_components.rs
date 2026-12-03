@@ -287,4 +287,25 @@ Transform: {m_GameObject: {fileID: 1}, m_Father: {fileID: 0}}
         assert!(cook_reverb_zones(&[]).is_empty());
         Ok(())
     }
+
+    #[test]
+    fn an_authored_reverb_zone_reaches_the_assembled_scene_and_the_cooked_record(
+    ) -> Result<(), Box<dyn Error>> {
+        let yaml = "%YAML 1.1\n--- !u!1 &10\nGameObject:\n  m_Name: Hall\n--- !u!4 &11\nTransform:\n  m_GameObject: {fileID: 10}\n  m_Father: {fileID: 0}\n--- !u!89 &12\nAudioReverbZone:\n  m_GameObject: {fileID: 10}\n  m_Enabled: 1\n  m_MinDistance: 2\n  m_MaxDistance: 40\n  m_Center: {x: 0, y: 1, z: 2}\n  m_Size: {x: 10, y: 12, z: 14}\n  m_Mix: 0.75\n  m_DecayTime: 2.5\n  m_Density: 0.5\n  m_Room: 0.25\n";
+        let assembled = assemble_scene_bundle(&unity_yaml::parse(yaml)?)?;
+        assert_eq!(assembled.reverb_zones.len(), 1);
+        let (entity, zone) = &assembled.reverb_zones[0];
+        assert_eq!(zone.center, [0.0, 1.0, 2.0]);
+        assert_eq!(zone.size, [10.0, 12.0, 14.0]);
+        assert_eq!(zone.min_distance, 2.0);
+        assert_eq!(zone.max_distance, 40.0);
+        assert_eq!(zone.mix, 0.75);
+        let cooked = cook_reverb_zones(&assembled.reverb_zones);
+        assert_eq!(cooked.len(), 1);
+        assert_eq!(cooked[0].entity, entity.as_u64());
+        assert_eq!(cooked[0].size, [10.0, 12.0, 14.0]);
+        assert_eq!(cooked[0].mix, 0.75);
+        assert!(cooked[0].enabled);
+        Ok(())
+    }
 }

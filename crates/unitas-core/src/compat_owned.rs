@@ -930,11 +930,21 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 missing: None,
             },
             OwnedCapabilityPart {
-                behavior: "light probes and reflection probes are sampled, cubemap skybox materials are rendered, realtime area lights contribute light, runtime RenderSettings changes and DynamicGI.UpdateEnvironment recompute the environment, and split shadow cascades with the URP shadow-atlas resolution source and tent filter ladder are rendered",
+                behavior: "a scene that names a cross-layout cubemap skybox material resolves the material to its cooked six-face artifact and renders the sky by sampling that cube texture, while a missing or malformed material keeps the clear colour and reports a diagnostic that names the asset",
+                location: "crates/unitas-runtime/src/runtime_render.rs",
+                evidence: &[
+                    "crates/unitas-runtime/tests/skybox_cubemap_tests.rs::a_scene_naming_a_cubemap_skybox_material_draws_the_cubemap",
+                    "crates/unitas-runtime/tests/skybox_cubemap_tests.rs::a_scene_naming_a_missing_skybox_material_keeps_the_clear_colour_and_says_why",
+                    "crates/unitas-render/src/gpu_tests.rs::skybox_cubemap_samples_directional_faces",
+                ],
+                missing: None,
+            },
+            OwnedCapabilityPart {
+                behavior: "light probes and reflection probes are sampled, 6-Sided and Panoramic skybox materials are rendered, realtime area lights contribute light, runtime RenderSettings changes and DynamicGI.UpdateEnvironment recompute the environment, and split shadow cascades with the URP shadow-atlas resolution source and tent filter ladder are rendered",
                 location: "crates/unitas-render/src/gpu.rs",
                 evidence: &[],
                 missing: Some(
-                    "light probes, reflection probes and baked lightmaps are not sampled; cubemap, 6-Sided and Panoramic skybox materials are not rendered, so a scene that names one keeps the clear colour and reports a diagnostic; realtime area lights do not contribute light; runtime RenderSettings mutation and DynamicGI.UpdateEnvironment are not implemented, so the environment is fixed at scene load; TMP textInfo, SDF shaders, sprite tags and rich-text tags remain missing (recorded in the TXT-001 row); cascade splitting for shadowCascades 2/4, per-renderer ShadowCastingMode, URP 14's UniversalRenderPipelineAsset shadow-atlas resolution source and cascade model, and URP's 5x5 and 7x7 tent filter ladder are not implemented; recorded approximations: Skybox-mode ambient is approximated because there is no cubemap probe, a light that serializes no inner spot angle (Unity's m_InnerSpotAngle) falls back to the outer spot angle, Unity's custom ambient mode is approximated by a flat ambient taken from the ambient sky colour, sprites and UI are unfogged, and a scene that names a project-authored skybox material leaves the skybox disabled and reports a diagnostic that names the material by its Unity asset guid (the material's asset name lives in a separate .mat file the scene importer never reads, so the guid is the honest identifier), while Unity's built-in default skybox material is treated as the procedural default; the skybox, fog, ambient and light-falloff evidence is numeric pixel assertion over real offscreen GPU captures, because the render crate holds no stored golden reference image; owed red gates: make verify-perf (owner: content and simulation; trigger: every milestone touching import, scene load, physics or animation; next action: run it against the import change), make verify-web (owner: platforms; trigger: web bootstrap, web packaging or wasm runtime surface; next action: run it, because the WGSL Globals layout and the Opaque pass changed), and make verify-samples (owner: editor and engine proof; trigger: bridge script compilation or the play pipeline, or samples/; next action: run it with the scenario selection tools/verify_samples.py now accepts (--project NAME, --id ID), because the unselected full lane still runs every scenario of all three games with unbounded lane time)",
+                    "light probes, reflection probes and baked lightmaps are not sampled; 6-Sided and Panoramic skybox materials are not rendered, so a scene that names one keeps the clear colour and reports a diagnostic; realtime area lights do not contribute light; runtime RenderSettings mutation and DynamicGI.UpdateEnvironment are not implemented, so the environment is fixed at scene load; TMP textInfo, SDF shaders, sprite tags and rich-text tags remain missing (recorded in the TXT-001 row); cascade splitting for shadowCascades 2/4, per-renderer ShadowCastingMode, URP 14's UniversalRenderPipelineAsset shadow-atlas resolution source and cascade model, and URP's 5x5 and 7x7 tent filter ladder are not implemented; recorded approximations: Skybox-mode ambient is approximated because there is no cubemap probe, a light that serializes no inner spot angle (Unity's m_InnerSpotAngle) falls back to the outer spot angle, Unity's custom ambient mode is approximated by a flat ambient taken from the ambient sky colour, sprites and UI are unfogged, and a scene that names a project-authored skybox material leaves the skybox disabled and reports a diagnostic that names the material by its Unity asset guid (the material's asset name lives in a separate .mat file the scene importer never reads, so the guid is the honest identifier), while Unity's built-in default skybox material is treated as the procedural default; the skybox, fog, ambient and light-falloff evidence is numeric pixel assertion over real offscreen GPU captures, because the render crate holds no stored golden reference image; owed red gates: make verify-perf (owner: content and simulation; trigger: every milestone touching import, scene load, physics or animation; next action: run it against the import change), make verify-web (owner: platforms; trigger: web bootstrap, web packaging or wasm runtime surface; next action: run it, because the WGSL Globals layout and the Opaque pass changed), and make verify-samples (owner: editor and engine proof; trigger: bridge script compilation or the play pipeline, or samples/; next action: run it with the scenario selection tools/verify_samples.py now accepts (--project NAME, --id ID), because the unselected full lane still runs every scenario of all three games with unbounded lane time)",
                 ),
             },
             OwnedCapabilityPart {
@@ -2315,11 +2325,16 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 missing: None,
             },
             OwnedCapabilityPart {
-                behavior: "Application.targetFrameRate and QualitySettings.vSyncCount runtime pacing, Screen.SetResolution and FullScreenMode switching, multi-display output, and HDR display output are enforced",
+                behavior: "Application.targetFrameRate and QualitySettings.vSyncCount runtime pacing, Screen.SetResolution and FullScreenMode switching are enforced through the display ABI and the window's pending-reconfigure seam",
                 location: "crates/unitas-runtime/src/window.rs",
-                evidence: &[],
+                evidence: &[
+                    "crates/unitas-runtime/src/window.rs::frame_pacing_wait_duration_respects_target_frame_rate_only_when_vsync_is_zero",
+                    "crates/unitas-runtime/src/window.rs::pacing_requests_the_next_redraw_before_it_waits",
+                    "crates/unitas-runtime/src/window.rs::pending_window_reconfigure_stays_queued_until_a_window_can_apply_it",
+                    "crates/unitas-runtime/src/presenter_tests.rs::runtime_display_ffi_controls_resolution_vsync_frame_rate_quality_and_quit",
+                ],
                 missing: Some(
-                    "Application.targetFrameRate and QualitySettings.vSyncCount runtime frame pacing enforcement, Screen.SetResolution and FullScreenMode switching, multi-display output (Display.displays), and HDR display output are not implemented",
+                    "multi-display output (Display.displays) and HDR display output are not implemented",
                 ),
             },
         ],
@@ -2402,11 +2417,19 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 missing: None,
             },
             OwnedCapabilityPart {
-                behavior: "world-space canvases, GridLayoutGroup, AspectRatioFitter, stencil Mask, dropdowns, GraphicRaycaster and PhysicsRaycaster, and UI Toolkit runtime documents are supported",
+                behavior: "world-space canvases resolve their layout through the camera transform and emit draw items and hit-test rectangles that the window's presenter feeds every frame",
+                location: "crates/unitas-runtime/src/presenter.rs",
+                evidence: &[
+                    "crates/unitas-runtime/tests/canvas_tests.rs::world_space_canvas_emits_draw_items_and_hit_tests_through_camera",
+                ],
+                missing: None,
+            },
+            OwnedCapabilityPart {
+                behavior: "GridLayoutGroup, AspectRatioFitter, stencil Mask, dropdowns, GraphicRaycaster and PhysicsRaycaster, and UI Toolkit runtime documents are supported",
                 location: "crates/unitas-runtime/src/canvas.rs",
                 evidence: &[],
                 missing: Some(
-                    "world-space canvases, GridLayoutGroup, AspectRatioFitter, stencil Mask, dropdowns, GraphicRaycaster and PhysicsRaycaster, and UI Toolkit runtime (UIDocument, UXML, USS) are not implemented",
+                    "GridLayoutGroup, AspectRatioFitter, stencil Mask, dropdowns (the managed classes hold their state instead of pushing it to the native canvas), GraphicRaycaster and PhysicsRaycaster, and UI Toolkit runtime (UIDocument, UXML, USS) are not implemented",
                 ),
             },
         ],
@@ -2472,11 +2495,30 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 missing: None,
             },
             OwnedCapabilityPart {
-                behavior: "TextMeshPro font assets, SDF shaders, TMP rich-text tags, text info, sprite assets, complex script and bidirectional layout mode selection, and IME text entry are supported",
+                behavior: "TMP rich-text tags split a label into styled spans that shape and draw with their own weight, colour and size, and an unknown tag stays literal text",
+                location: "crates/unitas-render/src/glyphs.rs",
+                evidence: &[
+                    "crates/unitas-render/src/glyphs_rich_text_tests.rs::parse_splits_bold_italic_and_color_spans",
+                    "crates/unitas-render/src/glyphs_rich_text_tests.rs::parse_splits_size_spans",
+                    "crates/unitas-render/src/glyphs_rich_text_tests.rs::parse_leaves_unknown_tags_literal",
+                ],
+                missing: None,
+            },
+            OwnedCapabilityPart {
+                behavior: "TMP text info counts (character, word and line) come from the native text layout across the ABI, and the managed TMP_TextInfo surface reports those counts with the preferred width and height metrics",
+                location: "bridge/UnityEngine/TextMeshPro/TMP_Text.cs",
+                evidence: &[
+                    "crates/unitas-runtime/tests/ui_components.rs::the_text_metrics_abi_reports_the_counts_of_the_text_it_laid_out",
+                    "bridge/Unitas.Bridge.Tests/TextMeshProTests.cs::TmpTextInfoAndPreferredMetricsReflectNativeAbi",
+                ],
+                missing: None,
+            },
+            OwnedCapabilityPart {
+                behavior: "TextMeshPro font assets, SDF shaders, sprite assets, complex script and bidirectional layout mode selection, and IME text entry are supported",
                 location: "crates/unitas-render/src/glyphs.rs",
                 evidence: &[],
                 missing: Some(
-                    "TMP_FontAsset, SDF shaders, TMP rich-text tag parsing, textInfo, sprite assets, complex-script and bidirectional text layout mode selection, and IME are not implemented",
+                    "TMP_FontAsset, SDF shaders, sprite assets, complex-script and bidirectional text layout mode selection, and IME text entry are not implemented",
                 ),
             },
         ],
@@ -2575,11 +2617,20 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 missing: None,
             },
             OwnedCapabilityPart {
-                behavior: "AudioMixer asset import with its group tree, snapshots, exposed parameters and snapshot transitions, the built-in mixer DSP effects, the distortion, reverb and chorus source filters, OnAudioFilterRead, AudioReverbZone, ambisonic decoding, and Microphone capture",
+                behavior: "an authored AudioReverbZone cooks into the scene, registers with the runtime audio world, and drives the wet send from the LISTENER's distance to the zone box, so the reverb tail belongs to the room the listener hears rather than to a source's place",
+                location: "crates/unitas-audio/src/lib.rs",
+                evidence: &[
+                    "crates/unitas-audio/src/lib.rs::the_wet_send_follows_the_listener_not_the_source",
+                    "crates/unitas-runtime/tests/reverb_zone_scene_tests.rs::a_cooked_reverb_zone_registers_with_the_runtime_audio_world",
+                ],
+                missing: None,
+            },
+            OwnedCapabilityPart {
+                behavior: "AudioMixer asset import with its group tree, snapshots, exposed parameters and snapshot transitions, the built-in mixer DSP effects, the distortion, reverb and chorus source filters, OnAudioFilterRead, ambisonic decoding, and Microphone capture",
                 location: "crates/unitas-audio/src/mixer.rs",
                 evidence: &[],
                 missing: Some(
-                    "the built-in mixer DSP effects, AudioDistortionFilter, AudioReverbFilter, AudioChorusFilter, OnAudioFilterRead, AudioReverbZone (no scene parse, so no distance-driven reverb zone send), ambisonic decoding, and Microphone capture are not implemented; every source observes the single shared post-mix bus rather than an isolated per-source tap, and the stream rebuild after a device error is not yet driven from the presenter's per-tick path",
+                    "the built-in mixer DSP effects, AudioDistortionFilter, AudioReverbFilter, AudioChorusFilter, OnAudioFilterRead, ambisonic decoding, and Microphone capture are not implemented; every source observes the single shared post-mix bus rather than an isolated per-source tap, and the stream rebuild after a device error is not yet driven from the presenter's per-tick path",
                 ),
             },
             OwnedCapabilityPart {
@@ -2613,11 +2664,25 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 missing: None,
             },
             OwnedCapabilityPart {
-                behavior: "camera plane and material override render modes, audio track routing to the mixer, DSP/game time synchronization, WebAssembly video decode, and HTTP/HLS/DASH streaming are executed",
+                behavior: "VideoRenderMode.CameraFarPlane presents the decoded frame as a camera-plane overlay quad in the window's camera pass, sized and placed by the camera the player targets, and the bridge's target camera reaches the native player",
+                location: "crates/unitas-runtime/src/presenter/gpu_scene.rs",
+                evidence: &[
+                    "crates/unitas-runtime/src/presenter/gpu_scene.rs::the_camera_plane_video_draws_for_its_authored_target_camera",
+                    "crates/unitas-runtime/src/presenter/gpu_scene.rs::the_camera_plane_overlay_is_sized_and_placed_by_its_camera",
+                    "crates/unitas-runtime/src/video_tests.rs::a_camera_far_plane_video_draws_an_overlay_sized_to_the_camera_frame",
+                ],
+                missing: None,
+            },
+            OwnedCapabilityPart {
+                behavior: "camera plane and material override render modes, audio track routing to the mixer, and DSP/game time synchronization are executed",
                 location: "crates/unitas-runtime/src/video.rs",
-                evidence: &[],
+                evidence: &[
+                    "crates/unitas-runtime/src/video_tests.rs::a_material_override_video_keeps_the_albedo_and_takes_no_camera_plane_overlay",
+                    "crates/unitas-runtime/src/video_tests.rs::a_video_frame_updates_the_target_material_and_fabricates_no_sprite",
+                    "crates/unitas-runtime/tests/video_tests.rs::video_playback_follows_mixer_clock_when_audio_track_exists",
+                ],
                 missing: Some(
-                    "camera plane and material override render modes, audio track routing to the mixer, DSP/game time synchronization, WebAssembly video decode, and HTTP/HLS/DASH streaming are not implemented",
+                    "WebAssembly video decode, and HTTP/HLS/DASH streaming are not implemented",
                 ),
             },
         ],

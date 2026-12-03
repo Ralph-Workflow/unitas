@@ -18,7 +18,7 @@ use crate::script_fields::FieldRenameMap;
 use crate::trail::{trail_renderer_component, TrailRendererBinding};
 use crate::unity_yaml::{self, Document, Node, Stream, YamlError};
 
-use self::scene_audio::collect_audio;
+use self::scene_audio::{collect_audio, collect_reverb_zones};
 use self::scene_navigation::{collect_navigation, is_nav_mesh_surface, NavigationInputs};
 use self::scene_physics::{
     apply_default_material, collect_physics, collect_physics_2d, is_character_controller,
@@ -711,6 +711,12 @@ pub struct AssembledScene {
     pub physics: Vec<PhysicsBinding>,
     pub physics_2d: AssembledScenePhysics,
     pub audio_bindings: Vec<AudioBinding>,
+    /// The reverb zones the scene authors, keyed by the entity that owns
+    /// them: the runtime registers them as the world's zone boxes.
+    pub reverb_zones: Vec<(
+        EntityId,
+        crate::cooked_scene_components::AudioReverbZoneComponent,
+    )>,
     pub render: RenderBinding,
     pub particles: Vec<ParticleBinding>,
     pub trails: Vec<TrailBinding>,
@@ -728,6 +734,10 @@ struct DocumentSet {
     physics: Vec<PhysicsBinding>,
     physics_2d: AssembledScenePhysics,
     audio_bindings: Vec<AudioBinding>,
+    reverb_zones: Vec<(
+        EntityId,
+        crate::cooked_scene_components::AudioReverbZoneComponent,
+    )>,
     render: RenderBinding,
     particles: Vec<ParticleBinding>,
     trails: Vec<TrailBinding>,
@@ -873,6 +883,7 @@ fn assemble_stream(
         physics: set.physics,
         physics_2d: set.physics_2d,
         audio_bindings: set.audio_bindings,
+        reverb_zones: set.reverb_zones,
         render: set.render,
         particles: set.particles,
         trails: set.trails,
@@ -1077,6 +1088,7 @@ fn assemble_documents(
         physics: Vec::new(),
         physics_2d: AssembledScenePhysics::default(),
         audio_bindings: Vec::new(),
+        reverb_zones: Vec::new(),
         render: RenderBinding::default(),
         particles: Vec::new(),
         trails: Vec::new(),
@@ -1160,6 +1172,7 @@ fn assemble_documents(
     set.physics = collect_physics(stream, &set.game_objects, &instance_roots, context.index)?;
     set.physics_2d = collect_physics_2d(stream, &set.game_objects, &instance_roots);
     set.audio_bindings = collect_audio(stream, &set.game_objects, &instance_roots, context.index)?;
+    set.reverb_zones = collect_reverb_zones(stream, &set.game_objects, &instance_roots);
     let index = context.index;
     let material_properties = &mut context.material_properties;
     set.render = collect_render(
@@ -1484,6 +1497,7 @@ fn expand_instance(
         .rigidbodies
         .extend(prefab_set.physics_2d.rigidbodies);
     set.audio_bindings.extend(prefab_set.audio_bindings);
+    set.reverb_zones.extend(prefab_set.reverb_zones);
     set.render.cameras.extend(prefab_set.render.cameras);
     set.render.renderers.extend(prefab_set.render.renderers);
     set.render.lights.extend(prefab_set.render.lights);

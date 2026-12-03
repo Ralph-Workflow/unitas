@@ -804,6 +804,18 @@ namespace UnityEngine.Video
                 }
             }
 
+            if (_renderMode == VideoRenderMode.CameraFarPlane || _renderMode == VideoRenderMode.CameraNearPlane)
+            {
+                // A camera-plane video draws in front of the camera it
+                // targets, so the runtime sizes and places the overlay for
+                // that camera.
+                GameObject? cameraOwner = _targetCamera != null ? _targetCamera.gameObject : null;
+                if (cameraOwner != null && !cameraOwner.IsDestroyed && cameraOwner.NativeEntityId != 0UL)
+                {
+                    return cameraOwner.NativeEntityId;
+                }
+            }
+
             GameObject? owner = OwnerOrNull;
             return owner != null && !owner.IsDestroyed ? owner.NativeEntityId : 0UL;
         }

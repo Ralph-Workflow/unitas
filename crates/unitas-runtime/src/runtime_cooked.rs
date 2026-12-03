@@ -719,6 +719,48 @@ fn audio_filter_kind_from_code(code: u8) -> AudioFilterKind {
     }
 }
 
+/// Registers the scene's reverb zones with the audio world: each authored
+/// zone becomes a world-space box whose wet send follows the listener.
+/// The zone's box center is authored in the game object's local space, so
+/// it moves with the game object's world transform.
+pub(crate) fn register_reverb_zones(
+    audio: &mut unitas_audio::AudioWorld,
+    scene: &CookedScene,
+    entity_base: u64,
+    graph: &SceneGraph,
+) {
+    for zone in &scene.reverb_zones {
+        let entity = EntityId::new(entity_base + zone.entity);
+        let origin = graph
+            .world_transform(entity)
+            .map(|transform| transform.translation)
+            .unwrap_or([0.0, 0.0, 0.0]);
+        let center = [
+            origin[0] + zone.center[0],
+            origin[1] + zone.center[1],
+            origin[2] + zone.center[2],
+        ];
+        // The zone's authored decay time sets the room's size, its density
+        // the damping, and its mix the wet level of the zone's reverb.
+        let room_size = (zone.decay_time / 3.0).clamp(0.0, 1.0);
+        let damping = (1.0 - zone.density).clamp(0.0, 1.0);
+        let wet_level = zone.mix.clamp(0.0, 1.0);
+        audio.set_reverb_zone(
+            entity,
+            unitas_audio::ReverbZone {
+                position: center,
+                size: zone.size,
+                min_distance: zone.min_distance,
+                max_distance: zone.max_distance,
+                enabled: zone.enabled,
+                room_size,
+                damping,
+                wet_level,
+            },
+        );
+    }
+}
+
 pub(crate) fn render_from_cooked(scene: &CookedScene) -> RenderBinding {
     let cameras = scene
         .cameras
@@ -1482,6 +1524,7 @@ mod baked_side_map_tests {
             dropdowns: Vec::new(),
             grid_layout_groups: Vec::new(),
             aspect_ratio_fitters: Vec::new(),
+            reverb_zones: Vec::new(),
             scene_name: String::from("probe"),
             digest: 0,
             nodes: vec![CookedNode {

@@ -3,6 +3,8 @@
 //! Every setting here is inert until it is enabled, so a scene that carries no
 //! environment data renders exactly like a scene that never had one.
 
+use std::sync::Arc;
+
 use crate::math::Vec3;
 
 /// The fog falloff curves Unity's `RenderSettings` exposes.
@@ -47,8 +49,9 @@ impl Default for FogSettings {
     }
 }
 
-/// The procedural sky: a zenith/horizon gradient with a sun disc.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// The sky drawn behind the scene: a zenith/horizon gradient with a sun
+/// disc, or the cubemap the scene's skybox material names.
+#[derive(Debug, Clone, PartialEq)]
 pub struct SkyboxSettings {
     pub enabled: bool,
     pub zenith_color: [f32; 4],
@@ -56,6 +59,9 @@ pub struct SkyboxSettings {
     pub sun_direction: [f32; 3],
     pub sun_color: [f32; 4],
     pub sun_disc_intensity: f32,
+    /// The cubemap the scene's skybox material resolved to; the sky samples
+    /// it instead of the gradient when it is set.
+    pub cubemap: Option<Arc<SkyboxCubemap>>,
 }
 
 impl Default for SkyboxSettings {
@@ -67,6 +73,7 @@ impl Default for SkyboxSettings {
             sun_direction: [0.0, 1.0, 0.0],
             sun_color: [1.0, 0.95, 0.8, 1.0],
             sun_disc_intensity: 1.0,
+            cubemap: None,
         }
     }
 }
@@ -138,7 +145,7 @@ impl SkyboxCubemap {
 }
 
 /// The environment of a scene: ambient, fog, and skybox.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct EnvironmentSettings {
     pub ambient: AmbientSettings,
     pub fog: FogSettings,

@@ -1005,7 +1005,17 @@ impl Runtime {
             }
             return;
         }
-        if let Some(camera) = self.scene_camera() {
+        // The player draws for the camera it targets: the target entity of a
+        // camera-plane player is that camera, so the overlay is sized and
+        // placed for it. A player without a camera target falls back to the
+        // camera of the scene.
+        let camera = self
+            .ordered_scene_cameras()
+            .into_iter()
+            .find(|(_, scene_camera)| scene_camera.entity == Some(target_entity))
+            .map(|(_, scene_camera)| scene_camera)
+            .or_else(|| self.scene_camera());
+        if let Some(camera) = camera {
             let overlay =
                 self.camera_plane_overlay(camera, target_entity, width, height, rgba.clone());
             self.set_video_camera_plane_overlay(player_id, overlay);

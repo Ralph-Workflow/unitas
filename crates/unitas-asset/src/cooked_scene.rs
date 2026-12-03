@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 use crate::collision::cook_collision_mesh;
 use crate::cooked_project::CookedProjectSettings;
 use crate::cooked_scene_components::{
-    cook_aspect_ratio_fitters, cook_dropdowns, cook_grid_layout_groups, CookedAspectRatioFitter,
-    CookedDropdown, CookedGridLayoutGroup,
+    cook_aspect_ratio_fitters, cook_dropdowns, cook_grid_layout_groups, cook_reverb_zones,
+    CookedAspectRatioFitter, CookedAudioReverbZone, CookedDropdown, CookedGridLayoutGroup,
 };
 use crate::cooked_scene_physics_2d::cook_physics_2d;
 use crate::meta::GuidIndex;
@@ -950,6 +950,10 @@ pub struct CookedScene {
     #[serde(default)]
     pub rigidbodies_2d: Vec<CookedRigidbody2D>,
     pub audio: Vec<CookedAudio>,
+    /// Optional: a payload cooked before the reverb zones existed carries no
+    /// section and still decodes, with no zones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reverb_zones: Vec<CookedAudioReverbZone>,
     pub cameras: Vec<CookedCamera>,
     pub mesh_renderers: Vec<CookedMeshRenderer>,
     pub lights: Vec<CookedLight>,
@@ -1350,6 +1354,9 @@ impl CookedScene {
         for record in &self.aspect_ratio_fitters {
             ids.push(record.entity);
         }
+        for record in &self.reverb_zones {
+            ids.push(record.entity);
+        }
         ids
     }
 }
@@ -1461,6 +1468,7 @@ fn cook_scene(
         &assembled.audio_bindings,
         &streamed_audio_cooked_dir(scene_path),
     )?;
+    let reverb_zones = cook_reverb_zones(&assembled.reverb_zones);
     let cameras = cook_cameras(&assembled.render.cameras);
     let mesh_renderers = cook_mesh_renderers(&assembled.render.renderers)?;
     let lights = cook_lights(&assembled.render.lights);
@@ -1503,6 +1511,7 @@ fn cook_scene(
         effectors_2d,
         rigidbodies_2d,
         audio,
+        reverb_zones,
         cameras,
         mesh_renderers,
         lights,

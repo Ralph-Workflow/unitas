@@ -543,9 +543,16 @@ struct SourceRender<'a> {
     pitch_base: f32,
 }
 
+/// A reverb zone as Unity authors it: a world-space box the listener sits
+/// in or near. The zone's wet send follows the LISTENER's distance to the
+/// box, not a source's: the reverb tail belongs to the room the listener
+/// hears, so every source in the same zone shares one send.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ReverbZone {
+    /// The world-space center of the zone box.
     pub position: [f32; 3],
+    /// The world-space size of the zone box.
+    pub size: [f32; 3],
     pub min_distance: f32,
     pub max_distance: f32,
     pub enabled: bool,
@@ -578,6 +585,9 @@ pub struct AudioWorld {
     filters: BTreeMap<EntityId, FilterChain>,
     reverb: Option<Reverb>,
     reverb_zones: BTreeMap<EntityId, ReverbZone>,
+    /// The wet send the listener's position gives the zones, resolved once
+    /// per mixed block.
+    reverb_zone_send: f32,
     reverb_send: Vec<f32>,
     lowpass_group_scratch: Vec<usize>,
     lowpass_bus_scratch: Vec<Vec<f32>>,
@@ -623,6 +633,7 @@ impl AudioWorld {
             filters: BTreeMap::new(),
             reverb: None,
             reverb_zones: BTreeMap::new(),
+            reverb_zone_send: 1.0,
             reverb_send: Vec::new(),
             lowpass_group_scratch: Vec::new(),
             lowpass_bus_scratch: Vec::new(),
@@ -1275,6 +1286,7 @@ impl AudioWorld {
     pub fn set_reverb_zone(&mut self, entity: EntityId, zone: ReverbZone) -> bool {
         let ReverbZone {
             position,
+            size,
             min_distance,
             max_distance,
             enabled,
@@ -1283,6 +1295,7 @@ impl AudioWorld {
             wet_level,
         } = zone;
         if position.iter().any(|value| !value.is_finite())
+            || size.iter().any(|value| !value.is_finite())
             || !min_distance.is_finite()
             || !max_distance.is_finite()
             || !room_size.is_finite()
@@ -1295,6 +1308,7 @@ impl AudioWorld {
         let max_d = max_distance.max(min_d);
         let zone = ReverbZone {
             position,
+            size: [size[0].abs(), size[1].abs(), size[2].abs()],
             min_distance: min_d,
             max_distance: max_d,
             enabled,
@@ -1315,6 +1329,27 @@ impl AudioWorld {
 
     pub fn reverb_zone(&self, entity: EntityId) -> Option<&ReverbZone> {
         self.reverb_zones.get(&entity)
+    }
+
+    /// The registered reverb zones with the entity that owns each.
+    pub fn reverb_zones(&self) -> Vec<(EntityId, ReverbZone)> {
+        self.reverb_zones
+            .iter()
+            .map(|(entity, zone)| (*entity, *zone))
+            .collect()
+    }
+
+    /// The wet send the zones give the listener's current position: the
+    /// strongest zone's ramp on the listener's distance to its box.
+    pub fn reverb_zone_send(&self) -> f32 {
+        self.reverb_zone_send
+    }
+
+    /// The listener's world position, or the origin when no listener is set.
+    pub fn listener_position(&self) -> [f32; 3] {
+        self.listener
+            .as_ref()
+            .map_or([0.0, 0.0, 0.0], |listener| listener.position)
     }
 
     pub fn has_filters(&self, entity: EntityId) -> bool {
@@ -1751,6 +1786,10 @@ impl AudioWorld {
         if self.reverb.is_some() {
             self.reverb_send.resize(n_frames * OUTPUT_CHANNELS, 0.0);
         }
+        // The zones shape the room the LISTENER hears: one send per block,
+        // shared by every source.
+        let zone_send = compute_reverb_zone_send(self.listener_position(), &self.reverb_zones);
+        self.reverb_zone_send = zone_send;
 
         let mut filtered = std::mem::take(&mut self.lowpass_group_scratch);
         self.mixer
@@ -2031,7 +2070,7 @@ impl AudioWorld {
             master_volume,
             music_streams,
             reverb,
-            reverb_zones,
+            reverb_zone_send,
             reverb_send,
             ..
         } = self;
@@ -2048,7 +2087,7 @@ impl AudioWorld {
         };
         let mut chain = filters.get_mut(&entity);
         let reverb_mix = if reverb.is_some() {
-            source.reverb_mix * compute_reverb_zone_send(source.position, reverb_zones)
+            source.reverb_mix * *reverb_zone_send
         } else {
             0.0
         };
@@ -2136,7 +2175,7 @@ impl AudioWorld {
             mixer,
             master_volume,
             reverb,
-            reverb_zones,
+            reverb_zone_send,
             reverb_send,
             ..
         } = self;
@@ -2154,7 +2193,7 @@ impl AudioWorld {
         };
         let mut chain = filters.get_mut(&entity);
         let reverb_mix = if reverb.is_some() {
-            source.reverb_mix * compute_reverb_zone_send(source.position, reverb_zones)
+            source.reverb_mix * *reverb_zone_send
         } else {
             0.0
         };
@@ -2344,8 +2383,11 @@ fn apply_filter_chain(chain: Option<&mut FilterChain>, left: f32, right: f32) ->
     }
 }
 
+/// The wet send the zones give a listener: the strongest zone's ramp on
+/// the LISTENER's distance to the zone box. Unity's reverb zone shapes the
+/// room the listener hears, so the send never depends on a source's place.
 fn compute_reverb_zone_send(
-    source_position: [f32; 3],
+    listener_position: [f32; 3],
     zones: &BTreeMap<EntityId, ReverbZone>,
 ) -> f32 {
     if zones.is_empty() {
@@ -2358,10 +2400,7 @@ fn compute_reverb_zone_send(
             continue;
         }
         any_enabled = true;
-        let dx = source_position[0] - zone.position[0];
-        let dy = source_position[1] - zone.position[1];
-        let dz = source_position[2] - zone.position[2];
-        let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+        let dist = distance_to_zone_box(listener_position, zone);
         let send = if dist <= zone.min_distance {
             1.0
         } else if dist >= zone.max_distance || zone.max_distance <= zone.min_distance {
@@ -2378,6 +2417,20 @@ fn compute_reverb_zone_send(
     } else {
         1.0
     }
+}
+
+/// The distance from a point to a zone box: zero inside the box, otherwise
+/// the distance to the nearest face.
+fn distance_to_zone_box(point: [f32; 3], zone: &ReverbZone) -> f32 {
+    let mut sum = 0.0_f32;
+    for (axis, point_axis) in point.iter().enumerate() {
+        let half = zone.size[axis].abs() * 0.5;
+        let delta = (*point_axis - zone.position[axis]).abs() - half;
+        if delta > 0.0 {
+            sum += delta * delta;
+        }
+    }
+    sum.sqrt()
 }
 
 fn compute_distance_attenuation(source: &AudioSource, dist: f32) -> f32 {
@@ -2444,3 +2497,74 @@ fn sample_custom_rolloff(points: &[(f32, f32)], dist: f32, max_distance: f32) ->
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod reverb_zone_tests {
+    use super::*;
+
+    fn zone() -> ReverbZone {
+        ReverbZone {
+            position: [0.0, 0.0, 0.0],
+            size: [10.0, 10.0, 10.0],
+            min_distance: 1.0,
+            max_distance: 20.0,
+            enabled: true,
+            room_size: 0.5,
+            damping: 0.5,
+            wet_level: 1.0,
+        }
+    }
+
+    /// A world with one zone box and a one-shot source that sits far
+    /// outside the box, so only the listener's place can move the send.
+    fn world_with_zone_and_source() -> AudioWorld {
+        let mut world = AudioWorld::new();
+        assert!(world.set_reverb_zone(EntityId::new(9), zone()));
+        let entity = EntityId::new(1);
+        world.ensure_source(entity);
+        world.set_source_position(entity, [100.0, 0.0, 0.0]);
+        let clip_id = world.register_clip(AudioClip::new(1, 48_000, vec![1.0; 480]));
+        world.set_source_clip(entity, Some(clip_id));
+        world.play(entity, false);
+        world
+    }
+
+    #[test]
+    fn the_wet_send_follows_the_listener_not_the_source() {
+        let mut inside = world_with_zone_and_source();
+        inside.set_listener([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let inside_mix = inside.mix(4096);
+        assert!(
+            inside_mix[960..].iter().any(|sample| sample.abs() > 0.0),
+            "a listener inside the zone must hear the zone's reverb tail"
+        );
+
+        let mut outside = world_with_zone_and_source();
+        outside.set_listener([100.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let outside_mix = outside.mix(4096);
+        assert!(
+            outside_mix[960..].iter().all(|sample| sample.abs() == 0.0),
+            "a listener outside the zone must hear no zone reverb"
+        );
+
+        // The dry signal is the same in both worlds: only the send moved.
+        assert_eq!(inside_mix[..960], outside_mix[..960]);
+    }
+
+    #[test]
+    fn the_zone_send_follows_the_listener_position() {
+        let mut world = world_with_zone_and_source();
+        world.set_listener([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        world.mix(16);
+        let inside = world.reverb_zone_send();
+        world.set_listener([12.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        world.mix(16);
+        let outside = world.reverb_zone_send();
+        assert!(
+            inside > outside,
+            "inside {inside} must exceed outside {outside}"
+        );
+        assert!((inside - 1.0).abs() < 1e-6);
+        assert!(outside < 1.0 && outside > 0.0);
+    }
+}

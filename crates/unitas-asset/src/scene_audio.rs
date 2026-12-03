@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use crate::audio_import::is_supported_audio_path;
+use crate::cooked_scene_components::AudioReverbZoneComponent;
 use crate::meta::GuidIndex;
 use crate::unity_yaml::{Document, Node, Stream};
 use unitas_core::EntityId;
@@ -104,6 +105,26 @@ pub fn collect_audio_filters(
         bindings.push((record.entity, audio_filter_component(kind, body)));
     }
     Ok(bindings)
+}
+
+/// The reverb zones a scene authors, keyed by the entity that owns them.
+/// The zone's own box, distances, and mix come from the component; the
+/// runtime turns them into the world's zone boxes.
+pub fn collect_reverb_zones(
+    stream: &Stream,
+    game_objects: &GameObjectRecords,
+    instance_roots: &HashSet<i64>,
+) -> Vec<(EntityId, AudioReverbZoneComponent)> {
+    crate::cooked_scene_components::collect_audio_reverb_zones(stream)
+        .into_iter()
+        .filter_map(|(file_id, zone)| {
+            if instance_roots.contains(&file_id) {
+                return None;
+            }
+            let record = game_objects.get(&file_id)?;
+            Some((record.entity, zone))
+        })
+        .collect()
 }
 
 fn filter_body(document: &Document) -> Option<(AudioFilterKind, &Node)> {

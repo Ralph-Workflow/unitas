@@ -1268,6 +1268,7 @@ mod sky_tests {
             sun_direction: [0.0, 0.0, 1.0],
             sun_color: [1.0, 0.95, 0.8, 1.0],
             sun_disc_intensity: 1.0,
+            cubemap: None,
         }
     }
 
