@@ -911,7 +911,9 @@ pub struct CookedScene {
     pub nodes: Vec<CookedNode>,
     pub scripts: Vec<CookedScript>,
     pub bodies: Vec<CookedPhysicsBody>,
+    #[serde(default)]
     pub colliders_2d: Vec<CookedCollider2D>,
+    #[serde(default)]
     pub effectors_2d: Vec<CookedEffector2D>,
     #[serde(default)]
     pub rigidbodies_2d: Vec<CookedRigidbody2D>,
@@ -919,6 +921,7 @@ pub struct CookedScene {
     pub cameras: Vec<CookedCamera>,
     pub mesh_renderers: Vec<CookedMeshRenderer>,
     pub lights: Vec<CookedLight>,
+    #[serde(default)]
     pub environment: Option<CookedSceneEnvironment>,
     pub sprites: Vec<CookedSprite>,
     pub particles: Vec<CookedParticle>,

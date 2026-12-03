@@ -46,18 +46,15 @@ pub struct SampleRing {
     callback_frames: AtomicU64,
     silent_frames: AtomicU64,
     underflow_frames: AtomicU64,
-    // Frames of resumed audio still to ramp up from silence after a
+    // Frames of resumed audio still to ramp up from the seam value after a
     // starvation. Zero means the ring plays continuously. Only the callback
     // thread touches it, so the relaxed discipline of the counters holds.
     ramp_up_remaining: AtomicU32,
-    // The value the callback emitted last, and the silence ramp that follows
-    // a starvation: the ramp starts at that value and reaches silence over
-    // DECLICK_FADE_FRAMES frames, so a pull that gets no audio at all ramps
-    // down instead of hard-zeroing a live tone.
-    last_emitted: AtomicU32,
-    tail_start: AtomicU32,
-    tail_done: AtomicU32,
-    tail_active: AtomicU32,
+    // The values the callback emitted last, one per channel. The starvation
+    // ramp starts from them so the seam is a ramp and not a step, and the
+    // resumed audio ramps back up from them.
+    last_left: AtomicU32,
+    last_right: AtomicU32,
 }
 
 impl SampleRing {
@@ -80,10 +77,8 @@ impl SampleRing {
             silent_frames: AtomicU64::new(0),
             underflow_frames: AtomicU64::new(0),
             ramp_up_remaining: AtomicU32::new(0),
-            last_emitted: AtomicU32::new(0),
-            tail_start: AtomicU32::new(0),
-            tail_done: AtomicU32::new(0),
-            tail_active: AtomicU32::new(0),
+            last_left: AtomicU32::new(0),
+            last_right: AtomicU32::new(0),
         }
     }
 
@@ -164,37 +159,31 @@ impl SampleRing {
         self.apply_declick(out, available, capacity_frames);
         available
     }
-    /// Shapes a starvation seam so the callback never hard-zeros a tone: the
-    /// starved pull fades its delivered tail toward silence, a pull that gets
-    /// too little audio to fade ramps the shortfall down from the value the
-    /// callback emitted last, and the next pull ramps the resumed audio back
-    /// up. Atomics only, no locks and no allocation: this runs inside the
-    /// device callback.
+    /// Shapes a starvation seam so the callback never hard-zeros a tone.
+    ///
+    /// A starved pull fades its delivered tail toward silence when it holds a
+    /// full declick window, and the frames the ring could not supply ramp
+    /// down from the value the callback emitted last. The next pull ramps the
+    /// resumed audio back up from that same value, so both seams are ramps
+    /// and not steps. Atomics only, no locks and no allocation: this runs
+    /// inside the device callback.
     fn apply_declick(&self, out: &mut [f32], available: usize, capacity_frames: usize) {
         if capacity_frames == 0 {
             return;
         }
         let starved = available < capacity_frames;
+        let seam_left = f32::from_bits(self.last_left.load(Ordering::Relaxed));
+        let seam_right = f32::from_bits(self.last_right.load(Ordering::Relaxed));
         let mut remaining = self.ramp_up_remaining.load(Ordering::Relaxed);
 
-        // The resumed audio ramps up from the silence the starvation left.
+        // The resumed audio ramps up from the value the starvation ended on,
+        // so the seam back into the signal is a ramp and not a step.
         if remaining > 0 && available > 0 {
-            let previous = f32::from_bits(self.last_emitted.load(Ordering::Relaxed));
-            let first = out[0];
-            let ratio = previous / first;
-            let floor = 1.0 / DECLICK_FADE_FRAMES as f32;
-            // The ramp starts where the silence ended, so the seam is a ramp
-            // and not a step, and it never starts below the floor that keeps
-            // a full window of ramp.
-            let start_level = if ratio.is_finite() && ratio > 0.0 {
-                ratio.clamp(floor, 1.0)
-            } else {
-                floor
-            };
-            let frames = available.min(DECLICK_FADE_FRAMES);
+            let start = DECLICK_FADE_FRAMES - remaining as usize;
+            let frames = available.min(remaining as usize);
             for frame in 0..frames {
-                let t = (frame + 1) as f32 / DECLICK_FADE_FRAMES as f32;
-                scale_frame(out, frame, start_level + (1.0 - start_level) * t);
+                let gain = (start + frame) as f32 / DECLICK_FADE_FRAMES as f32;
+                blend_frame(out, frame, seam_left, seam_right, gain);
             }
             remaining = remaining.saturating_sub(frames as u32);
         }
@@ -212,48 +201,34 @@ impl SampleRing {
         }
 
         if starved {
-            // Delivered audio sets the seam the silence ramp starts from.
-            if available > 0 {
-                self.tail_active.store(0, Ordering::Relaxed);
-            }
-            if self.tail_active.load(Ordering::Relaxed) == 0 {
-                let seam = if available > 0 {
-                    out[available - 1]
-                } else {
-                    f32::from_bits(self.last_emitted.load(Ordering::Relaxed))
-                };
-                self.tail_start.store(seam.to_bits(), Ordering::Relaxed);
-                self.tail_done.store(0, Ordering::Relaxed);
-                self.tail_active.store(1, Ordering::Relaxed);
-            }
-            // The shortfall carries the ramp down from the seam value.
-            let start = f32::from_bits(self.tail_start.load(Ordering::Relaxed));
-            let mut done = self.tail_done.load(Ordering::Relaxed);
+            // The seam is what the callback emitted last: the faded tail when
+            // the delivered audio reached silence, the last delivered frame
+            // when it did not, and the previous pull when nothing arrived.
+            let (seam_left, seam_right) = if available > 0 {
+                let index = (available - 1) * OUTPUT_CHANNELS;
+                (out[index], out[index + 1])
+            } else {
+                (seam_left, seam_right)
+            };
+            // The frames the ring could not supply ramp down from the seam.
             for frame in available..capacity_frames {
-                if done >= DECLICK_FADE_FRAMES as u32 {
+                let done = frame - available;
+                if done >= DECLICK_FADE_FRAMES {
                     break;
                 }
                 let level = 1.0 - done as f32 / DECLICK_FADE_FRAMES as f32;
                 let index = frame * OUTPUT_CHANNELS;
-                out[index] = start * level;
-                if let Some(sample) = out.get_mut(index + 1) {
-                    *sample = start * level;
-                }
-                done += 1;
+                out[index] = seam_left * level;
+                out[index + 1] = seam_right * level;
             }
-            self.tail_done.store(done, Ordering::Relaxed);
-            if done >= DECLICK_FADE_FRAMES as u32 {
-                self.tail_active.store(0, Ordering::Relaxed);
-            }
-            // The next audio resumes from silence and ramps up over a window.
+            // The next audio resumes from the seam and ramps up over a window.
             remaining = DECLICK_FADE_FRAMES as u32;
-        } else {
-            // Continuous playback carries no silence ramp.
-            self.tail_active.store(0, Ordering::Relaxed);
         }
 
-        let last = out[capacity_frames - 1];
-        self.last_emitted.store(last.to_bits(), Ordering::Relaxed);
+        let last = (capacity_frames - 1) * OUTPUT_CHANNELS;
+        self.last_left.store(out[last].to_bits(), Ordering::Relaxed);
+        self.last_right
+            .store(out[last + 1].to_bits(), Ordering::Relaxed);
         self.ramp_up_remaining.store(remaining, Ordering::Relaxed);
     }
 
@@ -276,10 +251,8 @@ impl SampleRing {
         self.write_frame.store(0, Ordering::Release);
         self.read_frame.store(0, Ordering::Release);
         self.ramp_up_remaining.store(0, Ordering::Relaxed);
-        self.last_emitted.store(0, Ordering::Relaxed);
-        self.tail_start.store(0, Ordering::Relaxed);
-        self.tail_done.store(0, Ordering::Relaxed);
-        self.tail_active.store(0, Ordering::Relaxed);
+        self.last_left.store(0, Ordering::Relaxed);
+        self.last_right.store(0, Ordering::Relaxed);
     }
 
     pub fn pending_frames(&self) -> usize {
@@ -351,6 +324,18 @@ fn scale_frame(out: &mut [f32], frame: usize, gain: f32) {
     }
 }
 
+/// Moves one interleaved frame from the seam value toward its own value, so
+/// a resumed frame starts where the starvation ended.
+fn blend_frame(out: &mut [f32], frame: usize, seam_left: f32, seam_right: f32, gain: f32) {
+    let index = frame * OUTPUT_CHANNELS;
+    if let Some(sample) = out.get_mut(index) {
+        *sample = seam_left + (*sample - seam_left) * gain;
+    }
+    if let Some(sample) = out.get_mut(index + 1) {
+        *sample = seam_right + (*sample - seam_right) * gain;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -366,7 +351,10 @@ mod tests {
         let mut out = vec![9.0f32; 6];
         let frames = ring.fill(&mut out);
         assert_eq!(frames, 2);
-        assert_eq!(out, vec![0.25, -0.25, 0.5, -0.5, 0.0, 0.0]);
+        // The frame the ring could not supply ramps down from the seam value
+        // instead of hard-zeroing a live tone, so the shortfall starts where
+        // the delivered audio ended.
+        assert_eq!(out, vec![0.25, -0.25, 0.5, -0.5, 0.5, -0.5]);
         assert_eq!(ring.pending_frames(), 0);
         assert_eq!(ring.drained_frames(), 2);
     }
@@ -387,7 +375,10 @@ mod tests {
         );
         assert_eq!(
             out,
-            vec![0.25, -0.25, 0.5, -0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            vec![
+                0.25, -0.25, 0.5, -0.5, 0.5, -0.5, 0.4921875, -0.4921875, 0.484375, -0.484375,
+                0.4765625, -0.4765625
+            ]
         );
     }
 
@@ -468,6 +459,13 @@ mod tests {
         });
         let mut drained = Vec::new();
         let mut out = vec![0.0f32; 8];
+        // Wait until the producer queued every frame before draining: a pull
+        // that finds the ring short is a starvation, and the declick shapes
+        // the frames around that seam, so the drain has to see a full ring to
+        // compare the delivered frames verbatim.
+        while ring.pending_frames() < 256 {
+            std::thread::yield_now();
+        }
         while drained.len() < 256 {
             let frames = ring.fill(&mut out);
             for frame in 0..frames {
