@@ -704,7 +704,7 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 behavior: "a wheel collider is reachable from the managed C# surface",
                 location: "bridge/UnityEngine/WheelCollider.cs",
                 evidence: &[
-                    "bridge/Unitas.Bridge.Tests/WheelColliderTests.cs::WheelColliderTests",
+                    "bridge/Unitas.Bridge.Tests/WheelColliderTests.cs::TestCookedSceneMaterializesWheels",
                 ],
                 missing: None,
             },
