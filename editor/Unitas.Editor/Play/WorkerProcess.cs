@@ -74,13 +74,21 @@ namespace Unitas.Editor.Mcp
         // names the failure of a crashed session.
         public const int ErrorLineRingCapacity = 40;
 
+        // How often the command wait checks whether the worker is still
+        // making progress, and how often a reader waits for a worker's error
+        // output to end.
+        private const int ProgressPollMilliseconds = 250;
+        private const int ErrorStreamPollMilliseconds = 10;
+
         private readonly Process process;
         private readonly TimeSpan commandTimeout;
         private readonly object syncLock = new object();
         private readonly object errorLock = new object();
         private readonly Queue<string> errorLines = new Queue<string>();
+        private readonly Task errorReader;
         private bool disposed;
         private bool exitedObserved;
+        private bool errorStreamCompleted;
         private int? observedExitCode;
 
         public WorkerProcess(
@@ -150,8 +158,12 @@ namespace Unitas.Editor.Mcp
             }
 
             process = started;
-            process.ErrorDataReceived += OnErrorDataReceived;
-            process.BeginErrorReadLine();
+            // The worker's error output is read by a reader that owns the
+            // stream. The framework's asynchronous reader loses what a worker
+            // wrote before it exited, so a crashed worker reported no
+            // diagnostics at all; a reader that owns the stream keeps the
+            // whole tail and ends when the worker closes its output.
+            errorReader = Task.Run(() => ReadErrorLines(process.StandardError));
         }
 
         public bool HasExited
@@ -214,19 +226,104 @@ namespace Unitas.Editor.Mcp
             }
         }
 
-        private void OnErrorDataReceived(object? sender, DataReceivedEventArgs e)
+        private void ReadErrorLines(StreamReader reader)
         {
-            if (e.Data == null)
+            try
             {
-                return;
+                while (true)
+                {
+                    string? line = reader.ReadLine();
+                    if (line == null)
+                    {
+                        break;
+                    }
+
+                    lock (errorLock)
+                    {
+                        errorLines.Enqueue(line);
+                        while (errorLines.Count > ErrorLineRingCapacity)
+                        {
+                            errorLines.Dequeue();
+                        }
+                    }
+                }
+            }
+            catch (IOException)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            finally
+            {
+                lock (errorLock)
+                {
+                    errorStreamCompleted = true;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Waits until the worker has written every error line it will write.
+        /// A worker that has exited closes its error output, so the end of the
+        /// stream is the end of its diagnostics.
+        /// </summary>
+        public bool WaitForErrorStreamCompletion(TimeSpan timeout)
+        {
+            Stopwatch wait = Stopwatch.StartNew();
+            while (wait.Elapsed < timeout)
+            {
+                lock (errorLock)
+                {
+                    if (errorStreamCompleted)
+                    {
+                        return true;
+                    }
+                }
+
+                Thread.Sleep(ErrorStreamPollMilliseconds);
             }
 
             lock (errorLock)
             {
-                errorLines.Enqueue(e.Data);
-                while (errorLines.Count > ErrorLineRingCapacity)
+                return errorStreamCompleted;
+            }
+        }
+
+        /// <summary>
+        /// The number of error lines the worker has written so far. A change in
+        /// the count means the worker is still alive and talking.
+        /// </summary>
+        private int ErrorLineCount
+        {
+            get
+            {
+                lock (errorLock)
                 {
-                    errorLines.Dequeue();
+                    return errorLines.Count;
+                }
+            }
+        }
+
+        /// <summary>
+        /// The CPU time the worker has spent. A worker that is working spends
+        /// it, whether or not it has answered yet.
+        /// </summary>
+        private TimeSpan ProcessorTime
+        {
+            get
+            {
+                try
+                {
+                    return process.TotalProcessorTime;
+                }
+                catch (InvalidOperationException)
+                {
+                    return TimeSpan.Zero;
+                }
+                catch (NotSupportedException)
+                {
+                    return TimeSpan.Zero;
                 }
             }
         }
@@ -331,7 +428,22 @@ namespace Unitas.Editor.Mcp
                 return false;
             }
 
-            string[] staged = Directory.GetFiles(bundleSettings);
+            string[] staged;
+            try
+            {
+                staged = Directory.GetFiles(bundleSettings);
+            }
+            catch (IOException)
+            {
+                // The bundle was re-staged while it was read, so it cannot be
+                // compared with the project it claims to stage.
+                return false;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return false;
+            }
+
             if (staged.Length == 0)
             {
                 return false;
@@ -532,36 +644,62 @@ namespace Unitas.Editor.Mcp
         private string? ReadResponseLineLocked()
         {
             Task<string?> readTask = process.StandardOutput.ReadLineAsync();
-            using CancellationTokenSource timeout = new CancellationTokenSource();
-            Task delay = Task.Delay(commandTimeout, timeout.Token);
-            Task finished = Task.WhenAny(readTask, delay).GetAwaiter().GetResult();
-            timeout.Cancel();
-            if (finished != readTask)
+            // The window is a window of silence, not of wall clock. A worker
+            // that is loading the runtime, compiling a project or running a
+            // scenario burns CPU while it works; on a host that runs every
+            // gate shard at once that work can take far longer than a quiet
+            // machine's answer time. Only a worker that has stopped making
+            // any progress at all is wedged, and that is what the window
+            // measures.
+            Stopwatch silence = Stopwatch.StartNew();
+            TimeSpan processorTime = ProcessorTime;
+            int errorLineCount = ErrorLineCount;
+            while (true)
             {
-                // The worker is not answering; the session cannot continue on a
-                // stream that may still deliver a late line.
-                _ = readTask.ContinueWith(static task => _ = task.Exception, TaskScheduler.Default);
-                Kill();
-                int? pid = ProcessId;
-                string pidPart = pid.HasValue ? (" (pid " + pid.Value + ")") : string.Empty;
-                string exitPart = observedExitCode.HasValue
-                    ? (" (exit code " + observedExitCode.Value + ")")
-                    : (exitedObserved ? " (exited)" : " (still running)");
-                IReadOnlyList<string> stderr = LastErrorLines;
-                string stderrPart = stderr.Count > 0
-                    ? ("; stderr: " + string.Join(" | ", stderr))
-                    : string.Empty;
-                throw new McpError.InvalidRequest(
-                    "play session ended: worker"
-                    + pidPart
-                    + " did not answer within "
-                    + commandTimeout.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture)
-                    + " seconds"
-                    + exitPart
-                    + stderrPart);
-            }
+                using CancellationTokenSource poll = new CancellationTokenSource();
+                Task delay = Task.Delay(ProgressPollMilliseconds, poll.Token);
+                Task finished = Task.WhenAny(readTask, delay).GetAwaiter().GetResult();
+                if (finished == readTask)
+                {
+                    poll.Cancel();
+                    return readTask.GetAwaiter().GetResult();
+                }
 
-            return readTask.GetAwaiter().GetResult();
+                TimeSpan currentProcessorTime = ProcessorTime;
+                int currentErrorLineCount = ErrorLineCount;
+                if (currentProcessorTime != processorTime || currentErrorLineCount != errorLineCount)
+                {
+                    processorTime = currentProcessorTime;
+                    errorLineCount = currentErrorLineCount;
+                    silence.Restart();
+                }
+
+                if (silence.Elapsed >= commandTimeout)
+                {
+                    // The worker is not answering and is not working; the
+                    // session cannot continue on a stream that may still
+                    // deliver a late line.
+                    _ = readTask.ContinueWith(static task => _ = task.Exception, TaskScheduler.Default);
+                    Kill();
+                    int? pid = ProcessId;
+                    string pidPart = pid.HasValue ? (" (pid " + pid.Value + ")") : string.Empty;
+                    string exitPart = observedExitCode.HasValue
+                        ? (" (exit code " + observedExitCode.Value + ")")
+                        : (exitedObserved ? " (exited)" : " (still running)");
+                    IReadOnlyList<string> stderr = LastErrorLines;
+                    string stderrPart = stderr.Count > 0
+                        ? ("; stderr: " + string.Join(" | ", stderr))
+                        : string.Empty;
+                    throw new McpError.InvalidRequest(
+                        "play session ended: worker"
+                        + pidPart
+                        + " did not answer within "
+                        + commandTimeout.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture)
+                        + " seconds"
+                        + exitPart
+                        + stderrPart);
+                }
+            }
         }
 
         public void Kill()
@@ -638,6 +776,11 @@ namespace Unitas.Editor.Mcp
                 exitedObserved = true;
                 disposed = true;
                 process.Dispose();
+
+                // The reader ends when the worker closes its error output. It
+                // is given a moment to finish so no reader outlives the
+                // worker it reads.
+                errorReader.Wait(TimeSpan.FromSeconds(1));
             }
         }
 

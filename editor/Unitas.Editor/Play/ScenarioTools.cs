@@ -26,6 +26,10 @@ namespace Unitas.Editor.Mcp
         private const int DiagnosticsPollMilliseconds = 25;
         private const int DiagnosticsLineLimit = 10;
 
+        // A worker that has exited closes its error output, so the wait for
+        // that end is bounded and short.
+        private static readonly TimeSpan DiagnosticsStreamTimeout = TimeSpan.FromSeconds(5);
+
         private const string EditorToolStep = "editor_tool";
         private const string EditorFileDigestStep = "editor_file_digest";
         private const string EditorAssertFileUnchangedStep = "editor_assert_file_unchanged";
@@ -692,6 +696,15 @@ namespace Unitas.Editor.Mcp
         private static string WorkerDiagnostics(WorkerProcess worker)
         {
             IReadOnlyList<string> lines = worker.LastErrorLines;
+            if (lines.Count == 0 && worker.HasExited)
+            {
+                // The worker is gone, so its error output has ended. Waiting
+                // for that end keeps the whole tail, instead of the part that
+                // happened to arrive before a poll gave up on a busy host.
+                worker.WaitForErrorStreamCompletion(DiagnosticsStreamTimeout);
+                lines = worker.LastErrorLines;
+            }
+
             Stopwatch wait = Stopwatch.StartNew();
             while (lines.Count == 0 && wait.ElapsedMilliseconds < DiagnosticsWaitMilliseconds)
             {
