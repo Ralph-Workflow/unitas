@@ -10,6 +10,9 @@ namespace Unitas.PlayerHost.Web.Tests
             ScriptExecutionTests.Run();
             ScriptLifecycleTests.Run();
             HostInteropTests.Run();
+            WebInputProviderTests.Run();
+            WebPhysicsProvidersTests.Run();
+            WebFramePathTests.Run();
             return Check.FailureCount == 0 ? 0 : 1;
         }
     }

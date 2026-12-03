@@ -1066,6 +1066,9 @@ def healthy_lane_report(*, packaged: bool) -> dict[str, object]:
     verdict["pointer_x"] = 50.0
     verdict["pointer_y"] = 50.0
     verdict["audio"] = audio_verdict()
+    verdict["bodyMotionFramesBefore"] = 0
+    verdict["bodyMotionFramesAfter"] = 60
+    verdict["dashMarkerSeen"] = True
     requests = [f"GET {COOKED_SCENE_PATH} -> {HTTP_OK} (4096 bytes)"] if packaged else []
     report = verify_web.build_report(
         verdict,
@@ -1422,6 +1425,9 @@ def test_the_lane_report_declares_the_oracle_fields() -> None:
         "pointer_mode",
         "pointer_x",
         "pointer_y",
+        "bodyMotionFramesBefore",
+        "bodyMotionFramesAfter",
+        "dashMarkerSeen",
         "native_profiler_ms_first",
         "native_profiler_ms_second",
     ):
@@ -1619,3 +1625,40 @@ def test_every_native_callback_target_is_marked_unmanaged_callers_only() -> None
         while marker_index >= 0 and not lines[marker_index].strip():
             marker_index -= 1
         assert lines[marker_index].strip().startswith("[UnmanagedCallersOnly"), target
+
+
+def test_input_gameplay_passes_when_body_motion_frames_advance_and_dash_marker_seen() -> None:
+    report = healthy_lane_report(packaged=True)
+    assert verify_web.input_gameplay_failure_reason(report) is None
+    assert verify_web.lane_failures(report, packaged=True) == []
+
+
+def test_input_gameplay_fails_when_the_body_motion_frames_were_not_observed() -> None:
+    report = healthy_lane_report(packaged=True)
+    report["bodyMotionFramesBefore"] = None
+    reason = verify_web.input_gameplay_failure_reason(report)
+    assert reason is not None
+    assert "bodyMotionFrames" in reason
+    labels = [label for label, _ in verify_web.lane_failures(report, packaged=True)]
+    assert "web-input-gameplay" in labels
+
+
+def test_input_gameplay_fails_when_body_motion_frames_do_not_advance() -> None:
+    report = healthy_lane_report(packaged=True)
+    report["bodyMotionFramesBefore"] = 10.0
+    report["bodyMotionFramesAfter"] = 10.0
+    reason = verify_web.input_gameplay_failure_reason(report)
+    assert reason is not None
+    assert "bodyMotionFrames" in reason
+    labels = [label for label, _ in verify_web.lane_failures(report, packaged=True)]
+    assert "web-input-gameplay" in labels
+
+
+def test_input_gameplay_fails_when_dash_marker_is_not_seen() -> None:
+    report = healthy_lane_report(packaged=True)
+    report["dashMarkerSeen"] = False
+    reason = verify_web.input_gameplay_failure_reason(report)
+    assert reason is not None
+    assert "dashMarkerSeen" in reason
+    labels = [label for label, _ in verify_web.lane_failures(report, packaged=True)]
+    assert "web-input-gameplay" in labels

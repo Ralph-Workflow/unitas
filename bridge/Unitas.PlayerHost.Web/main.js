@@ -372,6 +372,7 @@ function publishState(booted, frameCount, error, host) {
     keyState: live ? host.KeyState() : 0,
     lastPointer: live ? { x: host.LastPointerX(), y: host.LastPointerY() } : { x: 0, y: 0 },
     presentStatus: live ? host.PresentStatus() : 0,
+    bodyMotionFrames: live && typeof host.BodyMotionFrames === 'function' ? host.BodyMotionFrames() : 0,
     nativeProfilerMs: live ? host.NativeProfilerMs() : 0,
     audioSilentFrames: counters ? counters.silentFrames : 0,
     audioUnderflow: counters ? counters.audioUnderflow : 0,

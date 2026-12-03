@@ -11,6 +11,11 @@
   <ItemGroup>
     <Compile Include="..\Unitas.PlayerHost.Web\SceneFacts.cs" Link="SceneFacts.cs" />
     <Compile Include="..\Unitas.PlayerHost.Web\ScriptExecution.cs" Link="ScriptExecution.cs" />
+    <Compile Include="..\Unitas.PlayerHost.Web\WebInputProvider.cs" Link="WebInputProvider.cs" />
+    <Compile Include="..\Unitas.PlayerHost.Web\WebPhysicsProviders.cs" Link="WebPhysicsProviders.cs" />
+    <Compile Include="..\Unitas.PlayerHost.Web\HostSceneSync.cs" Link="HostSceneSync.cs" />
+    <Compile Include="..\Unitas.PlayerHost.Web\WebFrameClock.cs" Link="WebFrameClock.cs" />
+    <Compile Include="..\Unitas.PlayerHost.Web\WebRuntimeObjectHost.cs" Link="WebRuntimeObjectHost.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -253,6 +253,81 @@ namespace Unitas.Bridge
             return handle;
         }
 
+        /// <summary>
+        /// The script bound to a lifecycle handle.
+        /// </summary>
+        public bool TryGetScript(ulong handle, out MonoBehaviour script)
+        {
+            script = null!;
+            if (!_scripts.TryGetValue(handle, out LifecycleEntry? entry) || entry == null)
+            {
+                return false;
+            }
+            script = entry.Script;
+            return true;
+        }
+        /// <summary>
+        /// The game object the native entity's script lives on.
+        /// </summary>
+        public bool TryGetScriptOwner(ulong entity, out GameObject owner)
+        {
+            owner = null!;
+            if (!_entityScriptHandles.TryGetValue(entity, out List<ulong>? handles)
+                || handles.Count == 0
+                || !_scripts.TryGetValue(handles[0], out LifecycleEntry? entry)
+                || entry == null)
+            {
+                return false;
+            }
+            GameObject? candidate = entry.Script.gameObject;
+            if (candidate == null || candidate.IsDestroyed)
+            {
+                return false;
+            }
+            owner = candidate;
+            return true;
+        }
+        /// <summary>
+        /// The game objects the native scene bound to a script, keyed by the native entity.
+        /// </summary>
+        public List<KeyValuePair<ulong, GameObject>> GetBoundOwners()
+        {
+            List<KeyValuePair<ulong, GameObject>> owners = new List<KeyValuePair<ulong, GameObject>>();
+            foreach (KeyValuePair<ulong, List<ulong>> entry in _entityScriptHandles)
+            {
+                if (entry.Value.Count == 0
+                    || !_scripts.TryGetValue(entry.Value[0], out LifecycleEntry? lifecycle)
+                    || lifecycle == null)
+                {
+                    continue;
+                }
+                GameObject? owner = lifecycle.Script.gameObject;
+                if (owner == null || owner.IsDestroyed)
+                {
+                    continue;
+                }
+                owners.Add(new KeyValuePair<ulong, GameObject>(entry.Key, owner));
+            }
+            return owners;
+        }
+        /// <summary>
+        /// Seeds the owner's transform from the position the physics provider reports for
+        /// the native body, so a script reads the simulated position and not its spawn point.
+        /// </summary>
+        public bool SeedTransformFromBody(GameObject owner, ulong entity)
+        {
+            IPhysicsProvider? provider = Physics.Provider;
+            if (provider == null || owner == null || owner.IsDestroyed)
+            {
+                return false;
+            }
+            if (!provider.TryGetBodyPosition(entity, out Vector3 position))
+            {
+                return false;
+            }
+            owner.transform.SeedPositionFromNative(position);
+            return true;
+        }
         /// <summary>Runs the engine's Awake callback for a bound script.</summary>
         public void Awake(ulong handle)
         {

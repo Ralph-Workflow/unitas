@@ -199,6 +199,9 @@ REPORT_FIELDS: tuple[str, ...] = (
     "pointer_mode",
     "pointer_x",
     "pointer_y",
+    "bodyMotionFramesBefore",
+    "bodyMotionFramesAfter",
+    "dashMarkerSeen",
     "native_profiler_ms_first",
     "native_profiler_ms_second",
     "mouse_buttons",
@@ -218,6 +221,9 @@ SCRIPT_LIFECYCLE_FAULT_COUNT_KEY = "scriptLifecycleFaultCount"
 SCRIPT_LIFECYCLE_FAILURE_REASON_KEY = "scriptLifecycleFailureReason"
 SCRIPT_LOAD_FAILURE_REASON_KEY = "scriptLoadFailureReason"
 SCRIPT_UPDATE_COUNT_KEY = "scriptUpdateCount"
+BODY_MOTION_FRAMES_BEFORE_KEY = "bodyMotionFramesBefore"
+BODY_MOTION_FRAMES_AFTER_KEY = "bodyMotionFramesAfter"
+DASH_MARKER_SEEN_KEY = "dashMarkerSeen"
 
 LANE_METADATA: tuple[tuple[str, str], ...] = (
     ("owner", "platforms"),
@@ -911,6 +917,9 @@ def build_report(
         "pointer_mode": pointer_mode_field(verdict.get("pointer_mode")),
         "pointer_x": optional_number(verdict.get("pointer_x")),
         "pointer_y": optional_number(verdict.get("pointer_y")),
+        "bodyMotionFramesBefore": optional_number(verdict.get(BODY_MOTION_FRAMES_BEFORE_KEY)),
+        "bodyMotionFramesAfter": optional_number(verdict.get(BODY_MOTION_FRAMES_AFTER_KEY)),
+        "dashMarkerSeen": verdict.get(DASH_MARKER_SEEN_KEY) is True,
         "native_profiler_ms_first": optional_number(verdict.get("native_profiler_ms_first")),
         "native_profiler_ms_second": optional_number(verdict.get("native_profiler_ms_second")),
         "mouse_buttons": mouse_buttons,
@@ -1114,6 +1123,29 @@ def script_update_failure_reason(report: dict[str, object]) -> str | None:
             f"the unitas-scene-facts console line carries {SCRIPT_UPDATE_COUNT_KEY}="
             f"{updates}; the lane requires the packaged game scripts' Update callbacks "
             "to run in the browser"
+        )
+    return None
+
+
+def input_gameplay_failure_reason(report: dict[str, object]) -> str | None:
+    before = optional_number(report.get(BODY_MOTION_FRAMES_BEFORE_KEY))
+    after = optional_number(report.get(BODY_MOTION_FRAMES_AFTER_KEY))
+    if before is None or after is None:
+        return (
+            f"the driver observed no {BODY_MOTION_FRAMES_BEFORE_KEY}/"
+            f"{BODY_MOTION_FRAMES_AFTER_KEY} on window.__unitas; the lane requires the "
+            "packaged web host to publish the body motion frame counter"
+        )
+    if after <= before:
+        return (
+            f"{BODY_MOTION_FRAMES_BEFORE_KEY}={before} did not advance to "
+            f"{BODY_MOTION_FRAMES_AFTER_KEY}={after} while the movement key was held; "
+            "the lane requires the packaged game scripts to move the body from the held key"
+        )
+    if report.get(DASH_MARKER_SEEN_KEY) is not True:
+        return (
+            f"{DASH_MARKER_SEEN_KEY} was not true; the lane requires the packaged game "
+            "scripts to log the dash marker after the trusted Space key"
         )
     return None
 
@@ -1572,6 +1604,7 @@ def lane_failures(report: dict[str, object], *, packaged: bool) -> list[tuple[st
             ("web-mouse-buttons", mouse_button_failure_reason(report)),
             ("web-prefs-persistence", prefs_persistence_failure_reason(report)),
             ("web-prefs-storage-failure", prefs_storage_failure_reason(report)),
+            ("web-input-gameplay", input_gameplay_failure_reason(report)),
         ]
     return [(label, reason) for label, reason in checks if reason is not None]
 

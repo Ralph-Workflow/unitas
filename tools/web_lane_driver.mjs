@@ -17,6 +17,19 @@ const AUDIO_OBSERVE_MS = 3000;
 const AUDIO_TONE_FREQUENCY_HZ = 55;
 const AUDIO_WRONG_TONE_FREQUENCY_HZ = 875;
 const SPACE_KEY_CODE = 32;
+const MOVE_KEY_CODE = 68;
+const MOVE_KEY = "d";
+const MOVE_KEY_NAME = "KeyD";
+const GAMEPLAY_FRAMES = 60;
+// The packaged game scripts log this when the dash input reaches them.
+const DASH_MARKER = "Dash fired";
+const DASH_MARKER_TIMEOUT_MS = 2000;
+const MOVE_KEY_PARAMS = {
+  key: MOVE_KEY,
+  code: MOVE_KEY_NAME,
+  windowsVirtualKeyCode: MOVE_KEY_CODE,
+  nativeVirtualKeyCode: MOVE_KEY_CODE,
+};
 const CANVAS_ID = "unitas-canvas";
 const INPUT_MODE_TRUSTED = "cdp-trusted";
 const INPUT_MODE_UNTRUSTED = "synthetic-untrusted";
@@ -49,6 +62,7 @@ const EMPTY_STATE = {
   keyState: null,
   nativeProfilerMs: null,
   presentStatus: null,
+  bodyMotionFrames: null,
   lastPointer: null,
 };
 const CHROME_CANDIDATES = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"];
@@ -191,6 +205,7 @@ const STATE_EXPRESSION = [
   "    nativeProfilerMs: number(state.nativeProfilerMs),",
   "    presentStatus: number(state.presentStatus),",
   "    lastPointer: pointerPoint,",
+  "    bodyMotionFrames: number(state.bodyMotionFrames),",
   "  });",
   "})()",
 ].join("\n");
@@ -550,6 +565,7 @@ async function readPageState(client, sessionId) {
       nativeProfilerMs:
         typeof parsed.nativeProfilerMs === "number" ? parsed.nativeProfilerMs : null,
       presentStatus: typeof parsed.presentStatus === "number" ? parsed.presentStatus : null,
+      bodyMotionFrames: typeof parsed.bodyMotionFrames === "number" ? parsed.bodyMotionFrames : null,
       lastPointer:
         parsed.lastPointer &&
         typeof parsed.lastPointer.x === "number" &&
@@ -633,6 +649,46 @@ async function driveInput(client, sessionId, observations) {
   } catch (error) {
     observations.input.note += ` the untrusted fallback failed: ${error.message}`;
   }
+}
+
+async function waitAnimationFrames(client, sessionId, count) {
+  const expression = `new Promise((resolve) => {
+    let remaining = ${Math.max(1, Math.floor(count))};
+    const step = () => {
+      remaining -= 1;
+      if (remaining <= 0) { resolve(true); return; }
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  })`;
+  await client.send("Runtime.evaluate", { expression, awaitPromise: true }, sessionId);
+}
+
+async function driveGameplayInput(client, sessionId, observations, consoleMessages) {
+  const beforeState = await readPageState(client, sessionId);
+  observations.bodyMotionFramesBefore = beforeState.bodyMotionFrames;
+  await client.send(
+    "Input.dispatchKeyEvent",
+    { type: "keyDown", text: MOVE_KEY, unmodifiedText: MOVE_KEY, ...MOVE_KEY_PARAMS },
+    sessionId,
+  );
+  await waitAnimationFrames(client, sessionId, GAMEPLAY_FRAMES);
+  await client.send("Input.dispatchKeyEvent", { type: "keyUp", ...MOVE_KEY_PARAMS }, sessionId);
+  await dispatchTrustedSpace(client, sessionId, "keyDown");
+  await dispatchTrustedSpace(client, sessionId, "keyUp");
+  await waitAnimationFrames(client, sessionId, 5);
+  const afterState = await readPageState(client, sessionId);
+  observations.bodyMotionFramesAfter = afterState.bodyMotionFrames;
+  observations.dashMarkerSeen = await waitForDashMarker(consoleMessages);
+}
+
+async function waitForDashMarker(consoleMessages) {
+  const seen = () => consoleMessages.some((entry) => entry.text.includes(DASH_MARKER));
+  const deadline = Date.now() + DASH_MARKER_TIMEOUT_MS;
+  while (!seen() && Date.now() < deadline) {
+    await sleep(POLL_INTERVAL_MS);
+  }
+  return seen();
 }
 
 async function sampleProfiler(client, sessionId, observations) {
@@ -1647,6 +1703,9 @@ async function runDriver(options) {
     presentStatus: null,
     pointer: { mode: INPUT_MODE_NONE, observed: false, x: null, y: null, note: "" },
     input: { mode: INPUT_MODE_NONE, before: null, down: null, up: null, note: "" },
+    bodyMotionFramesBefore: null,
+    bodyMotionFramesAfter: null,
+    dashMarkerSeen: false,
     mouseButtons: [],
     prefs: {
       key: PREFS_PROBE_KEY,
@@ -1740,6 +1799,7 @@ async function runDriver(options) {
     if (observations.reason === "") {
       await observeAudio(client, sessionId, observations);
       await driveInput(client, sessionId, observations);
+      await driveGameplayInput(client, sessionId, observations, consoleMessages);
       await sampleProfiler(client, sessionId, observations);
       await drivePointer(client, sessionId, observations);
     }
@@ -1866,6 +1926,9 @@ function verdictOf(result, options) {
     key_state_before: observations.input.before,
     key_state_down: observations.input.down,
     key_state_up: observations.input.up,
+    bodyMotionFramesBefore: observations.bodyMotionFramesBefore,
+    bodyMotionFramesAfter: observations.bodyMotionFramesAfter,
+    dashMarkerSeen: observations.dashMarkerSeen,
     mouse_buttons: observations.mouseButtons,
     prefs_persistence: observations.prefs,
     prefs_isolation: observations.prefsIsolation,

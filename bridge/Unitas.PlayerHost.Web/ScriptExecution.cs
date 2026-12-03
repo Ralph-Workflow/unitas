@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.Loader;
 using Unitas.Bridge;
 using Unitas.Bridge.Scripting;
+using UnityEngine;
 
 namespace Unitas.PlayerHost.Web
 {
@@ -66,6 +67,14 @@ namespace Unitas.PlayerHost.Web
         public const string GlueAssemblyFileName = "Unitas.Generated.dll";
 
         private readonly ScriptLifecycleHost _host = new ScriptLifecycleHost();
+        /// <summary>
+        /// The lifecycle host the packaged scripts are bound to.
+        /// </summary>
+        public ScriptLifecycleHost LifecycleHost => _host;
+        /// <summary>
+        /// The script the last created native script entity produced.
+        /// </summary>
+        public MonoBehaviour? LastCreatedScript { get; private set; }
 
         /// <summary>
         /// The lifecycle facts observed since the packaged payload loaded.
@@ -108,7 +117,12 @@ namespace Unitas.PlayerHost.Web
         /// </summary>
         public ulong CreateScript(ulong entity, ulong guidHi, ulong guidLo)
         {
-            return _host.CreateScript(entity, guidHi, guidLo);
+            ulong handle = _host.CreateScript(entity, guidHi, guidLo);
+            if (handle != 0UL && _host.TryGetScript(handle, out MonoBehaviour script))
+            {
+                LastCreatedScript = script;
+            }
+            return handle;
         }
 
         /// <summary>

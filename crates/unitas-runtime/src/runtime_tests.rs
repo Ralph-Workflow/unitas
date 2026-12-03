@@ -411,3 +411,89 @@ fn scene_load_decodes_ogg_mp3_aiff_and_wav_audio_source_clips()
     std::fs::remove_dir_all(&temp_root)?;
     Ok(())
 }
+
+#[test]
+fn body_kind_reports_none_static_kinematic_and_dynamic_bodies()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::{
+        unitas_runtime_body_kind, unitas_runtime_destroy, unitas_runtime_new,
+        unitas_runtime_object_create, unitas_runtime_object_create_body,
+    };
+
+    let handle = unitas_runtime_new();
+    assert_ne!(handle, 0);
+
+    // A handle the runtime does not know owns no body.
+    assert_eq!(unitas_runtime_body_kind(0, 1), 0);
+
+    let scene_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/scene_physics_collision_no_script.unity");
+    let kinematic = EntityId::new(9_001);
+    let loaded = crate::abi::with_runtime_state(handle, |state| -> Result<(u64, u64), String> {
+        state
+            .runtime
+            .load_cooked_scene_file(&scene_path)
+            .map_err(|err| err.to_string())?;
+        let graph = state.runtime.scene_graph().ok_or("scene graph missing")?;
+        let mut ball = None;
+        let mut crate_entity = None;
+        for entity in graph.breadth_first_order() {
+            match state.runtime.entity_name(entity) {
+                Some("Ball") => ball = Some(entity.as_u64()),
+                Some("Crate") => crate_entity = Some(entity.as_u64()),
+                _ => {}
+            }
+        }
+        state
+            .runtime
+            .physics_mut()
+            .add_body_3d(
+                kinematic,
+                unitas_physics::BodyDesc {
+                    position: [0.0; 3],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    mass: 1.0,
+                    velocity: [0.0; 3],
+                    use_gravity: false,
+                    is_trigger: false,
+                    collider_shape: unitas_physics::ColliderShape::Primitive(
+                        unitas_physics::Shape::Sphere { radius: 0.5 },
+                    ),
+                    layer: 1,
+                    role: unitas_physics::BodyRole::Kinematic,
+                    friction: 0.6,
+                    restitution: 0.0,
+                    collision_detection_mode: unitas_physics::CollisionDetectionMode3D::Discrete,
+                },
+            )
+            .map_err(|err| err.to_string())?;
+        Ok((
+            ball.ok_or("Ball entity missing")?,
+            crate_entity.ok_or("Crate entity missing")?,
+        ))
+    })
+    .map_err(|code| format!("runtime state unavailable: {code}"))?;
+    let (ball, crate_entity) = loaded?;
+
+    // Bodies the loaded scene owns.
+    assert_eq!(unitas_runtime_body_kind(handle, ball), 3);
+    assert_eq!(unitas_runtime_body_kind(handle, crate_entity), 1);
+
+    // A body the runtime owns.
+    assert_eq!(unitas_runtime_body_kind(handle, kinematic.as_u64()), 2);
+
+    // A body the host created at runtime through the object ABI.
+    let host_entity = unitas_runtime_object_create(handle, 0, 0);
+    assert_ne!(host_entity, 0);
+    assert_eq!(
+        unitas_runtime_object_create_body(handle, host_entity, 0, 0.5, 0.0, 0.0, 0.0, 0.0, 0),
+        0
+    );
+    assert_eq!(unitas_runtime_body_kind(handle, host_entity), 1);
+
+    // An entity without a body.
+    assert_eq!(unitas_runtime_body_kind(handle, 999_999), 0);
+
+    assert_eq!(unitas_runtime_destroy(handle), 0);
+    Ok(())
+}

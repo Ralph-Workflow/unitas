@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use unitas_physics::{BodyInterpolation, ForceMode};
+use unitas_physics::{BodyInterpolation, BodyRole, ForceMode};
 
 use crate::runtime::Runtime;
 
@@ -174,6 +174,20 @@ fn read_7_f64(state: &mut RuntimeState, in_buffer: u64) -> Option<([f64; 6], For
     ];
     let mode = decode_force_mode(read_f64_at(state, 48)?)?;
     Some((vals, mode))
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_body_kind(handle: u64, entity: u64) -> u32 {
+    with_runtime_state(handle, |state| {
+        match state.runtime.body_role(EntityId::new(entity)) {
+            None => 0,
+            Some(BodyRole::Static) => 1,
+            Some(BodyRole::Kinematic) => 2,
+            Some(BodyRole::Dynamic) => 3,
+        }
+    })
+    .unwrap_or(0)
+}
 }
 
 ffi_export! {

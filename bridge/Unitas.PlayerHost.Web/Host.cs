@@ -8,7 +8,9 @@ using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using Unitas.Bridge;
+using Unitas.Bridge.Scripting;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace Unitas.PlayerHost.Web
 {
@@ -44,6 +46,9 @@ namespace Unitas.PlayerHost.Web
         private static int _frameCount;
         private static int _presentStatus;
         private static ScriptExecution? _scriptExecution;
+        private static HostSceneSync? _sceneSync;
+        private static WebRuntimeObjectHost? _runtimeObjects;
+        private static bool _inputSystemUpdatedThisTick;
 
         // The native runtime drives the scene's script lifecycle through these callbacks;
         // they stay rooted in static fields so the runtime can call them for the page's life.
@@ -65,7 +70,9 @@ namespace Unitas.PlayerHost.Web
                 return -1;
             }
 
-            int result = RuntimeInterop.unitas_runtime_tick(runtime, deltaSeconds);
+            _inputSystemUpdatedThisTick = false;
+            double tickDeltaSeconds = WebFrameClock.TickDelta(deltaSeconds);
+            int result = RuntimeInterop.unitas_runtime_tick(runtime, tickDeltaSeconds);
             if (result != 0)
             {
                 return -1;
@@ -73,8 +80,84 @@ namespace Unitas.PlayerHost.Web
 
             _presentStatus = RuntimeInterop.UnitasWebPresent(runtime);
             ReadNativePointer(runtime);
+            EnsureInputSystemUpdatedForTick();
+            _sceneSync?.SyncSimulatedTransforms();
+            PumpFrame();
             _frameCount++;
             return _frameCount;
+        }
+        /// <summary>
+        /// The frames a bound body moved; the lane reads it to prove the gameplay.
+        /// </summary>
+        [JSExport]
+        public static int BodyMotionFrames()
+        {
+            return _sceneSync?.BodyMotionFrames ?? 0;
+        }
+        /// <summary>
+        /// Installs the engine's providers for the browser: the input, physics and
+        /// runtime-object surfaces the packaged scripts read.
+        /// </summary>
+        private static void InstallProviders(ulong runtime)
+        {
+            WebPhysicsProviders physics = new WebPhysicsProviders(runtime);
+            _runtimeObjects = new WebRuntimeObjectHost(runtime);
+            Input.Provider = new WebInputProvider(runtime);
+            Physics.Provider = physics;
+            Physics2D.Provider = physics;
+            CharacterController.Provider = physics;
+            RuntimeObjectProvider.Current = _runtimeObjects;
+            RuntimeObjectProvider.ScriptFactoryRegistrar = ScriptGlueRegistry.RegisterTypeFactory;
+        }
+        /// <summary>
+        /// Pumps the once-per-tick input latch the desktop host runs before the scripts read
+        /// the input state.
+        /// </summary>
+        private static void EnsureInputSystemUpdatedForTick()
+        {
+            if (_inputSystemUpdatedThisTick)
+            {
+                return;
+            }
+            _inputSystemUpdatedThisTick = true;
+            UnityEngine.InputSystem.InputSystem.Update();
+        }
+        /// <summary>
+        /// Pumps the coroutines, the scheduled invokes and the pending continuations with
+        /// the desktop host's containment.
+        /// </summary>
+        private static void PumpFrame()
+        {
+            if (CoroutineScheduler.ActiveCount == 0
+                && InvokeScheduler.ActiveCount == 0
+                && UnitySynchronizationContext.PendingContinuationCount == 0)
+            {
+                return;
+            }
+            SceneManager.EnterCallbackScope();
+            try
+            {
+                CoroutineScheduler.PumpFixed();
+                CoroutineScheduler.PumpFrame();
+                InvokeScheduler.PumpFrame();
+                UnitySynchronizationContext.PumpFrame();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Debug.LogException(ex);
+            }
+            finally
+            {
+                SceneManager.ExitCallbackScope();
+            }
+        }
+        /// <summary>
+        /// Creates the managed script of a native script entity the runtime asked for.
+        /// </summary>
+        private static MonoBehaviour? CreateRuntimeScript(ulong entity, ulong guidHi, ulong guidLo)
+        {
+            ulong handle = _scriptExecution?.CreateScript(entity, guidHi, guidLo) ?? 0UL;
+            return handle == 0UL ? null : _scriptExecution?.LastCreatedScript;
         }
 
         [JSExport]
@@ -370,12 +453,15 @@ namespace Unitas.PlayerHost.Web
             }
 
             _runtimeHandle = runtime;
+            InstallProviders(runtime);
             RuntimeInterop.StartProfilerCapture();
             Console.WriteLine("unitas-canvas-attach " + AttachCanvas());
 
             // The packaged payload loads before the scene so the native scene's script
             // entities bind to managed scripts and the engine drives their lifecycle.
             ScriptExecution scripts = new ScriptExecution();
+            _sceneSync = new HostSceneSync(scripts.LifecycleHost, runtime);
+            _runtimeObjects?.SetScriptCreator(CreateRuntimeScript);
             await LoadPackagedScriptsAsync(scripts).ConfigureAwait(true);
             InstallScriptCallbacks(runtime, scripts);
 
@@ -490,7 +576,12 @@ namespace Unitas.PlayerHost.Web
         {
             try
             {
-                return _scriptExecution?.CreateScript(entity, guidHi, guidLo) ?? 0UL;
+                ulong handle = _scriptExecution?.CreateScript(entity, guidHi, guidLo) ?? 0UL;
+                if (handle != 0UL)
+                {
+                    _sceneSync?.MaterializePhysicsComponent(entity);
+                }
+                return handle;
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {

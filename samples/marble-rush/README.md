@@ -67,16 +67,16 @@ reported with its real state, never hidden.
 
 ## Browser target — observed status
 
-**Browser scripting status: scene-bound initialization and the per-frame script lifecycle demonstrated; input-driven gameplay still limited.** The `make verify-web` lane
-packages this sample's gameplay scene (`Assets/Scenes/MarbleRush.unity`) into the
-.NET WebAssembly player host, boots that packaged app in a real browser, and
-proves that the scene renders (the lane's frame-count floor and its
-canvas-pixel oracle), that browser input reaches the engine (a trusted key flip
-moves `keyState` 0 to 1 to 0), that the native profiler clock advances, and that
-the audio path emits a tone. For managed scripting, the browser host loads this
-sample's packaged `Assembly-CSharp.dll` and its generated `Unitas.Generated.dll`
-glue into a collectible load context before the cooked scene loads, then installs
-the engine's script callbacks on the native runtime
+**Browser scripting status: input-driven gameplay is wired in the browser — the managed clock, the `Input` provider, the `Physics` 3D and 2D and `CharacterController` providers, runtime-created objects, a materialized `Rigidbody` seeded from the simulated body, and per-frame coroutine and `Invoke` pumps — with the remaining provider surfaces still limited.** The `make verify-web` lane packages this sample's gameplay scene
+(`Assets/Scenes/MarbleRush.unity`) into the .NET WebAssembly player host,
+boots that packaged app in a real browser, and proves that the scene renders
+(the lane's frame-count floor and its canvas-pixel oracle), that browser input
+reaches the engine (a trusted key flip moves `keyState` 0 to 1 to 0), that the
+native profiler clock advances, and that the audio path emits a tone. For
+managed scripting, the browser host loads this sample's packaged
+`Assembly-CSharp.dll` and its generated `Unitas.Generated.dll` glue into a
+collectible load context before the cooked scene loads, then installs the
+engine's script callbacks on the native runtime
 (`RuntimeInterop.unitas_runtime_set_script_callback` in
 `bridge/Unitas.PlayerHost.Web/Host.cs`). The native runtime binds this scene's
 script entities to managed scripts through `ScriptLifecycleHost.CreateScript`
@@ -92,17 +92,37 @@ the unmanaged boundary. `unitas-scene-facts` publishes
 native scene entity, `scriptInitializedCount`, the number whose lifecycle
 callback actually ran script code, `scriptUpdateCount`, the number of `Update`
 callbacks the engine dispatched to the packaged scripts, and
-`scriptLifecycleFaultCount` for scripts
-whose callback raised, with `scriptLoadFailureReason` when the payload itself
-cannot be loaded; the lane rejects a payload that carries no script fact, a zero
-initialized count, an initialized script that is not bound to a scene entity, a
-zero `Update` count, a
-faulting lifecycle callback, or a load failure. The browser host holds no
-managed scene mirror, so the counterpart of a contact carries the fallback game
-object the desktop host materializes for an entity it has no parsed name for,
-and it wires neither the managed clock nor the `Input` and `Physics` providers;
-input-driven gameplay in the browser (the `Time`/`Input` providers the gameplay
-scripts read) therefore remains a limitation and is not yet demonstrated.
+`scriptLifecycleFaultCount` for scripts whose callback raised, with
+`scriptLoadFailureReason` when the payload itself cannot be loaded; the lane
+rejects a payload that carries no script fact, a zero initialized count, an
+initialized script that is not bound to a scene entity, a zero `Update` count,
+a faulting lifecycle callback, or a load failure. The browser host now runs
+the desktop-ordered managed frame sequence as well. It advances the managed
+clock with `Time.Advance(delta)` before the native tick, so `Time.deltaTime`,
+`Time.time`, and `Time.frameCount` move once per rendered frame. It installs
+the `Input` provider (`WebInputProvider`, over the `unitas_runtime_input_*`
+exports), so `Input.GetKey`, `GetKeyDown`, `GetKeyUp`, and the mouse and axis
+reads answer from the browser's input state with per-frame transition edges.
+It installs the `Physics` 3D and 2D and `CharacterController` providers
+(`WebPhysicsProviders`) and the runtime-object provider, so a script's
+`new GameObject` and `AddComponent<Rigidbody>` create a real native entity
+and body. A scene-bound script whose entity holds a simulated body gets a
+materialized `Rigidbody` seeded from that body's position, and the simulated
+position re-seeds the script's transform every frame. Coroutines, `Invoke`,
+and sync-context continuations pump every frame with the same per-script
+exception containment the desktop host uses. The lane's `web-input-gameplay`
+oracle covers that path end to end: the driver holds the movement key `d` for
+sixty animation frames, then dispatches the trusted `Space` that dashes, and
+the lane fails unless the `bodyMotionFrames` fact advanced across that hold
+and the packaged scripts' own `Dash fired` marker appeared. The browser host
+holds no managed scene mirror, so the counterpart of a contact carries the
+fallback game object the desktop host materializes for an entity it has no
+parsed name for. What is still limited in the browser is explicit:
+collider-component materialization (a script that reads a `Collider` component
+on a scene object still finds none), the audio, UI, scene-manager, and
+application provider surfaces, `OnApplicationFocus` and `OnApplicationPause`
+delivery, gamepad and touch JavaScript wiring (the native ABI exists; the
+browser glue does not), and the keyboard focus and capture UX for real users.
 
 ## Acceptance scenarios of the specification, and their real state
 
