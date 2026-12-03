@@ -17,7 +17,12 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const TRUST_REQUIRED_EXIT_CODE: i32 = 3;
 const CONTROL_REPLY_TIMEOUT: Duration = Duration::from_secs(20);
-const SCENARIO_CONTROL_REPLY_TIMEOUT: Duration = Duration::from_secs(180);
+/// The Rust suite runner kills a test binary at 60s scaled by host contention,
+/// capped at the 3.0x extension (180s). A wait at the cap races that kill, so
+/// the runner decides the outcome instead of this binary reporting its own
+/// diagnosis; this wait stays below it.
+const RUNNER_MAX_BINARY_LIMIT: Duration = Duration::from_secs(180);
+const SCENARIO_CONTROL_REPLY_TIMEOUT: Duration = Duration::from_secs(150);
 const PLAYER_EXIT_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The scripting assembly the bundle stages as game scripts (bundle.rs reads
@@ -198,6 +203,17 @@ fn private_bundle_with_options(
             Err(error.into())
         }
     }
+}
+
+#[test]
+fn the_scenario_reply_wait_fits_inside_the_runner_binary_limit() {
+    assert!(
+        SCENARIO_CONTROL_REPLY_TIMEOUT < RUNNER_MAX_BINARY_LIMIT,
+        "the scenario wait ({:?}) must stay below the runner's kill limit ({:?}) so this \
+         binary reports its own failure instead of being killed",
+        SCENARIO_CONTROL_REPLY_TIMEOUT,
+        RUNNER_MAX_BINARY_LIMIT
+    );
 }
 
 #[test]

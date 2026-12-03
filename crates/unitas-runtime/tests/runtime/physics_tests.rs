@@ -1165,14 +1165,12 @@ const VEHICLE_SETTLE_TICKS: usize = 120;
 /// top of the rest compression the target position asks for.
 fn analytic_ride_height_compression() -> f64 {
     VEHICLE_TARGET_POSITION * VEHICLE_SUSPENSION_DISTANCE
-        + VEHICLE_BODY_MASS * WORLD_GRAVITY
-            / (VEHICLE_WHEEL_COUNT * VEHICLE_SUSPENSION_SPRING)
+        + VEHICLE_BODY_MASS * WORLD_GRAVITY / (VEHICLE_WHEEL_COUNT * VEHICLE_SUSPENSION_SPRING)
 }
 
 /// The chassis height the analytic ride height puts the body at.
 fn analytic_ride_height_chassis() -> f64 {
-    VEHICLE_WHEEL_RADIUS * 2.0 + VEHICLE_SUSPENSION_DISTANCE
-        - analytic_ride_height_compression()
+    VEHICLE_WHEEL_RADIUS * 2.0 + VEHICLE_SUSPENSION_DISTANCE - analytic_ride_height_compression()
 }
 
 /// One wheel centered under a wide body, so the suspension force has no lever
@@ -1301,8 +1299,8 @@ fn vehicle_settles_at_the_analytic_ride_height_through_the_player_loop()
 }
 
 #[test]
-fn vehicle_drives_forward_under_motor_torque_through_the_player_loop()
--> Result<(), Box<dyn Error>> {
+fn vehicle_drives_forward_under_motor_torque_through_the_player_loop() -> Result<(), Box<dyn Error>>
+{
     let mut runtime = load_temp_scene("vehicle_drive", VEHICLE_RIDE_HEIGHT_SCENE)?;
     let vehicle = entity_by_name(&runtime, "Vehicle")?;
     {
@@ -1310,7 +1308,9 @@ fn vehicle_drives_forward_under_motor_torque_through_the_player_loop()
         let vehicle_runtime = physics
             .vehicle_mut(vehicle)
             .ok_or("the wheel vehicle was dropped")?;
-        let wheel = vehicle_runtime.wheel_mut(0).ok_or("the wheel collider was dropped")?;
+        let wheel = vehicle_runtime
+            .wheel_mut(0)
+            .ok_or("the wheel collider was dropped")?;
         let desc = wheel.desc_mut();
         *desc = desc.with_motor_torque(200.0);
     }
@@ -1400,14 +1400,14 @@ fn wheel_and_articulation_abi_create_configure_and_report_state() -> Result<(), 
     );
 
     let state_address = u64::try_from(unitas_runtime_path_buffer(handle, 17 * 8))?;
-    assert_eq!(unitas_runtime_wheel_state_at(handle, 42, 0, state_address), 0);
+    assert_eq!(
+        unitas_runtime_wheel_state_at(handle, 42, 0, state_address),
+        0
+    );
     let mut state_bytes = [0u8; 17 * 8];
     test_read_path_buffer(handle, &mut state_bytes)?;
     let grounded = f64::from_le_bytes(state_bytes[0..8].try_into()?);
-    assert_eq!(
-        grounded, 0.0,
-        "the created wheel reported ground contact"
-    );
+    assert_eq!(grounded, 0.0, "the created wheel reported ground contact");
 
     let count_address = u64::try_from(unitas_runtime_path_buffer(handle, 8))?;
     assert_eq!(unitas_runtime_wheel_count(handle, 42, count_address), 0);

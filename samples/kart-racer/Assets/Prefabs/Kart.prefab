@@ -86,7 +86,7 @@ MonoBehaviour:
   m_GameObject: {fileID: 2400000}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: b4f60718293a4b5c6d7e8f9a0b1c2d3, type: 3}
+  m_Script: {fileID: 11500000, guid: b4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
   m_Name:
   m_EditorClassIdentifier:
   maxMotorTorque: 150
@@ -103,7 +103,7 @@ MonoBehaviour:
   m_GameObject: {fileID: 2400000}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: c4f60718293a4b5c6d7e8f9a0b1c2d3, type: 3}
+  m_Script: {fileID: 11500000, guid: c4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
   m_Name:
   m_EditorClassIdentifier:
 --- !u!1 &2400001

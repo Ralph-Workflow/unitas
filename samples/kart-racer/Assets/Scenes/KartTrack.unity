@@ -553,19 +553,19 @@ PrefabInstance:
     serializedVersion: 3
     m_TransformParent: {fileID: 0}
     m_Modifications:
-    - target: {fileID: 2400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3, type: 3}
+    - target: {fileID: 2400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
       propertyPath: m_Name
       value: Kart
       objectReference: {fileID: 0}
-    - target: {fileID: 400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3, type: 3}
+    - target: {fileID: 400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
       propertyPath: m_LocalPosition.x
       value: 0
       objectReference: {fileID: 0}
-    - target: {fileID: 400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3, type: 3}
+    - target: {fileID: 400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
       propertyPath: m_LocalPosition.y
       value: 0.74
       objectReference: {fileID: 0}
-    - target: {fileID: 400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3, type: 3}
+    - target: {fileID: 400000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
       propertyPath: m_LocalPosition.z
       value: -6
       objectReference: {fileID: 0}
@@ -573,7 +573,7 @@ PrefabInstance:
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
     m_AddedComponents: []
-  m_SourcePrefab: {fileID: 100100000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3, type: 3}
+  m_SourcePrefab: {fileID: 100100000, guid: d4f60718293a4b5c6d7e8f9a0b1c2d3e, type: 3}
 --- !u!1 &1000000100
 GameObject:
   m_ObjectHideFlags: 0

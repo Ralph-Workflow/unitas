@@ -293,7 +293,8 @@ impl PhysicsRuntimeWorld {
             );
             // The world already applies gravity to the body, so the vehicle
             // only adds the tire and suspension forces.
-            let Ok((force, torque)) = vehicle.tire_and_suspension_forces(world, delta_seconds) else {
+            let Ok((force, torque)) = vehicle.tire_and_suspension_forces(world, delta_seconds)
+            else {
                 continue;
             };
             let _ = world.add_force(*entity, force, ForceMode::Force);
