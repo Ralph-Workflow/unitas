@@ -42,7 +42,7 @@ namespace UnityEngine
     /// <summary>The native wheel operations a WheelCollider drives.</summary>
     public interface IWheelProvider
     {
-        bool TryCreateWheel(ulong vehicleEntity, float vehicleMass, WheelSpec spec, out int index);
+        bool TryAppendWheel(ulong vehicleEntity, float vehicleMass, WheelSpec spec, out int index);
 
         bool TryConfigureWheel(ulong vehicleEntity, int index, float motorTorque, float brakeTorque, float steerAngle);
 

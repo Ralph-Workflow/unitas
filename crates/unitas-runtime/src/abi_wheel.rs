@@ -16,7 +16,7 @@ fn write_state(state: &mut crate::abi::RuntimeState, values: &[f64]) {
     }
 }
 
-fn vehicle_from_params(values: &[f64]) -> Option<Vehicle> {
+fn wheel_from_params(values: &[f64]) -> Option<WheelCollider> {
     let desc = WheelDesc::new(values[1], values[2]).ok()?;
     let mut desc = desc
         .with_mass(values[0])
@@ -30,8 +30,43 @@ fn vehicle_from_params(values: &[f64]) -> Option<Vehicle> {
     if values[8] != 0.0 {
         desc = desc.with_steer_angle(values[8]);
     }
-    let collider = WheelCollider::new(desc, [values[9], values[10], values[11]]).ok()?;
+    WheelCollider::new(desc, [values[9], values[10], values[11]]).ok()
+}
+
+fn vehicle_from_params(values: &[f64]) -> Option<Vehicle> {
+    let collider = wheel_from_params(values)?;
     Vehicle::new(values[0], vec![collider]).ok()
+}
+
+/// The vehicle an entity already owns, so an appended wheel keeps the wheels,
+/// the mass and the pose of the vehicle it joins.
+struct ExistingVehicle {
+    mass: f64,
+    wheels: Vec<WheelCollider>,
+    position: [f64; 3],
+    rotation: [f64; 4],
+    velocity: [f64; 3],
+    angular_velocity: [f64; 3],
+}
+
+/// The vehicle of an entity with one more wheel. An entity without a vehicle
+/// gets one, an entity with a vehicle keeps its wheels.
+fn appended_vehicle(
+    existing: Option<ExistingVehicle>,
+    wheel: &WheelCollider,
+    mass: f64,
+) -> Option<Vehicle> {
+    match existing {
+        Some(existing) => {
+            let mut wheels = existing.wheels;
+            wheels.push(*wheel);
+            let mut vehicle = Vehicle::new(existing.mass, wheels).ok()?;
+            vehicle.set_pose(existing.position, existing.rotation);
+            vehicle.set_motion(existing.velocity, existing.angular_velocity);
+            Some(vehicle)
+        }
+        None => Vehicle::new(mass, vec![*wheel]).ok(),
+    }
 }
 
 ffi_export! {
@@ -48,6 +83,42 @@ pub extern "C" fn unitas_runtime_wheel_create(handle: u64, entity: u64, in_buffe
             return -4;
         };
         state.runtime.physics_mut().set_vehicle(EntityId::new(entity), vehicle);
+        state.clear_error();
+        0
+    })
+    .unwrap_or_else(|code| code)
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_wheel_append_at(handle: u64, entity: u64, in_buffer: u64) -> i32 {
+    if entity == 0 {
+        return -2;
+    }
+    let Some(values) = read_f64_slice(handle, in_buffer, WHEEL_PARAM_COUNT) else {
+        return -2;
+    };
+    super::with_runtime_state(handle, |state| {
+        let Some(wheel) = wheel_from_params(&values) else {
+            state.set_error("the wheel description is invalid");
+            return -4;
+        };
+        let entity = EntityId::new(entity);
+        let existing = state.runtime.physics_mut().vehicle_mut(entity).map(|vehicle| {
+            ExistingVehicle {
+                mass: vehicle.mass(),
+                wheels: vehicle.wheels().to_vec(),
+                position: vehicle.position(),
+                rotation: vehicle.rotation(),
+                velocity: vehicle.velocity(),
+                angular_velocity: vehicle.angular_velocity(),
+            }
+        });
+        let Some(vehicle) = appended_vehicle(existing, &wheel, values[0]) else {
+            state.set_error("the wheel description is invalid");
+            return -4;
+        };
+        state.runtime.physics_mut().set_vehicle(entity, vehicle);
         state.clear_error();
         0
     })

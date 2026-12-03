@@ -22,12 +22,22 @@ namespace Unitas.Bridge
 
         private readonly Dictionary<ulong, List<VehicleWheelSlot>> _vehicleWheels = new Dictionary<ulong, List<VehicleWheelSlot>>();
 
-        public bool TryCreateWheel(ulong vehicleEntity, float vehicleMass, WheelSpec spec, out int index)
+        /// <summary>
+        /// Appends a wheel to the native vehicle of the entity. The entity without a
+        /// vehicle gets one, the entity with a vehicle keeps its wheels. The
+        /// appended wheel takes the next index of the vehicle.
+        /// </summary>
+        public bool TryAppendWheel(ulong vehicleEntity, float vehicleMass, WheelSpec spec, out int index)
         {
             index = -1;
             if (vehicleEntity == 0)
             {
                 return false;
+            }
+
+            if (!TryReadWheelCount(vehicleEntity, out int count))
+            {
+                count = 0;
             }
 
             double[] values = new double[WheelParamCount];
@@ -51,12 +61,12 @@ namespace Unitas.Bridge
             }
 
             Marshal.Copy(values, 0, buffer, values.Length);
-            if (RuntimeInterop.unitas_runtime_wheel_create(_runtimeHandle, vehicleEntity, (ulong)buffer) != 0)
+            if (RuntimeInterop.unitas_runtime_wheel_append_at(_runtimeHandle, vehicleEntity, (ulong)buffer) != 0)
             {
                 return false;
             }
 
-            index = 0;
+            index = count;
             return true;
         }
 
@@ -215,9 +225,9 @@ namespace Unitas.Bridge
         }
 
         /// <summary>
-        /// Creates the native wheel of a runtime attached component. The native wheel
-        /// vehicle is built whole, so a vehicle that already has wheels cannot grow
-        /// one through the pinned exports.
+        /// Binds a runtime attached component to the native wheel of its vehicle.
+        /// The native vehicle keeps the wheels it has, so an attached wheel grows
+        /// the vehicle instead of replacing it.
         /// </summary>
         public bool TryAttachWheel(ulong entity, WheelCollider component)
         {
@@ -232,30 +242,23 @@ namespace Unitas.Bridge
                 return false;
             }
 
-            ulong vehicleEntity = ResolveVehicleEntity(owner);
-            if (TryReadWheelCount(vehicleEntity, out int existing) && existing > 0)
-            {
-                Debug.LogWarning(
-                    "A wheel cannot be added to a vehicle that already has "
-                    + existing.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                    + " wheels: the native wheel vehicle is built whole.",
-                    owner);
-                return false;
-            }
-
+            GameObject root = ResolveVehicleRoot(owner);
+            ulong vehicleEntity = root.NativeEntityId;
             float mass = ResolveVehicleMass(owner);
-            if (!TryCreateWheel(vehicleEntity, mass, component.Spec, out int index))
+            WheelSpec spec = component.Spec;
+            spec.center = WheelLocalPosition(owner, root, spec.center);
+            if (!TryAppendWheel(vehicleEntity, mass, spec, out int index))
             {
                 return false;
             }
 
             component.BindWheel(vehicleEntity, index);
-            RegisterSceneWheel(vehicleEntity, index, component, Vector3.zero);
+            RegisterSceneWheel(vehicleEntity, index, component, spec.center);
             return true;
         }
 
         /// <summary>The vehicle a wheel belongs to: the nearest ancestor with a rigidbody.</summary>
-        private static ulong ResolveVehicleEntity(GameObject owner)
+        private static GameObject ResolveVehicleRoot(GameObject owner)
         {
             Transform? current = owner.transform.parent;
             while (current != null)
@@ -263,13 +266,13 @@ namespace Unitas.Bridge
                 GameObject? candidate = current.gameObject;
                 if (candidate != null && candidate.GetComponent<Rigidbody>() != null)
                 {
-                    return candidate.NativeEntityId;
+                    return candidate;
                 }
 
                 current = current.parent;
             }
 
-            return owner.NativeEntityId;
+            return owner;
         }
 
         private static float ResolveVehicleMass(GameObject owner)

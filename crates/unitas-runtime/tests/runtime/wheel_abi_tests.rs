@@ -5,8 +5,8 @@ use unitas_runtime::{
     Runtime, test_read_path_buffer, test_write_path_buffer, unitas_runtime_body_position,
     unitas_runtime_body_rotation, unitas_runtime_destroy, unitas_runtime_load_cooked_scene_file,
     unitas_runtime_new, unitas_runtime_path_buffer, unitas_runtime_tick,
-    unitas_runtime_wheel_configure_at, unitas_runtime_wheel_count, unitas_runtime_wheel_create,
-    unitas_runtime_wheel_pose_at, unitas_runtime_wheel_state_at,
+    unitas_runtime_wheel_append_at, unitas_runtime_wheel_configure_at, unitas_runtime_wheel_count,
+    unitas_runtime_wheel_create, unitas_runtime_wheel_pose_at, unitas_runtime_wheel_state_at,
 };
 
 const VEHICLE_NAME: &str = "Vehicle";
@@ -288,6 +288,16 @@ fn wheel_configure(
     ))
 }
 
+fn wheel_append(handle: u64, entity: u64, params: &[f64]) -> Result<i32, Box<dyn Error>> {
+    let address = wheel_address(handle, PARAM_VALUES * 8)?;
+    write_values(handle, params)?;
+    Ok(unitas_runtime_wheel_append_at(handle, entity, address))
+}
+
+const WHEEL_PARAMS: [f64; 12] = [
+    100.0, 0.35, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 0.0, -0.35, 0.75,
+];
+
 fn add(first: [f64; 3], second: [f64; 3]) -> [f64; 3] {
     [
         first[0] + second[0],
@@ -535,6 +545,90 @@ fn wheel_count_reports_the_wheel_count_of_every_vehicle() -> Result<(), Box<dyn 
     assert_eq!(created_count[0], 1.0, "the created vehicle has one wheel");
     assert_eq!(unitas_runtime_destroy(handle), 0);
     let _ = std::fs::remove_file(path);
+    Ok(())
+}
+
+#[test]
+fn wheel_append_at_grows_the_vehicle_of_the_entity() -> Result<(), Box<dyn Error>> {
+    let (handle, vehicle, path) = loaded_vehicle("append")?;
+    let (code, count) = wheel_count(handle, vehicle)?;
+    assert_eq!(code, 0, "the wheel count call failed");
+    assert_eq!(count[0], WHEEL_COUNT as f64, "the wheel count is wrong");
+    assert_eq!(
+        wheel_append(handle, vehicle, &WHEEL_PARAMS)?,
+        0,
+        "the wheel append failed"
+    );
+    let (appended_code, appended_count) = wheel_count(handle, vehicle)?;
+    assert_eq!(appended_code, 0, "the wheel count call failed");
+    assert_eq!(
+        appended_count[0],
+        (WHEEL_COUNT + 1) as f64,
+        "the appended wheel did not grow the vehicle"
+    );
+    tick(handle)?;
+    let (state_code, state) = wheel_state(handle, vehicle, WHEEL_COUNT)?;
+    assert_eq!(state_code, 0, "the appended wheel state call failed");
+    assert_eq!(state[0], 1.0, "the appended wheel is not grounded");
+    let (pose_code, pose) = wheel_pose(handle, vehicle, WHEEL_COUNT)?;
+    assert_eq!(pose_code, 0, "the appended wheel pose call failed");
+    assert_contact_close(pose[1], EXPECTED_WHEEL_Y, "the appended wheel height");
+    let (kept_code, kept) = wheel_state(handle, vehicle, 0)?;
+    assert_eq!(kept_code, 0, "the kept wheel state call failed");
+    assert_eq!(kept[0], 1.0, "the kept wheel lost its ground contact");
+    assert_eq!(unitas_runtime_destroy(handle), 0);
+    let _ = std::fs::remove_file(path);
+    Ok(())
+}
+
+#[test]
+fn wheel_append_at_creates_the_vehicle_of_an_entity_without_one() -> Result<(), Box<dyn Error>> {
+    let handle = unitas_runtime_new();
+    if handle == 0 {
+        return Err(String::from("the runtime handle creation failed").into());
+    }
+    assert_eq!(
+        wheel_append(handle, CREATED_ENTITY, &WHEEL_PARAMS)?,
+        0,
+        "the wheel append failed"
+    );
+    let (code, count) = wheel_count(handle, CREATED_ENTITY)?;
+    assert_eq!(code, 0, "the wheel count call failed");
+    assert_eq!(count[0], 1.0, "the appended vehicle has one wheel");
+    assert_eq!(unitas_runtime_destroy(handle), 0);
+    Ok(())
+}
+
+#[test]
+fn wheel_append_at_rejects_an_invalid_entity_buffer_and_description() -> Result<(), Box<dyn Error>>
+{
+    let handle = unitas_runtime_new();
+    if handle == 0 {
+        return Err(String::from("the runtime handle creation failed").into());
+    }
+    let address = wheel_address(handle, PARAM_VALUES * 8)?;
+    write_values(handle, &WHEEL_PARAMS)?;
+    assert_eq!(
+        unitas_runtime_wheel_append_at(handle, 0, address),
+        -2,
+        "the append call accepted an entity of zero"
+    );
+    assert_eq!(
+        unitas_runtime_wheel_append_at(handle, CREATED_ENTITY, address + 8),
+        -2,
+        "the foreign append buffer was accepted"
+    );
+    let invalid = [
+        100.0, 0.0, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 0.0, -0.35, 0.75,
+    ];
+    assert_eq!(
+        wheel_append(handle, CREATED_ENTITY, &invalid)?,
+        -4,
+        "the invalid wheel description was accepted"
+    );
+    let (code, _) = wheel_count(handle, CREATED_ENTITY)?;
+    assert_eq!(code, -4, "the rejected append created a vehicle");
+    assert_eq!(unitas_runtime_destroy(handle), 0);
     Ok(())
 }
 

@@ -10,6 +10,9 @@ namespace Unitas.Bridge
         public static extern int unitas_runtime_wheel_create(ulong runtime, ulong entity, ulong inBuffer);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_wheel_append_at(ulong runtime, ulong entity, ulong inBuffer);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_wheel_configure_at(ulong runtime, ulong entity, UIntPtr index, ulong inBuffer);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]

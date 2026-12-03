@@ -74,15 +74,24 @@ dotnet editor/Unitas.Editor/bin/Release/net8.0/Unitas.Editor.dll -batchmode -nog
 
 ## State of the slice
 
-The content is authored and the manifest parses, but the scenarios stay red
-until the engine work lands:
+The engine side of this slice has landed: the vehicle steps in the player
+loop, the suspension carries the weight exactly once, the native wheel ABI
+addresses every wheel on its own, and the managed `WheelCollider` binding
+(`motorTorque`, `brakeTorque`, `steerAngle`, `isGrounded`, `rpm`,
+`GetWorldPose` and `GetGroundHit`) round-trips against the native library in
+the bridge suite.
 
-- the managed `WheelCollider` binding (`UnityEngine.WheelCollider` with
-  `motorTorque`, `brakeTorque`, `steerAngle` and `GetWorldPose`) is the
-  binding unit's work, and `KartDrive.cs` compiles against it;
-- the vehicle stepping fix (the single stepping path and the removal of the
-  duplicated gravity term) is the runtime unit's work, and the settle and
-  drive behaviour depend on it.
+- `settle` and `editor_settle` are enabled and green: the kart rests on its
+  suspension at the analytic ride height in the scripted front end and in the
+  headless editor front end.
+- `drive`, `steer` and `brake` are authored (`Scenarios/drive.json`,
+  `Scenarios/steer.json`, `Scenarios/brake.json`) but are **not** listed in
+  the manifest yet. The player host does not materialize the managed
+  `WheelCollider` components for a staged scene — the bridge only builds them
+  from the editor's cooked scene JSON — so `KartDrive.cs` finds no wheel
+  component, never commands the motor torque, and the kart cannot be driven
+  from a script in a packaged run. The scripted front end still runs the
+  scenario files, so they are ready to enable as soon as the bridge
+  materializes the wheels for a staged scene.
 
-The expected positions in the scenarios are the analytic values above; the
-scenario tuning unit calibrates them against the repaired engine.
+The expected positions in the scenarios are the analytic values above.
