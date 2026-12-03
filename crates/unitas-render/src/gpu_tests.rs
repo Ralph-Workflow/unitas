@@ -4,6 +4,7 @@ use crate::camera::look_at;
 use crate::capture::CaptureInstance;
 use crate::mesh::cube;
 use crate::model::{BlendMode, Material};
+use crate::particles::particle_quad;
 use crate::render_graph::RenderTargetKind;
 
 pub(super) const WIDTH: u32 = 128;
@@ -2286,5 +2287,102 @@ fn skybox_draws_a_zenith_gradient_and_a_sun_disc() -> Result<(), Box<dyn std::er
         "without the sun the centre must stay sky coloured, got {control_pixel:?}"
     );
     renderer.set_skybox_settings(SkyboxSettings::default());
+    Ok(())
+}
+
+#[test]
+fn particle_billboard_additive_batch_is_brighter_than_the_alpha_batch()
+-> Result<(), Box<dyn std::error::Error>> {
+    let renderer = match renderer_or_skip() {
+        Some(renderer) => renderer,
+        None => return Ok(()),
+    };
+    let (mesh, attributes) = particle_quad();
+    let mut texture = Image::new(1, 1);
+    texture.pixels[0] = [255, 255, 255];
+    let albedo = Material {
+        albedo: Some(texture),
+        ..Material::plain()
+    };
+    let alpha_material = Material {
+        blend: BlendMode::Blend,
+        ..albedo.clone()
+    };
+    let additive_material = Material {
+        blend: BlendMode::Additive,
+        ..albedo.clone()
+    };
+    let unlit = DirectionalLight {
+        direction: Vec3::new(0.4, 0.7, 0.6),
+        color: [1.0, 1.0, 1.0],
+        intensity: 0.0,
+    };
+    let model = Mat4::from_cols_array([
+        2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ]);
+    let render = |material: &Material| {
+        let instances = [GpuMaterialInstance {
+            mesh,
+            attributes: Some(attributes),
+            model,
+            color: [1.0, 1.0, 1.0, 0.5],
+            material,
+            uv_rect: FULL_UV_RECT,
+        }];
+        renderer.render_offscreen_materials(
+            &instances,
+            &camera(),
+            view(),
+            &unlit,
+            [0.25, 0.25, 0.25],
+            (32, 32),
+        )
+    };
+
+    let alpha_pixel = render(&alpha_material)?.get_pixel(16, 16);
+    let additive_pixel = render(&additive_material)?.get_pixel(16, 16);
+    assert!(
+        additive_pixel[0] > alpha_pixel[0]
+            && additive_pixel[1] > alpha_pixel[1]
+            && additive_pixel[2] > alpha_pixel[2],
+        "the additive batch must be brighter than the alpha batch, alpha {alpha_pixel:?} additive {additive_pixel:?}"
+    );
+
+    let instances = [
+        GpuMaterialInstance {
+            mesh,
+            attributes: Some(attributes),
+            model,
+            color: [1.0, 1.0, 1.0, 0.5],
+            material: &alpha_material,
+            uv_rect: FULL_UV_RECT,
+        },
+        GpuMaterialInstance {
+            mesh,
+            attributes: Some(attributes),
+            model,
+            color: [1.0, 1.0, 1.0, 0.5],
+            material: &additive_material,
+            uv_rect: FULL_UV_RECT,
+        },
+    ];
+    let both = renderer.render_offscreen_materials(
+        &instances,
+        &camera(),
+        view(),
+        &unlit,
+        [0.25, 0.25, 0.25],
+        (32, 32),
+    )?;
+    assert_eq!(
+        renderer.transparent_batch_count(),
+        2,
+        "the alpha and the additive particles must draw in their own batch"
+    );
+    let both_pixel = both.get_pixel(16, 16);
+    assert!(
+        both_pixel[0] > additive_pixel[0] && both_pixel[1] > additive_pixel[1],
+        "the two batches must both reach the frame, additive {additive_pixel:?} both {both_pixel:?}"
+    );
     Ok(())
 }

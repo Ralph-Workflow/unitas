@@ -2481,8 +2481,14 @@ struct DrawItem<'a> {
 
 impl<'a> DrawItem<'a> {
     /// The blend the item draws with: the blend mode of its material.
+    ///
+    /// An item whose alpha is below one blends even when its material is
+    /// opaque, so the alpha of the instance reaches the framebuffer.
     pub(crate) fn blend(&self) -> BlendMode {
         match self.material {
+            Some(material) if material.blend == BlendMode::Opaque && self.alpha < 1.0 => {
+                BlendMode::Blend
+            }
             Some(material) => material.blend,
             None => {
                 if self.alpha < 1.0 {

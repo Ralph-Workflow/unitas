@@ -65,8 +65,8 @@ struct Lights2D {
 @group(3) @binding(1) var shadow_sampler: sampler_comparison;
 
 struct InstancedInputs {
-    @location(15) @interpolate(flat) object_id: u32,
-    @location(16) uv_rect: vec4<f32>,
+    @location(10) @interpolate(flat) object_id: u32,
+    @location(11) uv_rect: vec4<f32>,
 };
 
 struct VertexOut {
@@ -120,10 +120,10 @@ fn vs_shadow_instanced(
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) tangent: vec3<f32>,
-    @location(10) model0: vec4<f32>,
-    @location(11) model1: vec4<f32>,
-    @location(12) model2: vec4<f32>,
-    @location(13) model3: vec4<f32>,
+    @location(5) model0: vec4<f32>,
+    @location(6) model1: vec4<f32>,
+    @location(7) model2: vec4<f32>,
+    @location(8) model3: vec4<f32>,
 ) -> @builtin(position) vec4<f32> {
     let _unused = normal.x + uv.x + tangent.x;
     let model = mat4x4<f32>(model0, model1, model2, model3);
@@ -137,11 +137,11 @@ fn vs_main_instanced(
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) tangent: vec3<f32>,
-    @location(10) model0: vec4<f32>,
-    @location(11) model1: vec4<f32>,
-    @location(12) model2: vec4<f32>,
-    @location(13) model3: vec4<f32>,
-    @location(14) instance_color: vec4<f32>,
+    @location(5) model0: vec4<f32>,
+    @location(6) model1: vec4<f32>,
+    @location(7) model2: vec4<f32>,
+    @location(8) model3: vec4<f32>,
+    @location(9) instance_color: vec4<f32>,
     inst_inputs: InstancedInputs,
 ) -> VertexOut {
     var out: VertexOut;
@@ -545,37 +545,37 @@ pub(super) const MESH_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 7] = [
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x4,
         offset: 0,
-        shader_location: 10,
+        shader_location: 5,
     },
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x4,
         offset: 16,
-        shader_location: 11,
+        shader_location: 6,
     },
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x4,
         offset: 32,
-        shader_location: 12,
+        shader_location: 7,
     },
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x4,
         offset: 48,
-        shader_location: 13,
+        shader_location: 8,
     },
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x4,
         offset: 64,
-        shader_location: 14,
+        shader_location: 9,
     },
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Uint32,
         offset: 80,
-        shader_location: 15,
+        shader_location: 10,
     },
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x4,
         offset: 96,
-        shader_location: 16,
+        shader_location: 11,
     },
 ];
 
@@ -607,12 +607,30 @@ mod tests {
             .iter()
             .map(|attribute| attribute.offset)
             .collect();
-        assert_eq!(locations, vec![10, 11, 12, 13, 14, 15, 16]);
+        assert_eq!(locations, vec![5, 6, 7, 8, 9, 10, 11]);
         assert_eq!(offsets, vec![0, 16, 32, 48, 64, 80, 96]);
         assert_eq!(MESH_INSTANCE_LAYOUT.array_stride, 112);
         assert_eq!(
             MESH_INSTANCE_LAYOUT.step_mode,
             wgpu::VertexStepMode::Instance
+        );
+    }
+
+    #[test]
+    fn every_vertex_attribute_stays_within_the_device_limit() {
+        let limit = 16u32;
+        let locations: Vec<u32> = ATTRIBUTES
+            .iter()
+            .chain(MESH_INSTANCE_ATTRIBUTES.iter())
+            .map(|attribute| attribute.shader_location)
+            .collect();
+        assert!(
+            locations.iter().all(|location| *location < limit),
+            "a vertex attribute must sit below the limit of {limit} locations, {locations:?}"
+        );
+        assert!(
+            locations.len() <= limit as usize,
+            "the pipeline must not bind more attributes than the limit of {limit}, {locations:?}"
         );
     }
 
@@ -639,11 +657,11 @@ mod tests {
             "fn vs_shadow_instanced(",
             "fn vs_main_instanced(",
         );
-        assert!(shadow.contains("@location(10) model0: vec4<f32>"));
-        assert!(shadow.contains("@location(11) model1: vec4<f32>"));
-        assert!(shadow.contains("@location(12) model2: vec4<f32>"));
-        assert!(shadow.contains("@location(13) model3: vec4<f32>"));
-        assert!(!shadow.contains("@location(15)"));
+        assert!(shadow.contains("@location(5) model0: vec4<f32>"));
+        assert!(shadow.contains("@location(6) model1: vec4<f32>"));
+        assert!(shadow.contains("@location(7) model2: vec4<f32>"));
+        assert!(shadow.contains("@location(8) model3: vec4<f32>"));
+        assert!(!shadow.contains("@location(10)"));
         assert!(!shadow.contains("InstancedInputs"));
 
         let main = section(
@@ -651,11 +669,11 @@ mod tests {
             "fn vs_main_instanced(",
             "fn shadow_visibility(",
         );
-        assert!(main.contains("@location(10) model0: vec4<f32>"));
-        assert!(main.contains("@location(11) model1: vec4<f32>"));
-        assert!(main.contains("@location(12) model2: vec4<f32>"));
-        assert!(main.contains("@location(13) model3: vec4<f32>"));
-        assert!(main.contains("@location(14) instance_color: vec4<f32>"));
+        assert!(main.contains("@location(5) model0: vec4<f32>"));
+        assert!(main.contains("@location(6) model1: vec4<f32>"));
+        assert!(main.contains("@location(7) model2: vec4<f32>"));
+        assert!(main.contains("@location(8) model3: vec4<f32>"));
+        assert!(main.contains("@location(9) instance_color: vec4<f32>"));
         assert!(main.contains("inst_inputs: InstancedInputs,"));
 
         let inputs = section(
@@ -663,6 +681,7 @@ mod tests {
             "struct InstancedInputs {",
             "struct VertexOut {",
         );
-        assert!(inputs.contains("@location(15) @interpolate(flat) object_id: u32"));
+        assert!(inputs.contains("@location(10) @interpolate(flat) object_id: u32"));
+        assert!(inputs.contains("@location(11) uv_rect: vec4<f32>"));
     }
 }

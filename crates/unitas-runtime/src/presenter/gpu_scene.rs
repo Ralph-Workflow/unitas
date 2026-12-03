@@ -5,6 +5,7 @@ use unitas_render::{
 };
 
 use crate::Runtime;
+use crate::particles::ParticleDrawItem;
 use crate::runtime::RenderMaterial;
 
 use super::{transform_to_mat4, view_matrix_from_transform};
@@ -112,7 +113,7 @@ pub fn collect_gpu_material_instances_from<'b>(
             attributes: Some(quad_attributes),
             model: billboard_mat4(item.position, item.size, basis),
             color: item.color,
-            material: &PARTICLE_MATERIAL,
+            material: particle_material_for(runtime, item),
             uv_rect: item.uv_rect,
         });
     }
@@ -127,6 +128,18 @@ pub fn collect_gpu_material_instances_from<'b>(
         });
     }
     instances
+}
+
+/// The material the particles of a system draw in.
+///
+/// The material of the system decides the texture and the blend of its
+/// particles. A system without a material draws them in the plain particle
+/// material, which blends them.
+fn particle_material_for<'a>(runtime: &'a Runtime, item: &ParticleDrawItem) -> &'a Material {
+    runtime
+        .particles
+        .system_material(item.entity)
+        .unwrap_or(&PARTICLE_MATERIAL)
 }
 
 /// The axes of the camera the frame draws with: the right and up axes of its

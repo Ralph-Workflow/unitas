@@ -14,6 +14,7 @@ use unitas_physics::particles::{
     TextureSheetAnimation, TextureSheetAnimationType,
 };
 use unitas_physics::two_d::World2D;
+use unitas_render::{BlendMode, Material};
 
 pub fn serialize_particle_system_modules(binding: &ParticleSystemBinding) -> String {
     let mut out = String::new();
@@ -235,11 +236,15 @@ pub struct ParticleDrawItem {
     pub size: f32,
     pub color: [f32; 4],
     pub uv_rect: [f32; 4],
+    /// The blend the particle draws with: the blend of the material of its
+    /// system.
+    pub blend: BlendMode,
 }
 
 #[derive(Default)]
 pub struct ParticleRuntimeWorld {
     systems: BTreeMap<EntityId, ParticleSystem>,
+    materials: BTreeMap<EntityId, Material>,
     draw_list: Vec<ParticleDrawItem>,
 }
 
@@ -247,6 +252,7 @@ impl ParticleRuntimeWorld {
     pub fn new() -> Self {
         Self {
             systems: BTreeMap::new(),
+            materials: BTreeMap::new(),
             draw_list: Vec::new(),
         }
     }
@@ -308,11 +314,37 @@ impl ParticleRuntimeWorld {
         &self.draw_list
     }
 
+    /// The material the particles of a system draw in.
+    pub fn system_material(&self, entity: EntityId) -> Option<&Material> {
+        self.materials.get(&entity)
+    }
+
+    /// Sets the material the particles of a system draw in.
+    ///
+    /// The material of the system decides the texture and the blend of its
+    /// particles. A system without a material draws them blended.
+    pub fn set_system_material(&mut self, entity: EntityId, material: Material) -> bool {
+        if !self.systems.contains_key(&entity) {
+            return false;
+        }
+        self.materials.insert(entity, material);
+        self.rebuild_draw_list();
+        true
+    }
+
+    /// The blend the particles of a system draw with.
+    pub fn system_blend(&self, entity: EntityId) -> BlendMode {
+        self.materials
+            .get(&entity)
+            .map_or(BlendMode::Blend, |material| material.blend)
+    }
+
     pub fn insert_system(&mut self, entity: EntityId, system: ParticleSystem) {
         self.systems.insert(entity, system);
     }
 
     pub fn remove_system(&mut self, entity: EntityId) -> bool {
+        self.materials.remove(&entity);
         self.systems.remove(&entity).is_some()
     }
 
@@ -429,6 +461,7 @@ impl ParticleRuntimeWorld {
             return false;
         };
         system.emit_with_params(params, count);
+        self.rebuild_draw_list();
         true
     }
 
@@ -554,6 +587,7 @@ impl ParticleRuntimeWorld {
                     size: particle.size,
                     color: particle.color,
                     uv_rect,
+                    blend: self.system_blend(*entity),
                 });
             }
         }
