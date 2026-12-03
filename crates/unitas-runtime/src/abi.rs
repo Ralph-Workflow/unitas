@@ -578,7 +578,10 @@ pub extern "C" fn unitas_runtime_unload_scene(handle: u64, address:  usize, leng
         Err(code) => return code,
     };
     run_scene_operation(handle, |runtime, hook| {
-        runtime.unload_scene_with_hook(&name, hook)
+        runtime.unload_scene_with_hook(&name, hook)?;
+        // The unloaded scene's bodies are destroyed; their bindings must not survive.
+        abi_physics3d::prune_missing_body_bindings(handle, runtime);
+        Ok(())
     })
 }
 }
@@ -1008,6 +1011,8 @@ pub extern "C" fn unitas_runtime_object_create_body(
             is_trigger != 0,
         ) {
             Ok(()) => {
+                // The body this entity had before was destroyed; its bindings must not survive.
+                abi_physics3d::remove_body_bindings(handle, entity);
                 state.clear_error();
                 0
             }
@@ -1084,9 +1089,13 @@ pub extern "C" fn unitas_runtime_tick(handle: u64, delta_seconds: f64) -> i32 {
         Some(s) => s,
         None => return -1,
     };
-    let result = run_reentrant_operation(handle, &mut state, |runtime, hook| {
-        runtime.tick_with_hook(delta_seconds, hook)
-    });
+    let result: Result<(), RuntimeError> =
+        run_reentrant_operation(handle, &mut state, |runtime, hook| {
+            runtime.tick_with_hook(delta_seconds, hook)?;
+            // Bodies destroyed between ticks leave their bindings behind; drop them.
+            abi_physics3d::prune_missing_body_bindings(handle, runtime);
+            Ok(())
+        });
     let code = match result {
         Ok(()) => {
             state.clear_error();
@@ -1113,7 +1122,11 @@ pub extern "C" fn unitas_runtime_destroy(handle: u64) -> i32 {
     match run_reentrant_operation(handle, &mut state, |runtime, hook| {
         runtime.shutdown_with_hook(hook)
     }) {
-        Ok(()) => 0,
+        Ok(()) => {
+            // The runtime's bodies are destroyed with it; their bindings must not survive.
+            abi_physics3d::remove_handle_bindings(handle);
+            0
+        }
         Err(_) => -6,
     }
 }

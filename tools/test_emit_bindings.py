@@ -4,10 +4,12 @@ import json
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from tools import emit_bindings
 from tools.emit_bindings import (
     ABI_CORE_PAIR,
     ABI_JOBS_APP_PAIR,
     ABI_SCENE_PAIR,
+    ALL_PAIRS,
     AUDIO_ANALYSIS_PAIR,
     BEGIN_MARKER,
     END_MARKER,
@@ -17,6 +19,7 @@ from tools.emit_bindings import (
     LOCALIZATION_PAIR,
     PAIRS,
     REPO_ROOT,
+    TRAILS_PAIR,
     UI_EVENTS_PAIR,
     ExportMeta,
     TargetPair,
@@ -159,6 +162,10 @@ def _second_pair(tmp_path: Path) -> TargetPair:
     return TargetPair(source=description, target=target, prefix="unitas_runtime_second_")
 
 
+def _declared_pairs() -> list[TargetPair]:
+    return [value for value in vars(emit_bindings).values() if isinstance(value, TargetPair)]
+
+
 def test_description_is_the_single_source_for_the_four_jobs_exports() -> None:
     names = [fn.name for fn in parse_description(JOBS_SOURCE, JOBS_PAIR.prefix)]
     assert names == list(JOBS_EXPORTS)
@@ -205,6 +212,24 @@ def test_check_mode_detects_a_stale_generated_region(tmp_path: Path) -> None:
     text = JOBS_TARGET.read_text(encoding="utf-8")
     stale.write_text(text.replace("ulong dependency", "uint dependency"), encoding="utf-8")
     assert check_target(replace(JOBS_PAIR, target=stale)) == 1
+
+
+def test_check_mode_reports_no_drift_across_the_full_generated_pair_set() -> None:
+    assert emit_bindings.main(["emit_bindings.py", "--check"]) == 0
+
+
+def test_every_declared_pair_is_covered_by_the_check_mode_oracle() -> None:
+    declared = _declared_pairs()
+    assert declared
+    for pair in declared:
+        assert any(pair is covered for covered in ALL_PAIRS)
+
+
+def test_check_mode_detects_a_stale_extended_generated_region(tmp_path: Path) -> None:
+    stale = tmp_path / TRAILS_PAIR.target.name
+    text = TRAILS_PAIR.target.read_text(encoding="utf-8")
+    stale.write_text(text.replace("ulong entity", "uint entity"), encoding="utf-8")
+    assert check_target(replace(TRAILS_PAIR, target=stale)) == 1
 
 
 def test_checked_in_file_has_no_hand_written_duplicate_imports() -> None:

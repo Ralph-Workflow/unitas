@@ -3,6 +3,8 @@ use std::sync::Mutex;
 
 use unitas_physics::{BodyInterpolation, ForceMode};
 
+use crate::runtime::Runtime;
+
 use super::{
     AbiCharacterMoveInput, AbiCharacterMoveOutput, CharacterMoveRequest, CollisionContactPoint,
     CollisionDetectionMode3D, CollisionSummary, EntityId, RuntimeState,
@@ -45,6 +47,41 @@ fn interpolation_for(handle: u64, entity: u64) -> u32 {
 fn set_interpolation(handle: u64, entity: u64, mode: u32) {
     if let Ok(mut map) = BODY_INTERPOLATION_3D[physics_shard_index(handle)].lock() {
         map.insert((handle, entity), mode);
+    }
+}
+
+/// Drops the constraint and interpolation bindings of one body, so a destroyed
+/// body leaves nothing behind in the two maps.
+pub(crate) fn remove_body_bindings(handle: u64, entity: u64) {
+    if let Ok(mut map) = BODY_CONSTRAINTS_3D[physics_shard_index(handle)].lock() {
+        map.remove(&(handle, entity));
+    }
+    if let Ok(mut map) = BODY_INTERPOLATION_3D[physics_shard_index(handle)].lock() {
+        map.remove(&(handle, entity));
+    }
+}
+
+/// Drops every binding of one runtime handle, so a destroyed runtime leaves
+/// nothing behind in the two maps.
+pub(crate) fn remove_handle_bindings(handle: u64) {
+    if let Ok(mut map) = BODY_CONSTRAINTS_3D[physics_shard_index(handle)].lock() {
+        map.retain(|&(h, _), _| h != handle);
+    }
+    if let Ok(mut map) = BODY_INTERPOLATION_3D[physics_shard_index(handle)].lock() {
+        map.retain(|&(h, _), _| h != handle);
+    }
+}
+
+/// Drops the bindings of the bodies the runtime no longer has. The runtime
+/// layer tears bodies down without knowing the runtime handle, so the binding
+/// layer removes the leftovers of destroyed bodies here.
+pub(crate) fn prune_missing_body_bindings(handle: u64, runtime: &Runtime) {
+    let missing = |entity: u64| runtime.body_position(EntityId::new(entity)).is_none();
+    if let Ok(mut map) = BODY_CONSTRAINTS_3D[physics_shard_index(handle)].lock() {
+        map.retain(|&(h, entity), _| h != handle || !missing(entity));
+    }
+    if let Ok(mut map) = BODY_INTERPOLATION_3D[physics_shard_index(handle)].lock() {
+        map.retain(|&(h, entity), _| h != handle || !missing(entity));
     }
 }
 

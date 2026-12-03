@@ -18,6 +18,8 @@ mod navigation_tests;
 mod navigation_writeback_tests;
 #[path = "runtime/navmesh_bake_runtime_tests.rs"]
 mod navmesh_bake_runtime_tests;
+#[path = "runtime/physics3d_cleanup_tests.rs"]
+mod physics3d_cleanup_tests;
 #[path = "runtime/physics_settings_tests.rs"]
 mod physics_settings_tests;
 #[path = "runtime/physics_tests.rs"]

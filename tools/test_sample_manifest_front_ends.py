@@ -218,6 +218,7 @@ def test_each_manifest_project_resolves_its_own_project_directory() -> None:
     assert set(directories) == {
         "marble-rush",
         "2d-platformer",
+        "kart-racer",
         "presentation-probe",
         "roll-a-ball-urp",
     }
@@ -228,6 +229,7 @@ def test_roll_a_ball_husk_is_absent_from_the_samples_directory() -> None:
     assert {path.name for path in samples_dir.iterdir() if path.is_dir()} == {
         "marble-rush",
         "2d-platformer",
+        "kart-racer",
         "presentation-probe",
         "roll-a-ball-urp",
     }
@@ -256,6 +258,7 @@ def test_native_launch_plan_resolves_a_distinct_bundle_per_project() -> None:
     projects = verify_samples.native_launch_projects(manifests, REPO_ROOT)
     assert [project for project, _ in projects] == [
         "2d-platformer",
+        "kart-racer",
         "marble-rush",
         "presentation-probe",
         "roll-a-ball-urp",
@@ -302,6 +305,7 @@ def test_checked_in_manifests_split_scripted_and_headless_editor_proof() -> None
     assert set(by_project) == {
         "marble-rush",
         "2d-platformer",
+        "kart-racer",
         "presentation-probe",
         "roll-a-ball-urp",
     }
