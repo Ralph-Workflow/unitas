@@ -523,6 +523,13 @@ fn sample_at(mixed: &[f32], index: usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ring::DECLICK_FADE_FRAMES;
+
+    /// The level the declick gives the frame the ring could not supply: the
+    /// shortfall ramps down from the seam the callback emitted last.
+    fn shortfall_level(offset: usize) -> f32 {
+        1.0 - offset as f32 / DECLICK_FADE_FRAMES as f32
+    }
 
     #[test]
     fn handoff_reports_pending_frames_after_push() {
@@ -543,19 +550,26 @@ mod tests {
         let mut out = vec![9.0f32; 8];
         let frames = handoff.fill(&mut out);
         assert_eq!(frames, 2);
-        assert_eq!(out, vec![0.25, -0.5, 1.0, -1.0, 0.0, 0.0, 0.0, 0.0]);
+        // The frames the ring could not supply ramp down from the seam the
+        // callback emitted last instead of hard-zeroing a live tone.
+        assert_eq!(
+            out,
+            vec![0.25, -0.5, 1.0, -1.0, 1.0, -1.0, 0.984375, -0.984375]
+        );
         assert_eq!(handoff.pending_frames(), 0);
         assert_eq!(handoff.drained_frames(), 2);
     }
 
     #[test]
-    fn handoff_fills_the_remainder_with_silence() {
+    fn handoff_fills_the_remainder_from_the_seam_value() {
         let handoff = FrameHandoff::new(8);
         handoff.push(&[0.25, -0.5]);
         let mut out = vec![9.0f32; 4];
         let frames = handoff.fill(&mut out);
         assert_eq!(frames, 1);
-        assert_eq!(out, vec![0.25, -0.5, 0.0, 0.0]);
+        // The shortfall starts at the last delivered value and ramps down
+        // from it, so the seam is a ramp and not a step.
+        assert_eq!(out, vec![0.25, -0.5, 0.25, -0.5]);
     }
 
     #[test]
@@ -662,8 +676,13 @@ mod tests {
         assert_eq!(output[0], 1.0 / 8192.0);
         assert_eq!(output[1], (1.0 / 8192.0) * 0.25);
         assert_eq!(output[3], (2.0 / 8192.0) * 0.25);
-        assert_eq!(output[4], 0.0);
-        assert_eq!(output[7], 0.0);
+        // The callback asked for four frames and the ring held two, so the
+        // shortfall ramps down from the last delivered frame instead of
+        // hard-zeroing a live tone.
+        assert_eq!(output[4], output[2], "the shortfall starts at the seam");
+        assert_eq!(output[5], output[3], "the shortfall starts at the seam");
+        assert_eq!(output[6], output[4] * shortfall_level(1));
+        assert_eq!(output[7], output[5] * shortfall_level(1));
         assert_eq!(handoff.pending_frames(), 0);
         assert_eq!(scratch.len(), MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS);
         push_pattern(&handoff, 2);
@@ -675,10 +694,11 @@ mod tests {
             &mut again,
             2,
         );
-        assert_eq!(again[0], 1.0 / 8192.0);
-        assert_eq!(again[1], (1.0 / 8192.0) * 0.25);
-        assert_eq!(again[3], (2.0 / 8192.0) * 0.25);
-        assert_eq!(again[4..], [0.0; 4]);
+        // The resumed pull ramps up from the seam the starvation ended on.
+        assert_eq!(again[0], output[6], "the recovery starts at the seam");
+        assert_eq!(again[1], output[7], "the recovery starts at the seam");
+        assert_eq!(again[4], again[2], "the shortfall starts at the seam");
+        assert_eq!(again[5], again[3], "the shortfall starts at the seam");
         assert_eq!(scratch.len(), MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS);
     }
 
@@ -699,8 +719,11 @@ mod tests {
             let [left, right] = expected_stereo(frame);
             assert_eq!(*sample, (left + right) * 0.5);
         }
-        assert_eq!(output[3], 0.0);
-        assert_eq!(output[4], 0.0);
+        // The callback asked for five frames and the ring held three, so the
+        // shortfall ramps down from the last delivered frame instead of
+        // hard-zeroing a live tone.
+        assert_eq!(output[3], output[2], "the shortfall starts at the seam");
+        assert_eq!(output[4], output[3] * shortfall_level(1));
         assert_eq!(scratch.len(), MAX_CALLBACK_FRAMES * OUTPUT_CHANNELS);
     }
 
