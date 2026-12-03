@@ -1257,7 +1257,9 @@ WheelCollider:
 
 #[test]
 fn probe_standalone_vehicle_settle() -> Result<(), Box<dyn Error>> {
-    use unitas_physics::wheel::{SuspensionSpring, Vehicle, WheelCollider, WheelDesc, WheelFrictionCurve};
+    use unitas_physics::wheel::{
+        SuspensionSpring, Vehicle, WheelCollider, WheelDesc, WheelFrictionCurve,
+    };
     use unitas_physics::{BodyDesc, BodyRole, ColliderShape, Shape, World};
 
     let mut world = World::new();
@@ -1287,7 +1289,7 @@ fn probe_standalone_vehicle_settle() -> Result<(), Box<dyn Error>> {
     let mut vehicle = Vehicle::new(100.0, vec![wheel])?.with_position([0.0, 0.87, 0.0]);
     for tick in 0..240 {
         vehicle.step(&world, 0.02)?;
-        let wheel = vehicle.wheel(0).expect("wheel");
+        let wheel = vehicle.wheel(0).ok_or("missing wheel 0")?;
         eprintln!(
             "standalone tick {tick} y {:.6} compression {:.6} vy {:.6} |v| {:.6} grounded {}",
             vehicle.position()[1],
@@ -1296,7 +1298,7 @@ fn probe_standalone_vehicle_settle() -> Result<(), Box<dyn Error>> {
             (vehicle.velocity()[0] * vehicle.velocity()[0]
                 + vehicle.velocity()[1] * vehicle.velocity()[1]
                 + vehicle.velocity()[2] * vehicle.velocity()[2])
-            .sqrt(),
+                .sqrt(),
             wheel.is_grounded(),
         );
     }
@@ -1401,7 +1403,8 @@ fn probe_vehicle_settle_no_side_grip() -> Result<(), Box<dyn Error>> {
                 rotation[1],
                 rotation[2],
                 rotation[3],
-                (angular[0] * angular[0] + angular[1] * angular[1] + angular[2] * angular[2]).sqrt(),
+                (angular[0] * angular[0] + angular[1] * angular[1] + angular[2] * angular[2])
+                    .sqrt(),
             );
         }
     }
