@@ -74,9 +74,8 @@ namespace Unitas.Editor.Mcp
         // names the failure of a crashed session.
         public const int ErrorLineRingCapacity = 40;
 
-        // How often the command wait checks whether the worker is still
-        // making progress, and how often a reader waits for a worker's error
-        // output to end.
+        // How often the command wait checks whether the deadline has passed,
+        // and how often a reader waits for a worker's error output to end.
         private const int ProgressPollMilliseconds = 250;
         private const int ErrorStreamPollMilliseconds = 10;
 
@@ -287,44 +286,6 @@ namespace Unitas.Editor.Mcp
             lock (errorLock)
             {
                 return errorStreamCompleted;
-            }
-        }
-
-        /// <summary>
-        /// The number of error lines the worker has written so far. A change in
-        /// the count means the worker is still alive and talking.
-        /// </summary>
-        private int ErrorLineCount
-        {
-            get
-            {
-                lock (errorLock)
-                {
-                    return errorLines.Count;
-                }
-            }
-        }
-
-        /// <summary>
-        /// The CPU time the worker has spent. A worker that is working spends
-        /// it, whether or not it has answered yet.
-        /// </summary>
-        private TimeSpan ProcessorTime
-        {
-            get
-            {
-                try
-                {
-                    return process.TotalProcessorTime;
-                }
-                catch (InvalidOperationException)
-                {
-                    return TimeSpan.Zero;
-                }
-                catch (NotSupportedException)
-                {
-                    return TimeSpan.Zero;
-                }
             }
         }
 
@@ -644,16 +605,10 @@ namespace Unitas.Editor.Mcp
         private string? ReadResponseLineLocked()
         {
             Task<string?> readTask = process.StandardOutput.ReadLineAsync();
-            // The window is a window of silence, not of wall clock. A worker
-            // that is loading the runtime, compiling a project or running a
-            // scenario burns CPU while it works; on a host that runs every
-            // gate shard at once that work can take far longer than a quiet
-            // machine's answer time. Only a worker that has stopped making
-            // any progress at all is wedged, and that is what the window
-            // measures.
-            Stopwatch silence = Stopwatch.StartNew();
-            TimeSpan processorTime = ProcessorTime;
-            int errorLineCount = ErrorLineCount;
+            // The deadline is absolute: it runs from the moment the command is
+            // dispatched, and the worker's CPU time or error output must never
+            // push it back.
+            Stopwatch deadline = Stopwatch.StartNew();
             while (true)
             {
                 using CancellationTokenSource poll = new CancellationTokenSource();
@@ -665,20 +620,10 @@ namespace Unitas.Editor.Mcp
                     return readTask.GetAwaiter().GetResult();
                 }
 
-                TimeSpan currentProcessorTime = ProcessorTime;
-                int currentErrorLineCount = ErrorLineCount;
-                if (currentProcessorTime != processorTime || currentErrorLineCount != errorLineCount)
+                if (deadline.Elapsed >= commandTimeout)
                 {
-                    processorTime = currentProcessorTime;
-                    errorLineCount = currentErrorLineCount;
-                    silence.Restart();
-                }
-
-                if (silence.Elapsed >= commandTimeout)
-                {
-                    // The worker is not answering and is not working; the
-                    // session cannot continue on a stream that may still
-                    // deliver a late line.
+                    // The worker is not answering; the session cannot continue
+                    // on a stream that may still deliver a late line.
                     _ = readTask.ContinueWith(static task => _ = task.Exception, TaskScheduler.Default);
                     Kill();
                     int? pid = ProcessId;

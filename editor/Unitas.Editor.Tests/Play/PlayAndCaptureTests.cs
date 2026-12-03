@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Text.Json.Nodes;
 using Unitas.Bridge.Playtest;
@@ -158,6 +159,10 @@ namespace Unitas.Editor.Tests.Play
                 "play_session_lifecycle: session B exits cleanly",
                 PlaySession.StateStopped,
                 ((JsonObject)exitB["content"]!)["state"]!.GetValue<string>());
+
+            // The command deadline holds even when the worker is busy or chatty.
+            WorkerThatBurnsCpuStillEndsAtTheDeadline();
+            WorkerThatWritesStderrStillEndsAtTheDeadline();
         }
 
         public static void WorkerCrashEndsOnlyThatPlaySessionAndHostContinues()
@@ -331,6 +336,80 @@ namespace Unitas.Editor.Tests.Play
             Check.That(
                 "worker_timeout: the report includes the stderr marker",
                 error != null && error.Message.Contains(stderrMarker, StringComparison.Ordinal));
+        }
+
+        // A worker that keeps the CPU busy without ever answering must still
+        // meet the command deadline; the deadline is a wall clock window, so
+        // a busy worker cannot push it out.
+        private static void WorkerThatBurnsCpuStillEndsAtTheDeadline()
+        {
+            using WorkerProcess busy = new WorkerProcess(
+                "/bin/sh",
+                new List<string> { "-c", "while :; do :; done" },
+                null,
+                TimeSpan.FromMilliseconds(300));
+
+            McpError.InvalidRequest? error = null;
+            Stopwatch deadline = Stopwatch.StartNew();
+            try
+            {
+                busy.SendCommand(new JsonObject { ["cmd"] = "play" });
+            }
+            catch (McpError.InvalidRequest failure)
+            {
+                error = failure;
+            }
+            deadline.Stop();
+
+            Check.That(
+                "worker_deadline_cpu: a worker that burns CPU without answering ends the session",
+                error != null);
+            Check.That(
+                "worker_deadline_cpu: the report names the unanswered worker",
+                error != null && error.Message.Contains("did not answer", StringComparison.Ordinal));
+            Check.That(
+                "worker_deadline_cpu: the deadline ends the busy worker on time",
+                deadline.Elapsed >= TimeSpan.FromMilliseconds(250)
+                    && deadline.Elapsed < TimeSpan.FromSeconds(5));
+        }
+
+        // A worker that keeps writing its error output without answering must
+        // still meet the command deadline; the error output it keeps writing
+        // is part of the report that ends the session.
+        private static void WorkerThatWritesStderrStillEndsAtTheDeadline()
+        {
+            const string stderrMarker = "worker-stderr-active-marker";
+            using WorkerProcess chatty = new WorkerProcess(
+                "/bin/sh",
+                new List<string> { "-c", "while :; do echo " + stderrMarker + " >&2; sleep 0.05; done" },
+                null,
+                TimeSpan.FromMilliseconds(300));
+
+            McpError.InvalidRequest? error = null;
+            Stopwatch deadline = Stopwatch.StartNew();
+            try
+            {
+                chatty.SendCommand(new JsonObject { ["cmd"] = "play" });
+            }
+            catch (McpError.InvalidRequest failure)
+            {
+                error = failure;
+            }
+            deadline.Stop();
+
+            Check.That(
+                "worker_deadline_stderr: a worker that writes stderr without answering ends the session",
+                error != null);
+            Check.That(
+                "worker_deadline_stderr: the report names the unanswered worker",
+                error != null && error.Message.Contains("did not answer", StringComparison.Ordinal));
+            Check.That(
+                "worker_deadline_stderr: the report carries the stderr the worker kept writing",
+                error != null && error.Message.Contains(stderrMarker, StringComparison.Ordinal));
+            Check.That(
+                "worker_deadline_stderr: the deadline ends the chatty worker on time",
+                deadline.Elapsed >= TimeSpan.FromMilliseconds(250)
+                    && deadline.Elapsed < TimeSpan.FromSeconds(5));
         }
 
         public static void PersonOnlyGrantRefusedWithoutCredentialOrOverStdioAndAllowedWithCredential()

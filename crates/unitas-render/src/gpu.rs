@@ -2109,7 +2109,10 @@ impl Renderer {
             let Some(mesh) = &prepared[*member].mesh else {
                 continue;
             };
-            let pipeline = pipelines.instanced.set().pipeline(batch.key.lit, batch.key.blend);
+            let pipeline = pipelines
+                .instanced
+                .set()
+                .pipeline(batch.key.lit, batch.key.blend);
             pass.set_pipeline(pipeline);
             let material_bind = prepared[*member]
                 .material_bind
@@ -2164,9 +2167,7 @@ impl Renderer {
         let shadow = lock(&self.shadow);
         pass.set_bind_group(0, &state.global_bind_group, &[]);
         pass.set_bind_group(3, &shadow.bind_group, &[]);
-        let transparent = indices
-            .iter()
-            .any(|index| items[*index].is_translucent());
+        let transparent = indices.iter().any(|index| items[*index].is_translucent());
         let plan = {
             let instances = lock(&self.instances);
             if transparent {
@@ -2725,6 +2726,10 @@ fn rgba_from_readback(data: &[u8], width: u32, height: u32, bytes_per_row: u64) 
 #[cfg(test)]
 #[path = "gpu_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "gpu_atmosphere_tests.rs"]
+mod atmosphere_tests;
 
 #[cfg(test)]
 #[path = "gpu_msaa_tests.rs"]

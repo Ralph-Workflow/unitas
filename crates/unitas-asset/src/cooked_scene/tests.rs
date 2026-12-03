@@ -1,224 +1,224 @@
-    use super::*;
-    use crate::cooked_project::default_project;
+use super::*;
+use crate::cooked_project::default_project;
 
-    fn empty_cooked_scene(name: &str) -> CookedScene {
-        CookedScene {
-            scene_name: name.to_string(),
-            digest: 0,
-            nodes: Vec::new(),
-            scripts: Vec::new(),
-            bodies: Vec::new(),
-            colliders_2d: Vec::new(),
-            effectors_2d: Vec::new(),
-            rigidbodies_2d: Vec::new(),
-            audio: Vec::new(),
-            cameras: Vec::new(),
-            mesh_renderers: Vec::new(),
-            lights: Vec::new(),
-            environment: None,
-            sprites: Vec::new(),
-            particles: Vec::new(),
-            trails: Vec::new(),
-            animators: Vec::new(),
-            nav_agents: Vec::new(),
-            nav_obstacles: Vec::new(),
-            nav_links: Vec::new(),
-            nav_surfaces: Vec::new(),
-            terrains: Vec::new(),
-            canvases: Vec::new(),
-            rect_transforms: Vec::new(),
-            ui_elements: Vec::new(),
-            layout_groups: Vec::new(),
-            content_size_fitters: Vec::new(),
-            tilemaps: Vec::new(),
-            project_settings: default_project(),
-        }
+fn empty_cooked_scene(name: &str) -> CookedScene {
+    CookedScene {
+        scene_name: name.to_string(),
+        digest: 0,
+        nodes: Vec::new(),
+        scripts: Vec::new(),
+        bodies: Vec::new(),
+        colliders_2d: Vec::new(),
+        effectors_2d: Vec::new(),
+        rigidbodies_2d: Vec::new(),
+        audio: Vec::new(),
+        cameras: Vec::new(),
+        mesh_renderers: Vec::new(),
+        lights: Vec::new(),
+        environment: None,
+        sprites: Vec::new(),
+        particles: Vec::new(),
+        trails: Vec::new(),
+        animators: Vec::new(),
+        nav_agents: Vec::new(),
+        nav_obstacles: Vec::new(),
+        nav_links: Vec::new(),
+        nav_surfaces: Vec::new(),
+        terrains: Vec::new(),
+        canvases: Vec::new(),
+        rect_transforms: Vec::new(),
+        ui_elements: Vec::new(),
+        layout_groups: Vec::new(),
+        content_size_fitters: Vec::new(),
+        tilemaps: Vec::new(),
+        project_settings: default_project(),
     }
+}
 
-    #[test]
-    fn cooks_the_full_control_set() -> Result<(), Box<dyn std::error::Error>> {
-        let root =
-            std::env::temp_dir().join(format!("unitas_cooked_control_set_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("Assets"))?;
-        let scene_path = root.join("Assets/Controls.unity");
-        std::fs::write(&scene_path, CONTROL_SCENE)?;
-        let cooked = cook_scene_file(&scene_path, None)?;
-        let toggle = cooked
-            .ui_elements
-            .iter()
-            .find_map(|element| match element {
-                CookedUiElement::Toggle {
-                    is_on,
-                    interactable,
-                    enabled,
-                    graphic,
-                    group,
-                    ..
-                } => Some((*is_on, *interactable, *enabled, *graphic, *group)),
-                _ => None,
-            })
-            .ok_or("the cooked scene has no toggle")?;
-        assert!(toggle.0);
-        assert!(toggle.1);
-        assert!(toggle.2);
-        assert!(toggle.3.is_some());
-        assert_eq!(toggle.4, None);
-        let slider = cooked
-            .ui_elements
-            .iter()
-            .find_map(|element| match element {
-                CookedUiElement::Slider {
-                    value,
-                    min_value,
-                    max_value,
-                    whole_numbers,
-                    direction,
-                    fill_rect,
-                    handle_rect,
-                    ..
-                } => Some((
-                    *value,
-                    *min_value,
-                    *max_value,
-                    *whole_numbers,
-                    *direction,
-                    *fill_rect,
-                    *handle_rect,
-                )),
-                _ => None,
-            })
-            .ok_or("the cooked scene has no slider")?;
-        assert_eq!(slider.0, 0.25);
-        assert_eq!(slider.1, 0.0);
-        assert_eq!(slider.2, 1.0);
-        assert!(!slider.3);
-        assert_eq!(slider.4, 0);
-        assert!(slider.5.is_some() && slider.6.is_some());
-        let scroll = cooked
-            .ui_elements
-            .iter()
-            .find_map(|element| match element {
-                CookedUiElement::ScrollRect {
-                    content,
-                    viewport,
-                    horizontal,
-                    vertical,
-                    scroll_sensitivity,
-                    ..
-                } => Some((
-                    *content,
-                    *viewport,
-                    *horizontal,
-                    *vertical,
-                    *scroll_sensitivity,
-                )),
-                _ => None,
-            })
-            .ok_or("the cooked scene has no scroll rect")?;
-        assert!(scroll.0.is_some() && scroll.1.is_some());
-        assert!(scroll.2);
-        assert!(!scroll.3);
-        assert_eq!(scroll.4, 20.0);
-        let field = cooked
-            .ui_elements
-            .iter()
-            .find_map(|element| match element {
-                CookedUiElement::InputField {
-                    text,
-                    placeholder,
-                    character_limit,
-                    interactable,
-                    ..
-                } => Some((
-                    text.clone(),
-                    placeholder.clone(),
-                    *character_limit,
-                    *interactable,
-                )),
-                _ => None,
-            })
-            .ok_or("the cooked scene has no input field")?;
-        assert_eq!(field.0, "Ada");
-        assert_eq!(field.1, "Name");
-        assert_eq!(field.2, 12);
-        assert!(field.3);
-        let group = cooked
-            .ui_elements
-            .iter()
-            .find_map(|element| match element {
-                CookedUiElement::CanvasGroup {
-                    alpha,
-                    interactable,
-                    blocks_raycasts,
-                    ignore_parent_groups,
-                    ..
-                } => Some((
-                    *alpha,
-                    *interactable,
-                    *blocks_raycasts,
-                    *ignore_parent_groups,
-                )),
-                _ => None,
-            })
-            .ok_or("the cooked scene has no canvas group")?;
-        assert_eq!(group.0, 0.5);
-        assert!(group.1);
-        assert!(group.2);
-        assert!(!group.3);
-        let bytes = cooked.encode()?;
-        let decoded = CookedScene::decode(&bytes)?;
-        assert_eq!(decoded.ui_elements.len(), cooked.ui_elements.len());
-        let _ = std::fs::remove_dir_all(&root);
-        Ok(())
-    }
+#[test]
+fn cooks_the_full_control_set() -> Result<(), Box<dyn std::error::Error>> {
+    let root =
+        std::env::temp_dir().join(format!("unitas_cooked_control_set_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("Assets"))?;
+    let scene_path = root.join("Assets/Controls.unity");
+    std::fs::write(&scene_path, CONTROL_SCENE)?;
+    let cooked = cook_scene_file(&scene_path, None)?;
+    let toggle = cooked
+        .ui_elements
+        .iter()
+        .find_map(|element| match element {
+            CookedUiElement::Toggle {
+                is_on,
+                interactable,
+                enabled,
+                graphic,
+                group,
+                ..
+            } => Some((*is_on, *interactable, *enabled, *graphic, *group)),
+            _ => None,
+        })
+        .ok_or("the cooked scene has no toggle")?;
+    assert!(toggle.0);
+    assert!(toggle.1);
+    assert!(toggle.2);
+    assert!(toggle.3.is_some());
+    assert_eq!(toggle.4, None);
+    let slider = cooked
+        .ui_elements
+        .iter()
+        .find_map(|element| match element {
+            CookedUiElement::Slider {
+                value,
+                min_value,
+                max_value,
+                whole_numbers,
+                direction,
+                fill_rect,
+                handle_rect,
+                ..
+            } => Some((
+                *value,
+                *min_value,
+                *max_value,
+                *whole_numbers,
+                *direction,
+                *fill_rect,
+                *handle_rect,
+            )),
+            _ => None,
+        })
+        .ok_or("the cooked scene has no slider")?;
+    assert_eq!(slider.0, 0.25);
+    assert_eq!(slider.1, 0.0);
+    assert_eq!(slider.2, 1.0);
+    assert!(!slider.3);
+    assert_eq!(slider.4, 0);
+    assert!(slider.5.is_some() && slider.6.is_some());
+    let scroll = cooked
+        .ui_elements
+        .iter()
+        .find_map(|element| match element {
+            CookedUiElement::ScrollRect {
+                content,
+                viewport,
+                horizontal,
+                vertical,
+                scroll_sensitivity,
+                ..
+            } => Some((
+                *content,
+                *viewport,
+                *horizontal,
+                *vertical,
+                *scroll_sensitivity,
+            )),
+            _ => None,
+        })
+        .ok_or("the cooked scene has no scroll rect")?;
+    assert!(scroll.0.is_some() && scroll.1.is_some());
+    assert!(scroll.2);
+    assert!(!scroll.3);
+    assert_eq!(scroll.4, 20.0);
+    let field = cooked
+        .ui_elements
+        .iter()
+        .find_map(|element| match element {
+            CookedUiElement::InputField {
+                text,
+                placeholder,
+                character_limit,
+                interactable,
+                ..
+            } => Some((
+                text.clone(),
+                placeholder.clone(),
+                *character_limit,
+                *interactable,
+            )),
+            _ => None,
+        })
+        .ok_or("the cooked scene has no input field")?;
+    assert_eq!(field.0, "Ada");
+    assert_eq!(field.1, "Name");
+    assert_eq!(field.2, 12);
+    assert!(field.3);
+    let group = cooked
+        .ui_elements
+        .iter()
+        .find_map(|element| match element {
+            CookedUiElement::CanvasGroup {
+                alpha,
+                interactable,
+                blocks_raycasts,
+                ignore_parent_groups,
+                ..
+            } => Some((
+                *alpha,
+                *interactable,
+                *blocks_raycasts,
+                *ignore_parent_groups,
+            )),
+            _ => None,
+        })
+        .ok_or("the cooked scene has no canvas group")?;
+    assert_eq!(group.0, 0.5);
+    assert!(group.1);
+    assert!(group.2);
+    assert!(!group.3);
+    let bytes = cooked.encode()?;
+    let decoded = CookedScene::decode(&bytes)?;
+    assert_eq!(decoded.ui_elements.len(), cooked.ui_elements.len());
+    let _ = std::fs::remove_dir_all(&root);
+    Ok(())
+}
 
-    #[test]
-    fn a_v5_payload_that_holds_only_image_text_and_button_still_decodes(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let root = std::env::temp_dir().join(format!(
-            "unitas_cooked_old_v5_payload_{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("Assets"))?;
-        let scene_path = root.join("Assets/Legacy.unity");
-        std::fs::write(&scene_path, LEGACY_SCENE)?;
-        let cooked = cook_scene_file(&scene_path, None)?;
-        let body = serde_json::to_string(&cooked)?;
-        assert!(
-            !body.contains("\"Toggle\"")
-                && !body.contains("\"Slider\"")
-                && !body.contains("\"ScrollRect\"")
-                && !body.contains("\"InputField\"")
-                && !body.contains("\"CanvasGroup\""),
-            "an old payload must not carry the new control variants"
-        );
-        let bytes = cooked.encode()?;
-        assert_eq!(
-            u32::from_le_bytes(bytes[4..8].try_into()?),
-            COOKED_SCENE_VERSION,
-            "the payload keeps the v5 envelope"
-        );
-        let decoded = CookedScene::decode(&bytes)?;
-        assert_eq!(decoded.ui_elements.len(), 3);
-        assert!(matches!(
-            decoded.ui_elements[0],
-            CookedUiElement::Image { .. }
-        ));
-        assert!(matches!(
-            decoded.ui_elements[1],
-            CookedUiElement::Text { .. }
-        ));
-        assert!(matches!(
-            decoded.ui_elements[2],
-            CookedUiElement::Button { .. }
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        Ok(())
-    }
+#[test]
+fn a_v5_payload_that_holds_only_image_text_and_button_still_decodes(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir().join(format!(
+        "unitas_cooked_old_v5_payload_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("Assets"))?;
+    let scene_path = root.join("Assets/Legacy.unity");
+    std::fs::write(&scene_path, LEGACY_SCENE)?;
+    let cooked = cook_scene_file(&scene_path, None)?;
+    let body = serde_json::to_string(&cooked)?;
+    assert!(
+        !body.contains("\"Toggle\"")
+            && !body.contains("\"Slider\"")
+            && !body.contains("\"ScrollRect\"")
+            && !body.contains("\"InputField\"")
+            && !body.contains("\"CanvasGroup\""),
+        "an old payload must not carry the new control variants"
+    );
+    let bytes = cooked.encode()?;
+    assert_eq!(
+        u32::from_le_bytes(bytes[4..8].try_into()?),
+        COOKED_SCENE_VERSION,
+        "the payload keeps the v5 envelope"
+    );
+    let decoded = CookedScene::decode(&bytes)?;
+    assert_eq!(decoded.ui_elements.len(), 3);
+    assert!(matches!(
+        decoded.ui_elements[0],
+        CookedUiElement::Image { .. }
+    ));
+    assert!(matches!(
+        decoded.ui_elements[1],
+        CookedUiElement::Text { .. }
+    ));
+    assert!(matches!(
+        decoded.ui_elements[2],
+        CookedUiElement::Button { .. }
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    Ok(())
+}
 
-    const LEGACY_SCENE: &str = "%YAML 1.1
+const LEGACY_SCENE: &str = "%YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
 --- !u!1 &1
 GameObject: {m_Name: Panel, m_Layer: 5}
@@ -240,7 +240,7 @@ MonoBehaviour: {m_GameObject: {fileID: 6}, m_Enabled: 1, m_Script: {fileID: 1150
 MonoBehaviour: {m_GameObject: {fileID: 1}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 4e29b1a8efbd4b44bb3f3716e73f07ff, type: 3}, m_TargetGraphic: {fileID: 5}, m_Interactable: 1}
 ";
 
-    const CONTROL_SCENE: &str = "%YAML 1.1
+const CONTROL_SCENE: &str = "%YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
 --- !u!1 &1
 GameObject: {m_Name: Hud, m_Layer: 5}
@@ -324,47 +324,47 @@ MonoBehaviour: {m_GameObject: {fileID: 37}, m_Enabled: 1, m_Script: {fileID: 115
 MonoBehaviour: {m_GameObject: {fileID: 35}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 0dc44c1031e13a943bb63640046fad76, type: 3}, m_Alpha: 0.5, m_Interactable: 1, m_BlocksRaycasts: 1, m_IgnoreParentGroups: 0}
 ";
 
-    #[test]
-    fn validate_rejects_cell_naming_tile_beyond_baked_tiles() {
-        let mut scene = empty_cooked_scene("probe");
-        scene.nodes.push(CookedNode {
-            id: 1,
-            name: "Root".to_string(),
-            translation: [0.0; 3],
-            rotation: [0.0, 0.0, 0.0, 1.0],
-            scale: [1.0; 3],
-            parent: None,
-        });
-        scene.tilemaps.push(CookedTilemap {
-            ordinal: 0,
-            sorting_layer: 0,
-            sorting_order: 0,
-            tile_anchor: [0.5, 0.5],
-            tiles: Vec::new(),
-            cells: vec![CookedTileCell {
-                position: [0, 0, 0],
-                tile_index: 0,
-            }],
-        });
-        let validated = scene.validate();
+#[test]
+fn validate_rejects_cell_naming_tile_beyond_baked_tiles() {
+    let mut scene = empty_cooked_scene("probe");
+    scene.nodes.push(CookedNode {
+        id: 1,
+        name: "Root".to_string(),
+        translation: [0.0; 3],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: [1.0; 3],
+        parent: None,
+    });
+    scene.tilemaps.push(CookedTilemap {
+        ordinal: 0,
+        sorting_layer: 0,
+        sorting_order: 0,
+        tile_anchor: [0.5, 0.5],
+        tiles: Vec::new(),
+        cells: vec![CookedTileCell {
+            position: [0, 0, 0],
+            tile_index: 0,
+        }],
+    });
+    let validated = scene.validate();
+    assert!(
+        validated.is_err(),
+        "a cell naming tile 0 with zero tiles must fail validation"
+    );
+    if let Err(error) = validated {
         assert!(
-            validated.is_err(),
-            "a cell naming tile 0 with zero tiles must fail validation"
+            error
+                .to_string()
+                .contains("cell names tile 0 beyond 0 tiles"),
+            "unexpected validation error: {error}"
         );
-        if let Err(error) = validated {
-            assert!(
-                error
-                    .to_string()
-                    .contains("cell names tile 0 beyond 0 tiles"),
-                "unexpected validation error: {error}"
-            );
-        }
     }
+}
 
-    #[test]
-    fn cooks_empty_tile_asset_array_without_invalid_cell_indices(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        const SCENE: &str = "%YAML 1.1
+#[test]
+fn cooks_empty_tile_asset_array_without_invalid_cell_indices(
+) -> Result<(), Box<dyn std::error::Error>> {
+    const SCENE: &str = "%YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
 --- !u!1 &600
 GameObject:
@@ -380,144 +380,143 @@ Tilemap:
   m_GameObject: {fileID: 600}
   m_Tiles:
   - m_X: 0
-    m_Y: 0
-    m_Z: 0
-    m_TileIndex: 0
+m_Y: 0
+m_Z: 0
+m_TileIndex: 0
   m_TileAssetArray: []
 ";
-        let root = std::env::temp_dir().join(format!(
-            "unitas_cooked_empty_tile_asset_array_{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("Assets"))?;
-        let scene_path = root.join("Assets/Inline.unity");
-        std::fs::write(&scene_path, SCENE)?;
+    let root = std::env::temp_dir().join(format!(
+        "unitas_cooked_empty_tile_asset_array_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("Assets"))?;
+    let scene_path = root.join("Assets/Inline.unity");
+    std::fs::write(&scene_path, SCENE)?;
 
-        let cooked = cook_scene_file(&scene_path, None)?;
-        assert_eq!(cooked.tilemaps.len(), 1);
-        let tilemap = &cooked.tilemaps[0];
-        assert!(tilemap.tiles.is_empty());
-        assert!(
-            tilemap
-                .cells
-                .iter()
-                .all(|cell| cell.tile_index < 0
-                    || (cell.tile_index as usize) < tilemap.tiles.len()),
-            "cook must not emit a cell index it did not bake: {:?}",
-            tilemap.cells
-        );
-        assert!(
-            tilemap.cells.is_empty(),
-            "empty m_TileAssetArray leaves no resolvable tile; out-of-range cell 0 is dropped"
-        );
-        cooked.encode()?;
-        let _ = std::fs::remove_dir_all(&root);
-        Ok(())
-    }
+    let cooked = cook_scene_file(&scene_path, None)?;
+    assert_eq!(cooked.tilemaps.len(), 1);
+    let tilemap = &cooked.tilemaps[0];
+    assert!(tilemap.tiles.is_empty());
+    assert!(
+        tilemap
+            .cells
+            .iter()
+            .all(|cell| cell.tile_index < 0 || (cell.tile_index as usize) < tilemap.tiles.len()),
+        "cook must not emit a cell index it did not bake: {:?}",
+        tilemap.cells
+    );
+    assert!(
+        tilemap.cells.is_empty(),
+        "empty m_TileAssetArray leaves no resolvable tile; out-of-range cell 0 is dropped"
+    );
+    cooked.encode()?;
+    let _ = std::fs::remove_dir_all(&root);
+    Ok(())
+}
 
-    #[test]
-    fn terrain_splat_tree_detail_payload_round_trips_on_v5() -> Result<(), String> {
-        let terrain = CookedTerrain {
-            entity: 7,
-            enabled: true,
-            heightmap_resolution: 2,
-            size: [64.0, 16.0, 64.0],
-            heights: vec![0.0, 0.25, 0.5, 1.0],
-            diagnostics: Vec::new(),
-            terrain_layers: vec![
-                CookedTerrainLayer {
-                    name: String::from("Grass"),
-                    layer_guid: Some(String::from("layer-a")),
-                    diffuse_texture_guid: Some(String::from("diff-a")),
-                },
-                CookedTerrainLayer {
-                    name: String::from("Dirt"),
-                    layer_guid: Some(String::from("layer-b")),
-                    diffuse_texture_guid: None,
-                },
-                CookedTerrainLayer {
-                    name: String::from("Rock"),
-                    layer_guid: None,
-                    diffuse_texture_guid: Some(String::from("diff-c")),
-                },
-            ],
-            tree_prototypes: vec![
-                CookedTreePrototype {
-                    prefab_guid: Some(String::from("tree-oak")),
-                    bend_factor: 0.25,
-                },
-                CookedTreePrototype {
-                    prefab_guid: Some(String::from("tree-fir")),
-                    bend_factor: 0.0,
-                },
-            ],
-            tree_instances: vec![
-                CookedTreeInstance {
-                    prototype_index: 0,
-                    position: [0.25, 0.0, 0.75],
-                    width_scale: 1.0,
-                    height_scale: 1.2,
-                    rotation: 0.5,
-                    color: [1.0, 1.0, 1.0, 1.0],
-                },
-                CookedTreeInstance {
-                    prototype_index: 1,
-                    position: [0.8, 0.0, 0.2],
-                    width_scale: 1.5,
-                    height_scale: 2.0,
-                    rotation: 1.0,
-                    color: [0.9, 0.8, 0.7, 1.0],
-                },
-            ],
-            detail_prototypes: vec![CookedDetailPrototype {
-                prototype_guid: None,
-                prototype_texture_guid: Some(String::from("grass-tex")),
-                density: 0.8,
-                min_width: 0.5,
-                max_width: 1.5,
-                min_height: 0.4,
-                max_height: 1.2,
-                noise_spread: 0.2,
-                healthy_color: [0.2, 0.9, 0.1, 1.0],
-                dry_color: [0.8, 0.7, 0.2, 1.0],
-                render_mode: 2,
-                use_prototype_mesh: false,
-            }],
-            detail_patches: vec![CookedDetailPatch {
-                center: [8.0, 0.0, 8.0],
-                extent: [8.0, 1.0, 8.0],
-                layer_indices: vec![0, 0],
-                number_of_objects: vec![3, 1],
-            }],
-        };
-        let mut scene = empty_cooked_scene("terrain-roundtrip");
-        scene.nodes.push(CookedNode {
-            id: 7,
-            name: String::from("Ground"),
-            translation: [0.0; 3],
-            rotation: [0.0, 0.0, 0.0, 1.0],
-            scale: [1.0; 3],
-            parent: None,
-        });
-        scene.terrains.push(terrain.clone());
-        scene.digest = scene_digest(&scene);
-        let encoded = scene.encode().map_err(|err| err.to_string())?;
-        assert_eq!(
-            u32::from_le_bytes(
-                TryInto::<[u8; 4]>::try_into(&encoded[4..8]).map_err(|err| err.to_string())?
-            ),
-            COOKED_SCENE_VERSION
-        );
-        assert_eq!(COOKED_SCENE_VERSION, 5);
-        let decoded = CookedScene::decode(&encoded).map_err(|err| err.to_string())?;
-        assert_eq!(decoded.terrains, scene.terrains);
-        assert_eq!(decoded.terrains[0].terrain_layers.len(), 3);
-        assert_eq!(decoded.terrains[0].tree_instances.len(), 2);
-        assert_eq!(decoded.terrains[0].detail_patches.len(), 1);
-        assert_eq!(
-            decoded.terrains[0].detail_patches[0].number_of_objects,
-            vec![3, 1]
-        );
-        Ok(())
-    }
+#[test]
+fn terrain_splat_tree_detail_payload_round_trips_on_v5() -> Result<(), String> {
+    let terrain = CookedTerrain {
+        entity: 7,
+        enabled: true,
+        heightmap_resolution: 2,
+        size: [64.0, 16.0, 64.0],
+        heights: vec![0.0, 0.25, 0.5, 1.0],
+        diagnostics: Vec::new(),
+        terrain_layers: vec![
+            CookedTerrainLayer {
+                name: String::from("Grass"),
+                layer_guid: Some(String::from("layer-a")),
+                diffuse_texture_guid: Some(String::from("diff-a")),
+            },
+            CookedTerrainLayer {
+                name: String::from("Dirt"),
+                layer_guid: Some(String::from("layer-b")),
+                diffuse_texture_guid: None,
+            },
+            CookedTerrainLayer {
+                name: String::from("Rock"),
+                layer_guid: None,
+                diffuse_texture_guid: Some(String::from("diff-c")),
+            },
+        ],
+        tree_prototypes: vec![
+            CookedTreePrototype {
+                prefab_guid: Some(String::from("tree-oak")),
+                bend_factor: 0.25,
+            },
+            CookedTreePrototype {
+                prefab_guid: Some(String::from("tree-fir")),
+                bend_factor: 0.0,
+            },
+        ],
+        tree_instances: vec![
+            CookedTreeInstance {
+                prototype_index: 0,
+                position: [0.25, 0.0, 0.75],
+                width_scale: 1.0,
+                height_scale: 1.2,
+                rotation: 0.5,
+                color: [1.0, 1.0, 1.0, 1.0],
+            },
+            CookedTreeInstance {
+                prototype_index: 1,
+                position: [0.8, 0.0, 0.2],
+                width_scale: 1.5,
+                height_scale: 2.0,
+                rotation: 1.0,
+                color: [0.9, 0.8, 0.7, 1.0],
+            },
+        ],
+        detail_prototypes: vec![CookedDetailPrototype {
+            prototype_guid: None,
+            prototype_texture_guid: Some(String::from("grass-tex")),
+            density: 0.8,
+            min_width: 0.5,
+            max_width: 1.5,
+            min_height: 0.4,
+            max_height: 1.2,
+            noise_spread: 0.2,
+            healthy_color: [0.2, 0.9, 0.1, 1.0],
+            dry_color: [0.8, 0.7, 0.2, 1.0],
+            render_mode: 2,
+            use_prototype_mesh: false,
+        }],
+        detail_patches: vec![CookedDetailPatch {
+            center: [8.0, 0.0, 8.0],
+            extent: [8.0, 1.0, 8.0],
+            layer_indices: vec![0, 0],
+            number_of_objects: vec![3, 1],
+        }],
+    };
+    let mut scene = empty_cooked_scene("terrain-roundtrip");
+    scene.nodes.push(CookedNode {
+        id: 7,
+        name: String::from("Ground"),
+        translation: [0.0; 3],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: [1.0; 3],
+        parent: None,
+    });
+    scene.terrains.push(terrain.clone());
+    scene.digest = scene_digest(&scene);
+    let encoded = scene.encode().map_err(|err| err.to_string())?;
+    assert_eq!(
+        u32::from_le_bytes(
+            TryInto::<[u8; 4]>::try_into(&encoded[4..8]).map_err(|err| err.to_string())?
+        ),
+        COOKED_SCENE_VERSION
+    );
+    assert_eq!(COOKED_SCENE_VERSION, 5);
+    let decoded = CookedScene::decode(&encoded).map_err(|err| err.to_string())?;
+    assert_eq!(decoded.terrains, scene.terrains);
+    assert_eq!(decoded.terrains[0].terrain_layers.len(), 3);
+    assert_eq!(decoded.terrains[0].tree_instances.len(), 2);
+    assert_eq!(decoded.terrains[0].detail_patches.len(), 1);
+    assert_eq!(
+        decoded.terrains[0].detail_patches[0].number_of_objects,
+        vec![3, 1]
+    );
+    Ok(())
+}

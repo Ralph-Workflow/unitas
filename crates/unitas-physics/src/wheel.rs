@@ -618,12 +618,6 @@ struct VehicleFrame {
     layer_mask: u32,
 }
 
-struct WheelStepContext {
-    drive: (f64, f64),
-    pose: ([f64; 3], [f64; 3]),
-    damping_scale: f64,
-}
-
 fn body_inertia(mass: f64, wheels: &[WheelCollider]) -> [f64; 3] {
     let mut extent_x = 0.0_f64;
     let mut extent_y = 0.0_f64;
@@ -682,13 +676,24 @@ fn step_wheel(
         frame,
         world,
         delta_seconds,
-        &hit,
-        WheelStepContext {
-            drive: (motor_torque, inertia),
-            pose: (attachment, down),
+        GroundedWheelInputs {
+            motor_torque,
+            inertia,
+            attachment,
+            down,
             damping_scale,
         },
+        &hit,
     )
+}
+
+// The numbers a grounded wheel step needs that the caller already computed.
+struct GroundedWheelInputs {
+    motor_torque: f64,
+    inertia: f64,
+    attachment: [f64; 3],
+    down: [f64; 3],
+    damping_scale: f64,
 }
 
 fn step_grounded_wheel(
@@ -696,22 +701,20 @@ fn step_grounded_wheel(
     frame: &VehicleFrame,
     world: &World,
     delta_seconds: f64,
+    inputs: GroundedWheelInputs,
     hit: &crate::query::QueryHit,
-    context: WheelStepContext,
 ) -> ([f64; 3], [f64; 3]) {
-    let (motor_torque, inertia) = context.drive;
-    let (attachment, down) = context.pose;
-    let desc = wheel.desc;
-    let (normal, forward_dir, sideways_dir) = wheel_contact_axes(&desc, frame, down, hit.normal);
-    let (compression, normal_force) = compute_wheel_suspension(
-        &desc,
-        frame,
-        world,
-        hit,
+    let GroundedWheelInputs {
+        motor_torque,
+        inertia,
         attachment,
         down,
-        context.damping_scale,
-    );
+        damping_scale,
+    } = inputs;
+    let desc = wheel.desc;
+    let (normal, forward_dir, sideways_dir) = wheel_contact_axes(&desc, frame, down, hit.normal);
+    let (compression, normal_force) =
+        compute_wheel_suspension(&desc, frame, world, hit, attachment, down, damping_scale);
     let contact_lever = subtract(hit.point, frame.position);
     let contact_velocity = add(frame.velocity, cross(frame.angular_velocity, contact_lever));
     let (forward_speed, sideways_speed) = (

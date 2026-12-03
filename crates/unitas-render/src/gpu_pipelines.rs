@@ -329,10 +329,7 @@ fn build_pipelines(
     sample_count: u32,
 ) -> Pipelines {
     let sprite = build_blend_pipelines(context, &entry_points, blend_targets, sample_count);
-    Pipelines {
-        sprite,
-        instanced,
-    }
+    Pipelines { sprite, instanced }
 }
 
 fn build_pipeline(
