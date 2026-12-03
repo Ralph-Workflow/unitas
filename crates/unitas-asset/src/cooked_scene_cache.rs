@@ -327,6 +327,7 @@ fn baked_record_count(scene: &CookedScene) -> usize {
         + scene.bodies.len()
         + scene.colliders_2d.len()
         + scene.effectors_2d.len()
+        + scene.rigidbodies_2d.len()
         + scene.audio.len()
         + scene.cameras.len()
         + scene.mesh_renderers.len()
@@ -364,6 +365,7 @@ mod tests {
             bodies: Vec::new(),
             colliders_2d: Vec::new(),
             effectors_2d: Vec::new(),
+            rigidbodies_2d: Vec::new(),
             audio: Vec::new(),
             cameras: Vec::new(),
             mesh_renderers: Vec::new(),

@@ -1442,6 +1442,9 @@ fn expand_instance(
     set.physics_2d
         .effectors
         .extend(prefab_set.physics_2d.effectors);
+    set.physics_2d
+        .rigidbodies
+        .extend(prefab_set.physics_2d.rigidbodies);
     set.audio_bindings.extend(prefab_set.audio_bindings);
     set.render.cameras.extend(prefab_set.render.cameras);
     set.render.renderers.extend(prefab_set.render.renderers);

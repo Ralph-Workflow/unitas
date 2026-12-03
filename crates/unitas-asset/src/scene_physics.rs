@@ -887,6 +887,7 @@ fn bounce_combine(node: Option<&Node>) -> BounceCombine {
     }
 }
 
+pub const RIGIDBODY2D_CLASS: u32 = 50;
 pub const CIRCLE_COLLIDER2D_CLASS: u32 = 58;
 pub const POLYGON_COLLIDER2D_CLASS: u32 = 60;
 pub const BOX_COLLIDER2D_CLASS: u32 = 61;
@@ -1008,10 +1009,33 @@ pub struct SceneEffector2DBinding {
     pub kind: SceneEffectorKind2D,
 }
 
+/// A Unity `Rigidbody2D` body: the 2D counterpart of the 3D rigidbody.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rigidbody2DDesc {
+    pub entity: EntityId,
+    pub layer: u32,
+    /// 0 dynamic, 1 kinematic, 2 static.
+    pub body_type: u32,
+    pub simulated: bool,
+    pub mass: f32,
+    pub gravity_scale: f32,
+    pub linear_drag: f32,
+    pub angular_drag: f32,
+    /// 0 none, 1 interpolate, 2 extrapolate.
+    pub interpolation: u32,
+    /// 0 discrete, 1 continuous.
+    pub collision_detection: u32,
+    /// 0 never sleep, 1 sleep start, 2 start asleep.
+    pub sleep_mode: u32,
+    /// Bitmask: 1 freezes X, 2 freezes Y, 4 freezes rotation.
+    pub constraints: u32,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AssembledScenePhysics {
     pub colliders: Vec<Collider2DDesc>,
     pub effectors: Vec<SceneEffector2DBinding>,
+    pub rigidbodies: Vec<Rigidbody2DDesc>,
 }
 
 impl AssembledScenePhysics {
@@ -1021,6 +1045,9 @@ impl AssembledScenePhysics {
         }
         for eff in &mut self.effectors {
             eff.entity = EntityId::new(base + eff.entity.as_u64());
+        }
+        for body in &mut self.rigidbodies {
+            body.entity = EntityId::new(base + body.entity.as_u64());
         }
     }
 }
@@ -1067,19 +1094,26 @@ fn parse_scene_physics_2d_with_map(
 ) -> AssembledScenePhysics {
     let mut colliders = Vec::new();
     let mut effectors = Vec::new();
+    let mut rigidbodies = Vec::new();
     for doc in &stream.documents {
         if doc.stripped {
             continue;
         }
-        if let Some(col) = parse_doc_collider_2d(doc.class_id, &doc.root, go_map) {
-            colliders.push(col);
-        } else if let Some(eff) = parse_doc_effector_2d(doc.class_id, &doc.root, go_map) {
-            effectors.push(eff);
+        if is_effector_or_collider_2d_class(doc.class_id) {
+            if let Some(col) = parse_doc_collider_2d(doc.class_id, &doc.root, go_map) {
+                colliders.push(col);
+            } else if let Some(eff) = parse_doc_effector_2d(doc.class_id, &doc.root, go_map) {
+                effectors.push(eff);
+            }
+        }
+        if let Some(body) = parse_doc_rigidbody_2d(doc.class_id, &doc.root, go_map) {
+            rigidbodies.push(body);
         }
     }
     AssembledScenePhysics {
         colliders,
         effectors,
+        rigidbodies,
     }
 }
 
@@ -1228,6 +1262,32 @@ fn parse_doc_collider_2d(
         used_by_composite: yaml_bool(body.get("m_UsedByComposite"), false),
         offset: vec2_field(body.get("m_Offset"), [0.0, 0.0]),
         shape,
+    })
+}
+
+fn parse_doc_rigidbody_2d(
+    class_id: u32,
+    root: &Node,
+    go_map: &HashMap<i64, (EntityId, u32)>,
+) -> Option<Rigidbody2DDesc> {
+    if class_id != RIGIDBODY2D_CLASS {
+        return None;
+    }
+    let body = root.get("Rigidbody2D")?;
+    let (entity, layer) = resolve_go_2d(body, go_map)?;
+    Some(Rigidbody2DDesc {
+        entity,
+        layer,
+        body_type: yaml_u32(body.get("m_BodyType"), 0),
+        simulated: yaml_bool(body.get("m_Simulated"), true),
+        mass: f32_field(body, "m_Mass", 1.0),
+        gravity_scale: f32_field(body, "m_GravityScale", 1.0),
+        linear_drag: f32_field(body, "m_LinearDrag", 0.0),
+        angular_drag: f32_field(body, "m_AngularDrag", 0.0),
+        interpolation: yaml_u32(body.get("m_Interpolate"), 0),
+        collision_detection: yaml_u32(body.get("m_CollisionDetection"), 0),
+        sleep_mode: yaml_u32(body.get("m_SleepingMode"), 1),
+        constraints: yaml_u32(body.get("m_Constraints"), 0),
     })
 }
 

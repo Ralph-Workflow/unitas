@@ -28,7 +28,14 @@ namespace Unitas.Bridge
             DropReplacedScripts();
             DestroyReplacedSceneObjects();
             ParseLoadedSceneRigidbodies(path, LoadSceneMode.Single);
-            RuntimeInterop.unitas_runtime_physics2d_clear(_runtimeHandle);
+            if (!IsCookedSceneFile(path))
+            {
+                // A cooked scene brings its 2D bodies and colliders in the
+                // payload and the native runtime keeps them, so wiping the 2D
+                // world here would leave the packaged player without 2D
+                // physics. A YAML scene is rebuilt from the document below.
+                RuntimeInterop.unitas_runtime_physics2d_clear(_runtimeHandle);
+            }
             MaterializeScenePhysics2D();
             _defaultSceneProvider.SetSceneRoot(path);
             UpdateProjectMetadata(path);
@@ -106,7 +113,7 @@ namespace Unitas.Bridge
             }
 
             ParseLoadedSceneRigidbodies(scenePath, mode);
-            if (mode == LoadSceneMode.Single)
+            if (mode == LoadSceneMode.Single && !IsCookedSceneFile(scenePath))
             {
                 RuntimeInterop.unitas_runtime_physics2d_clear(_runtimeHandle);
             }
@@ -155,6 +162,15 @@ namespace Unitas.Bridge
             }
             FlushDestroyedObjects();
             return loaded;
+        }
+
+        /// <summary>
+        /// Tells a cooked scene payload from a scene document, so the 2D world
+        /// is reset only for the documents this host rebuilds itself.
+        /// </summary>
+        private static bool IsCookedSceneFile(string scenePath)
+        {
+            return !string.IsNullOrEmpty(scenePath) && File.Exists(scenePath) && IsCookedScenePath(scenePath);
         }
 
         private void LoadNativeScene(string scenePath, LoadSceneMode mode)

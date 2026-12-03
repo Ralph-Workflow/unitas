@@ -18,6 +18,8 @@ static PROJECT_FONTS: OnceLock<Mutex<FontRegistry>> = OnceLock::new();
 static ACTIVE_FONT_FAMILY: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
 struct ProjectFont {
+    /// The family name the font was registered under.
+    alias: String,
     families: Vec<String>,
     bytes: Vec<u8>,
     fallbacks: Vec<String>,
@@ -97,10 +99,9 @@ pub fn register_project_font_with_fallbacks(
     let Ok(mut registry) = project_fonts().lock() else {
         return false;
     };
-    registry
-        .fonts
-        .retain(|font| !font.families.iter().any(|name| name == family));
+    registry.fonts.retain(|font| font.alias != family);
     registry.fonts.push(ProjectFont {
+        alias: family.to_string(),
         families,
         bytes,
         fallbacks,
@@ -132,7 +133,13 @@ pub fn font_fallbacks(family: &str) -> Vec<String> {
     registry
         .fonts
         .iter()
-        .find(|font| font.families.iter().any(|name| name == family))
+        .find(|font| font.alias == family)
+        .or_else(|| {
+            registry
+                .fonts
+                .iter()
+                .find(|font| font.families.iter().any(|name| name == family))
+        })
         .map(|font| font.fallbacks.clone())
         .unwrap_or_default()
 }
@@ -500,14 +507,15 @@ impl FontLibrary {
             let Ok(registry) = project_fonts().lock() else {
                 return false;
             };
-            let mut found = None;
-            for font in &registry.fonts {
-                if font.families.iter().any(|name| name == family) {
-                    found = Some((font.families.clone(), font.bytes.clone()));
-                    break;
-                }
-            }
-            found
+            let exact = registry.fonts.iter().find(|font| font.alias == family);
+            exact
+                .or_else(|| {
+                    registry
+                        .fonts
+                        .iter()
+                        .find(|font| font.families.iter().any(|name| name == family))
+                })
+                .map(|font| (font.families.clone(), font.bytes.clone()))
         };
         let Some((families, bytes)) = entry else {
             return false;

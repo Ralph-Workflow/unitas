@@ -1,0 +1,63 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1000
+GameObject:
+  m_ObjectHideFlags: 0
+  m_Name: Dynamic
+  m_Layer: 8
+  m_IsActive: 1
+--- !u!4 &1001
+Transform:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 1000}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!50 &1002
+Rigidbody2D:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 1000}
+  m_BodyType: 0
+  m_Simulated: 1
+  m_Mass: 2
+  m_GravityScale: 3
+  m_LinearDrag: 0.5
+  m_AngularDrag: 0.25
+  m_Interpolate: 1
+  m_CollisionDetection: 1
+  m_SleepingMode: 2
+  m_Constraints: 4
+--- !u!61 &1003
+BoxCollider2D:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 1000}
+  m_Enabled: 1
+  m_IsTrigger: 0
+  m_UsedByEffector: 0
+  m_UsedByComposite: 0
+  m_Offset: {x: 0, y: 0}
+  m_Size: {x: 1, y: 1}
+--- !u!1 &2000
+GameObject:
+  m_ObjectHideFlags: 0
+  m_Name: Static
+  m_Layer: 0
+  m_IsActive: 1
+--- !u!4 &2001
+Transform:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 2000}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 4, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!50 &2002
+Rigidbody2D:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 2000}
+  m_BodyType: 2

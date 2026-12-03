@@ -31,6 +31,7 @@ mod runtime_audio;
 mod runtime_cooked;
 mod runtime_objects;
 mod runtime_profiler;
+mod runtime_reports;
 mod runtime_scene_layers;
 mod runtime_script;
 mod scene_query;

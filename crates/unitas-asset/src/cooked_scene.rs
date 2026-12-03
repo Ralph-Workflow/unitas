@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::collision::cook_collision_mesh;
 use crate::cooked_project::CookedProjectSettings;
+use crate::cooked_scene_physics_2d::cook_physics_2d;
 use crate::meta::GuidIndex;
 use crate::model::artifact::{load_or_cook_mesh, CookedMesh};
 use crate::primitive::builtin_primitive_by_identity;
@@ -23,6 +24,11 @@ use crate::scene::AssembledScene;
 use crate::scene_terrain::TerrainBinding;
 use crate::texture::artifact::{load_or_cook_texture, CookedTexture};
 use unitas_animation::{AnimationClip, AnimatorController, PropertyCurve, StateMotion};
+
+pub use crate::cooked_scene_physics_2d::{
+    CookedCollider2D, CookedColliderShape2D, CookedEffector2D, CookedEffectorKind2D,
+    CookedRigidbody2D,
+};
 
 pub const COOKED_SCENE_MAGIC: [u8; 4] = *b"UCSN";
 pub const COOKED_SCENE_VERSION: u32 = 5;
@@ -314,100 +320,6 @@ pub struct CookedArticulation {
     pub mass: f64,
     pub use_gravity: bool,
     pub immovable: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CookedCollider2D {
-    pub entity: u64,
-    pub layer: u32,
-    pub enabled: bool,
-    pub is_trigger: bool,
-    pub used_by_effector: bool,
-    pub used_by_composite: bool,
-    pub offset: [f32; 2],
-    pub shape: CookedColliderShape2D,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum CookedColliderShape2D {
-    Box {
-        size: [f32; 2],
-    },
-    Circle {
-        radius: f32,
-    },
-    Capsule {
-        size: [f32; 2],
-        direction: u32,
-    },
-    Polygon {
-        vertices: Vec<[f32; 2]>,
-    },
-    Edge {
-        points: Vec<[f32; 2]>,
-    },
-    Composite {
-        geometry_type: u32,
-        generation_type: u32,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CookedEffector2D {
-    pub entity: u64,
-    pub enabled: bool,
-    pub use_collider_mask: bool,
-    pub collider_mask: u32,
-    pub kind: CookedEffectorKind2D,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum CookedEffectorKind2D {
-    Platform {
-        use_one_way: bool,
-        use_one_way_grouping: bool,
-        surface_arc: f32,
-        use_side_friction: bool,
-        use_side_bounce: bool,
-        side_arc: f32,
-        rotational_offset: f32,
-    },
-    Surface {
-        speed: f32,
-        speed_variation: f32,
-        force_scale: f32,
-        use_contact_force: bool,
-        use_friction: bool,
-        use_bounce: bool,
-    },
-    Area {
-        use_global_angle: bool,
-        force_angle: f32,
-        force_magnitude: f32,
-        force_variation: f32,
-        force_target: u32,
-        drag: f32,
-        angular_drag: f32,
-    },
-    Point {
-        force_magnitude: f32,
-        force_variation: f32,
-        distance_scale: f32,
-        force_source: u32,
-        force_target: u32,
-        force_mode: u32,
-        drag: f32,
-        angular_drag: f32,
-    },
-    Buoyancy {
-        surface_level: f32,
-        density: f32,
-        linear_drag: f32,
-        angular_drag: f32,
-        flow_angle: f32,
-        flow_magnitude: f32,
-        flow_variation: f32,
-    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -950,6 +862,8 @@ pub struct CookedScene {
     pub bodies: Vec<CookedPhysicsBody>,
     pub colliders_2d: Vec<CookedCollider2D>,
     pub effectors_2d: Vec<CookedEffector2D>,
+    #[serde(default)]
+    pub rigidbodies_2d: Vec<CookedRigidbody2D>,
     pub audio: Vec<CookedAudio>,
     pub cameras: Vec<CookedCamera>,
     pub mesh_renderers: Vec<CookedMeshRenderer>,
@@ -1136,8 +1050,17 @@ impl CookedScene {
                 });
             }
         }
+        for record in &self.rigidbodies_2d {
+            if !ids.contains(&record.entity) {
+                return Err(CookedSceneError::Payload {
+                    section: "rigidbodies_2d",
+                    reason: format!("record names missing entity {}", record.entity),
+                });
+            }
+        }
         record_count("colliders_2d", self.colliders_2d.len())?;
         record_count("effectors_2d", self.effectors_2d.len())?;
+        record_count("rigidbodies_2d", self.rigidbodies_2d.len())?;
         for record in &self.audio {
             if !ids.contains(&record.entity) {
                 return Err(CookedSceneError::Payload {
@@ -1410,7 +1333,7 @@ fn cook_scene(
     let nodes = cook_nodes(&assembled.graph);
     let scripts = cook_scripts(&assembled.scripts, scene_path)?;
     let bodies = cook_bodies(&assembled.physics)?;
-    let (colliders_2d, effectors_2d) = cook_physics_2d(&assembled.physics_2d);
+    let (colliders_2d, effectors_2d, rigidbodies_2d) = cook_physics_2d(&assembled.physics_2d);
     let audio = cook_audio(
         &assembled.audio_bindings,
         &streamed_audio_cooked_dir(scene_path),
@@ -1443,6 +1366,7 @@ fn cook_scene(
         bodies,
         colliders_2d,
         effectors_2d,
+        rigidbodies_2d,
         audio,
         cameras,
         mesh_renderers,
@@ -1706,67 +1630,6 @@ fn cook_mesh_source(
     Ok(CookedMeshSource::Failed {
         diagnostic: "mesh collider names no cookable geometry".to_string(),
     })
-}
-
-fn cook_physics_2d(
-    physics: &crate::scene::scene_physics::AssembledScenePhysics,
-) -> (Vec<CookedCollider2D>, Vec<CookedEffector2D>) {
-    let colliders = physics
-        .colliders
-        .iter()
-        .map(|collider| CookedCollider2D {
-            entity: collider.entity.as_u64(),
-            layer: collider.layer,
-            enabled: collider.enabled,
-            is_trigger: collider.is_trigger,
-            used_by_effector: collider.used_by_effector,
-            used_by_composite: collider.used_by_composite,
-            offset: collider.offset,
-            shape: match &collider.shape {
-                crate::scene::scene_physics::ColliderShape2DDesc::Box { size } => {
-                    CookedColliderShape2D::Box { size: *size }
-                }
-                crate::scene::scene_physics::ColliderShape2DDesc::Circle { radius } => {
-                    CookedColliderShape2D::Circle { radius: *radius }
-                }
-                crate::scene::scene_physics::ColliderShape2DDesc::Capsule { size, direction } => {
-                    CookedColliderShape2D::Capsule {
-                        size: *size,
-                        direction: *direction,
-                    }
-                }
-                crate::scene::scene_physics::ColliderShape2DDesc::Polygon { vertices } => {
-                    CookedColliderShape2D::Polygon {
-                        vertices: vertices.clone(),
-                    }
-                }
-                crate::scene::scene_physics::ColliderShape2DDesc::Edge { points } => {
-                    CookedColliderShape2D::Edge {
-                        points: points.clone(),
-                    }
-                }
-                crate::scene::scene_physics::ColliderShape2DDesc::Composite {
-                    geometry_type,
-                    generation_type,
-                } => CookedColliderShape2D::Composite {
-                    geometry_type: *geometry_type,
-                    generation_type: *generation_type,
-                },
-            },
-        })
-        .collect();
-    let effectors = physics
-        .effectors
-        .iter()
-        .map(|effector| CookedEffector2D {
-            entity: effector.entity.as_u64(),
-            enabled: effector.enabled,
-            use_collider_mask: effector.use_collider_mask,
-            collider_mask: effector.collider_mask,
-            kind: cook_effector_kind(&effector.kind),
-        })
-        .collect();
-    (colliders, effectors)
 }
 
 /// Bakes one scene audio clip through the std-only import path. Cooking is a
@@ -2648,59 +2511,6 @@ fn cook_wheel_friction(
     }
 }
 
-fn cook_effector_kind(
-    kind: &crate::scene::scene_physics::SceneEffectorKind2D,
-) -> CookedEffectorKind2D {
-    use crate::scene::scene_physics::SceneEffectorKind2D as From;
-    match kind {
-        From::Platform(platform) => CookedEffectorKind2D::Platform {
-            use_one_way: platform.use_one_way,
-            use_one_way_grouping: platform.use_one_way_grouping,
-            surface_arc: platform.surface_arc,
-            use_side_friction: platform.use_side_friction,
-            use_side_bounce: platform.use_side_bounce,
-            side_arc: platform.side_arc,
-            rotational_offset: platform.rotational_offset,
-        },
-        From::Surface(surface) => CookedEffectorKind2D::Surface {
-            speed: surface.speed,
-            speed_variation: surface.speed_variation,
-            force_scale: surface.force_scale,
-            use_contact_force: surface.use_contact_force,
-            use_friction: surface.use_friction,
-            use_bounce: surface.use_bounce,
-        },
-        From::Area(area) => CookedEffectorKind2D::Area {
-            use_global_angle: area.use_global_angle,
-            force_angle: area.force_angle,
-            force_magnitude: area.force_magnitude,
-            force_variation: area.force_variation,
-            force_target: area.force_target,
-            drag: area.drag,
-            angular_drag: area.angular_drag,
-        },
-        From::Point(point) => CookedEffectorKind2D::Point {
-            force_magnitude: point.force_magnitude,
-            force_variation: point.force_variation,
-            distance_scale: point.distance_scale,
-            force_source: point.force_source,
-            force_target: point.force_target,
-            force_mode: point.force_mode,
-            drag: point.drag,
-            angular_drag: point.angular_drag,
-        },
-        From::Buoyancy(buoyancy) => CookedEffectorKind2D::Buoyancy {
-            surface_level: buoyancy.surface_level,
-            density: buoyancy.density,
-            linear_drag: buoyancy.linear_drag,
-            angular_drag: buoyancy.angular_drag,
-            flow_angle: buoyancy.flow_angle,
-            flow_magnitude: buoyancy.flow_magnitude,
-            flow_variation: buoyancy.flow_variation,
-        },
-    }
-}
-
 fn collider_material(collider: &crate::scene::ColliderComponent) -> Option<CookedMaterialValues> {
     let material = match collider {
         crate::scene::ColliderComponent::Box(component) => component.material.as_ref(),
@@ -2760,6 +2570,7 @@ mod tests {
             bodies: Vec::new(),
             colliders_2d: Vec::new(),
             effectors_2d: Vec::new(),
+            rigidbodies_2d: Vec::new(),
             audio: Vec::new(),
             cameras: Vec::new(),
             mesh_renderers: Vec::new(),

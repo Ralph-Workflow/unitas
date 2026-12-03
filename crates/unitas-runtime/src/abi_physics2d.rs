@@ -32,6 +32,34 @@ pub extern "C" fn unitas_runtime_body2d_create(
     match with_runtime_state(handle, |state| {
         let entity = EntityId::new(entity);
         let position = [position_x, position_y];
+        let interpolation_mode = match interpolation {
+            1 => RigidbodyInterpolation2D::Interpolate,
+            2 => RigidbodyInterpolation2D::Extrapolate,
+            _ => RigidbodyInterpolation2D::None,
+        };
+        let detection_mode = match collision_detection_mode {
+            1 => CollisionDetectionMode2D::Continuous,
+            _ => CollisionDetectionMode2D::Discrete,
+        };
+        // A body that already exists for this entity is updated in place:
+        // its colliders stay attached to it and its body type, fixed at
+        // creation, is left alone.
+        if state.runtime.physics_mut().body_id_2d(entity).is_some() {
+            let updated = {
+                let physics = state.runtime.physics_mut();
+                physics.set_body_mass_2d(entity, mass)
+                    && physics.set_body_gravity_scale_2d(entity, gravity_scale)
+                    && physics.set_body_simulated_2d(entity, simulated != 0)
+                    && physics.set_body_interpolation_2d(entity, interpolation_mode)
+                    && physics.set_body_collision_detection_mode_2d(entity, detection_mode)
+            };
+            if !updated {
+                state.set_error("body not found");
+                return -4;
+            }
+            state.clear_error();
+            return 0;
+        }
         let mut body = match body_type {
             1 => BodyDesc2D::kinematic(entity, position),
             2 => BodyDesc2D::static_body(entity, position),
@@ -42,16 +70,9 @@ pub extern "C" fn unitas_runtime_body2d_create(
             .with_mass(mass)
             .with_gravity_scale(gravity_scale)
             .with_layer(layer as u8)
-            .with_simulated(simulated != 0);
-        body = match interpolation {
-            1 => body.with_interpolation(RigidbodyInterpolation2D::Interpolate),
-            2 => body.with_interpolation(RigidbodyInterpolation2D::Extrapolate),
-            _ => body,
-        };
-        body = match collision_detection_mode {
-            1 => body.with_collision_detection_mode(CollisionDetectionMode2D::Continuous),
-            _ => body,
-        };
+            .with_simulated(simulated != 0)
+            .with_interpolation(interpolation_mode)
+            .with_collision_detection_mode(detection_mode);
         state.runtime.physics_mut().add_body_2d(body);
         state.clear_error();
         0

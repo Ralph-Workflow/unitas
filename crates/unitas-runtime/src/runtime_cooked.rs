@@ -11,15 +11,16 @@ use std::sync::Arc;
 use unitas_asset::cooked_scene::{
     CookedAudio, CookedAudioClip, CookedCollider, CookedCollider2D, CookedColliderKind,
     CookedColliderShape2D, CookedEffector2D, CookedEffectorKind2D, CookedMeshRenderer,
-    CookedMeshSource, CookedParticle, CookedRenderMesh, CookedScene, CookedSceneEnvironment,
-    CookedScript, CookedTextureBlob, CookedTrail, CookedUiElement, CookedWheelFriction,
+    CookedMeshSource, CookedParticle, CookedRenderMesh, CookedRigidbody2D, CookedScene,
+    CookedSceneEnvironment, CookedScript, CookedTextureBlob, CookedTrail, CookedUiElement,
+    CookedWheelFriction,
 };
 use unitas_asset::particle::{ParticleBurstBinding, ParticleSystemBinding};
 use unitas_asset::scene::scene_physics::{
     AreaEffector2DDesc, ArticulationBodyComponent, AssembledScenePhysics, BuoyancyEffector2DDesc,
     Collider2DDesc, ColliderShape2DDesc, PlatformEffector2DDesc, PointEffector2DDesc,
-    SceneEffector2DBinding, SceneEffectorKind2D, SurfaceEffector2DDesc, WheelColliderComponent,
-    WheelFrictionComponent,
+    Rigidbody2DDesc, SceneEffector2DBinding, SceneEffectorKind2D, SurfaceEffector2DDesc,
+    WheelColliderComponent, WheelFrictionComponent,
 };
 use unitas_asset::scene::{
     AmbientMode, AnimatorBinding, AudioBinding, AudioFilterKind, AudioSourceComponent,
@@ -486,6 +487,7 @@ fn wheel_friction(friction: &CookedWheelFriction) -> WheelFrictionComponent {
 pub(crate) fn physics_2d_from_cooked(
     colliders: &[CookedCollider2D],
     effectors: &[CookedEffector2D],
+    rigidbodies: &[CookedRigidbody2D],
 ) -> AssembledScenePhysics {
     AssembledScenePhysics {
         colliders: colliders
@@ -509,6 +511,25 @@ pub(crate) fn physics_2d_from_cooked(
                 use_collider_mask: effector.use_collider_mask,
                 collider_mask: effector.collider_mask,
                 kind: effector_kind_2d(&effector.kind),
+            })
+            .collect(),
+        rigidbodies: rigidbodies
+            .iter()
+            .map(|rigidbody| Rigidbody2DDesc {
+                entity: entity(rigidbody.entity),
+                // The cooked record carries no layer of its own; the
+                // collider of the same entity carries the authored layer.
+                layer: 0,
+                body_type: rigidbody.body_type,
+                simulated: rigidbody.simulated,
+                mass: rigidbody.mass,
+                gravity_scale: rigidbody.gravity_scale,
+                linear_drag: rigidbody.linear_drag,
+                angular_drag: rigidbody.angular_drag,
+                interpolation: rigidbody.interpolation,
+                collision_detection: rigidbody.collision_detection,
+                sleep_mode: rigidbody.sleep_mode,
+                constraints: rigidbody.constraints,
             })
             .collect(),
     }
@@ -1321,6 +1342,7 @@ mod baked_side_map_tests {
             bodies,
             colliders_2d: Vec::new(),
             effectors_2d: Vec::new(),
+            rigidbodies_2d: Vec::new(),
             audio: Vec::new(),
             cameras: Vec::new(),
             mesh_renderers,

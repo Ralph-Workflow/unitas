@@ -4,19 +4,20 @@ use unitas_asset::database::tilemap::{
     TileColliderType, TilemapArtifact, TilemapKind, import_tilemap, import_tilemap_file,
 };
 use unitas_asset::scene::scene_physics::{
-    AssembledScenePhysics, Collider2DDesc, ColliderShape2DDesc, SceneEffector2DBinding,
-    SceneEffectorKind2D,
+    AssembledScenePhysics, Collider2DDesc, ColliderShape2DDesc, Rigidbody2DDesc,
+    SceneEffector2DBinding, SceneEffectorKind2D,
 };
 use unitas_core::{EntityId, SceneGraph};
 use unitas_physics::two_d::{
     AreaEffector2D, BodyDesc2D, BodyId2D, BuoyancyEffector2D, ColliderDesc2D, ColliderId2D,
-    CompositeCollider2D, CompositeGenerationType2D, CompositeGeometryType2D, Effector2D,
-    PhysicsMaterial2D, PlatformEffector2D, PointEffector2D, Shape2D, SurfaceEffector2D,
-    TileColliderType2D, TilemapCollider2D,
+    CollisionDetectionMode2D, CompositeCollider2D, CompositeGenerationType2D,
+    CompositeGeometryType2D, Effector2D, PhysicsMaterial2D, PlatformEffector2D, PointEffector2D,
+    RigidbodyInterpolation2D, RigidbodySleepMode2D, Shape2D, SurfaceEffector2D, TileColliderType2D,
+    TilemapCollider2D,
 };
 
 use crate::abi::RuntimeState;
-use crate::physics::PhysicsRuntimeWorld;
+use crate::physics::{FREEZE_ROTATION_CONSTRAINT_2D, PhysicsRuntimeWorld};
 
 fn buffer_offset(base: usize, length: usize, address: usize, size: usize) -> Option<usize> {
     let end = base.checked_add(length)?;
@@ -665,6 +666,82 @@ fn to_buoyancy_effector_2d(
     })
 }
 
+/// The world transform of a scene entity, in the 2D plane and with its
+/// scale, falling back to the scene-local entity when the shifted id is
+/// unknown to the graph.
+fn scene_transform_2d(
+    graph: &SceneGraph,
+    entity: EntityId,
+    local: EntityId,
+) -> ([f32; 2], [f32; 2]) {
+    graph
+        .world_transform(entity)
+        .or_else(|| graph.world_transform(local))
+        .map_or(([0.0, 0.0], [1.0, 1.0]), |t| {
+            (
+                [t.translation[0], t.translation[1]],
+                [t.scale[0], t.scale[1]],
+            )
+        })
+}
+
+/// Build the native body of an authored Rigidbody2D: the authored body
+/// type, mass, gravity scale, drag, interpolation, collision detection,
+/// sleep mode and freeze rotation reach the body.
+fn attach_scene_body_2d(
+    physics: &mut PhysicsRuntimeWorld,
+    graph: &SceneGraph,
+    rigidbody: &Rigidbody2DDesc,
+    entity_base: u64,
+) {
+    let entity = EntityId::new(entity_base + rigidbody.entity.as_u64());
+    if physics.body_id_2d(entity).is_some() {
+        return;
+    }
+    let (position, _) = scene_transform_2d(graph, entity, rigidbody.entity);
+    let mut desc = match rigidbody.body_type {
+        1 => BodyDesc2D::kinematic(entity, position),
+        2 => BodyDesc2D::static_body(entity, position),
+        _ => BodyDesc2D::dynamic(entity, position),
+    };
+    desc = desc
+        .with_mass(rigidbody.mass)
+        .with_gravity_scale(rigidbody.gravity_scale)
+        .with_simulated(rigidbody.simulated)
+        .with_layer((rigidbody.layer.min(31)) as u8)
+        .with_interpolation(interpolation_2d(rigidbody.interpolation))
+        .with_collision_detection_mode(collision_detection_mode_2d(rigidbody.collision_detection))
+        .with_sleep_mode(sleep_mode_2d(rigidbody.sleep_mode))
+        .with_freeze_rotation(rigidbody.constraints & FREEZE_ROTATION_CONSTRAINT_2D != 0);
+    // The engine's body builder carries no drag setter.
+    desc.linear_drag = rigidbody.linear_drag;
+    desc.angular_drag = rigidbody.angular_drag;
+    physics.add_body_2d(desc);
+}
+
+fn interpolation_2d(interpolation: u32) -> RigidbodyInterpolation2D {
+    match interpolation {
+        1 => RigidbodyInterpolation2D::Interpolate,
+        2 => RigidbodyInterpolation2D::Extrapolate,
+        _ => RigidbodyInterpolation2D::None,
+    }
+}
+
+fn collision_detection_mode_2d(mode: u32) -> CollisionDetectionMode2D {
+    match mode {
+        1 => CollisionDetectionMode2D::Continuous,
+        _ => CollisionDetectionMode2D::Discrete,
+    }
+}
+
+fn sleep_mode_2d(mode: u32) -> RigidbodySleepMode2D {
+    match mode {
+        0 => RigidbodySleepMode2D::NeverSleep,
+        2 => RigidbodySleepMode2D::StartAsleep,
+        _ => RigidbodySleepMode2D::StartAwake,
+    }
+}
+
 fn attach_scene_collider_2d(
     physics: &mut PhysicsRuntimeWorld,
     graph: &SceneGraph,
@@ -672,15 +749,7 @@ fn attach_scene_collider_2d(
     entity_base: u64,
 ) -> ColliderId2D {
     let entity = EntityId::new(entity_base + col.entity.as_u64());
-    let (pos, scale) = graph
-        .world_transform(entity)
-        .or_else(|| graph.world_transform(col.entity))
-        .map_or(([0.0, 0.0], [1.0, 1.0]), |t| {
-            (
-                [t.translation[0], t.translation[1]],
-                [t.scale[0], t.scale[1]],
-            )
-        });
+    let (pos, scale) = scene_transform_2d(graph, entity, col.entity);
     let body_id = physics
         .body_id_2d(entity)
         .unwrap_or_else(|| physics.add_body_2d(BodyDesc2D::static_body(entity, pos)));
@@ -725,6 +794,11 @@ pub fn attach_scene_physics_2d(
     scene_physics: &AssembledScenePhysics,
     entity_base: u64,
 ) {
+    // The authored bodies come first: a collider of the same entity then
+    // finds its body and no static placeholder is built for it.
+    for rigidbody in &scene_physics.rigidbodies {
+        attach_scene_body_2d(physics, graph, rigidbody, entity_base);
+    }
     let mut created: Vec<(EntityId, ColliderId2D, bool)> = Vec::new();
     for col in &scene_physics.colliders {
         let cid = attach_scene_collider_2d(physics, graph, col, entity_base);

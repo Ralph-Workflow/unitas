@@ -27,6 +27,7 @@ fn cooked_ui_scene() -> CookedScene {
         bodies: Vec::new(),
         colliders_2d: Vec::new(),
         effectors_2d: Vec::new(),
+        rigidbodies_2d: Vec::new(),
         audio: Vec::new(),
         cameras: Vec::new(),
         mesh_renderers: Vec::new(),

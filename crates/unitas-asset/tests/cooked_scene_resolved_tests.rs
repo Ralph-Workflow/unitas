@@ -578,6 +578,7 @@ fn entity_reference_validation_names_the_missing_entity() -> Result<(), Box<dyn 
         bodies: Vec::new(),
         colliders_2d: Vec::new(),
         effectors_2d: Vec::new(),
+        rigidbodies_2d: Vec::new(),
         audio: Vec::new(),
         cameras: Vec::new(),
         mesh_renderers: Vec::new(),

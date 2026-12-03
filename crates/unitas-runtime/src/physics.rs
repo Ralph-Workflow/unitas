@@ -21,7 +21,7 @@ use unitas_physics::{
     Phase, PhysicsError, QueryHit, SolverSettings, TriggerEvent, World,
 };
 
-const FREEZE_ROTATION_CONSTRAINT_2D: u32 = 4;
+pub const FREEZE_ROTATION_CONSTRAINT_2D: u32 = 4;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PhysicsWorldSummary {
@@ -611,6 +611,28 @@ impl PhysicsRuntimeWorld {
             return false;
         };
         body.simulated = simulated;
+        true
+    }
+
+    pub fn set_body_mass_2d(&mut self, entity: EntityId, mass: f32) -> bool {
+        let Some(id) = self.body_id_2d(entity) else {
+            return false;
+        };
+        let Some(body) = self.world_2d.body_mut(id) else {
+            return false;
+        };
+        body.mass = mass;
+        true
+    }
+
+    pub fn set_body_gravity_scale_2d(&mut self, entity: EntityId, gravity_scale: f32) -> bool {
+        let Some(id) = self.body_id_2d(entity) else {
+            return false;
+        };
+        let Some(body) = self.world_2d.body_mut(id) else {
+            return false;
+        };
+        body.gravity_scale = gravity_scale;
         true
     }
 

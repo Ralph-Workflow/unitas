@@ -39,6 +39,10 @@ use unitas_render::Renderer;
 
 use crate::presenter::{EffectiveRenderPipeline, effective_render_pipeline, urp_renderer_data};
 use crate::runtime_cooked::BakedRenderInputs;
+pub use crate::runtime_reports::{
+    PipelineSource, QualityPipelineReport, RenderPipelineReport, UnsupportedFeatureReport,
+    UnsupportedRenderFeature,
+};
 const KINEMATIC_TRANSFORM_SNAP_LIMIT: f64 = 2.0;
 fn distance3(a: [f64; 3], b: [f64; 3]) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
@@ -225,57 +229,6 @@ impl CookedSceneRecords {
             collider_diagnostics,
         })
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PipelineSource {
-    QualityOverride,
-    GraphicsDefault,
-    BuiltInDefault,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct QualityPipelineReport {
-    pub level_index: usize,
-    pub name: String,
-    pub source: PipelineSource,
-    pub pipeline: EffectiveRenderPipeline,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnsupportedRenderFeature {
-    CameraStacking,
-    DeferredRendering,
-    ForwardPlusRendering,
-    Msaa,
-    RendererFeatures,
-}
-
-impl UnsupportedRenderFeature {
-    pub fn name(self) -> &'static str {
-        match self {
-            UnsupportedRenderFeature::CameraStacking => "camera-stacking",
-            UnsupportedRenderFeature::DeferredRendering => "deferred-rendering",
-            UnsupportedRenderFeature::ForwardPlusRendering => "forward-plus-rendering",
-            UnsupportedRenderFeature::Msaa => "msaa",
-            UnsupportedRenderFeature::RendererFeatures => "renderer-features",
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct UnsupportedFeatureReport {
-    pub camera: String,
-    pub level_index: usize,
-    pub level_name: String,
-    pub feature: UnsupportedRenderFeature,
-    pub detail: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct RenderPipelineReport {
-    pub levels: Vec<QualityPipelineReport>,
-    pub unsupported: Vec<UnsupportedFeatureReport>,
 }
 
 impl LoadedScene {
@@ -823,12 +776,16 @@ impl Runtime {
             entity_base,
             &graph,
         );
+        // The 2D world is one global world: the scene that loads owns it,
+        // so the previous scene's 2D bodies do not survive this load.
+        self.physics.clear_2d();
         attach_scene_physics_2d(
             &mut self.physics,
             &graph,
             &crate::runtime_cooked::physics_2d_from_cooked(
                 &cooked.colliders_2d,
                 &cooked.effectors_2d,
+                &cooked.rigidbodies_2d,
             ),
             entity_base,
         );

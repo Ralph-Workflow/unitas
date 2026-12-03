@@ -40,10 +40,36 @@ namespace Unitas.Bridge
             JsonElement nodes = RequiredCookedArray(root, "nodes");
             MaterializeCookedNodes(nodes);
             MaterializeCookedBodies(RequiredCookedArray(root, "bodies"));
+            MaterializeCookedRigidbodies2D(root);
             MaterializeCookedCameras(RequiredCookedArray(root, "cameras"));
             MaterializeCookedAudio(RequiredCookedArray(root, "audio"));
             MaterializeCookedUi(root);
             _nextSceneEntityBase += (ulong)nodes.GetArrayLength();
+        }
+
+        /// <summary>
+        /// Reads the 2D rigidbodies of a cooked payload. The section is optional,
+        /// so a payload cooked before the 2D bodies existed still loads.
+        /// </summary>
+        private void MaterializeCookedRigidbodies2D(JsonElement root)
+        {
+            if (!root.TryGetProperty("rigidbodies_2d", out JsonElement records) || records.ValueKind != JsonValueKind.Array)
+            {
+                return;
+            }
+
+            foreach (JsonElement record in records.EnumerateArray())
+            {
+                ulong entity = CookedEntity(record.GetProperty("entity"));
+                _sceneRigidbodies2D[entity] = new SceneRigidbody2DMetadata(
+                    ToRigidbodyType2D(record.GetProperty("body_type").GetInt32()),
+                    record.GetProperty("simulated").GetBoolean(),
+                    record.GetProperty("mass").GetSingle(),
+                    record.GetProperty("gravity_scale").GetSingle(),
+                    ToRigidbodyInterpolation2D(record.GetProperty("interpolation").GetInt32()),
+                    ToCollisionDetectionMode2D(record.GetProperty("collision_detection").GetInt32()),
+                    (RigidbodyConstraints2D)record.GetProperty("constraints").GetInt32());
+            }
         }
 
         private static JsonElement RequiredCookedArray(JsonElement root, string name)
