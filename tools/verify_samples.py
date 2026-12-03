@@ -829,6 +829,10 @@ def native_stage_dir(project: str) -> Path:
     return REPORT_DIR / f"bundle-{project}"
 
 
+def native_launch_stage_dir(project: str) -> Path:
+    return REPORT_DIR / f"native-bundle-{project}"
+
+
 def stage_command(project_dir: Path, stage_dir: Path) -> list[str]:
     return [str(PLAYER_BINARY), "--project", str(project_dir), "--stage", str(stage_dir)]
 
@@ -927,7 +931,7 @@ def native_scripted_launches(
     results: list[tuple[str, int]] = []
     for project, project_dir in native_launch_projects(manifests, repo_root):
         name = f"native-scripted-launch:{project}"
-        stage_dir = native_stage_dir(project)
+        stage_dir = native_launch_stage_dir(project)
         stage_dir.parent.mkdir(parents=True, exist_ok=True)
         try:
             bundle_dir = stage_project_bundle(project_dir, stage_dir, env)
