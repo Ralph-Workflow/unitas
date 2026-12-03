@@ -48,7 +48,7 @@
     },
     {
       "id": "kart_drives_down_the_track",
-      "after_step": 4,
+      "after_step": 5,
       "kind": "transform_position",
       "object": "Kart",
       "expected": [

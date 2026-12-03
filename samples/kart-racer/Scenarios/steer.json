@@ -52,7 +52,7 @@
   "checkpoints": [
     {
       "id": "kart_holds_the_turn_line",
-      "after_step": 7,
+      "after_step": 8,
       "kind": "transform_position",
       "object": "Kart",
       "expected": [

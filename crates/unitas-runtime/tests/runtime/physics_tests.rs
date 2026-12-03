@@ -1160,6 +1160,28 @@ const VEHICLE_WHEEL_RADIUS: f64 = 0.35;
 const WORLD_GRAVITY: f64 = 9.81;
 const VEHICLE_LOOP_TICK: f64 = 0.02;
 const VEHICLE_SETTLE_TICKS: usize = 120;
+/// The settled ride height has to hold through the last quarter of the run.
+const VEHICLE_SETTLE_TAIL_TICKS: usize = VEHICLE_SETTLE_TICKS / 4;
+/// The settled compression tolerance; it keeps the double counted 0.2061 out.
+const VEHICLE_RIDE_HEIGHT_TOLERANCE: f64 = 0.004;
+/// The settled chassis height tolerance.
+const VEHICLE_CHASSIS_HEIGHT_TOLERANCE: f64 = 0.01;
+/// The settled vehicle must have stopped moving and turning.
+const VEHICLE_REST_SPEED: f64 = 0.05;
+const VEHICLE_REST_ANGULAR_SPEED: f64 = 0.05;
+/// The driven vehicle must travel this far along its authored forward axis.
+const VEHICLE_MIN_FORWARD_TRAVEL: f64 = 0.05;
+/// The sideways travel may not rival the forward travel.
+const VEHICLE_MAX_LATERAL_RATIO: f64 = 0.1;
+
+/// One settled tick: the ride height evidence and the motion that produced it.
+struct SettleSample {
+    compression: f64,
+    chassis_height: f64,
+    speed: f64,
+    angular_speed: f64,
+    grounded: bool,
+}
 
 /// The analytic loaded ride height: the spring carries the vehicle weight on
 /// top of the rest compression the target position asks for.
@@ -1479,10 +1501,8 @@ fn vehicle_settles_at_the_analytic_ride_height_through_the_player_loop()
     let vehicle = entity_by_name(&runtime, "Vehicle")?;
     let expected = analytic_ride_height_compression();
     let expected_chassis = analytic_ride_height_chassis();
-    let mut closest = f64::INFINITY;
-    let mut closest_height = f64::INFINITY;
-    let mut grounded_at_closest = false;
-    for _ in 0..VEHICLE_SETTLE_TICKS {
+    let mut tail: Vec<SettleSample> = Vec::new();
+    for tick in 0..VEHICLE_SETTLE_TICKS {
         runtime.tick(VEHICLE_LOOP_TICK)?;
         let physics = runtime.physics_mut();
         let wheel = physics
@@ -1493,24 +1513,72 @@ fn vehicle_settles_at_the_analytic_ride_height_through_the_player_loop()
             .world_3d()
             .position(vehicle)
             .ok_or("the vehicle has no body")?;
-        let error = (wheel.compression() - expected).abs();
-        if error < closest {
-            closest = error;
-            closest_height = (chassis[1] - expected_chassis).abs();
-            grounded_at_closest = wheel.is_grounded();
+        let velocity = physics
+            .world_3d()
+            .velocity(vehicle)
+            .ok_or("the vehicle has no velocity")?;
+        let angular = physics
+            .world_3d()
+            .angular_velocity(vehicle)
+            .ok_or("the vehicle has no angular velocity")?;
+        let sample = SettleSample {
+            compression: wheel.compression(),
+            chassis_height: chassis[1],
+            speed: (velocity[0] * velocity[0]
+                + velocity[1] * velocity[1]
+                + velocity[2] * velocity[2])
+                .sqrt(),
+            angular_speed: (angular[0] * angular[0]
+                + angular[1] * angular[1]
+                + angular[2] * angular[2])
+                .sqrt(),
+            grounded: wheel.is_grounded(),
+        };
+        if tick + VEHICLE_SETTLE_TAIL_TICKS >= VEHICLE_SETTLE_TICKS {
+            tail.push(sample);
         }
     }
+    let worst_compression_error = tail
+        .iter()
+        .map(|sample| (sample.compression - expected).abs())
+        .fold(0.0_f64, f64::max);
+    let worst_chassis_error = tail
+        .iter()
+        .map(|sample| (sample.chassis_height - expected_chassis).abs())
+        .fold(0.0_f64, f64::max);
+    let worst_speed = tail
+        .iter()
+        .map(|sample| sample.speed)
+        .fold(0.0_f64, f64::max);
+    let worst_angular_speed = tail
+        .iter()
+        .map(|sample| sample.angular_speed)
+        .fold(0.0_f64, f64::max);
+    let airborne = tail.iter().filter(|sample| !sample.grounded).count();
     assert!(
-        grounded_at_closest,
-        "the wheel never found the ground under the settled vehicle"
+        airborne == 0,
+        "the wheel left the ground in the settled tail window: {airborne} of {} ticks were airborne",
+        tail.len()
     );
     assert!(
-        closest <= 0.004,
-        "the vehicle never reached the analytic ride height: expected {expected}, closest {closest}"
+        worst_compression_error <= VEHICLE_RIDE_HEIGHT_TOLERANCE,
+        "the settled vehicle did not hold the analytic ride height: expected {expected}, worst error {worst_compression_error} over the last {} ticks",
+        tail.len()
     );
     assert!(
-        closest_height <= 0.01,
-        "the chassis height did not match the analytic ride height: expected {expected_chassis}, closest error {closest_height}"
+        worst_chassis_error <= VEHICLE_CHASSIS_HEIGHT_TOLERANCE,
+        "the settled chassis did not hold the analytic ride height: expected {expected_chassis}, worst error {worst_chassis_error} over the last {} ticks",
+        tail.len()
+    );
+    assert!(
+        worst_speed <= VEHICLE_REST_SPEED,
+        "the settled vehicle was still moving: worst speed {worst_speed} m/s over the last {} ticks",
+        tail.len()
+    );
+    assert!(
+        worst_angular_speed <= VEHICLE_REST_ANGULAR_SPEED,
+        "the settled vehicle was still turning: worst angular speed {worst_angular_speed} rad/s over the last {} ticks",
+        tail.len()
     );
     Ok(())
 }
@@ -1539,22 +1607,24 @@ fn vehicle_drives_forward_under_motor_torque_through_the_player_loop() -> Result
     for _ in 0..60 {
         runtime.tick(VEHICLE_LOOP_TICK)?;
     }
-    let (end, rpm, forward_slip) = {
+    let (end, rpm, forward_slip, forward_dir, sideways_dir) = {
         let physics = runtime.physics_mut();
         let wheel = physics
             .vehicle(vehicle)
             .and_then(|vehicle| vehicle.wheel(0))
             .ok_or("the wheel vehicle was dropped")?;
+        let hit = wheel
+            .ground_hit()
+            .ok_or("the driven wheel lost its ground contact")?;
         (
             physics
                 .world_3d()
                 .position(vehicle)
                 .ok_or("the vehicle has no body")?,
             wheel.rpm(),
-            wheel
-                .ground_hit()
-                .map(|hit| hit.forward_slip)
-                .ok_or("the driven wheel lost its ground contact")?,
+            hit.forward_slip,
+            hit.forward_dir,
+            hit.sideways_dir,
         )
     };
     assert!(
@@ -1565,9 +1635,22 @@ fn vehicle_drives_forward_under_motor_torque_through_the_player_loop() -> Result
         forward_slip > 0.0,
         "the driven wheel did not drive forward: forward slip {forward_slip}"
     );
+    // The authored forward of the vehicle is the body's local +z, and the wheel
+    // contact frame lays that axis on the ground, so travel along it is driving.
+    let displacement = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
+    let forward_travel = displacement[0] * forward_dir[0]
+        + displacement[1] * forward_dir[1]
+        + displacement[2] * forward_dir[2];
+    let lateral_travel = displacement[0] * sideways_dir[0]
+        + displacement[1] * sideways_dir[1]
+        + displacement[2] * sideways_dir[2];
     assert!(
-        (end[0] - start[0]).abs() + (end[2] - start[2]).abs() > 0.01,
-        "the vehicle did not move through the player loop: start {start:?}, end {end:?}"
+        forward_travel > VEHICLE_MIN_FORWARD_TRAVEL,
+        "the vehicle did not travel forward under motor torque: forward travel {forward_travel} m, displacement {displacement:?}"
+    );
+    assert!(
+        lateral_travel.abs() <= VEHICLE_MAX_LATERAL_RATIO * forward_travel,
+        "the vehicle slid sideways instead of driving forward: forward travel {forward_travel} m, lateral travel {lateral_travel} m"
     );
     Ok(())
 }

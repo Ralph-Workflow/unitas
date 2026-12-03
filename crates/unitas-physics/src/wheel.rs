@@ -487,7 +487,7 @@ impl Vehicle {
         delta_seconds: f64,
     ) -> Result<([f64; 3], [f64; 3]), WheelError> {
         let gravity = world.gravity();
-        self.wheel_forces(world, delta_seconds, scale(gravity, self.mass))
+        self.wheel_forces(world, delta_seconds, scale(gravity, self.mass), 1.0)
     }
 
     pub fn tire_and_suspension_forces(
@@ -495,7 +495,47 @@ impl Vehicle {
         world: &World,
         delta_seconds: f64,
     ) -> Result<([f64; 3], [f64; 3]), WheelError> {
-        self.wheel_forces(world, delta_seconds, [0.0; 3])
+        let damping_scale = self.damping_scale(delta_seconds);
+        self.wheel_forces(world, delta_seconds, [0.0; 3], damping_scale)
+    }
+
+    /// An explicit damper force of `c * v` turns a body moving at `v` into
+    /// `v * (1 - dt * c / m)`, which grows without bound once `dt * c / m`
+    /// passes two. The runtime integrates the chassis explicitly, so beyond
+    /// that bound the damper takes its implicit share, which keeps the update
+    /// monotonic. The damper acts along the body's up axis at every wheel, so
+    /// it damps the vertical, pitch and roll modes with different effective
+    /// masses; the worst mode sets the share.
+    fn damping_scale(&self, delta_seconds: f64) -> f64 {
+        let mut vertical = 0.0;
+        let mut pitch = 0.0;
+        let mut roll = 0.0;
+        for wheel in &self.wheels {
+            let damping = wheel.desc.suspension_spring.damper;
+            let position = wheel.local_position;
+            vertical += damping;
+            pitch += damping * position[2] * position[2];
+            roll += damping * position[0] * position[0];
+        }
+        if vertical <= 0.0 {
+            return 1.0;
+        }
+        let mass = self.mass.max(1.0);
+        let mut ratio = delta_seconds * vertical / mass;
+        if self.inertia[0] > 0.0 {
+            ratio = ratio.max(delta_seconds * pitch / self.inertia[0]);
+        }
+        if self.inertia[2] > 0.0 {
+            ratio = ratio.max(delta_seconds * roll / self.inertia[2]);
+        }
+        if ratio <= 1.0 {
+            1.0
+        } else {
+            // The inertia estimate reads the body's shape from the wheel
+            // spread, which can overstate it; halving the share keeps the
+            // bound on the safe side of the estimate.
+            1.0 / (1.0 + 2.0 * ratio)
+        }
     }
 
     fn wheel_forces(
@@ -503,6 +543,7 @@ impl Vehicle {
         world: &World,
         delta_seconds: f64,
         base: [f64; 3],
+        damping_scale: f64,
     ) -> Result<([f64; 3], [f64; 3]), WheelError> {
         if !delta_seconds.is_finite() || delta_seconds <= 0.0 {
             return Err(WheelError::InvalidDeltaTime(delta_seconds));
@@ -518,7 +559,8 @@ impl Vehicle {
         let mut force = base;
         let mut torque = [0.0; 3];
         for wheel in &mut self.wheels {
-            let (wheel_force, wheel_torque) = step_wheel(wheel, &frame, world, delta_seconds);
+            let (wheel_force, wheel_torque) =
+                step_wheel(wheel, &frame, world, delta_seconds, damping_scale);
             force = add(force, wheel_force);
             torque = add(torque, wheel_torque);
         }
@@ -601,6 +643,7 @@ fn step_wheel(
     frame: &VehicleFrame,
     world: &World,
     delta_seconds: f64,
+    damping_scale: f64,
 ) -> ([f64; 3], [f64; 3]) {
     let desc = wheel.desc;
     let inertia = desc.mass * desc.radius * desc.radius;
@@ -636,6 +679,7 @@ fn step_wheel(
         (motor_torque, inertia),
         (attachment, down),
         &hit,
+        damping_scale,
     )
 }
 
@@ -647,13 +691,14 @@ fn step_grounded_wheel(
     drive: (f64, f64),
     pose: ([f64; 3], [f64; 3]),
     hit: &crate::query::QueryHit,
+    damping_scale: f64,
 ) -> ([f64; 3], [f64; 3]) {
     let (motor_torque, inertia) = drive;
     let (attachment, down) = pose;
     let desc = wheel.desc;
     let (normal, forward_dir, sideways_dir) = wheel_contact_axes(&desc, frame, down, hit.normal);
     let (compression, normal_force) =
-        compute_wheel_suspension(&desc, frame, world, hit, attachment, down);
+        compute_wheel_suspension(&desc, frame, world, hit, attachment, down, damping_scale);
     let contact_lever = subtract(hit.point, frame.position);
     let contact_velocity = add(frame.velocity, cross(frame.angular_velocity, contact_lever));
     let (forward_speed, sideways_speed) = (
@@ -752,6 +797,7 @@ fn compute_wheel_suspension(
     hit: &crate::query::QueryHit,
     attachment: [f64; 3],
     down: [f64; 3],
+    damping_scale: f64,
 ) -> (f64, f64) {
     let surface_height = dot(subtract(hit.point, attachment), down);
     let suspension_length = hit.distance.clamp(0.0, desc.suspension_distance);
@@ -769,7 +815,7 @@ fn compute_wheel_suspension(
     let penetration = (desc.radius - surface_height).max(0.0);
     let bump_stop = desc.suspension_spring.spring * BUMP_STOP_FACTOR * penetration;
     let normal_force = desc.suspension_spring.spring * (compression - rest_compression)
-        + desc.suspension_spring.damper * compression_rate
+        + desc.suspension_spring.damper * damping_scale * compression_rate
         + bump_stop;
     (compression, normal_force)
 }

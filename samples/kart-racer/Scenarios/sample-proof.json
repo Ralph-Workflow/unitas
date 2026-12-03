@@ -17,8 +17,55 @@
       ]
     },
     {
+      "id": "drive",
+      "scenario": "Scenarios/drive.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
+      "id": "steer",
+      "scenario": "Scenarios/steer.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
+      "id": "brake",
+      "scenario": "Scenarios/brake.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
       "id": "editor_settle",
       "scenario": "Scenarios/settle.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
+    },
+    {
+      "id": "editor_drive",
+      "scenario": "Scenarios/drive.json",
       "arguments": [],
       "persistence": null,
       "references": [],

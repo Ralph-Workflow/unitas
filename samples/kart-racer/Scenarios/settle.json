@@ -16,7 +16,7 @@
   "checkpoints": [
     {
       "id": "kart_rests_at_the_ride_height",
-      "after_step": 1,
+      "after_step": 2,
       "kind": "transform_position",
       "object": "Kart",
       "expected": [

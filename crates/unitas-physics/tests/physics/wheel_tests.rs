@@ -596,3 +596,65 @@ fn phy_004_story_6_four_wheel_vehicle_accelerates_brakes_steers_and_reports_grou
     }
     Ok(())
 }
+
+#[test]
+fn tire_and_suspension_forces_takes_the_implicit_damper_share_past_the_stability_bound(
+) -> Result<(), WheelError> {
+    let world = flat_ground_world();
+    let mass = 150.0;
+    let damper = 4_500.0;
+    let wheel_positions = [
+        [-0.85, -0.25, 1.15],
+        [0.85, -0.25, 1.15],
+        [-0.85, -0.25, -1.15],
+        [0.85, -0.25, -1.15],
+    ];
+    let build = || -> Result<Vehicle, WheelError> {
+        let wheels = wheel_positions
+            .iter()
+            .map(|position| {
+                let desc = WheelDesc::new(WHEEL_RADIUS, SUSPENSION_DISTANCE)?
+                    .with_mass(20.0)
+                    .with_suspension_spring(SuspensionSpring::new(35_000.0, damper, 0.5));
+                WheelCollider::new(desc, *position)
+            })
+            .collect::<Result<Vec<_>, WheelError>>()?;
+        let mut vehicle = Vehicle::new(mass, wheels)?;
+        // The chassis sinks at one metre per second, so the damper reacts to a
+        // real compression rate of one metre per second.
+        vehicle.set_pose([0.0, 0.4, 0.0], [0.0, 0.0, 0.0, 1.0]);
+        vehicle.set_motion([0.0, -1.0, 0.0], [0.0; 3]);
+        Ok(vehicle)
+    };
+    let (runtime_force, _) = build()?.tire_and_suspension_forces(&world, 0.02)?;
+    let (standalone_force, _) = build()?.suspension_forces(&world, 0.02)?;
+    let gravity_term = mass * world.gravity()[1];
+    // The standalone path adds the gravity base term; the runtime path does
+    // not and takes the implicit share of the damper instead.
+    let damper_gap = standalone_force[1] - gravity_term - runtime_force[1];
+    assert!(
+        damper_gap > 0.0,
+        "the runtime path did not take the implicit damper share: gap {damper_gap}"
+    );
+    let share = 1.0 - damper_gap / (4.0 * damper);
+    assert!(
+        (0.0..1.0).contains(&share),
+        "the damper share {share} left the range the explicit integrator allows"
+    );
+    let vertical_ratio = 0.02 * 4.0 * damper * share / mass;
+    assert!(
+        vertical_ratio < 1.0,
+        "the vertical mode stayed unstable at {vertical_ratio}"
+    );
+    // The roll mode of a body this narrow has the smallest effective
+    // inertia, so it is the mode that sets the share.
+    let width = 1.7;
+    let height = 0.5;
+    let roll_inertia = mass * (width * width + height * height) / 12.0;
+    let roll_ratio = 0.02 * 4.0 * damper * 0.85 * 0.85 * share / roll_inertia;
+    assert!(
+        roll_ratio < 1.0,
+        "the roll mode stayed unstable at {roll_ratio}"
+    );
+    Ok(())
+}

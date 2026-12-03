@@ -56,10 +56,12 @@ scenarios that pin the vehicle behaviour (settle, drive, steer, brake).
   - `brake.json` — the brake stops the kart within the 6 m braking distance
     bound the kart itself reports (`Kart brake stop distance ... within 6.0 m
     bound`).
-  - `sample-proof.json` — the proof manifest: the four scripted entries and
-    the two headless editor entries (`editor_settle`, `editor_drive`). The
-    `packaged_replay` front end is honestly omitted: the packaged proof comes
-    with the build slice that follows.
+  - `sample-proof.json` — the proof manifest: the four scripted entries
+    (`settle`, `drive`, `steer`, `brake`) and the two headless editor
+    entries (`editor_settle`, `editor_drive`). `drive` carries `--repeat 2`,
+    so the lane also proves that two runs of the same scenario give the same
+    result. The `packaged_replay` front end is honestly omitted: the
+    packaged proof comes with the build slice that follows.
 
 ## How to run it
 
@@ -81,17 +83,36 @@ addresses every wheel on its own, and the managed `WheelCollider` binding
 `GetWorldPose` and `GetGroundHit`) round-trips against the native library in
 the bridge suite.
 
-- `settle` and `editor_settle` are enabled and green: the kart rests on its
-  suspension at the analytic ride height in the scripted front end and in the
-  headless editor front end.
-- `drive`, `steer` and `brake` are authored (`Scenarios/drive.json`,
-  `Scenarios/steer.json`, `Scenarios/brake.json`) but are **not** listed in
-  the manifest yet. The player host does not materialize the managed
-  `WheelCollider` components for a staged scene — the bridge only builds them
-  from the editor's cooked scene JSON — so `KartDrive.cs` finds no wheel
-  component, never commands the motor torque, and the kart cannot be driven
-  from a script in a packaged run. The scripted front end still runs the
-  scenario files, so they are ready to enable as soon as the bridge
-  materializes the wheels for a staged scene.
+The proof manifest registers every authored scenario: `settle`, `drive`,
+`steer` and `brake` in the scripted front end, and `editor_settle` and
+`editor_drive` in the headless editor front end. `drive` runs with
+`--repeat 2`, so the lane also proves that two runs of the same scenario give
+the same result (PHY-004).
 
-The expected positions in the scenarios are the analytic values above.
+The lane is red on the driving entries today (measured on this host on
+2026-12-02), and the log says why: the kart rests on its suspension at the
+analytic ride height, but it never travels down the track. The staged
+bundle's cooked scene carries the four wheels with their suspension and
+friction curves, and the bridge binds a `WheelCollider` to each of them, so
+the wheels are there — but every driving run ends at the spawn depth
+`z = -6.0`, so the motor torque produces no forward motion. The kart never
+reaches its 10 m/s target speed and never crosses the lap trigger, so
+neither `Kart target speed 10.0 m/s reached` nor `Lap 1 completed` reaches
+the log. The brake scenario is the mirror image: the kart never moved, so
+the brake has nothing to stop and reports `Kart brake stop distance 0.0 m
+within 6.0 m bound`, which the two brake log checkpoints pin, while the stop
+position checkpoint (the kart is expected to stop at `z = 10`) fails. The two
+front ends agree on the measured pose: the scripted and the headless editor
+drive runs both observe `(-0.255, 0.739, -6.0)`. The drive entry runs with
+`--repeat 2` and the two runs agree (`repeatable: true`), so the
+repeatability clause holds.
+
+`settle` and `editor_settle` are green: the kart rests at the analytic ride
+height in the scripted front end and in the headless editor front end. Their
+checkpoint is evaluated at the end of the scene load, before the settle
+tick, so it pins the pose the scene loads the kart in (`(0, 0.74, -6)`);
+the follow-up wave moves it to the end of the settle tick, where it is a
+real rest-height proof.
+
+The expected positions in the scenarios stay the analytic values above until
+the follow-up wave re-tunes them against the vehicle that actually drives.

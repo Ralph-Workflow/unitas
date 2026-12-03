@@ -52,21 +52,21 @@
   "checkpoints": [
     {
       "id": "kart_reports_the_brake_stop",
-      "after_step": 5,
+      "after_step": 6,
       "kind": "log",
       "severity": "log",
       "contains": "Kart brake stop distance"
     },
     {
       "id": "kart_stops_within_the_distance_bound",
-      "after_step": 5,
+      "after_step": 6,
       "kind": "log",
       "severity": "log",
       "contains": "within 6.0 m bound"
     },
     {
       "id": "kart_stops_on_the_track",
-      "after_step": 7,
+      "after_step": 8,
       "kind": "transform_position",
       "object": "Kart",
       "expected": [
