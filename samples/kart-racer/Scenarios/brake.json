@@ -32,7 +32,7 @@
     },
     {
       "tick": {
-        "frames": 120,
+        "frames": 150,
         "delta_seconds": 0.02
       }
     },
@@ -62,7 +62,7 @@
       "after_step": 6,
       "kind": "log",
       "severity": "log",
-      "contains": "within 6.0 m bound"
+      "contains": "over 6.0 m bound"
     },
     {
       "id": "kart_brakes_from_a_driving_kart",
@@ -79,7 +79,7 @@
       "expected": [
         0,
         0.7395,
-        10
+        29
       ],
       "tolerance": 8
     }

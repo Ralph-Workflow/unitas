@@ -73,6 +73,28 @@
       "front_ends": [
         "headless_editor"
       ]
+    },
+    {
+      "id": "editor_steer",
+      "scenario": "Scenarios/steer.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
+    },
+    {
+      "id": "editor_brake",
+      "scenario": "Scenarios/brake.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
     }
   ]
 }

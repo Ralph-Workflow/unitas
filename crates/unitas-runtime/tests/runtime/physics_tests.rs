@@ -2324,6 +2324,115 @@ fn kart_drives_forward_and_repeats_under_motor_torque_through_the_player_loop()
     Ok(())
 }
 
+#[test]
+fn vehicle_managed_control_settle_drive_and_brake() -> Result<(), Box<dyn Error>> {
+    let mut runtime = load_temp_scene("kart_managed_control", KART_FOUR_WHEEL_SCENE)?;
+    let kart = entity_by_name(&runtime, "Kart")?;
+    let expected_height = kart_analytic_ride_height();
+
+    // 1. Settle with zero motor/brake/steer (simulating KartDrive.FixedUpdate with no input).
+    for tick in 0..VEHICLE_SETTLE_TICKS {
+        {
+            let vehicle = runtime
+                .physics_mut()
+                .vehicle_mut(kart)
+                .ok_or("the kart vehicle was dropped")?;
+            for wheel in vehicle.wheels_mut() {
+                let desc = wheel.desc_mut();
+                *desc = desc
+                    .with_motor_torque(0.0)
+                    .with_brake_torque(0.0)
+                    .with_steer_angle(0.0);
+            }
+        }
+        runtime.tick(VEHICLE_LOOP_TICK)?;
+        let pos = runtime
+            .physics_mut()
+            .world_3d()
+            .position(kart)
+            .ok_or("kart position missing")?;
+        if pos[0].abs() > 1e-9 && tick < 10 {
+            eprintln!("tick={tick} pos={pos:?}");
+        }
+    }
+
+    let settled = runtime
+        .physics_mut()
+        .world_3d()
+        .position(kart)
+        .ok_or("the kart has no body")?;
+    assert!(
+        settled[0].abs() <= 0.05,
+        "kart drifted laterally during settle: x={}",
+        settled[0]
+    );
+    assert!(
+        (settled[1] - expected_height).abs() <= KART_RIDE_HEIGHT_TOLERANCE,
+        "kart did not settle at analytic ride height: expected {expected_height}, got {}",
+        settled[1]
+    );
+
+    // 2. Drive straight under motor torque for 120 ticks.
+    for _ in 0..120 {
+        {
+            let vehicle = runtime
+                .physics_mut()
+                .vehicle_mut(kart)
+                .ok_or("the kart vehicle was dropped")?;
+            for wheel in vehicle.wheels_mut() {
+                let desc = wheel.desc_mut();
+                *desc = desc
+                    .with_motor_torque(KART_MOTOR_TORQUE)
+                    .with_brake_torque(0.0)
+                    .with_steer_angle(0.0);
+            }
+        }
+        runtime.tick(VEHICLE_LOOP_TICK)?;
+    }
+
+    let brake_start = runtime
+        .physics_mut()
+        .world_3d()
+        .position(kart)
+        .ok_or("the kart has no body")?;
+    assert!(
+        brake_start[0].abs() <= 0.1,
+        "kart drifted laterally while driving straight: x={}",
+        brake_start[0]
+    );
+
+    // 3. Brake to a stop within 6.0 m.
+    for _ in 0..120 {
+        {
+            let vehicle = runtime
+                .physics_mut()
+                .vehicle_mut(kart)
+                .ok_or("the kart vehicle was dropped")?;
+            for wheel in vehicle.wheels_mut() {
+                let desc = wheel.desc_mut();
+                *desc = desc
+                    .with_motor_torque(0.0)
+                    .with_brake_torque(1500.0)
+                    .with_steer_angle(0.0);
+            }
+        }
+        runtime.tick(VEHICLE_LOOP_TICK)?;
+    }
+
+    let brake_end = runtime
+        .physics_mut()
+        .world_3d()
+        .position(kart)
+        .ok_or("the kart has no body")?;
+    let stop_distance =
+        ((brake_end[0] - brake_start[0]).powi(2) + (brake_end[2] - brake_start[2]).powi(2)).sqrt();
+    assert!(
+        stop_distance <= 6.0,
+        "kart brake stop distance {stop_distance:.2} m exceeded 6.0 m bound"
+    );
+    Ok(())
+}
+
 fn f64_bytes(values: &[f64]) -> Vec<u8> {
     values
         .iter()

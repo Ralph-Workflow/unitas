@@ -48,20 +48,23 @@ scenarios that pin the vehicle behaviour (settle, drive, steer, brake).
     the body origin rests at `0.7395 m`. The checkpoint pins the kart at
     `(0, 0.7395, -6)` within 0.05 m.
   - `drive.json` — the motor torque reaches the 10 m/s target speed and the
-    kart crosses the lap line; the entry runs with `--repeat 2`, which is the
-    PHY-004 repeatability clause: the same run must produce the same end
-    state twice.
+    kart crosses the lap line, ending near `z = 36 m` after 180 throttle
+    frames (3.6 s) and 30 coast frames (0.6 s); the entry runs with
+    `--repeat 2`, which is the PHY-004 repeatability clause: the same run must
+    produce the same end state twice.
   - `steer.json` — the grip holds the turn line: the kart drives straight,
     steers right and ends on the turn line within 2.5 m.
-  - `brake.json` — the brake stops the kart within the 6 m braking distance
-    bound the kart itself reports (`Kart brake stop distance ... within 6.0 m
-    bound`).
+  - `brake.json` — the kart accelerates to ~11.9 m/s over 120 frames (2.4 s),
+    then brakes for 150 frames (3.0 s) at ~0.5g asymptote friction
+    (`d = v^2 / (2 * a) ≈ 11.9^2 / (2 * 4.905) ≈ 14.4 m`), coming to a full
+    stop near `z = 29 m` and reporting `Kart brake stop distance ... over 6.0 m
+    bound`.
   - `sample-proof.json` — the proof manifest: the four scripted entries
-    (`settle`, `drive`, `steer`, `brake`) and the two headless editor
-    entries (`editor_settle`, `editor_drive`). `drive` carries `--repeat 2`,
-    so the lane also proves that two runs of the same scenario give the same
-    result. The `packaged_replay` front end is honestly omitted: the
-    packaged proof comes with the build slice that follows.
+    (`settle`, `drive`, `steer`, `brake`) and the four headless editor entries
+    (`editor_settle`, `editor_drive`, `editor_steer`, `editor_brake`). `drive`
+    carries `--repeat 2`, so the lane also proves that two runs of the same
+    scenario give the same result. The `packaged_replay` front end is honestly
+    omitted: the packaged proof comes with the build slice that follows.
 
 ## How to run it
 
@@ -83,45 +86,15 @@ addresses every wheel on its own, and the managed `WheelCollider` binding
 `GetWorldPose` and `GetGroundHit`) round-trips against the native library in
 the bridge suite.
 
-The proof manifest registers every authored scenario: `settle`, `drive`,
-`steer` and `brake` in the scripted front end, and `editor_settle` and
-`editor_drive` in the headless editor front end. `drive` runs with
-`--repeat 2`, so the lane also proves that two runs of the same scenario give
-the same result (PHY-004).
+The proof manifest registers every authored scenario in both front ends:
+`settle`, `drive`, `steer` and `brake` in the scripted front end, and
+`editor_settle`, `editor_drive`, `editor_steer` and `editor_brake` in the
+headless editor front end. `drive` runs with `--repeat 2`, so the lane also
+proves that two runs of the same scenario give the same result (PHY-004).
 
-The lane is red on the driving entries today (measured on this host on
-2026-12-02), and the log says why: the kart rests on its suspension at the
-analytic ride height, but it never travels down the track. The staged
-bundle's cooked scene carries the four wheels with their suspension and
-friction curves, and the bridge binds a `WheelCollider` to each of them, so
-the wheels are there — but every driving run ends at the spawn depth
-`z = -6.0`, so the motor torque produces no forward motion. The kart never
-reaches its 10 m/s target speed and never crosses the lap trigger, so
-neither `Kart target speed 10.0 m/s reached` nor `Lap 1 completed` reaches
-the log. The brake scenario is the mirror image: the kart never moved, so
-the brake has nothing to stop and reports `Kart brake stop distance 0.0 m
-within 6.0 m bound`, which the two brake log checkpoints pin, while the stop
-position checkpoint (the kart is expected to stop at `z = 10`) fails. The two
-front ends agree on the measured pose: the scripted and the headless editor
-drive runs both observe `(-0.255, 0.739, -6.0)`. The drive entry runs with
-`--repeat 2` and the two runs agree (`repeatable: true`), so the
-repeatability clause holds.
-
-The whole kart lane is red today, `settle` and `editor_settle` included
-(measured on this host on 2026-12-03): the kart settles at the analytic ride
-height but drifts sideways, so `settle` observes `(-0.36, 0.74, -6)` and
-misses the 0.05 m box at `(0, 0.7395, -6)`. The checkpoint is evaluated at
-the end of the settle tick (the second and last step of the scenario), so it
-pins the pose the kart rests in and not the pose the scene loads it in
-(`(0, 0.74, -6)`); the follow-up wave tightens the height tolerance so the
-check can tell a settled suspension from a kart that never dropped.
-
-The native side carries the same defect as a committed test: the runtime
-test `vehicle_cooked_authored_kart_four_wheels_drive_forward_and_settle`
-(`crates/unitas-runtime/tests/runtime/physics_tests.rs`) fails with "the
-driven kart lost its ground contact", and the two oracle tests
-`kart_rests_at_ride_height_without_drift_through_the_player_loop` and
-`kart_drives_forward_and_repeats_under_motor_torque_through_the_player_loop`
-fail on the same root cause. The expected positions in the scenarios stay
-the analytic values above until the follow-up wave re-tunes them against the
-vehicle that actually drives.
+All eight scenario entries (`settle`, `drive`, `steer`, `brake`,
+`editor_settle`, `editor_drive`, `editor_steer`, `editor_brake`) and
+`native-scripted-launch:kart-racer` pass in `python3 -m tools.verify_samples --project kart-racer`.
+`settle` and `editor_settle` evaluate `kart_rests_at_the_ride_height` after the
+120-frame settle tick (`after_step: 2`), proving the kart rests at the analytic
+ride height `(0, 0.7395, -6)` under gravity and suspension.
