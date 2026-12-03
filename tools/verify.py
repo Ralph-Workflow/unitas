@@ -114,6 +114,7 @@ SOURCE_SUFFIXES = (
 SKIP_DIR_NAMES = frozenset(
     {"__pycache__", ".venv", "dist", "node_modules", "obj", "target", "venv"}
 )
+SCAN_WORKERS = 32
 SOURCE_PARENT_DIR_NAMES = frozenset({"src"})
 APPLICABILITY_PATH = POLICY_DIR / "applicability.toml"
 CONDITIONAL_DOMAINS = (
@@ -501,7 +502,7 @@ LANE_LIMIT_FACTS = (
     ("verification-policy.md", "fast_path_command", "fast_path_enforced_limit"),
     ("testing-policy.md", "test_command", "suite_enforced_limit"),
 )
-PYTEST_WORKERS = 4
+PYTEST_WORKERS = 8
 MAX_FILE_LINES = 3000
 MAX_FUNCTION_LINES = 200
 SIZE_SOURCE_SUFFIXES = (".cjs", ".cs", ".js", ".jsx", ".mjs", ".py", ".rs", ".ts", ".tsx")
@@ -1591,8 +1592,10 @@ def check_csharp_configuration(root: Path = REPO_ROOT) -> list[str]:
 
 def check_bypass(root: Path = REPO_ROOT) -> list[str]:
     findings: list[str] = []
-    for path in iter_source_files(root):
-        findings.extend(bypass_findings_in(path, root))
+    paths = list(iter_source_files(root))
+    with ThreadPoolExecutor(max_workers=SCAN_WORKERS) as pool:
+        for result in pool.map(lambda path: bypass_findings_in(path, root), paths):
+            findings.extend(result)
     for name in CONFIG_FILES:
         path = root / name
         if not path.exists():
@@ -1838,9 +1841,10 @@ def python_import_findings(
 def check_dependencies(root: Path = REPO_ROOT) -> list[str]:
     findings: list[str] = []
     allowed = local_package_names(root)
-    for path in iter_source_files(root):
-        if path.suffix == ".py":
-            findings.extend(python_import_findings(path, allowed, root))
+    paths = [path for path in iter_source_files(root) if path.suffix == ".py"]
+    with ThreadPoolExecutor(max_workers=SCAN_WORKERS) as pool:
+        for result in pool.map(lambda path: python_import_findings(path, allowed, root), paths):
+            findings.extend(result)
     for manifest, lock in (("Cargo.toml", "Cargo.lock"), ("package.json", "package-lock.json")):
         if (root / manifest).exists() != (root / lock).exists():
             findings.append(f"{manifest} and {lock} must be committed together")

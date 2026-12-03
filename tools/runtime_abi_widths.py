@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -8,6 +9,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 _TWO = 2
+SCAN_WORKERS = 32
 
 CS_WIDTHS = {
     "IntPtr": "PTR",
@@ -90,22 +92,29 @@ def _rs_width(type_name: str) -> str | None:
 
 def parse_csharp_sources(paths: list[Path]) -> dict[str, Signature]:
     signatures: dict[str, Signature] = {}
-    for path in paths:
-        text = path.read_text(encoding="utf-8")
-        for match in EXTERN_RE.finditer(text):
-            entry = ENTRY_POINT_RE.search(match.group("attr"))
-            name = entry.group(1) if entry else match.group("name")
-            if not name.startswith(("unitas_runtime", "unitas_web")):
-                continue
-            params = tuple(
-                _cs_width(param.rsplit(None, 1)[0]) if len(param.rsplit(None, 1)) == _TWO else None
-                for param in _split_top_level(match.group("params"))
-            )
-            ret = match.group("ret")
-            signatures[name] = Signature(
-                ret=None if ret == "void" else _cs_width(ret),
-                params=params,
-            )
+    with ThreadPoolExecutor(max_workers=SCAN_WORKERS) as pool:
+        for per_file in pool.map(_csharp_signatures, paths):
+            signatures.update(per_file)
+    return signatures
+
+
+def _csharp_signatures(path: Path) -> dict[str, Signature]:
+    signatures: dict[str, Signature] = {}
+    text = path.read_text(encoding="utf-8")
+    for match in EXTERN_RE.finditer(text):
+        entry = ENTRY_POINT_RE.search(match.group("attr"))
+        name = entry.group(1) if entry else match.group("name")
+        if not name.startswith(("unitas_runtime", "unitas_web")):
+            continue
+        params = tuple(
+            _cs_width(param.rsplit(None, 1)[0]) if len(param.rsplit(None, 1)) == _TWO else None
+            for param in _split_top_level(match.group("params"))
+        )
+        ret = match.group("ret")
+        signatures[name] = Signature(
+            ret=None if ret == "void" else _cs_width(ret),
+            params=params,
+        )
     return signatures
 
 
@@ -124,26 +133,33 @@ def _balanced_params(text: str, open_index: int) -> tuple[str, int]:
 
 def parse_rust_sources(paths: list[Path]) -> dict[str, Signature]:
     signatures: dict[str, Signature] = {}
-    for path in paths:
-        text = path.read_text(encoding="utf-8")
-        for match in RUST_FN_RE.finditer(text):
-            name = match.group("name")
-            if not name.startswith(("unitas_runtime", "unitas_web")):
+    with ThreadPoolExecutor(max_workers=SCAN_WORKERS) as pool:
+        for per_file in pool.map(_rust_signatures, paths):
+            signatures.update(per_file)
+    return signatures
+
+
+def _rust_signatures(path: Path) -> dict[str, Signature]:
+    signatures: dict[str, Signature] = {}
+    text = path.read_text(encoding="utf-8")
+    for match in RUST_FN_RE.finditer(text):
+        name = match.group("name")
+        if not name.startswith(("unitas_runtime", "unitas_web")):
+            continue
+        params_text, after = _balanced_params(text, match.end() - 1)
+        rest = text[after:]
+        ret_match = re.match(r"\s*->\s*([^{;]+)", rest)
+        ret = ret_match.group(1) if ret_match else None
+        params: list[str | None] = []
+        for param in _split_top_level(params_text):
+            if ":" not in param:
+                params.append(None)
                 continue
-            params_text, after = _balanced_params(text, match.end() - 1)
-            rest = text[after:]
-            ret_match = re.match(r"\s*->\s*([^{;]+)", rest)
-            ret = ret_match.group(1) if ret_match else None
-            params: list[str | None] = []
-            for param in _split_top_level(params_text):
-                if ":" not in param:
-                    params.append(None)
-                    continue
-                params.append(_rs_width(param.split(":", 1)[1]))
-            signatures[name] = Signature(
-                ret=None if ret is None else _rs_width(ret),
-                params=tuple(params),
-            )
+            params.append(_rs_width(param.split(":", 1)[1]))
+        signatures[name] = Signature(
+            ret=None if ret is None else _rs_width(ret),
+            params=tuple(params),
+        )
     return signatures
 
 

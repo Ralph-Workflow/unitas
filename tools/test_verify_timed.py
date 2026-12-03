@@ -87,7 +87,7 @@ def test_timed_gate_passes_a_command_that_finishes_inside_its_budget() -> None:
 
 def test_timed_gate_terminates_a_command_past_its_budget(tmp_path: Path) -> None:
     marker = tmp_path / "grandchild.txt"
-    grandchild_record_delay_seconds = 2
+    grandchild_record_delay_seconds = 0.6
     grandchild = (
         f"import pathlib, time\ntime.sleep({grandchild_record_delay_seconds})\n"
         f"pathlib.Path({str(marker)!r}).write_text('alive')\n"
@@ -99,7 +99,7 @@ def test_timed_gate_terminates_a_command_past_its_budget(tmp_path: Path) -> None
     )
     exit_code = verify_timed.run_timed(["timed", "probe", "0.3", sys.executable, "-c", script])
     assert exit_code == 1
-    time.sleep(grandchild_record_delay_seconds + 1.0)
+    time.sleep(grandchild_record_delay_seconds + 0.4)
     assert not marker.exists()
 
 
@@ -110,7 +110,7 @@ def test_timed_gate_reaps_a_descendant_that_forks_during_the_kill_sweep(
     forked = tmp_path / "forked.txt"
     release = tmp_path / "release.txt"
     descendant = tmp_path / "descendant.py"
-    descendant_record_delay_seconds = 1.0
+    descendant_record_delay_seconds = 0.6
     descendant.write_text(
         "import pathlib\n"
         "import sys\n"
@@ -160,7 +160,7 @@ def test_timed_gate_reaps_a_descendant_that_forks_during_the_kill_sweep(
             ],
         )
     assert outcome == (True, True, 1)
-    time.sleep(descendant_record_delay_seconds + 0.6)
+    time.sleep(descendant_record_delay_seconds + 0.4)
     assert not marker.exists()
 
 
@@ -198,7 +198,7 @@ def test_timed_gate_terminates_its_child_when_the_runner_is_signalled(tmp_path: 
     runner.terminate()
     assert runner.wait(timeout=10) == SIGNALLED_EXIT_CODE
     release.write_text("release", encoding="utf-8")
-    time.sleep(1.5)
+    time.sleep(1.0)
     assert marker.read_text(encoding="utf-8") == "started"
 
 
@@ -631,7 +631,7 @@ def test_timed_gate_reaps_a_background_child_when_the_step_succeeds(tmp_path: Pa
         "import pathlib\n"
         "import sys\n"
         "import time\n"
-        "time.sleep(2)\n"
+        "time.sleep(0.6)\n"
         f"pathlib.Path({str(marker)!r}).write_text('alive', encoding='utf-8')\n",
         encoding="utf-8",
     )
@@ -642,7 +642,7 @@ def test_timed_gate_reaps_a_background_child_when_the_step_succeeds(tmp_path: Pa
     )
     status = verify_timed.run_timed(["timed", "probe", "30", sys.executable, str(parent)])
     assert status == 0
-    time.sleep(3)
+    time.sleep(1.0)
     assert not marker.exists()
 
 

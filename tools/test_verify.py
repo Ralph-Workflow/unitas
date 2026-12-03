@@ -32,7 +32,7 @@ from tools import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-HOLD_SECONDS = 2.0
+HOLD_SECONDS = 0.6
 MEASURED_VALUE = 1.0
 HOST_CONTENTION_SHARE = 0.5
 _SCORE_FROM_ASSERTION = 7
