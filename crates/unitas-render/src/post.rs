@@ -610,7 +610,13 @@ fn encode_post_pass(
             depth_slice: None,
             resolve_target: None,
             ops: wgpu::Operations {
-                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                // A scissored pass writes one region of a shared target, so it
+                // must not clear the regions the other cameras already wrote.
+                load: if scissor.is_some() {
+                    wgpu::LoadOp::Load
+                } else {
+                    wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+                },
                 store: wgpu::StoreOp::Store,
             },
         })],

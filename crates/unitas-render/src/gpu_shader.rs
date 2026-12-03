@@ -478,8 +478,11 @@ struct PostVertex {
 fn vs_post(@builtin(vertex_index) index: u32) -> PostVertex {
     var out: PostVertex;
     let corner = f32(index);
-    let x = select(-1.0, 3.0, corner >= 1.0);
-    let y = select(-1.0, 3.0, corner >= 2.0);
+    // The full screen triangle covers the whole clip square: (-1,-1), (3,-1)
+    // and (-1,3). A triangle built from (3,3) instead leaves the upper left
+    // half of every post processed frame unwritten.
+    let x = select(-1.0, 3.0, corner == 1.0);
+    let y = select(-1.0, 3.0, corner == 2.0);
     out.clip_position = vec4<f32>(x, y, 0.0, 1.0);
     out.uv = vec2<f32>((x + 1.0) * 0.5, (1.0 - y) * 0.5);
     return out;
