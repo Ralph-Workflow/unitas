@@ -978,6 +978,42 @@ fn phy_002_story_5_constant_force_keeps_a_driven_body_awake() {
 }
 
 #[test]
+fn phy_002_story_5_attaching_a_constant_force_wakes_a_sleeping_body() {
+    let mut world = World2D::with_gravity([0.0, 0.0]);
+    let body = phy_002_story_5_driven_body(&mut world);
+    for _ in 0..10 {
+        world.step(0.1);
+    }
+    assert!(
+        world.body(body).is_some_and(|b| b.is_sleeping()),
+        "PHY-002 story 5: the body must be asleep before the force is attached"
+    );
+
+    world.attach_constant_force(
+        body,
+        ConstantForce2D {
+            force: [0.02, 0.0],
+            relative_force: [0.0, 0.0],
+            torque: 0.0,
+        },
+    );
+
+    for step in 0..10 {
+        world.step(0.1);
+        assert!(
+            !world.body(body).is_some_and(|b| b.is_sleeping()),
+            "PHY-002 story 5: attaching a ConstantForce2D must wake a sleeping body and keep it awake at step {step}"
+        );
+    }
+
+    let velocity = world.body(body).map_or([0.0, 0.0], |b| b.linear_velocity);
+    assert!(
+        velocity[0] > 0.0,
+        "PHY-002 story 5: the force attached to the woken body must not be lost, got {velocity:?}"
+    );
+}
+
+#[test]
 fn phy_002_story_5_zero_constant_force_lets_a_body_sleep() {
     let mut world = World2D::with_gravity([0.0, 0.0]);
     let body = phy_002_story_5_driven_body(&mut world);

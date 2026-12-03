@@ -1087,7 +1087,10 @@ impl Renderer {
     fn effective_sample_count(&self, format: wgpu::TextureFormat) -> u32 {
         let requested = self.sample_count();
         let supported = |format: wgpu::TextureFormat| {
-            let flags = self.adapter.get_texture_format_features(format).flags;
+            // The adapter advertises adapter-specific format features the device
+            // may not grant, and the device rejects a texture whose sample count
+            // it does not support, so ask the device for the counts it guarantees.
+            let flags = format.guaranteed_format_features(self.device.features()).flags;
             [
                 (8, wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X8),
                 (4, wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4),
