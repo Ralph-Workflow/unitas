@@ -34,6 +34,9 @@ namespace Unitas.Samples.Platformer2D
         private const string EmberChimeObjectName = "EmberChime";
 
         private static readonly KeyCode RetryKey = KeyCode.R;
+        private static readonly KeyCode SaveKey = KeyCode.S;
+        private static readonly KeyCode ContinueKey = KeyCode.C;
+        private static readonly KeyCode CorruptKey = KeyCode.X;
 
         private static string _scenePath = string.Empty;
         private static bool _retryReloadPending;
@@ -60,6 +63,12 @@ namespace Unitas.Samples.Platformer2D
         private bool _jumpHeldLastStep;
         private bool _jumpCutApplied;
         private bool _goalReached;
+        private string _litCheckpointName = string.Empty;
+        private bool _saveLatched;
+        private bool _continueLatched;
+        private bool _corruptLatched;
+        private readonly List<int> _checkpointSegments = new List<int>();
+        private readonly List<float> _checkpointDistances = new List<float>();
         private bool _failed;
 
         private new void Awake()
@@ -88,6 +97,7 @@ namespace Unitas.Samples.Platformer2D
 
         private new void Update()
         {
+            HandleLevelTwoInput();
             if (Time.timeScale <= 0f || _goalReached)
             {
                 return;
@@ -129,6 +139,7 @@ namespace Unitas.Samples.Platformer2D
 
         private new void FixedUpdate()
         {
+            HandleLevelTwoInput();
             Rigidbody2D? body = _body;
             if (body == null || _goalReached)
             {
@@ -172,6 +183,7 @@ namespace Unitas.Samples.Platformer2D
             body.velocity = Vector2.zero;
             body.simulated = true;
             RestoreEmbers();
+            RestorePlatformPhases(_checkpointSegments, _checkpointDistances);
             Debug.Log(
                 $"Wick respawned at ({_respawnPosition.x:F2}, {_respawnPosition.y:F2}) " +
                 $"velocity {body.velocity.magnitude:F1} delay {_respawnStepsElapsed * dt:F2}s hearts {_heartsRemaining}");
@@ -340,6 +352,10 @@ namespace Unitas.Samples.Platformer2D
             // body inside a platform collider leaves the body wedged and the run dead.
             _respawnPosition = new Vector2(pos.x, pos.y + RespawnDropHeight);
             _checkpointEmberBaseline = _embersCollected;
+            _litCheckpointName = checkpoint.name;
+            _checkpointSegments.Clear();
+            _checkpointDistances.Clear();
+            CollectPlatformPhases(_checkpointSegments, _checkpointDistances);
             Debug.Log($"Checkpoint lit: {checkpoint.name}");
         }
 
@@ -384,6 +400,106 @@ namespace Unitas.Samples.Platformer2D
             Debug.Log($"Embers restored: {restored}");
             _embersCollected = _collectedEmbers.Count;
             _glowScore = 0;
+        }
+
+        private void HandleLevelTwoInput()
+        {
+            if (ConsumeKeyPress(SaveKey, ref _saveLatched))
+            {
+                SaveRun();
+            }
+
+            if (ConsumeKeyPress(ContinueKey, ref _continueLatched))
+            {
+                ContinueRun();
+            }
+
+            if (ConsumeKeyPress(CorruptKey, ref _corruptLatched))
+            {
+                SaveStore.Corrupt();
+            }
+        }
+
+        private static bool ConsumeKeyPress(KeyCode key, ref bool latched)
+        {
+            bool down = Input.GetKey(key) || Input.GetKeyDown(key);
+            if (!down)
+            {
+                latched = false;
+                return false;
+            }
+
+            if (latched)
+            {
+                return false;
+            }
+
+            latched = true;
+            return true;
+        }
+
+        private void SaveRun()
+        {
+            List<int> segments = new List<int>();
+            List<float> distances = new List<float>();
+            CollectPlatformPhases(segments, distances);
+            SaveStore.Save(_litCheckpointName, _embersCollected, segments, distances);
+        }
+
+        private void ContinueRun()
+        {
+            SaveData data;
+            if (!SaveStore.TryLoad(out data))
+            {
+                return;
+            }
+
+            _embersCollected = data.embers;
+            _litCheckpointName = data.checkpoint ?? string.Empty;
+            RestorePlatformPhases(data.phaseSegments, data.phaseDistances);
+            GameObject? checkpoint = string.IsNullOrEmpty(_litCheckpointName)
+                ? null
+                : GameObject.Find(_litCheckpointName);
+            if (checkpoint != null)
+            {
+                Vector3 pos = checkpoint.transform.position;
+                Vector2 target = new Vector2(pos.x, pos.y + RespawnDropHeight);
+                _respawnPosition = target;
+                _body?.MovePosition(target);
+            }
+
+            Debug.Log($"continue:checkpoint={_litCheckpointName}");
+        }
+
+        private static void CollectPlatformPhases(List<int> segments, List<float> distances)
+        {
+            MovingPlatform2D[] platforms = UnityEngine.Object.FindObjectsOfType<MovingPlatform2D>();
+            for (int i = 0; i < platforms.Length; i++)
+            {
+                int segment;
+                float distance;
+                platforms[i].GetPhase(out segment, out distance);
+                segments.Add(segment);
+                distances.Add(distance);
+            }
+        }
+
+        private static void RestorePlatformPhases(List<int> segments, List<float> distances)
+        {
+            MovingPlatform2D[] platforms = UnityEngine.Object.FindObjectsOfType<MovingPlatform2D>();
+            int restored = 0;
+            for (int i = 0; i < platforms.Length; i++)
+            {
+                if (segments == null || distances == null || i >= segments.Count || i >= distances.Count)
+                {
+                    break;
+                }
+
+                platforms[i].SetPhase(segments[i], distances[i]);
+                restored++;
+            }
+
+            Debug.Log($"restore:phases={restored}");
         }
 
         private void RetryLevel()
