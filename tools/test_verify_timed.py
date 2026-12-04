@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 SIGNALLED_EXIT_CODE = 143
 CPU_TIME_EPSILON = 0.01
 ADJUSTED_ELAPSED_SECONDS = 100.0
+CONTENDED_SHARE_FLOOR = 0.5
+OWNED_STEP_PID = 4242
 ADJUSTED_SHARE = 0.65
 ADJUSTED_RESULT_SECONDS = 35.0
 
@@ -462,6 +464,28 @@ def test_descendant_pids_covers_a_process_tree() -> None:
     parents = {1: 0, 2: 1, 3: 2, 4: 1, 5: 9}
     assert verify_timed.descendant_pids(1, parents) == {1, 2, 3, 4}
     assert verify_timed.descendant_pids(9, parents) == {9, 5}
+
+
+def test_a_timed_step_is_charged_for_the_gate_work_it_does_not_own() -> None:
+    parents = {100: 1, 101: 100, 200: 100, 201: 200}
+    step = verify_timed.HostContention(root_pid=100, own_pid=200)
+    step.first_cpu = dict.fromkeys(parents, 0.0)
+    step.last_cpu = {100: 0.0, 101: 8.0, 200: 0.0, 201: 1.0}
+    step.parent_of = parents
+    assert step.own_pids() == {200, 201}
+    assert step.share(1.0) > CONTENDED_SHARE_FLOOR
+
+    whole_gate = verify_timed.HostContention(root_pid=100)
+    whole_gate.first_cpu = step.first_cpu
+    whole_gate.last_cpu = step.last_cpu
+    whole_gate.parent_of = parents
+    assert whole_gate.share(1.0) == 0.0
+
+
+def test_a_timed_window_owns_the_tree_of_the_step_it_measures() -> None:
+    window = verify_timed.ContentionWindow(10.0, time.monotonic)
+    window.own(OWNED_STEP_PID)
+    assert window.contention.own_pid == OWNED_STEP_PID
 
 
 def test_contention_adjusted_seconds_removes_the_share_the_host_was_busy() -> None:

@@ -2812,6 +2812,7 @@ def run_cargo_test() -> int:
     reset_rust_test_timeout_scale()
     sample_rust_test_timeout_scale()
     window = ContentionWindow(RUST_TEST_SUITE_TIMEOUT_SECONDS, time.monotonic)
+    window.own(os.getpid())
     results = run_test_binaries(stage_rust_test_binaries(binaries), window)
     executed = time.monotonic() - started - compiled
     package_count = len({package_dir for _name, _executable, package_dir in binaries})

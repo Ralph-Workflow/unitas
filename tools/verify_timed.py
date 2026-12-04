@@ -244,8 +244,9 @@ def gate_root_pid() -> int | None:
 
 
 class HostContention:
-    def __init__(self, root_pid: int | None = None) -> None:
+    def __init__(self, root_pid: int | None = None, own_pid: int | None = None) -> None:
         self.root_pid = root_pid
+        self.own_pid = own_pid
         self.first_cpu: dict[int, float] = {}
         self.last_cpu: dict[int, float] = {}
         self.parent_of: dict[int, int] = {}
@@ -271,11 +272,25 @@ class HostContention:
             pids |= descendant_pids(root, self.parent_of)
         return pids
 
+    def own_pids(self) -> set[int]:
+        root = self.own_pid if self.own_pid is not None else self.root_pid
+        if root is None:
+            return set()
+        return descendant_pids(root, self.parent_of)
+
+    def owned_pids(self, extra_roots: tuple[int, ...] = ()) -> set[int]:
+        if self.own_pid is None:
+            return self.gate_pids(extra_roots)
+        pids = self.own_pids()
+        for root in extra_roots:
+            pids |= descendant_pids(root, self.parent_of)
+        return pids
+
     def share(self, elapsed: float, extra_roots: tuple[int, ...] = ()) -> float:
         if elapsed <= 0:
             return 0.0
         total = self.window_cpu(set(self.last_cpu))
-        ours = self.window_cpu(self.gate_pids(extra_roots))
+        ours = self.window_cpu(self.owned_pids(extra_roots))
         capacity = max(1, os.cpu_count() or 1) * elapsed
         return min(1.0, max(0.0, total - ours) / capacity)
 
@@ -313,6 +328,9 @@ class ContentionWindow:
     def current_deadline(self) -> float:
         self.refresh()
         return self.deadline
+
+    def own(self, pid: int) -> None:
+        self.contention.own_pid = pid
 
     def current_share(self) -> float:
         self.refresh()
@@ -519,6 +537,7 @@ def run_timed_attempt(
             return None
         child_start = process_start_time(process.pid)
         tracker = DescendantTracker(process.pid)
+        window.own(process.pid)
         sampler = DescendantSampler(tracker, remaining=lambda: window.deadline - time.monotonic())
 
         try:
@@ -636,6 +655,7 @@ def run_once_attempt(label: str, budget: float, command: Sequence[str]) -> int:
     started = time.monotonic()
     window = ContentionWindow(budget, time.monotonic)
     process = subprocess.Popen(command, cwd=REPO_ROOT, start_new_session=True)
+    window.own(process.pid)
     child_start = process_start_time(process.pid)
     tracker = DescendantTracker(process.pid)
     sampler = DescendantSampler(tracker, remaining=lambda: window.deadline - time.monotonic())
