@@ -48,9 +48,9 @@ lane = "default"
 marginal_cost_seconds = 0.23
 cost_basis = "measured"
 evidence = "the policy gate report naming every corpus finding it observed"
-detects = "the corpus findings the policy gate reported: unresolved placeholders, duplicated facts, unapproved commands, unresolved enforcers, cited paths that do not resolve, and maintained languages whose RALPH-LANG block declares no gate or deferral"
+detects = "the corpus findings the policy gate reported: unresolved placeholders, duplicated facts, unapproved commands, unresolved enforcers, cited paths that do not resolve, maintained languages whose RALPH-LANG block declares no gate or deferral, and guard rows that protect less than the bundled starter guard rows recorded in docs/ralph-workflow-policy/starter-guard-baseline.toml"
 retirement_trigger = "when the deterministic preflight is replaced by a published equivalent"
-lifecycle = "review on every portfolio schema change; replace only with equivalent deterministic coverage; merges the per-language RALPH-LANG declaration check into this control"
+lifecycle = "review on every portfolio schema change; replace only with equivalent deterministic coverage; merges the per-language RALPH-LANG declaration check and the starter guard-breadth check into this control"
 disposition = "KEEP"
 enforcement = "deterministic: make policy-validate"
 

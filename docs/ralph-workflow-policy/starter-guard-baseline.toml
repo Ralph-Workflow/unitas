@@ -1,0 +1,121 @@
+# The protection every guard row in this corpus must keep.
+#
+# Source: the Ralph Workflow project-policy starter bundle at policy schema v7
+# (`ralph/project_policy/starters/*.md`), whose guard rows this corpus was
+# migrated from. Recorded 2026-12-04. Review trigger: a policy schema change, or
+# a change to a bundled starter guard row.
+#
+# `make policy-validate` compares every entry with the corpus guard inventory
+# and fails when the corpus row drops the starter's protection. The recorded
+# protected outcome is the starter's own wording, so a corpus row must keep it
+# and may only add the project's own detector and scope.
+
+[[guards]]
+file = "execution-kernel.md"
+guard = "Truthful evidence"
+protected_outcome = "every claim is backed by a record the agent can show"
+
+[[guards]]
+file = "execution-kernel.md"
+guard = "Run every gate"
+protected_outcome = "a check that cannot run blocks the run"
+
+[[guards]]
+file = "execution-kernel.md"
+guard = "No weakening"
+protected_outcome = "no bypass mechanism lands in the tree; a suppression lives in tool configuration (`pyproject.toml` per-file settings, mypy configuration, bandit configuration), never inline, and the underlying warning is fixed in code"
+
+[[guards]]
+file = "execution-kernel.md"
+guard = "Real-artifact evidence"
+protected_outcome = "the claim cites the command, its exit code, and the output that matters"
+
+[[guards]]
+file = "execution-kernel.md"
+guard = "Model or harness generation re-audit"
+protected_outcome = "a model or harness generation change re-audits this policy for stale, dead-path, or contradictory rules, and the affected text is updated in the same workflow"
+
+[[guards]]
+file = "clean-code-policy.md"
+guard = "Syntax-proxy ban"
+protected_outcome = "private-call ratchets and blanket functional rules do not reward making a method public or adding a wrapper"
+
+[[guards]]
+file = "clean-code-policy.md"
+guard = "Comment and docstring absence"
+protected_outcome = "source carries no comments and no docstrings"
+
+[[guards]]
+file = "clean-code-policy.md"
+guard = "Size and complexity limits"
+protected_outcome = "no first-party source file exceeds 500 lines, no function or method exceeds 50 lines, and no function exceeds a cyclomatic complexity of 10, tests included"
+
+[[guards]]
+file = "gate-script-policy.md"
+guard = "No phantom dependencies"
+protected_outcome = "every gate script runs from a clean clone using only documented setup and secret mechanism"
+
+[[guards]]
+file = "verification-policy.md"
+guard = "Bounded run budget"
+protected_outcome = "bounded execution per kernel rule 3, with the combined-budget aggregate per ``policy-portfolio.toml``"
+
+[[guards]]
+file = "verification-policy.md"
+guard = "Gate-lane coverage"
+protected_outcome = "every named profile and lane is recorded in the verification policy with all five fields (command, named owner, trigger, fails-hard-when-run, last-run date with staleness horizon)"
+
+[[guards]]
+file = "verification-policy.md"
+guard = "Public-behavior proof"
+protected_outcome = "material behavior claims are proven through public surfaces with an immutable subject, run, validated oracle, and independent verdict"
+
+[[guards]]
+file = "testing-policy.md"
+guard = "Cheapest-layer regression"
+protected_outcome = "every bug fix to behavior carries a regression test that fails on the bug and passes on the fix"
+
+[[guards]]
+file = "testing-policy.md"
+guard = "Real-boundary set"
+protected_outcome = "browser / database / network-adapter / packaging / subprocess risks are covered at the real boundary"
+
+[[guards]]
+file = "testing-policy.md"
+guard = "Browser budget, not cardinality"
+protected_outcome = "the default-lane browser time budget is a measured value plus a distinct-risk inventory"
+
+[[guards]]
+file = "testing-policy.md"
+guard = "Narrowest observable boundary"
+protected_outcome = "tests assert at the narrowest useful boundary; exposing a private method or adding a wrapper solely to satisfy a test is a violation"
+
+[[guards]]
+file = "typechecking-policy.md"
+guard = "Typed tests"
+protected_outcome = "tests are fully typed within the declared checker scope"
+
+[[guards]]
+file = "typechecking-policy.md"
+guard = "No typecheck bypass"
+protected_outcome = "no global silencer (`ignore_missing_imports`, `follow_imports = silent`, `disallow_untyped_defs = false`, blanket per-file-ignores) lands in the tree; the no-bypass rule bans the bypass mechanisms, and an inline suppression is not an available form"
+
+[[guards]]
+file = "typechecking-policy.md"
+guard = "`suppression-count-baseline` Suppression count baseline"
+protected_outcome = "the suppression count is ratcheted; new suppressions require a documented exception"
+
+[[guards]]
+file = "linting-policy.md"
+guard = "Strictest lint configuration"
+protected_outcome = "the lint configuration enables every rule and carries no per-file ignore of a banned rule"
+
+[[guards]]
+file = "linting-policy.md"
+guard = "Public / wrapper syntax-proxy"
+protected_outcome = "making a method public or adding a wrapper solely to satisfy a rule is a violation, not a fix"
+
+[[guards]]
+file = "documentation-policy.md"
+guard = "Comment and docstring absence"
+protected_outcome = "source carries no comments and no docstrings"

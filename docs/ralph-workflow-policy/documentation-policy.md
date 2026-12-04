@@ -54,7 +54,7 @@ describes, or a change to a documentation surface itself.
 | Guard | Owner | Protected outcome | Detected condition | Claim scope | Enforcement | Retirement trigger |
 |---|---|---|---|---|---|---|
 | Single source of truth | Documentation owner | every policy statement lives in exactly one canonical file | the policy gate reports one canonical policy directory, one managed block, and no cited path that does not resolve | the policy gate reports one canonical policy directory and no cited path that does not resolve | deterministic: make policy-validate | when the canonical directory is removed (the kernel absorbs the contract) |
-| Comment and docstring absence | Documentation owner | the tracked tree carries no comment token and no docstring | the comment audit reports zero findings over the tracked tree | the comment audit reports zero findings | deterministic: make comment-audit | when the comment gate is retired |
+| Comment and docstring absence | Documentation owner | source carries no comments and no docstrings — every source file the comment audit covers carries no comment token and no docstring | the comment audit returns zero findings over the tracked tree it covers, which is the tracked Python sources, the tracked configuration files, and the root `Makefile`; the audit reaches neither Rust nor C# source, because a registered Rust zone requires its `// SAFETY:` comments and `# Safety` doc sections, as `comment_audit_coverage` records | the comment audit's zero findings over the file set it covers, and the coverage limit `comment_audit_coverage` records | deterministic: make comment-audit | when the comment gate is retired |
 
 ## Project facts to resolve
 
