@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text.Json.Nodes;
@@ -35,12 +36,17 @@ namespace Unitas.Editor.Tests
             RefusesAPrefabOutsideTheAssetsFolder();
             RefusesAParentThatIsAPrefabInstanceRoot();
             HoldsTheInstantiateUntilApproved();
+            RefusesAnInstantiateWhoseReservedFileIdsWereTakenSinceTheHold();
             AStaleExpectedRevisionConflicts();
             AnAppliedInstantiateAdvancesTheSceneRevision();
             UndoesAndRedoesAnInstantiatedPrefab();
             UndoesARevertedOverride();
             UndoesAnAppliedPrefabAndRestoresTheSourceFile();
             TheChangeReviewRestoresTheSourcePrefabFile();
+            RevertingAnAppliedInstantiateLeavesTheSceneAsItWas();
+            RevertingAnAppliedApplyRestoresTheSourceAndTheInstance();
+            AnUnrestorableChangeIsReported();
+            ARejectedPrefabChangeReportsTheSceneItDidNotRestore();
             WritesTheGuidWiringLikeTheSampleScene();
         }
 
@@ -832,6 +838,120 @@ namespace Unitas.Editor.Tests
             }
         }
 
+        private static void RefusesAnInstantiateWhoseReservedFileIdsWereTakenSinceTheHold()
+        {
+            string project = CreatePrefabProject("taken-ids");
+            try
+            {
+                using McpHost host = NewHost();
+                ChangeSetStore store = new ChangeSetStore(host);
+                SceneTools.Register(host, store);
+                PrefabTools.Register(host, store);
+                host.OpenProject(project);
+                string session = NewEditingSession(host);
+                OpenStageScene(host, session, project);
+
+                JsonNode held = host.CallTool(
+                    session,
+                    "prefab.instantiate",
+                    new JsonObject
+                    {
+                        ["projectPath"] = project,
+                        ["prefabPath"] = PrefabRelativePath,
+                        ["parentFileId"] = StageFileId,
+                        ["name"] = "Hero_Taken",
+                    });
+                JsonObject content = (JsonObject)held["content"]!;
+                string instantiateChangeId = content["changeId"]?.GetValue<string>() ?? string.Empty;
+                long instanceFileId = content["fileId"]?.GetValue<long>() ?? 0;
+
+                JsonNode created = host.CallTool(
+                    session,
+                    "scene.create_object",
+                    new JsonObject
+                    {
+                        ["projectPath"] = project,
+                        ["name"] = "Squatter",
+                    });
+                string createChangeId = ((JsonObject)created["content"]!)["changeId"]?.GetValue<string>() ?? string.Empty;
+
+                Driver driver = new Driver();
+                RegisterDriver(host, driver);
+                foreach (ChangeItem item in store.Get(createChangeId).Items)
+                {
+                    string itemId = item.Id;
+                    Drive(host, session, driver, () => store.AcceptItem(createChangeId, itemId).ToValue());
+                }
+                Drive(host, session, driver, () => store.Approve(createChangeId).ToValue());
+
+                long squatterFileId = GameObjectFileIdOf(host, session, "Squatter");
+                Check.That(
+                    "prefab: the squatter took a file id inside the reserved block",
+                    squatterFileId > 0 && squatterFileId < instanceFileId);
+
+                foreach (ChangeItem item in store.Get(instantiateChangeId).Items)
+                {
+                    string itemId = item.Id;
+                    Drive(host, session, driver, () => store.AcceptItem(instantiateChangeId, itemId).ToValue());
+                }
+
+                McpError? error = null;
+                try
+                {
+                    Drive(host, session, driver, () => store.Approve(instantiateChangeId).ToValue());
+                }
+                catch (McpError failure)
+                {
+                    error = failure;
+                }
+
+                Check.That(
+                    "prefab: the refused apply names the taken file id",
+                    error != null && error.Message.Contains(squatterFileId.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal));
+                Check.That(
+                    "prefab: the refused instantiate did not apply",
+                    store.Get(instantiateChangeId).Status == ChangeSetStatus.Pending);
+                Check.That(
+                    "prefab: the refused instance did not land",
+                    GameObjectFileIdOf(host, session, "Hero_Taken") == 0);
+
+                host.CallTool(session, "scene.save", new JsonObject());
+                Check.That(
+                    "prefab: the scene keeps one file id per document",
+                    !HasDuplicateFileIds(File.ReadAllText(SceneFile(project))));
+            }
+            finally
+            {
+                DeleteDirectory(project);
+            }
+        }
+
+        private static bool HasDuplicateFileIds(string sceneText)
+        {
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string line in sceneText.Split('\n'))
+            {
+                string trimmed = line.Trim();
+                if (!trimmed.StartsWith("--- !u!", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                int marker = trimmed.IndexOf('&', StringComparison.Ordinal);
+                if (marker < 0)
+                {
+                    continue;
+                }
+
+                if (!seen.Add(trimmed.Substring(marker + 1).Trim()))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private static void AStaleExpectedRevisionConflicts()
         {
             string project = CreatePrefabProject("conflict");
@@ -1183,6 +1303,253 @@ namespace Unitas.Editor.Tests
             {
                 DeleteDirectory(project);
             }
+        }
+
+        private static void RevertingAnAppliedInstantiateLeavesTheSceneAsItWas()
+        {
+            string project = CreatePrefabProject("revert-instantiate");
+            try
+            {
+                using McpHost host = NewReviewHost();
+                ChangeSetStore store = new ChangeSetStore(host);
+                SceneTools.Register(host, store);
+                PrefabTools.Register(host, store);
+                ChangeReviewTools.Register(host, store);
+                host.OpenProject(project);
+                string session = NewEditingSession(host);
+                string personSession = host.CreateSession(new SessionIdentity("person-ui", "http", "person-1"));
+                OpenStageScene(host, session, project);
+
+                JsonObject held = InstantiateHeld(host, session, project, "Hero_1");
+                long gameObjectFileId = held["gameObjectFileId"]?.GetValue<long>() ?? 0;
+                string changeId = held["changeId"]?.GetValue<string>() ?? string.Empty;
+                ApproveChange(host, personSession, changeId);
+                Check.Equal(
+                    "prefab: the approved instantiate puts the instance in the scene",
+                    "Hero_1",
+                    NameOf(host.CallTool(session, "scene.hierarchy", new JsonObject()), gameObjectFileId));
+
+                JsonObject restore = RevertChangeSet(host, personSession, changeId);
+                Check.Equal(
+                    "prefab: the revert takes the instance out of the scene",
+                    string.Empty,
+                    NameOf(host.CallTool(session, "scene.hierarchy", new JsonObject()), gameObjectFileId));
+                Check.That(
+                    "prefab: the revert reports the scene as restored",
+                    PathListed(restore["restoredPaths"], SceneRelativePath));
+                Check.Equal(
+                    "prefab: the revert reports nothing unrestored",
+                    0,
+                    ((JsonArray)restore["unrestoredPaths"]!).Count);
+            }
+            finally
+            {
+                DeleteDirectory(project);
+            }
+        }
+
+        private static void RevertingAnAppliedApplyRestoresTheSourceAndTheInstance()
+        {
+            string project = CreatePrefabProject("revert-apply");
+            try
+            {
+                using McpHost host = NewReviewHost();
+                ChangeSetStore store = new ChangeSetStore(host);
+                SceneTools.Register(host, store);
+                PrefabTools.Register(host, store);
+                ChangeReviewTools.Register(host, store);
+                host.OpenProject(project);
+                string session = NewEditingSession(host);
+                string personSession = host.CreateSession(new SessionIdentity("person-ui", "http", "person-1"));
+                OpenStageScene(host, session, project);
+
+                string prefabBefore = File.ReadAllText(PrefabFile(project));
+                JsonObject held = InstantiateHeld(host, session, project, "Hero_1");
+                long instanceFileId = held["fileId"]?.GetValue<long>() ?? 0;
+                ApproveChange(host, personSession, held["changeId"]?.GetValue<string>() ?? string.Empty);
+                JsonArray? before = OverridesOf(host, session, project, instanceFileId);
+                Check.Equal("prefab: the instance holds three overrides", 3, before?.Count ?? 0);
+
+                JsonNode applied = host.CallTool(
+                    session,
+                    "prefab.apply",
+                    new JsonObject
+                    {
+                        ["projectPath"] = project,
+                        ["fileId"] = instanceFileId,
+                        ["paths"] = new JsonArray("m_Name"),
+                    });
+                string applyId = ((JsonObject)applied["content"]!)["changeId"]?.GetValue<string>() ?? string.Empty;
+                ApproveChange(host, personSession, applyId);
+                Check.Equal(
+                    "prefab: the approved apply writes the source prefab",
+                    "Hero_1",
+                    SceneDocument.Open(PrefabFile(project)).Find(2400000).Name);
+                JsonArray? afterApply = OverridesOf(host, session, project, instanceFileId);
+                Check.Equal("prefab: the apply clears the applied override", 2, afterApply?.Count ?? 0);
+
+                JsonObject restore = RevertChangeSet(host, personSession, applyId);
+                Check.Equal(
+                    "prefab: the revert restores the source prefab file",
+                    prefabBefore,
+                    File.ReadAllText(PrefabFile(project)));
+                JsonArray? overrides = OverridesOf(host, session, project, instanceFileId);
+                Check.Equal("prefab: the revert brings the instance overrides back", 3, overrides?.Count ?? 0);
+                Check.Equal(
+                    "prefab: the revert brings the name override back",
+                    "Hero_1",
+                    OverrideField(overrides, "m_Name", "instanceValue"));
+                Check.That(
+                    "prefab: the revert reports the source prefab as restored",
+                    PathListed(restore["restoredPaths"], PrefabRelativePath));
+                Check.That(
+                    "prefab: the revert reports the scene as restored",
+                    PathListed(restore["restoredPaths"], SceneRelativePath));
+                Check.Equal(
+                    "prefab: the revert reports nothing unrestored",
+                    0,
+                    ((JsonArray)restore["unrestoredPaths"]!).Count);
+            }
+            finally
+            {
+                DeleteDirectory(project);
+            }
+        }
+
+        private static void ARejectedPrefabChangeReportsTheSceneItDidNotRestore()
+        {
+            string project = CreatePrefabProject("reject-report");
+            try
+            {
+                using McpHost host = NewReviewHost();
+                ChangeSetStore store = new ChangeSetStore(host);
+                SceneTools.Register(host, store);
+                PrefabTools.Register(host, store);
+                ChangeReviewTools.Register(host, store);
+                host.OpenProject(project);
+                string session = NewEditingSession(host);
+                string personSession = host.CreateSession(new SessionIdentity("person-ui", "http", "person-1"));
+                OpenStageScene(host, session, project);
+
+                JsonObject held = InstantiateHeld(host, session, project, "Hero_Rejected");
+                string changeId = held["changeId"]?.GetValue<string>() ?? string.Empty;
+
+                JsonNode rejected = host.CallTool(
+                    personSession,
+                    "changes.reject",
+                    new JsonObject
+                    {
+                        ["id"] = changeId,
+                        ["reason"] = "not wanted",
+                        ["personCredential"] = "person-token",
+                    });
+                JsonObject restore = (JsonObject)((JsonObject)rejected["content"]!)["restore"]!;
+                Check.That(
+                    "prefab: the rejected change reports no restored scene",
+                    (restore["restoredPaths"] as JsonArray)?.Count == 0);
+                Check.That(
+                    "prefab: the rejected change reports the scene it did not restore",
+                    (restore["unrestoredPaths"] as JsonArray)?.Count == 1);
+            }
+            finally
+            {
+                DeleteDirectory(project);
+            }
+        }
+
+        private static void AnUnrestorableChangeIsReported()
+        {
+            string project = CreatePrefabProject("revert-unrestored");
+            try
+            {
+                using McpHost host = NewReviewHost();
+                ChangeSetStore store = new ChangeSetStore(host);
+                SceneTools.Register(host, store);
+                PrefabTools.Register(host, store);
+                ChangeReviewTools.Register(host, store);
+                host.OpenProject(project);
+                string session = NewEditingSession(host);
+                string personSession = host.CreateSession(new SessionIdentity("person-ui", "http", "person-1"));
+                OpenStageScene(host, session, project);
+
+                JsonObject first = InstantiateHeld(host, session, project, "Hero_1");
+                ApproveChange(host, personSession, first["changeId"]?.GetValue<string>() ?? string.Empty);
+                JsonObject second = InstantiateHeld(host, session, project, "Hero_2");
+                ApproveChange(host, personSession, second["changeId"]?.GetValue<string>() ?? string.Empty);
+
+                JsonObject restore = RevertChangeSet(host, personSession, first["changeId"]?.GetValue<string>() ?? string.Empty);
+                Check.Equal(
+                    "prefab: the revert restores nothing when the scene moved on",
+                    0,
+                    restore["restoredCount"]!.GetValue<int>());
+                Check.That(
+                    "prefab: the revert reports the scene it cannot restore",
+                    PathListed(restore["unrestoredPaths"], SceneRelativePath));
+            }
+            finally
+            {
+                DeleteDirectory(project);
+            }
+        }
+
+        private static McpHost NewReviewHost()
+        {
+            return new McpHost(new FixedClock(9_000), PersonCredential.FromToken("person-token"));
+        }
+
+        private static JsonObject InstantiateHeld(McpHost host, string session, string project, string name)
+        {
+            JsonNode created = host.CallTool(
+                session,
+                "prefab.instantiate",
+                new JsonObject
+                {
+                    ["projectPath"] = project,
+                    ["prefabPath"] = PrefabRelativePath,
+                    ["parentFileId"] = StageFileId,
+                    ["name"] = name,
+                    ["position"] = new JsonArray(1.5, 0.0, -2.0),
+                });
+            return (JsonObject)created["content"]!;
+        }
+
+        private static JsonObject RevertChangeSet(McpHost host, string personSession, string changeId)
+        {
+            JsonNode reverted = host.CallTool(
+                personSession,
+                "changes.revert",
+                new JsonObject
+                {
+                    ["id"] = changeId,
+                    ["personCredential"] = "person-token",
+                });
+            return (JsonObject)((JsonObject)reverted["content"]!)["restore"]!;
+        }
+
+        private static JsonArray? OverridesOf(McpHost host, string session, string project, long fileId)
+        {
+            JsonNode list = host.CallTool(
+                session,
+                "prefab.overrides.list",
+                new JsonObject
+                {
+                    ["projectPath"] = project,
+                    ["fileId"] = fileId,
+                });
+            return ((JsonObject)list["content"]!)["overrides"] as JsonArray;
+        }
+
+        private static bool PathListed(JsonNode? paths, string path)
+        {
+            foreach (JsonNode? entry in paths as JsonArray ?? new JsonArray())
+            {
+                if (entry?.GetValue<string>() == path)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static void ApproveChange(McpHost host, string personSession, string changeId)

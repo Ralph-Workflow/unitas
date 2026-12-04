@@ -5,13 +5,29 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
+from stat import S_ISREG
 
-ACCEPTED_MAGICS: tuple[bytes, ...] = (
-    b"\xcf\xfa\xed\xfe",
-    b"\xce\xfa\xed\xfe",
-    b"\xfe\xed\xfa\xcf",
-    b"\xfe\xed\xfa\xce",
-    b"\xca\xfe\xba\xbe",
+MH_MAGIC = 0xFEEDFACE
+MH_CIGAM = 0xCEFAEDFE
+MH_MAGIC_64 = 0xFEEDFACF
+MH_CIGAM_64 = 0xCFFAEDFE
+FAT_MAGIC = 0xCAFEBABE
+FAT_CIGAM = 0xBEBAFECA
+FAT_MAGIC_64 = 0xCAFEBABF
+FAT_CIGAM_64 = 0xBFBAFECA
+
+ACCEPTED_MAGICS: tuple[bytes, ...] = tuple(
+    magic.to_bytes(4, "big")
+    for magic in (
+        MH_MAGIC,
+        MH_CIGAM,
+        MH_MAGIC_64,
+        MH_CIGAM_64,
+        FAT_MAGIC,
+        FAT_CIGAM,
+        FAT_MAGIC_64,
+        FAT_CIGAM_64,
+    )
 )
 DEFAULT_ATTEMPTS = 3
 DEFAULT_RETRY_DELAY_SECONDS = 0.2
@@ -31,9 +47,6 @@ def stage_native_library(
     if attempts < 1:
         message = f"staging-error: {source} was given {attempts} staging attempts"
         raise StagingError(message)
-    if not source.is_file():
-        message = f"staging-error: {source} is not a file"
-        raise StagingError(message)
     snapshot.parent.mkdir(parents=True, exist_ok=True)
     reason = "the source could not be staged"
     for attempt in range(1, attempts + 1):
@@ -48,29 +61,54 @@ def stage_native_library(
 
 
 def _stage_once(source: Path, snapshot: Path) -> str | None:
-    before = _signature(source)
+    before = _stat(source)
+    if before is None:
+        return f"the source {source} could not be inspected"
+    if not S_ISREG(before.st_mode):
+        return f"the source {source} is not a file"
     temporary = _temporary_path(snapshot)
     try:
-        _copy(source, temporary)
-        after = _signature(source)
-        magic = _read_magic(temporary)
-        if before != after:
-            return "the source changed while it was copied"
-        if magic not in ACCEPTED_MAGICS:
-            return f"the copy carries the magic {magic.hex()} instead of a Mach-O image"
-        _publish(temporary, snapshot)
-        return None
+        reason = _copy_reason(source, temporary, before)
+        if reason is None:
+            _publish(temporary, snapshot)
+        return reason
     finally:
         temporary.unlink(missing_ok=True)
 
 
-def _signature(path: Path) -> tuple[int, int]:
+def _copy_reason(source: Path, temporary: Path, before: os.stat_result) -> str | None:
+    copy_failure = _copy(source, temporary)
+    if copy_failure is not None:
+        return copy_failure
+    after = _stat(source)
+    if after is None:
+        return f"the source {source} vanished while it was copied"
+    if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
+        return "the source changed while it was copied"
+    return _content_reason(temporary, after.st_size)
+
+
+def _content_reason(temporary: Path, expected_length: int) -> str | None:
+    copied = _stat(temporary)
+    if copied is None:
+        return "the copy could not be inspected"
+    if copied.st_size != expected_length:
+        return (
+            "the source changed while it was copied: "
+            f"the copy length of {copied.st_size} bytes does not match "
+            f"the source length of {expected_length} bytes"
+        )
+    magic = _read_magic(temporary)
+    if magic not in ACCEPTED_MAGICS:
+        return f"the copy carries the magic {magic.hex()} instead of a Mach-O image"
+    return None
+
+
+def _stat(path: Path) -> os.stat_result | None:
     try:
-        stat = path.stat()
-    except OSError as error:
-        message = f"staging-error: {path} could not be inspected: {error}"
-        raise StagingError(message) from error
-    return (stat.st_mtime_ns, stat.st_size)
+        return path.stat()
+    except OSError:
+        return None
 
 
 def _read_magic(path: Path) -> bytes:
@@ -82,12 +120,12 @@ def _read_magic(path: Path) -> bytes:
         raise StagingError(message) from error
 
 
-def _copy(source: Path, destination: Path) -> None:
+def _copy(source: Path, destination: Path) -> str | None:
     try:
         shutil.copy2(source, destination)
     except OSError as error:
-        message = f"staging-error: {source} could not be copied into {destination}: {error}"
-        raise StagingError(message) from error
+        return f"the source {source} could not be copied: {error}"
+    return None
 
 
 def _publish(temporary: Path, snapshot: Path) -> None:

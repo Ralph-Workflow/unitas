@@ -284,8 +284,8 @@ def test_lane_report_ok_is_the_and_of_the_sample_reports(tmp_path: Path) -> None
         assert sample_report["ok"] is (name == "marble-rush")
 
 
-def test_lane_writes_per_sample_reports_and_one_merged_lane_report(tmp_path: Path) -> None:
-    report: dict[str, object] = {
+def _lane_report_fixture() -> dict[str, object]:
+    return {
         "steps": [
             {
                 "tool": "scenario.run",
@@ -328,6 +328,10 @@ def test_lane_writes_per_sample_reports_and_one_merged_lane_report(tmp_path: Pat
             "scripts.query_symbols",
         ],
     }
+
+
+def test_lane_writes_per_sample_reports_and_one_merged_lane_report(tmp_path: Path) -> None:
+    report: dict[str, object] = _lane_report_fixture()
     expected = {"samples/marble-rush/Assets/Scripts/BonusPickup.cs"}
     for name in (
         "Unitas.Benchmark.dll",
@@ -336,6 +340,7 @@ def test_lane_writes_per_sample_reports_and_one_merged_lane_report(tmp_path: Pat
     ):
         (tmp_path / name).write_text("stub", encoding="utf-8")
     (tmp_path / "libunitas_runtime.dylib").write_bytes(_MACHO_64)
+    (tmp_path / "libunitas_editor_abi.dylib").write_bytes(_MACHO_64)
     for sample in verify_benchmark.BENCHMARK_SAMPLES:
         directory = tmp_path / sample.data_relative
         directory.mkdir(parents=True, exist_ok=True)
@@ -396,11 +401,19 @@ def test_lane_writes_per_sample_reports_and_one_merged_lane_report(tmp_path: Pat
         mock.patch.object(
             verify_benchmark, "RUNTIME_LIBRARY", tmp_path / "libunitas_runtime.dylib"
         ),
+        mock.patch.object(
+            verify_benchmark, "EDITOR_ABI_LIBRARY", tmp_path / "libunitas_editor_abi.dylib"
+        ),
         mock.patch.object(verify_benchmark, "NATIVE_DIR", tmp_path / "native"),
         mock.patch.object(
             verify_benchmark,
             "RUNTIME_LIBRARY_SNAPSHOT",
             tmp_path / "native" / "libunitas_runtime.dylib",
+        ),
+        mock.patch.object(
+            verify_benchmark,
+            "EDITOR_ABI_LIBRARY_SNAPSHOT",
+            tmp_path / "native" / "libunitas_editor_abi.dylib",
         ),
         mock.patch.object(verify_benchmark, "PLAYER_BINARY", tmp_path / "unitas-player"),
         mock.patch.object(verify_benchmark, "run_command", fake_run_command),
@@ -636,6 +649,8 @@ def test_lane_runs_against_private_copies_of_the_native_libraries(tmp_path: Path
 def test_a_corrupt_native_source_is_retried_until_the_snapshot_is_clean(tmp_path: Path) -> None:
     runtime = tmp_path / "libunitas_runtime.dylib"
     runtime.write_bytes(_NOT_MACHO)
+    abi = tmp_path / "libunitas_editor_abi.dylib"
+    abi.write_bytes(_MACHO_64)
     native = tmp_path / "native"
     env: dict[str, str] = {}
 
@@ -644,7 +659,7 @@ def test_a_corrupt_native_source_is_retried_until_the_snapshot_is_clean(tmp_path
 
     with (
         mock.patch.object(verify_benchmark, "RUNTIME_LIBRARY", runtime),
-        mock.patch.object(verify_benchmark, "EDITOR_ABI_LIBRARY", tmp_path / "absent.dylib"),
+        mock.patch.object(verify_benchmark, "EDITOR_ABI_LIBRARY", abi),
         mock.patch.object(verify_benchmark, "NATIVE_DIR", native),
         mock.patch.object(verify_benchmark, "RUNTIME_LIBRARY_SNAPSHOT", native / runtime.name),
         mock.patch.object(
@@ -709,6 +724,62 @@ def test_the_lane_records_a_red_criterion_when_the_native_snapshot_fails(tmp_pat
     assert [criterion.name for criterion in criteria] == ["native-staging"]
     assert criteria[0].ok is False
     assert "staging-error" in criteria[0].detail
+
+
+def test_a_missing_editor_abi_library_is_reported_as_a_missing_input(tmp_path: Path) -> None:
+    runtime = tmp_path / "libunitas_runtime.dylib"
+    runtime.write_bytes(_MACHO_64)
+    editor_dll = tmp_path / "Unitas.Editor.dll"
+    editor_dll.write_text("stub", encoding="utf-8")
+    criteria: list[verify_benchmark.Criterion] = []
+    with (
+        mock.patch.object(verify_benchmark, "BENCHMARK_PROJECT_DIR", tmp_path),
+        mock.patch.object(verify_benchmark, "EDITOR_DLL", editor_dll),
+        mock.patch.object(verify_benchmark, "RUNTIME_LIBRARY", runtime),
+        mock.patch.object(verify_benchmark, "EDITOR_ABI_LIBRARY", tmp_path / "absent.dylib"),
+        mock.patch.object(verify_benchmark, "BENCHMARK_SAMPLES", ()),
+    ):
+        missing = verify_benchmark.missing_inputs()
+        ok = verify_benchmark.check_inputs(criteria)
+    assert missing == ["target/debug/libunitas_editor_abi.dylib"]
+    assert ok is False
+    assert [criterion.name for criterion in criteria] == ["inputs-present"]
+    assert criteria[0].ok is False
+    assert "target/debug/libunitas_editor_abi.dylib" in criteria[0].detail
+
+
+def test_a_missing_editor_abi_library_records_a_red_criterion_and_stages_no_copy(
+    tmp_path: Path,
+) -> None:
+    runtime = tmp_path / "libunitas_runtime.dylib"
+    runtime.write_bytes(_MACHO_64)
+    player = tmp_path / "unitas-player"
+    player.write_bytes(_MACHO_64)
+    missing = tmp_path / "missing" / "libunitas_editor_abi.dylib"
+    native = tmp_path / "native"
+    criteria: list[verify_benchmark.Criterion] = []
+    env: dict[str, str] = {}
+    with (
+        mock.patch.object(verify_benchmark, "run_command", return_value=(0, "")),
+        mock.patch.object(verify_benchmark, "PLAYER_BINARY", player),
+        mock.patch.object(verify_benchmark, "RUNTIME_LIBRARY", runtime),
+        mock.patch.object(verify_benchmark, "EDITOR_ABI_LIBRARY", missing),
+        mock.patch.object(verify_benchmark, "NATIVE_DIR", native),
+        mock.patch.object(verify_benchmark, "RUNTIME_LIBRARY_SNAPSHOT", native / runtime.name),
+        mock.patch.object(
+            verify_benchmark,
+            "EDITOR_ABI_LIBRARY_SNAPSHOT",
+            native / "libunitas_editor_abi.dylib",
+        ),
+        mock.patch("time.sleep"),
+    ):
+        ok = verify_benchmark.build_lane(criteria, env)
+    assert ok is False
+    assert [criterion.name for criterion in criteria] == ["native-staging"]
+    assert criteria[0].ok is False
+    assert str(missing) in criteria[0].detail
+    assert "UNITAS_EDITOR_ABI_LIBRARY" not in env
+    assert not (native / "libunitas_editor_abi.dylib").exists()
 
 
 def test_payload_criterion_passes_when_every_fragment_is_in_the_report(tmp_path: Path) -> None:

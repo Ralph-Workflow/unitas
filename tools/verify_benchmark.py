@@ -228,8 +228,6 @@ def point_lane_at_private_native_copies(env: dict[str, str]) -> None:
         (RUNTIME_LIBRARY, RUNTIME_LIBRARY_SNAPSHOT, "UNITAS_RUNTIME_LIBRARY"),
         (EDITOR_ABI_LIBRARY, EDITOR_ABI_LIBRARY_SNAPSHOT, "UNITAS_EDITOR_ABI_LIBRARY"),
     ):
-        if not source.is_file():
-            continue
         native_staging.stage_native_library(source, snapshot)
         env[variable] = str(snapshot)
 
@@ -242,6 +240,8 @@ def missing_inputs() -> list[str]:
         missing.append("editor/Unitas.Editor/bin/Release/net8.0/Unitas.Editor.dll")
     if not RUNTIME_LIBRARY.is_file():
         missing.append("target/debug/libunitas_runtime.dylib")
+    if not EDITOR_ABI_LIBRARY.is_file():
+        missing.append("target/debug/libunitas_editor_abi.dylib")
     return missing
 
 
@@ -472,7 +472,7 @@ def check_inputs(criteria: list[Criterion]) -> bool:
         ok=True,
         detail=(
             "the benchmark project, the benchmark data of every sample, the editor "
-            "assembly and the runtime library are in the tree"
+            "assembly, the runtime library and the editor-ABI library are in the tree"
         ),
     )
 

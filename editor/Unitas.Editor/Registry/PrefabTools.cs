@@ -214,6 +214,10 @@ namespace Unitas.Editor.Mcp
             store.RegisterApplier(InstantiateTool, operation => ApplyHeldInstantiate(host, operation));
             store.RegisterApplier(RevertTool, operation => ApplyHeldRevert(host, operation));
             store.RegisterApplier(ApplyTool, operation => ApplyHeldApply(host, operation));
+
+            store.RegisterRestorer(InstantiateTool, operation => RestoreHeldScene(operation, InstantiateTool));
+            store.RegisterRestorer(RevertTool, operation => RestoreHeldScene(operation, RevertTool));
+            store.RegisterRestorer(ApplyTool, operation => RestoreHeldScene(operation, ApplyTool));
         }
 
         private static ToolOutput HandleAttach(McpHost host, ChangeSetStore store, JsonNode arguments)
@@ -567,11 +571,7 @@ namespace Unitas.Editor.Mcp
 
             string sceneText = document.Save();
             long instanceFileId = RecordedLong(operation, "fileId", InstantiateTool);
-            if (PrefabOverrideDiff.Find(PrefabOverrideDiff.Split(sceneText), instanceFileId) != null)
-            {
-                throw new McpError.InvalidRequest(
-                    InstantiateTool + " cannot place the instance: its file id is taken since the change was held");
-            }
+            RefuseTakenFileIds(sceneText, instanceFileId - source.Documents.Count, instanceFileId);
 
             PrefabInstanceSet instance = PrefabInstanceBuilder.Build(
                 source.Documents,
@@ -584,8 +584,32 @@ namespace Unitas.Editor.Mcp
                 position);
             string after = PrefabOverrideDiff.AppendDocument(sceneText, instance.Text);
             document.Restore(after);
+            operation["sceneBefore"] = sceneText;
+            operation["sceneAfter"] = after;
             RecordPrefabEdit(fullPath, sceneText, after, operation, InstantiateTool, null);
             return new JsonObject();
+        }
+
+        private static void RefuseTakenFileIds(string sceneText, long firstObjectFileId, long instanceFileId)
+        {
+            IReadOnlyList<PrefabDocument> sceneDocuments = PrefabOverrideDiff.Split(sceneText);
+            List<string> taken = new List<string>();
+            for (long candidate = firstObjectFileId; candidate <= instanceFileId; candidate++)
+            {
+                if (PrefabOverrideDiff.Find(sceneDocuments, candidate) != null)
+                {
+                    taken.Add(candidate.ToString(CultureInfo.InvariantCulture));
+                }
+            }
+
+            if (taken.Count == 0)
+            {
+                return;
+            }
+
+            throw new McpError.InvalidRequest(
+                InstantiateTool + " cannot place the instance: the file id " + string.Join(", ", taken)
+                    + (taken.Count == 1 ? " is" : " are") + " taken since the change was held");
         }
 
         // The held revert removes the selected overrides from the instance documents.
@@ -599,7 +623,10 @@ namespace Unitas.Editor.Mcp
             long fileId = RecordedLong(operation, "fileId", RevertTool);
             string before = document.Save();
             RevertOverrides(document, fileId, RecordedPaths(operation), sourceText);
-            RecordPrefabEdit(fullPath, before, document.Save(), operation, RevertTool, null);
+            string after = document.Save();
+            operation["sceneBefore"] = before;
+            operation["sceneAfter"] = after;
+            RecordPrefabEdit(fullPath, before, after, operation, RevertTool, null);
             return new JsonObject();
         }
 
@@ -607,7 +634,7 @@ namespace Unitas.Editor.Mcp
         private static JsonObject ApplyHeldApply(McpHost host, JsonObject operation)
         {
             string root = ProjectAccess.ResolveRoot(host, operation, ApplyTool);
-            string fullPath = RecordedText(operation, "sceneFile", RevertTool);
+            string fullPath = RecordedText(operation, "sceneFile", ApplyTool);
             SceneDocument document = OpenDocument(fullPath, ApplyTool);
             string sourcePath = RecordedText(operation, "sourcePrefab", ApplyTool);
             string sourceFile = ProjectAccess.ResolveFile(root, sourcePath, ApplyTool);
@@ -626,12 +653,16 @@ namespace Unitas.Editor.Mcp
 
             string after = ApplyToSource(sourceText, sourceFile, selected);
             WriteTextFile(sourceFile, after);
+            operation["before"] = sourceText;
             operation["after"] = after;
             ClearOverrides(document, fileId, selected);
+            string sceneAfter = document.Save();
+            operation["sceneBefore"] = sceneText;
+            operation["sceneAfter"] = sceneAfter;
             RecordPrefabEdit(
                 fullPath,
                 sceneText,
-                document.Save(),
+                sceneAfter,
                 operation,
                 ApplyTool,
                 new SceneFileEdit(sourceFile, sourceText, after));
@@ -666,6 +697,57 @@ namespace Unitas.Editor.Mcp
             {
                 throw new McpError.InvalidRequest(
                     toolName + " cannot record the edit: the scene is not open in the editor");
+            }
+        }
+
+        private static string RestoreHeldScene(JsonObject operation, string toolName)
+        {
+            string fullPath = RecordedText(operation, "sceneFile", toolName);
+            string scenePath = RecordedText(operation, "scene", toolName);
+            string before = RecordedOptionalText(operation, "sceneBefore");
+            string after = RecordedOptionalText(operation, "sceneAfter");
+            if (before.Length == 0 || after.Length == 0)
+            {
+                return string.Empty;
+            }
+
+            SceneDocument document = OpenDocument(fullPath, toolName);
+            string current = document.Save();
+            if (current == before)
+            {
+                return scenePath;
+            }
+
+            if (current != after)
+            {
+                throw new McpError.InvalidRequest(
+                    toolName + " cannot restore the scene: the scene changed since the change landed");
+            }
+
+            try
+            {
+                document.Restore(before);
+            }
+            catch (SceneParseException error)
+            {
+                throw new McpError.InvalidRequest(
+                    toolName + " cannot restore the scene: " + error.Message);
+            }
+
+            RestoreSceneFile(fullPath, before, after);
+            return scenePath;
+        }
+
+        private static void RestoreSceneFile(string fullPath, string before, string after)
+        {
+            if (!File.Exists(fullPath))
+            {
+                return;
+            }
+
+            if (ReadTextFile(fullPath) == after)
+            {
+                WriteTextFile(fullPath, before);
             }
         }
 
@@ -965,16 +1047,7 @@ namespace Unitas.Editor.Mcp
                     toolName + " failed for '" + prefabRelativePath + "': the meta sidecar names no guid");
             }
 
-            IReadOnlyList<PrefabDocument> documents;
-            try
-            {
-                documents = PrefabOverrideDiff.Split(ReadTextFile(prefabFile));
-            }
-            catch (SceneParseException error)
-            {
-                throw new McpError.InvalidRequest(
-                    toolName + " failed for '" + prefabRelativePath + "': the prefab does not parse: " + error.Message);
-            }
+            IReadOnlyList<PrefabDocument> documents = PrefabOverrideDiff.Split(ReadTextFile(prefabFile));
 
             if (documents.Count == 0)
             {
@@ -1054,17 +1127,9 @@ namespace Unitas.Editor.Mcp
                 return null;
             }
 
-            JsonObject payload = new JsonObject
-            {
-                ["status"] = "conflict",
-                ["scene"] = scene.RelativePath,
-                ["tool"] = toolName,
-                ["expectedRevision"] = expected.Value,
-                ["currentRevision"] = scene.Revision,
-                ["message"] = "the scene changed since revision " + expected.Value
-                    + "; read the scene again and retry",
-            };
-            return ToolOutput.Untrusted(InstanceOrigin, payload);
+            return ToolOutput.Untrusted(
+                InstanceOrigin,
+                SceneTools.ConflictPayload(scene.RelativePath, scene.RevisionState, expected.Value, toolName));
         }
 
         private static ChangeSet HoldChange(McpHost host, ChangeSetStore store, JsonObject operation, string toolName, JsonNode arguments)

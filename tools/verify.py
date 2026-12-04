@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tools import verify_rust_cache
+from tools import native_staging, verify_rust_cache
 from tools.secret_scan import (
     PLAYER_BUNDLE_MANIFEST_FILENAME,
     SECRET_SCAN_EXCLUDES,
@@ -81,7 +81,6 @@ __all__ = [
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 INSTALL_NATIVE_ARG_COUNT = 3
-INSTALL_NATIVE_ATTEMPTS = 3
 PYTEST_TEMP_ROOT = REPO_ROOT / "target" / "pytest-tmp"
 POLICY_DIR = REPO_ROOT / "docs" / "ralph-workflow-policy"
 PORTFOLIO_PATH = POLICY_DIR / "policy-portfolio.toml"
@@ -2852,31 +2851,12 @@ def run_pytest() -> int:
     ).returncode
 
 
-def install_native_copy(source: Path, destination: Path) -> str:
-    temporary = destination.with_name(destination.name + ".install-" + str(os.getpid()))
-    failure = ""
-    try:
-        expected = source.stat().st_size
-        shutil.copy2(source, temporary)
-        if temporary.stat().st_size != expected or source.stat().st_size != expected:
-            failure = "the source library changed while it was copied"
-        else:
-            temporary.replace(destination)
-    except OSError as error:
-        failure = str(error)
-    temporary.unlink(missing_ok=True)
-    return failure
-
-
 def install_native_library(source: Path, destination: Path) -> None:
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    failure = "the source library could not be copied"
-    for _ in range(INSTALL_NATIVE_ATTEMPTS):
-        failure = install_native_copy(source, destination)
-        if not failure:
-            return
-    message = f"could not install {source} into {destination}: {failure}"
-    raise OSError(message)
+    try:
+        native_staging.stage_native_library(source, destination)
+    except native_staging.StagingError as error:
+        message = f"could not install {source} into {destination}: {error}"
+        raise OSError(message) from error
 
 
 def run_install_native(argv: Sequence[str]) -> int:
@@ -2887,7 +2867,7 @@ def run_install_native(argv: Sequence[str]) -> int:
     destination = Path(argv[2])
     try:
         install_native_library(source, destination)
-    except OSError as error:
+    except (OSError, native_staging.StagingError) as error:
         sys.stderr.write(f"install-native failed: {error}\n")
         return 1
     return 0

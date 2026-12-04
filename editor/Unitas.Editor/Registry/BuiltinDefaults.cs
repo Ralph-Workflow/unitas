@@ -405,7 +405,7 @@ namespace Unitas.Editor.Mcp
             PlaySessionManager playSessions = new PlaySessionManager();
             RegisterAll(host, playSessions);
             GrantCliTestExecution(host, args);
-            return new EditorRuntime(host, playSessions, new EditTaskWorkerManager(bundle => WorkerProcess.StartDefault(bundle)));
+            return new EditorRuntime(host, playSessions);
         }
 
         public static McpHost CreateStartupHost(string[]? args = null)

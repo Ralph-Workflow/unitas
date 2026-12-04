@@ -8,12 +8,11 @@ namespace Unitas.Editor.Mcp
     /// <summary>The documents one prefab instance adds to a scene.</summary>
     public sealed class PrefabInstanceSet
     {
-        internal PrefabInstanceSet(long instanceFileId, long rootGameObjectFileId, string text, IReadOnlyList<PrefabModification> modifications)
+        internal PrefabInstanceSet(long instanceFileId, long rootGameObjectFileId, string text)
         {
             InstanceFileId = instanceFileId;
             RootGameObjectFileId = rootGameObjectFileId;
             Text = text;
-            Modifications = modifications;
         }
 
         /// <summary>The file id of the PrefabInstance document.</summary>
@@ -24,9 +23,6 @@ namespace Unitas.Editor.Mcp
 
         /// <summary>The whole document set the scene gains.</summary>
         public string Text { get; }
-
-        /// <summary>The modifications the instance records over its source.</summary>
-        public IReadOnlyList<PrefabModification> Modifications { get; }
     }
 
     /// <summary>
@@ -35,7 +31,6 @@ namespace Unitas.Editor.Mcp
     /// </summary>
     public static class PrefabInstanceBuilder
     {
-        private const int TransformClassId = 4;
 
         /// <summary>
         /// Builds the instance document set. The source objects keep their file ids inside the
@@ -54,7 +49,7 @@ namespace Unitas.Editor.Mcp
             PrefabDocument? rootTransform = null;
             foreach (PrefabDocument document in prefabDocuments)
             {
-                if (document.ClassId != TransformClassId)
+                if (document.ClassId != PrefabOverrideDiff.TransformClassId)
                 {
                     continue;
                 }
@@ -134,7 +129,7 @@ namespace Unitas.Editor.Mcp
                 new List<PrefabAddedObject>());
             builder.Append(instance.Render());
 
-            return new PrefabInstanceSet(instanceFileId, fileIds[rootGameObjectFileId], builder.ToString(), modifications);
+            return new PrefabInstanceSet(instanceFileId, fileIds[rootGameObjectFileId], builder.ToString());
         }
 
         private static string RenderInstanceObjects(

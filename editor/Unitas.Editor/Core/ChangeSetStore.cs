@@ -13,6 +13,8 @@ namespace Unitas.Editor.Mcp
         private readonly McpHost host;
         private readonly Dictionary<string, Func<JsonObject, JsonObject>> appliers =
             new Dictionary<string, Func<JsonObject, JsonObject>>(StringComparer.Ordinal);
+        private readonly Dictionary<string, Func<JsonObject, string>> restorers =
+            new Dictionary<string, Func<JsonObject, string>>(StringComparer.Ordinal);
         private readonly List<ChangeSet> order = new List<ChangeSet>();
         private readonly Dictionary<string, ChangeSet> sets =
             new Dictionary<string, ChangeSet>(StringComparer.Ordinal);
@@ -79,6 +81,13 @@ namespace Unitas.Editor.Mcp
             ArgumentException.ThrowIfNullOrWhiteSpace(tool);
             ArgumentNullException.ThrowIfNull(applier);
             appliers[tool] = applier;
+        }
+
+        public void RegisterRestorer(string tool, Func<JsonObject, string> restorer)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(tool);
+            ArgumentNullException.ThrowIfNull(restorer);
+            restorers[tool] = restorer;
         }
 
         public void SetPolicy(ReviewPolicy policy)
@@ -371,69 +380,37 @@ namespace Unitas.Editor.Mcp
             for (int index = set.Operations.Count - 1; index >= 0; index--)
             {
                 JsonObject operation = set.Operations[index];
+                string tool = OperationString(operation, "tool") ?? string.Empty;
                 string? path = OperationString(operation, "path");
-                if (path == null)
+
+                if (path != null)
                 {
-                    continue;
+                    RestoreFile(roots, operation, path, restored, unrestored);
                 }
 
-                string? before = OperationString(operation, "before");
-                string? after = OperationString(operation, "after");
-                if (before == null || after == null)
+                if (restorers.TryGetValue(tool, out Func<JsonObject, string>? restorer))
                 {
-                    unrestored.Add(path);
-                    continue;
-                }
-
-                // An empty after means the file is absent after the operation: a
-                // delete, or the old half of a rename. The content match cannot
-                // find it, so the recorded path is the only way back to it.
-                bool absent = after.Length == 0 && before.Length > 0;
-                string? target = absent
-                    ? AbsentTarget(roots, operation, path)
-                    : RecordedFile(roots, path, after);
-                if (target == null)
-                {
-                    unrestored.Add(path);
-                    continue;
-                }
-
-                try
-                {
-                    if (before.Length == 0)
+                    try
                     {
-                        File.Delete(target);
-                        PruneEmptyParentDirectories(target, roots);
-                    }
-                    else
-                    {
-                        if (absent)
+                        string restoredPath = restorer(operation);
+                        if (restoredPath.Length > 0)
                         {
-                            string? directory = Path.GetDirectoryName(target);
-                            if (!string.IsNullOrEmpty(directory))
-                            {
-                                Directory.CreateDirectory(directory);
-                            }
-                        }
-
-                        if (before.StartsWith(Base64EncodingPrefix, StringComparison.Ordinal))
-                        {
-                            byte[] raw = Convert.FromBase64String(before.Substring(Base64EncodingPrefix.Length));
-                            File.WriteAllBytes(target, raw);
+                            restored.Add(restoredPath);
                         }
                         else
                         {
-                            File.WriteAllText(target, before);
+                            unrestored.Add(OperationLabel(operation, tool));
                         }
                     }
+                    catch (McpError)
+                    {
+                        unrestored.Add(OperationLabel(operation, tool));
+                    }
                 }
-                catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+                else if (path == null)
                 {
-                    unrestored.Add(path);
-                    continue;
+                    unrestored.Add(OperationLabel(operation, tool));
                 }
-
-                restored.Add(path);
             }
 
             JsonArray restoredPaths = new JsonArray();
@@ -454,6 +431,86 @@ namespace Unitas.Editor.Mcp
                 ["restoredPaths"] = restoredPaths,
                 ["unrestoredPaths"] = unrestoredPaths,
             };
+        }
+
+        private static string OperationLabel(JsonObject operation, string tool)
+        {
+            return OperationString(operation, "scene") ?? tool;
+        }
+
+        private void RestoreFile(
+            List<string> roots,
+            JsonObject operation,
+            string path,
+            List<string> restored,
+            List<string> unrestored)
+        {
+            string? before = OperationString(operation, "before");
+            string? after = OperationString(operation, "after");
+            if (before == null || after == null)
+            {
+                unrestored.Add(path);
+                return;
+            }
+
+            // An empty after means the file is absent after the operation: a
+            // delete, or the old half of a rename. The content match cannot
+            // find it, so the recorded path is the only way back to it.
+            bool absent = after.Length == 0 && before.Length > 0;
+            string? target = absent
+                ? AbsentTarget(roots, operation, path)
+                : RecordedFile(roots, path, after);
+            if (target == null)
+            {
+                unrestored.Add(path);
+                return;
+            }
+
+            if (!WriteRestored(target, before, absent, roots))
+            {
+                unrestored.Add(path);
+                return;
+            }
+
+            restored.Add(path);
+        }
+
+        private static bool WriteRestored(string target, string before, bool absent, List<string> roots)
+        {
+            try
+            {
+                if (before.Length == 0)
+                {
+                    File.Delete(target);
+                    PruneEmptyParentDirectories(target, roots);
+                    return true;
+                }
+
+                if (absent)
+                {
+                    string? directory = Path.GetDirectoryName(target);
+                    if (!string.IsNullOrEmpty(directory))
+                    {
+                        Directory.CreateDirectory(directory);
+                    }
+                }
+
+                if (before.StartsWith(Base64EncodingPrefix, StringComparison.Ordinal))
+                {
+                    byte[] raw = Convert.FromBase64String(before.Substring(Base64EncodingPrefix.Length));
+                    File.WriteAllBytes(target, raw);
+                }
+                else
+                {
+                    File.WriteAllText(target, before);
+                }
+
+                return true;
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                return false;
+            }
         }
 
         private static void PruneEmptyParentDirectories(string targetFile, List<string> roots)

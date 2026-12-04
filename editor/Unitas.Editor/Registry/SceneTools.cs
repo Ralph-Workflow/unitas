@@ -1374,25 +1374,34 @@ namespace Unitas.Editor.Mcp
                 return null;
             }
 
-            JsonObject payload = new JsonObject
+            return ToolOutput.Untrusted(
+                EditOrigin,
+                ConflictPayload(scene.RelativePath, scene.Revision, expected.Value, toolName));
+        }
+
+        public static JsonObject ConflictPayload(
+            string sceneRelativePath,
+            SceneRevision revision,
+            long expectedRevision,
+            string toolName)
+        {
+            return new JsonObject
             {
                 ["status"] = "conflict",
-                ["scene"] = scene.RelativePath,
+                ["scene"] = sceneRelativePath,
                 ["tool"] = toolName,
-                ["expectedRevision"] = expected.Value,
-                ["currentRevision"] = scene.Revision.Number,
+                ["expectedRevision"] = expectedRevision,
+                ["currentRevision"] = revision.Number,
                 ["newerChange"] = new JsonObject
                 {
-                    ["revision"] = scene.Revision.Number,
-                    ["actor"] = scene.Revision.Actor,
-                    ["sessionId"] = scene.Revision.SessionId,
-                    ["tool"] = scene.Revision.Tool,
+                    ["revision"] = revision.Number,
+                    ["actor"] = revision.Actor,
+                    ["sessionId"] = revision.SessionId,
+                    ["tool"] = revision.Tool,
                 },
-                ["message"] = "the scene changed since revision " + expected.Value
+                ["message"] = "the scene changed since revision " + expectedRevision
                     + "; read the scene again and retry",
             };
-
-            return ToolOutput.Untrusted(EditOrigin, payload);
         }
 
         private static long? OptionalRevision(JsonNode arguments, string toolName)
