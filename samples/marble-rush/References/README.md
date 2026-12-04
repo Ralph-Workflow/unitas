@@ -526,3 +526,18 @@ verifying run are byte-identical to the installed files at the sha256 values
 above. The tolerance was NOT weakened: `0.005` is unchanged in every
 scenario, and the lane still fails when a capture differs from the approved
 files by more than 0.5 % of its pixels.
+
+## What the 2026-12-04 installation of that approval changed
+
+The re-approval above recorded the approved capture and the sha256 value of
+all nine references, and the seven post-processed ones were installed with
+it, but `s8_quality_low.bmp` and `s8_quality_medium.bmp` stayed on disk as
+the superseded `fdcbee6` files, which still hold the half-written frame the
+composite left at the clear colour `(20, 28, 41)`. The two post-disabled
+captures were installed from the recorded approval and now carry the sha256
+values the section above declares (`bd541abb17b6f126…` and
+`755dafd481245c91…`).
+
+The renderer did not change: the captures the lane wrote at the current HEAD
+are byte-identical to the installed files, and the sweep compares `0/65536`
+differing pixels against them at the unchanged `0.005` tolerance.

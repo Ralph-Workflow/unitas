@@ -185,6 +185,11 @@ namespace Unitas.Editor.Mcp
             }
         }
 
+        // TEMP-INSTRUMENTATION
+        public string ExecutablePath => process.StartInfo.FileName;
+
+        public string Arguments => string.Join(" ", process.StartInfo.ArgumentList);
+
         public int? ExitCode
         {
             get

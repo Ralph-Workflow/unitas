@@ -2917,6 +2917,10 @@ mod msaa_tests;
 mod cull_tests;
 
 #[cfg(test)]
+#[path = "gpu_no_post_tests.rs"]
+mod no_post_tests;
+
+#[cfg(test)]
 #[path = "gpu_retained_tests.rs"]
 mod retained_tests;
 

@@ -18,17 +18,26 @@ namespace Unitas.Editor.Tests.Play
 
         public static void Run()
         {
-            CliArgsParsesRunScenarioOption();
-            EnsureSampleProjectScriptsCompiled();
-            RegisteredToolRunsCollectAllPickupsWithAllCheckpointsPassed();
-            RegisteredToolRunsRestartRecoveryWithExpectedObservations();
-            RegisteredToolRunsPerfAssertCheckpoint();
-            RegisteredToolReportsMissingScenarioFileAsMcpError();
-            SubstituteCreatedFileIdReplacesAndRequiresCreate();
-            HeadlessCliMapsScenarioOutcomeToExitCodes();
-            CreateEditorStepBindsTheDestroyStepToTheAppliedFileId();
-            PlayWorkerPathFormSurvivesDocumentOnlyRejection();
-            RegisteredToolRunsBonusPickupAcceptanceWithoutInvalidRequest();
+            Time("CliArgsParsesRunScenarioOption", CliArgsParsesRunScenarioOption);
+            Time("EnsureSampleProjectScriptsCompiled", EnsureSampleProjectScriptsCompiled);
+            Time("RegisteredToolRunsCollectAllPickupsWithAllCheckpointsPassed", RegisteredToolRunsCollectAllPickupsWithAllCheckpointsPassed);
+            Time("RegisteredToolRunsRestartRecoveryWithExpectedObservations", RegisteredToolRunsRestartRecoveryWithExpectedObservations);
+            Time("RegisteredToolRunsPerfAssertCheckpoint", RegisteredToolRunsPerfAssertCheckpoint);
+            Time("RegisteredToolReportsMissingScenarioFileAsMcpError", RegisteredToolReportsMissingScenarioFileAsMcpError);
+            Time("SubstituteCreatedFileIdReplacesAndRequiresCreate", SubstituteCreatedFileIdReplacesAndRequiresCreate);
+            Time("HeadlessCliMapsScenarioOutcomeToExitCodes", HeadlessCliMapsScenarioOutcomeToExitCodes);
+            Time("CreateEditorStepBindsTheDestroyStepToTheAppliedFileId", CreateEditorStepBindsTheDestroyStepToTheAppliedFileId);
+            Time("PlayWorkerPathFormSurvivesDocumentOnlyRejection", PlayWorkerPathFormSurvivesDocumentOnlyRejection);
+            Time("RegisteredToolRunsBonusPickupAcceptanceWithoutInvalidRequest", RegisteredToolRunsBonusPickupAcceptanceWithoutInvalidRequest);
+        }
+
+        // TEMP-INSTRUMENTATION
+        private static void Time(string name, Action action)
+        {
+            System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+            action();
+            watch.Stop();
+            System.Console.WriteLine("TIMING " + name + " " + watch.Elapsed.TotalSeconds.ToString("F2", CultureInfo.InvariantCulture));
         }
 
         private static void CliArgsParsesRunScenarioOption()

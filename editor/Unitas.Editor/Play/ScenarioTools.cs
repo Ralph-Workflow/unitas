@@ -146,7 +146,9 @@ namespace Unitas.Editor.Mcp
                 ScenarioDocument document = ParsePlayDocument(playText);
                 string? projectRoot = ResolveScenarioProjectRoot(document, projectPath);
                 JsonArray editorResults = RunEditorSteps(host, callerSessionId, editorSteps, projectRoot);
+                System.Diagnostics.Stopwatch dbgPhase = System.Diagnostics.Stopwatch.StartNew();
                 JsonObject payload = RunPlayPhaseInWorker(playText, projectRoot, scenarioDirectory, editorResults);
+                System.Console.WriteLine("DBG playphase=" + dbgPhase.Elapsed.TotalSeconds.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + "s");
                 host.CompleteOperation(operationId, ScenarioRunOrigin, payload);
                 return ToolOutput.Untrusted(ScenarioRunOrigin, payload)
                     .WithOperation(operationId);
@@ -488,11 +490,14 @@ namespace Unitas.Editor.Mcp
             string stagedPath = StagePlayDocument(playText, projectRoot, scenarioDirectory);
             try
             {
+                System.Diagnostics.Stopwatch dbgWatch = System.Diagnostics.Stopwatch.StartNew();
                 using WorkerProcess worker = WorkerProcess.StartDefault(null, null, projectRoot);
+                double dbgStart = dbgWatch.Elapsed.TotalSeconds;
                 JsonObject answer;
                 try
                 {
                     answer = worker.SendCommand(BuildWorkerRequest(stagedPath, projectRoot, editorResults));
+                    System.Console.WriteLine("DBG worker start=" + dbgStart.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + "s cmd=" + dbgWatch.Elapsed.TotalSeconds.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + "s exe=" + worker.ExecutablePath + " args=" + string.Join(" ", worker.Arguments));
                 }
                 catch (McpError error)
                 {
