@@ -48,9 +48,9 @@ lane = "default"
 marginal_cost_seconds = 0.23
 cost_basis = "measured"
 evidence = "the policy gate report naming every corpus finding it observed"
-detects = "the corpus findings the policy gate reported: unresolved placeholders, duplicated facts, unapproved commands, unresolved enforcers, and cited paths that do not resolve"
+detects = "the corpus findings the policy gate reported: unresolved placeholders, duplicated facts, unapproved commands, unresolved enforcers, cited paths that do not resolve, and maintained languages whose RALPH-LANG block declares no gate or deferral"
 retirement_trigger = "when the deterministic preflight is replaced by a published equivalent"
-lifecycle = "review on every portfolio schema change; replace only with equivalent deterministic coverage"
+lifecycle = "review on every portfolio schema change; replace only with equivalent deterministic coverage; merges the per-language RALPH-LANG declaration check into this control"
 disposition = "KEEP"
 enforcement = "deterministic: make policy-validate"
 
