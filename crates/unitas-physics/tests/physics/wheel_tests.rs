@@ -742,3 +742,174 @@ fn tire_and_suspension_forces_takes_the_implicit_damper_share_past_the_stability
     }
     Ok(())
 }
+
+/// The kart of `samples/kart-racer/Assets/Prefabs/Kart.prefab`: a 150 kg
+/// chassis, four 20 kg wheels of radius 0.35 m at the prefab's local
+/// positions, the authored suspension (35000/4500/0.5) and the authored
+/// friction curve (extremum 0.4/1.0, asymptote 0.8/0.5, stiffness 1).
+const KART_MASS: f64 = 150.0;
+const KART_MOTOR_TORQUE: f64 = 150.0;
+const KART_STEER_DEGREES: f64 = 28.0;
+const KART_SETTLE_STEPS: usize = 300;
+const KART_DRIVE_STEPS: usize = 600;
+const KART_MEASURE_STEPS: usize = 240;
+
+fn kart_vehicle() -> Result<Vehicle, WheelError> {
+    let friction = WheelFrictionCurve::new(0.4, 1.0, 0.8, 0.5, 1.0);
+    let positions = [
+        [-0.85, -0.25, 1.15],
+        [0.85, -0.25, 1.15],
+        [-0.85, -0.25, -1.15],
+        [0.85, -0.25, -1.15],
+    ];
+    let mut wheels = Vec::with_capacity(positions.len());
+    for (index, position) in positions.iter().enumerate() {
+        let mut desc = WheelDesc::new(WHEEL_RADIUS, SUSPENSION_DISTANCE)?
+            .with_mass(20.0)
+            .with_suspension_spring(SuspensionSpring::new(35_000.0, 4_500.0, 0.5))
+            .with_forward_friction(friction)
+            .with_sideways_friction(friction)
+            .with_motor_torque(KART_MOTOR_TORQUE);
+        if index < 2 {
+            desc = desc.with_steer_angle(KART_STEER_DEGREES);
+        }
+        wheels.push(WheelCollider::new(desc, *position)?);
+    }
+    Ok(Vehicle::new(KART_MASS, wheels)?.with_position([0.0, 0.70, 0.0]))
+}
+
+/// A ground plane wide enough for the kart to drive its turn: the kart
+/// accelerates at its friction limit and leaves the small test ground long
+/// before the turn is over.
+fn kart_ground_world() -> World {
+    let mut world = World::new();
+    assert!(world
+        .add_body(GROUND, ground_body([0.0, -0.5, 0.0], [400.0, 0.5, 400.0]))
+        .is_ok());
+    world
+}
+
+/// The sideways velocity of the four contact points, in the frame the wheel
+/// solver uses: the contact velocity projected on the wheel's sideways axis.
+fn contact_sideways_speeds(vehicle: &Vehicle) -> [f64; 4] {
+    let position = vehicle.position();
+    let velocity = vehicle.velocity();
+    let angular_velocity = vehicle.angular_velocity();
+    let mut speeds = [0.0; 4];
+    for (index, wheel) in vehicle.wheels().iter().enumerate() {
+        let Some(hit) = wheel.ground_hit() else {
+            continue;
+        };
+        let lever = [
+            hit.point[0] - position[0],
+            hit.point[1] - position[1],
+            hit.point[2] - position[2],
+        ];
+        let contact_velocity = [
+            velocity[0] + angular_velocity[1] * lever[2] - angular_velocity[2] * lever[1],
+            velocity[1] + angular_velocity[2] * lever[0] - angular_velocity[0] * lever[2],
+            velocity[2] + angular_velocity[0] * lever[1] - angular_velocity[1] * lever[0],
+        ];
+        speeds[index] = contact_velocity[0] * hit.sideways_dir[0]
+            + contact_velocity[1] * hit.sideways_dir[1]
+            + contact_velocity[2] * hit.sideways_dir[2];
+    }
+    speeds
+}
+
+/// A steered kart holds a turn: the lateral tire force the authored
+/// friction curve demands has to reach the contacts, and it may not arrest
+/// so much sideways speed inside one step that the slip reverses and the
+/// tire pumps the kart sideways.
+#[test]
+fn a_steered_kart_holds_a_bounded_turn_without_reversing_its_sideways_slip(
+) -> Result<(), WheelError> {
+    let world = kart_ground_world();
+    let mut vehicle = kart_vehicle()?;
+    for _ in 0..KART_SETTLE_STEPS {
+        vehicle.step(&world, STEP)?;
+    }
+
+    let mut previous: Option<[f64; 4]> = None;
+    let mut reversals = 0_usize;
+    let mut largest_reversal = 0.0_f64;
+    let mut yaw_sum = 0.0_f64;
+    let mut yaw_max = 0.0_f64;
+    let mut radius_max = 0.0_f64;
+    let mut lateral_sum = 0.0_f64;
+    let mut lateral_min = f64::INFINITY;
+    let mut speed_sum = 0.0_f64;
+    let mut slip_angle_max = 0.0_f64;
+    let mut measured = 0_usize;
+    for step in 0..KART_DRIVE_STEPS {
+        vehicle.step(&world, STEP)?;
+        let sideways = contact_sideways_speeds(&vehicle);
+        if let Some(previous) = previous {
+            for index in 0..4 {
+                let reversal = previous[index] * sideways[index] < 0.0
+                    && previous[index].abs() > 0.01
+                    && sideways[index].abs() > 0.01;
+                if reversal {
+                    reversals += 1;
+                    largest_reversal =
+                        largest_reversal.max(previous[index].abs().min(sideways[index].abs()));
+                }
+            }
+        }
+        previous = Some(sideways);
+        if step + KART_MEASURE_STEPS >= KART_DRIVE_STEPS {
+            let speed = (vehicle.velocity()[0].powi(2) + vehicle.velocity()[2].powi(2)).sqrt();
+            let yaw = vehicle.angular_velocity()[1];
+            let forward = vehicle.forward_direction();
+            let heading = (forward[0] * vehicle.velocity()[0] + forward[2] * vehicle.velocity()[2])
+                / speed.max(1e-9);
+            slip_angle_max = slip_angle_max.max((1.0 - heading).max(0.0).sqrt());
+            yaw_sum += yaw;
+            yaw_max = yaw_max.max(yaw);
+            speed_sum += speed;
+            if yaw > 0.0 {
+                radius_max = radius_max.max(speed / yaw);
+                lateral_sum += speed * yaw;
+                lateral_min = lateral_min.min(speed * yaw);
+            }
+            measured += 1;
+        }
+    }
+
+    let count = measured as f64;
+    let mean_yaw = yaw_sum / count;
+    let mean_speed = speed_sum / count;
+    let mean_lateral = lateral_sum / count;
+    assert!(
+        measured > 0,
+        "the kart never reached the measurement window"
+    );
+    assert!(
+        mean_yaw > 0.05,
+        "the kart did not keep a positive yaw rate: {mean_yaw} rad/s"
+    );
+    assert!(
+        yaw_max < 3.0,
+        "the kart spun out: the yaw rate reached {yaw_max} rad/s"
+    );
+    assert!(
+        lateral_min > 9.81 / 4.0,
+        "the kart did not pull sideways: {lateral_min} m/s2"
+    );
+    assert!(
+        radius_max <= mean_speed * mean_speed / (9.81 / 4.0),
+        "the turn radius grew to {radius_max} m at {mean_speed} m/s"
+    );
+    assert!(
+        slip_angle_max < 0.6,
+        "the kart slid sideways instead of turning: the heading lost {slip_angle_max} rad"
+    );
+    assert_eq!(
+        reversals, 0,
+        "the kart reversed its sideways slip {reversals} times, the largest by {largest_reversal} m/s"
+    );
+    eprintln!(
+        "KART mean_yaw {mean_yaw} yaw_max {yaw_max} mean_speed {mean_speed} mean_lateral {mean_lateral} lateral_min {lateral_min} radius_max {radius_max} slip_angle_max {slip_angle_max} reversals {reversals}"
+    );
+    Ok(())
+}

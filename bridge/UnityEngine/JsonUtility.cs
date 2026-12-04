@@ -530,6 +530,17 @@ namespace UnityEngine
                 return (int)child.NumberValue;
             }
 
+            if (child.Kind == JsonNodeKind.Bool)
+            {
+                return child.BoolValue ? 1 : 0;
+            }
+
+            if (child.Kind == JsonNodeKind.String
+                && int.TryParse(child.StringValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int fromString))
+            {
+                return fromString;
+            }
+
             return currentValue;
         }
 
@@ -551,6 +562,17 @@ namespace UnityEngine
                 return (long)child.NumberValue;
             }
 
+            if (child.Kind == JsonNodeKind.Bool)
+            {
+                return child.BoolValue ? 1L : 0L;
+            }
+
+            if (child.Kind == JsonNodeKind.String
+                && long.TryParse(child.StringValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out long fromString))
+            {
+                return fromString;
+            }
+
             return currentValue;
         }
 
@@ -564,6 +586,17 @@ namespace UnityEngine
             if (child.Kind == JsonNodeKind.Number)
             {
                 return (float)child.NumberValue;
+            }
+
+            if (child.Kind == JsonNodeKind.Bool)
+            {
+                return child.BoolValue ? 1f : 0f;
+            }
+
+            if (child.Kind == JsonNodeKind.String
+                && float.TryParse(child.StringValue, NumberStyles.Float, CultureInfo.InvariantCulture, out float fromString))
+            {
+                return fromString;
             }
 
             return currentValue;
@@ -581,6 +614,17 @@ namespace UnityEngine
                 return child.NumberValue;
             }
 
+            if (child.Kind == JsonNodeKind.Bool)
+            {
+                return child.BoolValue ? 1.0 : 0.0;
+            }
+
+            if (child.Kind == JsonNodeKind.String
+                && double.TryParse(child.StringValue, NumberStyles.Float, CultureInfo.InvariantCulture, out double fromString))
+            {
+                return fromString;
+            }
+
             return currentValue;
         }
 
@@ -594,6 +638,29 @@ namespace UnityEngine
             if (child.Kind == JsonNodeKind.Bool)
             {
                 return child.BoolValue;
+            }
+
+            if (child.Kind == JsonNodeKind.Number)
+            {
+                return child.NumberValue != 0.0;
+            }
+
+            if (child.Kind == JsonNodeKind.String)
+            {
+                if (bool.TryParse(child.StringValue, out bool fromString))
+                {
+                    return fromString;
+                }
+
+                if (child.StringValue == "1")
+                {
+                    return true;
+                }
+
+                if (child.StringValue == "0")
+                {
+                    return false;
+                }
             }
 
             return currentValue;

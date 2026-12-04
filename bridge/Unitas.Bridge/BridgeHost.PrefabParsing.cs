@@ -163,6 +163,52 @@ namespace Unitas.Bridge
             Dictionary<(ulong Entity, ulong GuidHi, ulong GuidLo), Dictionary<string, string>> fieldsByScript =
                 new Dictionary<(ulong, ulong, ulong), Dictionary<string, string>>();
 
+            // The prefab's own values come first: the instance overrides are
+            // applied on top of them, so an override wins over the prefab.
+            foreach (PrefabScriptComponent component in prefabState.Components)
+            {
+                if (component.OwnFields.Count == 0)
+                {
+                    continue;
+                }
+
+                if (!localGoEntities.TryGetValue(component.GameObjectFileId, out ulong ownEntity))
+                {
+                    continue;
+                }
+
+                if (!TryParseScriptGuid(component.ScriptGuid, out ulong ownGuidHi, out ulong ownGuidLo))
+                {
+                    continue;
+                }
+
+                if (Scripting.ScriptGlueRegistry.GetBuiltInUiComponent(ownGuidHi, ownGuidLo)
+                    != Scripting.ScriptGlueRegistry.BuiltInUiComponent.None)
+                {
+                    // The built-in UI components carry their state in the UI
+                    // records of the scene, not in a field map.
+                    continue;
+                }
+
+                (ulong Entity, ulong GuidHi, ulong GuidLo) ownKey = (ownEntity, ownGuidHi, ownGuidLo);
+                if (!fieldsByScript.TryGetValue(ownKey, out Dictionary<string, string>? ownFields))
+                {
+                    ownFields = new Dictionary<string, string>(StringComparer.Ordinal);
+                    fieldsByScript[ownKey] = ownFields;
+                }
+
+                foreach (KeyValuePair<string, string> field in component.OwnFields)
+                {
+                    string? ownEncoded = EncodePrefabScriptFieldValue(field.Value);
+                    if (ownEncoded == null)
+                    {
+                        continue;
+                    }
+
+                    ownFields[field.Key] = ownEncoded;
+                }
+            }
+
             for (int index = 0; index < direct.Count; index++)
             {
                 PrefabModification modification = direct[index];
@@ -186,6 +232,12 @@ namespace Unitas.Bridge
                 }
 
                 if (!TryParseScriptGuid(component.ScriptGuid, out ulong guidHi, out ulong guidLo))
+                {
+                    continue;
+                }
+
+                if (Scripting.ScriptGlueRegistry.GetBuiltInUiComponent(guidHi, guidLo)
+                    != Scripting.ScriptGlueRegistry.BuiltInUiComponent.None)
                 {
                     continue;
                 }
@@ -459,7 +511,8 @@ namespace Unitas.Bridge
             SceneDocumentParseState state = new SceneDocumentParseState();
             for (int index = 0; index < lines.Length; index++)
             {
-                string line = lines[index].Trim();
+                string rawLine = lines[index];
+                string line = rawLine.Trim();
                 if (line.StartsWith("--- !u!", StringComparison.Ordinal))
                 {
                     FlushPrefabStateToInfo(info, prefabState, state);
@@ -474,7 +527,7 @@ namespace Unitas.Bridge
                     continue;
                 }
 
-                ApplyPrefabLineToState(info, prefabState, state, line);
+                ApplyPrefabLineToState(info, prefabState, state, line, MeasureIndent(rawLine));
             }
 
             FlushPrefabStateToInfo(info, prefabState, state);
@@ -513,7 +566,7 @@ namespace Unitas.Bridge
             ResetSceneWheelState(state);
         }
 
-        private static void ApplyPrefabLineToState(PrefabFileInfo info, PrefabParseState prefabState, SceneDocumentParseState state, string line)
+        private static void ApplyPrefabLineToState(PrefabFileInfo info, PrefabParseState prefabState, SceneDocumentParseState state, string line, int indent)
         {
             if (state.CurrentClassId == GAME_OBJECT_CLASS)
             {
@@ -548,7 +601,7 @@ namespace Unitas.Bridge
             }
             else if (state.CurrentClassId == MONO_BEHAVIOUR_CLASS)
             {
-                ApplyPrefabMonoBehaviourLine(prefabState, line);
+                ApplyPrefabMonoBehaviourLine(prefabState, line, indent);
             }
             else if (state.CurrentClassId == PREFAB_INSTANCE_CLASS && state.CurrentPrefabInstance != null)
             {
@@ -556,7 +609,7 @@ namespace Unitas.Bridge
             }
         }
 
-        private static void ApplyPrefabMonoBehaviourLine(PrefabParseState prefabState, string line)
+        private static void ApplyPrefabMonoBehaviourLine(PrefabParseState prefabState, string line, int indent)
         {
             if (line.StartsWith("m_GameObject:", StringComparison.Ordinal))
             {
@@ -565,6 +618,11 @@ namespace Unitas.Bridge
             else if (line.StartsWith("m_Script:", StringComparison.Ordinal))
             {
                 prefabState.CurrentScriptGuid = ExtractGuidValue(line);
+            }
+            else if (prefabState.FieldLevel.Accepts(indent)
+                && TryParseScriptOwnField(line, out string key, out string value))
+            {
+                prefabState.CurrentOwnFields[key] = value;
             }
         }
 
@@ -820,18 +878,168 @@ namespace Unitas.Bridge
             }
         }
 
-        /// <summary>A MonoBehaviour component of a prefab: the GameObject it sits on and the script it runs.</summary>
+        /// <summary>A MonoBehaviour component of a prefab: the GameObject it sits on, the script it runs and the fields it authors itself.</summary>
         private sealed class PrefabScriptComponent
         {
-            public PrefabScriptComponent(string gameObjectFileId, string scriptGuid)
+            public PrefabScriptComponent(string gameObjectFileId, string scriptGuid, Dictionary<string, string> ownFields)
             {
                 GameObjectFileId = gameObjectFileId;
                 ScriptGuid = scriptGuid;
+                OwnFields = ownFields;
             }
 
             public string GameObjectFileId { get; }
 
             public string ScriptGuid { get; }
+
+            /// <summary>The fields the component's own document authors.</summary>
+            public Dictionary<string, string> OwnFields { get; }
+        }
+
+        /// <summary>
+        /// Tracks the level the fields of a MonoBehaviour document sit at, so the
+        /// lines of a nested block are not read as fields of the script.
+        /// </summary>
+        private sealed class ScriptFieldLevel
+        {
+            private int _indent = -1;
+
+            /// <summary>True when a line at this indent is a field of the script.</summary>
+            public bool Accepts(int indent)
+            {
+                if (_indent < 0)
+                {
+                    if (indent <= 0)
+                    {
+                        // The root key of the document carries no field.
+                        return false;
+                    }
+
+                    _indent = indent;
+                    return true;
+                }
+
+                return indent == _indent;
+            }
+
+            public void Reset()
+            {
+                _indent = -1;
+            }
+        }
+
+        /// <summary>
+        /// The keys every MonoBehaviour document carries. They belong to Unity,
+        /// not to the script, so they never reach it.
+        /// </summary>
+        private static readonly string[] ScriptReservedKeys =
+        {
+            "m_ObjectHideFlags",
+            "m_GameObject",
+            "m_Script",
+            "m_PrefabInstance",
+            "m_CorrespondingSourceObject",
+            "m_PrefabAsset",
+            "serializedVersion",
+        };
+
+        /// <summary>
+        /// The number of leading blanks a document line carries.
+        /// </summary>
+        private static int MeasureIndent(string rawLine)
+        {
+            int indent = 0;
+            while (indent < rawLine.Length && (rawLine[indent] == ' ' || rawLine[indent] == '\t'))
+            {
+                indent++;
+            }
+
+            return indent;
+        }
+
+        /// <summary>
+        /// Reads one `key: value` line of a MonoBehaviour document as a field the
+        /// script owns. The value is the authored text, because the bridge does
+        /// not know the field type. An object reference, a nested block and an
+        /// array item are not values the line parser can type, so they are not
+        /// fields of the script.
+        /// </summary>
+        private static bool TryParseScriptOwnField(string line, out string key, out string value)
+        {
+            key = string.Empty;
+            value = string.Empty;
+            int colon = line.IndexOf(':', StringComparison.Ordinal);
+            if (colon <= 0)
+            {
+                return false;
+            }
+
+            key = line.Substring(0, colon).Trim();
+            if (!IsScriptFieldName(key) || IsScriptReservedKey(key))
+            {
+                return false;
+            }
+
+            string raw = line.Substring(colon + 1).Trim();
+            if (raw.Length == 0 || raw[0] == '{' || raw[0] == '[')
+            {
+                return false;
+            }
+
+            value = UnquoteYamlScalar(raw);
+            return true;
+        }
+
+        private static bool IsScriptFieldName(string key)
+        {
+            if (key.Length == 0)
+            {
+                return false;
+            }
+
+            for (int index = 0; index < key.Length; index++)
+            {
+                char character = key[index];
+                if (character == '_' || (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z'))
+                {
+                    continue;
+                }
+
+                if (index > 0 && character >= '0' && character <= '9')
+                {
+                    continue;
+                }
+
+                return false;
+            }
+
+            return true;
+        }
+
+        private static bool IsScriptReservedKey(string key)
+        {
+            for (int index = 0; index < ScriptReservedKeys.Length; index++)
+            {
+                if (string.Equals(ScriptReservedKeys[index], key, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// The text of a scalar the document quotes, without the quotes.
+        /// </summary>
+        private static string UnquoteYamlScalar(string raw)
+        {
+            if (raw.Length >= 2 && (raw[0] == '"' || raw[0] == '\'') && raw[raw.Length - 1] == raw[0])
+            {
+                return UnescapeYamlString(raw.Substring(1, raw.Length - 2));
+            }
+
+            return raw;
         }
 
         /// <summary>
@@ -850,15 +1058,26 @@ namespace Unitas.Bridge
             /// <summary>The script the MonoBehaviour document being read runs.</summary>
             public string CurrentScriptGuid { get; set; } = string.Empty;
 
+            /// <summary>The fields the MonoBehaviour document being read authors itself.</summary>
+            public Dictionary<string, string> CurrentOwnFields { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+            /// <summary>The level the fields of the MonoBehaviour document being read sit at.</summary>
+            public ScriptFieldLevel FieldLevel { get; } = new ScriptFieldLevel();
+
             /// <summary>The index of the modification an object reference line belongs to.</summary>
             public int PendingModificationIndex { get; set; } = -1;
 
             public int ComponentCount => _components.Count;
 
+            /// <summary>The MonoBehaviour components the prefab declares.</summary>
+            public IEnumerable<PrefabScriptComponent> Components => _components.Values;
+
             public void ResetDocument()
             {
                 CurrentGameObjectFileId = string.Empty;
                 CurrentScriptGuid = string.Empty;
+                CurrentOwnFields.Clear();
+                FieldLevel.Reset();
             }
 
             public void RecordComponent(string componentFileId)
@@ -868,7 +1087,10 @@ namespace Unitas.Bridge
                     return;
                 }
 
-                _components[componentFileId] = new PrefabScriptComponent(CurrentGameObjectFileId, CurrentScriptGuid);
+                _components[componentFileId] = new PrefabScriptComponent(
+                    CurrentGameObjectFileId,
+                    CurrentScriptGuid,
+                    new Dictionary<string, string>(CurrentOwnFields, StringComparer.Ordinal));
             }
 
             public bool TryGetComponent(string componentFileId, out PrefabScriptComponent? component) =>

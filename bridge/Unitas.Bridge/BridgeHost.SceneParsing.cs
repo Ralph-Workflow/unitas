@@ -110,7 +110,7 @@ namespace Unitas.Bridge
                 state.CurrentTilemapRawLines.Add(rawLine);
             }
 
-            ApplySceneDocumentProperty(state, line);
+            ApplySceneDocumentProperty(state, line, MeasureIndent(rawLine));
         }
 
         private void CollectSceneDocumentRecords(SceneDocumentParseState state)
@@ -156,6 +156,7 @@ namespace Unitas.Bridge
                 && TryParseScriptGuid(state.CurrentUiGuid, out ulong finalScriptGuidHi, out ulong finalScriptGuidLo))
             {
                 RecordSceneScriptOwner(finalScriptGuidHi, finalScriptGuidLo, state.CurrentUiGameObjectFileId, state.GameObjectEntities);
+                SeedSceneScriptOwnFields(state, finalScriptGuidHi, finalScriptGuidLo);
                 ScriptGlueRegistry.BuiltInUiComponent finalKind = ScriptGlueRegistry.GetBuiltInUiComponent(finalScriptGuidHi, finalScriptGuidLo);
                 if (finalKind != ScriptGlueRegistry.BuiltInUiComponent.None)
                 {
@@ -262,6 +263,8 @@ namespace Unitas.Bridge
             state.CurrentAudioMinDistance = 1f;
             state.CurrentAudioMaxDistance = 500f;
             state.CurrentUiGuid = string.Empty;
+            state.CurrentScriptOwnFields.Clear();
+            state.ScriptFieldLevel.Reset();
             state.CurrentUiGameObjectFileId = string.Empty;
             state.CurrentUiEnabled = true;
             state.CurrentUiInteractable = true;
@@ -289,7 +292,7 @@ namespace Unitas.Bridge
             }
         }
 
-        private void ApplySceneDocumentProperty(SceneDocumentParseState state, string line)
+        private void ApplySceneDocumentProperty(SceneDocumentParseState state, string line, int indent)
         {
             switch (state.CurrentClassId)
             {
@@ -353,7 +356,7 @@ namespace Unitas.Bridge
                     ApplySceneAudioSourceProperty(state, line);
                     break;
                 case MONO_BEHAVIOUR_CLASS:
-                    ApplySceneMonoBehaviourProperty(state, line);
+                    ApplySceneMonoBehaviourProperty(state, line, indent);
                     break;
                 case PREFAB_INSTANCE_CLASS:
                     ApplyScenePrefabInstanceProperty(state, line);
@@ -833,7 +836,7 @@ namespace Unitas.Bridge
             }
         }
 
-        private void ApplySceneMonoBehaviourProperty(SceneDocumentParseState state, string line)
+        private void ApplySceneMonoBehaviourProperty(SceneDocumentParseState state, string line, int indent)
         {
             if (line.StartsWith("m_GameObject:", StringComparison.Ordinal))
             {
@@ -903,6 +906,58 @@ namespace Unitas.Bridge
             {
                 state.CurrentUiMatchWidthOrHeight = ParseFloatValue(line, 0.5f);
             }
+            else if (state.ScriptFieldLevel.Accepts(indent)
+                && TryParseScriptOwnField(line, out string key, out string value))
+            {
+                // A key the scene parser does not know is a field the script
+                // itself owns, so it has to reach the script.
+                state.CurrentScriptOwnFields[key] = value;
+            }
+        }
+
+        /// <summary>
+        /// Records the fields a MonoBehaviour document authors itself, so the
+        /// script reads them before its Awake. The cooked path hands the merged
+        /// fields of a prefab instance to its script; the editor path hands the
+        /// fields the document itself carries.
+        /// </summary>
+        private void SeedSceneScriptOwnFields(SceneDocumentParseState state, ulong guidHi, ulong guidLo)
+        {
+            if (state.CurrentScriptOwnFields.Count == 0)
+            {
+                return;
+            }
+
+            if (ScriptGlueRegistry.GetBuiltInUiComponent(guidHi, guidLo) != ScriptGlueRegistry.BuiltInUiComponent.None)
+            {
+                // The built-in UI components carry their state in the UI records
+                // of the scene, not in a field map.
+                return;
+            }
+
+            if (!state.GameObjectEntities.TryGetValue(state.CurrentUiGameObjectFileId, out ulong localEntity))
+            {
+                return;
+            }
+
+            Dictionary<string, string> fields = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (KeyValuePair<string, string> field in state.CurrentScriptOwnFields)
+            {
+                string? encoded = EncodePrefabScriptFieldValue(field.Value);
+                if (encoded == null)
+                {
+                    continue;
+                }
+
+                fields[field.Key] = encoded;
+            }
+
+            if (fields.Count == 0)
+            {
+                return;
+            }
+
+            _sceneScriptFields[(_nextSceneEntityBase + localEntity, guidHi, guidLo)] = BuildPrefabScriptFieldsJson(fields);
         }
 
         private void ApplyScenePrefabInstanceProperty(SceneDocumentParseState state, string line)
@@ -2686,6 +2741,9 @@ namespace Unitas.Bridge
             public float CurrentWheelSteerAngle;
             public Vector3 CurrentWheelCenter = Vector3.zero;
             public bool CurrentWheelSpringBlock;
+            public WheelFrictionCurve CurrentWheelForwardFriction = DefaultWheelFriction;
+            public WheelFrictionCurve CurrentWheelSidewaysFriction = DefaultWheelFriction;
+            public WheelFrictionBlock CurrentWheelFrictionBlock = WheelFrictionBlock.None;
             public List<KeyValuePair<string, SceneCameraSettings>> Cameras = new List<KeyValuePair<string, SceneCameraSettings>>();
             public List<ParsedAudioSourceRecord> AudioSources = new List<ParsedAudioSourceRecord>();
             public string CurrentAudioGameObjectFileId = string.Empty;
@@ -2704,6 +2762,8 @@ namespace Unitas.Bridge
             public float CurrentAudioMaxDistance = 500f;
             public List<ParsedUiComponentRecord> UiComponents = new List<ParsedUiComponentRecord>();
             public string CurrentUiGuid = string.Empty;
+            public Dictionary<string, string> CurrentScriptOwnFields = new Dictionary<string, string>(StringComparer.Ordinal);
+            public ScriptFieldLevel ScriptFieldLevel = new ScriptFieldLevel();
             public string CurrentUiGameObjectFileId = string.Empty;
             public bool CurrentUiEnabled = true;
             public bool CurrentUiInteractable = true;

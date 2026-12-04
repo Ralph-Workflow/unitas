@@ -31,9 +31,9 @@ const WHEEL_COUNT: usize = 2;
 const STATE_VALUES: usize = 17;
 const POSE_VALUES: usize = 7;
 const COUNT_VALUES: usize = 1;
-const PARAM_VALUES: usize = 13;
-const CONFIG_VALUES: usize = 9;
-const DESC_VALUES: usize = 9;
+const PARAM_VALUES: usize = 23;
+const CONFIG_VALUES: usize = 19;
+const DESC_VALUES: usize = 19;
 const CREATED_ENTITY: u64 = 42;
 const UNKNOWN_ENTITY: u64 = 4242;
 const TOLERANCE: f64 = 1e-6;
@@ -312,7 +312,8 @@ fn wheel_desc(handle: u64, entity: u64, index: usize) -> Result<(i32, Vec<f64>),
 }
 
 /// The description of the wheel of the cooked scene with the three controls
-/// the caller names.
+/// the caller names. The description carries the friction curves of the wheel
+/// after the steer angle: the forward curve first, the sideways curve second.
 fn wheel_config(motor: f64, brake: f64, steer: f64) -> [f64; CONFIG_VALUES] {
     [
         WHEEL_RADIUS,
@@ -324,6 +325,16 @@ fn wheel_config(motor: f64, brake: f64, steer: f64) -> [f64; CONFIG_VALUES] {
         motor,
         brake,
         steer,
+        0.4,
+        1.0,
+        0.8,
+        0.5,
+        1.0,
+        0.6,
+        0.8,
+        0.9,
+        0.4,
+        2.0,
     ]
 }
 
@@ -339,6 +350,16 @@ const WHEEL_PARAMS: [f64; PARAM_VALUES] = [
     0.0,
     0.0,
     0.0,
+    0.4,
+    1.0,
+    0.8,
+    0.5,
+    1.0,
+    0.6,
+    0.8,
+    0.9,
+    0.4,
+    2.0,
     VEHICLE_MASS,
     0.0,
     -0.35,
@@ -686,11 +707,8 @@ fn wheel_count_reports_the_wheel_count_of_every_vehicle() -> Result<(), Box<dyn 
     let (code, count) = wheel_count(handle, vehicle)?;
     assert_eq!(code, 0, "the wheel count call failed");
     assert_eq!(count[0], WHEEL_COUNT as f64, "the wheel count is wrong");
-    let params = [
-        0.35, 20.0, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 100.0, 0.0, -0.35, 0.75,
-    ];
     assert_eq!(
-        wheel_create(handle, CREATED_ENTITY, &params)?,
+        wheel_create(handle, CREATED_ENTITY, &WHEEL_PARAMS)?,
         0,
         "the wheel creation failed"
     );
@@ -792,11 +810,8 @@ fn wheel_state_at_reports_zero_hit_fields_for_an_airborne_wheel() -> Result<(), 
     if handle == 0 {
         return Err(String::from("the runtime handle creation failed").into());
     }
-    let params = [
-        0.35, 20.0, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 100.0, 0.0, -0.35, 0.75,
-    ];
     assert_eq!(
-        wheel_create(handle, CREATED_ENTITY, &params)?,
+        wheel_create(handle, CREATED_ENTITY, &WHEEL_PARAMS)?,
         0,
         "the wheel creation failed"
     );
@@ -869,12 +884,7 @@ fn wheel_calls_reject_a_buffer_that_is_not_the_path_buffer() -> Result<(), Box<d
         "the foreign configuration buffer was accepted"
     );
     let param_address = wheel_address(handle, PARAM_VALUES * 8)?;
-    write_values(
-        handle,
-        &[
-            0.35, 20.0, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 100.0, 0.0, -0.35, 0.75,
-        ],
-    )?;
+    write_values(handle, &WHEEL_PARAMS)?;
     assert_eq!(
         unitas_runtime_wheel_create(handle, CREATED_ENTITY, param_address + 8),
         -2,
@@ -960,7 +970,7 @@ fn wheel_append_at_keeps_the_vehicle_mass_of_the_vehicle_it_joins() -> Result<()
         "the wheel creation failed"
     );
     let mut params = WHEEL_PARAMS;
-    params[9] = 999.0;
+    params[19] = 999.0;
     params[1] = 5.0;
     assert_eq!(
         wheel_append(handle, CREATED_ENTITY, &params)?,
@@ -994,6 +1004,42 @@ fn wheel_desc_at_reports_the_description_of_the_wheel() -> Result<(), Box<dyn Er
     assert_close(desc[6], 0.0, "the wheel motor torque");
     assert_close(desc[7], 0.0, "the wheel brake torque");
     assert_close(desc[8], 0.0, "the wheel steer angle");
+    assert_close(desc[9], 0.4, "the forward extremum slip");
+    assert_close(desc[10], 1.0, "the forward extremum value");
+    assert_close(desc[11], 0.8, "the forward asymptote slip");
+    assert_close(desc[12], 0.5, "the forward asymptote value");
+    assert_close(desc[13], 1.0, "the forward stiffness");
+    assert_close(desc[14], 0.4, "the sideways extremum slip");
+    assert_close(desc[15], 1.0, "the sideways extremum value");
+    assert_close(desc[16], 0.8, "the sideways asymptote slip");
+    assert_close(desc[17], 0.5, "the sideways asymptote value");
+    assert_close(desc[18], 1.0, "the sideways stiffness");
+    assert_eq!(unitas_runtime_destroy(handle), 0);
+    let _ = std::fs::remove_file(path);
+    Ok(())
+}
+
+#[test]
+fn wheel_configure_at_carries_the_friction_curve_of_the_description() -> Result<(), Box<dyn Error>>
+{
+    let (handle, vehicle, path) = loaded_vehicle("friction_config")?;
+    let configured = wheel_config(MOTOR_TORQUE, BRAKE_TORQUE, STEER_DEGREES);
+    assert_eq!(
+        wheel_configure(handle, vehicle, 0, &configured)?,
+        0,
+        "the wheel configuration failed"
+    );
+    let (desc, _) = test_read_wheel_configuration(handle, vehicle, 0)?;
+    assert_close(desc[9], 0.4, "the forward extremum slip");
+    assert_close(desc[10], 1.0, "the forward extremum value");
+    assert_close(desc[11], 0.8, "the forward asymptote slip");
+    assert_close(desc[12], 0.5, "the forward asymptote value");
+    assert_close(desc[13], 1.0, "the forward stiffness");
+    assert_close(desc[14], 0.6, "the sideways extremum slip");
+    assert_close(desc[15], 0.8, "the sideways extremum value");
+    assert_close(desc[16], 0.9, "the sideways asymptote slip");
+    assert_close(desc[17], 0.4, "the sideways asymptote value");
+    assert_close(desc[18], 2.0, "the sideways stiffness");
     assert_eq!(unitas_runtime_destroy(handle), 0);
     let _ = std::fs::remove_file(path);
     Ok(())
@@ -1013,6 +1059,16 @@ fn wheel_configure_at_writes_the_whole_description_of_the_indexed_wheel()
         MOTOR_TORQUE,
         BRAKE_TORQUE,
         STEER_DEGREES,
+        0.4,
+        1.0,
+        0.8,
+        0.5,
+        1.0,
+        0.6,
+        0.8,
+        0.9,
+        0.4,
+        2.0,
     ];
     assert_eq!(
         wheel_configure(handle, vehicle, 0, &configured)?,
@@ -1029,6 +1085,10 @@ fn wheel_configure_at_writes_the_whole_description_of_the_indexed_wheel()
     assert_close(desc[6], MOTOR_TORQUE, "the configured motor torque");
     assert_close(desc[7], BRAKE_TORQUE, "the configured brake torque");
     assert_close(desc[8], STEER_DEGREES, "the configured steer angle");
+    assert_close(desc[9], 0.4, "the configured forward extremum slip");
+    assert_close(desc[13], 1.0, "the configured forward stiffness");
+    assert_close(desc[14], 0.6, "the configured sideways extremum slip");
+    assert_close(desc[18], 2.0, "the configured sideways stiffness");
     let (other, _) = test_read_wheel_configuration(handle, vehicle, 1)?;
     assert_close(other[0], WHEEL_RADIUS, "the radius of the other wheel");
     assert_close(other[1], WHEEL_MASS, "the mass of the other wheel");

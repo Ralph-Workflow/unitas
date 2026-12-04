@@ -6,10 +6,15 @@ namespace Unitas.Bridge
 {
     public sealed partial class BridgeHost : IWheelProvider
     {
-        private const int WheelParamCount = 13;
-        private const int WheelDescCount = 9;
+        private const int WheelParamCount = 23;
+        private const int WheelDescCount = 19;
         private const int WheelStateCount = 17;
         private const int WheelPoseCount = 7;
+
+        /// <summary>The mass of the vehicle follows the description of the wheel,
+        /// and the place of the wheel follows the mass of the vehicle.</summary>
+        private const int WheelVehicleMassIndex = WheelDescCount;
+        private const int WheelCenterIndex = WheelVehicleMassIndex + 1;
 
         private static readonly Func<ulong, ulong, UIntPtr, ulong, int> WheelStateCrossing =
             RuntimeInterop.unitas_runtime_wheel_state_at;
@@ -317,14 +322,17 @@ namespace Unitas.Bridge
         private static void WriteWheelParam(IntPtr buffer, float vehicleMass, WheelSpec spec)
         {
             WriteWheelDesc(buffer, 0, spec);
-            WriteWheelValue(buffer, 9, vehicleMass);
-            WriteWheelValue(buffer, 10, spec.center.x);
-            WriteWheelValue(buffer, 11, spec.center.y);
-            WriteWheelValue(buffer, 12, spec.center.z);
+            WriteWheelValue(buffer, WheelVehicleMassIndex, vehicleMass);
+            WriteWheelValue(buffer, WheelCenterIndex, spec.center.x);
+            WriteWheelValue(buffer, WheelCenterIndex + 1, spec.center.y);
+            WriteWheelValue(buffer, WheelCenterIndex + 2, spec.center.z);
         }
 
         /// <summary>The description of the wheel in the order the native description
-        /// buffer carries it.</summary>
+        /// buffer carries it: the radius, the mass, the suspension distance, the
+        /// spring, the damper, the target position, the motor torque, the brake
+        /// torque, the steer angle, the forward friction curve and the sideways
+        /// friction curve.</summary>
         private static void WriteWheelDesc(IntPtr buffer, int offset, WheelSpec spec)
         {
             WriteWheelValue(buffer, offset + 0, spec.radius);
@@ -336,6 +344,20 @@ namespace Unitas.Bridge
             WriteWheelValue(buffer, offset + 6, spec.motorTorque);
             WriteWheelValue(buffer, offset + 7, spec.brakeTorque);
             WriteWheelValue(buffer, offset + 8, spec.steerAngle);
+            WriteWheelFriction(buffer, offset + 9, spec.forwardFriction);
+            WriteWheelFriction(buffer, offset + 14, spec.sidewaysFriction);
+        }
+
+        /// <summary>The friction curve in the order the native description buffer
+        /// carries it: the slip and the value of the extremum, the slip and the
+        /// value of the asymptote and the stiffness.</summary>
+        private static void WriteWheelFriction(IntPtr buffer, int offset, WheelFrictionCurve curve)
+        {
+            WriteWheelValue(buffer, offset + 0, curve.extremumSlip);
+            WriteWheelValue(buffer, offset + 1, curve.extremumValue);
+            WriteWheelValue(buffer, offset + 2, curve.asymptoteSlip);
+            WriteWheelValue(buffer, offset + 3, curve.asymptoteValue);
+            WriteWheelValue(buffer, offset + 4, curve.stiffness);
         }
 
         private static WheelSpec ReadWheelDesc(IntPtr buffer)
@@ -351,6 +373,20 @@ namespace Unitas.Bridge
                 motorTorque = (float)ReadWheelValue(buffer, 6),
                 brakeTorque = (float)ReadWheelValue(buffer, 7),
                 steerAngle = (float)ReadWheelValue(buffer, 8),
+                forwardFriction = ReadWheelFriction(buffer, 9),
+                sidewaysFriction = ReadWheelFriction(buffer, 14),
+            };
+        }
+
+        private static WheelFrictionCurve ReadWheelFriction(IntPtr buffer, int offset)
+        {
+            return new WheelFrictionCurve
+            {
+                extremumSlip = (float)ReadWheelValue(buffer, offset + 0),
+                extremumValue = (float)ReadWheelValue(buffer, offset + 1),
+                asymptoteSlip = (float)ReadWheelValue(buffer, offset + 2),
+                asymptoteValue = (float)ReadWheelValue(buffer, offset + 3),
+                stiffness = (float)ReadWheelValue(buffer, offset + 4),
             };
         }
     }

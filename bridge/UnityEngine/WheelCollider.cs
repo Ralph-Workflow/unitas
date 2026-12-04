@@ -23,6 +23,15 @@ namespace UnityEngine
         public float sidewaysSlip;
     }
 
+    /// <summary>The friction curve a wheel authors for one direction of the tire.</summary>
+    public struct WheelFrictionCurve
+    {
+        public float extremumSlip;
+        public float extremumValue;
+        public float asymptoteSlip;
+        public float asymptoteValue;
+        public float stiffness;
+    }
     /// <summary>The authored parameters of one wheel of a vehicle.</summary>
     public struct WheelSpec
     {
@@ -36,6 +45,8 @@ namespace UnityEngine
         public float motorTorque;
         public float brakeTorque;
         public float steerAngle;
+        public WheelFrictionCurve forwardFriction;
+        public WheelFrictionCurve sidewaysFriction;
         public Vector3 center;
     }
 
@@ -194,6 +205,10 @@ namespace UnityEngine
                 PushConfiguration();
             }
         }
+        /// <summary>The friction curve of the tire in the direction of the drive.</summary>
+        public WheelFrictionCurve forwardFriction => LiveSpec().forwardFriction;
+        /// <summary>The friction curve of the tire in the direction of the side.</summary>
+        public WheelFrictionCurve sidewaysFriction => LiveSpec().sidewaysFriction;
 
         public bool isGrounded
         {

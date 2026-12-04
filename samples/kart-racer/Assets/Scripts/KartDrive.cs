@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Unitas.Samples.KartRacer
@@ -24,6 +25,15 @@ namespace Unitas.Samples.KartRacer
         private const float AiTargetSpeed = 8f;
         private const int MaxLaps = 3;
 
+        // The circuit: the waypoints the scene authors for the loop, the
+        // distance at which a waypoint counts as reached and the speed the kart
+        // keeps when it closes on a waypoint.
+        private const string WaypointNamePrefix = "CircuitWaypoint";
+        private const int MaxWaypoints = 16;
+        private const float WaypointReachDistance = 5f;
+        private const float CornerSlowdownDistance = 14f;
+        private const float CornerSteerAngle = 30f;
+
         [SerializeField]
         private float maxMotorTorque = DefaultMaxMotorTorque;
 
@@ -48,6 +58,8 @@ namespace Unitas.Samples.KartRacer
         private WheelCollider[] _wheels = new WheelCollider[0];
         private Transform?[] _wheelVisuals = new Transform?[0];
         private Rigidbody? _body;
+        private Vector3[] _waypoints = new Vector3[0];
+        private int _waypointIndex;
         private bool _targetSpeedReported;
         private bool _steerReported;
         private bool _braking;
@@ -81,6 +93,28 @@ namespace Unitas.Samples.KartRacer
             _autopilot = autopilot;
             _ownsReports = _isPlayerKart;
             _pace = speedMultiplier;
+            _waypoints = ResolveWaypoints();
+        }
+
+        /// <summary>
+        /// The waypoints the scene authors for the circuit loop. The grid reads
+        /// them from the scene, so the loop and its walls stay in one place.
+        /// </summary>
+        private static Vector3[] ResolveWaypoints()
+        {
+            List<Vector3> points = new List<Vector3>();
+            for (int index = 1; index <= MaxWaypoints; index++)
+            {
+                GameObject? waypoint = GameObject.Find(WaypointNamePrefix + index.ToString());
+                if (waypoint == null)
+                {
+                    break;
+                }
+
+                points.Add(waypoint.transform.position);
+            }
+
+            return points.ToArray();
         }
 
         private new void Update()
@@ -146,6 +180,12 @@ namespace Unitas.Samples.KartRacer
                 return;
             }
 
+            if (_raceManager != null && _raceManager.CircuitArmed)
+            {
+                DriveCircuit(body);
+                return;
+            }
+
             if (_raceLogic != null && _raceLogic.LapCount >= MaxLaps)
             {
                 _finished = true;
@@ -160,6 +200,71 @@ namespace Unitas.Samples.KartRacer
             float speed = body.velocity.magnitude;
             float throttle = speed < AiTargetSpeed * _pace ? 1f : 0f;
             ApplyDrive(throttle, 0f, false);
+        }
+
+        /// <summary>
+        /// Drives the circuit: the kart steers toward the active waypoint
+        /// through the same steer angle surface the player input uses, slows
+        /// into the corners and takes the next waypoint when it reaches one.
+        /// </summary>
+        private void DriveCircuit(Rigidbody body)
+        {
+            if (_raceManager != null
+                && _raceManager.LapCount(gameObject.name) >= RaceManager.CircuitLaps)
+            {
+                _finished = true;
+            }
+
+            if (_finished)
+            {
+                ApplyDrive(0f, 0f, true);
+                return;
+            }
+
+            if (_waypoints.Length == 0)
+            {
+                ApplyDrive(1f, 0f, false);
+                return;
+            }
+
+            Vector3 toTarget = _waypoints[_waypointIndex] - body.position;
+            toTarget.y = 0f;
+            float distance = toTarget.magnitude;
+
+            Vector3 forward = body.transform.forward;
+            float heading = Mathf.Atan2(
+                forward.z * toTarget.x - forward.x * toTarget.z,
+                Vector3.Dot(forward, toTarget)) * Mathf.Rad2Deg;
+            float steer = Mathf.Clamp(heading / CornerSteerAngle, -1f, 1f);
+
+            if (distance < WaypointReachDistance)
+            {
+                _waypointIndex = (_waypointIndex + 1) % _waypoints.Length;
+            }
+
+            float speed = body.velocity.magnitude;
+            float pace = AiTargetSpeed * _pace;
+            if (distance < CornerSlowdownDistance)
+            {
+                pace = Mathf.Min(pace, 2f + distance * 0.6f);
+            }
+
+            ApplyDrive(speed < pace ? 1f : 0f, steer, false);
+        }
+
+        /// <summary>
+        /// Reports the lap markers the kart crossed. The race manager counts
+        /// the lap from the markers in order, so a kart that only runs the
+        /// straight track never completes a circuit lap.
+        /// </summary>
+        private new void OnTriggerEnter(Collider other)
+        {
+            if (other == null || other.gameObject == null || _raceManager == null)
+            {
+                return;
+            }
+
+            _raceManager.ReportGate(gameObject.name, other.gameObject.name);
         }
 
         private void ApplyDrive(float throttle, float steer, bool handbrake)

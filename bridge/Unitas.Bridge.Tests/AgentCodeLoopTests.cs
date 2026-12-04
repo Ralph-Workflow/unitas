@@ -279,8 +279,12 @@ namespace Unitas.Bridge.Tests
                     {
                         sawShieldBoosterInPlay = true;
                         Check.Equal("AUT-005 play mode ShieldBooster is enabled", true, obs.Enabled);
-                        Check.Equal("AUT-005 play mode ShieldBooster Awake mutated GameObject name", "HeroPrefab_ShieldReady_75", obs.GameObjectName);
-                        Check.Equal("AUT-005 play mode ShieldBooster Update advanced position x across 3 ticks", 78f, obs.PositionX);
+                        // The prefab authors ShieldPoints 120 and ActivationTag
+                        // "Overcharged"; the instance inherits them, so the
+                        // script reads the prefab's authored values, exactly as
+                        // the packaged player already delivered them.
+                        Check.Equal("AUT-005 play mode ShieldBooster Awake mutated GameObject name", "HeroPrefab_Overcharged_120", obs.GameObjectName);
+                        Check.Equal("AUT-005 play mode ShieldBooster Update advanced position x across 3 ticks", 123f, obs.PositionX);
                         Check.Equal("AUT-005 play mode ShieldBooster Start set position y to 2", 2f, obs.PositionY);
                     }
                 }

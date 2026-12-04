@@ -20,6 +20,27 @@ namespace Unitas.Bridge
         private const float DefaultWheelDamper = 4500f;
         private const float DefaultWheelTargetPosition = 0.5f;
 
+        /// <summary>The friction curve a wheel document is reading.</summary>
+        private enum WheelFrictionBlock
+        {
+            None,
+            Forward,
+            Sideways,
+        }
+
+        /// <summary>
+        /// The friction curve a wheel keeps when a document names none. The
+        /// native world reads the same curve from a document that names none.
+        /// </summary>
+        private static readonly WheelFrictionCurve DefaultWheelFriction = new WheelFrictionCurve
+        {
+            extremumSlip = 0.4f,
+            extremumValue = 1f,
+            asymptoteSlip = 0.8f,
+            asymptoteValue = 0.5f,
+            stiffness = 1f,
+        };
+
         /// <summary>The wheels the scene document and its prefabs authored.</summary>
         private readonly List<SceneWheelRecord> _sceneWheels = new List<SceneWheelRecord>();
 
@@ -49,6 +70,18 @@ namespace Unitas.Bridge
                     state.CurrentWheelTargetPosition = ParseFloatValue(line, state.CurrentWheelTargetPosition);
                     return;
                 }
+            }
+
+            if (state.CurrentWheelFrictionBlock != WheelFrictionBlock.None)
+            {
+                if (ApplyWheelFrictionValue(state, line))
+                {
+                    return;
+                }
+
+                // The block of the curve ends at the first line that is not one
+                // of its values.
+                state.CurrentWheelFrictionBlock = WheelFrictionBlock.None;
             }
 
             if (line.StartsWith("m_GameObject:", StringComparison.Ordinal))
@@ -91,6 +124,113 @@ namespace Unitas.Bridge
             {
                 state.CurrentWheelCenter = ParseVector3Value(line, state.CurrentWheelCenter);
             }
+            else if (line.StartsWith("m_ForwardFriction:", StringComparison.Ordinal))
+            {
+                ApplyWheelFrictionLine(state, line, WheelFrictionBlock.Forward);
+            }
+            else if (line.StartsWith("m_SidewaysFriction:", StringComparison.Ordinal))
+            {
+                ApplyWheelFrictionLine(state, line, WheelFrictionBlock.Sideways);
+            }
+        }
+
+        /// <summary>
+        /// Reads the friction curve of a wheel. Unity writes the curve inline,
+        /// other exporters write its values on their own lines, so both shapes
+        /// are read.
+        /// </summary>
+        private static void ApplyWheelFrictionLine(SceneDocumentParseState state, string line, WheelFrictionBlock block)
+        {
+            state.CurrentWheelFrictionBlock = WheelFrictionBlock.None;
+            string tail = line.Substring(line.IndexOf(':', StringComparison.Ordinal) + 1).Trim();
+            if (tail.Length == 0)
+            {
+                state.CurrentWheelFrictionBlock = block;
+                return;
+            }
+
+            int braceStart = tail.IndexOf('{', StringComparison.Ordinal);
+            int braceEnd = tail.LastIndexOf('}');
+            if (braceStart < 0 || braceEnd <= braceStart)
+            {
+                return;
+            }
+
+            string inner = tail.Substring(braceStart + 1, braceEnd - braceStart - 1);
+            string[] parts = inner.Split(',');
+            for (int index = 0; index < parts.Length; index++)
+            {
+                SetWheelFriction(state, block, WheelFrictionPart(CurrentWheelFriction(state, block), parts[index].Trim()));
+            }
+        }
+
+        /// <summary>
+        /// Reads one value of the friction curve a wheel document writes on its
+        /// own lines. The line ends the block of the curve when it names none
+        /// of its values.
+        /// </summary>
+        private static bool ApplyWheelFrictionValue(SceneDocumentParseState state, string line)
+        {
+            if (!line.StartsWith("m_ExtremumSlip:", StringComparison.Ordinal)
+                && !line.StartsWith("m_ExtremumValue:", StringComparison.Ordinal)
+                && !line.StartsWith("m_AsymptoteSlip:", StringComparison.Ordinal)
+                && !line.StartsWith("m_AsymptoteValue:", StringComparison.Ordinal)
+                && !line.StartsWith("m_Stiffness:", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            WheelFrictionBlock block = state.CurrentWheelFrictionBlock;
+            SetWheelFriction(state, block, WheelFrictionPart(CurrentWheelFriction(state, block), line));
+            return true;
+        }
+
+        /// <summary>The curve of the block a wheel document is reading.</summary>
+        private static WheelFrictionCurve CurrentWheelFriction(SceneDocumentParseState state, WheelFrictionBlock block)
+        {
+            return block == WheelFrictionBlock.Forward
+                ? state.CurrentWheelForwardFriction
+                : state.CurrentWheelSidewaysFriction;
+        }
+
+        /// <summary>Keeps the curve of the block a wheel document is reading.</summary>
+        private static void SetWheelFriction(SceneDocumentParseState state, WheelFrictionBlock block, WheelFrictionCurve curve)
+        {
+            if (block == WheelFrictionBlock.Forward)
+            {
+                state.CurrentWheelForwardFriction = curve;
+            }
+            else
+            {
+                state.CurrentWheelSidewaysFriction = curve;
+            }
+        }
+
+        /// <summary>Reads one value of a friction curve.</summary>
+        private static WheelFrictionCurve WheelFrictionPart(WheelFrictionCurve curve, string part)
+        {
+            if (part.StartsWith("m_ExtremumSlip:", StringComparison.Ordinal))
+            {
+                curve.extremumSlip = ParseFloatValue(part, curve.extremumSlip);
+            }
+            else if (part.StartsWith("m_ExtremumValue:", StringComparison.Ordinal))
+            {
+                curve.extremumValue = ParseFloatValue(part, curve.extremumValue);
+            }
+            else if (part.StartsWith("m_AsymptoteSlip:", StringComparison.Ordinal))
+            {
+                curve.asymptoteSlip = ParseFloatValue(part, curve.asymptoteSlip);
+            }
+            else if (part.StartsWith("m_AsymptoteValue:", StringComparison.Ordinal))
+            {
+                curve.asymptoteValue = ParseFloatValue(part, curve.asymptoteValue);
+            }
+            else if (part.StartsWith("m_Stiffness:", StringComparison.Ordinal))
+            {
+                curve.stiffness = ParseFloatValue(part, curve.stiffness);
+            }
+
+            return curve;
         }
 
         /// <summary>
@@ -149,6 +289,9 @@ namespace Unitas.Bridge
             state.CurrentWheelSteerAngle = 0f;
             state.CurrentWheelCenter = Vector3.zero;
             state.CurrentWheelSpringBlock = false;
+            state.CurrentWheelForwardFriction = DefaultWheelFriction;
+            state.CurrentWheelSidewaysFriction = DefaultWheelFriction;
+            state.CurrentWheelFrictionBlock = WheelFrictionBlock.None;
         }
 
         /// <summary>The wheel a document authored.</summary>
@@ -166,6 +309,8 @@ namespace Unitas.Bridge
                 state.CurrentWheelMotorTorque,
                 state.CurrentWheelBrakeTorque,
                 state.CurrentWheelSteerAngle,
+                state.CurrentWheelForwardFriction,
+                state.CurrentWheelSidewaysFriction,
                 state.CurrentWheelCenter);
         }
 
@@ -194,7 +339,22 @@ namespace Unitas.Bridge
                 steerAngle = float.IsNaN(record.SteerAngle) || float.IsInfinity(record.SteerAngle)
                     ? 0f
                     : record.SteerAngle,
+                forwardFriction = WheelFriction(record.ForwardFriction),
+                sidewaysFriction = WheelFriction(record.SidewaysFriction),
                 center = record.Center,
+            };
+        }
+
+        /// <summary>The friction curve the native world keeps for a wheel.</summary>
+        private static WheelFrictionCurve WheelFriction(WheelFrictionCurve curve)
+        {
+            return new WheelFrictionCurve
+            {
+                extremumSlip = WheelValue(curve.extremumSlip, DefaultWheelFriction.extremumSlip, 0f, true),
+                extremumValue = WheelValue(curve.extremumValue, DefaultWheelFriction.extremumValue, 0f, true),
+                asymptoteSlip = WheelValue(curve.asymptoteSlip, DefaultWheelFriction.asymptoteSlip, 0f, true),
+                asymptoteValue = WheelValue(curve.asymptoteValue, DefaultWheelFriction.asymptoteValue, 0f, true),
+                stiffness = WheelValue(curve.stiffness, DefaultWheelFriction.stiffness, 0f, true),
             };
         }
 
@@ -364,6 +524,8 @@ namespace Unitas.Bridge
                 float motorTorque,
                 float brakeTorque,
                 float steerAngle,
+                WheelFrictionCurve forwardFriction,
+                WheelFrictionCurve sidewaysFriction,
                 Vector3 center)
             {
                 GameObjectFileId = gameObjectFileId;
@@ -377,6 +539,8 @@ namespace Unitas.Bridge
                 MotorTorque = motorTorque;
                 BrakeTorque = brakeTorque;
                 SteerAngle = steerAngle;
+                ForwardFriction = forwardFriction;
+                SidewaysFriction = sidewaysFriction;
                 Center = center;
             }
 
@@ -401,6 +565,10 @@ namespace Unitas.Bridge
             public float BrakeTorque { get; }
 
             public float SteerAngle { get; }
+
+            public WheelFrictionCurve ForwardFriction { get; }
+
+            public WheelFrictionCurve SidewaysFriction { get; }
 
             public Vector3 Center { get; }
         }

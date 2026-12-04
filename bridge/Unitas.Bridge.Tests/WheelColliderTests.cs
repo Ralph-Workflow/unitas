@@ -59,6 +59,7 @@ namespace Unitas.Bridge.Tests
                 TestDynamicAttachGrowsTheVehicle(scenePath);
                 TestNestedRigidbodyOwnsItsWheel(scenePath);
                 TestWheelSettingsReachTheNativeWheel(scenePath);
+                TestCookedWheelFrictionReachesTheNativeWheel(scenePath);
                 TestWheelCrossingsDoNotAllocate(scenePath);
                 TestStagedSceneDrivesItsWheels(stagedScenePath);
                 TestZeroReleaseClearsTheNativeWheel(scenePath);
@@ -512,6 +513,59 @@ namespace Unitas.Bridge.Tests
 
                 host.Shutdown();
             }
+        }
+
+        /// <summary>
+        /// The friction curve a cooked wheel authored reaches the native wheel:
+        /// the description the native wheel holds carries the authored curve.
+        /// </summary>
+        private static void TestCookedWheelFrictionReachesTheNativeWheel(string scenePath)
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                host.LoadScene(scenePath);
+
+                WheelCollider? wheel = FrontLeftWheel();
+                if (wheel == null)
+                {
+                    Check.That("The wheel of the cooked scene exists", false);
+                    return;
+                }
+
+                IWheelProvider? provider = WheelProvider.Provider;
+                Check.That("The wheel provider is the running host", provider != null);
+                if (provider == null)
+                {
+                    return;
+                }
+
+                Check.That(
+                    "The native wheel holds the description of the wheel",
+                    provider.TryReadWheelDesc(wheel.VehicleEntity, wheel.WheelIndex, out WheelSpec desc));
+                CheckFriction("The native wheel holds the authored forward friction", desc.forwardFriction, 0.2f, 1f, 0.8f, 0.75f, 1.5f);
+                CheckFriction("The native wheel holds the authored sideways friction", desc.sidewaysFriction, 0.2f, 1f, 0.8f, 0.75f, 1.5f);
+                CheckFriction("The component reads the forward friction from the native wheel", wheel.forwardFriction, 0.2f, 1f, 0.8f, 0.75f, 1.5f);
+                CheckFriction("The component reads the sideways friction from the native wheel", wheel.sidewaysFriction, 0.2f, 1f, 0.8f, 0.75f, 1.5f);
+
+                host.Shutdown();
+            }
+        }
+
+        /// <summary>The curve of a wheel in the order the native wheel holds it.</summary>
+        private static void CheckFriction(
+            string name,
+            WheelFrictionCurve curve,
+            float extremumSlip,
+            float extremumValue,
+            float asymptoteSlip,
+            float asymptoteValue,
+            float stiffness)
+        {
+            Check.Equal(name + " carries the authored extremum slip", extremumSlip, curve.extremumSlip);
+            Check.Equal(name + " carries the authored extremum value", extremumValue, curve.extremumValue);
+            Check.Equal(name + " carries the authored asymptote slip", asymptoteSlip, curve.asymptoteSlip);
+            Check.Equal(name + " carries the authored asymptote value", asymptoteValue, curve.asymptoteValue);
+            Check.Equal(name + " carries the authored stiffness", stiffness, curve.stiffness);
         }
 
         /// <summary>

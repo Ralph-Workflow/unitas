@@ -1,0 +1,94 @@
+{
+  "name": "kart_circuit",
+  "steps": [
+    {
+      "load_scene": {
+        "path": "Assets/Scenes/KartTrack.unity"
+      }
+    },
+    {
+      "tick": {
+        "frames": 100,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "C",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "C",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "Return",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "Return",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 3000,
+        "delta_seconds": 0.02
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "the_circuit_is_armed",
+      "after_step": 6,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Circuit armed"
+    },
+    {
+      "id": "the_race_starts_on_the_circuit",
+      "after_step": 10,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Race started"
+    },
+    {
+      "id": "the_first_lap_is_completed",
+      "after_step": 10,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Circuit lap 1 completed"
+    },
+    {
+      "id": "the_circuit_race_has_a_result",
+      "after_step": 10,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Race results: 1."
+    }
+  ]
+}

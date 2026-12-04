@@ -671,6 +671,10 @@ impl Vehicle {
         let damping_scale = self.damping_scale(step, inertia);
         let gravity = scale(world.gravity(), self.mass);
         let mass = self.mass;
+        let inputs = StepInputs {
+            damping_scale,
+            contacts: self.wheels.len(),
+        };
         let mut transient = snapshot.clone();
         let mut force = [0.0; 3];
         let mut torque = [0.0; 3];
@@ -685,7 +689,7 @@ impl Vehicle {
                     &transient,
                     world,
                     step,
-                    damping_scale,
+                    &inputs,
                     hits[index].as_ref(),
                 );
                 wheel_force = add(wheel_force, current_force);
@@ -729,6 +733,10 @@ impl Vehicle {
         };
         let mut force = base;
         let mut torque = [0.0; 3];
+        let inputs = StepInputs {
+            damping_scale,
+            contacts: self.wheels.len(),
+        };
         for wheel in &mut self.wheels {
             let hit = cast_wheel(world, &frame, wheel);
             let (wheel_force, wheel_torque) = step_wheel(
@@ -737,7 +745,7 @@ impl Vehicle {
                 &frame,
                 world,
                 delta_seconds,
-                damping_scale,
+                &inputs,
                 hit.as_ref(),
             );
             force = add(force, wheel_force);
@@ -857,7 +865,7 @@ fn step_wheel(
     motion: &VehicleFrame,
     world: &World,
     delta_seconds: f64,
-    damping_scale: f64,
+    inputs: &StepInputs,
     hit: Option<&crate::query::QueryHit>,
 ) -> ([f64; 3], [f64; 3]) {
     let desc = wheel.desc;
@@ -886,19 +894,30 @@ fn step_wheel(
             inertia,
             attachment,
             down,
-            damping_scale,
+            damping_scale: inputs.damping_scale,
+            contacts: inputs.contacts,
         },
         hit,
     )
 }
 
 // The numbers a grounded wheel step needs that the caller already computed.
+#[derive(Clone, Copy)]
 struct GroundedWheelInputs {
     motor_torque: f64,
     inertia: f64,
     attachment: [f64; 3],
     down: [f64; 3],
     damping_scale: f64,
+    contacts: usize,
+}
+
+/// The share of the step a wheel may take: the share of the damper force the
+/// explicit integrator allows and the number of contacts of the vehicle that
+/// share the impulse that may arrest the sideways motion of the body.
+struct StepInputs {
+    damping_scale: f64,
+    contacts: usize,
 }
 
 fn step_grounded_wheel(
@@ -911,11 +930,10 @@ fn step_grounded_wheel(
     hit: &crate::query::QueryHit,
 ) -> ([f64; 3], [f64; 3]) {
     let GroundedWheelInputs {
-        motor_torque,
-        inertia,
         attachment,
         down,
         damping_scale,
+        ..
     } = inputs;
     let desc = wheel.desc;
     let (normal, forward_dir, sideways_dir) = wheel_contact_axes(&desc, frame, down, hit.normal);
@@ -935,8 +953,7 @@ fn step_grounded_wheel(
     );
     let (longitudinal, lateral) = compute_wheel_tire_forces(
         wheel,
-        motor_torque,
-        inertia,
+        &inputs,
         delta_seconds,
         normal_force.max(0.0),
         (forward_speed, sideways_speed),
@@ -1046,13 +1063,15 @@ fn compute_wheel_suspension(
 
 fn compute_wheel_tire_forces(
     wheel: &mut WheelCollider,
-    motor_torque: f64,
-    inertia: f64,
+    inputs: &GroundedWheelInputs,
     delta_seconds: f64,
     load: f64,
     speeds: (f64, f64),
     slips: (f64, f64),
 ) -> (f64, f64) {
+    let motor_torque = inputs.motor_torque;
+    let inertia = inputs.inertia;
+    let contacts = inputs.contacts.max(1);
     let (forward_speed, sideways_speed) = speeds;
     let (forward_slip, sideways_slip) = slips;
     let desc = wheel.desc;
@@ -1096,10 +1115,13 @@ fn compute_wheel_tire_forces(
     // A sideways impulse larger than the sideways speed it reacts to
     // reverses that speed inside the step, and the reversed slip drives the
     // tire the other way: the kart pumps itself sideways. The tire may only
-    // take a small share of the impulse that would arrest the sideways
-    // speed.
+    // take the impulse that arrests the sideways speed of its contact, and
+    // the load share of the wheel is the mass that impulse acts on. The
+    // contacts of the vehicle share the impulse that may arrest the sideways
+    // motion of the body, so that no contact reverses its own sideways
+    // speed and the shared damping stays inside the explicit bound.
     let max_arrest = if delta_seconds > 0.0 {
-        0.05 * (load / 9.81) * sideways_speed.abs() / delta_seconds
+        (load / 9.81) * sideways_speed.abs() / (delta_seconds * contacts as f64)
     } else {
         raw_lateral
     };

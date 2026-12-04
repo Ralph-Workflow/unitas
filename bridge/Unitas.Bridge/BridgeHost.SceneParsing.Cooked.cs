@@ -414,6 +414,8 @@ namespace Unitas.Bridge
             public float MotorTorque;
             public float BrakeTorque;
             public float SteerAngle;
+            public WheelFrictionCurve ForwardFriction;
+            public WheelFrictionCurve SidewaysFriction;
             public Vector3 Center;
         }
 
@@ -441,6 +443,8 @@ namespace Unitas.Bridge
                     MotorTorque = (float)wheel.GetProperty("motor_torque").GetDouble(),
                     BrakeTorque = (float)wheel.GetProperty("brake_torque").GetDouble(),
                     SteerAngle = (float)wheel.GetProperty("steer_angle").GetDouble(),
+                    ForwardFriction = ReadCookedFriction(wheel, "forward_friction"),
+                    SidewaysFriction = ReadCookedFriction(wheel, "sideways_friction"),
                     Center = ReadVector3(wheel.GetProperty("center")),
                 };
                 if (!IsUsableCookedWheel(parsed))
@@ -528,6 +532,8 @@ namespace Unitas.Bridge
                         motorTorque = record.MotorTorque,
                         brakeTorque = record.BrakeTorque,
                         steerAngle = record.SteerAngle,
+                        forwardFriction = record.ForwardFriction,
+                        sidewaysFriction = record.SidewaysFriction,
                         center = record.Center,
                     });
                     owner.AttachComponent(wheel, typeof(WheelCollider));
@@ -776,6 +782,36 @@ namespace Unitas.Bridge
             }
 
             return points.ToArray();
+        }
+
+        /// <summary>The friction curve a cooked wheel authored.</summary>
+        private static WheelFrictionCurve ReadCookedFriction(JsonElement wheel, string name)
+        {
+            if (!wheel.TryGetProperty(name, out JsonElement friction) || friction.ValueKind != JsonValueKind.Object)
+            {
+                return DefaultWheelFriction;
+            }
+
+            return new WheelFrictionCurve
+            {
+                extremumSlip = ReadCookedFloat(friction, "extremum_slip", DefaultWheelFriction.extremumSlip),
+                extremumValue = ReadCookedFloat(friction, "extremum_value", DefaultWheelFriction.extremumValue),
+                asymptoteSlip = ReadCookedFloat(friction, "asymptote_slip", DefaultWheelFriction.asymptoteSlip),
+                asymptoteValue = ReadCookedFloat(friction, "asymptote_value", DefaultWheelFriction.asymptoteValue),
+                stiffness = ReadCookedFloat(friction, "stiffness", DefaultWheelFriction.stiffness),
+            };
+        }
+
+        /// <summary>The value a cooked document authored, or the fallback.</summary>
+        private static float ReadCookedFloat(JsonElement element, string name, float fallback)
+        {
+            if (!element.TryGetProperty(name, out JsonElement value) || value.ValueKind != JsonValueKind.Number)
+            {
+                return fallback;
+            }
+
+            double parsed = value.GetDouble();
+            return double.IsNaN(parsed) || double.IsInfinity(parsed) ? fallback : (float)parsed;
         }
 
         private static Vector3 ReadVector3(JsonElement value)

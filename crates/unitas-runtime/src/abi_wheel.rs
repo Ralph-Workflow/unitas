@@ -1,17 +1,25 @@
 use unitas_core::EntityId;
-use unitas_physics::wheel::{SuspensionSpring, Vehicle, WheelCollider, WheelDesc};
+use unitas_physics::wheel::{
+    SuspensionSpring, Vehicle, WheelCollider, WheelDesc, WheelFrictionCurve,
+};
 
 use crate::abi::abi_joints::read_f64_slice;
 use crate::error::RuntimeError;
 
-const WHEEL_PARAM_COUNT: usize = 13;
 const WHEEL_STATE_COUNT: usize = 17;
 const WHEEL_POSE_COUNT: usize = 7;
 const WHEEL_COUNT_VALUES: usize = 1;
 
 /// The description of a wheel: radius, mass, suspension distance, spring,
-/// damper, target position, motor torque, brake torque and steer angle.
-const WHEEL_DESC_COUNT: usize = 9;
+/// damper, target position, motor torque, brake torque, steer angle, the
+/// forward friction curve and the sideways friction curve. The friction curve
+/// carries the slip and the value of the extremum, the slip and the value of
+/// the asymptote and the stiffness.
+const WHEEL_DESC_COUNT: usize = 19;
+
+/// The parameter buffer of a wheel: the description, the mass of the vehicle
+/// and the place of the wheel.
+const WHEEL_PARAM_COUNT: usize = WHEEL_DESC_COUNT + 4;
 
 /// The mass of the vehicle follows the description of the wheel, and the place
 /// of the wheel follows the mass of the vehicle.
@@ -25,12 +33,23 @@ fn write_values(state: &mut crate::abi::RuntimeState, values: &[f64]) {
     }
 }
 
+/// The friction curve a wheel description carries. A curve of zeros names no
+/// curve, so the wheel keeps the curve the native world defaults to.
+fn friction_curve(values: &[f64]) -> WheelFrictionCurve {
+    if values.iter().all(|value| *value == 0.0) {
+        return WheelFrictionCurve::default();
+    }
+    WheelFrictionCurve::new(values[0], values[1], values[2], values[3], values[4])
+}
+
 /// The description the parameter buffer carries, starting at the radius.
 fn desc_from_values(values: &[f64]) -> Option<WheelDesc> {
     let mut desc = WheelDesc::new(values[0], values[2]).ok()?;
     desc = desc
         .with_mass(values[1])
-        .with_suspension_spring(SuspensionSpring::new(values[3], values[4], values[5]));
+        .with_suspension_spring(SuspensionSpring::new(values[3], values[4], values[5]))
+        .with_forward_friction(friction_curve(&values[9..14]))
+        .with_sideways_friction(friction_curve(&values[14..19]));
     if values[6] != 0.0 {
         desc = desc.with_motor_torque(values[6]);
     }
@@ -55,7 +74,9 @@ fn configured_desc(desc: &WheelDesc, values: &[f64]) -> Option<WheelDesc> {
     configured = configured
         .with_motor_torque(values[6])
         .with_brake_torque(values[7])
-        .with_steer_angle(values[8]);
+        .with_steer_angle(values[8])
+        .with_forward_friction(friction_curve(&values[9..14]))
+        .with_sideways_friction(friction_curve(&values[14..19]));
     configured.validate().ok()?;
     Some(configured)
 }
@@ -72,6 +93,16 @@ fn desc_values(desc: &WheelDesc) -> [f64; WHEEL_DESC_COUNT] {
         desc.motor_torque,
         desc.brake_torque,
         desc.steer_angle_deg,
+        desc.forward_friction.extremum_slip,
+        desc.forward_friction.extremum_value,
+        desc.forward_friction.asymptote_slip,
+        desc.forward_friction.asymptote_value,
+        desc.forward_friction.stiffness,
+        desc.sideways_friction.extremum_slip,
+        desc.sideways_friction.extremum_value,
+        desc.sideways_friction.asymptote_slip,
+        desc.sideways_friction.asymptote_value,
+        desc.sideways_friction.stiffness,
     ]
 }
 

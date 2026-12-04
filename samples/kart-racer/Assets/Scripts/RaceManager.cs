@@ -14,19 +14,51 @@ namespace Unitas.Samples.KartRacer
     {
         private const string FallbackScenePath = "Assets/Scenes/KartTrack.unity";
 
+        /// <summary>The laps a circuit race runs before the karts brake to a stop.</summary>
+        public const int CircuitLaps = 1;
+
+        // The lap markers of the circuit in the order a kart crosses them: the
+        // start line, the two lap markers and the start line again. A lap only
+        // counts when the kart takes the markers in this order.
+        private static readonly string[] CircuitGateSequence =
+        {
+            "LapTrigger",
+            "LapTrigger2",
+            "LapTrigger3",
+            "LapTrigger2",
+            "LapTrigger",
+        };
+
         private readonly List<string> _finishOrder = new List<string>();
         private readonly List<string> _grid = new List<string>();
+        private readonly Dictionary<string, int> _gateProgress = new Dictionary<string, int>();
+        private readonly Dictionary<string, int> _circuitLaps = new Dictionary<string, int>();
+        private readonly Dictionary<string, float> _lapClock = new Dictionary<string, float>();
         private string _scenePath = string.Empty;
         private float _preRaceElapsed;
         private bool _raceStarted;
         private bool _startKeyDown;
         private bool _restartKeyDown;
         private bool _restartArmed;
+        private bool _circuitArmed;
+        private bool _circuitKeyDown;
 
         /// <summary>True once the start key released the grid onto the track.</summary>
         public bool IsRacing
         {
             get { return _raceStarted; }
+        }
+
+        /// <summary>True when the grid drives the waypoint circuit.</summary>
+        public bool CircuitArmed
+        {
+            get { return _circuitArmed; }
+        }
+
+        /// <summary>The circuit laps the kart completed.</summary>
+        public int LapCount(string kartName)
+        {
+            return _circuitLaps.TryGetValue(kartName, out int laps) ? laps : 0;
         }
 
         /// <summary>The karts that finished, in the order they crossed the line.</summary>
@@ -70,6 +102,64 @@ namespace Unitas.Samples.KartRacer
         /// <summary>Records a kart that completed the race.</summary>
         public void ReportFinish(string kartName)
         {
+            if (_circuitArmed)
+            {
+                // The circuit counts its own laps, the marker counter of the
+                // straight track does not finish a circuit race.
+                return;
+            }
+
+            FinishKart(kartName);
+        }
+
+        /// <summary>
+        /// Counts the lap markers a kart crossed. A lap needs the start line,
+        /// the two lap markers in order and the start line again, so a kart
+        /// that runs the straight track never completes a circuit lap.
+        /// </summary>
+        public void ReportGate(string kartName, string gateName)
+        {
+            if (!_circuitArmed)
+            {
+                return;
+            }
+
+            int progress = _gateProgress.TryGetValue(kartName, out int reached) ? reached : 0;
+            bool expected = progress < CircuitGateSequence.Length
+                && string.Equals(gateName, CircuitGateSequence[progress], System.StringComparison.Ordinal);
+            if (!expected)
+            {
+                // A marker out of order restarts the lap at the start line.
+                progress = 0;
+                if (!string.Equals(gateName, CircuitGateSequence[0], System.StringComparison.Ordinal))
+                {
+                    _gateProgress[kartName] = progress;
+                    return;
+                }
+            }
+
+            progress++;
+            _gateProgress[kartName] = progress;
+            if (progress < CircuitGateSequence.Length)
+            {
+                return;
+            }
+
+            _gateProgress[kartName] = 0;
+            int laps = LapCount(kartName) + 1;
+            _circuitLaps[kartName] = laps;
+            float lapTime = _lapClock.TryGetValue(kartName, out float clock) ? clock : 0f;
+            _lapClock[kartName] = 0f;
+            Debug.Log($"Circuit lap {laps} completed in {lapTime:F1} s");
+
+            if (laps >= CircuitLaps)
+            {
+                FinishKart(kartName);
+            }
+        }
+
+        private void FinishKart(string kartName)
+        {
             if (_finishOrder.Contains(kartName))
             {
                 return;
@@ -102,6 +192,14 @@ namespace Unitas.Samples.KartRacer
 
             _startKeyDown = startDown;
 
+            bool circuitDown = Input.GetKey(KeyCode.C);
+            if (circuitDown && !_circuitKeyDown)
+            {
+                ArmCircuit();
+            }
+
+            _circuitKeyDown = circuitDown;
+
             bool restartDown = Input.GetKey(KeyCode.R);
             if (restartDown && !_restartKeyDown && _restartArmed)
             {
@@ -120,6 +218,27 @@ namespace Unitas.Samples.KartRacer
             {
                 _preRaceElapsed += Time.deltaTime;
             }
+
+            if (_circuitArmed)
+            {
+                for (int index = 0; index < _grid.Count; index++)
+                {
+                    string kartName = _grid[index];
+                    _lapClock[kartName] = (_lapClock.TryGetValue(kartName, out float clock) ? clock : 0f) + Time.deltaTime;
+                }
+            }
+        }
+
+        /// <summary>Puts the grid on the waypoint circuit.</summary>
+        private void ArmCircuit()
+        {
+            if (_circuitArmed)
+            {
+                return;
+            }
+
+            _circuitArmed = true;
+            Debug.Log("Circuit armed: the grid drives the waypoint loop");
         }
 
         private void StartRace()

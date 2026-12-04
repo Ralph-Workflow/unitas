@@ -172,6 +172,47 @@
       ]
     },
     {
+      "id": "circuit",
+      "scenario": "Scenarios/circuit.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
+      "id": "editor_circuit",
+      "scenario": "Scenarios/circuit.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
+    },
+    {
+      "id": "circuit_packaged",
+      "scenario": "Scenarios/circuit.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "packaged": {
+        "assertions": [
+          "Circuit armed",
+          "Circuit lap 1 completed",
+          "Race results: 1."
+        ]
+      },
+      "front_ends": [
+        "scripted",
+        "packaged_replay"
+      ]
+    },
+    {
       "id": "editor_race",
       "scenario": "Scenarios/race.json",
       "arguments": [],

@@ -131,6 +131,13 @@ namespace Unitas.Bridge.Scripting
                     return;
                 }
 
+                // A type without a source-generated JSON reader cannot take
+                // fields: asking for them only logs a failure.
+                if (!JsonUtility.IsTypeRegistered<T>())
+                {
+                    return;
+                }
+
                 try
                 {
                     JsonUtility.FromJsonOverwrite(json, ref typed);

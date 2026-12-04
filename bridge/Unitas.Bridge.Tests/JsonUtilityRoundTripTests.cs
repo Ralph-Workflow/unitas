@@ -109,6 +109,17 @@ namespace Unitas.Bridge.Tests
         public void SetDifficultyTier(int value) => _difficultyTier = value;
     }
 
+    [Serializable]
+    public sealed class TypedCoercionProbe
+    {
+        public int intValue = 42;
+        public long longValue = 43;
+        public float floatValue = 0.5f;
+        public double doubleValue = 0.25;
+        public bool boolValue = true;
+        public bool altBoolValue;
+    }
+
     public sealed class SaveMigrationReport
     {
         public int SourceVersion { get; set; }
@@ -130,6 +141,7 @@ namespace Unitas.Bridge.Tests
             TestRoundTripPublicPrivateNonSerializedNestedClassesStructsArraysAndGenericLists();
             TestFromJsonOverwritePreservesReferenceAndUpdatesSelectiveFields();
             TestSaveDataVersionMigrationFromV1ToV2WithAtomicPersistence();
+            TestReaderSideCoercionAcrossAuthoredTextForms();
         }
 
         public static void RunAll() => Run();
@@ -259,6 +271,27 @@ namespace Unitas.Bridge.Tests
                     target.worldCoord = n.ReadNested("worldCoord", target.worldCoord);
                     target.SetDifficultyTier(n.ReadInt("_difficultyTier", target.GetDifficultyTier()));
                     target.inventory = n.ReadNestedList("inventory", target.inventory);
+                });
+
+            JsonUtility.RegisterType<TypedCoercionProbe>(
+                () => new TypedCoercionProbe(),
+                (val, w) =>
+                {
+                    w.WriteInt("intValue", val.intValue);
+                    w.WriteLong("longValue", val.longValue);
+                    w.WriteFloat("floatValue", val.floatValue);
+                    w.WriteDouble("doubleValue", val.doubleValue);
+                    w.WriteBool("boolValue", val.boolValue);
+                    w.WriteBool("altBoolValue", val.altBoolValue);
+                },
+                (ref TypedCoercionProbe target, JsonParseNode n) =>
+                {
+                    target.intValue = n.ReadInt("intValue", target.intValue);
+                    target.longValue = n.ReadLong("longValue", target.longValue);
+                    target.floatValue = n.ReadFloat("floatValue", target.floatValue);
+                    target.doubleValue = n.ReadDouble("doubleValue", target.doubleValue);
+                    target.boolValue = n.ReadBool("boolValue", target.boolValue);
+                    target.altBoolValue = n.ReadBool("altBoolValue", target.altBoolValue);
                 });
         }
 
@@ -546,6 +579,94 @@ namespace Unitas.Bridge.Tests
                 Outcome = "Current",
                 PersistedPath = saveFilePath
             };
+        }
+
+        private static void TestReaderSideCoercionAcrossAuthoredTextForms()
+        {
+            TypedCoercionProbe booleanAuthored = ParseCoercionProbe(
+                "{\"intValue\":true,\"longValue\":true,\"floatValue\":true,\"doubleValue\":true,\"altBoolValue\":true}");
+            Check.Equal("Boolean-authored int field coerces to 1", 1, booleanAuthored.intValue);
+            Check.That("Boolean-authored long field coerces to 1", booleanAuthored.longValue == 1L);
+            Check.Equal("Boolean-authored float field coerces to 1", 1f, booleanAuthored.floatValue);
+            Check.Equal("Boolean-authored double field coerces to 1", 1.0, booleanAuthored.doubleValue);
+            Check.Equal("Boolean-authored bool field coerces to true", true, booleanAuthored.altBoolValue);
+
+            TypedCoercionProbe booleanFalseAuthored = ParseCoercionProbe(
+                "{\"intValue\":false,\"longValue\":false,\"floatValue\":false,\"doubleValue\":false,\"boolValue\":false}");
+            Check.Equal("Boolean-authored false int field coerces to 0", 0, booleanFalseAuthored.intValue);
+            Check.That("Boolean-authored false long field coerces to 0", booleanFalseAuthored.longValue == 0L);
+            Check.Equal("Boolean-authored false float field coerces to 0", 0f, booleanFalseAuthored.floatValue);
+            Check.Equal("Boolean-authored false double field coerces to 0", 0.0, booleanFalseAuthored.doubleValue);
+            Check.Equal("Boolean-authored false bool field coerces to false", false, booleanFalseAuthored.boolValue);
+
+            TypedCoercionProbe stringAuthored = ParseCoercionProbe(
+                "{\"intValue\":\"7\",\"longValue\":\"7\",\"floatValue\":\"0.95\",\"doubleValue\":\"0.5\",\"altBoolValue\":\"true\"}");
+            Check.Equal("String-authored int field parses to 7", 7, stringAuthored.intValue);
+            Check.That("String-authored long field parses to 7", stringAuthored.longValue == 7L);
+            Check.Equal("String-authored float field parses to 0.95", 0.95f, stringAuthored.floatValue);
+            Check.Equal("String-authored double field parses to 0.5", 0.5, stringAuthored.doubleValue);
+            Check.Equal("String-authored bool field \"true\" parses to true", true, stringAuthored.altBoolValue);
+
+            TypedCoercionProbe negativeStringAuthored = ParseCoercionProbe("{\"intValue\":\"-3\",\"longValue\":\"-3\"}");
+            Check.Equal("Negative string-authored int field parses to -3", -3, negativeStringAuthored.intValue);
+            Check.That("Negative string-authored long field parses to -3", negativeStringAuthored.longValue == -3L);
+
+            TypedCoercionProbe numericBoolZeroAuthored = ParseCoercionProbe("{\"boolValue\":0}");
+            Check.Equal("Number-authored bool field 0 parses to false", false, numericBoolZeroAuthored.boolValue);
+
+            TypedCoercionProbe numericBoolOneAuthored = ParseCoercionProbe("{\"altBoolValue\":1}");
+            Check.Equal("Number-authored bool field 1 parses to true", true, numericBoolOneAuthored.altBoolValue);
+
+            TypedCoercionProbe stringBoolFalseAuthored = ParseCoercionProbe("{\"boolValue\":\"false\"}");
+            Check.Equal("String-authored bool field \"false\" parses to false", false, stringBoolFalseAuthored.boolValue);
+
+            TypedCoercionProbe stringBoolCaseAuthored = ParseCoercionProbe("{\"altBoolValue\":\"TRUE\"}");
+            Check.Equal("String-authored bool field \"TRUE\" parses to true", true, stringBoolCaseAuthored.altBoolValue);
+
+            TypedCoercionProbe stringBoolOneAuthored = ParseCoercionProbe("{\"altBoolValue\":\"1\"}");
+            Check.Equal("String-authored bool field \"1\" parses to true", true, stringBoolOneAuthored.altBoolValue);
+
+            TypedCoercionProbe stringBoolZeroAuthored = ParseCoercionProbe("{\"boolValue\":\"0\"}");
+            Check.Equal("String-authored bool field \"0\" parses to false", false, stringBoolZeroAuthored.boolValue);
+
+            TypedCoercionProbe unknownBoolAuthored = ParseCoercionProbe("{\"altBoolValue\":\"maybe\"}");
+            Check.Equal("Unrecognised string bool field keeps the default", false, unknownBoolAuthored.altBoolValue);
+
+            TypedCoercionProbe numberAuthored = ParseCoercionProbe(
+                "{\"intValue\":3,\"longValue\":4,\"floatValue\":1.5,\"doubleValue\":2.25}");
+            Check.Equal("Number-authored int field reads as a number", 3, numberAuthored.intValue);
+            Check.That("Number-authored long field reads as a number", numberAuthored.longValue == 4L);
+            Check.Equal("Number-authored float field reads as a number", 1.5f, numberAuthored.floatValue);
+            Check.Equal("Number-authored double field reads as a number", 2.25, numberAuthored.doubleValue);
+
+            TypedCoercionProbe boolAuthored = ParseCoercionProbe("{\"altBoolValue\":true}");
+            Check.Equal("Bool-authored bool field reads as a bool", true, boolAuthored.altBoolValue);
+
+            TypedCoercionProbe missingAuthored = ParseCoercionProbe("{}");
+            Check.Equal("Missing int field keeps the default", 42, missingAuthored.intValue);
+            Check.That("Missing long field keeps the default", missingAuthored.longValue == 43L);
+            Check.Equal("Missing float field keeps the default", 0.5f, missingAuthored.floatValue);
+            Check.Equal("Missing double field keeps the default", 0.25, missingAuthored.doubleValue);
+            Check.Equal("Missing bool field keeps the default", true, missingAuthored.boolValue);
+            Check.Equal("Missing second bool field keeps the default", false, missingAuthored.altBoolValue);
+
+            TypedCoercionProbe unparsableAuthored = ParseCoercionProbe(
+                "{\"intValue\":\"abc\",\"longValue\":\"abc\",\"floatValue\":\"abc\",\"doubleValue\":\"abc\"}");
+            Check.Equal("Unparsable string int field keeps the default", 42, unparsableAuthored.intValue);
+            Check.That("Unparsable string long field keeps the default", unparsableAuthored.longValue == 43L);
+            Check.Equal("Unparsable string float field keeps the default", 0.5f, unparsableAuthored.floatValue);
+            Check.Equal("Unparsable string double field keeps the default", 0.25, unparsableAuthored.doubleValue);
+        }
+
+        private static TypedCoercionProbe ParseCoercionProbe(string json)
+        {
+            TypedCoercionProbe? probe = JsonUtility.FromJson<TypedCoercionProbe>(json);
+            if (probe == null)
+            {
+                throw new InvalidOperationException("Coercion probe did not deserialize: " + json);
+            }
+
+            return probe;
         }
 
         private static void WriteSaveFileAtomically(string targetPath, string serializedJson)

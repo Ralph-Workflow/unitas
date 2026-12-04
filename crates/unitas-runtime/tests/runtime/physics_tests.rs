@@ -2485,9 +2485,11 @@ fn wheel_and_articulation_abi_create_configure_and_report_state() -> Result<(), 
     }
 
     // radius, wheel mass, suspension distance, spring, damper, target
-    // position, motor torque, brake torque, steer angle, vehicle mass, centre
+    // position, motor torque, brake torque, steer angle, the forward friction
+    // curve, the sideways friction curve, vehicle mass, centre
     let wheel_params = [
-        0.35, 100.0, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 100.0, 0.0, -0.35, 0.75,
+        0.35, 100.0, 0.3, 35_000.0, 4_500.0, 0.5, 0.0, 0.0, 0.0, 0.4, 1.0, 0.8, 0.5, 1.0, 0.4, 1.0,
+        0.8, 0.5, 1.0, 100.0, 0.0, -0.35, 0.75,
     ];
     let wheel_address = u64::try_from(unitas_runtime_path_buffer(
         handle,
@@ -2499,7 +2501,10 @@ fn wheel_and_articulation_abi_create_configure_and_report_state() -> Result<(), 
     test_write_path_buffer(handle, &f64_bytes(&wheel_params))?;
     assert_eq!(unitas_runtime_wheel_create(handle, 42, wheel_address), 0);
 
-    let wheel_config = [0.35, 100.0, 0.3, 35_000.0, 4_500.0, 0.5, 120.0, 0.0, 15.0];
+    let wheel_config = [
+        0.35, 100.0, 0.3, 35_000.0, 4_500.0, 0.5, 120.0, 0.0, 15.0, 0.4, 1.0, 0.8, 0.5, 1.0, 0.4,
+        1.0, 0.8, 0.5, 1.0,
+    ];
     let config_address = u64::try_from(unitas_runtime_path_buffer(
         handle,
         (wheel_config.len() * 8) as u64,
