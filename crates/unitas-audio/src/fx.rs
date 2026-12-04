@@ -1,5 +1,7 @@
 use std::f32::consts::TAU;
 
+use crate::dsp::{Chorus, ChorusParams};
+
 const MIN_CUTOFF_HZ: f32 = 10.0;
 const MAX_CUTOFF_HZ: f32 = 22000.0;
 const MIN_RESONANCE_Q: f32 = 0.05;
@@ -532,6 +534,7 @@ pub struct FilterChain {
     distortion: Option<DistortionFilter>,
     echo: Option<EchoFilter>,
     reverb: Option<ReverbFilter>,
+    chorus: Option<Chorus>,
 }
 
 impl FilterChain {
@@ -543,6 +546,7 @@ impl FilterChain {
             distortion: None,
             echo: None,
             reverb: None,
+            chorus: None,
         }
     }
 
@@ -597,6 +601,16 @@ impl FilterChain {
         }
     }
 
+    pub fn set_chorus(&mut self, params: ChorusParams) {
+        let sample_rate = self.sample_rate;
+        match self.chorus.as_mut() {
+            Some(existing) => existing.configure(sample_rate, params),
+            None => {
+                self.chorus = Some(Chorus::new(sample_rate, params));
+            }
+        }
+    }
+
     pub fn clear_low_pass(&mut self) {
         self.low_pass = None;
     }
@@ -617,12 +631,17 @@ impl FilterChain {
         self.reverb = None;
     }
 
+    pub fn clear_chorus(&mut self) {
+        self.chorus = None;
+    }
+
     pub fn is_active(&self) -> bool {
         self.low_pass.is_some()
             || self.high_pass.is_some()
             || self.distortion.is_some()
             || self.echo.is_some()
             || self.reverb.is_some()
+            || self.chorus.is_some()
     }
 
     pub fn set_sample_rate(&mut self, sample_rate: u32) {
@@ -663,6 +682,20 @@ impl FilterChain {
             );
             self.reverb = Some(rebuilt);
         }
+        if let Some(mut chorus) = self.chorus.take() {
+            chorus.configure(
+                rate,
+                ChorusParams {
+                    delay_ms: chorus.delay_ms(),
+                    depth: chorus.depth(),
+                    rate_hz: chorus.rate_hz(),
+                    feedback: chorus.feedback(),
+                    dry_level: chorus.dry_level(),
+                    wet_level: chorus.wet_level(),
+                },
+            );
+            self.chorus = Some(chorus);
+        }
     }
 
     pub fn reset(&mut self) {
@@ -685,6 +718,10 @@ impl FilterChain {
         if let Some(mut reverb) = self.reverb.take() {
             reverb.reset();
             self.reverb = Some(reverb);
+        }
+        if let Some(mut chorus) = self.chorus.take() {
+            chorus.reset();
+            self.chorus = Some(chorus);
         }
     }
 
@@ -713,6 +750,11 @@ impl FilterChain {
             let (rev_left, rev_right) = reverb.process(out_left, out_right);
             out_left = rev_left;
             out_right = rev_right;
+        }
+        if let Some(chorus) = self.chorus.as_mut() {
+            let (chorus_left, chorus_right) = chorus.process(out_left, out_right);
+            out_left = chorus_left;
+            out_right = chorus_right;
         }
         (out_left, out_right)
     }
@@ -748,6 +790,31 @@ mod tests {
         chain.clear_distortion();
         chain.clear_reverb();
         chain.clear_low_pass();
+        assert!(!chain.is_active());
+    }
+
+    #[test]
+    fn the_filter_chain_applies_the_chorus_after_the_other_effects() {
+        let mut chain = FilterChain::new(48000);
+        chain.set_chorus(ChorusParams {
+            delay_ms: 20.0,
+            depth: 1.0,
+            rate_hz: 5.0,
+            feedback: 0.0,
+            dry_level: 0.0,
+            wet_level: 1.0,
+        });
+        assert!(chain.is_active());
+        let mut wet = Vec::new();
+        for frame in 0..480 {
+            let time = frame as f32 / 48000.0;
+            let input = (std::f32::consts::TAU * 200.0 * time).sin();
+            wet.push(chain.process(input, input).0);
+        }
+        assert!(wet.iter().all(|sample| sample.is_finite()));
+        assert!(wet[0].abs() < 0.001, "the chorus did not delay the signal");
+
+        chain.clear_chorus();
         assert!(!chain.is_active());
     }
 }

@@ -126,6 +126,12 @@ namespace Unitas.Bridge
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int unitas_runtime_audio_set_echo_filter(ulong handle, ulong entity, uint enabled, float delaySeconds, float dryDb, float feedbackDb, float wetDb);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int unitas_runtime_audio_set_distortion_filter(ulong handle, ulong entity, uint enabled, float distortionLevel);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int unitas_runtime_audio_set_reverb_filter(ulong handle, ulong entity, uint enabled, float roomSize, float damping, float wetLevel, float dryLevel);
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int unitas_runtime_audio_set_chorus_filter(ulong handle, ulong entity, uint enabled, float delayMs, float depth, float rateHz, float feedback, float dryLevel, float wetLevel);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int unitas_runtime_audio_clear_filters(ulong handle, ulong entity);

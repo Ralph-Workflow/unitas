@@ -1,12 +1,16 @@
+#[path = "canvas_dropdown.rs"]
+mod canvas_dropdown;
 #[path = "canvas_ellipsis.rs"]
 mod canvas_ellipsis;
+#[path = "canvas_layout.rs"]
+mod canvas_layout;
 #[path = "canvas_state_helpers.rs"]
 mod canvas_state_helpers;
 mod helpers;
 mod layout;
 
-use std::collections::HashMap;
-use std::sync::RwLock;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, RwLock};
 
 use unitas_asset::scene::{
     CanvasComponent, CanvasMatchMode, CanvasRenderMode, CanvasScaleMode, ContentSizeFitMode,
@@ -15,8 +19,7 @@ use unitas_asset::scene::{
     UiTextComponent,
 };
 use unitas_asset::scene_ui::{
-    AspectRatioMode, GridLayoutConstraint, UiAspectRatioFitterComponent, UiDropdownComponent,
-    UiGridLayoutGroupComponent,
+    UiAspectRatioFitterComponent, UiDropdownComponent, UiGridLayoutGroupComponent,
 };
 use unitas_core::EntityId;
 use unitas_render::glyphs::{
@@ -45,6 +48,7 @@ use self::helpers::{
 #[path = "runtime_fonts.rs"]
 pub(crate) mod runtime_fonts;
 
+pub use self::canvas_dropdown::DropdownValueChangedEvent;
 pub use self::canvas_ellipsis::ELLIPSIS;
 pub use unitas_render::ui_pass::SpriteRef;
 
@@ -905,6 +909,8 @@ pub struct CanvasState {
     layout_group_overrides: RwLock<HashMap<EntityId, UiLayoutGroupComponent>>,
     fitter_overrides: RwLock<HashMap<EntityId, UiContentSizeFitterComponent>>,
     dropdown_overrides: RwLock<HashMap<EntityId, UiDropdownComponent>>,
+    dropdown_open: RwLock<HashSet<EntityId>>,
+    pending_dropdown_changed: Mutex<Vec<DropdownValueChangedEvent>>,
     grid_layout_group_overrides: RwLock<HashMap<EntityId, UiGridLayoutGroupComponent>>,
     aspect_ratio_fitter_overrides: RwLock<HashMap<EntityId, UiAspectRatioFitterComponent>>,
     world_camera: Option<WorldCameraTransform>,
@@ -954,6 +960,8 @@ impl CanvasState {
             layout_group_overrides: RwLock::new(HashMap::new()),
             fitter_overrides: RwLock::new(HashMap::new()),
             dropdown_overrides: RwLock::new(HashMap::new()),
+            dropdown_open: RwLock::new(HashSet::new()),
+            pending_dropdown_changed: Mutex::new(Vec::new()),
             grid_layout_group_overrides: RwLock::new(HashMap::new()),
             aspect_ratio_fitter_overrides: RwLock::new(HashMap::new()),
             world_camera: None,
@@ -1596,6 +1604,9 @@ impl CanvasState {
     }
 
     pub fn release_pointer(&mut self, position: (f32, f32), screen_size: [f32; 2]) {
+        if let Some((dropdown, index)) = self.hit_test_dropdown_option(position, screen_size) {
+            let _ = self.select_dropdown_option(dropdown, index);
+        }
         if let Some(slider) = self.pressed_slider.take() {
             self.drag_slider_to(slider, position, screen_size);
         }
@@ -2114,18 +2125,6 @@ impl CanvasState {
             .map(|dropdown| dropdown.selected_index)
     }
 
-    pub fn set_dropdown_value(&self, entity: EntityId, value: i32) -> bool {
-        let Some(mut dropdown) = self.active_dropdown(entity) else {
-            return false;
-        };
-        dropdown.selected_index = if dropdown.options.is_empty() {
-            0
-        } else {
-            value.clamp(0, dropdown.options.len() as i32 - 1)
-        };
-        self.set_dropdown(dropdown)
-    }
-
     pub fn set_grid_layout_group(&self, group: UiGridLayoutGroupComponent) -> bool {
         let Ok(mut guard) = self.grid_layout_group_overrides.write() else {
             return false;
@@ -2569,6 +2568,7 @@ impl CanvasState {
                 &mut items,
             );
         }
+        self.push_dropdown_items(&resolved_rects, &mut items);
         self.push_focus_border_items(focused_id, &resolved_rects, &mut items);
         items
     }

@@ -23,4 +23,22 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Scenes/PostVolume.unity
     guid: 7e1a0000000000000000000000000010
+  - enabled: 1
+    path: Assets/Scenes/Dropdown.unity
+    guid: 7e1e0000000000000000000000000001
+  - enabled: 1
+    path: Assets/Scenes/SkyboxCubemap.unity
+    guid: 7e1e0000000000000000000000000002
+  - enabled: 1
+    path: Assets/Scenes/SkyboxPanoramic.unity
+    guid: 7e1e0000000000000000000000000003
+  - enabled: 1
+    path: Assets/Scenes/SkyboxSixSided.unity
+    guid: 7e1e0000000000000000000000000004
+  - enabled: 1
+    path: Assets/Scenes/SkyboxProcedural.unity
+    guid: 7e1e0000000000000000000000000005
+  - enabled: 1
+    path: Assets/Scenes/AudioDsp.unity
+    guid: 7e1e0000000000000000000000000006
   m_configObjects: {}

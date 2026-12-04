@@ -59,6 +59,19 @@ namespace UnityEngine.UI
         public bool IsOn { get; }
     }
 
+    public readonly struct UiDropdownValueChangedEvent
+    {
+        public UiDropdownValueChangedEvent(ulong objectId, int value)
+        {
+            ObjectId = objectId;
+            Value = value;
+        }
+
+        public ulong ObjectId { get; }
+
+        public int Value { get; }
+    }
+
     public interface IUiProvider
     {
         int SetActiveEnabled(ulong objectId, bool enabled) => 0;
@@ -246,6 +259,14 @@ namespace UnityEngine.UI
 
         int PollToggleValueChanged(List<UiToggleValueChangedEvent> events) => 0;
 
+        int SetDropdownOptions(ulong objectId, string[] options) => 0;
+
+        int SetDropdownValue(ulong objectId, int value, bool notify) => 0;
+
+        int SetDropdownOpen(ulong objectId, bool open) => 0;
+
+        int PollDropdownValueChanged(List<UiDropdownValueChangedEvent> events) => 0;
+
         int CreateScrollRect(
             ulong objectId,
             ulong contentId,
@@ -286,6 +307,8 @@ namespace UnityEngine.UI
             new List<UiSliderValueChangedEvent>();
         private static readonly List<UiToggleValueChangedEvent> ToggleValueChangedBuffer =
             new List<UiToggleValueChangedEvent>();
+        private static readonly List<UiDropdownValueChangedEvent> DropdownValueChangedBuffer =
+            new List<UiDropdownValueChangedEvent>();
 
         public static IUiProvider? Provider { get; set; }
 
@@ -300,6 +323,7 @@ namespace UnityEngine.UI
             PumpInputFields(provider);
             PumpSliders(provider);
             PumpToggles(provider);
+            PumpDropdowns(provider);
             PumpScrollRects(provider);
 
             int count = provider.PollPointerEvents(PointerEventBuffer);
@@ -382,6 +406,22 @@ namespace UnityEngine.UI
                 UiToggleValueChangedEvent ev = ToggleValueChangedBuffer[index];
                 Toggle? toggle = UiToggles.Find(ev.ObjectId);
                 toggle?.HandleNativeValueChanged(ev.IsOn);
+            }
+
+            return Math.Max(0, count);
+        }
+
+        private static int PumpDropdowns(IUiProvider provider)
+        {
+            UiDropdowns.SyncAll(provider);
+
+            DropdownValueChangedBuffer.Clear();
+            int count = provider.PollDropdownValueChanged(DropdownValueChangedBuffer);
+            for (int index = 0; index < DropdownValueChangedBuffer.Count; index++)
+            {
+                UiDropdownValueChangedEvent ev = DropdownValueChangedBuffer[index];
+                Dropdown? dropdown = UiDropdowns.Find(ev.ObjectId);
+                dropdown?.HandleNativeValueChanged(ev.Value);
             }
 
             return Math.Max(0, count);

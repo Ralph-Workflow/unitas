@@ -2,6 +2,10 @@ use unitas_asset::scene::{
     CanvasMatchMode, CanvasScaleMode, ContentSizeFitMode, LayoutGroupAxis, RectTransformComponent,
     UiPadding,
 };
+use unitas_asset::scene_ui::{
+    AspectRatioFitMode, AspectRatioMode, GridLayoutConstraint, UiAspectRatioFitterComponent,
+    UiGridLayoutGroupComponent,
+};
 use unitas_core::EntityId;
 
 use crate::canvas::{
@@ -9,11 +13,32 @@ use crate::canvas::{
     TextLayoutConfig, UiCanvasGroupComponent, UiInputFieldComponent, UiScrollRectComponent,
     UiSliderComponent, UiToggleComponent, VerticalWrapMode,
 };
+use crate::runtime::Runtime;
 
 use super::{
     RuntimeState, path_buffer_offset, read_path_buffer, with_runtime_state, write_float_output,
     write_output, write_string_to_path_buffer,
 };
+
+/// The canvas of the scene the object belongs to, so a push lands in the
+/// scene that holds the object.
+fn ui_canvas_mut(runtime: &mut Runtime, entity: EntityId) -> Option<&mut crate::canvas::CanvasState> {
+    let index = runtime
+        .scenes
+        .iter()
+        .position(|scene| scene.ui.canvas().active_dropdown(entity).is_some())
+        .or_else(|| {
+            runtime
+                .scenes
+                .iter()
+                .position(|scene| scene.graph.contains(entity))
+        })
+        .unwrap_or(0);
+    runtime
+        .scenes
+        .get_mut(index)
+        .map(|scene| scene.ui.canvas_mut())
+}
 
 ffi_export! {
 pub extern "C" fn unitas_runtime_ui_text_set(
@@ -1508,4 +1533,234 @@ fn read_font_bytes(state: &RuntimeState, address: u64, length: usize) -> Option<
         .path_buffer
         .get(offset..offset + length)
         .map(<[u8]>::to_vec)
+}
+
+ffi_export! {
+// Pushes the managed dropdown options onto the native canvas. The options
+// arrive as one buffer of NUL-separated UTF-8 strings.
+pub extern "C" fn unitas_runtime_ui_dropdown_set_options(
+    handle: u64,
+    object_id: u64,
+    ptr: u64,
+    len: u64,
+) -> i32 {
+    if object_id == 0 {
+        return -2;
+    }
+    let length = match usize::try_from(len) {
+        Ok(length) => length,
+        Err(_) => return -2,
+    };
+    match with_runtime_state(handle, |state| {
+        let blob = match read_path_buffer(state, ptr as usize, length) {
+            Ok(blob) => blob,
+            Err(code) => return code,
+        };
+        let options: Vec<String> = if blob.is_empty() {
+            Vec::new()
+        } else {
+            blob.split('\0').map(str::to_string).collect()
+        };
+        let entity = EntityId::new(object_id);
+        let Some(canvas) = ui_canvas_mut(&mut state.runtime, entity) else {
+            state.set_error("no scene for that object");
+            return -4;
+        };
+        if canvas.set_dropdown_options(entity, options) {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("no dropdown component for that object");
+            -4
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+// Selects a dropdown option. A notified change reports the new value to the
+// managed layer through the take-selection call.
+pub extern "C" fn unitas_runtime_ui_dropdown_set_value(
+    handle: u64,
+    object_id: u64,
+    value: i32,
+    notify: u32,
+) -> i32 {
+    if object_id == 0 {
+        return -2;
+    }
+    match with_runtime_state(handle, |state| {
+        let entity = EntityId::new(object_id);
+        let Some(canvas) = ui_canvas_mut(&mut state.runtime, entity) else {
+            state.set_error("no scene for that object");
+            return -4;
+        };
+        let changed = if notify != 0 {
+            canvas.set_dropdown_value(entity, value)
+        } else {
+            canvas.set_dropdown_value_silently(entity, value)
+        };
+        if changed {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("no dropdown component for that object");
+            -4
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+// Opens or closes the dropdown option list.
+pub extern "C" fn unitas_runtime_ui_dropdown_set_open(
+    handle: u64,
+    object_id: u64,
+    open: u32,
+) -> i32 {
+    if object_id == 0 {
+        return -2;
+    }
+    match with_runtime_state(handle, |state| {
+        let entity = EntityId::new(object_id);
+        let Some(canvas) = ui_canvas_mut(&mut state.runtime, entity) else {
+            state.set_error("no scene for that object");
+            return -4;
+        };
+        if canvas.set_dropdown_open(entity, open != 0) {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("no dropdown component for that object");
+            -4
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+// Takes the dropdown selections the native canvas made. Every record holds
+// the entity id and the selected index.
+pub extern "C" fn unitas_runtime_ui_dropdown_take_value_changed(handle: u64) -> i32 {
+    match with_runtime_state(handle, |state| {
+        let mut events = Vec::new();
+        for scene in &mut state.runtime.scenes {
+            events.extend(scene.ui.canvas_mut().take_dropdown_value_changed());
+        }
+        if events.is_empty() {
+            state.clear_error();
+            return 0;
+        }
+        let total_bytes = events.len().saturating_mul(12);
+        if state.path_buffer.len() < total_bytes {
+            state.path_buffer.resize(total_bytes, 0);
+        }
+        let mut offset = 0usize;
+        for ev in &events {
+            state.path_buffer[offset..offset + 8]
+                .copy_from_slice(&ev.entity.as_u64().to_le_bytes());
+            offset += 8;
+            state.path_buffer[offset..offset + 4].copy_from_slice(&ev.value.to_le_bytes());
+            offset += 4;
+        }
+        state.clear_error();
+        i32::try_from(events.len()).unwrap_or(-4)
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+// Pushes the managed grid layout group onto the native canvas.
+pub extern "C" fn unitas_runtime_ui_grid_layout_group_set(
+    handle: u64,
+    object_id: u64,
+    cell_width: f32,
+    cell_height: f32,
+    spacing_x: f32,
+    spacing_y: f32,
+    constraint: u32,
+    constraint_count: u32,
+    enabled: u32,
+) -> i32 {
+    if object_id == 0 {
+        return -2;
+    }
+    match with_runtime_state(handle, |state| {
+        let entity = EntityId::new(object_id);
+        let Some(canvas) = ui_canvas_mut(&mut state.runtime, entity) else {
+            state.set_error("no scene for that object");
+            return -4;
+        };
+        let group = UiGridLayoutGroupComponent {
+            entity,
+            cell_size: [cell_width, cell_height],
+            spacing: [spacing_x, spacing_y],
+            constraint: GridLayoutConstraint::from_u32(constraint),
+            constraint_count: i32::try_from(constraint_count).unwrap_or(1),
+            enabled: enabled != 0,
+        };
+        if canvas.set_grid_layout_group(group) {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("no grid layout group for that object");
+            -4
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+// Pushes the managed aspect ratio fitter onto the native canvas.
+pub extern "C" fn unitas_runtime_ui_aspect_ratio_fitter_set(
+    handle: u64,
+    object_id: u64,
+    aspect_ratio: f32,
+    mode: u32,
+    fit_mode: u32,
+    enabled: u32,
+) -> i32 {
+    if object_id == 0 {
+        return -2;
+    }
+    match with_runtime_state(handle, |state| {
+        let entity = EntityId::new(object_id);
+        let Some(canvas) = ui_canvas_mut(&mut state.runtime, entity) else {
+            state.set_error("no scene for that object");
+            return -4;
+        };
+        let fitter = UiAspectRatioFitterComponent {
+            entity,
+            aspect_ratio,
+            mode: AspectRatioMode::from_u32(mode),
+            fit_mode: AspectRatioFitMode::from_u32(fit_mode),
+            enabled: enabled != 0,
+        };
+        if canvas.set_aspect_ratio_fitter(fitter) {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("no aspect ratio fitter for that object");
+            -4
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
 }

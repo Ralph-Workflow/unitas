@@ -1,11 +1,12 @@
 using System;
-using UnityEngine;
 using System.Collections.Generic;
+using UnityEngine;
 using UnityEngine.Events;
+using UnityEngine.EventSystems;
 
 namespace UnityEngine.UI
 {
-    public class Dropdown : MonoBehaviour
+    public class Dropdown : MonoBehaviour, IPointerClickHandler
     {
         [Serializable]
         public class OptionData
@@ -37,40 +38,82 @@ namespace UnityEngine.UI
 
         private int _value;
         private List<OptionData> _options = new List<OptionData>();
+        private bool _interactable = true;
+        private bool _open;
+        private IUiProvider? _syncedProvider;
+        private ulong _syncedObjectId;
+
+        public Dropdown()
+        {
+            UiDropdowns.Register(this);
+        }
 
         public DropdownEvent onValueChanged { get; set; } = new DropdownEvent();
 
         public List<OptionData> options
         {
             get => _options;
-            set => _options = value ?? new List<OptionData>();
+            set
+            {
+                _options = value ?? new List<OptionData>();
+                PushNativeOptions();
+            }
         }
 
         public int value
         {
             get => _value;
-            set => SetValue(value, true);
+            set => SetValue(value, sendCallback: true);
         }
+
+        public bool interactable
+        {
+            get => _interactable;
+            set
+            {
+                _interactable = value;
+                PushNativeOptions();
+            }
+        }
+
+        public ulong NativeObjectId
+        {
+            get
+            {
+                GameObject? owner = Owner;
+                return owner != null && !owner.IsDestroyed ? owner.NativeEntityId : 0UL;
+            }
+        }
+
+        internal GameObject? Owner => OwnerOrNull;
 
         public void SetValueWithoutNotify(int input)
         {
-            SetValue(input, false);
+            SetValue(input, sendCallback: false);
         }
 
-        private void SetValue(int value, bool sendCallback)
+        /// The open state of the option list.
+        public bool IsOpen() => _open;
+
+        public void OnPointerClick(PointerEventData eventData)
         {
-            int clamped = _options.Count > 0
-                ? Math.Clamp(value, 0, _options.Count - 1)
-                : 0;
-            if (_value == clamped)
+            if (!_interactable)
             {
                 return;
             }
-            _value = clamped;
-            if (sendCallback)
-            {
-                onValueChanged.Invoke(_value);
-            }
+
+            SetOpen(true);
+        }
+
+        /// Reports the selection the native canvas made, so the managed
+        /// dropdown reports the change the same way a local one does. The
+        /// native canvas closes the list when the option is picked.
+        public bool HandleNativeValueChanged(int value)
+        {
+            _value = value;
+            _open = false;
+            onValueChanged.Invoke(_value);
+            return true;
         }
 
         public void AddOptions(List<OptionData> options)
@@ -78,6 +121,7 @@ namespace UnityEngine.UI
             if (options != null)
             {
                 _options.AddRange(options);
+                PushNativeOptions();
             }
         }
 
@@ -91,12 +135,145 @@ namespace UnityEngine.UI
             {
                 _options.Add(new OptionData(options[i]));
             }
+            PushNativeOptions();
         }
 
         public void ClearOptions()
         {
             _options.Clear();
             _value = 0;
+            PushNativeOptions();
+        }
+
+        internal void EnsureNativeSynced(IUiProvider provider)
+        {
+            ulong objectId = NativeObjectId;
+            if (objectId == 0UL)
+            {
+                return;
+            }
+
+            if (_syncedProvider == provider && _syncedObjectId == objectId)
+            {
+                return;
+            }
+
+            _syncedProvider = provider;
+            _syncedObjectId = objectId;
+            PushNativeOptions();
+        }
+
+        private void SetValue(int value, bool sendCallback, bool pushNative = true)
+        {
+            int clamped = _options.Count > 0
+                ? Math.Clamp(value, 0, _options.Count - 1)
+                : 0;
+            bool changed = _value != clamped;
+            _value = clamped;
+            if (pushNative && TryEnsureNativeSync(out IUiProvider provider, out ulong objectId))
+            {
+                provider.SetDropdownValue(objectId, _value, notify: false);
+            }
+            if (changed && sendCallback)
+            {
+                onValueChanged.Invoke(_value);
+            }
+        }
+
+        private void SetOpen(bool open)
+        {
+            if (_open == open)
+            {
+                return;
+            }
+
+            _open = open;
+            if (TryEnsureNativeSync(out IUiProvider provider, out ulong objectId))
+            {
+                provider.SetDropdownOpen(objectId, open);
+            }
+        }
+
+        private void PushNativeOptions()
+        {
+            if (!TryEnsureNativeSync(out IUiProvider provider, out ulong objectId))
+            {
+                return;
+            }
+
+            string[] texts = new string[_options.Count];
+            for (int index = 0; index < _options.Count; index++)
+            {
+                texts[index] = _options[index].text ?? string.Empty;
+            }
+
+            provider.SetDropdownOptions(objectId, texts);
+            provider.SetDropdownValue(objectId, _value, notify: false);
+        }
+
+        private bool TryEnsureNativeSync(out IUiProvider provider, out ulong objectId)
+        {
+            IUiProvider? currentProvider = Ui.Provider;
+            objectId = NativeObjectId;
+            if (currentProvider == null || objectId == 0UL)
+            {
+                provider = null!;
+                return false;
+            }
+
+            provider = currentProvider;
+            EnsureNativeSynced(provider);
+            return true;
+        }
+    }
+
+    internal static class UiDropdowns
+    {
+        private static readonly List<Dropdown> Dropdowns = new List<Dropdown>();
+
+        internal static void Register(Dropdown dropdown)
+        {
+            Dropdowns.Add(dropdown);
+        }
+
+        internal static void SyncAll(IUiProvider provider)
+        {
+            for (int index = Dropdowns.Count - 1; index >= 0; index--)
+            {
+                Dropdown dropdown = Dropdowns[index];
+                if (dropdown == null || dropdown.IsDestroyed)
+                {
+                    Dropdowns.RemoveAt(index);
+                    continue;
+                }
+
+                if (dropdown.NativeObjectId != 0UL)
+                {
+                    dropdown.EnsureNativeSynced(provider);
+                }
+            }
+        }
+
+        internal static Dropdown? Find(ulong objectId)
+        {
+            if (objectId == 0)
+            {
+                return null;
+            }
+            for (int index = Dropdowns.Count - 1; index >= 0; index--)
+            {
+                Dropdown dropdown = Dropdowns[index];
+                if (dropdown == null || dropdown.IsDestroyed)
+                {
+                    Dropdowns.RemoveAt(index);
+                    continue;
+                }
+                if (dropdown.NativeObjectId == objectId)
+                {
+                    return dropdown;
+                }
+            }
+            return null;
         }
     }
 }

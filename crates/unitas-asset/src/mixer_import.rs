@@ -6,6 +6,7 @@ use crate::unity_yaml::{self, Document, Node, Stream, YamlError};
 const MIXER_CONTROLLER: &str = "AudioMixerController";
 const GROUP_CONTROLLER: &str = "AudioMixerGroupController";
 const SNAPSHOT_CONTROLLER: &str = "AudioMixerSnapshotController";
+const EFFECT_CONTROLLER: &str = "AudioMixerEffectController";
 
 const DEFAULT_VOLUME: f32 = 1.0;
 const DEFAULT_PITCH: f32 = 1.0;
@@ -18,6 +19,27 @@ const OVERRIDE_CONTAINERS: [&str; 4] = [
     "m_Groups",
 ];
 
+/// The mixer effect kinds an authored AudioMixer asset can name.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MixerEffectAsset {
+    Distortion { level: f32 },
+    Chorus {
+        delay_ms: f32,
+        depth: f32,
+        rate_hz: f32,
+        feedback: f32,
+        dry_level: f32,
+        wet_level: f32,
+    },
+    Reverb {
+        room_size: f32,
+        damping: f32,
+        wet_level: f32,
+        dry_level: f32,
+    },
+    LowPass { cutoff_hz: f32, resonance_q: f32 },
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct MixerGroupAsset {
     pub name: String,
@@ -25,6 +47,10 @@ pub struct MixerGroupAsset {
     pub volume: f32,
     pub pitch: f32,
     pub lowpass_cutoff_hz: Option<f32>,
+    /// The group effect chain, in the order the asset binds it.
+    pub effects: Vec<MixerEffectAsset>,
+    /// The authored effect kinds this importer cannot represent.
+    pub unsupported_effects: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -101,12 +127,20 @@ impl From<YamlError> for MixerImportError {
 pub fn parse_mixer(text: &str) -> Result<MixerAsset, MixerImportError> {
     let stream = unity_yaml::parse(text)?;
     let group_names = group_names_by_id(&stream);
+    let effects = effect_bindings_by_id(&stream)?;
     let exposed = exposed_parameters(&stream)?;
     Ok(MixerAsset {
-        groups: mixer_groups(&stream, &group_names)?,
+        groups: mixer_groups(&stream, &group_names, &effects)?,
         snapshots: mixer_snapshots(&stream, &exposed)?,
         exposed,
     })
+}
+
+/// One authored effect controller, resolved by the file id a group binds it with.
+struct EffectBinding {
+    kind: String,
+    enabled: bool,
+    effect: Option<MixerEffectAsset>,
 }
 
 fn document_body<'a>(document: &'a Document, type_name: &str) -> Option<&'a Node> {
@@ -133,6 +167,7 @@ fn group_names_by_id(stream: &Stream) -> BTreeMap<i64, String> {
 fn mixer_groups(
     stream: &Stream,
     names: &BTreeMap<i64, String>,
+    effects: &BTreeMap<i64, EffectBinding>,
 ) -> Result<Vec<MixerGroupAsset>, MixerImportError> {
     let mut groups = Vec::new();
     for document in &stream.documents {
@@ -145,15 +180,110 @@ fn mixer_groups(
         let volume = optional_number(body, "m_Volume")?.unwrap_or(DEFAULT_VOLUME);
         let pitch = optional_number(body, "m_Pitch")?.unwrap_or(DEFAULT_PITCH);
         let lowpass = first_number(body, &["m_Lowpass", "m_LowpassCutoff"])?;
+        let (chain, unsupported) = group_effects(body, effects)?;
         groups.push(MixerGroupAsset {
             name,
             parent: parent_group(body, names),
             volume,
             pitch,
             lowpass_cutoff_hz: lowpass,
+            effects: chain,
+            unsupported_effects: unsupported,
         });
     }
     Ok(groups)
+}
+
+fn effect_bindings_by_id(
+    stream: &Stream,
+) -> Result<BTreeMap<i64, EffectBinding>, MixerImportError> {
+    let mut bindings = BTreeMap::new();
+    for document in &stream.documents {
+        let Some(body) = document_body(document, EFFECT_CONTROLLER) else {
+            continue;
+        };
+        let kind = scalar_text(body.get("m_EffectType"))
+            .or_else(|| scalar_text(body.get("m_EffectName")))
+            .unwrap_or_default();
+        let enabled = optional_number(body, "m_Enabled")?.unwrap_or(1.0) != 0.0;
+        let effect = effect_asset(body, &kind)?;
+        bindings.insert(
+            document.file_id,
+            EffectBinding {
+                kind,
+                enabled,
+                effect,
+            },
+        );
+    }
+    Ok(bindings)
+}
+
+/// The chain a group binds, plus the authored kinds this importer cannot represent.
+fn group_effects(
+    body: &Node,
+    effects: &BTreeMap<i64, EffectBinding>,
+) -> Result<(Vec<MixerEffectAsset>, Vec<String>), MixerImportError> {
+    let mut chain = Vec::new();
+    let mut unsupported = Vec::new();
+    let Some(Node::Sequence(items)) = body.get("m_Effects") else {
+        return Ok((chain, unsupported));
+    };
+    for item in items {
+        let Some(file_id) = effect_file_id(item) else {
+            continue;
+        };
+        let Some(binding) = effects.get(&file_id) else {
+            continue;
+        };
+        if !binding.enabled {
+            continue;
+        }
+        match binding.effect {
+            Some(effect) => chain.push(effect),
+            None => unsupported.push(binding.kind.clone()),
+        }
+    }
+    Ok((chain, unsupported))
+}
+
+fn effect_file_id(node: &Node) -> Option<i64> {
+    match node {
+        Node::Scalar(text) => text.trim().parse::<i64>().ok(),
+        Node::Mapping(entries) => entries
+            .iter()
+            .find(|(key, _)| key == "fileID")
+            .and_then(|(_, value)| value.as_i64()),
+        Node::Sequence(_) => None,
+    }
+}
+
+/// `None` marks an authored effect kind this importer cannot represent.
+fn effect_asset(body: &Node, kind: &str) -> Result<Option<MixerEffectAsset>, MixerImportError> {
+    match kind.trim().to_ascii_lowercase().as_str() {
+        "distortion" => Ok(Some(MixerEffectAsset::Distortion {
+            level: optional_number(body, "m_DistortionLevel")?.unwrap_or(0.0),
+        })),
+        "chorus" => Ok(Some(MixerEffectAsset::Chorus {
+            delay_ms: optional_number(body, "m_ChorusDelay")?.unwrap_or(20.0),
+            depth: optional_number(body, "m_ChorusDepth")?.unwrap_or(0.5),
+            rate_hz: optional_number(body, "m_ChorusRate")?.unwrap_or(0.6),
+            feedback: optional_number(body, "m_ChorusFeedback")?.unwrap_or(0.0),
+            dry_level: optional_number(body, "m_ChorusDryLevel")?.unwrap_or(0.5),
+            wet_level: optional_number(body, "m_ChorusWetLevel")?.unwrap_or(0.5),
+        })),
+        "reverb" => Ok(Some(MixerEffectAsset::Reverb {
+            room_size: optional_number(body, "m_RoomSize")?.unwrap_or(0.7),
+            damping: optional_number(body, "m_Damping")?.unwrap_or(0.4),
+            wet_level: optional_number(body, "m_WetLevel")?.unwrap_or(0.6),
+            dry_level: optional_number(body, "m_DryLevel")?.unwrap_or(0.7),
+        })),
+        "lowpass" | "low pass" => Ok(Some(MixerEffectAsset::LowPass {
+            cutoff_hz: first_number(body, &["m_Lowpass", "m_LowpassCutoff"])?.unwrap_or(22000.0),
+            resonance_q: optional_number(body, "m_ResonanceQ")?.unwrap_or(1.0),
+        })),
+        _ => Ok(None),
+    }
 }
 
 fn parent_group(body: &Node, names: &BTreeMap<i64, String>) -> Option<String> {

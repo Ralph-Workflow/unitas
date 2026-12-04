@@ -1,12 +1,13 @@
 use super::{
-    AspectRatioMode, CanvasRect, CanvasRenderMode, CanvasState, DrawModifiers, EntityId,
-    FOCUS_BORDER_THICKNESS, FOCUS_INDICATOR_COLOR, GridLayoutConstraint, HashMap,
+    CanvasRect, CanvasRenderMode, CanvasState, DrawModifiers, EntityId,
+    FOCUS_BORDER_THICKNESS, FOCUS_INDICATOR_COLOR, HashMap,
     MAX_HIERARCHY_DEPTH, SubtreeLayoutContext, TextLayoutConfig, TextOverride, UiButtonComponent,
     UiDrawItem, UiElementComponent, UiInputFieldComponent, UiTextItem, WorldCameraTransform,
     apply_content_size_fitter, canvas_rect_to_pixels, focus_border_rects,
     layout_group_preferred_size, measure_text_preferred, push_input_field_caret_item,
     resolve_canvas_rect, resolve_layout_group_children, screen_space_canvas_layouts, step_focus,
 };
+use super::canvas_layout::{apply_aspect_ratio, grid_cell_rects};
 
 impl CanvasState {
     pub(super) fn push_focus_border_items(
@@ -412,6 +413,10 @@ impl CanvasState {
             current_rect.min[0] += offset_x;
             current_rect.min[1] += offset_y;
         }
+        if let Some(aspect) = self.active_aspect_ratio_fitter(entity) {
+            let pivot = self.rects.get(&entity).map_or([0.5, 0.5], |r| r.pivot);
+            current_rect = apply_aspect_ratio(&aspect, pivot, current_rect);
+        }
         results.insert(
             entity,
             (
@@ -441,37 +446,8 @@ impl CanvasState {
             if children.is_empty() {
                 return;
             }
-            let cell_w = grid.cell_size[0].max(0.0);
-            let cell_h = grid.cell_size[1].max(0.0);
-            let spacing_x = grid.spacing[0].max(0.0);
-            let spacing_y = grid.spacing[1].max(0.0);
-            let cols = match grid.constraint {
-                GridLayoutConstraint::Flexible => {
-                    let denom = cell_w + spacing_x;
-                    if denom > 0.0 {
-                        ((current_rect.size[0] + spacing_x) / denom)
-                            .floor()
-                            .max(1.0) as usize
-                    } else {
-                        1
-                    }
-                }
-                GridLayoutConstraint::FixedColumns => grid.constraint_count.max(1) as usize,
-                GridLayoutConstraint::FixedRows => {
-                    let rows = grid.constraint_count.max(1) as usize;
-                    children.len().div_ceil(rows).max(1)
-                }
-            };
-            for (index, child) in children.into_iter().enumerate() {
-                let col = index % cols;
-                let row = index / cols;
-                let child_rect = CanvasRect {
-                    min: [
-                        current_rect.min[0] + col as f32 * (cell_w + spacing_x),
-                        current_rect.min[1] + row as f32 * (cell_h + spacing_y),
-                    ],
-                    size: [cell_w, cell_h],
-                };
+            let child_rects = grid_cell_rects(&grid, current_rect, children.len());
+            for (child, child_rect) in children.into_iter().zip(child_rects) {
                 self.resolve_subtree_rects(child, child_rect, ctx, results, depth + 1);
             }
             return;
@@ -492,24 +468,6 @@ impl CanvasState {
                     .copied()
                     .unwrap_or(transform.size_delta);
                 child_rect = apply_content_size_fitter(&fitter, transform, child_rect, pref);
-            }
-            if let Some(aspect) = self.active_aspect_ratio_fitter(child)
-                && aspect.aspect_ratio > 0.0
-            {
-                match aspect.mode {
-                    AspectRatioMode::WidthControlsHeight => {
-                        let new_h = child_rect.size[0] / aspect.aspect_ratio;
-                        let dy = (child_rect.size[1] - new_h) * 0.5;
-                        child_rect.min[1] += dy;
-                        child_rect.size[1] = new_h;
-                    }
-                    AspectRatioMode::HeightControlsWidth => {
-                        let new_w = child_rect.size[1] * aspect.aspect_ratio;
-                        let dx = (child_rect.size[0] - new_w) * 0.5;
-                        child_rect.min[0] += dx;
-                        child_rect.size[0] = new_w;
-                    }
-                }
             }
             self.resolve_subtree_rects(child, child_rect, ctx, results, depth + 1);
         }

@@ -40,6 +40,7 @@ mod runtime_script;
 mod scene_query;
 pub mod scriptable_object;
 pub mod scripting;
+pub mod skybox_material;
 pub mod terrain;
 mod time;
 pub mod timeline;

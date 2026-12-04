@@ -1,7 +1,7 @@
 use std::io::{Read, Seek, SeekFrom};
 
 use unitas_asset::scene::{AudioFilterComponent, AudioFilterKind};
-use unitas_audio::{AudioError, AudioWorld, MusicStreamId, RolloffMode};
+use unitas_audio::{AudioError, AudioWorld, ChorusParams, MusicStreamId, RolloffMode};
 
 use super::{
     AudioClip, AudioMixerGroup, EntityId, Path, RuntimeState, read_path_buffer, with_runtime_state,
@@ -1740,6 +1740,44 @@ pub extern "C" fn unitas_runtime_audio_set_reverb_filter(
     }
 }
 
+ffi_export! {
+pub extern "C" fn unitas_runtime_audio_set_chorus_filter(
+    handle: u64,
+    entity: u64,
+    enabled: u8,
+    delay_ms: f32,
+    depth: f32,
+    rate_hz: f32,
+    feedback: f32,
+    dry_level: f32,
+    wet_level: f32,
+) -> i32 {
+    match with_runtime_state(handle, |state| {
+        let entity_id = EntityId::new(entity);
+        if enabled == 0 {
+            state.runtime.audio_mut().clear_chorus_filter(entity_id);
+            0
+        } else if state.runtime.audio_mut().set_chorus_filter(
+            entity_id,
+            ChorusParams {
+                delay_ms,
+                depth,
+                rate_hz,
+                feedback,
+                dry_level,
+                wet_level,
+            },
+        ) {
+            0
+        } else {
+            -1
+        }
+    }) {
+        Ok(rc) | Err(rc) => rc,
+    }
+}
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn unitas_runtime_audio_set_reverb_zone(
     handle: u64,
@@ -2266,6 +2304,29 @@ mod tests {
         );
         assert_eq!(
             unitas_runtime_audio_set_reverb_filter(handle, entity, 0, 0.0, 0.0, 0.0, 1.0),
+            0
+        );
+        assert_eq!(unitas_runtime_destroy(handle), 0);
+    }
+
+    #[test]
+    fn the_chorus_filter_abi_round_trips() {
+        let handle = unitas_runtime_new();
+        let entity = 78_u64;
+        assert_eq!(
+            unitas_runtime_audio_set_chorus_filter(handle, entity, 1, 20.0, 0.5, 5.0, 0.2, 0.8, 0.8),
+            0
+        );
+        assert_eq!(
+            unitas_runtime_audio_set_chorus_filter(handle, entity, 1, f32::NAN, 0.5, 5.0, 0.2, 0.8, 0.8),
+            -1
+        );
+        assert_eq!(
+            unitas_runtime_audio_set_chorus_filter(handle, entity, 1, 20.0, 0.5, 5.0, 0.2, 0.8, f32::NAN),
+            -1
+        );
+        assert_eq!(
+            unitas_runtime_audio_set_chorus_filter(handle, entity, 0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0),
             0
         );
         assert_eq!(unitas_runtime_destroy(handle), 0);

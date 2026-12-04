@@ -240,6 +240,50 @@ namespace Unitas.Bridge
                 wetLevel);
         }
 
+        public void SetDistortionFilter(ulong entityId, bool enabled, float distortionLevel)
+        {
+            if (_isDisposed || _runtimeHandle == 0 || entityId == 0)
+            {
+                return;
+            }
+            RuntimeInterop.unitas_runtime_audio_set_distortion_filter(
+                _runtimeHandle,
+                entityId,
+                enabled ? 1U : 0U,
+                distortionLevel);
+        }
+        public void SetReverbFilter(ulong entityId, bool enabled, float roomSize, float damping, float wetLevel, float dryLevel)
+        {
+            if (_isDisposed || _runtimeHandle == 0 || entityId == 0)
+            {
+                return;
+            }
+            RuntimeInterop.unitas_runtime_audio_set_reverb_filter(
+                _runtimeHandle,
+                entityId,
+                enabled ? 1U : 0U,
+                roomSize,
+                damping,
+                wetLevel,
+                dryLevel);
+        }
+        public void SetChorusFilter(ulong entityId, bool enabled, float delay, float depth, float rate, float feedback, float dryLevel, float wetLevel)
+        {
+            if (_isDisposed || _runtimeHandle == 0 || entityId == 0)
+            {
+                return;
+            }
+            RuntimeInterop.unitas_runtime_audio_set_chorus_filter(
+                _runtimeHandle,
+                entityId,
+                enabled ? 1U : 0U,
+                delay,
+                depth,
+                rate,
+                feedback,
+                dryLevel,
+                wetLevel);
+        }
         public bool SetAudioGroup(ulong entityId, uint group)
         {
             if (_isDisposed || _runtimeHandle == 0 || entityId == 0)

@@ -146,6 +146,26 @@ namespace UnityEngine
             float dryLevel,
             float feedback,
             float wetLevel);
+
+        void SetDistortionFilter(ulong entityId, bool enabled, float distortionLevel);
+
+        void SetReverbFilter(
+            ulong entityId,
+            bool enabled,
+            float roomSize,
+            float damping,
+            float wetLevel,
+            float dryLevel);
+
+        void SetChorusFilter(
+            ulong entityId,
+            bool enabled,
+            float delay,
+            float depth,
+            float rate,
+            float feedback,
+            float dryLevel,
+            float wetLevel);
     }
 
     public sealed class AudioSource : Behaviour
@@ -781,6 +801,38 @@ namespace UnityEngine
                     echo.echoDryLevel,
                     echo.echoFeedback,
                     echo.echoWetLevel);
+            }
+            AudioDistortionFilter? distortion = owner.GetComponent<AudioDistortionFilter>();
+            if (distortion != null)
+            {
+                provider.SetDistortionFilter(
+                    entityId,
+                    distortion.enabled,
+                    distortion.distortionLevel);
+            }
+            AudioReverbFilter? reverb = owner.GetComponent<AudioReverbFilter>();
+            if (reverb != null)
+            {
+                provider.SetReverbFilter(
+                    entityId,
+                    reverb.enabled,
+                    reverb.roomSize,
+                    reverb.damping,
+                    reverb.wetLevel,
+                    reverb.dryLevel);
+            }
+            AudioChorusFilter? chorus = owner.GetComponent<AudioChorusFilter>();
+            if (chorus != null)
+            {
+                provider.SetChorusFilter(
+                    entityId,
+                    chorus.enabled,
+                    chorus.delay,
+                    chorus.depth,
+                    chorus.rate,
+                    chorus.feedback,
+                    chorus.dryLevel,
+                    chorus.wetLevel);
             }
         }
     }

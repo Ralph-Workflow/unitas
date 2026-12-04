@@ -7,6 +7,8 @@ use unitas_core::EntityId;
 use crate::fx::{FilterChain, Reverb};
 use crate::mixer::{GroupFilters, MixGraph};
 
+pub mod dsp;
+pub use dsp::ChorusParams;
 pub mod fx;
 pub mod mixer;
 #[cfg(feature = "device")]
@@ -1249,6 +1251,20 @@ impl AudioWorld {
         true
     }
 
+    pub fn set_chorus_filter(&mut self, entity: EntityId, params: ChorusParams) -> bool {
+        if !params.is_finite() {
+            return false;
+        }
+        self.ensure_source(entity);
+        let sample_rate = self.effective_sample_rate();
+        let chain = self
+            .filters
+            .entry(entity)
+            .or_insert_with(|| FilterChain::new(sample_rate));
+        chain.set_chorus(params);
+        true
+    }
+
     pub fn clear_filters(&mut self, entity: EntityId) {
         self.filters.remove(&entity);
     }
@@ -1280,6 +1296,12 @@ impl AudioWorld {
     pub fn clear_reverb_filter(&mut self, entity: EntityId) {
         if let Some(chain) = self.filters.get_mut(&entity) {
             chain.clear_reverb();
+        }
+    }
+
+    pub fn clear_chorus_filter(&mut self, entity: EntityId) {
+        if let Some(chain) = self.filters.get_mut(&entity) {
+            chain.clear_chorus();
         }
     }
 
@@ -1792,8 +1814,9 @@ impl AudioWorld {
         self.reverb_zone_send = zone_send;
 
         let mut filtered = std::mem::take(&mut self.lowpass_group_scratch);
+        self.group_filters.set_effects(&self.mixer);
         self.mixer
-            .groups_with_lowpass_into(start_sample, end_sample, &mut filtered);
+            .groups_with_group_bus_into(start_sample, end_sample, &mut filtered);
         if filtered.is_empty() {
             for index in 0..self.source_order.len() {
                 let entity = self.source_order[index];

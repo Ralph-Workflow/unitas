@@ -1,0 +1,149 @@
+{
+  "name": "presentation-probe-ui-dropdown",
+  "steps": [
+    {
+      "load_scene": {
+        "path": "Assets/Scenes/Dropdown.unity"
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_pointer": {
+        "x": 400,
+        "y": 260
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_mouse_button": {
+        "button": 0,
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_mouse_button": {
+        "button": 0,
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_pointer": {
+        "x": 400,
+        "y": 204
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_mouse_button": {
+        "button": 0,
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_mouse_button": {
+        "button": 0,
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_pointer": {
+        "x": 400,
+        "y": 316
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_mouse_button": {
+        "button": 0,
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "inject_mouse_button": {
+        "button": 0,
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "dropdown_ready",
+      "after_step": 2,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] dropdown ready 3"
+    },
+    {
+      "id": "dropdown_option_list_drawn",
+      "after_step": 8,
+      "kind": "render_capture",
+      "camera": "Main Camera",
+      "width": 800,
+      "height": 600,
+      "expected_non_background_pixels": 12000
+    },
+    {
+      "id": "dropdown_value_changed",
+      "after_step": 8,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] dropdown value changed 1"
+    }
+  ]
+}

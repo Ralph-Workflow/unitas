@@ -18,6 +18,18 @@ const EMISSION_COLOR: &str = "_EmissionColor";
 const GLOSSINESS: &str = "_Glossiness";
 const SMOOTHNESS: &str = "_Smoothness";
 const METALLIC: &str = "_Metallic";
+const SKYBOX_MAIN_TEX: &str = "_MainTex";
+const SKYBOX_LAYOUT: &str = "_Layout";
+const SKYBOX_SUN_SIZE: &str = "_SunSize";
+const SKYBOX_ATMOSPHERE_THICKNESS: &str = "_AtmosphereThickness";
+const SKYBOX_SKY_TINT: &str = "_SkyTint";
+const SKYBOX_GROUND_COLOR: &str = "_GroundColor";
+
+/// The six face textures of a `Skybox/6 Sided` material, in the cube order
+/// `+X, -X, +Y, -Y, +Z, -Z`.
+pub const SKYBOX_FACE_PROPERTIES: [&str; 6] = [
+    "_RightTex", "_LeftTex", "_UpTex", "_DownTex", "_FrontTex", "_BackTex",
+];
 
 const BUILTIN_SHADER_GUID: &str = "0000000000000000f000000000000000";
 const URP_LIT_SHADER_GUID: &str = "933532a4fcc9baf4fa0491de14d08ed7";
@@ -35,6 +47,31 @@ pub struct Material {
     pub glossiness: Option<f32>,
     pub metallic: Option<f32>,
     pub emission_color: Option<[f32; 4]>,
+}
+
+/// The skybox properties a material saves, read from the property names the
+/// four Unity skybox shaders use. The family a material belongs to follows
+/// from these names: the six face textures name a six-sided sky, a lone
+/// `_MainTex` names a cubemap or a panorama, and the sun and tint properties
+/// name a procedural sky.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkyboxProperties {
+    /// The cubemap or panoramic texture the material names.
+    pub main_tex_guid: Option<String>,
+    /// The six faces of a `Skybox/6 Sided` material, in the cube order
+    /// `+X, -X, +Y, -Y, +Z, -Z`.
+    pub face_guids: [Option<String>; 6],
+    /// The `Skybox/Panoramic` layout: `0` is a 360-degree panorama and `1` a
+    /// 180-degree one.
+    pub layout: Option<f32>,
+    /// The `Skybox/Procedural` sun size, in the shader's own scale.
+    pub sun_size: Option<f32>,
+    /// The `Skybox/Procedural` atmosphere thickness.
+    pub atmosphere_thickness: Option<f32>,
+    /// The `Skybox/Procedural` sky tint.
+    pub sky_tint: Option<[f32; 4]>,
+    /// The `Skybox/Procedural` ground colour.
+    pub ground_color: Option<[f32; 4]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,31 +137,20 @@ pub fn parse_material_stream_with_guids(
     extract_material(stream, Some(index))
 }
 
+/// Reads the skybox properties a material saves.
+pub fn parse_skybox_material(path: &Path) -> Result<SkyboxProperties, MaterialError> {
+    let stream = unity_yaml::parse_file(path)?;
+    extract_skybox_properties(&stream)
+}
+
+/// Reads the skybox properties a material stream saves.
+pub fn parse_skybox_material_stream(stream: &Stream) -> Result<SkyboxProperties, MaterialError> {
+    extract_skybox_properties(stream)
+}
+
 fn extract_material(stream: &Stream, index: Option<&GuidIndex>) -> Result<Material, MaterialError> {
-    let body = stream
-        .documents
-        .iter()
-        .find(|document| document.class_id == MATERIAL_CLASS && !document.stripped)
-        .and_then(|document| document.root.get("Material"))
-        .ok_or(MaterialError::MissingMaterial)?;
-
-    let shader_node = body.get("m_Shader");
-    let shader_guid = shader_node
-        .and_then(|shader| shader.get("guid"))
-        .and_then(Node::as_str)
-        .filter(|guid| !guid.is_empty())
-        .map(str::to_string)
-        .ok_or(MaterialError::MissingShader)?;
-    let shader_file_id = shader_node
-        .and_then(|shader| shader.get("fileID"))
-        .and_then(Node::as_i64);
-
-    let shader_name = index
-        .and_then(|guids| guids.get(&shader_guid))
-        .and_then(|shader_path| shader_path.file_stem())
-        .and_then(|stem| stem.to_str())
-        .map(str::to_string)
-        .or_else(|| known_shader_name(&shader_guid, shader_file_id).map(str::to_string));
+    let body = material_body(stream)?;
+    let (shader_guid, shader_name) = shader_identity(body, index)?;
 
     let saved = body.get("m_SavedProperties");
     let color = saved
@@ -159,6 +185,61 @@ fn extract_material(stream: &Stream, index: Option<&GuidIndex>) -> Result<Materi
         glossiness,
         metallic,
         emission_color,
+    })
+}
+
+/// The `Material` document a stream holds.
+fn material_body(stream: &Stream) -> Result<&Node, MaterialError> {
+    stream
+        .documents
+        .iter()
+        .find(|document| document.class_id == MATERIAL_CLASS && !document.stripped)
+        .and_then(|document| document.root.get("Material"))
+        .ok_or(MaterialError::MissingMaterial)
+}
+
+/// The guid and the name of the shader a material names.
+fn shader_identity(
+    body: &Node,
+    index: Option<&GuidIndex>,
+) -> Result<(String, Option<String>), MaterialError> {
+    let shader_node = body.get("m_Shader");
+    let shader_guid = shader_node
+        .and_then(|shader| shader.get("guid"))
+        .and_then(Node::as_str)
+        .filter(|guid| !guid.is_empty())
+        .map(str::to_string)
+        .ok_or(MaterialError::MissingShader)?;
+    let shader_file_id = shader_node
+        .and_then(|shader| shader.get("fileID"))
+        .and_then(Node::as_i64);
+    let shader_name = index
+        .and_then(|guids| guids.get(&shader_guid))
+        .and_then(|shader_path| shader_path.file_stem())
+        .and_then(|stem| stem.to_str())
+        .map(str::to_string)
+        .or_else(|| known_shader_name(&shader_guid, shader_file_id).map(str::to_string));
+    Ok((shader_guid, shader_name))
+}
+
+/// Reads the skybox properties a material saves.
+fn extract_skybox_properties(stream: &Stream) -> Result<SkyboxProperties, MaterialError> {
+    let body = material_body(stream)?;
+    let _ = shader_identity(body, None)?;
+    let saved = body.get("m_SavedProperties");
+    let mut face_guids: [Option<String>; 6] = std::array::from_fn(|_| None);
+    for (slot, name) in SKYBOX_FACE_PROPERTIES.iter().enumerate() {
+        face_guids[slot] = saved.and_then(|saved| extract_tex_guid(saved, name));
+    }
+    Ok(SkyboxProperties {
+        main_tex_guid: saved.and_then(|saved| extract_tex_guid(saved, SKYBOX_MAIN_TEX)),
+        face_guids,
+        layout: saved.and_then(|saved| extract_float(saved, SKYBOX_LAYOUT)),
+        sun_size: saved.and_then(|saved| extract_float(saved, SKYBOX_SUN_SIZE)),
+        atmosphere_thickness: saved
+            .and_then(|saved| extract_float(saved, SKYBOX_ATMOSPHERE_THICKNESS)),
+        sky_tint: saved.and_then(|saved| extract_color(saved, SKYBOX_SKY_TINT)),
+        ground_color: saved.and_then(|saved| extract_color(saved, SKYBOX_GROUND_COLOR)),
     })
 }
 
@@ -237,6 +318,38 @@ mod tests {
     const URP_SIMPLE_LIT_GUID: &str = "8d2bb70cbf9db8d4da26e15b26e74248";
     const URP_UNLIT_GUID: &str = "650dd9526735d5b46b79224bc6e94025";
     const BUILTIN_SHADER_GUID: &str = "0000000000000000f000000000000000";
+
+    const SKYBOX_MATERIAL: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  m_Name: SkyboxSixSided
+  m_Shader: {fileID: 103, guid: 0000000000000000f000000000000000, type: 0}
+  m_SavedProperties:
+    serializedVersion: 2
+    m_TexEnvs:
+    - _FrontTex:
+        m_Texture: {fileID: 2800000, guid: 11111111111111111111111111111111, type: 3}
+    - _BackTex:
+        m_Texture: {fileID: 2800000, guid: 22222222222222222222222222222222, type: 3}
+    - _LeftTex:
+        m_Texture: {fileID: 2800000, guid: 33333333333333333333333333333333, type: 3}
+    - _RightTex:
+        m_Texture: {fileID: 2800000, guid: 44444444444444444444444444444444, type: 3}
+    - _UpTex:
+        m_Texture: {fileID: 2800000, guid: 55555555555555555555555555555555, type: 3}
+    - _DownTex:
+        m_Texture: {fileID: 2800000, guid: 66666666666666666666666666666666, type: 3}
+    - _MainTex:
+        m_Texture: {fileID: 0}
+    m_Floats:
+    - _Layout: 1
+    - _SunSize: 0.04
+    - _AtmosphereThickness: 1.5
+    m_Colors:
+    - _SkyTint: {r: 0.5, g: 0.6, b: 0.7, a: 1}
+    - _GroundColor: {r: 0.3, g: 0.2, b: 0.1, a: 1}
+";
 
     const URP_LIT_MATERIAL: &str = "%YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
@@ -320,6 +433,48 @@ Material:
         let map_only = parse_material_stream(&map_only_stream)?;
         assert_eq!(map_only.metallic, Some(1.0));
         assert_eq!(map_only.color, [1.0, 1.0, 1.0, 1.0]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_skybox_material_carries_its_face_textures_and_sky_properties() -> TestResult {
+        let stream = unity_yaml::parse(SKYBOX_MATERIAL)?;
+        let skybox = parse_skybox_material_stream(&stream)?;
+        let faces: Vec<Option<&str>> = skybox
+            .face_guids
+            .iter()
+            .map(|face| face.as_deref())
+            .collect();
+        assert_eq!(
+            faces,
+            vec![
+                Some("44444444444444444444444444444444"),
+                Some("33333333333333333333333333333333"),
+                Some("55555555555555555555555555555555"),
+                Some("66666666666666666666666666666666"),
+                Some("11111111111111111111111111111111"),
+                Some("22222222222222222222222222222222"),
+            ],
+            "the six faces keep the cube order"
+        );
+        assert_eq!(skybox.main_tex_guid, None, "the material names no panorama");
+        assert_eq!(skybox.layout, Some(1.0), "the panorama layout is read");
+        assert_eq!(skybox.sun_size, Some(0.04), "the sun size is read");
+        assert_eq!(
+            skybox.atmosphere_thickness,
+            Some(1.5),
+            "the atmosphere thickness is read"
+        );
+        assert_eq!(
+            skybox.sky_tint,
+            Some([0.5, 0.6, 0.7, 1.0]),
+            "the sky tint is read"
+        );
+        assert_eq!(
+            skybox.ground_color,
+            Some([0.3, 0.2, 0.1, 1.0]),
+            "the ground colour is read"
+        );
         Ok(())
     }
 

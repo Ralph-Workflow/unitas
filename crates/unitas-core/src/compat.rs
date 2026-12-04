@@ -12,6 +12,8 @@ mod compat_finding;
 mod compat_matrix;
 #[path = "compat_owned.rs"]
 mod compat_owned;
+#[path = "compat_owned_presentation.rs"]
+mod compat_owned_presentation;
 #[path = "compat_shader.rs"]
 mod compat_shader;
 

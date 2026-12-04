@@ -1,0 +1,64 @@
+{
+  "name": "presentation-probe-audio-dsp",
+  "steps": [
+    {
+      "load_scene": {
+        "path": "Assets/Scenes/AudioDsp.unity"
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "tick": {
+        "frames": 30,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "tick": {
+        "frames": 30,
+        "delta_seconds": 0.016666666666666666
+      }
+    },
+    {
+      "tick": {
+        "frames": 30,
+        "delta_seconds": 0.016666666666666666
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "audio_dsp_tone_playing",
+      "after_step": 2,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] dsp tone playing"
+    },
+    {
+      "id": "audio_dsp_dry_rms",
+      "after_step": 5,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] dsp dry rms"
+    },
+    {
+      "id": "audio_dsp_wet_rms",
+      "after_step": 5,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] dsp wet rms"
+    },
+    {
+      "id": "audio_dsp_distortion_engaged",
+      "after_step": 2,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] dsp distortion engaged"
+    }
+  ]
+}

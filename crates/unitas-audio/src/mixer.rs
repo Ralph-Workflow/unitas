@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
 
+use unitas_asset::mixer_import::{MixerAsset, MixerEffectAsset};
 use unitas_core::EntityId;
 
-use crate::fx::Biquad;
+use crate::dsp::{Chorus, ChorusParams};
+use crate::fx::{Biquad, DistortionFilter, ReverbFilter};
 use crate::AudioWorld;
 
 const OPEN_CUTOFF_HZ: f32 = 22000.0;
@@ -15,6 +17,127 @@ pub enum MixParameter {
     Volume,
     Pitch,
     LowpassCutoff,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MixEffectKind {
+    Distortion,
+    Chorus,
+    Reverb,
+    LowPass,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MixEffect {
+    Distortion { level: f32 },
+    Chorus {
+        delay_ms: f32,
+        depth: f32,
+        rate_hz: f32,
+        feedback: f32,
+        dry_level: f32,
+        wet_level: f32,
+    },
+    Reverb {
+        room_size: f32,
+        damping: f32,
+        wet_level: f32,
+        dry_level: f32,
+    },
+    LowPass { cutoff_hz: f32, resonance_q: f32 },
+}
+
+impl MixEffect {
+    pub fn kind(&self) -> MixEffectKind {
+        match self {
+            Self::Distortion { .. } => MixEffectKind::Distortion,
+            Self::Chorus { .. } => MixEffectKind::Chorus,
+            Self::Reverb { .. } => MixEffectKind::Reverb,
+            Self::LowPass { .. } => MixEffectKind::LowPass,
+        }
+    }
+
+    /// The chain entry an imported AudioMixer effect binds.
+    pub fn from_asset(effect: &MixerEffectAsset) -> MixEffect {
+        match *effect {
+            MixerEffectAsset::Distortion { level } => MixEffect::Distortion { level },
+            MixerEffectAsset::Chorus {
+                delay_ms,
+                depth,
+                rate_hz,
+                feedback,
+                dry_level,
+                wet_level,
+            } => MixEffect::Chorus {
+                delay_ms,
+                depth,
+                rate_hz,
+                feedback,
+                dry_level,
+                wet_level,
+            },
+            MixerEffectAsset::Reverb {
+                room_size,
+                damping,
+                wet_level,
+                dry_level,
+            } => MixEffect::Reverb {
+                room_size,
+                damping,
+                wet_level,
+                dry_level,
+            },
+            MixerEffectAsset::LowPass {
+                cutoff_hz,
+                resonance_q,
+            } => MixEffect::LowPass {
+                cutoff_hz,
+                resonance_q,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MixEffectChain {
+    effects: Vec<MixEffect>,
+}
+
+impl MixEffectChain {
+    pub fn new(effects: Vec<MixEffect>) -> Self {
+        Self { effects }
+    }
+
+    pub fn effects(&self) -> &[MixEffect] {
+        &self.effects
+    }
+
+    pub fn push(&mut self, effect: MixEffect) {
+        self.effects.push(effect);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.effects.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.effects.len()
+    }
+
+    /// The chain an imported AudioMixer group binds.
+    pub fn from_asset(effects: &[MixerEffectAsset]) -> MixEffectChain {
+        MixEffectChain::new(effects.iter().map(MixEffect::from_asset).collect())
+    }
+}
+
+/// The chain every group of an imported AudioMixer asset binds, by group name.
+pub fn effect_chains_from_asset(asset: &MixerAsset) -> BTreeMap<String, MixEffectChain> {
+    asset
+        .groups
+        .iter()
+        .filter(|group| !group.effects.is_empty())
+        .map(|group| (group.name.clone(), MixEffectChain::from_asset(&group.effects)))
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -115,6 +238,7 @@ pub struct MixGroup {
     effective_volume: f32,
     effective_pitch: f32,
     effective_lowpass_hz: Option<f32>,
+    effects: MixEffectChain,
 }
 
 impl MixGroup {
@@ -148,6 +272,10 @@ impl MixGroup {
 
     pub fn effective_lowpass_hz(&self) -> Option<f32> {
         self.effective_lowpass_hz
+    }
+
+    pub fn effects(&self) -> &[MixEffect] {
+        self.effects.effects()
     }
 }
 
@@ -249,6 +377,7 @@ impl MixGraph {
                 effective_volume: 1.0,
                 effective_pitch: 1.0,
                 effective_lowpass_hz: None,
+                effects: MixEffectChain::default(),
             },
             MixGroup {
                 name: "Sfx".to_string(),
@@ -259,6 +388,7 @@ impl MixGraph {
                 effective_volume: 1.0,
                 effective_pitch: 1.0,
                 effective_lowpass_hz: None,
+                effects: MixEffectChain::default(),
             },
             MixGroup {
                 name: "Music".to_string(),
@@ -269,6 +399,7 @@ impl MixGraph {
                 effective_volume: 1.0,
                 effective_pitch: 1.0,
                 effective_lowpass_hz: None,
+                effects: MixEffectChain::default(),
             },
             MixGroup {
                 name: MENU_GROUP_NAME.to_string(),
@@ -279,6 +410,7 @@ impl MixGraph {
                 effective_volume: 1.0,
                 effective_pitch: 1.0,
                 effective_lowpass_hz: None,
+                effects: MixEffectChain::default(),
             },
         ];
         let mut graph = MixGraph {
@@ -298,6 +430,13 @@ impl MixGraph {
     }
 
     pub fn from_desc(desc: MixGraphDesc) -> Result<MixGraph, MixerError> {
+        Self::from_desc_with_effects(desc, &BTreeMap::new())
+    }
+
+    pub fn from_desc_with_effects(
+        desc: MixGraphDesc,
+        effects: &BTreeMap<String, MixEffectChain>,
+    ) -> Result<MixGraph, MixerError> {
         if desc.groups.is_empty() {
             return Err(MixerError::InvalidGraph(
                 "a mixer needs at least one group".to_string(),
@@ -345,6 +484,10 @@ impl MixGraph {
                 effective_volume: 0.0,
                 effective_pitch: 0.0,
                 effective_lowpass_hz: None,
+                effects: effects
+                    .get(&group.name)
+                    .cloned()
+                    .unwrap_or_default(),
             });
         }
         for group in 0..groups.len() {
@@ -426,6 +569,26 @@ impl MixGraph {
         self.index
             .get(name)
             .and_then(|index| self.groups.get(*index))
+    }
+
+    pub fn groups(&self) -> &[MixGroup] {
+        &self.groups
+    }
+
+    pub fn group_effects(&self, group: usize) -> &[MixEffect] {
+        self.groups
+            .get(group)
+            .map(|group| group.effects())
+            .unwrap_or(&[])
+    }
+
+    pub fn set_group_effects(&mut self, name: &str, chain: MixEffectChain) -> Result<(), MixerError> {
+        let index = *self
+            .index
+            .get(name)
+            .ok_or_else(|| MixerError::UnknownGroup(name.to_string()))?;
+        self.groups[index].effects = chain;
+        Ok(())
     }
 
     pub fn group_names(&self) -> Vec<&str> {
@@ -645,7 +808,8 @@ impl MixGraph {
         self.effective_state(group, sample)
     }
 
-    pub fn groups_with_lowpass_into(
+    /// The groups whose bus needs the group stage: a low-pass cut or an effect chain.
+    pub fn groups_with_group_bus_into(
         &self,
         start_sample: u64,
         end_sample: u64,
@@ -653,7 +817,8 @@ impl MixGraph {
     ) {
         groups.clear();
         groups.extend((0..self.groups.len()).filter(|group| {
-            self.effective_lowpass_at(*group, start_sample).is_some()
+            !self.groups[*group].effects().is_empty()
+                || self.effective_lowpass_at(*group, start_sample).is_some()
                 || self.effective_lowpass_at(*group, end_sample).is_some()
         }));
     }
@@ -785,6 +950,9 @@ fn lerp_cutoff(from: Option<f32>, to: Option<f32>, factor: f32) -> Option<f32> {
 #[derive(Clone, Debug, Default)]
 pub struct GroupFilters {
     filters: BTreeMap<usize, Biquad>,
+    chains: BTreeMap<usize, MixEffectChain>,
+    states: BTreeMap<usize, GroupEffectState>,
+    sample_rate: u32,
 }
 
 impl GroupFilters {
@@ -794,6 +962,34 @@ impl GroupFilters {
 
     pub fn clear(&mut self) {
         self.filters.clear();
+        self.chains.clear();
+        self.states.clear();
+    }
+
+    /// Rebuilds the state of every group whose chain changed since the last call.
+    /// The mix calls it per block, so it must not allocate when nothing changed.
+    pub fn set_effects(&mut self, graph: &MixGraph) {
+        let rate = graph.sample_rate();
+        if self.sample_rate != rate {
+            self.sample_rate = rate;
+            self.chains.clear();
+            self.states.clear();
+        }
+        for (index, group) in graph.groups().iter().enumerate() {
+            let chain = group.effects();
+            if self.chains.get(&index).map(|stored| stored.effects()) == Some(chain) {
+                continue;
+            }
+            if chain.is_empty() {
+                self.chains.remove(&index);
+                self.states.remove(&index);
+                continue;
+            }
+            self.chains
+                .insert(index, MixEffectChain::new(chain.to_vec()));
+            self.states
+                .insert(index, GroupEffectState::new(chain, rate));
+        }
     }
 
     pub fn process(
@@ -804,18 +1000,115 @@ impl GroupFilters {
         left: f32,
         right: f32,
     ) -> (f32, f32) {
-        let Some(cutoff) = cutoff else {
-            return (left, right);
-        };
-        let rate = sample_rate.max(1);
-        let filter = self
-            .filters
-            .entry(group)
-            .or_insert_with(|| Biquad::low_pass(rate, cutoff, GROUP_RESONANCE_Q));
-        if (filter.cutoff_hz() - cutoff).abs() > 0.01 {
-            filter.configure(rate, cutoff, GROUP_RESONANCE_Q);
+        let mut out_left = left;
+        let mut out_right = right;
+        if let Some(cutoff) = cutoff {
+            let rate = sample_rate.max(1);
+            let filter = self
+                .filters
+                .entry(group)
+                .or_insert_with(|| Biquad::low_pass(rate, cutoff, GROUP_RESONANCE_Q));
+            if (filter.cutoff_hz() - cutoff).abs() > 0.01 {
+                filter.configure(rate, cutoff, GROUP_RESONANCE_Q);
+            }
+            out_left = filter.process(0, out_left);
+            out_right = filter.process(1, out_right);
         }
-        (filter.process(0, left), filter.process(1, right))
+        if let Some(state) = self.states.get_mut(&group) {
+            let (effect_left, effect_right) = state.process(out_left, out_right);
+            out_left = effect_left;
+            out_right = effect_right;
+        }
+        (out_left, out_right)
+    }
+}
+
+/// The preallocated DSP state of one chain entry.
+#[derive(Clone, Debug)]
+enum GroupEffectSlot {
+    Distortion(DistortionFilter),
+    Chorus(Chorus),
+    Reverb(ReverbFilter),
+    LowPass(Biquad),
+}
+
+/// The chain state of one group, allocated with the group and reused per block.
+#[derive(Clone, Debug, Default)]
+struct GroupEffectState {
+    slots: Vec<GroupEffectSlot>,
+}
+
+impl GroupEffectState {
+    fn new(chain: &[MixEffect], sample_rate: u32) -> Self {
+        let rate = sample_rate.max(1);
+        let slots = chain
+            .iter()
+            .map(|effect| match *effect {
+                MixEffect::Distortion { level } => {
+                    GroupEffectSlot::Distortion(DistortionFilter::new(level))
+                }
+                MixEffect::Chorus {
+                    delay_ms,
+                    depth,
+                    rate_hz,
+                    feedback,
+                    dry_level,
+                    wet_level,
+                } => GroupEffectSlot::Chorus(Chorus::new(
+                    rate,
+                    ChorusParams {
+                        delay_ms,
+                        depth,
+                        rate_hz,
+                        feedback,
+                        dry_level,
+                        wet_level,
+                    },
+                )),
+                MixEffect::Reverb {
+                    room_size,
+                    damping,
+                    wet_level,
+                    dry_level,
+                } => GroupEffectSlot::Reverb(ReverbFilter::new(
+                    rate, room_size, damping, wet_level, dry_level,
+                )),
+                MixEffect::LowPass {
+                    cutoff_hz,
+                    resonance_q,
+                } => GroupEffectSlot::LowPass(Biquad::low_pass(rate, cutoff_hz, resonance_q)),
+            })
+            .collect();
+        Self { slots }
+    }
+
+    fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
+        let mut out_left = left;
+        let mut out_right = right;
+        for slot in &mut self.slots {
+            match slot {
+                GroupEffectSlot::Distortion(filter) => {
+                    let (distorted_left, distorted_right) = filter.process(out_left, out_right);
+                    out_left = distorted_left;
+                    out_right = distorted_right;
+                }
+                GroupEffectSlot::Chorus(chorus) => {
+                    let (chorus_left, chorus_right) = chorus.process(out_left, out_right);
+                    out_left = chorus_left;
+                    out_right = chorus_right;
+                }
+                GroupEffectSlot::Reverb(reverb) => {
+                    let (reverb_left, reverb_right) = reverb.process(out_left, out_right);
+                    out_left = reverb_left;
+                    out_right = reverb_right;
+                }
+                GroupEffectSlot::LowPass(filter) => {
+                    out_left = filter.process(0, out_left);
+                    out_right = filter.process(1, out_right);
+                }
+            }
+        }
+        (out_left, out_right)
     }
 }
 
@@ -867,6 +1160,7 @@ impl AudioWorld {
         self.mixer = mixer;
         self.mixer.set_sample_rate(self.effective_sample_rate());
         self.group_filters.clear();
+        self.group_filters.set_effects(&self.mixer);
     }
 
     pub fn route_source(&mut self, entity: EntityId, group: &str) -> Result<(), MixerError> {
@@ -893,8 +1187,8 @@ mod tests {
     use crate::{AudioClip, AudioWorld};
 
     use super::{
-        MixExposedParamDesc, MixGraph, MixGraphDesc, MixGroupDesc, MixParameter, MixSnapshotDesc,
-        MixSnapshotEntryDesc, MixerError,
+        MixEffect, MixEffectChain, MixExposedParamDesc, MixGraph, MixGraphDesc, MixGroupDesc,
+        MixParameter, MixSnapshotDesc, MixSnapshotEntryDesc, MixerError,
     };
 
     const SAMPLE_RATE: u32 = 44100;
@@ -963,6 +1257,40 @@ mod tests {
             .mixer()
             .group("Music")
             .ok_or_else(|| MixerError::UnknownGroup("Music".to_string()))
+    }
+
+    #[test]
+    fn a_group_effect_chain_rides_the_group_bus() -> Result<(), MixerError> {
+        let mut graph = mixer_graph()?;
+        graph.set_group_effects(
+            "Music",
+            MixEffectChain::new(vec![MixEffect::Distortion { level: 0.9 }]),
+        )?;
+        let music = graph
+            .group("Music")
+            .ok_or_else(|| MixerError::UnknownGroup("Music".to_string()))?;
+        assert_eq!(music.effects().len(), 1);
+        assert_eq!(music.effects()[0].kind(), super::MixEffectKind::Distortion);
+
+        let mut world = AudioWorld::new();
+        world.set_mixer(graph);
+        let clip_id = world.register_clip(AudioClip {
+            channels: 1,
+            sample_rate: SAMPLE_RATE,
+            samples: vec![0.5; SAMPLE_RATE as usize],
+            duration: 1.0,
+        });
+        let entity = EntityId::new(9);
+        world.ensure_source(entity);
+        world.set_source_clip(entity, Some(clip_id));
+        world.play(entity, false);
+        world.route_source(entity, "Music")?;
+        let output = world.mix(512);
+        assert!(
+            output.iter().any(|sample| *sample > 0.6),
+            "the group effect chain left the bus untouched"
+        );
+        Ok(())
     }
 
     #[test]

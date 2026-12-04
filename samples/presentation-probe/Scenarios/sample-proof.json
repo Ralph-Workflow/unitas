@@ -157,6 +157,45 @@
         "scripted",
         "packaged_replay"
       ]
+    },
+    {
+      "id": "probe_ui_dropdown",
+      "scenario": "Scenarios/ui_dropdown.json",
+      "arguments": [],
+      "persistence": "shared",
+      "references": [
+        "References/README.md"
+      ],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
+      "id": "probe_skybox_materials",
+      "scenario": "Scenarios/skybox_materials.json",
+      "arguments": [],
+      "persistence": "shared",
+      "references": [
+        "References/README.md"
+      ],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
+      "id": "probe_audio_dsp",
+      "scenario": "Scenarios/audio_dsp.json",
+      "arguments": [],
+      "persistence": "shared",
+      "references": [
+        "References/README.md"
+      ],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     }
   ]
 }

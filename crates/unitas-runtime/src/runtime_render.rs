@@ -14,7 +14,6 @@ use unitas_asset::scene::{
     MeshRendererComponent, RenderBinding, SceneEnvironment, SceneLightKind, SpriteDrawMode,
     SpriteRendererComponent,
 };
-use unitas_asset::texture::CUBEMAP_FACE_COUNT;
 use unitas_asset::texture::import::TextureImportSettings;
 use unitas_core::{EntityId, IDENTITY_ROTATION, SceneChange, SceneGraph, Transform, rotate_vector};
 use unitas_render::image::Image;
@@ -40,6 +39,7 @@ use crate::runtime_reports::{
     POST_VOLUME_KIND_POST_PROCESS_LAYER, POST_VOLUME_KIND_POST_PROCESS_VOLUME,
     POST_VOLUME_KIND_VOLUME, PostVolumeDiagnostic,
 };
+use crate::skybox_material::{SkyParameters, resolve_cubemap};
 
 #[path = "runtime_render/sprites.rs"]
 mod sprites;
@@ -1451,7 +1451,7 @@ impl Runtime {
             self.set_ambient_light(environment.ambient_sky_color);
         }
         if let Some(guid) = environment.skybox_material_guid.as_deref() {
-            match self.resolve_skybox_cubemap(guid) {
+            match self.resolve_skybox_material(guid, environment) {
                 Ok(cubemap) => {
                     self.render.skybox_cubemap = Some(Arc::new(cubemap));
                 }
@@ -1463,49 +1463,35 @@ impl Runtime {
     /// Resolves the skybox material the scene names into the six-face
     /// cubemap the sky samples. A material that is missing or malformed
     /// keeps the clear colour and says why.
-    fn resolve_skybox_cubemap(&mut self, guid: &str) -> Result<SkyboxCubemap, String> {
+    fn resolve_skybox_material(
+        &mut self,
+        guid: &str,
+        environment: &SceneEnvironment,
+    ) -> Result<SkyboxCubemap, String> {
         let unrenderable = format!(
             "the scene names the skybox material {guid} that unitas cannot render; the background keeps the clear colour"
         );
         let Some(material_path) = self.skybox_asset_path(guid) else {
             return Err(unrenderable);
         };
-        let material = unitas_asset::material::parse_material(&material_path)
-            .map_err(|error| format!("{unrenderable}: {error}"))?;
-        let Some(texture_guid) = material.main_tex_guid.as_deref() else {
-            return Err(format!("{unrenderable}: it names no texture"));
+        let (sun_direction, sun_color, sun_intensity) = match self.primary_directional_handle() {
+            Some((_, light)) => (
+                normalize_vector(light.direction, [0.0, 1.0, 0.0]),
+                color4(light.color),
+                light.intensity.max(0.0),
+            ),
+            None => ([0.0, 1.0, 0.0], [1.0, 1.0, 1.0, 1.0], 0.0),
         };
-        let Some(texture_path) = self.skybox_asset_path(texture_guid) else {
-            return Err(format!(
-                "{unrenderable}: the texture {texture_guid} is not in the project"
-            ));
+        let sky = SkyParameters {
+            zenith_color: color4(environment.ambient_sky_color),
+            horizon_color: color4(environment.ambient_equator_color),
+            sun_direction,
+            sun_color,
+            sun_intensity,
         };
-        let Some(cooked) = unitas_asset::texture::load_or_cook_texture(&texture_path) else {
-            return Err(format!(
-                "{unrenderable}: the texture {} cannot be cooked",
-                texture_path.display()
-            ));
-        };
-        if cooked.face_count != CUBEMAP_FACE_COUNT as u32 {
-            return Err(format!(
-                "{unrenderable}: the texture {} holds {} faces, not the six a cubemap sky needs",
-                texture_path.display(),
-                cooked.face_count
-            ));
-        }
-        let face_bytes = (cooked.width as usize) * (cooked.height as usize) * 4;
-        let mut faces: [Vec<u8>; CUBEMAP_FACE_COUNT] = std::array::from_fn(|_| Vec::new());
-        for (index, face) in faces.iter_mut().enumerate() {
-            let start = index * face_bytes;
-            let Some(chunk) = cooked.rgba.get(start..start + face_bytes) else {
-                return Err(format!(
-                    "{unrenderable}: the texture {} is malformed",
-                    texture_path.display()
-                ));
-            };
-            *face = chunk.to_vec();
-        }
-        SkyboxCubemap::new(cooked.width, faces).map_err(|error| format!("{unrenderable}: {error}"))
+        let mut lookup = |texture_guid: &str| self.skybox_asset_path(texture_guid);
+        resolve_cubemap(&material_path, &mut lookup, &sky)
+            .map_err(|error| format!("{unrenderable}: {error}"))
     }
 
     /// The file the given asset guid names, in the project the scene

@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -28,6 +29,7 @@ CONTENTION_MAX_EXTENSION_FACTOR = 3.0
 CPU_TIME_FIELD_PARTS = 3
 CPU_TIME_MINUTE_PARTS = 2
 PROCESS_TABLE_FIELD_PARTS = 5
+SESSION_FIELD_PARTS = 2
 ZOMBIE_STATE_PREFIX = "Z"
 PS_COMMAND_TIMEOUT_SECONDS = 5.0
 PS_COMMAND_RETRY_TIMEOUT_SECONDS = 15.0
@@ -39,6 +41,12 @@ RUN_ONCE_COMMAND_MIN_ARGS = 4
 DOTNET_SUITE_TIMEOUT_EXIT_CODE = 124
 BOUNDED_STEP_TIMEOUT_EXIT_CODE = 124
 BOUNDED_STEP_START_ERROR_EXIT_CODE = 125
+BOUNDED_STEP_SURVIVOR_EXIT_CODE = 126
+TIMED_CAPTURE_PREFIX = "unitas-timed-"
+TIMED_CAPTURE_FILE_NAME = "step-output.txt"
+SURVIVOR_RECHECK_SECONDS = 0.15
+ORPHAN_PARENT_PID = 1
+SESSION_ID_FIELDS = ("pid=,sess=", "pid=,sid=")
 TIMED_BUDGET_GUIDANCE = (
     "a gate that overruns its budget is a defect to diagnose, never a budget to raise: the "
     "verification time budget and its enforcement mechanism are recorded in "
@@ -198,6 +206,89 @@ def matching_identities(identities: dict[int, str], states: dict[int, ProcessSta
 def group_is_ours(root_pid: int, states: dict[int, ProcessState]) -> bool:
     entry = states.get(root_pid)
     return entry is not None and entry.pgid == root_pid and is_running(entry.state)
+
+
+def read_process_sessions(
+    timeout_budget: float = PS_COMMAND_TIMEOUT_SECONDS,
+) -> dict[int, int]:
+    sessions: dict[int, int] = {}
+    for fields in SESSION_ID_FIELDS:
+        text = read_process_table(fields, timeout_budget)
+        if text is None:
+            continue
+        for line in text.splitlines():
+            parts = line.split()
+            if len(parts) != SESSION_FIELD_PARTS:
+                continue
+            try:
+                sessions[int(parts[0])] = int(parts[1])
+            except ValueError:
+                continue
+        if sessions:
+            return sessions
+    return sessions
+
+
+def process_cwd(pid: int) -> str | None:
+    try:
+        return str(Path(f"/proc/{pid}/cwd").readlink())
+    except OSError:
+        pass
+    lsof = shutil.which("lsof")
+    if lsof is None:
+        return None
+    try:
+        result = subprocess.run(
+            [lsof, "-a", "-p", str(pid), "-d", "cwd", "-F", "n"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=PS_COMMAND_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    for line in result.stdout.splitlines():
+        if line.startswith("n"):
+            return line[1:]
+    return None
+
+
+@dataclass(frozen=True)
+class StepAudit:
+    step_pid: int
+    identities: dict[int, str]
+    baseline: frozenset[int]
+    step_cwd: str
+
+
+def surviving_processes(
+    audit: StepAudit,
+    states: dict[int, ProcessState],
+    sessions: dict[int, int],
+) -> dict[int, str]:
+    survivors: dict[int, str] = {}
+    for pid in matching_identities(audit.identities, states):
+        survivors[pid] = "a descendant the step started"
+    parents = {pid: entry.ppid for pid, entry in states.items()}
+    step_tree = descendant_pids(audit.step_pid, parents)
+    excluded = descendant_pids(os.getpid(), parents) - step_tree - {audit.step_pid}
+    for pid, entry in states.items():
+        if pid in survivors or pid in excluded or not is_running(entry.state):
+            continue
+        session = sessions.get(pid)
+        if entry.pgid == audit.step_pid:
+            survivors[pid] = "a live member of the step's process group"
+        elif session == audit.step_pid:
+            survivors[pid] = "a live member of the step's session"
+        elif session is not None and session in audit.identities:
+            survivors[pid] = "a process the step left behind in a session it started"
+        elif (
+            entry.ppid == ORPHAN_PARENT_PID
+            and pid not in audit.baseline
+            and process_cwd(pid) == audit.step_cwd
+        ):
+            survivors[pid] = "a process the step started outside its process group"
+    return survivors
 
 
 class DescendantTracker:
@@ -409,6 +500,23 @@ def terminate_timed_gate(
         process.wait(timeout=TIMED_TERMINATION_GRACE_SECONDS)
 
 
+def audit_step_survivors(audit: StepAudit, capture_root: Path) -> list[str]:
+    states = read_process_states() or {}
+    sessions = read_process_sessions()
+    survivors = surviving_processes(audit, states, sessions)
+    if survivors:
+        time.sleep(SURVIVOR_RECHECK_SECONDS)
+        states = read_process_states() or {}
+        sessions = read_process_sessions()
+        survivors = surviving_processes(audit, states, sessions)
+    messages = [
+        f"process {pid} survived the step: {reason}" for pid, reason in sorted(survivors.items())
+    ]
+    if capture_root.exists():
+        messages.append(f"temporary directory {capture_root} survived the step")
+    return messages
+
+
 @dataclass(frozen=True)
 class StepOptions:
     cwd: Path = REPO_ROOT
@@ -424,40 +532,65 @@ def run_bounded_step(
 ) -> tuple[int, str]:
     settings = options or StepOptions()
     started = time.monotonic()
-    with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as sink:
-        try:
-            process = subprocess.Popen(
-                list(command),
-                cwd=settings.cwd,
-                env=settings.env,
-                start_new_session=True,
-                stdout=sink if settings.capture else None,
-                stderr=subprocess.STDOUT if settings.capture else None,
-            )
-        except OSError as error:
-            sys.stderr.write(f"FAIL {label}: the command could not run: {error}\n")
-            return (BOUNDED_STEP_START_ERROR_EXIT_CODE, str(error))
-        child_start = process_start_time(process.pid)
-        tracker = DescendantTracker(process.pid)
-        try:
+    baseline = set(read_process_states() or {})
+    capture_root = Path(tempfile.mkdtemp(prefix=TIMED_CAPTURE_PREFIX))
+    sink_path = capture_root / TIMED_CAPTURE_FILE_NAME
+    try:
+        with sink_path.open("w+", encoding="utf-8", errors="replace") as sink:
             try:
-                process.wait(timeout=budget)
-            except subprocess.TimeoutExpired:
-                kill_timed_gate_group(process, tracker, child_start)
-                with contextlib.suppress(subprocess.TimeoutExpired):
-                    process.wait(timeout=TIMED_TERMINATION_GRACE_SECONDS)
-                elapsed = time.monotonic() - started
-                sys.stderr.write(
-                    f"FAIL {label}: timed out after {elapsed:.2f}s (budget {budget:g}s); "
-                    f"{TIMED_BUDGET_GUIDANCE}"
+                process = subprocess.Popen(
+                    list(command),
+                    cwd=settings.cwd,
+                    env=settings.env,
+                    start_new_session=True,
+                    stdout=sink if settings.capture else None,
+                    stderr=subprocess.STDOUT if settings.capture else None,
                 )
-                return (BOUNDED_STEP_TIMEOUT_EXIT_CODE, "")
-            if settings.capture:
-                sink.seek(0)
-                return (process.returncode, sink.read())
-            return (process.returncode, "")
-        finally:
-            kill_timed_gate_group(process, tracker, child_start)
+            except OSError as error:
+                sys.stderr.write(f"FAIL {label}: the command could not run: {error}\n")
+                return (BOUNDED_STEP_START_ERROR_EXIT_CODE, str(error))
+            child_start = process_start_time(process.pid)
+            tracker = DescendantTracker(process.pid)
+            try:
+                try:
+                    process.wait(timeout=budget)
+                except subprocess.TimeoutExpired:
+                    kill_timed_gate_group(process, tracker, child_start)
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        process.wait(timeout=TIMED_TERMINATION_GRACE_SECONDS)
+                    elapsed = time.monotonic() - started
+                    sys.stderr.write(
+                        f"FAIL {label}: timed out after {elapsed:.2f}s (budget {budget:g}s); "
+                        f"{TIMED_BUDGET_GUIDANCE}"
+                    )
+                    returncode = BOUNDED_STEP_TIMEOUT_EXIT_CODE
+                    output = ""
+                else:
+                    if settings.capture:
+                        sink.seek(0)
+                        output = sink.read()
+                    else:
+                        output = ""
+                    returncode = process.returncode
+            finally:
+                kill_timed_gate_group(process, tracker, child_start)
+        shutil.rmtree(capture_root, ignore_errors=True)
+        survivors = audit_step_survivors(
+            StepAudit(
+                step_pid=process.pid,
+                identities=tracker.identities,
+                baseline=frozenset(baseline),
+                step_cwd=str(settings.cwd),
+            ),
+            capture_root,
+        )
+        for message in survivors:
+            sys.stderr.write(f"FAIL {label}: {message}\n")
+        if survivors and returncode == 0:
+            returncode = BOUNDED_STEP_SURVIVOR_EXIT_CODE
+        return (returncode, output)
+    finally:
+        shutil.rmtree(capture_root, ignore_errors=True)
 
 
 def unblock_sigterm() -> set[int | signal.Signals] | None:
