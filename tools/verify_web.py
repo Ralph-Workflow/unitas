@@ -7,7 +7,6 @@ import json
 import os
 import shutil
 import struct
-import subprocess
 import sys
 import threading
 import time
@@ -24,6 +23,11 @@ if TYPE_CHECKING:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from tools.verify_timed import (
+    BOUNDED_STEP_TIMEOUT_EXIT_CODE,
+    StepOptions,
+    run_bounded_step,
+)
 from tools.wasm_opt_filter import REAL_WASM_OPT_ENV, prepare_binaryen_compat
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -137,7 +141,6 @@ PNG_FILTER_AVERAGE = 3
 PNG_FILTER_PAETH = 4
 BYTE_MASK = 0xFF
 POLICY_CITATION = "docs/ralph-workflow-policy/verification-policy.md § Gate lanes"
-TIMEOUT_CITATION = "docs/ralph-workflow-policy/verification-policy.md § Default requirements"
 GATE_SCRIPT_CITATION = "docs/ralph-workflow-policy/gate-script-policy.md § Failure output"
 
 MIME_TYPES: dict[str, str] = {
@@ -327,38 +330,26 @@ def run_step(
     env: dict[str, str] | None = None,
 ) -> tuple[int, str]:
     started = time.monotonic()
-    try:
-        completed = subprocess.run(
-            list(command),
-            cwd=REPO_ROOT,
-            check=False,
-            timeout=budget_seconds,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            env=env,
-        )
-    except subprocess.TimeoutExpired:
-        elapsed = time.monotonic() - started
-        sys.stderr.write(
-            f"FAIL verify-web ({label}): timed out after {elapsed:.2f}s "
-            f"(budget {budget_seconds:.0f}s); a slow check is a defect to diagnose, "
-            f"never a budget to raise ({TIMEOUT_CITATION})\n"
-        )
+    returncode, output = run_bounded_step(
+        f"verify-web ({label})",
+        command,
+        budget_seconds,
+        StepOptions(env=env),
+    )
+    if returncode == BOUNDED_STEP_TIMEOUT_EXIT_CODE:
         return (1, "")
     elapsed = time.monotonic() - started
-    output = completed.stdout + completed.stderr
     if output:
         sys.stdout.write(output if output.endswith("\n") else output + "\n")
-    sys.stdout.write(f"web-step {label} took {elapsed:.2f}s (exit {completed.returncode})\n")
-    if completed.returncode != 0:
+    sys.stdout.write(f"web-step {label} took {elapsed:.2f}s (exit {returncode})\n")
+    if returncode != 0:
         cmd_str = " ".join(command)
         sys.stderr.write(
             f"FAIL verify-web ({label}): command {cmd_str} exited "
-            f"{completed.returncode}; every declared lane must pass hard "
+            f"{returncode}; every declared lane must pass hard "
             f"when run ({POLICY_CITATION})\n"
         )
-    return (completed.returncode, output)
+    return (returncode, output)
 
 
 def content_type_for(path: Path) -> str:

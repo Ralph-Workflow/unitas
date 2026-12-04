@@ -37,6 +37,8 @@ COAUTHOR_PATTERN = re.compile(
 )
 API_HOST = "api.github.com"
 API_TIMEOUT_SECONDS = 30
+POLICY_CITATION = "docs/ralph-workflow-policy/verification-policy.md § Gate lanes"
+GATE_SCRIPT_CITATION = "docs/ralph-workflow-policy/gate-script-policy.md § Failure output"
 COMMITS_PER_PAGE = 100
 MAX_LISTED_COMMITS = 250
 WRITE_ATTEMPTS = 3
@@ -597,7 +599,7 @@ def main() -> int:
             event_name, event, RestGitHub(token, repository), document, datetime.now(UTC)
         )
     except ClaError as error:
-        sys.stderr.write(f"cla: {error}\n")
+        sys.stderr.write(f"cla: {error} ({GATE_SCRIPT_CITATION})\n")
         return 1
     if verdict is None:
         sys.stdout.write("cla: event does not concern a pull request signature check\n")

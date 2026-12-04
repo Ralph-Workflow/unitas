@@ -3,11 +3,10 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import subprocess
 from typing import TYPE_CHECKING
 from unittest import mock
 
-from tools import verify_perf
+from tools import verify_perf, verify_timed
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -69,13 +68,10 @@ def test_the_lane_registers_the_physics_binding_call_measurement() -> None:
 
 
 def test_the_lane_accepts_an_under_ceiling_physics_binding_call_measurement() -> None:
-    completed = subprocess.CompletedProcess(
-        args=("bridge",),
-        returncode=0,
-        stdout=BRIDGE_PERF_OUTPUT,
-        stderr="",
-    )
-    with mock.patch("subprocess.run", return_value=completed):
+    with (
+        mock.patch.object(verify_perf, "run_bounded_step", return_value=(0, BRIDGE_PERF_OUTPUT)),
+        mock.patch.object(verify_timed, "read_process_cpu", return_value=None),
+    ):
         check, failed = verify_perf.run_lane_measurement(
             PHYSICS_BINDING_CALL_OVERHEAD,
             ("bridge",),
@@ -88,22 +84,26 @@ def test_the_lane_accepts_an_under_ceiling_physics_binding_call_measurement() ->
 
 
 def test_the_lane_rejects_an_over_ceiling_physics_binding_call_measurement() -> None:
-    completed = subprocess.CompletedProcess(
-        args=("bridge",),
-        returncode=0,
-        stdout=BRIDGE_PERF_OUTPUT.replace(
-            f"value_ms={PHYSICS_UNDER_CEILING_MS:.6f}",
-            f"value_ms={PHYSICS_OVER_CEILING_MS:.6f}",
-        ),
-        stderr="",
-    )
-    with mock.patch("subprocess.run", return_value=completed) as run:
+    with (
+        mock.patch.object(
+            verify_perf,
+            "run_bounded_step",
+            return_value=(
+                0,
+                BRIDGE_PERF_OUTPUT.replace(
+                    f"value_ms={PHYSICS_UNDER_CEILING_MS:.6f}",
+                    f"value_ms={PHYSICS_OVER_CEILING_MS:.6f}",
+                ),
+            ),
+        ) as run,
+        mock.patch.object(verify_timed, "read_process_cpu", return_value=None),
+    ):
         check, failed = verify_perf.run_lane_measurement(
             PHYSICS_BINDING_CALL_OVERHEAD,
             ("bridge",),
             {},
         )
-    bridge_runs = [call for call in run.call_args_list if call.args[0] == ["bridge"]]
+    bridge_runs = [call for call in run.call_args_list if call.args[1] == ("bridge",)]
     assert len(bridge_runs) == RE_MEASURE_CALLS
     assert failed is True
     assert check["ok"] is False
@@ -187,13 +187,14 @@ def test_the_allocation_measurement_is_judged_on_its_raw_value() -> None:
 
 
 def test_a_measurement_test_that_failed_its_own_ceiling_reports_the_measured_value() -> None:
-    completed = subprocess.CompletedProcess(
-        args=("cargo",),
-        returncode=101,
-        stdout="measurement=frame_loop_100k value_ms=500.000 ceiling_ms=176.000\n",
-        stderr="",
-    )
-    with mock.patch("subprocess.run", return_value=completed):
+    with mock.patch.object(
+        verify_perf,
+        "run_bounded_step",
+        return_value=(
+            101,
+            "measurement=frame_loop_100k value_ms=500.000 ceiling_ms=176.000\n",
+        ),
+    ):
         measurement, reason = verify_perf.run_measurement(FRAME_LOOP, ("cargo",), 300.0, {})
     assert reason == ""
     assert measurement is not None
@@ -203,13 +204,15 @@ def test_a_measurement_test_that_failed_its_own_ceiling_reports_the_measured_val
 
 
 def test_a_measurement_test_that_failed_without_breaching_its_ceiling_fails() -> None:
-    completed = subprocess.CompletedProcess(
-        args=("cargo",),
-        returncode=101,
-        stdout="measurement=frame_loop_100k value_ms=100.000 ceiling_ms=176.000\n",
-        stderr="Error: the scene holds no entities\n",
-    )
-    with mock.patch("subprocess.run", return_value=completed):
+    with mock.patch.object(
+        verify_perf,
+        "run_bounded_step",
+        return_value=(
+            101,
+            "measurement=frame_loop_100k value_ms=100.000 ceiling_ms=176.000\n"
+            "Error: the scene holds no entities\n",
+        ),
+    ):
         measurement, reason = verify_perf.run_measurement(FRAME_LOOP, ("cargo",), 300.0, {})
     assert measurement is None
     assert "exited 101" in reason

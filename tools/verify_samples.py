@@ -16,7 +16,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from tools import native_staging, sample_manifest
-from tools.verify_timed import HostContention
+from tools.verify_timed import (
+    BOUNDED_STEP_TIMEOUT_EXIT_CODE,
+    HostContention,
+    StepOptions,
+    run_bounded_step,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -50,6 +55,8 @@ PERF_ASSERT_MAX_RE = re.compile(r"max_frame_ms <= ([0-9.]+)")
 PERF_ASSERT_AVG_RE = re.compile(r"avg_frame_ms <= ([0-9.]+)")
 PERF_OBSERVED_MAX_RE = re.compile(r"max ([0-9.]+) ms")
 PERF_OBSERVED_AVG_RE = re.compile(r"avg ([0-9.]+) ms")
+POLICY_CITATION = "docs/ralph-workflow-policy/verification-policy.md § Gate lanes"
+GATE_SCRIPT_CITATION = "docs/ralph-workflow-policy/gate-script-policy.md § Failure output"
 
 
 class PackagedProofError(Exception):
@@ -323,28 +330,25 @@ def run_step(
     name, command, budget, capture_path, cwd = step
     started = time.monotonic()
     emit(f"step {name}: {' '.join(command)}")
-    try:
-        completed = subprocess.run(
-            command,
-            cwd=cwd,
-            env=env,
-            timeout=budget,
-            check=False,
-            stdout=subprocess.PIPE if capture_path is not None else None,
-            stderr=subprocess.STDOUT if capture_path is not None else None,
-            text=capture_path is not None,
-        )
-    except subprocess.TimeoutExpired:
-        emit(f"step {name}: exceeded {budget:.0f}s budget")
+    returncode, output = run_bounded_step(
+        f"verify-samples ({name})",
+        command,
+        budget,
+        StepOptions(cwd=cwd, env=env, capture=capture_path is not None),
+    )
+    if returncode == BOUNDED_STEP_TIMEOUT_EXIT_CODE:
+        emit(f"step {name}: exceeded {budget:.0f}s budget ({GATE_SCRIPT_CITATION})")
         return 1
     elapsed = time.monotonic() - started
     if capture_path is not None:
-        output = completed.stdout or ""
         emit(output)
         capture_path.parent.mkdir(parents=True, exist_ok=True)
         capture_path.write_text(output, encoding="utf-8")
-    emit(f"step {name}: exit {completed.returncode} in {elapsed:.1f}s")
-    return completed.returncode
+    if returncode != 0:
+        emit(f"step {name}: exit {returncode} in {elapsed:.1f}s ({POLICY_CITATION})")
+        return 1
+    emit(f"step {name}: exit {returncode} in {elapsed:.1f}s")
+    return returncode
 
 
 def run_editor_steps(steps: list[EditorStep], env: dict[str, str]) -> list[tuple[str, int]]:
@@ -862,25 +866,19 @@ def stage_project_bundle(project_dir: Path, stage_dir: Path, env: dict[str, str]
     command = stage_command(project_dir, stage_dir)
     emit(f"step {name}: {' '.join(command)}")
     started = time.monotonic()
-    try:
-        completed = subprocess.run(
-            command,
-            cwd=REPO_ROOT,
-            env=env,
-            timeout=BUILD_BUDGET_SECONDS,
-            check=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-    except subprocess.TimeoutExpired:
-        emit(f"step {name}: exceeded {BUILD_BUDGET_SECONDS:.0f}s budget")
+    returncode, output = run_bounded_step(
+        f"verify-samples ({name})",
+        command,
+        BUILD_BUDGET_SECONDS,
+        StepOptions(env=env),
+    )
+    if returncode == BOUNDED_STEP_TIMEOUT_EXIT_CODE:
+        emit(f"step {name}: exceeded {BUILD_BUDGET_SECONDS:.0f}s budget ({GATE_SCRIPT_CITATION})")
         return None
     elapsed = time.monotonic() - started
-    output = completed.stdout or ""
     emit(output)
-    emit(f"step {name}: exit {completed.returncode} in {elapsed:.1f}s")
-    if completed.returncode != 0:
+    emit(f"step {name}: exit {returncode} in {elapsed:.1f}s")
+    if returncode != 0:
         return None
     bundle_dir = staged_bundle_path(output)
     if bundle_dir is None:
@@ -896,31 +894,29 @@ def native_scripted_launch(bundle_dir: Path, env: dict[str, str], name: str) -> 
     command = native_launch_command(bundle_dir)
     emit(f"step {name}: {' '.join(command)}")
     started = time.monotonic()
-    try:
-        completed = subprocess.run(
-            command,
-            cwd=REPO_ROOT,
-            env=env,
-            timeout=RUN_BUDGET_SECONDS,
-            check=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-    except subprocess.TimeoutExpired:
-        emit(f"step {name}: exceeded {RUN_BUDGET_SECONDS:.0f}s budget")
+    returncode, output = run_bounded_step(
+        f"verify-samples ({name})",
+        command,
+        RUN_BUDGET_SECONDS,
+        StepOptions(env=env),
+    )
+    if returncode == BOUNDED_STEP_TIMEOUT_EXIT_CODE:
+        emit(f"step {name}: exceeded {RUN_BUDGET_SECONDS:.0f}s budget ({GATE_SCRIPT_CITATION})")
         return 1
     elapsed = time.monotonic() - started
-    output = completed.stdout or ""
     emit(output)
-    emit(f"step {name}: exit {completed.returncode} in {elapsed:.1f}s")
-    if completed.returncode != 0:
-        return completed.returncode
+    emit(f"step {name}: exit {returncode} in {elapsed:.1f}s")
+    if returncode != 0:
+        emit(f"step {name}: the launch failed ({POLICY_CITATION})")
+        return returncode
     if "script_host=coreclr" not in output:
-        emit(f"step {name}: the player did not report script_host=coreclr")
+        emit(f"step {name}: the player did not report script_host=coreclr ({POLICY_CITATION})")
         return 1
     if f"frames_stepped={NATIVE_LAUNCH_FRAMES}" not in output:
-        emit(f"step {name}: the player did not report frames_stepped={NATIVE_LAUNCH_FRAMES}")
+        emit(
+            f"step {name}: the player did not report frames_stepped={NATIVE_LAUNCH_FRAMES} "
+            f"({POLICY_CITATION})"
+        )
         return 1
     return 0
 

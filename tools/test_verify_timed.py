@@ -106,6 +106,60 @@ def test_timed_gate_terminates_a_command_past_its_budget(tmp_path: Path) -> None
     assert not marker.exists()
 
 
+def test_a_bounded_step_returns_its_exit_code_and_captured_output() -> None:
+    returncode, output = verify_timed.run_bounded_step(
+        "probe",
+        [sys.executable, "-c", "print('bounded')"],
+        30.0,
+    )
+    assert returncode == 0
+    assert "bounded" in output
+
+
+def test_a_bounded_step_kills_its_whole_process_group_at_the_budget(tmp_path: Path) -> None:
+    marker = tmp_path / "grandchild.txt"
+    go = tmp_path / "go.txt"
+    grandchild = (
+        "import pathlib, time\n"
+        f"while not pathlib.Path({str(go)!r}).exists():\n"
+        "    time.sleep(0.01)\n"
+        f"pathlib.Path({str(marker)!r}).write_text('alive')\n"
+    )
+    script = (
+        "import subprocess, sys, time\n"
+        f"subprocess.Popen([sys.executable, '-c', {grandchild!r}])\n"
+        "time.sleep(30)\n"
+    )
+    stderr = io.StringIO()
+    with contextlib.redirect_stderr(stderr):
+        returncode, _ = verify_timed.run_bounded_step(
+            "verify-device (probe)",
+            [sys.executable, "-c", script],
+            0.3,
+        )
+    assert returncode == verify_timed.BOUNDED_STEP_TIMEOUT_EXIT_CODE
+    reported = stderr.getvalue()
+    assert "verify-device (probe)" in reported
+    assert "verification-policy.md" in reported
+    assert "gate-script-policy.md" in reported
+    go.write_text("go")
+    time.sleep(1.0)
+    assert not marker.exists()
+
+
+def test_a_bounded_step_that_cannot_start_reports_the_failure() -> None:
+    stderr = io.StringIO()
+    with contextlib.redirect_stderr(stderr):
+        returncode, output = verify_timed.run_bounded_step(
+            "probe",
+            ["/nonexistent/unitas-gate-command"],
+            5.0,
+        )
+    assert returncode == verify_timed.BOUNDED_STEP_START_ERROR_EXIT_CODE
+    assert "could not run" in stderr.getvalue()
+    assert output
+
+
 def test_timed_gate_reaps_a_descendant_that_forks_during_the_kill_sweep(
     tmp_path: Path,
 ) -> None:

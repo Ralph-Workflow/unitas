@@ -6,7 +6,9 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -35,11 +37,14 @@ CONTENTION_SAMPLE_ARGS = 3
 CONTENTION_CHECK_ARGS = 5
 RUN_ONCE_COMMAND_MIN_ARGS = 4
 DOTNET_SUITE_TIMEOUT_EXIT_CODE = 124
+BOUNDED_STEP_TIMEOUT_EXIT_CODE = 124
+BOUNDED_STEP_START_ERROR_EXIT_CODE = 125
 TIMED_BUDGET_GUIDANCE = (
     "a gate that overruns its budget is a defect to diagnose, never a budget to raise: the "
     "verification time budget and its enforcement mechanism are recorded in "
-    "docs/ralph-workflow-policy/verification-policy.md, and a slow or hanging suite is a missing "
-    "production seam to add (docs/ralph-workflow-policy/testing-policy.md Default requirements "
+    "docs/ralph-workflow-policy/verification-policy.md § Default requirements, and a slow or "
+    "hanging suite is a missing production seam to add "
+    "(docs/ralph-workflow-policy/testing-policy.md Default requirements "
     "rule 11; docs/ralph-workflow-policy/gate-script-policy.md Failure output)\n"
 )
 
@@ -384,6 +389,57 @@ def terminate_timed_gate(
     kill_timed_gate_group(process, tracker, child_start)
     with contextlib.suppress(subprocess.TimeoutExpired):
         process.wait(timeout=TIMED_TERMINATION_GRACE_SECONDS)
+
+
+@dataclass(frozen=True)
+class StepOptions:
+    cwd: Path = REPO_ROOT
+    env: dict[str, str] | None = None
+    capture: bool = True
+
+
+def run_bounded_step(
+    label: str,
+    command: Sequence[str],
+    budget: float,
+    options: StepOptions | None = None,
+) -> tuple[int, str]:
+    settings = options or StepOptions()
+    started = time.monotonic()
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as sink:
+        try:
+            process = subprocess.Popen(
+                list(command),
+                cwd=settings.cwd,
+                env=settings.env,
+                start_new_session=True,
+                stdout=sink if settings.capture else None,
+                stderr=subprocess.STDOUT if settings.capture else None,
+            )
+        except OSError as error:
+            sys.stderr.write(f"FAIL {label}: the command could not run: {error}\n")
+            return (BOUNDED_STEP_START_ERROR_EXIT_CODE, str(error))
+        child_start = process_start_time(process.pid)
+        tracker = DescendantTracker(process.pid)
+        try:
+            try:
+                process.wait(timeout=budget)
+            except subprocess.TimeoutExpired:
+                kill_timed_gate_group(process, tracker, child_start)
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.wait(timeout=TIMED_TERMINATION_GRACE_SECONDS)
+                elapsed = time.monotonic() - started
+                sys.stderr.write(
+                    f"FAIL {label}: timed out after {elapsed:.2f}s (budget {budget:g}s); "
+                    f"{TIMED_BUDGET_GUIDANCE}"
+                )
+                return (BOUNDED_STEP_TIMEOUT_EXIT_CODE, "")
+            if settings.capture:
+                sink.seek(0)
+                return (process.returncode, sink.read())
+            return (process.returncode, "")
+        finally:
+            kill_timed_gate_group(process, tracker, child_start)
 
 
 def unblock_sigterm() -> set[int | signal.Signals] | None:

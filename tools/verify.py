@@ -34,6 +34,12 @@ from tools.secret_scan import (
     secret_finding_keys,
     secret_scan_files,
 )
+from tools.verify_guards import (
+    ADVISORY_PATTERN,
+    DETERMINISTIC_PATTERN,
+    check_guard_breadth,
+    check_guard_enforcement,
+)
 from tools.verify_timed import (
     CONTENTION_MAX_EXTENSION_FACTOR,
     GATE_ROOT_PID_ENV,
@@ -56,6 +62,8 @@ __all__ = [
     "SECRET_SCAN_EXCLUDES",
     "ContentionWindow",
     "adjusted_seconds",
+    "check_guard_breadth",
+    "check_guard_enforcement",
     "check_secrets",
     "descendant_pids",
     "host_contention_share",
@@ -239,14 +247,10 @@ APPROVED_GATE_TOOLS = frozenset(
 FACT_PATTERN = re.compile(r"^RALPH-FACT:\s*([^:]+):\s*(.*)$")
 TOML_STRING_FIELD = re.compile(r'^([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*"([^"]*)"$')
 COMMAND_PATTERN = re.compile(r"^RALPH-COMMAND:\s*(.*)$")
-DETERMINISTIC_PATTERN = re.compile(r"^deterministic:\s*(\S.*)$")
-ADVISORY_PATTERN = re.compile(r"^advisory:\s*([^;]+);\s*review:\s*(\S.*)$")
 LINK_PATTERN = re.compile(r"`([^`\n]+)`")
 PATH_TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_.\-/]+$")
 ROOT_CITED_FILES = frozenset({"AGENTS.md", "CLAUDE.md", "Makefile", "pyproject.toml"})
 REPOSITORY_PATH_ROOTS = ("docs/", "tools/")
-GUARD_CELL_COUNT = 7
-GUARD_ENFORCEMENT_INDEX = 5
 MAKE_COMMAND_MIN_PARTS = 2
 GATE_CLI_ARG_COUNT = 2
 JS_BYPASS_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -737,49 +741,6 @@ def check_rust_test_gate_structure() -> list[str]:
     return findings
 
 
-def guard_rows(text: str) -> list[list[str]]:
-    lines = text.splitlines()
-    start = -1
-    for index, line in enumerate(lines):
-        if line.strip() == "## Guard inventory":
-            start = index
-            break
-    if start == -1:
-        return []
-    rows: list[list[str]] = []
-    for line in lines[start + 1 :]:
-        stripped = line.strip()
-        if stripped.startswith("#"):
-            break
-        if stripped.startswith("|"):
-            rows.append([cell.strip() for cell in stripped.strip("|").split("|")])
-        elif rows:
-            break
-    return rows[2:]
-
-
-def check_guard_enforcement(corpus: dict[str, str], commands: Sequence[str]) -> list[str]:
-    findings: list[str] = []
-    known = set(commands)
-    for name, text in corpus.items():
-        for index, cells in enumerate(guard_rows(text), start=1):
-            if len(cells) != GUARD_CELL_COUNT:
-                findings.append(f"{name}: guard row {index} has {len(cells)} cells")
-                continue
-            enforcement = cells[GUARD_ENFORCEMENT_INDEX]
-            deterministic = DETERMINISTIC_PATTERN.match(enforcement)
-            if deterministic is not None:
-                if deterministic.group(1) not in known:
-                    findings.append(
-                        f"{name}: guard row {index} references unknown enforcer "
-                        f"{deterministic.group(1)!r}"
-                    )
-                continue
-            if ADVISORY_PATTERN.match(enforcement) is None:
-                findings.append(f"{name}: guard row {index} has malformed enforcement")
-    return findings
-
-
 def portfolio_controls() -> list[dict[str, object]]:
     parsed = tomllib.loads(PORTFOLIO_PATH.read_text(encoding="utf-8"))
     raw = parsed.get("controls", [])
@@ -889,6 +850,7 @@ def check_policy() -> list[str]:
     findings.extend(check_commands(corpus))
     findings.extend(check_language_coverage(corpus))
     findings.extend(check_guard_enforcement(corpus, commands))
+    findings.extend(check_guard_breadth(corpus))
     findings.extend(check_portfolio(commands))
     findings.extend(check_make_targets(corpus))
     findings.extend(check_budget_consistency())

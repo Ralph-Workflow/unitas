@@ -5,7 +5,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import threading
@@ -18,7 +17,12 @@ if TYPE_CHECKING:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tools.verify_timed import HostContention
+from tools.verify_timed import (
+    BOUNDED_STEP_TIMEOUT_EXIT_CODE,
+    HostContention,
+    StepOptions,
+    run_bounded_step,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RUNTIME_LIBRARY = REPO_ROOT / "target" / "debug" / "libunitas_runtime.dylib"
@@ -454,35 +458,24 @@ def run_step(
     budget_seconds: float,
     env: dict[str, str],
 ) -> int:
-    started = time.monotonic()
     sys.stdout.write(f"step {name}: {' '.join(command)}\n")
-    try:
-        completed = subprocess.run(
-            list(command),
-            cwd=REPO_ROOT,
-            env=env,
-            check=False,
-            timeout=budget_seconds,
-            capture_output=True,
-            text=True,
-            errors="replace",
-        )
-    except subprocess.TimeoutExpired:
-        sys.stderr.write(
-            f"FAIL verify-perf ({name}): exceeded the {budget_seconds:.0f}s step budget "
-            f"({POLICY_CITATION})\n"
-        )
+    started = time.monotonic()
+    returncode, output = run_bounded_step(
+        f"verify-perf ({name})",
+        command,
+        budget_seconds,
+        StepOptions(env=env),
+    )
+    if returncode == BOUNDED_STEP_TIMEOUT_EXIT_CODE:
         return 1
     elapsed = time.monotonic() - started
-    if completed.returncode != 0:
+    if returncode != 0:
         sys.stderr.write(
-            f"FAIL verify-perf ({name}): the build step exited {completed.returncode} "
-            f"({POLICY_CITATION})\n"
+            f"FAIL verify-perf ({name}): the build step exited {returncode} ({POLICY_CITATION})\n"
         )
-        output = completed.stdout + completed.stderr
         sys.stderr.write(output if output.endswith("\n") else output + "\n")
         return 1
-    sys.stdout.write(f"step {name}: exit {completed.returncode} in {elapsed:.1f}s\n")
+    sys.stdout.write(f"step {name}: exit {returncode} in {elapsed:.1f}s\n")
     return 0
 
 
@@ -518,34 +511,24 @@ def run_measurement(
     sampler.start()
     started = time.monotonic()
     try:
-        completed = subprocess.run(
-            list(command),
-            cwd=REPO_ROOT,
-            env=env,
-            check=False,
-            timeout=budget_seconds,
-            capture_output=True,
-            text=True,
-            errors="replace",
+        returncode, output = run_bounded_step(
+            f"verify-perf ({name})",
+            command,
+            budget_seconds,
+            StepOptions(env=env),
         )
-    except subprocess.TimeoutExpired:
-        elapsed = time.monotonic() - started
-        reason = (
-            f"timed out after {elapsed:.2f}s (budget {budget_seconds:.0f}s); a slow "
-            "measurement is a defect to diagnose, never a budget to raise"
-        )
-        sys.stderr.write(f"FAIL verify-perf ({name}): {reason} ({POLICY_CITATION})\n")
-        return (None, reason)
     finally:
         stop.set()
         sampler.join()
         sample_host(contention, ours)
     elapsed = time.monotonic() - started
+    if returncode == BOUNDED_STEP_TIMEOUT_EXIT_CODE:
+        reason = f"the measurement exceeded its {budget_seconds:.0f}s budget"
+        return (None, reason)
     share = contention.share(elapsed, extra_roots=tuple(ours))
-    output = completed.stdout + completed.stderr
     measurement = parse_measurement(name, output)
-    if completed.returncode != 0 and (measurement is None or measurement[0] <= measurement[1]):
-        reason = f"the measurement test exited {completed.returncode}"
+    if returncode != 0 and (measurement is None or measurement[0] <= measurement[1]):
+        reason = f"the measurement test exited {returncode}"
         sys.stderr.write(f"FAIL verify-perf ({name}): {reason} ({POLICY_CITATION})\n")
         sys.stderr.write(output if output.endswith("\n") else output + "\n")
         return (None, reason)
@@ -553,7 +536,7 @@ def run_measurement(
         reason = "the test printed no parseable measurement line"
         sys.stderr.write(f"FAIL verify-perf ({name}): {reason} ({POLICY_CITATION})\n")
         return (None, reason)
-    return ((measurement[0], measurement[1], share, float(completed.returncode)), "")
+    return ((measurement[0], measurement[1], share, float(returncode)), "")
 
 
 def measurement_values(measurement: tuple[float, ...]) -> tuple[float, float, float, int]:
@@ -702,7 +685,8 @@ def measure_player_startup_command() -> int:
         return 1
     with tempfile.TemporaryDirectory(prefix="unitas_perf_player_startup_") as temp_dir:
         bundle_dir = Path(temp_dir) / "bundle"
-        stage_completed = subprocess.run(
+        stage_rc, stage_output = run_bounded_step(
+            "verify-perf (player-startup-stage)",
             [
                 str(DEVICE_PLAYER_BINARY),
                 "--project",
@@ -710,17 +694,14 @@ def measure_player_startup_command() -> int:
                 "--stage",
                 str(bundle_dir),
             ],
-            cwd=REPO_ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            errors="replace",
+            STEP_BUDGET_SECONDS,
         )
-        if stage_completed.returncode != 0:
-            sys.stderr.write(stage_completed.stdout + stage_completed.stderr)
+        if stage_rc != 0:
+            sys.stderr.write(stage_output)
             return 1
         started = time.monotonic()
-        launch_completed = subprocess.run(
+        launch_rc, output = run_bounded_step(
+            "verify-perf (player-startup-launch)",
             [
                 str(DEVICE_PLAYER_BINARY),
                 str(bundle_dir),
@@ -732,15 +713,10 @@ def measure_player_startup_command() -> int:
                 "--frames",
                 "1",
             ],
-            cwd=REPO_ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-            errors="replace",
+            STEP_BUDGET_SECONDS,
         )
         elapsed_ms = (time.monotonic() - started) * 1000.0
-        output = launch_completed.stdout + launch_completed.stderr
-        if launch_completed.returncode != 0 or "frames_presented=1" not in output:
+        if launch_rc != 0 or "frames_presented=1" not in output:
             sys.stderr.write(output if output.endswith("\n") else output + "\n")
             return 1
         sys.stdout.write(

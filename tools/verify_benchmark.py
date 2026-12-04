@@ -6,7 +6,6 @@ import os
 import re
 import secrets
 import shutil
-import subprocess
 import sys
 import threading
 import time
@@ -15,6 +14,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from tools import native_staging, sample_manifest, verify_samples
+from tools.verify_timed import (
+    BOUNDED_STEP_START_ERROR_EXIT_CODE,
+    BOUNDED_STEP_TIMEOUT_EXIT_CODE,
+    StepOptions,
+    run_bounded_step,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -38,6 +43,8 @@ NATIVE_DIR = REPORT_DIR / "native"
 RUNTIME_LIBRARY_SNAPSHOT = NATIVE_DIR / RUNTIME_LIBRARY.name
 EDITOR_ABI_LIBRARY_SNAPSHOT = NATIVE_DIR / EDITOR_ABI_LIBRARY.name
 PLAYER_BINARY = REPO_ROOT / "target" / "debug" / "unitas-player"
+POLICY_CITATION = "docs/ralph-workflow-policy/verification-policy.md § Gate lanes"
+GATE_SCRIPT_CITATION = "docs/ralph-workflow-policy/gate-script-policy.md § Failure output"
 REQUEST_NAME = "REQUEST.md"
 PLAN_NAME = "agent-steps.json"
 ACCEPTANCE_NAME = "acceptance.scenario.json"
@@ -252,23 +259,20 @@ def run_command(
     env: dict[str, str],
     budget: float,
 ) -> tuple[int, str]:
-    try:
-        completed = subprocess.run(
-            command,
-            cwd=cwd,
-            env=env,
-            timeout=budget,
-            check=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
+    returncode, output = run_bounded_step(
+        f"verify-benchmark ({' '.join(command)})",
+        command,
+        budget,
+        StepOptions(cwd=cwd, env=env),
+    )
+    if returncode == BOUNDED_STEP_TIMEOUT_EXIT_CODE:
+        return (
+            1,
+            f"the command exceeded its {budget:.0f}s budget ({GATE_SCRIPT_CITATION})\n{output}",
         )
-    except subprocess.TimeoutExpired as error:
-        output = error.stdout if isinstance(error.stdout, str) else ""
-        return 1, f"the command exceeded its {budget:.0f}s budget\n{output}"
-    except OSError as error:
-        return 1, f"the command could not run: {error}"
-    return completed.returncode, completed.stdout or ""
+    if returncode == BOUNDED_STEP_START_ERROR_EXIT_CODE:
+        return (1, f"the command could not run: {output} ({GATE_SCRIPT_CITATION})")
+    return returncode, output
 
 
 def file_digest(path: Path) -> str:
@@ -493,7 +497,7 @@ def build_lane(criteria: list[Criterion], env: dict[str, str]) -> bool:
                 criteria,
                 "build",
                 ok=False,
-                detail=f"the {name} step exited {build_rc}",
+                detail=f"the {name} step exited {build_rc} ({POLICY_CITATION})",
             )
     if not PLAYER_BINARY.is_file():
         return record(
@@ -519,7 +523,7 @@ def build_lane(criteria: list[Criterion], env: dict[str, str]) -> bool:
             criteria,
             "build",
             ok=False,
-            detail=f"the solution build exited {build_rc}",
+            detail=f"the solution build exited {build_rc} ({POLICY_CITATION})",
         )
     record(criteria, "build", ok=True, detail="the solution built in Release")
     if not BENCHMARK_DLL.is_file():
@@ -603,7 +607,7 @@ def run_benchmark(
         sample,
         "benchmark-exit",
         ok=benchmark_rc == 0,
-        detail=f"the benchmark exited {benchmark_rc}",
+        detail=f"the benchmark exited {benchmark_rc} ({POLICY_CITATION})",
     )
     sample_record(
         criteria,
