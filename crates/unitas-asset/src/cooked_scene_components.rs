@@ -184,6 +184,71 @@ fn bool_or(node: Option<&Node>, default: bool) -> bool {
     }
 }
 
+use crate::cooked_scene::{CookedMaterialValues, CookedWheelFriction};
+
+pub(crate) fn cook_wheel_friction(
+    friction: &crate::scene::scene_physics::WheelFrictionComponent,
+) -> CookedWheelFriction {
+    CookedWheelFriction {
+        extremum_slip: friction.extremum_slip,
+        extremum_value: friction.extremum_value,
+        asymptote_slip: friction.asymptote_slip,
+        asymptote_value: friction.asymptote_value,
+        stiffness: friction.stiffness,
+    }
+}
+
+pub(crate) fn collider_material(
+    collider: &crate::scene::ColliderComponent,
+) -> Option<CookedMaterialValues> {
+    let material = match collider {
+        crate::scene::ColliderComponent::Box(component) => component.material.as_ref(),
+        crate::scene::ColliderComponent::Sphere(component) => component.material.as_ref(),
+        crate::scene::ColliderComponent::Capsule(component) => component.material.as_ref(),
+        crate::scene::ColliderComponent::Mesh(component) => component.material.as_ref(),
+    }?;
+    Some(CookedMaterialValues {
+        friction: material.friction,
+        restitution: material.restitution,
+        friction_combine: material.friction_combine as u8,
+        bounce_combine: material.bounce_combine as u8,
+    })
+}
+
+pub(crate) fn collider_material_diagnostic(
+    collider: &crate::scene::ColliderComponent,
+) -> Option<String> {
+    match collider {
+        crate::scene::ColliderComponent::Box(component) => component.material_diagnostic.clone(),
+        crate::scene::ColliderComponent::Sphere(component) => component.material_diagnostic.clone(),
+        crate::scene::ColliderComponent::Capsule(component) => {
+            component.material_diagnostic.clone()
+        }
+        crate::scene::ColliderComponent::Mesh(component) => component.material_diagnostic.clone(),
+    }
+}
+
+pub(crate) fn collider_geometry_diagnostic(
+    collider: &crate::scene::ColliderComponent,
+) -> Option<String> {
+    match collider {
+        crate::scene::ColliderComponent::Capsule(component) => {
+            component.geometry_diagnostic.clone()
+        }
+        crate::scene::ColliderComponent::Mesh(component) => component.mesh_diagnostic.clone(),
+        _ => None,
+    }
+}
+
+pub(crate) fn collider_is_trigger(collider: &crate::scene::ColliderComponent) -> bool {
+    match collider {
+        crate::scene::ColliderComponent::Box(component) => component.is_trigger,
+        crate::scene::ColliderComponent::Sphere(component) => component.is_trigger,
+        crate::scene::ColliderComponent::Capsule(component) => component.is_trigger,
+        crate::scene::ColliderComponent::Mesh(component) => component.is_trigger,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
