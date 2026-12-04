@@ -303,9 +303,15 @@ namespace Unitas.Bridge.Tests
                 Check.That(
                     "Default StorageFilePath is not under Application.dataPath",
                     !filePath.StartsWith(dataPath + Path.DirectorySeparatorChar, StringComparison.Ordinal));
+                // The verification policy routes scratch files into the repository's build output
+                // directory, which carries no project content.
+                string buildOutputRoot = Path.Combine(repoRoot, "target") + Path.DirectorySeparatorChar;
+                bool insideProjectContent =
+                    filePath.StartsWith(repoRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                    && !filePath.StartsWith(buildOutputRoot, StringComparison.Ordinal);
                 Check.That(
                     "Default StorageFilePath is outside repository project content",
-                    !filePath.StartsWith(repoRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal));
+                    !insideProjectContent);
             }
             finally
             {

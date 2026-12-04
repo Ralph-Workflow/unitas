@@ -151,7 +151,7 @@ namespace Unitas.Samples.PresentationProbe
                 GCHandle handle = GCHandle.Alloc(samples, GCHandleType.Pinned);
                 try
                 {
-                    ulong address = (ulong)(long)handle.AddrOfPinnedObject();
+                    ulong address = (ulong)handle.AddrOfPinnedObject().ToInt64();
                     int written = RuntimeInterop.unitas_runtime_audio_analysis_output(0, address, (uint)samples.Length);
                     return written > 0 ? written : 0;
                 }
@@ -178,8 +178,8 @@ namespace Unitas.Samples.PresentationProbe
                 GCHandle binHandle = GCHandle.Alloc(magnitudes, GCHandleType.Pinned);
                 try
                 {
-                    ulong sampleAddress = (ulong)(long)sampleHandle.AddrOfPinnedObject();
-                    ulong binAddress = (ulong)(long)binHandle.AddrOfPinnedObject();
+                    ulong sampleAddress = (ulong)sampleHandle.AddrOfPinnedObject().ToInt64();
+                    ulong binAddress = (ulong)binHandle.AddrOfPinnedObject().ToInt64();
                     RuntimeInterop.unitas_runtime_audio_analysis_spectrum(
                         sampleAddress,
                         (uint)samples.Length,
