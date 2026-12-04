@@ -179,7 +179,15 @@ namespace Unitas.Bridge
 
         void INetworkProvider.SetSimProfile(ulong delayMs, ulong jitterMs, float lossRate, float duplicationRate)
         {
-            RuntimeInterop.unitas_runtime_net_set_sim_profile(_runtimeHandle, delayMs, jitterMs, lossRate, duplicationRate);
+            int status = RuntimeInterop.unitas_runtime_net_set_sim_profile(_runtimeHandle, delayMs, jitterMs, lossRate, duplicationRate);
+            if (status == 0)
+            {
+                return;
+            }
+
+            string reason = GetErrorMessage() ?? "the runtime refused the simulator profile";
+            throw new InvalidOperationException(
+                "The network simulator is a development-only capability and this build carries none: " + reason);
         }
 
         private IntPtr AcquireNetworkBuffer(int size)

@@ -101,6 +101,9 @@ namespace Unity.Netcode
 
         public INetworkProvider? Provider { get; set; }
 
+        /// <summary>The received rpcs no script on this peer declared a method for.</summary>
+        public int UnhandledRpcCount { get; private set; }
+
         public ushort Port { get; set; } = 7777;
 
         public int MaxClients { get; set; } = 16;
@@ -337,6 +340,9 @@ namespace Unity.Netcode
                 case NetworkEventKind.VariableChanged:
                     DispatchVariableChanged(record);
                     break;
+                case NetworkEventKind.RpcReceived:
+                    DispatchRpcReceived(record);
+                    break;
                 case NetworkEventKind.RpcRejected:
                     DispatchRpcRejected(record);
                     break;
@@ -402,6 +408,27 @@ namespace Unity.Netcode
             found.ApplyVariableChanged((uint)record.B, record.Payload);
         }
 
+        private void DispatchRpcReceived(NetworkEventRecord record)
+        {
+            if (!_objects.TryGetValue(record.A, out NetworkObject? found))
+            {
+                return;
+            }
+
+            uint rpcId = (uint)record.B;
+            NetworkBehaviour? behaviour = found.FindRpcBehaviour(rpcId);
+            if (behaviour != null && behaviour.InvokeRpc(rpcId, RpcBody(record.Payload)))
+            {
+                return;
+            }
+
+            // The receiving peer declares no method for the rpc; the frame continues.
+            UnhandledRpcCount++;
+            Debug.LogWarning(
+                "No script answered the network rpc " + NetworkBehaviour.RpcName(rpcId)
+                + " on network object " + record.A.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".");
+        }
+
         private void DispatchRpcRejected(NetworkEventRecord record)
         {
             ulong sender = 0UL;
@@ -413,10 +440,28 @@ namespace Unity.Netcode
             }
 
             throw new NetworkRpcRejectedException(
-                "Network RPC " + record.B.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                + " on network object " + record.A.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                + " was rejected for participant " + sender.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                + ": " + reason);
+                RpcRejectionMessage((uint)record.B, record.A, sender, reason));
+        }
+
+        internal static string RpcRejectionMessage(uint rpcId, ulong networkId, ulong participantId, string reason)
+        {
+            return "Network RPC " + NetworkBehaviour.RpcName(rpcId)
+                + " on network object " + networkId.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + " was rejected for participant " + participantId.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + ": " + reason;
+        }
+
+        private static byte[] RpcBody(byte[] payload)
+        {
+            const int HeaderBytes = 16;
+            if (payload.Length <= HeaderBytes)
+            {
+                return Array.Empty<byte>();
+            }
+
+            byte[] body = new byte[payload.Length - HeaderBytes];
+            Array.Copy(payload, HeaderBytes, body, 0, body.Length);
+            return body;
         }
 
         internal static ulong ReadUInt64(byte[] bytes, int offset)

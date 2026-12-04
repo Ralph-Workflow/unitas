@@ -458,6 +458,7 @@ pub struct BuildReport {
     pub major_contributors: Vec<SizeContributor>,
     pub managed_payload: Vec<SizeContributor>,
     pub development_diagnostics_included: bool,
+    pub development_net_simulator_included: bool,
     pub unsupported_behaviors: Vec<String>,
     pub compatibility_findings: Vec<CompatibilityFinding>,
     pub licensing: Option<LicensingRecord>,
@@ -509,6 +510,7 @@ impl BuildReport {
             major_contributors: sorted_contributors,
             managed_payload: Vec::new(),
             development_diagnostics_included: config.include_diagnostics(),
+            development_net_simulator_included: config.include_net_simulator(),
             unsupported_behaviors: Vec::new(),
             compatibility_findings: Vec::new(),
             licensing: Some(licensing_record(&config.application_identifier)),
@@ -556,6 +558,7 @@ impl BuildReport {
             major_contributors: Vec::new(),
             managed_payload: Vec::new(),
             development_diagnostics_included: config.include_diagnostics(),
+            development_net_simulator_included: config.include_net_simulator(),
             unsupported_behaviors: Vec::new(),
             compatibility_findings: Vec::new(),
             licensing: None,
@@ -607,6 +610,7 @@ impl BuildReport {
             major_contributors: Vec::new(),
             managed_payload: Vec::new(),
             development_diagnostics_included: config.include_diagnostics(),
+            development_net_simulator_included: config.include_net_simulator(),
             unsupported_behaviors: Vec::new(),
             compatibility_findings: Vec::new(),
             licensing: None,
@@ -734,6 +738,7 @@ impl BuildReport {
             major_contributors: artifacts.major_contributors,
             managed_payload: artifacts.managed_payload,
             development_diagnostics_included: artifacts.development_diagnostics_included,
+            development_net_simulator_included: artifacts.development_net_simulator_included,
             unsupported_behaviors: artifacts.unsupported_behaviors,
             compatibility_findings: artifacts.compatibility_findings,
             licensing: artifacts.licensing,
@@ -814,6 +819,13 @@ fn push_report_artifacts(out: &mut String, report: &BuildReport) {
         2,
         "development_diagnostics_included",
         report.development_diagnostics_included,
+        true,
+    );
+    push_kv_bool(
+        out,
+        2,
+        "development_net_simulator_included",
+        report.development_net_simulator_included,
         true,
     );
 }
@@ -906,6 +918,7 @@ struct ReportArtifacts {
     major_contributors: Vec<SizeContributor>,
     managed_payload: Vec<SizeContributor>,
     development_diagnostics_included: bool,
+    development_net_simulator_included: bool,
     unsupported_behaviors: Vec<String>,
     compatibility_findings: Vec<CompatibilityFinding>,
     licensing: Option<LicensingRecord>,
@@ -926,6 +939,8 @@ impl ReportArtifacts {
         let managed_payload = get_optional_contributors(obj, "managed_payload")?;
         let development_diagnostics_included =
             get_required_bool(obj, "development_diagnostics_included")?;
+        let development_net_simulator_included =
+            get_required_bool(obj, "development_net_simulator_included")?;
         let unsupported_behaviors = get_required_string_list(obj, "unsupported_behaviors")?;
         let compatibility_findings =
             get_required_compatibility_findings(obj, "compatibility_findings")?;
@@ -943,6 +958,7 @@ impl ReportArtifacts {
             major_contributors,
             managed_payload,
             development_diagnostics_included,
+            development_net_simulator_included,
             unsupported_behaviors,
             compatibility_findings,
             licensing,
@@ -1500,6 +1516,7 @@ mod tests {
             "\"category_sizes\"",
             "\"major_contributors\"",
             "\"development_diagnostics_included\"",
+            "\"development_net_simulator_included\"",
             "\"unsupported_behaviors\"",
         ]
     }

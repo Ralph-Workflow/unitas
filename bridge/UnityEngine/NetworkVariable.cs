@@ -4,22 +4,11 @@ using UnityEngine;
 
 namespace Unity.Netcode
 {
-    public readonly struct NetworkValueChange<T>
-    {
-        public NetworkValueChange(T previousValue, T newValue)
-        {
-            PreviousValue = previousValue;
-            NewValue = newValue;
-        }
-
-        public T PreviousValue { get; }
-
-        public T NewValue { get; }
-    }
-
     public abstract class NetworkVariableBase
     {
-        public uint VariableId { get; internal set; }
+        public uint VariableId { get; set; }
+
+        public NetworkObject? Owner { get; set; }
 
         public abstract void ApplyValue(byte[] value);
     }
@@ -72,8 +61,6 @@ namespace Unity.Netcode
                 OnValueChanged?.Invoke(previous, value);
             }
         }
-
-        public NetworkObject? Owner { get; internal set; }
 
         public bool CanWrite()
         {

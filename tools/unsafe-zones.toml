@@ -78,3 +78,15 @@ invariants = [
   "a missing method is reported as a bounded test failure and never as an unhandled reflection exception",
 ]
 unsafe_block_count = 2
+
+[[zones]]
+path = "bridge/UnityEngine"
+language = "csharp"
+purpose = "The Unity-compatible network surface resolves a game script's RPC method by name and invokes it with the decoded payload, because the script type belongs to the game assembly and is only known at run time, which no compile-time path can express"
+invariants = [
+  "reflection is confined to NetworkBehaviour.cs and inspects only the behaviour instance's own type",
+  "the lookup names the RPC method explicitly with instance binding flags on the behaviour own type, so only a method declared by that type or one of its base types is reachable",
+  "the invoked method is the one the script registered for the RPC id, and its arguments are decoded from the payload by the codec before the invocation",
+  "a reflective invocation failure is caught and logged as a bounded exception record and never escapes as an unhandled reflection exception",
+]
+unsafe_block_count = 0

@@ -5,6 +5,8 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UnityEngine", "UnityEngine\UnityEngine.csproj", "{142E863A-C1EC-4C8B-A953-1B3A212877EC}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NetFixture", "..\fixtures\net-fixture\NetFixture.csproj", "{9F1C2A54-7B3D-4E88-9A21-5C0E7B4D6F13}"
+EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Unitas.Bridge", "Unitas.Bridge\Unitas.Bridge.csproj", "{B0BCDBED-2A1B-4AF5-A09A-4DCF4DBF5E81}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Unitas.Scripting", "Unitas.Scripting\Unitas.Scripting.csproj", "{D38A1B44-72E9-4B1C-9B2D-6E8F90A1B2C3}"
@@ -42,6 +44,10 @@ Global
 		{142E863A-C1EC-4C8B-A953-1B3A212877EC}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{142E863A-C1EC-4C8B-A953-1B3A212877EC}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{142E863A-C1EC-4C8B-A953-1B3A212877EC}.Release|Any CPU.Build.0 = Release|Any CPU
+		{9F1C2A54-7B3D-4E88-9A21-5C0E7B4D6F13}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9F1C2A54-7B3D-4E88-9A21-5C0E7B4D6F13}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9F1C2A54-7B3D-4E88-9A21-5C0E7B4D6F13}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9F1C2A54-7B3D-4E88-9A21-5C0E7B4D6F13}.Release|Any CPU.Build.0 = Release|Any CPU
 		{B0BCDBED-2A1B-4AF5-A09A-4DCF4DBF5E81}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{B0BCDBED-2A1B-4AF5-A09A-4DCF4DBF5E81}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{B0BCDBED-2A1B-4AF5-A09A-4DCF4DBF5E81}.Release|Any CPU.ActiveCfg = Release|Any CPU

@@ -11,6 +11,22 @@ pub use unitas_net::{
 
 mod frame;
 
+/// The environment variable that declares a development build to the runtime
+/// library. The network simulator is a development-only capability, so the
+/// runtime reads this declaration and refuses to activate the simulator
+/// without it.
+pub const DEVELOPMENT_BUILD_ENVIRONMENT_VARIABLE: &str = "UNITAS_DEVELOPMENT_BUILD";
+
+/// Reads the development-build declaration. A process that declares a
+/// development build may activate the network simulator; every other process
+/// holds no active simulator.
+pub fn development_build_declared() -> bool {
+    matches!(
+        std::env::var(DEVELOPMENT_BUILD_ENVIRONMENT_VARIABLE).as_deref(),
+        Ok("1" | "true")
+    )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConnectionOutcome {
     Connected,
@@ -113,6 +129,7 @@ pub struct NetworkRuntime {
     pending_variables: Vec<(u64, u32, Vec<u8>)>,
     queued_frames: Vec<(ConnectionId, Vec<u8>)>,
     sim_profile: Option<NetSimProfile>,
+    development_build: bool,
     reported_alterations: usize,
     welcomed: bool,
     now_seconds: f64,
@@ -143,6 +160,7 @@ impl NetworkRuntime {
             pending_variables: Vec::new(),
             queued_frames: Vec::new(),
             sim_profile: None,
+            development_build: development_build_declared(),
             reported_alterations: 0,
             welcomed: false,
             now_seconds: 0.0,
@@ -287,11 +305,25 @@ impl NetworkRuntime {
         &self.connected_clients
     }
 
-    pub fn set_sim_profile(&mut self, profile: Option<NetSimProfile>) {
+    /// Declares the kind of build this runtime serves. The network simulator
+    /// is a development-only capability, so a release build holds no active
+    /// simulator.
+    pub fn set_development_build(&mut self, enabled: bool) {
+        self.development_build = enabled;
+    }
+
+    /// Activates the network simulator. A runtime that does not serve a
+    /// development build refuses the profile and keeps no active simulator.
+    /// The answer says whether the simulator is active.
+    pub fn set_sim_profile(&mut self, profile: Option<NetSimProfile>) -> bool {
+        if !self.development_build {
+            return false;
+        }
         self.sim_profile = profile;
         if let Some(host) = self.host.as_mut() {
             host.set_sim_profile(profile);
         }
+        true
     }
 
     pub fn set_timeouts(&mut self, connect_timeout: Duration, idle_timeout: Duration) {
@@ -1830,5 +1862,29 @@ mod tests {
                 "the record must name the participant: {message}"
             );
         }
+    }
+
+    #[test]
+    fn a_runtime_that_does_not_serve_a_development_build_refuses_the_simulator() {
+        let profile = NetSimProfile {
+            delay_ms: 100,
+            jitter_ms: 0,
+            loss_rate: 0.0,
+            duplication_rate: 0.0,
+        };
+
+        let mut release = NetworkRuntime::new();
+        release.set_development_build(false);
+        assert!(
+            !release.set_sim_profile(Some(profile)),
+            "a release build must hold no active simulator"
+        );
+
+        let mut development = NetworkRuntime::new();
+        development.set_development_build(true);
+        assert!(
+            development.set_sim_profile(Some(profile)),
+            "a development build must activate the simulator"
+        );
     }
 }

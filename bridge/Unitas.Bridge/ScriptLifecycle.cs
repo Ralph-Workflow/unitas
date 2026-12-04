@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using Unitas.Bridge.Scripting;
-using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -400,92 +399,6 @@ namespace Unitas.Bridge
         public void Trigger(ulong entityA, ulong entityB, uint phase)
         {
             DispatchContact(entityA, entityB, phase, isTrigger: true);
-        }
-
-        /// <summary>
-        /// Runs the network spawn callback for the script bound to a lifecycle handle.
-        /// </summary>
-        public void OnNetworkSpawn(ulong handle)
-        {
-            RunNetCallback(handle, "OnNetworkSpawn");
-        }
-
-        /// <summary>
-        /// Runs the network despawn callback for the script bound to a lifecycle handle.
-        /// </summary>
-        public void OnNetworkDespawn(ulong handle)
-        {
-            RunNetCallback(handle, "OnNetworkDespawn");
-        }
-
-        /// <summary>
-        /// Runs the gained ownership callback for the script bound to a lifecycle handle.
-        /// </summary>
-        public void OnGainedOwnership(ulong handle)
-        {
-            RunNetCallback(handle, "OnGainedOwnership");
-        }
-
-        /// <summary>
-        /// Runs the lost ownership callback for the script bound to a lifecycle handle.
-        /// </summary>
-        public void OnLostOwnership(ulong handle)
-        {
-            RunNetCallback(handle, "OnLostOwnership");
-        }
-
-        /// <summary>
-        /// Runs the value changed callback for the script bound to a lifecycle handle.
-        /// </summary>
-        public void OnValueChanged<T>(ulong handle, T previousValue, T newValue)
-        {
-            if (!_scripts.TryGetValue(handle, out LifecycleEntry? entry))
-            {
-                return;
-            }
-
-            IUnitasMessageHandler? handler = entry.Script.MessageHandler;
-            if (handler == null)
-            {
-                return;
-            }
-
-            try
-            {
-                handler.Dispatch("OnValueChanged", new NetworkValueChange<T>(previousValue, newValue));
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                Debug.LogException(ex, entry.Script);
-                RecordLifecycleFault(ScriptTypeName(entry.Script) + ".OnValueChanged: " + ex.Message);
-            }
-        }
-
-        // The network callbacks reach the script through the message handler the script
-        // already owns, so a script that declares the callback receives it without the
-        // bridge knowing the script's type.
-        private void RunNetCallback(ulong handle, string phase)
-        {
-            if (!_scripts.TryGetValue(handle, out LifecycleEntry? entry))
-            {
-                return;
-            }
-
-            IUnitasMessageHandler? handler = entry.Script.MessageHandler;
-            if (handler == null)
-            {
-                return;
-            }
-
-            try
-            {
-                handler.Dispatch(phase);
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                Debug.LogException(ex, entry.Script);
-                RecordLifecycleFault(ScriptTypeName(entry.Script) + "." + phase + ": " + ex.Message);
-            }
         }
 
         /// <summary>Records a failure that stopped the packaged scripts from running.</summary>

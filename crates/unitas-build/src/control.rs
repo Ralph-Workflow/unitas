@@ -966,6 +966,9 @@ fn boot_session_hosts(
 fn load_fallback_runtime(scene_path: &Path) -> Result<Runtime, ProtocolError> {
     let mut runtime =
         Runtime::new().map_err(|error| ProtocolError::SessionStartFailed(error.to_string()))?;
+    // A control session is a development session, so it may activate the
+    // network simulator.
+    runtime.network.set_development_build(true);
     // A control session runs a host world, so the scene path may be a staged
     // cooked payload or a Unity source scene: the runtime cooks the source
     // and materializes both through the same path.

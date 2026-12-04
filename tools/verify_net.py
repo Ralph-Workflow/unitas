@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import shutil
 import socket
 import struct
 import subprocess
@@ -28,6 +29,16 @@ RUNTIME_LIBRARY = Path(
 FIXTURE_ROOT = REPO_ROOT / "fixtures" / "net-fixture"
 SCENARIO_PATH = FIXTURE_ROOT / "Scenarios" / "net-session.json"
 FIXTURE_SCRIPT = FIXTURE_ROOT / "Assets" / "Scripts" / "NetSessionFixture.cs"
+FIXTURE_PROJECT = FIXTURE_ROOT / "NetFixture.csproj"
+FIXTURE_BUILD_CONFIGURATION = "Release"
+FIXTURE_BUILD_ATTEMPTS = 3
+BUILD_LOCK_MARKERS = (
+    "being used by another process",
+    "MSB3021",
+    "MSB3243",
+    "text file busy",
+)
+DEVELOPMENT_BUILD_ENVIRONMENT_VARIABLE = "UNITAS_DEVELOPMENT_BUILD"
 FIXTURE_REQUIRED_FILES = (
     "ProjectSettings/ProjectSettings.asset",
     "ProjectSettings/ProjectVersion.txt",
@@ -551,18 +562,65 @@ def inspect_csharp_surface() -> dict[str, Any]:
     }
 
 
-def inspect_fixture_script() -> dict[str, Any]:
-    if not FIXTURE_SCRIPT.is_file():
-        return {"ok": False, "detail": f"the net fixture script {FIXTURE_SCRIPT} is missing"}
-    text = FIXTURE_SCRIPT.read_text(encoding="utf-8")
-    absent = [api for api in CSHARP_API_NAMES if api not in text]
-    ok = not absent
-    detail = (
-        "the net fixture script drives the session through the C# network surface"
-        if ok
-        else f"the net fixture script never names {', '.join(absent)}"
-    )
-    return {"ok": ok, "detail": detail}
+def dotnet_executable() -> str:
+    return shutil.which("dotnet") or "dotnet"
+
+
+def build_locked(output: str) -> bool:
+    return any(marker in output for marker in BUILD_LOCK_MARKERS)
+
+
+def compile_errors(output: str) -> str:
+    prefix = f"{REPO_ROOT}/"
+    errors: list[str] = []
+    for line in output.splitlines():
+        if ": error " not in line:
+            continue
+        entry = line.strip().replace(prefix, "")
+        if entry not in errors:
+            errors.append(entry)
+    if errors:
+        return " | ".join(errors[:3])
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    return lines[-1] if lines else "the build produced no output"
+
+
+def compile_fixture_script() -> dict[str, Any]:
+    if not FIXTURE_PROJECT.is_file():
+        relative = FIXTURE_PROJECT.relative_to(REPO_ROOT)
+        return {
+            "ok": False,
+            "detail": f"the net fixture project {relative} is missing",
+        }
+    command = [
+        dotnet_executable(),
+        "build",
+        str(FIXTURE_PROJECT),
+        "--configuration",
+        FIXTURE_BUILD_CONFIGURATION,
+        "--nologo",
+    ]
+    output = ""
+    for _attempt in range(FIXTURE_BUILD_ATTEMPTS):
+        completed = subprocess.run(
+            command,
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        output = completed.stdout + completed.stderr
+        if completed.returncode == 0:
+            return {
+                "ok": True,
+                "detail": "the net fixture script compiles against the UnityEngine C# surface",
+            }
+        if not build_locked(output):
+            break
+    return {
+        "ok": False,
+        "detail": f"the net fixture script does not compile: {compile_errors(output)}",
+    }
 
 
 def check(name: str, detail: str, *, ok: bool) -> dict[str, Any]:
@@ -589,11 +647,14 @@ def spawn_participant(participant: Participant, log_path: Path) -> subprocess.Po
         str(participant.peer_ready_path),
     ]
     log = log_path.open("w", encoding="utf-8")
+    environment = dict(os.environ)
+    environment.setdefault(DEVELOPMENT_BUILD_ENVIRONMENT_VARIABLE, "1")
     return subprocess.Popen(
         command,
         stdout=log,
         stderr=subprocess.STDOUT,
         text=True,
+        env=environment,
     )
 
 
@@ -923,7 +984,7 @@ def run_lane() -> int:
         checks.append(
             check("csharp-network-surface", str(surface["detail"]), ok=bool(surface["ok"]))
         )
-        script = inspect_fixture_script()
+        script = compile_fixture_script()
         checks.append(check("fixture-script-surface", str(script["detail"]), ok=bool(script["ok"])))
         sections["fixture"] = {
             "project": str(FIXTURE_ROOT.relative_to(REPO_ROOT)),
@@ -933,12 +994,10 @@ def run_lane() -> int:
             "csharp_surface": surface,
         }
         if any(not entry["ok"] for entry in checks):
-            return finish(
-                checks,
-                "the net fixture or the C# network surface is missing",
-                started,
-                sections,
+            failed = "; ".join(
+                f"{entry['name']}: {entry['detail']}" for entry in checks if not entry["ok"]
             )
+            return finish(checks, failed, started, sections)
         run = run_participants(scenario)
         host = run["participants"]["host"]
         client = run["participants"]["client"]

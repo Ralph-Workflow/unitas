@@ -605,10 +605,16 @@ pub extern "C" fn unitas_runtime_net_set_sim_profile(
             loss_rate,
             duplication_rate,
         };
-        state
+        let active = state
             .runtime
             .network
             .set_sim_profile(if enabled { Some(profile) } else { None });
+        if !active {
+            state.set_error(
+                "net: the network simulator is a development-only capability; this build does not declare a development build",
+            );
+            return -4;
+        }
         state.clear_error();
         0
     }) {

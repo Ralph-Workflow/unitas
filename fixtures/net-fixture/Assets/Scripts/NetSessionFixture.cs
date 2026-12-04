@@ -1,3 +1,4 @@
+using Unity.Netcode;
 using UnityEngine;
 
 namespace Unitas.Samples.NetFixture
@@ -10,9 +11,9 @@ namespace Unitas.Samples.NetFixture
         public int VariableId = 1;
         public int VariableValue = 7;
 
-        private NetworkVariable<int> _score;
+        private NetworkVariable<int> _score = null!;
 
-        private void Start()
+        public override void Start()
         {
             _score = new NetworkVariable<int>();
             _score.OnValueChanged += OnScoreChanged;

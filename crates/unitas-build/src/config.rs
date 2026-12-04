@@ -96,6 +96,7 @@ pub struct BuildConfiguration {
     pub target: BuildTarget,
     pub development_build: bool,
     pub development_diagnostics: bool,
+    pub development_net_simulator: bool,
     pub script_debugging: bool,
 }
 
@@ -117,6 +118,7 @@ impl BuildConfiguration {
             target,
             development_build: false,
             development_diagnostics: false,
+            development_net_simulator: false,
             script_debugging: false,
         }
     }
@@ -138,17 +140,26 @@ impl BuildConfiguration {
         let is_dev = mode.is_development();
         self.development_build = is_dev;
         self.development_diagnostics = is_dev;
+        self.development_net_simulator = is_dev;
         self
     }
 
     pub fn with_development_build(mut self, enabled: bool) -> Self {
         self.development_build = enabled;
         self.development_diagnostics = enabled;
+        self.development_net_simulator = enabled;
         self
     }
 
     pub fn with_development_diagnostics(mut self, enabled: bool) -> Self {
         self.development_diagnostics = enabled;
+        self
+    }
+
+    /// Carries the network simulator, which is a development-only capability.
+    /// A release build that asks for it is refused before the build starts.
+    pub fn with_development_net_simulator(mut self, enabled: bool) -> Self {
+        self.development_net_simulator = enabled;
         self
     }
 
@@ -173,6 +184,12 @@ impl BuildConfiguration {
 
     pub const fn include_diagnostics(&self) -> bool {
         self.development_build && self.development_diagnostics
+    }
+
+    /// Whether the build carries the network simulator. The simulator is a
+    /// development-only capability, so a release build carries none.
+    pub const fn include_net_simulator(&self) -> bool {
+        self.development_build && self.development_net_simulator
     }
 
     pub fn startup_scene(&self) -> Option<&PathBuf> {
@@ -201,6 +218,7 @@ impl BuildConfiguration {
         self.validate_identity(&mut errors);
         self.validate_target(host, &mut errors);
         self.validate_diagnostics(&mut errors);
+        self.validate_net_simulator(&mut errors);
         if errors.is_empty() {
             Ok(())
         } else {
@@ -316,6 +334,16 @@ impl BuildConfiguration {
                 "development_diagnostics",
                 "development diagnostics are enabled on a release build, which would leak development-only access into release output",
                 "disable development_diagnostics for release builds or enable development_build",
+            ));
+        }
+    }
+
+    fn validate_net_simulator(&self, errors: &mut Vec<BuildValidationError>) {
+        if !self.development_build && self.development_net_simulator {
+            errors.push(BuildValidationError::new(
+                "development_net_simulator",
+                "the network simulator is enabled on a release build, which would leak development-only access into release output",
+                "disable development_net_simulator for release builds or enable development_build",
             ));
         }
     }
@@ -466,6 +494,29 @@ mod tests {
             .unwrap_or_default();
         assert!(errors.iter().any(|err| {
             err.setting == "development_diagnostics"
+                && !err.consequence.is_empty()
+                && !err.remedy.is_empty()
+        }));
+    }
+
+    #[test]
+    fn the_network_simulator_is_a_development_build_capability() {
+        let host = BuildTarget::MACOS_ARM64;
+        let release = valid_config_for(host);
+        assert!(!release.include_net_simulator());
+
+        let development = valid_config_for(host).with_mode(BuildMode::Development);
+        assert!(development.include_net_simulator());
+
+        let mut invalid = valid_config_for(host);
+        invalid.development_build = false;
+        invalid.development_net_simulator = true;
+        let errors = invalid
+            .validate_with_host(Some(host))
+            .err()
+            .unwrap_or_default();
+        assert!(errors.iter().any(|err| {
+            err.setting == "development_net_simulator"
                 && !err.consequence.is_empty()
                 && !err.remedy.is_empty()
         }));

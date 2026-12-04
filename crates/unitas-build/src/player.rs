@@ -373,6 +373,16 @@ pub fn load_and_validate_bundle_manifest(
     Ok((manifest, startup_scene_path))
 }
 
+/// Declares the kind of build the runtime serves. The network simulator is a
+/// development-only capability, so the runtime refuses to activate it unless
+/// the build declares a development build.
+pub fn declare_build_kind(development_build: bool) {
+    std::env::set_var(
+        unitas_runtime::net::DEVELOPMENT_BUILD_ENVIRONMENT_VARIABLE,
+        if development_build { "1" } else { "0" },
+    );
+}
+
 pub fn launch_bundle(
     bundle_dir: &Path,
     frames: usize,
@@ -380,6 +390,7 @@ pub fn launch_bundle(
 ) -> Result<PlayerLaunchResult, PlayerStartupError> {
     let (manifest, startup_scene_path) = load_and_validate_bundle_manifest(bundle_dir)?;
     let development_diagnostics_enabled = manifest.development_diagnostics;
+    declare_build_kind(manifest.mode.is_development());
 
     match manifest.script_host {
         ScriptHost::CoreClr => {

@@ -84,6 +84,8 @@ obj/*
 !obj/.gitkeep
 bridge/**/bin/
 bridge/**/obj/
+fixtures/net-fixture/bin/
+fixtures/net-fixture/obj/
 *.user
 *.suo
 *.userosscache

@@ -96,6 +96,11 @@ namespace Unity.Netcode
             }
 
             _variables.Add(variable);
+            variable.Owner = this;
+            if (variable.VariableId == 0U)
+            {
+                variable.VariableId = NextVariableId();
+            }
         }
 
         public virtual void OnNetworkSpawn()
@@ -128,6 +133,43 @@ namespace Unity.Netcode
             {
                 _behaviours[index].OnLostOwnership();
             }
+        }
+
+        internal NetworkBehaviour? FindRpcBehaviour(uint rpcId)
+        {
+            for (int index = 0; index < _behaviours.Count; index++)
+            {
+                if (_behaviours[index].OwnsRpc(rpcId))
+                {
+                    return _behaviours[index];
+                }
+            }
+
+            return null;
+        }
+
+        private uint NextVariableId()
+        {
+            uint candidate = 1U;
+            while (ContainsVariable(candidate))
+            {
+                candidate++;
+            }
+
+            return candidate;
+        }
+
+        private bool ContainsVariable(uint variableId)
+        {
+            for (int index = 0; index < _variables.Count; index++)
+            {
+                if (_variables[index].VariableId == variableId)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         internal void ApplyVariableChanged(uint varId, byte[] value)
