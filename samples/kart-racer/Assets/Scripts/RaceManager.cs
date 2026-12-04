@@ -29,15 +29,6 @@ namespace Unitas.Samples.KartRacer
             get { return _raceStarted; }
         }
 
-        /// <summary>
-        /// The kart that the player drives. The kart carries the player's name
-        /// and owns the shared HUD; the other grid karts drive themselves.
-        /// </summary>
-        public static bool IsPlayerKart(string kartName)
-        {
-            return kartName == "Kart";
-        }
-
         /// <summary>The karts that finished, in the order they crossed the line.</summary>
         public string Standings()
         {

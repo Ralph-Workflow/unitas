@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using UnityEngine;
 
 namespace Unitas.Bridge
@@ -58,12 +59,13 @@ namespace Unitas.Bridge
                 return;
             }
 
-            PrefabFileInfo file = ParsePrefabFile(prefabPath);
+            (PrefabFileInfo file, PrefabParseState prefabState) = ParsePrefabFile(prefabPath);
             List<PrefabModification> direct = new List<PrefabModification>();
             List<PrefabModification> nextComposed = new List<PrefabModification>(inheritedComposed);
             SplitPrefabModifications(instance, inheritedComposed, direct, nextComposed);
             Dictionary<string, ulong> localGoEntities = SeedOwnPrefabEntities(
                 file,
+                prefabState,
                 direct,
                 parentEntity,
                 ref nextEntity,
@@ -111,6 +113,7 @@ namespace Unitas.Bridge
 
         private Dictionary<string, ulong> SeedOwnPrefabEntities(
             PrefabFileInfo file,
+            PrefabParseState prefabState,
             List<PrefabModification> direct,
             ulong parentEntity,
             ref ulong nextEntity,
@@ -137,7 +140,180 @@ namespace Unitas.Bridge
 
             SeedOwnPrefabTransforms(file, direct, parentEntity, localGoEntities, localTransformGameObjects);
             SeedOwnPrefabPhysics(file, localGoEntities);
+            CollectPrefabScriptFields(prefabState, direct, localGoEntities);
             return localGoEntities;
+        }
+
+        /// <summary>
+        /// Records the serialized-field overrides an instance applies to the
+        /// MonoBehaviour components of the prefab it instantiates, so the script
+        /// sees them before its Awake. The key carries the GameObject entity,
+        /// because one GameObject entity can hold several scripts.
+        /// </summary>
+        private void CollectPrefabScriptFields(
+            PrefabParseState prefabState,
+            List<PrefabModification> direct,
+            Dictionary<string, ulong> localGoEntities)
+        {
+            if (prefabState.ComponentCount == 0)
+            {
+                return;
+            }
+
+            Dictionary<(ulong Entity, ulong GuidHi, ulong GuidLo), Dictionary<string, string>> fieldsByScript =
+                new Dictionary<(ulong, ulong, ulong), Dictionary<string, string>>();
+
+            for (int index = 0; index < direct.Count; index++)
+            {
+                PrefabModification modification = direct[index];
+                string propertyPath = modification.PropertyPath;
+                if (propertyPath.Length == 0
+                    || propertyPath.Contains('.', StringComparison.Ordinal)
+                    || propertyPath.Contains('[', StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (!prefabState.TryGetComponent(modification.TargetFileId, out PrefabScriptComponent? component)
+                    || component == null)
+                {
+                    continue;
+                }
+
+                if (!localGoEntities.TryGetValue(component.GameObjectFileId, out ulong entity))
+                {
+                    continue;
+                }
+
+                if (!TryParseScriptGuid(component.ScriptGuid, out ulong guidHi, out ulong guidLo))
+                {
+                    continue;
+                }
+
+                string? encoded = EncodePrefabScriptFieldValue(modification.Value);
+                if (encoded == null)
+                {
+                    continue;
+                }
+
+                (ulong Entity, ulong GuidHi, ulong GuidLo) key = (entity, guidHi, guidLo);
+                if (!fieldsByScript.TryGetValue(key, out Dictionary<string, string>? fields))
+                {
+                    fields = new Dictionary<string, string>(StringComparer.Ordinal);
+                    fieldsByScript[key] = fields;
+                }
+
+                fields[propertyPath] = encoded;
+            }
+
+            foreach (KeyValuePair<(ulong Entity, ulong GuidHi, ulong GuidLo), Dictionary<string, string>> entry in fieldsByScript)
+            {
+                _sceneScriptFields[entry.Key] = BuildPrefabScriptFieldsJson(entry.Value);
+            }
+        }
+
+        /// <summary>
+        /// Encodes an authored field value as JSON. The bridge does not know the
+        /// field type, so 0 and 1 become the JSON booleans the glue reads for a
+        /// bool field, a number stays a number, and everything else is a string.
+        /// </summary>
+        private static string? EncodePrefabScriptFieldValue(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return null;
+            }
+
+            if (string.Equals(value, "1", StringComparison.Ordinal))
+            {
+                return "true";
+            }
+
+            if (string.Equals(value, "0", StringComparison.Ordinal))
+            {
+                return "false";
+            }
+
+            if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int intValue))
+            {
+                return intValue.ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float floatValue)
+                && float.IsFinite(floatValue))
+            {
+                return floatValue.ToString("R", CultureInfo.InvariantCulture);
+            }
+
+            return QuoteJsonString(value);
+        }
+
+        private static string BuildPrefabScriptFieldsJson(Dictionary<string, string> fields)
+        {
+            StringBuilder builder = new StringBuilder();
+            builder.Append('{');
+            bool first = true;
+            foreach (KeyValuePair<string, string> field in fields)
+            {
+                if (!first)
+                {
+                    builder.Append(',');
+                }
+
+                first = false;
+                builder.Append(QuoteJsonString(field.Key)).Append(':').Append(field.Value);
+            }
+
+            builder.Append('}');
+            return builder.ToString();
+        }
+
+        private static string QuoteJsonString(string value)
+        {
+            StringBuilder builder = new StringBuilder(value.Length + 2);
+            builder.Append('"');
+            for (int index = 0; index < value.Length; index++)
+            {
+                char character = value[index];
+                switch (character)
+                {
+                    case '"':
+                        builder.Append("\\\"");
+                        break;
+                    case '\\':
+                        builder.Append("\\\\");
+                        break;
+                    case '\b':
+                        builder.Append("\\b");
+                        break;
+                    case '\f':
+                        builder.Append("\\f");
+                        break;
+                    case '\n':
+                        builder.Append("\\n");
+                        break;
+                    case '\r':
+                        builder.Append("\\r");
+                        break;
+                    case '\t':
+                        builder.Append("\\t");
+                        break;
+                    default:
+                        if (character < ' ')
+                        {
+                            builder.Append("\\u").Append(((int)character).ToString("x4", CultureInfo.InvariantCulture));
+                        }
+                        else
+                        {
+                            builder.Append(character);
+                        }
+
+                        break;
+                }
+            }
+
+            builder.Append('"');
+            return builder.ToString();
         }
 
         private void SeedOwnPrefabTransforms(
@@ -275,9 +451,10 @@ namespace Unitas.Bridge
             }
         }
 
-        private static PrefabFileInfo ParsePrefabFile(string path)
+        private static (PrefabFileInfo File, PrefabParseState State) ParsePrefabFile(string path)
         {
             PrefabFileInfo info = new PrefabFileInfo();
+            PrefabParseState prefabState = new PrefabParseState();
             string[] lines = File.ReadAllLines(path);
             SceneDocumentParseState state = new SceneDocumentParseState();
             for (int index = 0; index < lines.Length; index++)
@@ -285,9 +462,10 @@ namespace Unitas.Bridge
                 string line = lines[index].Trim();
                 if (line.StartsWith("--- !u!", StringComparison.Ordinal))
                 {
-                    FlushPrefabStateToInfo(info, state);
+                    FlushPrefabStateToInfo(info, prefabState, state);
                     ParseDocumentHeader(line, out state.CurrentClassId, out state.CurrentFileId);
                     ResetPrefabParseState(state);
+                    prefabState.ResetDocument();
                     if (state.CurrentClassId == PREFAB_INSTANCE_CLASS)
                     {
                         state.CurrentPrefabInstance = new PrefabInstanceInfo { FileId = state.CurrentFileId };
@@ -296,10 +474,10 @@ namespace Unitas.Bridge
                     continue;
                 }
 
-                ApplyPrefabLineToState(info, state, line);
+                ApplyPrefabLineToState(info, prefabState, state, line);
             }
 
-            FlushPrefabStateToInfo(info, state);
+            FlushPrefabStateToInfo(info, prefabState, state);
             foreach (PrefabInstanceInfo prefabInstance in info.Instances)
             {
                 foreach (string addedFileId in prefabInstance.AddedGameObjectFileIds)
@@ -308,7 +486,7 @@ namespace Unitas.Bridge
                 }
             }
 
-            return info;
+            return (info, prefabState);
         }
 
         private static void ResetPrefabParseState(SceneDocumentParseState state)
@@ -335,7 +513,7 @@ namespace Unitas.Bridge
             ResetSceneWheelState(state);
         }
 
-        private static void ApplyPrefabLineToState(PrefabFileInfo info, SceneDocumentParseState state, string line)
+        private static void ApplyPrefabLineToState(PrefabFileInfo info, PrefabParseState prefabState, SceneDocumentParseState state, string line)
         {
             if (state.CurrentClassId == GAME_OBJECT_CLASS)
             {
@@ -368,9 +546,25 @@ namespace Unitas.Bridge
             {
                 ApplyWheelColliderLine(state, line);
             }
+            else if (state.CurrentClassId == MONO_BEHAVIOUR_CLASS)
+            {
+                ApplyPrefabMonoBehaviourLine(prefabState, line);
+            }
             else if (state.CurrentClassId == PREFAB_INSTANCE_CLASS && state.CurrentPrefabInstance != null)
             {
-                ApplyPrefabInstanceLine(state, line);
+                ApplyPrefabInstanceLine(prefabState, state, line);
+            }
+        }
+
+        private static void ApplyPrefabMonoBehaviourLine(PrefabParseState prefabState, string line)
+        {
+            if (line.StartsWith("m_GameObject:", StringComparison.Ordinal))
+            {
+                prefabState.CurrentGameObjectFileId = ExtractFileId(line);
+            }
+            else if (line.StartsWith("m_Script:", StringComparison.Ordinal))
+            {
+                prefabState.CurrentScriptGuid = ExtractGuidValue(line);
             }
         }
 
@@ -450,7 +644,7 @@ namespace Unitas.Bridge
             }
         }
 
-        private static void ApplyPrefabInstanceLine(SceneDocumentParseState state, string line)
+        private static void ApplyPrefabInstanceLine(PrefabParseState prefabState, SceneDocumentParseState state, string line)
         {
             PrefabInstanceInfo instance = state.CurrentPrefabInstance!;
             if (line.StartsWith("m_SourcePrefab:", StringComparison.Ordinal))
@@ -466,6 +660,7 @@ namespace Unitas.Bridge
                 state.CurrentModificationTarget = ExtractFileId(line);
                 state.CurrentModificationTargetGuid = ExtractGuidValue(line);
                 state.CurrentModificationProperty = null;
+                prefabState.PendingModificationIndex = -1;
             }
             else if (line.StartsWith("propertyPath:", StringComparison.Ordinal))
             {
@@ -478,7 +673,19 @@ namespace Unitas.Bridge
                     state.CurrentModificationTargetGuid,
                     state.CurrentModificationProperty,
                     ParseStringValue(line)));
+                prefabState.PendingModificationIndex = instance.Modifications.Count - 1;
                 state.CurrentModificationProperty = null;
+            }
+            else if (line.StartsWith("objectReference:", StringComparison.Ordinal))
+            {
+                string referenceFileId = ExtractFileId(line);
+                if (referenceFileId.Length > 0
+                    && referenceFileId != "0"
+                    && prefabState.PendingModificationIndex >= 0)
+                {
+                    instance.Modifications.RemoveAt(prefabState.PendingModificationIndex);
+                    prefabState.PendingModificationIndex = -1;
+                }
             }
             else if (line.StartsWith("addedObject:", StringComparison.Ordinal))
             {
@@ -490,7 +697,7 @@ namespace Unitas.Bridge
             }
         }
 
-        private static void FlushPrefabStateToInfo(PrefabFileInfo info, SceneDocumentParseState state)
+        private static void FlushPrefabStateToInfo(PrefabFileInfo info, PrefabParseState prefabState, SceneDocumentParseState state)
         {
             if (state.CurrentClassId == GAME_OBJECT_CLASS && state.CurrentFileId.Length > 0)
             {
@@ -510,6 +717,10 @@ namespace Unitas.Bridge
             else if (state.CurrentClassId == WHEEL_COLLIDER_CLASS && state.CurrentGameObjectFileId.Length > 0)
             {
                 info.WheelColliders.Add(WheelRecordFromState(state));
+            }
+            else if (state.CurrentClassId == MONO_BEHAVIOUR_CLASS && state.CurrentFileId.Length > 0)
+            {
+                prefabState.RecordComponent(state.CurrentFileId);
             }
             else
             {
@@ -607,6 +818,61 @@ namespace Unitas.Bridge
                     _sceneWheels.Add(new SceneWheelRecord(entity, WheelSpecFromRecord(r)));
                 }
             }
+        }
+
+        /// <summary>A MonoBehaviour component of a prefab: the GameObject it sits on and the script it runs.</summary>
+        private sealed class PrefabScriptComponent
+        {
+            public PrefabScriptComponent(string gameObjectFileId, string scriptGuid)
+            {
+                GameObjectFileId = gameObjectFileId;
+                ScriptGuid = scriptGuid;
+            }
+
+            public string GameObjectFileId { get; }
+
+            public string ScriptGuid { get; }
+        }
+
+        /// <summary>
+        /// The state the prefab parser keeps beside the shared document state:
+        /// the MonoBehaviour components the prefab declares, keyed by the file id
+        /// of the component, and the modification block it is reading.
+        /// </summary>
+        private sealed class PrefabParseState
+        {
+            private readonly Dictionary<string, PrefabScriptComponent> _components =
+                new Dictionary<string, PrefabScriptComponent>(StringComparer.Ordinal);
+
+            /// <summary>The GameObject the MonoBehaviour document being read sits on.</summary>
+            public string CurrentGameObjectFileId { get; set; } = string.Empty;
+
+            /// <summary>The script the MonoBehaviour document being read runs.</summary>
+            public string CurrentScriptGuid { get; set; } = string.Empty;
+
+            /// <summary>The index of the modification an object reference line belongs to.</summary>
+            public int PendingModificationIndex { get; set; } = -1;
+
+            public int ComponentCount => _components.Count;
+
+            public void ResetDocument()
+            {
+                CurrentGameObjectFileId = string.Empty;
+                CurrentScriptGuid = string.Empty;
+            }
+
+            public void RecordComponent(string componentFileId)
+            {
+                if (componentFileId.Length == 0 || CurrentScriptGuid.Length == 0)
+                {
+                    return;
+                }
+
+                _components[componentFileId] = new PrefabScriptComponent(CurrentGameObjectFileId, CurrentScriptGuid);
+            }
+
+            public bool TryGetComponent(string componentFileId, out PrefabScriptComponent? component) =>
+                _components.TryGetValue(componentFileId, out component);
         }
     }
 }

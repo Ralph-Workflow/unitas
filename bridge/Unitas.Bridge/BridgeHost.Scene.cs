@@ -1003,6 +1003,7 @@ namespace Unitas.Bridge
             ShiftEntityKeys(_sceneAudioSources, delta);
             ShiftParentEntities(delta);
             ShiftUiComponents(delta);
+            ShiftScriptFields(delta);
             ShiftMaterializedSceneEntities(delta);
             ShiftMaterializedSceneCameras();
         }
@@ -1051,6 +1052,23 @@ namespace Unitas.Bridge
             {
                 (ulong entity, ScriptGlueRegistry.BuiltInUiComponent kind) = entries[index].Key;
                 _sceneUiComponents[(ShiftEntityKey(entity, delta), kind)] = entries[index].Value;
+            }
+        }
+
+        private void ShiftScriptFields(long delta)
+        {
+            if (_sceneScriptFields.Count == 0)
+            {
+                return;
+            }
+
+            List<KeyValuePair<(ulong, ulong, ulong), string>> entries =
+                new List<KeyValuePair<(ulong, ulong, ulong), string>>(_sceneScriptFields);
+            _sceneScriptFields.Clear();
+            for (int index = 0; index < entries.Count; index++)
+            {
+                (ulong entity, ulong guidHi, ulong guidLo) = entries[index].Key;
+                _sceneScriptFields[(ShiftEntityKey(entity, delta), guidHi, guidLo)] = entries[index].Value;
             }
         }
 

@@ -478,6 +478,34 @@ namespace Unitas.Bridge.Scripting
             return true;
         }
 
+        public static bool TryApplySceneFields(ulong guidHi, ulong guidLo, MonoBehaviour script, string fieldsJson)
+        {
+            if (script is null || string.IsNullOrEmpty(fieldsJson))
+            {
+                return false;
+            }
+
+            if (!Entries.TryGetValue((guidHi, guidLo), out GlueEntry entry) || entry.StateDeserializer == null)
+            {
+                return false;
+            }
+
+            try
+            {
+                entry.StateDeserializer(script, fieldsJson);
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
+
+            return true;
+        }
+
         public static void ReleaseInstance(MonoBehaviour? instance)
         {
             if (instance is null)

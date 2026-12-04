@@ -210,13 +210,15 @@ than sample gaps:
   `LapTrigger3` at `z = 80`) and a three lap race is an 80 m run over the
   straight track. A circuit lap needs the vehicle model to yaw, which is an
   engine change outside this slice.
-- **The engine does not hand a prefab instance its serialized values to the
-  script.** The scene authors `autopilot` and `speedMultiplier` on every grid
-  instance, but the bridge only reads the prefab defaults, so a grid slot
-  resolves its role and its pace from its instance name (`Kart` is the
-  player's kart, `Kart2` to `Kart6` are the grid karts). The authored values
-  match what the name resolves, so an editor run of the same scene behaves
-  the same way.
+- **The engine reads an authored field value as text.** A prefab instance's
+  override reaches the script as the text the scene authored, and the text
+  `0` or `1` reaches a `bool` field as a boolean. The text carries no field
+  type, so an `int` or `float` field authored as `0` or `1` keeps the value
+  its C# default gives it. The grid karts author `autopilot: 1` and
+  `speedMultiplier: 0.99` to `0.95`, so the race does not meet that limit.
+  The packaged player also hands the script the prefab's own authored
+  defaults, because the cooker merges them, while the editor hands the
+  script the C# defaults until an instance overrides them.
 
 What is still open for scenario S2 is the recorded-input replay: the race
 script drives the grid from the game code, not from a recorded input stream

@@ -56,6 +56,8 @@ namespace Unitas.Bridge.Tests
                 ("SceneTransformSeedTests.Run", () => SceneTransformSeedTests.Run()),
                 ("SceneParentReloadTests.Run", () => SceneParentReloadTests.Run()),
                 ("PrefabInstanceSceneTests.Run", () => PrefabInstanceSceneTests.Run()),
+                ("PrefabScriptFieldTests.Run", () => PrefabScriptFieldTests.Run()),
+                ("CookedScriptFieldTests.Run", () => CookedScriptFieldTests.Run()),
                 ("TestSceneReloadDropsPreviousSceneScripts", () => TestSceneReloadDropsPreviousSceneScripts()),
                 ("TestLayerMaskConversions", () => TestLayerMaskConversions()),
                 ("TestEndToEndRustPhysicsQuery", () => TestEndToEndRustPhysicsQuery()),

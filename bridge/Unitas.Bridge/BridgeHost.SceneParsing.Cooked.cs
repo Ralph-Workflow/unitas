@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Text.Json;
 using UnityEngine;
 
@@ -39,6 +41,7 @@ namespace Unitas.Bridge
             JsonElement root = document.RootElement;
             JsonElement nodes = RequiredCookedArray(root, "nodes");
             MaterializeCookedNodes(nodes);
+            MaterializeCookedScripts(RequiredCookedArray(root, "scripts"));
             MaterializeCookedBodies(RequiredCookedArray(root, "bodies"));
             MaterializeCookedRigidbodies2D(root);
             MaterializeCookedColliders2D(root);
@@ -47,6 +50,117 @@ namespace Unitas.Bridge
             MaterializeCookedAudio(RequiredCookedArray(root, "audio"));
             MaterializeCookedUi(root);
             _nextSceneEntityBase += (ulong)nodes.GetArrayLength();
+        }
+
+        /// <summary>
+        /// Reads the scripts of a cooked payload. The cooker merges the prefab
+        /// defaults and the instance modifications of a script into one field
+        /// map, so the packaged player hands the script the same instance
+        /// overrides the editor path hands it. The prefab defaults ride along
+        /// in the packaged player only: the editor path hands the script the
+        /// C# defaults until an instance overrides them.
+        /// </summary>
+        private void MaterializeCookedScripts(JsonElement records)
+        {
+            foreach (JsonElement record in records.EnumerateArray())
+            {
+                ulong entity = CookedEntity(record.GetProperty("entity"));
+                string guid = record.GetProperty("guid").GetString() ?? string.Empty;
+                if (!TryParseScriptGuid(guid, out ulong guidHi, out ulong guidLo))
+                {
+                    continue;
+                }
+
+                if (Scripting.ScriptGlueRegistry.GetBuiltInUiComponent(guidHi, guidLo)
+                    != Scripting.ScriptGlueRegistry.BuiltInUiComponent.None)
+                {
+                    // The built-in UI components carry their state in the UI
+                    // sections of the payload, which the bridge applies on its own.
+                    continue;
+                }
+
+                if (!record.TryGetProperty("fields", out JsonElement fields) || fields.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                string? fieldsJson = BuildCookedScriptFieldsJson(fields);
+                if (fieldsJson == null)
+                {
+                    continue;
+                }
+
+                _sceneScriptFields[(entity, guidHi, guidLo)] = fieldsJson;
+            }
+        }
+
+        /// <summary>
+        /// Encodes the field map of one cooked script as the JSON object the
+        /// script glue reads.
+        /// </summary>
+        private static string? BuildCookedScriptFieldsJson(JsonElement fields)
+        {
+            StringBuilder builder = new StringBuilder();
+            bool first = true;
+            foreach (JsonProperty field in fields.EnumerateObject())
+            {
+                if (field.Value.ValueKind != JsonValueKind.String)
+                {
+                    continue;
+                }
+
+                string? encoded = EncodeCookedScriptFieldValue(field.Value.GetString() ?? string.Empty);
+                if (encoded == null)
+                {
+                    continue;
+                }
+
+                if (!first)
+                {
+                    builder.Append(',');
+                }
+
+                first = false;
+                builder.Append(JsonSerializer.Serialize(field.Name)).Append(':').Append(encoded);
+            }
+
+            return builder.Length == 0 ? null : "{" + builder.ToString() + "}";
+        }
+
+        /// <summary>
+        /// Encodes one authored field value as JSON. The bridge does not know the
+        /// field type, so 0 and 1 become the JSON booleans the glue reads for a
+        /// bool field, a number stays a number, and everything else is a string.
+        /// </summary>
+        private static string? EncodeCookedScriptFieldValue(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return null;
+            }
+
+            if (string.Equals(value, "1", StringComparison.Ordinal))
+            {
+                return "true";
+            }
+
+            if (string.Equals(value, "0", StringComparison.Ordinal))
+            {
+                return "false";
+            }
+
+            if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int intValue))
+            {
+                return intValue.ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float floatValue)
+                && float.IsFinite(floatValue))
+            {
+                return floatValue.ToString("R", CultureInfo.InvariantCulture);
+            }
+
+            return JsonSerializer.Serialize(value);
         }
 
         /// <summary>

@@ -77,6 +77,7 @@ namespace Unitas.Bridge
         private readonly Dictionary<ulong, SceneAudioSourceMetadata> _sceneAudioSources = new Dictionary<ulong, SceneAudioSourceMetadata>();
         private readonly Dictionary<(ulong, ScriptGlueRegistry.BuiltInUiComponent), ParsedUiComponentRecord> _sceneUiComponents = new Dictionary<(ulong, ScriptGlueRegistry.BuiltInUiComponent), ParsedUiComponentRecord>();
         private readonly Dictionary<(ulong, ulong), List<ulong>> _sceneScriptOwners = new Dictionary<(ulong, ulong), List<ulong>>();
+        private readonly Dictionary<(ulong entity, ulong guidHi, ulong guidLo), string> _sceneScriptFields = new Dictionary<(ulong, ulong, ulong), string>();
         private bool _alignSceneEntityBase;
         private ulong _sceneEntityKeyShift;
         private readonly List<GameObject> _materializedSceneCameras = new List<GameObject>();
@@ -1072,6 +1073,11 @@ namespace Unitas.Bridge
             if (!ScriptGlueRegistry.TryCreate(guidHi, guidLo, out MonoBehaviour? script, out IUnitasMessageHandler? _) || script is null)
             {
                 return 0;
+            }
+            if (_sceneScriptFields.TryGetValue((entity, guidHi, guidLo), out string? fieldsJson)
+                && !string.IsNullOrEmpty(fieldsJson))
+            {
+                ScriptGlueRegistry.TryApplySceneFields(guidHi, guidLo, script, fieldsJson);
             }
             _lastCreatedScript = script;
             ulong handle = _nextScriptHandle++;

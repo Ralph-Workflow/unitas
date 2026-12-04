@@ -62,6 +62,9 @@ namespace Unitas.Samples.KartRacer
         private RaceManager? _raceManager;
         private RaceLogic? _raceLogic;
 
+        /// <summary>True when the player drives this kart.</summary>
+        public bool IsPlayerKart => !autopilot;
+
         private new void Awake()
         {
             _body = GetComponent<Rigidbody>();
@@ -74,14 +77,10 @@ namespace Unitas.Samples.KartRacer
             }
 
             _raceLogic = GetComponent<RaceLogic>();
-            _isPlayerKart = RaceManager.IsPlayerKart(gameObject.name);
-            // The engine hands the script the authored defaults of the prefab
-            // and not the values a prefab instance overrides in the scene, so
-            // every kart that is not the player's kart is a grid kart that
-            // drives itself.
-            _autopilot = autopilot || !_isPlayerKart;
+            _isPlayerKart = !autopilot;
+            _autopilot = autopilot;
             _ownsReports = _isPlayerKart;
-            _pace = ResolvePace();
+            _pace = speedMultiplier;
         }
 
         private new void Update()
@@ -133,39 +132,6 @@ namespace Unitas.Samples.KartRacer
                 ReportBrakeStop();
                 ReportSteer(steer);
             }
-        }
-
-        /// <summary>
-        /// The pace of the grid slot. The engine hands the script the authored
-        /// defaults of the prefab and not the values a prefab instance
-        /// overrides in the scene, so the slot reads its pace from its name.
-        /// </summary>
-        private float ResolvePace()
-        {
-            if (_isPlayerKart)
-            {
-                return speedMultiplier;
-            }
-
-            int slot = GridSlot(gameObject.name);
-            return slot > 0 ? 1f - 0.01f * (slot - 1) : speedMultiplier;
-        }
-
-        private static int GridSlot(string kartName)
-        {
-            int slot = 0;
-            for (int index = 0; index < kartName.Length; index++)
-            {
-                char character = kartName[index];
-                if (character < '0' || character > '9')
-                {
-                    return slot;
-                }
-
-                slot = (slot * 10) + (character - '0');
-            }
-
-            return slot;
         }
 
         /// <summary>

@@ -42,6 +42,7 @@ namespace Unitas.Bridge
                 _sceneAudioSources.Clear();
                 _sceneUiComponents.Clear();
                 _sceneScriptOwners.Clear();
+                _sceneScriptFields.Clear();
                 _sceneWheels.Clear();
                 _sceneEntityKeyShift = 0;
                 _alignSceneEntityBase = true;

@@ -35,7 +35,8 @@ namespace Unitas.Samples.KartRacer
             _body = GetComponent<Rigidbody>();
             // Only the player's kart writes the shared HUD: the five grid karts
             // would fight over the same labels.
-            _ownsHud = RaceManager.IsPlayerKart(gameObject.name);
+            KartDrive? kart = GetComponent<KartDrive>();
+            _ownsHud = kart != null && kart.IsPlayerKart;
             if (_ownsHud)
             {
                 _speedLabel = FindText(SpeedLabelName);
