@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.Loader;
 using Unitas.Bridge;
@@ -67,6 +68,10 @@ namespace Unitas.PlayerHost.Web
         public const string GlueAssemblyFileName = "Unitas.Generated.dll";
 
         private readonly ScriptLifecycleHost _host = new ScriptLifecycleHost();
+
+        // The packaged scripts the browser dispatches the window messages to.
+        private readonly List<MonoBehaviour> _scripts = new List<MonoBehaviour>();
+
         /// <summary>
         /// The lifecycle host the packaged scripts are bound to.
         /// </summary>
@@ -121,8 +126,54 @@ namespace Unitas.PlayerHost.Web
             if (handle != 0UL && _host.TryGetScript(handle, out MonoBehaviour script))
             {
                 LastCreatedScript = script;
+                _scripts.Add(script);
             }
             return handle;
+        }
+
+        /// <summary>
+        /// Delivers the window focus state to the packaged scripts and reports how many of
+        /// them received it.
+        /// </summary>
+        public int DispatchApplicationFocus(bool hasFocus)
+        {
+            return DispatchApplicationCallback(script => script.OnApplicationFocus(hasFocus));
+        }
+
+        /// <summary>
+        /// Delivers the window pause state to the packaged scripts and reports how many of
+        /// them received it.
+        /// </summary>
+        public int DispatchApplicationPause(bool isPaused)
+        {
+            return DispatchApplicationCallback(script => script.OnApplicationPause(isPaused));
+        }
+
+        // The engine dispatches the window messages to every bound script; a script that
+        // faults is contained so the other scripts still receive the message.
+        private int DispatchApplicationCallback(Action<MonoBehaviour> callback)
+        {
+            int delivered = 0;
+            for (int index = 0; index < _scripts.Count; index++)
+            {
+                MonoBehaviour script = _scripts[index];
+                if (script == null || !script.isActiveAndEnabled)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    ScriptLifecycle.InvokeWithOrigin(script, null, callback);
+                    delivered++;
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    RecordLifecycleFault("application callback: " + ex.Message);
+                }
+            }
+
+            return delivered;
         }
 
         /// <summary>

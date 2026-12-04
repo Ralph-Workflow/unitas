@@ -186,7 +186,11 @@ fn platformer_2d_project_opens_current_with_supported_compatibility_and_2d_setti
         .editor_build
         .as_ref()
         .ok_or("EditorBuildSettings.asset must be loaded")?;
-    assert_eq!(build.scenes.len(), 2);
+    assert_eq!(
+        build.scenes.len(),
+        2,
+        "the 2d-platformer sample ships the Rootway scene and the Lantern Mill scene"
+    );
     assert_eq!(build.scenes[0].path, "Assets/Scenes/Rootway.unity");
     assert_eq!(build.scenes[1].path, "Assets/Scenes/LanternMill.unity");
     assert!(build.scenes[0].enabled);

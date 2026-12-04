@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.JavaScript;
@@ -31,6 +32,14 @@ namespace Unitas.PlayerHost.Web
 
         private const uint MouseButtonUnsupported = uint.MaxValue;
 
+        // The engine's gamepad surface maps the standard pad: sixteen buttons and six axes.
+        private const uint GamepadButtonCount = 16;
+
+        private const uint GamepadAxisCount = 6;
+
+        // The axis value the engine's dead zone treats as the rest position.
+        private const double GamepadAxisEpsilon = 1e-4;
+
         // The packaged game scripts' Update callbacks the engine dispatched in the browser.
         private static long _updateCallbackCount;
 
@@ -48,7 +57,27 @@ namespace Unitas.PlayerHost.Web
         private static ScriptExecution? _scriptExecution;
         private static HostSceneSync? _sceneSync;
         private static WebRuntimeObjectHost? _runtimeObjects;
+        private static WebInputProvider? _input;
         private static bool _inputSystemUpdatedThisTick;
+
+        // The browser window's focus and pause state the packaged scripts read.
+        private static bool _isFocused = true;
+        private static bool _isPaused;
+        private static long _focusDeliveredCount;
+        private static long _pauseDeliveredCount;
+
+        // The scene facts are published once the boot finished and then every frame, so the
+        // lane reads a fresh line while it waits for the facts to change.
+        private static bool _bootFactsPublished;
+
+        // The browser lane reads the scene facts from the console, so the host publishes them
+        // when they change instead of writing a facts line every frame. The epochs count the
+        // focus and pause calls, so a call that keeps the state publishes the facts again.
+        private static long _focusEpoch;
+
+        private static long _pauseEpoch;
+
+        private static string _publishedFactsSignature = string.Empty;
 
         // The native runtime drives the scene's script lifecycle through these callbacks;
         // they stay rooted in static fields so the runtime can call them for the page's life.
@@ -84,6 +113,10 @@ namespace Unitas.PlayerHost.Web
             _sceneSync?.SyncSimulatedTransforms();
             PumpFrame();
             _frameCount++;
+            if (_bootFactsPublished)
+            {
+                PublishFrameFacts();
+            }
             return _frameCount;
         }
         /// <summary>
@@ -95,6 +128,14 @@ namespace Unitas.PlayerHost.Web
             return _sceneSync?.BodyMotionFrames ?? 0;
         }
         /// <summary>
+        /// The browser window's focus state; the application host reports it to the scripts.
+        /// </summary>
+        public static bool IsWindowFocused => _isFocused;
+        /// <summary>
+        /// The browser player's pause state; the application host reports it to the scripts.
+        /// </summary>
+        public static bool IsWindowPaused => _isPaused;
+        /// <summary>
         /// Installs the engine's providers for the browser: the input, physics and
         /// runtime-object surfaces the packaged scripts read.
         /// </summary>
@@ -102,7 +143,8 @@ namespace Unitas.PlayerHost.Web
         {
             WebPhysicsProviders physics = new WebPhysicsProviders(runtime);
             _runtimeObjects = new WebRuntimeObjectHost(runtime);
-            Input.Provider = new WebInputProvider(runtime);
+            _input = new WebInputProvider(runtime);
+            Input.Provider = _input;
             Physics.Provider = physics;
             Physics2D.Provider = physics;
             CharacterController.Provider = physics;
@@ -253,6 +295,98 @@ namespace Unitas.PlayerHost.Web
             RuntimeInterop.unitas_runtime_input_mouse_button_event(runtime, mouseButton, pressed ? 1U : 0U);
         }
 
+        /// <summary>
+        /// Tells the packaged scripts that the browser window gained or lost the focus. The
+        /// delivery reaches the scripts through the same managed path the desktop host uses.
+        /// </summary>
+        [JSExport]
+        public static void SetFocus(bool focused)
+        {
+            Interlocked.Increment(ref _focusEpoch);
+            if (_isFocused == focused)
+            {
+                return;
+            }
+
+            _isFocused = focused;
+            Application.RaiseFocusChanged(focused);
+            if ((_scriptExecution?.DispatchApplicationFocus(focused) ?? 0) > 0)
+            {
+                Interlocked.Increment(ref _focusDeliveredCount);
+            }
+        }
+
+        /// <summary>
+        /// Tells the packaged scripts that the browser player paused or resumed.
+        /// </summary>
+        [JSExport]
+        public static void SetPaused(bool paused)
+        {
+            Interlocked.Increment(ref _pauseEpoch);
+            if (_isPaused == paused)
+            {
+                return;
+            }
+
+            _isPaused = paused;
+            ulong runtime = _runtimeHandle;
+            if (runtime != 0UL)
+            {
+                unitas_runtime_audio_set_paused(runtime, paused ? 1U : 0U);
+            }
+            Application.RaisePauseChanged(paused);
+            if ((_scriptExecution?.DispatchApplicationPause(paused) ?? 0) > 0)
+            {
+                Interlocked.Increment(ref _pauseDeliveredCount);
+            }
+        }
+
+        /// <summary>
+        /// Tells the engine that a browser gamepad connected or disconnected.
+        /// </summary>
+        [JSExport]
+        public static void OnGamepadConnected(bool connected)
+        {
+            ulong runtime = _runtimeHandle;
+            if (runtime == 0UL)
+            {
+                return;
+            }
+
+            unitas_runtime_input_gamepad_set_connected(runtime, connected ? 1U : 0U);
+        }
+
+        /// <summary>
+        /// Tells the engine that a browser gamepad button changed its pressed state.
+        /// </summary>
+        [JSExport]
+        public static void OnGamepadButton(int button, bool pressed)
+        {
+            ulong runtime = _runtimeHandle;
+            if (runtime == 0UL || button < 0)
+            {
+                return;
+            }
+
+            unitas_runtime_input_gamepad_button_event(runtime, (uint)button, pressed ? 1U : 0U);
+        }
+
+        /// <summary>
+        /// Tells the engine that a browser gamepad axis moved. The engine rejects a value
+        /// that is not finite, so the page never hands it one.
+        /// </summary>
+        [JSExport]
+        public static void OnGamepadAxis(int axis, double value)
+        {
+            ulong runtime = _runtimeHandle;
+            if (runtime == 0UL || axis < 0 || (uint)axis >= GamepadAxisCount || !double.IsFinite(value))
+            {
+                return;
+            }
+
+            unitas_runtime_input_gamepad_axis_event(runtime, (uint)axis, value);
+        }
+
         [JSExport]
         public static int MouseButtonState(int button)
         {
@@ -364,6 +498,10 @@ namespace Unitas.PlayerHost.Web
             }
 
             _runtimeHandle = 0UL;
+            if (Application.Host is WebApplicationHost)
+            {
+                Application.Host = null;
+            }
             RuntimeInterop.unitas_runtime_destroy(runtime);
         }
 
@@ -435,6 +573,19 @@ namespace Unitas.PlayerHost.Web
         [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
         private static extern ulong unitas_runtime_audio_mix(ulong handle, ulong frames, ulong outBuffer);
 
+        // The gamepad exports are internal to Unitas.Bridge, so the web host declares its own P/Invokes.
+        [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int unitas_runtime_audio_set_paused(ulong handle, uint paused);
+
+        [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int unitas_runtime_input_gamepad_set_connected(ulong handle, uint connected);
+
+        [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int unitas_runtime_input_gamepad_button_event(ulong handle, uint button, uint pressed);
+
+        [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int unitas_runtime_input_gamepad_axis_event(ulong handle, uint axis, double value);
+
         private static async Task<int> BootAsync()
         {
             InstallBrowserPreferencesStore();
@@ -454,6 +605,7 @@ namespace Unitas.PlayerHost.Web
 
             _runtimeHandle = runtime;
             InstallProviders(runtime);
+            Application.Host = new WebApplicationHost();
             RuntimeInterop.StartProfilerCapture();
             Console.WriteLine("unitas-canvas-attach " + AttachCanvas());
 
@@ -494,7 +646,9 @@ namespace Unitas.PlayerHost.Web
             }
 
             ScriptExecutionResult scriptFacts = scripts.Result;
-            PublishSceneFacts(rootCount, scriptFacts);
+            PublishSceneFacts(rootCount, scriptFacts, GamepadConnected(), GamepadButtons(), GamepadAxes(),
+                Interlocked.Read(ref _focusDeliveredCount), Interlocked.Read(ref _pauseDeliveredCount));
+            _bootFactsPublished = true;
             return (int)PlayerHostStage.Ok;
         }
 
@@ -841,7 +995,14 @@ namespace Unitas.PlayerHost.Web
             return dataRoot + cooked + artifactName.TrimStart('/');
         }
 
-        private static void PublishSceneFacts(int rootCount, ScriptExecutionResult scripts)
+        private static void PublishSceneFacts(
+            int rootCount,
+            ScriptExecutionResult scripts,
+            bool gamepadConnected,
+            int[] gamepadButtons,
+            (int Axis, double Value)[] gamepadAxes,
+            long focusDeliveredCount,
+            long pauseDeliveredCount)
         {
             string facts = SceneFacts.Build(
                 rootCount,
@@ -855,7 +1016,13 @@ namespace Unitas.PlayerHost.Web
                 scripts.SceneBoundScriptCount,
                 scripts.LifecycleFaultCount,
                 scripts.FailureReason,
-                scripts.LifecycleFailureReason);
+                scripts.LifecycleFailureReason,
+                gamepadConnected,
+                gamepadButtons,
+                gamepadAxes,
+                _isFocused,
+                focusDeliveredCount,
+                pauseDeliveredCount);
             JsonNode node = JsonNode.Parse(facts) ?? new JsonObject();
             node["scriptUpdateCount"] = Interlocked.Read(ref _updateCallbackCount);
             node["audioSilentFrames"] = (long)AudioSilentFrames();
@@ -864,6 +1031,80 @@ namespace Unitas.PlayerHost.Web
             node["prefsLoaded"] = PrefsLoaded();
             node["prefsLoadFailureReason"] = PrefsLoadFailureReason();
             Console.WriteLine("unitas-scene-facts " + node.ToJsonString());
+        }
+
+        // The lane waits for the facts to change, so the host republishes them when the
+        // state the lane reads changes, not on every frame.
+        private static void PublishFrameFacts()
+        {
+            ulong runtime = _runtimeHandle;
+            if (runtime == 0UL)
+            {
+                return;
+            }
+
+            bool gamepadConnected = GamepadConnected();
+            int[] gamepadButtons = GamepadButtons();
+            (int Axis, double Value)[] gamepadAxes = GamepadAxes();
+            long focusDelivered = Interlocked.Read(ref _focusDeliveredCount);
+            long pauseDelivered = Interlocked.Read(ref _pauseDeliveredCount);
+            string signature = string.Join(
+                "|",
+                gamepadConnected,
+                string.Join(",", gamepadButtons),
+                string.Join(",", gamepadAxes),
+                _isFocused,
+                focusDelivered,
+                pauseDelivered,
+                Interlocked.Read(ref _focusEpoch),
+                Interlocked.Read(ref _pauseEpoch));
+            if (signature == _publishedFactsSignature)
+            {
+                return;
+            }
+
+            _publishedFactsSignature = signature;
+            int rootCount = (int)RuntimeInterop.unitas_runtime_root_count(runtime);
+            ScriptExecutionResult scripts = _scriptExecution?.Result
+                ?? new ScriptExecutionResult(0, 0, 0, string.Empty, string.Empty);
+            PublishSceneFacts(rootCount, scripts, gamepadConnected, gamepadButtons, gamepadAxes,
+                focusDelivered, pauseDelivered);
+        }
+
+        // The gamepad facts report the managed input state the packaged scripts read, not
+        // the page's view of the pad.
+        private static bool GamepadConnected()
+        {
+            return _input?.IsGamepadConnected() ?? false;
+        }
+
+        private static int[] GamepadButtons()
+        {
+            List<int> buttons = new List<int>();
+            for (uint button = 0; button < GamepadButtonCount; button++)
+            {
+                if (_input?.GetGamepadButton(button) == true)
+                {
+                    buttons.Add((int)button);
+                }
+            }
+
+            return buttons.ToArray();
+        }
+
+        private static (int Axis, double Value)[] GamepadAxes()
+        {
+            List<(int Axis, double Value)> axes = new List<(int Axis, double Value)>();
+            for (uint axis = 0; axis < GamepadAxisCount; axis++)
+            {
+                double value = _input?.GetGamepadAxis(axis) ?? 0.0;
+                if (Math.Abs(value) > GamepadAxisEpsilon)
+                {
+                    axes.Add(((int)axis, value));
+                }
+            }
+
+            return axes.ToArray();
         }
 
         private static void ReadNativePointer(ulong runtime)

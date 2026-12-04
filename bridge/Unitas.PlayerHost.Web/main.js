@@ -11,6 +11,9 @@ const PREFS_STORE_OK = 0
 const PREFS_STORE_QUOTA_EXCEEDED = 1
 const PREFS_STORE_PERMISSION_DENIED = 2
 const PREFS_STORE_IO_ERROR = 3
+// The keys the player drives the game with; the page must not scroll under them.
+const GAME_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' ']
+const GAME_KEY_CODES = ['Space']
 
 function readSceneUrl() {
   const parameters = new URLSearchParams(window.location.search)
@@ -70,12 +73,34 @@ function resolveCanvas() {
   return document.getElementById(CANVAS_ID)
 }
 
+function isGameKey(event) {
+  if (GAME_KEYS.indexOf(event.key) !== -1) {
+    return true
+  }
+  return GAME_KEY_CODES.indexOf(event.code) !== -1
+}
+
+function focusCanvas(canvas) {
+  if (typeof canvas.focus !== 'function') {
+    return
+  }
+  if (!canvas.hasAttribute('tabindex')) {
+    canvas.tabIndex = -1
+  }
+  canvas.focus()
+}
+
 function attachInput(host) {
   if (typeof window.addEventListener !== 'function') {
     return
   }
 
-  window.addEventListener('keydown', (event) => host.OnKey(event.keyCode, true))
+  window.addEventListener('keydown', (event) => {
+    if (isGameKey(event)) {
+      event.preventDefault()
+    }
+    host.OnKey(event.keyCode, true)
+  })
   window.addEventListener('keyup', (event) => host.OnKey(event.keyCode, false))
   window.addEventListener('pointerdown', (event) => host.OnMouseButton(event.button, true))
   window.addEventListener('pointerup', (event) => host.OnMouseButton(event.button, false))
@@ -88,6 +113,121 @@ function attachInput(host) {
   const canvas = document.getElementById(CANVAS_ID)
   if (canvas) {
     canvas.addEventListener('pointermove', (event) => host.OnPointerMove(event.clientX, event.clientY))
+    canvas.addEventListener('pointerdown', () => focusCanvas(canvas))
+  }
+}
+
+// The window, the document and the canvas all carry the focus state, so the host listens
+// on all three; a page that dispatches the event on one of them must reach the host.
+function attachWindowState(host) {
+  if (typeof window.addEventListener !== 'function'
+    || typeof host.SetFocus !== 'function'
+    || typeof host.SetPaused !== 'function') {
+    return
+  }
+
+  let focused = true
+  let visible = typeof document === 'undefined' || document.visibilityState !== 'hidden'
+
+  const apply = () => {
+    const active = focused && visible
+    host.SetFocus(active)
+    host.SetPaused(!active)
+  }
+
+  const onFocus = () => {
+    focused = true
+    apply()
+  }
+
+  const onBlur = () => {
+    focused = false
+    apply()
+  }
+
+  window.addEventListener('focus', onFocus, true)
+  window.addEventListener('blur', onBlur, true)
+
+  if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') {
+    return
+  }
+
+  document.addEventListener('focus', onFocus, true)
+  document.addEventListener('blur', onBlur, true)
+  document.addEventListener('visibilitychange', () => {
+    visible = document.visibilityState !== 'hidden'
+    apply()
+  })
+
+  const canvas = document.getElementById(CANVAS_ID)
+  if (canvas) {
+    canvas.addEventListener('focus', onFocus, true)
+    canvas.addEventListener('blur', onBlur, true)
+  }
+}
+
+// The browser owns the gamepad: the page polls it once per frame and hands the host the
+// changes only. A browser without the gamepad API simply has no gamepad.
+function attachGamepad(host) {
+  if (typeof navigator === 'undefined'
+    || typeof navigator.getGamepads !== 'function'
+    || typeof host.OnGamepadConnected !== 'function'
+    || typeof host.OnGamepadButton !== 'function'
+    || typeof host.OnGamepadAxis !== 'function') {
+    return () => {}
+  }
+
+  const state = { connected: false, buttons: [], axes: [] }
+
+  return () => {
+    let pad = null
+    try {
+      const pads = navigator.getGamepads()
+      for (let index = 0; index < pads.length; index += 1) {
+        if (pads[index] && pads[index].connected) {
+          pad = pads[index]
+          break
+        }
+      }
+    } catch (_error) {
+      pad = null
+    }
+
+    if (!pad) {
+      if (state.connected) {
+        state.connected = false
+        state.buttons = []
+        state.axes = []
+        host.OnGamepadConnected(false)
+      }
+      return
+    }
+
+    if (!state.connected) {
+      state.connected = true
+      host.OnGamepadConnected(true)
+    }
+
+    const buttons = pad.buttons || []
+    for (let index = 0; index < buttons.length; index += 1) {
+      const pressed = Boolean(buttons[index] && buttons[index].pressed)
+      if (state.buttons[index] !== pressed) {
+        state.buttons[index] = pressed
+        host.OnGamepadButton(index, pressed)
+      }
+    }
+
+    const axes = pad.axes || []
+    for (let index = 0; index < axes.length; index += 1) {
+      const value = Number(axes[index])
+      if (!Number.isFinite(value)) {
+        continue
+      }
+      if (state.axes[index] !== value) {
+        state.axes[index] = value
+        host.OnGamepadAxis(index, value)
+      }
+    }
   }
 }
 
@@ -430,6 +570,7 @@ async function boot() {
   const exports = await runtime.getAssemblyExports(config.mainAssemblyName)
   const exitCode = await runtime.runMain(config.mainAssemblyName, [])
   const host = exports.Unitas.PlayerHost.Web.Host
+  let pollGamepad = () => {}
   if (exitCode !== 0) {
     publishState(false, 0, 'the managed host failed to boot', host)
   } else {
@@ -437,6 +578,8 @@ async function boot() {
     publishState(true, 0, null, host)
     attachInput(host)
     installAutoSave(host)
+    attachWindowState(host)
+    pollGamepad = attachGamepad(host)
   }
 
   let previous = null
@@ -454,6 +597,7 @@ async function boot() {
     if (delta > MAX_DELTA_SECONDS) {
       delta = MAX_DELTA_SECONDS
     }
+    pollGamepad()
     try {
       const ticked = host.Tick(delta)
       if (ticked < 0) {

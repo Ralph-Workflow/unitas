@@ -17,7 +17,13 @@ namespace Unitas.PlayerHost.Web
             int scriptSceneBoundCount,
             int scriptLifecycleFaultCount,
             string scriptLoadFailureReason,
-            string scriptLifecycleFailureReason)
+            string scriptLifecycleFailureReason,
+            bool gamepadConnected = false,
+            int[]? gamepadButtons = null,
+            (int Axis, double Value)[]? gamepadAxes = null,
+            bool applicationIsFocused = true,
+            long focusDeliveredCount = 0,
+            long pauseDeliveredCount = 0)
         {
             JsonObject facts = new JsonObject
             {
@@ -34,8 +40,52 @@ namespace Unitas.PlayerHost.Web
                 ["scriptLifecycleFaultCount"] = scriptLifecycleFaultCount,
                 ["scriptLoadFailureReason"] = scriptLoadFailureReason ?? string.Empty,
                 ["scriptLifecycleFailureReason"] = scriptLifecycleFailureReason ?? string.Empty,
+                ["gamepad_connected"] = gamepadConnected,
+                ["gamepad_buttons"] = ButtonArray(gamepadButtons),
+                ["gamepad_axes"] = AxisArray(gamepadAxes),
+                ["application_is_focused"] = applicationIsFocused,
+                ["focus_delivered_count"] = focusDeliveredCount,
+                ["pause_delivered_count"] = pauseDeliveredCount,
             };
             return facts.ToJsonString();
+        }
+
+        // The pressed buttons the managed input state holds.
+        private static JsonArray ButtonArray(int[]? buttons)
+        {
+            JsonArray array = new JsonArray();
+            if (buttons == null)
+            {
+                return array;
+            }
+
+            for (int index = 0; index < buttons.Length; index++)
+            {
+                array.Add(buttons[index]);
+            }
+
+            return array;
+        }
+
+        // The axes the managed input state moved off their rest position.
+        private static JsonArray AxisArray((int Axis, double Value)[]? axes)
+        {
+            JsonArray array = new JsonArray();
+            if (axes == null)
+            {
+                return array;
+            }
+
+            for (int index = 0; index < axes.Length; index++)
+            {
+                array.Add(new JsonObject
+                {
+                    ["axis"] = axes[index].Axis,
+                    ["value"] = axes[index].Value,
+                });
+            }
+
+            return array;
         }
     }
 }

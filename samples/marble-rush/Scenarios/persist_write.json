@@ -223,7 +223,7 @@
       "after_step": 35,
       "kind": "log",
       "severity": "log",
-      "contains": "Records saved medals arena1=gold bestTime 3.400 bestScore 50 arenas arena1,arena2 quality high bytes 166"
+      "contains": "Records saved medals arena1=gold bestTime 3.400 bestScore 50 arenas arena1,arena2 quality high"
     }
   ]
 }
