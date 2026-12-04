@@ -2694,6 +2694,8 @@ def stage_rust_test_binaries(
 ) -> list[tuple[str, str, str]]:
     directory = rust_test_stage_dir()
     directory.mkdir(parents=True, exist_ok=True)
+    stage_device = directory.stat().st_dev
+    workspace_device = REPO_ROOT.stat().st_dev
 
     def stage(item: tuple[str, str, str]) -> tuple[str, str, str]:
         name, executable, package_dir = item
@@ -2702,21 +2704,22 @@ def stage_rust_test_binaries(
         try:
             source_stat = source.stat()
             target_stat = target.stat() if target.is_file() else None
-            if (
-                target_stat is None
-                or target_stat.st_ino != source_stat.st_ino
-                or target_stat.st_dev != source_stat.st_dev
-                or target_stat.st_size != source_stat.st_size
-                or target_stat.st_mtime < source_stat.st_mtime
-            ):
-                if target.exists() or target.is_symlink():
-                    target.unlink()
-                try:
-                    os.link(source, target)
-                except OSError:
-                    shutil.copy2(source, target)
         except OSError:
             return item
+        if source_stat.st_dev not in {stage_device, workspace_device}:
+            return item
+        same_file = (
+            target_stat is not None
+            and target_stat.st_dev == source_stat.st_dev
+            and target_stat.st_ino == source_stat.st_ino
+        )
+        if not same_file:
+            if target.exists() or target.is_symlink():
+                target.unlink()
+            try:
+                os.link(source, target)
+            except OSError:
+                shutil.copy2(source, target)
         return (name, str(target), package_dir)
 
     with ThreadPoolExecutor(max_workers=8) as pool:
