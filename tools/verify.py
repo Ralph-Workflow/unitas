@@ -161,6 +161,24 @@ PLACEHOLDER_TOKENS = (
     "<date>",
     "<trigger>",
 )
+LANGUAGE_BY_SUFFIX = {
+    ".cjs": "JavaScript",
+    ".cs": "C#",
+    ".go": "Go",
+    ".java": "Java",
+    ".js": "JavaScript",
+    ".jsx": "JavaScript",
+    ".kt": "Kotlin",
+    ".mjs": "JavaScript",
+    ".py": "Python",
+    ".rs": "Rust",
+    ".ts": "TypeScript",
+    ".tsx": "TypeScript",
+}
+LANGUAGE_DECLARATION_POLICIES = ("linting-policy.md", "typechecking-policy.md")
+LANG_BLOCK_RE = re.compile(r"^RALPH-LANG:\s*(\S.*?)\s*$")
+PENDING_DATE_RE = re.compile(r"\(assumed \d{4}-\d{2}-\d{2}\)")
+PENDING_TRIGGER_RE = re.compile(r"review trigger:\s*\S")
 PROTECTED_VERIFICATION_CLAUSES = (
     "time limits are judged on contention-adjusted time:",
     "is inconclusive, not a defect:",
@@ -588,6 +606,67 @@ def check_commands(corpus: dict[str, str]) -> list[str]:
     return findings
 
 
+def maintained_languages(root: Path = REPO_ROOT) -> set[str]:
+    return {
+        language
+        for path in iter_source_files(root)
+        if (language := LANGUAGE_BY_SUFFIX.get(path.suffix)) is not None
+    }
+
+
+def declares_language_gate(line: str) -> bool:
+    if line.startswith(("RALPH-COMMAND:", "RALPH-INAPPLICABLE:")):
+        return bool(line.split(":", 1)[1].strip())
+    if line.startswith("RALPH-PENDING:"):
+        value = line.split(":", 1)[1].strip()
+        return (
+            bool(value)
+            and PENDING_DATE_RE.search(value) is not None
+            and PENDING_TRIGGER_RE.search(value) is not None
+        )
+    return False
+
+
+def language_declarations(text: str) -> dict[str, bool]:
+    blocks: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in text.splitlines():
+        match = LANG_BLOCK_RE.match(line)
+        if match is not None:
+            current = match.group(1).strip()
+            blocks.setdefault(current, [])
+            continue
+        if current is not None:
+            blocks[current].append(line)
+    return {
+        language: any(declares_language_gate(line) for line in lines)
+        for language, lines in blocks.items()
+    }
+
+
+def check_language_coverage(corpus: dict[str, str], languages: set[str] | None = None) -> list[str]:
+    required = maintained_languages() if languages is None else languages
+    findings: list[str] = []
+    for name in LANGUAGE_DECLARATION_POLICIES:
+        text = corpus.get(name)
+        if text is None:
+            continue
+        declarations = language_declarations(text)
+        for language in sorted(required):
+            if language not in declarations:
+                findings.append(
+                    f"{name}: no RALPH-LANG block for {language!r}; add a RALPH-COMMAND, "
+                    "RALPH-INAPPLICABLE, or RALPH-PENDING line for it (Verification section)"
+                )
+            elif not declarations[language]:
+                findings.append(
+                    f"{name}: the RALPH-LANG block for {language!r} declares no "
+                    "RALPH-COMMAND, RALPH-INAPPLICABLE, or RALPH-PENDING line "
+                    "(Verification section)"
+                )
+    return findings
+
+
 def make_targets() -> set[str]:
     text = MAKEFILE.read_text(encoding="utf-8")
     return {match.group(1) for match in MAKE_TARGET_RE.finditer(text)}
@@ -808,6 +887,7 @@ def check_policy() -> list[str]:
     findings.extend(check_protected_verification_rules(corpus))
     findings.extend(check_fact_keys(corpus))
     findings.extend(check_commands(corpus))
+    findings.extend(check_language_coverage(corpus))
     findings.extend(check_guard_enforcement(corpus, commands))
     findings.extend(check_portfolio(commands))
     findings.extend(check_make_targets(corpus))
