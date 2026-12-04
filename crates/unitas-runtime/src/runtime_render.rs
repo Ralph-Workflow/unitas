@@ -414,6 +414,47 @@ fn post_volume_kind(kind: VolumeComponentKind) -> &'static str {
     }
 }
 
+// The colour adjustments the runtime hands the blend are in the renderer's
+// units, because the blend starts from the renderer's own neutral settings.
+// The authored values arrive in Unity's units, so they are converted here.
+//
+// Provenance: Unity's public Color Adjustments documentation - the
+// contrast slider runs -100..100 with 0 neutral, the post exposure is in
+// stops (-8..8, 0 neutral), the colour temperature is in Kelvin with 6500
+// neutral, the colour tint is a -100..100 slider with 0 neutral, and lift is
+// an additive shadows offset with 0 neutral. Gamma, gain and the colour
+// filter carry the same unit in both systems and pass through unchanged.
+
+/// Unity's contrast slider (-100..100, 0 neutral) becomes the renderer's
+/// contrast multiplier around mid grey (1.0 neutral).
+fn renderer_contrast(authored: f32) -> f32 {
+    1.0 + authored / 100.0
+}
+
+/// Unity's post exposure in stops (-8..8, 0 neutral) becomes the renderer's
+/// exposure multiplier (1.0 neutral).
+fn renderer_post_exposure(authored: f32) -> f32 {
+    2.0f32.powf(authored)
+}
+
+/// Unity's colour temperature in Kelvin (6500 neutral) becomes the
+/// renderer's white balance temperature (0.0 neutral).
+fn renderer_white_balance_temperature(authored: f32) -> f32 {
+    (authored - 6500.0) / 5000.0
+}
+
+/// Unity's colour tint slider (-100..100, 0 neutral) becomes the renderer's
+/// white balance tint (0.0 neutral).
+fn renderer_white_balance_tint(authored: f32) -> f32 {
+    authored / 100.0
+}
+
+/// Unity's additive lift offset per channel (0 neutral) becomes the
+/// renderer's multiplicative lift factor (1.0 neutral).
+fn renderer_lift(authored: [f32; 3]) -> [f32; 3] {
+    [1.0 + authored[0], 1.0 + authored[1], 1.0 + authored[2]]
+}
+
 /// The typed overrides of a volume profile. An override whose schema the
 /// importer does not know never reaches the blend: the import reports it.
 fn profile_overrides(profile: &CookedVolumeProfile) -> VolumeProfileOverrides {
@@ -440,12 +481,13 @@ fn profile_overrides(profile: &CookedVolumeProfile) -> VolumeProfileOverrides {
                 gamma,
                 gain,
             } => {
-                overrides.post_exposure = Some(*post_exposure);
-                overrides.contrast = Some(*contrast);
+                overrides.post_exposure = Some(renderer_post_exposure(*post_exposure));
+                overrides.contrast = Some(renderer_contrast(*contrast));
                 overrides.color_filter = Some([color_filter[0], color_filter[1], color_filter[2]]);
-                overrides.white_balance_temperature = Some(*color_temperature);
-                overrides.white_balance_tint = Some(*color_tint);
-                overrides.lift = Some(*lift);
+                overrides.white_balance_temperature =
+                    Some(renderer_white_balance_temperature(*color_temperature));
+                overrides.white_balance_tint = Some(renderer_white_balance_tint(*color_tint));
+                overrides.lift = Some(renderer_lift(*lift));
                 overrides.gamma = Some(*gamma);
                 overrides.gain = Some(*gain);
             }

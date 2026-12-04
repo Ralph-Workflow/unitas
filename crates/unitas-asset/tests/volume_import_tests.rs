@@ -131,6 +131,118 @@ MonoBehaviour:
       highlights: {x: 0.7, y: 0.8, z: 0.9}
 ";
 
+/// A profile that lists its overrides as sibling documents in the same asset
+/// file, the way Unity serializes a `VolumeProfile` with sub-assets: every
+/// entry of `m_Components` points at the anchor of the document that carries
+/// the override.
+const PROFILE_WITH_SUB_ASSETS_YAML: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Name: PostVolumeProfile
+  m_EditorClassIdentifier:
+  m_Script: {fileID: 11500000, guid: 7e1a0000000000000000000000000013, type: 3}
+  m_Components:
+  - component: {fileID: 11400001}
+  - component: {fileID: 11400002}
+  - component: {fileID: 11400003}
+  - component: {fileID: 11400004}
+--- !u!114 &11400001
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Name: PostVolumeProfile (Tonemapping)
+  m_EditorClassIdentifier:
+  m_Script: {fileID: 11500000, guid: 7e1a0000000000000000000000000014, type: 3}
+  m_Active: 1
+  mode: 2
+--- !u!114 &11400002
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Name: PostVolumeProfile (Bloom)
+  m_EditorClassIdentifier:
+  m_Script: {fileID: 11500000, guid: 7e1a0000000000000000000000000015, type: 3}
+  m_Active: 1
+  intensity: 1.2
+  threshold: 0.85
+--- !u!114 &11400003
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Name: PostVolumeProfile (ColorAdjustments)
+  m_EditorClassIdentifier:
+  m_Script: {fileID: 11500000, guid: 7e1a0000000000000000000000000016, type: 3}
+  m_Active: 1
+  postExposure: 0.25
+  contrast: 12
+  colorFilter: {r: 1, g: 0.95, b: 0.88, a: 1}
+  colorTemperature: 6500
+  colorTint: 0
+  lift: {r: 0, g: 0, b: 0}
+  gamma: {r: 1, g: 1, b: 1}
+  gain: {r: 1, g: 1, b: 1}
+--- !u!114 &11400004
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Name: PostVolumeProfile (Vignette)
+  m_EditorClassIdentifier:
+  m_Script: {fileID: 11500000, guid: 7e1a0000000000000000000000000017, type: 3}
+  m_Active: 1
+  intensity: 0.35
+  smoothness: 0.4
+";
+
+/// A profile whose component list names one override this importer does not
+/// know and one override no sibling document carries.
+const PROFILE_WITH_UNRESOLVED_COMPONENT_YAML: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_Enabled: 1
+  m_Name: PostVolumeProfile
+  m_Script: {fileID: 11500000, guid: 7e1a0000000000000000000000000013, type: 3}
+  m_Components:
+  - component: {fileID: 11400001}
+  - component: {fileID: 11400009}
+--- !u!114 &11400001
+MonoBehaviour:
+  m_Enabled: 1
+  m_Name: PostVolumeProfile (DepthOfField)
+  m_Script: {fileID: 11500000, guid: 7e1a0000000000000000000000000026, type: 3}
+  m_Active: 1
+  aperture: 5.6
+  focalLength: 50
+";
+
 /// A scene with a post-processing v2 `PostProcessVolume`, a Unity `Volume`,
 /// and a `PostProcessLayer` camera component.
 const SCENE_YAML: &str = "%YAML 1.1
@@ -333,6 +445,109 @@ fn volume_import_accepts_the_shadows_midtones_highlights_spelling() -> Result<()
         }]
     );
     assert!(profile.diagnostics.is_empty());
+    Ok(())
+}
+
+#[test]
+fn volume_import_resolves_the_overrides_a_profile_lists_as_sibling_documents(
+) -> Result<(), Box<dyn Error>> {
+    let stream = unity_yaml::parse(PROFILE_WITH_SUB_ASSETS_YAML)?;
+    let profile = parse_volume_profile_stream(PROFILE_GUID, &stream, None);
+
+    assert_eq!(
+        *find_override(&profile, |override_| {
+            matches!(override_, VolumeOverride::Tonemapping { .. })
+        })?,
+        VolumeOverride::Tonemapping { mode: 2 },
+        "the sibling document that carries a mode parses as a tonemapping override"
+    );
+    assert_eq!(
+        *find_override(&profile, |override_| {
+            matches!(override_, VolumeOverride::Bloom { .. })
+        })?,
+        VolumeOverride::Bloom {
+            intensity: 1.2,
+            threshold: 0.85
+        }
+    );
+    assert_eq!(
+        *find_override(&profile, |override_| {
+            matches!(override_, VolumeOverride::ColorAdjustments { .. })
+        })?,
+        VolumeOverride::ColorAdjustments {
+            post_exposure: 0.25,
+            contrast: 12.0,
+            color_filter: [1.0, 0.95, 0.88, 1.0],
+            color_temperature: 6500.0,
+            color_tint: 0.0,
+            lift: [0.0, 0.0, 0.0],
+            gamma: [1.0, 1.0, 1.0],
+            gain: [1.0, 1.0, 1.0],
+        }
+    );
+    assert_eq!(
+        *find_override(&profile, |override_| {
+            matches!(override_, VolumeOverride::Vignette { .. })
+        })?,
+        VolumeOverride::Vignette {
+            intensity: 0.35,
+            smoothness: 0.4
+        }
+    );
+    assert!(
+        profile
+            .overrides
+            .iter()
+            .all(|override_| !matches!(override_, VolumeOverride::Unknown { .. })),
+        "every authored override is typed: {:?}",
+        profile.overrides
+    );
+    assert!(profile.diagnostics.is_empty());
+    Ok(())
+}
+
+#[test]
+fn volume_import_reports_an_unresolvable_component_as_a_named_unknown_override(
+) -> Result<(), Box<dyn Error>> {
+    let stream = unity_yaml::parse(PROFILE_WITH_UNRESOLVED_COMPONENT_YAML)?;
+    let profile = parse_volume_profile_stream(PROFILE_GUID, &stream, None);
+
+    let unknown = profile
+        .overrides
+        .iter()
+        .filter(|override_| matches!(override_, VolumeOverride::Unknown { .. }))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        unknown.len(),
+        2,
+        "both components are kept: {:?}",
+        profile.overrides
+    );
+    assert_eq!(
+        unknown[0],
+        &VolumeOverride::Unknown {
+            name: "PostVolumeProfile (DepthOfField)".to_string(),
+            fields: vec!["aperture".to_string(), "focalLength".to_string()],
+        }
+    );
+    assert_eq!(
+        unknown[1],
+        &VolumeOverride::Unknown {
+            name: "override".to_string(),
+            fields: vec!["component".to_string()],
+        },
+        "a component no sibling document carries is kept and named"
+    );
+
+    assert_eq!(profile.diagnostics.len(), 2);
+    for diagnostic in &profile.diagnostics {
+        assert_eq!(diagnostic.profile_guid, PROFILE_GUID);
+        assert!(
+            diagnostic.message.contains(PROFILE_GUID) && !diagnostic.override_name.is_empty(),
+            "the diagnostic names the profile and the override: {}",
+            diagnostic.message
+        );
+    }
     Ok(())
 }
 

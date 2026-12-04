@@ -278,6 +278,18 @@ cannot show).
   and `Assets/Scenes/Arena3.unity` at countdown and compare against
   `References/s8_arena2_countdown.bmp` and `References/s8_arena3_countdown.bmp`
   at `expected_non_background_pixels: 1000` and `tolerance: 0.005`.
+- **The nine approved references were re-approved again on 2026-12-03, against
+  the current renderer.** The per-camera post-processing composite draws with
+  a shared fullscreen triangle that used to cover only the lower-right half of
+  the frame, so the references approved earlier the same day (`fdcbee6`)
+  carried a flat upper-left half; `f35ed2f` fixed that triangle and the
+  composite now copies the whole camera frame. Fresh captures from every
+  scenario's own run differ from the prior files by `13800/65536` to
+  `33252/65536` differing pixels, 95-100 % of them inside the triangle the
+  old triangle never wrote, and the approved files are those fresh captures:
+  the lane compares every `render_capture` checkpoint at `0/65536` differing
+  pixels with `tolerance: 0.005` unchanged. The measurement, the capture
+  command and the capture conditions are in `References/README.md`.
 - **The four captures render the arena and are reproducible, and approved
   reference images now exist for them.** Each 256 x 256 capture shows
   the arena floor, its four walls, the four bumper boxes, the gold pickups and

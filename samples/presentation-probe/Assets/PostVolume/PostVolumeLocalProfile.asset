@@ -28,4 +28,5 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 7e1a0000000000000000000000000017, type: 3}
   m_Active: 1
   intensity: 0.6
+  smoothness: 0.4
   smoothness: 0.15

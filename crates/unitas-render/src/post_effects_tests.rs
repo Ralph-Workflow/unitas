@@ -402,3 +402,120 @@ fn the_extended_default_renders_the_same_frame_as_the_plain_default() {
         "the default post settings changed nothing at all, the chain never ran"
     );
 }
+
+/// The composite of a camera writes the whole clip square of its viewport. A
+/// frame that keeps the clear colour of the shared target in one triangle of
+/// the viewport never reached the composite, and the approved references of
+/// such a frame hold the half-written image.
+#[test]
+fn the_multi_camera_composite_covers_the_whole_viewport_of_its_camera() {
+    let Some(renderer) = renderer() else {
+        return;
+    };
+    let light = light();
+    let left = camera([0.0, 0.0, 0.5, 1.0]);
+    let right = camera([0.5, 0.0, 0.5, 1.0]);
+    let empty: &[GpuMaterialInstance<'_>] = &[];
+    let passes = [
+        OffscreenCameraPass {
+            instances: empty,
+            scene: RenderScene {
+                camera: &left,
+                view: view(),
+                light: &light,
+                background: [0.2, 0.3, 0.4],
+            },
+            post: PostSettings::default(),
+        },
+        OffscreenCameraPass {
+            instances: empty,
+            scene: RenderScene {
+                camera: &right,
+                view: view(),
+                light: &light,
+                background: [0.9, 0.5, 0.1],
+            },
+            post: PostSettings::default(),
+        },
+    ];
+    let rendered = renderer.render_offscreen_cameras_frame_rgba(&passes, SIZE, &[], &[]);
+    assert!(
+        rendered.is_ok(),
+        "the two camera frame renders: {rendered:?}"
+    );
+    let Ok(rgba) = rendered else { return };
+    // The colour of the second camera, read from the corner every composite
+    // writes, and the colour the shared target kept from the clear of the
+    // first camera.
+    let second = pixel(&rgba, SIZE.0 - 1, SIZE.1 - 1);
+    let first = pixel(&rgba, 0, SIZE.1 - 1);
+    assert_ne!(
+        first, second,
+        "the two cameras hold the same colour, the test cannot see the composite"
+    );
+    for y in 0..SIZE.1 {
+        for x in SIZE.0 / 2..SIZE.0 {
+            assert_eq!(
+                pixel(&rgba, x, y),
+                second,
+                "the composite of the second camera left the pixel at {x},{y} unwritten"
+            );
+        }
+    }
+}
+
+/// The post chain of a camera writes the whole clip square of its viewport, so
+/// the pixels of the viewport carry the effects of that camera everywhere.
+#[test]
+fn the_post_chain_of_a_camera_covers_the_whole_viewport_of_its_camera() {
+    let Some(renderer) = renderer() else {
+        return;
+    };
+    let light = light();
+    let left = camera([0.0, 0.0, 0.5, 1.0]);
+    let right = camera([0.5, 0.0, 0.5, 1.0]);
+    let empty: &[GpuMaterialInstance<'_>] = &[];
+    let posted = PostSettings {
+        enabled: true,
+        tonemapping_mode: TONEMAPPING_NONE,
+        color_filter: [1.0, 0.0, 0.0],
+        ..Default::default()
+    };
+    let passes = [
+        OffscreenCameraPass {
+            instances: empty,
+            scene: RenderScene {
+                camera: &left,
+                view: view(),
+                light: &light,
+                background: [0.2, 0.3, 0.4],
+            },
+            post: PostSettings::default(),
+        },
+        OffscreenCameraPass {
+            instances: empty,
+            scene: RenderScene {
+                camera: &right,
+                view: view(),
+                light: &light,
+                background: [0.9, 0.5, 0.1],
+            },
+            post: posted,
+        },
+    ];
+    let rendered = renderer.render_offscreen_cameras_frame_rgba(&passes, SIZE, &[], &[]);
+    assert!(
+        rendered.is_ok(),
+        "the two camera frame renders: {rendered:?}"
+    );
+    let Ok(rgba) = rendered else { return };
+    for y in 0..SIZE.1 {
+        for x in SIZE.0 / 2..SIZE.0 {
+            let value = pixel(&rgba, x, y);
+            assert!(
+                value[0] > value[1] + 8,
+                "the post chain of the second camera left the pixel at {x},{y} unwritten: {value:?}"
+            );
+        }
+    }
+}

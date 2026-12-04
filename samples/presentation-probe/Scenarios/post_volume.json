@@ -40,7 +40,9 @@
       "camera": "Main Camera",
       "width": 256,
       "height": 256,
-      "expected_non_background_pixels": 1000
+      "expected_non_background_pixels": 1000,
+      "reference": "../References/post_volume_render.bmp",
+      "tolerance": 0.0
     }
   ]
 }

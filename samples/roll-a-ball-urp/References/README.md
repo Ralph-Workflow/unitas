@@ -41,37 +41,37 @@ this directory was copied from the Built-in sample's `References/`.
 
 Three consecutive runs of `Scenarios/s8_quality_sweep.scenario.json` produced
 byte-identical captures (sha256 of the capture file, 196 662 bytes each). The
-hashes below are the 2026-12-01 re-approval after the mipmap-sampled
-material textures (`b3e66e6`) and the canvas/UI drift past the 2026-11-30
-rich-text approval; the prior 2026-11-30 rich-text hashes (`1a0d9f97…`,
-`73220e04…`, `a930c404…`) no longer reproduce:
+hashes below are the 2026-12-03 re-approval, taken from fresh captures after
+the shared fullscreen-triangle fix (`f35ed2f`) made the renderer composite the
+whole camera frame; they replace the half-frame files the lane had approved
+earlier the same day (`2d2cfc32…`, `d680eabf…`, `bd0e8692…`):
 
 | Capture | Run 1 | Run 2 | Run 3 |
 |---|---|---|---|
 | `s8_quality_low.bmp` | `bd541abb17b6f126807fe2a586659953fafea8fd100cdf9747dd178af19ae1f7` | `bd541abb17b6f126807fe2a586659953fafea8fd100cdf9747dd178af19ae1f7` | `bd541abb17b6f126807fe2a586659953fafea8fd100cdf9747dd178af19ae1f7` |
 | `s8_quality_medium.bmp` | `755dafd481245c91d209172054da3c3d6efcd1005ee40b00a2b23508439fabe8` | `755dafd481245c91d209172054da3c3d6efcd1005ee40b00a2b23508439fabe8` | `755dafd481245c91d209172054da3c3d6efcd1005ee40b00a2b23508439fabe8` |
-| `s8_quality_high.bmp` | `97e9c61a62c777ab60eeba530fca51a0aad4cda7d20a5d188b25bd7c9bf7c3ab` | `97e9c61a62c777ab60eeba530fca51a0aad4cda7d20a5d188b25bd7c9bf7c3ab` | `97e9c61a62c777ab60eeba530fca51a0aad4cda7d20a5d188b25bd7c9bf7c3ab` |
+| `s8_quality_high.bmp` | `f2c97b8938d67bd80fdcf7635525932a8b249c0253e2f105fbc52698d3f0e98e` | `f2c97b8938d67bd80fdcf7635525932a8b249c0253e2f105fbc52698d3f0e98e` | `f2c97b8938d67bd80fdcf7635525932a8b249c0253e2f105fbc52698d3f0e98e` |
 
 The six checkpoint captures were produced the same way: three consecutive
-runs of each scenario on the same host (macOS 26.5.1, arm64) — one bare run,
-a second bare run and one `--repeat 2` run, which repeats the scenario
-inside the process and compares the two results — produced byte-identical
-captures (196 662 bytes each). `s8_title_checkpoint.bmp` was already green
-on 2026-12-01 and was not re-approved; its 2026-11-30 hash still holds. The
-other five checkpoint hashes below are the 2026-12-01 re-approval:
+samples-lane runs of each scenario on the same host (macOS 26.5.1, arm64) —
+three bare runs, the last of them with the scenario's own `--repeat 2`, which
+repeats the scenario inside the process and compares the two results —
+produced byte-identical captures (196 662 bytes each). All six checkpoint
+hashes below are the 2026-12-03 re-approval:
 
 | Capture | Run 1 | Run 2 | Run 3 |
 |---|---|---|---|
-| `s8_title_checkpoint.bmp` | `4339d9b697203806b1843ac063925aad54050f1124c535d8839a4475b104ea46` | `4339d9b697203806b1843ac063925aad54050f1124c535d8839a4475b104ea46` | `4339d9b697203806b1843ac063925aad54050f1124c535d8839a4475b104ea46` |
-| `s8_arena_countdown.bmp` | `e5f9b1745c8378e21f5c43ef2da8ae27666243c16b92db7565af07d8ed874595` | `e5f9b1745c8378e21f5c43ef2da8ae27666243c16b92db7565af07d8ed874595` | `e5f9b1745c8378e21f5c43ef2da8ae27666243c16b92db7565af07d8ed874595` |
-| `s8_arena2_countdown.bmp` | `5fc1216423d2a5246d68c701bccac3f5a10b986a3fbaab7998d2121eee44ca3d` | `5fc1216423d2a5246d68c701bccac3f5a10b986a3fbaab7998d2121eee44ca3d` | `5fc1216423d2a5246d68c701bccac3f5a10b986a3fbaab7998d2121eee44ca3d` |
-| `s8_arena3_countdown.bmp` | `e3e195a07f88e6eff19ec214d52aa1d653d9f8dc75cf805c62126b93ef119824` | `e3e195a07f88e6eff19ec214d52aa1d653d9f8dc75cf805c62126b93ef119824` | `e3e195a07f88e6eff19ec214d52aa1d653d9f8dc75cf805c62126b93ef119824` |
-| `s8_arena_x5_checkpoint.bmp` | `b0348367a70423d33455bd1bbd8986e3a200cd8067aa3c4daeae1a38e64c53f7` | `b0348367a70423d33455bd1bbd8986e3a200cd8067aa3c4daeae1a38e64c53f7` | `b0348367a70423d33455bd1bbd8986e3a200cd8067aa3c4daeae1a38e64c53f7` |
-| `s8_results_gold_checkpoint.bmp` | `188b06a3335545c0c47c9c770271a8fee7760920ead122773d3c50158a91d639` | `188b06a3335545c0c47c9c770271a8fee7760920ead122773d3c50158a91d639` | `188b06a3335545c0c47c9c770271a8fee7760920ead122773d3c50158a91d639` |
+| `s8_title_checkpoint.bmp` | `f901422f497492b5069d1e1563457122faa857f551cb4e2a32ce22c6846d147a` | `f901422f497492b5069d1e1563457122faa857f551cb4e2a32ce22c6846d147a` | `f901422f497492b5069d1e1563457122faa857f551cb4e2a32ce22c6846d147a` |
+| `s8_arena_countdown.bmp` | `9787a4880554fd31066cbd0e28de1e7eecbe5818f6637e6f78d5440ba44500d2` | `9787a4880554fd31066cbd0e28de1e7eecbe5818f6637e6f78d5440ba44500d2` | `9787a4880554fd31066cbd0e28de1e7eecbe5818f6637e6f78d5440ba44500d2` |
+| `s8_arena2_countdown.bmp` | `8b3e38104aa95dc141da5a4d763b28f260d5f2ee38063f00ddac719ff9019d88` | `8b3e38104aa95dc141da5a4d763b28f260d5f2ee38063f00ddac719ff9019d88` | `8b3e38104aa95dc141da5a4d763b28f260d5f2ee38063f00ddac719ff9019d88` |
+| `s8_arena3_countdown.bmp` | `8b45bcd4bc3a98c66e740f5b1e0911655c6d89775b4a8cfbfc6850f0910a5d73` | `8b45bcd4bc3a98c66e740f5b1e0911655c6d89775b4a8cfbfc6850f0910a5d73` | `8b45bcd4bc3a98c66e740f5b1e0911655c6d89775b4a8cfbfc6850f0910a5d73` |
+| `s8_arena_x5_checkpoint.bmp` | `33fb11b8a1abfdea7dfcbb3a80ab228b701aa966271e670946e2fcb35bbb6014` | `33fb11b8a1abfdea7dfcbb3a80ab228b701aa966271e670946e2fcb35bbb6014` | `33fb11b8a1abfdea7dfcbb3a80ab228b701aa966271e670946e2fcb35bbb6014` |
+| `s8_results_gold_checkpoint.bmp` | `877c9eb794e6221ce87e16ca8460e1257cca9728f27cee49ac3ff902e6b51ff8` | `877c9eb794e6221ce87e16ca8460e1257cca9728f27cee49ac3ff902e6b51ff8` | `877c9eb794e6221ce87e16ca8460e1257cca9728f27cee49ac3ff902e6b51ff8` |
 
-With the reference in place, the verify run of each scenario (`--repeat 2`)
-compared 0 of 65 536 pixels against it and exited 0 with every checkpoint
-passed.
+With the reference in place, the verify run of each scenario compared 0 of
+65 536 pixels against it and exited 0 with every checkpoint passed; the six
+checkpoint scenarios report `repeatable: true`, so the scenario's own second
+pass inside the process reproduces the same frame.
 
 ## What each capture shows, and how it was inspected
 
@@ -99,12 +99,13 @@ image and measured against the other two.
   level's post-processing path, which the engine enables when
   `antiAliasing >= 2` (`post_settings_for_quality` in
   `crates/unitas-runtime/src/presenter.rs`). The whole frame is re-mapped:
-  62 693 of 65 536 pixels (95.66 %) differ from the Low capture and 62 652
-  (95.60 %) from the Medium capture, over the entire frame, and the mean
-  channel sum drops from 31.5 to 17.6. Visually, the soft shadow map puts
-  most of the arena floor in shadow (the left half of the frame is black, the
-  right wall stays lit), and the background splits along a diagonal between
-  black and the dark navy `(12, 20, 36)`.
+  62 686 of 65 536 pixels (95.65 %) differ from the Low capture and 62 642
+  (95.58 %) from the Medium capture, over the entire frame, and the mean
+  channel sum drops from 31.5 to 26.9. Visually, the soft shadow map puts
+  most of the arena floor in shadow (2 144 pixels are pure black, on the
+  shadowed floor tiles) while the teal-lit walls stay lit, and the background
+  is the post-processed dark navy `(12, 20, 37)` across the whole frame
+  (31 459 of the 65 536 pixels).
 
 The three are therefore three different pictures of the same scene, not three
 copies of one, and the tolerance of 0.005 stays far below the difference
@@ -142,8 +143,8 @@ its scenario's `expected_non_background_pixels: 1000` threshold.
   the gold pickup: the HUD reads `Score 40`, `Combo x5`, `Time 0.0`.
 
 Each capture was also compared, pixel by pixel, with the Built-in sample's
-committed capture of the same checkpoint after the 2026-12-01 re-approval
-on both sides:
+current reference for the same checkpoint (measured on 2026-12-03, after this
+re-approval and the Built-in variant's):
 
 | Capture | pixels differing from the Built-in sample's committed reference |
 |---|---|
@@ -165,8 +166,9 @@ render graph, not a copy from `samples/marble-rush/References/`.
 The three captures are **byte-identical** to the Built-in sample's three
 quality captures (`samples/marble-rush/References/s8_quality_low.bmp`,
 `s8_quality_medium.bmp`, `s8_quality_high.bmp`): 0 of 65 536 pixels differ in
-each pair. The engine resolves this project's URP asset and reports the URP
-features it does not implement (`report_urp_unsupported` in
+each pair (re-measured on 2026-12-03). The engine resolves this project's URP
+asset and reports the URP features it does not implement
+(`report_urp_unsupported` in
 `crates/unitas-runtime/src/runtime.rs` — the asset's MSAA request, Deferred
 and Forward+ rendering, renderer feature references and camera stacking), but
 the render path itself is the same `wgpu` render graph for both pipelines, and
@@ -176,13 +178,13 @@ materials declare.
 
 The six checkpoint captures carry the same caveat and were checked for it
 the same way. They are pixel-identical (0 of 65 536 pixels differ in every
-pair) to the captures the **Built-in** variant's own six scenarios produce
-today with the current engine, so they too show the same picture as the
-other pipeline's scenarios, for the same reason: the render path is one
-`wgpu` render graph for both pipelines. What they do prove is that this
-variant's own lane holds its own approved references, that the title
-checkpoint shows this variant's title scene, and that each checkpoint is
-reproducible run after run.
+pair, re-measured on 2026-12-03) to the captures the **Built-in** variant's
+own six scenarios produce today with the current engine, so they too show the
+same picture as the other pipeline's scenarios, for the same reason: the
+render path is one `wgpu` render graph for both pipelines. What they do
+prove is that this variant's own lane holds its own approved references,
+that the title checkpoint shows this variant's title scene, and that each
+checkpoint is reproducible run after run.
 
 So this set proves that the URP variant renders the arena correctly, that the
 quality level changes the picture, and that the captures are reproducible. It
@@ -370,3 +372,76 @@ declared background colour in that region instead. The nine re-approved files
 `s8_quality_medium.bmp`, `s8_quality_high.bmp`,
 `s8_results_gold_checkpoint.bmp` and `s8_title_checkpoint.bmp` - are the
 captures the lane wrote on 2026-12-03, and the tolerances are unchanged.
+
+That approval is superseded by the 2026-12-03 full-frame re-approval at the
+end of this file: those nine files were captured while the composite blit
+still left the upper-left half of every frame at the shared target's clear
+colour `(20, 28, 41)`.
+
+## What the 2026-12-03 full-frame re-approval changed
+
+The nine references were re-approved on 2026-12-03 against the renderer at
+`ed046a1`. The previous approval (`fdcbee6`, also 2026-12-03) was taken while
+the per-camera post-processing composite route still left the **upper-left
+half of every frame at the shared target's clear colour** `(20, 28, 41)`: the
+shared fullscreen triangle in `crates/unitas-render/src/gpu_shader.rs` was
+built from the clip corner `(3, 3)` instead of `(-1, 3)`, so it covered only
+the lower-right half of the clip square and the region it never wrote stayed
+at the clear colour. Commit `f35ed2f` fixed that triangle
+(`select(-1.0, 3.0, corner == 1.0)` instead of `corner >= 1.0`), so the
+renderer now composites the **whole** camera frame. `9121fdc` separately
+made a post-disabled camera composite its resolved image instead of an
+unresolved MSAA attachment; those two commits are the only changes to
+`crates/unitas-render/` since `fdcbee6`.
+
+The approved files are the fresh 256x256 `Main Camera` captures the lane
+wrote on 2026-12-03 from this project's own scenarios. The tolerances are
+unchanged (`tolerance: 0.005`, `expected_non_background_pixels: 1000`) and no
+checkpoint, expected value or lane step was changed.
+
+| Reference | Differing pixels vs the `fdcbee6` file | Upper-left triangle: distinct colours (prior → new) | Upper-left triangle stddev (prior → new) | Mean abs. delta, upper-left triangle | sha256 (three-run identity) |
+|---|---|---|---|---|---|
+| `s8_title_checkpoint.bmp` | `27181/65536` (`41.47 %`) | 485 → 510 | 51.33 → 53.53 | 5.40 | `f901422f497492b5…` |
+| `s8_arena_countdown.bmp` | `33046/65536` (`50.42 %`) | 279 → 1588 | 11.84 → 24.58 | 14.73 | `9787a4880554fd31…` |
+| `s8_arena2_countdown.bmp` | `33252/65536` (`50.74 %`) | 322 → 2584 | 16.25 → 38.90 | 21.03 | `8b3e38104aa95dc1…` |
+| `s8_arena3_countdown.bmp` | `32950/65536` (`50.28 %`) | 247 → 1809 | 12.87 → 35.00 | 18.54 | `8b45bcd4bc3a98c6…` |
+| `s8_arena_x5_checkpoint.bmp` | `31895/65536` (`48.67 %`) | 500 → 1953 | 30.20 → 36.98 | 12.07 | `33fb11b8a1abfdea…` |
+| `s8_results_gold_checkpoint.bmp` | `31896/65536` (`48.67 %`) | 502 → 1816 | 30.86 → 37.44 | 11.97 | `877c9eb794e6221c…` |
+| `s8_quality_low.bmp` | `13805/65536` (`21.06 %`) | 503 → 1766 | 30.74 → 35.20 | 6.25 | `bd541abb17b6f126…` |
+| `s8_quality_medium.bmp` | `13800/65536` (`21.06 %`) | 503 → 1775 | 30.74 → 35.32 | 6.50 | `755dafd481245c91…` |
+| `s8_quality_high.bmp` | `31895/65536` (`48.67 %`) | 490 → 1808 | 30.76 → 37.26 | 11.92 | `f2c97b8938d67bd8…` |
+
+The upper-left triangle is the region the old triangle never wrote: rows `r`,
+columns `c` with `c < 256 * (1 - r / 256)`. Its **distinct-colour count** is
+the proof that the new captures carry rendered content there instead of a
+flat clear colour, and its **standard deviation** rises with it. The change
+is confined to that triangle: over the lower-right half the old triangle did
+write, the mean absolute difference is `0.0000` (`s8_title_checkpoint.bmp`)
+and at most `0.0140` per channel for the other eight references — a few
+hundred pixels of at most 1 level (15 in one channel for
+`s8_arena2_countdown.bmp`) differ there as well, which the triangle fix
+cannot cause because it only adds the pixels the old triangle never wrote.
+The per-channel deltas (new minus prior) stay within `-43..+245` with mode
+`0` on every channel of every reference, i.e. the prior file's pixels are the
+majority in every channel.
+
+Approving command, run from the repository root with `RALPH_SCRATCH_DIR`
+pointing at the scratch directory:
+
+```
+mkdir -p "$RALPH_SCRATCH_DIR"/ra2 && TMPDIR="$RALPH_SCRATCH_DIR"/ra2 python3 -B -m tools.verify_samples --project roll-a-ball-urp --id s8_title_checkpoint --id s8_arena_countdown --id s8_arena2_countdown --id s8_arena3_countdown --id s8_arena_x5_checkpoint --id s8_results_gold_checkpoint --id urp_s8_quality_sweep
+```
+
+Capture conditions: macOS 26.5.1 (25F80), arm64; the
+`target/debug/unitas-player` binary and `target/debug/libunitas_runtime.dylib`
+built from the current HEAD `ed046a1`; this project as the project root
+(`samples/roll-a-ball-urp`); the captures written by the scenario run itself
+into `$TMPDIR/unitas-playtest-<pid>/<scenario>-<checkpoint>.bmp` (196 662
+bytes, 256x256, 24-bit BMP). Three consecutive runs of the command produced
+byte-identical captures for all nine references.
+
+The first run failed the reference comparison at the unchanged tolerance
+`0.005` — the table's "vs the `fdcbee6` file" column is that failure, e.g.
+`27181/65536` (`0.4147`) for `s8_title_checkpoint.bmp`, and `0.0000` for
+every reference after the approved files were installed, with the lane
+exiting 0 and all nine checkpoints passing.

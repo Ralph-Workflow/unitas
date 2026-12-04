@@ -218,7 +218,7 @@ pub fn parse_volume_profile_stream(
     let Some(body) = profile_body(stream) else {
         return profile;
     };
-    for (name, body) in override_bodies(body, index) {
+    for (name, body) in override_bodies(body, stream, index) {
         let value = classify_override(&name, &body);
         if let VolumeOverride::Unknown {
             name: unknown,
@@ -418,14 +418,27 @@ fn profile_body(stream: &Stream) -> Option<&Node> {
 }
 
 /// The override bodies a profile carries, inline or referenced.
-fn override_bodies(body: &Node, index: Option<&GuidIndex>) -> Vec<(String, Node)> {
+///
+/// A profile lists its overrides in one of three ways: the override body
+/// sits inline under `m_ScriptableObjectData` (with or without the
+/// `second` wrapper), the profile lists other assets by guid under
+/// `m_Assets`, or the profile lists sibling documents of the same asset
+/// file, the way Unity serializes a `VolumeProfile` with sub-assets. The
+/// last one names its documents by the file id of the document's anchor, so
+/// a `- component: {fileID: 11400001}` entry resolves to the document
+/// anchored at `&11400001`.
+fn override_bodies(body: &Node, stream: &Stream, index: Option<&GuidIndex>) -> Vec<(String, Node)> {
     let mut overrides = Vec::new();
     for key in PROFILE_OVERRIDE_KEYS {
         let Some(entries) = body.get(key).and_then(Node::as_sequence) else {
             continue;
         };
         for entry in entries {
-            let override_body = entry.get("second").unwrap_or(entry);
+            let inline = entry.get("second").unwrap_or(entry);
+            let override_body = match local_reference(inline) {
+                Some(file_id) => sibling_body(stream, file_id).unwrap_or(inline),
+                None => inline,
+            };
             overrides.push((override_name(override_body), override_body.clone()));
         }
     }
@@ -447,6 +460,41 @@ fn override_bodies(body: &Node, index: Option<&GuidIndex>) -> Vec<(String, Node)
         }
     }
     overrides
+}
+
+/// The file id an entry names, when the entry points at a document of the
+/// same file.
+///
+/// Unity serializes the anchor of a document and the file id a reference
+/// carries as the same number, so a `- component: {fileID: 11400001}` entry
+/// names the document anchored at `&11400001`. A reference that carries a
+/// guid points at another file and is not a local one.
+fn local_reference(entry: &Node) -> Option<i64> {
+    let entries = entry.as_mapping()?;
+    if entries.len() != 1 {
+        return None;
+    }
+    let (key, value) = &entries[0];
+    if UNITY_FIELD_KEYS.contains(&key.as_str()) {
+        return None;
+    }
+    if value
+        .get("guid")
+        .and_then(Node::as_str)
+        .is_some_and(|guid| !guid.trim().is_empty())
+    {
+        return None;
+    }
+    value.get("fileID").and_then(Node::as_i64)
+}
+
+/// The body of the document of the same file a reference names.
+fn sibling_body(stream: &Stream, file_id: i64) -> Option<&Node> {
+    stream
+        .documents
+        .iter()
+        .find(|document| document.file_id == file_id && !document.stripped)
+        .and_then(|document| document.root.get("MonoBehaviour"))
 }
 
 /// The authored name of an override body.

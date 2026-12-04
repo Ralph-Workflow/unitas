@@ -420,3 +420,109 @@ declared background colour in that region instead. The nine re-approved files
 `s8_quality_medium.bmp`, `s8_quality_high.bmp`,
 `s8_results_gold_checkpoint.bmp` and `s8_title_checkpoint.bmp` - are the
 captures the lane wrote on 2026-12-03, and the tolerances are unchanged.
+
+Those captures were taken while the per-camera post-processing composite still
+wrote only the lower-right half of the frame, so the nine files carry a flat
+upper-left half; the multi-camera post-frame re-approval at the end of this
+file replaces them.
+
+## What the 2026-12-03 multi-camera post-frame re-approval changed
+
+The nine references were re-approved again on 2026-12-03, because the files
+approved earlier the same day (`fdcbee6`) were captured while the per-camera
+post-processing composite still wrote only the lower-right half of the frame.
+The per-camera post feature (`38e67a9`) renders each camera into a private
+intermediate and composites it into the shared target with the shared
+fullscreen-triangle vertex shader (`crates/unitas-render/src/gpu_shader.rs`,
+`vs_post`), and that triangle was built from `(3, 3)` instead of `(-1, 3)`: it
+covered only the half of the clip square below the diagonal from the
+bottom-left to the top-right corner, so the region the old triangle never
+wrote - rows `r`, columns `c` with `c < w*(1-r/h)` - stayed at the shared
+target's clear colour with the canvas UI drawn on top of it. Commit `f35ed2f`
+fixed the shared triangle (`select(-1.0, 3.0, corner == 1.0)` instead of
+`corner >= 1.0`), so the composite blit now copies the whole camera frame.
+
+The references were stale, not the renderer: a fresh capture of every scenario
+differs from its approved file in the region the old triangle never wrote, and
+the lane's own comparison fails at the unchanged tolerance. Fresh 256x256
+`Main Camera` captures from each scenario's own run on macOS Apple Silicon
+(Apple M3 Pro, macOS 26.5.1) with the `target/debug/unitas-player` binary
+built from the current HEAD (`ed046a1`) differ from the prior approvals as
+follows.
+
+| Reference | Scenario | Differing pixels vs prior approval | sha256 (new) |
+|---|---|---|---|
+| `s8_title_checkpoint.bmp` | `s8_title_checkpoint.scenario.json` | `27181/65536` (`41.47 %`) | `f901422f497492b5…` |
+| `s8_arena_countdown.bmp` | `s8_arena_countdown.scenario.json` | `33046/65536` (`50.42 %`) | `9787a4880554fd31…` |
+| `s8_arena2_countdown.bmp` | `s8_arena2_countdown.scenario.json` | `33252/65536` (`50.74 %`) | `8b3e38104aa95dc1…` |
+| `s8_arena3_countdown.bmp` | `s8_arena3_countdown.scenario.json` | `32950/65536` (`50.28 %`) | `8b45bcd4bc3a98c6…` |
+| `s8_arena_x5_checkpoint.bmp` | `s8_arena_x5_checkpoint.scenario.json` | `31895/65536` (`48.67 %`) | `33fb11b8a1abfdea…` |
+| `s8_results_gold_checkpoint.bmp` | `s8_results_gold_checkpoint.scenario.json` | `31896/65536` (`48.67 %`) | `877c9eb794e6221c…` |
+| `s8_quality_low.bmp` | `s8_quality_sweep.scenario.json` | `13805/65536` (`21.06 %`) | `bd541abb17b6f126…` |
+| `s8_quality_medium.bmp` | `s8_quality_sweep.scenario.json` | `13800/65536` (`21.06 %`) | `755dafd481245c91…` |
+| `s8_quality_high.bmp` | `s8_quality_sweep.scenario.json` | `31895/65536` (`48.67 %`) | `f2c97b8938d67bd8…` |
+
+The delta sits in the triangle the old triangle never wrote: 13059-32676 of the
+differing pixels of each file are in it (95-100 % of them), and 307-746 per
+file fall in the covered half. Its flat clear colour (the camera's declared
+background) covered 24523-32241 of that triangle's 32896 pixels before the
+re-approval, and after it none of the seven post-processed captures carries
+that flat colour in the triangle at all (0 pixels each); the region's
+rendered spread rises with it:
+
+| Reference | Upper-left triangle: distinct colours before → after | Upper-left triangle stddev R/G/B before → after | Upper-left dominant colour before → after |
+|---|---|---|---|
+| `s8_title_checkpoint.bmp` | 485 → 510 | `29.4/45.1/64.9` → `31.4/47.9/66.3` | `(20, 28, 41)` → `(12, 20, 37)` |
+| `s8_arena_countdown.bmp` | 279 → 1588 | `8.2/8.3/7.9` → `10.9/29.4/24.5` | `(20, 28, 41)` → `(12, 20, 37)` |
+| `s8_arena2_countdown.bmp` | 322 → 2584 | `7.8/10.0/10.1` → `31.6/45.2/37.1` | `(43, 26, 10)` → `(39, 18, 4)` |
+| `s8_arena3_countdown.bmp` | 247 → 1809 | `8.5/8.2/8.2` → `26.2/38.2/35.7` | `(10, 33, 28)` → `(4, 26, 20)` |
+| `s8_arena_x5_checkpoint.bmp` | 500 → 1953 | `20.8/25.9/36.9` → `22.9/37.2/43.5` | `(20, 28, 41)` → `(12, 20, 37)` |
+| `s8_results_gold_checkpoint.bmp` | 502 → 1816 | `24.1/27.5/35.8` → `25.7/38.3/42.4` | `(20, 28, 41)` → `(12, 20, 37)` |
+| `s8_quality_low.bmp` | 503 → 1766 | `23.9/27.3/35.7` → `25.3/35.0/40.2` | `(20, 28, 41)` → `(20, 28, 41)` |
+| `s8_quality_medium.bmp` | 503 → 1775 | `23.9/27.3/35.7` → `25.4/35.1/40.4` | `(20, 28, 41)` → `(20, 28, 41)` |
+| `s8_quality_high.bmp` | 490 → 1808 | `24.0/27.4/35.7` → `25.5/38.1/42.2` | `(20, 28, 41)` → `(12, 20, 37)` |
+
+The new captures are darker in that triangle because the rendered background
+gradient is darker there than the flat clear colour it replaces: the dominant
+tone-mapped sky colour is `(12, 20, 37)` against the clear colour's
+`(20, 28, 41)`, and the dominant per-channel delta of the triangle is `-8`
+(R), `-8` (G) and `-4` (B). The Low and Medium levels run without the post
+chain (`antiAliasing: 0` in `ProjectSettings/QualitySettings.asset`), so
+their sky keeps the camera's raw background colour in 18186 of the triangle's
+pixels, their dominant delta is `0` and their dominant colour does not move.
+The covered lower-right half is otherwise unchanged: the title capture's
+covered half is bit-identical (`0/32640` differing pixels) and the other
+eight differ in 307-746 pixels of it with a per-channel delta of at most 1
+(`4/13/15` in the Arena 2 clockwork ring), the residual of the post chain's
+bloom over the now complete camera frame and of the resolved MSAA composite
+for the post-disabled levels (`9121fdc`).
+
+Capture command, run from the repository root, the capture taken by the
+scenario run itself (`TMPDIR` keeps the writes):
+
+```
+mkdir -p "$RALPH_SCRATCH_DIR"/ra1 && TMPDIR="$RALPH_SCRATCH_DIR"/ra1 python3 -B -m tools.verify_samples --project marble-rush --id s8_title_checkpoint --id s8_arena_countdown --id s8_arena2_countdown --id s8_arena3_countdown --id s8_arena_x5_checkpoint --id s8_results_gold_checkpoint --id s8_quality_sweep
+```
+
+The captures land in `$TMPDIR/unitas-playtest-<pid>/<scenario>-<checkpoint>.bmp`
+(`s8-title-checkpoint-title-screen.bmp`, `s8-arena-countdown-arena-at-countdown.bmp`,
+`s8-arena2-countdown-arena2-at-countdown.bmp`,
+`s8-arena3-countdown-arena3-at-countdown.bmp`,
+`s8-arena-x5-arena-at-x5.bmp`, `s8-results-gold-results-gold-medal.bmp`,
+`s8-quality-sweep-quality-low.bmp`, `s8-quality-sweep-quality-medium.bmp`,
+`s8-quality-sweep-quality-high.bmp`), 256x256, `Main Camera`, and the
+comparison is the lane's own (`CountPixelsDifferentFrom` in
+`bridge/Unitas.Bridge/Playtest/CheckpointEvaluators.cs`, tolerance = the
+fraction of differing pixels). The lane run that produced them failed every
+`render_capture` checkpoint against the stale files (`27181/65536` for the
+title capture, `31895/65536` to `33252/65536` for the arena captures,
+`13800/65536` to `13805/65536` for the quality sweep) - that failure is the
+proof the references were stale.
+
+Approving verification: after the nine files above were installed, the same
+command exited 0 with every `render_capture` checkpoint at `0/65536`
+(`0.0000`) differing pixels against them, and the fresh captures of that
+verifying run are byte-identical to the installed files at the sha256 values
+above. The tolerance was NOT weakened: `0.005` is unchanged in every
+scenario, and the lane still fails when a capture differs from the approved
+files by more than 0.5 % of its pixels.
