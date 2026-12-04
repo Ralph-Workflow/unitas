@@ -1,9 +1,12 @@
 //! The post-mix output tap and its spectrum analysis.
 //!
-//! The device callback writes the mixed signal into a fixed ring: the ring is
-//! allocated once and never resized, so the callback stays allocation free.
-//! Readers copy out of the ring on the cold path, and the spectrum is the
-//! magnitude of a forward FFT over the latest window of samples.
+//! The mixed signal enters the fixed ring from the producer that owns the
+//! mix: the device callback writes the frames it delivers, and the tick
+//! path writes the block it renders when no output producer owns the mix.
+//! The ring is allocated once and never resized, so the callback stays
+//! allocation free. Readers copy out of the ring on the cold path, and the
+//! spectrum is the magnitude of a forward FFT over the latest window of
+//! samples.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -48,8 +51,9 @@ impl OutputTap {
 
     /// Writes interleaved frames into the ring.
     ///
-    /// The device callback calls this: it only stores into the preallocated
-    /// slots, so it never allocates and never resizes the ring.
+    /// The device callback and the tick path call this: it only stores into
+    /// the preallocated slots, so it never allocates and never resizes the
+    /// ring.
     pub fn push(&self, interleaved: &[f32]) {
         let mut index = self.state.written_frames.load(Ordering::Relaxed);
         for frame in interleaved.chunks_exact(TAP_CHANNELS) {

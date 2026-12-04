@@ -358,7 +358,7 @@ impl CanvasState {
                     pref_sizes: &pref_sizes,
                 };
                 let mut world_results = HashMap::new();
-                self.resolve_subtree_rects(canvas.entity, root_rect, &ctx, &mut world_results, 0);
+                self.resolve_subtree_rects(canvas.entity, root_rect, None, &ctx, &mut world_results, 0);
                 for (entity, (local_px, elem_scale)) in world_results {
                     results.insert(
                         entity,
@@ -393,7 +393,7 @@ impl CanvasState {
                 scale,
                 pref_sizes: &pref_sizes,
             };
-            self.resolve_subtree_rects(canvas.entity, root_rect, &ctx, &mut results, 0);
+            self.resolve_subtree_rects(canvas.entity, root_rect, None, &ctx, &mut results, 0);
         }
         results
     }
@@ -402,6 +402,7 @@ impl CanvasState {
         &self,
         entity: EntityId,
         mut current_rect: CanvasRect,
+        parent_rect: Option<CanvasRect>,
         ctx: &SubtreeLayoutContext<'_>,
         results: &mut HashMap<EntityId, ([f32; 4], f32)>,
         depth: usize,
@@ -415,7 +416,7 @@ impl CanvasState {
         }
         if let Some(aspect) = self.active_aspect_ratio_fitter(entity) {
             let pivot = self.rects.get(&entity).map_or([0.5, 0.5], |r| r.pivot);
-            current_rect = apply_aspect_ratio(&aspect, pivot, current_rect);
+            current_rect = apply_aspect_ratio(&aspect, pivot, current_rect, parent_rect);
         }
         results.insert(
             entity,
@@ -437,7 +438,7 @@ impl CanvasState {
                 ctx.pref_sizes,
             );
             for (child, child_rect) in children.into_iter().zip(child_rects) {
-                self.resolve_subtree_rects(child, child_rect, ctx, results, depth + 1);
+                self.resolve_subtree_rects(child, child_rect, Some(current_rect), ctx, results, depth + 1);
             }
             return;
         }
@@ -448,7 +449,7 @@ impl CanvasState {
             }
             let child_rects = grid_cell_rects(&grid, current_rect, children.len());
             for (child, child_rect) in children.into_iter().zip(child_rects) {
-                self.resolve_subtree_rects(child, child_rect, ctx, results, depth + 1);
+                self.resolve_subtree_rects(child, child_rect, Some(current_rect), ctx, results, depth + 1);
             }
             return;
         }
@@ -469,7 +470,7 @@ impl CanvasState {
                     .unwrap_or(transform.size_delta);
                 child_rect = apply_content_size_fitter(&fitter, transform, child_rect, pref);
             }
-            self.resolve_subtree_rects(child, child_rect, ctx, results, depth + 1);
+            self.resolve_subtree_rects(child, child_rect, Some(current_rect), ctx, results, depth + 1);
         }
     }
 

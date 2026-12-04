@@ -224,48 +224,35 @@ pub struct UiGridLayoutGroupComponent {
     pub enabled: bool,
 }
 
+/// Unity's `AspectRatioFitter` mode, with Unity's own numbering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AspectRatioMode {
     #[default]
+    None,
     WidthControlsHeight,
     HeightControlsWidth,
+    FitInParent,
+    EnvelopeParent,
 }
 
 impl AspectRatioMode {
     pub const fn from_u32(code: u32) -> Self {
         match code {
-            1 => Self::HeightControlsWidth,
-            _ => Self::WidthControlsHeight,
+            1 => Self::WidthControlsHeight,
+            2 => Self::HeightControlsWidth,
+            3 => Self::FitInParent,
+            4 => Self::EnvelopeParent,
+            _ => Self::None,
         }
     }
 
     pub const fn as_u8(self) -> u8 {
         match self {
-            Self::WidthControlsHeight => 0,
-            Self::HeightControlsWidth => 1,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum AspectRatioFitMode {
-    #[default]
-    FitInParent,
-    EnvelopeParent,
-}
-
-impl AspectRatioFitMode {
-    pub const fn from_u32(code: u32) -> Self {
-        match code {
-            1 => Self::EnvelopeParent,
-            _ => Self::FitInParent,
-        }
-    }
-
-    pub const fn as_u8(self) -> u8 {
-        match self {
-            Self::FitInParent => 0,
-            Self::EnvelopeParent => 1,
+            Self::None => 0,
+            Self::WidthControlsHeight => 1,
+            Self::HeightControlsWidth => 2,
+            Self::FitInParent => 3,
+            Self::EnvelopeParent => 4,
         }
     }
 }
@@ -275,7 +262,6 @@ pub struct UiAspectRatioFitterComponent {
     pub entity: EntityId,
     pub aspect_ratio: f32,
     pub mode: AspectRatioMode,
-    pub fit_mode: AspectRatioFitMode,
     pub enabled: bool,
 }
 
@@ -953,7 +939,6 @@ fn parse_aspect_ratio_fitter(
             value.is_finite() && value > 0.0
         }),
         mode: AspectRatioMode::from_u32(yaml_u32(body.get("m_AspectMode"), 0)),
-        fit_mode: AspectRatioFitMode::from_u32(yaml_u32(body.get("m_AspectControl"), 0)),
         enabled: yaml_bool(body.get("m_Enabled"), DEFAULT_UI_ENABLED),
     })
 }
@@ -1402,7 +1387,6 @@ MonoBehaviour:
   m_Enabled: 1
   m_Script: {fileID: 11500000, guid: cccccccccccccccccccccccccccccccc, type: 3}
   m_AspectMode: 1
-  m_AspectControl: 1
   m_AspectRatio: 1.5
 ";
 
@@ -1435,9 +1419,31 @@ MonoBehaviour:
             .ok_or("the scene has no aspect ratio fitter")?;
         assert_eq!(fitter.entity, EntityId::new(0));
         assert_eq!(fitter.aspect_ratio, 1.5);
-        assert_eq!(fitter.mode, AspectRatioMode::HeightControlsWidth);
-        assert_eq!(fitter.fit_mode, AspectRatioFitMode::EnvelopeParent);
+        assert_eq!(fitter.mode, AspectRatioMode::WidthControlsHeight);
         Ok(())
+    }
+
+    #[test]
+    fn aspect_ratio_modes_use_unity_numbering() {
+        assert_eq!(AspectRatioMode::from_u32(0), AspectRatioMode::None);
+        assert_eq!(
+            AspectRatioMode::from_u32(1),
+            AspectRatioMode::WidthControlsHeight
+        );
+        assert_eq!(
+            AspectRatioMode::from_u32(2),
+            AspectRatioMode::HeightControlsWidth
+        );
+        assert_eq!(AspectRatioMode::from_u32(3), AspectRatioMode::FitInParent);
+        assert_eq!(
+            AspectRatioMode::from_u32(4),
+            AspectRatioMode::EnvelopeParent
+        );
+        assert_eq!(AspectRatioMode::None.as_u8(), 0);
+        assert_eq!(AspectRatioMode::WidthControlsHeight.as_u8(), 1);
+        assert_eq!(AspectRatioMode::HeightControlsWidth.as_u8(), 2);
+        assert_eq!(AspectRatioMode::FitInParent.as_u8(), 3);
+        assert_eq!(AspectRatioMode::EnvelopeParent.as_u8(), 4);
     }
 
     #[test]

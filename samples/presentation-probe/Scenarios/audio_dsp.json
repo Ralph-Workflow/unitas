@@ -40,6 +40,20 @@
       "contains": "[probe] dsp tone playing"
     },
     {
+      "id": "audio_dsp_distortion_engaged",
+      "after_step": 2,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] dsp distortion engaged"
+    },
+    {
+      "id": "audio_dsp_chorus_engaged",
+      "after_step": 5,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] dsp chorus engaged"
+    },
+    {
       "id": "audio_dsp_dry_rms",
       "after_step": 5,
       "kind": "log",
@@ -54,11 +68,25 @@
       "contains": "[probe] dsp wet rms"
     },
     {
-      "id": "audio_dsp_distortion_engaged",
-      "after_step": 2,
+      "id": "audio_dsp_distortion_raised_spectral_energy",
+      "after_step": 5,
       "kind": "log",
       "severity": "log",
-      "contains": "[probe] dsp distortion engaged"
+      "contains": "[probe] dsp distortion raised spectral energy"
+    },
+    {
+      "id": "audio_dsp_chorus_shifted_spectral_peak",
+      "after_step": 5,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] dsp chorus shifted the spectral peak"
+    },
+    {
+      "id": "audio_dsp_reverb_added_tail",
+      "after_step": 5,
+      "kind": "log",
+      "severity": "log",
+      "contains": "[probe] dsp reverb added tail"
     }
   ]
 }

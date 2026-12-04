@@ -38,7 +38,6 @@ pub struct CookedAspectRatioFitter {
     pub entity: u64,
     pub aspect_ratio: f32,
     pub mode: u8,
-    pub fit_mode: u8,
     pub enabled: bool,
 }
 
@@ -88,7 +87,6 @@ pub fn cook_aspect_ratio_fitters(ui: &crate::scene::UiBinding) -> Vec<CookedAspe
             entity: fitter.entity.as_u64(),
             aspect_ratio: fitter.aspect_ratio,
             mode: fitter.mode.as_u8(),
-            fit_mode: fitter.fit_mode.as_u8(),
             enabled: fitter.enabled,
         })
         .collect()
@@ -319,7 +317,6 @@ Transform: {m_GameObject: {fileID: 1}, m_Father: {fileID: 0}}
         assert_eq!(fitters.len(), 1);
         assert_eq!(fitters[0].aspect_ratio, 1.5);
         assert_eq!(fitters[0].mode, 1);
-        assert_eq!(fitters[0].fit_mode, 1);
         Ok(())
     }
 

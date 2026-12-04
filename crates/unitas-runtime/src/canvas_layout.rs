@@ -65,17 +65,20 @@ pub(super) fn grid_cell_rects(
 /// The rectangle the aspect-ratio fitter produces for its mode.
 ///
 /// The pivot stays where it was, so the fitter grows and shrinks the
-/// rectangle around the pivot point.
+/// rectangle around the pivot point. The two parent-relative modes size the
+/// rectangle against the parent rectangle and centre it there.
 pub(super) fn apply_aspect_ratio(
     fitter: &UiAspectRatioFitterComponent,
     pivot: [f32; 2],
     mut rect: CanvasRect,
+    parent: Option<CanvasRect>,
 ) -> CanvasRect {
     let ratio = fitter.aspect_ratio;
     if ratio <= 0.0 {
         return rect;
     }
     match fitter.mode {
+        AspectRatioMode::None => {}
         AspectRatioMode::WidthControlsHeight => {
             let height = rect.size[0] / ratio;
             rect.min[1] += (rect.size[1] - height) * pivot[1];
@@ -86,6 +89,46 @@ pub(super) fn apply_aspect_ratio(
             rect.min[0] += (rect.size[0] - width) * pivot[0];
             rect.size[0] = width;
         }
+        AspectRatioMode::FitInParent => {
+            if let Some(parent) = parent {
+                rect = fitted_rect(ratio, parent, false);
+            }
+        }
+        AspectRatioMode::EnvelopeParent => {
+            if let Some(parent) = parent {
+                rect = fitted_rect(ratio, parent, true);
+            }
+        }
     }
     rect
+}
+
+/// The rectangle that fits inside the parent rectangle, or the rectangle that
+/// envelops it, keeping the aspect ratio and centred in the parent.
+fn fitted_rect(ratio: f32, parent: CanvasRect, envelope: bool) -> CanvasRect {
+    let [parent_width, parent_height] = parent.size;
+    if parent_width <= 0.0 || parent_height <= 0.0 {
+        return CanvasRect {
+            min: parent.min,
+            size: parent.size,
+        };
+    }
+    let size = if ratio >= parent_width / parent_height {
+        if envelope {
+            [parent_height * ratio, parent_height]
+        } else {
+            [parent_width, parent_width / ratio]
+        }
+    } else if envelope {
+        [parent_width, parent_width / ratio]
+    } else {
+        [parent_height * ratio, parent_height]
+    };
+    CanvasRect {
+        min: [
+            parent.min[0] + (parent_width - size[0]) * 0.5,
+            parent.min[1] + (parent_height - size[1]) * 0.5,
+        ],
+        size,
+    }
 }

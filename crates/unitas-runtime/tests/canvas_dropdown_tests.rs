@@ -280,9 +280,10 @@ fn grid_layout_group_places_children_on_its_cells() {
     assert!((cells[2][1] - cells[0][1]).abs() - 60.0 < 0.01);
 }
 
-#[test]
-fn aspect_ratio_fitter_keeps_the_configured_ratio() {
-    let width_driven = CanvasState::new(binding(
+/// The pixel rectangle a fitter in the given mode produces for an element
+/// of 200 by 50 inside a 400 by 300 canvas.
+fn aspect_ratio_rect(mode: AspectRatioMode, aspect_ratio: f32) -> Option<[f32; 4]> {
+    let state = CanvasState::new(binding(
         vec![
             rect(
                 1,
@@ -307,52 +308,50 @@ fn aspect_ratio_fitter_keeps_the_configured_ratio() {
         Vec::new(),
         vec![UiAspectRatioFitterComponent {
             entity: EntityId::new(2),
-            aspect_ratio: 2.0,
-            mode: AspectRatioMode::WidthControlsHeight,
-            fit_mode: unitas_asset::scene_ui::AspectRatioFitMode::FitInParent,
+            aspect_ratio,
+            mode,
             enabled: true,
         }],
     ));
-    let width_driven_rect = width_driven.element_rect(EntityId::new(2), SCREEN);
+    state.element_rect(EntityId::new(2), SCREEN).map(|entry| entry.0)
+}
+
+#[test]
+fn aspect_ratio_fitter_none_leaves_the_rect_alone() {
     assert_eq!(
-        width_driven_rect.map(|entry| entry.0),
+        aspect_ratio_rect(AspectRatioMode::None, 2.0),
+        Some([0.0, 175.0, 200.0, 50.0])
+    );
+}
+
+#[test]
+fn aspect_ratio_fitter_width_controls_height() {
+    assert_eq!(
+        aspect_ratio_rect(AspectRatioMode::WidthControlsHeight, 2.0),
         Some([0.0, 150.0, 200.0, 100.0])
     );
+}
 
-    let height_driven = CanvasState::new(binding(
-        vec![
-            rect(
-                1,
-                None,
-                [0.0, 0.0],
-                [1.0, 1.0],
-                [0.0, 0.0],
-                [0.0, 0.0],
-                [0.5, 0.5],
-            ),
-            rect(
-                2,
-                Some(1),
-                [0.0, 0.0],
-                [0.0, 0.0],
-                [100.0, 100.0],
-                [200.0, 50.0],
-                [0.5, 0.5],
-            ),
-        ],
-        Vec::new(),
-        Vec::new(),
-        vec![UiAspectRatioFitterComponent {
-            entity: EntityId::new(2),
-            aspect_ratio: 2.0,
-            mode: AspectRatioMode::HeightControlsWidth,
-            fit_mode: unitas_asset::scene_ui::AspectRatioFitMode::FitInParent,
-            enabled: true,
-        }],
-    ));
-    let height_driven_rect = height_driven.element_rect(EntityId::new(2), SCREEN);
+#[test]
+fn aspect_ratio_fitter_height_controls_width() {
     assert_eq!(
-        height_driven_rect.map(|entry| entry.0),
+        aspect_ratio_rect(AspectRatioMode::HeightControlsWidth, 2.0),
         Some([50.0, 175.0, 100.0, 50.0])
+    );
+}
+
+#[test]
+fn aspect_ratio_fitter_fits_inside_the_parent() {
+    assert_eq!(
+        aspect_ratio_rect(AspectRatioMode::FitInParent, 2.0),
+        Some([0.0, 50.0, 400.0, 200.0])
+    );
+}
+
+#[test]
+fn aspect_ratio_fitter_envelops_the_parent() {
+    assert_eq!(
+        aspect_ratio_rect(AspectRatioMode::EnvelopeParent, 2.0),
+        Some([-100.0, 0.0, 600.0, 300.0])
     );
 }

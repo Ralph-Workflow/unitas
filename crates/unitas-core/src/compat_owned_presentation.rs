@@ -267,7 +267,7 @@ pub const AUD_001_PARTS: &[OwnedCapabilityPart] = &[
                 missing: None,
             },
             OwnedCapabilityPart {
-                behavior: "AudioMixer asset import with its group tree, snapshots, exposed parameters and snapshot transitions, mixer-group effect chains, the distortion, reverb and chorus source filters, OnAudioFilterRead, ambisonic decoding, and Microphone capture",
+                behavior: "AudioMixer asset import with its group tree, snapshots, exposed parameters and snapshot transitions, mixer-group effect chains, and the distortion, reverb and chorus source filters",
                 location: "crates/unitas-audio/src/mixer.rs",
                 evidence: &[
                     "crates/unitas-audio/src/mixer.rs::a_group_effect_chain_rides_the_group_bus",

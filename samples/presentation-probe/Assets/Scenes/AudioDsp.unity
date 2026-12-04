@@ -79,6 +79,7 @@ GameObject:
   - component: {fileID: 10000000202}
   - component: {fileID: 10000000203}
   - component: {fileID: 10000000204}
+  - component: {fileID: 10000000205}
   m_Layer: 0
   m_Name: ProbeTone
   m_TagString: Untagged
@@ -134,3 +135,19 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 7e1f0000000000000000000000000002, type: 3}
   m_Name:
   m_EditorClassIdentifier:
+--- !u!89 &10000000205
+AudioReverbZone:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 10000000201}
+  m_Enabled: 1
+  m_Center: {x: 0, y: 0, z: 0}
+  m_Size: {x: 40, y: 40, z: 40}
+  m_MinDistance: 1
+  m_MaxDistance: 40
+  m_Mix: 1
+  m_DecayTime: 2.5
+  m_Density: 0.5
+  m_Room: 0.25

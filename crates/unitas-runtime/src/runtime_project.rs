@@ -25,7 +25,7 @@ use unitas_asset::urp_pipeline::{
     UrpRenderingMode, import_render_pipeline_asset,
 };
 use unitas_audio::mixer::{
-    MixExposedParamDesc, MixGraphDesc, MixGroupDesc, MixParameter, MixSnapshotDesc,
+    MixEffectChain, MixExposedParamDesc, MixGraphDesc, MixGroupDesc, MixParameter, MixSnapshotDesc,
     MixSnapshotEntryDesc,
 };
 use unitas_core::{EntityId, normalize_rotation, rotate_vector};
@@ -469,6 +469,7 @@ pub(crate) fn mixer_desc_from_asset(asset: &MixerAsset) -> MixGraphDesc {
                 volume: group.volume,
                 pitch: group.pitch,
                 lowpass_cutoff_hz: group.lowpass_cutoff_hz,
+                effects: MixEffectChain::from_asset(&group.effects),
             })
             .collect(),
         snapshots: asset

@@ -1361,9 +1361,6 @@ pub(crate) fn ui_from_cooked(scene: &CookedScene) -> UiBinding {
                     entity: entity(fitter.entity),
                     aspect_ratio: fitter.aspect_ratio,
                     mode: unitas_asset::scene_ui::AspectRatioMode::from_u32(fitter.mode as u32),
-                    fit_mode: unitas_asset::scene_ui::AspectRatioFitMode::from_u32(
-                        fitter.fit_mode as u32,
-                    ),
                     enabled: fitter.enabled,
                 },
             )

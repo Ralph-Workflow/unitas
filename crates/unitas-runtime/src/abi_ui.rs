@@ -3,7 +3,7 @@ use unitas_asset::scene::{
     UiPadding,
 };
 use unitas_asset::scene_ui::{
-    AspectRatioFitMode, AspectRatioMode, GridLayoutConstraint, UiAspectRatioFitterComponent,
+    AspectRatioMode, GridLayoutConstraint, UiAspectRatioFitterComponent,
     UiGridLayoutGroupComponent,
 };
 use unitas_core::EntityId;
@@ -1735,7 +1735,6 @@ pub extern "C" fn unitas_runtime_ui_aspect_ratio_fitter_set(
     object_id: u64,
     aspect_ratio: f32,
     mode: u32,
-    fit_mode: u32,
     enabled: u32,
 ) -> i32 {
     if object_id == 0 {
@@ -1751,7 +1750,6 @@ pub extern "C" fn unitas_runtime_ui_aspect_ratio_fitter_set(
             entity,
             aspect_ratio,
             mode: AspectRatioMode::from_u32(mode),
-            fit_mode: AspectRatioFitMode::from_u32(fit_mode),
             enabled: enabled != 0,
         };
         if canvas.set_aspect_ratio_fitter(fitter) {

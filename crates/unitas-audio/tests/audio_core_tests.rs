@@ -1,4 +1,4 @@
-use unitas_audio::mixer::{MixGraph, MixGraphDesc, MixGroupDesc};
+use unitas_audio::mixer::{MixEffectChain, MixGraph, MixGraphDesc, MixGroupDesc};
 use unitas_audio::{AudioClip, AudioError, AudioMixerGroup, AudioWorld};
 use unitas_core::EntityId;
 
@@ -126,6 +126,7 @@ fn sfx_lowpass_graph() -> MixGraph {
                 volume: 1.0,
                 pitch: 1.0,
                 lowpass_cutoff_hz: None,
+                effects: MixEffectChain::default(),
             },
             MixGroupDesc {
                 name: "Sfx".to_string(),
@@ -133,6 +134,7 @@ fn sfx_lowpass_graph() -> MixGraph {
                 volume: 1.0,
                 pitch: 1.0,
                 lowpass_cutoff_hz: Some(800.0),
+                effects: MixEffectChain::default(),
             },
             MixGroupDesc {
                 name: "Music".to_string(),
@@ -140,6 +142,7 @@ fn sfx_lowpass_graph() -> MixGraph {
                 volume: 1.0,
                 pitch: 1.0,
                 lowpass_cutoff_hz: None,
+                effects: MixEffectChain::default(),
             },
             MixGroupDesc {
                 name: "Menu".to_string(),
@@ -147,6 +150,7 @@ fn sfx_lowpass_graph() -> MixGraph {
                 volume: 1.0,
                 pitch: 1.0,
                 lowpass_cutoff_hz: None,
+                effects: MixEffectChain::default(),
             },
         ],
         snapshots: vec![],

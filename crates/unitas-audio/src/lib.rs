@@ -1776,10 +1776,17 @@ impl AudioWorld {
         output
     }
 
+    /// Mixes the transport block and publishes it to the post-mix tap.
+    ///
+    /// The tick path calls this when no output producer owns the mix (a
+    /// headless scripted run has no device callback), so the tap the
+    /// analysis reads holds the mixed signal there too. The block reuses the
+    /// scratch buffer, so no block allocates.
     pub fn mix_transport(&mut self, n_frames: usize) {
         let mut output = std::mem::take(&mut self.transport_scratch);
         output.resize(n_frames * OUTPUT_CHANNELS, 0.0);
         self.mix_into(&mut output);
+        crate::tap::output_tap().push(&output);
         self.transport_scratch = output;
     }
 

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use unitas_asset::mixer_import::{MixerAsset, MixerEffectAsset};
+use unitas_asset::mixer_import::MixerEffectAsset;
 use unitas_core::EntityId;
 
 use crate::dsp::{Chorus, ChorusParams};
@@ -135,21 +135,6 @@ impl MixEffectChain {
     }
 }
 
-/// The chain every group of an imported AudioMixer asset binds, by group name.
-pub fn effect_chains_from_asset(asset: &MixerAsset) -> BTreeMap<String, MixEffectChain> {
-    asset
-        .groups
-        .iter()
-        .filter(|group| !group.effects.is_empty())
-        .map(|group| {
-            (
-                group.name.clone(),
-                MixEffectChain::from_asset(&group.effects),
-            )
-        })
-        .collect()
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct MixGroupDesc {
     pub name: String,
@@ -157,6 +142,7 @@ pub struct MixGroupDesc {
     pub volume: f32,
     pub pitch: f32,
     pub lowpass_cutoff_hz: Option<f32>,
+    pub effects: MixEffectChain,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -440,13 +426,6 @@ impl MixGraph {
     }
 
     pub fn from_desc(desc: MixGraphDesc) -> Result<MixGraph, MixerError> {
-        Self::from_desc_with_effects(desc, &BTreeMap::new())
-    }
-
-    pub fn from_desc_with_effects(
-        desc: MixGraphDesc,
-        effects: &BTreeMap<String, MixEffectChain>,
-    ) -> Result<MixGraph, MixerError> {
         if desc.groups.is_empty() {
             return Err(MixerError::InvalidGraph(
                 "a mixer needs at least one group".to_string(),
@@ -494,7 +473,7 @@ impl MixGraph {
                 effective_volume: 0.0,
                 effective_pitch: 0.0,
                 effective_lowpass_hz: None,
-                effects: effects.get(&group.name).cloned().unwrap_or_default(),
+                effects: group.effects.clone(),
             });
         }
         for group in 0..groups.len() {
@@ -1213,6 +1192,7 @@ mod tests {
                     volume: 1.0,
                     pitch: 1.0,
                     lowpass_cutoff_hz: None,
+                    effects: MixEffectChain::default(),
                 },
                 MixGroupDesc {
                     name: "Music".to_string(),
@@ -1220,6 +1200,7 @@ mod tests {
                     volume: 1.0,
                     pitch: 1.0,
                     lowpass_cutoff_hz: None,
+                    effects: MixEffectChain::default(),
                 },
                 MixGroupDesc {
                     name: "Sfx".to_string(),
@@ -1227,6 +1208,7 @@ mod tests {
                     volume: 1.0,
                     pitch: 1.0,
                     lowpass_cutoff_hz: None,
+                    effects: MixEffectChain::default(),
                 },
             ],
             snapshots: vec![MixSnapshotDesc {
