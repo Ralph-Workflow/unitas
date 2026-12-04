@@ -1,7 +1,7 @@
 export DOTNET_ROOT := $(dir $(realpath $(shell command -v dotnet)))
 export PATH := $(DOTNET_ROOT):$(PATH)
 
-.PHONY: verify verify-gates verify-scan-gates verify-static-gates verify-test-gates verify-dotnet-gates verify-device verify-web verify-net verify-unsafe verify-samples verify-benchmark verify-perf test test-steps lint typecheck policy-validate bypass-audit banned-constructs comment-audit secret-scan deps runtime-build dotnet-build dotnet-format dotnet-test dotnet-test-run zone-gate size-gate editor-shell-run
+.PHONY: verify verify-gate-run verify-gates verify-scan-gates verify-static-gates verify-test-gates verify-dotnet-gates verify-device verify-web verify-net verify-unsafe verify-samples verify-benchmark verify-perf test test-steps lint typecheck policy-validate bypass-audit banned-constructs comment-audit secret-scan deps runtime-build dotnet-build dotnet-format dotnet-test dotnet-test-run zone-gate size-gate editor-shell-run
 
 VERIFY_BUDGET_SECONDS := 124
 DOTNET_SHARD_TIMEOUT_SECONDS := 110
@@ -39,6 +39,10 @@ EDITOR_TEST_SHARDS := AuditTests,BuildToolsTests,BuiltinDefaultsTests,ChangeRevi
 
 verify:
 	@export UNITAS_GATE_ROOT_PID=$$PPID; \
+	python3 tools/verify.py gate-slot -- $(MAKE) --no-print-directory verify-gate-run
+
+verify-gate-run:
+	@export UNITAS_GATE_ROOT_PID=$${UNITAS_GATE_ROOT_PID:-$$PPID}; \
 	attempt=1; \
 	while true; do \
 	mkdir -p "$(CURDIR)/target"; rm -f "$(VERIFY_CONTENTION_FILE)"; \

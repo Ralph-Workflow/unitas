@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tools import native_staging, verify_rust_cache
+from tools import native_staging, verify_rust_cache, verify_slot
 from tools.secret_scan import (
     PLAYER_BUNDLE_MANIFEST_FILENAME,
     SECRET_SCAN_EXCLUDES,
@@ -2863,6 +2863,33 @@ def install_native_library(source: Path, destination: Path) -> None:
         raise OSError(message) from error
 
 
+GATE_SLOT_OPTION_COUNT = 2
+
+
+def run_gate_slot(argv: Sequence[str]) -> int:
+    usage = "usage: verify.py gate-slot [--wait SECONDS] -- <command> [args...]\n"
+    if "--" not in argv:
+        sys.stderr.write(usage)
+        return 2
+    separator = argv.index("--")
+    options = list(argv[1:separator])
+    command = list(argv[separator + 1 :])
+    if not command:
+        sys.stderr.write(usage)
+        return 2
+    wait_seconds = verify_slot.DEFAULT_WAIT_SECONDS
+    if options:
+        if len(options) != GATE_SLOT_OPTION_COUNT or options[0] != "--wait":
+            sys.stderr.write(usage)
+            return 2
+        try:
+            wait_seconds = float(options[1])
+        except ValueError:
+            sys.stderr.write("gate-slot --wait needs a number of seconds\n")
+            return 2
+    return verify_slot.run_with_slot(command, wait_seconds)
+
+
 def run_install_native(argv: Sequence[str]) -> int:
     if len(argv) != INSTALL_NATIVE_ARG_COUNT:
         sys.stderr.write("usage: verify.py install-native <source> <destination>\n")
@@ -2882,6 +2909,7 @@ GATE_SUBCOMMANDS: dict[str, Callable[[Sequence[str]], int]] = {
     "run-once": run_once,
     "contention": run_contention,
     "install-native": run_install_native,
+    "gate-slot": run_gate_slot,
 }
 RUN_SUBCOMMANDS: dict[str, Callable[[], int]] = {
     "cargo-test": run_cargo_test,
