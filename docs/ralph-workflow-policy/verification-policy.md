@@ -342,18 +342,21 @@ The named non-default profiles, each with the five required fields:
   wrappers around those entry points); staleness horizon one milestone.
 - `make verify-device` — owner: presentation; trigger: every
   milestone touching presentation; evidence: lane exit status and captured
-  GPU/audio/input artifacts; fails hard when run; last run 2026-12-03, recorded
-  in this tree by the gate-lane review entry below; the lane builds and measures
+  GPU/audio/input artifacts; fails hard when run; last run 2026-12-04, recorded
+  in `target/device-lane/report.json` (`ok: true`); the lane builds and measures
   the release-profile player (`target/release/unitas-player`) and release
   runtime dylib (`UNITAS_RUNTIME_LIBRARY` exported at
   `target/release/libunitas_runtime.dylib`); `tools/approved_gpu_reference.bmp`
   was re-approved on 2026-11-26 against the real shadowed device frame and
-  remains unchanged (`mean_error=0.0000`, `max_diff=0`); the lane asserts that
-  the presented window frame carries the scene's uGUI canvas and the project
-  shadows (`canvas=true`, `shadow=true` in the `device_verify=ok` line);
-  sustained FPS passes above the unchanged `30.0` FPS interactive floor
-  (`MIN_SUSTAINED_FPS`), while `device-audio` remains open (`0.00212` against
-  the `0.00400` tone floor); staleness horizon one milestone.
+  remains unchanged (`mean_error=0.0000`, `max_diff=0` within `4.0000`
+  tolerance); the lane asserts that the presented window frame carries the
+  scene's uGUI canvas and the project shadows (`canvas=true`, `shadow=true` in
+  the `device_verify=ok` line), presents `240` frames (`device-contract`),
+  reaches a sample game score of `10` (`game-progress`), sustains `716.4` FPS
+  above the unchanged `30.0` FPS interactive floor (`MIN_SUSTAINED_FPS`),
+  passes `device-audio` (`0.06119` at the `875 Hz` collect chime around pickup
+  frame `16` against the `0.00400` tone floor), and records `0`
+  `audio-underflow`; staleness horizon one milestone.
 - `make verify-net` — owner: platforms; trigger: changes to the netcode
   runtime, the transport, the network simulator, or the C# network surface;
   evidence: the lane report at `target/net-lane/report.json`, the two

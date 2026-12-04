@@ -987,7 +987,7 @@ mod tests {
         start_buffer_frames(sample_rate).min(capacity_frames)
     }
 
-    const NAMED_START_BUFFER_MILLIS: u32 = 20;
+    const NAMED_START_BUFFER_MILLIS: u32 = 250;
 
     #[test]
     fn device_lane_callback_cadence_does_not_synthesize_silence() {
@@ -997,7 +997,7 @@ mod tests {
         const VIDEO_FRAMES: usize = 240;
         const CALLBACK_FRAMES: usize = 512;
         const HITCH_AT: usize = 60;
-        const HITCH_SECS: f64 = 0.005;
+        const HITCH_SECS: f64 = 0.200;
 
         let capacity = DEFAULT_CAPACITY_FRAMES;
         let handoff = FrameHandoff::new(capacity);

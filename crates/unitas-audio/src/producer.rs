@@ -9,7 +9,7 @@ pub const DEFAULT_CAPACITY_FRAMES: usize = 96000;
 /// ring empties before the next mix and real starvation is counted. Hold
 /// several frame intervals of audio before `play()` so the handoff survives
 /// jitter between mixes without weakening underflow accounting.
-pub const START_BUFFER_MILLIS: u32 = 20;
+pub const START_BUFFER_MILLIS: u32 = 250;
 
 pub fn start_buffer_frames(sample_rate: u32) -> usize {
     let rate = usize::try_from(sample_rate).unwrap_or(1);
