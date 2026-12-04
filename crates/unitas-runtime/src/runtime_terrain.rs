@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use unitas_asset::scene_terrain::TerrainBinding;
 use unitas_asset::terrain_import::{
     ImportedDetailPatch, ImportedDetailPrototype, ImportedTerrainData, ImportedTerrainLayer,
@@ -6,11 +8,12 @@ use unitas_asset::terrain_import::{
 use unitas_core::{EntityId, SceneGraph};
 use unitas_physics::terrain::{
     DetailInstance, DetailPrototype, DetailRenderMode, TerrainData, TerrainLayer, TreeInstance,
-    TreePrototype,
+    TreePrototype, WindZone,
 };
 use unitas_render::Vec3;
 
 use super::Runtime;
+use crate::presenter::gpu_scene::{TerrainVegetationDraw, position_key};
 use crate::terrain::{TerrainHeightMesh, TerrainRenderHandles, TerrainRenderStats};
 
 impl Runtime {
@@ -75,6 +78,95 @@ impl Runtime {
         for (entity, mesh) in pending {
             self.upsert_terrain_render_mesh(entity, mesh);
         }
+        for (entity, message) in self.terrain_wind_diagnostics() {
+            if !self
+                .extra_diagnostics
+                .iter()
+                .any(|(id, text)| *id == entity && *text == message)
+            {
+                self.extra_diagnostics.push((entity, message));
+            }
+        }
+    }
+
+    /// The vegetation of the terrains: the tree and detail batches the frame
+    /// draws, with the wind the terrain reports for their instances.
+    pub(crate) fn terrain_vegetation_draws(&self) -> Vec<TerrainVegetationDraw> {
+        let mut draws = Vec::new();
+        for entity in self.terrain.terrain_entities() {
+            let Ok(draw_data) = self.terrain.instanced_draw_data(entity) else {
+                continue;
+            };
+            let mut draw = TerrainVegetationDraw {
+                draw_data,
+                tree_wind: HashMap::new(),
+                detail_wind: HashMap::new(),
+                detail_colors: Vec::new(),
+            };
+            self.fill_terrain_wind(entity, &mut draw);
+            draw.detail_colors = self.terrain_detail_colors(entity);
+            draws.push(draw);
+        }
+        draws
+    }
+
+    /// The wind a terrain reports for its instances: the bent position of
+    /// every tree and the waved position of every detail patch.
+    fn fill_terrain_wind(&self, entity: EntityId, draw: &mut TerrainVegetationDraw) {
+        if self.terrain.wind_zone(entity).is_none() {
+            return;
+        }
+        let Ok(report) = self
+            .terrain
+            .evaluate_wind(entity, entity, self.published_time)
+        else {
+            return;
+        };
+        for sample in report.trees {
+            draw.tree_wind
+                .insert(position_key(sample.base_position), sample.bent_position);
+        }
+        for sample in report.details {
+            draw.detail_wind
+                .insert(position_key(sample.base_position), sample.wave_position);
+        }
+    }
+
+    /// The colour every detail prototype draws its grass with.
+    fn terrain_detail_colors(&self, entity: EntityId) -> Vec<[f64; 3]> {
+        let Some(terrain) = self.terrain.terrain(entity) else {
+            return Vec::new();
+        };
+        terrain
+            .data()
+            .detail_prototypes()
+            .iter()
+            .map(|prototype| prototype.healthy_color)
+            .collect()
+    }
+
+    /// The wind exclusions of the terrains: the prototypes that draw without
+    /// the wind animation the terrain reports.
+    pub fn terrain_wind_diagnostics(&self) -> Vec<(EntityId, String)> {
+        let mut items = Vec::new();
+        for entity in self.terrain.terrain_entities() {
+            let Ok(data) = self.terrain.instanced_draw_data(entity) else {
+                continue;
+            };
+            for message in data.wind_exclusion_diagnostics {
+                items.push((entity, message));
+            }
+        }
+        items
+    }
+
+    /// The wind zone that moves the vegetation of a terrain.
+    pub fn register_terrain_wind_zone(&mut self, entity: EntityId, zone: WindZone) -> bool {
+        if !self.terrain.has_terrain(entity) {
+            return false;
+        }
+        self.terrain.register_wind_zone(entity, zone);
+        true
     }
 
     pub fn terrain_render_stats(&self, entity: EntityId) -> Option<TerrainRenderStats> {

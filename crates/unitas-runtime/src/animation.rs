@@ -3,8 +3,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use unitas_animation::curve::AssetReference;
+use unitas_animation::humanoid::{HumanoidAvatar, HumanPoseHandler};
 use unitas_animation::{
-    AnimatedValue, AnimationDiagnostic, AnimationError, AnimationEvent, Animator,
+    AnimatedValue, AnimationClip, AnimationDiagnostic, AnimationError, AnimationEvent, Animator,
     AnimatorController, AnimatorCullingMode, AnimatorFrame, AnimatorStateInfo, AnimatorStepResult,
     AnimatorUpdateMode, CurveBindingTarget, SampledBinding, StateMachineCallback,
     StateMachineCallbackKind, TransformChannel, TransformProperty,
@@ -180,6 +181,15 @@ pub struct AnimatorEvaluation {
     pub previous_transform: Transform,
 }
 
+/// A humanoid animator's muscle-space state: the avatar that maps the rig's
+/// bones to the muscle space, the muscle clip, and the clock the clip runs on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HumanoidAnimation {
+    pub handler: HumanPoseHandler,
+    pub clip: AnimationClip,
+    pub time: f32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnimatorPhaseResult {
     pub child_bindings: Vec<(EntityId, Vec<SampledBinding>)>,
@@ -193,6 +203,7 @@ pub struct AnimationWorld {
     pub(crate) entries: BTreeMap<EntityId, EntityAnimatorEntry>,
     legacy: BTreeMap<EntityId, LegacyAnimationComponent>,
     animated: BTreeSet<EntityId>,
+    humanoids: BTreeMap<EntityId, HumanoidAnimation>,
     pub(crate) pending_transform_writes: BTreeSet<EntityId>,
     sprite_assets: BTreeMap<String, PathBuf>,
     sprite_textures: BTreeMap<PathBuf, Arc<Image>>,
@@ -208,6 +219,7 @@ impl AnimationWorld {
             entries: BTreeMap::new(),
             legacy: BTreeMap::new(),
             animated: BTreeSet::new(),
+            humanoids: BTreeMap::new(),
             pending_transform_writes: BTreeSet::new(),
             sprite_assets: BTreeMap::new(),
             sprite_textures: BTreeMap::new(),
@@ -265,6 +277,35 @@ impl AnimationWorld {
     pub fn decode_and_register_controller(&mut self, bytes: &[u8]) -> Result<u64, AnimationError> {
         let controller = AnimatorController::decode_binary(bytes)?;
         Ok(self.register_controller(controller))
+    }
+
+    /// Registers the avatar and the muscle clip a humanoid animator runs.
+    pub fn register_humanoid(
+        &mut self,
+        entity: EntityId,
+        avatar: HumanoidAvatar,
+        clip: AnimationClip,
+    ) {
+        self.humanoids.insert(
+            entity,
+            HumanoidAnimation {
+                handler: HumanPoseHandler::new(avatar),
+                clip,
+                time: 0.0,
+            },
+        );
+    }
+
+    pub fn humanoid(&self, entity: EntityId) -> Option<&HumanoidAnimation> {
+        self.humanoids.get(&entity)
+    }
+
+    pub fn humanoid_mut(&mut self, entity: EntityId) -> Option<&mut HumanoidAnimation> {
+        self.humanoids.get_mut(&entity)
+    }
+
+    pub fn humanoid_entities(&self) -> Vec<EntityId> {
+        self.humanoids.keys().copied().collect()
     }
 
     pub fn remove_controller(&mut self, controller_handle: u64) -> bool {

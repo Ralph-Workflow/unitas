@@ -2,11 +2,19 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use unitas_animation::humanoid::{
+    HumanBoneMapping, HumanoidAvatar, HumanPose, MuscleChannel, apply_humanoid_layer_with_mask,
+    sample_humanoid_clip,
+};
 use unitas_animation::{
     Animator, AnimatorController, AnimatorCullingMode, AnimatorFrame, AnimatorUpdateMode,
-    SampledBinding,
+    AnimationClip, CurveBinding, CurveBindingTarget, FloatCurve, Keyframe, SampledBinding,
+    WrapMode,
 };
-use unitas_asset::cooked_scene::{CookedAnimator, CookedController, CookedSpriteAsset};
+use unitas_asset::cooked_scene::{
+    CookedAnimator, CookedController, CookedHumanoidAvatar, CookedHumanoidClip, CookedSpriteAsset,
+};
+use unitas_asset::model::fbx::humanoid_bone_for_name;
 use unitas_asset::scene::AnimatorBinding;
 use unitas_core::{EntityId, SceneGraph, Transform};
 
@@ -101,15 +109,17 @@ impl Runtime {
             ));
             return;
         };
-        let CookedController::Baked {
-            uanc,
-            sprite_assets,
-        } = &animator.controller
-        else {
-            if let CookedController::Failed { diagnostic } = &animator.controller {
+        let (uanc, sprite_assets, humanoid) = match &animator.controller {
+            CookedController::Baked { uanc, sprite_assets } => (uanc, sprite_assets, None),
+            CookedController::Humanoid {
+                uanc,
+                sprite_assets,
+                humanoid,
+            } => (uanc, sprite_assets, Some(humanoid)),
+            CookedController::Failed { diagnostic } => {
                 diagnostics.push((entity, diagnostic.clone()));
+                return;
             }
-            return;
         };
         let controller = match AnimatorController::decode_binary(uanc) {
             Ok(controller) => controller,
@@ -135,6 +145,31 @@ impl Runtime {
                 ),
             ));
         }
+        if let Some(humanoid) = humanoid {
+            self.register_humanoid_animator(entity, humanoid, diagnostics);
+        }
+    }
+
+    /// Registers the avatar and the muscle clip a humanoid animator runs.
+    fn register_humanoid_animator(
+        &mut self,
+        entity: EntityId,
+        humanoid: &unitas_asset::cooked_scene::CookedHumanoid,
+        diagnostics: &mut Vec<(EntityId, String)>,
+    ) {
+        let avatar = humanoid_avatar(&humanoid.avatar);
+        let clip = humanoid_muscle_clip(&humanoid.clip);
+        let (Some(avatar), Some(clip)) = (avatar, clip) else {
+            diagnostics.push((
+                entity,
+                format!(
+                    "Animator on entity {} carries a humanoid record the muscle path cannot read",
+                    entity.as_u64()
+                ),
+            ));
+            return;
+        };
+        self.animation.register_humanoid(entity, avatar, clip);
     }
 
     /// Register the sprite textures the payload baked, under the path the
@@ -208,6 +243,20 @@ impl Runtime {
 
     pub fn animation_mut(&mut self) -> &mut AnimationWorld {
         &mut self.animation
+    }
+
+    /// The avatar a humanoid animator runs.
+    pub fn humanoid_avatar(&self, entity: EntityId) -> Option<&HumanoidAvatar> {
+        self.animation
+            .humanoid(entity)
+            .map(|humanoid| humanoid.handler.avatar())
+    }
+
+    /// The muscle pose a humanoid animator last sampled.
+    pub fn humanoid_pose(&self, entity: EntityId) -> Option<HumanPose> {
+        self.animation
+            .humanoid(entity)
+            .map(|humanoid| humanoid.handler.human_pose().clone())
     }
 
     /// Advances Normal and UnscaledTime animators at the regular animation
@@ -293,9 +342,70 @@ impl Runtime {
                 .insert(entity, child_bindings.clone());
             self.apply_child_animator_bindings(entity, &child_bindings);
         }
+        self.evaluate_humanoids(&frame, modes);
         if self.animator_script_callbacks.is_some() {
             self.dispatch_animator_script_events(phase.evaluations, hook);
         }
+    }
+
+    /// Evaluates the muscle clips of the humanoid animators and writes the
+    /// sampled pose to the rig's bones, the same transform bindings the
+    /// generic path writes.
+    fn evaluate_humanoids(&mut self, frame: &AnimatorFrame, modes: &[AnimatorUpdateMode]) {
+        let mask = unitas_animation::avatar_mask::AvatarMask::new("Humanoid");
+        for entity in self.animation.humanoid_entities() {
+            let Some(mode) = self
+                .animation
+                .entry(entity)
+                .map(|entry| entry.update_mode)
+            else {
+                continue;
+            };
+            if !modes.contains(&mode) {
+                continue;
+            }
+            let delta = match mode {
+                AnimatorUpdateMode::Normal => frame.scaled_delta,
+                AnimatorUpdateMode::UnscaledTime => frame.unscaled_delta,
+                AnimatorUpdateMode::AnimatePhysics => frame.fixed_delta,
+            };
+            let weight = self
+                .animation
+                .entry(entity)
+                .and_then(|entry| entry.animator.as_ref())
+                .map(|animator| animator.current_state_info().weight)
+                .unwrap_or(1.0);
+            let Some(humanoid) = self.animation.humanoid_mut(entity) else {
+                continue;
+            };
+            humanoid.time = advance_humanoid_time(humanoid.time, delta, &humanoid.clip);
+            let overlay = sample_humanoid_clip(&humanoid.clip, humanoid.time);
+            let base = humanoid.handler.human_pose().clone();
+            let pose = apply_humanoid_layer_with_mask(
+                humanoid.handler.avatar(),
+                &base,
+                &overlay,
+                weight,
+                &mask,
+                &[],
+            );
+            humanoid.handler.set_human_pose(&pose);
+            let bindings = humanoid.handler.to_sampled_bindings();
+            self.write_humanoid_bindings(entity, &bindings);
+        }
+    }
+
+    /// Writes the sampled pose to the animator's own transform and to the
+    /// rig's bones, the way the generic path writes its sampled bindings.
+    fn write_humanoid_bindings(&mut self, entity: EntityId, bindings: &[SampledBinding]) {
+        let Some(entry) = self.animation.entry_mut(entity) else {
+            return;
+        };
+        let mut sampled = entry.transform.clone();
+        let child_bindings = apply_bindings_to_transform(entity, entry, &mut sampled, bindings);
+        entry.transform = sampled;
+        self.apply_child_animator_bindings(entity, &child_bindings);
+        self.write_back_animator_transform(entity);
     }
 
     fn dispatch_animator_script_events<F>(
@@ -537,6 +647,87 @@ impl Runtime {
                 );
             }
         }
+    }
+}
+
+/// The avatar a cooked record maps the rig's bones with.
+fn humanoid_avatar(cooked: &CookedHumanoidAvatar) -> Option<HumanoidAvatar> {
+    let mut avatar = HumanoidAvatar::new(cooked.name.clone());
+    for cooked_bone in &cooked.bones {
+        let Some(bone) = humanoid_bone_for_name(&cooked_bone.bone) else {
+            continue;
+        };
+        avatar = avatar.with_bone(
+            HumanBoneMapping::new(bone, cooked_bone.transform_path.clone())
+                .with_bind_translation(cooked_bone.bind_translation)
+                .with_bind_rotation(cooked_bone.bind_rotation),
+        );
+    }
+    Some(avatar)
+}
+
+/// The muscle clip a cooked record carries, in the muscle space the runtime
+/// samples.
+fn humanoid_muscle_clip(cooked: &CookedHumanoidClip) -> Option<AnimationClip> {
+    let mut bindings = Vec::with_capacity(cooked.curves.len());
+    for curve in &cooked.curves {
+        let Some(channel) = MuscleChannel::from_property_name(&curve.channel) else {
+            continue;
+        };
+        let keys = curve
+            .keyframes
+            .iter()
+            .map(|key| Keyframe::new(key[0], key[1], 0.0, 0.0))
+            .collect();
+        bindings.push(CurveBinding::float(
+            CurveBindingTarget::new("", "Transform", format!("muscle.{}", channel.name())),
+            FloatCurve::new(keys),
+        ));
+    }
+    if bindings.is_empty() {
+        return None;
+    }
+    Some(AnimationClip::new(
+        cooked.name.clone(),
+        cooked.duration,
+        cooked.sample_rate,
+        wrap_mode_from_code(cooked.wrap_mode),
+        bindings,
+        Vec::new(),
+    ))
+}
+
+fn wrap_mode_from_code(code: u8) -> WrapMode {
+    match code {
+        1 => WrapMode::Loop,
+        2 => WrapMode::PingPong,
+        3 => WrapMode::ClampForever,
+        _ => WrapMode::Once,
+    }
+}
+
+/// The clock a muscle clip runs on, wrapped the way the clip wraps.
+fn advance_humanoid_time(time: f32, delta: f32, clip: &AnimationClip) -> f32 {
+    if !delta.is_finite() {
+        return time;
+    }
+    let duration = clip.effective_duration();
+    if duration <= 0.0 {
+        return 0.0;
+    }
+    let advanced = time + delta;
+    match clip.wrap_mode {
+        WrapMode::Loop => advanced.rem_euclid(duration),
+        WrapMode::PingPong => {
+            let period = duration * 2.0;
+            let phase = advanced.rem_euclid(period);
+            if phase > duration {
+                period - phase
+            } else {
+                phase
+            }
+        }
+        WrapMode::Once | WrapMode::ClampForever => advanced.min(duration),
     }
 }
 

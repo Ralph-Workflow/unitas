@@ -1,0 +1,96 @@
+{
+  "name": "nav_walk",
+  "absent_logs": [
+    "NavPatrol could not reach waypoint"
+  ],
+  "steps": [
+    {
+      "load_scene": {
+        "path": "Assets/Scenes/NavMaze.unity"
+      }
+    },
+    {
+      "tick": {
+        "frames": 60,
+        "delta_seconds": 0.05
+      }
+    },
+    {
+      "tick": {
+        "frames": 88,
+        "delta_seconds": 0.05
+      }
+    },
+    {
+      "tick": {
+        "frames": 92,
+        "delta_seconds": 0.05
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "agent_reached_the_first_waypoint",
+      "after_step": 2,
+      "kind": "transform_position",
+      "object": "NavAgent",
+      "expected": [
+        3.1,
+        0,
+        0.1
+      ],
+      "tolerance": 0.1
+    },
+    {
+      "id": "agent_logged_the_first_waypoint",
+      "after_step": 2,
+      "kind": "log",
+      "severity": "log",
+      "contains": "NavPatrol reached waypoint 0"
+    },
+    {
+      "id": "agent_reached_the_second_waypoint",
+      "after_step": 3,
+      "kind": "transform_position",
+      "object": "NavAgent",
+      "expected": [
+        3.1,
+        0,
+        3.6
+      ],
+      "tolerance": 0.1
+    },
+    {
+      "id": "agent_logged_the_second_waypoint",
+      "after_step": 3,
+      "kind": "log",
+      "severity": "log",
+      "contains": "NavPatrol reached waypoint 1"
+    },
+    {
+      "id": "agent_reached_the_third_waypoint",
+      "after_step": 4,
+      "kind": "transform_position",
+      "object": "NavAgent",
+      "expected": [
+        -3.1,
+        0,
+        3.6
+      ],
+      "tolerance": 0.1
+    },
+    {
+      "id": "agent_logged_the_third_waypoint",
+      "after_step": 4,
+      "kind": "log",
+      "severity": "log",
+      "contains": "NavPatrol reached waypoint 2"
+    },
+    {
+      "id": "frame_count_sanity",
+      "after_step": 4,
+      "kind": "frame_count",
+      "expected": 241
+    }
+  ]
+}

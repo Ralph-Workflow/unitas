@@ -1,5 +1,9 @@
 use std::fmt;
 
+use unitas_animation::humanoid::HumanBone;
+use unitas_core::IDENTITY_ROTATION;
+
+use crate::cooked_scene::{CookedHumanoidAvatar, CookedHumanoidBone};
 use crate::dependencies::{ImportDiagnostic, ImportOutcome};
 use crate::inflate::{inflate_zlib, InflateError};
 use crate::primitive::{resolve_tangents, MeshData, SubMesh};
@@ -415,29 +419,134 @@ fn extract_named_node(node: &FbxNode) -> String {
     String::new()
 }
 
-fn map_human_bone_name(bone: &str) -> Option<&'static str> {
+/// The humanoid bone a rig node names, when the node is one.
+pub fn humanoid_bone_for_name(bone: &str) -> Option<HumanBone> {
     let lower = bone.to_ascii_lowercase();
-    if lower.contains("hip") || lower.contains("pelvis") {
-        Some("Hips")
-    } else if lower.contains("spine") {
-        Some("Spine")
-    } else if lower.contains("chest") {
-        Some("Chest")
-    } else if lower.contains("neck") {
-        Some("Neck")
-    } else if lower.contains("head") {
-        Some("Head")
-    } else if lower.contains("leftupperarm") || lower.contains("l_upperarm") {
-        Some("LeftUpperArm")
-    } else if lower.contains("rightupperarm") || lower.contains("r_upperarm") {
-        Some("RightUpperArm")
-    } else if lower.contains("leftupperleg") || lower.contains("l_thigh") {
-        Some("LeftUpperLeg")
-    } else if lower.contains("rightupperleg") || lower.contains("r_thigh") {
-        Some("RightUpperLeg")
-    } else {
-        None
+    for (left_patterns, right_patterns, left_bone, right_bone) in HUMANOID_BONE_PATTERNS {
+        if left_patterns.iter().any(|pattern| lower.contains(pattern)) {
+            return Some(*left_bone);
+        }
+        if right_patterns.iter().any(|pattern| lower.contains(pattern)) {
+            return Some(*right_bone);
+        }
     }
+    None
+}
+
+/// The rig names a humanoid bone by, per side, in the order they are read.
+const HUMANOID_BONE_PATTERNS: &[(&[&str], &[&str], HumanBone, HumanBone)] = &[
+    (&["hip", "pelvis"], &[], HumanBone::Hips, HumanBone::Hips),
+    (&["spine"], &[], HumanBone::Spine, HumanBone::Spine),
+    (&["chest"], &[], HumanBone::Chest, HumanBone::Chest),
+    (&["neck"], &[], HumanBone::Neck, HumanBone::Neck),
+    (&["head"], &[], HumanBone::Head, HumanBone::Head),
+    (
+        &["leftshoulder", "l_shoulder"],
+        &["rightshoulder", "r_shoulder"],
+        HumanBone::LeftShoulder,
+        HumanBone::RightShoulder,
+    ),
+    (
+        &["leftupperarm", "l_upperarm", "leftarm", "l_arm"],
+        &["rightupperarm", "r_upperarm", "rightarm", "r_arm"],
+        HumanBone::LeftUpperArm,
+        HumanBone::RightUpperArm,
+    ),
+    (
+        &["leftlowerarm", "l_lowerarm", "leftforearm", "l_forearm"],
+        &[
+            "rightlowerarm",
+            "r_lowerarm",
+            "rightforearm",
+            "r_forearm",
+        ],
+        HumanBone::LeftLowerArm,
+        HumanBone::RightLowerArm,
+    ),
+    (
+        &["lefthand", "l_hand"],
+        &["righthand", "r_hand"],
+        HumanBone::LeftHand,
+        HumanBone::RightHand,
+    ),
+    (
+        &["leftupperleg", "l_thigh", "leftupleg"],
+        &["rightupperleg", "r_thigh", "rightupleg"],
+        HumanBone::LeftUpperLeg,
+        HumanBone::RightUpperLeg,
+    ),
+    (
+        &["leftleg", "l_leg"],
+        &["rightleg", "r_leg"],
+        HumanBone::LeftUpperLeg,
+        HumanBone::RightUpperLeg,
+    ),
+    (
+        &["leftlowerleg", "leftcalf", "l_calf", "leftshin"],
+        &["rightlowerleg", "rightcalf", "r_calf", "rightshin"],
+        HumanBone::LeftLowerLeg,
+        HumanBone::RightLowerLeg,
+    ),
+    (
+        &["leftfoot", "l_foot"],
+        &["rightfoot", "r_foot"],
+        HumanBone::LeftFoot,
+        HumanBone::RightFoot,
+    ),
+];
+
+/// The name the avatar schema stores for a humanoid bone.
+pub fn human_bone_name(bone: HumanBone) -> &'static str {
+    match bone {
+        HumanBone::Hips => "Hips",
+        HumanBone::Spine => "Spine",
+        HumanBone::Chest => "Chest",
+        HumanBone::Neck => "Neck",
+        HumanBone::Head => "Head",
+        HumanBone::LeftShoulder => "LeftShoulder",
+        HumanBone::LeftUpperArm => "LeftUpperArm",
+        HumanBone::LeftLowerArm => "LeftLowerArm",
+        HumanBone::LeftHand => "LeftHand",
+        HumanBone::RightShoulder => "RightShoulder",
+        HumanBone::RightUpperArm => "RightUpperArm",
+        HumanBone::RightLowerArm => "RightLowerArm",
+        HumanBone::RightHand => "RightHand",
+        HumanBone::LeftUpperLeg => "LeftUpperLeg",
+        HumanBone::LeftLowerLeg => "LeftLowerLeg",
+        HumanBone::LeftFoot => "LeftFoot",
+        HumanBone::RightUpperLeg => "RightUpperLeg",
+        HumanBone::RightLowerLeg => "RightLowerLeg",
+        HumanBone::RightFoot => "RightFoot",
+    }
+}
+
+/// The avatar an imported rig's avatar metadata describes.
+pub fn humanoid_avatar_from_fbx(avatar: &FbxImportedAvatar) -> CookedHumanoidAvatar {
+    let mut bones: Vec<CookedHumanoidBone> = Vec::new();
+    for bone in &avatar.human_bones {
+        let Some(human) = humanoid_bone_for_name(&bone.bone_name) else {
+            continue;
+        };
+        let bone_name = human_bone_name(human);
+        if bones.iter().any(|existing| existing.bone == bone_name) {
+            continue;
+        }
+        bones.push(CookedHumanoidBone {
+            bone: bone_name.to_string(),
+            transform_path: bone.bone_name.clone(),
+            bind_translation: [0.0; 3],
+            bind_rotation: IDENTITY_ROTATION,
+        });
+    }
+    bones.sort_by(|left, right| left.bone.cmp(&right.bone));
+    CookedHumanoidAvatar {
+        name: avatar.name.clone(),
+        bones,
+    }
+}
+
+fn map_human_bone_name(bone: &str) -> Option<&'static str> {
+    humanoid_bone_for_name(bone).map(human_bone_name)
 }
 
 fn build_clip_keyframes(first_frame: f32, last_frame: f32, raw_values: &[f32]) -> Vec<FbxKeyframe> {

@@ -2014,6 +2014,66 @@ impl Runtime {
         let bounds = renderable.bounds;
         visible(bounds.as_ref(), &transform_to_mat4(&transform), frustum)
     }
+    /// Feeds the camera's visibility to the animators, so an off-screen
+    /// animator follows its culling mode instead of always advancing.
+    pub(crate) fn feed_animation_visibility(&mut self) {
+        if self.animation.entries.is_empty() {
+            return;
+        }
+        let updates = {
+            let frustum = self.staging_frustum();
+            let renderables = self.scene_renderables();
+            self.animation
+                .entities()
+                .into_iter()
+                .map(|entity| {
+                    let seen = self.animator_visible(entity, &renderables, frustum.as_ref());
+                    (entity, seen)
+                })
+                .collect::<Vec<_>>()
+        };
+        for (entity, seen) in updates {
+            let _ = self.animation.set_visible(entity, seen);
+        }
+    }
+    /// Whether the camera sees the animator: a renderer in its subtree that
+    /// passes the frustum test. An animator without a renderer in its
+    /// subtree stays visible, because the camera cannot rule it out.
+    fn animator_visible(
+        &self,
+        entity: EntityId,
+        renderables: &[SceneRenderable<'_>],
+        frustum: Option<&Frustum>,
+    ) -> bool {
+        let subtree = self.subtree_entities(entity);
+        let mut drew = false;
+        for renderable in renderables {
+            if !subtree.contains(&renderable.entity) {
+                continue;
+            }
+            drew = true;
+            if self.renderable_visible(renderable, frustum) {
+                return true;
+            }
+        }
+        !drew
+    }
+    /// The entity and the entities below it, so a renderer on a child of the
+    /// animator counts as the animator's own renderer.
+    fn subtree_entities(&self, entity: EntityId) -> Vec<EntityId> {
+        let mut entities = vec![entity];
+        let Some(graph) = self.scene_graph() else {
+            return entities;
+        };
+        let mut pending = vec![entity];
+        while let Some(current) = pending.pop() {
+            for child in graph.children(current) {
+                entities.push(*child);
+                pending.push(*child);
+            }
+        }
+        entities
+    }
     /// Whether a renderer draws the entity, so a reader knows the entity's
     /// move can change what the camera sees.
     pub(crate) fn has_render_renderer(&self, entity: EntityId) -> bool {

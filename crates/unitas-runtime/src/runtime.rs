@@ -1848,6 +1848,7 @@ impl Runtime {
         H: FnMut(&mut Self, &mut dyn FnMut()),
     {
         self.recompute_dirty_scene_transforms();
+        self.feed_animation_visibility();
         if self.first_tick {
             self.first_tick = false;
             if let Some(callbacks) = self.callbacks {

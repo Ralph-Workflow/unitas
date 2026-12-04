@@ -1,7 +1,11 @@
-use unitas_core::{EntityId, Transform};
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use unitas_core::{EntityId, Transform, rotate_vector};
+use unitas_physics::terrain::{InstancedDetailBatch, InstancedTreeBatch, TerrainInstancedDrawData};
 use unitas_render::{
     BlendMode, DEFAULT_MATERIAL, FULL_UV_RECT, GpuMaterialInstance, Image, Mat4, Material, Mesh,
-    MeshAttributes, PARTICLE_MATERIAL, particle_quad,
+    MeshAttributes, PARTICLE_MATERIAL, cull::Aabb, cull::Frustum, particle_quad, Vec3,
 };
 
 use crate::Runtime;
@@ -9,6 +13,9 @@ use crate::particles::ParticleDrawItem;
 use crate::runtime::RenderMaterial;
 
 use super::{transform_to_mat4, view_matrix_from_transform};
+
+const TREE_COLOR: [f32; 3] = [0.24, 0.42, 0.16];
+const GRASS_COLOR: [f32; 3] = [0.3, 0.6, 0.2];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct GpuMeshBinding {
@@ -23,6 +30,9 @@ pub struct GpuMeshBinding {
     pub material_handle: Option<u64>,
     pub lit: bool,
     pub enabled: bool,
+    /// The transforms of an instanced draw: the mesh of the binding draws
+    /// once per transform, so one batch carries a whole terrain patch.
+    pub instance_transforms: Vec<Mat4>,
 }
 
 impl GpuMeshBinding {
@@ -37,6 +47,7 @@ impl GpuMeshBinding {
             material_handle: None,
             lit,
             enabled: true,
+            instance_transforms: Vec::new(),
         }
     }
 
@@ -51,6 +62,7 @@ impl GpuMeshBinding {
             material_handle: None,
             lit,
             enabled: true,
+            instance_transforms: Vec::new(),
         }
     }
 
@@ -74,8 +86,28 @@ impl GpuMeshBinding {
             material_handle,
             lit: true,
             enabled: true,
+            instance_transforms: Vec::new(),
         }
     }
+}
+
+/// The vegetation of the terrains: the batches that draw the trees and the
+/// detail patches, with the wind the terrain reports for their instances.
+pub(crate) struct TerrainVegetationDraw {
+    pub draw_data: TerrainInstancedDrawData,
+    pub tree_wind: HashMap<[u64; 3], [f64; 3]>,
+    pub detail_wind: HashMap<[u64; 3], [f64; 3]>,
+    pub detail_colors: Vec<[f64; 3]>,
+}
+
+/// The key a world position takes in the wind maps, so a position finds the
+/// wind the terrain reported for it.
+pub(crate) const fn position_key(position: [f64; 3]) -> [u64; 3] {
+    [
+        position[0].to_bits(),
+        position[1].to_bits(),
+        position[2].to_bits(),
+    ]
 }
 
 pub fn collect_gpu_material_instances_from<'b>(
@@ -118,6 +150,19 @@ pub(super) fn instances_for_bindings<'b>(
             if layer < 32 && (culling_mask & (1u32 << layer)) == 0 {
                 continue;
             }
+        }
+        if !entry.instance_transforms.is_empty() {
+            for transform in &entry.instance_transforms {
+                instances.push(GpuMaterialInstance {
+                    mesh: &entry.mesh,
+                    attributes: entry.attributes.as_ref(),
+                    model: *transform,
+                    color: [entry.color[0], entry.color[1], entry.color[2], 1.0],
+                    material: entry.material.as_ref().unwrap_or(&DEFAULT_MATERIAL),
+                    uv_rect: FULL_UV_RECT,
+                });
+            }
+            continue;
         }
         let model = match entry.entity {
             Some(_) => match models.get(index).copied().flatten() {
@@ -290,9 +335,9 @@ pub fn scene_gpu_meshes(runtime: &Runtime) -> Vec<GpuMeshBinding> {
 
 pub(crate) fn scene_gpu_meshes_for_frustum(
     runtime: &Runtime,
-    frustum: Option<&unitas_render::cull::Frustum>,
+    frustum: Option<&Frustum>,
 ) -> Vec<GpuMeshBinding> {
-    runtime
+    let mut bindings: Vec<GpuMeshBinding> = runtime
         .scene_renderables()
         .iter()
         .filter(|renderable| runtime.renderable_visible(renderable, frustum))
@@ -306,7 +351,221 @@ pub(crate) fn scene_gpu_meshes_for_frustum(
                 renderable.material_handle,
             )
         })
-        .collect()
+        .collect();
+    bindings.extend(terrain_vegetation_bindings(runtime, frustum));
+    bindings
+}
+
+/// The vegetation the camera sees: the tree batches as billboard cards and
+/// the detail batches as grass cards, one instanced draw per batch.
+pub(crate) fn terrain_vegetation_bindings(
+    runtime: &Runtime,
+    frustum: Option<&Frustum>,
+) -> Vec<GpuMeshBinding> {
+    let draws = runtime.terrain_vegetation_draws();
+    if draws.is_empty() {
+        return Vec::new();
+    }
+    let camera = runtime
+        .scene_camera()
+        .and_then(|camera| camera.entity)
+        .and_then(|entity| runtime.entity_transform(entity));
+    let camera_position = camera.as_ref().map_or([0.0; 3], |transform| {
+        [
+            transform.translation[0] as f32,
+            transform.translation[1] as f32,
+            transform.translation[2] as f32,
+        ]
+    });
+    let camera_yaw = camera
+        .as_ref()
+        .map_or(0.0, |transform| camera_yaw_of(transform));
+    let mut bindings = Vec::new();
+    for draw in draws {
+        for batch in &draw.draw_data.tree_batches {
+            if !batch.billboard_active {
+                continue;
+            }
+            let transforms = tree_card_transforms(
+                batch,
+                &draw.tree_wind,
+                camera_position,
+                camera_yaw,
+                draw.draw_data.tree_distance,
+                frustum,
+            );
+            if transforms.is_empty() {
+                continue;
+            }
+            bindings.push(vegetation_binding(transforms, TREE_COLOR));
+        }
+        for batch in &draw.draw_data.detail_batches {
+            let transforms = detail_card_transforms(
+                batch,
+                &draw.detail_wind,
+                camera_position,
+                camera_yaw,
+                draw.draw_data.detail_distance,
+                frustum,
+            );
+            if transforms.is_empty() {
+                continue;
+            }
+            let color = detail_color(&draw.detail_colors, batch.prototype_index);
+            bindings.push(vegetation_binding(transforms, color));
+        }
+    }
+    bindings
+}
+
+/// The card a tree or a detail patch draws with: a unit quad that stands on
+/// the ground it grows from.
+fn vegetation_card() -> &'static (Mesh, MeshAttributes) {
+    static CARD: OnceLock<(Mesh, MeshAttributes)> = OnceLock::new();
+    CARD.get_or_init(|| {
+        let positions = [
+            [-0.5, 0.0, 0.0],
+            [-0.5, 1.0, 0.0],
+            [0.5, 1.0, 0.0],
+            [0.5, 0.0, 0.0],
+        ];
+        let normals = [[0.0, 0.0, -1.0]; 4];
+        let indices = [0u32, 1, 2, 0, 2, 3];
+        let mesh = Mesh::from_buffers(&positions, &normals, &indices);
+        let uvs = vec![[0.0, 1.0], [0.0, 0.0], [1.0, 0.0], [1.0, 1.0]];
+        let attributes = mesh.attributes_with_uvs(uvs);
+        (mesh, attributes)
+    })
+}
+
+/// The binding of an instanced vegetation draw: the card, the colour of the
+/// vegetation and the transform of every instance of the batch.
+fn vegetation_binding(transforms: Vec<Mat4>, color: [f32; 3]) -> GpuMeshBinding {
+    let (mesh, attributes) = vegetation_card();
+    GpuMeshBinding {
+        entity: None,
+        mesh: mesh.clone(),
+        attributes: Some(attributes.clone()),
+        model: Mat4::identity(),
+        color,
+        material: None,
+        material_handle: None,
+        lit: true,
+        enabled: true,
+        instance_transforms: transforms,
+    }
+}
+
+/// The transforms of the tree instances the camera sees: the card of every
+/// tree that stands inside the tree distance and inside the frustum.
+fn tree_card_transforms(
+    batch: &InstancedTreeBatch,
+    wind: &HashMap<[u64; 3], [f64; 3]>,
+    camera_position: [f32; 3],
+    camera_yaw: f32,
+    tree_distance: f64,
+    frustum: Option<&Frustum>,
+) -> Vec<Mat4> {
+    let mut transforms = Vec::new();
+    for (index, position) in batch.world_positions.iter().enumerate() {
+        let position = wind
+            .get(&position_key(*position))
+            .copied()
+            .unwrap_or(*position);
+        let scale = batch.scales.get(index).copied().unwrap_or(1.0);
+        let rotation = batch.rotations_y.get(index).copied().unwrap_or(0.0);
+        if !within_distance(position, camera_position, tree_distance) {
+            continue;
+        }
+        if !card_visible(position, scale, frustum) {
+            continue;
+        }
+        transforms.push(card_transform(position, scale, camera_yaw + rotation as f32));
+    }
+    transforms
+}
+
+/// The transforms of the detail instances the camera sees: the grass card of
+/// every patch that stands inside the detail distance and inside the frustum.
+fn detail_card_transforms(
+    batch: &InstancedDetailBatch,
+    wind: &HashMap<[u64; 3], [f64; 3]>,
+    camera_position: [f32; 3],
+    camera_yaw: f32,
+    detail_distance: f64,
+    frustum: Option<&Frustum>,
+) -> Vec<Mat4> {
+    let mut transforms = Vec::new();
+    for (index, position) in batch.world_positions.iter().enumerate() {
+        let position = wind
+            .get(&position_key(*position))
+            .copied()
+            .unwrap_or(*position);
+        let scale = batch.scales.get(index).copied().unwrap_or(1.0);
+        if !within_distance(position, camera_position, detail_distance) {
+            continue;
+        }
+        if !card_visible(position, scale, frustum) {
+            continue;
+        }
+        transforms.push(card_transform(position, scale, camera_yaw));
+    }
+    transforms
+}
+
+/// The colour a detail prototype draws its grass with.
+fn detail_color(colors: &[[f64; 3]], prototype: usize) -> [f32; 3] {
+    colors.get(prototype).map_or(GRASS_COLOR, |color| {
+        [color[0] as f32, color[1] as f32, color[2] as f32]
+    })
+}
+
+/// Whether an instance stands close enough to the camera to draw.
+fn within_distance(position: [f64; 3], camera: [f32; 3], limit: f64) -> bool {
+    let dx = position[0] - f64::from(camera[0]);
+    let dy = position[1] - f64::from(camera[1]);
+    let dz = position[2] - f64::from(camera[2]);
+    (dx * dx + dy * dy + dz * dz).sqrt() <= limit
+}
+
+/// Whether the card of an instance falls inside the frustum of the camera.
+fn card_visible(position: [f64; 3], scale: f64, frustum: Option<&Frustum>) -> bool {
+    let Some(frustum) = frustum else {
+        return true;
+    };
+    let height = (scale as f32).max(0.0);
+    let half = height * 0.5;
+    let bounds = Aabb {
+        min: Vec3::new(
+            position[0] as f32 - half,
+            position[1] as f32,
+            position[2] as f32 - half,
+        ),
+        max: Vec3::new(
+            position[0] as f32 + half,
+            position[1] as f32 + height,
+            position[2] as f32 + half,
+        ),
+    };
+    frustum.intersects(&bounds)
+}
+
+/// The transform of a card: it stands on its position, grows with its scale
+/// and turns with its yaw.
+fn card_transform(position: [f64; 3], scale: f64, yaw: f32) -> Mat4 {
+    let size = (scale as f32).max(0.0);
+    let (sin, cos) = yaw.sin_cos();
+    Mat4::from_cols_array([
+        cos * size, 0.0, -sin * size, 0.0, 0.0, size, 0.0, 0.0, sin * size, 0.0, cos * size, 0.0,
+        position[0] as f32, position[1] as f32, position[2] as f32, 1.0,
+    ])
+}
+
+/// The yaw of a camera: the turn its forward direction makes around the up
+/// axis, which is the turn a billboard card follows.
+fn camera_yaw_of(transform: &Transform) -> f32 {
+    let forward = rotate_vector(transform.rotation, [0.0, 0.0, 1.0]);
+    forward[0].atan2(forward[2])
 }
 
 /// The fraction of the far plane the camera-plane overlay is pulled in by.
@@ -424,6 +683,7 @@ pub fn video_camera_plane_bindings_for_camera(
             material_handle: None,
             lit: false,
             enabled: true,
+            instance_transforms: Vec::new(),
         });
     }
     bindings

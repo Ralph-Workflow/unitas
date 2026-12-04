@@ -301,15 +301,29 @@ than sample gaps:
   a lap the way a circuit race counts one: the circuit's own lap marker stands on the west
   straight, so a kart that only runs the straight track never completes a lap. The scripted
   `circuit` entry runs that loop and logs `Circuit lap 1 completed` and `Race results: 1.`.
-- **The engine reads an authored field value as text.** A prefab instance's
-  override reaches the script as the text the scene authored, and the text
-  `0` or `1` reaches a `bool` field as a boolean. The text carries no field
-  type, so an `int` or `float` field authored as `0` or `1` keeps the value
-  its C# default gives it. The grid karts author `autopilot: 1` and
-  `speedMultiplier: 0.99` to `0.95`, so the race does not meet that limit.
-  The packaged player also hands the script the prefab's own authored
-  defaults, because the cooker merges them, while the editor hands the
-  script the C# defaults until an instance overrides them.
+- **The engine carries a script's authored fields as flat scalars, and it
+  applies them before the script's Awake.** An authored value reaches the
+  script with a type now: the bridge encodes the text `0` and `1` as the JSON
+  booleans a `bool` field reads and parses an authored integer or float as a
+  JSON number (`bridge/Unitas.Bridge/BridgeHost.SceneParsing.Cooked.cs:135`
+  and `bridge/Unitas.Bridge/BridgeHost.PrefabParsing.cs:272`), and the
+  generated readers coerce the encoded value to the field's own type
+  (`bridge/UnityEngine/JsonUtility.cs:515`, `:579` and `:631`). The grid
+  karts' authored `autopilot: 1`
+  (`samples/kart-racer/Assets/Scenes/KartTrack.unity:1075`) and
+  `speedMultiplier` from `0.99` to `0.95` (`:1079` and `:1227`) reach the
+  kart script as a `bool` and a `float`
+  (`bridge/Unitas.Bridge.Tests/PrefabScriptFieldTests.cs:157`). The prefab's
+  own authored values are the defaults and an instance override wins over
+  them (`bridge/Unitas.Bridge/BridgeHost.PrefabParsing.cs:208` and `:258`),
+  and the fields are applied when the script is created
+  (`bridge/Unitas.Bridge/BridgeHost.cs:1077`), before the engine calls its
+  Awake (`crates/unitas-runtime/src/runtime_script.rs:151`). The remaining
+  limit is the shape of the transport: only flat scalar fields reach the
+  script, so a nested value or a collection is not carried
+  (`bridge/Unitas.Bridge/BridgeHost.PrefabParsing.cs:984`) and a structured
+  property path is skipped
+  (`bridge/Unitas.Bridge/BridgeHost.PrefabParsing.cs:216`).
 
 What scenario S2's recorded-input replay does not prove is recorded here
 rather than left implicit:

@@ -93,10 +93,10 @@ pub fn import_animator_controller(
         .unwrap_or(fallback_name);
 
     let parameters = parse_parameters(controller_node, &asset_label)?;
-    let layer_specs = parse_layer_specs(controller_node, guids, &asset_label)?;
+    let mut layer_specs = parse_layer_specs(controller_node, guids, &asset_label)?;
     let base_machine_id = resolve_base_machine_id(
         controller_node,
-        &layer_specs,
+        &mut layer_specs,
         first_state_machine_id,
         &asset_label,
     )?;
@@ -361,31 +361,38 @@ fn parse_layer_mask(
 
 fn resolve_base_machine_id(
     controller_node: &YamlNode,
-    layer_specs: &[LayerSpec],
+    layer_specs: &mut [LayerSpec],
     first_state_machine_id: Option<i64>,
     asset_label: &str,
 ) -> Result<i64, AnimImportError> {
+    let top_level = top_level_machine_ids(controller_node)?;
+    let layer_count = layer_specs.len().max(1);
+    if top_level.len() > 1 && top_level.len() != layer_count {
+        return Err(AnimImportError::UnsupportedConstruct {
+            asset: asset_label.to_string(),
+            member: "m_AnimatorStateMachines".to_string(),
+            reason: format!(
+                "{} top-level state machines cannot map onto {} animator layers; more than one state machine in a single layer is not supported",
+                top_level.len(),
+                layer_count
+            ),
+        });
+    }
+    if top_level.len() == layer_specs.len() {
+        for (index, spec) in layer_specs.iter_mut().enumerate() {
+            if spec.machine_id == 0 {
+                spec.machine_id = top_level[index];
+            }
+        }
+    }
     if let Some(spec) = layer_specs.first() {
         if spec.machine_id != 0 {
             return Ok(spec.machine_id);
         }
     }
-    if let Some(machines) = node_sequence(controller_node.get("m_AnimatorStateMachines"))? {
-        if machines.len() > 1 {
-            return Err(AnimImportError::UnsupportedConstruct {
-                asset: asset_label.to_string(),
-                member: "m_AnimatorStateMachines".to_string(),
-                reason: format!(
-                    "multiple state machines ({}) are not supported",
-                    machines.len()
-                ),
-            });
-        }
-        if let Some(first) = machines.first() {
-            let id = extract_file_id(first);
-            if id != 0 {
-                return Ok(id);
-            }
+    if let Some(first) = top_level.first() {
+        if *first != 0 {
+            return Ok(*first);
         }
     }
     first_state_machine_id.ok_or_else(|| AnimImportError::MalformedController {
@@ -395,11 +402,30 @@ fn resolve_base_machine_id(
     })
 }
 
+fn top_level_machine_ids(controller_node: &YamlNode) -> Result<Vec<i64>, AnimImportError> {
+    let Some(items) = node_sequence(controller_node.get("m_AnimatorStateMachines"))? else {
+        return Ok(Vec::new());
+    };
+    let mut ids = Vec::with_capacity(items.len());
+    for item in items {
+        ids.push(extract_file_id(item));
+    }
+    Ok(ids)
+}
+
 struct MachineInfo {
     default_state_id: i64,
     any_state_transitions: Vec<i64>,
     entry_transitions: Vec<i64>,
     machine_transitions: Vec<(i64, Vec<i64>)>,
+}
+
+#[derive(Default)]
+struct MachineTree {
+    order: Vec<i64>,
+    machines: BTreeMap<i64, MachineInfo>,
+    state_paths: BTreeMap<i64, String>,
+    targets: BTreeMap<i64, usize>,
 }
 
 struct ParsedMachine {
@@ -415,18 +441,17 @@ fn parse_state_machine(
     guids: &GuidIndex,
     asset_label: &str,
 ) -> Result<ParsedMachine, AnimImportError> {
-    let mut order: Vec<i64> = Vec::new();
-    let mut machines: BTreeMap<i64, MachineInfo> = BTreeMap::new();
+    let mut tree = MachineTree::default();
     collect_machine(
         machine_id,
         root_member,
         docs_by_id,
-        &mut order,
-        &mut machines,
+        &mut tree,
         asset_label,
         0,
+        "",
     )?;
-    if order.is_empty() {
+    if tree.order.is_empty() {
         return Err(AnimImportError::MalformedController {
             asset: asset_label.to_string(),
             member: "m_ChildStates".to_string(),
@@ -435,27 +460,27 @@ fn parse_state_machine(
     }
 
     let mut state_index_by_id: BTreeMap<i64, usize> = BTreeMap::new();
-    let mut target_index_by_id: BTreeMap<i64, usize> = BTreeMap::new();
-    for (idx, state_id) in order.iter().copied().enumerate() {
+    for (idx, state_id) in tree.order.iter().copied().enumerate() {
         state_index_by_id.insert(state_id, idx);
-        target_index_by_id.insert(state_id, idx);
     }
-    for (id, info) in &machines {
+    let mut target_index_by_id = state_index_by_id.clone();
+    for (id, info) in &tree.machines {
         if info.default_state_id == 0 {
             continue;
         }
         let default_idx = resolve_default_state_index(
             info.default_state_id,
             &state_index_by_id,
-            &machines,
+            &tree.machines,
             asset_label,
         )?;
         target_index_by_id.insert(*id, default_idx);
     }
+    tree.targets = target_index_by_id;
 
-    let mut states = Vec::with_capacity(order.len());
+    let mut states = Vec::with_capacity(tree.order.len());
     let mut transitions = Vec::new();
-    for (source_idx, state_id) in order.iter().copied().enumerate() {
+    for (source_idx, state_id) in tree.order.iter().copied().enumerate() {
         let state_doc = docs_by_id.get(&state_id).copied().ok_or_else(|| {
             AnimImportError::UnresolvedReference {
                 asset: asset_label.to_string(),
@@ -481,11 +506,11 @@ fn parse_state_machine(
             .get("AnimatorState")
             .unwrap_or(&state_doc.root);
         let (state, state_transitions) = parse_state(
+            &tree,
             state_id,
             source_idx,
             state_node,
             docs_by_id,
-            &target_index_by_id,
             guids,
             asset_label,
         )?;
@@ -493,20 +518,20 @@ fn parse_state_machine(
         transitions.extend(state_transitions);
     }
 
-    for info in machines.values() {
+    for info in tree.machines.values() {
         for trans_id in &info.any_state_transitions {
             transitions.push(parse_transition(
                 *trans_id,
                 None,
                 docs_by_id,
-                &target_index_by_id,
+                &tree.targets,
                 asset_label,
             )?);
         }
     }
-    for info in machines.values() {
+    for info in tree.machines.values() {
         for (first_id, trans_ids) in &info.machine_transitions {
-            let source_idx = target_index_by_id.get(first_id).copied().ok_or_else(|| {
+            let source_idx = tree.targets.get(first_id).copied().ok_or_else(|| {
                 AnimImportError::UnresolvedReference {
                     asset: asset_label.to_string(),
                     member: "AnimatorStateMachine.m_StateMachineTransitions".to_string(),
@@ -518,7 +543,7 @@ fn parse_state_machine(
                     *trans_id,
                     Some(source_idx),
                     docs_by_id,
-                    &target_index_by_id,
+                    &tree.targets,
                     asset_label,
                 )?);
             }
@@ -526,7 +551,7 @@ fn parse_state_machine(
     }
 
     let root_info =
-        machines
+        tree.machines
             .get(&machine_id)
             .ok_or_else(|| AnimImportError::MalformedController {
                 asset: asset_label.to_string(),
@@ -537,11 +562,11 @@ fn parse_state_machine(
         resolve_default_state_index(
             root_info.default_state_id,
             &state_index_by_id,
-            &machines,
+            &tree.machines,
             asset_label,
         )?
     } else {
-        resolve_entry_state(root_info, docs_by_id, &target_index_by_id, asset_label)?
+        resolve_entry_state(root_info, docs_by_id, &tree.targets, asset_label)?
     };
     Ok(ParsedMachine {
         states,
@@ -554,10 +579,10 @@ fn collect_machine(
     machine_id: i64,
     member: &str,
     docs_by_id: &BTreeMap<i64, &Document>,
-    order: &mut Vec<i64>,
-    machines: &mut BTreeMap<i64, MachineInfo>,
+    tree: &mut MachineTree,
     asset_label: &str,
     depth: usize,
+    parent_path: &str,
 ) -> Result<(), AnimImportError> {
     if depth > MAX_MACHINE_NESTING_DEPTH {
         return Err(AnimImportError::MalformedController {
@@ -591,6 +616,18 @@ fn collect_machine(
         .root
         .get("AnimatorStateMachine")
         .unwrap_or(&machine_doc.root);
+    let machine_name = machine_node
+        .get("m_Name")
+        .and_then(YamlNode::as_str)
+        .map(str::trim)
+        .filter(|s: &&str| !s.is_empty())
+        .unwrap_or("StateMachine")
+        .to_string();
+    let machine_path = if parent_path.is_empty() {
+        machine_name
+    } else {
+        format!("{parent_path}.{machine_name}")
+    };
     let mut info = MachineInfo {
         default_state_id: machine_node
             .get("m_DefaultState")
@@ -611,7 +648,19 @@ fn collect_machine(
                     reason: "child state reference has missing or zero fileID".to_string(),
                 });
             }
-            order.push(state_id);
+            tree.order.push(state_id);
+            tree.state_paths.insert(
+                state_id,
+                state_qualified_name(state_id, docs_by_id, &machine_path),
+            );
+            collect_state_children(
+                state_id,
+                &machine_path,
+                docs_by_id,
+                tree,
+                asset_label,
+                depth + 1,
+            )?;
         }
     }
     if let Some(items) = node_sequence(machine_node.get("m_ChildStateMachines"))? {
@@ -629,10 +678,10 @@ fn collect_machine(
                 sub_id,
                 "AnimatorStateMachine.m_ChildStateMachines",
                 docs_by_id,
-                order,
-                machines,
+                tree,
                 asset_label,
                 depth + 1,
+                &machine_path,
             )?;
         }
     }
@@ -667,8 +716,84 @@ fn collect_machine(
             info.machine_transitions.push((first_id, trans_ids));
         }
     }
-    machines.insert(machine_id, info);
+    tree.machines.insert(machine_id, info);
     Ok(())
+}
+
+fn collect_state_children(
+    state_id: i64,
+    state_path: &str,
+    docs_by_id: &BTreeMap<i64, &Document>,
+    tree: &mut MachineTree,
+    asset_label: &str,
+    depth: usize,
+) -> Result<(), AnimImportError> {
+    if depth > MAX_MACHINE_NESTING_DEPTH {
+        return Err(AnimImportError::MalformedController {
+            asset: asset_label.to_string(),
+            member: format!("AnimatorState({state_id}).m_ChildStates"),
+            reason: "state machine nesting exceeds 32 levels (circular m_ChildStates?)".to_string(),
+        });
+    }
+    let Some(state_doc) = docs_by_id.get(&state_id).copied() else {
+        return Ok(());
+    };
+    let state_node = state_doc.root.get("AnimatorState").unwrap_or(&state_doc.root);
+    let Some(items) = node_sequence(state_node.get("m_ChildStates"))? else {
+        return Ok(());
+    };
+    let parent_path = tree
+        .state_paths
+        .get(&state_id)
+        .cloned()
+        .unwrap_or_else(|| state_path.to_string());
+    for (index, item) in items.iter().enumerate() {
+        let state_ref = item.get("m_State").unwrap_or(item);
+        let child_id = extract_file_id(state_ref);
+        if child_id == 0 {
+            return Err(AnimImportError::MalformedController {
+                asset: asset_label.to_string(),
+                member: format!("AnimatorState({state_id}).m_ChildStates[{index}]"),
+                reason: "child state reference has missing or zero fileID".to_string(),
+            });
+        }
+        tree.order.push(child_id);
+        tree.state_paths.insert(
+            child_id,
+            state_qualified_name(child_id, docs_by_id, &parent_path),
+        );
+        collect_state_children(
+            child_id,
+            &parent_path,
+            docs_by_id,
+            tree,
+            asset_label,
+            depth + 1,
+        )?;
+    }
+    Ok(())
+}
+
+fn state_qualified_name(
+    state_id: i64,
+    docs_by_id: &BTreeMap<i64, &Document>,
+    path: &str,
+) -> String {
+    let Some(state_doc) = docs_by_id.get(&state_id).copied() else {
+        return format!("{path}.State_{state_id}");
+    };
+    let state_node = state_doc.root.get("AnimatorState").unwrap_or(&state_doc.root);
+    format!("{path}.{}", state_name_of(state_node, state_id))
+}
+
+fn state_name_of(state_node: &YamlNode, state_id: i64) -> String {
+    state_node
+        .get("m_Name")
+        .and_then(YamlNode::as_str)
+        .map(str::trim)
+        .filter(|s: &&str| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("State_{state_id}"))
 }
 
 fn resolve_default_state_index(
@@ -737,30 +862,20 @@ fn resolve_entry_state(
 }
 
 fn parse_state(
+    tree: &MachineTree,
     state_id: i64,
     source_idx: usize,
     state_node: &YamlNode,
     docs_by_id: &BTreeMap<i64, &Document>,
-    state_index_by_id: &BTreeMap<i64, usize>,
     guids: &GuidIndex,
     asset_label: &str,
 ) -> Result<(AnimatorState, Vec<StateTransition>), AnimImportError> {
-    if let Some(child_states) = node_sequence(state_node.get("m_ChildStates"))? {
-        if !child_states.is_empty() {
-            return Err(AnimImportError::UnsupportedConstruct {
-                asset: asset_label.to_string(),
-                member: format!("AnimatorState({state_id}).m_ChildStates"),
-                reason: "sub-state machines on AnimatorState are not supported".to_string(),
-            });
-        }
-    }
-    let state_name = state_node
-        .get("m_Name")
-        .and_then(YamlNode::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("State_{state_id}"));
+    let state_name = state_name_of(state_node, state_id);
+    let qualified_name = tree
+        .state_paths
+        .get(&state_id)
+        .cloned()
+        .unwrap_or_else(|| state_name.clone());
     let speed = node_f64(state_node, "m_Speed", 1.0) as f32;
     let write_defaults = node_bool(state_node, "m_WriteDefaultValues", true);
     let state_loop_override = state_node
@@ -771,7 +886,7 @@ fn parse_state(
         });
 
     let motion = parse_state_motion(
-        &state_name,
+        &qualified_name,
         state_node.get("m_Motion"),
         state_loop_override,
         docs_by_id,
@@ -779,7 +894,7 @@ fn parse_state(
         asset_label,
     )?;
 
-    let mut state = AnimatorState::with_speed(state_name.clone(), motion, speed);
+    let mut state = AnimatorState::with_speed(state_name, motion, speed);
     state.write_defaults = write_defaults;
 
     let mut state_transitions = Vec::new();
@@ -793,7 +908,7 @@ fn parse_state(
                 trans_id,
                 Some(source_idx),
                 docs_by_id,
-                state_index_by_id,
+                &tree.targets,
                 asset_label,
             )?;
             state_transitions.push(transition);

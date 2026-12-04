@@ -1,6 +1,8 @@
 use std::fmt;
 use std::path::Path;
 
+use unitas_animation::humanoid::MuscleChannel;
+
 use crate::dependencies::{ImportDiagnostic, ImportOutcome};
 use crate::unity_yaml::{parse, YamlError, YamlNode};
 
@@ -10,6 +12,8 @@ mod controller_import;
 pub use controller_import::import_animator_controller;
 
 pub const ANIMATION_CLIP_CLASS_ID: u32 = 74;
+
+const TRANSFORM_CLASS_ID: i32 = 4;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AnimKeyframeVec3 {
@@ -561,10 +565,11 @@ pub fn import_animation_clip(
     let rotation_curves = parse_quat_curves(clip_node.get("m_RotationCurves"))?;
     let euler_curves = parse_vec3_curves(clip_node.get("m_EulerCurves"))?;
     let scale_curves = parse_vec3_curves(clip_node.get("m_ScaleCurves"))?;
-    let float_curves = parse_float_curves(clip_node.get("m_FloatCurves"))?;
+    let mut float_curves = parse_float_curves(clip_node.get("m_FloatCurves"))?;
     let pptr_curves = parse_pptr_curves(clip_node.get("m_PPtrCurves"))?;
     let settings = parse_clip_settings(clip_node.get("m_AnimationClipSettings"));
     let events = parse_events(clip_node.get("m_Events"))?;
+    normalize_muscle_curves(&mut float_curves);
 
     Ok(ImportedAnimationClip {
         name,
@@ -582,6 +587,53 @@ pub fn import_animation_clip(
         settings,
         events,
     })
+}
+
+/// The muscle a float curve drives, when the curve is a muscle curve.
+///
+/// Unity authors a humanoid clip's muscles as float curves whose property
+/// names the muscle (`Left Arm Down-Up`), and the engine names the same
+/// muscle `muscle.LeftArmDownUp` so the muscle path recognizes it.
+pub fn muscle_channel_for_curve(property: &str, path: &str) -> Option<MuscleChannel> {
+    MuscleChannel::ALL
+        .into_iter()
+        .find(|channel| {
+            muscle_name_matches(*channel, property) || muscle_name_matches(*channel, path)
+        })
+}
+
+/// Restates a muscle curve as a float curve the controller import accepts.
+///
+/// A muscle curve rides on the Animator component, and the muscle path reads
+/// the property name alone, so the curve keeps its keys under the muscle
+/// name and loses the transform path it never used.
+fn normalize_muscle_curves(curves: &mut [AnimFloatCurve]) {
+    for curve in curves.iter_mut() {
+        let Some(channel) = muscle_channel_for_curve(&curve.attribute, &curve.path) else {
+            continue;
+        };
+        curve.attribute = format!("muscle.{}", channel.name());
+        curve.path.clear();
+        curve.class_id = TRANSFORM_CLASS_ID;
+    }
+}
+
+fn muscle_name_matches(channel: MuscleChannel, name: &str) -> bool {
+    let normalized = normalize_muscle_name(name);
+    !normalized.is_empty() && normalized == normalize_muscle_name(channel.name())
+}
+
+fn normalize_muscle_name(name: &str) -> String {
+    let trimmed = name.trim();
+    let stripped = trimmed
+        .strip_prefix("muscle.")
+        .or_else(|| trimmed.strip_prefix("Muscle."))
+        .unwrap_or(trimmed);
+    stripped
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric())
+        .map(|character| character.to_ascii_lowercase())
+        .collect()
 }
 
 pub fn anim_import_outcome(
