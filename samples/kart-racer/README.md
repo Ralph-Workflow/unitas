@@ -74,7 +74,7 @@ race (gate, grid, finish order, restart).
     the circuit: the race manager then counts the lap from the lap markers in
     order (start line, `LapTrigger2`, `LapTrigger3`, `LapTrigger2`, start line
     again), times the lap and logs `Circuit lap 1 completed in 41.2 s`.
-- **Playtest Scenarios (`Scenarios/`, seven files)**:
+- **Playtest Scenarios (`Scenarios/`, ten files)**:
   - `settle.json` — the kart rests on its suspension at the analytic ride
     height: the suspension carries the 150 kg body on four springs, so the
     compression is `0.5 * 0.3 + 150 * 9.81 / (4 * 35000) = 0.1605 m`, the
@@ -126,13 +126,17 @@ race (gate, grid, finish order, restart).
     upper bound: the loop is 206 m long and the grid keeps about 6 m/s over
     it, so a lap takes about 35 s, while a kart without yaw response drives
     straight into the far wall and never completes a lap at all.
-  - `sample-proof.json` — the proof manifest: the nine scripted entries
+  - `sample-proof.json` — the proof manifest: the fourteen scripted entries
     (`settle`, `drive`, `steer`, `brake`, the packaged replays
-    `drive_packaged`, `brake_packaged` and `steer_packaged`, and the race
-    entries `race` and `race_packaged`) and the five
+    `drive_packaged`, `brake_packaged` and `steer_packaged`, the race
+    entries `race` and `race_packaged`, and the recorded-race entries
+    `race_record`, `race_replay` and `race_replay_packaged`) and the seven
     headless editor
     entries (`editor_settle`, `editor_drive`, `editor_steer`,
-    `editor_brake` and `editor_race`). `drive` carries `--repeat 2`, so the
+    `editor_brake`, `editor_circuit`, `editor_race` and
+    `editor_race_replay`). The four recorded-race entries name
+    `Scenarios/race_input.json` as their reference. `drive` carries
+    `--repeat 2`, so the
     lane also proves
     that two runs of the same scenario give the same result.
     `drive_packaged` replays `Scenarios/drive.json` against the packaged
@@ -154,6 +158,26 @@ race (gate, grid, finish order, restart).
     it in the headless editor front end and `circuit_packaged` replays it
     against the packaged player, asserting that the circuit was armed, that a
     kart completed the circuit lap and that the race logged its result.
+  - `race_record.json` — the record scenario, the machine producer of the
+    committed recording: the race flow with the engine's recorder enabled
+    around the driving window. It presses the start key, enables
+    `record_input`, holds `W` down for 900 frames, releases it, disables the
+    recorder, lets the grid finish and restarts the race with `R`. Its
+    checkpoints pin the grid before the start, `Race started`, the third lap,
+    the race result and the reloaded grid after the restart, and the run's
+    report carries the recorded window in its `recorded_input` section.
+  - `race_input.json` — the committed recording, machine-produced by the
+    `race_record` run and not hand-written: `version` 1, `delta_seconds`
+    0.02, `duration_frames` 900 and two key events (`W` down at frame 0, `W`
+    released at frame 900). This is the stream the replay reads.
+  - `race_replay.json` — the S2 scenario: the grid waits behind the start
+    line, the start key releases it, a `replay_input` step injects the
+    committed stream, and the replayed input drives the player kart through
+    three laps, the race logs its result over six karts and the `R` key
+    reloads the grid. Its checkpoints pin the grid before the start, the six
+    karts the race releases, `Lap 1 completed`, `Lap 2 completed`, `Lap 3
+    completed`, the result line and its sixth entry, and the reloaded grid
+    after the restart.
 
 ## How to run it
 
@@ -180,7 +204,10 @@ headless editor front end: `settle`, `drive`, `steer`, `brake`, the packaged
 replays `drive_packaged`, `brake_packaged` and `steer_packaged` and the race
 `race` in the scripted front end, `editor_settle`, `editor_drive`,
 `editor_steer`, `editor_brake` and `editor_race` in the headless editor front
-end, and the race `race_packaged` in the packaged replay front end. `drive`
+end, and the race `race_packaged` in the packaged replay front end. The
+recorded-race entries join them: `race_record` and `race_replay` in the
+scripted front end, `editor_race_replay` in the headless editor front end and
+`race_replay_packaged` in the packaged replay front end. `drive`
 runs with `--repeat 2`, so the lane also proves that two runs of the same
 scenario give the same result (PHY-004).
 
@@ -188,13 +215,15 @@ Each proof entry names one front end family, as the repo's manifest contract
 requires: the entries claimed by the scripted front end and the entries
 claimed by the headless editor front end are disjoint sets.
 
-All fourteen scenario entries (`settle`, `drive`, `steer`, `brake`,
+All twenty-one manifest entries (`settle`, `drive`, `steer`, `brake`,
 `drive_packaged`, `brake_packaged`, `steer_packaged`, `race`, `race_packaged`,
-`editor_settle`, `editor_drive`, `editor_steer`, `editor_brake`,
-`editor_race`) and `native-scripted-launch:kart-racer`
+`race_record`, `race_replay`, `race_replay_packaged`, `editor_settle`,
+`editor_drive`, `editor_steer`, `editor_brake`, `editor_circuit`,
+`editor_race`, `editor_race_replay`, `circuit`, `circuit_packaged`)
+and `native-scripted-launch:kart-racer`
 pass in `python3 -m tools.verify_samples --project kart-racer`, which exits 0
-on this tree (measured on this host on 2026-12-04). The manifest's fourteen
-entries and the native launch, with their per-entry result:
+on this tree (measured on this host on 2026-12-04). The manifest's
+twenty-one entries and the native launch, with their per-entry result:
 
 - `settle`, `editor_settle` — passed.
 - `drive`, `editor_drive` — passed.
@@ -210,6 +239,15 @@ entries and the native launch, with their per-entry result:
 - `editor_race` — passed in the headless editor front end.
 - `race_packaged` — passed in the scripted front end, and the packaged
   replay `packaged-kart-racer:race_packaged` — passed.
+- `race_record` — passed in the scripted front end; its report carries the
+  recorded window that the committed `Scenarios/race_input.json` holds.
+- `race_replay` — passed in the scripted front end, and repeatable: the
+  entry runs with `--repeat 2` and the two runs of the replay agree.
+- `editor_race_replay` — passed in the headless editor front end.
+- `race_replay_packaged` — passed in the scripted front end, and the packaged
+  replay `packaged-kart-racer:race_replay_packaged` — passed.
+- `circuit`, `editor_circuit`, `circuit_packaged` — passed on their three
+  front ends, as the circuit paragraph below records.
 - `native-scripted-launch:kart-racer` — passed.
 
 The circuit entries (`circuit`, `editor_circuit`, `circuit_packaged`) are
@@ -240,9 +278,9 @@ kart drives the 83 m x 20 m loop under the waypoint autopilot, a lap counts
 only when a kart takes the circuit's lap marker twice, the race manager times
 the lap and logs it, and the race manager logs the result of the circuit race.
 
-It does not prove the recorded-input replay either: the circuit script drives
+It does not prove the recorded-input replay itself: the circuit script drives
 the grid from the game code, not from a recorded input stream that the front
-ends replay.
+ends replay. The straight-track race proves that, in `Scenarios/race_replay.json`.
 
 ### What the race proves and what it does not
 
@@ -273,7 +311,41 @@ than sample gaps:
   defaults, because the cooker merges them, while the editor hands the
   script the C# defaults until an instance overrides them.
 
-What is still open for scenario S2 is the recorded-input replay: the race
-script drives the grid from the game code, not from a recorded input stream
-that the front ends replay. The `race` entry proves the race flow, not the
-replay of a recorded race.
+What scenario S2's recorded-input replay does not prove is recorded here
+rather than left implicit:
+
+- **The countdown and pause half of S2 (RUN-004) and its HUD text are still
+  not demonstrated.** The replay proves the race flow and the restart; the
+  pre-race countdown and the pause behaviour, and the speed, lap and results
+  HUD text, are not asserted by any entry.
+- **The recorder captures the injections the scenario runner performs.** It
+  records the input values and transitions with their device identity and
+  their frame timing; scene changes, focus, pause and application events are
+  not captured, and an injection made outside a scenario is not captured
+  either.
+- **The replay runs under declared compatible conditions.** The stream is
+  frame-anchored: it replays against the scenario's own deterministic frame
+  clock, at the headless fixed step, with no frame-rate sweep — a swept
+  scenario retimes its tick steps and passes a replay step through verbatim,
+  so a swept replay would not replay the recorded frames, and a swept
+  document also loses its base directory, so a replay step inside a swept
+  scenario is not supported.
+- **The stream's length is the authored document's own budget.** The parse
+  rejects a negative frame count and every event frame outside
+  `[0, duration_frames]`, and the replay step then ticks exactly the frames
+  the stream declares, so the step cannot run longer than the stream says;
+  the stream declares how long the race is driven.
+- **A replay reports the first observed divergence.** An input mismatch — an
+  unreadable stream, a wrong version, an unknown device kind or a failed
+  injection — fails the step as a `replay_input:` error naming the file and
+  the event index; a game-state mismatch fails a checkpoint with its expected
+  and observed values. The first failed checkpoint in report order is the
+  first observed divergence.
+- **The determinism claim is limited.** The recorded frames reproduce the
+  race on this host; cross-platform physics, floating-point, rendering and
+  device behaviour are not presumed deterministic, and uncontrolled network
+  state, external services, wall-clock time, platform scheduling and project
+  randomness are not captured by a frame-anchored stream.
+- **The restart proves the player kart's grid pose.** The restart reloads
+  the track and the player kart is back on its marks; the other five karts'
+  poses after the restart are not pinned by a checkpoint.

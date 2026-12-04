@@ -492,7 +492,7 @@ namespace Unitas.Editor.Mcp
                 JsonObject answer;
                 try
                 {
-                    answer = worker.SendCommand(BuildWorkerRequest(stagedPath, editorResults));
+                    answer = worker.SendCommand(BuildWorkerRequest(stagedPath, projectRoot, editorResults));
                 }
                 catch (McpError error)
                 {
@@ -530,12 +530,16 @@ namespace Unitas.Editor.Mcp
             return stagedPath;
         }
 
-        private static JsonObject BuildWorkerRequest(string scenarioPath, JsonArray editorResults)
+        private static JsonObject BuildWorkerRequest(
+            string scenarioPath,
+            string projectRoot,
+            JsonArray editorResults)
         {
             JsonObject request = new JsonObject
             {
                 ["cmd"] = "scenario",
                 ["path"] = scenarioPath,
+                ["base_directory"] = projectRoot,
                 ["repeat"] = 1,
             };
             JsonArray editorOps = BuildEditorOps(editorResults);

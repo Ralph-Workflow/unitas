@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "delta_seconds": 0.02,
+  "duration_frames": 900,
+  "events": [
+    {
+      "frame": 0,
+      "key": "W",
+      "kind": "key",
+      "pressed": true
+    },
+    {
+      "frame": 900,
+      "key": "W",
+      "kind": "key",
+      "pressed": false
+    }
+  ]
+}

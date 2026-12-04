@@ -15,6 +15,8 @@ namespace Unitas.Bridge.Playtest
         SetFixedTimestep,
         SetQuality,
         InjectGamepadAxis,
+        RecordInput,
+        ReplayInput,
     }
 
     public abstract class ScenarioStep
@@ -158,6 +160,32 @@ namespace Unitas.Bridge.Playtest
         public double Value { get; }
 
         public override ScenarioStepKind Kind => ScenarioStepKind.InjectGamepadAxis;
+    }
+
+    public sealed class RecordInputStep : ScenarioStep
+    {
+        public RecordInputStep(bool enabled)
+        {
+            Enabled = enabled;
+        }
+
+        public bool Enabled { get; }
+
+        public override ScenarioStepKind Kind => ScenarioStepKind.RecordInput;
+    }
+
+    public sealed class ReplayInputStep : ScenarioStep
+    {
+        public ReplayInputStep(string file)
+        {
+            File = file;
+        }
+
+        // The stream file, resolved against the scenario document's base
+        // directory when the step runs.
+        public string File { get; }
+
+        public override ScenarioStepKind Kind => ScenarioStepKind.ReplayInput;
     }
 
     public enum CheckpointKind

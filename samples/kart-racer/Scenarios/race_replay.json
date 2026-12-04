@@ -1,0 +1,138 @@
+{
+  "name": "kart_race_replay",
+  "steps": [
+    {
+      "load_scene": {
+        "path": "Assets/Scenes/KartTrack.unity"
+      }
+    },
+    {
+      "tick": {
+        "frames": 100,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "Return",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 2,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "Return",
+        "pressed": false
+      }
+    },
+    {
+      "replay_input": {
+        "file": "Scenarios/race_input.json"
+      }
+    },
+    {
+      "tick": {
+        "frames": 120,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "R",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 60,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "R",
+        "pressed": false
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "the_grid_waits_behind_the_start_line",
+      "after_step": 2,
+      "kind": "transform_position",
+      "object": "Kart",
+      "expected": [
+        0,
+        0.7395,
+        -6
+      ],
+      "tolerance": 0.05
+    },
+    {
+      "id": "the_race_starts",
+      "after_step": 6,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Race started"
+    },
+    {
+      "id": "the_grid_holds_six_karts",
+      "after_step": 6,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Race started with 6 karts"
+    },
+    {
+      "id": "the_first_lap_completes",
+      "after_step": 6,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Lap 1 completed"
+    },
+    {
+      "id": "the_second_lap_completes",
+      "after_step": 6,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Lap 2 completed"
+    },
+    {
+      "id": "the_karts_complete_the_last_lap",
+      "after_step": 6,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Lap 3 completed"
+    },
+    {
+      "id": "the_race_has_a_result",
+      "after_step": 6,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Race results: 1."
+    },
+    {
+      "id": "the_results_list_six_karts",
+      "after_step": 6,
+      "kind": "log",
+      "severity": "log",
+      "contains": "6. Kart"
+    },
+    {
+      "id": "the_restart_reloads_the_grid",
+      "after_step": 9,
+      "kind": "transform_position",
+      "object": "Kart",
+      "expected": [
+        0,
+        0.7395,
+        -6
+      ],
+      "tolerance": 0.05
+    }
+  ]
+}

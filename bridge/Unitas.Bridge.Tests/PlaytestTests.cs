@@ -56,6 +56,20 @@ namespace Unitas.Bridge.Tests
         }
     }
 
+    public sealed class PlaytestInputProbeScript : MonoBehaviour
+    {
+        private readonly List<bool> _keyStates = new List<bool>();
+
+        public KeyCode WatchedKey { get; set; } = KeyCode.W;
+
+        public IReadOnlyList<bool> KeyStates => _keyStates;
+
+        public override void Update()
+        {
+            _keyStates.Add(Input.GetKey(WatchedKey));
+        }
+    }
+
     public sealed class PlaytestCameraScript : MonoBehaviour
     {
         public PlaytestCameraScript()
@@ -123,6 +137,7 @@ namespace Unitas.Bridge.Tests
     {
         private const string FixtureDirectory = "bridge/Unitas.Bridge.Tests/Fixtures/playtest/";
         private const string SceneFileName = "Assets/Scenes/playtest_scene.unity";
+        private const string ProbeScenePath = "crates/unitas-runtime/tests/fixtures/scene_with_script.unity";
         private const string BallGuid = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
         private const string RecorderGuid = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
         private const string CameraGuid = "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3";
@@ -168,6 +183,11 @@ namespace Unitas.Bridge.Tests
                 OpTimeDocumentRejectsMalformedCheckpoints();
                 RepeatabilityComparesOpTimeCheckpointsByStatusOnly();
                 ReloadedSceneKeepsCameraRenderable();
+                RecordInputReportsTheRecordedStream();
+                ReplayInputInjectsTheStreamEventsAtTheirFrames();
+                ReplayInputReportsAnUnknownEventKindAsAStepError();
+                ReplayInputReportsAnUnreadableStreamAsAStepError();
+                ReplayInputReportsAGameStateDivergenceAsACheckpointFailure();
                 SetQualityStepParsesRequestedLevel();
                 SetFixedTimestepStepSetsTheRuntimeFixedStep();
                 VisualReferenceTests.Run();
@@ -214,6 +234,7 @@ namespace Unitas.Bridge.Tests
             }
 
             Check.That("Full pass collected log messages", GetArray(report, "messages").Count > 0);
+            Check.That("Full pass reports no recorded input", report["recorded_input"] == null);
 
             JsonArray captures = GetArray(report, "captures");
             Check.Equal("Full pass captured one frame", 1, captures.Count);
@@ -270,6 +291,265 @@ namespace Unitas.Bridge.Tests
                 + " \"width\": 64, \"height\": 64, \"expected_non_background_pixels\": 2080 }"
                 + "]"
                 + "}";
+        }
+
+        private static void RecordInputReportsTheRecordedStream()
+        {
+            string scene = "\"" + ResolveFixture(FixtureDirectory + SceneFileName) + "\"";
+            ScenarioDocument document = ScenarioDocument.Parse(
+                "{"
+                + "\"name\": \"record-input\","
+                + "\"scene\": " + scene + ","
+                + "\"steps\": ["
+                + "{ \"record_input\": { \"enabled\": true } },"
+                + "{ \"tick\": { \"frames\": 2, \"delta_seconds\": 0.02 } },"
+                + "{ \"inject_key\": { \"key\": \"W\", \"pressed\": true } },"
+                + "{ \"tick\": { \"frames\": 1, \"delta_seconds\": 0.02 } },"
+                + "{ \"inject_key\": { \"key\": \"W\", \"pressed\": false } },"
+                + "{ \"record_input\": { \"enabled\": false } }"
+                + "]"
+                + "}");
+            ScenarioResult result = new ScenarioRunner().Run(document);
+            JsonNode report = ParseReport(result);
+
+            JsonNode recorded = GetNode(report, "recorded_input");
+            Check.Equal("Recorded stream carries the schema version", 1, GetInt(recorded, "version"));
+            Check.Equal("Recorded stream carries the tick delta", 0.02, GetDouble(recorded, "delta_seconds"));
+            Check.Equal("Recorded stream counts the frames ticked while recording", 3, GetInt(recorded, "duration_frames"));
+
+            JsonArray events = GetArray(recorded, "events");
+            Check.Equal("Recorded stream holds both injections", 2, events.Count);
+            if (events.Count == 2)
+            {
+                JsonNode first = events[0]!;
+                Check.Equal("First recorded event sits after the two ticked frames", 2, GetInt(first, "frame"));
+                Check.Equal("First recorded event is a key", "key", GetString(first, "kind"));
+                Check.Equal("First recorded event carries the key", "W", GetString(first, "key"));
+                Check.That("First recorded event carries the pressed state", first["pressed"] != null && GetBool(first, "pressed"));
+
+                JsonNode second = events[1]!;
+                Check.Equal("Second recorded event sits after the three ticked frames", 3, GetInt(second, "frame"));
+                Check.Equal("Second recorded event is a key", "key", GetString(second, "kind"));
+                Check.Equal("Second recorded event carries the key", "W", GetString(second, "key"));
+                Check.That("Second recorded event carries the released state", second["pressed"] != null && !GetBool(second, "pressed"));
+            }
+        }
+
+        private static void ReplayInputInjectsTheStreamEventsAtTheirFrames()
+        {
+            string directory = WriteInputStream(
+                "replay-frames",
+                "{"
+                + "\"version\": 1, \"delta_seconds\": 0.02, \"duration_frames\": 8,"
+                + "\"events\": ["
+                + "{ \"frame\": 0, \"kind\": \"key\", \"key\": \"W\", \"pressed\": true },"
+                + "{ \"frame\": 4, \"kind\": \"key\", \"key\": \"W\", \"pressed\": false }"
+                + "]"
+                + "}");
+            try
+            {
+                PlaytestInputProbeScript probe = new PlaytestInputProbeScript { WatchedKey = KeyCode.W };
+                ScriptGlueRegistry.Register(0UL, 1UL, () => probe);
+                ScenarioDocument document = ScenarioDocument.Parse(
+                    "{"
+                    + "\"name\": \"replay-input\","
+                    + "\"steps\": ["
+                    + "{ \"load_scene\": { \"path\": \"" + ResolveFixture(ProbeScenePath) + "\" } },"
+                    // The runtime's first tick only initializes the scene's
+                    // scripts, so the warm-up tick keeps the probe's frame
+                    // index aligned with the stream's frame offsets.
+                    + "{ \"tick\": { \"frames\": 1, \"delta_seconds\": 0.02 } },"
+                    + "{ \"replay_input\": { \"file\": \"stream.json\" } }"
+                    + "]"
+                    + "}",
+                    directory);
+                ScenarioResult result = new ScenarioRunner().Run(document);
+                JsonNode report = ParseReport(result);
+
+                Check.Equal("Replay scenario status is passed", "passed", GetString(report, "status"));
+                JsonArray steps = GetArray(report, "steps");
+                Check.Equal("Replay scenario reports every step", 3, steps.Count);
+                if (steps.Count == 3)
+                {
+                    Check.Equal("Replay step reports the stream's frame count", 8, GetInt(steps[2]!, "frames"));
+                }
+
+                Check.Equal("The probe observed one frame per stream frame", 8, probe.KeyStates.Count);
+                if (probe.KeyStates.Count == 8)
+                {
+                    Check.Equal("The probe sees the key held on the frame it is pressed", true, probe.KeyStates[0]);
+                    Check.Equal("The probe sees the key held before the release frame", true, probe.KeyStates[3]);
+                    Check.Equal("The probe sees the key released on the release frame", false, probe.KeyStates[4]);
+                    Check.Equal("The probe sees the key released after the release frame", false, probe.KeyStates[7]);
+                }
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
+        private static void ReplayInputReportsAnUnknownEventKindAsAStepError()
+        {
+            string directory = WriteInputStream(
+                "replay-mismatch",
+                "{"
+                + "\"version\": 1, \"duration_frames\": 2,"
+                + "\"events\": [ { \"frame\": 0, \"kind\": \"joystick\", \"x\": 1.0 } ]"
+                + "}");
+            try
+            {
+                string scene = "\"" + ResolveFixture(FixtureDirectory + SceneFileName) + "\"";
+                ScenarioDocument document = ScenarioDocument.Parse(
+                    "{"
+                    + "\"name\": \"replay-mismatch\","
+                    + "\"steps\": ["
+                    + "{ \"load_scene\": { \"path\": " + scene + " } },"
+                    + "{ \"replay_input\": { \"file\": \"stream.json\" } }"
+                    + "],"
+                    + "\"checkpoints\": ["
+                    + "{ \"id\": \"loaded\", \"after_step\": 1, \"kind\": \"frame_count\", \"expected\": 1 }"
+                    + "]"
+                    + "}",
+                    directory);
+                ScenarioResult result = new ScenarioRunner().Run(document);
+                JsonNode report = ParseReport(result);
+
+                Check.Equal("Replay mismatch scenario status is failed", "failed", GetString(report, "status"));
+                string error = ReplayErrorMessage(report);
+                Check.That("The input mismatch is reported as a replay_input step error", error.Length > 0);
+                Check.That("The input mismatch names the stream file", error.Contains(Path.Combine(directory, "stream.json"), StringComparison.Ordinal));
+                Check.That("The input mismatch names the event index", error.Contains("events[0]", StringComparison.Ordinal));
+
+                JsonArray checkpoints = GetArray(report, "checkpoints");
+                Check.Equal("The input mismatch keeps the reached checkpoint", 1, checkpoints.Count);
+                if (checkpoints.Count == 1)
+                {
+                    Check.Equal("The input mismatch is not a checkpoint failure", "passed", GetString(checkpoints[0]!, "status"));
+                }
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
+        private static void ReplayInputReportsAnUnreadableStreamAsAStepError()
+        {
+            string directory = Path.Combine(
+                Path.GetTempPath(),
+                "unitas-playtest-stream-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture) + "-replay-missing");
+            Directory.CreateDirectory(directory);
+            try
+            {
+                string scene = "\"" + ResolveFixture(FixtureDirectory + SceneFileName) + "\"";
+                ScenarioDocument document = ScenarioDocument.Parse(
+                    "{"
+                    + "\"name\": \"replay-missing\","
+                    + "\"steps\": ["
+                    + "{ \"load_scene\": { \"path\": " + scene + " } },"
+                    + "{ \"replay_input\": { \"file\": \"absent.json\" } }"
+                    + "],"
+                    + "\"checkpoints\": ["
+                    + "{ \"id\": \"loaded\", \"after_step\": 1, \"kind\": \"frame_count\", \"expected\": 1 }"
+                    + "]"
+                    + "}",
+                    directory);
+                ScenarioResult result = new ScenarioRunner().Run(document);
+                JsonNode report = ParseReport(result);
+
+                Check.Equal("Unreadable stream scenario status is failed", "failed", GetString(report, "status"));
+                string error = ReplayErrorMessage(report);
+                Check.That("The unreadable stream is reported as a replay_input step error", error.Length > 0);
+                Check.That("The unreadable stream names the stream file", error.Contains(Path.Combine(directory, "absent.json"), StringComparison.Ordinal));
+
+                JsonArray checkpoints = GetArray(report, "checkpoints");
+                Check.Equal("The unreadable stream keeps the reached checkpoint", 1, checkpoints.Count);
+                if (checkpoints.Count == 1)
+                {
+                    Check.Equal("The unreadable stream is not a checkpoint failure", "passed", GetString(checkpoints[0]!, "status"));
+                }
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
+        private static void ReplayInputReportsAGameStateDivergenceAsACheckpointFailure()
+        {
+            string directory = WriteInputStream(
+                "replay-divergence",
+                "{"
+                + "\"version\": 1, \"duration_frames\": 4,"
+                + "\"events\": ["
+                + "{ \"frame\": 0, \"kind\": \"key\", \"key\": \"W\", \"pressed\": true },"
+                + "{ \"frame\": 4, \"kind\": \"key\", \"key\": \"W\", \"pressed\": false }"
+                + "]"
+                + "}");
+            try
+            {
+                string scene = "\"" + ResolveFixture(FixtureDirectory + SceneFileName) + "\"";
+                ScenarioDocument document = ScenarioDocument.Parse(
+                    "{"
+                    + "\"name\": \"replay-divergence\","
+                    + "\"steps\": ["
+                    + "{ \"load_scene\": { \"path\": " + scene + " } },"
+                    + "{ \"replay_input\": { \"file\": \"stream.json\" } }"
+                    + "],"
+                    + "\"checkpoints\": ["
+                    + "{ \"id\": \"ball\", \"after_step\": 2, \"kind\": \"transform_position\","
+                    + " \"object\": \"Ball\", \"expected\": [9.0, 9.0, 9.0], \"tolerance\": 0.05 }"
+                    + "]"
+                    + "}",
+                    directory);
+                ScenarioResult result = new ScenarioRunner().Run(document);
+                JsonNode report = ParseReport(result);
+
+                Check.Equal("Replay divergence scenario status is failed", "failed", GetString(report, "status"));
+                JsonNode checkpoint = FindCheckpoint(report, "ball");
+                Check.Equal("The diverged checkpoint is reported as failed", "failed", GetString(checkpoint, "status"));
+                string expected = GetString(checkpoint, "expected");
+                string observed = GetString(checkpoint, "observed");
+                Check.That("The diverged checkpoint reports the expected value", expected.Length > 0);
+                Check.That("The diverged checkpoint reports the observed value", observed.Length > 0);
+                Check.That("The diverged checkpoint expected and observed differ", expected != observed);
+                Check.That("The game state divergence is not reported as a replay_input step error", ReplayErrorMessage(report).Length == 0);
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
+        private static string WriteInputStream(string name, string streamJson)
+        {
+            string directory = Path.Combine(
+                Path.GetTempPath(),
+                "unitas-playtest-stream-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture) + "-" + name);
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, "stream.json"), streamJson);
+            return directory;
+        }
+
+        private static string ReplayErrorMessage(JsonNode report)
+        {
+            JsonArray messages = GetArray(report, "messages");
+            foreach (JsonNode? message in messages)
+            {
+                if (message == null)
+                {
+                    continue;
+                }
+
+                string text = GetString(message, "message");
+                if (text.StartsWith("replay_input:", StringComparison.Ordinal))
+                {
+                    return text;
+                }
+            }
+
+            return string.Empty;
         }
 
         private static void SetQualityStepParsesRequestedLevel()
@@ -712,6 +992,18 @@ namespace Unitas.Bridge.Tests
         {
             JsonNode? value = parent[property];
             return value != null && value.GetValue<bool>();
+        }
+
+        private static int GetInt(JsonNode parent, string property)
+        {
+            JsonNode? value = parent[property];
+            return value == null ? -1 : value.GetValue<int>();
+        }
+
+        private static double GetDouble(JsonNode parent, string property)
+        {
+            JsonNode? value = parent[property];
+            return value == null ? -1.0 : value.GetValue<double>();
         }
 
         private static string ResolveFixture(string relativePath)

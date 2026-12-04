@@ -65,6 +65,8 @@ namespace Unitas.Bridge.Playtest
 
                 int frameCounter = 0;
                 int executedSteps = 0;
+                bool stepError = false;
+                InputRecorder recorder = new InputRecorder();
                 EvaluateCheckpoints(scenario, checkpointResults, executedSteps, frameCounter, captures, frameWallMs, editorOps);
                 foreach (ScenarioStep step in scenario.Steps)
                 {
@@ -74,11 +76,12 @@ namespace Unitas.Bridge.Playtest
                     Stopwatch stepWatch = Stopwatch.StartNew();
                     try
                     {
-                        frames = ExecuteStep(host, step, ref frameCounter, frameWallMs);
+                        frames = ExecuteStep(host, step, scenario.BaseDirectory, ref frameCounter, frameWallMs, recorder);
                     }
                     catch (Exception ex)
                     {
                         messages.Add(new ScenarioMessage("error", frameStart, ex.Message));
+                        stepError = true;
                         break;
                     }
 
@@ -116,8 +119,8 @@ namespace Unitas.Bridge.Playtest
                 }
 
                 AppendRecordedMessages(messages);
-                ScenarioStatus status = passed ? ScenarioStatus.Passed : ScenarioStatus.Failed;
-                return new ScenarioResult(scenario.Name, status, true, setupScene, null, stepRecords, checkpoints, messages, captures, null);
+                ScenarioStatus status = passed && !stepError ? ScenarioStatus.Passed : ScenarioStatus.Failed;
+                return new ScenarioResult(scenario.Name, status, true, setupScene, null, stepRecords, checkpoints, messages, captures, null, recorder.BuildStream());
             }
             finally
             {
@@ -128,7 +131,7 @@ namespace Unitas.Bridge.Playtest
             }
         }
 
-        private static int? ExecuteStep(BridgeHost host, ScenarioStep step, ref int frameCounter, List<double> frameWallMs)
+        private static int? ExecuteStep(BridgeHost host, ScenarioStep step, string baseDirectory, ref int frameCounter, List<double> frameWallMs, InputRecorder recorder)
         {
             if (step is LoadSceneStep loadSceneStep)
             {
@@ -146,6 +149,7 @@ namespace Unitas.Bridge.Playtest
                     host.Tick(tickStep.DeltaSeconds);
                     frameWatch.Stop();
                     frameWallMs.Add(frameWatch.Elapsed.TotalMilliseconds);
+                    recorder.Tick(tickStep.DeltaSeconds);
                 }
 
                 frameCounter += tickStep.Frames;
@@ -160,24 +164,28 @@ namespace Unitas.Bridge.Playtest
                 }
 
                 host.InjectKey(key, injectKeyStep.Pressed);
+                recorder.RecordKey(key.ToString(), injectKeyStep.Pressed);
                 return null;
             }
 
             if (step is InjectMouseButtonStep mouseButtonStep)
             {
                 host.InjectMouseButton(mouseButtonStep.Button, mouseButtonStep.Pressed);
+                recorder.RecordMouseButton(mouseButtonStep.Button, mouseButtonStep.Pressed);
                 return null;
             }
 
             if (step is InjectPointerStep pointerStep)
             {
                 host.InjectPointerPosition(pointerStep.X, pointerStep.Y);
+                recorder.RecordPointer(pointerStep.X, pointerStep.Y);
                 return null;
             }
 
             if (step is InjectScrollStep scrollStep)
             {
                 host.InjectScroll(scrollStep.X, scrollStep.Y);
+                recorder.RecordScroll(scrollStep.X, scrollStep.Y);
                 return null;
             }
 
@@ -201,10 +209,140 @@ namespace Unitas.Bridge.Playtest
             if (step is InjectGamepadAxisStep gamepadAxisStep)
             {
                 host.InjectAxis(gamepadAxisStep.Axis, gamepadAxisStep.Value);
+                recorder.RecordAxis(gamepadAxisStep.Axis, gamepadAxisStep.Value);
                 return null;
             }
 
+            if (step is RecordInputStep recordStep)
+            {
+                recorder.SetEnabled(recordStep.Enabled);
+                return null;
+            }
+
+            if (step is ReplayInputStep replayStep)
+            {
+                return ExecuteReplay(host, replayStep, baseDirectory, ref frameCounter, frameWallMs, recorder);
+            }
+
             throw new InvalidOperationException("unsupported scenario step: " + step.Kind);
+        }
+
+        // A replay step runs the stream's frames: every event due at a frame
+        // is injected before that frame's tick, and the events due at the end
+        // of the stream are injected after the last frame, so a trailing
+        // key release still reaches the host.
+        private static int ExecuteReplay(
+            BridgeHost host,
+            ReplayInputStep step,
+            string baseDirectory,
+            ref int frameCounter,
+            List<double> frameWallMs,
+            InputRecorder recorder)
+        {
+            string path = Path.Combine(baseDirectory, step.File);
+            string json;
+            try
+            {
+                json = File.ReadAllText(path);
+            }
+            catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException || exception is ArgumentException || exception is NotSupportedException)
+            {
+                throw new InvalidOperationException("replay_input: cannot read the input stream '" + path + "': " + exception.Message);
+            }
+
+            ScenarioInputStream stream;
+            try
+            {
+                stream = ScenarioDocument.ParseInputStream(json, path);
+            }
+            catch (ScenarioFormatException exception)
+            {
+                throw new InvalidOperationException("replay_input: " + exception.Message);
+            }
+
+            Dictionary<int, List<int>> eventsByFrame = new Dictionary<int, List<int>>();
+            for (int index = 0; index < stream.Events.Count; index++)
+            {
+                int frame = stream.Events[index].Frame;
+                if (!eventsByFrame.TryGetValue(frame, out List<int>? indices))
+                {
+                    indices = new List<int>();
+                    eventsByFrame[frame] = indices;
+                }
+
+                indices.Add(index);
+            }
+
+            Stopwatch frameWatch = new Stopwatch();
+            for (int frame = 0; frame < stream.DurationFrames; frame++)
+            {
+                if (eventsByFrame.TryGetValue(frame, out List<int>? indices))
+                {
+                    foreach (int index in indices)
+                    {
+                        InjectStreamEvent(host, stream.Events[index], index, path, recorder);
+                    }
+                }
+
+                frameWatch.Restart();
+                host.Tick(stream.DeltaSeconds);
+                frameWatch.Stop();
+                frameWallMs.Add(frameWatch.Elapsed.TotalMilliseconds);
+                recorder.Tick(stream.DeltaSeconds);
+            }
+
+            if (eventsByFrame.TryGetValue(stream.DurationFrames, out List<int>? trailing))
+            {
+                foreach (int index in trailing)
+                {
+                    InjectStreamEvent(host, stream.Events[index], index, path, recorder);
+                }
+            }
+
+            frameCounter += stream.DurationFrames;
+            return stream.DurationFrames;
+        }
+
+        private static void InjectStreamEvent(BridgeHost host, ScenarioInputEvent inputEvent, int index, string path, InputRecorder recorder)
+        {
+            string where = path + ":events[" + index.ToString(CultureInfo.InvariantCulture) + "]";
+            try
+            {
+                switch (inputEvent.Kind)
+                {
+                    case "key":
+                        if (!Enum.TryParse(inputEvent.Key, true, out KeyCode key))
+                        {
+                            throw new InvalidOperationException("unknown key code '" + inputEvent.Key + "'");
+                        }
+
+                        host.InjectKey(key, inputEvent.Pressed);
+                        recorder.RecordKey(key.ToString(), inputEvent.Pressed);
+                        break;
+                    case "mouse_button":
+                        host.InjectMouseButton(inputEvent.Button, inputEvent.Pressed);
+                        recorder.RecordMouseButton(inputEvent.Button, inputEvent.Pressed);
+                        break;
+                    case "pointer":
+                        host.InjectPointerPosition(inputEvent.X, inputEvent.Y);
+                        recorder.RecordPointer(inputEvent.X, inputEvent.Y);
+                        break;
+                    case "scroll":
+                        host.InjectScroll(inputEvent.X, inputEvent.Y);
+                        recorder.RecordScroll(inputEvent.X, inputEvent.Y);
+                        break;
+                    case "gamepad_axis":
+                        host.InjectAxis(inputEvent.Axis, inputEvent.Value);
+                        recorder.RecordAxis(inputEvent.Axis, inputEvent.Value);
+                        break;
+                    default:
+                        throw new InvalidOperationException("unknown input event kind '" + inputEvent.Kind + "'");
+                }
+            }
+            catch (Exception exception)
+            {
+                throw new InvalidOperationException("replay_input: " + where + ": " + exception.Message, exception);
+            }
         }
 
         // The report's per-step frame_ms is the wall time of one frame of that
@@ -419,8 +557,105 @@ namespace Unitas.Bridge.Playtest
                     return "set_quality";
                 case ScenarioStepKind.InjectGamepadAxis:
                     return "inject_gamepad_axis";
+                case ScenarioStepKind.RecordInput:
+                    return "record_input";
+                case ScenarioStepKind.ReplayInput:
+                    return "replay_input";
                 default:
                     return kind.ToString();
+            }
+        }
+
+        // The recorder captures the injections the runner performs while a
+        // recording window is open, in the stream schema the report and a
+        // replay step share.
+        private sealed class InputRecorder
+        {
+            private const double DefaultDeltaSeconds = 0.02;
+
+            private readonly List<ScenarioInputEvent> _events = new List<ScenarioInputEvent>();
+            private bool _windowStarted;
+            private bool _enabled;
+            private int _framesTicked;
+            private int _recordedFrames;
+            private double _deltaSeconds = DefaultDeltaSeconds;
+
+            public void SetEnabled(bool enabled)
+            {
+                if (enabled)
+                {
+                    _windowStarted = true;
+                }
+
+                _enabled = enabled;
+            }
+
+            public void Tick(double deltaSeconds)
+            {
+                if (!_windowStarted)
+                {
+                    return;
+                }
+
+                _framesTicked++;
+                if (!_enabled)
+                {
+                    return;
+                }
+
+                _recordedFrames++;
+                _deltaSeconds = deltaSeconds;
+            }
+
+            public void RecordKey(string key, bool pressed)
+            {
+                if (_enabled)
+                {
+                    _events.Add(new ScenarioInputEvent(_framesTicked, "key", key: key, pressed: pressed));
+                }
+            }
+
+            public void RecordMouseButton(int button, bool pressed)
+            {
+                if (_enabled)
+                {
+                    _events.Add(new ScenarioInputEvent(_framesTicked, "mouse_button", button: button, pressed: pressed));
+                }
+            }
+
+            public void RecordPointer(double x, double y)
+            {
+                if (_enabled)
+                {
+                    _events.Add(new ScenarioInputEvent(_framesTicked, "pointer", x: x, y: y));
+                }
+            }
+
+            public void RecordScroll(double x, double y)
+            {
+                if (_enabled)
+                {
+                    _events.Add(new ScenarioInputEvent(_framesTicked, "scroll", x: x, y: y));
+                }
+            }
+
+            public void RecordAxis(string axis, double value)
+            {
+                if (_enabled)
+                {
+                    _events.Add(new ScenarioInputEvent(_framesTicked, "gamepad_axis", axis: axis, value: value));
+                }
+            }
+
+            // The recorded stream, or null when no recording window was open.
+            public ScenarioInputStream? BuildStream()
+            {
+                if (!_windowStarted)
+                {
+                    return null;
+                }
+
+                return new ScenarioInputStream(1, _deltaSeconds, _recordedFrames, _events.ToArray());
             }
         }
     }

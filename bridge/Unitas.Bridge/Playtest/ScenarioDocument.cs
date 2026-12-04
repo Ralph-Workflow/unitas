@@ -28,18 +28,24 @@ namespace Unitas.Bridge.Playtest
             "set_fixed_timestep",
             "set_quality",
             "inject_gamepad_axis",
+            "record_input",
+            "replay_input",
         };
 
         public ScenarioDocument(
             string name,
             string scene,
             IReadOnlyList<ScenarioStep> steps,
-            IReadOnlyList<ScenarioCheckpoint> checkpoints)
+            IReadOnlyList<ScenarioCheckpoint> checkpoints,
+            string? baseDirectory = null)
         {
             Name = name;
             Scene = scene;
             Steps = steps;
             Checkpoints = checkpoints;
+            BaseDirectory = string.IsNullOrEmpty(baseDirectory)
+                ? Directory.GetCurrentDirectory()
+                : Path.GetFullPath(baseDirectory);
         }
 
         public string Name { get; }
@@ -49,6 +55,10 @@ namespace Unitas.Bridge.Playtest
         public IReadOnlyList<ScenarioStep> Steps { get; }
 
         public IReadOnlyList<ScenarioCheckpoint> Checkpoints { get; }
+
+        // The directory the document's relative paths resolve against, such as
+        // a replay step's input stream file.
+        public string BaseDirectory { get; }
 
         public static ScenarioDocument Parse(string json, string? baseDirectory = null)
         {
@@ -123,7 +133,7 @@ namespace Unitas.Bridge.Playtest
                     }
                 }
 
-                return new ScenarioDocument(name, scene, steps.ToArray(), checkpoints.ToArray());
+                return new ScenarioDocument(name, scene, steps.ToArray(), checkpoints.ToArray(), referenceBase);
             }
         }
 
@@ -181,6 +191,10 @@ namespace Unitas.Bridge.Playtest
                     return ParseSetQualityStep(body, kindPath);
                 case "inject_gamepad_axis":
                     return ParseInjectGamepadAxisStep(body, kindPath);
+                case "record_input":
+                    return ParseRecordInputStep(body, kindPath);
+                case "replay_input":
+                    return ParseReplayInputStep(body, kindPath);
                 default:
                     throw Fail(kindPath, "unknown step kind '" + kind + "'");
             }
@@ -316,6 +330,141 @@ namespace Unitas.Bridge.Playtest
             }
 
             return new InjectGamepadAxisStep(axis, value);
+        }
+
+        private static RecordInputStep ParseRecordInputStep(JsonElement body, string path)
+        {
+            RejectUnknownProperties(body, path, "enabled");
+            bool enabled = ReadOptionalBool(body, "enabled", path + ".enabled", true);
+            return new RecordInputStep(enabled);
+        }
+
+        private static ReplayInputStep ParseReplayInputStep(JsonElement body, string path)
+        {
+            RejectUnknownProperties(body, path, "file");
+            string file = ReadRequiredString(body, "file", path + ".file");
+            return new ReplayInputStep(file);
+        }
+
+        // Reads an input stream file against the schema v1 shape: the version,
+        // the tick delta, the frame count, and the flattened events.
+        internal static ScenarioInputStream ParseInputStream(string json, string path)
+        {
+            ArgumentNullException.ThrowIfNull(json);
+
+            JsonDocument document;
+            try
+            {
+                document = JsonDocument.Parse(json);
+            }
+            catch (JsonException exception)
+            {
+                throw Fail(path, "invalid JSON document (" + exception.Message + ")");
+            }
+
+            using (document)
+            {
+                JsonElement root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object)
+                {
+                    throw Fail(path, "the input stream must be a JSON object");
+                }
+
+                RejectUnknownProperties(root, path, "version", "delta_seconds", "duration_frames", "events");
+
+                int version = ReadRequiredInt(root, "version", path + ".version");
+                if (version != 1)
+                {
+                    throw Fail(path + ".version", "unsupported input stream version " + version.ToString(CultureInfo.InvariantCulture));
+                }
+
+                double deltaSeconds = ReadOptionalNumber(root, "delta_seconds", path + ".delta_seconds", DefaultDeltaSeconds);
+                if (deltaSeconds <= 0)
+                {
+                    throw Fail(path + ".delta_seconds", "'delta_seconds' must be > 0");
+                }
+
+                int durationFrames = ReadRequiredInt(root, "duration_frames", path + ".duration_frames");
+                if (durationFrames < 0)
+                {
+                    throw Fail(path + ".duration_frames", "'duration_frames' must be >= 0");
+                }
+
+                List<ScenarioInputEvent> events = new List<ScenarioInputEvent>();
+                if (root.TryGetProperty("events", out JsonElement eventsElement))
+                {
+                    if (eventsElement.ValueKind != JsonValueKind.Array)
+                    {
+                        throw Fail(path + ".events", "'events' must be an array");
+                    }
+
+                    int index = 0;
+                    foreach (JsonElement eventElement in eventsElement.EnumerateArray())
+                    {
+                        events.Add(ParseInputEvent(eventElement, path, index, durationFrames));
+                        index++;
+                    }
+                }
+
+                return new ScenarioInputStream(version, deltaSeconds, durationFrames, events);
+            }
+        }
+
+        private static ScenarioInputEvent ParseInputEvent(JsonElement element, string path, int index, int durationFrames)
+        {
+            string eventPath = path + ":events[" + index.ToString(CultureInfo.InvariantCulture) + "]";
+            if (element.ValueKind != JsonValueKind.Object)
+            {
+                throw Fail(eventPath, "an input event must be a JSON object");
+            }
+
+            int frame = ReadRequiredInt(element, "frame", eventPath + ".frame");
+            if (frame < 0 || frame > durationFrames)
+            {
+                throw Fail(eventPath + ".frame", "'frame' must be within [0, " + durationFrames.ToString(CultureInfo.InvariantCulture) + "]");
+            }
+
+            string kind = ReadRequiredString(element, "kind", eventPath + ".kind");
+            switch (kind)
+            {
+                case "key":
+                    RejectUnknownProperties(element, eventPath, "frame", "kind", "key", "pressed");
+                    return new ScenarioInputEvent(
+                        frame,
+                        kind,
+                        key: ReadRequiredString(element, "key", eventPath + ".key"),
+                        pressed: ReadRequiredBool(element, "pressed", eventPath + ".pressed"));
+                case "mouse_button":
+                    RejectUnknownProperties(element, eventPath, "frame", "kind", "button", "pressed");
+                    return new ScenarioInputEvent(
+                        frame,
+                        kind,
+                        button: ReadRequiredInt(element, "button", eventPath + ".button"),
+                        pressed: ReadRequiredBool(element, "pressed", eventPath + ".pressed"));
+                case "pointer":
+                    RejectUnknownProperties(element, eventPath, "frame", "kind", "x", "y");
+                    return new ScenarioInputEvent(
+                        frame,
+                        kind,
+                        x: ReadRequiredNumber(element, "x", eventPath + ".x"),
+                        y: ReadRequiredNumber(element, "y", eventPath + ".y"));
+                case "scroll":
+                    RejectUnknownProperties(element, eventPath, "frame", "kind", "x", "y");
+                    return new ScenarioInputEvent(
+                        frame,
+                        kind,
+                        x: ReadRequiredNumber(element, "x", eventPath + ".x"),
+                        y: ReadRequiredNumber(element, "y", eventPath + ".y"));
+                case "gamepad_axis":
+                    RejectUnknownProperties(element, eventPath, "frame", "kind", "axis", "value");
+                    return new ScenarioInputEvent(
+                        frame,
+                        kind,
+                        axis: ReadRequiredString(element, "axis", eventPath + ".axis"),
+                        value: ReadRequiredNumber(element, "value", eventPath + ".value"));
+                default:
+                    throw Fail(eventPath + ".kind", "unknown input event kind '" + kind + "'");
+            }
         }
 
         private static ScenarioCheckpoint ParseCheckpoint(JsonElement element, string path, HashSet<string> ids, string referenceBase)
@@ -755,6 +904,21 @@ namespace Unitas.Bridge.Playtest
                 return fallback;
             }
 
+            return ReadBool(value, property, path);
+        }
+
+        private static bool ReadRequiredBool(JsonElement parent, string property, string path)
+        {
+            if (!parent.TryGetProperty(property, out JsonElement value))
+            {
+                throw Fail(path, "missing required property '" + property + "'");
+            }
+
+            return ReadBool(value, property, path);
+        }
+
+        private static bool ReadBool(JsonElement value, string property, string path)
+        {
             if (value.ValueKind != JsonValueKind.True && value.ValueKind != JsonValueKind.False)
             {
                 throw Fail(path, "'" + property + "' must be a boolean");
@@ -800,5 +964,71 @@ namespace Unitas.Bridge.Playtest
         {
             return new ScenarioFormatException("Scenario format error at " + path + ": " + reason);
         }
+    }
+
+    // One input event: the frame it belongs to, the input kind, and that
+    // kind's payload fields, flattened as the stream schema states.
+    public sealed class ScenarioInputEvent
+    {
+        public ScenarioInputEvent(
+            int frame,
+            string kind,
+            string key = "",
+            bool pressed = false,
+            int button = 0,
+            double x = 0.0,
+            double y = 0.0,
+            string axis = "",
+            double value = 0.0)
+        {
+            Frame = frame;
+            Kind = kind;
+            Key = key;
+            Pressed = pressed;
+            Button = button;
+            X = x;
+            Y = y;
+            Axis = axis;
+            Value = value;
+        }
+
+        public int Frame { get; }
+
+        public string Kind { get; }
+
+        public string Key { get; }
+
+        public bool Pressed { get; }
+
+        public int Button { get; }
+
+        public double X { get; }
+
+        public double Y { get; }
+
+        public string Axis { get; }
+
+        public double Value { get; }
+    }
+
+    // An input stream in the schema v1 shape: what a replay step reads and
+    // what the report's recorded_input section carries.
+    public sealed class ScenarioInputStream
+    {
+        public ScenarioInputStream(int version, double deltaSeconds, int durationFrames, IReadOnlyList<ScenarioInputEvent> events)
+        {
+            Version = version;
+            DeltaSeconds = deltaSeconds;
+            DurationFrames = durationFrames;
+            Events = events;
+        }
+
+        public int Version { get; }
+
+        public double DeltaSeconds { get; }
+
+        public int DurationFrames { get; }
+
+        public IReadOnlyList<ScenarioInputEvent> Events { get; }
     }
 }

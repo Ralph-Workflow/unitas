@@ -106,7 +106,8 @@ namespace Unitas.Bridge.Playtest
             IReadOnlyList<CheckpointResult> checkpoints,
             IReadOnlyList<ScenarioMessage> messages,
             IReadOnlyList<string> captures,
-            bool? repeatable)
+            bool? repeatable,
+            ScenarioInputStream? recordedInput = null)
         {
             Scenario = scenario;
             Status = status;
@@ -118,6 +119,7 @@ namespace Unitas.Bridge.Playtest
             Messages = messages;
             Captures = captures;
             Repeatable = repeatable;
+            RecordedInput = recordedInput;
         }
 
         public string Scenario { get; }
@@ -139,6 +141,10 @@ namespace Unitas.Bridge.Playtest
         public IReadOnlyList<string> Captures { get; }
 
         public bool? Repeatable { get; set; }
+
+        // The input stream the run recorded, absent when no recording window
+        // was open.
+        public ScenarioInputStream? RecordedInput { get; }
 
         public string ToReportJson()
         {
@@ -205,9 +211,62 @@ namespace Unitas.Bridge.Playtest
 
             root["captures"] = captures;
 
+            if (RecordedInput != null)
+            {
+                root["recorded_input"] = RecordedInputJson(RecordedInput);
+            }
+
             root["repeatable"] = Repeatable.HasValue ? Repeatable.Value : (bool?)null;
 
             return root.ToJsonString(ReportOptions);
+        }
+
+        // The recorded stream in the stream schema: the version, the tick
+        // delta, the frame count, and the flattened events.
+        private static JsonObject RecordedInputJson(ScenarioInputStream stream)
+        {
+            JsonObject recorded = new JsonObject();
+            recorded["version"] = stream.Version;
+            recorded["delta_seconds"] = stream.DeltaSeconds;
+            recorded["duration_frames"] = stream.DurationFrames;
+
+            JsonArray events = new JsonArray();
+            foreach (ScenarioInputEvent inputEvent in stream.Events)
+            {
+                events.Add(InputEventJson(inputEvent));
+            }
+
+            recorded["events"] = events;
+            return recorded;
+        }
+
+        private static JsonObject InputEventJson(ScenarioInputEvent inputEvent)
+        {
+            JsonObject entry = new JsonObject();
+            entry["frame"] = inputEvent.Frame;
+            entry["kind"] = inputEvent.Kind;
+            switch (inputEvent.Kind)
+            {
+                case "key":
+                    entry["key"] = inputEvent.Key;
+                    entry["pressed"] = inputEvent.Pressed;
+                    break;
+                case "mouse_button":
+                    entry["button"] = inputEvent.Button;
+                    entry["pressed"] = inputEvent.Pressed;
+                    break;
+                case "pointer":
+                case "scroll":
+                    entry["x"] = inputEvent.X;
+                    entry["y"] = inputEvent.Y;
+                    break;
+                case "gamepad_axis":
+                    entry["axis"] = inputEvent.Axis;
+                    entry["value"] = inputEvent.Value;
+                    break;
+            }
+
+            return entry;
         }
 
         private static string StatusName(ScenarioStatus status)
