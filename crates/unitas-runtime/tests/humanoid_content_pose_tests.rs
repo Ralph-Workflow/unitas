@@ -4,9 +4,7 @@ use std::path::PathBuf;
 
 use unitas_animation::humanoid::{HumanBone, HumanBoneMapping, HumanoidAvatar, MuscleChannel};
 use unitas_animation::retarget;
-use unitas_asset::cooked_scene::{
-    CookedController, cook_scene_file,
-};
+use unitas_asset::cooked_scene::{CookedController, cook_scene_file};
 use unitas_asset::meta::GuidIndex;
 use unitas_core::EntityId;
 use unitas_runtime::Runtime;
@@ -99,7 +97,7 @@ Transform:
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_Children:
-  - {fileID: 1003}
+  - {fileID: 2003}
   m_Father: {fileID: 0}
 --- !u!1 &2000
 GameObject:
@@ -162,7 +160,11 @@ fn authored_project(label: &str) -> Result<PathBuf, Box<dyn Error>> {
     Ok(dir)
 }
 
-fn bone_entity(runtime: &Runtime, animator: EntityId, name: &str) -> Result<EntityId, Box<dyn Error>> {
+fn bone_entity(
+    runtime: &Runtime,
+    animator: EntityId,
+    name: &str,
+) -> Result<EntityId, Box<dyn Error>> {
     let graph = runtime
         .scene_graph()
         .ok_or("the runtime carries no scene graph")?;

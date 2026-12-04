@@ -3,12 +3,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use unitas_animation::humanoid::{
-    HumanBoneMapping, HumanoidAvatar, HumanPose, MuscleChannel, apply_humanoid_layer_with_mask,
+    HumanBoneMapping, HumanPose, HumanoidAvatar, MuscleChannel, apply_humanoid_layer_with_mask,
     sample_humanoid_clip,
 };
 use unitas_animation::{
-    Animator, AnimatorController, AnimatorCullingMode, AnimatorFrame, AnimatorUpdateMode,
-    AnimationClip, CurveBinding, CurveBindingTarget, FloatCurve, Keyframe, SampledBinding,
+    AnimationClip, Animator, AnimatorController, AnimatorCullingMode, AnimatorFrame,
+    AnimatorUpdateMode, CurveBinding, CurveBindingTarget, FloatCurve, Keyframe, SampledBinding,
     WrapMode,
 };
 use unitas_asset::cooked_scene::{
@@ -110,7 +110,10 @@ impl Runtime {
             return;
         };
         let (uanc, sprite_assets, humanoid) = match &animator.controller {
-            CookedController::Baked { uanc, sprite_assets } => (uanc, sprite_assets, None),
+            CookedController::Baked {
+                uanc,
+                sprite_assets,
+            } => (uanc, sprite_assets, None),
             CookedController::Humanoid {
                 uanc,
                 sprite_assets,
@@ -354,11 +357,7 @@ impl Runtime {
     fn evaluate_humanoids(&mut self, frame: &AnimatorFrame, modes: &[AnimatorUpdateMode]) {
         let mask = unitas_animation::avatar_mask::AvatarMask::new("Humanoid");
         for entity in self.animation.humanoid_entities() {
-            let Some(mode) = self
-                .animation
-                .entry(entity)
-                .map(|entry| entry.update_mode)
-            else {
+            let Some(mode) = self.animation.entry(entity).map(|entry| entry.update_mode) else {
                 continue;
             };
             if !modes.contains(&mode) {

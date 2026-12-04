@@ -595,11 +595,9 @@ pub fn import_animation_clip(
 /// names the muscle (`Left Arm Down-Up`), and the engine names the same
 /// muscle `muscle.LeftArmDownUp` so the muscle path recognizes it.
 pub fn muscle_channel_for_curve(property: &str, path: &str) -> Option<MuscleChannel> {
-    MuscleChannel::ALL
-        .into_iter()
-        .find(|channel| {
-            muscle_name_matches(*channel, property) || muscle_name_matches(*channel, path)
-        })
+    MuscleChannel::ALL.into_iter().find(|channel| {
+        muscle_name_matches(*channel, property) || muscle_name_matches(*channel, path)
+    })
 }
 
 /// Restates a muscle curve as a float curve the controller import accepts.

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use unitas_animation::curve::AssetReference;
-use unitas_animation::humanoid::{HumanoidAvatar, HumanPoseHandler};
+use unitas_animation::humanoid::{HumanPoseHandler, HumanoidAvatar};
 use unitas_animation::{
     AnimatedValue, AnimationClip, AnimationDiagnostic, AnimationError, AnimationEvent, Animator,
     AnimatorController, AnimatorCullingMode, AnimatorFrame, AnimatorStateInfo, AnimatorStepResult,

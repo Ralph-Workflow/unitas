@@ -103,7 +103,9 @@ fn attach_animator(
     culling: AnimatorCullingMode,
 ) -> Result<EntityId, Box<dyn Error>> {
     let animator = runtime.ensure_animator(entity.as_u64());
-    let controller = runtime.animation_mut().register_controller(moving_controller());
+    let controller = runtime
+        .animation_mut()
+        .register_controller(moving_controller());
     runtime
         .set_animator_controller(animator, controller)
         .map_err(|message| -> Box<dyn Error> { message.into() })?;

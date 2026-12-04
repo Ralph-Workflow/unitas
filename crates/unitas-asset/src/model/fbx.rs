@@ -454,12 +454,7 @@ const HUMANOID_BONE_PATTERNS: &[(&[&str], &[&str], HumanBone, HumanBone)] = &[
     ),
     (
         &["leftlowerarm", "l_lowerarm", "leftforearm", "l_forearm"],
-        &[
-            "rightlowerarm",
-            "r_lowerarm",
-            "rightforearm",
-            "r_forearm",
-        ],
+        &["rightlowerarm", "r_lowerarm", "rightforearm", "r_forearm"],
         HumanBone::LeftLowerArm,
         HumanBone::RightLowerArm,
     ),

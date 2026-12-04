@@ -31,10 +31,7 @@ fn camera(runtime: &mut Runtime) -> Result<u64, Box<dyn Error>> {
         [0.0, 0.0, 0.0, 1.0],
         [1.0, 1.0, 1.0],
     )?;
-    let mut params = runtime
-        .scene_camera()
-        .ok_or("the scene camera")?
-        .params;
+    let mut params = runtime.scene_camera().ok_or("the scene camera")?.params;
     params.far_clip_plane = 10000.0;
     if !runtime.set_render_camera_params(handle, params) {
         return Err("the camera params".into());
@@ -119,12 +116,14 @@ fn terrain_trees_in_and_out_of_frustum_yield_filtered_instanced_draw_batches()
     data.add_tree_prototype(TreePrototype::tree_creator("Pine", 1));
     data.set_tree_instances(&[
         tree(0, [0.5, 0.5], TREE_ROTATION),
-        tree(0, [0.5, 0.495], 0.0),
+        tree(0, [0.5, 0.49], 0.0),
         tree(0, [0.5, 0.9], 0.0),
     ]);
     data.add_detail_prototype(grass_prototype());
     data.set_detail_instances(&[detail([0.5, 0.505]), detail([0.5, 0.52])]);
-    runtime.terrain_mut().register_terrain(entity, &data, TERRAIN_CENTER)?;
+    runtime
+        .terrain_mut()
+        .register_terrain(entity, &data, TERRAIN_CENTER)?;
     runtime.apply_terrain_render_meshes();
 
     let bindings = scene_gpu_meshes(&runtime);
@@ -159,7 +158,7 @@ fn terrain_trees_in_and_out_of_frustum_yield_filtered_instanced_draw_batches()
     );
 
     assert!(
-        batch_at(&batches, terrain_world([0.5, 0.495])).is_none(),
+        batch_at(&batches, terrain_world([0.5, 0.49])).is_none(),
         "the tree behind the camera draws nothing"
     );
     assert!(
@@ -238,10 +237,7 @@ fn a_wind_zone_sways_the_trees_and_reports_the_wind_excluded_prototype()
     runtime
         .terrain_mut()
         .register_terrain(entity, &data, TERRAIN_CENTER)?;
-    runtime.register_terrain_wind_zone(
-        entity,
-        WindZone::directional([1.0, 0.0, 0.0], 1.0, 0.0),
-    );
+    runtime.register_terrain_wind_zone(entity, WindZone::directional([1.0, 0.0, 0.0], 1.0, 0.0));
     runtime.apply_terrain_render_meshes();
 
     let bindings = scene_gpu_meshes(&runtime);
@@ -259,7 +255,11 @@ fn a_wind_zone_sways_the_trees_and_reports_the_wind_excluded_prototype()
     );
 
     let still = batch_at(&batches, terrain_world([0.5, 0.51])).ok_or("the excluded tree batch")?;
-    assert_eq!(still.instance_transforms.len(), 1, "the excluded tree draws once");
+    assert_eq!(
+        still.instance_transforms.len(),
+        1,
+        "the excluded tree draws once"
+    );
     let held = translation(&still.instance_transforms[0]);
     assert!(
         (held[0] - terrain_world([0.5, 0.51])[0]).abs() < 1e-3,

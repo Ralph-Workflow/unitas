@@ -8,7 +8,7 @@ use unitas_asset::cooked_scene::{
     CookedHumanoidClip, CookedHumanoidMuscleCurve, CookedNode, CookedScene,
 };
 use unitas_asset::model::fbx::{
-    FbxAvatarBone, FbxImportedAvatar, human_bone_name, humanoid_avatar_from_fbx,
+    human_bone_name, humanoid_avatar_from_fbx, FbxAvatarBone, FbxImportedAvatar,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;

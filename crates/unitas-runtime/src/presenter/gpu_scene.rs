@@ -5,7 +5,7 @@ use unitas_core::{EntityId, Transform, rotate_vector};
 use unitas_physics::terrain::{InstancedDetailBatch, InstancedTreeBatch, TerrainInstancedDrawData};
 use unitas_render::{
     BlendMode, DEFAULT_MATERIAL, FULL_UV_RECT, GpuMaterialInstance, Image, Mat4, Material, Mesh,
-    MeshAttributes, PARTICLE_MATERIAL, cull::Aabb, cull::Frustum, particle_quad, Vec3,
+    MeshAttributes, PARTICLE_MATERIAL, Vec3, cull::Aabb, cull::Frustum, particle_quad,
 };
 
 use crate::Runtime;
@@ -480,7 +480,11 @@ fn tree_card_transforms(
         if !card_visible(position, scale, frustum) {
             continue;
         }
-        transforms.push(card_transform(position, scale, camera_yaw + rotation as f32));
+        transforms.push(card_transform(
+            position,
+            scale,
+            camera_yaw + rotation as f32,
+        ));
     }
     transforms
 }
@@ -556,8 +560,22 @@ fn card_transform(position: [f64; 3], scale: f64, yaw: f32) -> Mat4 {
     let size = (scale as f32).max(0.0);
     let (sin, cos) = yaw.sin_cos();
     Mat4::from_cols_array([
-        cos * size, 0.0, -sin * size, 0.0, 0.0, size, 0.0, 0.0, sin * size, 0.0, cos * size, 0.0,
-        position[0] as f32, position[1] as f32, position[2] as f32, 1.0,
+        cos * size,
+        0.0,
+        -sin * size,
+        0.0,
+        0.0,
+        size,
+        0.0,
+        0.0,
+        sin * size,
+        0.0,
+        cos * size,
+        0.0,
+        position[0] as f32,
+        position[1] as f32,
+        position[2] as f32,
+        1.0,
     ])
 }
 

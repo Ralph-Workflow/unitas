@@ -190,7 +190,9 @@ All settings persist through `PlayerPrefs` and take effect immediately.
 
 | Asset | Source format | Import settings that matter |
 |---|---|---|
-| `Title.unity`, `ArenaSelect.unity`, `Arena1.unity`, `Arena2.unity`, `Arena3.unity` | Unity YAML scene | object identity, prefab instances, references, lighting settings |
+| `Title.unity`, `MarbleRush.unity` (Arena 1), `Arena2.unity`, `Arena3.unity` | Unity YAML scene | object identity, prefab instances, references, lighting settings |
+| `NavMaze.unity` | Unity YAML scene | walkable-surface geometry, wall colliders, `NavMeshSurface` data, `NavMeshAgent` host |
+| `PhysicsLab.unity` | Unity YAML scene | corridor and bumper collider geometry, an audio source bound to an imported chime clip, rigidbody probe objects |
 | `Pickup.prefab`, `Wall.prefab`, `BoostPad.prefab`, `Bumper.prefab`, `JumpPad.prefab`, `Sweeper.prefab` | Unity YAML prefab | nested prefabs, instance overrides of transform, material, and fields |
 | `PickupGold.prefab` | prefab variant of `Pickup.prefab` | variant overrides of material, score value, and lifetime |
 | Marble, pickups, walls, floors | built-in primitives (Sphere, Cube, Cylinder, Plane) | primitive meshes with stable sub-asset identity |
@@ -204,6 +206,26 @@ All settings persist through `PlayerPrefs` and take effect immediately.
 | Fonts | TrueType font with a TextMeshPro SDF font asset | SDF atlas, fallback font |
 | Physic materials | `.physicMaterial` | marble grip, bumper and wall bounce within Unity's range |
 | `ProjectSettings/` | Unity YAML | tags, layers, physics settings, quality levels, input axes, time step |
+
+`Assets/Scenes/NavMaze.unity` and `Assets/Scripts/NavPatrol.cs` prove engine
+navigation behavior and are not part of the game. The scene is a probe scene,
+not an arena: a floor, four walls, and a spine wall with box colliders, a
+`NavMeshSurface` that builds the walkable data, and a `NavAgent` carrying a
+`NavMeshAgent`. The script sends that agent to four waypoints with
+`NavMeshAgent.SetDestination` and logs each arrival. The scenario
+`Scenarios/nav_walk.json` loads the scene, ticks it, and asserts the agent's
+position at three successive waypoints within 0.1 m and the arrival log lines.
+The proof shows that navigation data builds from scene geometry and that an
+agent follows a path to a destination. The marble arenas have no navigation,
+so this proof adds no gameplay feature to the sample.
+
+`Assets/Scenes/PhysicsLab.unity` and `Assets/Scripts/PhysicsLabProbe.cs` are
+the sample's physics and audio probe, on the same terms: the scene holds a
+corridor with wall colliders, a bumper, and marbles driven by rigidbodies,
+and the script reports coarse integration steps, containment, and carry
+distance. The scenario `Scenarios/spatial_audio_physics_lab.json` loads the
+scene and asserts the positional chime binding. Neither the scene nor the
+script is part of the game.
 
 ### Packages
 

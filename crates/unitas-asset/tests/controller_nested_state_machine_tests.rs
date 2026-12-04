@@ -332,11 +332,7 @@ fn write_assets(dir: &Path) -> Result<GuidIndex, Box<dyn Error>> {
         ("Idle.anim", IDLE_CLIP_GUID, clip_yaml("Idle", 0.0)),
         ("Walk.anim", WALK_CLIP_GUID, clip_yaml("Walk", 1.0)),
         ("Run.anim", RUN_CLIP_GUID, clip_yaml("Run", 2.0)),
-        (
-            "Attack.anim",
-            ATTACK_CLIP_GUID,
-            clip_yaml("Attack", 3.0),
-        ),
+        ("Attack.anim", ATTACK_CLIP_GUID, clip_yaml("Attack", 3.0)),
         (
             "Nested.controller",
             CONTROLLER_GUID,
@@ -367,9 +363,7 @@ fn transition_target(
     controller
         .transitions
         .iter()
-        .find(|t| {
-            t.source_state == source && t.conditions.iter().any(|c| c.parameter == parameter)
-        })
+        .find(|t| t.source_state == source && t.conditions.iter().any(|c| c.parameter == parameter))
         .map(|t| t.target)
         .unwrap_or(TransitionTarget::Exit)
 }
@@ -411,8 +405,7 @@ fn nested_state_machine_cooks_decodes_and_delivers_machine_callbacks() -> Result
     fs::write(&scene_path, SCENE)?;
     let stream = unity_yaml::parse_file(&scene_path)?;
     let assembled = unitas_asset::scene::assemble_scene_with_index(&stream, &guids)?;
-    let cooked =
-        cook_scene_from_stream("Nested", &stream, &assembled, &scene_path, Some(&guids))?;
+    let cooked = cook_scene_from_stream("Nested", &stream, &assembled, &scene_path, Some(&guids))?;
     let CookedController::Baked { uanc, .. } = &cooked.animators[0].controller else {
         return Err("a nested state machine controller must bake".into());
     };
@@ -423,14 +416,15 @@ fn nested_state_machine_cooks_decodes_and_delivers_machine_callbacks() -> Result
 
     let encoded = cooked.encode()?;
     let recooked = CookedScene::decode(&encoded)?;
-    let CookedController::Baked { uanc: recooked_uanc, .. } = &recooked.animators[0].controller else {
+    let CookedController::Baked {
+        uanc: recooked_uanc,
+        ..
+    } = &recooked.animators[0].controller
+    else {
         return Err("a recooked animator must stay baked".into());
     };
     assert_eq!(recooked_uanc, uanc);
-    assert_eq!(
-        AnimatorController::decode_binary(recooked_uanc)?,
-        decoded
-    );
+    assert_eq!(AnimatorController::decode_binary(recooked_uanc)?, decoded);
 
     let mut animator = Animator::new(decoded);
     let first = animator.step(0.1);
@@ -514,8 +508,7 @@ fn layered_top_level_state_machines_become_layers() -> Result<(), Box<dyn Error>
 }
 
 #[test]
-fn more_than_one_state_machine_in_a_single_layer_stays_unsupported() -> Result<(), Box<dyn Error>>
-{
+fn more_than_one_state_machine_in_a_single_layer_stays_unsupported() -> Result<(), Box<dyn Error>> {
     let dir = unique_temp_dir("two_machines")?;
     let guids = write_assets(&dir)?;
     let path = write_controller(
@@ -525,7 +518,9 @@ fn more_than_one_state_machine_in_a_single_layer_stays_unsupported() -> Result<(
     )?;
 
     match import_animator_controller(&path, &guids) {
-        Err(unitas_asset::anim_import::AnimImportError::UnsupportedConstruct { member, .. }) => {
+        Err(unitas_asset::anim_import::AnimImportError::UnsupportedConstruct {
+            member, ..
+        }) => {
             assert!(member.contains("m_AnimatorStateMachines"), "{member}");
         }
         other => return Err(format!("expected UnsupportedConstruct, got {other:?}").into()),

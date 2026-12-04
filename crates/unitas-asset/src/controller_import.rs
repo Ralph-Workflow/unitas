@@ -738,7 +738,10 @@ fn collect_state_children(
     let Some(state_doc) = docs_by_id.get(&state_id).copied() else {
         return Ok(());
     };
-    let state_node = state_doc.root.get("AnimatorState").unwrap_or(&state_doc.root);
+    let state_node = state_doc
+        .root
+        .get("AnimatorState")
+        .unwrap_or(&state_doc.root);
     let Some(items) = node_sequence(state_node.get("m_ChildStates"))? else {
         return Ok(());
     };
@@ -782,7 +785,10 @@ fn state_qualified_name(
     let Some(state_doc) = docs_by_id.get(&state_id).copied() else {
         return format!("{path}.State_{state_id}");
     };
-    let state_node = state_doc.root.get("AnimatorState").unwrap_or(&state_doc.root);
+    let state_node = state_doc
+        .root
+        .get("AnimatorState")
+        .unwrap_or(&state_doc.root);
     format!("{path}.{}", state_name_of(state_node, state_id))
 }
 

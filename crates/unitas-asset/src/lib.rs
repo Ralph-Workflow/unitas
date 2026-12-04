@@ -6,6 +6,7 @@ pub mod cooked_project;
 pub mod cooked_scene;
 pub mod cooked_scene_cache;
 pub mod cooked_scene_components;
+pub mod cooked_scene_humanoid;
 pub mod cooked_scene_physics_2d;
 pub mod database;
 pub mod dependencies;
