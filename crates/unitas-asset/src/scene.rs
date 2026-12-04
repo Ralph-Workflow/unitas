@@ -19,6 +19,7 @@ use crate::trail::{trail_renderer_component, TrailRendererBinding};
 use crate::unity_yaml::{self, Document, Node, Stream, YamlError};
 
 use self::scene_audio::{collect_audio, collect_reverb_zones};
+use self::scene_lights2d::collect_lights_2d;
 use self::scene_navigation::{collect_navigation, is_nav_mesh_surface, NavigationInputs};
 use self::scene_physics::{
     apply_default_material, collect_physics, collect_physics_2d, is_character_controller,
@@ -37,6 +38,7 @@ pub use scene_navigation::{
     NAV_MESH_AGENT_CLASS, NAV_MESH_OBSTACLE_CLASS, NAV_MESH_SURFACE_SCRIPT_GUID,
     OFF_MESH_LINK_CLASS,
 };
+pub use scene_lights2d::{Light2DComponent, Light2DKind, LIGHT2D_SCRIPT_GUID};
 pub use scene_physics::parse_physic_material;
 pub use scene_ui::{
     CanvasComponent, CanvasMatchMode, CanvasRenderMode, CanvasScaleMode, CanvasScalerComponent,
@@ -49,6 +51,8 @@ pub use scene_ui::{
 mod scene_anim;
 #[path = "scene_audio.rs"]
 mod scene_audio;
+#[path = "scene_lights2d.rs"]
+pub mod scene_lights2d;
 #[path = "scene_navigation.rs"]
 mod scene_navigation;
 #[path = "scene_physics.rs"]
@@ -718,6 +722,7 @@ pub struct AssembledScene {
         crate::cooked_scene_components::AudioReverbZoneComponent,
     )>,
     pub render: RenderBinding,
+    pub lights_2d: Vec<Light2DComponent>,
     pub particles: Vec<ParticleBinding>,
     pub trails: Vec<TrailBinding>,
     pub animators: Vec<AnimatorBinding>,
@@ -739,6 +744,8 @@ struct DocumentSet {
         crate::cooked_scene_components::AudioReverbZoneComponent,
     )>,
     render: RenderBinding,
+    lights_2d: Vec<Light2DComponent>,
+    light_diagnostics: Vec<(EntityId, String)>,
     particles: Vec<ParticleBinding>,
     trails: Vec<TrailBinding>,
     animators: Vec<AnimatorBinding>,
@@ -876,6 +883,7 @@ fn assemble_stream(
         .collect();
     let mut diagnostics = collect_scene_diagnostics(&set.physics, &set.audio_bindings, &set.render);
     append_unsupported_class_diagnostics(&mut diagnostics, &set.unsupported_classes);
+    diagnostics.extend(set.light_diagnostics);
     Ok(AssembledScene {
         graph,
         entity_layers,
@@ -885,6 +893,7 @@ fn assemble_stream(
         audio_bindings: set.audio_bindings,
         reverb_zones: set.reverb_zones,
         render: set.render,
+        lights_2d: set.lights_2d,
         particles: set.particles,
         trails: set.trails,
         animators: set.animators,
@@ -1090,6 +1099,8 @@ fn assemble_documents(
         audio_bindings: Vec::new(),
         reverb_zones: Vec::new(),
         render: RenderBinding::default(),
+        lights_2d: Vec::new(),
+        light_diagnostics: Vec::new(),
         particles: Vec::new(),
         trails: Vec::new(),
         animators: Vec::new(),
@@ -1173,6 +1184,10 @@ fn assemble_documents(
     set.physics_2d = collect_physics_2d(stream, &set.game_objects, &instance_roots);
     set.audio_bindings = collect_audio(stream, &set.game_objects, &instance_roots, context.index)?;
     set.reverb_zones = collect_reverb_zones(stream, &set.game_objects, &instance_roots);
+    let (lights_2d, light_diagnostics) =
+        collect_lights_2d(stream, &set.game_objects, &instance_roots);
+    set.lights_2d = lights_2d;
+    set.light_diagnostics = light_diagnostics;
     let index = context.index;
     let material_properties = &mut context.material_properties;
     set.render = collect_render(
@@ -1501,6 +1516,8 @@ fn expand_instance(
     set.render.cameras.extend(prefab_set.render.cameras);
     set.render.renderers.extend(prefab_set.render.renderers);
     set.render.lights.extend(prefab_set.render.lights);
+    set.lights_2d.extend(prefab_set.lights_2d);
+    set.light_diagnostics.extend(prefab_set.light_diagnostics);
     set.particles.extend(prefab_set.particles);
     set.trails.extend(prefab_set.trails);
     set.navigation.extend(prefab_set.navigation);

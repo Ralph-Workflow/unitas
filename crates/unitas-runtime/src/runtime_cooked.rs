@@ -45,8 +45,10 @@ use unitas_asset::terrain_import::{
 use unitas_asset::trail::TrailRendererBinding;
 use unitas_core::{EntityId, SceneGraph};
 use unitas_render::image::{Image, Rgba8};
+use unitas_render::Light2DKind;
 
 use crate::error::RuntimeError;
+use crate::runtime::Runtime;
 
 /// A sprite the payload baked: its pixels and its nine-slice border.
 pub struct BakedSprite {
@@ -758,6 +760,32 @@ pub(crate) fn register_reverb_zones(
                 wet_level,
             },
         );
+    }
+}
+
+pub(crate) fn register_scene_lights_2d(
+    runtime: &mut Runtime,
+    scene: &CookedScene,
+    entity_base: u64,
+) {
+    for light in &scene.lights_2d {
+        let entity = EntityId::new(entity_base + light.entity);
+        let handle = runtime.create_render_light_2d(Some(entity));
+        let kind = match light.kind {
+            0 => Light2DKind::Global,
+            1 => Light2DKind::Point,
+            _ => Light2DKind::Spot,
+        };
+        runtime.set_render_light_2d_kind(handle, kind);
+        runtime.set_render_light_2d_color(handle, light.color);
+        runtime.set_render_light_2d_intensity(handle, light.intensity);
+        runtime.set_render_light_2d_radii(handle, light.inner_radius, light.outer_radius);
+        runtime.set_render_light_2d_angles(
+            handle,
+            light.inner_angle_deg * 0.5,
+            light.outer_angle_deg * 0.5,
+        );
+        runtime.set_render_light_2d_enabled(handle, light.enabled);
     }
 }
 
@@ -1543,6 +1571,7 @@ mod baked_side_map_tests {
             cameras: Vec::new(),
             mesh_renderers,
             lights: Vec::new(),
+            lights_2d: Vec::new(),
             environment: None,
             sprites: Vec::new(),
             particles: Vec::new(),

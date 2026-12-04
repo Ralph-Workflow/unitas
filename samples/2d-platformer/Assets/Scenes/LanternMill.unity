@@ -3088,6 +3088,7 @@ GameObject:
   m_Component:
   - component: {fileID: 10202}
   - component: {fileID: 10203}
+  - component: {fileID: 10231}
   m_Layer: 10
   m_Name: Lantern_1
   m_TagString: Untagged
@@ -3126,6 +3127,26 @@ SpriteRenderer:
   m_SortingLayer: 4
   m_SortingOrder: 5
 
+--- !u!114 &10231
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 10201}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 073797afb82c5a1438f328866b10b3f0, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  m_LightType: 1
+  m_Color: {r: 1, g: 0.85, b: 0.6, a: 1}
+  m_Intensity: 1
+  m_PointLightInnerRadius: 0.5
+  m_PointLightOuterRadius: 5
+  m_PointLightInnerAngle: 360
+  m_PointLightOuterAngle: 360
+
 --- !u!1 &10204
 GameObject:
   m_ObjectHideFlags: 0
@@ -3135,6 +3156,7 @@ GameObject:
   m_Component:
   - component: {fileID: 10205}
   - component: {fileID: 10206}
+  - component: {fileID: 10232}
   m_Layer: 10
   m_Name: Lantern_2
   m_TagString: Untagged
@@ -3173,6 +3195,26 @@ SpriteRenderer:
   m_SortingLayer: 4
   m_SortingOrder: 5
 
+--- !u!114 &10232
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 10204}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 073797afb82c5a1438f328866b10b3f0, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  m_LightType: 1
+  m_Color: {r: 1, g: 0.85, b: 0.6, a: 1}
+  m_Intensity: 1
+  m_PointLightInnerRadius: 0.5
+  m_PointLightOuterRadius: 5
+  m_PointLightInnerAngle: 360
+  m_PointLightOuterAngle: 360
+
 --- !u!1 &10207
 GameObject:
   m_ObjectHideFlags: 0
@@ -3182,6 +3224,7 @@ GameObject:
   m_Component:
   - component: {fileID: 10208}
   - component: {fileID: 10209}
+  - component: {fileID: 10233}
   m_Layer: 10
   m_Name: Lantern_3
   m_TagString: Untagged
@@ -3220,6 +3263,26 @@ SpriteRenderer:
   m_SortingLayer: 4
   m_SortingOrder: 5
 
+--- !u!114 &10233
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 10207}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 073797afb82c5a1438f328866b10b3f0, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  m_LightType: 1
+  m_Color: {r: 1, g: 0.85, b: 0.6, a: 1}
+  m_Intensity: 1
+  m_PointLightInnerRadius: 0.5
+  m_PointLightOuterRadius: 5
+  m_PointLightInnerAngle: 360
+  m_PointLightOuterAngle: 360
+
 --- !u!1 &10210
 GameObject:
   m_ObjectHideFlags: 0
@@ -3229,6 +3292,7 @@ GameObject:
   m_Component:
   - component: {fileID: 10211}
   - component: {fileID: 10212}
+  - component: {fileID: 10234}
   m_Layer: 10
   m_Name: Lantern_4
   m_TagString: Untagged
@@ -3267,6 +3331,26 @@ SpriteRenderer:
   m_SortingLayer: 4
   m_SortingOrder: 5
 
+--- !u!114 &10234
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 10210}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 073797afb82c5a1438f328866b10b3f0, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  m_LightType: 1
+  m_Color: {r: 1, g: 0.85, b: 0.6, a: 1}
+  m_Intensity: 1
+  m_PointLightInnerRadius: 0.5
+  m_PointLightOuterRadius: 5
+  m_PointLightInnerAngle: 360
+  m_PointLightOuterAngle: 360
+
 --- !u!1 &10213
 GameObject:
   m_ObjectHideFlags: 0
@@ -3276,6 +3360,7 @@ GameObject:
   m_Component:
   - component: {fileID: 10214}
   - component: {fileID: 10215}
+  - component: {fileID: 10235}
   m_Layer: 10
   m_Name: Lantern_5
   m_TagString: Untagged
@@ -3313,6 +3398,26 @@ SpriteRenderer:
   m_SortingLayerID: 4
   m_SortingLayer: 4
   m_SortingOrder: 5
+
+--- !u!114 &10235
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 10213}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 073797afb82c5a1438f328866b10b3f0, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  m_LightType: 1
+  m_Color: {r: 1, g: 0.85, b: 0.6, a: 1}
+  m_Intensity: 1
+  m_PointLightInnerRadius: 0.5
+  m_PointLightOuterRadius: 5
+  m_PointLightInnerAngle: 360
+  m_PointLightOuterAngle: 360
 
 --- !u!1 &10216
 GameObject:
@@ -3540,3 +3645,4 @@ Transform:
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_Children: []
   m_Father: {fileID: 0}
+

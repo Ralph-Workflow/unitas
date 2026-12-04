@@ -15,6 +15,11 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 from tools import native_staging, sample_manifest
 from tools.verify_timed import (
     BOUNDED_STEP_TIMEOUT_EXIT_CODE,
@@ -22,9 +27,6 @@ from tools.verify_timed import (
     StepOptions,
     run_bounded_step,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SAMPLES_DIR = REPO_ROOT / "samples"

@@ -584,6 +584,7 @@ fn entity_reference_validation_names_the_missing_entity() -> Result<(), Box<dyn 
         cameras: Vec::new(),
         mesh_renderers: Vec::new(),
         lights: Vec::new(),
+        lights_2d: Vec::new(),
         environment: None,
         sprites: Vec::new(),
         particles: Vec::new(),

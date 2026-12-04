@@ -243,3 +243,206 @@ fn light_2d_extraction_uses_entity_world_transform_and_brightens_captured_sprite
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
+
+const SCENE_LIGHT_PREFIX: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &100
+GameObject:
+  m_Name: Main Camera
+  m_Layer: 0
+  m_IsActive: 1
+--- !u!4 &101
+Transform:
+  m_GameObject: {fileID: 100}
+  m_LocalPosition: {x: 0, y: 0, z: -2}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!20 &102
+Camera:
+  m_GameObject: {fileID: 100}
+  orthographic: 1
+  orthographic size: 2
+  field of view: 60
+  near clip plane: 0.1
+  far clip plane: 100
+  m_BackGroundColor: {r: 0, g: 0, b: 0, a: 1}
+--- !u!1 &1
+GameObject:
+  m_Name: CenterSprite
+  m_Layer: 0
+--- !u!4 &2
+Transform:
+  m_GameObject: {fileID: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!212 &3
+SpriteRenderer:
+  m_GameObject: {fileID: 1}
+  m_Enabled: 1
+  m_Sprite: {fileID: 21300000, guid: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, type: 3}
+  m_Color: {r: 0.4, g: 0.6, b: 0.8, a: 1}
+  m_FlipX: 0
+  m_FlipY: 0
+  m_DrawMode: 0
+  m_SortingLayerID: 0
+  m_SortingOrder: 0
+";
+
+const SCENE_LIGHT_OBJECT: &str = "--- !u!1 &200
+GameObject:
+  m_Name: Lantern
+  m_Layer: 0
+  m_IsActive: 1
+--- !u!4 &201
+Transform:
+  m_GameObject: {fileID: 200}
+  m_LocalPosition: {x: 0.5, y: 0.25, z: 0}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!114 &202
+MonoBehaviour:
+  m_GameObject: {fileID: 200}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: 073797afb82c5a1438f328866b10b3f0, type: 3}
+  m_LightType: 1
+  m_Color: {r: 1, g: 0.5, b: 0, a: 1}
+  m_Intensity: 1
+  m_PointLightInnerRadius: 0.2
+  m_PointLightOuterRadius: 1.5
+  m_PointLightInnerAngle: 90
+  m_PointLightOuterAngle: 120
+";
+
+const SCENE_MALFORMED_LIGHT_OBJECT: &str = "--- !u!1 &200
+GameObject:
+  m_Name: Lantern
+  m_Layer: 0
+  m_IsActive: 1
+--- !u!4 &201
+Transform:
+  m_GameObject: {fileID: 200}
+  m_LocalPosition: {x: 0.5, y: 0.25, z: 0}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!114 &202
+MonoBehaviour:
+  m_GameObject: {fileID: 200}
+  m_Enabled: 1
+  m_Script: {fileID: 11500000, guid: 073797afb82c5a1438f328866b10b3f0, type: 3}
+  m_LightType: 7
+";
+
+fn load_scene_light_runtime(
+    dir: &Path,
+    scene: &str,
+) -> Result<Runtime, Box<dyn std::error::Error>> {
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir)?;
+    let texture = dir.join("sprite.tga");
+    write_test_tga(&texture, 100, 100, [255, 255, 255])?;
+    std::fs::write(
+        texture.with_extension("tga.meta"),
+        "fileFormatVersion: 2\nguid: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nTextureImporter:\n  sRGBTexture: 0\n",
+    )?;
+    let scene_path = dir.join("Light2DScene.unity");
+    std::fs::write(&scene_path, scene)?;
+    let mut runtime = Runtime::new()?;
+    runtime.load_cooked_scene_file(&scene_path)?;
+    Ok(runtime)
+}
+
+fn scene_light_dir(tag: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("unitas_runtime_scene_light_2d_{tag}"))
+}
+
+#[test]
+fn a_scene_light_2d_materializes_into_a_runtime_2d_light() -> Result<(), Box<dyn std::error::Error>>
+{
+    let lit_dir = scene_light_dir("lit");
+    let mut runtime = load_scene_light_runtime(
+        &lit_dir,
+        &format!("{SCENE_LIGHT_PREFIX}{SCENE_LIGHT_OBJECT}"),
+    )?;
+
+    let lights = runtime.lights_2d();
+    assert_eq!(lights.len(), 1, "the authored Light2D becomes one runtime light");
+    let light = &lights[0];
+    assert_eq!(light.kind, Light2DKind::Point);
+    assert_eq!(light.color, [1.0, 0.5, 0.0]);
+    assert_eq!(light.intensity, 1.0);
+    assert_eq!(light.inner_radius, 0.2);
+    assert_eq!(light.outer_radius, 1.5);
+    assert_eq!(
+        light.inner_angle_deg, 45.0,
+        "Unity's full inner angle becomes the runtime cone half-angle"
+    );
+    assert_eq!(light.outer_angle_deg, 60.0);
+    assert_eq!(
+        light.position, [0.5, 0.25],
+        "the light takes the world position of its GameObject"
+    );
+    assert_eq!(light.direction, [0.0, 1.0]);
+
+    let unlit_dir = scene_light_dir("unlit");
+    let mut unlit = load_scene_light_runtime(&unlit_dir, SCENE_LIGHT_PREFIX)?;
+    assert!(
+        unlit.lights_2d().is_empty(),
+        "a scene without a Light2D has no runtime light"
+    );
+    let unlit_frame = unlit.capture_scene_frame(64, 64)?;
+    let lit_frame = runtime.capture_scene_frame(64, 64)?;
+    let unlit_center = unlit_frame.image.get_pixel(32, 32);
+    let lit_center = lit_frame.image.get_pixel(32, 32);
+    assert!(
+        lit_center[0] > unlit_center[0] && lit_center[1] > unlit_center[1],
+        "the authored light brightens the sprite: unlit={unlit_center:?}, lit={lit_center:?}"
+    );
+    assert_eq!(
+        lit_center[2], unlit_center[2],
+        "the zero blue channel leaves the blue unchanged: unlit={unlit_center:?}, lit={lit_center:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&lit_dir);
+    let _ = std::fs::remove_dir_all(&unlit_dir);
+    Ok(())
+}
+
+#[test]
+fn a_scene_without_a_light_2d_captures_the_same_bytes_as_a_scene_whose_light_is_malformed()
+-> Result<(), Box<dyn std::error::Error>> {
+    let plain_dir = scene_light_dir("plain");
+    let mut plain = load_scene_light_runtime(&plain_dir, SCENE_LIGHT_PREFIX)?;
+    let malformed_dir = scene_light_dir("malformed");
+    let mut malformed = load_scene_light_runtime(
+        &malformed_dir,
+        &format!("{SCENE_LIGHT_PREFIX}{SCENE_MALFORMED_LIGHT_OBJECT}"),
+    )?;
+
+    assert!(
+        plain.lights_2d().is_empty(),
+        "a scene without a Light2D has no runtime light"
+    );
+    assert!(
+        malformed.lights_2d().is_empty(),
+        "a malformed Light2D contributes no light state"
+    );
+    let plain_frame = plain.capture_scene_frame(64, 64)?;
+    let malformed_frame = malformed.capture_scene_frame(64, 64)?;
+    assert_eq!(
+        plain_frame.image.pixels, malformed_frame.image.pixels,
+        "a scene without a 2D light captures the same bytes as a scene whose light is malformed"
+    );
+
+    let _ = std::fs::remove_dir_all(&plain_dir);
+    let _ = std::fs::remove_dir_all(&malformed_dir);
+    Ok(())
+}

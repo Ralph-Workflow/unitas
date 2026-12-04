@@ -119,6 +119,7 @@ fn scene_with(controller: CookedController) -> CookedScene {
         cameras: Vec::new(),
         mesh_renderers: Vec::new(),
         lights: Vec::new(),
+        lights_2d: Vec::new(),
         environment: None,
         sprites: Vec::new(),
         particles: Vec::new(),

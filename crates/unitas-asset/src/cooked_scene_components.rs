@@ -55,6 +55,38 @@ pub struct CookedAudioReverbZone {
     pub enabled: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CookedLight2D {
+    pub entity: u64,
+    pub kind: u8,
+    pub color: [f32; 3],
+    pub intensity: f32,
+    pub inner_radius: f32,
+    pub outer_radius: f32,
+    /// Unity's full inner cone angle: the runtime light carries its half.
+    pub inner_angle_deg: f32,
+    /// Unity's full outer cone angle: the runtime light carries its half.
+    pub outer_angle_deg: f32,
+    pub enabled: bool,
+}
+
+pub fn cook_lights_2d(lights: &[crate::scene::Light2DComponent]) -> Vec<CookedLight2D> {
+    lights
+        .iter()
+        .map(|light| CookedLight2D {
+            entity: light.entity.as_u64(),
+            kind: light.kind as u8,
+            color: [light.color[0], light.color[1], light.color[2]],
+            intensity: light.intensity,
+            inner_radius: light.inner_radius,
+            outer_radius: light.outer_radius,
+            inner_angle_deg: light.inner_angle_deg,
+            outer_angle_deg: light.outer_angle_deg,
+            enabled: light.enabled,
+        })
+        .collect()
+}
+
 pub fn cook_dropdowns(ui: &crate::scene::UiBinding) -> Vec<CookedDropdown> {
     ui.dropdowns
         .iter()

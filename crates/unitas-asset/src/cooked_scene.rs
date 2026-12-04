@@ -18,8 +18,9 @@ use crate::cooked_project::CookedProjectSettings;
 use crate::cooked_scene_components::{
     collider_geometry_diagnostic, collider_is_trigger, collider_material,
     collider_material_diagnostic, cook_aspect_ratio_fitters, cook_dropdowns,
-    cook_grid_layout_groups, cook_reverb_zones, cook_wheel_friction, CookedAspectRatioFitter,
-    CookedAudioReverbZone, CookedDropdown, CookedGridLayoutGroup,
+    cook_grid_layout_groups, cook_lights_2d, cook_reverb_zones, cook_wheel_friction,
+    CookedAspectRatioFitter, CookedAudioReverbZone, CookedDropdown, CookedGridLayoutGroup,
+    CookedLight2D,
 };
 use crate::cooked_scene_physics_2d::cook_physics_2d;
 use crate::meta::GuidIndex;
@@ -975,6 +976,10 @@ pub struct CookedScene {
     pub cameras: Vec<CookedCamera>,
     pub mesh_renderers: Vec<CookedMeshRenderer>,
     pub lights: Vec<CookedLight>,
+    /// Optional: a payload cooked before the 2D lights existed carries no
+    /// section and still decodes, with no lights.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lights_2d: Vec<CookedLight2D>,
     #[serde(default)]
     pub environment: Option<CookedSceneEnvironment>,
     pub sprites: Vec<CookedSprite>,
@@ -1137,6 +1142,17 @@ impl CookedScene {
                 return Err(CookedSceneError::Payload {
                     section: "lights",
                     reason: format!("light {} names unknown kind {}", light.entity, light.kind),
+                });
+            }
+        }
+        for light in &self.lights_2d {
+            if light.kind > crate::scene::Light2DKind::Spot as u8 {
+                return Err(CookedSceneError::Payload {
+                    section: "lights_2d",
+                    reason: format!(
+                        "light {} names unknown kind {}",
+                        light.entity, light.kind
+                    ),
                 });
             }
         }
@@ -1521,6 +1537,7 @@ fn cook_scene(
     let cameras = cook_cameras(&assembled.render.cameras);
     let mesh_renderers = cook_mesh_renderers(&assembled.render.renderers)?;
     let lights = cook_lights(&assembled.render.lights);
+    let lights_2d = cook_lights_2d(&assembled.lights_2d);
     let environment = cook_environment(assembled.render.environment.as_ref());
     let sprites = cook_sprites(&assembled.render.sprites)?;
     let particles = cook_particles(&assembled.particles)?;
@@ -1564,6 +1581,7 @@ fn cook_scene(
         cameras,
         mesh_renderers,
         lights,
+        lights_2d,
         environment,
         sprites,
         particles,

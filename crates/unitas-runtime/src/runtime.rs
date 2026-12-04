@@ -771,6 +771,7 @@ impl Runtime {
             &graph,
             &baked_render,
         );
+        crate::runtime_cooked::register_scene_lights_2d(self, cooked, entity_base);
         let audio_sources = self.register_scene_audio_sources(
             crate::runtime_cooked::audio_from_cooked(&cooked.audio),
             entity_base,
