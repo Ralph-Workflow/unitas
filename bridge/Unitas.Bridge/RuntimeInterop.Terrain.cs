@@ -49,6 +49,12 @@ namespace Unitas.Bridge
             uint width,
             uint height,
             IntPtr inBuffer);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int unitas_runtime_terrain_get_enable_tree_colliders(ulong handle, ulong entity);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int unitas_runtime_terrain_set_enable_tree_colliders(ulong handle, ulong entity, byte enabled);
         // END GENERATED: tools/emit_bindings.py terrain
     }
 }

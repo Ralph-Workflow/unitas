@@ -313,21 +313,17 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_terrain_get_enable_tree_colliders(
     handle: u64,
     entity: u64,
-    out_enabled: *mut u8,
 ) -> i32 {
-    if entity == 0 || out_enabled.is_null() {
+    if entity == 0 {
         return -2;
     }
     match with_runtime_state(handle, |state| {
         let Some(terrain) = state.runtime.terrain().terrain(EntityId::new(entity)) else {
             return -3;
         };
-        let enabled = u8::from(terrain.data().enable_tree_colliders());
-        unsafe {
-            *out_enabled = enabled;
-        }
+        let enabled = terrain.data().enable_tree_colliders();
         state.clear_error();
-        0
+        i32::from(enabled)
     }) {
         Ok(code) => code,
         Err(code) => code,

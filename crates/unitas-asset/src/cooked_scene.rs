@@ -1297,6 +1297,12 @@ impl CookedScene {
                 bounded_blob("sprites", texture.rgba.len())?;
             }
         }
+        self.validate_terrains()?;
+        Ok(())
+    }
+
+    /// Terrain record counts hold and each detail patch layer list matches its objects.
+    fn validate_terrains(&self) -> Result<(), CookedSceneError> {
         record_count("terrains", self.terrains.len())?;
         for terrain in &self.terrains {
             record_count("terrain_layers", terrain.terrain_layers.len())?;

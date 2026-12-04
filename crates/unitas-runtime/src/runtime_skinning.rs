@@ -56,9 +56,7 @@ impl Runtime {
     /// of its ancestors, separated by slashes.
     fn resolve_bone_path(&self, path: &str) -> Option<EntityId> {
         let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
-        let Some(root) = segments.first() else {
-            return None;
-        };
+        let root = segments.first()?;
         for scene in &self.scenes {
             let Some(mut current) = scene.graph.iter_breadth_first().find(|entity| {
                 scene

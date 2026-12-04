@@ -206,8 +206,10 @@ mod solver_settings_tests {
 
     #[test]
     fn the_solver_takes_the_project_max_depenetration_velocity() {
-        let mut settings = PhysicsProjectSettings::default();
-        settings.default_max_depenetration_velocity = 25.5;
+        let mut settings = PhysicsProjectSettings {
+            default_max_depenetration_velocity: 25.5,
+            ..Default::default()
+        };
         assert_eq!(
             solver_settings_of(&settings).max_depenetration_velocity,
             25.5

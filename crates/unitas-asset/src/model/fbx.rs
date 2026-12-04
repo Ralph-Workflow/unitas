@@ -283,12 +283,14 @@ fn fbx_connection(node: &FbxNode) -> Option<(u64, u64)> {
     Some((source, target))
 }
 
+type FbxClusterData = (Vec<i32>, Vec<f32>, [[f32; 4]; 4]);
+
 /// The vertices a cluster drives and the inverse bind matrix of its bone.
 ///
 /// The cluster keeps its vertex indices and weights in the `Indexes` and
 /// `Weights` children, and the bind matrix of the bone in `TransformLink`,
 /// which holds the bone transform of the bind pose.
-fn fbx_cluster(node: &FbxNode) -> Option<(Vec<i32>, Vec<f32>, [[f32; 4]; 4])> {
+fn fbx_cluster(node: &FbxNode) -> Option<FbxClusterData> {
     let indices = node
         .children
         .iter()
@@ -339,16 +341,17 @@ fn invert_bind_matrix(values: &[f32]) -> Option<[[f32; 4]; 4]> {
         }
         work.swap(step, pivot);
         let diagonal = work[step][step];
-        for column in 0..8 {
-            work[step][column] /= diagonal;
+        for value in &mut work[step] {
+            *value /= diagonal;
         }
         for row in 0..4 {
             if row == step {
                 continue;
             }
             let factor = work[row][step];
-            for column in 0..8 {
-                work[row][column] -= factor * work[step][column];
+            let step_row = work[step];
+            for (column, value) in work[row].iter_mut().enumerate() {
+                *value -= factor * step_row[column];
             }
         }
     }

@@ -61,9 +61,7 @@ impl LayerHooks<'_> {
             (None, None) => self.matrix.is_enabled(first.layer, second.layer),
             (Some(decision), None) | (None, Some(decision)) => decision,
             (Some(first_decision), Some(second_decision)) => {
-                if first_decision == second_decision {
-                    first_decision
-                } else if first.priority > second.priority {
+                if first_decision == second_decision || first.priority > second.priority {
                     first_decision
                 } else if second.priority > first.priority {
                     second_decision

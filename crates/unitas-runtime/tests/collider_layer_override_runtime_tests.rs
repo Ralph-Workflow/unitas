@@ -75,7 +75,11 @@ fn override_scene(include_layers: bool) -> Result<PathBuf, Box<dyn Error>> {
         std::process::id()
     ));
     std::fs::create_dir_all(&temp_dir)?;
-    let scene_path = temp_dir.join("collider_layer_override.unity");
+    let scene_path = temp_dir.join(if include_layers {
+        "collider_layer_override_include.unity"
+    } else {
+        "collider_layer_override_no_include.unity"
+    });
     let mut yaml = include_str!("fixtures/scene_physics_collision_no_script.unity")
         .replace(
             "  m_Layer: 0\n  m_Name: Crate",
@@ -126,10 +130,7 @@ fn load_scene(path: &Path) -> Result<Runtime, Box<dyn Error>> {
     runtime.load_cooked_scene_file(path)?;
     let mut matrix = CollisionMatrix::new();
     matrix.disable_pair(0, 1);
-    runtime
-        .physics_mut()
-        .world_3d_mut()
-        .set_collision_matrix(matrix);
+    runtime.physics_mut().set_layer_collision_matrix_3d(&matrix);
     Ok(runtime)
 }
 

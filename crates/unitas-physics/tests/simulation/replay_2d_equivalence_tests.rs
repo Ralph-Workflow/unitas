@@ -147,7 +147,7 @@ impl ScriptedWorld {
     }
 
     fn step_scripted(&mut self, step: usize) {
-        if step % 5 == 0 {
+        if step.is_multiple_of(5) {
             if let Some(body) = self.world.body_mut(self.crate_body) {
                 body.add_impulse([3.0, 0.0]);
             }
@@ -155,7 +155,7 @@ impl ScriptedWorld {
                 body.add_impulse([0.35, 0.0]);
             }
         }
-        if step % 7 == 0 {
+        if step.is_multiple_of(7) {
             if let Some(body) = self.world.body_mut(self.ball_body) {
                 body.add_force([-1.5, 0.0]);
             }

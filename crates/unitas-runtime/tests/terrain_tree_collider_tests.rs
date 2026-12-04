@@ -1,14 +1,14 @@
 use unitas_asset::terrain_import::import_terrain_data_str;
 use unitas_core::EntityId;
-use unitas_physics::terrain::{TerrainData, TreeInstance, TreePrototype};
 use unitas_physics::World;
+use unitas_physics::terrain::{TerrainData, TreeInstance, TreePrototype};
 use unitas_runtime::terrain::TerrainWorld;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 #[test]
 fn import_parses_enable_tree_colliders_with_default_false() -> TestResult {
-    let yaml_default = r#"%YAML 1.1
+    let yaml_default = r"%YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
 --- !u!156 &15600000
 TerrainData:
@@ -16,11 +16,11 @@ TerrainData:
   m_Heightmap:
     m_Resolution: 9
     m_Size: {x: 100, y: 20, z: 100}
-"#;
+";
     let imported_default = import_terrain_data_str(yaml_default, "DefaultTerrain")?;
     assert!(!imported_default.enable_tree_colliders);
 
-    let yaml_enabled = r#"%YAML 1.1
+    let yaml_enabled = r"%YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
 --- !u!156 &15600000
 TerrainData:
@@ -29,7 +29,7 @@ TerrainData:
   m_Heightmap:
     m_Resolution: 9
     m_Size: {x: 100, y: 20, z: 100}
-"#;
+";
     let imported_enabled = import_terrain_data_str(yaml_enabled, "TreeColliderTerrain")?;
     assert!(imported_enabled.enable_tree_colliders);
     Ok(())

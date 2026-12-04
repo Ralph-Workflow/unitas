@@ -686,10 +686,12 @@ fn cooked_terrain_splat_tree_detail_round_trips_into_runtime_world() -> TestResu
             CookedTreePrototype {
                 prefab_guid: Some(String::from("tree-oak")),
                 bend_factor: 0.25,
+                has_collider: None,
             },
             CookedTreePrototype {
                 prefab_guid: Some(String::from("tree-fir")),
                 bend_factor: 0.0,
+                has_collider: None,
             },
         ],
         tree_instances: vec![
