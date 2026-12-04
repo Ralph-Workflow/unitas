@@ -342,25 +342,18 @@ The named non-default profiles, each with the five required fields:
   wrappers around those entry points); staleness horizon one milestone.
 - `make verify-device` — owner: presentation; trigger: every
   milestone touching presentation; evidence: lane exit status and captured
-  GPU/audio/input artifacts; fails hard when run; last run 2026-11-26, recorded
-  in this tree by the gate-lane review entry below; `tools/approved_gpu_reference.bmp`
-  was re-approved on 2026-11-26 against the real shadowed device frame: the
-  staged player's bundle now carries the project's `ProjectSettings/` directory
-  next to `Assets/`, so the runtime resolves the `Standalone` quality level
-  (`shadows: 2`, `shadowResolution: 2`, `shadowDistance: 50`) and the device
-  frame carries the directional shadow instead of the shadows-off fallback; the
-  re-approved file is the exact capture the lane produces today (two
-  consecutive captures differ in 0 of 76 800 pixels, and the fresh capture
-  matches the approved file with max_diff=0); against the prior pre-shadow
-  baseline the shadowed capture differs in 3 834 of 76 800 pixels (4.99 %); the
-  lane also asserts that the presented window frame carries the scene's uGUI
-  canvas and the project shadows (`canvas=true`, `shadow=true` in the
-  `device_verify=ok` line), so the windowed frame, not only the capture, is
-  proven; the window sustained 34.2 FPS under shared-host contention and 38.9 FPS
-  on an idle run against the 30.0 FPS interactive floor (`MIN_SUSTAINED_FPS`);
-  the durable source for the shadow evidence is also the re-approved
-  S8 reference set under `samples/marble-rush/References/`; staleness horizon
-  one milestone.
+  GPU/audio/input artifacts; fails hard when run; last run 2026-12-03, recorded
+  in this tree by the gate-lane review entry below; the lane builds and measures
+  the release-profile player (`target/release/unitas-player`) and release
+  runtime dylib (`UNITAS_RUNTIME_LIBRARY` exported at
+  `target/release/libunitas_runtime.dylib`); `tools/approved_gpu_reference.bmp`
+  was re-approved on 2026-11-26 against the real shadowed device frame and
+  remains unchanged (`mean_error=0.0000`, `max_diff=0`); the lane asserts that
+  the presented window frame carries the scene's uGUI canvas and the project
+  shadows (`canvas=true`, `shadow=true` in the `device_verify=ok` line);
+  sustained FPS passes above the unchanged `30.0` FPS interactive floor
+  (`MIN_SUSTAINED_FPS`), while `device-audio` remains open (`0.00212` against
+  the `0.00400` tone floor); staleness horizon one milestone.
 - `make verify-net` — owner: platforms; trigger: changes to the netcode
   runtime, the transport, the network simulator, or the C# network surface;
   evidence: the lane report at `target/net-lane/report.json`, the two

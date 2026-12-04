@@ -9,7 +9,7 @@ pub const DEFAULT_CAPACITY_FRAMES: usize = 96000;
 /// ring empties before the next mix and real starvation is counted. Hold
 /// several frame intervals of audio before `play()` so the handoff survives
 /// jitter between mixes without weakening underflow accounting.
-pub const START_BUFFER_MILLIS: u32 = 1000;
+pub const START_BUFFER_MILLIS: u32 = 20;
 
 pub fn start_buffer_frames(sample_rate: u32) -> usize {
     let rate = usize::try_from(sample_rate).unwrap_or(1);
@@ -18,7 +18,7 @@ pub fn start_buffer_frames(sample_rate: u32) -> usize {
 
 pub fn device_producer_frames(
     sample_rate: u32,
-    delta_seconds: f64,
+    _delta_seconds: f64,
     wall_elapsed_seconds: f64,
     frames_pushed: u64,
     pending_frames: usize,
@@ -26,11 +26,6 @@ pub fn device_producer_frames(
 ) -> usize {
     let capacity_frames = capacity_frames.max(1);
     let rate = f64::from(sample_rate.max(1));
-    let dt = if delta_seconds.is_finite() && delta_seconds > 0.0 {
-        delta_seconds
-    } else {
-        1.0 / 60.0
-    };
     let wall_elapsed = if wall_elapsed_seconds.is_finite() && wall_elapsed_seconds > 0.0 {
         wall_elapsed_seconds
     } else {
@@ -38,21 +33,12 @@ pub fn device_producer_frames(
     };
     let wall_target = (wall_elapsed * rate).ceil() as u64;
     let owed = wall_target.saturating_sub(frames_pushed);
-    let dt_frames = ((dt * rate).round() as u64).clamp(1, capacity_frames as u64);
     let lead = start_buffer_frames(sample_rate).min(capacity_frames) as u64;
     let refill = lead.saturating_sub(pending_frames as u64);
-    // Cap by free handoff space (leave one slot like the device push path).
-    // Mixing more than the ring can accept advances one-shots and music into
-    // samples that are then truncated before push — the chime plays in the
-    // mixer clock but never reaches the device, and the discarded catch-up
-    // work starves the next callback window.
     let free = capacity_frames
         .saturating_sub(pending_frames)
         .saturating_sub(1) as u64;
-    owed.max(dt_frames)
-        .max(refill)
-        .min(capacity_frames as u64)
-        .min(free) as usize
+    owed.max(refill).min(capacity_frames as u64).min(free) as usize
 }
 
 #[cfg(test)]

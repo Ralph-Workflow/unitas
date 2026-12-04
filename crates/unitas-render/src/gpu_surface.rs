@@ -451,28 +451,16 @@ impl Renderer {
         } else {
             self.view_pipelines(format)
         };
-        let depth_texture = if sample_count > 1 {
-            Some(self.create_depth_texture_with_samples(frame.size.0, frame.size.1, sample_count))
+        let depth_view = if sample_count > 1 {
+            self.msaa_depth_view(frame.size, format, sample_count)
+        } else {
+            self.view_depth(frame.size)
+        };
+        let scene_view = if sample_count > 1 {
+            Some(self.msaa_scene_color_view(frame.size, format, sample_count))
         } else {
             None
         };
-        let depth_view = match &depth_texture {
-            Some(texture) => texture.create_view(&wgpu::TextureViewDescriptor::default()),
-            None => self.view_depth(frame.size),
-        };
-        let scene_texture = if sample_count > 1 {
-            Some(self.create_multisample_color_texture(
-                format,
-                sample_count,
-                frame.size.0,
-                frame.size.1,
-            ))
-        } else {
-            None
-        };
-        let scene_view = scene_texture
-            .as_ref()
-            .map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default()));
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -523,6 +511,60 @@ impl Renderer {
                 view
             }
         }
+    }
+
+    fn msaa_depth_view(
+        &self,
+        size: (u32, u32),
+        format: wgpu::TextureFormat,
+        sample_count: u32,
+    ) -> wgpu::TextureView {
+        let key = (size.0, size.1, format, sample_count);
+        let mut cache = lock(&self.msaa_depth);
+        match cache.as_ref() {
+            Some((cached_key, texture)) if *cached_key == key => {
+                texture.create_view(&wgpu::TextureViewDescriptor::default())
+            }
+            _ => {
+                let texture = self.create_depth_texture_with_samples(size.0, size.1, sample_count);
+                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                *cache = Some((key, texture));
+                view
+            }
+        }
+    }
+
+    fn msaa_scene_color_view(
+        &self,
+        size: (u32, u32),
+        format: wgpu::TextureFormat,
+        sample_count: u32,
+    ) -> wgpu::TextureView {
+        let key = (size.0, size.1, format, sample_count);
+        let mut cache = lock(&self.msaa_scene_color);
+        match cache.as_ref() {
+            Some((cached_key, texture)) if *cached_key == key => {
+                texture.create_view(&wgpu::TextureViewDescriptor::default())
+            }
+            _ => {
+                let texture =
+                    self.create_multisample_color_texture(format, sample_count, size.0, size.1);
+                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                *cache = Some((key, texture));
+                view
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn msaa_cache_ids(&self) -> (Option<String>, Option<String>) {
+        let color = lock(&self.msaa_scene_color)
+            .as_ref()
+            .map(|(_, texture)| format!("{texture:?}"));
+        let depth = lock(&self.msaa_depth)
+            .as_ref()
+            .map(|(_, texture)| format!("{texture:?}"));
+        (color, depth)
     }
     fn encode_surface_opaque_pass(
         &self,

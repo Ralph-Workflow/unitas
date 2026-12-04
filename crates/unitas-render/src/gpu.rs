@@ -412,6 +412,8 @@ struct InstanceState {
     transparent_plan: Vec<OpaqueBatch>,
 }
 
+type MsaaTextureCache = Mutex<Option<((u32, u32, wgpu::TextureFormat, u32), wgpu::Texture)>>;
+
 pub struct Renderer {
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
@@ -442,6 +444,8 @@ pub struct Renderer {
     skybox_cubemap_bind_group: Mutex<Option<wgpu::BindGroup>>,
     bound_skybox_cubemap: Mutex<Option<Arc<SkyboxCubemap>>>,
     view_depth: Mutex<Option<(u32, u32, wgpu::Texture)>>,
+    msaa_scene_color: MsaaTextureCache,
+    msaa_depth: MsaaTextureCache,
     text: Mutex<TextState>,
     capture_ui_state: Mutex<gpu_capture::CaptureUiState>,
     sprites: Mutex<Vec<Sprite>>,
@@ -780,6 +784,8 @@ impl Renderer {
             skybox_cubemap_bind_group: Mutex::new(None),
             bound_skybox_cubemap: Mutex::new(None),
             view_depth: Mutex::new(None),
+            msaa_scene_color: Mutex::new(None),
+            msaa_depth: Mutex::new(None),
             text: Mutex::new(text),
             capture_ui_state: Mutex::new(gpu_capture::CaptureUiState::default()),
             sprites: Mutex::new(Vec::new()),

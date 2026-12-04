@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import math
+import os
 import struct
 import subprocess
 import wave
@@ -411,25 +412,51 @@ def test_a_failing_device_lane_leaves_a_report_listing_the_failing_check(tmp_pat
 
 def test_build_gates_compile_the_player_with_the_device_profile() -> None:
     with (
-        mock.patch.object(verify_device, "run_step", return_value=(101, "")) as run_step,
-        mock.patch.object(verify_device, "ensure_web_target") as ensure_web_target,
+        mock.patch.object(
+            verify_device,
+            "run_step",
+            side_effect=[(0, ""), (0, ""), (101, "")],
+        ) as run_step,
+        mock.patch.object(verify_device, "stage_device_player_binary") as stage_player,
+        mock.patch.object(verify_device, "ensure_web_target", return_value=0) as ensure_web_target,
+        mock.patch.dict(os.environ, {}, clear=False),
     ):
         assert verify_device.run_build_gates() == BUILD_GATE_EXIT_CODE
-    run_step.assert_called_once_with(
-        "build-player",
-        (
-            "cargo",
-            "build",
-            "-p",
-            "unitas-build",
-            "--bin",
-            "unitas-player",
-            "--features",
-            "device",
+        assert os.environ["UNITAS_RUNTIME_LIBRARY"] == str(
+            verify_device.REPO_ROOT / "target" / "release" / "libunitas_runtime.dylib"
+        )
+    assert run_step.call_args_list[:2] == [
+        mock.call(
+            "build-player",
+            (
+                "cargo",
+                "build",
+                "--release",
+                "-p",
+                "unitas-build",
+                "--bin",
+                "unitas-player",
+                "--features",
+                "device",
+            ),
+            verify_device.BUILD_BUDGET_SECONDS,
         ),
-        verify_device.BUILD_BUDGET_SECONDS,
-    )
-    ensure_web_target.assert_not_called()
+        mock.call(
+            "build-runtime-library",
+            (
+                "cargo",
+                "build",
+                "--release",
+                "-p",
+                "unitas-runtime",
+                "--features",
+                "device",
+            ),
+            verify_device.BUILD_BUDGET_SECONDS,
+        ),
+    ]
+    stage_player.assert_called_once_with()
+    ensure_web_target.assert_called_once_with()
 
 
 def test_a_device_lane_that_stops_at_a_build_failure_still_leaves_a_report(tmp_path: Path) -> None:

@@ -49,6 +49,7 @@ class SubprocessShim:
     DEVNULL = subprocess.DEVNULL
     PIPE = subprocess.PIPE
     STDOUT = subprocess.STDOUT
+    TimeoutExpired = subprocess.TimeoutExpired
 
     def __init__(self, popen: Callable[..., HoldingProcess]) -> None:
         self.Popen = popen

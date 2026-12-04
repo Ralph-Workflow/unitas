@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import json
 import math
+import os
 import queue
 import re
 import shutil
@@ -66,7 +67,7 @@ CHIME_TONE_SAMPLE_RATE = 8000
 CHIME_WINDOW_SECONDS = 0.05
 CHIME_TONE_ENERGY_FLOOR = 0.004
 CHIME_TONE_SEARCH_SECONDS = 3.0
-PLAYER_BINARY = REPO_ROOT / "target" / "debug" / "unitas-player"
+PLAYER_BINARY = REPO_ROOT / "target" / "release" / "unitas-player"
 WEB_TARGET = "wasm32-unknown-unknown"
 WEB_CHECK_PACKAGE = "unitas-render"
 WEB_RUNTIME_PACKAGE = "unitas-runtime"
@@ -909,6 +910,7 @@ def run_build_gates() -> int:
         (
             "cargo",
             "build",
+            "--release",
             "-p",
             "unitas-build",
             "--bin",
@@ -925,6 +927,7 @@ def run_build_gates() -> int:
         (
             "cargo",
             "build",
+            "--release",
             "-p",
             "unitas-runtime",
             "--features",
@@ -934,6 +937,9 @@ def run_build_gates() -> int:
     )
     if rc != 0:
         return rc
+    os.environ["UNITAS_RUNTIME_LIBRARY"] = str(
+        REPO_ROOT / "target" / "release" / "libunitas_runtime.dylib"
+    )
     stage_device_player_binary()
     rc = ensure_web_target()
     if rc != 0:
