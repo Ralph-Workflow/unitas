@@ -1,0 +1,92 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &8000
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 8001}
+  m_Layer: 0
+  m_Name: Stage
+  m_TagString: Untagged
+  m_IsActive: 1
+--- !u!4 &8001
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8000}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!114 &8100
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 8002}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8000}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 30000000000000000000000000000002, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  extraPoints: 3
+--- !u!1 &8101
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 8002}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 8102}
+  m_Layer: 0
+  m_Name: HeroExtra
+  m_TagString: Untagged
+  m_IsActive: 1
+--- !u!4 &8102
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 8002}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8101}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 1, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 8001}
+--- !u!1001 &8002
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 8001}
+    m_Modifications:
+    - target: {fileID: 2400000, guid: 40000000000000000000000000000001, type: 3}
+      propertyPath: m_Name
+      value: Hero_1
+      objectReference: {fileID: 0}
+    m_RemovedComponents:
+    - {fileID: 11400000, guid: 40000000000000000000000000000001, type: 3}
+    m_RemovedGameObjects:
+    - {fileID: 2400001, guid: 40000000000000000000000000000001, type: 3}
+    m_AddedGameObjects:
+    - targetCorrespondingSourceObject: {fileID: 2400000, guid: 40000000000000000000000000000001, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 8101}
+    m_AddedComponents:
+    - targetCorrespondingSourceObject: {fileID: 2400000, guid: 40000000000000000000000000000001, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 8100}
+  m_SourcePrefab: {fileID: 100100000, guid: 40000000000000000000000000000001, type: 3}

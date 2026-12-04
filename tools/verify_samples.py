@@ -15,7 +15,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from tools import sample_manifest
+from tools import native_staging, sample_manifest
 from tools.verify_timed import HostContention
 
 if TYPE_CHECKING:
@@ -26,9 +26,11 @@ SAMPLES_DIR = REPO_ROOT / "samples"
 EDITOR_CLI = (
     REPO_ROOT / "editor" / "Unitas.Editor" / "bin" / "Release" / "net8.0" / "Unitas.Editor.dll"
 )
-RUNTIME_LIBRARY = REPO_ROOT / "target" / "debug" / "libunitas_runtime.dylib"
+RUNTIME_LIBRARY_SOURCE = REPO_ROOT / "target" / "debug" / "libunitas_runtime.dylib"
 PLAYER_BINARY = REPO_ROOT / "target" / "debug" / "unitas-player"
 REPORT_DIR = REPO_ROOT / "target" / "samples-lane"
+NATIVE_DIR = REPORT_DIR / "native"
+RUNTIME_LIBRARY = NATIVE_DIR / RUNTIME_LIBRARY_SOURCE.name
 PACKAGED_DIR = REPORT_DIR / "packaged"
 BUILD_BUDGET_SECONDS = 600.0
 RUN_BUDGET_SECONDS = 300.0
@@ -1813,10 +1815,29 @@ def stage_scenario_bundles(
     return project_bundles
 
 
+def stage_runtime_library(env: dict[str, str]) -> bool:
+    try:
+        native_staging.stage_native_library(RUNTIME_LIBRARY_SOURCE, RUNTIME_LIBRARY)
+    except native_staging.StagingError as error:
+        emit(str(error))
+        return False
+    env["UNITAS_RUNTIME_LIBRARY"] = str(RUNTIME_LIBRARY)
+    return True
+
+
+def prepare_native_runtime(env: dict[str, str]) -> bool:
+    for step in lane_build_steps():
+        rc = run_step(step, env)
+        if rc != 0:
+            emit(f"verify-samples failed at step {step[0]} (exit {rc})")
+            return False
+    return stage_runtime_library(env)
+
+
 def run_lane(selection: LaneSelection) -> int:
     emit(metadata_text())
     env = dict(os.environ)
-    env["UNITAS_RUNTIME_LIBRARY"] = str(RUNTIME_LIBRARY)
+    env.pop("UNITAS_RUNTIME_LIBRARY", None)
     env.pop("UNITAS_PERSISTENT_DATA_PATH", None)
 
     manifests = load_lane_manifests()
@@ -1830,11 +1851,8 @@ def run_lane(selection: LaneSelection) -> int:
     for line in coverage_lines(manifests):
         emit(line)
 
-    for step in lane_build_steps():
-        rc = run_step(step, env)
-        if rc != 0:
-            emit(f"verify-samples failed at step {step[0]} (exit {rc})")
-            return 1
+    if not prepare_native_runtime(env):
+        return 1
 
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     persist_dir = Path(tempfile.mkdtemp(prefix="prefs-", dir=REPORT_DIR))

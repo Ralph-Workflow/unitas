@@ -23,6 +23,10 @@ namespace Unitas.Editor.Scene
         private readonly Dictionary<long, SceneObject> objectsByFileId = new Dictionary<long, SceneObject>();
         private string lineEnding = "\n";
 
+        private static readonly Dictionary<string, SceneDocument> openedDocuments =
+            new Dictionary<string, SceneDocument>(StringComparer.Ordinal);
+        private static readonly object openedGate = new object();
+
         private SceneDocument(string filePath)
         {
             path = filePath;
@@ -33,7 +37,42 @@ namespace Unitas.Editor.Scene
             ArgumentNullException.ThrowIfNull(filePath);
 
             string text = Encoding.UTF8.GetString(File.ReadAllBytes(filePath));
-            return Parse(filePath, text);
+            SceneDocument document = Parse(filePath, text);
+            lock (openedGate)
+            {
+                openedDocuments[NormalizePath(filePath)] = document;
+            }
+
+            return document;
+        }
+
+        /// <summary>
+        /// The document the editor has open for that file path, or null when the file is not open.
+        /// The authoring tools reach the open scene through this so they change the document in
+        /// editor memory and not the file behind it.
+        /// </summary>
+        public static SceneDocument? Opened(string filePath)
+        {
+            ArgumentNullException.ThrowIfNull(filePath);
+
+            lock (openedGate)
+            {
+                return openedDocuments.TryGetValue(NormalizePath(filePath), out SceneDocument? document)
+                    ? document
+                    : null;
+            }
+        }
+
+        private static string NormalizePath(string filePath)
+        {
+            try
+            {
+                return Path.GetFullPath(filePath);
+            }
+            catch (Exception error) when (error is ArgumentException || error is NotSupportedException)
+            {
+                return filePath;
+            }
         }
 
         public static SceneDocument Parse(string filePath, string text)

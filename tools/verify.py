@@ -71,6 +71,7 @@ __all__ = [
 ]
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+PYTEST_TEMP_ROOT = REPO_ROOT / "target" / "pytest-tmp"
 POLICY_DIR = REPO_ROOT / "docs" / "ralph-workflow-policy"
 PORTFOLIO_PATH = POLICY_DIR / "policy-portfolio.toml"
 AGENTS_MD = REPO_ROOT / "AGENTS.md"
@@ -2793,8 +2794,17 @@ def pytest_command() -> list[str]:
     return command
 
 
+def pytest_environment() -> dict[str, str]:
+    environment = dict(os.environ)
+    PYTEST_TEMP_ROOT.mkdir(parents=True, exist_ok=True)
+    environment["TMPDIR"] = str(PYTEST_TEMP_ROOT)
+    return environment
+
+
 def run_pytest() -> int:
-    return subprocess.run(pytest_command(), cwd=REPO_ROOT, check=False).returncode
+    return subprocess.run(
+        pytest_command(), cwd=REPO_ROOT, check=False, env=pytest_environment()
+    ).returncode
 
 
 GATE_SUBCOMMANDS: dict[str, Callable[[Sequence[str]], int]] = {

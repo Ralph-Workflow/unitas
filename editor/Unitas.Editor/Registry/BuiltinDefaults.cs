@@ -371,7 +371,7 @@ namespace Unitas.Editor.Mcp
             TestTools.Register(host);
             BuildTools.Register(host);
             OperationTools.Register(host);
-            ExecuteMethodTools.Register(host);
+            ExecuteMethodTools.Register(host, new EditTaskWorkerManager(bundle => WorkerProcess.StartDefault(bundle)));
             CommandPaletteTools.Register(host);
             host.TryRegisterNativeLibrary();
             DiagnosticsTools.Register(host);

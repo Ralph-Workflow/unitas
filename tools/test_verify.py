@@ -9,8 +9,10 @@ import math
 import os
 import re
 import shlex
+import shutil
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 import wave
@@ -104,29 +106,41 @@ def test_rust_test_target_dir_is_keyed_per_worktree(tmp_path: Path) -> None:
 def test_load_rust_test_binaries_manifest_rejects_foreign_package_dirs(
     tmp_path: Path,
 ) -> None:
-    foreign_package = tmp_path / "other-worktree" / "crates" / "unitas-runtime"
-    foreign_package.mkdir(parents=True)
-    executable = tmp_path / "scene_navigation_terrain_registration"
-    executable.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    executable.chmod(0o755)
-    local_package = verify.REPO_ROOT / "crates" / "unitas-runtime"
-    payload = [
-        {
-            "name": "foreign",
-            "executable": str(executable),
-            "package_dir": str(foreign_package),
-        },
-        {
-            "name": "local",
-            "executable": str(executable),
-            "package_dir": str(local_package),
-        },
-    ]
-    manifest = tmp_path / "unitas-rust-test-binaries.json"
-    manifest.write_text(json.dumps(payload), encoding="utf-8")
-    with mock.patch.object(verify, "rust_test_binaries_manifest_path", return_value=manifest):
-        loaded = verify.load_rust_test_binaries_manifest()
-    assert loaded == [("local", str(executable), str(local_package))]
+    foreign_root = Path(tempfile.mkdtemp(prefix="unitas-foreign-", dir=verify.REPO_ROOT.parent))
+    try:
+        foreign_package = foreign_root / "other-worktree" / "crates" / "unitas-runtime"
+        foreign_package.mkdir(parents=True)
+        executable = tmp_path / "scene_navigation_terrain_registration"
+        executable.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        executable.chmod(0o755)
+        local_package = verify.REPO_ROOT / "crates" / "unitas-runtime"
+        payload = [
+            {
+                "name": "foreign",
+                "executable": str(executable),
+                "package_dir": str(foreign_package),
+            },
+            {
+                "name": "local",
+                "executable": str(executable),
+                "package_dir": str(local_package),
+            },
+        ]
+        manifest = tmp_path / "unitas-rust-test-binaries.json"
+        manifest.write_text(json.dumps(payload), encoding="utf-8")
+        with mock.patch.object(verify, "rust_test_binaries_manifest_path", return_value=manifest):
+            loaded = verify.load_rust_test_binaries_manifest()
+        assert loaded == [("local", str(executable), str(local_package))]
+    finally:
+        shutil.rmtree(foreign_root, ignore_errors=True)
+
+
+def test_pytest_gate_runs_with_a_worktree_private_temp_root() -> None:
+    environment = verify.pytest_environment()
+    temp_root = Path(environment["TMPDIR"])
+    assert temp_root == verify.REPO_ROOT / "target" / "pytest-tmp"
+    assert temp_root.is_dir()
+    assert verify.REPO_ROOT in temp_root.parents
 
 
 def test_replace_stale_runtime_cdylib_from_deps_prefers_newer_deps(tmp_path: Path) -> None:

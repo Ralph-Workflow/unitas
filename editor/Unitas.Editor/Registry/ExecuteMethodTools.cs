@@ -1,10 +1,6 @@
 using System;
-using System.Globalization;
 using System.IO;
-using System.Runtime.Loader;
 using System.Text.Json.Nodes;
-using Unitas.Bridge.Scripting;
-using Unitas.Scripting;
 
 namespace Unitas.Editor.Mcp
 {
@@ -12,18 +8,22 @@ namespace Unitas.Editor.Mcp
     {
         public const string ExecuteMethodOrigin = "unitas://editor/execute_method";
 
-        // The main project script assembly; mirrors the loading path
-        // ScenarioTools uses for scenario glue (Library/UnitasScriptAssemblies).
-        private const string ScriptAssemblyFileName = "Assembly-CSharp.dll";
+        // The edit-task kind the player worker runs. Project code executes in
+        // the worker, never in the editor process.
+        private const string ExecuteMethodTask = "execute_method";
 
-        public static void Register(McpHost host)
+        public static void Register(McpHost host, EditTaskWorkerManager editTaskWorkers)
         {
             ArgumentNullException.ThrowIfNull(host);
+            ArgumentNullException.ThrowIfNull(editTaskWorkers);
 
+            // The host owns the worker manager, so every worker it started is
+            // released when the host goes away.
+            host.OwnResource(editTaskWorkers);
             host.RegisterTool(
                 new ToolDefinition(
                     "editor.execute_method",
-                    "Invoke a parameterless static method marked [EditorCallableMethod] in the open project's compiled script assembly and return its result; name the method by its fully qualified name, such as 'Namespace.Type.MethodName'",
+                    "Run a parameterless static method marked [EditorCallableMethod] in the open project's compiled script assembly in a project worker and return its result; name the method by its fully qualified name, such as 'Namespace.Type.MethodName'",
                     new JsonObject
                     {
                         ["type"] = "object",
@@ -41,73 +41,124 @@ namespace Unitas.Editor.Mcp
                         ["required"] = new JsonArray("method"),
                     },
                     Scope.ExecuteProjectCode),
-                arguments => HandleExecuteMethod(host, arguments));
+                arguments => HandleExecuteMethod(host, editTaskWorkers, arguments));
         }
 
-        private static ToolOutput HandleExecuteMethod(McpHost host, JsonNode arguments)
+        private static ToolOutput HandleExecuteMethod(
+            McpHost host,
+            EditTaskWorkerManager editTaskWorkers,
+            JsonNode arguments)
         {
             string root = ProjectAccess.ResolveRoot(host, arguments, "editor.execute_method");
             string methodReference = ProjectAccess.OptionalString(arguments, "method")
                 ?? throw new McpError.InvalidParams(
                     "editor.execute_method requires a non-empty 'method' argument naming Type.Method");
 
-            EnsureScriptAssemblyLoaded(root);
+            string typeName;
+            string methodName;
+            SplitMethodReference(methodReference, out typeName, out methodName);
 
-            bool found;
-            object? result;
+            EditTaskOutcome outcome;
             try
             {
-                found = EditorMethodRegistry.TryInvoke(methodReference, out result);
+                outcome = editTaskWorkers.ExecuteTask(
+                    ExecuteMethodTask,
+                    ProjectNameOf(root),
+                    root,
+                    new JsonObject
+                    {
+                        ["type"] = typeName,
+                        ["method"] = methodName,
+                    });
             }
-            catch (Exception error)
+            catch (McpError error)
             {
-                throw new McpError.InvalidRequest("editor.execute_method failed: " + error.Message);
+                // No worker answered, so the task did not run. The editor never
+                // runs project code itself, so the refusal names that.
+                throw NoWorkerAvailable(error.Message);
             }
 
-            if (!found)
+            if (!outcome.Succeeded)
             {
-                throw new McpError.InvalidRequest(
-                    "editor.execute_method refuses '" + methodReference
-                    + "': no editor-callable method is registered under that name; "
-                    + "mark the method with [EditorCallableMethod] and recompile the project");
+                throw TaskFailure(outcome.Failure!);
             }
 
-            string? resultText = result == null
-                ? null
-                : Convert.ToString(result, CultureInfo.InvariantCulture);
+            JsonObject result = outcome.Result!;
             JsonObject payload = new JsonObject
             {
                 ["ok"] = true,
                 ["method"] = methodReference,
-                ["declaringType"] = DeclaringTypeOf(methodReference),
-                ["result"] = resultText == null ? null : JsonValue.Create(resultText),
+                ["declaringType"] = Text(result["type"]) ?? typeName,
+                ["result"] = result["returned"]?.DeepClone(),
             };
             return ToolOutput.Untrusted(ExecuteMethodOrigin, payload);
         }
 
-        // The project must be compiled before a method can run; loading the
-        // script assembly keeps the refusal honest about the current build.
-        private static void EnsureScriptAssemblyLoaded(string root)
+        // The worker names the project in its own diagnostics; the project
+        // folder is the name the editor knows.
+        private static string ProjectNameOf(string root)
         {
-            string assemblyPath = Path.Combine(
-                root,
-                "Library",
-                ScriptCompilation.DefaultOutputFolderName,
-                ScriptAssemblyFileName);
-            if (!File.Exists(assemblyPath))
-            {
-                throw new McpError.InvalidRequest(
-                    "project script assembly not found: " + assemblyPath
-                    + "; compile the project before executing methods");
-            }
-
-            AssemblyLoadContext.Default.LoadFromAssemblyPath(assemblyPath);
+            string trimmed = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string name = Path.GetFileName(trimmed);
+            return string.IsNullOrWhiteSpace(name) ? "project" : name;
         }
 
-        private static string DeclaringTypeOf(string methodReference)
+        // The worker resolves a method by its declaring type and its method
+        // name, so the reference is split at its last dot.
+        private static void SplitMethodReference(
+            string methodReference,
+            out string typeName,
+            out string methodName)
         {
             int split = methodReference.LastIndexOf('.');
-            return split <= 0 ? string.Empty : methodReference.Substring(0, split);
+            if (split <= 0 || split == methodReference.Length - 1)
+            {
+                throw new McpError.InvalidParams(
+                    "editor.execute_method requires a fully qualified method name such as 'Namespace.Type.MethodName'");
+            }
+
+            typeName = methodReference.Substring(0, split);
+            methodName = methodReference.Substring(split + 1);
+        }
+
+        // Every structured worker failure keeps its own outcome, so a caller
+        // can tell an unsupported task from a failed one and from a missing
+        // worker.
+        private static McpError TaskFailure(EditTaskFailure failure)
+        {
+            switch (failure.Kind)
+            {
+                case EditTaskFailure.KindUnsupportedTask:
+                    return new McpError.InvalidRequest(
+                        "editor.execute_method is not supported by the worker: " + failure.Message);
+                case EditTaskFailure.KindInvalidRequest:
+                    return new McpError.InvalidParams(
+                        "editor.execute_method sent an invalid request to the worker: " + failure.Message);
+                case EditTaskFailure.KindWorkerUnavailable:
+                    return NoWorkerAvailable(failure.Message);
+                case EditTaskFailure.KindTaskFailed:
+                    return new McpError.InvalidRequest(
+                        "editor.execute_method failed in the worker: " + failure.Message);
+                default:
+                    return new McpError.InvalidRequest(
+                        "editor.execute_method failed in the worker (" + failure.Kind + "): " + failure.Message);
+            }
+        }
+
+        // No worker means the task did not run. The editor never runs project
+        // code itself, so it never falls back to an in-process execution.
+        private static McpError.InvalidRequest NoWorkerAvailable(string message)
+        {
+            return new McpError.InvalidRequest(
+                "editor.execute_method has no worker available: " + message
+                + "; project code runs in a worker, so stage a worker bundle and retry");
+        }
+
+        private static string? Text(JsonNode? node)
+        {
+            return node is JsonValue value && value.TryGetValue(out string? text)
+                ? text
+                : null;
         }
     }
 }

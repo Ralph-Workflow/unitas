@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from tools import sample_manifest, verify_samples
+from tools import native_staging, sample_manifest, verify_samples
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -217,18 +217,14 @@ def lane_environment() -> dict[str, str]:
 
 
 def point_lane_at_private_native_copies(env: dict[str, str]) -> None:
-    NATIVE_DIR.mkdir(parents=True, exist_ok=True)
-    for source, snapshot in (
-        (RUNTIME_LIBRARY, RUNTIME_LIBRARY_SNAPSHOT),
-        (EDITOR_ABI_LIBRARY, EDITOR_ABI_LIBRARY_SNAPSHOT),
+    for source, snapshot, variable in (
+        (RUNTIME_LIBRARY, RUNTIME_LIBRARY_SNAPSHOT, "UNITAS_RUNTIME_LIBRARY"),
+        (EDITOR_ABI_LIBRARY, EDITOR_ABI_LIBRARY_SNAPSHOT, "UNITAS_EDITOR_ABI_LIBRARY"),
     ):
         if not source.is_file():
             continue
-        shutil.copy2(source, snapshot)
-    if RUNTIME_LIBRARY_SNAPSHOT.is_file():
-        env["UNITAS_RUNTIME_LIBRARY"] = str(RUNTIME_LIBRARY_SNAPSHOT)
-    if EDITOR_ABI_LIBRARY_SNAPSHOT.is_file():
-        env["UNITAS_EDITOR_ABI_LIBRARY"] = str(EDITOR_ABI_LIBRARY_SNAPSHOT)
+        native_staging.stage_native_library(source, snapshot)
+        env[variable] = str(snapshot)
 
 
 def missing_inputs() -> list[str]:
@@ -506,7 +502,11 @@ def build_lane(criteria: list[Criterion], env: dict[str, str]) -> bool:
             ok=False,
             detail=f"the player build produced no binary at {PLAYER_BINARY}",
         )
-    point_lane_at_private_native_copies(env)
+    try:
+        point_lane_at_private_native_copies(env)
+    except native_staging.StagingError as error:
+        emit(str(error))
+        return record(criteria, "native-staging", ok=False, detail=str(error))
     build_rc, build_output = run_command(
         ["dotnet", "build", str(SOLUTION), "--configuration", "Release"],
         REPO_ROOT,
