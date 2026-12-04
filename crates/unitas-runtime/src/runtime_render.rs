@@ -304,6 +304,7 @@ pub struct RenderWorld {
     lights: HashMap<u64, RenderLight>,
     lights_2d: HashMap<u64, RenderLight2D>,
     pub(crate) tilemaps: HashMap<u64, RenderTilemap>,
+    pub(crate) skinned_meshes: HashMap<u64, crate::runtime_skinning::SkinnedMeshInstance>,
     ambient: [f32; 3],
     environment: Option<SceneEnvironment>,
     /// The cubemap the scene's skybox material resolved to, bound for the
@@ -347,6 +348,7 @@ impl Default for RenderWorld {
             lights: HashMap::new(),
             lights_2d: HashMap::new(),
             tilemaps: HashMap::new(),
+            skinned_meshes: HashMap::new(),
             ambient: [0.0; 3],
             environment: None,
             skybox_cubemap: None,
@@ -622,6 +624,7 @@ impl Runtime {
     /// the presenter's cursors whenever the scene set changed, and resets the
     /// buffer once per staging so one frame never reads stale records.
     pub(crate) fn stage_presentation_changes(&mut self) {
+        self.update_skinned_meshes();
         let epoch = self
             .scenes
             .iter()
@@ -687,6 +690,22 @@ impl Runtime {
         );
         self.render.bump_renderer_set_generation();
         handle
+    }
+
+    pub(crate) fn update_render_mesh_positions_normals(
+        &mut self,
+        handle: u64,
+        positions: Vec<Vec3>,
+        normals: Vec<Vec3>,
+    ) -> bool {
+        let Some(slot) = self.render.meshes.get_mut(&handle) else {
+            return false;
+        };
+        slot.mesh.positions = positions;
+        slot.mesh.normals = normals;
+        slot.bounds = Aabb::from_positions(&slot.mesh.positions);
+        self.render.bump_renderer_set_generation();
+        true
     }
 
     pub(crate) fn destroy_render_mesh(&mut self, handle: u64) -> bool {

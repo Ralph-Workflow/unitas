@@ -10,7 +10,7 @@ use unitas_animation::{
     AnimatorUpdateMode, CurveBindingTarget, SampledBinding, StateMachineCallback,
     StateMachineCallbackKind, TransformChannel, TransformProperty,
 };
-use unitas_core::{EntityId, Transform, normalize_rotation};
+use unitas_core::{EntityId, SceneGraph, Transform, normalize_rotation};
 use unitas_jobs::JobSystem;
 use unitas_render::image::Image;
 
@@ -137,6 +137,7 @@ pub struct EntityAnimatorEntry {
     pub ik_pose: AnimatorIkPose,
     pub writes_transforms: bool,
     pub applied_object_references: Vec<AppliedObjectReference>,
+    pub(crate) pending_property_bindings: Vec<SampledBinding>,
 }
 
 impl EntityAnimatorEntry {
@@ -161,6 +162,7 @@ impl EntityAnimatorEntry {
             ik_pose: AnimatorIkPose::default(),
             writes_transforms: true,
             applied_object_references: Vec::new(),
+            pending_property_bindings: Vec::new(),
         }
     }
 
@@ -208,6 +210,9 @@ pub struct AnimationWorld {
     sprite_assets: BTreeMap<String, PathBuf>,
     sprite_textures: BTreeMap<PathBuf, Arc<Image>>,
     resolved_sprites: BTreeMap<(EntityId, CurveBindingTarget), Option<Arc<Image>>>,
+    /// The render light each animated entity drives, so a clip that animates a
+    /// light writes into the light the scene already owns.
+    light_handles: BTreeMap<EntityId, u64>,
     last_job_workers: usize,
 }
 
@@ -224,6 +229,7 @@ impl AnimationWorld {
             sprite_assets: BTreeMap::new(),
             sprite_textures: BTreeMap::new(),
             resolved_sprites: BTreeMap::new(),
+            light_handles: BTreeMap::new(),
             last_job_workers: 0,
         }
     }
@@ -1503,6 +1509,17 @@ pub(crate) fn apply_bindings_to_transform(
             apply_object_reference(entry, &binding.target, reference);
             continue;
         }
+        if component_property(&binding.target, &binding.value).is_some() {
+            match entry
+                .pending_property_bindings
+                .iter_mut()
+                .find(|pending| pending.target == binding.target)
+            {
+                Some(pending) => *pending = binding.clone(),
+                None => entry.pending_property_bindings.push(binding.clone()),
+            }
+            continue;
+        }
         let Some((prop, ch)) = binding.target.parse_transform_property() else {
             entry.push_diagnostic(AnimationRuntimeDiagnostic::UnsupportedBinding {
                 entity,
@@ -1602,6 +1619,214 @@ pub fn apply_transform_property(
         }
         _ => {}
     }
+}
+
+/// The component properties a runtime clip drives, and the value each takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ComponentProperty {
+    LightColor,
+    LightIntensity,
+    CameraFieldOfView,
+    SpriteColor,
+}
+
+/// The component property a sampled binding drives, or `None` when the
+/// runtime does not apply that component and property pair.
+fn component_property(
+    target: &CurveBindingTarget,
+    value: &AnimatedValue,
+) -> Option<ComponentProperty> {
+    match (target.component.as_str(), target.property.as_str(), value) {
+        ("Light", "m_Color", AnimatedValue::Color(_)) => Some(ComponentProperty::LightColor),
+        ("Light", "m_Intensity", AnimatedValue::Float(_)) => {
+            Some(ComponentProperty::LightIntensity)
+        }
+        ("Camera", "field of view", AnimatedValue::Float(_)) => {
+            Some(ComponentProperty::CameraFieldOfView)
+        }
+        ("SpriteRenderer", "m_Color", AnimatedValue::Color(_)) => {
+            Some(ComponentProperty::SpriteColor)
+        }
+        _ => None,
+    }
+}
+
+impl AnimationWorld {
+    /// Drains all sampled non-transform render property bindings queued during evaluation.
+    pub fn take_pending_property_bindings(&mut self) -> Vec<(EntityId, Vec<SampledBinding>)> {
+        let mut out = Vec::new();
+        for (&entity, entry) in &mut self.entries {
+            if !entry.pending_property_bindings.is_empty() {
+                out.push((entity, std::mem::take(&mut entry.pending_property_bindings)));
+            }
+        }
+        out
+    }
+
+    /// Binds the render light an animated entity drives, so a clip that
+    /// animates `Light.m_Intensity` writes into the light the scene owns.
+    pub(crate) fn bind_light(&mut self, entity: EntityId, handle: u64) {
+        self.light_handles.insert(entity, handle);
+    }
+
+    /// The render light an animated entity drives.
+    pub(crate) fn light_handle(&self, entity: EntityId) -> Option<u64> {
+        self.light_handles.get(&entity).copied()
+    }
+}
+
+impl crate::runtime::Runtime {
+    /// Binds the render light an animator drives, so a clip that animates a
+    /// light writes into that light.
+    pub fn bind_animated_light(&mut self, entity: EntityId, handle: u64) {
+        self.animation.bind_light(entity, handle);
+    }
+
+    /// Writes the sampled component property values into the runtime render state.
+    pub fn apply_animation_property_bindings(&mut self) {
+        let pending = self.animation.take_pending_property_bindings();
+        for (entity, bindings) in pending {
+            for binding in bindings {
+                let Some(property) = component_property(&binding.target, &binding.value) else {
+                    continue;
+                };
+                let Some(target) =
+                    self.animation_property_target(entity, &binding.target.object_path)
+                else {
+                    self.animation.record_diagnostic(
+                        entity,
+                        AnimationRuntimeDiagnostic::UnresolvedChildPath {
+                            entity,
+                            object_path: binding.target.object_path.clone(),
+                        },
+                    );
+                    continue;
+                };
+                match property {
+                    ComponentProperty::LightColor => {
+                        if let AnimatedValue::Color(rgba) = &binding.value {
+                            self.set_animated_light(
+                                target,
+                                Some([rgba[0], rgba[1], rgba[2]]),
+                                None,
+                            );
+                        }
+                    }
+                    ComponentProperty::LightIntensity => {
+                        if let AnimatedValue::Float(intensity) = &binding.value {
+                            self.set_animated_light(target, None, Some(*intensity));
+                        }
+                    }
+                    ComponentProperty::CameraFieldOfView => {
+                        if let AnimatedValue::Float(field_of_view) = &binding.value {
+                            self.set_animated_camera_field_of_view(target, *field_of_view);
+                        }
+                    }
+                    ComponentProperty::SpriteColor => {
+                        if let AnimatedValue::Color(rgba) = &binding.value {
+                            self.set_runtime_sprite_color(target, *rgba);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The entity a sampled property binding drives: the animator's own
+    /// entity, or the child the binding's object path names.
+    fn animation_property_target(&self, entity: EntityId, object_path: &str) -> Option<EntityId> {
+        if object_path.trim().is_empty() {
+            return Some(entity);
+        }
+        for scene in &self.scenes {
+            if !scene.graph.contains(entity) {
+                continue;
+            }
+            return resolve_object_path(&scene.graph, entity, object_path);
+        }
+        None
+    }
+
+    /// Writes the sampled colour and intensity into the render light of an
+    /// entity, keeping the values the clip does not animate.
+    fn set_animated_light(
+        &mut self,
+        entity: EntityId,
+        color: Option<[f32; 3]>,
+        intensity: Option<f32>,
+    ) {
+        let Some(handle) = self.animation.light_handle(entity) else {
+            return;
+        };
+        let (current_color, current_intensity, direction) = self.animated_light_state(entity);
+        self.update_render_light(
+            handle,
+            direction,
+            color.unwrap_or(current_color),
+            intensity.unwrap_or(current_intensity),
+        );
+    }
+
+    /// The colour, intensity and direction the render light of an entity
+    /// draws with.
+    fn animated_light_state(&self, entity: EntityId) -> ([f32; 3], f32, [f32; 3]) {
+        for (light_entity, light) in self.lights_with_entities() {
+            if light_entity == Some(entity) {
+                return (
+                    light.color,
+                    light.intensity,
+                    [light.direction.x, light.direction.y, light.direction.z],
+                );
+            }
+        }
+        let primary = self.directional_light();
+        (
+            primary.color,
+            primary.intensity,
+            [
+                primary.direction.x,
+                primary.direction.y,
+                primary.direction.z,
+            ],
+        )
+    }
+
+    /// Writes the sampled field of view into the render camera of an entity.
+    fn set_animated_camera_field_of_view(&mut self, entity: EntityId, field_of_view: f32) {
+        let Some((handle, camera)) = self
+            .ordered_scene_cameras()
+            .into_iter()
+            .find(|(_, camera)| camera.entity == Some(entity))
+        else {
+            return;
+        };
+        let mut params = camera.params;
+        params.field_of_view = field_of_view;
+        self.update_render_camera(handle, params);
+    }
+}
+
+/// The entity a binding's object path names, the way the transform child
+/// bindings resolve theirs.
+fn resolve_object_path(graph: &SceneGraph, root: EntityId, object_path: &str) -> Option<EntityId> {
+    let mut current = root;
+    for segment in object_path.split('/') {
+        let trimmed = segment.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut next = None;
+        for child_id in graph.children(current) {
+            if let Some(entity) = graph.entity(*child_id)
+                && entity.name == trimmed
+            {
+                next = Some(*child_id);
+                break;
+            }
+        }
+        current = next?;
+    }
+    if current == root { None } else { Some(current) }
 }
 
 #[cfg(test)]

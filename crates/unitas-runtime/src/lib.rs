@@ -37,6 +37,7 @@ mod runtime_profiler;
 mod runtime_reports;
 mod runtime_scene_layers;
 mod runtime_script;
+mod runtime_skinning;
 mod scene_query;
 pub mod scriptable_object;
 pub mod scripting;

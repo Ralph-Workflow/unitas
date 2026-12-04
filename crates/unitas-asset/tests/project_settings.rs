@@ -9,12 +9,13 @@ use unitas_asset::project_settings::{
     parse_package_manager_settings, parse_physics2d_settings, parse_physics2d_settings_stream,
     parse_physics_manager, parse_physics_manager_stream, parse_preset_manager,
     parse_quality_settings, parse_quality_settings_stream, parse_tag_manager,
-    parse_version_control_settings, physics_setting_diagnostics, physics_setting_keys_2d,
-    physics_setting_keys_3d, AudioManagerSettings, BuildSceneEntry, ColorSpaceSetting,
-    EditorBuildSettings, EditorSettings, GraphicsSettings, MonoManagerSettings, NavMeshAreaEntry,
-    NavMeshAreaSettings, PackageManagerSettings, Physics2DProjectSettings, PhysicsProjectSettings,
-    PhysicsSettingGap, PhysicsSolverType, PlayerSettings, PresetManagerSettings, QualityLevel,
-    QualitySettings, SortingLayerEntry, TagManagerSettings, VersionControlSettings,
+    parse_version_control_settings, physics3d_setting_diagnostics, physics_setting_diagnostics,
+    physics_setting_keys_2d, physics_setting_keys_3d, AudioManagerSettings, BuildSceneEntry,
+    ColorSpaceSetting, EditorBuildSettings, EditorSettings, GraphicsSettings, MonoManagerSettings,
+    NavMeshAreaEntry, NavMeshAreaSettings, PackageManagerSettings, Physics2DProjectSettings,
+    PhysicsProjectSettings, PhysicsSettingGap, PhysicsSolverType, PlayerSettings,
+    PresetManagerSettings, QualityLevel, QualitySettings, SortingLayerEntry, TagManagerSettings,
+    VersionControlSettings,
 };
 use unitas_asset::project_settings_loader::{
     load_project_settings, SettingBoundary, SettingValueSource,
@@ -2053,6 +2054,77 @@ fn physics_manager_reads_the_correctly_spelled_max_angular_speed() -> TestResult
 }
 
 #[test]
+fn physics_manager_reads_the_max_depenetration_velocity() -> TestResult {
+    let stream = unity_yaml::parse(
+        "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!55 &1\nDynamicsManager:\n  m_DefaultMaxDepenetrationVelocity: 25.5\n",
+    )?;
+    let settings = parse_physics_manager_stream(&stream)?;
+    assert_eq!(settings.default_max_depenetration_velocity, 25.5);
+    assert!(settings
+        .default_max_depenetration_velocity_diagnostic
+        .is_none());
+    assert!(!settings
+        .gaps
+        .iter()
+        .any(|gap| gap.key == "m_DefaultMaxDepenetrationVelocity"));
+    let diagnostics = physics3d_setting_diagnostics(&settings);
+    assert!(!diagnostics.iter().any(|diagnostic| diagnostic
+        .issue
+        .contains("m_DefaultMaxDepenetrationVelocity")));
+    Ok(())
+}
+
+#[test]
+fn physics_manager_defaults_the_max_depenetration_velocity() -> TestResult {
+    let stream = unity_yaml::parse(
+        "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!55 &1\nDynamicsManager:\n  m_BounceThreshold: 2\n",
+    )?;
+    let settings = parse_physics_manager_stream(&stream)?;
+    assert_eq!(settings.default_max_depenetration_velocity, 10.0);
+    assert!(settings
+        .default_max_depenetration_velocity_diagnostic
+        .is_none());
+    Ok(())
+}
+
+#[test]
+fn physics_manager_clamps_a_negative_max_depenetration_velocity() -> TestResult {
+    let stream = unity_yaml::parse(
+        "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!55 &1\nDynamicsManager:\n  m_DefaultMaxDepenetrationVelocity: -5\n",
+    )?;
+    let settings = parse_physics_manager_stream(&stream)?;
+    assert_eq!(settings.default_max_depenetration_velocity, 0.0);
+    let diagnostic = match settings
+        .default_max_depenetration_velocity_diagnostic
+        .as_ref()
+    {
+        Some(diagnostic) => diagnostic,
+        None => return Err("a negative max depenetration velocity must be diagnosed".into()),
+    };
+    assert!(
+        diagnostic.contains("m_DefaultMaxDepenetrationVelocity"),
+        "the diagnostic must name m_DefaultMaxDepenetrationVelocity: {diagnostic}"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_max_depenetration_velocity_key_is_honoured() {
+    let mut classified = false;
+    for entry in physics_setting_keys_3d() {
+        if entry.names.contains(&"m_DefaultMaxDepenetrationVelocity") {
+            assert!(entry.honoured);
+            assert!(entry.reason.is_none());
+            classified = true;
+        }
+    }
+    assert!(
+        classified,
+        "the registry must classify m_DefaultMaxDepenetrationVelocity"
+    );
+}
+
+#[test]
 fn physics_manager_without_a_default_material_has_none() -> TestResult {
     let stream = unity_yaml::parse(
         "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!55 &1\nPhysicsManager:\n  m_DefaultMaterial: {fileID: 0}\n",
@@ -2376,7 +2448,6 @@ const EXPECTED_3D_GAPS: &[&str] = &[
     "m_EnableAdaptiveForce",
     "m_EnableUnifiedHeightmaps",
     "m_ContactsGeneration",
-    "m_DefaultMaxDepenetrationVelocity",
     "m_SimulationMode",
     "m_ClothInterCollisionDistance",
     "m_ClothInterCollisionStiffness",

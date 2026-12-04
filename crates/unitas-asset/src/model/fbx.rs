@@ -1,9 +1,11 @@
+use std::collections::HashMap;
 use std::fmt;
 
 use unitas_animation::humanoid::HumanBone;
 use unitas_core::IDENTITY_ROTATION;
 
 use crate::cooked_scene::{CookedHumanoidAvatar, CookedHumanoidBone};
+use crate::cooked_skinned::{CookedSkinnedMesh, VertexSkinInfluences};
 use crate::dependencies::{ImportDiagnostic, ImportOutcome};
 use crate::inflate::{inflate_zlib, InflateError};
 use crate::primitive::{resolve_tangents, MeshData, SubMesh};
@@ -165,6 +167,8 @@ impl std::error::Error for FbxImportError {}
 #[derive(Debug, Clone)]
 enum FbxProperty {
     Scalar,
+    Int32(i32),
+    Int64(i64),
     String(String),
     Raw(Vec<u8>),
     BoolArray,
@@ -179,6 +183,342 @@ struct FbxNode {
     name: String,
     properties: Vec<FbxProperty>,
     children: Vec<FbxNode>,
+}
+
+/// The rig of an FBX file: the geometries, the models, the deformers, and the
+/// connections that tie them together.
+#[derive(Default)]
+struct FbxRigObjects<'a> {
+    geometries: Vec<(u64, String, MeshData)>,
+    models: Vec<(u64, String)>,
+    deformers: Vec<(u64, String, String, &'a FbxNode)>,
+    connections: Vec<(u64, u64)>,
+}
+
+impl<'a> FbxRigObjects<'a> {
+    fn collect(&mut self, node: &'a FbxNode) {
+        match node.name.as_str() {
+            "Geometry" => {
+                if let Ok(mesh) = build_geometry_mesh(node) {
+                    let name = mesh.name.clone();
+                    self.geometries.push((fbx_node_id(node), name, mesh));
+                }
+            }
+            "Model" => {
+                self.models.push((fbx_node_id(node), fbx_node_name(node)));
+            }
+            "Deformer" | "SubDeformer" | "Cluster" => {
+                self.deformers.push((
+                    fbx_node_id(node),
+                    fbx_node_name(node),
+                    fbx_node_subtype(node),
+                    node,
+                ));
+            }
+            "Connections" => {
+                for child in &node.children {
+                    if let Some((source, target)) = fbx_connection(child) {
+                        self.connections.push((source, target));
+                    }
+                }
+            }
+            _ => {}
+        }
+        for child in &node.children {
+            self.collect(child);
+        }
+    }
+}
+
+/// The identifier an object node carries as its first property.
+fn fbx_node_id(node: &FbxNode) -> u64 {
+    match node.properties.first() {
+        Some(FbxProperty::Int64(value)) => *value as u64,
+        Some(FbxProperty::Int32(value)) => *value as u64,
+        _ => 0,
+    }
+}
+
+/// The name of a node. The name property carries the class of the node after
+/// a null byte, so the name is what comes before it.
+fn fbx_node_name(node: &FbxNode) -> String {
+    for prop in &node.properties {
+        if let FbxProperty::String(value) = prop {
+            let clean = value.split('\x00').next().unwrap_or(value.as_str()).trim();
+            if !clean.is_empty() {
+                return clean.to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+/// The subtype of an object node, the third property of the node.
+fn fbx_node_subtype(node: &FbxNode) -> String {
+    match node.properties.get(2) {
+        Some(FbxProperty::String(value)) => value
+            .split('\x00')
+            .next()
+            .unwrap_or(value.as_str())
+            .trim()
+            .to_string(),
+        _ => String::new(),
+    }
+}
+
+/// An object connection: the source object hangs under the target object.
+fn fbx_connection(node: &FbxNode) -> Option<(u64, u64)> {
+    match node.properties.first() {
+        Some(FbxProperty::String(value)) if value.starts_with("OO") => {}
+        _ => return None,
+    }
+    let source = match node.properties.get(1) {
+        Some(FbxProperty::Int64(value)) => *value as u64,
+        _ => return None,
+    };
+    let target = match node.properties.get(2) {
+        Some(FbxProperty::Int64(value)) => *value as u64,
+        _ => return None,
+    };
+    Some((source, target))
+}
+
+/// The vertices a cluster drives and the inverse bind matrix of its bone.
+///
+/// The cluster keeps its vertex indices and weights in the `Indexes` and
+/// `Weights` children, and the bind matrix of the bone in `TransformLink`,
+/// which holds the bone transform of the bind pose.
+fn fbx_cluster(node: &FbxNode) -> Option<(Vec<i32>, Vec<f32>, [[f32; 4]; 4])> {
+    let indices = node
+        .children
+        .iter()
+        .find(|child| child.name == "Indexes")
+        .and_then(|child| extract_ints(child).ok())?;
+    let weights = node
+        .children
+        .iter()
+        .find(|child| child.name == "Weights")
+        .and_then(|child| extract_floats(child).ok())?;
+    let transform_link = node
+        .children
+        .iter()
+        .find(|child| child.name == "TransformLink")
+        .and_then(|child| extract_floats(child).ok())?;
+    if transform_link.len() < 16 {
+        return None;
+    }
+    let inverse_bind = invert_bind_matrix(&transform_link[..16])?;
+    Some((indices, weights, inverse_bind))
+}
+
+/// The inverse of a bind matrix. The matrix arrives as sixteen column major
+/// values, the layout the render crate matrices use.
+fn invert_bind_matrix(values: &[f32]) -> Option<[[f32; 4]; 4]> {
+    let mut matrix = [[0.0f64; 4]; 4];
+    for column in 0..4 {
+        for row in 0..4 {
+            matrix[column][row] = f64::from(values[column * 4 + row]);
+        }
+    }
+    let mut work = [[0.0f64; 8]; 4];
+    for column in 0..4 {
+        for row in 0..4 {
+            work[row][column] = matrix[column][row];
+        }
+        work[column][column + 4] = 1.0;
+    }
+    for step in 0..4 {
+        let mut pivot = step;
+        for row in (step + 1)..4 {
+            if work[row][step].abs() > work[pivot][step].abs() {
+                pivot = row;
+            }
+        }
+        if work[pivot][step].abs() < 1e-12 {
+            return None;
+        }
+        work.swap(step, pivot);
+        let diagonal = work[step][step];
+        for column in 0..8 {
+            work[step][column] /= diagonal;
+        }
+        for row in 0..4 {
+            if row == step {
+                continue;
+            }
+            let factor = work[row][step];
+            for column in 0..8 {
+                work[row][column] -= factor * work[step][column];
+            }
+        }
+    }
+    let mut inverted = [[0.0f32; 4]; 4];
+    for column in 0..4 {
+        for row in 0..4 {
+            inverted[column][row] = work[row][column + 4] as f32;
+        }
+    }
+    Some(inverted)
+}
+
+/// The scene path of a bone: the names of the model and of its ancestors,
+/// from the root of the rig down to the bone.
+fn fbx_bone_path(model: u64, names: &HashMap<u64, String>, parents: &HashMap<u64, u64>) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut current = model;
+    while let Some(name) = names.get(&current) {
+        parts.push(name.clone());
+        let Some(parent) = parents.get(&current) else {
+            break;
+        };
+        current = *parent;
+        if parts.len() > 64 {
+            break;
+        }
+    }
+    parts.reverse();
+    parts.join("/")
+}
+
+/// Imports the skinned meshes of an FBX file: one cooked record per skin
+/// deformer, with the vertices the bones drive and the bind pose of every
+/// bone.
+pub fn import_fbx_skinned(bytes: &[u8]) -> Result<Vec<CookedSkinnedMesh>, FbxImportError> {
+    let (mut offset, is_64) = parse_header(bytes)?;
+    let mut root_nodes = Vec::new();
+    while offset < bytes.len() {
+        if is_null_sentinel(bytes, offset, is_64) {
+            break;
+        }
+        let (node, next_offset) = parse_node(bytes, offset, is_64)?;
+        root_nodes.push(node);
+        offset = next_offset;
+    }
+
+    let mut rig = FbxRigObjects::default();
+    for root in &root_nodes {
+        rig.collect(root);
+    }
+    if rig.geometries.is_empty() {
+        return Err(FbxImportError::MissingGeometry);
+    }
+
+    let names: HashMap<u64, String> = rig.models.iter().cloned().collect();
+    let mut parents: HashMap<u64, u64> = HashMap::new();
+    let mut bone_of_cluster: HashMap<u64, u64> = HashMap::new();
+    let mut clusters_of_skin: HashMap<u64, Vec<u64>> = HashMap::new();
+    let mut geometry_of_skin: HashMap<u64, u64> = HashMap::new();
+    for (source, target) in &rig.connections {
+        if names.contains_key(source) && names.contains_key(target) {
+            parents.insert(*source, *target);
+        }
+        if names.contains_key(source) && rig.deformers.iter().any(|entry| entry.0 == *target) {
+            bone_of_cluster.insert(*target, *source);
+        }
+        if rig.deformers.iter().any(|entry| entry.0 == *source)
+            && rig.deformers.iter().any(|entry| entry.0 == *target)
+        {
+            clusters_of_skin.entry(*target).or_default().push(*source);
+        }
+        if rig.deformers.iter().any(|entry| entry.0 == *source)
+            && rig.geometries.iter().any(|entry| entry.0 == *target)
+        {
+            geometry_of_skin.insert(*source, *target);
+        }
+    }
+
+    let mut skinned = Vec::new();
+    for (skin_id, skin_name, skin_kind, _) in &rig.deformers {
+        if skin_kind != "Skin" {
+            continue;
+        }
+        let geometry_id = geometry_of_skin
+            .get(skin_id)
+            .copied()
+            .or_else(|| rig.geometries.first().map(|entry| entry.0));
+        let Some((_, _, mesh)) = rig
+            .geometries
+            .iter()
+            .find(|entry| Some(entry.0) == geometry_id)
+        else {
+            continue;
+        };
+        let cluster_ids = clusters_of_skin.get(skin_id).cloned().unwrap_or_default();
+        let mut bone_paths = Vec::new();
+        let mut inverse_bind_matrices = Vec::new();
+        let mut cluster_data = Vec::new();
+        for cluster_id in &cluster_ids {
+            let Some((_, cluster_name, cluster_kind, node)) =
+                rig.deformers.iter().find(|entry| entry.0 == *cluster_id)
+            else {
+                continue;
+            };
+            if cluster_kind != "Cluster" {
+                continue;
+            }
+            let Some((indices, weights, inverse_bind)) = fbx_cluster(node) else {
+                continue;
+            };
+            let bone_path = match bone_of_cluster.get(cluster_id) {
+                Some(model) => fbx_bone_path(*model, &names, &parents),
+                None => cluster_name
+                    .strip_prefix("Cluster ")
+                    .unwrap_or(cluster_name.as_str())
+                    .to_string(),
+            };
+            bone_paths.push(bone_path);
+            inverse_bind_matrices.push(inverse_bind);
+            cluster_data.push((indices, weights));
+        }
+        if bone_paths.is_empty() {
+            continue;
+        }
+        skinned.push(CookedSkinnedMesh {
+            name: skin_name
+                .strip_prefix("Skin ")
+                .unwrap_or(skin_name.as_str())
+                .to_string(),
+            positions: mesh.positions.clone(),
+            normals: mesh.normals.clone(),
+            uvs: mesh.uvs.clone(),
+            indices: mesh.indices.clone(),
+            bone_paths,
+            inverse_bind_matrices,
+            influences: fbx_influences(mesh.positions.len(), &cluster_data),
+        });
+    }
+    Ok(skinned)
+}
+
+/// The influences of every vertex: the four heaviest bones of the vertex,
+/// with weights that sum to one.
+fn fbx_influences(
+    vertex_count: usize,
+    clusters: &[(Vec<i32>, Vec<f32>)],
+) -> Vec<VertexSkinInfluences> {
+    let mut per_vertex: Vec<Vec<(u16, f32)>> = vec![Vec::new(); vertex_count];
+    for (bone, (indices, weights)) in clusters.iter().enumerate() {
+        for (&vertex, &weight) in indices.iter().zip(weights.iter()) {
+            if vertex < 0 || vertex as usize >= vertex_count || weight <= 0.0 {
+                continue;
+            }
+            per_vertex[vertex as usize].push((bone as u16, weight));
+        }
+    }
+    per_vertex
+        .into_iter()
+        .map(|mut influences| {
+            influences.sort_by(|left, right| right.1.total_cmp(&left.1));
+            influences.truncate(4);
+            let mut result = VertexSkinInfluences::default();
+            for (slot, (bone, weight)) in influences.into_iter().enumerate() {
+                result.bone_indices[slot] = bone;
+                result.weights[slot] = weight;
+            }
+            result.normalize();
+            result
+        })
+        .collect()
 }
 
 pub fn import_fbx(bytes: &[u8]) -> Result<Vec<MeshData>, FbxImportError> {
@@ -746,15 +1086,15 @@ fn parse_property(
             if cursor + 4 > limit {
                 return Err(FbxImportError::Truncated);
             }
-            let _ = read_i32(bytes, cursor)?;
-            Ok((FbxProperty::Scalar, cursor + 4))
+            let value = read_i32(bytes, cursor)?;
+            Ok((FbxProperty::Int32(value), cursor + 4))
         }
         b'L' => {
             if cursor + 8 > limit {
                 return Err(FbxImportError::Truncated);
             }
-            let _ = read_i64(bytes, cursor)?;
-            Ok((FbxProperty::Scalar, cursor + 8))
+            let value = read_i64(bytes, cursor)?;
+            Ok((FbxProperty::Int64(value), cursor + 8))
         }
         b'F' => {
             if cursor + 4 > limit {
@@ -951,11 +1291,6 @@ fn parse_node_stream(bytes: &[u8], is_64: bool) -> Result<Vec<FbxNode>, FbxImpor
 
 fn check_unsupported(name: &str) -> Result<(), FbxImportError> {
     match name {
-        "Deformer" | "SubDeformer" | "Cluster" | "Skin" => {
-            Err(FbxImportError::UnsupportedContent {
-                feature: "fbx_rig".to_string(),
-            })
-        }
         "AnimationStack" | "AnimationLayer" | "AnimationCurve" | "AnimationCurveNode" => {
             Err(FbxImportError::UnsupportedContent {
                 feature: "fbx_animation".to_string(),

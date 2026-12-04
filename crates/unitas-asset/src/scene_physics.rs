@@ -339,6 +339,9 @@ fn box_collider_component(
         is_trigger: yaml_bool(body.get("m_IsTrigger"), false),
         material,
         material_diagnostic,
+        include_layers: layer_mask_bits(body.get("m_IncludeLayers")),
+        exclude_layers: layer_mask_bits(body.get("m_ExcludeLayers")),
+        layer_override_priority: yaml_u32(body.get("m_LayerOverridePriority"), 0),
     }
 }
 
@@ -355,6 +358,9 @@ fn sphere_collider_component(
         is_trigger: yaml_bool(body.get("m_IsTrigger"), false),
         material,
         material_diagnostic,
+        include_layers: layer_mask_bits(body.get("m_IncludeLayers")),
+        exclude_layers: layer_mask_bits(body.get("m_ExcludeLayers")),
+        layer_override_priority: yaml_u32(body.get("m_LayerOverridePriority"), 0),
     }
 }
 
@@ -446,6 +452,9 @@ fn capsule_collider_component(
         material,
         material_diagnostic,
         geometry_diagnostic,
+        include_layers: layer_mask_bits(body.get("m_IncludeLayers")),
+        exclude_layers: layer_mask_bits(body.get("m_ExcludeLayers")),
+        layer_override_priority: yaml_u32(body.get("m_LayerOverridePriority"), 0),
     }
 }
 
@@ -479,6 +488,9 @@ fn mesh_collider_component(
         material,
         material_diagnostic,
         mesh_diagnostic,
+        include_layers: layer_mask_bits(body.get("m_IncludeLayers")),
+        exclude_layers: layer_mask_bits(body.get("m_ExcludeLayers")),
+        layer_override_priority: yaml_u32(body.get("m_LayerOverridePriority"), 0),
     }
 }
 

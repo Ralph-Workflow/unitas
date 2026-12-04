@@ -8,6 +8,7 @@ pub mod cooked_scene_cache;
 pub mod cooked_scene_components;
 pub mod cooked_scene_humanoid;
 pub mod cooked_scene_physics_2d;
+pub mod cooked_skinned;
 pub mod database;
 pub mod dependencies;
 pub mod font;

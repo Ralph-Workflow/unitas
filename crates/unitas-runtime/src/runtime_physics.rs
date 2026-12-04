@@ -22,6 +22,7 @@ use crate::runtime_cooked::BakedColliderMesh;
 pub(super) struct BodySpec {
     desc: BodyDesc,
     colliders: Vec<ColliderDesc>,
+    collider_layer_overrides: Vec<(Option<u32>, Option<u32>, u32)>,
     offset: [f32; 3],
     material: Option<PhysicsMaterial3D>,
     wheels: Vec<WheelSpec>,
@@ -792,10 +793,37 @@ fn body_spec(
         first_center[2] as f32 * scale[2],
     ];
     let offset = rotate_vector(rotation, scaled_center);
+    let collider_layer_overrides = binding
+        .colliders
+        .iter()
+        .map(|collider| match collider {
+            ColliderComponent::Box(c) => (
+                c.include_layers,
+                c.exclude_layers,
+                c.layer_override_priority,
+            ),
+            ColliderComponent::Sphere(c) => (
+                c.include_layers,
+                c.exclude_layers,
+                c.layer_override_priority,
+            ),
+            ColliderComponent::Capsule(c) => (
+                c.include_layers,
+                c.exclude_layers,
+                c.layer_override_priority,
+            ),
+            ColliderComponent::Mesh(c) => (
+                c.include_layers,
+                c.exclude_layers,
+                c.layer_override_priority,
+            ),
+        })
+        .collect();
     let desc = build_body_desc(translation, rotation, offset, role_params, layer, first);
     Some(BodySpec {
         desc,
         colliders,
+        collider_layer_overrides,
         offset,
         material,
         wheels: Vec::new(),
@@ -879,6 +907,21 @@ impl Runtime {
                     layer_override_mask(rigidbody.exclude_layers),
                     rigidbody.layer_override_priority,
                 );
+            }
+            for (collider_index, &(include, exclude, priority)) in
+                spec.collider_layer_overrides.iter().enumerate()
+            {
+                let include = layer_override_mask(include);
+                let exclude = layer_override_mask(exclude);
+                if include.is_some() || exclude.is_some() || priority != 0 {
+                    self.physics.world_3d_mut().set_collider_layer_overrides(
+                        *body,
+                        collider_index,
+                        include,
+                        exclude,
+                        priority,
+                    );
+                }
             }
             self.cook_scene_vehicle(*body, spec);
             self.cook_scene_articulation(*body, spec, bodies);

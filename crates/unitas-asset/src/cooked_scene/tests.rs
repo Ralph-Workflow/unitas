@@ -452,10 +452,12 @@ fn terrain_splat_tree_detail_payload_round_trips_on_v5() -> Result<(), String> {
             CookedTreePrototype {
                 prefab_guid: Some(String::from("tree-oak")),
                 bend_factor: 0.25,
+                has_collider: None,
             },
             CookedTreePrototype {
                 prefab_guid: Some(String::from("tree-fir")),
                 bend_factor: 0.0,
+                has_collider: None,
             },
         ],
         tree_instances: vec![

@@ -63,6 +63,7 @@ pub struct TerrainRenderHandles {
 pub struct TerrainWorld {
     terrains: BTreeMap<EntityId, Terrain>,
     colliders: BTreeMap<EntityId, EntityId>,
+    tree_colliders: BTreeMap<EntityId, Vec<EntityId>>,
     applied_revisions: BTreeMap<EntityId, u64>,
     applied_render_revisions: BTreeMap<EntityId, u64>,
     render_vertex_counts: BTreeMap<EntityId, usize>,
@@ -305,6 +306,7 @@ impl TerrainWorld {
 
     pub fn remove_terrain(&mut self, entity: EntityId) -> Option<Terrain> {
         self.colliders.remove(&entity);
+        self.tree_colliders.remove(&entity);
         self.applied_revisions.remove(&entity);
         self.clear_render_bookkeeping(entity);
         self.render_handles.remove(&entity);
@@ -451,6 +453,10 @@ impl TerrainWorld {
         self.heightfield_apply_count
     }
 
+    pub fn tree_collider_count(&self, entity: EntityId) -> usize {
+        self.tree_colliders.get(&entity).map_or(0, Vec::len)
+    }
+
     pub fn apply_heightfields(&mut self, world: &mut World) {
         self.heightfield_apply_count += 1;
         self.heightfield_apply_pending = false;
@@ -463,6 +469,11 @@ impl TerrainWorld {
             let collider_entity = self.colliders[&entity];
             if !terrain.collider_enabled() {
                 world.remove_body(collider_entity);
+                if let Some(prev_trees) = self.tree_colliders.remove(&entity) {
+                    for tree_entity in prev_trees {
+                        world.remove_body(tree_entity);
+                    }
+                }
                 self.applied_revisions.insert(entity, revision);
                 continue;
             }
@@ -475,6 +486,11 @@ impl TerrainWorld {
                 continue;
             };
             world.remove_body(collider_entity);
+            if let Some(prev_trees) = self.tree_colliders.remove(&entity) {
+                for tree_entity in prev_trees {
+                    world.remove_body(tree_entity);
+                }
+            }
             let desc = BodyDesc {
                 position: terrain.position(),
                 rotation: [0.0, 0.0, 0.0, 1.0],
@@ -491,6 +507,37 @@ impl TerrainWorld {
             };
             if world.add_body(collider_entity, desc).is_err() {
                 continue;
+            }
+            let capsules = terrain.tree_collider_capsules();
+            if !capsules.is_empty() {
+                let mut tree_entities = Vec::with_capacity(capsules.len());
+                for (idx, capsule) in capsules.into_iter().enumerate() {
+                    let tree_entity = terrain_tree_collider_entity(entity, idx);
+                    let tree_desc = BodyDesc {
+                        position: capsule.world_position,
+                        rotation: [0.0, 0.0, 0.0, 1.0],
+                        mass: 0.0,
+                        velocity: [0.0; 3],
+                        use_gravity: false,
+                        is_trigger: false,
+                        collider_shape: unitas_physics::ColliderShape::Primitive(
+                            unitas_physics::Shape::Capsule {
+                                radius: capsule.radius,
+                                height: capsule.height,
+                                direction: 1,
+                            },
+                        ),
+                        layer: 1,
+                        role: BodyRole::Static,
+                        friction: 0.6,
+                        restitution: 0.0,
+                        collision_detection_mode: CollisionDetectionMode3D::Discrete,
+                    };
+                    if world.add_body(tree_entity, tree_desc).is_ok() {
+                        tree_entities.push(tree_entity);
+                    }
+                }
+                self.tree_colliders.insert(entity, tree_entities);
             }
             self.applied_revisions.insert(entity, revision);
         }
@@ -662,6 +709,11 @@ pub fn build_terrain_height_mesh(terrain: &Terrain) -> TerrainHeightMesh {
 
 fn terrain_collider_entity(terrain_entity: EntityId) -> EntityId {
     EntityId::new(terrain_entity.as_u64() | TERRAIN_COLLIDER_ENTITY_BIT)
+}
+
+fn terrain_tree_collider_entity(terrain_entity: EntityId, index: usize) -> EntityId {
+    let base = terrain_entity.as_u64() | TERRAIN_COLLIDER_ENTITY_BIT;
+    EntityId::new(base.wrapping_add((index as u64 + 1) << 32))
 }
 
 pub fn far_position_impact(position: [f64; 3]) -> LargeWorldImpact {

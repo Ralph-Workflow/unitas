@@ -13,10 +13,17 @@ namespace UnityEngine
         private int _heightmapResolution = DefaultHeightmapResolution;
         private Vector3 _size = DefaultTerrainSize;
         private float[] _heights = new float[DefaultHeightmapResolution * DefaultHeightmapResolution];
+        private bool _enableTreeColliders;
 
         public TerrainData()
         {
             name = "TerrainData";
+        }
+
+        public bool enableTreeColliders
+        {
+            get => _enableTreeColliders;
+            set => _enableTreeColliders = value;
         }
 
         public int heightmapResolution

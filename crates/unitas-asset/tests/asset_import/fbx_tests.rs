@@ -321,16 +321,15 @@ fn imports_compressed_node_payload() -> TestResult {
 }
 
 #[test]
-fn prj004_outcome15_humanoid_rig_content_is_reported_unsupported() -> TestResult {
+fn prj004_outcome15_humanoid_rig_content_is_no_longer_reported_unsupported() -> TestResult {
     let rig_bytes = fbx_file(
         &objects_root(vec![node("Deformer", vec![prop_string("Skin")], vec![])]),
         FBX_VERSION_64,
     );
-    match import_fbx(&rig_bytes) {
-        Err(FbxImportError::UnsupportedContent { feature }) => {
-            assert_eq!(feature, "fbx_rig");
-        }
-        other => return Err(format!("expected unsupported rig content, got {other:?}").into()),
+    if let Err(FbxImportError::UnsupportedContent { feature }) = import_fbx(&rig_bytes) {
+        return Err(
+            format!("rig content must no longer be refused as unsupported, got {feature}").into(),
+        );
     }
     Ok(())
 }

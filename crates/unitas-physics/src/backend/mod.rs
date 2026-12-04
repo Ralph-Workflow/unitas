@@ -55,26 +55,38 @@ impl LayerHooks<'_> {
         ) else {
             return true;
         };
-        if !self.matrix.is_enabled(first.layer, second.layer) {
-            return false;
+        let first_decision = layer_override_decision(first, second.layer);
+        let second_decision = layer_override_decision(second, first.layer);
+        match (first_decision, second_decision) {
+            (None, None) => self.matrix.is_enabled(first.layer, second.layer),
+            (Some(decision), None) | (None, Some(decision)) => decision,
+            (Some(first_decision), Some(second_decision)) => {
+                if first_decision == second_decision {
+                    first_decision
+                } else if first.priority > second.priority {
+                    first_decision
+                } else if second.priority > first.priority {
+                    second_decision
+                } else {
+                    false
+                }
+            }
         }
-        let (decider, other) = if first.priority >= second.priority {
-            (first, second.layer)
-        } else {
-            (second, first.layer)
-        };
-        if other >= LAYER_COUNT {
-            return true;
-        }
-        let bit = 1u32 << other;
-        if decider.exclude.is_some_and(|mask| mask & bit != 0) {
-            return false;
-        }
-        if decider.include.is_some_and(|mask| mask & bit == 0) {
-            return false;
-        }
-        true
     }
+}
+
+fn layer_override_decision(layer: &ColliderLayer, other_layer: usize) -> Option<bool> {
+    if other_layer >= LAYER_COUNT {
+        return None;
+    }
+    let bit = 1u32 << other_layer;
+    if layer.exclude.is_some_and(|mask| mask & bit != 0) {
+        return Some(false);
+    }
+    if let Some(include) = layer.include {
+        return Some(include & bit != 0);
+    }
+    None
 }
 
 impl PhysicsHooks for LayerHooks<'_> {
@@ -561,6 +573,30 @@ impl Backend {
             .cloned()
             .unwrap_or_default();
         for collider in std::iter::once(handles.collider).chain(extra) {
+            if let Some(layer) = self.layers.get_mut(&collider) {
+                layer.include = include;
+                layer.exclude = exclude;
+                layer.priority = priority;
+            }
+        }
+    }
+
+    pub(crate) fn set_collider_layer_overrides(
+        &mut self,
+        handles: BackendHandles,
+        collider_index: usize,
+        include: Option<u32>,
+        exclude: Option<u32>,
+        priority: u32,
+    ) {
+        let collider = if collider_index == 0 {
+            Some(handles.collider)
+        } else {
+            self.extra_colliders
+                .get(&handles.body)
+                .and_then(|extra| extra.get(collider_index - 1).copied())
+        };
+        if let Some(collider) = collider {
             if let Some(layer) = self.layers.get_mut(&collider) {
                 layer.include = include;
                 layer.exclude = exclude;

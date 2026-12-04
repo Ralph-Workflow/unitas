@@ -35,6 +35,7 @@ pub struct ImportedTerrainLayer {
 pub struct ImportedTreePrototype {
     pub prefab_guid: Option<String>,
     pub bend_factor: f64,
+    pub has_collider: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -123,6 +124,7 @@ pub struct ImportedTerrainData {
     pub terrain_layers: Vec<ImportedTerrainLayer>,
     pub tree_prototypes: Vec<ImportedTreePrototype>,
     pub tree_instances: Vec<ImportedTreeInstance>,
+    pub enable_tree_colliders: bool,
     pub detail_prototypes: Vec<ImportedDetailPrototype>,
     pub detail_patches: Vec<ImportedDetailPatch>,
     pub diagnostics: Vec<String>,
@@ -139,6 +141,7 @@ impl Default for ImportedTerrainData {
             terrain_layers: Vec::new(),
             tree_prototypes: Vec::new(),
             tree_instances: Vec::new(),
+            enable_tree_colliders: false,
             detail_prototypes: Vec::new(),
             detail_patches: Vec::new(),
             diagnostics: Vec::new(),
@@ -238,7 +241,17 @@ pub fn import_terrain_data_stream(
     let resolution = resolve_resolution(heightmap, raw_samples.len(), asset_label)?;
     let size = resolve_world_size(body, heightmap, resolution);
     let heights = resize_samples(raw_samples, resolution * resolution);
-    let parsed = parse_sub_databases(body);
+    let mut parsed = parse_sub_databases(body);
+    let mut diagnostics = Vec::new();
+    let enable_tree_colliders = parse_enable_tree_colliders(body, &name, &mut diagnostics);
+    diagnostics.append(&mut parsed.diagnostics);
+    record_tree_collider_diagnostics(
+        &name,
+        enable_tree_colliders,
+        &parsed.tree_prototypes,
+        &parsed.tree_instances,
+        &mut diagnostics,
+    );
     Ok(ImportedTerrainData {
         name,
         heightmap_resolution: resolution,
@@ -247,9 +260,10 @@ pub fn import_terrain_data_stream(
         terrain_layers: parsed.terrain_layers,
         tree_prototypes: parsed.tree_prototypes,
         tree_instances: parsed.tree_instances,
+        enable_tree_colliders,
         detail_prototypes: parsed.detail_prototypes,
         detail_patches: parsed.detail_patches,
-        diagnostics: parsed.diagnostics,
+        diagnostics,
     })
 }
 
@@ -532,6 +546,47 @@ fn parse_sub_databases(body: &Node) -> ParsedSubDatabases {
     }
 }
 
+/// The `m_EnableTreeColliders` flag, which Unity leaves off. A value the source does
+/// not spell as a flag is reported and leaves the flag off rather than guessing.
+fn parse_enable_tree_colliders(body: &Node, name: &str, diagnostics: &mut Vec<String>) -> bool {
+    let Some(node) = body.get("m_EnableTreeColliders") else {
+        return false;
+    };
+    match node.as_bool() {
+        Some(enabled) => enabled,
+        None => {
+            diagnostics.push(format!(
+                "TerrainData '{name}' member m_EnableTreeColliders has an unreadable value, so tree colliders stay disabled"
+            ));
+            false
+        }
+    }
+}
+
+/// The Familiar-tier approximations the tree colliders rest on, reported for the
+/// terrain data that carries them.
+fn record_tree_collider_diagnostics(
+    name: &str,
+    enable_tree_colliders: bool,
+    prototypes: &[ImportedTreePrototype],
+    instances: &[ImportedTreeInstance],
+    diagnostics: &mut Vec<String>,
+) {
+    if !enable_tree_colliders || instances.is_empty() {
+        return;
+    }
+    diagnostics.push(format!(
+        "TerrainData '{name}' tree colliders are capsules sized from the tree instance scale in place of Unity's per-prototype tree collider mesh"
+    ));
+    for (index, prototype) in prototypes.iter().enumerate() {
+        if prototype.has_collider.is_some() {
+            continue;
+        }
+        diagnostics.push(format!(
+            "TerrainData '{name}' tree prototype {index} carries no per-prototype tree collider information, so its tree instances contribute a capsule tree collider"
+        ));
+    }
+}
 fn parse_terrain_layers(splat_db: &Node, body: &Node) -> Vec<ImportedTerrainLayer> {
     let mut layers = Vec::new();
     if let Some(items) = splat_db
@@ -591,8 +646,41 @@ fn parse_tree_prototypes(detail_db: &Node, body: &Node) -> Vec<ImportedTreeProto
         .map(|item| ImportedTreePrototype {
             prefab_guid: extract_guid(item.get("prefab")),
             bend_factor: scalar_or(item.get("bendFactor"), DEFAULT_TREE_BEND_FACTOR),
+            has_collider: parse_prototype_collider(item),
         })
         .collect()
+}
+
+/// The per-prototype collider presence the source states, when it states any. Unity
+/// keeps the tree collider on the tree prefab, so a tree prototype entry that carries
+/// no collider information says nothing about whether the prototype has a collider.
+fn parse_prototype_collider(item: &Node) -> Option<bool> {
+    for key in ["m_ColliderEnabled", "colliderEnabled", "m_EnableCollider"] {
+        if let Some(enabled) = item.get(key).and_then(Node::as_bool) {
+            return Some(enabled);
+        }
+    }
+    let colliders = item.get("m_Colliders").or_else(|| item.get("colliders"))?;
+    let entries = colliders.as_sequence()?;
+    if entries.is_empty() {
+        return Some(false);
+    }
+    Some(entries.iter().any(collider_entry_enabled))
+}
+
+fn collider_entry_enabled(entry: &Node) -> bool {
+    if let Some(enabled) = entry.get("m_Enabled").and_then(Node::as_bool) {
+        return enabled;
+    }
+    for key in ["m_TrunkCollision", "m_BranchCollision"] {
+        let Some(collision) = entry.get(key) else {
+            continue;
+        };
+        if let Some(enabled) = collision.get("m_Enabled").and_then(Node::as_bool) {
+            return enabled;
+        }
+    }
+    true
 }
 
 fn parse_tree_instances(detail_db: &Node, body: &Node) -> Vec<ImportedTreeInstance> {

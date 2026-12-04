@@ -23,6 +23,7 @@ use crate::cooked_scene_components::{
     CookedLight2D,
 };
 use crate::cooked_scene_physics_2d::cook_physics_2d;
+use crate::cooked_skinned::CookedSkinnedMesh;
 use crate::meta::GuidIndex;
 use crate::model::artifact::{load_or_cook_mesh, CookedMesh};
 use crate::primitive::builtin_primitive_by_identity;
@@ -243,6 +244,12 @@ pub struct CookedCollider {
     pub material: Option<CookedMaterialValues>,
     pub material_diagnostic: Option<String>,
     pub geometry_diagnostic: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_layers: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclude_layers: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_override_priority: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -434,6 +441,11 @@ pub enum CookedRenderMesh {
         normals: Vec<[f32; 3]>,
         uvs: Vec<[f32; 2]>,
         indices: Vec<u32>,
+    },
+    /// A skinned mesh: the bind pose geometry, the bones that drive it, and
+    /// the inverse bind matrix of every bone.
+    Skinned {
+        mesh: CookedSkinnedMesh,
     },
     Failed {
         diagnostic: String,
@@ -688,6 +700,8 @@ pub struct CookedTerrainLayer {
 pub struct CookedTreePrototype {
     pub prefab_guid: Option<String>,
     pub bend_factor: f64,
+    #[serde(default)]
+    pub has_collider: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1225,6 +1239,20 @@ impl CookedScene {
                             reason: format!(
                                 "mesh indexes vertex {largest} beyond {} vertices",
                                 positions.len()
+                            ),
+                        });
+                    }
+                }
+            }
+            if let CookedRenderMesh::Skinned { mesh } = &record.mesh {
+                if !mesh.indices.is_empty() {
+                    let largest = mesh.indices.iter().copied().max().unwrap_or(0) as usize;
+                    if largest >= mesh.positions.len() {
+                        return Err(CookedSceneError::Payload {
+                            section: "mesh_renderers",
+                            reason: format!(
+                                "skinned mesh indexes vertex {largest} beyond {} vertices",
+                                mesh.positions.len()
                             ),
                         });
                     }
@@ -1783,12 +1811,37 @@ fn cook_collider(
             source: cook_mesh_source(component)?,
         },
     };
+    let (include_layers, exclude_layers, layer_override_priority) = match collider {
+        crate::scene::ColliderComponent::Box(c) => (
+            c.include_layers,
+            c.exclude_layers,
+            (c.layer_override_priority != 0).then_some(c.layer_override_priority),
+        ),
+        crate::scene::ColliderComponent::Sphere(c) => (
+            c.include_layers,
+            c.exclude_layers,
+            (c.layer_override_priority != 0).then_some(c.layer_override_priority),
+        ),
+        crate::scene::ColliderComponent::Capsule(c) => (
+            c.include_layers,
+            c.exclude_layers,
+            (c.layer_override_priority != 0).then_some(c.layer_override_priority),
+        ),
+        crate::scene::ColliderComponent::Mesh(c) => (
+            c.include_layers,
+            c.exclude_layers,
+            (c.layer_override_priority != 0).then_some(c.layer_override_priority),
+        ),
+    };
     Ok(CookedCollider {
         kind,
         is_trigger: collider_is_trigger(collider),
         material: collider_material(collider),
         material_diagnostic: collider_material_diagnostic(collider),
         geometry_diagnostic: collider_geometry_diagnostic(collider),
+        include_layers,
+        exclude_layers,
+        layer_override_priority,
     })
 }
 
@@ -2022,13 +2075,16 @@ fn cook_mesh_renderers(
                 primitive: primitive as u8,
             }
         } else if let Some(path) = &renderer.mesh_path {
-            match load_or_cook_mesh(path) {
-                Some(cooked_mesh) => baked_render_mesh(&cooked_mesh),
-                None => CookedRenderMesh::Failed {
-                    diagnostic: format!(
-                        "MeshRenderer references mesh '{}' that could not be imported",
-                        path.display()
-                    ),
+            match cook_skinned_mesh(path) {
+                Some(mesh) => CookedRenderMesh::Skinned { mesh },
+                None => match load_or_cook_mesh(path) {
+                    Some(cooked_mesh) => baked_render_mesh(&cooked_mesh),
+                    None => CookedRenderMesh::Failed {
+                        diagnostic: format!(
+                            "MeshRenderer references mesh '{}' that could not be imported",
+                            path.display()
+                        ),
+                    },
                 },
             }
         } else {
@@ -2075,6 +2131,24 @@ fn baked_render_mesh(cooked: &CookedMesh) -> CookedRenderMesh {
         uvs: mesh.uvs.clone(),
         indices: mesh.indices.clone(),
     }
+}
+
+/// The skinned mesh a source model carries, if any: an FBX with a skin
+/// deformer binds its geometry to bones, and the cooked record carries the
+/// bind pose and the bones the runtime deforms it with.
+fn cook_skinned_mesh(path: &Path) -> Option<CookedSkinnedMesh> {
+    let is_fbx = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("fbx"));
+    if !is_fbx {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    crate::model::fbx::import_fbx_skinned(&bytes)
+        .ok()?
+        .into_iter()
+        .next()
 }
 
 fn cook_lights(lights: &[crate::scene::LightComponent]) -> Vec<CookedLight> {
@@ -2469,6 +2543,7 @@ fn cook_terrains(bindings: &[TerrainBinding]) -> Result<Vec<CookedTerrain>, Cook
                     .map(|proto| CookedTreePrototype {
                         prefab_guid: proto.prefab_guid.clone(),
                         bend_factor: proto.bend_factor,
+                        has_collider: proto.has_collider,
                     })
                     .collect(),
                 tree_instances: data

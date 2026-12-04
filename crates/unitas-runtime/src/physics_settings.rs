@@ -80,7 +80,7 @@ pub(crate) fn solver_settings_of(settings: &PhysicsProjectSettings) -> SolverSet
         num_additional_friction_iterations: defaults.num_additional_friction_iterations,
         contact_offset: settings.default_contact_offset,
         allowed_linear_error: defaults.allowed_linear_error,
-        max_depenetration_velocity: defaults.max_depenetration_velocity,
+        max_depenetration_velocity: settings.default_max_depenetration_velocity.max(0.0),
         deterministic_accumulation: settings.enhanced_determinism,
         solver_type: solver_type_of(settings.solver_type),
     }
@@ -198,4 +198,24 @@ pub(crate) fn get_physics2d_layer_collision(
         .get_ignore_layer_collision(a, b);
     state.clear_error();
     i32::from(!ignored)
+}
+
+#[cfg(test)]
+mod solver_settings_tests {
+    use super::*;
+
+    #[test]
+    fn the_solver_takes_the_project_max_depenetration_velocity() {
+        let mut settings = PhysicsProjectSettings::default();
+        settings.default_max_depenetration_velocity = 25.5;
+        assert_eq!(
+            solver_settings_of(&settings).max_depenetration_velocity,
+            25.5
+        );
+        settings.default_max_depenetration_velocity = -5.0;
+        assert_eq!(
+            solver_settings_of(&settings).max_depenetration_velocity,
+            0.0
+        );
+    }
 }

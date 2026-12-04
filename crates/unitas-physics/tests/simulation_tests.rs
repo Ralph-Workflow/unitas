@@ -2,6 +2,8 @@
 mod matrix_tests;
 #[path = "simulation/particles_tests.rs"]
 mod particles_tests;
+#[path = "simulation/replay_2d_equivalence_tests.rs"]
+mod replay_2d_equivalence_tests;
 #[path = "simulation/sleep_tests.rs"]
 mod sleep_tests;
 #[path = "simulation/sub_emitter_and_sheet_tests.rs"]

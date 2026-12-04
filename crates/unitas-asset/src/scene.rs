@@ -383,6 +383,9 @@ pub struct BoxColliderComponent {
     pub is_trigger: bool,
     pub material: Option<MaterialValues>,
     pub material_diagnostic: Option<String>,
+    pub include_layers: Option<u32>,
+    pub exclude_layers: Option<u32>,
+    pub layer_override_priority: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -392,6 +395,9 @@ pub struct SphereColliderComponent {
     pub is_trigger: bool,
     pub material: Option<MaterialValues>,
     pub material_diagnostic: Option<String>,
+    pub include_layers: Option<u32>,
+    pub exclude_layers: Option<u32>,
+    pub layer_override_priority: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -404,6 +410,9 @@ pub struct CapsuleColliderComponent {
     pub material: Option<MaterialValues>,
     pub material_diagnostic: Option<String>,
     pub geometry_diagnostic: Option<String>,
+    pub include_layers: Option<u32>,
+    pub exclude_layers: Option<u32>,
+    pub layer_override_priority: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -417,6 +426,9 @@ pub struct MeshColliderComponent {
     pub material: Option<MaterialValues>,
     pub material_diagnostic: Option<String>,
     pub mesh_diagnostic: Option<String>,
+    pub include_layers: Option<u32>,
+    pub exclude_layers: Option<u32>,
+    pub layer_override_priority: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]

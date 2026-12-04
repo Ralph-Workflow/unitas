@@ -373,6 +373,13 @@ pub struct TerrainBody {
     pub shape: Shape,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TreeColliderCapsule {
+    pub world_position: [f64; 3],
+    pub radius: f64,
+    pub height: f64,
+}
+
 impl TerrainBody {
     pub fn new(entity: EntityId, shape: Shape) -> Self {
         Self { entity, shape }
@@ -390,7 +397,9 @@ struct TerrainHeightData {
     layers: Vec<TerrainLayer>,
     alphamaps: Vec<Vec<f64>>,
     tree_prototypes: Vec<TreePrototype>,
+    tree_prototype_colliders: Vec<Option<bool>>,
     tree_instances: Vec<TreeInstance>,
+    enable_tree_colliders: bool,
     detail_prototypes: Vec<DetailPrototype>,
     detail_instances: Vec<DetailInstance>,
     grass_wind: GrassWindSettings,
@@ -437,7 +446,9 @@ impl TerrainData {
                 layers: Vec::new(),
                 alphamaps: Vec::new(),
                 tree_prototypes: Vec::new(),
+                tree_prototype_colliders: Vec::new(),
                 tree_instances: Vec::new(),
+                enable_tree_colliders: false,
                 detail_prototypes: Vec::new(),
                 detail_instances: Vec::new(),
                 grass_wind: GrassWindSettings::default(),
@@ -587,11 +598,28 @@ impl TerrainData {
     pub fn add_tree_prototype(&self, prototype: TreePrototype) -> usize {
         let mut inner = self.lock();
         inner.tree_prototypes.push(prototype);
+        inner.tree_prototype_colliders.push(None);
         inner.tree_prototypes.len() - 1
     }
 
     pub fn tree_prototypes(&self) -> Vec<TreePrototype> {
         self.lock().tree_prototypes.clone()
+    }
+    /// Records whether the source states that the prototype carries a tree
+    /// collider. `None` means the source carries no per-prototype collider
+    /// information at all, which is not the same as a prototype without one.
+    pub fn set_tree_prototype_has_collider(&self, prototype: usize, has_collider: Option<bool>) {
+        let mut inner = self.lock();
+        if let Some(slot) = inner.tree_prototype_colliders.get_mut(prototype) {
+            *slot = has_collider;
+        }
+    }
+    pub fn tree_prototype_has_collider(&self, prototype: usize) -> Option<bool> {
+        self.lock()
+            .tree_prototype_colliders
+            .get(prototype)
+            .copied()
+            .flatten()
     }
 
     pub fn set_tree_instances(&self, instances: &[TreeInstance]) {
@@ -600,6 +628,18 @@ impl TerrainData {
 
     pub fn tree_instances(&self) -> Vec<TreeInstance> {
         self.lock().tree_instances.clone()
+    }
+
+    pub fn enable_tree_colliders(&self) -> bool {
+        self.lock().enable_tree_colliders
+    }
+
+    pub fn set_enable_tree_colliders(&self, enabled: bool) {
+        let mut inner = self.lock();
+        if inner.enable_tree_colliders != enabled {
+            inner.enable_tree_colliders = enabled;
+            inner.revision += 1;
+        }
     }
 
     pub fn add_detail_prototype(&self, prototype: DetailPrototype) -> usize {
@@ -1078,6 +1118,39 @@ impl Terrain {
             );
         }
         positions
+    }
+
+    /// Returns the per-tree capsule collider specifications when `enable_tree_colliders` is
+    /// enabled. The capsule is sized from the tree instance scale and stands in for Unity's
+    /// per-prototype tree collider mesh, and a prototype the source states has no collider
+    /// contributes nothing while a prototype the source is silent about contributes the
+    /// capsule because the source carries no per-prototype tree collider information.
+    pub fn tree_collider_capsules(&self) -> Vec<TreeColliderCapsule> {
+        if !self.data.enable_tree_colliders() {
+            return Vec::new();
+        }
+        let mut capsules = Vec::new();
+        for instance in self.data.tree_instances() {
+            if self.data.tree_prototype_has_collider(instance.prototype) == Some(false) {
+                continue;
+            }
+            let scale = if instance.scale.is_finite() && instance.scale > 0.0 {
+                instance.scale
+            } else {
+                1.0
+            };
+            let radius = (0.5 * scale).max(0.05);
+            let height = (4.0 * scale).max(radius * 2.0);
+            let mut world_position =
+                self.instance_world_position(instance.normalized_position, instance.height_offset);
+            world_position[1] += height * 0.5;
+            capsules.push(TreeColliderCapsule {
+                world_position,
+                radius,
+                height,
+            });
+        }
+        capsules
     }
 
     pub fn detail_world_positions(&self) -> Vec<[f64; 3]> {

@@ -70,6 +70,10 @@ pub(crate) fn cooked_project_settings(settings: &CookedProjectSettings) -> Disco
                 auto_sync_transforms: physics.auto_sync_transforms,
                 queries_hit_triggers: physics.queries_hit_triggers,
                 default_max_angular_speed: physics.default_max_angular_speed,
+                default_max_depenetration_velocity: physics.default_max_depenetration_velocity,
+                default_max_depenetration_velocity_diagnostic: physics
+                    .default_max_depenetration_velocity_diagnostic
+                    .clone(),
                 auto_simulation: physics.auto_simulation,
                 default_material: physics.default_material.clone(),
                 default_material_diagnostic: None,

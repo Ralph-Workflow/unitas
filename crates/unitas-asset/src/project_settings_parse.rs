@@ -169,6 +169,18 @@ fn apply_physics_setting_3d(
         "m_DefaultMaxAngluarSpeed" => {
             settings.default_max_angular_speed = setting_f64(node, "PhysicsManager")?;
         }
+        "m_DefaultMaxDepenetrationVelocity" => {
+            let value = setting_f64(node, "PhysicsManager")?;
+            if value < 0.0 {
+                settings.default_max_depenetration_velocity = 0.0;
+                settings.default_max_depenetration_velocity_diagnostic = Some(format!(
+                    "m_DefaultMaxDepenetrationVelocity was negative ({value}); clamped to 0.0"
+                ));
+            } else {
+                settings.default_max_depenetration_velocity = value;
+                settings.default_max_depenetration_velocity_diagnostic = None;
+            }
+        }
         "m_AutoSimulation" => settings.auto_simulation = setting_bool(node, "PhysicsManager")?,
         "m_DefaultMaterial" => {
             let (material, problem) = parse_material_reference(node);

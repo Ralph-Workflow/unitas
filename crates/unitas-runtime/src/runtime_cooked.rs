@@ -15,6 +15,7 @@ use unitas_asset::cooked_scene::{
     CookedSceneEnvironment, CookedScript, CookedTextureBlob, CookedTrail, CookedUiElement,
     CookedWheelFriction,
 };
+use unitas_asset::cooked_skinned::CookedSkinnedMesh;
 use unitas_asset::particle::{ParticleBurstBinding, ParticleSystemBinding};
 use unitas_asset::scene::scene_physics::{
     AreaEffector2DDesc, ArticulationBodyComponent, AssembledScenePhysics, BuoyancyEffector2DDesc,
@@ -62,6 +63,9 @@ pub struct BakedRenderMesh {
     pub normals: Vec<[f32; 3]>,
     pub uvs: Vec<[f32; 2]>,
     pub indices: Vec<u32>,
+    /// The skinned record, when the renderer draws a skinned mesh: the bind
+    /// pose above and the bones the runtime deforms it with.
+    pub skinned: Option<CookedSkinnedMesh>,
 }
 
 /// Material texture images the payload baked for one MeshRenderer entity.
@@ -128,6 +132,7 @@ pub fn terrain_bindings_from_cooked(scene: &CookedScene) -> Vec<TerrainBinding> 
                     .map(|proto| ImportedTreePrototype {
                         prefab_guid: proto.prefab_guid.clone(),
                         bend_factor: proto.bend_factor,
+                        has_collider: proto.has_collider,
                     })
                     .collect(),
                 tree_instances: terrain
@@ -202,26 +207,51 @@ pub fn baked_sprites_from_cooked(scene: &CookedScene) -> BTreeMap<u64, BakedSpri
 pub fn baked_render_meshes_from_cooked(scene: &CookedScene) -> BTreeMap<u64, BakedRenderMesh> {
     let mut meshes = BTreeMap::new();
     for renderer in &scene.mesh_renderers {
-        let CookedRenderMesh::Baked {
-            positions,
-            normals,
-            uvs,
-            indices,
-        } = &renderer.mesh
-        else {
-            continue;
-        };
-        meshes.insert(
-            renderer.entity,
-            BakedRenderMesh {
+        let mesh = match &renderer.mesh {
+            CookedRenderMesh::Baked {
+                positions,
+                normals,
+                uvs,
+                indices,
+            } => BakedRenderMesh {
                 positions: positions.clone(),
                 normals: normals.clone(),
                 uvs: uvs.clone(),
                 indices: indices.clone(),
+                skinned: None,
             },
-        );
+            CookedRenderMesh::Skinned { mesh } => BakedRenderMesh {
+                positions: mesh.positions.clone(),
+                normals: mesh.normals.clone(),
+                uvs: mesh.uvs.clone(),
+                indices: mesh.indices.clone(),
+                skinned: Some(mesh.clone()),
+            },
+            _ => continue,
+        };
+        meshes.insert(renderer.entity, mesh);
     }
     meshes
+}
+
+impl Runtime {
+    /// Materializes the skinned meshes the payload baked: every skinned
+    /// renderer becomes a skinned mesh instance whose bones the runtime
+    /// resolves by their scene path, so the mesh deforms when a bone moves.
+    ///
+    /// The call belongs after the scene load finished, because a bone is
+    /// resolved in the loaded scene graph.
+    pub fn materialize_cooked_skinned_meshes(&mut self, scene: &CookedScene) {
+        let Some(entity_base) = self.scenes.last().map(|loaded| loaded.entity_base) else {
+            return;
+        };
+        for (entity, baked) in baked_render_meshes_from_cooked(scene) {
+            let Some(skinned) = &baked.skinned else {
+                continue;
+            };
+            self.create_skinned_mesh(EntityId::new(entity_base + entity), skinned.clone());
+        }
+    }
 }
 
 /// The material texture images the payload baked, keyed by MeshRenderer
@@ -810,6 +840,9 @@ pub(crate) fn render_from_cooked(scene: &CookedScene) -> RenderBinding {
     let renderers = scene
         .mesh_renderers
         .iter()
+        // A skinned renderer draws through the skinning path, which builds
+        // its own renderer from the skinned record.
+        .filter(|renderer| !matches!(renderer.mesh, CookedRenderMesh::Skinned { .. }))
         .map(renderer_component)
         .collect();
     let lights = scene
@@ -916,6 +949,7 @@ fn renderer_component(renderer: &CookedMeshRenderer) -> MeshRendererComponent {
             ),
         },
         CookedRenderMesh::Baked { .. } => (None, None, None),
+        CookedRenderMesh::Skinned { .. } => (None, None, None),
         CookedRenderMesh::Failed { diagnostic } => (None, None, Some(diagnostic.clone())),
     };
     MeshRendererComponent {
@@ -1480,6 +1514,9 @@ fn collider_component(collider: &CookedCollider) -> ColliderComponent {
             is_trigger: collider.is_trigger,
             material,
             material_diagnostic: collider.material_diagnostic.clone(),
+            include_layers: collider.include_layers,
+            exclude_layers: collider.exclude_layers,
+            layer_override_priority: collider.layer_override_priority.unwrap_or(0),
         }),
         CookedColliderKind::Sphere { radius, center } => {
             ColliderComponent::Sphere(SphereColliderComponent {
@@ -1488,6 +1525,9 @@ fn collider_component(collider: &CookedCollider) -> ColliderComponent {
                 is_trigger: collider.is_trigger,
                 material,
                 material_diagnostic: collider.material_diagnostic.clone(),
+                include_layers: collider.include_layers,
+                exclude_layers: collider.exclude_layers,
+                layer_override_priority: collider.layer_override_priority.unwrap_or(0),
             })
         }
         CookedColliderKind::Capsule {
@@ -1504,6 +1544,9 @@ fn collider_component(collider: &CookedCollider) -> ColliderComponent {
             material,
             material_diagnostic: collider.material_diagnostic.clone(),
             geometry_diagnostic: collider.geometry_diagnostic.clone(),
+            include_layers: collider.include_layers,
+            exclude_layers: collider.exclude_layers,
+            layer_override_priority: collider.layer_override_priority.unwrap_or(0),
         }),
         CookedColliderKind::Mesh {
             convex,
@@ -1527,6 +1570,9 @@ fn collider_component(collider: &CookedCollider) -> ColliderComponent {
                 material,
                 material_diagnostic: collider.material_diagnostic.clone(),
                 mesh_diagnostic,
+                include_layers: collider.include_layers,
+                exclude_layers: collider.exclude_layers,
+                layer_override_priority: collider.layer_override_priority.unwrap_or(0),
             })
         }
     }
@@ -1651,6 +1697,9 @@ mod baked_side_map_tests {
                     material: None,
                     material_diagnostic: None,
                     geometry_diagnostic: None,
+                    include_layers: None,
+                    exclude_layers: None,
+                    layer_override_priority: None,
                 }],
                 character_controller: None,
                 wheels: Vec::new(),

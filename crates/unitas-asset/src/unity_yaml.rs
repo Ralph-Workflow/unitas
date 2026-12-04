@@ -32,6 +32,20 @@ impl Node {
         let text = self.as_str()?.trim();
         text.parse::<f64>().ok()
     }
+    /// Unity writes most booleans as the integers `0` and `1`, and some assets
+    /// use the YAML `true`/`false` scalars, so both spellings resolve to a flag.
+    pub fn as_bool(&self) -> Option<bool> {
+        let text = self.as_str()?.trim();
+        match text {
+            "true" | "True" | "TRUE" => Some(true),
+            "false" | "False" | "FALSE" => Some(false),
+            _ => match text.parse::<i64>() {
+                Ok(0) => Some(false),
+                Ok(1) => Some(true),
+                _ => None,
+            },
+        }
+    }
 
     pub fn as_mapping(&self) -> Option<&[(String, Node)]> {
         match self {

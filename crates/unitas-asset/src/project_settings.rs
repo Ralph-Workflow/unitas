@@ -36,6 +36,7 @@ const DEFAULT_CONTACT_OFFSET: f64 = 0.01;
 const DEFAULT_SLEEP_THRESHOLD: f64 = 0.005;
 const DEFAULT_SLEEP_ANGULAR_THRESHOLD: f64 = 0.02;
 const DEFAULT_MAX_ANGULAR_SPEED: f64 = 7.0;
+const DEFAULT_MAX_DEPENETRATION_VELOCITY: f64 = 10.0;
 const DEFAULT_AUTO_SYNC_TRANSFORMS: bool = true;
 const DEFAULT_QUERIES_HIT_TRIGGERS: bool = true;
 const DEFAULT_AUTO_SIMULATION: bool = true;
@@ -166,10 +167,7 @@ const PHYSICS_SETTING_KEYS_3D: &[PhysicsSettingKey] = &[
         &["m_ContactsGeneration"],
         "Rapier always generates contacts from the collider set; Unity's contact-generation mode is not selectable.",
     ),
-    gap(
-        &["m_DefaultMaxDepenetrationVelocity"],
-        "Rapier's depenetration speed is fixed at the backend default; Unity's project value is not applied.",
-    ),
+    honoured(&["m_DefaultMaxDepenetrationVelocity"]),
     gap(
         &["m_SimulationMode"],
         "Rapier always steps the world in fixed steps; Unity's simulation-mode switch is not applied.",
@@ -335,6 +333,9 @@ pub struct PhysicsProjectSettings {
     pub auto_sync_transforms: bool,
     pub queries_hit_triggers: bool,
     pub default_max_angular_speed: f64,
+    pub default_max_depenetration_velocity: f64,
+    /// Named problem when `m_DefaultMaxDepenetrationVelocity` is negative and clamped.
+    pub default_max_depenetration_velocity_diagnostic: Option<String>,
     pub auto_simulation: bool,
     pub default_material: Option<PhysicsMaterialReference>,
     /// Named problem when `m_DefaultMaterial` is a malformed non-null reference.
@@ -359,6 +360,8 @@ impl Default for PhysicsProjectSettings {
             auto_sync_transforms: DEFAULT_AUTO_SYNC_TRANSFORMS,
             queries_hit_triggers: DEFAULT_QUERIES_HIT_TRIGGERS,
             default_max_angular_speed: DEFAULT_MAX_ANGULAR_SPEED,
+            default_max_depenetration_velocity: DEFAULT_MAX_DEPENETRATION_VELOCITY,
+            default_max_depenetration_velocity_diagnostic: None,
             auto_simulation: DEFAULT_AUTO_SIMULATION,
             default_material: None,
             default_material_diagnostic: None,

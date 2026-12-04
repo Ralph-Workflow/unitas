@@ -212,6 +212,7 @@ fn apply_terrain_heights(data: &TerrainData, res: usize, size: [f64; 3], heights
 fn apply_terrain_surface_data(data: &TerrainData, res: usize, imported: &ImportedTerrainData) {
     apply_terrain_layers(data, res, &imported.terrain_layers);
     apply_tree_surface(data, &imported.tree_prototypes, &imported.tree_instances);
+    data.set_enable_tree_colliders(imported.enable_tree_colliders);
     apply_detail_surface(
         data,
         imported.size,

@@ -4,6 +4,9 @@ namespace UnityEngine
     {
         private bool _enabled = true;
         private bool _isTrigger;
+        private LayerMask _includeLayers;
+        private LayerMask _excludeLayers;
+        private int _layerOverridePriority;
 
         public bool enabled
         {
@@ -15,6 +18,24 @@ namespace UnityEngine
         {
             get => _isTrigger;
             set => _isTrigger = value;
+        }
+
+        public LayerMask includeLayers
+        {
+            get => _includeLayers;
+            set => _includeLayers = value;
+        }
+
+        public LayerMask excludeLayers
+        {
+            get => _excludeLayers;
+            set => _excludeLayers = value;
+        }
+
+        public int layerOverridePriority
+        {
+            get => _layerOverridePriority;
+            set => _layerOverridePriority = value;
         }
 
         public Rigidbody? attachedRigidbody

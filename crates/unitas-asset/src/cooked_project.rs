@@ -78,6 +78,10 @@ pub struct CookedPhysicsSettings {
     pub queries_hit_triggers: bool,
     #[serde(default = "unity_default_max_angular_speed")]
     pub default_max_angular_speed: f64,
+    #[serde(default = "unity_default_max_depenetration_velocity")]
+    pub default_max_depenetration_velocity: f64,
+    #[serde(default)]
+    pub default_max_depenetration_velocity_diagnostic: Option<String>,
     #[serde(default = "unity_default_true")]
     pub auto_simulation: bool,
     #[serde(default)]
@@ -128,6 +132,10 @@ const fn unity_default_true() -> bool {
 
 const fn unity_default_max_angular_speed() -> f64 {
     7.0
+}
+
+const fn unity_default_max_depenetration_velocity() -> f64 {
+    10.0
 }
 
 #[derive(Serialize, Deserialize)]
@@ -483,6 +491,9 @@ fn cook_physics(
         auto_sync_transforms: physics.auto_sync_transforms,
         queries_hit_triggers: physics.queries_hit_triggers,
         default_max_angular_speed: physics.default_max_angular_speed,
+        default_max_depenetration_velocity: physics.default_max_depenetration_velocity,
+        default_max_depenetration_velocity_diagnostic: physics
+            .default_max_depenetration_velocity_diagnostic,
         auto_simulation: physics.auto_simulation,
         default_material: physics.default_material,
         default_material_values,
@@ -643,6 +654,10 @@ mod tests {
                 auto_sync_transforms: false,
                 queries_hit_triggers: true,
                 default_max_angular_speed: 12.5,
+                default_max_depenetration_velocity: 25.5,
+                default_max_depenetration_velocity_diagnostic: Some(String::from(
+                    "m_DefaultMaxDepenetrationVelocity was negative (-5); clamped to 0.0",
+                )),
                 auto_simulation: false,
                 default_material: Some(material("abc", 2100000)),
                 gaps: vec![gap("m_BroadphaseType", "Rapier picks its own broad phase")],
@@ -654,6 +669,13 @@ mod tests {
         assert!(!cooked.auto_sync_transforms);
         assert!(cooked.queries_hit_triggers);
         assert_eq!(cooked.default_max_angular_speed, 12.5);
+        assert_eq!(cooked.default_max_depenetration_velocity, 25.5);
+        assert_eq!(
+            cooked.default_max_depenetration_velocity_diagnostic,
+            Some(String::from(
+                "m_DefaultMaxDepenetrationVelocity was negative (-5); clamped to 0.0"
+            ))
+        );
         assert!(!cooked.auto_simulation);
         assert_eq!(cooked.default_material, Some(material("abc", 2100000)));
         assert_eq!(
