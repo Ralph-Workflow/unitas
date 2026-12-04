@@ -45,8 +45,7 @@ fn bin_magnitude(samples: &[f32], hz: f32) -> f64 {
         before_previous = previous;
         previous = current;
     }
-    let power = previous * previous
-        + before_previous * before_previous
+    let power = previous * previous + before_previous * before_previous
         - coefficient * previous * before_previous;
     power.max(0.0).sqrt() * 2.0 / count
 }
