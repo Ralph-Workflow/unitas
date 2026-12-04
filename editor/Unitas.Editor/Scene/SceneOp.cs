@@ -11,6 +11,35 @@ namespace Unitas.Editor.Scene
     }
 
     /// <summary>
+    /// The file a scene edit writes. Undoing the edit puts the previous content back,
+    /// so the edit and the file it wrote change and change back together.
+    /// </summary>
+    public sealed class SceneFileEdit
+    {
+        public SceneFileEdit(string path, string before, string after)
+        {
+            Path = path ?? string.Empty;
+            Before = before ?? string.Empty;
+            After = after ?? string.Empty;
+        }
+
+        /// <summary>The file the edit writes.</summary>
+        public string Path { get; }
+
+        /// <summary>The content the file holds before the edit.</summary>
+        public string Before { get; }
+
+        /// <summary>The content the file holds after the edit.</summary>
+        public string After { get; }
+
+        /// <summary>The same file seen from the other side: what it wrote becomes what it restores.</summary>
+        public SceneFileEdit Flipped()
+        {
+            return new SceneFileEdit(Path, After, Before);
+        }
+    }
+
+    /// <summary>
     /// A reversible scene edit. The inverse op returned by SceneDocument.Apply carries the
     /// document text from before the edit, so applying it restores that text verbatim.
     /// </summary>
@@ -23,7 +52,8 @@ namespace Unitas.Editor.Scene
             string propertyPath,
             string value,
             string objectName,
-            string documentSnapshot)
+            string documentSnapshot,
+            SceneFileEdit? fileEdit)
         {
             Kind = kind;
             FileId = fileId;
@@ -32,6 +62,7 @@ namespace Unitas.Editor.Scene
             Value = value;
             ObjectName = objectName;
             DocumentSnapshot = documentSnapshot;
+            FileEdit = fileEdit;
         }
 
         public SceneOpKind Kind { get; }
@@ -48,6 +79,9 @@ namespace Unitas.Editor.Scene
 
         public string DocumentSnapshot { get; }
 
+        /// <summary>The file this edit writes, or null when it writes no file.</summary>
+        public SceneFileEdit? FileEdit { get; }
+
         public static SceneOp SetProperty(long fileId, string path, string value)
         {
             return new SceneOp(
@@ -57,7 +91,8 @@ namespace Unitas.Editor.Scene
                 path ?? string.Empty,
                 value ?? string.Empty,
                 string.Empty,
-                string.Empty);
+                string.Empty,
+                null);
         }
 
         public static SceneOp CreateGameObject(string name, long parentFileId)
@@ -69,7 +104,8 @@ namespace Unitas.Editor.Scene
                 string.Empty,
                 string.Empty,
                 name ?? string.Empty,
-                string.Empty);
+                string.Empty,
+                null);
         }
 
         public static SceneOp DestroyGameObject(long fileId)
@@ -81,7 +117,8 @@ namespace Unitas.Editor.Scene
                 string.Empty,
                 string.Empty,
                 string.Empty,
-                string.Empty);
+                string.Empty,
+                null);
         }
 
         /// <summary>Moves one object under a new parent; a parent file id of 0 is the scene root.</summary>
@@ -94,7 +131,8 @@ namespace Unitas.Editor.Scene
                 string.Empty,
                 string.Empty,
                 string.Empty,
-                string.Empty);
+                string.Empty,
+                null);
         }
 
         public static SceneOp SetActive(long fileId, bool active)
@@ -106,7 +144,8 @@ namespace Unitas.Editor.Scene
                 string.Empty,
                 active ? "1" : "0",
                 string.Empty,
-                string.Empty);
+                string.Empty,
+                null);
         }
 
         /// <summary>
@@ -122,7 +161,8 @@ namespace Unitas.Editor.Scene
                 string.Empty,
                 string.Empty,
                 name ?? string.Empty,
-                string.Empty);
+                string.Empty,
+                null);
         }
 
         public SceneOp WithSnapshot(string documentSnapshot)
@@ -134,7 +174,22 @@ namespace Unitas.Editor.Scene
                 PropertyPath,
                 Value,
                 ObjectName,
-                documentSnapshot ?? string.Empty);
+                documentSnapshot ?? string.Empty,
+                FileEdit);
+        }
+
+        /// <summary>The same edit with the file it writes attached to it.</summary>
+        public SceneOp WithFileEdit(SceneFileEdit fileEdit)
+        {
+            return new SceneOp(
+                Kind,
+                FileId,
+                ParentFileId,
+                PropertyPath,
+                Value,
+                ObjectName,
+                DocumentSnapshot,
+                fileEdit);
         }
     }
 }

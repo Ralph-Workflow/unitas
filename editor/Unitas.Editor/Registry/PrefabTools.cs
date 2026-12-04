@@ -582,7 +582,9 @@ namespace Unitas.Editor.Mcp
                 parentTransformFileId,
                 name,
                 position);
-            document.Restore(PrefabOverrideDiff.AppendDocument(sceneText, instance.Text));
+            string after = PrefabOverrideDiff.AppendDocument(sceneText, instance.Text);
+            document.Restore(after);
+            RecordPrefabEdit(fullPath, sceneText, after, operation, InstantiateTool, null);
             return new JsonObject();
         }
 
@@ -595,7 +597,9 @@ namespace Unitas.Editor.Mcp
             string sourcePath = RecordedText(operation, "sourcePrefab", RevertTool);
             string sourceText = ReadTextFile(ProjectAccess.ResolveFile(root, sourcePath, RevertTool));
             long fileId = RecordedLong(operation, "fileId", RevertTool);
+            string before = document.Save();
             RevertOverrides(document, fileId, RecordedPaths(operation), sourceText);
+            RecordPrefabEdit(fullPath, before, document.Save(), operation, RevertTool, null);
             return new JsonObject();
         }
 
@@ -624,7 +628,45 @@ namespace Unitas.Editor.Mcp
             WriteTextFile(sourceFile, after);
             operation["after"] = after;
             ClearOverrides(document, fileId, selected);
+            RecordPrefabEdit(
+                fullPath,
+                sceneText,
+                document.Save(),
+                operation,
+                ApplyTool,
+                new SceneFileEdit(sourceFile, sourceText, after));
             return new JsonObject();
+        }
+
+        // The prefab edit lands in the undo history of the open scene and advances
+        // its revision, so the editor undoes it like any other scene edit.
+        private static void RecordPrefabEdit(
+            string fullPath,
+            string before,
+            string after,
+            JsonObject operation,
+            string toolName,
+            SceneFileEdit? fileEdit)
+        {
+            SceneOp forward = SceneOp.SetProperty(0, string.Empty, string.Empty).WithSnapshot(after);
+            SceneOp inverse = SceneOp.SetProperty(0, string.Empty, string.Empty).WithSnapshot(before);
+            if (fileEdit != null)
+            {
+                forward = forward.WithFileEdit(fileEdit);
+                inverse = inverse.WithFileEdit(fileEdit.Flipped());
+            }
+
+            if (!SceneTools.RecordSceneEdit(
+                    fullPath,
+                    forward,
+                    inverse,
+                    RecordedOptionalText(operation, "actor"),
+                    RecordedOptionalText(operation, "sessionId"),
+                    toolName))
+            {
+                throw new McpError.InvalidRequest(
+                    toolName + " cannot record the edit: the scene is not open in the editor");
+            }
         }
 
         private static JsonArray RevertOverrides(SceneDocument document, long fileId, string[]? paths, string sourceText)
@@ -993,8 +1035,14 @@ namespace Unitas.Editor.Mcp
                     toolName + " cannot reach the open scene document: the scene is not open in the editor");
             }
 
-            long revision = hierarchy["content"]?["revision"]?.GetValue<long>() ?? 0;
-            return new OpenSceneView(relative, fullPath, document, revision);
+            SceneRevision? shared = SceneTools.OpenSceneRevision(fullPath);
+            if (shared == null)
+            {
+                throw new McpError.InvalidRequest(
+                    toolName + " cannot reach the open scene: the scene is not open in the editor");
+            }
+
+            return new OpenSceneView(relative, fullPath, document, shared);
         }
 
         // A write that names a revision the scene no longer has is a conflict: it changes nothing.
@@ -1112,6 +1160,15 @@ namespace Unitas.Editor.Mcp
 
         private static long TransformFileIdOf(SceneDocument document, long gameObjectFileId, string toolName)
         {
+            // The runtime loads no transform for a prefab instance root, so a
+            // child that named it would fail to load with a missing father.
+            if (IsPrefabInstanceRoot(document.Save(), gameObjectFileId))
+            {
+                throw new McpError.InvalidRequest(
+                    toolName + " failed: the parent " + gameObjectFileId.ToString(CultureInfo.InvariantCulture)
+                        + " is a prefab instance root, and the runtime loads no transform for it, so the instance would hang under a transform that does not exist");
+            }
+
             SceneInspection inspection;
             try
             {
@@ -1136,6 +1193,34 @@ namespace Unitas.Editor.Mcp
             throw new McpError.InvalidRequest(
                 toolName + " failed: the parent " + gameObjectFileId.ToString(CultureInfo.InvariantCulture)
                     + " has no transform to parent under");
+        }
+
+        /// <summary>Whether the object is the root of a prefab instance in the scene.</summary>
+        private static bool IsPrefabInstanceRoot(string sceneText, long gameObjectFileId)
+        {
+            IReadOnlyList<PrefabDocument> documents = PrefabOverrideDiff.Split(sceneText);
+            HashSet<long> instances = new HashSet<long>();
+            foreach (PrefabDocument document in documents)
+            {
+                if (document.ClassId == PrefabOverrideDiff.PrefabInstanceClassId)
+                {
+                    instances.Add(document.FileId);
+                }
+            }
+
+            if (instances.Count == 0)
+            {
+                return false;
+            }
+
+            PrefabDocument? gameObject = PrefabOverrideDiff.Find(documents, gameObjectFileId);
+            if (gameObject == null)
+            {
+                return false;
+            }
+
+            string? flow = PrefabOverrideDiff.ReadProperty(gameObject, "m_PrefabInstance");
+            return flow != null && instances.Contains(PrefabOverrideDiff.FlowFileId(flow));
         }
 
         private static long NextFreeFileId(string sceneText)
@@ -1628,12 +1713,12 @@ namespace Unitas.Editor.Mcp
 
         private sealed class OpenSceneView
         {
-            public OpenSceneView(string relativePath, string fullPath, SceneDocument document, long revision)
+            public OpenSceneView(string relativePath, string fullPath, SceneDocument document, SceneRevision revision)
             {
                 RelativePath = relativePath;
                 FullPath = fullPath;
                 Document = document;
-                Revision = revision;
+                RevisionState = revision;
             }
 
             public string RelativePath { get; }
@@ -1642,7 +1727,11 @@ namespace Unitas.Editor.Mcp
 
             public SceneDocument Document { get; }
 
-            public long Revision { get; }
+            /// <summary>The revision the open scene shares with the scene tools.</summary>
+            public SceneRevision RevisionState { get; }
+
+            /// <summary>The revision of the open scene as it is right now.</summary>
+            public long Revision => RevisionState.Number;
         }
 
         private sealed class PrefabSource

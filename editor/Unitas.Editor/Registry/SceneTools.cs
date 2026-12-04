@@ -1067,6 +1067,34 @@ namespace Unitas.Editor.Mcp
             }
         }
 
+        // The undo delegate: it applies the op to the document and writes the file the
+        // op carries, so undoing the edit puts that file back as well. The op it
+        // returns carries the other side of the file, so a redo writes it again.
+        private static SceneOp ApplySceneOp(SceneDocument document, SceneOp op)
+        {
+            SceneOp inverse = document.Apply(op);
+            SceneFileEdit? edit = op.FileEdit;
+            if (edit == null)
+            {
+                return inverse;
+            }
+
+            WriteFile(edit.Path, edit.After);
+            return inverse.WithFileEdit(edit.Flipped());
+        }
+
+        private static void WriteFile(string path, string text)
+        {
+            try
+            {
+                File.WriteAllText(path, text);
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                throw new McpError.Io(error);
+            }
+        }
+
         private static SceneDocument OpenDocument(string fullPath, string toolName)
         {
             try
@@ -1080,6 +1108,50 @@ namespace Unitas.Editor.Mcp
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
             {
                 throw new McpError.Io(error);
+            }
+        }
+
+        /// <summary>
+        /// The revision of the scene that is open for that file path, or null when that
+        /// scene is not open. The prefab tools read it to name the revision their edit
+        /// produced and to refuse a write that names an older revision.
+        /// </summary>
+        public static SceneRevision? OpenSceneRevision(string fullPath)
+        {
+            lock (Gate)
+            {
+                if (Scenes.TryGetValue(fullPath, out OpenScene? scene))
+                {
+                    return scene.Revision;
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Records an edit of the open scene in its undo history and advances its
+        /// revision, so the editor undoes the edit like any other scene edit. It
+        /// returns false when that scene is not open.
+        /// </summary>
+        public static bool RecordSceneEdit(
+            string fullPath,
+            SceneOp op,
+            SceneOp inverse,
+            string actor,
+            string sessionId,
+            string toolName)
+        {
+            lock (Gate)
+            {
+                if (!Scenes.TryGetValue(fullPath, out OpenScene? scene))
+                {
+                    return false;
+                }
+
+                scene.History.Push(op, inverse);
+                scene.Revision.Advance(actor, sessionId, toolName);
+                return true;
             }
         }
 
@@ -1478,7 +1550,7 @@ namespace Unitas.Editor.Mcp
                 RelativePath = relativePath;
                 FullPath = fullPath;
                 Document = document;
-                History = new UndoHistory<SceneOp>(document.Apply);
+                History = new UndoHistory<SceneOp>(op => ApplySceneOp(document, op));
                 Revision = new SceneRevision();
             }
 
