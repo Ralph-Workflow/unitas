@@ -213,7 +213,8 @@ pub const UI_001_PARTS: &[OwnedCapabilityPart] = &[
                     "crates/unitas-runtime/tests/canvas_dropdown_tests.rs::clicking_an_option_selects_it_and_closes_the_list",
                     "crates/unitas-runtime/tests/canvas_dropdown_tests.rs::a_pointer_over_a_closed_dropdown_targets_the_dropdown",
                     "crates/unitas-runtime/tests/canvas_dropdown_tests.rs::grid_layout_group_places_children_on_its_cells",
-                    "crates/unitas-runtime/tests/canvas_dropdown_tests.rs::aspect_ratio_fitter_keeps_the_configured_ratio",
+                    "crates/unitas-runtime/tests/canvas_dropdown_tests.rs::aspect_ratio_fitter_width_controls_height",
+                    "crates/unitas-runtime/tests/canvas_dropdown_tests.rs::aspect_ratio_fitter_fits_inside_the_parent",
                 ],
                 missing: Some(
                     "stencil Mask, which needs a stencil buffer path in the UI pass, and UI Toolkit runtime (UIDocument, UXML, USS) are not implemented; GraphicRaycaster and PhysicsRaycaster exist as classes and the pointer events they deliver are dispatched natively, so the former line that named them as missing is retired",
@@ -276,11 +277,13 @@ pub const AUD_001_PARTS: &[OwnedCapabilityPart] = &[
                     "crates/unitas-audio/tests/audio_dsp_audibility_tests.rs::a_distortion_filter_raises_the_spectral_energy_of_the_tone",
                     "crates/unitas-audio/tests/audio_dsp_audibility_tests.rs::a_chorus_filter_moves_the_spectral_peak_of_the_tone_into_the_sidebands",
                     "crates/unitas-audio/tests/audio_dsp_audibility_tests.rs::the_mixer_group_effect_chain_rides_the_group_bus",
+                    "crates/unitas-runtime/tests/audio_probe_tap_tests.rs::a_headless_tick_publishes_the_mixed_signal_to_the_post_mix_tap",
+                    "crates/unitas-runtime/tests/audio_probe_tap_tests.rs::a_muted_source_publishes_silence_to_the_post_mix_tap",
                     "bridge/Unitas.Bridge.Tests/AudioFilterPushTests.cs::The distortion filter pushes its level",
                     "bridge/Unitas.Bridge.Tests/AudioFilterPushTests.cs::The chorus filter pushes its delay",
                 ],
                 missing: Some(
-                    "OnAudioFilterRead, ambisonic decoding, and Microphone capture are not implemented; every source observes the single shared post-mix bus rather than an isolated per-source tap, and the stream rebuild after a device error is not yet driven from the presenter's per-tick path; the post-mix tap the analysis reads is filled by the audio device callback, so a headless scripted run observes no mixed signal and the audibility of the effect chain is proven by the offline mix tests rather than by a scripted capture",
+                    "OnAudioFilterRead, ambisonic decoding, and Microphone capture are not implemented; every source observes the single shared post-mix bus rather than an isolated per-source tap, and the stream rebuild after a device error is not yet driven from the presenter's per-tick path",
                 ),
             },
             OwnedCapabilityPart {

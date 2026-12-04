@@ -142,6 +142,22 @@ namespace UnityEngine.UI
             ContentSizeFitter.FitMode verticalFit,
             bool enabled) => 0;
 
+        int SetGridLayoutGroup(
+            ulong objectId,
+            float cellWidth,
+            float cellHeight,
+            float spacingX,
+            float spacingY,
+            uint constraint,
+            uint constraintCount,
+            bool enabled) => 0;
+
+        int SetAspectRatioFitter(
+            ulong objectId,
+            int mode,
+            float aspectRatio,
+            bool enabled) => 0;
+
         int CreateInputField(
             ulong objectId,
             bool interactable,

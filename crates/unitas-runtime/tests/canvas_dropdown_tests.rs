@@ -313,7 +313,9 @@ fn aspect_ratio_rect(mode: AspectRatioMode, aspect_ratio: f32) -> Option<[f32; 4
             enabled: true,
         }],
     ));
-    state.element_rect(EntityId::new(2), SCREEN).map(|entry| entry.0)
+    state
+        .element_rect(EntityId::new(2), SCREEN)
+        .map(|entry| entry.0)
 }
 
 #[test]

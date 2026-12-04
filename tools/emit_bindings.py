@@ -607,6 +607,12 @@ UI_PAIR = TargetPair(
         "unitas_runtime_ui_scroll_rect_set_normalized",
         "unitas_runtime_ui_scroll_rect_get_horizontal",
         "unitas_runtime_ui_scroll_rect_get_vertical",
+        "unitas_runtime_ui_dropdown_set_options",
+        "unitas_runtime_ui_dropdown_set_value",
+        "unitas_runtime_ui_dropdown_set_open",
+        "unitas_runtime_ui_dropdown_take_value_changed",
+        "unitas_runtime_ui_grid_layout_group_set",
+        "unitas_runtime_ui_aspect_ratio_fitter_set",
     ),
     metadata={
         "unitas_runtime_ui_text_set": ExportMeta(

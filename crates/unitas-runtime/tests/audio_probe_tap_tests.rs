@@ -3,8 +3,8 @@
 
 use std::sync::Mutex;
 
-use unitas_audio::tap::{channel_spectrum, SPECTRUM_BINS};
-use unitas_audio::{output_tap, AudioClip};
+use unitas_audio::tap::{SPECTRUM_BINS, channel_spectrum};
+use unitas_audio::{AudioClip, output_tap};
 use unitas_core::EntityId;
 use unitas_runtime::Runtime;
 
@@ -32,7 +32,9 @@ fn runtime_with_tone(muted: bool) -> Result<Runtime, Box<dyn std::error::Error>>
     let entity = EntityId::new(ENTITY);
     runtime.audio_mut().ensure_source(entity);
     runtime.audio_mut().set_source_clip(entity, Some(clip));
-    runtime.audio_mut().set_listener([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    runtime
+        .audio_mut()
+        .set_listener([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
     runtime.audio_mut().set_mute(entity, muted);
     runtime.audio_mut().play(entity, false);
     Ok(runtime)
@@ -55,13 +57,19 @@ fn window_rms() -> (usize, f32) {
 }
 
 #[test]
-fn a_headless_tick_publishes_the_mixed_signal_to_the_post_mix_tap() -> Result<(), Box<dyn std::error::Error>> {
-    let _guard = TAP_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+fn a_headless_tick_publishes_the_mixed_signal_to_the_post_mix_tap()
+-> Result<(), Box<dyn std::error::Error>> {
+    let _guard = TAP_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut runtime = runtime_with_tone(false)?;
     runtime.tick(1.0 / 60.0)?;
 
     let (written, rms) = window_rms();
-    assert!(written > 0, "the tick must publish frames to the post-mix tap");
+    assert!(
+        written > 0,
+        "the tick must publish frames to the post-mix tap"
+    );
     assert!(
         rms > 0.01,
         "the published mix must carry the tone, got an rms of {rms}"
@@ -89,13 +97,19 @@ fn a_headless_tick_publishes_the_mixed_signal_to_the_post_mix_tap() -> Result<()
 }
 
 #[test]
-fn a_muted_source_publishes_silence_to_the_post_mix_tap() -> Result<(), Box<dyn std::error::Error>> {
-    let _guard = TAP_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+fn a_muted_source_publishes_silence_to_the_post_mix_tap() -> Result<(), Box<dyn std::error::Error>>
+{
+    let _guard = TAP_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut runtime = runtime_with_tone(true)?;
     runtime.tick(1.0 / 60.0)?;
 
     let (written, rms) = window_rms();
-    assert!(written > 0, "the tick must publish frames to the post-mix tap");
+    assert!(
+        written > 0,
+        "the tick must publish frames to the post-mix tap"
+    );
     assert!(
         rms < 1e-6,
         "a muted source must publish silence, got an rms of {rms}"

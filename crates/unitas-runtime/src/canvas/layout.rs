@@ -358,7 +358,14 @@ impl CanvasState {
                     pref_sizes: &pref_sizes,
                 };
                 let mut world_results = HashMap::new();
-                self.resolve_subtree_rects(canvas.entity, root_rect, None, &ctx, &mut world_results, 0);
+                self.resolve_subtree_rects(
+                    canvas.entity,
+                    root_rect,
+                    None,
+                    &ctx,
+                    &mut world_results,
+                    0,
+                );
                 for (entity, (local_px, elem_scale)) in world_results {
                     results.insert(
                         entity,
@@ -438,7 +445,14 @@ impl CanvasState {
                 ctx.pref_sizes,
             );
             for (child, child_rect) in children.into_iter().zip(child_rects) {
-                self.resolve_subtree_rects(child, child_rect, Some(current_rect), ctx, results, depth + 1);
+                self.resolve_subtree_rects(
+                    child,
+                    child_rect,
+                    Some(current_rect),
+                    ctx,
+                    results,
+                    depth + 1,
+                );
             }
             return;
         }
@@ -449,7 +463,14 @@ impl CanvasState {
             }
             let child_rects = grid_cell_rects(&grid, current_rect, children.len());
             for (child, child_rect) in children.into_iter().zip(child_rects) {
-                self.resolve_subtree_rects(child, child_rect, Some(current_rect), ctx, results, depth + 1);
+                self.resolve_subtree_rects(
+                    child,
+                    child_rect,
+                    Some(current_rect),
+                    ctx,
+                    results,
+                    depth + 1,
+                );
             }
             return;
         }
@@ -470,7 +491,14 @@ impl CanvasState {
                     .unwrap_or(transform.size_delta);
                 child_rect = apply_content_size_fitter(&fitter, transform, child_rect, pref);
             }
-            self.resolve_subtree_rects(child, child_rect, Some(current_rect), ctx, results, depth + 1);
+            self.resolve_subtree_rects(
+                child,
+                child_rect,
+                Some(current_rect),
+                ctx,
+                results,
+                depth + 1,
+            );
         }
     }
 

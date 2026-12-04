@@ -44,8 +44,8 @@ use unitas_asset::terrain_import::{
 };
 use unitas_asset::trail::TrailRendererBinding;
 use unitas_core::{EntityId, SceneGraph};
-use unitas_render::image::{Image, Rgba8};
 use unitas_render::Light2DKind;
+use unitas_render::image::{Image, Rgba8};
 
 use crate::error::RuntimeError;
 use crate::runtime::Runtime;

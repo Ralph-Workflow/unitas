@@ -5,7 +5,7 @@ use unitas_asset::scene::{assemble_scene_bundle, LIGHT2D_SCRIPT_GUID};
 use unitas_asset::unity_yaml;
 use unitas_core::EntityId;
 
-const LIGHT2D_GUID: &str = "073797afb82c5a1438f328866b10b3f0";
+const LIGHT2D_GUID: &str = "073797afb82c5a1438f328866b10b3f0"; // pragma: allowlist secret // pragma: allowlist secret
 
 const LIGHT2D_SCENE: &str = "%YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
@@ -120,7 +120,8 @@ fn the_light_2d_script_guid_is_the_urp_package_guid() {
 }
 
 #[test]
-fn a_scene_light_2d_cooks_into_a_cooked_light_2d_record() -> Result<(), Box<dyn std::error::Error>> {
+fn a_scene_light_2d_cooks_into_a_cooked_light_2d_record() -> Result<(), Box<dyn std::error::Error>>
+{
     let cooked = cook(LIGHT2D_SCENE)?;
     assert_eq!(cooked.lights_2d.len(), 1, "one Light2D cooks");
     let light = &cooked.lights_2d[0];
@@ -153,15 +154,19 @@ fn a_light_2d_without_fields_takes_the_unity_defaults() -> Result<(), Box<dyn st
 }
 
 #[test]
-fn a_malformed_light_2d_names_its_object_and_contributes_no_light_state()
--> Result<(), Box<dyn std::error::Error>> {
+fn a_malformed_light_2d_names_its_object_and_contributes_no_light_state(
+) -> Result<(), Box<dyn std::error::Error>> {
     let stream = unity_yaml::parse(MALFORMED_LIGHT2D_SCENE)?;
     let assembled = assemble_scene_bundle(&stream)?;
     assert!(
         assembled.lights_2d.is_empty(),
         "a malformed light contributes no state"
     );
-    assert_eq!(assembled.diagnostics.len(), 1, "the malformed light is reported");
+    assert_eq!(
+        assembled.diagnostics.len(),
+        1,
+        "the malformed light is reported"
+    );
     let (entity, message) = &assembled.diagnostics[0];
     assert_eq!(*entity, EntityId::new(0));
     assert!(
@@ -187,8 +192,8 @@ fn a_malformed_light_2d_names_its_object_and_contributes_no_light_state()
 }
 
 #[test]
-fn a_scene_without_a_light_2d_cooks_to_a_payload_without_a_light_section()
--> Result<(), Box<dyn std::error::Error>> {
+fn a_scene_without_a_light_2d_cooks_to_a_payload_without_a_light_section(
+) -> Result<(), Box<dyn std::error::Error>> {
     let cooked = cook(NO_LIGHT_SCENE)?;
     assert!(cooked.lights_2d.is_empty());
     let payload = cooked.encode()?;

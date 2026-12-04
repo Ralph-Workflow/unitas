@@ -17,27 +17,71 @@ namespace UnityEngine.UI
         public Vector2 cellSize
         {
             get => _cellSize;
-            set => _cellSize = value;
+            set
+            {
+                _cellSize = value;
+                ApplyLayoutGroup();
+            }
         }
 
         public Vector2 spacing
         {
             get => _spacing;
-            set => _spacing = value;
+            set
+            {
+                _spacing = value;
+                ApplyLayoutGroup();
+            }
         }
 
         public Constraint constraint
         {
             get => _constraint;
-            set => _constraint = value;
+            set
+            {
+                _constraint = value;
+                ApplyLayoutGroup();
+            }
         }
 
-        protected override void ApplyLayoutGroup() { }
+        /// <summary>
+        /// Pushes the grid rules to the native canvas: the cell size, the
+        /// spacing, the constraint and the enabled flag travel together.
+        /// </summary>
+        protected override void ApplyLayoutGroup()
+        {
+            IUiProvider? provider = Ui.Provider;
+            ulong objectId = NativeObjectId;
+            if (provider == null || objectId == 0UL)
+            {
+                return;
+            }
+
+            provider.SetGridLayoutGroup(
+                objectId,
+                _cellSize.x,
+                _cellSize.y,
+                _spacing.x,
+                _spacing.y,
+                (uint)_constraint,
+                (uint)_constraintCount,
+                isActiveAndEnabled);
+        }
 
         public int constraintCount
         {
             get => _constraintCount;
-            set => _constraintCount = value < 1 ? 1 : value;
+            set
+            {
+                _constraintCount = value < 1 ? 1 : value;
+                ApplyLayoutGroup();
+            }
+        }
+
+        internal override void OnEnabledChanged(bool isEnabled)
+        {
+            base.OnEnabledChanged(isEnabled);
+            ApplyLayoutGroup();
         }
 
         public override void CalculateLayoutInputHorizontal() { }

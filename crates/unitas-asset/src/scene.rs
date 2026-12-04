@@ -32,13 +32,13 @@ pub use crate::particle::{PARTICLE_SYSTEM_CLASS, PARTICLE_SYSTEM_RENDERER_CLASS}
 pub use crate::trail::TRAIL_RENDERER_CLASS;
 pub use scene_anim::AnimatorBinding;
 pub use scene_audio::{AudioFilterComponent, AudioFilterKind};
+pub use scene_lights2d::{Light2DComponent, Light2DKind, LIGHT2D_SCRIPT_GUID};
 pub use scene_navigation::{
     CollectObjects, NavMeshAgentComponent, NavMeshObstacleComponent, NavMeshObstacleShape,
     NavMeshSurfaceComponent, NavigationBinding, OffMeshLinkComponent, SceneNavMeshTriangle,
     NAV_MESH_AGENT_CLASS, NAV_MESH_OBSTACLE_CLASS, NAV_MESH_SURFACE_SCRIPT_GUID,
     OFF_MESH_LINK_CLASS,
 };
-pub use scene_lights2d::{Light2DComponent, Light2DKind, LIGHT2D_SCRIPT_GUID};
 pub use scene_physics::parse_physic_material;
 pub use scene_ui::{
     CanvasComponent, CanvasMatchMode, CanvasRenderMode, CanvasScaleMode, CanvasScalerComponent,

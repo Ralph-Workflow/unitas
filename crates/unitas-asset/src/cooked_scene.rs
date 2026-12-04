@@ -1149,10 +1149,7 @@ impl CookedScene {
             if light.kind > crate::scene::Light2DKind::Spot as u8 {
                 return Err(CookedSceneError::Payload {
                     section: "lights_2d",
-                    reason: format!(
-                        "light {} names unknown kind {}",
-                        light.entity, light.kind
-                    ),
+                    reason: format!("light {} names unknown kind {}", light.entity, light.kind),
                 });
             }
         }

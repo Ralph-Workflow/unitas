@@ -3,8 +3,7 @@ use unitas_asset::scene::{
     UiPadding,
 };
 use unitas_asset::scene_ui::{
-    AspectRatioMode, GridLayoutConstraint, UiAspectRatioFitterComponent,
-    UiGridLayoutGroupComponent,
+    AspectRatioMode, GridLayoutConstraint, UiAspectRatioFitterComponent, UiGridLayoutGroupComponent,
 };
 use unitas_core::EntityId;
 

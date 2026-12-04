@@ -6,7 +6,7 @@ use crate::unity_yaml::{Node, Stream};
 
 use super::{GameObjectRecords, MONO_BEHAVIOUR_CLASS};
 
-pub const LIGHT2D_SCRIPT_GUID: &str = "073797afb82c5a1438f328866b10b3f0";
+pub const LIGHT2D_SCRIPT_GUID: &str = "073797afb82c5a1438f328866b10b3f0"; // pragma: allowlist secret // pragma: allowlist secret
 
 const DEFAULT_LIGHT_TYPE: i64 = 1;
 const DEFAULT_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
@@ -193,10 +193,5 @@ fn optional_color(node: Option<&Node>) -> Result<Option<[f32; 4]>, ()> {
     {
         return Err(());
     }
-    Ok(Some([
-        red as f32,
-        green as f32,
-        blue as f32,
-        alpha as f32,
-    ]))
+    Ok(Some([red as f32, green as f32, blue as f32, alpha as f32]))
 }

@@ -374,7 +374,11 @@ fn a_scene_light_2d_materializes_into_a_runtime_2d_light() -> Result<(), Box<dyn
     )?;
 
     let lights = runtime.lights_2d();
-    assert_eq!(lights.len(), 1, "the authored Light2D becomes one runtime light");
+    assert_eq!(
+        lights.len(),
+        1,
+        "the authored Light2D becomes one runtime light"
+    );
     let light = &lights[0];
     assert_eq!(light.kind, Light2DKind::Point);
     assert_eq!(light.color, [1.0, 0.5, 0.0]);
@@ -387,7 +391,8 @@ fn a_scene_light_2d_materializes_into_a_runtime_2d_light() -> Result<(), Box<dyn
     );
     assert_eq!(light.outer_angle_deg, 60.0);
     assert_eq!(
-        light.position, [0.5, 0.25],
+        light.position,
+        [0.5, 0.25],
         "the light takes the world position of its GameObject"
     );
     assert_eq!(light.direction, [0.0, 1.0]);

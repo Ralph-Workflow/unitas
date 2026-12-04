@@ -91,7 +91,7 @@ pub const FAMILIAR_BEHAVIOR_DIFFERENCES: &[FamiliarBehaviorDifferenceEntry] = &[
         feature_id: "UI-001",
         owning_spec: "ui-audio-input.md",
         differences: &[
-            "Screen-space overlay and screen-space camera Canvas, CanvasScaler, and RectTransform anchor and pivot rectangles are resolved in unitas's deterministic layout pass and composited with a screen-space UI pass rather than Unity's native Canvas batch builder; HorizontalLayoutGroup, VerticalLayoutGroup, ContentSizeFitter, CanvasGroup, ScrollRect, RectMask2D-style rect masks, Slider, and Toggle are supported on that path, whereas world-space canvases, GridLayoutGroup, AspectRatioFitter, stencil Mask, Dropdown, GraphicRaycaster and PhysicsRaycaster, and UI Toolkit runtime documents are not implemented.",
+            "Screen-space overlay and screen-space camera Canvas, CanvasScaler, and RectTransform anchor and pivot rectangles are resolved in unitas's deterministic layout pass and composited with a screen-space UI pass rather than Unity's native Canvas batch builder; HorizontalLayoutGroup, VerticalLayoutGroup, ContentSizeFitter, CanvasGroup, ScrollRect, RectMask2D-style rect masks, Slider, and Toggle are supported on that path, and world-space canvases, GridLayoutGroup, AspectRatioFitter, and Dropdown resolve through the same layout pass, whereas stencil Mask and UI Toolkit runtime documents are not implemented.",
             "Button and label focus navigation cycles deterministically in ascending entity hierarchy order on Tab/gamepad D-pad and dispatches Button.onClick callbacks across the bridge without full EventSystem raycaster module stacks.",
         ],
     },
@@ -129,7 +129,7 @@ pub const FAMILIAR_BEHAVIOR_DIFFERENCES: &[FamiliarBehaviorDifferenceEntry] = &[
         owning_spec: "ui-audio-input.md",
         differences: &[
             "AudioWorld mixes decoded WAV, AIFF, Ogg Vorbis, and MP3 clips in deterministic 32-bit float stereo frames with linear/logarithmic/custom 3D distance attenuation, equal-power stereo panning, Doppler pitch ratio clamping, and Sfx/Music/Menu bus gains rather than FMOD Studio's internal DSP graph.",
-            "AudioMixer assets import their group tree, snapshots with per-group volume/pitch/lowpass overrides, and exposed parameters, and snapshot transitions interpolate per rendered sample over the declared time; built-in mixer DSP effects beyond the group lowpass, sends/returns, filter components, AudioReverbZone, ambisonic decoding, and Microphone capture are not implemented.",
+            "AudioMixer assets import their group tree, snapshots with per-group volume/pitch/lowpass overrides, exposed parameters, and the per-group effect chains, and snapshot transitions interpolate per rendered sample over the declared time; built-in mixer DSP effects beyond the imported group chains and the group lowpass, sends/returns, OnAudioFilterRead, ambisonic decoding, and Microphone capture are not implemented.",
             "AudioListener and AudioSource read the shared post-mix output through GetOutputData and GetSpectrumData over a preallocated tap with Unity's FFTWindow scaling rather than an isolated per-source capture, and the stream rebuild after a device error is not yet driven from the presenter's per-tick path.",
         ],
     },

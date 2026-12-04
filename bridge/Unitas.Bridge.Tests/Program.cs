@@ -94,6 +94,9 @@ namespace Unitas.Bridge.Tests
                 ("UiPointerEventsTests.Run", () => UiPointerEventsTests.Run()),
                 ("UiWidgetTests.Run", () => UiWidgetTests.Run()),
                 ("DropdownPushTests.Run", () => DropdownPushTests.Run()),
+                ("DropdownNativePushTests.Run", () => DropdownNativePushTests.Run()),
+                ("AspectRatioFitterPushTests.Run", () => AspectRatioFitterPushTests.Run()),
+                ("GridLayoutGroupPushTests.Run", () => GridLayoutGroupPushTests.Run()),
                 ("CanvasWidgetTests.Run", () => CanvasWidgetTests.Run()),
                 ("TextMeshProTests.Run", () => TextMeshProTests.Run()),
                 ("TextMetricsTests", () => TextMetricsTests.Run()),
@@ -225,6 +228,16 @@ namespace Unitas.Bridge.Tests
                 RunNamedSuite(suite[i].Name, suite[i].Run);
             }
 
+            return ReportResults();
+        }
+
+        private static int ReportResults()
+        {
+            return ReportResults();
+        }
+
+        private static int ReportResults()
+        {
             if (Check.FailureCount > 0)
             {
                 Console.WriteLine("Total failures: " + Check.FailureCount);

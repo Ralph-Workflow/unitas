@@ -148,6 +148,33 @@ namespace Unitas.Bridge
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern float unitas_runtime_ui_scroll_rect_get_vertical(ulong runtime, ulong objectId);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_ui_dropdown_set_options(ulong runtime, ulong objectId, ulong ptr, ulong len);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_ui_dropdown_set_value(ulong runtime, ulong objectId, int value, uint notify);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_ui_dropdown_set_open(ulong runtime, ulong objectId, uint open);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_ui_dropdown_take_value_changed(ulong runtime);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_ui_grid_layout_group_set(
+            ulong runtime,
+            ulong objectId,
+            float cellWidth,
+            float cellHeight,
+            float spacingX,
+            float spacingY,
+            uint constraint,
+            uint constraintCount,
+            uint enabled);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_ui_aspect_ratio_fitter_set(ulong runtime, ulong objectId, float aspectRatio, uint mode, uint enabled);
         // END GENERATED: tools/emit_bindings.py ui
     }
 
