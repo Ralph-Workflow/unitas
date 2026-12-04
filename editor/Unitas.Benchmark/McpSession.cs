@@ -27,7 +27,10 @@ namespace Unitas.Benchmark
         public const string AuthorizedByHeaderName = "X-Unitas-Authorized-By";
         public const string ClientName = "unitas-benchmark";
 
-        private static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(15);
+        // The editor binds its HTTP endpoint after a cold start, which takes
+        // seconds on a loaded host; wait long enough to cover that instead of
+        // giving up while the editor is still coming up.
+        private static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(60);
 
         public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(300);
 

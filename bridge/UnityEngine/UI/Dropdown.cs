@@ -40,6 +40,7 @@ namespace UnityEngine.UI
         private List<OptionData> _options = new List<OptionData>();
         private bool _interactable = true;
         private bool _open;
+        private bool _pushingNative;
         private IUiProvider? _syncedProvider;
         private ulong _syncedObjectId;
 
@@ -207,12 +208,25 @@ namespace UnityEngine.UI
 
         private void PushNativeOptions()
         {
-            if (!TryGetNativeTarget(out IUiProvider provider, out ulong objectId, out _))
+            if (_pushingNative)
             {
                 return;
             }
 
-            PushNativeState(provider, objectId);
+            _pushingNative = true;
+            try
+            {
+                if (!TryGetNativeTarget(out IUiProvider provider, out ulong objectId, out _))
+                {
+                    return;
+                }
+
+                PushNativeState(provider, objectId);
+            }
+            finally
+            {
+                _pushingNative = false;
+            }
         }
 
         private void PushNativeState(IUiProvider provider, ulong objectId)
