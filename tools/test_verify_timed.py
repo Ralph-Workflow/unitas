@@ -87,9 +87,11 @@ def test_timed_gate_passes_a_command_that_finishes_inside_its_budget() -> None:
 
 def test_timed_gate_terminates_a_command_past_its_budget(tmp_path: Path) -> None:
     marker = tmp_path / "grandchild.txt"
-    grandchild_record_delay_seconds = 0.6
+    go = tmp_path / "go.txt"
     grandchild = (
-        f"import pathlib, time\ntime.sleep({grandchild_record_delay_seconds})\n"
+        "import pathlib, time\n"
+        f"while not pathlib.Path({str(go)!r}).exists():\n"
+        "    time.sleep(0.01)\n"
         f"pathlib.Path({str(marker)!r}).write_text('alive')\n"
     )
     script = (
@@ -99,7 +101,8 @@ def test_timed_gate_terminates_a_command_past_its_budget(tmp_path: Path) -> None
     )
     exit_code = verify_timed.run_timed(["timed", "probe", "0.3", sys.executable, "-c", script])
     assert exit_code == 1
-    time.sleep(grandchild_record_delay_seconds + 0.4)
+    go.write_text("go")
+    time.sleep(1.0)
     assert not marker.exists()
 
 
@@ -109,13 +112,14 @@ def test_timed_gate_reaps_a_descendant_that_forks_during_the_kill_sweep(
     marker = tmp_path / "descendant.txt"
     forked = tmp_path / "forked.txt"
     release = tmp_path / "release.txt"
+    go = tmp_path / "go.txt"
     descendant = tmp_path / "descendant.py"
-    descendant_record_delay_seconds = 0.6
     descendant.write_text(
         "import pathlib\n"
         "import sys\n"
         "import time\n"
-        f"time.sleep({descendant_record_delay_seconds})\n"
+        f"while not pathlib.Path({str(go)!r}).exists():\n"
+        "    time.sleep(0.01)\n"
         "pathlib.Path(sys.argv[1]).write_text('alive', encoding='utf-8')\n",
         encoding="utf-8",
     )
@@ -160,7 +164,8 @@ def test_timed_gate_reaps_a_descendant_that_forks_during_the_kill_sweep(
             ],
         )
     assert outcome == (True, True, 1)
-    time.sleep(descendant_record_delay_seconds + 0.4)
+    go.write_text("go")
+    time.sleep(1.0)
     assert not marker.exists()
 
 
