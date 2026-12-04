@@ -29,7 +29,9 @@ pub enum MixEffectKind {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MixEffect {
-    Distortion { level: f32 },
+    Distortion {
+        level: f32,
+    },
     Chorus {
         delay_ms: f32,
         depth: f32,
@@ -44,7 +46,10 @@ pub enum MixEffect {
         wet_level: f32,
         dry_level: f32,
     },
-    LowPass { cutoff_hz: f32, resonance_q: f32 },
+    LowPass {
+        cutoff_hz: f32,
+        resonance_q: f32,
+    },
 }
 
 impl MixEffect {
@@ -136,7 +141,12 @@ pub fn effect_chains_from_asset(asset: &MixerAsset) -> BTreeMap<String, MixEffec
         .groups
         .iter()
         .filter(|group| !group.effects.is_empty())
-        .map(|group| (group.name.clone(), MixEffectChain::from_asset(&group.effects)))
+        .map(|group| {
+            (
+                group.name.clone(),
+                MixEffectChain::from_asset(&group.effects),
+            )
+        })
         .collect()
 }
 
@@ -484,10 +494,7 @@ impl MixGraph {
                 effective_volume: 0.0,
                 effective_pitch: 0.0,
                 effective_lowpass_hz: None,
-                effects: effects
-                    .get(&group.name)
-                    .cloned()
-                    .unwrap_or_default(),
+                effects: effects.get(&group.name).cloned().unwrap_or_default(),
             });
         }
         for group in 0..groups.len() {
@@ -582,7 +589,11 @@ impl MixGraph {
             .unwrap_or(&[])
     }
 
-    pub fn set_group_effects(&mut self, name: &str, chain: MixEffectChain) -> Result<(), MixerError> {
+    pub fn set_group_effects(
+        &mut self,
+        name: &str,
+        chain: MixEffectChain,
+    ) -> Result<(), MixerError> {
         let index = *self
             .index
             .get(name)

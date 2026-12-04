@@ -125,7 +125,10 @@ fn material_yaml(body: &str) -> String {
 }
 
 fn project_root(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("unitas_skybox_material_{}_{name}", std::process::id()))
+    std::env::temp_dir().join(format!(
+        "unitas_skybox_material_{}_{name}",
+        std::process::id()
+    ))
 }
 
 /// Writes the assets of a project and returns the path of its scene.
@@ -145,14 +148,17 @@ fn face_pixel(cubemap: &unitas_render::SkyboxCubemap, face: usize) -> [u8; 4] {
     let size = cubemap.size as usize;
     let bytes = &cubemap.faces[face];
     let start = (size / 2) * size * 4 + (size / 2) * 4;
-    [bytes[start], bytes[start + 1], bytes[start + 2], bytes[start + 3]]
+    [
+        bytes[start],
+        bytes[start + 1],
+        bytes[start + 2],
+        bytes[start + 3],
+    ]
 }
 
 /// Asserts that a pixel is within `tolerance` of the wanted colour.
 fn assert_close(actual: [u8; 4], wanted: [u8; 3], what: &str) {
-    let close = (0..3).all(|channel| {
-        (actual[channel] as i32 - wanted[channel] as i32).abs() <= 3
-    });
+    let close = (0..3).all(|channel| (actual[channel] as i32 - wanted[channel] as i32).abs() <= 3);
     assert!(close, "{what} must be {wanted:?}, got {actual:?}");
 }
 
@@ -217,10 +223,7 @@ fn a_panoramic_skybox_material_bakes_its_texture_into_the_cube() -> TestResult {
         }
     })?;
     let texture_guid = "22222222222222222222222222222222";
-    std::fs::write(
-        assets.join("Panorama.tga.meta"),
-        meta(texture_guid),
-    )?;
+    std::fs::write(assets.join("Panorama.tga.meta"), meta(texture_guid))?;
     let material = material_yaml(&format!(
         "    m_TexEnvs:\n    - _MainTex:\n        m_Texture: {{fileID: 2800000, guid: {texture_guid}, type: 3}}\n        m_Scale: {{x: 1, y: 1}}\n        m_Offset: {{x: 0, y: 0}}\n    m_Floats:\n    - _Layout: 0\n    - _Exposure: 1\n    m_Colors:\n    - _Tint: {{r: 1, g: 1, b: 1, a: 1}}\n"
     ));

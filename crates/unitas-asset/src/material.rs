@@ -28,7 +28,12 @@ const SKYBOX_GROUND_COLOR: &str = "_GroundColor";
 /// The six face textures of a `Skybox/6 Sided` material, in the cube order
 /// `+X, -X, +Y, -Y, +Z, -Z`.
 pub const SKYBOX_FACE_PROPERTIES: [&str; 6] = [
-    "_RightTex", "_LeftTex", "_UpTex", "_DownTex", "_FrontTex", "_BackTex",
+    "_RightTex",
+    "_LeftTex",
+    "_UpTex",
+    "_DownTex",
+    "_FrontTex",
+    "_BackTex",
 ];
 
 const BUILTIN_SHADER_GUID: &str = "0000000000000000f000000000000000";

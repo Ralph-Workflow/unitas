@@ -22,7 +22,10 @@ use super::{
 
 /// The canvas of the scene the object belongs to, so a push lands in the
 /// scene that holds the object.
-fn ui_canvas_mut(runtime: &mut Runtime, entity: EntityId) -> Option<&mut crate::canvas::CanvasState> {
+fn ui_canvas_mut(
+    runtime: &mut Runtime,
+    entity: EntityId,
+) -> Option<&mut crate::canvas::CanvasState> {
     let index = runtime
         .scenes
         .iter()

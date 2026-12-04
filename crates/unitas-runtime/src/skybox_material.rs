@@ -9,7 +9,7 @@
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::path::{Path, PathBuf};
 
-use unitas_asset::material::{parse_skybox_material, SkyboxProperties};
+use unitas_asset::material::{SkyboxProperties, parse_skybox_material};
 use unitas_asset::texture::{CUBEMAP_FACE_COUNT, CookedTexture};
 use unitas_render::SkyboxCubemap;
 
@@ -181,12 +181,7 @@ fn equirect_angles(direction: [f32; 3]) -> (f32, f32) {
 }
 
 /// Reads the panorama pixel a longitude and latitude look at.
-fn sample_panorama(
-    cooked: &CookedTexture,
-    longitude: f32,
-    latitude: f32,
-    half: bool,
-) -> [u8; 4] {
+fn sample_panorama(cooked: &CookedTexture, longitude: f32, latitude: f32, half: bool) -> [u8; 4] {
     let width = cooked.width as usize;
     let height = cooked.height as usize;
     let u = if half {

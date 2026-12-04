@@ -2314,15 +2314,37 @@ mod tests {
         let handle = unitas_runtime_new();
         let entity = 78_u64;
         assert_eq!(
-            unitas_runtime_audio_set_chorus_filter(handle, entity, 1, 20.0, 0.5, 5.0, 0.2, 0.8, 0.8),
+            unitas_runtime_audio_set_chorus_filter(
+                handle, entity, 1, 20.0, 0.5, 5.0, 0.2, 0.8, 0.8
+            ),
             0
         );
         assert_eq!(
-            unitas_runtime_audio_set_chorus_filter(handle, entity, 1, f32::NAN, 0.5, 5.0, 0.2, 0.8, 0.8),
+            unitas_runtime_audio_set_chorus_filter(
+                handle,
+                entity,
+                1,
+                f32::NAN,
+                0.5,
+                5.0,
+                0.2,
+                0.8,
+                0.8
+            ),
             -1
         );
         assert_eq!(
-            unitas_runtime_audio_set_chorus_filter(handle, entity, 1, 20.0, 0.5, 5.0, 0.2, 0.8, f32::NAN),
+            unitas_runtime_audio_set_chorus_filter(
+                handle,
+                entity,
+                1,
+                20.0,
+                0.5,
+                5.0,
+                0.2,
+                0.8,
+                f32::NAN
+            ),
             -1
         );
         assert_eq!(

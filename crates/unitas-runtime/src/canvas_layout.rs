@@ -1,8 +1,7 @@
 //! Grid-layout and aspect-ratio maths for the canvas layout pass.
 
 use unitas_asset::scene_ui::{
-    AspectRatioMode, GridLayoutConstraint, UiAspectRatioFitterComponent,
-    UiGridLayoutGroupComponent,
+    AspectRatioMode, GridLayoutConstraint, UiAspectRatioFitterComponent, UiGridLayoutGroupComponent,
 };
 
 use super::CanvasRect;

@@ -35,7 +35,12 @@ pub(super) fn option_row_rects(
     (0..option_count)
         .map(|index| {
             let top = dropdown_rect[1] - index as f32 * row_height;
-            [dropdown_rect[0], top - row_height, dropdown_rect[2], row_height]
+            [
+                dropdown_rect[0],
+                top - row_height,
+                dropdown_rect[2],
+                row_height,
+            ]
         })
         .collect()
 }
@@ -48,7 +53,10 @@ impl CanvasState {
             dropdowns.extend(guard.values().cloned());
         }
         for dropdown in &self.binding.dropdowns {
-            if !dropdowns.iter().any(|known| known.entity == dropdown.entity) {
+            if !dropdowns
+                .iter()
+                .any(|known| known.entity == dropdown.entity)
+            {
                 dropdowns.push(dropdown.clone());
             }
         }
@@ -91,10 +99,14 @@ impl CanvasState {
         if !self.set_dropdown(dropdown) {
             return false;
         }
-        if changed && notify
+        if changed
+            && notify
             && let Ok(mut pending) = self.pending_dropdown_changed.lock()
         {
-            pending.push(DropdownValueChangedEvent { entity, value: selected });
+            pending.push(DropdownValueChangedEvent {
+                entity,
+                value: selected,
+            });
         }
         true
     }
@@ -146,19 +158,12 @@ impl CanvasState {
             let Some((rect_px, scale)) = self.element_rect(dropdown.entity, screen_size) else {
                 continue;
             };
-            for (index, row) in option_row_rects(
-                rect_px,
-                OPTION_ROW_HEIGHT * scale,
-                dropdown.options.len(),
-            )
-            .into_iter()
-            .enumerate()
+            for (index, row) in
+                option_row_rects(rect_px, OPTION_ROW_HEIGHT * scale, dropdown.options.len())
+                    .into_iter()
+                    .enumerate()
             {
-                if px >= row[0]
-                    && py >= row[1]
-                    && px <= row[0] + row[2]
-                    && py <= row[1] + row[3]
-                {
+                if px >= row[0] && py >= row[1] && px <= row[0] + row[2] && py <= row[1] + row[3] {
                     return Some((dropdown.entity, index as i32));
                 }
             }

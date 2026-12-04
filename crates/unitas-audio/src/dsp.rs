@@ -109,10 +109,10 @@ impl Chorus {
         self.feedback = clamp(params.feedback, MIN_FEEDBACK, MAX_FEEDBACK);
         self.dry_level = clamp(params.dry_level, MIN_LEVEL, MAX_LEVEL);
         self.wet_level = clamp(params.wet_level, MIN_LEVEL, MAX_LEVEL);
-        self.base_delay_frames =
-            ((self.delay_ms * 0.001) * rate as f32).round().max(0.0) as usize;
-        self.modulation_frames =
-            ((self.depth * MAX_MODULATION_SECONDS) * rate as f32).round().max(0.0) as usize;
+        self.base_delay_frames = ((self.delay_ms * 0.001) * rate as f32).round().max(0.0) as usize;
+        self.modulation_frames = ((self.depth * MAX_MODULATION_SECONDS) * rate as f32)
+            .round()
+            .max(0.0) as usize;
         self.lfo_increment = self.rate_hz / rate as f32;
         let length = self.base_delay_frames + self.modulation_frames + 2;
         for channel in 0..CHANNELS {
@@ -128,7 +128,8 @@ impl Chorus {
         let mut outputs = [0.0f32; CHANNELS];
         for channel in 0..CHANNELS {
             let lfo = (TAU * self.lfo_phase[channel]).sin();
-            let delay = (self.base_delay_frames as f32 + lfo * self.modulation_frames as f32).max(0.0);
+            let delay =
+                (self.base_delay_frames as f32 + lfo * self.modulation_frames as f32).max(0.0);
             let whole = delay.floor();
             let fraction = delay - whole;
             let back = whole as usize;
@@ -146,7 +147,9 @@ impl Chorus {
 
     pub fn reset(&mut self) {
         for channel in 0..CHANNELS {
-            self.lines[channel].iter_mut().for_each(|sample| *sample = 0.0);
+            self.lines[channel]
+                .iter_mut()
+                .for_each(|sample| *sample = 0.0);
         }
         self.lfo_phase = [0.0, STEREO_PHASE_OFFSET];
         self.write_index = 0;

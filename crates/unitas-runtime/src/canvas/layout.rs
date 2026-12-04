@@ -1,13 +1,13 @@
-use super::{
-    CanvasRect, CanvasRenderMode, CanvasState, DrawModifiers, EntityId,
-    FOCUS_BORDER_THICKNESS, FOCUS_INDICATOR_COLOR, HashMap,
-    MAX_HIERARCHY_DEPTH, SubtreeLayoutContext, TextLayoutConfig, TextOverride, UiButtonComponent,
-    UiDrawItem, UiElementComponent, UiInputFieldComponent, UiTextItem, WorldCameraTransform,
-    apply_content_size_fitter, canvas_rect_to_pixels, focus_border_rects,
-    layout_group_preferred_size, measure_text_preferred, push_input_field_caret_item,
-    resolve_canvas_rect, resolve_layout_group_children, screen_space_canvas_layouts, step_focus,
-};
 use super::canvas_layout::{apply_aspect_ratio, grid_cell_rects};
+use super::{
+    CanvasRect, CanvasRenderMode, CanvasState, DrawModifiers, EntityId, FOCUS_BORDER_THICKNESS,
+    FOCUS_INDICATOR_COLOR, HashMap, MAX_HIERARCHY_DEPTH, SubtreeLayoutContext, TextLayoutConfig,
+    TextOverride, UiButtonComponent, UiDrawItem, UiElementComponent, UiInputFieldComponent,
+    UiTextItem, WorldCameraTransform, apply_content_size_fitter, canvas_rect_to_pixels,
+    focus_border_rects, layout_group_preferred_size, measure_text_preferred,
+    push_input_field_caret_item, resolve_canvas_rect, resolve_layout_group_children,
+    screen_space_canvas_layouts, step_focus,
+};
 
 impl CanvasState {
     pub(super) fn push_focus_border_items(

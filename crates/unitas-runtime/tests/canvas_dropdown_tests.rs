@@ -1,8 +1,6 @@
 //! Dropdown, grid layout and aspect-ratio fitter behavior on the canvas.
 
-use unitas_asset::scene::{
-    CanvasComponent, CanvasRenderMode, RectTransformComponent, UiBinding,
-};
+use unitas_asset::scene::{CanvasComponent, CanvasRenderMode, RectTransformComponent, UiBinding};
 use unitas_asset::scene_ui::{
     AspectRatioMode, GridLayoutConstraint, UiAspectRatioFitterComponent, UiDropdownComponent,
     UiGridLayoutGroupComponent,
@@ -64,7 +62,15 @@ fn dropdown_renders_its_option_list_and_reports_the_selection() {
     let entity = EntityId::new(2);
     let state = CanvasState::new(binding(
         vec![
-            rect(1, None, [0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0], [0.5, 0.5]),
+            rect(
+                1,
+                None,
+                [0.0, 0.0],
+                [1.0, 1.0],
+                [0.0, 0.0],
+                [0.0, 0.0],
+                [0.5, 0.5],
+            ),
             rect(
                 2,
                 Some(1),
@@ -121,7 +127,15 @@ fn clicking_an_option_selects_it_and_closes_the_list() {
     let entity = EntityId::new(2);
     let mut state = CanvasState::new(binding(
         vec![
-            rect(1, None, [0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0], [0.5, 0.5]),
+            rect(
+                1,
+                None,
+                [0.0, 0.0],
+                [1.0, 1.0],
+                [0.0, 0.0],
+                [0.0, 0.0],
+                [0.5, 0.5],
+            ),
             rect(
                 2,
                 Some(1),
@@ -156,7 +170,15 @@ fn clicking_an_option_selects_it_and_closes_the_list() {
 fn grid_layout_group_places_children_on_its_cells() {
     let state = CanvasState::new(binding(
         vec![
-            rect(1, None, [0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0], [0.5, 0.5]),
+            rect(
+                1,
+                None,
+                [0.0, 0.0],
+                [1.0, 1.0],
+                [0.0, 0.0],
+                [0.0, 0.0],
+                [0.5, 0.5],
+            ),
             rect(
                 2,
                 Some(1),
@@ -166,9 +188,33 @@ fn grid_layout_group_places_children_on_its_cells() {
                 [400.0, 300.0],
                 [0.5, 0.5],
             ),
-            rect(3, Some(2), [0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.5, 0.5]),
-            rect(4, Some(2), [0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.5, 0.5]),
-            rect(5, Some(2), [0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.5, 0.5]),
+            rect(
+                3,
+                Some(2),
+                [0.0, 0.0],
+                [0.0, 0.0],
+                [0.0, 0.0],
+                [0.0, 0.0],
+                [0.5, 0.5],
+            ),
+            rect(
+                4,
+                Some(2),
+                [0.0, 0.0],
+                [0.0, 0.0],
+                [0.0, 0.0],
+                [0.0, 0.0],
+                [0.5, 0.5],
+            ),
+            rect(
+                5,
+                Some(2),
+                [0.0, 0.0],
+                [0.0, 0.0],
+                [0.0, 0.0],
+                [0.0, 0.0],
+                [0.5, 0.5],
+            ),
         ],
         Vec::new(),
         vec![UiGridLayoutGroupComponent {
@@ -198,7 +244,15 @@ fn grid_layout_group_places_children_on_its_cells() {
 fn aspect_ratio_fitter_keeps_the_configured_ratio() {
     let width_driven = CanvasState::new(binding(
         vec![
-            rect(1, None, [0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0], [0.5, 0.5]),
+            rect(
+                1,
+                None,
+                [0.0, 0.0],
+                [1.0, 1.0],
+                [0.0, 0.0],
+                [0.0, 0.0],
+                [0.5, 0.5],
+            ),
             rect(
                 2,
                 Some(1),
@@ -227,7 +281,15 @@ fn aspect_ratio_fitter_keeps_the_configured_ratio() {
 
     let height_driven = CanvasState::new(binding(
         vec![
-            rect(1, None, [0.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 0.0], [0.5, 0.5]),
+            rect(
+                1,
+                None,
+                [0.0, 0.0],
+                [1.0, 1.0],
+                [0.0, 0.0],
+                [0.0, 0.0],
+                [0.5, 0.5],
+            ),
             rect(
                 2,
                 Some(1),

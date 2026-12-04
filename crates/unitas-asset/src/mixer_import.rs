@@ -22,7 +22,9 @@ const OVERRIDE_CONTAINERS: [&str; 4] = [
 /// The mixer effect kinds an authored AudioMixer asset can name.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MixerEffectAsset {
-    Distortion { level: f32 },
+    Distortion {
+        level: f32,
+    },
     Chorus {
         delay_ms: f32,
         depth: f32,
@@ -37,7 +39,10 @@ pub enum MixerEffectAsset {
         wet_level: f32,
         dry_level: f32,
     },
-    LowPass { cutoff_hz: f32, resonance_q: f32 },
+    LowPass {
+        cutoff_hz: f32,
+        resonance_q: f32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
