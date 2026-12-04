@@ -30,7 +30,17 @@ namespace Unitas.Editor.Tests
         // stays short enough to finish inside the editor gate budget.
         private const int RequestWindowSeconds = 45;
 
-        private static CancellationToken RequestWindow(CancellationTokenSource session)
+        // The SDK's initialize handshake carries its own 60-second default
+        // timeout. The handshake window is wider than that default, so the
+        // handshake keeps every second of room the SDK default gave it, and
+        // still sits far inside the shard runner limit, so a transport that
+        // never answers initialize fails as a test failure instead of hanging
+        // until the runner kills the shard.
+        private const int HandshakeWindowSeconds = 75;
+
+        private static CancellationToken RequestWindow(
+            CancellationTokenSource session,
+            int seconds = RequestWindowSeconds)
         {
             // The window bounds a hung request, not a busy machine: the shared runner
             // saturates the host, so a local MCP round trip can outlast a short window.
@@ -38,8 +48,27 @@ namespace Unitas.Editor.Tests
             // window cannot cancel the requests that follow it.
             CancellationTokenSource window =
                 CancellationTokenSource.CreateLinkedTokenSource(session.Token);
-            window.CancelAfter(TimeSpan.FromSeconds(RequestWindowSeconds));
+            window.CancelAfter(TimeSpan.FromSeconds(seconds));
             return window.Token;
+        }
+
+        // The SDK's initialize handshake carries its own 60-second default
+        // timeout. The handshake carries a wider window than that default and
+        // the SDK is told the same window, so the handshake keeps every second
+        // of room the default gave it, the default can never fire first, and a
+        // transport that never answers initialize fails as a test failure well
+        // inside the shard runner limit.
+        private static McpClientOptions ClientOptions(string clientName)
+        {
+            return new McpClientOptions
+            {
+                ClientInfo = new Implementation
+                {
+                    Name = clientName,
+                    Version = "1.0.0",
+                },
+                InitializationTimeout = TimeSpan.FromSeconds(HandshakeWindowSeconds),
+            };
         }
 
         // A request window is its own source: when it expires it must not end the
@@ -81,16 +110,9 @@ namespace Unitas.Editor.Tests
 
             McpClient client = await McpClient.CreateAsync(
                 clientTransport,
-                new McpClientOptions
-                {
-                    ClientInfo = new Implementation
-                    {
-                        Name = "test-client",
-                        Version = "1.0.0",
-                    },
-                },
+                ClientOptions("test-client"),
                 null,
-                cts.Token).ConfigureAwait(false);
+                RequestWindow(cts, HandshakeWindowSeconds)).ConfigureAwait(false);
             try
             {
                 Check.Equal(
@@ -270,16 +292,9 @@ namespace Unitas.Editor.Tests
 
             McpClient client = await McpClient.CreateAsync(
                 clientTransport,
-                new McpClientOptions
-                {
-                    ClientInfo = new Implementation
-                    {
-                        Name = "error-test-client",
-                        Version = "1.0.0",
-                    },
-                },
+                ClientOptions("error-test-client"),
                 null,
-                cts.Token).ConfigureAwait(false);
+                RequestWindow(cts, HandshakeWindowSeconds)).ConfigureAwait(false);
             try
             {
                 McpProtocolException? unknownTool = await CatchProtocolAsync(() =>
@@ -368,16 +383,9 @@ namespace Unitas.Editor.Tests
                 null);
             McpClient client = await McpClient.CreateAsync(
                 clientTransport,
-                new McpClientOptions
-                {
-                    ClientInfo = new Implementation
-                    {
-                        Name = "production-stdio-client",
-                        Version = "1.0.0",
-                    },
-                },
+                ClientOptions("production-stdio-client"),
                 null,
-                cts.Token).ConfigureAwait(false);
+                RequestWindow(cts, HandshakeWindowSeconds)).ConfigureAwait(false);
             try
             {
                 IList<McpClientTool> tools = await client.ListToolsAsync(

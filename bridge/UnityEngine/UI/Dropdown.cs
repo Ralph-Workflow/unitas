@@ -206,6 +206,7 @@ namespace UnityEngine.UI
             }
         }
 
+        /// Pushes the managed options to the native side exactly once.
         private void PushNativeOptions()
         {
             if (_pushingNative)
@@ -216,12 +217,21 @@ namespace UnityEngine.UI
             _pushingNative = true;
             try
             {
-                if (!TryGetNativeTarget(out IUiProvider provider, out ulong objectId, out _))
+                IUiProvider? currentProvider = Ui.Provider;
+                ulong objectId = NativeObjectId;
+                if (currentProvider == null || objectId == 0UL)
                 {
                     return;
                 }
 
-                PushNativeState(provider, objectId);
+                if (_syncedProvider != currentProvider || _syncedObjectId != objectId)
+                {
+                    // The sync push already carries the options.
+                    EnsureNativeSynced(currentProvider);
+                    return;
+                }
+
+                PushNativeState(currentProvider, objectId);
             }
             finally
             {

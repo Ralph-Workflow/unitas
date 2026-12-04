@@ -615,6 +615,24 @@ namespace Unitas.Editor.Tests
             return new HttpClientTransport(transportOptions, null);
         }
 
+        // The SDK's initialize handshake carries a 60-second default timeout.
+        // The handshake window is wider than that default and the SDK is told
+        // the same window, so the handshake keeps every second of room the
+        // default gave it, the default can never fire first, and a server
+        // that never answers initialize fails as a test failure well inside
+        // the shard runner limit.
+        private const int HandshakeTimeoutSeconds = 75;
+
+        // The window is its own source: when it expires it must not end the
+        // session the requests after it travel over.
+        private static CancellationToken HandshakeWindow(CancellationToken session)
+        {
+            CancellationTokenSource window =
+                CancellationTokenSource.CreateLinkedTokenSource(session);
+            window.CancelAfter(TimeSpan.FromSeconds(HandshakeTimeoutSeconds));
+            return window.Token;
+        }
+
         private static async Task<McpClient> ConnectClientAsync(
             HttpClientTransport clientTransport,
             string agentName,
@@ -629,9 +647,10 @@ namespace Unitas.Editor.Tests
                         Name = agentName,
                         Version = "1.0.0",
                     },
+                    InitializationTimeout = TimeSpan.FromSeconds(HandshakeTimeoutSeconds),
                 },
                 null,
-                cancellationToken).ConfigureAwait(false);
+                HandshakeWindow(cancellationToken)).ConfigureAwait(false);
         }
 
         private static McpHost BuildTestHost()
