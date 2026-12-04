@@ -79,6 +79,15 @@ namespace Unitas.Editor.Mcp
         private const int ProgressPollMilliseconds = 250;
         private const int ErrorStreamPollMilliseconds = 10;
 
+        // How long a session-ended report waits for the worker's error output
+        // to end. The output arrives on its own thread, so a report built
+        // before the reader caught up names no reason at all.
+        private static readonly TimeSpan ErrorStreamTimeout = TimeSpan.FromSeconds(5);
+
+        // How many lines of the worker's error output a session-ended report
+        // carries. The tail names the failure; the rest is noise.
+        private const int SessionErrorTailLines = 5;
+
         private readonly Process process;
         private readonly TimeSpan commandTimeout;
         private readonly object syncLock = new object();
@@ -770,7 +779,48 @@ namespace Unitas.Editor.Mcp
             string suffix = observedExitCode.HasValue
                 ? (" (exit code " + observedExitCode.Value + ")")
                 : string.Empty;
-            return new McpError.InvalidRequest("play session ended: worker process exited" + suffix);
+            return new McpError.InvalidRequest(
+                "play session ended: worker process exited" + suffix + ErrorTailSuffixLocked());
+        }
+
+        /// <summary>
+        /// The tail of the worker's error output, ready to append to a report.
+        /// A worker that died says why in its error output, so the report
+        /// names the failure instead of only the exit code.
+        /// </summary>
+        private string ErrorTailSuffixLocked()
+        {
+            if (!RefreshExitedLocked())
+            {
+                return string.Empty;
+            }
+
+            // The worker is gone, so its error output has ended. Waiting for
+            // that end keeps the whole tail, instead of the part that
+            // happened to arrive before the reader was scheduled.
+            WaitForErrorStreamCompletion(ErrorStreamTimeout);
+
+            IReadOnlyList<string> lines = LastErrorLines;
+            List<string> tail = new List<string>();
+            for (int index = lines.Count - 1; index >= 0 && tail.Count < SessionErrorTailLines; index--)
+            {
+                string line = lines[index] ?? string.Empty;
+                if (line.Trim().Length == 0)
+                {
+                    continue;
+                }
+
+                // The report is one line of text, so a line stays a line.
+                tail.Add(line.Replace('\r', ' ').Replace('\n', ' '));
+            }
+
+            if (tail.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            tail.Reverse();
+            return "; stderr: " + string.Join(" | ", tail);
         }
     }
 }

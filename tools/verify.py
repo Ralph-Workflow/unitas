@@ -71,6 +71,9 @@ __all__ = [
 ]
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+
+INSTALL_NATIVE_ARG_COUNT = 3
+INSTALL_NATIVE_ATTEMPTS = 3
 PYTEST_TEMP_ROOT = REPO_ROOT / "target" / "pytest-tmp"
 POLICY_DIR = REPO_ROOT / "docs" / "ralph-workflow-policy"
 PORTFOLIO_PATH = POLICY_DIR / "policy-portfolio.toml"
@@ -2807,10 +2810,52 @@ def run_pytest() -> int:
     ).returncode
 
 
+def install_native_copy(source: Path, destination: Path) -> str:
+    temporary = destination.with_name(destination.name + ".install-" + str(os.getpid()))
+    failure = ""
+    try:
+        expected = source.stat().st_size
+        shutil.copy2(source, temporary)
+        if temporary.stat().st_size != expected or source.stat().st_size != expected:
+            failure = "the source library changed while it was copied"
+        else:
+            temporary.replace(destination)
+    except OSError as error:
+        failure = str(error)
+    temporary.unlink(missing_ok=True)
+    return failure
+
+
+def install_native_library(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    failure = "the source library could not be copied"
+    for _ in range(INSTALL_NATIVE_ATTEMPTS):
+        failure = install_native_copy(source, destination)
+        if not failure:
+            return
+    message = f"could not install {source} into {destination}: {failure}"
+    raise OSError(message)
+
+
+def run_install_native(argv: Sequence[str]) -> int:
+    if len(argv) != INSTALL_NATIVE_ARG_COUNT:
+        sys.stderr.write("usage: verify.py install-native <source> <destination>\n")
+        return 2
+    source = Path(argv[1])
+    destination = Path(argv[2])
+    try:
+        install_native_library(source, destination)
+    except OSError as error:
+        sys.stderr.write(f"install-native failed: {error}\n")
+        return 1
+    return 0
+
+
 GATE_SUBCOMMANDS: dict[str, Callable[[Sequence[str]], int]] = {
     "timed": run_timed,
     "run-once": run_once,
     "contention": run_contention,
+    "install-native": run_install_native,
 }
 RUN_SUBCOMMANDS: dict[str, Callable[[], int]] = {
     "cargo-test": run_cargo_test,

@@ -662,49 +662,72 @@ def test_timed_gate_keeps_the_contention_it_measured_when_the_read_fails() -> No
 
 def test_timed_gate_reaps_a_background_child_when_the_step_succeeds(tmp_path: Path) -> None:
     marker = tmp_path / "background.txt"
+    started = tmp_path / "started.txt"
+    go = tmp_path / "go.txt"
     child = tmp_path / "child.py"
     child.write_text(
         "import pathlib\n"
-        "import sys\n"
         "import time\n"
-        "time.sleep(0.6)\n"
+        f"pathlib.Path({str(started)!r}).write_text('started', encoding='utf-8')\n"
+        f"while not pathlib.Path({str(go)!r}).exists():\n"
+        "    time.sleep(0.01)\n"
         f"pathlib.Path({str(marker)!r}).write_text('alive', encoding='utf-8')\n",
         encoding="utf-8",
     )
     parent = tmp_path / "parent.py"
     parent.write_text(
-        f"import subprocess\nimport sys\nsubprocess.Popen([sys.executable, {str(child)!r}])\n",
+        "import pathlib\n"
+        "import subprocess\n"
+        "import sys\n"
+        "import time\n"
+        f"subprocess.Popen([sys.executable, {str(child)!r}])\n"
+        f"deadline = time.monotonic() + 10\n"
+        f"while not pathlib.Path({str(started)!r}).exists():\n"
+        "    if time.monotonic() > deadline:\n"
+        "        raise SystemExit(1)\n"
+        "    time.sleep(0.01)\n",
         encoding="utf-8",
     )
     status = verify_timed.run_timed(["timed", "probe", "30", sys.executable, str(parent)])
     assert status == 0
+    go.write_text("go", encoding="utf-8")
     time.sleep(1.0)
     assert not marker.exists()
 
 
 def test_timed_gate_reaps_an_escaped_descendant_when_the_step_succeeds(tmp_path: Path) -> None:
     marker = tmp_path / "escaped.txt"
+    started = tmp_path / "started.txt"
+    go = tmp_path / "go.txt"
     child = tmp_path / "escaped.py"
     child.write_text(
         "import os\n"
         "import pathlib\n"
-        "import sys\n"
         "import time\n"
         "os.setsid()\n"
-        "time.sleep(3)\n"
+        f"pathlib.Path({str(started)!r}).write_text('started', encoding='utf-8')\n"
+        f"while not pathlib.Path({str(go)!r}).exists():\n"
+        "    time.sleep(0.01)\n"
         f"pathlib.Path({str(marker)!r}).write_text('alive', encoding='utf-8')\n",
         encoding="utf-8",
     )
     parent = tmp_path / "parent.py"
     parent.write_text(
+        "import pathlib\n"
         "import subprocess\n"
         "import sys\n"
         "import time\n"
         f"subprocess.Popen([sys.executable, {str(child)!r}])\n"
-        "time.sleep(1.5)\n",
+        f"deadline = time.monotonic() + 10\n"
+        f"while not pathlib.Path({str(started)!r}).exists():\n"
+        "    if time.monotonic() > deadline:\n"
+        "        raise SystemExit(1)\n"
+        "    time.sleep(0.01)\n"
+        "time.sleep(1)\n",
         encoding="utf-8",
     )
     status = verify_timed.run_timed(["timed", "probe", "30", sys.executable, str(parent)])
     assert status == 0
-    time.sleep(3)
+    go.write_text("go", encoding="utf-8")
+    time.sleep(1.0)
     assert not marker.exists()

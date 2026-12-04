@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
@@ -30,8 +31,14 @@ namespace Unitas.Editor.Tests.Play
         // Kill-time cleanup needs its own deadline so a kill-proof child cannot hang the shard.
         private const int CleanupTimeoutMilliseconds = 10000;
 
+        // A worker that died needs its own deadline so a shell that never
+        // exits cannot hang the shard.
+        private const int WorkerExitWaitMilliseconds = 10000;
+
         public static void Run()
         {
+            SessionEndedErrorNamesTheWorkerFailure();
+
             string? repositoryRoot = WorkerProcess.FindRepositoryRoot();
             Check.That("debug_session: the repository root is found", repositoryRoot != null);
             if (repositoryRoot == null)
@@ -64,6 +71,66 @@ namespace Unitas.Editor.Tests.Play
             {
                 TryDeleteDirectory(stageDirectory);
             }
+        }
+
+        /// <summary>
+        /// A worker that died must name its own failure: the session ends with
+        /// the tail of the worker's error output, not only with an exit code.
+        /// The worker here is a shell that writes to its error output and
+        /// exits, so the proof needs no player binary and no runtime library.
+        /// </summary>
+        private static void SessionEndedErrorNamesTheWorkerFailure()
+        {
+            const int WorkerErrorLines = 7;
+
+            List<string> errorLines = new List<string>();
+            for (int index = 1; index <= WorkerErrorLines; index++)
+            {
+                errorLines.Add("worker error line " + index);
+            }
+
+            List<string> arguments = new List<string>
+            {
+                "-c",
+                "printf '" + string.Join("\\n", errorLines) + "\\n' >&2; exit 1",
+            };
+
+            using WorkerProcess worker = new WorkerProcess(
+                "/bin/sh",
+                arguments,
+                null,
+                TimeSpan.FromSeconds(5));
+
+            Stopwatch wait = Stopwatch.StartNew();
+            while (!worker.HasExited && wait.ElapsedMilliseconds < WorkerExitWaitMilliseconds)
+            {
+                Thread.Sleep(10);
+            }
+
+            McpError.InvalidRequest? ended = null;
+            try
+            {
+                worker.SendCommand(new JsonObject { ["cmd"] = "play" });
+            }
+            catch (McpError.InvalidRequest failure)
+            {
+                ended = failure;
+            }
+
+            Check.That("debug_session: a worker that died ends the session", ended != null);
+            Check.That(
+                "debug_session: the session-ended report names the exit",
+                ended != null && ended.Message.Contains(
+                    "play session ended: worker process exited (exit code 1)",
+                    StringComparison.Ordinal));
+            Check.That(
+                "debug_session: the session-ended report carries the worker error tail",
+                ended != null
+                    && ended.Message.Contains(errorLines[WorkerErrorLines - 1], StringComparison.Ordinal)
+                    && !ended.Message.Contains('\n', StringComparison.Ordinal));
+            Check.That(
+                "debug_session: the session-ended report bounds the worker error tail",
+                ended != null && !ended.Message.Contains(errorLines[0], StringComparison.Ordinal));
         }
 
         /// A play session that names no bundle must still come up: the worker

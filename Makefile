@@ -167,8 +167,8 @@ dotnet-test: runtime-build
 
 dotnet-test-run:
 	@mkdir -p "$(DOTNET_TEST_NATIVE_DIR)"
-	@cp -p "$(CURDIR)/target/debug/libunitas_runtime.dylib" "$(DOTNET_TEST_NATIVE_LIB)"
-	@cp -p "$(CURDIR)/target/debug/libunitas_editor_abi.dylib" "$(DOTNET_TEST_EDITOR_ABI_LIB)"
+	@python3 tools/verify.py install-native "$(CURDIR)/target/debug/libunitas_runtime.dylib" "$(DOTNET_TEST_NATIVE_LIB)"
+	@python3 tools/verify.py install-native "$(CURDIR)/target/debug/libunitas_editor_abi.dylib" "$(DOTNET_TEST_EDITOR_ABI_LIB)"
 	@rc=0; staging=""; \
 	if [ ! -f "$(EDITOR_TEST_BUNDLE)/bundle.manifest" ] || [ "$(CURDIR)/target/debug/unitas-player" -nt "$(EDITOR_TEST_BUNDLE)/bundle.manifest" ] || [ -n "$$(find samples/marble-rush/Assets bridge/Unitas.PlayerHost/bin/Release/net8.0 -type f -newer "$(EDITOR_TEST_BUNDLE)/bundle.manifest" -print -quit 2>/dev/null)" ]; then \
 		rm -rf "$(EDITOR_TEST_BUNDLE)"; \
