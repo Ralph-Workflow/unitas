@@ -2398,7 +2398,7 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 location: "crates/unitas-runtime/src/input.rs",
                 evidence: &[],
                 missing: Some(
-                    "Input System 1.x .inputactions asset import, InputAction phases (Waiting, Started, Performed, Canceled), composites, interactions, processors, PlayerInput and PlayerInputManager, Keyboard.current/Gamepad.current C# APIs, and interactive rebinding (PerformInteractiveRebinding, SaveBindingOverridesAsJson) are not implemented",
+                    "Input System 1.x .inputactions asset import, InputAction phases (Waiting, Started, Performed, Canceled), composites, interactions, processors, PlayerInput and PlayerInputManager, and interactive rebinding (PerformInteractiveRebinding, SaveBindingOverridesAsJson) are not implemented",
                 ),
             },
         ],
@@ -2471,7 +2471,7 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 location: "crates/unitas-build/src/package.rs",
                 evidence: &[],
                 missing: Some(
-                    "incremental build cache reuse after cancelled or failed builds, Android Gradle/APK/AAB and iOS Xcode project generation, platform distribution signing and notarization status reporting, and WebGL/WebAssembly browser bundle generation are not implemented",
+                    "incremental build cache reuse after cancelled or failed builds, Android Gradle/APK/AAB and iOS Xcode project generation, and platform distribution signing and notarization status reporting are not implemented",
                 ),
             },
         ],
@@ -2519,7 +2519,7 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
                 location: "crates/unitas-build/src/targets.rs",
                 evidence: &[],
                 missing: Some(
-                    "managed C# script execution in the browser and interactive WebGL/WebGPU browser play, Android and iOS/tvOS mobile targets, UWP, Dedicated Server (UNITY_SERVER) target, Linux Wayland/Steam Deck handheld integration, and licensed console targets are not implemented",
+                    "WebGPU browser play, Android and iOS/tvOS mobile targets, UWP, Dedicated Server (UNITY_SERVER) target, Linux Wayland/Steam Deck handheld integration, and licensed console targets are not implemented",
                 ),
             },
         ],

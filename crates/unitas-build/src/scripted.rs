@@ -18,6 +18,8 @@ type InitEntry = extern "C" fn(u64, *const u8, *const u8, *const u8) -> i32;
 type TickEntry = extern "C" fn(f64) -> i32;
 type ShutdownEntry = extern "C" fn() -> i32;
 type InjectInputEntry = extern "C" fn(u64, u64, u8, f64, f64) -> i32;
+type SetFocusEntry = extern "C" fn(u8) -> i32;
+type SetPausedEntry = extern "C" fn(u8) -> i32;
 type CollectLogsEntry = extern "C" fn(i32, i64, i32, *mut u8, i32, *mut i32) -> i32;
 
 /// The managed edit task entry: it answers one JSON request with one JSON
@@ -44,6 +46,8 @@ struct ScriptHostEntries {
     tick: TickEntry,
     shutdown: ShutdownEntry,
     inject_input: InjectInputEntry,
+    set_focus: SetFocusEntry,
+    set_paused: SetPausedEntry,
     collect_logs: CollectLogsEntry,
     edit_task: EditTaskEntry,
 }
@@ -121,6 +125,24 @@ fn load_script_host_entries(
         .map_err(|error| PlayerStartupError::ScriptHostBootFailed {
             message: error.to_string(),
         })?;
+    let set_focus = host
+        .load_function::<SetFocusEntry>(
+            assembly_path,
+            PLAYER_HOST_ENTRY_TYPE,
+            "UnitasPlayerSetFocus",
+        )
+        .map_err(|error| PlayerStartupError::ScriptHostBootFailed {
+            message: error.to_string(),
+        })?;
+    let set_paused = host
+        .load_function::<SetPausedEntry>(
+            assembly_path,
+            PLAYER_HOST_ENTRY_TYPE,
+            "UnitasPlayerSetPaused",
+        )
+        .map_err(|error| PlayerStartupError::ScriptHostBootFailed {
+            message: error.to_string(),
+        })?;
     let collect_logs = host
         .load_function::<CollectLogsEntry>(
             assembly_path,
@@ -144,6 +166,8 @@ fn load_script_host_entries(
         tick,
         shutdown,
         inject_input,
+        set_focus,
+        set_paused,
         collect_logs,
         edit_task,
     })
@@ -184,6 +208,8 @@ pub struct ScriptedPlayer {
     tick: TickEntry,
     shutdown: ShutdownEntry,
     inject_input: InjectInputEntry,
+    set_focus: SetFocusEntry,
+    set_paused: SetPausedEntry,
     collect_logs: CollectLogsEntry,
     edit_task: EditTaskEntry,
     persist_root: PathBuf,
@@ -243,6 +269,8 @@ impl ScriptedPlayer {
             tick,
             shutdown,
             inject_input,
+            set_focus,
+            set_paused,
             collect_logs,
             edit_task,
         } = load_script_host_entries(host, &assembly_path)?;
@@ -269,6 +297,8 @@ impl ScriptedPlayer {
             tick,
             shutdown,
             inject_input,
+            set_focus,
+            set_paused,
             collect_logs,
             edit_task,
             persist_root,
@@ -285,6 +315,18 @@ impl ScriptedPlayer {
 
     pub fn inject_input(&mut self, kind: u64, code: u64, pressed: bool, x: f64, y: f64) {
         let _ = (self.inject_input)(kind, code, u8::from(pressed), x, y);
+    }
+
+    /// Tells the managed scripts that the player window gained or lost the
+    /// focus. A player without a script host never calls this.
+    pub fn set_focus(&mut self, focused: bool) {
+        let _ = (self.set_focus)(u8::from(focused));
+    }
+
+    /// Tells the managed scripts that the player paused or resumed. A player
+    /// without a script host never calls this.
+    pub fn set_paused(&mut self, paused: bool) {
+        let _ = (self.set_paused)(u8::from(paused));
     }
 
     pub fn collect_logs(

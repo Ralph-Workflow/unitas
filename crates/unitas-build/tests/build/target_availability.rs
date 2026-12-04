@@ -555,7 +555,7 @@ fn web_target_probes_wasm32_rust_target_and_chrome_and_reports_unavailable_when_
     assert_eq!(
         gaps.len(),
         4,
-        "the wasm32 runtime compiles cleanly, but the four runtime capability gaps that remain on web must stay recorded: managed script compilation does not reach the browser, video decode reports PlatformLimited, profiler timing reads a stub clock, and the raw wasm32 staticlib has no page glue: {gaps:?}"
+        "the wasm32 runtime compiles cleanly, but the four runtime capability gaps that remain on web must stay recorded: managed script compilation does not reach the browser, video decode reports PlatformLimited, the zero-elapsed clock stub is confined to the non-shipping wasm32-unknown-unknown triple, and the raw wasm32 staticlib has no page glue: {gaps:?}"
     );
     for gap in gaps {
         assert!(!gap.crate_name.is_empty());
@@ -570,7 +570,7 @@ fn web_target_probes_wasm32_rust_target_and_chrome_and_reports_unavailable_when_
     );
     assert_eq!(
         gaps[0].failure_summary,
-        "the .NET runtime hosts in the browser through the .NET WebAssembly player host in bridge/Unitas.PlayerHost.Web, which loads packaged Assembly-CSharp.dll and Unitas.Generated.dll, initializes scene-bound MonoBehaviours (Awake, OnEnable, Start) and drives their per-frame callbacks (FixedUpdate, Update, LateUpdate) and contact callbacks (Collision, Trigger); runtime Roslyn script compilation is not shipped to the web target, and the browser host now advances the managed clock (Time.Advance per frame), installs the Input, Physics 3D and 2D, CharacterController, and runtime-object providers, materializes a Rigidbody on a scene-bound script whose entity holds a simulated body and seeds it from that body, and pumps coroutines and Invoke every frame; the remaining web limitations are collider-component materialization, the audio, UI, scene, and application providers, OnApplicationFocus and OnApplicationPause delivery, gamepad and touch JavaScript wiring, and the keyboard focus and capture UX",
+        "the .NET runtime hosts in the browser through the .NET WebAssembly player host in bridge/Unitas.PlayerHost.Web, which loads the packaged script payload (Assembly-CSharp.dll and Unitas.Generated.dll), initializes scene-bound MonoBehaviours (Awake, OnEnable, Start) and drives their per-frame callbacks (FixedUpdate, Update, LateUpdate) and contact callbacks (Collision, Trigger), advances the managed clock (Time.Advance per frame), installs the Input, Physics 3D and 2D, CharacterController, and runtime-object providers, materializes a Rigidbody on a scene-bound script whose entity holds a simulated body and seeds it from that body, and pumps coroutines and Invoke every frame; runtime Roslyn script compilation is not shipped to the web target, the browser gamepad wiring, the OnApplicationFocus and OnApplicationPause delivery, and the keyboard focus and capture UX land in this phase, and the remaining web limitations are collider component materialization, the audio, UI, scene, and application providers, touch JavaScript wiring (multi-touch is unimplemented), and video decode (PlatformLimited)",
         "the managed scripting gap must record that the .NET runtime hosts in the browser while project script compilation does not reach the web target"
     );
     assert_eq!(

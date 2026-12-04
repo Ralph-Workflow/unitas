@@ -27,6 +27,8 @@ type PlayerHostInitEntry = extern "C" fn(u64, *const u8, *const u8, *const u8) -
 type PlayerHostTickEntry = extern "C" fn(f64, *mut u8, u64, *mut u32, *mut u32, *mut u32) -> i32;
 type PlayerHostShutdownEntry = extern "C" fn() -> i32;
 type PlayerHostInjectInputEntry = extern "C" fn(u64, u64, u8, f64, f64) -> i32;
+type PlayerHostSetFocusEntry = extern "C" fn(u8) -> i32;
+type PlayerHostSetPausedEntry = extern "C" fn(u8) -> i32;
 
 #[test]
 fn hostfxr_status_codes_and_pointers_have_the_managed_widths() {
@@ -53,6 +55,8 @@ fn managed_player_host_entries_are_function_pointer_shaped() {
     assert_function_pointer::<PlayerHostTickEntry>();
     assert_function_pointer::<PlayerHostShutdownEntry>();
     assert_function_pointer::<PlayerHostInjectInputEntry>();
+    assert_function_pointer::<PlayerHostSetFocusEntry>();
+    assert_function_pointer::<PlayerHostSetPausedEntry>();
 }
 
 #[test]

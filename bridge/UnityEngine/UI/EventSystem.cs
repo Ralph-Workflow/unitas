@@ -148,6 +148,12 @@ namespace UnityEngine.EventSystems
                 return button.Owner;
             }
 
+            UnityEngine.UI.Dropdown? dropdown = UnityEngine.UI.UiDropdowns.Find(objectId);
+            if (dropdown != null && !dropdown.IsDestroyed)
+            {
+                return dropdown.Owner;
+            }
+
             UnityEngine.UI.InputField? field = UnityEngine.UI.UiInputFields.Find(objectId);
             if (field != null && !field.IsDestroyed)
             {

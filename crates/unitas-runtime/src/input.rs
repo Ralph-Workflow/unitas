@@ -805,6 +805,27 @@ impl InputState {
     }
 }
 
+/// The managed script host's view of the player window: the player forwards
+/// the focus and the pause state so the managed scripts receive the same
+/// lifecycle messages the editor sends.
+pub trait ScriptHostWindowState {
+    fn set_focus(&mut self, focused: bool);
+    fn set_paused(&mut self, paused: bool);
+}
+
+/// Tells the script host that the player window gained or lost the focus.
+/// A player without a script host ignores the change. The engine pauses the
+/// game when the window loses the focus, so the scripts are told that too.
+pub fn route_focus_to_script_host<T: ScriptHostWindowState + ?Sized>(
+    script_host: Option<&mut T>,
+    focused: bool,
+) {
+    if let Some(script_host) = script_host {
+        script_host.set_focus(focused);
+        script_host.set_paused(!focused);
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct FocusPause {
     restore_time_scale: Option<f64>,
@@ -1240,6 +1261,39 @@ mod tests {
         focus.apply_focus(&mut runtime, true);
         assert_eq!(runtime.time_scale(), 0.0);
         Ok(())
+    }
+
+    #[derive(Default)]
+    struct RecordingScriptHost {
+        focus: Vec<bool>,
+        paused: Vec<bool>,
+    }
+
+    impl ScriptHostWindowState for RecordingScriptHost {
+        fn set_focus(&mut self, focused: bool) {
+            self.focus.push(focused);
+        }
+
+        fn set_paused(&mut self, paused: bool) {
+            self.paused.push(paused);
+        }
+    }
+
+    #[test]
+    fn focus_loss_reaches_the_script_host_once() {
+        let mut host = RecordingScriptHost::default();
+        route_focus_to_script_host(Some(&mut host), false);
+        assert_eq!(host.focus, vec![false]);
+        assert_eq!(host.paused, vec![true]);
+    }
+
+    #[test]
+    fn a_focus_change_before_the_script_host_boots_is_ignored() {
+        let mut host = RecordingScriptHost::default();
+        route_focus_to_script_host(None::<&mut RecordingScriptHost>, false);
+        route_focus_to_script_host(Some(&mut host), true);
+        assert_eq!(host.focus, vec![true]);
+        assert_eq!(host.paused, vec![false]);
     }
 
     #[test]

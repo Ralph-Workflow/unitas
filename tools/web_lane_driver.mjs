@@ -53,6 +53,14 @@ const MOUSE_BUTTONS = [
 // The engine's input mask bits: a held mouse button reads back as STATE_DOWN.
 const MOUSE_STATE_DOWN = 1;
 const MOUSE_STATE_PRESSED = 2;
+// The packaged web host publishes its device and focus facts on the console
+// channel the lane already reads; the driver watches that channel for them.
+const SCENE_FACTS_PREFIX = "unitas-scene-facts ";
+const GAMEPAD_BUTTON_INDEX = 0;
+const GAMEPAD_AXIS_INDEX = 0;
+const GAMEPAD_AXIS_VALUE = 0.75;
+const SCENE_FACT_TIMEOUT_MS = 4000;
+const PAUSE_FACT_TIMEOUT_MS = 2000;
 const EMPTY_STATE = {
   present: false,
   booted: false,
@@ -259,6 +267,42 @@ const IDENTITY_FILE_EXPRESSION = [
   "    return JSON.stringify({ present: false, error: String(error) });",
   "  }",
   "})()",
+].join("\n");
+// The lane owns the browser gamepad: the page never sees real hardware in
+// headless Chrome, so the driver installs one connected pad the managed host
+// can read, and mutates it between frames to prove button and axis state.
+const GAMEPAD_FIXTURE_SCRIPT = [
+  "(() => {",
+  "  const buttons = [];",
+  "  for (let index = 0; index < 16; index += 1) {",
+  "    buttons.push({ pressed: false, touched: false, value: 0 });",
+  "  }",
+  "  const pad = {",
+  "    id: 'unitas-web-lane-gamepad',",
+  "    index: 0,",
+  "    connected: true,",
+  "    mapping: 'standard',",
+  "    timestamp: 0,",
+  "    axes: [0, 0, 0, 0],",
+  "    buttons,",
+  "    vibrationActuator: {",
+  "      type: 'dual-rumble',",
+  "      playEffect: () => Promise.resolve('complete'),",
+  "      reset: () => Promise.resolve('complete'),",
+  "    },",
+  "  };",
+  "  window.__unitasGamepad = { pad };",
+  "  const gamepads = () => {",
+  "    const fixture = window.__unitasGamepad;",
+  "    if (!fixture || !fixture.pad.connected) {",
+  "      return [];",
+  "    }",
+  "    fixture.pad.timestamp = Date.now();",
+  "    return [fixture.pad];",
+  "  };",
+  "  Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: gamepads });",
+  "  Object.defineProperty(navigator, 'webkitGetGamepads', { configurable: true, value: gamepads });",
+  "})();",
 ].join("\n");
 const BLOCKED_STORAGE_SCRIPT = [
   "(() => {",
@@ -689,6 +733,198 @@ async function waitForDashMarker(consoleMessages) {
     await sleep(POLL_INTERVAL_MS);
   }
   return seen();
+}
+
+function sceneFactBool(facts, key) {
+  const value = facts?.[key];
+  if (value === true || value === 1) {
+    return true;
+  }
+  if (value === false || value === 0) {
+    return false;
+  }
+  return null;
+}
+
+function sceneFactCount(facts, key) {
+  const value = facts?.[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function sceneFactList(facts, key) {
+  const value = facts?.[key];
+  return Array.isArray(value) ? value : [];
+}
+
+// The newest scene-facts line the host published at or after the given index.
+function latestSceneFacts(consoleMessages, since = 0) {
+  for (let index = consoleMessages.length - 1; index >= since; index -= 1) {
+    const text = consoleMessages[index]?.text;
+    if (typeof text !== "string" || !text.startsWith(SCENE_FACTS_PREFIX)) {
+      continue;
+    }
+    try {
+      const payload = JSON.parse(text.slice(SCENE_FACTS_PREFIX.length));
+      if (payload && typeof payload === "object") {
+        return payload;
+      }
+    } catch {
+      // A malformed facts line is skipped; the host republishes the facts.
+    }
+  }
+  return null;
+}
+
+async function waitForSceneFacts(
+  consoleMessages,
+  since,
+  matches,
+  timeoutMs = SCENE_FACT_TIMEOUT_MS,
+) {
+  const deadline = Date.now() + timeoutMs;
+  let facts = latestSceneFacts(consoleMessages, since);
+  while (facts === null || !matches(facts)) {
+    if (Date.now() >= deadline) {
+      return facts;
+    }
+    await sleep(POLL_INTERVAL_MS);
+    facts = latestSceneFacts(consoleMessages, since);
+  }
+  return facts;
+}
+
+async function installGamepadFixture(client, sessionId, observations) {
+  try {
+    await client.send(
+      "Page.addScriptToEvaluateOnNewDocument",
+      { source: GAMEPAD_FIXTURE_SCRIPT },
+      sessionId,
+    );
+    observations.gamepad.fixture_installed = true;
+  } catch (error) {
+    observations.gamepad.note = `the gamepad fixture could not be installed: ${error.message}`;
+  }
+}
+
+async function mutateGamepadFixture(client, sessionId, pressed, axisValue) {
+  const expression = `(() => {
+    const fixture = window.__unitasGamepad;
+    if (!fixture) {
+      return false;
+    }
+    const button = fixture.pad.buttons[${GAMEPAD_BUTTON_INDEX}];
+    button.pressed = ${pressed ? "true" : "false"};
+    button.touched = ${pressed ? "true" : "false"};
+    button.value = ${pressed ? "1" : "0"};
+    fixture.pad.axes[${GAMEPAD_AXIS_INDEX}] = ${axisValue};
+    return true;
+  })()`;
+  const evaluation = await client.send(
+    "Runtime.evaluate",
+    { expression, returnByValue: true },
+    sessionId,
+  );
+  return evaluation?.result?.value === true;
+}
+
+async function driveGamepad(client, sessionId, observations, consoleMessages) {
+  const gamepad = observations.gamepad;
+  const baseline = latestSceneFacts(consoleMessages);
+  if (baseline === null) {
+    gamepad.note = "the page published no scene facts; the gamepad probe needs the packaged host";
+    return;
+  }
+  const since = consoleMessages.length;
+  if (!(await mutateGamepadFixture(client, sessionId, true, GAMEPAD_AXIS_VALUE))) {
+    gamepad.note = "the page carries no gamepad fixture to mutate";
+    return;
+  }
+  const observed = await waitForSceneFacts(
+    consoleMessages,
+    since,
+    (facts) =>
+      sceneFactList(facts, "gamepad_buttons").length > 0 &&
+      sceneFactList(facts, "gamepad_axes").length > 0,
+  );
+  const facts = observed ?? baseline;
+  gamepad.connected = sceneFactBool(facts, "gamepad_connected");
+  gamepad.buttons = sceneFactList(facts, "gamepad_buttons");
+  gamepad.axes = sceneFactList(facts, "gamepad_axes");
+  gamepad.button_observed = gamepad.buttons.length > 0;
+  gamepad.axis_observed = gamepad.axes.length > 0;
+  await mutateGamepadFixture(client, sessionId, false, 0);
+}
+
+// The headless page keeps its own focus, so the lane toggles the window focus
+// with the blur and focus events the packaged host listens for; the CDP focus
+// emulation cannot blur a headless page.
+async function dispatchWindowFocusEvent(client, sessionId, type) {
+  const expression = `(() => {
+    const targets = [window, document];
+    const canvas = document.getElementById(${JSON.stringify(CANVAS_ID)});
+    if (canvas) {
+      targets.push(canvas);
+    }
+    for (const target of targets) {
+      try {
+        target.dispatchEvent(new Event(${JSON.stringify(type)}));
+      } catch (error) {
+        // A target that refuses the event cannot be delivered to.
+      }
+    }
+    return true;
+  })()`;
+  await client.send("Runtime.evaluate", { expression }, sessionId);
+}
+
+async function driveFocus(client, sessionId, observations, consoleMessages) {
+  const focus = observations.focus;
+  const baseline = latestSceneFacts(consoleMessages);
+  if (baseline === null) {
+    focus.note = "the page published no scene facts; the focus probe needs the packaged host";
+    return;
+  }
+  focus.focus_delivered_count_before = sceneFactCount(baseline, "focus_delivered_count");
+  focus.pause_delivered_count_before = sceneFactCount(baseline, "pause_delivered_count");
+  const focusedSince = consoleMessages.length;
+  await dispatchWindowFocusEvent(client, sessionId, "focus");
+  const focused = await waitForSceneFacts(
+    consoleMessages,
+    focusedSince,
+    (facts) => sceneFactBool(facts, "application_is_focused") === true,
+  );
+  focus.before = sceneFactBool(focused ?? baseline, "application_is_focused");
+  const blurredSince = consoleMessages.length;
+  await dispatchWindowFocusEvent(client, sessionId, "blur");
+  const blurred = await waitForSceneFacts(
+    consoleMessages,
+    blurredSince,
+    (facts) => sceneFactBool(facts, "application_is_focused") === false,
+  );
+  focus.blurred = sceneFactBool(blurred, "application_is_focused");
+  if (focus.pause_delivered_count_before !== null) {
+    const paused = await waitForSceneFacts(
+      consoleMessages,
+      blurredSince,
+      (facts) =>
+        (sceneFactCount(facts, "pause_delivered_count") ?? 0) >
+        focus.pause_delivered_count_before,
+      PAUSE_FACT_TIMEOUT_MS,
+    );
+    focus.pause_delivered_count = sceneFactCount(paused, "pause_delivered_count");
+  }
+  const refocusedSince = consoleMessages.length;
+  await dispatchWindowFocusEvent(client, sessionId, "focus");
+  const refocused = await waitForSceneFacts(
+    consoleMessages,
+    refocusedSince,
+    (facts) =>
+      sceneFactBool(facts, "application_is_focused") === true &&
+      (sceneFactCount(facts, "focus_delivered_count") ?? 0) >
+        (focus.focus_delivered_count_before ?? 0),
+  );
+  focus.after = sceneFactBool(refocused, "application_is_focused");
+  focus.focus_delivered_count = sceneFactCount(refocused, "focus_delivered_count");
 }
 
 async function sampleProfiler(client, sessionId, observations) {
@@ -1706,6 +1942,26 @@ async function runDriver(options) {
     bodyMotionFramesBefore: null,
     bodyMotionFramesAfter: null,
     dashMarkerSeen: false,
+    gamepad: {
+      fixture_installed: false,
+      connected: null,
+      button_observed: false,
+      axis_observed: false,
+      buttons: [],
+      axes: [],
+      note: "",
+    },
+    deviceProbeRan: false,
+    focus: {
+      before: null,
+      blurred: null,
+      after: null,
+      focus_delivered_count: null,
+      focus_delivered_count_before: null,
+      pause_delivered_count: null,
+      pause_delivered_count_before: null,
+      note: "",
+    },
     mouseButtons: [],
     prefs: {
       key: PREFS_PROBE_KEY,
@@ -1794,6 +2050,7 @@ async function runDriver(options) {
     await client.send("Runtime.enable", {}, sessionId);
     await client.send("Page.enable", {}, sessionId);
     await installAudioOracle(client, sessionId, observations);
+    await installGamepadFixture(client, sessionId, observations);
     await client.send("Page.navigate", { url: options.url }, sessionId);
     await drivePage(options, client, sessionId, observations);
     if (observations.reason === "") {
@@ -1802,6 +2059,9 @@ async function runDriver(options) {
       await driveGameplayInput(client, sessionId, observations, consoleMessages);
       await sampleProfiler(client, sessionId, observations);
       await drivePointer(client, sessionId, observations);
+      observations.deviceProbeRan = true;
+      await driveGamepad(client, sessionId, observations, consoleMessages);
+      await driveFocus(client, sessionId, observations, consoleMessages);
     }
     await captureScreenshot(client, sessionId, options.screenshot, observations);
     if (observations.reason === "" && observations.screenshotError !== "") {
@@ -1929,6 +2189,17 @@ function verdictOf(result, options) {
     bodyMotionFramesBefore: observations.bodyMotionFramesBefore,
     bodyMotionFramesAfter: observations.bodyMotionFramesAfter,
     dashMarkerSeen: observations.dashMarkerSeen,
+    gamepad_connected: observations.gamepad.connected === true,
+    gamepad_button_observed: observations.gamepad.button_observed,
+    gamepad_axis_observed: observations.gamepad.axis_observed,
+    device_probe_ran: observations.deviceProbeRan,
+    app_focus_before: observations.focus.before,
+    app_focus_blurred: observations.focus.blurred,
+    app_focus_after: observations.focus.after,
+    focus_delivered_count: observations.focus.focus_delivered_count,
+    focus_delivered_count_before: observations.focus.focus_delivered_count_before,
+    pause_delivered_count: observations.focus.pause_delivered_count,
+    pause_delivered_count_before: observations.focus.pause_delivered_count_before,
     mouse_buttons: observations.mouseButtons,
     prefs_persistence: observations.prefs,
     prefs_isolation: observations.prefsIsolation,

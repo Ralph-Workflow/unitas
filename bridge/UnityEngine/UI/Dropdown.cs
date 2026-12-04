@@ -160,7 +160,7 @@ namespace UnityEngine.UI
 
             _syncedProvider = provider;
             _syncedObjectId = objectId;
-            PushNativeOptions();
+            PushNativeState(provider, objectId);
         }
 
         private void SetValue(int value, bool sendCallback, bool pushNative = true)
@@ -170,8 +170,14 @@ namespace UnityEngine.UI
                 : 0;
             bool changed = _value != clamped;
             _value = clamped;
-            if (pushNative && TryEnsureNativeSync(out IUiProvider provider, out ulong objectId))
+            if (pushNative
+                && TryGetNativeTarget(out IUiProvider provider, out ulong objectId, out bool targetChanged))
             {
+                if (targetChanged)
+                {
+                    PushNativeOptionsTo(provider, objectId);
+                }
+
                 provider.SetDropdownValue(objectId, _value, notify: false);
             }
             if (changed && sendCallback)
@@ -188,19 +194,35 @@ namespace UnityEngine.UI
             }
 
             _open = open;
-            if (TryEnsureNativeSync(out IUiProvider provider, out ulong objectId))
+            if (TryGetNativeTarget(out IUiProvider provider, out ulong objectId, out bool targetChanged))
             {
+                if (targetChanged)
+                {
+                    PushNativeState(provider, objectId);
+                }
+
                 provider.SetDropdownOpen(objectId, open);
             }
         }
 
         private void PushNativeOptions()
         {
-            if (!TryEnsureNativeSync(out IUiProvider provider, out ulong objectId))
+            if (!TryGetNativeTarget(out IUiProvider provider, out ulong objectId, out _))
             {
                 return;
             }
 
+            PushNativeState(provider, objectId);
+        }
+
+        private void PushNativeState(IUiProvider provider, ulong objectId)
+        {
+            PushNativeOptionsTo(provider, objectId);
+            provider.SetDropdownValue(objectId, _value, notify: false);
+        }
+
+        private void PushNativeOptionsTo(IUiProvider provider, ulong objectId)
+        {
             string[] texts = new string[_options.Count];
             for (int index = 0; index < _options.Count; index++)
             {
@@ -208,13 +230,16 @@ namespace UnityEngine.UI
             }
 
             provider.SetDropdownOptions(objectId, texts);
-            provider.SetDropdownValue(objectId, _value, notify: false);
         }
 
-        private bool TryEnsureNativeSync(out IUiProvider provider, out ulong objectId)
+        private bool TryGetNativeTarget(
+            out IUiProvider provider,
+            out ulong objectId,
+            out bool targetChanged)
         {
             IUiProvider? currentProvider = Ui.Provider;
             objectId = NativeObjectId;
+            targetChanged = false;
             if (currentProvider == null || objectId == 0UL)
             {
                 provider = null!;
@@ -222,7 +247,9 @@ namespace UnityEngine.UI
             }
 
             provider = currentProvider;
-            EnsureNativeSynced(provider);
+            targetChanged = _syncedProvider != provider || _syncedObjectId != objectId;
+            _syncedProvider = provider;
+            _syncedObjectId = objectId;
             return true;
         }
     }

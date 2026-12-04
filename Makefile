@@ -11,11 +11,6 @@ DOTNET_BUILD_COMMAND := dotnet build bridge/Unitas.sln --configuration Release
 EDITOR_TEST_BINARY := editor/Unitas.Editor.Tests/bin/Release/net8.0/Unitas.Editor.Tests.dll
 EDITOR_TEST_BUNDLE := $(CURDIR)/target/editor-test-bundle
 EDITOR_TEST_PROJECT := $(CURDIR)/samples/marble-rush
-# The .NET lane runs its shards as separate processes. The fan-out bounds how
-# many of them run at once, because a starved shard cannot answer inside its
-# runner limit even when the host is quiet: the lane also holds a cargo
-# clippy, two cargo builds and a dotnet build. A wider fan-out oversubscribes
-# the host and every shard pays for it.
 EDITOR_TEST_SHARD_FANOUT := 6
 BRIDGE_TEST_SHARD_COUNT := 12
 BRIDGE_TEST_SHARDS := 1 2 3 4 5 6 7 8 9 10 11 12

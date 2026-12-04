@@ -252,6 +252,15 @@ namespace Unitas.PlayerHost.Tests
                 Check.That("marble moved north under injected input", endZ > startZ + 0.5f);
                 Check.That("a pickup was collected after driving over it", CountPickups() < pickupsBefore);
 
+                Check.Equal("the focus entry reports success", 0, PlayerHostEntry.SetFocus(false));
+                Check.That("the focus entry clears the focus flag", !Application.isFocused);
+                Check.Equal("the focus entry reports success", 0, PlayerHostEntry.SetFocus(true));
+                Check.That("the focus entry sets the focus flag", Application.isFocused);
+                Check.Equal("the pause entry reports success", 0, PlayerHostEntry.SetPaused(true));
+                Check.That("the pause entry sets the pause flag", Application.isPaused);
+                Check.Equal("the pause entry reports success", 0, PlayerHostEntry.SetPaused(false));
+                Check.That("the pause entry clears the pause flag", !Application.isPaused);
+
                 Check.Equal("UnitasPlayerShutdown returns success", 0, PlayerHostEntry.Shutdown());
                 Check.Equal("tick after shutdown reports NotInitialized", 7, PlayerHostEntry.Tick(DeltaSeconds));
                 Check.Equal("double shutdown reports NotInitialized", 7, PlayerHostEntry.Shutdown());

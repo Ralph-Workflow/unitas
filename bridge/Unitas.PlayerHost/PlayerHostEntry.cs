@@ -82,6 +82,47 @@ namespace Unitas.PlayerHost
             return InjectInput(kind, code, pressed, x, y);
         }
 
+        /// Tells the managed scripts that the player window gained or lost
+        /// the focus. The managed host dispatches the Unity focus message and
+        /// keeps the focus flag the scripts read.
+        public static int SetFocus(bool focused)
+        {
+            BridgeHost? host = PlayerHostCore.Host;
+            if (host == null)
+            {
+                return (int)PlayerHostStage.NotInitialized;
+            }
+
+            host.SetFocus(focused);
+            return (int)PlayerHostStage.Ok;
+        }
+
+        /// Tells the managed scripts that the player paused or resumed. The
+        /// managed host dispatches the Unity pause message.
+        public static int SetPaused(bool paused)
+        {
+            BridgeHost? host = PlayerHostCore.Host;
+            if (host == null)
+            {
+                return (int)PlayerHostStage.NotInitialized;
+            }
+
+            host.SetPaused(paused);
+            return (int)PlayerHostStage.Ok;
+        }
+
+        [UnmanagedCallersOnly]
+        public static int UnitasPlayerSetFocus(byte focused)
+        {
+            return SetFocus(focused != 0);
+        }
+
+        [UnmanagedCallersOnly]
+        public static int UnitasPlayerSetPaused(byte paused)
+        {
+            return SetPaused(paused != 0);
+        }
+
         /// Writes the filtered log entries as UTF-8 JSON into the caller buffer.
         /// A null or undersized buffer copies nothing: the call reports
         /// BufferTooSmall and the required byte count through written, so the

@@ -205,6 +205,17 @@ REPORT_FIELDS: tuple[str, ...] = (
     "bodyMotionFramesBefore",
     "bodyMotionFramesAfter",
     "dashMarkerSeen",
+    "gamepad_connected",
+    "gamepad_button_observed",
+    "gamepad_axis_observed",
+    "device_probe_ran",
+    "app_focus_before",
+    "app_focus_blurred",
+    "app_focus_after",
+    "focus_delivered_count",
+    "focus_delivered_count_before",
+    "pause_delivered_count",
+    "pause_delivered_count_before",
     "native_profiler_ms_first",
     "native_profiler_ms_second",
     "mouse_buttons",
@@ -616,6 +627,10 @@ def optional_number(value: object) -> float | None:
     return float(value)
 
 
+def optional_bool(value: object) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
 def canvas_rect_field(value: object) -> dict[str, float] | None:
     if not isinstance(value, dict):
         return None
@@ -911,6 +926,17 @@ def build_report(
         "bodyMotionFramesBefore": optional_number(verdict.get(BODY_MOTION_FRAMES_BEFORE_KEY)),
         "bodyMotionFramesAfter": optional_number(verdict.get(BODY_MOTION_FRAMES_AFTER_KEY)),
         "dashMarkerSeen": verdict.get(DASH_MARKER_SEEN_KEY) is True,
+        "gamepad_connected": verdict.get("gamepad_connected") is True,
+        "gamepad_button_observed": verdict.get("gamepad_button_observed") is True,
+        "gamepad_axis_observed": verdict.get("gamepad_axis_observed") is True,
+        "device_probe_ran": verdict.get("device_probe_ran") is True,
+        "app_focus_before": optional_bool(verdict.get("app_focus_before")),
+        "app_focus_blurred": optional_bool(verdict.get("app_focus_blurred")),
+        "app_focus_after": optional_bool(verdict.get("app_focus_after")),
+        "focus_delivered_count": as_int(verdict.get("focus_delivered_count"), 0),
+        "focus_delivered_count_before": as_int(verdict.get("focus_delivered_count_before"), 0),
+        "pause_delivered_count": as_int(verdict.get("pause_delivered_count"), 0),
+        "pause_delivered_count_before": as_int(verdict.get("pause_delivered_count_before"), 0),
         "native_profiler_ms_first": optional_number(verdict.get("native_profiler_ms_first")),
         "native_profiler_ms_second": optional_number(verdict.get("native_profiler_ms_second")),
         "mouse_buttons": mouse_buttons,
@@ -1137,6 +1163,80 @@ def input_gameplay_failure_reason(report: dict[str, object]) -> str | None:
         return (
             f"{DASH_MARKER_SEEN_KEY} was not true; the lane requires the packaged game "
             "scripts to log the dash marker after the trusted Space key"
+        )
+    return None
+
+
+def gamepad_failure_reason(report: dict[str, object]) -> str | None:
+    if report.get("device_probe_ran") is not True:
+        # The driver never probed the device, so the report carries no device
+        # observation to judge.
+        return None
+    if report.get("gamepad_connected") is not True:
+        return (
+            "the packaged web player published no connected gamepad; the lane requires "
+            "the managed host to observe the browser gamepad as connected"
+        )
+    if report.get("gamepad_button_observed") is not True:
+        return (
+            "the packaged web player observed no gamepad button press; the lane requires "
+            "the managed host to publish the pressed gamepad button index"
+        )
+    if report.get("gamepad_axis_observed") is not True:
+        return (
+            "the packaged web player observed no gamepad axis movement; the lane requires "
+            "the managed host to publish the moved gamepad axis"
+        )
+    return None
+
+
+def focus_failure_reason(report: dict[str, object]) -> str | None:
+    if report.get("device_probe_ran") is not True:
+        return None
+    before = report.get("app_focus_before")
+    if before is not True:
+        return (
+            f"the managed host reported application_is_focused={before!r} before the window "
+            "blur; the lane requires the focused page to report itself focused"
+        )
+    blurred = report.get("app_focus_blurred")
+    if blurred is None:
+        return (
+            "the managed host published no application_is_focused=False while the window "
+            "was blurred; the lane requires the blur to clear the focus flag"
+        )
+    if blurred is not False:
+        return (
+            f"the managed host reported application_is_focused={blurred!r} while the window "
+            "was blurred; the lane requires the blur to clear the focus flag"
+        )
+    after = report.get("app_focus_after")
+    if after is not True:
+        return (
+            f"the managed host reported application_is_focused={after!r} after the window "
+            "focus; the lane requires the focus to set the focus flag"
+        )
+    delivered_before = as_int(report.get("focus_delivered_count_before"), 0)
+    delivered = as_int(report.get("focus_delivered_count"), 0)
+    if delivered <= delivered_before:
+        return (
+            f"the managed host delivered focus {delivered} time(s) after the window focus "
+            f"and {delivered_before} time(s) before it; the lane requires the focus "
+            "delivery count to increase"
+        )
+    return None
+
+
+def pause_failure_reason(report: dict[str, object]) -> str | None:
+    if report.get("device_probe_ran") is not True:
+        return None
+    delivered_before = as_int(report.get("pause_delivered_count_before"), 0)
+    delivered = as_int(report.get("pause_delivered_count"), 0)
+    if delivered <= delivered_before:
+        return (
+            f"the managed host delivered pause {delivered} time(s) after the window blur "
+            f"and {delivered_before} time(s) before it; the lane requires the pause "
+            "delivery count to increase"
         )
     return None
 
@@ -1596,6 +1696,9 @@ def lane_failures(report: dict[str, object], *, packaged: bool) -> list[tuple[st
             ("web-prefs-persistence", prefs_persistence_failure_reason(report)),
             ("web-prefs-storage-failure", prefs_storage_failure_reason(report)),
             ("web-input-gameplay", input_gameplay_failure_reason(report)),
+            ("web-gamepad", gamepad_failure_reason(report)),
+            ("web-focus", focus_failure_reason(report)),
+            ("web-pause", pause_failure_reason(report)),
         ]
     return [(label, reason) for label, reason in checks if reason is not None]
 
@@ -1900,6 +2003,26 @@ def write_lane_success(report: dict[str, object]) -> None:
     sys.stdout.write(
         f"OK verify-web (web-clock): nativeProfilerMs advanced from "
         f"{report['native_profiler_ms_first']} to {report['native_profiler_ms_second']}\n"
+    )
+    sys.stdout.write(
+        f"OK verify-web (web-gamepad): the managed host observed the browser gamepad as "
+        f"connected (gamepad_connected={report['gamepad_connected']}) and reported the "
+        f"pressed button (gamepad_button_observed={report['gamepad_button_observed']}) and "
+        f"the moved axis (gamepad_axis_observed={report['gamepad_axis_observed']}) through "
+        f"the scene-facts channel\n"
+    )
+    sys.stdout.write(
+        f"OK verify-web (web-focus): the managed host flipped its focus flag across the "
+        f"window blur and focus (application_is_focused "
+        f"{report['app_focus_before']} -> {report['app_focus_blurred']} -> "
+        f"{report['app_focus_after']}) and delivered focus to the packaged game scripts "
+        f"{report['focus_delivered_count']} time(s), up from "
+        f"{report['focus_delivered_count_before']}\n"
+    )
+    sys.stdout.write(
+        f"OK verify-web (web-pause): the managed host delivered pause to the packaged game "
+        f"scripts {report['pause_delivered_count']} time(s), up from "
+        f"{report['pause_delivered_count_before']}\n"
     )
     sys.stdout.write(
         f"OK verify-web (web-canvas-rect): the page exposed a "

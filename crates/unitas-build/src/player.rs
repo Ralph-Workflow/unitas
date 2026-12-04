@@ -18,7 +18,7 @@ use unitas_render::Image;
 #[cfg(feature = "device")]
 use unitas_render::GPU_CPU_MEAN_ERROR_TOLERANCE;
 #[cfg(feature = "device")]
-use unitas_runtime::window::{run_windowed_gpu, GpuFramePresenter, WindowConfig};
+use unitas_runtime::window::{run_windowed_gpu_with_script_host, GpuFramePresenter, WindowConfig};
 #[cfg(feature = "device")]
 use unitas_runtime::Runtime;
 #[cfg(feature = "device")]
@@ -820,6 +820,37 @@ fn player_ball_position(runtime: &Runtime) -> [f64; 3] {
         .unwrap_or([0.0, 0.5, 0.0])
 }
 
+/// Forwards the player window focus to the managed script host. The player
+/// keeps the script host behind a lock, so the window holds the shared
+/// handle instead of the host itself.
+#[cfg(feature = "device")]
+struct ScriptHostWindowFocus {
+    scripted: Option<Arc<Mutex<crate::scripted::ScriptedPlayer>>>,
+}
+
+#[cfg(feature = "device")]
+impl unitas_runtime::input::ScriptHostWindowState for ScriptHostWindowFocus {
+    fn set_focus(&mut self, focused: bool) {
+        let Some(player) = self.scripted.as_ref() else {
+            return;
+        };
+        let Ok(mut player) = player.lock() else {
+            return;
+        };
+        player.set_focus(focused);
+    }
+
+    fn set_paused(&mut self, paused: bool) {
+        let Some(player) = self.scripted.as_ref() else {
+            return;
+        };
+        let Ok(mut player) = player.lock() else {
+            return;
+        };
+        player.set_paused(paused);
+    }
+}
+
 #[cfg(feature = "device")]
 fn run_windowed_scripted(
     runtime: &mut unitas_runtime::Runtime,
@@ -895,7 +926,11 @@ fn run_windowed_scripted(
         });
     }
 
-    let result = run_windowed_gpu(runtime, window_config, presenter);
+    let mut focus_host = ScriptHostWindowFocus {
+        scripted: scripted.clone(),
+    };
+    let result =
+        run_windowed_gpu_with_script_host(runtime, window_config, presenter, Some(&mut focus_host));
     presenter.set_update_callback(|_, _| Ok(()));
     presenter.clear_audio_mix_hook();
     result.map(|()| presenter.frames_presented())

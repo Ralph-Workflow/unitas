@@ -39,7 +39,8 @@ use crate::input::{
     GAMEPAD_BUTTON_SOUTH, GAMEPAD_BUTTON_START, GAMEPAD_BUTTON_WEST, InputState, KEY_BACKSPACE,
     KEY_DELETE, KEY_DOWN_ARROW, KEY_ESCAPE, KEY_LEFT_ALT, KEY_LEFT_ARROW, KEY_LEFT_CONTROL,
     KEY_LEFT_SHIFT, KEY_RETURN, KEY_RIGHT_ALT, KEY_RIGHT_ARROW, KEY_RIGHT_CONTROL, KEY_RIGHT_SHIFT,
-    KEY_SPACE, KEY_TAB, KEY_UP_ARROW, RumbleHandler,
+    KEY_SPACE, KEY_TAB, KEY_UP_ARROW, RumbleHandler, ScriptHostWindowState,
+    route_focus_to_script_host,
 };
 pub use crate::presenter::{
     DisplaySettingsState, FrameInfo, GpuCameraBinding, GpuFramePresenter, GpuMeshBinding,
@@ -283,13 +284,24 @@ pub fn run_windowed(
     config: &WindowConfig,
     presenter: &mut dyn FramePresenter,
 ) -> Result<(), WindowError> {
+    run_windowed_with_script_host(runtime, config, presenter, None)
+}
+
+/// Runs the window and forwards the focus changes to the script host. A
+/// player without a script host runs the window without one.
+pub fn run_windowed_with_script_host<'a>(
+    runtime: &mut Runtime,
+    config: &WindowConfig,
+    presenter: &mut dyn FramePresenter,
+    script_host: Option<&'a mut (dyn ScriptHostWindowState + 'a)>,
+) -> Result<(), WindowError> {
     if config.width == 0 || config.height == 0 {
         return Err(WindowError::InvalidConfig(String::from(
             "window size must be greater than zero",
         )));
     }
     let event_loop = EventLoop::new().map_err(|error| WindowError::EventLoop(error.to_string()))?;
-    let mut app = WindowApp::new(runtime, config, presenter);
+    let mut app = WindowApp::new(runtime, config, presenter, script_host);
     event_loop
         .run_app(&mut app)
         .map_err(|error| WindowError::EventLoop(error.to_string()))?;
@@ -308,6 +320,25 @@ pub fn run_windowed_gpu(
     presenter: &mut GpuFramePresenter<'_>,
 ) -> Result<(), WindowError> {
     run_windowed(runtime, config, presenter)?;
+    // The producer stops with the window session: the device stops with it,
+    // so a device that keeps running cannot drain a ring nobody fills.
+    #[cfg(feature = "device")]
+    presenter.stop_audio_output();
+    if let Some(error) = presenter.take_last_error() {
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// Runs the window on the GPU presenter and forwards the focus changes to
+/// the script host.
+pub fn run_windowed_gpu_with_script_host<'a>(
+    runtime: &mut Runtime,
+    config: &WindowConfig,
+    presenter: &mut GpuFramePresenter<'_>,
+    script_host: Option<&'a mut (dyn ScriptHostWindowState + 'a)>,
+) -> Result<(), WindowError> {
+    run_windowed_with_script_host(runtime, config, presenter, script_host)?;
     // The producer stops with the window session: the device stops with it,
     // so a device that keeps running cannot drain a ring nobody fills.
     #[cfg(feature = "device")]
@@ -466,9 +497,10 @@ fn rumble_magnitude(value: f64) -> u16 {
     (value.clamp(0.0, 1.0) * f64::from(u16::MAX)) as u16
 }
 
-struct WindowApp<'a> {
+struct WindowApp<'a, 'b> {
     runtime: &'a mut Runtime,
     presenter: &'a mut dyn FramePresenter,
+    script_host: Option<&'b mut (dyn ScriptHostWindowState + 'b)>,
     config: WindowConfig,
     window: Option<Arc<Window>>,
     last_frame: Option<Instant>,
@@ -483,11 +515,12 @@ struct WindowApp<'a> {
     ime_allowed: bool,
 }
 
-impl<'a> WindowApp<'a> {
+impl<'a, 'b> WindowApp<'a, 'b> {
     fn new(
         runtime: &'a mut Runtime,
         config: &WindowConfig,
         presenter: &'a mut dyn FramePresenter,
+        script_host: Option<&'b mut (dyn ScriptHostWindowState + 'b)>,
     ) -> Self {
         let gamepad = GamepadBackend::new().map(|backend| Arc::new(Mutex::new(backend)));
         if let Some(backend) = &gamepad {
@@ -507,6 +540,7 @@ impl<'a> WindowApp<'a> {
         Self {
             runtime,
             presenter,
+            script_host,
             config: config.clone(),
             window: None,
             last_frame: None,
@@ -652,7 +686,7 @@ impl<'a> WindowApp<'a> {
     }
 }
 
-impl ApplicationHandler for WindowApp<'_> {
+impl ApplicationHandler for WindowApp<'_, '_> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
@@ -707,6 +741,7 @@ impl ApplicationHandler for WindowApp<'_> {
                     self.presenter
                         .apply_focus(self.runtime.input_mut(), focused);
                 }
+                route_focus_to_script_host(self.script_host.as_deref_mut(), focused);
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if self.config.exit_on_escape

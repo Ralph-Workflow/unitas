@@ -29,6 +29,7 @@ from tools import (
     verify_rust_cache,
     verify_samples,
     verify_timed,
+    verify_web,
 )
 
 if TYPE_CHECKING:
@@ -2997,3 +2998,132 @@ class TestSampleManifestLoader:
         assert sample_manifest.coverage_state(manifest, "scripted") == "configured"
         assert sample_manifest.coverage_state(manifest, "packaged_replay") == "not_configured"
         assert sample_manifest.coverage_state(manifest, "headless_editor") == "disabled"
+
+
+WEB_LANE_URL = "http://127.0.0.1:8000/index.html"
+WEB_DEVICE_REPORT_FIELDS = (
+    "gamepad_connected",
+    "gamepad_button_observed",
+    "app_focus_before",
+    "app_focus_after",
+    "focus_delivered_count",
+)
+
+
+def web_device_verdict(**overrides: object) -> dict[str, object]:
+    verdict: dict[str, object] = {
+        "ok": True,
+        "reason": "",
+        "url": WEB_LANE_URL,
+        "frame_count": 60,
+        "min_frames": 60,
+        "booted": True,
+        "console": [],
+        "gamepad_connected": True,
+        "gamepad_button_observed": True,
+        "gamepad_axis_observed": True,
+        "device_probe_ran": True,
+        "app_focus_before": True,
+        "app_focus_blurred": False,
+        "app_focus_after": True,
+        "focus_delivered_count": 2,
+        "focus_delivered_count_before": 1,
+        "pause_delivered_count": 1,
+        "pause_delivered_count_before": 0,
+    }
+    verdict.update(overrides)
+    return verdict
+
+
+def web_device_report(**overrides: object) -> dict[str, object]:
+    return verify_web.build_report(web_device_verdict(**overrides), WEB_LANE_URL, [])
+
+
+def test_the_web_lane_report_carries_the_gamepad_and_focus_facts() -> None:
+    report = web_device_report()
+    for field in WEB_DEVICE_REPORT_FIELDS:
+        assert field in verify_web.REPORT_FIELDS
+        assert field in report
+    assert report["gamepad_connected"] is True
+    assert report["gamepad_button_observed"] is True
+    assert report["app_focus_before"] is True
+    assert report["app_focus_blurred"] is False
+    assert report["app_focus_after"] is True
+    assert report["focus_delivered_count"] == 2
+
+
+def test_a_web_lane_without_a_connected_gamepad_fails_the_gamepad_contract() -> None:
+    report = web_device_report(gamepad_connected=False)
+    reason = verify_web.gamepad_failure_reason(report)
+    assert reason is not None
+    assert "gamepad" in reason
+
+
+def test_a_web_lane_without_an_observed_gamepad_button_fails_the_gamepad_contract() -> None:
+    report = web_device_report(gamepad_button_observed=False)
+    reason = verify_web.gamepad_failure_reason(report)
+    assert reason is not None
+    assert "button" in reason
+
+
+def test_a_web_lane_without_an_observed_gamepad_axis_fails_the_gamepad_contract() -> None:
+    report = web_device_report(gamepad_axis_observed=False)
+    reason = verify_web.gamepad_failure_reason(report)
+    assert reason is not None
+    assert "axis" in reason
+
+
+def test_a_web_lane_that_never_blurred_fails_the_focus_contract() -> None:
+    report = web_device_report(app_focus_blurred=None)
+    reason = verify_web.focus_failure_reason(report)
+    assert reason is not None
+    assert "application_is_focused" in reason
+
+
+def test_a_web_lane_that_never_refocused_fails_the_focus_contract() -> None:
+    report = web_device_report(app_focus_after=False)
+    reason = verify_web.focus_failure_reason(report)
+    assert reason is not None
+    assert "application_is_focused" in reason
+
+
+def test_a_web_lane_whose_focus_delivery_count_did_not_increase_fails() -> None:
+    report = web_device_report(focus_delivered_count=1, focus_delivered_count_before=1)
+    reason = verify_web.focus_failure_reason(report)
+    assert reason is not None
+    assert "focus delivery count" in reason
+
+
+def test_a_web_lane_whose_pause_delivery_count_did_not_increase_fails() -> None:
+    report = web_device_report(pause_delivered_count=0, pause_delivered_count_before=0)
+    reason = verify_web.pause_failure_reason(report)
+    assert reason is not None
+    assert "pause delivery count" in reason
+
+
+def test_the_web_lane_failures_name_the_gamepad_focus_and_pause_checks() -> None:
+    broken = web_device_report(
+        gamepad_connected=False,
+        app_focus_blurred=None,
+        pause_delivered_count=0,
+    )
+    labels = [label for label, _reason in verify_web.lane_failures(broken, packaged=True)]
+    assert "web-gamepad" in labels
+    assert "web-focus" in labels
+    assert "web-pause" in labels
+    passing = [label for label, _reason in verify_web.lane_failures(web_device_report(), packaged=True)]
+    assert "web-gamepad" not in passing
+    assert "web-focus" not in passing
+    assert "web-pause" not in passing
+
+
+def test_the_web_self_check_does_not_gate_the_gamepad_and_focus_facts() -> None:
+    broken = web_device_report(
+        gamepad_connected=False,
+        app_focus_blurred=None,
+        pause_delivered_count=0,
+    )
+    labels = [label for label, _reason in verify_web.lane_failures(broken, packaged=False)]
+    assert "web-gamepad" not in labels
+    assert "web-focus" not in labels
+    assert "web-pause" not in labels
