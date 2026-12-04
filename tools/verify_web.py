@@ -1169,8 +1169,6 @@ def input_gameplay_failure_reason(report: dict[str, object]) -> str | None:
 
 def gamepad_failure_reason(report: dict[str, object]) -> str | None:
     if report.get("device_probe_ran") is not True:
-        # The driver never probed the device, so the report carries no device
-        # observation to judge.
         return None
     if report.get("gamepad_connected") is not True:
         return (
@@ -1190,16 +1188,7 @@ def gamepad_failure_reason(report: dict[str, object]) -> str | None:
     return None
 
 
-def focus_failure_reason(report: dict[str, object]) -> str | None:
-    if report.get("device_probe_ran") is not True:
-        return None
-    before = report.get("app_focus_before")
-    if before is not True:
-        return (
-            f"the managed host reported application_is_focused={before!r} before the window "
-            "blur; the lane requires the focused page to report itself focused"
-        )
-    blurred = report.get("app_focus_blurred")
+def focus_blur_failure_reason(blurred: object) -> str | None:
     if blurred is None:
         return (
             "the managed host published no application_is_focused=False while the window "
@@ -1210,6 +1199,21 @@ def focus_failure_reason(report: dict[str, object]) -> str | None:
             f"the managed host reported application_is_focused={blurred!r} while the window "
             "was blurred; the lane requires the blur to clear the focus flag"
         )
+    return None
+
+
+def focus_failure_reason(report: dict[str, object]) -> str | None:
+    if report.get("device_probe_ran") is not True:
+        return None
+    before = report.get("app_focus_before")
+    if before is not True:
+        return (
+            f"the managed host reported application_is_focused={before!r} before the window "
+            "blur; the lane requires the focused page to report itself focused"
+        )
+    blur_failure = focus_blur_failure_reason(report.get("app_focus_blurred"))
+    if blur_failure is not None:
+        return blur_failure
     after = report.get("app_focus_after")
     if after is not True:
         return (

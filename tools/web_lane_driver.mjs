@@ -1921,10 +1921,8 @@ async function captureScreenshot(client, sessionId, path, observations) {
   }
 }
 
-async function runDriver(options) {
-  const started = Date.now();
-  const chrome = resolveChrome(options.chrome);
-  const observations = {
+function createObservations() {
+  return {
     reason: "",
     frameCount: 0,
     booted: false,
@@ -2013,136 +2011,177 @@ async function runDriver(options) {
       note: "",
     },
   };
-  const consoleMessages = [];
-  const consoleErrors = [];
-  const exceptions = [];
-  const chromeOutput = [];
+}
+
+async function runDriver(options) {
+  const started = Date.now();
+  const chrome = resolveChrome(options.chrome);
+  const observations = createObservations();
+  const session = {
+    chromeProcess: null,
+    client: null,
+    sessionId: "",
+    consoleMessages: [],
+    consoleErrors: [],
+    exceptions: [],
+    chromeOutput: [],
+  };
   if (chrome.path === "") {
     observations.reason = chrome.reason;
-    return { observations, consoleMessages, consoleErrors, exceptions, chromeOutput, chrome: chrome.path };
+    return {
+      observations,
+      consoleMessages: session.consoleMessages,
+      consoleErrors: session.consoleErrors,
+      exceptions: session.exceptions,
+      chromeOutput: session.chromeOutput,
+      chrome: chrome.path,
+    };
   }
   const userDataDir = mkdtempSync(join(tmpdir(), "unitas-web-lane-"));
-  let chromeProcess = null;
-  let client = null;
   try {
-    chromeProcess = spawn(chrome.path, chromeArguments(userDataDir), {
-      detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    chromeProcess.stdout.on("data", (chunk) => {
-      chromeOutput.push(String(chunk));
-    });
-    chromeProcess.stderr.on("data", (chunk) => {
-      chromeOutput.push(String(chunk));
-    });
-    const endpoint = await readEndpoint(chromeProcess, userDataDir);
-    client = new DevtoolsClient(endpoint);
-    await client.connect();
-    const target = await client.send("Target.createTarget", { url: "about:blank" });
-    const attached = await client.send("Target.attachToTarget", {
-      targetId: target.targetId,
-      flatten: true,
-    });
-    const sessionId = String(attached.sessionId);
-    client.on((message) => {
-      collectPageEvents(message, sessionId, consoleMessages, consoleErrors, exceptions);
-    });
-    await client.send("Runtime.enable", {}, sessionId);
-    await client.send("Page.enable", {}, sessionId);
-    await installAudioOracle(client, sessionId, observations);
-    await installGamepadFixture(client, sessionId, observations);
-    await client.send("Page.navigate", { url: options.url }, sessionId);
-    await drivePage(options, client, sessionId, observations);
-    if (observations.reason === "") {
-      await observeAudio(client, sessionId, observations);
-      await driveInput(client, sessionId, observations);
-      await driveGameplayInput(client, sessionId, observations, consoleMessages);
-      await sampleProfiler(client, sessionId, observations);
-      await drivePointer(client, sessionId, observations);
-      observations.deviceProbeRan = true;
-      await driveGamepad(client, sessionId, observations, consoleMessages);
-      await driveFocus(client, sessionId, observations, consoleMessages);
-    }
-    await captureScreenshot(client, sessionId, options.screenshot, observations);
-    if (observations.reason === "" && observations.screenshotError !== "") {
-      observations.reason = observations.screenshotError;
-    }
-    if (observations.reason === "" && observations.canvasRect === null) {
-      observations.reason = `the page carries no #${CANVAS_ID} element`;
-    }
-    if (observations.reason === "" && consoleErrors.length > 0) {
-      observations.reason =
-        `the browser console reported ${consoleErrors.length} error(s): ` +
-        consoleErrors.map((entry) => entry.text).join(" | ");
-    }
-    if (observations.reason === "" && exceptions.length > 0) {
-      observations.reason =
-        `the page raised ${exceptions.length} uncaught exception(s): ` +
-        exceptions.join(" | ");
-    }
-    // The new facts are collected after the screenshot, so the screenshot still
-    // belongs to the first session. They never set observations.reason.
-    try {
-      await driveMouseButtons(client, sessionId, observations);
-    } catch (error) {
-      observations.mouseButtons = MOUSE_BUTTONS.map((spec) => ({
-        button: spec.button,
-        index: spec.index,
-        press_state: null,
-        release_state: null,
-        pressed: false,
-        released: false,
-        mode: INPUT_MODE_NONE,
-        note: `the mouse button probe failed: ${error.message}`,
-      }));
-    }
-    try {
-      await drivePreferences(client, sessionId, options, observations);
-    } catch (error) {
-      const note = `the preference persistence probe failed: ${error.message}`;
-      observations.prefs.note =
-        observations.prefs.note === "" ? note : `${observations.prefs.note}; ${note}`;
-    }
-    try {
-      await driveIdentityIsolation(client, sessionId, options, observations);
-    } catch (error) {
-      const note = `the identity isolation probe failed: ${error.message}`;
-      observations.prefsIsolation.note =
-        observations.prefsIsolation.note === "" ? note : `${observations.prefsIsolation.note}; ${note}`;
-    }
-    const consoleErrorSplit = consoleErrors.length;
-    const exceptionSplit = exceptions.length;
-    try {
-      await driveBlockedStorage(client, sessionId, options, observations);
-    } catch (error) {
-      const note = `the blocked storage probe failed: ${error.message}`;
-      observations.prefsStorageFailure.note =
-        observations.prefsStorageFailure.note === ""
-          ? note
-          : `${observations.prefsStorageFailure.note}; ${note}`;
-    }
-    observations.prefsStorageFailure.consoleErrorCount = consoleErrors.length - consoleErrorSplit;
-    observations.prefsStorageFailure.exceptionCount = exceptions.length - exceptionSplit;
+    await launchBrowserSession(session, chrome, userDataDir, observations);
+    await session.client.send("Page.navigate", { url: options.url }, session.sessionId);
+    await drivePage(options, session.client, session.sessionId, observations);
+    await collectDeviceObservations(session, observations);
+    await captureScreenshot(session.client, session.sessionId, options.screenshot, observations);
+    recordFailureReason(observations, session.consoleErrors, session.exceptions);
+    await runLateProbes(session, options, observations);
   } catch (error) {
     observations.reason = `the browser driver failed: ${error.message}`;
   } finally {
-    if (client !== null) {
-      client.close();
+    if (session.client !== null) {
+      session.client.close();
     }
-    if (chromeProcess !== null) {
-      await stopChrome(chromeProcess);
+    if (session.chromeProcess !== null) {
+      await stopChrome(session.chromeProcess);
     }
     rmSync(userDataDir, { recursive: true, force: true });
   }
   return {
     observations,
-    consoleMessages,
-    consoleErrors,
-    exceptions,
-    chromeOutput,
+    consoleMessages: session.consoleMessages,
+    consoleErrors: session.consoleErrors,
+    exceptions: session.exceptions,
+    chromeOutput: session.chromeOutput,
     chrome: chrome.path,
     durationSeconds: (Date.now() - started) / 1000,
   };
+}
+
+async function launchBrowserSession(session, chrome, userDataDir, observations) {
+  session.chromeProcess = spawn(chrome.path, chromeArguments(userDataDir), {
+    detached: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  session.chromeProcess.stdout.on("data", (chunk) => {
+    session.chromeOutput.push(String(chunk));
+  });
+  session.chromeProcess.stderr.on("data", (chunk) => {
+    session.chromeOutput.push(String(chunk));
+  });
+  const endpoint = await readEndpoint(session.chromeProcess, userDataDir);
+  session.client = new DevtoolsClient(endpoint);
+  await session.client.connect();
+  const target = await session.client.send("Target.createTarget", { url: "about:blank" });
+  const attached = await session.client.send("Target.attachToTarget", {
+    targetId: target.targetId,
+    flatten: true,
+  });
+  const sessionId = String(attached.sessionId);
+  session.sessionId = sessionId;
+  session.client.on((message) => {
+    collectPageEvents(
+      message,
+      sessionId,
+      session.consoleMessages,
+      session.consoleErrors,
+      session.exceptions,
+    );
+  });
+  await session.client.send("Runtime.enable", {}, sessionId);
+  await session.client.send("Page.enable", {}, sessionId);
+  await installAudioOracle(session.client, sessionId, observations);
+  await installGamepadFixture(session.client, sessionId, observations);
+}
+
+async function collectDeviceObservations(session, observations) {
+  if (observations.reason !== "") {
+    return;
+  }
+  await observeAudio(session.client, session.sessionId, observations);
+  await driveInput(session.client, session.sessionId, observations);
+  await driveGameplayInput(session.client, session.sessionId, observations, session.consoleMessages);
+  await sampleProfiler(session.client, session.sessionId, observations);
+  await drivePointer(session.client, session.sessionId, observations);
+  observations.deviceProbeRan = true;
+  await driveGamepad(session.client, session.sessionId, observations, session.consoleMessages);
+  await driveFocus(session.client, session.sessionId, observations, session.consoleMessages);
+}
+
+function recordFailureReason(observations, consoleErrors, exceptions) {
+  if (observations.reason === "" && observations.screenshotError !== "") {
+    observations.reason = observations.screenshotError;
+  }
+  if (observations.reason === "" && observations.canvasRect === null) {
+    observations.reason = `the page carries no #${CANVAS_ID} element`;
+  }
+  if (observations.reason === "" && consoleErrors.length > 0) {
+    observations.reason =
+      `the browser console reported ${consoleErrors.length} error(s): ` +
+      consoleErrors.map((entry) => entry.text).join(" | ");
+  }
+  if (observations.reason === "" && exceptions.length > 0) {
+    observations.reason =
+      `the page raised ${exceptions.length} uncaught exception(s): ` +
+      exceptions.join(" | ");
+  }
+}
+
+async function runLateProbes(session, options, observations) {
+  // The new facts are collected after the screenshot, so the screenshot still
+  // belongs to the first session. They never set observations.reason.
+  try {
+    await driveMouseButtons(session.client, session.sessionId, observations);
+  } catch (error) {
+    observations.mouseButtons = MOUSE_BUTTONS.map((spec) => ({
+      button: spec.button,
+      index: spec.index,
+      press_state: null,
+      release_state: null,
+      pressed: false,
+      released: false,
+      mode: INPUT_MODE_NONE,
+      note: `the mouse button probe failed: ${error.message}`,
+    }));
+  }
+  try {
+    await drivePreferences(session.client, session.sessionId, options, observations);
+  } catch (error) {
+    const note = `the preference persistence probe failed: ${error.message}`;
+    observations.prefs.note =
+      observations.prefs.note === "" ? note : `${observations.prefs.note}; ${note}`;
+  }
+  try {
+    await driveIdentityIsolation(session.client, session.sessionId, options, observations);
+  } catch (error) {
+    const note = `the identity isolation probe failed: ${error.message}`;
+    observations.prefsIsolation.note =
+      observations.prefsIsolation.note === "" ? note : `${observations.prefsIsolation.note}; ${note}`;
+  }
+  const consoleErrorSplit = session.consoleErrors.length;
+  const exceptionSplit = session.exceptions.length;
+  try {
+    await driveBlockedStorage(session.client, session.sessionId, options, observations);
+  } catch (error) {
+    const note = `the blocked storage probe failed: ${error.message}`;
+    observations.prefsStorageFailure.note =
+      observations.prefsStorageFailure.note === ""
+        ? note
+        : `${observations.prefsStorageFailure.note}; ${note}`;
+  }
+  observations.prefsStorageFailure.consoleErrorCount =
+    session.consoleErrors.length - consoleErrorSplit;
+  observations.prefsStorageFailure.exceptionCount = session.exceptions.length - exceptionSplit;
 }
 
 function verdictOf(result, options) {
