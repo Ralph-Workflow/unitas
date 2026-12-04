@@ -28,6 +28,8 @@ CPU_TIME_MINUTE_PARTS = 2
 PROCESS_TABLE_FIELD_PARTS = 5
 ZOMBIE_STATE_PREFIX = "Z"
 PS_COMMAND_TIMEOUT_SECONDS = 5.0
+PS_COMMAND_RETRY_TIMEOUT_SECONDS = 15.0
+PROCESS_TABLE_READ_BUDGET_SECONDS = PS_COMMAND_TIMEOUT_SECONDS + PS_COMMAND_RETRY_TIMEOUT_SECONDS
 TIMED_DESCENDANT_SAMPLE_SECONDS = 0.5
 CONTENTION_SAMPLE_ARGS = 3
 CONTENTION_CHECK_ARGS = 5
@@ -65,23 +67,39 @@ def parse_process_cpu_time(value: str) -> float:
     return days * 86400 + total
 
 
-def read_process_cpu() -> dict[int, tuple[int, float]]:
-    try:
-        result = subprocess.run(
-            ["/bin/ps", "-A", "-o", "pid=,ppid=,time="],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=PS_COMMAND_TIMEOUT_SECONDS,
-        )
-    except subprocess.TimeoutExpired:
+def read_process_table(fields: str, timeout_budget: float) -> str | None:
+    remaining = timeout_budget
+    for attempt_timeout in (PS_COMMAND_TIMEOUT_SECONDS, PS_COMMAND_RETRY_TIMEOUT_SECONDS):
+        if remaining <= 0:
+            break
+        attempt = min(attempt_timeout, remaining)
+        remaining -= attempt
+        try:
+            result = subprocess.run(
+                ["/bin/ps", "-A", "-o", fields],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=attempt,
+            )
+        except subprocess.TimeoutExpired:
+            continue
+        return result.stdout
+    return None
+
+
+def read_process_cpu(
+    timeout_budget: float = PROCESS_TABLE_READ_BUDGET_SECONDS,
+) -> dict[int, tuple[int, float]] | None:
+    text = read_process_table("pid=,ppid=,time=", timeout_budget)
+    if text is None:
         sys.stderr.write(
-            f"the process table read timed out after {PS_COMMAND_TIMEOUT_SECONDS:g}s; "
-            "the gate cannot measure the host it runs on\n"
+            f"the process table read timed out after {timeout_budget:g}s; the gate keeps "
+            "the host contention it last measured\n"
         )
-        return {}
+        return None
     processes: dict[int, tuple[int, float]] = {}
-    for line in result.stdout.splitlines():
+    for line in text.splitlines():
         fields = line.split(None, 2)
         if len(fields) != CPU_TIME_FIELD_PARTS:
             continue
@@ -101,23 +119,18 @@ class ProcessState(NamedTuple):
     start: str
 
 
-def read_process_states() -> dict[int, ProcessState]:
-    try:
-        result = subprocess.run(
-            ["/bin/ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,lstart="],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=PS_COMMAND_TIMEOUT_SECONDS,
-        )
-    except subprocess.TimeoutExpired:
+def read_process_states(
+    timeout_budget: float = PS_COMMAND_TIMEOUT_SECONDS,
+) -> dict[int, ProcessState] | None:
+    text = read_process_table("pid=,ppid=,pgid=,stat=,lstart=", timeout_budget)
+    if text is None:
         sys.stderr.write(
-            f"the process table read timed out after {PS_COMMAND_TIMEOUT_SECONDS:g}s; "
-            "the gate cannot prove which processes are its own\n"
+            f"the process table read timed out after {timeout_budget:g}s; the gate cannot "
+            "prove which processes are its own\n"
         )
-        return {}
+        return None
     states: dict[int, ProcessState] = {}
-    for line in result.stdout.splitlines():
+    for line in text.splitlines():
         fields = line.split(None, 4)
         if len(fields) != PROCESS_TABLE_FIELD_PARTS:
             continue
@@ -196,17 +209,25 @@ class DescendantSampler:
         self,
         tracker: DescendantTracker,
         interval: float = TIMED_DESCENDANT_SAMPLE_SECONDS,
+        remaining: Callable[[], float] | None = None,
     ) -> None:
         self.tracker = tracker
         self.interval = interval
         self.sampled_at = 0.0
+        self.remaining = remaining
 
     def __call__(self) -> None:
         now = time.monotonic()
         if now - self.sampled_at < self.interval:
             return
         self.sampled_at = now
-        self.tracker.record(read_process_states())
+        budget = PROCESS_TABLE_READ_BUDGET_SECONDS
+        if self.remaining is not None:
+            budget = min(
+                max(self.remaining(), PS_COMMAND_TIMEOUT_SECONDS),
+                PROCESS_TABLE_READ_BUDGET_SECONDS,
+            )
+        self.tracker.record(read_process_states(budget) or {})
 
 
 def gate_root_pid() -> int | None:
@@ -224,8 +245,10 @@ class HostContention:
         self.last_cpu: dict[int, float] = {}
         self.parent_of: dict[int, int] = {}
 
-    def sample(self) -> None:
-        processes = read_process_cpu()
+    def sample(self, timeout_budget: float = PROCESS_TABLE_READ_BUDGET_SECONDS) -> None:
+        processes = read_process_cpu(timeout_budget)
+        if processes is None:
+            return
         self.parent_of = {pid: ppid for pid, (ppid, _) in processes.items()}
         for pid, (_, cpu) in processes.items():
             self.first_cpu.setdefault(pid, cpu)
@@ -266,14 +289,17 @@ class ContentionWindow:
         self.sampled_at = self.started
         self.peak_share = 0.0
         self.deadline = self.started + budget
-        self.contention.sample()
+        self.contention.sample(PS_COMMAND_TIMEOUT_SECONDS)
 
     def refresh(self) -> None:
         now = self.clock()
         if now - self.sampled_at < CONTENTION_SAMPLE_SECONDS:
             return
         self.sampled_at = now
-        self.contention.sample()
+        remaining = self.deadline - now
+        self.contention.sample(
+            min(max(remaining, PS_COMMAND_TIMEOUT_SECONDS), PROCESS_TABLE_READ_BUDGET_SECONDS)
+        )
         share = self.contention.share(now - self.started)
         self.peak_share = max(self.peak_share, share)
         extended = self.budget / max(1e-6, 1.0 - self.peak_share)
@@ -293,13 +319,13 @@ class ContentionWindow:
 
     def report(self) -> tuple[float, float]:
         elapsed = self.clock() - self.started
-        self.contention.sample()
+        self.contention.sample(PS_COMMAND_TIMEOUT_SECONDS)
         share = self.contention.share(elapsed)
         return share, adjusted_seconds(elapsed, share)
 
 
 def process_start_time(pid: int) -> str | None:
-    entry = read_process_states().get(pid)
+    entry = (read_process_states() or {}).get(pid)
     return entry.start if entry is not None else None
 
 
@@ -319,7 +345,7 @@ def kill_timed_gate_group(
 ) -> None:
     deadline = time.monotonic() + TIMED_TERMINATION_GRACE_SECONDS
     identities = tracker.identities if tracker is not None else {}
-    states = read_process_states()
+    states = read_process_states() or {}
     root = live_gate_pid(process.pid, child_start, states)
     if root is not None:
         record_identities(identities, live_descendant_pids(root, states), states)
@@ -332,7 +358,7 @@ def kill_timed_gate_group(
                 group_killed = True
             except (ProcessLookupError, PermissionError):
                 pass
-        states = read_process_states()
+        states = read_process_states() or {}
         root = live_gate_pid(process.pid, child_start, states)
         alive = live_descendant_pids(root, states) if root is not None else set()
         alive |= matching_identities(identities, states)
@@ -437,7 +463,7 @@ def run_timed_attempt(
             return None
         child_start = process_start_time(process.pid)
         tracker = DescendantTracker(process.pid)
-        sampler = DescendantSampler(tracker)
+        sampler = DescendantSampler(tracker, remaining=lambda: window.deadline - time.monotonic())
 
         try:
             returncode = wait_for_timed_gate(
@@ -556,7 +582,7 @@ def run_once_attempt(label: str, budget: float, command: Sequence[str]) -> int:
     process = subprocess.Popen(command, cwd=REPO_ROOT, start_new_session=True)
     child_start = process_start_time(process.pid)
     tracker = DescendantTracker(process.pid)
-    sampler = DescendantSampler(tracker)
+    sampler = DescendantSampler(tracker, remaining=lambda: window.deadline - time.monotonic())
 
     try:
         returncode = wait_for_timed_gate(

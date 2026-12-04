@@ -620,8 +620,44 @@ def test_timed_gate_process_table_reads_are_bounded() -> None:
 def test_timed_gate_survives_a_wedged_process_table_read() -> None:
     with mock.patch("subprocess.run") as run:
         run.side_effect = subprocess.TimeoutExpired(cmd=["/bin/ps"], timeout=1.0)
-        assert verify_timed.read_process_states() == {}
-        assert verify_timed.read_process_cpu() == {}
+        assert verify_timed.read_process_states() is None
+        assert verify_timed.read_process_cpu() is None
+
+
+def test_timed_gate_retries_the_process_table_read_the_kill_sweep_needs() -> None:
+    with mock.patch("subprocess.run") as run:
+        run.side_effect = subprocess.TimeoutExpired(cmd=["/bin/ps"], timeout=1.0)
+        assert (
+            verify_timed.read_process_states(verify_timed.PROCESS_TABLE_READ_BUDGET_SECONDS) is None
+        )
+    timeouts = [call.kwargs.get("timeout") for call in run.call_args_list]
+    assert timeouts == [
+        verify_timed.PS_COMMAND_TIMEOUT_SECONDS,
+        verify_timed.PS_COMMAND_RETRY_TIMEOUT_SECONDS,
+    ]
+
+
+def test_timed_gate_retries_a_process_table_read_that_timed_out() -> None:
+    with mock.patch("subprocess.run") as run:
+        run.side_effect = subprocess.TimeoutExpired(cmd=["/bin/ps"], timeout=1.0)
+        assert verify_timed.read_process_cpu() is None
+    timeouts = [call.kwargs.get("timeout") for call in run.call_args_list]
+    assert timeouts == [
+        verify_timed.PS_COMMAND_TIMEOUT_SECONDS,
+        verify_timed.PS_COMMAND_RETRY_TIMEOUT_SECONDS,
+    ]
+
+
+def test_timed_gate_keeps_the_contention_it_measured_when_the_read_fails() -> None:
+    contention = verify_timed.HostContention(root_pid=None)
+    table = {10: (1, 5.0), 11: (1, 3.0)}
+    with mock.patch.object(verify_timed, "read_process_cpu", return_value=table):
+        contention.sample()
+    assert contention.last_cpu == {10: 5.0, 11: 3.0}
+    with mock.patch.object(verify_timed, "read_process_cpu", return_value=None):
+        contention.sample()
+    assert contention.last_cpu == {10: 5.0, 11: 3.0}
+    assert contention.parent_of == {10: 1, 11: 1}
 
 
 def test_timed_gate_reaps_a_background_child_when_the_step_succeeds(tmp_path: Path) -> None:
