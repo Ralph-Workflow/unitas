@@ -19,8 +19,11 @@ namespace Unitas.Samples.NetFixture
             var manager = NetworkManager.Singleton;
             if (manager == null)
             {
-                Debug.LogError("net-fixture: the scene carries no NetworkManager");
-                return;
+                // The fixture scene carries no NetworkManager component, so the
+                // session owner creates one and drives it.
+                var carrier = new GameObject("NetworkManager");
+                manager = carrier.AddComponent<NetworkManager>();
+                Debug.Log("net-fixture: the scene carried no NetworkManager, so the fixture created one");
             }
             if (Role == "host")
             {

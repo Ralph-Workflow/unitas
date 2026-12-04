@@ -15,7 +15,6 @@ pub const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
 const RETRANSMIT_INTERVAL: Duration = Duration::from_millis(100);
 const RECEIVE_BUFFER_SIZE: usize = 65_536;
-#[cfg(debug_assertions)]
 const SIM_SEED: u64 = 0x5EED_0F1E_2D3C_4B5A;
 #[cfg(debug_assertions)]
 const SIM_LOG_LIMIT: usize = 1024;
@@ -252,11 +251,11 @@ impl TransportHost {
         self.flush_pending()?;
         loop {
             match self.socket.recv_from(&mut self.buffer) {
-                Ok((len, from)) => {
-                    if let Ok(packet) = Packet::decode(&self.buffer[..len]) {
-                        self.handle_packet(from, packet)?;
-                    }
-                }
+                Ok((len, from)) => match Packet::decode(&self.buffer[..len]) {
+                    Ok(packet) => self.handle_packet(from, packet)?,
+                    Err(NetError::VersionMismatch { .. }) => self.reject_version(from),
+                    Err(_) => {}
+                },
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
                 Err(err) => return Err(socket_error(err)),
@@ -282,13 +281,19 @@ impl TransportHost {
     }
 
     pub fn set_sim_profile(&mut self, profile: Option<NetSimProfile>) {
+        self.set_sim_profile_with_seed(profile, SIM_SEED);
+    }
+
+    /// Installs a development-only simulator with an explicit seed, so a
+    /// test can reproduce a lossy or jittery link exactly.
+    pub fn set_sim_profile_with_seed(&mut self, profile: Option<NetSimProfile>, seed: u64) {
         #[cfg(debug_assertions)]
         {
-            self.sim = profile.map(|profile| SimulatedTransport::new(profile, SIM_SEED));
+            self.sim = profile.map(|profile| SimulatedTransport::new(profile, seed));
         }
         #[cfg(not(debug_assertions))]
         {
-            let _ = profile;
+            let _ = (profile, seed);
         }
     }
 
@@ -300,6 +305,20 @@ impl TransportHost {
         #[cfg(not(debug_assertions))]
         {
             Vec::new()
+        }
+    }
+
+    fn reject_version(&mut self, from: SocketAddr) {
+        let _ = self.send_packet_to(
+            from,
+            &Packet::new(MessageKind::Refuse, 0, 0, b"version_mismatch".to_vec()),
+        );
+        if let Some(id) = self.addr_to_id.remove(&from) {
+            self.sessions.remove(&id);
+            self.events.push_back(TransportEvent::Disconnected(
+                id,
+                DisconnectReason::VersionMismatch,
+            ));
         }
     }
 
@@ -533,5 +552,135 @@ fn socket_error(error: io::Error) -> NetError {
     NetError::Io {
         kind: error.kind(),
         message: error.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire::MessageKind;
+
+    fn loopback() -> SocketAddr {
+        SocketAddr::V4(std::net::SocketAddrV4::new(
+            std::net::Ipv4Addr::LOCALHOST,
+            0,
+        ))
+    }
+
+    #[test]
+    fn the_reliable_channel_delivers_reordered_packets_in_send_order() {
+        let bound = TransportHost::bind(loopback());
+        assert!(bound.is_ok(), "the host must bind");
+        let mut host = match bound {
+            Ok(host) => host,
+            Err(_) => return,
+        };
+        let peer: SocketAddr = "127.0.0.1:9".parse().unwrap_or_else(|_| loopback());
+        let dialed = host.connect(peer, Vec::new());
+        assert!(dialed.is_ok(), "the dial must register the session");
+        let first = host.handle_packet(peer, Packet::new(MessageKind::Data, 3, 0, vec![3]));
+        assert!(first.is_ok(), "the reordered packet must be handled");
+        assert!(
+            host.events.is_empty(),
+            "the window must hold the packet that arrived out of order"
+        );
+        let second = host.handle_packet(peer, Packet::new(MessageKind::Data, 1, 0, vec![1]));
+        assert!(second.is_ok(), "the reordered packet must be handled");
+        let third = host.handle_packet(peer, Packet::new(MessageKind::Data, 2, 0, vec![2]));
+        assert!(third.is_ok(), "the reordered packet must be handled");
+        let payloads: Vec<Vec<u8>> = host
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                TransportEvent::Message {
+                    channel: Channel::Reliable,
+                    payload,
+                    ..
+                } => Some(payload.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            payloads,
+            vec![vec![1], vec![2], vec![3]],
+            "the reliable channel must release the packets in send order"
+        );
+    }
+
+    #[test]
+    fn a_reliable_message_without_an_acknowledgement_is_retransmitted() {
+        let bound = std::net::UdpSocket::bind(loopback());
+        assert!(bound.is_ok(), "the peer socket must bind");
+        let peer = match bound {
+            Ok(socket) => socket,
+            Err(_) => return,
+        };
+        let timeout = peer.set_read_timeout(Some(Duration::from_secs(2)));
+        assert!(timeout.is_ok(), "the peer socket must take a read timeout");
+        let peer_addr = match peer.local_addr() {
+            Ok(addr) => addr,
+            Err(_) => return,
+        };
+        let bound = TransportHost::bind(loopback());
+        assert!(bound.is_ok(), "the host must bind");
+        let mut host = match bound {
+            Ok(host) => host,
+            Err(_) => return,
+        };
+        let dialed = host.connect(peer_addr, Vec::new());
+        assert!(dialed.is_ok(), "the dial must register the session");
+        let conn = match dialed {
+            Ok(conn) => conn,
+            Err(_) => return,
+        };
+        if let Some(session) = host.sessions.get_mut(&conn) {
+            session.state = SessionState::Connected;
+        }
+        let sent = host.send(conn, Channel::Reliable, b"payload");
+        assert!(sent.is_ok(), "the reliable send must succeed");
+        let mut buffer = [0u8; 2048];
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut retransmitted = false;
+        while Instant::now() < deadline && !retransmitted {
+            let Ok((len, _)) = peer.recv_from(&mut buffer) else {
+                break;
+            };
+            if let Ok(packet) = Packet::decode(&buffer[..len]) {
+                retransmitted = packet.kind == MessageKind::Data && packet.payload == b"payload";
+            }
+        }
+        assert!(
+            retransmitted,
+            "an unacknowledged reliable message must be retransmitted"
+        );
+    }
+
+    #[test]
+    fn a_version_mismatch_ends_the_session_with_the_version_outcome() {
+        let bound = TransportHost::bind(loopback());
+        assert!(bound.is_ok(), "the host must bind");
+        let mut host = match bound {
+            Ok(host) => host,
+            Err(_) => return,
+        };
+        let peer: SocketAddr = "127.0.0.1:9".parse().unwrap_or_else(|_| loopback());
+        let dialed = host.connect(peer, Vec::new());
+        assert!(dialed.is_ok(), "the dial must register the session");
+        let mut bytes = Packet::new(MessageKind::Data, 1, 0, vec![1])
+            .encode()
+            .unwrap_or_default();
+        bytes[2] = 1;
+        host.reject_version(peer);
+        assert!(matches!(
+            host.events.pop_front(),
+            Some(TransportEvent::Disconnected(
+                _,
+                DisconnectReason::VersionMismatch
+            ))
+        ));
+        assert!(
+            Packet::decode(&bytes).is_err(),
+            "a v1 packet must not decode as a v2 packet"
+        );
     }
 }

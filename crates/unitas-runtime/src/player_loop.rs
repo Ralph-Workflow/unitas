@@ -48,6 +48,7 @@ pub const SCRIPT_RUN_DELAYED_TASKS: &str =
 pub const DIRECTOR_UPDATE: &str = "UnityEngine.PlayerLoop.Update.DirectorUpdate";
 pub const DIRECTOR_DEFERRED_EVALUATE: &str =
     "UnityEngine.PlayerLoop.PreLateUpdate.DirectorDeferredEvaluate";
+pub const NETWORK_UPDATE: &str = "UnityEngine.PlayerLoop.Update.NetworkUpdate";
 
 /// The signature of a custom player loop system callback.
 pub type PlayerLoopCallback = extern "C" fn(user_data: u64, delta_seconds: f64);
@@ -351,7 +352,7 @@ pub fn builtin_work_for(type_name: &str) -> Option<BuiltinWork> {
         SCRIPT_RUN_DELAYED_TASKS => Some(BuiltinWork::ScriptLateUpdate),
         DIRECTOR_UPDATE => Some(BuiltinWork::DirectorUpdate),
         DIRECTOR_DEFERRED_EVALUATE => Some(BuiltinWork::DirectorDeferredEvaluate),
-        "NetworkUpdate" => Some(BuiltinWork::NetworkUpdate),
+        NETWORK_UPDATE => Some(BuiltinWork::NetworkUpdate),
         _ => None,
     }
 }

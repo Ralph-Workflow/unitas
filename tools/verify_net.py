@@ -70,11 +70,7 @@ RECORD_PAYLOAD_BYTES = 65536
 RECORD_BYTES = RECORD_PAYLOAD_OFFSET + RECORD_PAYLOAD_BYTES
 DELAY_FRACTION = 0.7
 MINIMUM_DUPLICATE_DELIVERIES = 2
-SIMULATION_TAGS = {
-    "delayed": "sim:delayed",
-    "duplicated": "sim:duplicated",
-    "dropped": "sim:dropped",
-}
+SIMULATOR_ALTERATION_EVENT_KIND = 8
 LOOPBACK_HOST = "127.0.0.1"
 NET_SIGNATURES: dict[str, tuple[list[Any], Any]] = {
     "unitas_runtime_new": ([], ctypes.c_uint64),
@@ -467,6 +463,11 @@ def run_client(participant: Participant) -> dict[str, Any]:
         time.sleep(POLL_INTERVAL_SECONDS)
     deliveries = {str(var_id): observer.deliveries(var_id) for var_id in observer.observations}
     observations = [observer.observations[var_id] for var_id in sorted(observer.observations)]
+    for observation in observations:
+        emit(
+            f"client observed variable {observation['var_id']}={observation['value']} "
+            f"on network object {observation['network_id']}"
+        )
     local_client_id = library.local_client_id()
     library.shutdown()
     library.close()
@@ -628,6 +629,18 @@ def engine_simulator_lines(logs: list[str]) -> list[str]:
     return [line for line in logs if "sim" in line.lower()]
 
 
+def engine_alteration_tags(participant: dict[str, Any]) -> list[str]:
+    tags: list[str] = []
+    for event in participant.get("events", []):
+        if int(event["kind"]) != SIMULATOR_ALTERATION_EVENT_KIND:
+            continue
+        payload = bytes.fromhex(str(event["payload"]))
+        tag = payload.decode("utf-8", errors="replace")
+        if tag:
+            tags.append(tag)
+    return tags
+
+
 def clear_lane_files() -> None:
     LANE_DIR.mkdir(parents=True, exist_ok=True)
     for name in (
@@ -714,6 +727,14 @@ def baseline_latency_ms(host: dict[str, Any], client: dict[str, Any]) -> float:
     return (float(client_entry["observed_at"]) - float(host_entry["set_at"])) * 1000.0
 
 
+def engine_tag_for_kind(engine_tags: list[str], kind: str) -> str:
+    prefix = f"sim:{kind}"
+    for tag in engine_tags:
+        if tag == prefix or tag.startswith(prefix + ":"):
+            return tag
+    return ""
+
+
 def simulator_alterations(
     host: dict[str, Any],
     client: dict[str, Any],
@@ -721,6 +742,7 @@ def simulator_alterations(
 ) -> list[dict[str, Any]]:
     alterations: list[dict[str, Any]] = []
     baseline = baseline_latency_ms(host, client)
+    engine_tags = engine_alteration_tags(host)
     for phase in scenario["simulator"]["phases"]:
         var_id = int(phase["var_id"])
         name = str(phase["phase"])
@@ -729,7 +751,8 @@ def simulator_alterations(
         deliveries = int(client["deliveries"].get(str(var_id), 0))
         alteration: dict[str, Any] = {
             "kind": name,
-            "tag": SIMULATION_TAGS[name],
+            "tag": engine_tag_for_kind(engine_tags, name),
+            "engine_tags": engine_tags,
             "var_id": var_id,
             "value": variable_value(scenario, var_id),
             "deliveries": deliveries,
@@ -790,11 +813,16 @@ def alteration_checks(alterations: list[dict[str, Any]]) -> list[dict[str, Any]]
             )
         )
     tagged = all(bool(entry.get("tag")) for entry in alterations)
+    engine_tags = sorted({tag for entry in alterations for tag in entry.get("engine_tags", [])})
+    missing = [str(entry["kind"]) for entry in alterations if not entry.get("tag")]
     checks.append(
         check(
             "simulator-tagging",
-            "every alteration carries its simulator tag",
-            ok=tagged,
+            "the engine tagged "
+            + (", ".join(engine_tags) if engine_tags else "no alteration")
+            + " in its own event stream"
+            + (f"; untagged: {', '.join(missing)}" if missing else ""),
+            ok=tagged and bool(engine_tags),
         )
     )
     return checks
@@ -870,12 +898,13 @@ def finish(
     sections: dict[str, Any] | None = None,
 ) -> int:
     elapsed = time.monotonic() - started
-    ok = not reason
-    checks.append(
-        check("lane-budget", f"the lane took {elapsed:.2f}s", ok=elapsed <= LANE_BUDGET_SECONDS)
-    )
+    within_budget = elapsed <= LANE_BUDGET_SECONDS
+    checks.append(check("lane-budget", f"the lane took {elapsed:.2f}s", ok=within_budget))
+    if not within_budget and not reason:
+        reason = f"the lane took {elapsed:.2f}s against the {LANE_BUDGET_SECONDS:.0f}s budget"
+    ok = not reason and all(bool(entry["ok"]) for entry in checks)
     write_report(build_report(checks, reason, ok=ok, sections=sections))
-    if reason:
+    if reason or not ok:
         sys.stderr.write(f"FAIL verify-net: {reason} ({POLICY_CITATION})\n")
         return 1
     emit(f"OK verify-net: the networked session proved in {elapsed:.2f}s")
@@ -939,7 +968,8 @@ def run_lane() -> int:
             "profile": scenario["simulator"]["profile"],
             "parameters": scenario["simulator"]["parameters"],
             "alterations": alterations,
-            "engine_tagged_lines": engine_simulator_lines(participant_logs),
+            "engine_tagged_lines": engine_alteration_tags(host),
+            "engine_logged_lines": engine_simulator_lines(participant_logs),
         }
         sections["log"] = logs
         reason = ""

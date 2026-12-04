@@ -99,9 +99,7 @@ impl Packet {
         }
         let version = bytes[2];
         if version != VERSION {
-            return Err(NetError::MalformedPacket(format!(
-                "unsupported protocol version {version}"
-            )));
+            return Err(NetError::VersionMismatch { version });
         }
         let kind = MessageKind::from_u8(bytes[3])?;
         let sequence = u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
@@ -153,6 +151,14 @@ mod tests {
             .encode()
             .unwrap_or_default();
         bytes[2] = 1;
+        assert!(matches!(
+            Packet::decode(&bytes),
+            Err(NetError::VersionMismatch { version: 1 })
+        ));
+        let mut bytes = Packet::new(MessageKind::Heartbeat, 0, 0, Vec::new())
+            .encode()
+            .unwrap_or_default();
+        bytes[0] = 0;
         assert!(matches!(
             Packet::decode(&bytes),
             Err(NetError::MalformedPacket(_))

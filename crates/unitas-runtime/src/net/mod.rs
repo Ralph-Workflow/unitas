@@ -5,7 +5,8 @@ use std::time::Duration;
 use unitas_core::EntityId;
 
 pub use unitas_net::{
-    Channel, ConnectionId, DisconnectReason, NetSimProfile, TransportEvent, TransportHost,
+    Channel, ConnectionId, DisconnectReason, NetSimProfile, SimAlteration, TransportEvent,
+    TransportHost,
 };
 
 mod frame;
@@ -55,6 +56,7 @@ pub enum NetworkEvent {
     ConnectionOutcome {
         client_id: u64,
         outcome: ConnectionOutcome,
+        reason: String,
     },
     ObjectSpawned {
         network_id: u64,
@@ -72,6 +74,7 @@ pub enum NetworkEvent {
         network_id: u64,
         var_id: u32,
         value: Vec<u8>,
+        previous: Option<Vec<u8>>,
     },
     RpcReceived(RpcMessage),
     RpcRejected {
@@ -79,6 +82,11 @@ pub enum NetworkEvent {
         rpc_id: u32,
         sender_client_id: u64,
         reason: String,
+    },
+    /// A development-only simulator alteration the transport applied, tagged
+    /// with what it changed so the logs name it.
+    SimulatorAlteration {
+        tag: String,
     },
 }
 
@@ -105,6 +113,7 @@ pub struct NetworkRuntime {
     pending_variables: Vec<(u64, u32, Vec<u8>)>,
     queued_frames: Vec<(ConnectionId, Vec<u8>)>,
     sim_profile: Option<NetSimProfile>,
+    reported_alterations: usize,
     welcomed: bool,
     now_seconds: f64,
 }
@@ -134,6 +143,7 @@ impl NetworkRuntime {
             pending_variables: Vec::new(),
             queued_frames: Vec::new(),
             sim_profile: None,
+            reported_alterations: 0,
             welcomed: false,
             now_seconds: 0.0,
         }
@@ -173,6 +183,7 @@ impl NetworkRuntime {
             self.pending_events.push(NetworkEvent::ConnectionOutcome {
                 client_id: 0,
                 outcome: ConnectionOutcome::Connected,
+                reason: Self::outcome_reason(ConnectionOutcome::Connected),
             });
         }
         self.push_diagnostic(
@@ -231,8 +242,11 @@ impl NetworkRuntime {
             };
             let clients = std::mem::take(&mut self.connected_clients);
             for client_id in clients {
-                self.pending_events
-                    .push(NetworkEvent::ConnectionOutcome { client_id, outcome });
+                self.pending_events.push(NetworkEvent::ConnectionOutcome {
+                    client_id,
+                    outcome,
+                    reason: Self::outcome_reason(outcome),
+                });
             }
             self.push_diagnostic(
                 0,
@@ -343,7 +357,7 @@ impl NetworkRuntime {
             network_id,
             format!(
                 "net: {} spawned object={network_id} owner={owner_client_id} prefab={prefab_id}",
-                self.attribution(0, 0)
+                self.attribution(0, owner_client_id)
             ),
         );
         Ok(network_id)
@@ -364,6 +378,7 @@ impl NetworkRuntime {
         if !self.objects.contains_key(&network_id) {
             return false;
         }
+        let owner_client_id = self.object_owner(network_id);
         self.remove_object(network_id);
         let payload = frame::encode_despawn(network_id);
         self.broadcast(Channel::Reliable, &payload);
@@ -371,7 +386,7 @@ impl NetworkRuntime {
             network_id,
             format!(
                 "net: {} despawned object={network_id}",
-                self.attribution(0, 0)
+                self.attribution(0, owner_client_id)
             ),
         );
         true
@@ -403,7 +418,7 @@ impl NetworkRuntime {
             network_id,
             format!(
                 "net: {} ownership object={network_id} owner={owner_client_id}",
-                self.attribution(0, 0)
+                self.attribution(0, owner_client_id)
             ),
         );
         true
@@ -413,11 +428,34 @@ impl NetworkRuntime {
         self.objects.get(&network_id)
     }
 
+    fn object_owner(&self, network_id: u64) -> u64 {
+        self.objects
+            .get(&network_id)
+            .map(|object| object.owner_client_id)
+            .unwrap_or_default()
+    }
+
+    /// The connection the client sends to, named when the session has one.
+    fn server_connection_id(&self) -> u64 {
+        self.server_connection
+            .map(|connection| connection.raw())
+            .unwrap_or_default()
+    }
+
+    /// The connection a participant holds, named when the session has one.
+    fn peer_connection_id(&self, client_id: u64) -> u64 {
+        self.peers
+            .get(&client_id)
+            .map(|connection| connection.raw())
+            .unwrap_or_default()
+    }
+
     pub fn set_variable(&mut self, network_id: u64, var_id: u32, value: Vec<u8>) -> bool {
         let Some(object) = self.objects.get(&network_id) else {
             return false;
         };
         if self.is_authority() {
+            let previous = self.variables.get(&(network_id, var_id)).cloned();
             self.variables.insert((network_id, var_id), value.clone());
             self.pending_variables
                 .push((network_id, var_id, value.clone()));
@@ -425,12 +463,13 @@ impl NetworkRuntime {
                 network_id,
                 var_id,
                 value,
+                previous,
             });
             self.push_diagnostic(
                 network_id,
                 format!(
                     "net: {} variable object={network_id} var={var_id} changed",
-                    self.attribution(0, 0)
+                    self.attribution(0, self.object_owner(network_id))
                 ),
             );
             return true;
@@ -440,17 +479,19 @@ impl NetworkRuntime {
                 network_id,
                 format!(
                     "net: {} participant {} cannot write variable object={network_id} var={var_id}: the write permission is server or owner",
-                    self.attribution(0, self.local_client_id),
+                    self.attribution(self.server_connection_id(), self.local_client_id),
                     self.local_client_id
                 ),
             );
             return false;
         }
+        let previous = self.variables.get(&(network_id, var_id)).cloned();
         self.variables.insert((network_id, var_id), value.clone());
         self.pending_events.push(NetworkEvent::VariableChanged {
             network_id,
             var_id,
             value: value.clone(),
+            previous,
         });
         let payload = frame::encode_variable_request(network_id, var_id, &value);
         if let Some(connection) = self.server_connection {
@@ -460,7 +501,7 @@ impl NetworkRuntime {
             network_id,
             format!(
                 "net: {} participant {} wrote variable object={network_id} var={var_id}",
-                self.attribution(0, self.local_client_id),
+                self.attribution(self.server_connection_id(), self.local_client_id),
                 self.local_client_id
             ),
         );
@@ -535,11 +576,13 @@ impl NetworkRuntime {
             });
         }
         for (network_id, var_id, value) in snapshot.variables {
+            let previous = self.variables.get(&(network_id, var_id)).cloned();
             self.variables.insert((network_id, var_id), value.clone());
             self.pending_events.push(NetworkEvent::VariableChanged {
                 network_id,
                 var_id,
                 value,
+                previous,
             });
         }
     }
@@ -576,7 +619,36 @@ impl NetworkRuntime {
                 }
             }
         }
+        self.report_simulator_alterations();
         self.flush_variable_batch();
+    }
+
+    /// Surfaces the development-only simulator's alterations as tagged events
+    /// so the engine, not the caller, names what the simulator changed.
+    fn report_simulator_alterations(&mut self) {
+        let Some(host) = self.host.as_ref() else {
+            return;
+        };
+        let alterations = host.sim_alterations();
+        if alterations.len() <= self.reported_alterations {
+            return;
+        }
+        for alteration in &alterations[self.reported_alterations..] {
+            let tag = match alteration {
+                SimAlteration::Delivered => "sim:delivered".to_string(),
+                SimAlteration::Delayed(milliseconds) => format!("sim:delayed:{milliseconds}"),
+                SimAlteration::Jittered(milliseconds) => format!("sim:jittered:{milliseconds}"),
+                SimAlteration::Dropped => "sim:dropped".to_string(),
+                SimAlteration::Duplicated => "sim:duplicated".to_string(),
+            };
+            self.pending_events
+                .push(NetworkEvent::SimulatorAlteration { tag: tag.clone() });
+            self.push_diagnostic(
+                0,
+                format!("net: {} {tag}", self.attribution(0, self.local_client_id)),
+            );
+        }
+        self.reported_alterations = alterations.len();
     }
 
     pub fn drain_events(&mut self) -> Vec<NetworkEvent> {
@@ -587,7 +659,7 @@ impl NetworkRuntime {
         std::mem::take(&mut self.pending_diagnostics)
     }
 
-    pub fn map_disconnect_reason(reason: DisconnectReason) -> ConnectionOutcome {
+    pub fn map_disconnect_reason(reason: &DisconnectReason) -> ConnectionOutcome {
         match reason {
             DisconnectReason::Closed => ConnectionOutcome::Left,
             DisconnectReason::Timeout => ConnectionOutcome::Timeout,
@@ -597,6 +669,31 @@ impl NetworkRuntime {
             DisconnectReason::AuthFailed => ConnectionOutcome::AuthFailed,
             DisconnectReason::VersionMismatch => ConnectionOutcome::VersionMismatch,
             DisconnectReason::HostDeparture => ConnectionOutcome::HostDeparture,
+        }
+    }
+
+    /// The human-readable reason that names why an outcome happened.
+    pub fn outcome_reason(outcome: ConnectionOutcome) -> String {
+        match outcome {
+            ConnectionOutcome::Connected => "the participant joined the session".to_string(),
+            ConnectionOutcome::Refused => "the server refused the connection".to_string(),
+            ConnectionOutcome::Unreachable => "the server is unreachable".to_string(),
+            ConnectionOutcome::Full => "the session reached its client capacity".to_string(),
+            ConnectionOutcome::AuthFailed => "the server refused the credentials".to_string(),
+            ConnectionOutcome::VersionMismatch => {
+                "the peer speaks another protocol version".to_string()
+            }
+            ConnectionOutcome::Timeout => "the connection timed out".to_string(),
+            ConnectionOutcome::HostDeparture => "the host left the session".to_string(),
+            ConnectionOutcome::Left => "the participant left the session".to_string(),
+        }
+    }
+
+    /// The reason text a transport disconnect carries, named for the outcome.
+    pub fn disconnect_reason_text(reason: &DisconnectReason) -> String {
+        match reason {
+            DisconnectReason::Refused(text) => text.clone(),
+            other => Self::outcome_reason(Self::map_disconnect_reason(other)),
         }
     }
 
@@ -662,6 +759,7 @@ impl NetworkRuntime {
         self.pending_events.push(NetworkEvent::ConnectionOutcome {
             client_id,
             outcome: ConnectionOutcome::Connected,
+            reason: Self::outcome_reason(ConnectionOutcome::Connected),
         });
         self.push_diagnostic(
             0,
@@ -676,16 +774,20 @@ impl NetworkRuntime {
     }
 
     fn handle_disconnected(&mut self, connection: ConnectionId, reason: DisconnectReason) {
-        let outcome = Self::map_disconnect_reason(reason);
+        let outcome = Self::map_disconnect_reason(&reason);
+        let text = Self::disconnect_reason_text(&reason);
         if !self.is_authority() {
             let client_id = self.local_client_id;
             self.connected_clients.clear();
-            self.pending_events
-                .push(NetworkEvent::ConnectionOutcome { client_id, outcome });
+            self.pending_events.push(NetworkEvent::ConnectionOutcome {
+                client_id,
+                outcome,
+                reason: text.clone(),
+            });
             self.push_diagnostic(
                 0,
                 format!(
-                    "net: {} participant={client_id} disconnected from the server outcome={outcome:?}",
+                    "net: {} participant={client_id} disconnected from the server outcome={outcome:?} reason={text}",
                     self.attribution(connection.raw(), client_id)
                 ),
             );
@@ -695,11 +797,12 @@ impl NetworkRuntime {
             self.pending_events.push(NetworkEvent::ConnectionOutcome {
                 client_id: connection.raw(),
                 outcome,
+                reason: text.clone(),
             });
             self.push_diagnostic(
                 0,
                 format!(
-                    "net: {} disconnected outcome={outcome:?}",
+                    "net: {} disconnected outcome={outcome:?} reason={text}",
                     self.attribution(connection.raw(), connection.raw())
                 ),
             );
@@ -708,12 +811,15 @@ impl NetworkRuntime {
         self.peers.remove(&client_id);
         self.client_by_connection.remove(&connection.raw());
         self.connected_clients.retain(|id| *id != client_id);
-        self.pending_events
-            .push(NetworkEvent::ConnectionOutcome { client_id, outcome });
+        self.pending_events.push(NetworkEvent::ConnectionOutcome {
+            client_id,
+            outcome,
+            reason: text.clone(),
+        });
         self.push_diagnostic(
             0,
             format!(
-                "net: {} participant={client_id} disconnected outcome={outcome:?}",
+                "net: {} participant={client_id} disconnected outcome={outcome:?} reason={text}",
                 self.attribution(connection.raw(), client_id)
             ),
         );
@@ -768,7 +874,7 @@ impl NetworkRuntime {
             }
             frame::KIND_VARIABLES => {
                 if let Some(entries) = frame::decode_variables(&payload) {
-                    self.apply_variable_batch(entries);
+                    self.apply_variable_batch(connection, entries);
                 }
             }
             frame::KIND_VARIABLE_REQUEST => {
@@ -844,19 +950,25 @@ impl NetworkRuntime {
         );
     }
 
-    fn apply_variable_batch(&mut self, entries: Vec<(u64, u32, Vec<u8>)>) {
+    fn apply_variable_batch(
+        &mut self,
+        connection: ConnectionId,
+        entries: Vec<(u64, u32, Vec<u8>)>,
+    ) {
         for (network_id, var_id, value) in entries {
+            let previous = self.variables.get(&(network_id, var_id)).cloned();
             self.variables.insert((network_id, var_id), value.clone());
             self.pending_events.push(NetworkEvent::VariableChanged {
                 network_id,
                 var_id,
                 value,
+                previous,
             });
             self.push_diagnostic(
                 network_id,
                 format!(
                     "net: {} variable object={network_id} var={var_id} replicated",
-                    self.attribution(0, self.local_client_id)
+                    self.attribution(connection.raw(), self.local_client_id)
                 ),
             );
         }
@@ -889,6 +1001,7 @@ impl NetworkRuntime {
             );
             return;
         }
+        let previous = self.variables.get(&(network_id, var_id)).cloned();
         self.variables.insert((network_id, var_id), value.clone());
         self.pending_variables
             .push((network_id, var_id, value.clone()));
@@ -896,6 +1009,7 @@ impl NetworkRuntime {
             network_id,
             var_id,
             value,
+            previous,
         });
         self.push_diagnostic(
             network_id,
@@ -920,6 +1034,7 @@ impl NetworkRuntime {
         self.pending_events.push(NetworkEvent::ConnectionOutcome {
             client_id,
             outcome: ConnectionOutcome::Connected,
+            reason: Self::outcome_reason(ConnectionOutcome::Connected),
         });
         self.push_diagnostic(
             0,
@@ -947,7 +1062,10 @@ impl NetworkRuntime {
                         message.network_id,
                         format!(
                             "net: {} rpc={} object={} targets unknown participant={target}",
-                            self.attribution(0, 0),
+                            self.attribution(
+                                self.peer_connection_id(message.sender_client_id),
+                                message.sender_client_id
+                            ),
                             message.rpc_id,
                             message.network_id
                         ),
@@ -1227,6 +1345,7 @@ mod tests {
                     network_id: id,
                     var_id: vid,
                     value,
+                    ..
                 } if *id == network_id && *vid == var_id => Some(value.clone()),
                 _ => None,
             }
@@ -1249,6 +1368,7 @@ mod tests {
                     network_id: id,
                     var_id: vid,
                     value: observed,
+                    ..
                 } if *id == network_id && *vid == var_id => observed.as_slice() == value,
                 _ => false,
             }
@@ -1623,6 +1743,61 @@ mod tests {
         assert!(
             outcomes.contains(&ConnectionOutcome::Timeout),
             "the idle timeout must produce the timeout outcome: {outcomes:?}"
+        );
+    }
+
+    #[test]
+    fn the_player_loop_network_update_entry_drives_two_runtime_sessions() {
+        use crate::runtime::Runtime;
+
+        let built = Runtime::new();
+        assert!(built.is_ok(), "the host runtime must build");
+        let mut host = match built {
+            Ok(runtime) => runtime,
+            Err(_) => return,
+        };
+        let built = Runtime::new();
+        assert!(built.is_ok(), "the client runtime must build");
+        let mut client = match built {
+            Ok(runtime) => runtime,
+            Err(_) => return,
+        };
+        let started = host.network.start_host(loopback(), 4);
+        assert!(started.is_ok(), "the host must start: {started:?}");
+        let addr = host.network.local_addr();
+        assert!(addr.is_some(), "the host must have a bound address");
+        let addr = addr.unwrap_or_else(loopback);
+        let joined = client.network.start_client(addr);
+        assert!(joined.is_ok(), "the client must start: {joined:?}");
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline && client.network.local_client_id() == 0 {
+            let ticked = host.tick(0.01);
+            assert!(ticked.is_ok(), "the host runtime must tick");
+            let ticked = client.tick(0.01);
+            assert!(ticked.is_ok(), "the client runtime must tick");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_ne!(
+            client.network.local_client_id(),
+            0,
+            "the PlayerLoop NetworkUpdate entry must connect the client to the host"
+        );
+
+        let client_id = client.network.local_client_id();
+        let network_id = host.network.spawn_object(client_id, 42, [0.0; 3], [0.0; 4]);
+        assert_ne!(network_id, 0, "the host must spawn the network object");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline && client.network.get_object(network_id).is_none() {
+            let ticked = host.tick(0.01);
+            assert!(ticked.is_ok(), "the host runtime must tick");
+            let ticked = client.tick(0.01);
+            assert!(ticked.is_ok(), "the client runtime must tick");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            client.network.get_object(network_id).is_some(),
+            "the replicated spawn must reach the client through the PlayerLoop"
         );
     }
 

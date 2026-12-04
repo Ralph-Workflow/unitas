@@ -50,6 +50,8 @@ namespace Unity.Netcode
 
         public bool IsSpawned => _networkObject != null && _networkObject.IsSpawned;
 
+        public ulong NetworkObjectId => _networkObject?.NetworkObjectId ?? 0UL;
+
         public bool IsOwner => _networkObject != null && _networkObject.IsOwner;
 
         public ulong OwnerClientId => _networkObject?.OwnerClientId ?? 0UL;

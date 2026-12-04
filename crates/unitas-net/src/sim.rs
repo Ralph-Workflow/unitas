@@ -48,11 +48,7 @@ impl SimulatedTransport {
     pub fn new(profile: NetSimProfile, seed: u64) -> Self {
         Self {
             profile,
-            rng_state: if seed == 0 {
-                0x9E37_79B9_7F4A_7C15
-            } else {
-                seed
-            },
+            rng_state: seed,
             queue: VecDeque::new(),
         }
     }
@@ -182,6 +178,36 @@ mod tests {
         let ready_a = sim_a.drain_ready(now + Duration::from_millis(50));
         let ready_b = sim_b.drain_ready(now + Duration::from_millis(50));
         assert_eq!(ready_a.len(), ready_b.len());
+    }
+
+    #[test]
+    fn seed_zero_is_a_deterministic_stream_of_its_own() {
+        let profile = NetSimProfile {
+            delay_ms: 5,
+            jitter_ms: 7,
+            loss_rate: 0.25,
+            duplication_rate: 0.25,
+        };
+        let mut first = SimulatedTransport::new(profile, 0);
+        let mut second = SimulatedTransport::new(profile, 0);
+        let mut other = SimulatedTransport::new(profile, 42);
+        let now = Instant::now();
+        let mut first_alterations = Vec::new();
+        let mut second_alterations = Vec::new();
+        let mut other_alterations = Vec::new();
+        for index in 0..20u8 {
+            first_alterations.extend(first.enqueue(now, vec![index]));
+            second_alterations.extend(second.enqueue(now, vec![index]));
+            other_alterations.extend(other.enqueue(now, vec![index]));
+        }
+        assert_eq!(
+            first_alterations, second_alterations,
+            "seed zero must produce the same alterations every time"
+        );
+        assert_ne!(
+            first_alterations, other_alterations,
+            "seed zero must be a stream of its own"
+        );
     }
 
     #[test]

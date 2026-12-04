@@ -11,6 +11,7 @@ const EVENT_OWNERSHIP_CHANGED: u32 = 4;
 const EVENT_VARIABLE_CHANGED: u32 = 5;
 const EVENT_RPC_RECEIVED: u32 = 6;
 const EVENT_RPC_REJECTED: u32 = 7;
+const EVENT_SIMULATOR_ALTERATION: u32 = 8;
 
 type NetResult<T> = Result<T, (i32, String)>;
 
@@ -65,11 +66,15 @@ fn connection_outcome_code(outcome: ConnectionOutcome) -> u64 {
 
 fn encode_event(event: &NetworkEvent) -> (u32, u64, u64, Vec<u8>) {
     match event {
-        NetworkEvent::ConnectionOutcome { client_id, outcome } => (
+        NetworkEvent::ConnectionOutcome {
+            client_id,
+            outcome,
+            reason,
+        } => (
             EVENT_CONNECTION_OUTCOME,
             *client_id,
             connection_outcome_code(*outcome),
-            Vec::new(),
+            reason.as_bytes().to_vec(),
         ),
         NetworkEvent::ObjectSpawned {
             network_id,
@@ -97,6 +102,7 @@ fn encode_event(event: &NetworkEvent) -> (u32, u64, u64, Vec<u8>) {
             network_id,
             var_id,
             value,
+            ..
         } => (
             EVENT_VARIABLE_CHANGED,
             *network_id,
@@ -125,6 +131,9 @@ fn encode_event(event: &NetworkEvent) -> (u32, u64, u64, Vec<u8>) {
             payload.extend_from_slice(&sender_client_id.to_le_bytes());
             payload.extend_from_slice(reason.as_bytes());
             (EVENT_RPC_REJECTED, *network_id, u64::from(*rpc_id), payload)
+        }
+        NetworkEvent::SimulatorAlteration { tag } => {
+            (EVENT_SIMULATOR_ALTERATION, 0, 0, tag.as_bytes().to_vec())
         }
     }
 }
@@ -653,6 +662,7 @@ mod tests {
             network_id: 7,
             var_id: 2,
             value: vec![1, 2, 3],
+            previous: Some(vec![0]),
         };
         let (kind, a, b, payload) = encode_event(&variable);
         assert_eq!(kind, EVENT_VARIABLE_CHANGED);

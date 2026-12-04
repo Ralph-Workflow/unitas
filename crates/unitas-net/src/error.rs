@@ -10,6 +10,9 @@ pub enum NetError {
     Timeout,
     NotConnected,
     MalformedPacket(String),
+    VersionMismatch {
+        version: u8,
+    },
     PayloadTooLarge {
         size: usize,
         limit: usize,
@@ -25,6 +28,9 @@ impl fmt::Display for NetError {
             Self::Timeout => write!(formatter, "the operation timed out"),
             Self::NotConnected => write!(formatter, "the transport has no peer"),
             Self::MalformedPacket(detail) => write!(formatter, "malformed packet: {detail}"),
+            Self::VersionMismatch { version } => {
+                write!(formatter, "the peer speaks protocol version {version}")
+            }
             Self::PayloadTooLarge { size, limit } => {
                 write!(
                     formatter,
