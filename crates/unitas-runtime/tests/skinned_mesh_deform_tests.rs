@@ -186,9 +186,12 @@ fn a_skinned_mesh_follows_its_bones_at_two_poses() -> TestResult {
         [0.0, 1.0, 0.0],
         "the vertex bound to the bone that stood still",
     );
+    // The vertex bound to both bones lands at the weighted mean of the two
+    // bone positions: half of [0, 0, 1] moved by the bone that moved, and
+    // half of [0, 0, 1] still where the other bone holds it.
     assert_position(
         &first_pose[2],
-        [2.5, 1.0, 0.5],
+        [2.5, 1.0, 1.0],
         "the vertex between the two bones",
     );
 

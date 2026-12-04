@@ -1857,6 +1857,12 @@ impl Runtime {
             }
             self.drain_pending_play_on_awake();
             self.refresh_script_view();
+            // The first tick initializes scripts and runs no player-loop
+            // phases, but the transport is not a script phase: the frame still
+            // renders its sample budget, so the post-mix tap holds the mixed
+            // signal and the sample clock follows the simulated clock from
+            // the first frame on.
+            self.advance_audio_transport(delta_seconds);
             return Ok(());
         }
         if self.pending_scripts {
@@ -2060,12 +2066,10 @@ impl Runtime {
             BuiltinWork::DirectorDeferredEvaluate => self.apply_timeline_animation(),
             BuiltinWork::VFXUpdate => self.run_vfx_update(scaled_delta),
             BuiltinWork::UpdateAudio => {
-                self.sync_audio_source_positions();
-                self.sync_audio_listener();
                 // The transport follows the unscaled clock: `Time.timeScale`
                 // never changes audio pitch or playback rate. A frozen game
                 // stops the mix through the gameplay pause instead.
-                self.update_audio_transport(delta_seconds);
+                self.advance_audio_transport(delta_seconds);
             }
             BuiltinWork::UpdateCanvas => self.route_ui_pointer(),
             BuiltinWork::UpdateVideo => self.advance_all_video_players(delta_seconds),
@@ -2088,6 +2092,18 @@ impl Runtime {
         Ok(())
     }
 
+    /// The frame's audio work: the source poses and the listener the mix
+    /// reads, then the transport the frame's budget renders.
+    ///
+    /// The first tick runs no player-loop phases, so it runs this path
+    /// directly: the transport is not a script phase, and every frame that
+    /// advances time renders its samples.
+    fn advance_audio_transport(&mut self, delta_seconds: f64) {
+        self.sync_audio_source_positions();
+        self.sync_audio_listener();
+        self.update_audio_transport(delta_seconds);
+    }
+
     /// Single-clock audio transport for one frame (U-3 contract). When an
     /// output producer owns this frame's mix (desktop device presenter or
     /// browser output), it flags the world through `defer_audio_to_producer`
@@ -2101,10 +2117,13 @@ impl Runtime {
     /// pauses via `set_time_scale`'s gameplay pause instead.
     pub(crate) fn update_audio_transport(&mut self, delta_seconds: f64) {
         let rate = self.audio.transport_sample_rate();
+        // The frame renders exactly the samples its delta buys, so a frame
+        // that advances no time renders none and leaves the sample clock
+        // where the last frame left it.
         let frames = if delta_seconds.is_finite() && delta_seconds > 0.0 {
             ((delta_seconds * f64::from(rate)).round() as usize).max(1)
         } else {
-            1
+            0
         };
         if self.audio.audio_deferred() {
             return;

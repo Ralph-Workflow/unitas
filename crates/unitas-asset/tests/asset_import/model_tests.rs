@@ -643,27 +643,33 @@ fn import_model_combines_multiple_fbx_geometry_nodes_with_stable_sub_asset_ids(
     Ok(())
 }
 
+/// A rigged FBX imports its geometry, and the animation and malformed
+/// sources still map to their errors.
 #[test]
-fn import_model_maps_fbx_rig_and_animation_rejection_and_malformed_errors() -> Result<(), String> {
-    let rig_bytes = make_fbx(&[FbxTestNode {
-        name: "Deformer",
-        properties: vec![fbx_prop_string("Skin")],
-        children: Vec::new(),
-    }]);
-    let error = match import_model(&rig_bytes, "rigged.fbx") {
-        Ok(_) => return Err("expected an unsupported FBX rig error".to_string()),
-        Err(error) => error,
+fn import_model_maps_fbx_animation_rejection_and_malformed_errors() -> Result<(), String> {
+    let rig_bytes = make_fbx(&[
+        make_fbx_geometry(
+            "Hull",
+            &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+            &[0, 1, -2],
+        ),
+        FbxTestNode {
+            name: "Deformer",
+            properties: vec![fbx_prop_string("Skin")],
+            children: Vec::new(),
+        },
+    ]);
+    let mesh = match import_model(&rig_bytes, "rigged.fbx") {
+        Ok(mesh) => mesh,
+        Err(error) => return Err(format!("a rigged FBX failed to import: {error:?}")),
     };
-    match &error {
-        ModelImportError::Fbx(FbxImportError::UnsupportedContent { feature }) => {
-            assert_eq!(feature, "fbx_rig");
-        }
-        other => return Err(format!("unexpected error for rig: {other:?}")),
-    }
-    assert!(
-        error.to_string().contains("fbx_rig"),
-        "display diagnostic names fbx_rig: {error}"
+    assert_eq!(mesh.name, "Hull");
+    assert_eq!(
+        mesh.positions.len(),
+        3,
+        "a rigged FBX imports its geometry instead of refusing the rig"
     );
+    assert_eq!(mesh.indices, vec![0, 1, 2]);
 
     let anim_bytes = make_fbx(&[FbxTestNode {
         name: "AnimationStack",

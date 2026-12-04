@@ -25,10 +25,9 @@ impl Runtime {
             .iter()
             .map(|path| self.resolve_bone_path(path))
             .collect();
-        let bone_versions = bones
-            .iter()
-            .map(|bone| bone.map_or(0, |entity| self.world_transform_version(entity)))
-            .collect();
+        // A version no transform carries, so the first frame that reaches the
+        // mesh skins it: a mesh is never drawn with its raw bind geometry.
+        let bone_versions = vec![u64::MAX; bones.len()];
         let positions = cooked.positions.iter().map(to_vec3).collect();
         let normals = cooked.normals.iter().map(to_vec3).collect();
         let render_mesh = self.create_render_mesh_with_uvs(
@@ -104,18 +103,16 @@ impl Runtime {
             let mut versions = Vec::with_capacity(instance.bones.len());
             let mut changed = false;
             for (index, bone) in instance.bones.iter().enumerate() {
-                match bone {
-                    Some(entity) => {
-                        let version = self.world_transform_version(*entity);
-                        changed |= version != instance.bone_versions[index];
-                        versions.push(version);
-                        matrices.push(self.bone_matrix(*entity));
-                    }
-                    None => {
-                        versions.push(instance.bone_versions[index]);
-                        matrices.push(Mat4::identity());
-                    }
-                }
+                let (version, matrix) = match bone {
+                    Some(entity) => (
+                        self.world_transform_version(*entity),
+                        self.bone_matrix(*entity),
+                    ),
+                    None => (0, Mat4::identity()),
+                };
+                changed |= version != instance.bone_versions[index];
+                versions.push(version);
+                matrices.push(matrix);
             }
             if !changed {
                 continue;

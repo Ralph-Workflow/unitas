@@ -494,6 +494,7 @@ pub fn import_fbx_skinned(bytes: &[u8]) -> Result<Vec<CookedSkinnedMesh>, FbxImp
 }
 
 /// The influences of every vertex: the four heaviest bones of the vertex,
+/// listed in ascending bone index order so the slots follow the bone order,
 /// with weights that sum to one.
 fn fbx_influences(
     vertex_count: usize,
@@ -513,6 +514,7 @@ fn fbx_influences(
         .map(|mut influences| {
             influences.sort_by(|left, right| right.1.total_cmp(&left.1));
             influences.truncate(4);
+            influences.sort_unstable_by_key(|(bone, _)| *bone);
             let mut result = VertexSkinInfluences::default();
             for (slot, (bone, weight)) in influences.into_iter().enumerate() {
                 result.bone_indices[slot] = bone;
