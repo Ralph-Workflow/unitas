@@ -118,6 +118,11 @@ CAPTURED_DECLARATIONS: dict[str, str] = {
         "            ulong eventsPtr,\n"
         "            ulong capacity);"
     ),
+    "unitas_runtime_object_create_mesh_body": (
+        "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+        "        public static extern int unitas_runtime_object_create_mesh_body("
+        "ulong handle, ulong entity, ulong mesh, uint convex, uint isTrigger);"
+    ),
 }
 
 NEW_WRAPPER = """        public static ulong unitas_runtime_new()

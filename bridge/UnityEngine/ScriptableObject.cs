@@ -3,6 +3,23 @@ using System;
 namespace UnityEngine
 {
     /// <summary>
+    /// Marks a ScriptableObject type as one the editor offers under the
+    /// Assets/Create menu.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Class, Inherited = false)]
+    public sealed class CreateAssetMenuAttribute : Attribute
+    {
+        /// <summary>The menu path the editor lists the type under.</summary>
+        public string menuName { get; set; } = string.Empty;
+
+        /// <summary>The file name the editor gives a new asset of the type.</summary>
+        public string fileName { get; set; } = string.Empty;
+
+        /// <summary>The order the editor sorts the menu entry by.</summary>
+        public int order { get; set; }
+    }
+
+    /// <summary>
     /// Creates and destroys the ScriptableObject instances the native runtime world holds.
     /// </summary>
     public interface IScriptableObjectProvider
@@ -12,6 +29,13 @@ namespace UnityEngine
         void DestroyInstance(ulong instance);
 
         bool IsAlive(ulong instance);
+
+        /// <summary>
+        /// Loads a ScriptableObject asset file into an instance of the script
+        /// type the asset names. The failure names the asset and the field at
+        /// fault.
+        /// </summary>
+        bool TryLoadAsset(string assetPath, out ScriptableObject? asset, out string? error);
     }
 
     /// <summary>
@@ -32,6 +56,60 @@ namespace UnityEngine
         public ulong NativeInstanceId => _nativeInstance;
 
         public static ScriptableObject CreateInstance(Type type)
+        {
+            ScriptableObject instance = CreateInstanceCore(type);
+
+            instance.Awake();
+            instance.OnEnable();
+            instance.OnValidate();
+            return instance;
+        }
+
+        /// <summary>
+        /// Creates an instance of a ScriptableObject type, lets the caller fill
+        /// the fields the asset holds, and then runs the lifecycle callbacks
+        /// over the filled instance. The callbacks see the authored values.
+        /// </summary>
+        public static ScriptableObject CreateInstance(Type type, Action<ScriptableObject> fillFields)
+        {
+            if (fillFields == null)
+            {
+                throw new ArgumentNullException(nameof(fillFields));
+            }
+
+            ScriptableObject instance = CreateInstanceCore(type);
+            fillFields(instance);
+
+            instance.OnValidate();
+            instance.Awake();
+            instance.OnEnable();
+            return instance;
+        }
+
+        /// <summary>
+        /// Loads the ScriptableObject asset at a path. The instance holds the
+        /// values the asset authors, and its OnValidate, Awake and OnEnable
+        /// callbacks have run.
+        /// </summary>
+        public static ScriptableObject? LoadAsset(string assetPath)
+        {
+            IScriptableObjectProvider? provider = Provider;
+            if (provider == null)
+            {
+                Debug.LogError("ScriptableObject.LoadAsset needs a scriptable object provider.");
+                return null;
+            }
+
+            if (!provider.TryLoadAsset(assetPath, out ScriptableObject? asset, out string? error))
+            {
+                Debug.LogError(error ?? ("the asset " + assetPath + " cannot be loaded."));
+                return null;
+            }
+
+            return asset;
+        }
+
+        private static ScriptableObject CreateInstanceCore(Type type)
         {
             if (type == null)
             {
@@ -57,9 +135,6 @@ namespace UnityEngine
                 }
             }
 
-            instance.Awake();
-            instance.OnEnable();
-            instance.OnValidate();
             return instance;
         }
 

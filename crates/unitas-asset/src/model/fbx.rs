@@ -344,14 +344,14 @@ fn invert_bind_matrix(values: &[f32]) -> Option<[[f32; 4]; 4]> {
         for value in &mut work[step] {
             *value /= diagonal;
         }
-        for row in 0..4 {
+        let step_row = work[step];
+        for (row, work_row) in work.iter_mut().enumerate() {
             if row == step {
                 continue;
             }
-            let factor = work[row][step];
-            let step_row = work[step];
-            for (column, value) in work[row].iter_mut().enumerate() {
-                *value -= factor * step_row[column];
+            let factor = work_row[step];
+            for (value, step_value) in work_row.iter_mut().zip(step_row.iter()) {
+                *value -= factor * step_value;
             }
         }
     }

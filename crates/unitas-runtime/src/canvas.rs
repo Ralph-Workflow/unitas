@@ -2769,3 +2769,215 @@ impl CanvasState {
         });
     }
 }
+
+/// The immediate-mode GUI state of the runtime: the rectangles the controls
+/// took this frame, the windows the scripts opened and the draw list the
+/// renderer shows after the cameras.
+#[derive(Default)]
+pub struct ImguiState {
+    /// The rectangles the controls took this frame, by control id.
+    frame_rects: HashMap<u64, [f32; 4]>,
+    /// The windows the scripts opened, by window id.
+    windows: HashMap<u64, ImguiWindow>,
+    /// The draw list of the frame.
+    draw: Vec<ImguiDrawItem>,
+}
+
+/// A window the scripts opened: where it sits and the drag that moves it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImguiWindow {
+    /// The window rectangle in screen pixels.
+    pub rect: [f32; 4],
+    /// Whether the pointer holds the window.
+    pub dragging: bool,
+    /// Where the pointer was inside the window when the drag began.
+    pub drag_offset: [f32; 2],
+}
+
+/// One entry of the immediate-mode draw list.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ImguiDrawItem {
+    /// A filled rectangle.
+    Rect {
+        rect: [f32; 4],
+        color: [f32; 4],
+        depth: i32,
+    },
+    /// A text run.
+    Text {
+        rect: [f32; 4],
+        text: String,
+        size: f32,
+        color: [f32; 4],
+        depth: i32,
+    },
+}
+
+/// Whether the rectangle holds the point.
+fn imgui_rect_contains(rect: [f32; 4], point: (f32, f32)) -> bool {
+    point.0 >= rect[0]
+        && point.0 < rect[0] + rect[2]
+        && point.1 >= rect[1]
+        && point.1 < rect[1] + rect[3]
+}
+
+impl ImguiDrawItem {
+    /// The drawing depth of the item.
+    fn depth(&self) -> i32 {
+        match self {
+            ImguiDrawItem::Rect { depth, .. } | ImguiDrawItem::Text { depth, .. } => *depth,
+        }
+    }
+
+    /// The item as a canvas draw item, so the renderer shows it with the
+    /// canvas after the cameras.
+    fn to_draw_item(&self) -> UiDrawItem {
+        match self {
+            ImguiDrawItem::Rect { rect, color, .. } => UiDrawItem {
+                rect_px: *rect,
+                color: *color,
+                sprite: None,
+                text: None,
+                text_layout: TextLayoutConfig::default(),
+                text_clip_rect: None,
+                text_font_family: None,
+                clip_rect: None,
+                rich_text: false,
+            },
+            ImguiDrawItem::Text {
+                rect,
+                text,
+                size,
+                color,
+                ..
+            } => UiDrawItem {
+                rect_px: *rect,
+                color: *color,
+                sprite: None,
+                text: Some(UiTextItem {
+                    text: text.clone(),
+                    x: rect[0],
+                    y: rect[1],
+                    size_px: *size,
+                    color: *color,
+                }),
+                text_layout: TextLayoutConfig::default(),
+                text_clip_rect: Some(*rect),
+                text_font_family: None,
+                clip_rect: None,
+                rich_text: false,
+            },
+        }
+    }
+}
+
+impl ImguiState {
+    /// Starts a GUI frame: the control rectangles and the draw list of the
+    /// last frame go away, the windows stay where they are.
+    pub fn begin_frame(&mut self) {
+        self.frame_rects.clear();
+        self.draw.clear();
+    }
+
+    /// Places a control of the frame.
+    pub fn set_frame_rect(&mut self, id: u64, rect: [f32; 4]) {
+        self.frame_rects.insert(id, rect);
+    }
+
+    /// The rectangle a control took in the frame.
+    pub fn frame_rect(&self, id: u64) -> Option<[f32; 4]> {
+        self.frame_rects.get(&id).copied()
+    }
+
+    /// Moves a window, creating it when it is new.
+    pub fn set_window_rect(&mut self, id: u64, rect: [f32; 4]) {
+        match self.windows.get_mut(&id) {
+            Some(window) => window.rect = rect,
+            None => {
+                self.windows.insert(
+                    id,
+                    ImguiWindow {
+                        rect,
+                        dragging: false,
+                        drag_offset: [0.0; 2],
+                    },
+                );
+            }
+        }
+    }
+
+    /// The rectangle of a window.
+    pub fn window_rect(&self, id: u64) -> Option<[f32; 4]> {
+        self.windows.get(&id).map(|window| window.rect)
+    }
+
+    /// Adds a filled rectangle to the draw list.
+    pub fn push_rect(&mut self, rect: [f32; 4], color: [f32; 4], depth: i32) {
+        self.draw.push(ImguiDrawItem::Rect { rect, color, depth });
+    }
+
+    /// Adds a text run to the draw list.
+    pub fn push_text(
+        &mut self,
+        rect: [f32; 4],
+        text: String,
+        size: f32,
+        color: [f32; 4],
+        depth: i32,
+    ) {
+        self.draw.push(ImguiDrawItem::Text {
+            rect,
+            text,
+            size,
+            color,
+            depth,
+        });
+    }
+
+    /// The draw list of the frame as canvas items. The lower depth draws
+    /// last, so it lands on top of the deeper ones.
+    pub fn draw_items(&self) -> Vec<UiDrawItem> {
+        let mut items = self.draw.clone();
+        items.sort_by_key(|right| std::cmp::Reverse(right.depth()));
+        items.into_iter().map(|item| item.to_draw_item()).collect()
+    }
+
+    /// Whether a control of the frame or a window sits under the pointer.
+    pub fn pointer_hit(&self, position: (f32, f32)) -> bool {
+        self.frame_rects
+            .values()
+            .any(|rect| imgui_rect_contains(*rect, position))
+            || self
+                .windows
+                .values()
+                .any(|window| imgui_rect_contains(window.rect, position))
+    }
+
+    /// Moves the window the pointer holds. The drag starts when the press
+    /// lands on the window and lasts while the pointer stays down.
+    pub fn drag_window(
+        &mut self,
+        id: u64,
+        position: (f32, f32),
+        pressed: bool,
+        held: bool,
+    ) -> bool {
+        let Some(window) = self.windows.get_mut(&id) else {
+            return false;
+        };
+        if !window.dragging {
+            if !pressed || !imgui_rect_contains(window.rect, position) {
+                return false;
+            }
+            window.dragging = true;
+            window.drag_offset = [position.0 - window.rect[0], position.1 - window.rect[1]];
+        }
+        if !held {
+            window.dragging = false;
+            return false;
+        }
+        window.rect[0] = position.0 - window.drag_offset[0];
+        window.rect[1] = position.1 - window.drag_offset[1];
+        true
+    }
+}

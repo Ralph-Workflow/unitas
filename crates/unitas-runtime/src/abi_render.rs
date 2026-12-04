@@ -16,6 +16,11 @@ const SORTING_GROUP_STATE_INTS: usize = 3;
 const SORTING_GROUP_STATE_BYTES: usize = SORTING_GROUP_STATE_INTS * 4;
 const LIGHT2D_STATE_FLOATS: usize = 14;
 const LIGHT2D_STATE_BYTES: usize = LIGHT2D_STATE_FLOATS * 4;
+/// The index formats a mesh declares: 16-bit and 32-bit indices.
+const MESH_INDEX_FORMAT_UINT16: u32 = 0;
+const MESH_INDEX_FORMAT_UINT32: u32 = 1;
+/// The largest vertex count a 16-bit index format addresses.
+const MESH_UINT16_MAX_VERTICES: u32 = 65_535;
 /// The blob slots that carry a packed bit pattern rather than a float.
 const CAMERA_BLOB_CULLING_MASK_SLOT: usize = 6;
 const CAMERA_BLOB_BACKGROUND_SLOT: usize = 11;
@@ -156,14 +161,62 @@ pub extern "C" fn unitas_runtime_render_mesh_create(
     indices: *const u32,
     index_count: u32,
 ) -> u64 {
+    unitas_runtime_render_mesh_create_with_uvs(
+        handle,
+        positions,
+        position_count,
+        normals,
+        normal_count,
+        indices,
+        index_count,
+        positions,
+        0,
+        MESH_INDEX_FORMAT_UINT32,
+    )
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_render_mesh_create_with_uvs(
+    handle: u64,
+    positions: *const f32,
+    position_count: u32,
+    normals: *const f32,
+    normal_count: u32,
+    indices: *const u32,
+    index_count: u32,
+    uvs: *const f32,
+    uv_count: u32,
+    index_format: u32,
+) -> u64 {
+    let vertex_count = position_count / 3;
+    let uv_vertex_count = uv_count / 2;
     if !position_count.is_multiple_of(3)
         || !normal_count.is_multiple_of(3)
         || !index_count.is_multiple_of(3)
+        || !uv_count.is_multiple_of(2)
         || position_count != normal_count
+        || (uv_vertex_count != 0 && uv_vertex_count != vertex_count)
     {
         return with_runtime_state(handle, |state| {
             state.set_error(
-                "-2 invalid argument: mesh vertex, normal and index counts do not match",
+                "-2 invalid argument: mesh vertex, normal, index and uv counts do not match",
+            );
+            0u64
+        })
+        .unwrap_or_default();
+    }
+    if index_format != MESH_INDEX_FORMAT_UINT16 && index_format != MESH_INDEX_FORMAT_UINT32 {
+        return with_runtime_state(handle, |state| {
+            state.set_error("-2 invalid argument: mesh index format is neither 16-bit nor 32-bit");
+            0u64
+        })
+        .unwrap_or_default();
+    }
+    if index_format == MESH_INDEX_FORMAT_UINT16 && vertex_count > MESH_UINT16_MAX_VERTICES {
+        return with_runtime_state(handle, |state| {
+            state.set_error(
+                "-2 invalid argument: mesh vertex count exceeds the 16-bit index format",
             );
             0u64
         })
@@ -173,6 +226,7 @@ pub extern "C" fn unitas_runtime_render_mesh_create(
         let position_bytes = position_count as usize * 4;
         let normal_bytes = normal_count as usize * 4;
         let index_bytes = index_count as usize * 4;
+        let uv_bytes = uv_count as usize * 4;
         let Some(position_offset) = path_buffer_offset(state, positions as usize, position_bytes)
         else {
             state.set_error("-2 invalid argument: mesh position buffer is out of range");
@@ -184,6 +238,10 @@ pub extern "C" fn unitas_runtime_render_mesh_create(
         };
         let Some(index_offset) = path_buffer_offset(state, indices as usize, index_bytes) else {
             state.set_error("-2 invalid argument: mesh index buffer is out of range");
+            return 0u64;
+        };
+        let Some(uv_offset) = path_buffer_offset(state, uvs as usize, uv_bytes) else {
+            state.set_error("-2 invalid argument: mesh uv buffer is out of range");
             return 0u64;
         };
         let mut position_values = Vec::with_capacity(position_count as usize / 3);
@@ -208,12 +266,71 @@ pub extern "C" fn unitas_runtime_render_mesh_create(
         for index in 0..index_count as usize {
             index_values.push(read_u32_le(&state.path_buffer, index_offset + index * 4));
         }
+        let mut uv_values = Vec::with_capacity(uv_count as usize / 2);
+        for index in 0..uv_count as usize / 2 {
+            let start = uv_offset + index * 8;
+            uv_values.push([
+                read_f32_le(&state.path_buffer, start),
+                read_f32_le(&state.path_buffer, start + 4),
+            ]);
+        }
         state
             .runtime
-            .create_render_mesh(position_values, normal_values, index_values)
+            .create_render_mesh_with_uvs(position_values, normal_values, index_values, uv_values)
     })
     .unwrap_or_default()
 }
+}
+
+/// The mesh records the render store holds for the renderers that draw them,
+/// so the mesh tests read the vertices, the attributes and the bounds the
+/// store computed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenderMeshSnapshot {
+    /// The vertex positions the store holds.
+    pub positions: Vec<[f32; 3]>,
+    /// The vertex normals the store holds.
+    pub normals: Vec<[f32; 3]>,
+    /// The index buffer the store holds.
+    pub indices: Vec<u32>,
+    /// The UV attribute the store computed.
+    pub uvs: Vec<[f32; 2]>,
+    /// The local-space bounds the store computed.
+    pub bounds: Option<([f32; 3], [f32; 3])>,
+}
+
+/// The mesh records the render store holds for the renderers that draw them.
+pub fn test_read_render_meshes(handle: u64) -> Vec<RenderMeshSnapshot> {
+    with_runtime_state(handle, |state| {
+        state
+            .runtime
+            .scene_renderables()
+            .iter()
+            .map(|renderable| RenderMeshSnapshot {
+                positions: renderable
+                    .mesh
+                    .positions
+                    .iter()
+                    .map(|position| [position.x, position.y, position.z])
+                    .collect(),
+                normals: renderable
+                    .mesh
+                    .normals
+                    .iter()
+                    .map(|normal| [normal.x, normal.y, normal.z])
+                    .collect(),
+                indices: renderable.mesh.indices.clone(),
+                uvs: renderable.attributes.uvs.clone(),
+                bounds: renderable.bounds.map(|bounds| {
+                    (
+                        [bounds.min.x, bounds.min.y, bounds.min.z],
+                        [bounds.max.x, bounds.max.y, bounds.max.z],
+                    )
+                }),
+            })
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 ffi_export! {

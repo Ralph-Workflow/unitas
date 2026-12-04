@@ -38,6 +38,7 @@ UI_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_ui.rs"
 VIDEO_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_video.rs"
 NAVIGATION_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_navigation.rs"
 WHEEL_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_wheel.rs"
+IMGUI_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_imgui.rs"
 
 BEGIN_MARKER = "        // BEGIN GENERATED: tools/emit_bindings.py"
 END_MARKER = "        // END GENERATED: tools/emit_bindings.py"
@@ -67,6 +68,11 @@ CS_TYPES = {
     "*mut f32": "IntPtr",
     "*const f32": "IntPtr",
     "*mut u8": "IntPtr",
+    "*const u8": "IntPtr",
+    "*mut u16": "IntPtr",
+    "*const u16": "IntPtr",
+    "*mut u32": "IntPtr",
+    "*const u32": "IntPtr",
 }
 
 FUNCTION_POINTER_PREFIX = 'extern "C" fn('
@@ -227,6 +233,7 @@ ABI_OBJECTS_PAIR = TargetPair(
         "unitas_runtime_object_set_parent",
         "unitas_runtime_object_parent",
         "unitas_runtime_object_create_body",
+        "unitas_runtime_object_create_mesh_body",
     ),
     metadata={},
 )
@@ -649,6 +656,21 @@ WHEEL_PAIR = TargetPair(
     prefix="unitas_runtime_wheel_",
 )
 
+IMGUI_PAIR = TargetPair(
+    source=IMGUI_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Imgui.cs",
+    label="imgui",
+    prefix="unitas_runtime_imgui_",
+)
+
+RENDER_MESH_PAIR = TargetPair(
+    source=RENDER_SOURCE,
+    target=BRIDGE / "RuntimeInterop.RenderMesh.cs",
+    label="render-mesh",
+    line_limit=DECLARATION_LINE_LIMIT,
+    exports=("unitas_runtime_render_mesh_create_with_uvs",),
+)
+
 EXTENDED_PAIRS = (
     PHYSICS2D_QUERIES_PAIR,
     EFFECTORS2D_PAIR,
@@ -673,6 +695,8 @@ EXTENDED_PAIRS = (
     VIDEO_PAIR,
     UI_PAIR,
     NAVIGATION_PAIR,
+    IMGUI_PAIR,
+    RENDER_MESH_PAIR,
 )
 
 PAIRS = (

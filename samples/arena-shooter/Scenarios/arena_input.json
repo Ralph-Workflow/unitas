@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "delta_seconds": 0.016666666666666666,
+  "duration_frames": 1800,
+  "events": [
+    { "frame": 0, "kind": "key", "key": "W", "pressed": true },
+    { "frame": 0, "kind": "key", "key": "RightArrow", "pressed": true },
+    { "frame": 450, "kind": "key", "key": "W", "pressed": false },
+    { "frame": 450, "kind": "key", "key": "RightArrow", "pressed": false },
+    { "frame": 450, "kind": "key", "key": "D", "pressed": true },
+    { "frame": 450, "kind": "key", "key": "UpArrow", "pressed": true },
+    { "frame": 900, "kind": "key", "key": "D", "pressed": false },
+    { "frame": 900, "kind": "key", "key": "UpArrow", "pressed": false },
+    { "frame": 900, "kind": "key", "key": "S", "pressed": true },
+    { "frame": 900, "kind": "key", "key": "LeftArrow", "pressed": true },
+    { "frame": 1350, "kind": "key", "key": "S", "pressed": false },
+    { "frame": 1350, "kind": "key", "key": "LeftArrow", "pressed": false },
+    { "frame": 1350, "kind": "key", "key": "A", "pressed": true },
+    { "frame": 1350, "kind": "key", "key": "DownArrow", "pressed": true },
+    { "frame": 1800, "kind": "key", "key": "A", "pressed": false },
+    { "frame": 1800, "kind": "key", "key": "DownArrow", "pressed": false }
+  ]
+}

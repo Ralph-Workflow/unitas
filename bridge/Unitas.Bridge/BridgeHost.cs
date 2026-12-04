@@ -254,6 +254,7 @@ namespace Unitas.Bridge
             MeshRenderer.Provider = _renderProvider;
             Light.Provider = _renderProvider;
             UnityEngine.UI.Ui.Provider = _uiProvider;
+            UnityEngine.Imgui.Provider = ImguiProvider;
             TrailRenderer.Provider = _trailProvider;
             ParticleSystem.Provider = _particleSystemProvider;
             SpriteRenderer.Provider = _spriteProvider;
@@ -679,6 +680,10 @@ namespace Unitas.Bridge
                 if (ReferenceEquals(UnityEngine.UI.Ui.Provider, _uiProvider))
                 {
                     UnityEngine.UI.Ui.Provider = null;
+                }
+                if (ReferenceEquals(UnityEngine.Imgui.Provider, _imguiProvider))
+                {
+                    UnityEngine.Imgui.Provider = null;
                 }
                 if (ReferenceEquals(TrailRenderer.Provider, _trailProvider))
                 {
@@ -1189,6 +1194,7 @@ namespace Unitas.Bridge
 
         private void OnFixedUpdate(ulong scriptHandle, double fixedDeltaSeconds)
         {
+            DispatchImgui();
             EnsureInputSystemUpdatedForTick();
             SyncSimulatedTransforms();
             _fixedUpdatePhaseHandles.Add(scriptHandle);
@@ -1202,6 +1208,7 @@ namespace Unitas.Bridge
 
         private void OnUpdate(ulong scriptHandle, double deltaSeconds)
         {
+            DispatchImgui();
             EnsureInputSystemUpdatedForTick();
             SyncSimulatedTransforms();
             _updatePhaseHandles.Add(scriptHandle);

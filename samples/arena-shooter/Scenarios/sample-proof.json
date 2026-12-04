@@ -1,0 +1,253 @@
+{
+  "project": "arena-shooter",
+  "front_ends": [
+    "scripted",
+    "headless_editor",
+    "packaged_replay"
+  ],
+  "entries": [
+    {
+      "id": "happy_path_record",
+      "scenario": "Scenarios/happy_path_record.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [
+        "Scenarios/arena_input.json"
+      ],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
+      "id": "happy_path_replay",
+      "scenario": "Scenarios/happy_path_replay.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [
+        "Scenarios/arena_input.json"
+      ],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
+      "id": "happy_path_packaged",
+      "scenario": "Scenarios/happy_path_replay.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [
+        "Scenarios/arena_input.json"
+      ],
+      "enabled": true,
+      "packaged": {
+        "assertions": [
+          "Enemy killed: kills 1, score 10, multiplier x1",
+          "Wave 1 cleared: 24 kills, score 1640",
+          "Wave 2 cleared: 12 kills, score 960",
+          "Wave 3 cleared: 8 kills, score 640",
+          "Run summary: score 3240, kills 44, best multiplier x8"
+        ]
+      },
+      "front_ends": [
+        "scripted",
+        "packaged_replay"
+      ]
+    },
+    {
+      "id": "peak_load",
+      "scenario": "Scenarios/peak_load.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
+      "id": "peak_load_packaged",
+      "scenario": "Scenarios/peak_load.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "packaged": {
+        "assertions": [
+          "Debug command peak_load: seed 1234 wave 10 peak state ready, god mode on",
+          "Pool peak: projectiles 2000, enemies 300",
+          "Fire request dropped: pool empty",
+          "Arena containment: 0 projectiles outside the arena",
+          "Instantiations after warm-up 0"
+        ]
+      },
+      "front_ends": [
+        "scripted",
+        "packaged_replay"
+      ]
+    },
+    {
+      "id": "seeded_arenas",
+      "scenario": "Scenarios/seeded_arenas.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
+      "id": "seeded_arenas_packaged",
+      "scenario": "Scenarios/seeded_arenas.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "packaged": {
+        "assertions": [
+          "Arena generated: seed 1234",
+          "Arena vertex count above 65535",
+          "Arena layout stable: seed 1234",
+          "Arena layout differs: seed 1235",
+          "Arena layout stable: seed 1235"
+        ]
+      },
+      "front_ends": [
+        "scripted",
+        "packaged_replay"
+      ]
+    },
+    {
+      "id": "debug_overlay",
+      "scenario": "Scenarios/debug_overlay.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
+      "id": "debug_overlay_packaged",
+      "scenario": "Scenarios/debug_overlay.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "packaged": {
+        "assertions": [
+          "Debug overlay open at 16, 16",
+          "Debug overlay moved to 56, 56",
+          "Debug overlay click consumed: weapon did not fire",
+          "God mode on",
+          "Time scale 0\\.5",
+          "Debug spawn 50: enemies spawned 50",
+          "God mode: damage taken 0"
+        ]
+      },
+      "front_ends": [
+        "scripted",
+        "packaged_replay"
+      ]
+    },
+    {
+      "id": "retry_same_seed",
+      "scenario": "Scenarios/retry_same_seed.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
+      "id": "retry_same_seed_packaged",
+      "scenario": "Scenarios/retry_same_seed.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "packaged": {
+        "assertions": [
+          "Drone destroyed: lives 0",
+          "Results screen open: wave 1, kills 0, score 0, medal none",
+          "Retry same seed: seed 1234",
+          "Arena layout stable: seed 1234",
+          "Pool reset: projectiles 2000, enemies 300",
+          "Live objects after retry: enemies 0, projectiles 0"
+        ]
+      },
+      "front_ends": [
+        "scripted",
+        "packaged_replay"
+      ]
+    },
+    {
+      "id": "editor_happy_path_replay",
+      "scenario": "Scenarios/happy_path_replay.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [
+        "Scenarios/arena_input.json"
+      ],
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
+    },
+    {
+      "id": "editor_peak_load",
+      "scenario": "Scenarios/peak_load.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
+    },
+    {
+      "id": "editor_seeded_arenas",
+      "scenario": "Scenarios/seeded_arenas.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
+    },
+    {
+      "id": "editor_debug_overlay",
+      "scenario": "Scenarios/debug_overlay.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
+    },
+    {
+      "id": "editor_retry_same_seed",
+      "scenario": "Scenarios/retry_same_seed.json",
+      "arguments": [],
+      "persistence": null,
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "headless_editor"
+      ]
+    }
+  ]
+}

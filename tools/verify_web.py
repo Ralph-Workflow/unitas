@@ -1840,6 +1840,13 @@ def emscripten_build_env() -> dict[str, str]:
     }
 
 
+def msbuild_exec_env() -> dict[str, str]:
+    temp_root = Path.home() / ".cache" / "unitas" / "verify-tmp"
+    temp_root.mkdir(parents=True, exist_ok=True)
+    temp_root.chmod(0o700)
+    return {**os.environ, "TMPDIR": str(temp_root)}
+
+
 def run_build_gates() -> int:
     rc, _ = run_step(
         "build-wasm-module",
@@ -1868,6 +1875,7 @@ def run_build_gates() -> int:
             "-p:UnitasWebHost=true",
         ),
         PUBLISH_BUDGET_SECONDS,
+        env=msbuild_exec_env(),
     )
     if rc != 0:
         return rc

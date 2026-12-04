@@ -40,6 +40,17 @@ fn runtime_with_tone(muted: bool) -> Result<Runtime, Box<dyn std::error::Error>>
     Ok(runtime)
 }
 
+/// Advances one frame budget through the runtime.
+///
+/// The runtime's first tick creates the script instances and initializes them,
+/// so it does not advance a frame; the headless proof ticks once more to
+/// render the frame budget the UpdateAudio phase mixes and publishes.
+fn advance_one_frame(runtime: &mut Runtime) -> Result<(), Box<dyn std::error::Error>> {
+    runtime.tick(1.0 / 60.0)?;
+    runtime.tick(1.0 / 60.0)?;
+    Ok(())
+}
+
 fn window_rms() -> (usize, f32) {
     let mut samples = vec![0.0f32; WINDOW];
     let written = output_tap().read_channel(0, &mut samples);
@@ -63,7 +74,7 @@ fn a_headless_tick_publishes_the_mixed_signal_to_the_post_mix_tap()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut runtime = runtime_with_tone(false)?;
-    runtime.tick(1.0 / 60.0)?;
+    advance_one_frame(&mut runtime)?;
 
     let (written, rms) = window_rms();
     assert!(
@@ -103,7 +114,7 @@ fn a_muted_source_publishes_silence_to_the_post_mix_tap() -> Result<(), Box<dyn 
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut runtime = runtime_with_tone(true)?;
-    runtime.tick(1.0 / 60.0)?;
+    advance_one_frame(&mut runtime)?;
 
     let (written, rms) = window_rms();
     assert!(

@@ -13,6 +13,8 @@ namespace Unitas.Bridge
         private const int RayFloats = 6;
         private const int VectorBytes = 12;
         private const int VectorFloats = 3;
+        private const int UvBytes = 8;
+        private const int UvFloats = 2;
         private const int IndexBytes = 4;
 
         private readonly ulong _runtimeHandle;
@@ -22,7 +24,7 @@ namespace Unitas.Bridge
             _runtimeHandle = runtimeHandle;
         }
 
-        public ulong CreateMesh(Vector3[] vertices, Vector3[] normals, int[] triangles)
+        public ulong CreateMesh(Vector3[] vertices, Vector3[] normals, int[] triangles, Vector2[] uvs, IndexFormat indexFormat)
         {
             if (_runtimeHandle == 0UL)
             {
@@ -32,18 +34,23 @@ namespace Unitas.Bridge
             int positionBytes = vertices.Length * VectorBytes;
             int normalBytes = normals.Length * VectorBytes;
             int indexBytes = triangles.Length * IndexBytes;
-            IntPtr buffer = AcquirePathBuffer(positionBytes + normalBytes + indexBytes);
+            int uvBytes = uvs.Length * UvBytes;
+            IntPtr buffer = AcquirePathBuffer(positionBytes + normalBytes + indexBytes + uvBytes);
             Marshal.Copy(EncodeVectors(vertices), 0, buffer, positionBytes);
             Marshal.Copy(EncodeVectors(normals), 0, buffer + positionBytes, normalBytes);
             Marshal.Copy(EncodeIndices(triangles), 0, buffer + positionBytes + normalBytes, indexBytes);
-            return RuntimeInterop.unitas_runtime_mesh_create(
+            Marshal.Copy(EncodeUvs(uvs), 0, buffer + positionBytes + normalBytes + indexBytes, uvBytes);
+            return RuntimeInterop.unitas_runtime_render_mesh_create_with_uvs(
                 _runtimeHandle,
                 buffer,
                 (uint)(vertices.Length * VectorFloats),
                 buffer + positionBytes,
                 (uint)(normals.Length * VectorFloats),
                 buffer + positionBytes + normalBytes,
-                (uint)triangles.Length);
+                (uint)triangles.Length,
+                buffer + positionBytes + normalBytes + indexBytes,
+                (uint)(uvs.Length * UvFloats),
+                (uint)indexFormat);
         }
 
         public void DestroyMesh(ulong meshHandle)
@@ -336,6 +343,19 @@ namespace Unitas.Bridge
                 WriteSingle(bytes, offset, values[index].x);
                 WriteSingle(bytes, offset + 4, values[index].y);
                 WriteSingle(bytes, offset + 8, values[index].z);
+            }
+
+            return bytes;
+        }
+
+        private static byte[] EncodeUvs(Vector2[] values)
+        {
+            byte[] bytes = new byte[values.Length * UvBytes];
+            for (int index = 0; index < values.Length; index++)
+            {
+                int offset = index * UvBytes;
+                WriteSingle(bytes, offset, values[index].x);
+                WriteSingle(bytes, offset + 4, values[index].y);
             }
 
             return bytes;

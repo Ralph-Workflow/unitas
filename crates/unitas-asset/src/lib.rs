@@ -35,6 +35,7 @@ pub use scene::scene_ui;
 pub mod scene_save;
 pub mod scene_terrain;
 pub mod script_fields;
+pub mod scriptable_object;
 pub mod terrain_import;
 pub mod texture;
 pub mod trail;

@@ -1,0 +1,67 @@
+{
+  "name": "arena_seeded_arenas",
+  "absent_logs": [
+    "Arena layout unstable"
+  ],
+  "steps": [
+    { "load_scene": { "path": "Assets/Scenes/Arena.unity" } },
+    { "tick": { "frames": 180, "delta_seconds": 0.016666666666666666 } },
+    { "inject_key": { "key": "R", "pressed": true } },
+    { "tick": { "frames": 2, "delta_seconds": 0.016666666666666666 } },
+    { "inject_key": { "key": "R", "pressed": false } },
+    { "tick": { "frames": 120, "delta_seconds": 0.016666666666666666 } },
+    { "inject_key": { "key": "Y", "pressed": true } },
+    { "tick": { "frames": 2, "delta_seconds": 0.016666666666666666 } },
+    { "inject_key": { "key": "Y", "pressed": false } },
+    { "tick": { "frames": 120, "delta_seconds": 0.016666666666666666 } },
+    { "inject_key": { "key": "R", "pressed": true } },
+    { "tick": { "frames": 2, "delta_seconds": 0.016666666666666666 } },
+    { "inject_key": { "key": "R", "pressed": false } },
+    { "tick": { "frames": 120, "delta_seconds": 0.016666666666666666 } }
+  ],
+  "checkpoints": [
+    {
+      "id": "the_drone_waits_at_the_arena_center",
+      "after_step": 1,
+      "kind": "transform_position",
+      "object": "Drone",
+      "expected": [0, 1, 0],
+      "tolerance": 0.05
+    },
+    {
+      "id": "the_arena_generates_for_seed_1234",
+      "after_step": 14,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Arena generated: seed 1234"
+    },
+    {
+      "id": "the_floor_mesh_needs_32_bit_indices",
+      "after_step": 14,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Arena vertex count above 65535"
+    },
+    {
+      "id": "seed_1234_repeats_its_layout",
+      "after_step": 14,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Arena layout stable: seed 1234"
+    },
+    {
+      "id": "seed_1235_generates_a_different_layout",
+      "after_step": 14,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Arena layout differs: seed 1235"
+    },
+    {
+      "id": "seed_1235_repeats_its_layout",
+      "after_step": 14,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Arena layout stable: seed 1235"
+    }
+  ]
+}

@@ -447,6 +447,8 @@ pub struct Runtime {
     pub(crate) input: InputState,
     pub(crate) render: RenderWorld,
     pub(crate) ui_screen_size: Option<[f32; 2]>,
+    /// The immediate-mode GUI the scripts draw with OnGUI.
+    pub(crate) imgui: crate::canvas::ImguiState,
     pub(crate) gpu_renderer: Option<Arc<Renderer>>,
     pub(crate) pending_ui_clicks: Vec<u64>,
     pub(crate) ui_pressed_button: Option<EntityId>,
@@ -526,6 +528,7 @@ impl Runtime {
             input: InputState::with_default_axes(),
             render: RenderWorld::default(),
             ui_screen_size: None,
+            imgui: crate::canvas::ImguiState::default(),
             gpu_renderer: None,
             pending_ui_clicks: Vec::new(),
             ui_pressed_button: None,

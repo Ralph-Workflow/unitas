@@ -252,6 +252,20 @@ pub struct PointerFrame {
     pub primary_released: bool,
 }
 
+/// The input edges of one frame: the mouse buttons and the keys that went
+/// down and came up while the frame ran.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InputEdges {
+    /// The mouse buttons that went down.
+    pub mouse_pressed: Vec<u32>,
+    /// The mouse buttons that came up.
+    pub mouse_released: Vec<u32>,
+    /// The keys that went down.
+    pub keys_pressed: Vec<u32>,
+    /// The keys that came up.
+    pub keys_released: Vec<u32>,
+}
+
 #[derive(Debug, Clone)]
 pub struct InputState {
     keys_down: HashSet<u32>,
@@ -727,6 +741,31 @@ impl InputState {
             mask |= STATE_RELEASED;
         }
         mask
+    }
+
+    /// The input edges of the frame: the mouse buttons and the keys that
+    /// went down and came up while the frame ran.
+    pub fn frame_edges(&self) -> InputEdges {
+        InputEdges {
+            mouse_pressed: self.mouse_pressed.iter().copied().collect(),
+            mouse_released: self.mouse_released.iter().copied().collect(),
+            keys_pressed: self.keys_pressed.iter().copied().collect(),
+            keys_released: self.keys_released.iter().copied().collect(),
+        }
+    }
+
+    /// Drops the edges of a mouse button, so a GUI that consumed the event
+    /// keeps the input system from seeing it.
+    pub fn consume_mouse_button(&mut self, button: u32) {
+        self.mouse_pressed.remove(&button);
+        self.mouse_released.remove(&button);
+    }
+
+    /// Drops the edges of a key, so a GUI that consumed the event keeps the
+    /// input system from seeing it.
+    pub fn consume_key(&mut self, key: u32) {
+        self.keys_pressed.remove(&key);
+        self.keys_released.remove(&key);
     }
 
     pub fn gamepad_button_state(&self, button: u32) -> u32 {

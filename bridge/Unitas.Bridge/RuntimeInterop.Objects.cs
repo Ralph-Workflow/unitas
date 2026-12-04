@@ -43,6 +43,9 @@ namespace Unitas.Bridge
             double halfZ,
             double height,
             uint isTrigger);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_object_create_mesh_body(ulong handle, ulong entity, ulong mesh, uint convex, uint isTrigger);
         // END GENERATED: tools/emit_bindings.py abi-objects
     }
 }

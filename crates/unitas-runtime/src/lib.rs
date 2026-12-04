@@ -1,6 +1,7 @@
 #[macro_use]
 mod abi;
 pub mod abi_audio_analysis;
+pub mod abi_imgui;
 pub mod abi_localization;
 pub mod abi_net;
 pub mod abi_ui_events;

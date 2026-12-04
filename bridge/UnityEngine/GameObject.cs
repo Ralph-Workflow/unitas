@@ -633,6 +633,19 @@ namespace UnityEngine
             {
                 wheelProvider.TryAttachWheel(_nativeEntityId, wheel);
             }
+            else if (component is MeshCollider mesh)
+            {
+                IMeshColliderProvider? meshProvider = MeshColliderProvider.Provider;
+                ulong meshHandle = mesh.RuntimeMeshHandle;
+                if (meshProvider != null && meshHandle != 0UL)
+                {
+                    meshProvider.TryCreateMeshBody(
+                        _nativeEntityId,
+                        meshHandle,
+                        mesh.convex,
+                        mesh.isTrigger);
+                }
+            }
         }
 
         public ComponentOperationResult TryRemoveComponentForAgent(Component component)

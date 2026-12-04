@@ -148,6 +148,7 @@ namespace Unitas.PlayerHost.Web
             Physics.Provider = physics;
             Physics2D.Provider = physics;
             CharacterController.Provider = physics;
+            MeshColliderProvider.Provider = physics;
             RuntimeObjectProvider.Current = _runtimeObjects;
             RuntimeObjectProvider.ScriptFactoryRegistrar = ScriptGlueRegistry.RegisterTypeFactory;
         }

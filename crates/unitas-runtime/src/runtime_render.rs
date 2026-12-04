@@ -716,6 +716,26 @@ impl Runtime {
         removed
     }
 
+    pub(crate) fn render_mesh_collision_geometry(
+        &self,
+        handle: u64,
+    ) -> Option<(Vec<[f64; 3]>, Vec<u32>)> {
+        let slot = self.render.meshes.get(&handle)?;
+        let vertices = slot
+            .mesh
+            .positions
+            .iter()
+            .map(|position| {
+                [
+                    f64::from(position.x),
+                    f64::from(position.y),
+                    f64::from(position.z),
+                ]
+            })
+            .collect();
+        Some((vertices, slot.mesh.indices.clone()))
+    }
+
     pub(crate) fn create_render_material(&mut self) -> u64 {
         let handle = self.render.allocate();
         self.render

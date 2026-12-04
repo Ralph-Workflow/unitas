@@ -625,7 +625,7 @@ MonoBehaviour:
 
             private ulong _nextRendererHandle = 17UL;
 
-            public ulong CreateMesh(Vector3[] vertices, Vector3[] normals, int[] triangles)
+            public ulong CreateMesh(Vector3[] vertices, Vector3[] normals, int[] triangles, Vector2[] uvs, IndexFormat indexFormat)
             {
                 return 7UL;
             }

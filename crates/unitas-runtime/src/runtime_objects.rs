@@ -1,7 +1,5 @@
 use unitas_asset::scene::UiBinding;
-use unitas_core::{
-    CoreError, EntityId, IDENTITY_ROTATION, SceneGraph, multiply_rotation, normalize_rotation,
-};
+use unitas_core::{CoreError, EntityId, SceneGraph, multiply_rotation, normalize_rotation};
 use unitas_physics::{
     BodyDesc, BodyRole, ColliderShape, CollisionDetectionMode3D, PhysicsError, Shape,
 };
@@ -348,6 +346,39 @@ impl Runtime {
             },
             _ => return Err(RuntimeError::Physics(PhysicsError::InvalidBody(entity))),
         };
+        self.install_runtime_body(entity, ColliderShape::Primitive(shape), is_trigger)
+    }
+
+    pub fn create_runtime_mesh_body(
+        &mut self,
+        entity: EntityId,
+        mesh: u64,
+        convex: bool,
+        is_trigger: bool,
+    ) -> Result<(), RuntimeError> {
+        if entity.as_u64() == 0 {
+            return Err(RuntimeError::EntityNotFound(entity));
+        }
+        let Some((vertices, indices)) = self.render_mesh_collision_geometry(mesh) else {
+            return Err(RuntimeError::NotFound);
+        };
+        self.install_runtime_body(
+            entity,
+            ColliderShape::Mesh {
+                vertices,
+                indices,
+                convex,
+            },
+            is_trigger,
+        )
+    }
+
+    fn install_runtime_body(
+        &mut self,
+        entity: EntityId,
+        collider_shape: ColliderShape,
+        is_trigger: bool,
+    ) -> Result<(), RuntimeError> {
         let Some((scene_idx, world_tf)) = self.find_entity_world_transform(entity) else {
             return Err(RuntimeError::EntityNotFound(entity));
         };
@@ -368,7 +399,7 @@ impl Runtime {
             velocity: [0.0; 3],
             use_gravity: false,
             is_trigger,
-            collider_shape: ColliderShape::Primitive(shape),
+            collider_shape,
             layer: 1,
             role: BodyRole::Static,
             friction: 0.6,
@@ -380,7 +411,6 @@ impl Runtime {
             .world_3d_mut()
             .add_body_with_default_material(entity, desc)?;
         self.record_scene_body_offset(scene_idx, entity);
-        let _ = IDENTITY_ROTATION;
         Ok(())
     }
 }

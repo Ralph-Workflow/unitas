@@ -276,7 +276,8 @@ pub fn identify_asset_family(
         return Some(identified);
     }
 
-    identify_yaml_family(bytes, &asset_label)
+    let guid = meta_text.and_then(crate::meta::guid_from_meta_text);
+    identify_yaml_family(bytes, &asset_label, guid.as_deref())
 }
 
 fn identify_extension_family(
@@ -465,14 +466,19 @@ fn identify_meta_family(meta_text: Option<&str>) -> Option<IdentifiedAssetFamily
     None
 }
 
-fn identify_yaml_family(bytes: &[u8], asset_label: &str) -> Option<IdentifiedAssetFamily> {
-    let (family, outcome) = identify_yaml_document_family(bytes, asset_label)?;
+fn identify_yaml_family(
+    bytes: &[u8],
+    asset_label: &str,
+    guid: Option<&str>,
+) -> Option<IdentifiedAssetFamily> {
+    let (family, outcome) = identify_yaml_document_family(bytes, asset_label, guid)?;
     Some(IdentifiedAssetFamily { family, outcome })
 }
 
 fn identify_yaml_document_family(
     bytes: &[u8],
     asset_label: &str,
+    guid: Option<&str>,
 ) -> Option<(RecognizedAssetFamily, ImportOutcome)> {
     let text = std::str::from_utf8(bytes).ok()?;
     let stream = unity_yaml::parse(text).ok()?;
@@ -522,7 +528,7 @@ fn identify_yaml_document_family(
                 crate::localization::LocalizationAssetKind::StringTable,
             ),
         )),
-        "MonoBehaviour" => identify_mono_behaviour_family(body, bytes, asset_label),
+        "MonoBehaviour" => identify_mono_behaviour_family(body, bytes, asset_label, guid),
         _ => None,
     }
 }
@@ -531,6 +537,7 @@ fn identify_mono_behaviour_family(
     body: &Node,
     bytes: &[u8],
     asset_label: &str,
+    guid: Option<&str>,
 ) -> Option<(RecognizedAssetFamily, ImportOutcome)> {
     if let Some(kind) = crate::localization::classify_body(body) {
         let family = match kind {
@@ -556,9 +563,47 @@ fn identify_mono_behaviour_family(
         )),
         None => Some((
             RecognizedAssetFamily::ScriptableObject,
-            ImportOutcome::ready(),
+            scriptable_object_outcome(bytes, asset_label, guid),
         )),
     }
+}
+
+fn scriptable_object_outcome(bytes: &[u8], asset_label: &str, guid: Option<&str>) -> ImportOutcome {
+    let asset = guid.unwrap_or(asset_label);
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(_) => {
+            return ImportOutcome::failed(ImportDiagnostic::new(
+                asset_label,
+                format!("the asset {asset} is not text, so its fields cannot be read"),
+                "the asset cannot be imported; its content stays unavailable",
+            ));
+        }
+    };
+    let stream = match unity_yaml::parse(text) {
+        Ok(stream) => stream,
+        Err(error) => {
+            return ImportOutcome::failed(ImportDiagnostic::new(
+                asset_label,
+                format!("the asset {asset} does not parse: {error}"),
+                "the asset cannot be imported; its content stays unavailable",
+            ));
+        }
+    };
+    let record = crate::scriptable_object::parse_scriptable_object(asset, &stream);
+    let Some(diagnostic) = record.diagnostics.first() else {
+        return ImportOutcome::ready();
+    };
+    let mut reported = ImportDiagnostic::new(
+        asset_label,
+        diagnostic.message.clone(),
+        "the asset is imported with the fields it names; the reported field keeps its authored value",
+    )
+    .partially_usable();
+    if !diagnostic.field_name.is_empty() {
+        reported = reported.with_sub_object(diagnostic.field_name.clone());
+    }
+    ImportOutcome::limited(reported)
 }
 
 fn tilemap_outcome(bytes: &[u8], asset_label: &str) -> ImportOutcome {

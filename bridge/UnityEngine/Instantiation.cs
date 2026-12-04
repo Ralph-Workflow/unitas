@@ -92,6 +92,18 @@ namespace UnityEngine
                     copy.direction = capsule.direction;
                     target.AttachComponent(copy, typeof(CapsuleCollider));
                     target.NotifyRuntimeColliderAttached(copy);
+                    continue;
+                }
+
+                if (component is MeshCollider mesh)
+                {
+                    MeshCollider copy = new MeshCollider();
+                    copy.isTrigger = mesh.isTrigger;
+                    copy.center = mesh.center;
+                    copy.convex = mesh.convex;
+                    copy.sharedMesh = mesh.sharedMesh;
+                    target.AttachComponent(copy, typeof(MeshCollider));
+                    target.NotifyRuntimeColliderAttached(copy);
                 }
             }
         }

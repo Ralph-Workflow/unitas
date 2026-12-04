@@ -15,7 +15,8 @@ namespace Unitas.PlayerHost.Web
         IPhysicsProvider,
         IPhysicsRigidbodyDepthProvider,
         IPhysics2DProvider,
-        ICharacterControllerProvider
+        ICharacterControllerProvider,
+        IMeshColliderProvider
     {
         private readonly ulong _runtimeHandle;
 
@@ -142,6 +143,21 @@ namespace Unitas.PlayerHost.Web
         public bool TryGetBodyPosition(ulong entity, out Vector3 position)
         {
             return TryReadBodyVector(entity, RuntimeInterop.unitas_runtime_body_position, out position);
+        }
+
+        public bool TryCreateMeshBody(ulong entity, ulong meshHandle, bool convex, bool isTrigger)
+        {
+            if (_runtimeHandle == 0 || entity == 0 || meshHandle == 0)
+            {
+                return false;
+            }
+
+            return RuntimeInterop.unitas_runtime_object_create_mesh_body(
+                _runtimeHandle,
+                entity,
+                meshHandle,
+                convex ? 1U : 0U,
+                isTrigger ? 1U : 0U) == 0;
         }
 
         public bool TryGetBodyVelocity(ulong entity, out Vector3 velocity)

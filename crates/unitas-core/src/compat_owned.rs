@@ -488,6 +488,16 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
         capability: "3D bodies, colliders, joints, queries, and events",
         parts: &[
             OwnedCapabilityPart {
+                behavior: "a mesh built at runtime becomes a collider body that blocks other bodies from the frame it is assigned, and a reassigned mesh replaces that body",
+                location: "crates/unitas-runtime/src/runtime_objects.rs",
+                evidence: &[
+                    "crates/unitas-runtime/tests/mesh_collider_tests.rs::runtime_mesh_collider_body_blocks_a_dynamic_sphere_in_the_same_frame",
+                    "crates/unitas-runtime/tests/mesh_collider_tests.rs::runtime_mesh_collider_body_replaces_the_body_when_the_mesh_is_reassigned",
+                    "crates/unitas-physics/tests/mesh_shape_tests.rs::a_static_non_convex_mesh_body_blocks_a_dynamic_sphere_in_the_same_frame",
+                ],
+                missing: None,
+            },
+            OwnedCapabilityPart {
                 behavior: "3D rigid bodies and colliders are simulated with forces and impulses",
                 location: "crates/unitas-physics/src/world.rs",
                 evidence: &[
@@ -1482,6 +1492,15 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
         capability: "Resource loading, residency, release, and content catalogs",
         parts: &[
             OwnedCapabilityPart {
+                behavior: "a ScriptableObject .asset file loads as an instance of its script type with the authored fields applied, and malformed content names the asset and the field at fault",
+                location: "crates/unitas-asset/src/scriptable_object.rs",
+                evidence: &[
+                    "crates/unitas-asset/tests/scriptable_object_tests.rs::a_scriptable_object_asset_parses_the_fields_it_authors",
+                    "crates/unitas-asset/tests/scriptable_object_tests.rs::a_malformed_field_reports_the_asset_and_the_field_at_fault",
+                ],
+                missing: None,
+            },
+            OwnedCapabilityPart {
                 behavior: "Resources.Load, Resources.LoadAll, and Resources.LoadAsync find assets in any Resources folder by their path without the extension, a missing path returns null, and Resources.UnloadAsset and Resources.UnloadUnusedAssets release them",
                 location: "bridge/UnityEngine/Resources.cs",
                 evidence: &[
@@ -2070,6 +2089,15 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
         owning_spec: "rendering-and-animation.md",
         capability: "Meshes, skinning, blend shapes, materials, textures, and shaders",
         parts: &[
+            OwnedCapabilityPart {
+                behavior: "a runtime mesh carries UVs and 32-bit indices, and the 16-bit index format refuses a mesh with more than 65,535 vertices by naming the mesh",
+                location: "bridge/UnityEngine/Mesh.cs",
+                evidence: &[
+                    "crates/unitas-runtime/tests/mesh_u32_uv_tests.rs::mesh_with_more_than_65535_vertices_registers_with_its_attributes_and_bounds",
+                    "crates/unitas-runtime/tests/mesh_u32_uv_tests.rs::the_16_bit_index_format_refuses_a_mesh_with_more_than_65535_vertices",
+                ],
+                missing: None,
+            },
             OwnedCapabilityPart {
                 behavior: "cube, UV sphere, and buffer-backed triangle meshes with normals, UVs, and tangents are constructed and rendered",
                 location: "crates/unitas-render/src/mesh.rs",

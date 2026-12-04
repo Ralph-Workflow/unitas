@@ -1,0 +1,60 @@
+{
+  "name": "arena_peak_load",
+  "absent_logs": [
+    "Pool cap exceeded"
+  ],
+  "steps": [
+    { "load_scene": { "path": "Assets/Scenes/Arena.unity" } },
+    { "tick": { "frames": 180, "delta_seconds": 0.016666666666666666 } },
+    { "inject_key": { "key": "Z", "pressed": true } },
+    { "tick": { "frames": 2, "delta_seconds": 0.016666666666666666 } },
+    { "inject_key": { "key": "Z", "pressed": false } },
+    { "tick": { "frames": 3600, "delta_seconds": 0.016666666666666666 } },
+    { "tick": { "frames": 60, "delta_seconds": 0.016666666666666666 } }
+  ],
+  "checkpoints": [
+    {
+      "id": "the_drone_waits_at_the_arena_center",
+      "after_step": 1,
+      "kind": "transform_position",
+      "object": "Drone",
+      "expected": [0, 1, 0],
+      "tolerance": 0.05
+    },
+    {
+      "id": "the_peak_load_command_enters_the_wave_10_state",
+      "after_step": 7,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Debug command peak_load: seed 1234 wave 10 peak state ready, god mode on"
+    },
+    {
+      "id": "the_pools_reach_their_caps",
+      "after_step": 7,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Pool peak: projectiles 2000, enemies 300"
+    },
+    {
+      "id": "a_fire_request_is_dropped_when_the_pool_is_empty",
+      "after_step": 7,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Fire request dropped: pool empty"
+    },
+    {
+      "id": "no_projectile_leaves_the_arena",
+      "after_step": 7,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Arena containment: 0 projectiles outside the arena"
+    },
+    {
+      "id": "nothing_is_instantiated_after_the_warm_up",
+      "after_step": 7,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Instantiations after warm-up 0"
+    }
+  ]
+}

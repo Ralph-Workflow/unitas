@@ -1,0 +1,71 @@
+{
+  "name": "arena_happy_path_replay",
+  "absent_logs": [
+    "Enemy killed twice"
+  ],
+  "steps": [
+    { "load_scene": { "path": "Assets/Scenes/Arena.unity" } },
+    { "tick": { "frames": 180, "delta_seconds": 0.016666666666666666 } },
+    { "replay_input": { "file": "Scenarios/arena_input.json" } },
+    { "tick": { "frames": 600, "delta_seconds": 0.016666666666666666 } }
+  ],
+  "checkpoints": [
+    {
+      "id": "the_drone_waits_at_the_arena_center",
+      "after_step": 1,
+      "kind": "transform_position",
+      "object": "Drone",
+      "expected": [0, 1, 0],
+      "tolerance": 0.05
+    },
+    {
+      "id": "the_first_kill_scores_ten_points",
+      "after_step": 4,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Enemy killed: kills 1, score 10, multiplier x1"
+    },
+    {
+      "id": "wave_1_clears_with_24_kills",
+      "after_step": 4,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Wave 1 cleared: 24 kills, score 1640"
+    },
+    {
+      "id": "the_upgrade_screen_offers_three_cards",
+      "after_step": 4,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Upgrade screen open: wave 2, cards 3"
+    },
+    {
+      "id": "wave_2_clears_with_12_kills",
+      "after_step": 4,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Wave 2 cleared: 12 kills, score 960"
+    },
+    {
+      "id": "wave_3_clears_with_8_kills",
+      "after_step": 4,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Wave 3 cleared: 8 kills, score 640"
+    },
+    {
+      "id": "the_hud_updates_on_the_last_kill",
+      "after_step": 4,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Enemy killed: kills 44, score 3240, multiplier x8"
+    },
+    {
+      "id": "the_run_ends_with_the_recorded_result",
+      "after_step": 4,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Run summary: score 3240, kills 44, best multiplier x8"
+    }
+  ]
+}

@@ -1,0 +1,91 @@
+{
+  "name": "arena_debug_overlay",
+  "absent_logs": [
+    "Weapon fired"
+  ],
+  "steps": [
+    { "load_scene": { "path": "Assets/Scenes/Arena.unity" } },
+    { "tick": { "frames": 180, "delta_seconds": 0.016666666666666666 } },
+    { "inject_key": { "key": "B", "pressed": true } },
+    { "tick": { "frames": 2, "delta_seconds": 0.016666666666666666 } },
+    { "inject_key": { "key": "B", "pressed": false } },
+    { "tick": { "frames": 60, "delta_seconds": 0.016666666666666666 } },
+    { "inject_pointer": { "x": 100, "y": 28 } },
+    { "tick": { "frames": 2, "delta_seconds": 0.016666666666666666 } },
+    { "inject_mouse_button": { "button": 0, "pressed": true } },
+    { "tick": { "frames": 2, "delta_seconds": 0.016666666666666666 } },
+    { "inject_pointer": { "x": 140, "y": 68 } },
+    { "tick": { "frames": 2, "delta_seconds": 0.016666666666666666 } },
+    { "inject_mouse_button": { "button": 0, "pressed": false } },
+    { "tick": { "frames": 30, "delta_seconds": 0.016666666666666666 } },
+    { "inject_key": { "key": "G", "pressed": true } },
+    { "tick": { "frames": 2, "delta_seconds": 0.016666666666666666 } },
+    { "inject_key": { "key": "G", "pressed": false } },
+    { "tick": { "frames": 30, "delta_seconds": 0.016666666666666666 } },
+    { "set_time_scale": { "value": 0.5 } },
+    { "tick": { "frames": 60, "delta_seconds": 0.016666666666666666 } },
+    { "inject_key": { "key": "N", "pressed": true } },
+    { "tick": { "frames": 2, "delta_seconds": 0.016666666666666666 } },
+    { "inject_key": { "key": "N", "pressed": false } },
+    { "tick": { "frames": 120, "delta_seconds": 0.016666666666666666 } }
+  ],
+  "checkpoints": [
+    {
+      "id": "the_drone_waits_at_the_arena_center",
+      "after_step": 1,
+      "kind": "transform_position",
+      "object": "Drone",
+      "expected": [0, 1, 0],
+      "tolerance": 0.05
+    },
+    {
+      "id": "the_overlay_opens_at_the_contract_position",
+      "after_step": 24,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Debug overlay open at 16, 16"
+    },
+    {
+      "id": "the_overlay_consumes_its_own_click",
+      "after_step": 24,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Debug overlay click consumed: weapon did not fire"
+    },
+    {
+      "id": "the_overlay_window_moves",
+      "after_step": 24,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Debug overlay moved to 56, 56"
+    },
+    {
+      "id": "god_mode_is_on",
+      "after_step": 24,
+      "kind": "log",
+      "severity": "log",
+      "contains": "God mode on"
+    },
+    {
+      "id": "the_game_time_runs_at_half_speed",
+      "after_step": 24,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Time scale 0.5"
+    },
+    {
+      "id": "fifty_swarmers_spawn",
+      "after_step": 24,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Debug spawn 50: enemies spawned 50"
+    },
+    {
+      "id": "the_drone_takes_no_damage",
+      "after_step": 24,
+      "kind": "log",
+      "severity": "log",
+      "contains": "God mode: damage taken 0"
+    }
+  ]
+}

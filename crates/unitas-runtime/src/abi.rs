@@ -1028,6 +1028,41 @@ pub extern "C" fn unitas_runtime_object_create_body(
 }
 }
 
+ffi_export! {
+pub extern "C" fn unitas_runtime_object_create_mesh_body(
+    handle: u64,
+    entity: u64,
+    mesh: u64,
+    convex: u32,
+    is_trigger: u32,
+) -> i32 {
+    if entity == 0 || mesh == 0 {
+        return -2;
+    }
+    match with_runtime_state(handle, |state| {
+        match state.runtime.create_runtime_mesh_body(
+            EntityId::new(entity),
+            mesh,
+            convex != 0,
+            is_trigger != 0,
+        ) {
+            Ok(()) => {
+                abi_physics3d::remove_body_bindings(handle, entity);
+                state.clear_error();
+                0
+            }
+            Err(err) => {
+                state.set_error(&err.to_string());
+                -4
+            }
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
 pub const SCRIPT_CALLBACK_SLOT_CREATE: u32 = 0;
 pub const SCRIPT_CALLBACK_SLOT_AWAKE: u32 = 1;
 pub const SCRIPT_CALLBACK_SLOT_ON_ENABLE: u32 = 2;

@@ -1,0 +1,70 @@
+{
+  "name": "arena_retry_same_seed",
+  "absent_logs": [
+    "Live object leaked after retry"
+  ],
+  "steps": [
+    { "load_scene": { "path": "Assets/Scenes/Arena.unity" } },
+    { "tick": { "frames": 180, "delta_seconds": 0.016666666666666666 } },
+    { "inject_key": { "key": "X", "pressed": true } },
+    { "tick": { "frames": 2, "delta_seconds": 0.016666666666666666 } },
+    { "inject_key": { "key": "X", "pressed": false } },
+    { "tick": { "frames": 60, "delta_seconds": 0.016666666666666666 } },
+    { "inject_key": { "key": "Return", "pressed": true } },
+    { "tick": { "frames": 2, "delta_seconds": 0.016666666666666666 } },
+    { "inject_key": { "key": "Return", "pressed": false } },
+    { "tick": { "frames": 120, "delta_seconds": 0.016666666666666666 } }
+  ],
+  "checkpoints": [
+    {
+      "id": "the_drone_waits_at_the_arena_center",
+      "after_step": 1,
+      "kind": "transform_position",
+      "object": "Drone",
+      "expected": [0, 1, 0],
+      "tolerance": 0.05
+    },
+    {
+      "id": "the_drone_loses_its_last_life",
+      "after_step": 10,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Drone destroyed: lives 0"
+    },
+    {
+      "id": "the_results_screen_shows_no_medal",
+      "after_step": 10,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Results screen open: wave 1, kills 0, score 0, medal none"
+    },
+    {
+      "id": "the_retry_keeps_the_seed",
+      "after_step": 10,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Retry same seed: seed 1234"
+    },
+    {
+      "id": "the_retry_regenerates_the_same_layout",
+      "after_step": 10,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Arena layout stable: seed 1234"
+    },
+    {
+      "id": "the_pools_are_full_again",
+      "after_step": 10,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Pool reset: projectiles 2000, enemies 300"
+    },
+    {
+      "id": "no_enemy_or_projectile_remains",
+      "after_step": 10,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Live objects after retry: enemies 0, projectiles 0"
+    }
+  ]
+}

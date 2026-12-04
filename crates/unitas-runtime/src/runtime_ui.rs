@@ -38,6 +38,9 @@ impl Runtime {
         for scene in &self.scenes {
             items.extend(scene.ui.draw_items(screen_size));
         }
+        // The immediate-mode GUI draws after the cameras, in screen
+        // coordinates with the origin at the top left.
+        items.extend(self.imgui.draw_items());
         items
     }
 
@@ -573,6 +576,12 @@ impl Runtime {
     pub(super) fn route_ui_pointer(&mut self) {
         let pointer = self.input.pointer_frame();
         let screen_size = self.ui_screen_size();
+        if self.imgui.pointer_hit(pointer.position) {
+            // The immediate-mode GUI owns the pointer: the click stays inside
+            // the overlay and never reaches the scene behind it.
+            self.ui_pressed_button = None;
+            return;
+        }
         let hovered = self
             .scenes
             .iter()
