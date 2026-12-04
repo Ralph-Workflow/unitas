@@ -1,6 +1,6 @@
 use std::error::Error;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use unitas_animation::humanoid::{HumanBone, HumanBoneMapping, HumanoidAvatar, MuscleChannel};
 use unitas_animation::retarget;
@@ -144,7 +144,7 @@ fn unique_temp_dir(label: &str) -> Result<PathBuf, Box<dyn Error>> {
     Ok(dir)
 }
 
-fn write_fixture(dir: &PathBuf, name: &str, guid: &str, body: &str) -> Result<(), Box<dyn Error>> {
+fn write_fixture(dir: &Path, name: &str, guid: &str, body: &str) -> Result<(), Box<dyn Error>> {
     fs::write(dir.join(name), body)?;
     fs::write(dir.join(format!("{name}.meta")), format!("guid: {guid}\n"))?;
     Ok(())

@@ -1,0 +1,181 @@
+{
+  "name": "mill_carry_phase",
+  "steps": [
+    {
+      "load_scene": {
+        "path": "samples/2d-platformer/Assets/Scenes/LanternMill.unity"
+      }
+    },
+    {
+      "tick": {
+        "frames": 25,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "D",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 95,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "Space",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 25,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "Space",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 25,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "D",
+        "pressed": false
+      }
+    },
+    {
+      "inject_key": {
+        "key": "S",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 10,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "S",
+        "pressed": false
+      }
+    },
+    {
+      "inject_key": {
+        "key": "C",
+        "pressed": true
+      }
+    },
+    {
+      "tick": {
+        "frames": 10,
+        "delta_seconds": 0.02
+      }
+    },
+    {
+      "inject_key": {
+        "key": "C",
+        "pressed": false
+      }
+    },
+    {
+      "tick": {
+        "frames": 20,
+        "delta_seconds": 0.02
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "wick_lantern_ready",
+      "after_step": 2,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Wick lantern ready"
+    },
+    {
+      "id": "checkpoint_one_lit",
+      "after_step": 4,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Checkpoint lit: Checkpoint_1"
+    },
+    {
+      "id": "checkpoint_two_lit",
+      "after_step": 4,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Checkpoint lit: Checkpoint_2"
+    },
+    {
+      "id": "an_ember_is_collected",
+      "after_step": 4,
+      "kind": "log",
+      "severity": "log",
+      "contains": "Ember collected:"
+    },
+    {
+      "id": "the_first_moving_platform_carries_wick",
+      "after_step": 8,
+      "kind": "transform_position",
+      "object": "MovingPlatform_1",
+      "expected": [
+        15.28,
+        2.0,
+        0.0
+      ],
+      "tolerance": 0.3
+    },
+    {
+      "id": "wick_rides_the_first_moving_platform",
+      "after_step": 8,
+      "kind": "transform_position",
+      "object": "Wick",
+      "expected": [
+        15.3929,
+        2.8875,
+        0.0
+      ],
+      "tolerance": 0.3
+    },
+    {
+      "id": "the_run_is_saved",
+      "after_step": 11,
+      "kind": "log",
+      "severity": "log",
+      "contains": "save:checkpoint Checkpoint_2 embers="
+    },
+    {
+      "id": "the_continue_restores_the_four_platform_phases",
+      "after_step": 14,
+      "kind": "log",
+      "severity": "log",
+      "contains": "restore:phases=4"
+    },
+    {
+      "id": "the_continue_restores_the_saved_checkpoint",
+      "after_step": 14,
+      "kind": "log",
+      "severity": "log",
+      "contains": "continue:checkpoint=Checkpoint_2"
+    },
+    {
+      "id": "the_scenario_frame_count",
+      "after_step": 16,
+      "kind": "frame_count",
+      "expected": 211
+    }
+  ]
+}

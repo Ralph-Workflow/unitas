@@ -8,4 +8,7 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Scenes/Rootway.unity
     guid: 2d000000000000000000000000000001
+  - enabled: 1
+    path: Assets/Scenes/LanternMill.unity
+    guid: 2d000000000000000000000000000033
   m_configObjects: {}

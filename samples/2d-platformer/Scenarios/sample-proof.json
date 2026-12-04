@@ -221,6 +221,48 @@
         "scripted",
         "packaged_replay"
       ]
+    },
+    {
+      "id": "mill_carry_phase",
+      "scenario": "Scenarios/mill_carry_phase.json",
+      "arguments": [
+        "--repeat",
+        "1"
+      ],
+      "persistence": "isolated",
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
+      "id": "mill_save",
+      "scenario": "Scenarios/mill_save.json",
+      "arguments": [
+        "--repeat",
+        "1"
+      ],
+      "persistence": "shared",
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
+    },
+    {
+      "id": "mill_continue",
+      "scenario": "Scenarios/mill_continue.json",
+      "arguments": [
+        "--repeat",
+        "1"
+      ],
+      "persistence": "shared",
+      "references": [],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     }
   ]
 }

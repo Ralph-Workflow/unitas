@@ -372,14 +372,12 @@ pub(crate) fn terrain_vegetation_bindings(
         .and_then(|entity| runtime.entity_transform(entity));
     let camera_position = camera.as_ref().map_or([0.0; 3], |transform| {
         [
-            transform.translation[0] as f32,
-            transform.translation[1] as f32,
-            transform.translation[2] as f32,
+            transform.translation[0],
+            transform.translation[1],
+            transform.translation[2],
         ]
     });
-    let camera_yaw = camera
-        .as_ref()
-        .map_or(0.0, |transform| camera_yaw_of(transform));
+    let camera_yaw = camera.as_ref().map_or(0.0, camera_yaw_of);
     let mut bindings = Vec::new();
     for draw in draws {
         for batch in &draw.draw_data.tree_batches {
