@@ -370,7 +370,16 @@ namespace Unitas.Bridge.Tests
 
         private static string CreateTempRoot()
         {
-            string path = Path.Combine(Path.GetTempPath(), "unitas_playerprefs_test_" + Guid.NewGuid().ToString("N"));
+            string repoRoot = Path.GetFullPath(".");
+            string root = Path.GetTempPath();
+            if (root.StartsWith(repoRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            {
+                // verification routes the temporary directory into the repository, and the
+                // storage-path check needs a persistent data path outside the project
+                root = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            }
+
+            string path = Path.Combine(root, "unitas_playerprefs_test_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(path);
             return path;
         }

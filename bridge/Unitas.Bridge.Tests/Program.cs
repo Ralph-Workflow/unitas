@@ -233,11 +233,6 @@ namespace Unitas.Bridge.Tests
 
         private static int ReportResults()
         {
-            return ReportResults();
-        }
-
-        private static int ReportResults()
-        {
             if (Check.FailureCount > 0)
             {
                 Console.WriteLine("Total failures: " + Check.FailureCount);
