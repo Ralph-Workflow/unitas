@@ -1,5 +1,8 @@
+#[cfg(debug_assertions)]
 use std::collections::VecDeque;
+#[cfg(debug_assertions)]
 use std::net::SocketAddr;
+#[cfg(debug_assertions)]
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,6 +33,7 @@ pub enum SimAlteration {
     Duplicated,
 }
 
+#[cfg(debug_assertions)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SimulatedPacket {
     pub deliver_at: Instant,
@@ -38,12 +42,14 @@ pub struct SimulatedPacket {
     pub destination: Option<SocketAddr>,
 }
 
+#[cfg(debug_assertions)]
 pub struct SimulatedTransport {
     profile: NetSimProfile,
     rng_state: u64,
     queue: VecDeque<SimulatedPacket>,
 }
 
+#[cfg(debug_assertions)]
 impl SimulatedTransport {
     pub fn new(profile: NetSimProfile, seed: u64) -> Self {
         Self {
@@ -153,7 +159,7 @@ impl SimulatedTransport {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, debug_assertions))]
 mod tests {
     use std::time::{Duration, Instant};
 

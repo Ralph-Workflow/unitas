@@ -1,5 +1,7 @@
 use crate::abi::{RuntimeState, with_runtime_state};
-use crate::net::{Channel, ConnectionOutcome, NetSimProfile, NetworkEvent, SessionRole};
+use crate::net::{
+    Channel, ConnectionOutcome, MAX_PENDING_EVENTS, NetSimProfile, NetworkEvent, SessionRole,
+};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -157,22 +159,22 @@ fn pop_pending(handle: u64) -> Option<NetworkEvent> {
     })
 }
 
-fn ensure_pending(handle: u64) -> i32 {
-    if pending_count(handle) > 0 {
-        return 0;
-    }
-    let drained = with_runtime_state(handle, |state| state.runtime.network.drain_events());
-    let Ok(events) = drained else {
-        return -1;
-    };
-    if events.is_empty() {
-        return 1;
-    }
+fn extend_pending(handle: u64, events: Vec<NetworkEvent>) -> usize {
     PENDING_EVENTS.with(|cell| {
         let mut map = cell.borrow_mut();
-        map.entry(handle).or_default().extend(events);
-    });
-    0
+        let queue = map.entry(handle).or_default();
+        queue.extend(events);
+        let overflow = queue.len().saturating_sub(MAX_PENDING_EVENTS);
+        queue.drain(..overflow);
+        overflow
+    })
+}
+
+fn ensure_pending(handle: u64) -> Result<usize, i32> {
+    with_runtime_state(handle, |state| {
+        let events = state.runtime.network.drain_events();
+        extend_pending(handle, events)
+    })
 }
 
 fn session_address(port: u32) -> Option<SocketAddr> {
@@ -551,11 +553,11 @@ pub extern "C" fn unitas_runtime_net_poll_event(
     out_ptr: usize,
     out_len: usize,
 ) -> i32 {
-    let pending = ensure_pending(handle);
-    if pending < 0 {
-        return pending;
-    }
-    if pending > 0 {
+    let dropped = match ensure_pending(handle) {
+        Ok(dropped) => dropped,
+        Err(code) => return code,
+    };
+    if pending_count(handle) == 0 {
         return 0;
     }
     match with_runtime_state(handle, |state| {
@@ -573,7 +575,13 @@ pub extern "C" fn unitas_runtime_net_poll_event(
         };
         match result {
             Ok(code) => {
-                state.clear_error();
+                if dropped > 0 {
+                    state.set_error(&format!(
+                        "net: dropped {dropped} network events; the pending event queue is capped at {MAX_PENDING_EVENTS}"
+                    ));
+                } else {
+                    state.clear_error();
+                }
                 code
             }
             Err((code, reason)) => {
@@ -610,9 +618,12 @@ pub extern "C" fn unitas_runtime_net_set_sim_profile(
             .network
             .set_sim_profile(if enabled { Some(profile) } else { None });
         if !active {
-            state.set_error(
-                "net: the network simulator is a development-only capability; this build does not declare a development build",
-            );
+            let reason = state
+                .runtime
+                .network
+                .simulator_refusal_reason()
+                .unwrap_or("the runtime refused the simulator profile");
+            state.set_error(&format!("net: {reason}"));
             return -4;
         }
         state.clear_error();
@@ -621,6 +632,16 @@ pub extern "C" fn unitas_runtime_net_set_sim_profile(
         Ok(code) => code,
         Err(code) => code,
     }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_net_development_build(handle: u64) -> i32 {
+    with_runtime_state(handle, |state| {
+        state.clear_error();
+        i32::from(state.runtime.network.is_development_build())
+    })
+    .unwrap_or(0)
 }
 }
 
@@ -634,22 +655,10 @@ pub extern "C" fn unitas_runtime_net_local_client_id(handle: u64) -> u64 {
 }
 }
 
-ffi_export! {
-pub extern "C" fn unitas_runtime_net_tick(handle: u64, now_seconds: f64) -> i32 {
-    match with_runtime_state(handle, |state| {
-        state.runtime.network.tick(now_seconds);
-        state.clear_error();
-        0
-    }) {
-        Ok(code) => code,
-        Err(code) => code,
-    }
-}
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::net::RpcMessage;
 
     #[test]
     fn the_event_record_carries_the_contract_payloads() {
@@ -686,5 +695,35 @@ mod tests {
         assert!(write_bytes(&mut buffer, address, &[1, 2]));
         assert_eq!(buffer[0], 1);
         assert_eq!(buffer[1], 2);
+    }
+
+    #[test]
+    fn the_pending_event_queue_drops_the_oldest_event_at_the_cap() {
+        let handle = 0xF00D;
+        let events = (0..MAX_PENDING_EVENTS + 2)
+            .map(|index| {
+                NetworkEvent::RpcReceived(RpcMessage {
+                    network_id: index as u64,
+                    rpc_id: 1,
+                    sender_client_id: 0,
+                    target_client_id: None,
+                    payload: Vec::new(),
+                })
+            })
+            .collect();
+        let dropped = extend_pending(handle, events);
+        assert_eq!(dropped, 2, "the events above the cap must be dropped");
+        assert_eq!(
+            pending_count(handle),
+            MAX_PENDING_EVENTS,
+            "the queue must hold no more than the cap"
+        );
+        assert!(
+            matches!(
+                pop_pending(handle),
+                Some(NetworkEvent::RpcReceived(message)) if message.network_id == 2
+            ),
+            "the oldest events must be the ones dropped"
+        );
     }
 }

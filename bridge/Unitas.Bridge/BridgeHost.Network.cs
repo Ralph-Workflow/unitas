@@ -48,7 +48,6 @@ namespace Unitas.Bridge
         {
             RuntimeInterop.unitas_runtime_net_shutdown(_runtimeHandle);
             _networkRole = NetworkSessionRole.None;
-            _networkClients.Clear();
         }
 
         NetworkSessionRole INetworkProvider.Role => _networkRole;
@@ -167,15 +166,12 @@ namespace Unitas.Bridge
                 Marshal.Copy(new IntPtr(address + NetworkRecordPayloadOffset), payload, 0, length);
             }
 
-            TrackConnectedClient((NetworkEventKind)kind, (ulong)first);
             record = new NetworkEventRecord((NetworkEventKind)kind, (ulong)first, (ulong)second, payload);
+            TrackConnectedClient(record);
             return true;
         }
 
-        void INetworkProvider.Tick(double nowSeconds)
-        {
-            RuntimeInterop.unitas_runtime_net_tick(_runtimeHandle, nowSeconds);
-        }
+        bool INetworkProvider.IsDevelopmentBuild => RuntimeInterop.unitas_runtime_net_development_build(_runtimeHandle) == 1;
 
         void INetworkProvider.SetSimProfile(ulong delayMs, ulong jitterMs, float lossRate, float duplicationRate)
         {
@@ -196,16 +192,30 @@ namespace Unitas.Bridge
             return RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, (ulong)capacity);
         }
 
-        private void TrackConnectedClient(NetworkEventKind kind, ulong clientId)
+        /// <summary>
+        /// The roster holds the participants of the running session. A participant
+        /// joins on a connected outcome and leaves on a terminal one.
+        /// </summary>
+        private void TrackConnectedClient(NetworkEventRecord record)
         {
-            if (kind != NetworkEventKind.ConnectionOutcome)
+            if (!NetworkManager.TryReadConnectionOutcome(record, out NetworkConnectionOutcomeRecord outcome))
             {
                 return;
             }
 
-            if (!_networkClients.Contains(clientId))
+            if (outcome.Outcome == NetworkConnectionOutcome.Connected)
             {
-                _networkClients.Add(clientId);
+                if (!_networkClients.Contains(outcome.ClientId))
+                {
+                    _networkClients.Add(outcome.ClientId);
+                }
+
+                return;
+            }
+
+            if (outcome.Outcome != NetworkConnectionOutcome.Connected)
+            {
+                _networkClients.Remove(outcome.ClientId);
             }
         }
     }

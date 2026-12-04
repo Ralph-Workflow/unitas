@@ -5,11 +5,15 @@ use std::time::Duration;
 use unitas_core::EntityId;
 
 pub use unitas_net::{
-    Channel, ConnectionId, DisconnectReason, NetSimProfile, SimAlteration, TransportEvent,
-    TransportHost,
+    Channel, ConnectionId, DisconnectReason, NetSimProfile, SIMULATOR_COMPILED, SimAlteration,
+    TransportEvent, TransportHost,
 };
 
 mod frame;
+
+/// The cap on the network events a runtime holds for a caller that never
+/// polls. The oldest event is dropped when the cap is reached.
+pub const MAX_PENDING_EVENTS: usize = 4096;
 
 /// The environment variable that declares a development build to the runtime
 /// library. The network simulator is a development-only capability, so the
@@ -130,6 +134,8 @@ pub struct NetworkRuntime {
     queued_frames: Vec<(ConnectionId, Vec<u8>)>,
     sim_profile: Option<NetSimProfile>,
     development_build: bool,
+    simulator_compiled: bool,
+    drop_reported: bool,
     reported_alterations: usize,
     welcomed: bool,
     now_seconds: f64,
@@ -161,6 +167,8 @@ impl NetworkRuntime {
             queued_frames: Vec::new(),
             sim_profile: None,
             development_build: development_build_declared(),
+            simulator_compiled: SIMULATOR_COMPILED,
+            drop_reported: false,
             reported_alterations: 0,
             welcomed: false,
             now_seconds: 0.0,
@@ -198,7 +206,7 @@ impl NetworkRuntime {
         self.client_by_connection.clear();
         if role == SessionRole::Host {
             self.connected_clients.push(0);
-            self.pending_events.push(NetworkEvent::ConnectionOutcome {
+            self.push_event(NetworkEvent::ConnectionOutcome {
                 client_id: 0,
                 outcome: ConnectionOutcome::Connected,
                 reason: Self::outcome_reason(ConnectionOutcome::Connected),
@@ -260,7 +268,7 @@ impl NetworkRuntime {
             };
             let clients = std::mem::take(&mut self.connected_clients);
             for client_id in clients {
-                self.pending_events.push(NetworkEvent::ConnectionOutcome {
+                self.push_event(NetworkEvent::ConnectionOutcome {
                     client_id,
                     outcome,
                     reason: Self::outcome_reason(outcome),
@@ -312,11 +320,34 @@ impl NetworkRuntime {
         self.development_build = enabled;
     }
 
+    #[cfg(test)]
+    fn set_simulator_compiled(&mut self, compiled: bool) {
+        self.simulator_compiled = compiled;
+    }
+
+    /// Whether this runtime serves a development build: the build carries the
+    /// network simulator and the runtime declared a development build.
+    pub fn is_development_build(&self) -> bool {
+        self.simulator_compiled && self.development_build
+    }
+
+    /// Why this runtime cannot serve an active simulator, if it cannot. Each
+    /// refusal names its own cause.
+    pub fn simulator_refusal_reason(&self) -> Option<&'static str> {
+        if !self.simulator_compiled {
+            Some("the network simulator is not compiled into this build")
+        } else if !self.development_build {
+            Some("the runtime does not serve a development build")
+        } else {
+            None
+        }
+    }
+
     /// Activates the network simulator. A runtime that does not serve a
     /// development build refuses the profile and keeps no active simulator.
     /// The answer says whether the simulator is active.
     pub fn set_sim_profile(&mut self, profile: Option<NetSimProfile>) -> bool {
-        if !self.development_build {
+        if self.simulator_refusal_reason().is_some() {
             return false;
         }
         self.sim_profile = profile;
@@ -378,7 +409,7 @@ impl NetworkRuntime {
             active: true,
         };
         self.objects.insert(network_id, object.clone());
-        self.pending_events.push(NetworkEvent::ObjectSpawned {
+        self.push_event(NetworkEvent::ObjectSpawned {
             network_id,
             owner_client_id,
             prefab_id,
@@ -440,7 +471,7 @@ impl NetworkRuntime {
             return false;
         };
         object.owner_client_id = owner_client_id;
-        self.pending_events.push(NetworkEvent::OwnershipChanged {
+        self.push_event(NetworkEvent::OwnershipChanged {
             network_id,
             owner_client_id,
         });
@@ -491,7 +522,7 @@ impl NetworkRuntime {
             self.variables.insert((network_id, var_id), value.clone());
             self.pending_variables
                 .push((network_id, var_id, value.clone()));
-            self.pending_events.push(NetworkEvent::VariableChanged {
+            self.push_event(NetworkEvent::VariableChanged {
                 network_id,
                 var_id,
                 value,
@@ -519,7 +550,7 @@ impl NetworkRuntime {
         }
         let previous = self.variables.get(&(network_id, var_id)).cloned();
         self.variables.insert((network_id, var_id), value.clone());
-        self.pending_events.push(NetworkEvent::VariableChanged {
+        self.push_event(NetworkEvent::VariableChanged {
             network_id,
             var_id,
             value: value.clone(),
@@ -601,7 +632,7 @@ impl NetworkRuntime {
             if network_id >= self.next_network_id {
                 self.next_network_id = network_id.saturating_add(1);
             }
-            self.pending_events.push(NetworkEvent::ObjectSpawned {
+            self.push_event(NetworkEvent::ObjectSpawned {
                 network_id,
                 owner_client_id,
                 prefab_id,
@@ -610,7 +641,7 @@ impl NetworkRuntime {
         for (network_id, var_id, value) in snapshot.variables {
             let previous = self.variables.get(&(network_id, var_id)).cloned();
             self.variables.insert((network_id, var_id), value.clone());
-            self.pending_events.push(NetworkEvent::VariableChanged {
+            self.push_event(NetworkEvent::VariableChanged {
                 network_id,
                 var_id,
                 value,
@@ -673,8 +704,7 @@ impl NetworkRuntime {
                 SimAlteration::Dropped => "sim:dropped".to_string(),
                 SimAlteration::Duplicated => "sim:duplicated".to_string(),
             };
-            self.pending_events
-                .push(NetworkEvent::SimulatorAlteration { tag: tag.clone() });
+            self.push_event(NetworkEvent::SimulatorAlteration { tag: tag.clone() });
             self.push_diagnostic(
                 0,
                 format!("net: {} {tag}", self.attribution(0, self.local_client_id)),
@@ -684,6 +714,7 @@ impl NetworkRuntime {
     }
 
     pub fn drain_events(&mut self) -> Vec<NetworkEvent> {
+        self.drop_reported = false;
         std::mem::take(&mut self.pending_events)
     }
 
@@ -745,6 +776,25 @@ impl NetworkRuntime {
             .push((EntityId::new(entity), message));
     }
 
+    /// Queues a network event. The queue is capped, so a caller that never
+    /// polls costs a bounded amount of memory; the oldest event is dropped
+    /// and the drop is reported once per burst.
+    fn push_event(&mut self, event: NetworkEvent) {
+        if self.pending_events.len() >= MAX_PENDING_EVENTS {
+            self.pending_events.remove(0);
+            if !self.drop_reported {
+                self.drop_reported = true;
+                self.push_diagnostic(
+                    0,
+                    format!(
+                        "net: the pending network event queue is capped at {MAX_PENDING_EVENTS}; the oldest event was dropped"
+                    ),
+                );
+            }
+        }
+        self.pending_events.push(event);
+    }
+
     fn send_to(&mut self, connection: ConnectionId, channel: Channel, payload: &[u8]) {
         let result = match self.host.as_mut() {
             Some(host) => host.send(connection, channel, payload),
@@ -788,7 +838,7 @@ impl NetworkRuntime {
         if !self.connected_clients.contains(&client_id) {
             self.connected_clients.push(client_id);
         }
-        self.pending_events.push(NetworkEvent::ConnectionOutcome {
+        self.push_event(NetworkEvent::ConnectionOutcome {
             client_id,
             outcome: ConnectionOutcome::Connected,
             reason: Self::outcome_reason(ConnectionOutcome::Connected),
@@ -811,7 +861,7 @@ impl NetworkRuntime {
         if !self.is_authority() {
             let client_id = self.local_client_id;
             self.connected_clients.clear();
-            self.pending_events.push(NetworkEvent::ConnectionOutcome {
+            self.push_event(NetworkEvent::ConnectionOutcome {
                 client_id,
                 outcome,
                 reason: text.clone(),
@@ -826,7 +876,7 @@ impl NetworkRuntime {
             return;
         }
         let Some(client_id) = self.client_by_connection.get(&connection.raw()).copied() else {
-            self.pending_events.push(NetworkEvent::ConnectionOutcome {
+            self.push_event(NetworkEvent::ConnectionOutcome {
                 client_id: connection.raw(),
                 outcome,
                 reason: text.clone(),
@@ -843,7 +893,7 @@ impl NetworkRuntime {
         self.peers.remove(&client_id);
         self.client_by_connection.remove(&connection.raw());
         self.connected_clients.retain(|id| *id != client_id);
-        self.pending_events.push(NetworkEvent::ConnectionOutcome {
+        self.push_event(NetworkEvent::ConnectionOutcome {
             client_id,
             outcome,
             reason: text.clone(),
@@ -891,7 +941,7 @@ impl NetworkRuntime {
                     if let Some(object) = self.objects.get_mut(&network_id) {
                         object.owner_client_id = owner_client_id;
                     }
-                    self.pending_events.push(NetworkEvent::OwnershipChanged {
+                    self.push_event(NetworkEvent::OwnershipChanged {
                         network_id,
                         owner_client_id,
                     });
@@ -928,7 +978,7 @@ impl NetworkRuntime {
                 if let Some((network_id, rpc_id, sender_client_id, reason)) =
                     frame::decode_rejected(&payload)
                 {
-                    self.pending_events.push(NetworkEvent::RpcRejected {
+                    self.push_event(NetworkEvent::RpcRejected {
                         network_id,
                         rpc_id,
                         sender_client_id,
@@ -968,7 +1018,7 @@ impl NetworkRuntime {
         if network_id >= self.next_network_id {
             self.next_network_id = network_id.saturating_add(1);
         }
-        self.pending_events.push(NetworkEvent::ObjectSpawned {
+        self.push_event(NetworkEvent::ObjectSpawned {
             network_id,
             owner_client_id,
             prefab_id,
@@ -990,7 +1040,7 @@ impl NetworkRuntime {
         for (network_id, var_id, value) in entries {
             let previous = self.variables.get(&(network_id, var_id)).cloned();
             self.variables.insert((network_id, var_id), value.clone());
-            self.pending_events.push(NetworkEvent::VariableChanged {
+            self.push_event(NetworkEvent::VariableChanged {
                 network_id,
                 var_id,
                 value,
@@ -1037,7 +1087,7 @@ impl NetworkRuntime {
         self.variables.insert((network_id, var_id), value.clone());
         self.pending_variables
             .push((network_id, var_id, value.clone()));
-        self.pending_events.push(NetworkEvent::VariableChanged {
+        self.push_event(NetworkEvent::VariableChanged {
             network_id,
             var_id,
             value,
@@ -1063,7 +1113,7 @@ impl NetworkRuntime {
         self.connected_clients.clear();
         self.connected_clients.push(client_id);
         self.apply_late_join_snapshot(snapshot);
-        self.pending_events.push(NetworkEvent::ConnectionOutcome {
+        self.push_event(NetworkEvent::ConnectionOutcome {
             client_id,
             outcome: ConnectionOutcome::Connected,
             reason: Self::outcome_reason(ConnectionOutcome::Connected),
@@ -1220,11 +1270,11 @@ impl NetworkRuntime {
     }
 
     fn deliver_rpc_event(&mut self, message: RpcMessage) {
-        self.pending_events.push(NetworkEvent::RpcReceived(message));
+        self.push_event(NetworkEvent::RpcReceived(message));
     }
 
     fn reject_rpc(&mut self, connection: ConnectionId, message: &RpcMessage, reason: String) {
-        self.pending_events.push(NetworkEvent::RpcRejected {
+        self.push_event(NetworkEvent::RpcRejected {
             network_id: message.network_id,
             rpc_id: message.rpc_id,
             sender_client_id: message.sender_client_id,
@@ -1249,8 +1299,7 @@ impl NetworkRuntime {
     fn remove_object(&mut self, network_id: u64) {
         self.objects.remove(&network_id);
         self.variables.retain(|(id, _), _| *id != network_id);
-        self.pending_events
-            .push(NetworkEvent::ObjectDespawned { network_id });
+        self.push_event(NetworkEvent::ObjectDespawned { network_id });
     }
 
     fn flush_variable_batch(&mut self) {
@@ -1882,9 +1931,89 @@ mod tests {
 
         let mut development = NetworkRuntime::new();
         development.set_development_build(true);
+        if development.is_development_build() {
+            assert!(
+                development.set_sim_profile(Some(profile)),
+                "a development build must activate the simulator"
+            );
+        } else {
+            assert!(
+                !development.set_sim_profile(Some(profile)),
+                "a build that carries no simulator must refuse the profile"
+            );
+        }
+    }
+
+    #[test]
+    fn a_build_that_carries_no_simulator_refuses_the_profile_with_an_honest_reason() {
+        let profile = NetSimProfile {
+            delay_ms: 100,
+            jitter_ms: 0,
+            loss_rate: 0.0,
+            duplication_rate: 0.0,
+        };
+
+        let mut runtime = NetworkRuntime::new();
+        runtime.set_development_build(true);
+        runtime.set_simulator_compiled(false);
+
         assert!(
-            development.set_sim_profile(Some(profile)),
-            "a development build must activate the simulator"
+            !runtime.is_development_build(),
+            "a build that carries no simulator is not a development build"
+        );
+        assert!(
+            !runtime.set_sim_profile(Some(profile)),
+            "a build that carries no simulator must refuse the profile"
+        );
+        assert_eq!(
+            runtime.simulator_refusal_reason(),
+            Some("the network simulator is not compiled into this build"),
+            "the refusal must name the missing simulator"
+        );
+    }
+
+    #[test]
+    fn a_runtime_without_a_development_build_names_that_refusal() {
+        let mut runtime = NetworkRuntime::new();
+        runtime.set_development_build(false);
+        assert_eq!(
+            runtime.simulator_refusal_reason(),
+            Some("the runtime does not serve a development build"),
+            "the refusal must name the missing development build"
+        );
+    }
+
+    #[test]
+    fn the_pending_event_queue_is_capped_and_drops_the_oldest_event() {
+        let mut runtime = NetworkRuntime::new();
+        for index in 0..MAX_PENDING_EVENTS + 2 {
+            runtime.push_event(NetworkEvent::RpcReceived(RpcMessage {
+                network_id: index as u64,
+                rpc_id: 1,
+                sender_client_id: 0,
+                target_client_id: None,
+                payload: Vec::new(),
+            }));
+        }
+        let events = runtime.drain_events();
+        assert_eq!(
+            events.len(),
+            MAX_PENDING_EVENTS,
+            "the queue must hold no more than the cap"
+        );
+        assert!(
+            matches!(
+                events.first(),
+                Some(NetworkEvent::RpcReceived(message)) if message.network_id == 2
+            ),
+            "the oldest events must be the ones dropped"
+        );
+        assert!(
+            runtime
+                .drain_diagnostics()
+                .iter()
+                .any(|(_, message)| message.contains("capped at")),
+            "the drop must be reported through the diagnostic channel"
         );
     }
 }

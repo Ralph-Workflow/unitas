@@ -42,9 +42,9 @@ namespace Unitas.Bridge
         internal static extern int unitas_runtime_net_set_sim_profile(ulong handle, ulong delayMs, ulong jitterMs, float lossRate, float duplicationRate);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern int unitas_runtime_net_tick(ulong handle, double nowSeconds);
+        internal static extern ulong unitas_runtime_net_local_client_id(ulong handle);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern ulong unitas_runtime_net_local_client_id(ulong handle);
+        internal static extern int unitas_runtime_net_development_build(ulong handle);
     }
 }

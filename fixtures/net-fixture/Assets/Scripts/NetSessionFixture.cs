@@ -54,6 +54,12 @@ namespace Unitas.Samples.NetFixture
         public override void OnNetworkSpawn()
         {
             Debug.Log($"net-fixture: network object {NetworkObjectId} spawned");
+            NetworkObject? owner = NetworkObject;
+            if (owner != null)
+            {
+                // A detached variable skips the runtime, so the owner takes it.
+                owner.Attach(_score);
+            }
             if (Role != "host")
             {
                 return;

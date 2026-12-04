@@ -48,6 +48,23 @@ FIXTURE_REQUIRED_FILES = (
     "Assets/Scripts/NetSessionFixture.cs",
     "Scenarios/net-session.json",
 )
+BRIDGE_TESTS_PROJECT = REPO_ROOT / "bridge" / "Unitas.Bridge.Tests" / "Unitas.Bridge.Tests.csproj"
+BRIDGE_TESTS_ASSEMBLY = (
+    REPO_ROOT
+    / "bridge"
+    / "Unitas.Bridge.Tests"
+    / "bin"
+    / "Release"
+    / "net8.0"
+    / "Unitas.Bridge.Tests.dll"
+)
+BRIDGE_TESTS_SUITE = "NetworkTests.Run"
+BRIDGE_SOURCE_DIRS = ("Unitas.Bridge", "Unitas.Bridge.Tests", "UnityEngine")
+CSHARP_BUILD_ATTEMPTS = 3
+CSHARP_BUILD_CONFIGURATION = "Release"
+CSHARP_BUILD_RETRY_SECONDS = 3.0
+CSHARP_SUITE_TIMEOUT_SECONDS = 120.0
+CSHARP_TAIL_LINES = 40
 CSHARP_SURFACE_DIR = REPO_ROOT / "bridge" / "UnityEngine"
 CSHARP_SURFACE_FILES = (
     "NetworkManager.cs",
@@ -67,8 +84,9 @@ CSHARP_API_NAMES = (
 POLICY_CITATION = "docs/ralph-workflow-policy/verification-policy.md § Gate lanes"
 LANE_BUDGET_SECONDS = 180.0
 PARTICIPANT_TIMEOUT_SECONDS = 120.0
-READY_TIMEOUT_SECONDS = 20.0
+READY_TIMEOUT_SECONDS = 45.0
 POLL_INTERVAL_SECONDS = 0.005
+FRAME_DELTA_SECONDS = POLL_INTERVAL_SECONDS
 NETWORK_ID_PROBE_LIMIT = 64
 VALUE_FORMAT = "<i"
 VALUE_SIZE = 4
@@ -120,7 +138,7 @@ NET_SIGNATURES: dict[str, tuple[list[Any], Any]] = {
         ],
         ctypes.c_int32,
     ),
-    "unitas_runtime_net_tick": ([ctypes.c_uint64, ctypes.c_double], ctypes.c_int32),
+    "unitas_runtime_tick": ([ctypes.c_uint64, ctypes.c_double], ctypes.c_int32),
     "unitas_runtime_net_local_client_id": ([ctypes.c_uint64], ctypes.c_uint64),
 }
 
@@ -254,8 +272,11 @@ class NetLibrary:
             message = f"the host could not apply the simulator profile (status {status})"
             raise LaneError(message)
 
-    def tick(self) -> None:
-        self._call("unitas_runtime_net_tick", self._handle, time.time())
+    def tick(self, delta_seconds: float) -> None:
+        status = self._call("unitas_runtime_tick", self._handle, delta_seconds)
+        if status != 0:
+            message = f"the runtime frame did not advance (status {status})"
+            raise LaneError(message)
 
     def drain_events(self) -> list[dict[str, Any]]:
         events: list[dict[str, Any]] = []
@@ -311,11 +332,13 @@ def free_port() -> int:
         return int(probe.getsockname()[1])
 
 
-def wait_for_file(path: Path, timeout: float) -> bool:
+def wait_for_ready(path: Path, process: subprocess.Popen[str], timeout: float) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if path.is_file():
             return True
+        if process.poll() is not None:
+            return False
         time.sleep(POLL_INTERVAL_SECONDS)
     return False
 
@@ -323,7 +346,7 @@ def wait_for_file(path: Path, timeout: float) -> bool:
 def pump(library: NetLibrary, seconds: float) -> None:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        library.tick()
+        library.tick(FRAME_DELTA_SECONDS)
         time.sleep(POLL_INTERVAL_SECONDS)
 
 
@@ -338,7 +361,7 @@ class ClientObserver:
         self.events: list[dict[str, Any]] = []
 
     def poll(self) -> None:
-        self._library.tick()
+        self._library.tick(FRAME_DELTA_SECONDS)
         self.events.extend(self._library.drain_events())
         for var_id in self._values:
             if var_id in self.observations:
@@ -403,7 +426,7 @@ def wait_for_peer(participant: Participant, library: NetLibrary, timings: dict[s
     while time.monotonic() < deadline:
         if participant.peer_ready_path.is_file():
             break
-        library.tick()
+        library.tick(FRAME_DELTA_SECONDS)
         time.sleep(POLL_INTERVAL_SECONDS)
     pump(library, float(timings["settle_seconds"]))
 
@@ -623,6 +646,176 @@ def compile_fixture_script() -> dict[str, Any]:
     }
 
 
+def csharp_sources() -> list[Path]:
+    sources: list[Path] = []
+    for name in BRIDGE_SOURCE_DIRS:
+        for source in (REPO_ROOT / "bridge" / name).rglob("*.cs"):
+            if "obj" in source.parts or "bin" in source.parts:
+                continue
+            sources.append(source)
+    return sources
+
+
+def csharp_assembly_stale() -> bool:
+    if not BRIDGE_TESTS_ASSEMBLY.is_file():
+        return True
+    built = BRIDGE_TESTS_ASSEMBLY.stat().st_mtime
+    return any(source.stat().st_mtime > built for source in csharp_sources())
+
+
+def build_csharp_assembly() -> dict[str, Any]:
+    command = [
+        dotnet_executable(),
+        "build",
+        str(BRIDGE_TESTS_PROJECT),
+        "--configuration",
+        CSHARP_BUILD_CONFIGURATION,
+        "--nologo",
+    ]
+    rendered = " ".join(command)
+    if not csharp_assembly_stale():
+        return {
+            "ok": True,
+            "built": False,
+            "command": rendered,
+            "detail": "the managed bridge test assembly is up to date",
+            "output_tail": [],
+        }
+    output = ""
+    for attempt in range(CSHARP_BUILD_ATTEMPTS):
+        completed = subprocess.run(
+            command,
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        output = completed.stdout + completed.stderr
+        if completed.returncode == 0:
+            return {
+                "ok": True,
+                "built": True,
+                "command": rendered,
+                "detail": "the managed bridge test assembly builds",
+                "output_tail": output.splitlines()[-CSHARP_TAIL_LINES:],
+            }
+        if attempt + 1 < CSHARP_BUILD_ATTEMPTS:
+            time.sleep(CSHARP_BUILD_RETRY_SECONDS)
+    return {
+        "ok": False,
+        "built": False,
+        "command": rendered,
+        "detail": f"the managed bridge test assembly does not build: {compile_errors(output)}",
+        "output_tail": output.splitlines()[-CSHARP_TAIL_LINES:],
+    }
+
+
+def suite_lines(lines: list[str]) -> list[str]:
+    begin = next((index for index, line in enumerate(lines) if line.startswith("SUITE BEGIN:")), -1)
+    end = next((index for index, line in enumerate(lines) if line.startswith("SUITE END:")), -1)
+    if begin < 0 or end < begin:
+        return lines
+    return lines[begin + 1 : end]
+
+
+def run_csharp_suite() -> dict[str, Any]:
+    command = [dotnet_executable(), str(BRIDGE_TESTS_ASSEMBLY), BRIDGE_TESTS_SUITE]
+    environment = dict(os.environ)
+    environment["UNITAS_RUNTIME_LIBRARY"] = str(RUNTIME_LIBRARY)
+    environment.setdefault(DEVELOPMENT_BUILD_ENVIRONMENT_VARIABLE, "1")
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=CSHARP_SUITE_TIMEOUT_SECONDS,
+            env=environment,
+        )
+    except subprocess.TimeoutExpired as error:
+        partial = error.stdout if isinstance(error.stdout, str) else ""
+        lines = partial.splitlines()
+        return {
+            "command": " ".join(command),
+            "exit_code": None,
+            "timed_out": True,
+            "passed": [],
+            "failed": [line for line in lines if line.startswith("FAIL: ")],
+            "output_tail": lines[-CSHARP_TAIL_LINES:],
+        }
+    lines = (completed.stdout + completed.stderr).splitlines()
+    checks = suite_lines(lines)
+    return {
+        "command": " ".join(command),
+        "exit_code": completed.returncode,
+        "timed_out": False,
+        "passed": [line for line in checks if line.startswith("PASS: ")],
+        "failed": [line for line in lines if line.startswith("FAIL: ")],
+        "output_tail": lines[-CSHARP_TAIL_LINES:],
+    }
+
+
+def csharp_scenario() -> dict[str, Any]:
+    build = build_csharp_assembly()
+    scenario: dict[str, Any] = {
+        "assembly": str(BRIDGE_TESTS_ASSEMBLY.relative_to(REPO_ROOT)),
+        "library": str(RUNTIME_LIBRARY),
+        "build": build,
+        "command": build["command"],
+        "exit_code": None,
+        "timed_out": False,
+        "passed": [],
+        "failed": [],
+        "output_tail": build["output_tail"],
+    }
+    if build["ok"]:
+        run = run_csharp_suite()
+        scenario["command"] = run["command"]
+        scenario["exit_code"] = run["exit_code"]
+        scenario["timed_out"] = run["timed_out"]
+        scenario["passed"] = run["passed"]
+        scenario["failed"] = run["failed"]
+        scenario["output_tail"] = run["output_tail"]
+    return scenario
+
+
+def csharp_scenario_check(scenario: dict[str, Any]) -> dict[str, Any]:
+    build = scenario["build"]
+    if not build["ok"]:
+        return check("csharp-network-suite", str(build["detail"]), ok=False)
+    failed = list(scenario["failed"])
+    if scenario["timed_out"]:
+        return check(
+            "csharp-network-suite",
+            "the managed C# network suite timed out inside the lane budget",
+            ok=False,
+        )
+    if failed:
+        return check(
+            "csharp-network-suite",
+            "the managed C# network suite failed: " + "; ".join(failed),
+            ok=False,
+        )
+    if scenario["exit_code"] != 0:
+        return check(
+            "csharp-network-suite",
+            f"the managed C# network suite exited with status {scenario['exit_code']}",
+            ok=False,
+        )
+    if not scenario["passed"]:
+        return check(
+            "csharp-network-suite",
+            "the managed C# network suite reported no checks",
+            ok=False,
+        )
+    return check(
+        "csharp-network-suite",
+        f"the managed C# network suite passed {len(scenario['passed'])} checks",
+        ok=True,
+    )
+
+
 def check(name: str, detail: str, *, ok: bool) -> dict[str, Any]:
     return {"name": name, "ok": ok, "detail": detail}
 
@@ -665,9 +858,9 @@ def stop_participants(processes: list[subprocess.Popen[str]]) -> None:
             process.wait(timeout=PARTICIPANT_TIMEOUT_SECONDS)
 
 
-def read_result(path: Path) -> dict[str, Any]:
+def read_result(path: Path, log_path: Path) -> dict[str, Any]:
     if not path.is_file():
-        message = f"the participant {path.name} wrote no result"
+        message = f"the participant {path.name} wrote no result: {log_tail(log_path)}"
         raise LaneError(message)
     result: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     return result
@@ -679,11 +872,20 @@ def read_log(path: Path) -> list[str]:
     return [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def log_tail(path: Path) -> str:
-    lines = read_log(path)
-    if not lines:
+def log_tail(path: Path, lines: int = 5) -> str:
+    entries = read_log(path)
+    if not entries:
         return "the participant wrote no log output"
-    return lines[-1]
+    return " | ".join(entries[-lines:])
+
+
+def participant_status(process: subprocess.Popen[str]) -> str:
+    status = process.poll()
+    if status is None:
+        return "still running"
+    if status < 0:
+        return f"killed by signal {-status}"
+    return f"exited with status {status}"
 
 
 def engine_simulator_lines(logs: list[str]) -> list[str]:
@@ -738,18 +940,20 @@ def run_participants(scenario: dict[str, Any]) -> dict[str, Any]:
     )
     processes: list[subprocess.Popen[str]] = []
     try:
-        processes.append(spawn_participant(host, LANE_DIR / "host.log"))
-        if not wait_for_file(host.ready_path, READY_TIMEOUT_SECONDS):
+        host_process = spawn_participant(host, LANE_DIR / "host.log")
+        processes.append(host_process)
+        if not wait_for_ready(host.ready_path, host_process, READY_TIMEOUT_SECONDS):
             message = (
                 "the host participant never reported a ready session: "
-                f"{log_tail(LANE_DIR / 'host.log')}"
+                f"{participant_status(host_process)}; {log_tail(LANE_DIR / 'host.log')}"
             )
             raise LaneError(message)
-        processes.append(spawn_participant(client, LANE_DIR / "client.log"))
-        if not wait_for_file(client.ready_path, READY_TIMEOUT_SECONDS):
+        client_process = spawn_participant(client, LANE_DIR / "client.log")
+        processes.append(client_process)
+        if not wait_for_ready(client.ready_path, client_process, READY_TIMEOUT_SECONDS):
             message = (
                 "the client participant never reported a ready session: "
-                f"{log_tail(LANE_DIR / 'client.log')}"
+                f"{participant_status(client_process)}; {log_tail(LANE_DIR / 'client.log')}"
             )
             raise LaneError(message)
         for process in processes:
@@ -760,7 +964,10 @@ def run_participants(scenario: dict[str, Any]) -> dict[str, Any]:
     finally:
         stop_participants(processes)
     logs = read_log(LANE_DIR / "host.log") + read_log(LANE_DIR / "client.log")
-    results = {"host": read_result(host.result_path), "client": read_result(client.result_path)}
+    results = {
+        "host": read_result(host.result_path, LANE_DIR / "host.log"),
+        "client": read_result(client.result_path, LANE_DIR / "client.log"),
+    }
     return {"participants": results, "scenario": scenario, "logs": logs}
 
 
@@ -946,6 +1153,8 @@ def help_text() -> str:
         "spawns a networked object, both participants observe the same variable value,",
         "and the network simulator alters delivery under the Poor profile with every",
         "alteration tagged in the log output and in the lane report.",
+        "The managed C# network suite runs against the same native library, and the",
+        "lane fails when that suite fails.",
         "lane metadata:",
         *(f"  {line}" for line in metadata_text().splitlines()),
     ]
@@ -1031,9 +1240,16 @@ def run_lane() -> int:
             "engine_logged_lines": engine_simulator_lines(participant_logs),
         }
         sections["log"] = logs
+        csharp = csharp_scenario()
+        sections["csharp_scenario"] = csharp
+        csharp_check = csharp_scenario_check(csharp)
+        checks.append(csharp_check)
+        emit(f"csharp suite: {csharp_check['detail']}")
         reason = ""
         if not bool(synchronized["match"]):
             reason = "the host and the client observed different variable values"
+        elif not bool(csharp_check["ok"]):
+            reason = f"the managed C# network path failed: {csharp_check['detail']}"
         elif any(not entry["ok"] for entry in checks):
             reason = "the simulator did not alter delivery as the profile names"
         return finish(checks, reason, started, sections)

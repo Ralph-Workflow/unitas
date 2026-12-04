@@ -17,9 +17,14 @@ namespace Unity.Netcode
         public bool RequireOwnership { get; set; }
     }
 
-    public struct ClientRpcParams
+    public struct ClientRpcSendParams
     {
         public ulong[]? TargetClientIds { get; set; }
+    }
+
+    public struct ClientRpcParams
+    {
+        public ClientRpcSendParams Send { get; set; }
     }
 
     public struct ServerRpcParams
@@ -109,7 +114,7 @@ namespace Unity.Netcode
                 throw new InvalidOperationException("The network behaviour does not belong to a spawned network object.");
             }
 
-            ulong[]? targets = target.TargetClientIds;
+            ulong[]? targets = target.Send.TargetClientIds;
             if (targets == null || targets.Length == 0)
             {
                 owner.Manager.SendRpc(owner.NetworkObjectId, rpcId, -1L, payload);

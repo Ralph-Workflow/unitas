@@ -254,7 +254,7 @@ verify-net: runtime-build
 	@echo "owner: platforms"
 	@echo "trigger: changes to the netcode, the transport, or the C# network surface"
 	@echo "lane: make verify-net (non-default)"
-	@echo "evidence: the lane report at target/net-lane/report.json, the participant log output with the tagged simulator alterations, and the lane exit status"
+	@echo "evidence: the lane report at target/net-lane/report.json, the participant log output with the tagged simulator alterations, the managed C# network suite result, and the lane exit status"
 	@echo "review: when the network surface gains a transport, a session role, or a simulator profile"
 	@python3 tools/verify_net.py
 

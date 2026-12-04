@@ -22,6 +22,20 @@ namespace Unity.Netcode
         VariableChanged = 5,
         RpcReceived = 6,
         RpcRejected = 7,
+        SimulatorAlteration = 8,
+    }
+
+    public enum NetworkConnectionOutcome
+    {
+        Connected = 0,
+        Refused = 1,
+        Unreachable = 2,
+        Full = 3,
+        AuthFailed = 4,
+        VersionMismatch = 5,
+        Timeout = 6,
+        HostDeparture = 7,
+        Left = 8,
     }
 
     public enum NetworkVariableReadPermission
@@ -55,6 +69,22 @@ namespace Unity.Netcode
         public byte[] Payload { get; }
     }
 
+    public struct NetworkConnectionOutcomeRecord
+    {
+        public NetworkConnectionOutcomeRecord(ulong clientId, NetworkConnectionOutcome outcome, string reason)
+        {
+            ClientId = clientId;
+            Outcome = outcome;
+            Reason = reason;
+        }
+
+        public ulong ClientId { get; }
+
+        public NetworkConnectionOutcome Outcome { get; }
+
+        public string Reason { get; }
+    }
+
     public interface INetworkProvider
     {
         bool StartHost(int port, int maxClients);
@@ -85,7 +115,7 @@ namespace Unity.Netcode
 
         bool PollEvent(out NetworkEventRecord record);
 
-        void Tick(double nowSeconds);
+        bool IsDevelopmentBuild { get; }
 
         void SetSimProfile(ulong delayMs, ulong jitterMs, float lossRate, float duplicationRate);
     }
@@ -95,6 +125,10 @@ namespace Unity.Netcode
         private readonly Dictionary<ulong, NetworkObject> _objects = new Dictionary<ulong, NetworkObject>();
         private readonly List<NetworkEventRecord> _events = new List<NetworkEventRecord>();
 
+        private readonly List<NetworkConnectionOutcomeRecord> _connectionOutcomes = new List<NetworkConnectionOutcomeRecord>();
+
+        private readonly List<string> _simulatorAlterations = new List<string>();
+
         public static NetworkManager? Singleton { get; set; }
 
         public static INetworkProvider? DefaultProvider { get; set; }
@@ -103,6 +137,18 @@ namespace Unity.Netcode
 
         /// <summary>The received rpcs no script on this peer declared a method for.</summary>
         public int UnhandledRpcCount { get; private set; }
+
+        /// <summary>Raised when the runtime reports the outcome of a connection.</summary>
+        public event Action<NetworkConnectionOutcomeRecord>? ConnectionOutcome;
+
+        /// <summary>Raised when the network simulator alters the traffic of the session.</summary>
+        public event Action<string>? SimulatorAlteration;
+
+        /// <summary>The connection outcomes the runtime reported, oldest first.</summary>
+        public IReadOnlyList<NetworkConnectionOutcomeRecord> ConnectionOutcomes => _connectionOutcomes;
+
+        /// <summary>The tags of the simulator alterations the runtime reported, oldest first.</summary>
+        public IReadOnlyList<string> SimulatorAlterations => _simulatorAlterations;
 
         public ushort Port { get; set; } = 7777;
 
@@ -188,8 +234,13 @@ namespace Unity.Netcode
 
         public void Shutdown()
         {
-            ActiveProvider?.Shutdown();
+            INetworkProvider? provider = ActiveProvider;
+            provider?.Shutdown();
             _objects.Clear();
+
+            // The runtime reports the outcome of every participant that left; the
+            // scripts see the outcome before the session is gone.
+            PollEvents();
         }
 
         public NetworkObject? SpawnObject(ulong prefabId, ulong ownerClientId)
@@ -288,11 +339,6 @@ namespace Unity.Netcode
             return provider.SendRpc(networkId, rpcId, targetClientId, payload);
         }
 
-        public void Tick(double nowSeconds)
-        {
-            ActiveProvider?.Tick(nowSeconds);
-        }
-
         public void SetSimProfile(ulong delayMs, ulong jitterMs, float lossRate, float duplicationRate)
         {
             ActiveProvider?.SetSimProfile(delayMs, jitterMs, lossRate, duplicationRate);
@@ -346,7 +392,50 @@ namespace Unity.Netcode
                 case NetworkEventKind.RpcRejected:
                     DispatchRpcRejected(record);
                     break;
+                case NetworkEventKind.ConnectionOutcome:
+                    DispatchConnectionOutcome(record);
+                    break;
+                case NetworkEventKind.SimulatorAlteration:
+                    DispatchSimulatorAlteration(record);
+                    break;
             }
+        }
+
+        /// <summary>
+        /// Reads the outcome of a connection from the record the runtime delivered.
+        /// The bridge host and this manager read the outcome the same way.
+        /// </summary>
+        public static bool TryReadConnectionOutcome(NetworkEventRecord record, out NetworkConnectionOutcomeRecord outcome)
+        {
+            outcome = default;
+            if (record.Kind != NetworkEventKind.ConnectionOutcome || record.B > (ulong)NetworkConnectionOutcome.Left)
+            {
+                return false;
+            }
+
+            outcome = new NetworkConnectionOutcomeRecord(
+                record.A,
+                (NetworkConnectionOutcome)record.B,
+                System.Text.Encoding.UTF8.GetString(record.Payload));
+            return true;
+        }
+
+        private void DispatchConnectionOutcome(NetworkEventRecord record)
+        {
+            if (!TryReadConnectionOutcome(record, out NetworkConnectionOutcomeRecord outcome))
+            {
+                return;
+            }
+
+            _connectionOutcomes.Add(outcome);
+            ConnectionOutcome?.Invoke(outcome);
+        }
+
+        private void DispatchSimulatorAlteration(NetworkEventRecord record)
+        {
+            string tag = System.Text.Encoding.UTF8.GetString(record.Payload);
+            _simulatorAlterations.Add(tag);
+            SimulatorAlteration?.Invoke(tag);
         }
 
         private void DispatchSpawned(NetworkEventRecord record)

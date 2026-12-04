@@ -28,6 +28,16 @@ namespace Unity.Netcode
             _value = value;
         }
 
+        public NetworkVariable(
+            T value,
+            NetworkVariableReadPermission readPermission,
+            NetworkVariableWritePermission writePermission)
+            : this(value)
+        {
+            ReadPermission = readPermission;
+            WritePermission = writePermission;
+        }
+
         public NetworkVariableReadPermission ReadPermission { get; set; } = NetworkVariableReadPermission.Everyone;
 
         public NetworkVariableWritePermission WritePermission { get; set; } = NetworkVariableWritePermission.Server;
@@ -132,6 +142,10 @@ namespace Unity.Netcode
                     return BitConverter.GetBytes(number);
                 case string text:
                     return System.Text.Encoding.UTF8.GetBytes(text);
+                case Vector3 vector:
+                    return EncodeFloats(vector.x, vector.y, vector.z);
+                case Quaternion quaternion:
+                    return EncodeFloats(quaternion.x, quaternion.y, quaternion.z, quaternion.w);
                 default:
                     throw new NotSupportedException(
                         "Network variables do not carry the type " + typeof(T).Name + ".");
@@ -177,6 +191,18 @@ namespace Unity.Netcode
             {
                 decoded = System.Text.Encoding.UTF8.GetString(value);
             }
+            else if (typeof(T) == typeof(Vector3))
+            {
+                decoded = new Vector3(ReadSingle(value, 0), ReadSingle(value, 4), ReadSingle(value, 8));
+            }
+            else if (typeof(T) == typeof(Quaternion))
+            {
+                decoded = new Quaternion(
+                    ReadSingle(value, 0),
+                    ReadSingle(value, 4),
+                    ReadSingle(value, 8),
+                    ReadSingle(value, 12));
+            }
             else
             {
                 throw new NotSupportedException(
@@ -184,6 +210,27 @@ namespace Unity.Netcode
             }
 
             return (T)decoded;
+        }
+
+        private static byte[] EncodeFloats(params float[] values)
+        {
+            byte[] bytes = new byte[values.Length * 4];
+            for (int index = 0; index < values.Length; index++)
+            {
+                Array.Copy(BitConverter.GetBytes(values[index]), 0, bytes, index * 4, 4);
+            }
+
+            return bytes;
+        }
+
+        private static float ReadSingle(byte[] value, int offset)
+        {
+            if (offset + 4 > value.Length)
+            {
+                return 0f;
+            }
+
+            return BitConverter.ToSingle(value, offset);
         }
     }
 }
