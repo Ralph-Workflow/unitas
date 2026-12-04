@@ -66,6 +66,7 @@ CS_TYPES = {
     "*const c_void": "IntPtr",
     "*mut f32": "IntPtr",
     "*const f32": "IntPtr",
+    "*mut u8": "IntPtr",
 }
 
 FUNCTION_POINTER_PREFIX = 'extern "C" fn('

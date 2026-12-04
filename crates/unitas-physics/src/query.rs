@@ -209,3 +209,12 @@ pub(crate) fn overlaps_at(
         .intersection_test(&pos12, probe.as_shape(), target.as_shape())
         .is_ok_and(|intersection| intersection.intersecting)
 }
+
+pub(crate) fn sort_query_hits(hits: &mut [crate::QueryHit]) {
+    hits.sort_by(|first, second| {
+        first
+            .distance
+            .total_cmp(&second.distance)
+            .then(first.entity.cmp(&second.entity))
+    });
+}

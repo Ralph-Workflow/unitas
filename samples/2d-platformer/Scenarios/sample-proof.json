@@ -263,6 +263,22 @@
       "front_ends": [
         "scripted"
       ]
+    },
+    {
+      "id": "mill_darkness",
+      "scenario": "Scenarios/mill_darkness.json",
+      "arguments": [
+        "--repeat",
+        "2"
+      ],
+      "persistence": null,
+      "references": [
+        "References/mill_darkness.bmp"
+      ],
+      "enabled": true,
+      "front_ends": [
+        "scripted"
+      ]
     }
   ]
 }

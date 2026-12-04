@@ -1907,7 +1907,7 @@ impl World {
                 });
             }
         }
-        sort_query_hits(&mut hits);
+        crate::query::sort_query_hits(&mut hits);
         hits
     }
 
@@ -2909,13 +2909,4 @@ fn shape_overlaps_target(
     dispatcher
         .intersection_test(&pos12, probe, target_dyn)
         .is_ok_and(|intersection| intersection.intersecting)
-}
-
-fn sort_query_hits(hits: &mut [QueryHit]) {
-    hits.sort_by(|first, second| {
-        first
-            .distance
-            .total_cmp(&second.distance)
-            .then(first.entity.cmp(&second.entity))
-    });
 }

@@ -1112,6 +1112,81 @@ impl CookedScene {
         Ok(scene)
     }
 
+    fn validate_2d(&self, ids: &BTreeSet<u64>) -> Result<(), CookedSceneError> {
+        for record in &self.colliders_2d {
+            if !ids.contains(&record.entity) {
+                return Err(CookedSceneError::Payload {
+                    section: "colliders_2d",
+                    reason: format!("record names missing entity {}", record.entity),
+                });
+            }
+        }
+        for record in &self.effectors_2d {
+            if !ids.contains(&record.entity) {
+                return Err(CookedSceneError::Payload {
+                    section: "effectors_2d",
+                    reason: format!("record names missing entity {}", record.entity),
+                });
+            }
+        }
+        for record in &self.rigidbodies_2d {
+            if !ids.contains(&record.entity) {
+                return Err(CookedSceneError::Payload {
+                    section: "rigidbodies_2d",
+                    reason: format!("record names missing entity {}", record.entity),
+                });
+            }
+        }
+        record_count("colliders_2d", self.colliders_2d.len())?;
+        record_count("effectors_2d", self.effectors_2d.len())?;
+        record_count("rigidbodies_2d", self.rigidbodies_2d.len())?;
+        Ok(())
+    }
+
+    fn validate_mesh_renderers(&self, ids: &BTreeSet<u64>) -> Result<(), CookedSceneError> {
+        for record in &self.mesh_renderers {
+            if !ids.contains(&record.entity) {
+                return Err(CookedSceneError::Payload {
+                    section: "mesh_renderers",
+                    reason: format!("renderer names missing entity {}", record.entity),
+                });
+            }
+            if let CookedRenderMesh::Baked {
+                positions, indices, ..
+            } = &record.mesh
+            {
+                if !indices.is_empty() {
+                    let largest = indices.iter().copied().max().unwrap_or(0) as usize;
+                    if largest >= positions.len() {
+                        return Err(CookedSceneError::Payload {
+                            section: "mesh_renderers",
+                            reason: format!(
+                                "mesh indexes vertex {largest} beyond {} vertices",
+                                positions.len()
+                            ),
+                        });
+                    }
+                }
+            }
+            if let CookedRenderMesh::Skinned { mesh } = &record.mesh {
+                if !mesh.indices.is_empty() {
+                    let largest = mesh.indices.iter().copied().max().unwrap_or(0) as usize;
+                    if largest >= mesh.positions.len() {
+                        return Err(CookedSceneError::Payload {
+                            section: "mesh_renderers",
+                            reason: format!(
+                                "skinned mesh indexes vertex {largest} beyond {} vertices",
+                                mesh.positions.len()
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+        record_count("mesh_renderers", self.mesh_renderers.len())?;
+        Ok(())
+    }
+
     /// Fail closed before any consumer touches the world: counts, blob
     /// bounds, node identity, and structural references.
     pub fn validate(&self) -> Result<(), CookedSceneError> {
@@ -1181,33 +1256,7 @@ impl CookedScene {
                 });
             }
         }
-        for record in &self.colliders_2d {
-            if !ids.contains(&record.entity) {
-                return Err(CookedSceneError::Payload {
-                    section: "colliders_2d",
-                    reason: format!("record names missing entity {}", record.entity),
-                });
-            }
-        }
-        for record in &self.effectors_2d {
-            if !ids.contains(&record.entity) {
-                return Err(CookedSceneError::Payload {
-                    section: "effectors_2d",
-                    reason: format!("record names missing entity {}", record.entity),
-                });
-            }
-        }
-        for record in &self.rigidbodies_2d {
-            if !ids.contains(&record.entity) {
-                return Err(CookedSceneError::Payload {
-                    section: "rigidbodies_2d",
-                    reason: format!("record names missing entity {}", record.entity),
-                });
-            }
-        }
-        record_count("colliders_2d", self.colliders_2d.len())?;
-        record_count("effectors_2d", self.effectors_2d.len())?;
-        record_count("rigidbodies_2d", self.rigidbodies_2d.len())?;
+        self.validate_2d(&ids)?;
         for record in &self.audio {
             if !ids.contains(&record.entity) {
                 return Err(CookedSceneError::Payload {
@@ -1220,46 +1269,7 @@ impl CookedScene {
             }
         }
         record_count("audio", self.audio.len())?;
-        for record in &self.mesh_renderers {
-            if !ids.contains(&record.entity) {
-                return Err(CookedSceneError::Payload {
-                    section: "mesh_renderers",
-                    reason: format!("renderer names missing entity {}", record.entity),
-                });
-            }
-            if let CookedRenderMesh::Baked {
-                positions, indices, ..
-            } = &record.mesh
-            {
-                if !indices.is_empty() {
-                    let largest = indices.iter().copied().max().unwrap_or(0) as usize;
-                    if largest >= positions.len() {
-                        return Err(CookedSceneError::Payload {
-                            section: "mesh_renderers",
-                            reason: format!(
-                                "mesh indexes vertex {largest} beyond {} vertices",
-                                positions.len()
-                            ),
-                        });
-                    }
-                }
-            }
-            if let CookedRenderMesh::Skinned { mesh } = &record.mesh {
-                if !mesh.indices.is_empty() {
-                    let largest = mesh.indices.iter().copied().max().unwrap_or(0) as usize;
-                    if largest >= mesh.positions.len() {
-                        return Err(CookedSceneError::Payload {
-                            section: "mesh_renderers",
-                            reason: format!(
-                                "skinned mesh indexes vertex {largest} beyond {} vertices",
-                                mesh.positions.len()
-                            ),
-                        });
-                    }
-                }
-            }
-        }
-        record_count("mesh_renderers", self.mesh_renderers.len())?;
+        self.validate_mesh_renderers(&ids)?;
         let mut counted = 0usize;
         for id in self.binding_entity_ids() {
             if !ids.contains(&id) {
