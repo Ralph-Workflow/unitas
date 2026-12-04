@@ -27,12 +27,17 @@ namespace Unitas.Samples.KartRacer
 
         // The circuit: the waypoints the scene authors for the loop, the
         // distance at which a waypoint counts as reached and the speed the kart
-        // keeps when it closes on a waypoint.
+        // keeps when it closes on a waypoint. The loop is narrow, so the kart
+        // keeps a quarter of the steer angle and a slower pace than the
+        // straight track: a hard turn slips the tires and throws the kart
+        // into the wall.
         private const string WaypointNamePrefix = "CircuitWaypoint";
         private const int MaxWaypoints = 16;
         private const float WaypointReachDistance = 5f;
         private const float CornerSlowdownDistance = 14f;
         private const float CornerSteerAngle = 30f;
+        private const float CornerSteerLimit = 0.6f;
+        private const float CircuitPace = 4f;
 
         [SerializeField]
         private float maxMotorTorque = DefaultMaxMotorTorque;
@@ -223,6 +228,13 @@ namespace Unitas.Samples.KartRacer
 
             if (_waypoints.Length == 0)
             {
+                // The scene's waypoints may not exist yet when the kart awakes,
+                // so the loop is looked up again until the scene has them.
+                _waypoints = ResolveWaypoints();
+            }
+
+            if (_waypoints.Length == 0)
+            {
                 ApplyDrive(1f, 0f, false);
                 return;
             }
@@ -231,11 +243,11 @@ namespace Unitas.Samples.KartRacer
             toTarget.y = 0f;
             float distance = toTarget.magnitude;
 
-            Vector3 forward = body.transform.forward;
+            Vector3 forward = TravelDirection(body);
             float heading = Mathf.Atan2(
                 forward.z * toTarget.x - forward.x * toTarget.z,
                 Vector3.Dot(forward, toTarget)) * Mathf.Rad2Deg;
-            float steer = Mathf.Clamp(heading / CornerSteerAngle, -1f, 1f);
+            float steer = Mathf.Clamp(heading / CornerSteerAngle, -1f, 1f) * CornerSteerLimit;
 
             if (distance < WaypointReachDistance)
             {
@@ -243,13 +255,30 @@ namespace Unitas.Samples.KartRacer
             }
 
             float speed = body.velocity.magnitude;
-            float pace = AiTargetSpeed * _pace;
+            float pace = CircuitPace * _pace;
             if (distance < CornerSlowdownDistance)
             {
-                pace = Mathf.Min(pace, 2f + distance * 0.6f);
+                pace = Mathf.Min(pace, 1.5f + distance * 0.4f);
             }
 
             ApplyDrive(speed < pace ? 1f : 0f, steer, false);
+        }
+
+        /// <summary>
+        /// The direction the kart travels. The managed transform keeps the
+        /// rotation the scene authored, so the kart steers by the direction it
+        /// drives and not by a heading that never turns.
+        /// </summary>
+        private static Vector3 TravelDirection(Rigidbody body)
+        {
+            Vector3 direction = body.velocity;
+            direction.y = 0f;
+            if (direction.sqrMagnitude < 0.04f)
+            {
+                return body.transform.forward;
+            }
+
+            return direction.normalized;
         }
 
         /// <summary>

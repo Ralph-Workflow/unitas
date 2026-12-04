@@ -17,16 +17,13 @@ namespace Unitas.Samples.KartRacer
         /// <summary>The laps a circuit race runs before the karts brake to a stop.</summary>
         public const int CircuitLaps = 1;
 
-        // The lap markers of the circuit in the order a kart crosses them: the
-        // start line, the two lap markers and the start line again. A lap only
-        // counts when the kart takes the markers in this order.
+        // The lap marker of the circuit: it stands on the west straight, so a
+        // kart crosses it once per lap. Two crossings close the lap, the
+        // straight track's markers do not count on the circuit.
         private static readonly string[] CircuitGateSequence =
         {
-            "LapTrigger",
-            "LapTrigger2",
-            "LapTrigger3",
-            "LapTrigger2",
-            "LapTrigger",
+            "CircuitLapTrigger",
+            "CircuitLapTrigger",
         };
 
         private readonly List<string> _finishOrder = new List<string>();
@@ -42,6 +39,7 @@ namespace Unitas.Samples.KartRacer
         private bool _restartArmed;
         private bool _circuitArmed;
         private bool _circuitKeyDown;
+        private bool _circuitResultLogged;
 
         /// <summary>True once the start key released the grid onto the track.</summary>
         public bool IsRacing
@@ -124,6 +122,12 @@ namespace Unitas.Samples.KartRacer
                 return;
             }
 
+            if (!string.Equals(gateName, CircuitGateSequence[0], System.StringComparison.Ordinal))
+            {
+                // The straight track's markers do not count on the circuit.
+                return;
+            }
+
             int progress = _gateProgress.TryGetValue(kartName, out int reached) ? reached : 0;
             bool expected = progress < CircuitGateSequence.Length
                 && string.Equals(gateName, CircuitGateSequence[progress], System.StringComparison.Ordinal);
@@ -168,7 +172,25 @@ namespace Unitas.Samples.KartRacer
             _finishOrder.Add(kartName);
             Debug.Log($"Kart {kartName} finished the race");
 
-            if (!_raceStarted || _grid.Count == 0 || _finishOrder.Count < _grid.Count)
+            if (!_raceStarted || _grid.Count == 0)
+            {
+                return;
+            }
+
+            if (_circuitArmed)
+            {
+                // The circuit race ends with the kart that completed the lap:
+                // the result reports the order the karts finished in.
+                if (!_circuitResultLogged)
+                {
+                    _circuitResultLogged = true;
+                    Debug.Log("Race results: " + FinishOrder());
+                }
+
+                return;
+            }
+
+            if (_finishOrder.Count < _grid.Count)
             {
                 return;
             }

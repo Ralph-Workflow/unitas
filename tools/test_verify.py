@@ -8,7 +8,6 @@ import json
 import math
 import os
 import re
-import shlex
 import shutil
 import struct
 import subprocess
@@ -25,6 +24,7 @@ from tools import (
     sample_manifest,
     verify,
     verify_device,
+    verify_holding,
     verify_perf,
     verify_rust_cache,
     verify_samples,
@@ -263,13 +263,8 @@ class FakeClock:
         return self.now
 
 
-def write_holding_fake(script: Path, order: Path, hold_seconds: float) -> None:
-    marker = shlex.quote(str(order))
-    script.write_text(
-        f"#!/bin/sh\nprintf S >> {marker}\nsleep {hold_seconds}\nprintf E >> {marker}\n",
-        encoding="utf-8",
-    )
-    script.chmod(0o755)
+def holding_shim(order: Path) -> verify_holding.SubprocessShim:
+    return verify_holding.SubprocessShim(verify_holding.holding_popen(HOLD_SECONDS, order))
 
 
 def record_in_flight_spans(
@@ -302,10 +297,12 @@ def test_rust_test_binaries_of_one_package_are_not_serialized(tmp_path: Path) ->
         verify.RUST_TEST_PACKAGE_CONCURRENCY,
         verify.RUST_TEST_HEAVIEST_PACKAGE_BINARIES,
     )
-    script = tmp_path / "fake_test.py"
-    write_holding_fake(script, order, HOLD_SECONDS)
-    binaries = [(f"fake{index}", str(script), str(package)) for index in range(count)]
-    with mock.patch.object(verify, "RUST_TEST_BINARY_TIMEOUT_SECONDS", 600):
+    binaries = [(f"fake{index}", "/holding", str(package)) for index in range(count)]
+    with (
+        mock.patch.object(verify, "subprocess", holding_shim(order)),
+        mock.patch.object(verify, "kill_timed_gate_group"),
+        mock.patch.object(verify, "RUST_TEST_BINARY_TIMEOUT_SECONDS", 600),
+    ):
         results, spans = record_in_flight_spans(lambda: verify.run_test_binaries(binaries))
     codes = [code for _name, code, _elapsed, _output in results]
     assert codes == [0] * count, f"exit codes {codes}: " + " | ".join(
@@ -326,15 +323,17 @@ def test_rust_test_binaries_of_one_package_fail_when_the_harness_serializes(
     order = tmp_path / "order.txt"
     order.touch()
     count = 2
-    script = tmp_path / "fake_test.py"
-    write_holding_fake(script, order, HOLD_SECONDS)
     slot = threading.Semaphore(1)
     global_slot = threading.Semaphore(verify.RUST_TEST_GLOBAL_CONCURRENCY)
-    with mock.patch.object(verify, "RUST_TEST_BINARY_TIMEOUT_SECONDS", 600):
+    with (
+        mock.patch.object(verify, "subprocess", holding_shim(order)),
+        mock.patch.object(verify, "kill_timed_gate_group"),
+        mock.patch.object(verify, "RUST_TEST_BINARY_TIMEOUT_SECONDS", 600),
+    ):
         results, spans = record_in_flight_spans(
             lambda: [
                 verify.run_one_test_binary(
-                    (f"fake{index}", str(script), str(package), slot, None, global_slot)
+                    (f"fake{index}", "/holding", str(package), slot, None, global_slot)
                 )
                 for index in range(count)
             ]

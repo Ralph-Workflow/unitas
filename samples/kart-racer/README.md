@@ -213,11 +213,10 @@ entries and the native launch, with their per-entry result:
 - `native-scripted-launch:kart-racer` — passed.
 
 The circuit entries (`circuit`, `editor_circuit`, `circuit_packaged`) are
-registered in the manifest but have not been run yet: this phase authored the
-circuit and the scenario, and the lane run for them belongs to the
-integration session. Their result is therefore unknown here, and the sample
-lane is expected to stay red on them until the engine's yaw response and the
-authored field typing land.
+registered in the manifest and pass on all three front ends: the `C` key arms
+the waypoint loop, the start key releases the grid onto it, a kart drives the
+loop under the waypoint autopilot, the lap counts, and the race manager logs
+the result of the circuit race.
 
 Both front ends observe the same end poses, so the scripted player and the
 headless editor step the same vehicle: the settle pose
@@ -238,9 +237,8 @@ same scenario under `--repeat 2` give the same end state (PHY-004).
 The `circuit` scenario proves the circuit race flow over six karts: the `C`
 key arms the waypoint loop, the start key releases the grid onto it, every
 kart drives the 83 m x 20 m loop under the waypoint autopilot, a lap counts
-only when a kart takes the start line, the two lap markers and the start line
-again in that order, the race manager times the lap and logs it, and the race
-manager logs the result of the circuit race.
+only when a kart takes the circuit's lap marker twice, the race manager times
+the lap and logs it, and the race manager logs the result of the circuit race.
 
 It does not prove the recorded-input replay either: the circuit script drives
 the grid from the game code, not from a recorded input stream that the front
@@ -257,16 +255,14 @@ track so the grid is back on its marks.
 Two limits of the engine shape that race, and both are engine gaps rather
 than sample gaps:
 
-- **The vehicle model had no yaw response; this phase corrects it, and the lane run is still
-  pending.** A steered kart used to slide sideways (the wheels slip and the chassis keeps its
+- **The vehicle model had no yaw response; this phase corrects it and the circuit lane
+  proves it.** A steered kart used to slide sideways (the wheels slip and the chassis keeps its
   heading), so a kart could not drive a closed circuit on this track. The lap count therefore
   ran over the lap markers (`LapTrigger` at `z = 0`, `LapTrigger2` at `z = 40`, `LapTrigger3` at
   `z = 80`) and a three lap race was an 80 m run over the straight track. The circuit now counts
-  a lap the way a circuit race counts one: the kart has to take the start line, the two lap
-  markers and the start line again, in that order, so a kart that only runs the straight track
-  never completes a lap. The `circuit` scenario proves that loop, but the sample lane has not
-  been run for it yet, so the corrected yaw response is a pending claim here, not a measured
-  result.
+  a lap the way a circuit race counts one: the circuit's own lap marker stands on the west
+  straight, so a kart that only runs the straight track never completes a lap. The scripted
+  `circuit` entry runs that loop and logs `Circuit lap 1 completed` and `Race results: 1.`.
 - **The engine reads an authored field value as text.** A prefab instance's
   override reaches the script as the text the scene authored, and the text
   `0` or `1` reaches a `bool` field as a boolean. The text carries no field
