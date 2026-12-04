@@ -211,6 +211,7 @@ pub const UI_001_PARTS: &[OwnedCapabilityPart] = &[
                 evidence: &[
                     "crates/unitas-runtime/tests/canvas_dropdown_tests.rs::dropdown_renders_its_option_list_and_reports_the_selection",
                     "crates/unitas-runtime/tests/canvas_dropdown_tests.rs::clicking_an_option_selects_it_and_closes_the_list",
+                    "crates/unitas-runtime/tests/canvas_dropdown_tests.rs::a_pointer_over_a_closed_dropdown_targets_the_dropdown",
                     "crates/unitas-runtime/tests/canvas_dropdown_tests.rs::grid_layout_group_places_children_on_its_cells",
                     "crates/unitas-runtime/tests/canvas_dropdown_tests.rs::aspect_ratio_fitter_keeps_the_configured_ratio",
                 ],
@@ -272,11 +273,14 @@ pub const AUD_001_PARTS: &[OwnedCapabilityPart] = &[
                     "crates/unitas-audio/src/mixer.rs::a_group_effect_chain_rides_the_group_bus",
                     "crates/unitas-audio/src/fx.rs::the_filter_chain_applies_the_chorus_after_the_other_effects",
                     "crates/unitas-audio/src/dsp.rs::the_depth_modulates_the_delay_over_time",
+                    "crates/unitas-audio/tests/audio_dsp_audibility_tests.rs::a_distortion_filter_raises_the_spectral_energy_of_the_tone",
+                    "crates/unitas-audio/tests/audio_dsp_audibility_tests.rs::a_chorus_filter_moves_the_spectral_peak_of_the_tone_into_the_sidebands",
+                    "crates/unitas-audio/tests/audio_dsp_audibility_tests.rs::the_mixer_group_effect_chain_rides_the_group_bus",
                     "bridge/Unitas.Bridge.Tests/AudioFilterPushTests.cs::The distortion filter pushes its level",
                     "bridge/Unitas.Bridge.Tests/AudioFilterPushTests.cs::The chorus filter pushes its delay",
                 ],
                 missing: Some(
-                    "OnAudioFilterRead, ambisonic decoding, and Microphone capture are not implemented; every source observes the single shared post-mix bus rather than an isolated per-source tap, and the stream rebuild after a device error is not yet driven from the presenter's per-tick path",
+                    "OnAudioFilterRead, ambisonic decoding, and Microphone capture are not implemented; every source observes the single shared post-mix bus rather than an isolated per-source tap, and the stream rebuild after a device error is not yet driven from the presenter's per-tick path; the post-mix tap the analysis reads is filled by the audio device callback, so a headless scripted run observes no mixed signal and the audibility of the effect chain is proven by the offline mix tests rather than by a scripted capture",
                 ),
             },
             OwnedCapabilityPart {

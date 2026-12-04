@@ -144,6 +144,35 @@ impl CanvasState {
             .unwrap_or_default()
     }
 
+    /// The closed dropdown the pointer is over, so a click on a dropdown
+    /// reaches the managed dropdown that opens its option list.
+    pub fn hit_test_dropdown(
+        &self,
+        position: (f32, f32),
+        screen_size: [f32; 2],
+    ) -> Option<EntityId> {
+        let (px, py) = position;
+        if screen_size[0] <= 0.0 || screen_size[1] <= 0.0 {
+            return None;
+        }
+        for dropdown in self.dropdown_components().into_iter().rev() {
+            if self.dropdown_is_open(dropdown.entity) {
+                continue;
+            }
+            let Some((rect_px, _)) = self.element_rect(dropdown.entity, screen_size) else {
+                continue;
+            };
+            if px >= rect_px[0]
+                && py >= rect_px[1]
+                && px <= rect_px[0] + rect_px[2]
+                && py <= rect_px[1] + rect_px[3]
+            {
+                return Some(dropdown.entity);
+            }
+        }
+        None
+    }
+
     /// The open option the pointer is over.
     pub fn hit_test_dropdown_option(
         &self,

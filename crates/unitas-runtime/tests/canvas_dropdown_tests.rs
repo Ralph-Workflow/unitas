@@ -167,6 +167,46 @@ fn clicking_an_option_selects_it_and_closes_the_list() {
 }
 
 #[test]
+fn a_pointer_over_a_closed_dropdown_targets_the_dropdown() {
+    let entity = EntityId::new(2);
+    let state = CanvasState::new(binding(
+        vec![
+            rect(
+                1,
+                None,
+                [0.0, 0.0],
+                [1.0, 1.0],
+                [0.0, 0.0],
+                [0.0, 0.0],
+                [0.5, 0.5],
+            ),
+            rect(
+                2,
+                Some(1),
+                [0.0, 0.0],
+                [0.0, 0.0],
+                [100.0, 200.0],
+                [120.0, 30.0],
+                [0.5, 0.5],
+            ),
+        ],
+        vec![UiDropdownComponent {
+            entity,
+            options: vec!["Alpha".to_string(), "Beta".to_string()],
+            selected_index: 0,
+        }],
+        Vec::new(),
+        Vec::new(),
+    ));
+
+    assert_eq!(
+        state.hit_test_pointer_target((100.0, 100.0), SCREEN),
+        Some(entity)
+    );
+    assert_eq!(state.hit_test_pointer_target((300.0, 250.0), SCREEN), None);
+}
+
+#[test]
 fn grid_layout_group_places_children_on_its_cells() {
     let state = CanvasState::new(binding(
         vec![

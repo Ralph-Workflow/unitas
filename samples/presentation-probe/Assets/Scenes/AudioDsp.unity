@@ -10,6 +10,7 @@ GameObject:
   m_Component:
   - component: {fileID: 1000000002}
   - component: {fileID: 1000000003}
+  - component: {fileID: 1000000004}
   m_Layer: 0
   m_Name: Main Camera
   m_TagString: MainCamera
@@ -59,6 +60,14 @@ Camera:
   m_OcclusionCulling: 1
   m_StereoConvergence: 10
   m_StereoSeparation: 0.022
+--- !u!81 &1000000004
+AudioListener:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1000000001}
+  m_Enabled: 1
 --- !u!1 &10000000201
 GameObject:
   m_ObjectHideFlags: 0

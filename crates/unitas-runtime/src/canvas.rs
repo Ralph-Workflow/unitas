@@ -1546,6 +1546,7 @@ impl CanvasState {
     ) -> Option<EntityId> {
         self.hit_test_input_field(position, screen_size)
             .or_else(|| self.hit_test_button(position, screen_size))
+            .or_else(|| self.hit_test_dropdown(position, screen_size))
     }
 
     fn set_pointer_target(&mut self, position: (f32, f32), screen_size: [f32; 2]) {

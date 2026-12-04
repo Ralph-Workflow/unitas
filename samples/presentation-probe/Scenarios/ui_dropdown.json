@@ -140,7 +140,7 @@
     },
     {
       "id": "dropdown_value_changed",
-      "after_step": 8,
+      "after_step": 10,
       "kind": "log",
       "severity": "log",
       "contains": "[probe] dropdown value changed 1"
