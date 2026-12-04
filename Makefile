@@ -1,7 +1,7 @@
 export DOTNET_ROOT := $(dir $(realpath $(shell command -v dotnet)))
 export PATH := $(DOTNET_ROOT):$(PATH)
 
-.PHONY: verify verify-gates verify-scan-gates verify-static-gates verify-test-gates verify-dotnet-gates verify-device verify-web verify-unsafe verify-samples verify-benchmark verify-perf test test-steps lint typecheck policy-validate bypass-audit banned-constructs comment-audit secret-scan deps runtime-build dotnet-build dotnet-format dotnet-test dotnet-test-run zone-gate size-gate editor-shell-run
+.PHONY: verify verify-gates verify-scan-gates verify-static-gates verify-test-gates verify-dotnet-gates verify-device verify-web verify-net verify-unsafe verify-samples verify-benchmark verify-perf test test-steps lint typecheck policy-validate bypass-audit banned-constructs comment-audit secret-scan deps runtime-build dotnet-build dotnet-format dotnet-test dotnet-test-run zone-gate size-gate editor-shell-run
 
 VERIFY_BUDGET_SECONDS := 124
 DOTNET_SHARD_TIMEOUT_SECONDS := 110
@@ -245,6 +245,14 @@ verify-web:
 	@echo "evidence: the lane report at target/web-lane/report.json, the captured browser console log and screenshot, and the lane exit status"
 	@echo "review: when the web player gains managed scripting or rendering"
 	@python3 tools/verify_web.py
+
+verify-net: runtime-build
+	@echo "owner: platforms"
+	@echo "trigger: changes to the netcode, the transport, or the C# network surface"
+	@echo "lane: make verify-net (non-default)"
+	@echo "evidence: the lane report at target/net-lane/report.json, the participant log output with the tagged simulator alterations, and the lane exit status"
+	@echo "review: when the network surface gains a transport, a session role, or a simulator profile"
+	@python3 tools/verify_net.py
 
 verify-perf:
 	@echo "owner: content and simulation"

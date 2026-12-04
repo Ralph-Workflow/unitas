@@ -467,6 +467,7 @@ pub struct Runtime {
     pub(crate) maximum_delta_time: f64,
     pub(crate) time_scale: f64,
     pub(crate) accumulator: f64,
+    pub(crate) published_time: f64,
     pub(crate) first_tick: bool,
     pub(crate) is_shutdown: bool,
     pub(crate) destroy_handle: Option<u64>,
@@ -481,6 +482,7 @@ pub struct Runtime {
     pub(crate) mixer_asset: Option<MixerAsset>,
     pub(crate) mixer_log: Vec<String>,
     pub(crate) video_owner: u64,
+    pub network: crate::net::NetworkRuntime,
     // Staged scene-change records for the presenter; see stage_presentation_changes.
     presentation_changes: RefCell<Vec<SceneChange>>,
     // The presenter's per-graph journal cursors, revived whenever a scene set
@@ -545,6 +547,7 @@ impl Runtime {
             maximum_delta_time: DEFAULT_MAXIMUM_DELTA_TIME,
             time_scale: 1.0,
             accumulator: 0.0,
+            published_time: 0.0,
             first_tick: true,
             is_shutdown: false,
             destroy_handle: None,
@@ -556,6 +559,7 @@ impl Runtime {
             mixer_asset: None,
             mixer_log: Vec::new(),
             video_owner: crate::video::next_video_runtime_owner(),
+            network: crate::net::NetworkRuntime::new(),
             presentation_changes: RefCell::new(Vec::new()),
             presentation_readers: RefCell::new((0, Vec::new())),
         })
@@ -2028,6 +2032,7 @@ impl Runtime {
     {
         match work {
             BuiltinWork::PlayerUpdateTime => {
+                self.published_time += delta_seconds;
                 self.accumulator = (self.accumulator + scaled_delta).min(self.maximum_delta_time);
             }
             BuiltinWork::SynchronizeInputs => self.input.begin_frame(scaled_delta),
@@ -2072,6 +2077,11 @@ impl Runtime {
                 self.refresh_script_view();
             }
             BuiltinWork::InitPendingScripts => {}
+            BuiltinWork::NetworkUpdate => {
+                self.network.tick(self.published_time);
+                self.extra_diagnostics
+                    .extend(self.network.drain_diagnostics());
+            }
         }
         Ok(())
     }

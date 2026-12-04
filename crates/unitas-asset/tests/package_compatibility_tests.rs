@@ -136,8 +136,8 @@ fn cmp_002_a_matrix_flagged_package_reports_its_flagged_state_not_its_name_prefi
     );
     assert_eq!(
         finding(&report, "com.unity.netcode.gameobjects")?.state,
-        "Unsupported",
-        "CMP-002: an unsupported matrix package must not read Supported"
+        "Partially_Supported",
+        "CMP-002: a partially supported matrix package must not read Unsupported"
     );
     assert_eq!(
         finding(&report, "com.unity.mathematics")?.state,

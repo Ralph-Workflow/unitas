@@ -1,0 +1,81 @@
+using UnityEngine;
+
+namespace Unitas.Samples.NetFixture
+{
+    public class NetSessionFixture : NetworkBehaviour
+    {
+        public string Role = "host";
+        public int Port = 7777;
+        public int PrefabId = 4242;
+        public int VariableId = 1;
+        public int VariableValue = 7;
+
+        private NetworkVariable<int> _score;
+
+        private void Start()
+        {
+            _score = new NetworkVariable<int>();
+            _score.OnValueChanged += OnScoreChanged;
+            var manager = NetworkManager.Singleton;
+            if (manager == null)
+            {
+                Debug.LogError("net-fixture: the scene carries no NetworkManager");
+                return;
+            }
+            if (Role == "host")
+            {
+                manager.StartHost();
+                Debug.Log($"net-fixture: hosting on port {Port}");
+                return;
+            }
+            if (Role == "server")
+            {
+                manager.StartServer();
+                Debug.Log($"net-fixture: serving on port {Port}");
+                return;
+            }
+            manager.StartClient();
+            Debug.Log($"net-fixture: connecting to port {Port}");
+        }
+
+        public void Shutdown()
+        {
+            var manager = NetworkManager.Singleton;
+            if (manager != null)
+            {
+                manager.Shutdown();
+            }
+        }
+
+        public override void OnNetworkSpawn()
+        {
+            Debug.Log($"net-fixture: network object {NetworkObjectId} spawned");
+            if (Role != "host")
+            {
+                return;
+            }
+            _score.Value = VariableValue;
+            Debug.Log($"net-fixture: host set variable {VariableId} to {VariableValue}");
+        }
+
+        public override void OnNetworkDespawn()
+        {
+            Debug.Log($"net-fixture: network object {NetworkObjectId} despawned");
+        }
+
+        public override void OnGainedOwnership()
+        {
+            Debug.Log($"net-fixture: network object {NetworkObjectId} gained ownership");
+        }
+
+        public override void OnLostOwnership()
+        {
+            Debug.Log($"net-fixture: network object {NetworkObjectId} lost ownership");
+        }
+
+        private void OnScoreChanged(int previous, int current)
+        {
+            Debug.Log($"net-fixture: variable {VariableId} changed from {previous} to {current}");
+        }
+    }
+}

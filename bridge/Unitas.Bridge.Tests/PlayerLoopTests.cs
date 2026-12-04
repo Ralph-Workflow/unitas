@@ -74,7 +74,7 @@ namespace Unitas.Bridge.Tests
                     string.Join(",", ChildTypes(root)));
                 Check.Equal(
                     "The Update phase holds the Unity Update subsystems in order",
-                    string.Join(",", ScriptRunBehaviourUpdate, "UnityEngine.PlayerLoop.Update.ScriptRunDelayedTasks", "UnityEngine.PlayerLoop.Update.DirectorUpdate", "UnityEngine.PlayerLoop.Update.AudioUpdate"),
+                    string.Join(",", ScriptRunBehaviourUpdate, "UnityEngine.PlayerLoop.Update.ScriptRunDelayedTasks", "UnityEngine.PlayerLoop.Update.DirectorUpdate", "UnityEngine.PlayerLoop.Update.AudioUpdate", "UnityEngine.PlayerLoop.Update.NetworkUpdate"),
                     string.Join(",", ChildTypes(FindPhase(root, UpdatePhase))));
                 Check.Equal(
                     "The FixedUpdate phase holds the Unity fixed subsystems in order",

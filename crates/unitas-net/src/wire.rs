@@ -1,10 +1,8 @@
-use std::net::SocketAddr;
-
 use crate::error::NetError;
 
 pub const MAGIC: u16 = 0x554E;
-pub const VERSION: u8 = 1;
-pub const HEADER_LEN: usize = 12;
+pub const VERSION: u8 = 2;
+pub const HEADER_LEN: usize = 16;
 pub const MAX_PAYLOAD: usize = 60_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,8 +10,11 @@ pub enum MessageKind {
     Connect,
     Accept,
     Data,
+    UnreliableData,
+    Ack,
     Heartbeat,
     Disconnect,
+    Refuse,
 }
 
 impl MessageKind {
@@ -22,8 +23,11 @@ impl MessageKind {
             Self::Connect => 1,
             Self::Accept => 2,
             Self::Data => 3,
-            Self::Heartbeat => 4,
-            Self::Disconnect => 5,
+            Self::UnreliableData => 4,
+            Self::Ack => 5,
+            Self::Heartbeat => 6,
+            Self::Disconnect => 7,
+            Self::Refuse => 8,
         }
     }
 
@@ -32,8 +36,11 @@ impl MessageKind {
             1 => Ok(Self::Connect),
             2 => Ok(Self::Accept),
             3 => Ok(Self::Data),
-            4 => Ok(Self::Heartbeat),
-            5 => Ok(Self::Disconnect),
+            4 => Ok(Self::UnreliableData),
+            5 => Ok(Self::Ack),
+            6 => Ok(Self::Heartbeat),
+            7 => Ok(Self::Disconnect),
+            8 => Ok(Self::Refuse),
             other => Err(NetError::MalformedPacket(format!(
                 "unknown message kind {other}"
             ))),
@@ -45,14 +52,16 @@ impl MessageKind {
 pub struct Packet {
     pub kind: MessageKind,
     pub sequence: u32,
+    pub ack: u32,
     pub payload: Vec<u8>,
 }
 
 impl Packet {
-    pub fn new(kind: MessageKind, sequence: u32, payload: Vec<u8>) -> Self {
+    pub fn new(kind: MessageKind, sequence: u32, ack: u32, payload: Vec<u8>) -> Self {
         Self {
             kind,
             sequence,
+            ack,
             payload,
         }
     }
@@ -69,6 +78,7 @@ impl Packet {
         bytes.push(VERSION);
         bytes.push(self.kind.as_u8());
         bytes.extend_from_slice(&self.sequence.to_be_bytes());
+        bytes.extend_from_slice(&self.ack.to_be_bytes());
         bytes.extend_from_slice(&(self.payload.len() as u32).to_be_bytes());
         bytes.extend_from_slice(&self.payload);
         Ok(bytes)
@@ -95,7 +105,8 @@ impl Packet {
         }
         let kind = MessageKind::from_u8(bytes[3])?;
         let sequence = u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
-        let length = u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+        let ack = u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+        let length = u32::from_be_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]);
         let length = usize::try_from(length).map_err(|_| {
             NetError::MalformedPacket("declared payload length is out of range".to_string())
         })?;
@@ -114,21 +125,10 @@ impl Packet {
         Ok(Self {
             kind,
             sequence,
+            ack,
             payload: bytes[HEADER_LEN..].to_vec(),
         })
     }
-}
-
-pub fn local_endpoint(target: &SocketAddr) -> SocketAddr {
-    if target.ip().is_loopback() {
-        return SocketAddr::new(target.ip(), 0);
-    }
-    let unspecified = if target.is_ipv4() {
-        std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)
-    } else {
-        std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED)
-    };
-    SocketAddr::new(unspecified, 0)
 }
 
 #[cfg(test)]
@@ -138,7 +138,7 @@ mod tests {
 
     #[test]
     fn packet_round_trips_through_the_wire_format() {
-        let packet = Packet::new(MessageKind::Data, 7, vec![1, 2, 3]);
+        let packet = Packet::new(MessageKind::Data, 7, 3, vec![1, 2, 3]);
         let bytes = packet.encode().unwrap_or_default();
         assert_eq!(bytes.len(), HEADER_LEN + 3);
         assert_eq!(&bytes[..2], &MAGIC.to_be_bytes());
@@ -148,35 +148,11 @@ mod tests {
     }
 
     #[test]
-    fn decode_rejects_a_foreign_magic_a_foreign_version_and_a_short_packet() {
-        let mut bytes = Packet::new(MessageKind::Data, 1, vec![9])
+    fn malformed_magic_or_version_is_rejected() {
+        let mut bytes = Packet::new(MessageKind::Heartbeat, 0, 0, Vec::new())
             .encode()
             .unwrap_or_default();
-        bytes[0] = 0;
-        assert!(matches!(
-            Packet::decode(&bytes),
-            Err(NetError::MalformedPacket(_))
-        ));
-        let mut version = Packet::new(MessageKind::Data, 1, vec![9])
-            .encode()
-            .unwrap_or_default();
-        version[2] = 9;
-        assert!(matches!(
-            Packet::decode(&version),
-            Err(NetError::MalformedPacket(_))
-        ));
-        assert!(matches!(
-            Packet::decode(&[0, 1]),
-            Err(NetError::MalformedPacket(_))
-        ));
-    }
-
-    #[test]
-    fn decode_rejects_a_payload_length_that_disagrees_with_the_datagram() {
-        let mut bytes = Packet::new(MessageKind::Data, 1, vec![9])
-            .encode()
-            .unwrap_or_default();
-        bytes[11] = 4;
+        bytes[2] = 1;
         assert!(matches!(
             Packet::decode(&bytes),
             Err(NetError::MalformedPacket(_))

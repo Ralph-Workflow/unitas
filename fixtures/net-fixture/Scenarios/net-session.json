@@ -1,0 +1,71 @@
+{
+  "lane": "verify-net",
+  "fixture": "net-fixture",
+  "transport": "loopback",
+  "max_clients": 4,
+  "prefab_id": 4242,
+  "owner_client_id": 0,
+  "timings": {
+    "settle_seconds": 0.5,
+    "phase_gap_seconds": 1.2,
+    "loss_window_seconds": 3.0,
+    "observation_timeout_seconds": 40.0
+  },
+  "variables": [
+    {
+      "var_id": 1,
+      "value": 7,
+      "phase": "baseline"
+    },
+    {
+      "var_id": 2,
+      "value": 11,
+      "phase": "delayed"
+    },
+    {
+      "var_id": 3,
+      "value": 13,
+      "phase": "duplicated"
+    },
+    {
+      "var_id": 4,
+      "value": 17,
+      "phase": "dropped"
+    }
+  ],
+  "simulator": {
+    "profile": "poor",
+    "parameters": {
+      "delay_ms": 250,
+      "jitter_ms": 25,
+      "loss_rate": 1.0,
+      "duplication_rate": 1.0
+    },
+    "phases": [
+      {
+        "phase": "delayed",
+        "var_id": 2,
+        "delay_ms": 250,
+        "jitter_ms": 0,
+        "loss_rate": 0.0,
+        "duplication_rate": 0.0
+      },
+      {
+        "phase": "duplicated",
+        "var_id": 3,
+        "delay_ms": 0,
+        "jitter_ms": 0,
+        "loss_rate": 0.0,
+        "duplication_rate": 1.0
+      },
+      {
+        "phase": "dropped",
+        "var_id": 4,
+        "delay_ms": 0,
+        "jitter_ms": 0,
+        "loss_rate": 1.0,
+        "duplication_rate": 0.0
+      }
+    ]
+  }
+}

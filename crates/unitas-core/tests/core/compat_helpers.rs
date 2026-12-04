@@ -130,7 +130,7 @@ pub fn feature_catalog_rows() -> Vec<(String, String, String)> {
 }
 
 pub fn assert_supported_package_matrix_entries() {
-    assert_eq!(SUPPORTED_PACKAGE_MATRIX.len(), 29);
+    assert_eq!(SUPPORTED_PACKAGE_MATRIX.len(), 30);
     assert_eq!(RECOGNIZED_UNSUPPORTED_FAMILIES.len(), 11);
 
     for entry in SUPPORTED_PACKAGE_MATRIX {

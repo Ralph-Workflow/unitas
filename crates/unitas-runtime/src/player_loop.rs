@@ -197,6 +197,7 @@ pub enum BuiltinWork {
     InitPendingScripts,
     DirectorUpdate,
     DirectorDeferredEvaluate,
+    NetworkUpdate,
 }
 
 /// The work a node of the compiled tree carries.
@@ -350,6 +351,7 @@ pub fn builtin_work_for(type_name: &str) -> Option<BuiltinWork> {
         SCRIPT_RUN_DELAYED_TASKS => Some(BuiltinWork::ScriptLateUpdate),
         DIRECTOR_UPDATE => Some(BuiltinWork::DirectorUpdate),
         DIRECTOR_DEFERRED_EVALUATE => Some(BuiltinWork::DirectorDeferredEvaluate),
+        "NetworkUpdate" => Some(BuiltinWork::NetworkUpdate),
         _ => None,
     }
 }
@@ -406,6 +408,7 @@ const DEFAULT_PHASE_SPECS: [(&str, &[&str]); 7] = [
             "ScriptRunDelayedTasks",
             "DirectorUpdate",
             "AudioUpdate",
+            "NetworkUpdate",
         ],
     ),
     (

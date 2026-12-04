@@ -742,7 +742,12 @@ fn cmp_002_story_19_undemonstrated_package_behaviors_are_reported_with_their_rea
         (
             "com.unity.netcode.gameobjects",
             "1.7.0",
-            CompatibilityState::Unsupported,
+            CompatibilityState::PartiallySupported,
+        ),
+        (
+            "com.unity.transport",
+            "2.0.0",
+            CompatibilityState::PartiallySupported,
         ),
         (
             "com.unity.xr.management",

@@ -160,7 +160,15 @@ pub const FAMILIAR_BEHAVIOR_DIFFERENCES: &[FamiliarBehaviorDifferenceEntry] = &[
         feature_id: "NET-001",
         owning_spec: "build-platforms-xr-networking.md",
         differences: &[
-            "Unity Transport, Netcode for GameObjects, and Netcode for Entities session management, state synchronization, and RPCs are not implemented and are reported as Unsupported.",
+            "A client that spawns a network object receives null from NetworkManager.SpawnObject and a diagnostic that names the prefab and the reason, where Unity raises an exception from the client's NetworkObject.Spawn call.",
+            "A server RPC from a participant that does not own the object is rejected with the RPC, the caller, and the owner named, and the caller receives a NetworkRpcRejectedException, where Unity's RequireOwnership rejection reaches the server's logs and the calling client sees no exception.",
+            "Values the server replicates are batched per tick and broadcast on the unreliable channel, so a change can be lost under packet loss and the receiver converges on a later batch, where Unity delivers every NetworkVariable change reliably.",
+            "A spawn that arrives from the server creates the network object on the receiving participant and runs OnNetworkSpawn there, but no prefab is instantiated, so the receiving participant's behaviours are not created with the object, where Unity creates the NetworkObject from its NetworkPrefab with its behaviours on every participant and runs OnNetworkSpawn there.",
+            "A late joiner receives one welcome frame carrying the spawn table and the current variable values before any later delta, where Unity synchronizes the loaded scenes first and then sends the spawn table and the variables of each object.",
+            "Nine connection outcomes (connected, refused, unreachable, full, authentication failure, version mismatch, timeout, host departure, and left) are reported per connection, and every diagnostic names the time, the connection, and the participant, where Unity attributes an outcome to a client id and a reason string.",
+            "There is no thin-client role and no reconnect: a participant that loses its connection is reported the host-departure or timeout outcome and starts a new session, where Unity's thin clients join a host session and a disconnected client can reconnect to it.",
+            "Only the spawn table and the variable values are synchronized; scene loads are not replicated, where Unity's NetworkSceneManager loads the same scenes on every client and synchronizes the loaded scenes before the objects in them.",
+            "The session rides unitas's own UDP transport with wire format v2 and reliable-ordered and unreliable channels, and the Unity Transport NetworkDriver, NetworkSettings, pipeline-stage, secure, relayed, and browser WebSocket interfaces are not provided.",
         ],
     },
 ];

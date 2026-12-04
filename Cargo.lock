@@ -2847,6 +2847,7 @@ dependencies = [
  "unitas-audio",
  "unitas-core",
  "unitas-jobs",
+ "unitas-net",
  "unitas-physics",
  "unitas-render",
  "wgpu",

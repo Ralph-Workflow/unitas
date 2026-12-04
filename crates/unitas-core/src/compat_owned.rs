@@ -2860,14 +2860,60 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
         feature_id: "NET-001",
         owning_spec: "build-platforms-xr-networking.md",
         capability: "Sessions, connections, ownership, synchronization, and failure",
-        parts: &[OwnedCapabilityPart {
-            behavior: "Unity Transport (NetworkDriver, pipelines, network simulator), Netcode for GameObjects (NetworkManager, NetworkObject, NetworkBehaviour, NetworkVariable, RPCs, scene synchronization), and Netcode for Entities are executed",
-            location: "crates/unitas-core/src/compat.rs",
-            evidence: &[],
-            missing: Some(
-                "Unity Transport (NetworkDriver, pipelines, network simulator), Netcode for GameObjects (NetworkManager, NetworkObject, NetworkBehaviour, NetworkVariable, RPCs, scene synchronization), and Netcode for Entities are not implemented",
-            ),
-        }],
+        parts: &[
+            OwnedCapabilityPart {
+                behavior: "a UDP session hosts many connections on one non-blocking socket and carries reliable-ordered and unreliable channels in wire format v2, with handshake payloads in both directions, connect and idle timeouts, the refusal reasons full, unreachable, authentication failure, version mismatch, and host departure, and a network simulator that applies delay, jitter, loss, and duplication and tags every alteration it makes in development builds only",
+                location: "crates/unitas-net/src/transport.rs",
+                evidence: &[
+                    "crates/unitas-net/tests/session_contract.rs::a_connection_id_exposes_its_raw_value",
+                    "crates/unitas-net/tests/session_contract.rs::a_host_at_capacity_refuses_the_next_connect_with_the_full_reason",
+                    "crates/unitas-net/tests/session_contract.rs::refusal_reasons_map_to_their_disconnect_reasons",
+                    "crates/unitas-net/tests/session_contract.rs::handshake_payloads_travel_in_both_directions",
+                    "crates/unitas-net/tests/session_contract.rs::the_connect_timeout_fires_when_the_peer_never_answers",
+                    "crates/unitas-net/tests/session_contract.rs::the_idle_timeout_fires_when_an_established_peer_goes_silent",
+                    "crates/unitas-net/tests/two_host_loopback.rs::two_hosts_exchange_reliable_and_unreliable_messages_and_disconnect",
+                    "crates/unitas-net/tests/two_host_loopback.rs::server_refusal_delivers_refused_reason_to_client",
+                    "crates/unitas-net/tests/simulated_transport.rs::a_lossy_profile_drops_the_datagram_and_names_the_drop",
+                    "crates/unitas-net/tests/simulated_transport.rs::a_duplicating_profile_sends_the_datagram_twice",
+                    "crates/unitas-net/tests/simulated_transport.rs::a_delayed_profile_holds_the_datagram_until_its_deliver_time",
+                    "crates/unitas-net/tests/simulated_transport.rs::a_jittered_profile_names_the_jitter",
+                ],
+                missing: None,
+            },
+            OwnedCapabilityPart {
+                behavior: "the netcode runtime runs the session: host, server, and client start modes with a connected-client roster and shutdown, server-authoritative spawn and despawn of network objects with ownership changes, replicated values the server batches per tick and an owner writes to the server, server and client RPCs whose non-owner server call is rejected with the RPC, the caller, and the owner named, a late-join spawn-table and variable snapshot, nine distinct connection outcomes, and per-connection attribution in diagnostics, drained by a NetworkUpdate entry in the PlayerLoop",
+                location: "crates/unitas-runtime/src/net/mod.rs",
+                evidence: &[
+                    "crates/unitas-runtime/src/net/mod.rs::nine_connection_outcomes_are_distinct",
+                    "crates/unitas-runtime/src/net/mod.rs::net_host_and_client_replicate_a_server_spawn",
+                    "crates/unitas-runtime/src/net/mod.rs::net_a_client_cannot_spawn_or_despawn",
+                    "crates/unitas-runtime/src/net/mod.rs::net_server_variable_change_reaches_the_client",
+                    "crates/unitas-runtime/src/net/mod.rs::net_non_owner_server_rpc_is_rejected",
+                    "crates/unitas-runtime/src/net/mod.rs::net_targeted_rpc_reaches_only_its_target",
+                    "crates/unitas-runtime/src/net/mod.rs::net_late_joiner_receives_the_snapshot_before_the_deltas",
+                    "crates/unitas-runtime/src/net/mod.rs::net_idle_timeout_produces_the_timeout_outcome",
+                    "crates/unitas-runtime/src/net/mod.rs::net_every_attribution_record_names_the_connection",
+                ],
+                missing: None,
+            },
+            OwnedCapabilityPart {
+                behavior: "the script surface keeps Unity's names: NetworkManager starts a host, a server, or a client and shuts the session down, NetworkObject carries the network id and the owner, NetworkVariable<T> reports the previous and the new value through OnValueChanged, and a NetworkBehaviour receives OnNetworkSpawn, OnNetworkDespawn, OnGainedOwnership, and LostOwnership when its object spawns, despawns, or changes owner",
+                location: "bridge/UnityEngine/NetworkManager.cs",
+                evidence: &[
+                    "bridge/Unitas.Bridge.Tests/NetworkTests.cs::TheServerSpawnsAndTheScriptSeesTheSpawn",
+                    "bridge/Unitas.Bridge.Tests/NetworkTests.cs::TheNetworkVariableReportsThePreviousAndTheNewValue",
+                ],
+                missing: None,
+            },
+            OwnedCapabilityPart {
+                behavior: "the multiplayer-arena sample game, Netcode for Entities, network scene management beyond the spawn-table snapshot, the thin-client role, session reconnect, TCP transport, the browser WebSocket and WebRTC transports, and the instantiation of a remote spawn's prefab and its behaviours on the receiving participant are not implemented",
+                location: "crates/unitas-core/src/compat_matrix.rs",
+                evidence: &[],
+                missing: Some(
+                    "the multiplayer-arena sample game, Netcode for Entities, network scene management beyond the spawn-table snapshot, the thin-client role, session reconnect, TCP transport, the browser WebSocket and WebRTC transports, and the instantiation of a remote spawn's prefab and its behaviours on the receiving participant are not implemented",
+                ),
+            },
+        ],
     },
     OwnedFeatureCapability {
         feature_id: "DIA-003",

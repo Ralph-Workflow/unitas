@@ -182,6 +182,7 @@ namespace Unitas.Bridge.Tests
                 ("WheelColliderTests", () => WheelColliderTests.Run()),
                 ("SceneWheelParsingTests.Run", () => SceneWheelParsingTests.Run()),
                 ("CookedRigidbody2DTests", () => CookedRigidbody2DTests.Run()),
+                ("NetworkTests.Run", () => NetworkTests.Run()),
                 ("CookedCollider2DTests", () => CookedCollider2DTests.Run()),
             };
 
