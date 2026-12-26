@@ -48,6 +48,7 @@ mod time;
 pub mod timeline;
 pub mod trails;
 pub mod ui;
+pub mod ui_toolkit;
 pub mod video;
 pub mod web_presenter;
 pub mod window;

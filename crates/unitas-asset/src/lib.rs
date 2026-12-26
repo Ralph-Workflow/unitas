@@ -40,6 +40,7 @@ pub mod terrain_import;
 pub mod texture;
 pub mod trail;
 pub mod trust;
+pub mod ui_toolkit_import;
 pub mod unity_yaml;
 pub mod urp_pipeline;
 pub mod video_import;

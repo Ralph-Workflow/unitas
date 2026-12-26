@@ -48,6 +48,11 @@ pub(crate) fn canvas_ui_items(runtime: &Runtime, width: u32, height: u32) -> Vec
             }
         }
     }
+    items.extend(
+        runtime
+            .ui_toolkit
+            .emit_canvas_ui_items([width as f32, height as f32]),
+    );
     items
 }
 

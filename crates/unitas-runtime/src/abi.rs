@@ -55,6 +55,11 @@ mod abi_terrain;
 mod abi_trails;
 #[path = "abi_ui.rs"]
 mod abi_ui;
+#[path = "abi_ui_toolkit.rs"]
+pub(crate) mod abi_ui_toolkit;
+#[cfg(test)]
+#[path = "abi_ui_toolkit_tests.rs"]
+mod abi_ui_toolkit_tests;
 #[path = "abi_wheel.rs"]
 mod abi_wheel;
 
@@ -81,6 +86,7 @@ pub use abi_skinning::*;
 pub use abi_terrain::*;
 pub use abi_trails::*;
 pub use abi_ui::*;
+pub use abi_ui_toolkit::*;
 pub use abi_wheel::*;
 
 use std::cell::RefCell;

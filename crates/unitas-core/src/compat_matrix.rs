@@ -373,15 +373,6 @@ pub const RECOGNIZED_UNSUPPORTED_FAMILIES: &[UnsupportedFamilyEntry] = &[
         observable_consequence: "VFX Graph assets do not simulate or render; ParticleSystem effects remain usable",
     },
     UnsupportedFamilyEntry {
-        family: "UI Toolkit runtime panels",
-        package_id: None,
-        recognized_form: "Runtime panel settings, UXML documents, and UIDocument components",
-        state: CompatibilityState::Unsupported,
-        owning_spec: "ui-audio-input.md",
-        owning_feature_id: "UI-001",
-        observable_consequence: "UIDocument runtime panels are not drawn; uGUI canvases remain usable",
-    },
-    UnsupportedFamilyEntry {
         family: "Visual Scripting",
         package_id: Some("com.unity.visualscripting"),
         recognized_form: "com.unity.visualscripting graphs and machines",

@@ -103,6 +103,7 @@ namespace Unitas.Bridge.Tests
                 ("AudioSettingsWindowTests.Run", () => AudioSettingsWindowTests.Run()),
                 ("UiPointerEventsTests.Run", () => UiPointerEventsTests.Run()),
                 ("UiWidgetTests.Run", () => UiWidgetTests.Run()),
+                ("UiToolkitTests.Run", () => UiToolkitTests.Run()),
                 ("DropdownPushTests.Run", () => DropdownPushTests.Run()),
                 ("DropdownNativePushTests.Run", () => DropdownNativePushTests.Run()),
                 ("AspectRatioFitterPushTests.Run", () => AspectRatioFitterPushTests.Run()),

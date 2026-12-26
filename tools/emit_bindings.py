@@ -17,6 +17,7 @@ ABI_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi.rs"
 LOCALIZATION_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_localization.rs"
 AUDIO_ANALYSIS_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_audio_analysis.rs"
 UI_EVENTS_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_ui_events.rs"
+UI_TOOLKIT_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_ui_toolkit.rs"
 EFFECTORS2D_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_effectors2d.rs"
 TRAILS_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_trails.rs"
 SCRIPTABLE_OBJECT_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/scriptable_object.rs"
@@ -699,6 +700,15 @@ RENDER_MESH_PAIR = TargetPair(
     exports=("unitas_runtime_render_mesh_create_with_uvs",),
 )
 
+UI_TOOLKIT_PAIR = TargetPair(
+    source=UI_TOOLKIT_SOURCE,
+    target=BRIDGE / "RuntimeInterop.UiToolkit.cs",
+    label="ui-toolkit",
+    line_limit=DECLARATION_LINE_LIMIT,
+    params={"handle": "runtime"},
+    prefix="unitas_runtime_uitk_",
+)
+
 EXTENDED_PAIRS = (
     PHYSICS2D_QUERIES_PAIR,
     EFFECTORS2D_PAIR,
@@ -728,6 +738,7 @@ EXTENDED_PAIRS = (
     ARTICULATION_PAIR,
     DIRECTOR_PAIR,
     SKINNING_PAIR,
+    UI_TOOLKIT_PAIR,
 )
 
 PAIRS = (

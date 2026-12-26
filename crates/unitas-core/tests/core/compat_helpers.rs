@@ -1,10 +1,10 @@
 use unitas_core::compat::{
     assess_package, assess_project, build_familiar_finding, build_semantic_finding, is_present,
-    lookup_familiar_behavior_differences, lookup_package_matrix, lookup_unsupported_family,
-    parse_canonical, render_canonical, submit_finding, submit_findings, AssessedPackage,
-    CanonicalReportParseError, CompatibilityReport, CompatibilityState, ContentIdentity, Finding,
-    FindingInput, FindingRejection, FindingSubmissionError, OwnedCapabilityPart,
-    OwnedFeatureCapability, PackageSource, PackageSummary, ProjectAssetEntry,
+    lookup_familiar_behavior_differences, lookup_owned_feature_capability, lookup_package_matrix,
+    lookup_unsupported_family, parse_canonical, render_canonical, submit_finding, submit_findings,
+    AssessedPackage, CanonicalReportParseError, CompatibilityReport, CompatibilityState,
+    ContentIdentity, Finding, FindingInput, FindingRejection, FindingSubmissionError,
+    OwnedCapabilityPart, OwnedFeatureCapability, PackageSource, PackageSummary, ProjectAssetEntry,
     ProjectCompatibilityAssessment, ProjectContent, ProjectPackageEntry, ProjectSettingEntry, Tier,
     RECOGNIZED_UNSUPPORTED_FAMILIES, SUPPORTED_PACKAGE_MATRIX,
 };
@@ -131,7 +131,7 @@ pub fn feature_catalog_rows() -> Vec<(String, String, String)> {
 
 pub fn assert_supported_package_matrix_entries() {
     assert_eq!(SUPPORTED_PACKAGE_MATRIX.len(), 30);
-    assert_eq!(RECOGNIZED_UNSUPPORTED_FAMILIES.len(), 11);
+    assert_eq!(RECOGNIZED_UNSUPPORTED_FAMILIES.len(), 10);
 
     for entry in SUPPORTED_PACKAGE_MATRIX {
         assert!(
@@ -246,6 +246,78 @@ pub fn assert_unsupported_and_partial_packages() {
     assert!(
         lookup_unsupported_family("Unity-built AssetBundles and Addressables content").is_some()
     );
+
+    assert!(
+        lookup_unsupported_family("UI Toolkit runtime panels").is_none(),
+        "CMP-002: the UI Toolkit runtime is no longer an unsupported family; it is a partially supported UI-001 slice"
+    );
+
+    let ui_001 = lookup_owned_feature_capability("UI-001");
+    assert!(
+        ui_001.is_some(),
+        "CMP-002: UI-001 must own a capability entry that reports the UI Toolkit runtime slice"
+    );
+    if let Some(capability) = ui_001 {
+        assert_eq!(capability.state(), CompatibilityState::PartiallySupported);
+        let gap = capability.gap().unwrap_or_default();
+        for deferred in [
+            "CSS3/USS animation transitions",
+            "ListView virtualization",
+            "UI Builder authoring window",
+            "stencil Mask",
+            "ScriptableRendererFeature",
+            "CommandBuffer",
+            "ShaderLab/HLSL compilation",
+        ] {
+            assert!(
+                gap.contains(deferred),
+                "CMP-002: the UI-001 gap must name the deferred '{deferred}': {gap}"
+            );
+        }
+        let proven = capability
+            .parts
+            .iter()
+            .find(|part| part.behavior.contains("UI Toolkit runtime panel"));
+        assert!(
+            proven.is_some(),
+            "CMP-002: UI-001 must record the proven UI Toolkit runtime slice"
+        );
+        if let Some(proven) = proven {
+            assert!(proven.missing.is_none());
+            for proven_slice in [
+                "USS selector cascade",
+                "flexbox",
+                "CanvasUiItem",
+                "UnityEngine.UIElements",
+                "unitas_runtime_uitk_",
+            ] {
+                assert!(
+                    proven.behavior.contains(proven_slice),
+                    "CMP-002: the proven UI Toolkit slice must name '{proven_slice}': {}",
+                    proven.behavior
+                );
+            }
+        }
+    }
+
+    let differences = lookup_familiar_behavior_differences("UI-001");
+    assert!(
+        differences.is_some(),
+        "CMP-002: UI-001 must list its differences from Unity 2022.3 LTS"
+    );
+    if let Some(differences) = differences {
+        let text = differences.differences.join(" ");
+        for named in [
+            "UiToolkitWorld",
+            "UI Toolkit runtime",
+            "ListView virtualization",
+        ] {
+            assert!(
+                text.contains(named),
+                "CMP-002: the UI-001 differences must name '{named}': {text}"
+            );
+        }
+    }
 }
 
 fn pkg_entry(

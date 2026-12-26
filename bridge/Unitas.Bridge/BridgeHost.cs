@@ -89,6 +89,7 @@ namespace Unitas.Bridge
         private readonly RuntimeAnimationProvider _animationProvider;
         private readonly RuntimeRenderProvider _renderProvider;
         private readonly RuntimeUiProvider _uiProvider;
+        private readonly RuntimeUiToolkitProvider? _uiToolkitProvider;
         private readonly RuntimeTrailProvider _trailProvider;
         private readonly RuntimeParticleSystemProvider _particleSystemProvider;
         private readonly RuntimeSpriteProvider _spriteProvider;
@@ -175,6 +176,7 @@ namespace Unitas.Bridge
             _animationProvider = new RuntimeAnimationProvider(runtimeHandle);
             _renderProvider = new RuntimeRenderProvider(runtimeHandle);
             _uiProvider = new RuntimeUiProvider(runtimeHandle);
+            _uiToolkitProvider = new RuntimeUiToolkitProvider(runtimeHandle);
             _trailProvider = new RuntimeTrailProvider(runtimeHandle);
             _particleSystemProvider = new RuntimeParticleSystemProvider(runtimeHandle);
             _spriteProvider = new RuntimeSpriteProvider(runtimeHandle, () => DataPath);
@@ -256,6 +258,7 @@ namespace Unitas.Bridge
             MeshRenderer.Provider = _renderProvider;
             Light.Provider = _renderProvider;
             UnityEngine.UI.Ui.Provider = _uiProvider;
+            UnityEngine.UIElements.UiToolkitProvider.Current = _uiToolkitProvider;
             UnityEngine.Imgui.Provider = ImguiProvider;
             TrailRenderer.Provider = _trailProvider;
             ParticleSystem.Provider = _particleSystemProvider;
@@ -520,6 +523,7 @@ namespace Unitas.Bridge
             // managed components here, the point the packaged player pumps
             // them at.
             UnityEngine.UI.Ui.PumpPointerEvents();
+            UnityEngine.UIElements.UiToolkitEvents.PumpPendingClicks();
         }
 
         private void PumpFiredAnimationEvents()
@@ -694,6 +698,10 @@ namespace Unitas.Bridge
                 if (ReferenceEquals(UnityEngine.UI.Ui.Provider, _uiProvider))
                 {
                     UnityEngine.UI.Ui.Provider = null;
+                }
+                if (ReferenceEquals(UnityEngine.UIElements.UiToolkitProvider.Current, _uiToolkitProvider))
+                {
+                    UnityEngine.UIElements.UiToolkitProvider.Current = null;
                 }
                 if (ReferenceEquals(UnityEngine.Imgui.Provider, _imguiProvider))
                 {
@@ -2399,6 +2407,315 @@ namespace Unitas.Bridge
 
             [DllImport(RuntimeInterop.LibraryName, CallingConvention = CallingConvention.Cdecl)]
             public static extern int unitas_runtime_mark_destroyed(ulong runtime, ulong entity);
+        }
+    }
+
+    internal sealed class RuntimeUiToolkitProvider : UnityEngine.UIElements.IUiToolkitProvider
+    {
+        private const int LayoutRectValueCount = 4;
+        private const uint NativeVisualElementKind = 0;
+        private const uint NativeLabelKind = 1;
+        private const uint NativeButtonKind = 2;
+        private const uint NativeAnyElementKind = 4;
+
+        private readonly ulong _runtimeHandle;
+        private readonly float[] _rectValues = new float[LayoutRectValueCount];
+
+        internal RuntimeUiToolkitProvider(ulong runtimeHandle)
+        {
+            _runtimeHandle = runtimeHandle;
+        }
+
+        public ulong CreateDocument(ulong entityId, int sortingOrder)
+        {
+            return RuntimeInterop.unitas_runtime_uitk_document_create(
+                _runtimeHandle,
+                entityId,
+                sortingOrder);
+        }
+
+        public ulong DocumentRoot(ulong docId)
+        {
+            return RuntimeInterop.unitas_runtime_uitk_document_root(_runtimeHandle, docId);
+        }
+
+        public int LoadCookedUxml(ulong docId, byte[] bytes)
+        {
+            IntPtr buffer = WriteBytesToPathBuffer(bytes, out ulong length);
+            return RuntimeInterop.unitas_runtime_uitk_document_load_cooked_uxml(
+                _runtimeHandle,
+                docId,
+                (ulong)buffer.ToInt64(),
+                length);
+        }
+
+        public int AddCookedUss(ulong docId, byte[] bytes)
+        {
+            IntPtr buffer = WriteBytesToPathBuffer(bytes, out ulong length);
+            return RuntimeInterop.unitas_runtime_uitk_document_add_cooked_uss(
+                _runtimeHandle,
+                docId,
+                (ulong)buffer.ToInt64(),
+                length);
+        }
+
+        public ulong CreateElement(ulong docId, ulong parentId, uint kind, string name)
+        {
+            IntPtr buffer = WriteStringToPathBuffer(name, out ulong length);
+            return RuntimeInterop.unitas_runtime_uitk_element_create(
+                _runtimeHandle,
+                docId,
+                parentId,
+                NativeElementKind(kind),
+                (ulong)buffer.ToInt64(),
+                length);
+        }
+
+        public ulong QueryElement(ulong rootId, string name, string className, uint kindFilter)
+        {
+            byte[] nameBytes = EncodeText(name);
+            byte[] classBytes = EncodeText(className);
+            int capacity = nameBytes.Length + classBytes.Length;
+            IntPtr buffer = IntPtr.Zero;
+            ulong nameLength = 0;
+            ulong classLength = 0;
+            ulong classOffset = 0;
+            if (capacity > 0)
+            {
+                buffer = RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, (ulong)capacity);
+                if (buffer == IntPtr.Zero)
+                {
+                    return 0;
+                }
+
+                Marshal.Copy(nameBytes, 0, buffer, nameBytes.Length);
+                if (classBytes.Length > 0)
+                {
+                    Marshal.Copy(classBytes, 0, buffer + nameBytes.Length, classBytes.Length);
+                }
+
+                nameLength = (ulong)nameBytes.Length;
+                classLength = (ulong)classBytes.Length;
+                classOffset = (ulong)buffer.ToInt64() + nameLength;
+            }
+
+            uint nativeFilter = kindFilter == (uint)UnityEngine.UIElements.UiElementKind.None
+                ? NativeAnyElementKind
+                : NativeElementKind(kindFilter);
+            return RuntimeInterop.unitas_runtime_uitk_element_query(
+                _runtimeHandle,
+                rootId,
+                (ulong)buffer.ToInt64(),
+                nameLength,
+                classOffset,
+                classLength,
+                nativeFilter);
+        }
+
+        public int SetText(ulong elementId, string text)
+        {
+            IntPtr buffer = WriteStringToPathBuffer(text, out ulong length);
+            return RuntimeInterop.unitas_runtime_uitk_element_set_text(
+                _runtimeHandle,
+                elementId,
+                (ulong)buffer.ToInt64(),
+                length);
+        }
+
+        public int GetText(ulong elementId, out string text)
+        {
+            text = string.Empty;
+            int byteLength = RuntimeInterop.unitas_runtime_uitk_element_get_text(_runtimeHandle, elementId);
+            if (byteLength <= 0)
+            {
+                return byteLength;
+            }
+
+            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, (ulong)byteLength);
+            if (buffer == IntPtr.Zero)
+            {
+                return -2;
+            }
+
+            byte[] bytes = new byte[byteLength];
+            Marshal.Copy(buffer, bytes, 0, byteLength);
+            text = Encoding.UTF8.GetString(bytes);
+            return 0;
+        }
+
+        public int SetStyleF32(ulong elementId, uint propertyId, float value)
+        {
+            return RuntimeInterop.unitas_runtime_uitk_element_set_style_f32(
+                _runtimeHandle,
+                elementId,
+                propertyId,
+                value);
+        }
+
+        public int SetStyleColor(ulong elementId, uint propertyId, float r, float g, float b, float a)
+        {
+            return RuntimeInterop.unitas_runtime_uitk_element_set_style_color(
+                _runtimeHandle,
+                elementId,
+                propertyId,
+                r,
+                g,
+                b,
+                a);
+        }
+
+        public int AddClass(ulong elementId, string className)
+        {
+            IntPtr buffer = WriteStringToPathBuffer(className, out ulong length);
+            return RuntimeInterop.unitas_runtime_uitk_element_add_class(
+                _runtimeHandle,
+                elementId,
+                (ulong)buffer.ToInt64(),
+                length);
+        }
+
+        public int GetLayoutRect(
+            ulong elementId,
+            out float x,
+            out float y,
+            out float width,
+            out float height)
+        {
+            x = 0f;
+            y = 0f;
+            width = 0f;
+            height = 0f;
+
+            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(
+                _runtimeHandle,
+                LayoutRectValueCount * sizeof(float));
+            if (buffer == IntPtr.Zero)
+            {
+                return -2;
+            }
+
+            int status = RuntimeInterop.unitas_runtime_uitk_element_layout_rect(
+                _runtimeHandle,
+                elementId,
+                (ulong)buffer.ToInt64());
+            if (status != 0)
+            {
+                return status;
+            }
+
+            Marshal.Copy(buffer, _rectValues, 0, LayoutRectValueCount);
+            x = _rectValues[0];
+            y = _rectValues[1];
+            width = _rectValues[2];
+            height = _rectValues[3];
+            return 0;
+        }
+
+        public int DispatchClick(float x, float y, ulong[] results)
+        {
+            ulong[] ids = results ?? Array.Empty<ulong>();
+            int slotCount = ids.Length > 0 ? ids.Length : 1;
+            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(
+                _runtimeHandle,
+                (ulong)(slotCount * sizeof(ulong)));
+            if (buffer == IntPtr.Zero)
+            {
+                return -2;
+            }
+
+            int written = RuntimeInterop.unitas_runtime_uitk_dispatch_click(
+                _runtimeHandle,
+                x,
+                y,
+                (ulong)buffer.ToInt64(),
+                (uint)ids.Length);
+            if (written <= 0)
+            {
+                return 0;
+            }
+
+            byte[] raw = new byte[written * sizeof(ulong)];
+            Marshal.Copy(buffer, raw, 0, raw.Length);
+            for (int index = 0; index < written; index++)
+            {
+                ids[index] = BitConverter.ToUInt64(raw, index * sizeof(ulong));
+            }
+
+            return written;
+        }
+
+        public int TakePendingClicks(ulong[] results)
+        {
+            ulong[] ids = results ?? Array.Empty<ulong>();
+            int slotCount = ids.Length > 0 ? ids.Length : 1;
+            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(
+                _runtimeHandle,
+                (ulong)(slotCount * sizeof(ulong)));
+            if (buffer == IntPtr.Zero)
+            {
+                return -2;
+            }
+
+            int written = RuntimeInterop.unitas_runtime_uitk_take_clicked(
+                _runtimeHandle,
+                (ulong)buffer.ToInt64(),
+                (uint)ids.Length);
+            if (written <= 0)
+            {
+                return 0;
+            }
+
+            byte[] raw = new byte[written * sizeof(ulong)];
+            Marshal.Copy(buffer, raw, 0, raw.Length);
+            for (int index = 0; index < written; index++)
+            {
+                ids[index] = BitConverter.ToUInt64(raw, index * sizeof(ulong));
+            }
+
+            return written;
+        }
+
+        private static uint NativeElementKind(uint kind)
+        {
+            switch ((UnityEngine.UIElements.UiElementKind)kind)
+            {
+                case UnityEngine.UIElements.UiElementKind.TextElement:
+                case UnityEngine.UIElements.UiElementKind.Label:
+                    return NativeLabelKind;
+                case UnityEngine.UIElements.UiElementKind.Button:
+                    return NativeButtonKind;
+                default:
+                    return NativeVisualElementKind;
+            }
+        }
+
+        private IntPtr WriteStringToPathBuffer(string text, out ulong length)
+        {
+            return WriteBytesToPathBuffer(EncodeText(text), out length);
+        }
+
+        private IntPtr WriteBytesToPathBuffer(byte[] bytes, out ulong length)
+        {
+            length = 0;
+            if (bytes == null || bytes.Length == 0)
+            {
+                return IntPtr.Zero;
+            }
+
+            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, (ulong)bytes.Length);
+            if (buffer == IntPtr.Zero)
+            {
+                return IntPtr.Zero;
+            }
+
+            Marshal.Copy(bytes, 0, buffer, bytes.Length);
+            length = (ulong)bytes.Length;
+            return buffer;
+        }
+
+        private static byte[] EncodeText(string text)
+        {
+            return string.IsNullOrEmpty(text) ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(text);
         }
     }
 }

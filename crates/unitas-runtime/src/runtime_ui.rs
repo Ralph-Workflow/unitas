@@ -11,6 +11,34 @@ use crate::canvas::{
     UiCanvasGroupComponent, UiDrawItem, UiInputFieldComponent, UiSliderComponent,
     UiToggleComponent,
 };
+use crate::ui_toolkit::{ElementKind, UiToolkitError, VisualTreeAsset};
+
+pub(crate) struct UiToolkitElementIndex {
+    pub(crate) document: u64,
+    pub(crate) name: String,
+    pub(crate) classes: Vec<String>,
+    pub(crate) kind: ElementKind,
+    pub(crate) children: Vec<u64>,
+    pub(crate) text: Option<String>,
+}
+
+fn ui_toolkit_element_matches(
+    entry: &UiToolkitElementIndex,
+    name: &str,
+    class: &str,
+    kind: Option<ElementKind>,
+) -> bool {
+    if !name.is_empty() && entry.name != name {
+        return false;
+    }
+    if !class.is_empty() && !entry.classes.iter().any(|value| value == class) {
+        return false;
+    }
+    match kind {
+        Some(kind) => entry.kind == kind,
+        None => true,
+    }
+}
 
 impl Runtime {
     pub fn ui_screen_size(&self) -> [f32; 2] {
@@ -608,6 +636,13 @@ impl Runtime {
                     .press_pointer(pointer.position, screen_size);
             }
         }
+        if pointer.primary_pressed {
+            let position = [pointer.position.0, pointer.position.1];
+            let clicked = self
+                .ui_toolkit
+                .dispatch_pointer_click(screen_size, position);
+            self.ui_toolkit_clicked.extend(clicked);
+        }
         for scene in &mut self.scenes {
             scene
                 .ui
@@ -644,5 +679,249 @@ impl Runtime {
         {
             let _ = scene.ui.canvas_mut().handle_focus(&self.input, screen_size);
         }
+    }
+
+    pub fn ui_toolkit_document_create(&mut self, entity_id: u64, sorting_order: i32) -> u64 {
+        let document = self.ui_toolkit_next_document_id;
+        self.ui_toolkit_next_document_id = self.ui_toolkit_next_document_id.wrapping_add(1);
+        let created = self
+            .ui_toolkit
+            .create_document(document, entity_id, sorting_order);
+        if created != 0 {
+            self.ui_toolkit_elements
+                .retain(|_, element| element.document != created);
+            self.ui_toolkit_roots.remove(&created);
+        }
+        created
+    }
+
+    pub fn ui_toolkit_document_root(&self, doc_id: u64) -> Option<u64> {
+        self.ui_toolkit_roots.get(&doc_id).copied()
+    }
+
+    pub fn ui_toolkit_load_cooked_visual_tree(
+        &mut self,
+        doc_id: u64,
+        bytes: &[u8],
+    ) -> Result<(), UiToolkitError> {
+        let tree = crate::abi::abi_ui_toolkit::cooked_visual_tree(bytes)?;
+        self.ui_toolkit.load_visual_tree(doc_id, &tree)?;
+        self.index_ui_toolkit_tree(doc_id, &tree);
+        Ok(())
+    }
+
+    pub fn ui_toolkit_add_cooked_style_sheet(
+        &mut self,
+        doc_id: u64,
+        bytes: &[u8],
+    ) -> Result<(), UiToolkitError> {
+        self.ui_toolkit.add_cooked_style_sheet(doc_id, bytes)
+    }
+
+    pub fn ui_toolkit_create_element(
+        &mut self,
+        doc_id: u64,
+        parent: Option<u64>,
+        kind: ElementKind,
+        name: &str,
+    ) -> u64 {
+        let element = self.ui_toolkit.create_element(doc_id, parent, kind, name);
+        if element == 0 {
+            return 0;
+        }
+        let parent_element = match parent {
+            Some(candidate) => Some(candidate),
+            None => self.ui_toolkit_roots.get(&doc_id).copied(),
+        };
+        self.ui_toolkit_elements.insert(
+            element,
+            UiToolkitElementIndex {
+                document: doc_id,
+                name: name.to_string(),
+                classes: Vec::new(),
+                kind,
+                children: Vec::new(),
+                text: None,
+            },
+        );
+        match parent_element {
+            Some(parent_element) => {
+                if let Some(entry) = self.ui_toolkit_elements.get_mut(&parent_element) {
+                    entry.children.push(element);
+                }
+            }
+            None => {
+                self.ui_toolkit_roots.insert(doc_id, element);
+            }
+        }
+        element
+    }
+
+    pub fn ui_toolkit_set_text(&mut self, elem_id: u64, text: &str) -> Result<(), UiToolkitError> {
+        self.ui_toolkit.set_text(elem_id, text)?;
+        if let Some(entry) = self.ui_toolkit_elements.get_mut(&elem_id) {
+            entry.text = Some(text.to_string());
+        }
+        Ok(())
+    }
+
+    pub fn ui_toolkit_add_class(
+        &mut self,
+        elem_id: u64,
+        class_name: &str,
+    ) -> Result<(), UiToolkitError> {
+        self.ui_toolkit.add_class(elem_id, class_name)?;
+        if let Some(entry) = self.ui_toolkit_elements.get_mut(&elem_id)
+            && !entry.classes.iter().any(|class| class == class_name)
+        {
+            entry.classes.push(class_name.to_string());
+        }
+        Ok(())
+    }
+
+    pub fn ui_toolkit_element_text(&self, elem_id: u64) -> Result<String, UiToolkitError> {
+        match self.ui_toolkit_elements.get(&elem_id) {
+            Some(entry) => Ok(entry.text.clone().unwrap_or_default()),
+            None => Err(UiToolkitError::MissingElement(elem_id)),
+        }
+    }
+
+    pub fn ui_toolkit_query_element(
+        &self,
+        root_id: u64,
+        name: &str,
+        class: &str,
+        kind: Option<ElementKind>,
+    ) -> Option<u64> {
+        self.find_ui_toolkit_element(root_id, name, class, kind)
+    }
+
+    pub fn ui_toolkit_take_clicked(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.ui_toolkit_clicked)
+    }
+
+    fn find_ui_toolkit_element(
+        &self,
+        root_id: u64,
+        name: &str,
+        class: &str,
+        kind: Option<ElementKind>,
+    ) -> Option<u64> {
+        let entry = self.ui_toolkit_elements.get(&root_id)?;
+        if ui_toolkit_element_matches(entry, name, class, kind) {
+            return Some(root_id);
+        }
+        for child in &entry.children {
+            if let Some(found) = self.find_ui_toolkit_element(*child, name, class, kind) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    pub(crate) fn index_ui_toolkit_tree(&mut self, doc_id: u64, tree: &VisualTreeAsset) {
+        self.ui_toolkit_elements
+            .retain(|_, element| element.document != doc_id);
+        self.ui_toolkit_roots.remove(&doc_id);
+        for node in &tree.nodes {
+            let Some(element) = self.ui_toolkit.element_for_node(doc_id, node.id) else {
+                continue;
+            };
+            self.ui_toolkit_elements.insert(
+                element,
+                UiToolkitElementIndex {
+                    document: doc_id,
+                    name: node.name.clone(),
+                    classes: node.classes.clone(),
+                    kind: node.kind,
+                    children: Vec::new(),
+                    text: node.text.clone(),
+                },
+            );
+        }
+        for node in &tree.nodes {
+            let Some(element) = self.ui_toolkit.element_for_node(doc_id, node.id) else {
+                continue;
+            };
+            let Some(parent_node) = node.parent else {
+                self.ui_toolkit_roots.insert(doc_id, element);
+                continue;
+            };
+            let Some(parent) = self.ui_toolkit.element_for_node(doc_id, parent_node) else {
+                continue;
+            };
+            if let Some(entry) = self.ui_toolkit_elements.get_mut(&parent) {
+                entry.children.push(element);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod ui_toolkit_pointer_tests {
+    use unitas_asset::ui_toolkit_import::{
+        CookedStyleBlock, CookedVisualNode, CookedVisualTreeAsset, VisualElementKind,
+        encode_cooked_visual_tree,
+    };
+
+    use crate::input::PRIMARY_MOUSE_BUTTON;
+
+    use super::{ElementKind, Runtime};
+
+    #[test]
+    fn the_pointer_press_selects_the_ui_toolkit_element() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mut runtime = Runtime::new()?;
+        runtime.set_ui_screen_size(800.0, 600.0);
+        let document = runtime.ui_toolkit_document_create(0, 0);
+        assert_ne!(document, 0);
+        let tree = CookedVisualTreeAsset {
+            nodes: vec![
+                CookedVisualNode {
+                    id: 0,
+                    parent: None,
+                    kind: VisualElementKind::VisualElement,
+                    name: "root".to_string(),
+                    classes: Vec::new(),
+                    text: None,
+                    inline_style: CookedStyleBlock::default(),
+                },
+                CookedVisualNode {
+                    id: 1,
+                    parent: Some(0),
+                    kind: VisualElementKind::Button,
+                    name: "ok".to_string(),
+                    classes: Vec::new(),
+                    text: None,
+                    inline_style: CookedStyleBlock {
+                        width: Some(80.0),
+                        height: Some(30.0),
+                        ..CookedStyleBlock::default()
+                    },
+                },
+            ],
+        };
+        runtime.ui_toolkit_load_cooked_visual_tree(document, &encode_cooked_visual_tree(&tree))?;
+        let root = runtime
+            .ui_toolkit_document_root(document)
+            .ok_or("the document must hold a root element")?;
+        let button = runtime
+            .ui_toolkit_query_element(root, "ok", "", Some(ElementKind::Button))
+            .ok_or("the loaded tree must hold the button")?;
+
+        runtime.input_mut().inject_pointer_move(10.0, 10.0);
+        runtime
+            .input_mut()
+            .inject_mouse_button(PRIMARY_MOUSE_BUTTON, true);
+        runtime.input_mut().begin_frame(0.016);
+        runtime.route_ui_pointer();
+
+        let clicked = runtime.ui_toolkit_take_clicked();
+        assert!(
+            clicked.contains(&button),
+            "the press must select the button"
+        );
+        assert!(runtime.ui_toolkit_take_clicked().is_empty());
+        Ok(())
     }
 }

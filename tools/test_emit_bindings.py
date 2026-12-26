@@ -21,6 +21,7 @@ from tools.emit_bindings import (
     REPO_ROOT,
     TRAILS_PAIR,
     UI_EVENTS_PAIR,
+    UI_TOOLKIT_PAIR,
     ExportMeta,
     TargetPair,
     check_target,
@@ -125,6 +126,77 @@ CAPTURED_DECLARATIONS: dict[str, str] = {
     ),
 }
 
+UI_TOOLKIT_SIGNATURES = (
+    "unitas_runtime_uitk_document_create(handle: u64, entity_id: u64, sorting_order: i32) -> u64",
+    "unitas_runtime_uitk_document_root(handle: u64, doc_id: u64) -> u64",
+    "unitas_runtime_uitk_document_load_cooked_uxml(handle: u64, doc_id: u64, ptr: u64, "
+    "len: u64) -> i32",
+    "unitas_runtime_uitk_document_add_cooked_uss(handle: u64, doc_id: u64, ptr: u64, "
+    "len: u64) -> i32",
+    "unitas_runtime_uitk_element_create(handle: u64, doc_id: u64, parent_id: u64, "
+    "kind: u32, name_ptr: u64, name_len: u64) -> u64",
+    "unitas_runtime_uitk_element_query(handle: u64, root_id: u64, name_offset: u64, "
+    "name_len: u64, class_offset: u64, class_len: u64, kind_filter: u32) -> u64",
+    "unitas_runtime_uitk_element_set_text(handle: u64, elem_id: u64, ptr: u64, len: u64) -> i32",
+    "unitas_runtime_uitk_element_get_text(handle: u64, elem_id: u64) -> i32",
+    "unitas_runtime_uitk_element_set_style_f32(handle: u64, elem_id: u64, prop_id: u32, "
+    "value: f32) -> i32",
+    "unitas_runtime_uitk_element_set_style_color(handle: u64, elem_id: u64, prop_id: u32, "
+    "r: f32, g: f32, b: f32, a: f32) -> i32",
+    "unitas_runtime_uitk_element_add_class(handle: u64, elem_id: u64, ptr: u64, len: u64) -> i32",
+    "unitas_runtime_uitk_element_layout_rect(handle: u64, elem_id: u64, out_ptr: u64) -> i32",
+    "unitas_runtime_uitk_dispatch_click(handle: u64, x: f32, y: f32, out_ptr: u64, "
+    "max_ids: u32) -> i32",
+)
+
+UI_TOOLKIT_DECLARATIONS = (
+    "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+    "        public static extern ulong unitas_runtime_uitk_document_create("
+    "ulong runtime, ulong entityId, int sortingOrder);",
+    "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+    "        public static extern ulong unitas_runtime_uitk_document_root("
+    "ulong runtime, ulong docId);",
+    "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+    "        public static extern int unitas_runtime_uitk_document_load_cooked_uxml("
+    "ulong runtime, ulong docId, ulong ptr, ulong len);",
+    "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+    "        public static extern int unitas_runtime_uitk_document_add_cooked_uss("
+    "ulong runtime, ulong docId, ulong ptr, ulong len);",
+    "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+    "        public static extern ulong unitas_runtime_uitk_element_create("
+    "ulong runtime, ulong docId, ulong parentId, uint kind, ulong namePtr, ulong nameLen);",
+    "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+    "        public static extern ulong unitas_runtime_uitk_element_query(\n"
+    "            ulong runtime,\n"
+    "            ulong rootId,\n"
+    "            ulong nameOffset,\n"
+    "            ulong nameLen,\n"
+    "            ulong classOffset,\n"
+    "            ulong classLen,\n"
+    "            uint kindFilter);",
+    "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+    "        public static extern int unitas_runtime_uitk_element_set_text("
+    "ulong runtime, ulong elemId, ulong ptr, ulong len);",
+    "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+    "        public static extern int unitas_runtime_uitk_element_get_text("
+    "ulong runtime, ulong elemId);",
+    "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+    "        public static extern int unitas_runtime_uitk_element_set_style_f32("
+    "ulong runtime, ulong elemId, uint propId, float value);",
+    "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+    "        public static extern int unitas_runtime_uitk_element_set_style_color("
+    "ulong runtime, ulong elemId, uint propId, float r, float g, float b, float a);",
+    "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+    "        public static extern int unitas_runtime_uitk_element_add_class("
+    "ulong runtime, ulong elemId, ulong ptr, ulong len);",
+    "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+    "        public static extern int unitas_runtime_uitk_element_layout_rect("
+    "ulong runtime, ulong elemId, ulong outPtr);",
+    "        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]\n"
+    "        public static extern int unitas_runtime_uitk_dispatch_click("
+    "ulong runtime, float x, float y, ulong outPtr, uint maxIds);",
+)
+
 NEW_WRAPPER = """        public static ulong unitas_runtime_new()
         {
             ulong handle = unitas_runtime_new_native();
@@ -140,7 +212,7 @@ def region_body(text: str, begin: str, end: str) -> str:
     return text[start : text.index(end)]
 
 
-def _write_skeleton(path: Path) -> None:
+def _write_skeleton(path: Path, begin: str = BEGIN_MARKER, end: str = END_MARKER) -> None:
     path.write_text(
         "using System;\n"
         "using System.Runtime.InteropServices;\n"
@@ -149,8 +221,8 @@ def _write_skeleton(path: Path) -> None:
         "{\n"
         "    public static partial class RuntimeInterop\n"
         "    {\n"
-        f"{BEGIN_MARKER}\n"
-        f"{END_MARKER}\n"
+        f"{begin}\n"
+        f"{end}\n"
         "    }\n"
         "}\n",
         encoding="utf-8",
@@ -166,6 +238,24 @@ def _second_pair(tmp_path: Path) -> TargetPair:
     target = tmp_path / "RuntimeInteropSecond.cs"
     _write_skeleton(target)
     return TargetPair(source=description, target=target, prefix="unitas_runtime_second_")
+
+
+def _ui_toolkit_source(path: Path) -> Path:
+    exports: list[str] = []
+    for signature in UI_TOOLKIT_SIGNATURES:
+        name, rest = signature.split("(", 1)
+        params, ret = rest.rsplit(") -> ", 1)
+        body = "".join(f"    {param},\n" for param in params.split(", "))
+        exports.append(f'pub extern "C" fn {name}(\n{body}) -> {ret} {{\n    0\n}}\n')
+    path.write_text("ffi_export! {\n" + "".join(exports) + "}\n", encoding="utf-8")
+    return path
+
+
+def _ui_toolkit_pair(tmp_path: Path) -> TargetPair:
+    source = _ui_toolkit_source(tmp_path / "abi_ui_toolkit.rs")
+    target = tmp_path / "RuntimeInterop.UiToolkit.cs"
+    _write_skeleton(target, UI_TOOLKIT_PAIR.begin_marker, UI_TOOLKIT_PAIR.end_marker)
+    return replace(UI_TOOLKIT_PAIR, source=source, target=target)
 
 
 def _declared_pairs() -> list[TargetPair]:
@@ -438,3 +528,26 @@ def test_missing_description_file_is_skipped(tmp_path: Path) -> None:
     assert check_target(pair) == 0
     assert render_targets((pair,)) == {}
     assert not target.exists()
+
+
+def test_the_ui_toolkit_pair_is_registered_in_the_generator_table() -> None:
+    rows = {(pair.source.name, pair.target.name, pair.prefix) for pair in ALL_PAIRS}
+    assert (
+        "abi_ui_toolkit.rs",
+        "RuntimeInterop.UiToolkit.cs",
+        "unitas_runtime_uitk_",
+    ) in rows
+
+
+def test_the_ui_toolkit_pair_renders_the_managed_abi_contract(tmp_path: Path) -> None:
+    pair = _ui_toolkit_pair(tmp_path)
+    assert render_pair_block(pair) == "\n\n".join(UI_TOOLKIT_DECLARATIONS)
+
+
+def test_the_ui_toolkit_pair_fills_its_labelled_generated_region(tmp_path: Path) -> None:
+    pair = _ui_toolkit_pair(tmp_path)
+    text = render_targets((pair,))[pair.target]
+    assert text.count(pair.begin_marker) == 1
+    assert text.count(pair.end_marker) == 1
+    pair.target.write_text(text, encoding="utf-8")
+    assert check_target(pair) == 0

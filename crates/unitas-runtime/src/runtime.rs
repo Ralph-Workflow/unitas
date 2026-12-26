@@ -73,6 +73,7 @@ use crate::player_loop::{
 use crate::terrain::TerrainWorld;
 use crate::timeline::TimelineWorld;
 use crate::trails::{TrailDrawItem, TrailRuntimeWorld};
+use crate::ui_toolkit::UiToolkitWorld;
 use unitas_animation::SampledBinding;
 use unitas_jobs::JobSystem;
 
@@ -103,6 +104,7 @@ mod runtime_terrain;
 mod runtime_tilemap;
 #[path = "runtime_ui.rs"]
 mod runtime_ui;
+use self::runtime_ui::UiToolkitElementIndex;
 
 pub use runtime_physics::*;
 pub use runtime_render::*;
@@ -459,6 +461,11 @@ pub struct Runtime {
     pub(crate) gpu_renderer: Option<Arc<Renderer>>,
     pub(crate) pending_ui_clicks: Vec<u64>,
     pub(crate) ui_pressed_button: Option<EntityId>,
+    pub(crate) ui_toolkit: UiToolkitWorld,
+    pub(crate) ui_toolkit_clicked: Vec<u64>,
+    pub(crate) ui_toolkit_next_document_id: u64,
+    pub(crate) ui_toolkit_elements: BTreeMap<u64, UiToolkitElementIndex>,
+    pub(crate) ui_toolkit_roots: BTreeMap<u64, u64>,
     pub(crate) project_identity: ProjectIdentity,
     pub(crate) physics_settings: Option<PhysicsProjectSettings>,
     pub(crate) physics_2d_settings: Option<Physics2DProjectSettings>,
@@ -541,6 +548,11 @@ impl Runtime {
             gpu_renderer: None,
             pending_ui_clicks: Vec::new(),
             ui_pressed_button: None,
+            ui_toolkit: UiToolkitWorld::new(),
+            ui_toolkit_clicked: Vec::new(),
+            ui_toolkit_next_document_id: 1,
+            ui_toolkit_elements: BTreeMap::new(),
+            ui_toolkit_roots: BTreeMap::new(),
             project_identity: ProjectIdentity::default(),
             physics_settings: None,
             physics_2d_settings: None,
