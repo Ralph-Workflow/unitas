@@ -153,6 +153,7 @@ namespace UnityEngine
             Animator.BindNativeAnimator(this);
             Terrain.BindNativeTerrain(this);
             Cloth.BindNativeCloth(this);
+            ArticulationBody.BindNativeArticulation(this);
         }
 
         public GameObject() : this("New Game Object")

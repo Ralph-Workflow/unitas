@@ -243,6 +243,7 @@ namespace Unitas.Bridge
             AudioSource.Provider = this;
             RuntimeObjectProvider.Current = this;
             ClothProvider.Provider = this;
+            ArticulationProvider.Provider = this;
             RuntimeObjectProvider.ScriptFactoryRegistrar = ScriptGlueRegistry.RegisterTypeFactory;
             RuntimeObjectProvider.RuntimeObjectRegistrationHandler = RegisterRuntimeGameObject;
             ScriptableObject.Provider = _scriptableObjectProvider;
@@ -669,6 +670,10 @@ namespace Unitas.Bridge
                 if (ReferenceEquals(ClothProvider.Provider, this))
                 {
                     ClothProvider.Provider = null;
+                }
+                if (ReferenceEquals(ArticulationProvider.Provider, this))
+                {
+                    ArticulationProvider.Provider = null;
                 }
                 if (ReferenceEquals(ScriptableObject.Provider, _scriptableObjectProvider))
                 {

@@ -46,6 +46,10 @@ pub extern "C" fn unitas_runtime_articulation_create(
         return -2;
     };
     super::with_runtime_state(handle, |state| {
+        if values[0] as u64 == 0 {
+            state.set_error("the articulation parent entity is missing");
+            return -4;
+        }
         let Some(articulation) = articulation_from_params(EntityId::new(entity), &values) else {
             state.set_error("the articulation joint description is invalid");
             return -4;
@@ -124,5 +128,26 @@ pub extern "C" fn unitas_runtime_articulation_state(
         0
     })
     .unwrap_or_else(|code| code)
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_articulation_destroy(handle: u64, entity: u64) -> i32 {
+    if entity == 0 {
+        return -2;
+    }
+    super::with_runtime_state(handle, |state| {
+        if !state
+            .runtime
+            .physics_mut()
+            .remove_articulation(EntityId::new(entity))
+        {
+            state.set_error("the entity has no articulation");
+            return -4;
+        }
+        state.clear_error();
+        0
+    })
+    .unwrap_or(-1)
 }
 }

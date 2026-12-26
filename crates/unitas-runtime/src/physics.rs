@@ -633,6 +633,13 @@ impl PhysicsRuntimeWorld {
             .map(|(_, articulation)| articulation)
     }
 
+    pub fn remove_articulation(&mut self, entity: EntityId) -> bool {
+        let before = self.articulations.len();
+        self.articulations
+            .retain(|(existing, _)| *existing != entity);
+        self.articulations.len() != before
+    }
+
     pub fn interpolation_alpha_3d(&self) -> f64 {
         self.interpolation_alpha_3d
     }
