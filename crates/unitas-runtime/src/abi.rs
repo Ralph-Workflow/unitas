@@ -1769,6 +1769,16 @@ fn read_path_buffer(
     }
 }
 
+/// The mutable-state accessor the skinned-mesh bindings use; `with_runtime_state`
+/// already hands out `&mut RuntimeState`, so this is the same accessor under the
+/// name the mutating ABI modules call it by.
+pub(crate) fn with_runtime_state_mut<T>(
+    handle: u64,
+    action: impl FnOnce(&mut RuntimeState) -> T,
+) -> Result<T, i32> {
+    with_runtime_state(handle, action)
+}
+
 pub(crate) fn with_runtime_state<T>(
     handle: u64,
     action: impl FnOnce(&mut RuntimeState) -> T,

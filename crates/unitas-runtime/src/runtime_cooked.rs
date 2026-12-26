@@ -1950,42 +1950,101 @@ MonoBehaviour: {m_GameObject: {fileID: 35}, m_Enabled: 1, m_Script: {fileID: 115
 
 #[cfg(test)]
 mod tests {
+    use unitas_asset::cooked_project::default_project;
     use unitas_asset::cooked_scene::{CookedNode, CookedScene};
     use unitas_core::EntityId;
 
     use crate::{LoadSceneMode, Runtime};
 
+    /// The cooked entity whose authored layer the payload carries.
+    const COOKED_ENTITY: u64 = 1;
+
+    fn layered_scene() -> CookedScene {
+        CookedScene {
+            dropdowns: Vec::new(),
+            grid_layout_groups: Vec::new(),
+            aspect_ratio_fitters: Vec::new(),
+            reverb_zones: Vec::new(),
+            volumes: Vec::new(),
+            volume_profiles: Vec::new(),
+            scene_name: String::from("layers"),
+            digest: 0,
+            nodes: vec![CookedNode {
+                id: COOKED_ENTITY,
+                name: String::from("Root"),
+                translation: [0.0; 3],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [1.0; 3],
+                parent: None,
+            }],
+            scripts: Vec::new(),
+            bodies: Vec::new(),
+            colliders_2d: Vec::new(),
+            effectors_2d: Vec::new(),
+            rigidbodies_2d: Vec::new(),
+            audio: Vec::new(),
+            cameras: Vec::new(),
+            mesh_renderers: Vec::new(),
+            lights: Vec::new(),
+            lights_2d: Vec::new(),
+            environment: None,
+            sprites: Vec::new(),
+            particles: Vec::new(),
+            trails: Vec::new(),
+            animators: Vec::new(),
+            nav_agents: Vec::new(),
+            nav_obstacles: Vec::new(),
+            nav_links: Vec::new(),
+            nav_surfaces: Vec::new(),
+            terrains: Vec::new(),
+            canvases: Vec::new(),
+            rect_transforms: Vec::new(),
+            ui_elements: Vec::new(),
+            layout_groups: Vec::new(),
+            content_size_fitters: Vec::new(),
+            tilemaps: Vec::new(),
+            cloths: Vec::new(),
+            entity_layers: std::collections::BTreeMap::from([(COOKED_ENTITY, 8)]),
+            project_settings: default_project(),
+        }
+    }
+
     #[test]
     fn cooked_scene_bytes_preserve_entity_layers_without_source_file()
     -> Result<(), Box<dyn std::error::Error>> {
-        let mut cooked = CookedScene::new("layers");
-        // The payload's one entity, whose layer the runtime records.
-        cooked.nodes.push(CookedNode {
-            id: 0,
-            name: String::from("Root"),
-            translation: [0.0; 3],
-            rotation: [0.0, 0.0, 0.0, 1.0],
-            scale: [1.0; 3],
-            parent: None,
-        });
-        cooked.entity_layers.insert(0, 8);
-        let bytes = cooked.encode()?;
+        let bytes = layered_scene().encode()?;
 
         let mut runtime = Runtime::new()?;
+        // The first load takes entity base 1, so the cooked entity 1 becomes
+        // runtime entity 2.
+        let single_base = runtime.next_entity_base();
+        assert_eq!(single_base, 1);
         runtime.load_cooked_scene_bytes_with_hook(&bytes, LoadSceneMode::Single, |_, f| f())?;
+        let single_entity = EntityId::new(single_base + COOKED_ENTITY);
+        assert_eq!(single_entity.as_u64(), 2);
         assert_eq!(
-            runtime.navigation.entity_layers().get(&EntityId::new(1)),
+            runtime.navigation.entity_layers().get(&single_entity),
             Some(&8)
         );
+        assert_eq!(runtime.navigation.entity_layers().len(), 1);
 
+        // The additive load takes the next free base, so the same cooked
+        // entity lands on a different runtime entity.
+        let additive_base = runtime.next_entity_base();
+        assert_eq!(additive_base, 2);
         runtime.load_cooked_scene_bytes_with_hook(&bytes, LoadSceneMode::Additive, |_, f| f())?;
-        let shifted: Vec<_> = runtime
-            .navigation
-            .entity_layers()
-            .iter()
-            .filter(|(entity, layer)| entity.as_u64() > 1 && **layer == 8)
-            .collect();
-        assert_eq!(shifted.len(), 1);
+        let additive_entity = EntityId::new(additive_base + COOKED_ENTITY);
+        assert_eq!(additive_entity.as_u64(), 3);
+        assert_ne!(additive_entity, single_entity);
+        assert_eq!(
+            runtime.navigation.entity_layers().get(&additive_entity),
+            Some(&8)
+        );
+        assert_eq!(
+            runtime.navigation.entity_layers().get(&single_entity),
+            Some(&8)
+        );
+        assert_eq!(runtime.navigation.entity_layers().len(), 2);
         Ok(())
     }
 }

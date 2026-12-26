@@ -1,4 +1,4 @@
-use crate::abi::with_runtime_state;
+use crate::abi::{with_runtime_state, with_runtime_state_mut};
 use unitas_core::EntityId;
 
 /// The status an export that applied a change returns: zero when the change
@@ -12,7 +12,7 @@ fn applied(changed: bool) -> i32 {
 
 ffi_export! {
 pub extern "C" fn unitas_runtime_skinned_mesh_create(handle: u64, entity: u64) -> u64 {
-    with_runtime_state(handle, |state| {
+    with_runtime_state_mut(handle, |state| {
         state
             .runtime
             .create_empty_skinned_mesh(EntityId::new(entity))
@@ -23,7 +23,7 @@ pub extern "C" fn unitas_runtime_skinned_mesh_create(handle: u64, entity: u64) -
 
 ffi_export! {
 pub extern "C" fn unitas_runtime_skinned_mesh_destroy(handle: u64, entity: u64) -> i32 {
-    with_runtime_state(handle, |state| {
+    with_runtime_state_mut(handle, |state| {
         applied(state.runtime.destroy_skinned_mesh(EntityId::new(entity)))
     })
     .unwrap_or(-1)
@@ -48,7 +48,7 @@ pub extern "C" fn unitas_runtime_skinned_mesh_set_shared_mesh(
     entity: u64,
     mesh_handle: u64,
 ) -> i32 {
-    with_runtime_state(handle, |state| {
+    with_runtime_state_mut(handle, |state| {
         applied(
             state
                 .runtime
@@ -79,7 +79,7 @@ pub extern "C" fn unitas_runtime_skinned_mesh_set_root_bone(
     root_bone: u64,
 ) -> i32 {
     let bone = (root_bone != 0).then(|| EntityId::new(root_bone));
-    with_runtime_state(handle, |state| {
+    with_runtime_state_mut(handle, |state| {
         applied(
             state
                 .runtime
@@ -143,7 +143,7 @@ pub extern "C" fn unitas_runtime_skinned_mesh_set_bones(
         let raw = unsafe { std::slice::from_raw_parts(bones_address as *const u64, len) };
         bones.extend(raw.iter().map(|id| (*id != 0).then(|| EntityId::new(*id))));
     }
-    with_runtime_state(handle, |state| {
+    with_runtime_state_mut(handle, |state| {
         applied(
             state
                 .runtime
@@ -175,7 +175,7 @@ pub extern "C" fn unitas_runtime_skinned_mesh_set_update_when_offscreen(
     entity: u64,
     value: i32,
 ) -> i32 {
-    with_runtime_state(handle, |state| {
+    with_runtime_state_mut(handle, |state| {
         applied(state.runtime.set_skinned_mesh_update_when_offscreen(
             EntityId::new(entity),
             value != 0,
@@ -215,7 +215,7 @@ pub extern "C" fn unitas_runtime_skinned_mesh_set_blend_shape_weight(
     let Ok(idx) = usize::try_from(index) else {
         return -2;
     };
-    with_runtime_state(handle, |state| {
+    with_runtime_state_mut(handle, |state| {
         applied(state.runtime.set_skinned_mesh_blend_shape_weight(
             EntityId::new(entity),
             idx,
