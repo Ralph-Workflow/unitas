@@ -663,6 +663,7 @@ mod tests {
             tilemaps: Vec::new(),
             volumes: Vec::new(),
             volume_profiles: Vec::new(),
+            cloths: Vec::new(),
             project_settings: crate::cooked_project::default_project(),
         };
         scene.digest = scene_digest(&scene);

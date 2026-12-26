@@ -1,7 +1,6 @@
 use crate::camera::{Camera, CameraClearFlags};
 use crate::gpu::{GpuMaterialInstance, OffscreenCameraPass, RenderScene, Renderer};
-use crate::image::Rgba8;
-use crate::math::Mat4;
+use crate::math::{Mat4, Vec3};
 use crate::mesh::{Mesh, cube};
 use crate::model::{DEFAULT_MATERIAL, DirectionalLight};
 use crate::render_targets::RenderCameraParams;
@@ -11,7 +10,6 @@ const SIZE: (u32, u32) = (64, 64);
 const TARGET_SIZE: (u32, u32) = (32, 32);
 const TARGET_CLEAR: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 const LEFT_BACKGROUND: [f32; 3] = [0.1, 0.2, 0.3];
-const RIGHT_BACKGROUND: [f32; 3] = [0.9, 0.1, 0.2];
 
 fn view() -> Mat4 {
     let mut values = [0.0f32; 16];

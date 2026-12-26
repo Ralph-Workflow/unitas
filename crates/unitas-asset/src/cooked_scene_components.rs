@@ -70,6 +70,32 @@ pub struct CookedLight2D {
     pub enabled: bool,
 }
 
+/// A cloth the scene simulates: the grid it runs on and the capsule
+/// colliders it collides with. `entity` is the index of the cloth's node in
+/// the cooked node list.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CookedCloth {
+    pub entity: usize,
+    pub width: f64,
+    pub height: f64,
+    pub resolution_x: u32,
+    pub resolution_y: u32,
+    pub mass: f64,
+    pub damping: f64,
+    pub particle_radius: f64,
+    pub colliders: Vec<CookedClothCollider>,
+}
+
+/// A capsule collider a cloth collides with. `entity` is the index of the
+/// collider's node in the cooked node list.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CookedClothCollider {
+    pub entity: usize,
+    pub radius: f64,
+    pub height: f64,
+    pub direction: u8,
+}
+
 pub fn cook_lights_2d(lights: &[crate::scene::Light2DComponent]) -> Vec<CookedLight2D> {
     lights
         .iter()

@@ -2435,7 +2435,7 @@ GATES: dict[str, Callable[[], list[str]]] = {
 
 
 def cargo_test_binaries() -> tuple[int, list[tuple[str, str, str]]]:
-    RUST_TEST_TARGET_DIR.mkdir(parents=True, exist_ok=True)
+    verify_rust_cache.ensure_cache_dir(RUST_TEST_TARGET_DIR)
     command = [
         "cargo",
         "test",
@@ -2693,7 +2693,7 @@ def stage_rust_test_binaries(
     binaries: Sequence[tuple[str, str, str]],
 ) -> list[tuple[str, str, str]]:
     directory = rust_test_stage_dir()
-    directory.mkdir(parents=True, exist_ok=True)
+    verify_rust_cache.ensure_cache_dir(directory)
     stage_device = directory.stat().st_dev
     workspace_device = REPO_ROOT.stat().st_dev
 
@@ -2729,7 +2729,7 @@ def stage_rust_test_binaries(
 def write_rust_test_binaries_manifest(
     binaries: Sequence[tuple[str, str, str]],
 ) -> None:
-    RUST_TEST_TARGET_DIR.mkdir(parents=True, exist_ok=True)
+    verify_rust_cache.ensure_cache_dir(RUST_TEST_TARGET_DIR)
     payload = [
         {
             "name": name,

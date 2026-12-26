@@ -15,6 +15,8 @@ mod abi_animator;
 mod abi_articulation;
 #[path = "abi_audio.rs"]
 mod abi_audio;
+#[path = "abi_cloth.rs"]
+mod abi_cloth;
 #[path = "abi_control_tools.rs"]
 mod abi_control_tools;
 #[path = "abi_effectors2d.rs"]
@@ -35,6 +37,8 @@ mod abi_particles;
 mod abi_physics2d;
 #[path = "abi_physics3d.rs"]
 mod abi_physics3d;
+#[path = "abi_playable.rs"]
+mod abi_playable;
 #[path = "abi_player_loop.rs"]
 mod abi_player_loop;
 #[path = "abi_queries.rs"]
@@ -55,6 +59,7 @@ mod abi_wheel;
 pub use abi_animator::*;
 pub use abi_articulation::*;
 pub use abi_audio::*;
+pub use abi_cloth::*;
 pub use abi_control_tools::*;
 pub use abi_effectors2d::*;
 pub use abi_input::*;
@@ -65,6 +70,7 @@ pub use abi_navigation::*;
 pub use abi_particles::*;
 pub use abi_physics2d::*;
 pub use abi_physics3d::*;
+pub use abi_playable::*;
 pub use abi_player_loop::*;
 pub use abi_queries::*;
 pub use abi_render::*;
@@ -108,6 +114,9 @@ const QUERY_RECORD_2D_SIZE: usize = 32;
 const ANIMATOR_STATE_INFO_SIZE: usize = 80;
 const CAMERA_BLOB_SIZE: usize = 48;
 const CAMERA_BLOB_FLOATS: usize = 12;
+/// The bytes one transform blob needs: the position, the rotation and the
+/// scale, each a double.
+const TRANSFORM_BLOB_SIZE: usize = 80;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -941,6 +950,59 @@ pub extern "C" fn unitas_runtime_object_attach_script(
 }
 }
 
+ffi_export! {
+pub extern "C" fn unitas_runtime_object_get_transform(
+    handle: u64,
+    entity: u64,
+    out_buffer: u64,
+) -> i32 {
+    if entity == 0 {
+        return -2;
+    }
+    let out = out_buffer as usize;
+    if out == 0 {
+        return -2;
+    }
+    with_runtime_state(handle, |state| {
+        if out != state.path_buffer.as_ptr() as usize {
+            state.set_error("the output buffer does not match the runtime buffer");
+            return -2;
+        }
+        if state.path_buffer.len() < TRANSFORM_BLOB_SIZE {
+            state.set_error("the output buffer is too small for the transform");
+            return -2;
+        }
+        let transform = state
+            .runtime
+            .scenes
+            .iter()
+            .find_map(|scene| scene.graph.transform(EntityId::new(entity)).cloned());
+        let Some(transform) = transform else {
+            state.set_error("the entity is not in a scene");
+            return -4;
+        };
+        let values = [
+            f64::from(transform.translation[0]),
+            f64::from(transform.translation[1]),
+            f64::from(transform.translation[2]),
+            f64::from(transform.rotation[0]),
+            f64::from(transform.rotation[1]),
+            f64::from(transform.rotation[2]),
+            f64::from(transform.rotation[3]),
+            f64::from(transform.scale[0]),
+            f64::from(transform.scale[1]),
+            f64::from(transform.scale[2]),
+        ];
+        for (index, value) in values.iter().enumerate() {
+            let start = index * 8;
+            state.path_buffer[start..start + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        state.clear_error();
+        0
+    })
+    .unwrap_or(-1)
+}
+}
 ffi_export! {
 pub extern "C" fn unitas_runtime_object_set_transform(
     handle: u64,

@@ -38,6 +38,7 @@ fn empty_cooked_scene(name: &str) -> CookedScene {
         tilemaps: Vec::new(),
         volumes: Vec::new(),
         volume_profiles: Vec::new(),
+        cloths: Vec::new(),
         project_settings: default_project(),
     }
 }

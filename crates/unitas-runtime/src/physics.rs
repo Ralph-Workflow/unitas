@@ -19,6 +19,7 @@ use unitas_physics::wheel::Vehicle;
 use unitas_physics::{
     BodyDesc, BodyRole, CollisionDetectionMode3D, CollisionEvent, ForceMode, Joint3D, JointId3D,
     Phase, PhysicsError, QueryHit, SolverSettings, TriggerEvent, World,
+    cloth::Cloth,
 };
 
 pub const FREEZE_ROTATION_CONSTRAINT_2D: u32 = 4;
@@ -117,6 +118,8 @@ pub struct PhysicsRuntimeWorld {
     world_anchor_2d: Option<BodyId2D>,
     vehicles: Vec<(EntityId, Vehicle)>,
     articulations: Vec<(EntityId, ArticulationBody)>,
+    /// The cloths the scene simulates, each with the entity that owns it.
+    cloths: Vec<(EntityId, Cloth)>,
     tilemap_deltas: Vec<TilemapDelta>,
     /// The worlds of the scenes that were loaded with a local physics mode.
     /// Each one simulates on its own, so the default world never sees its bodies.
@@ -145,6 +148,7 @@ impl PhysicsRuntimeWorld {
             world_anchor_2d: None,
             vehicles: Vec::new(),
             articulations: Vec::new(),
+            cloths: Vec::new(),
             tilemap_deltas: Vec::new(),
             local_worlds: HashMap::new(),
             local_scenes: HashMap::new(),
@@ -508,10 +512,24 @@ impl PhysicsRuntimeWorld {
         self.step_vehicles_3d(delta_seconds);
         self.world_3d.step(delta_seconds)?;
         self.step_articulations_3d(delta_seconds);
+        self.step_cloths_3d(delta_seconds);
         Ok((
             self.world_3d.drain_events(),
             self.world_3d.drain_trigger_events(),
         ))
+    }
+    /// The cloths simulate after the bodies, so they collide against the
+    /// poses the step produced.
+    fn step_cloths_3d(&mut self, delta_seconds: f64) {
+        if !delta_seconds.is_finite() || delta_seconds <= 0.0 {
+            return;
+        }
+        let world = &self.world_3d;
+        for (_, cloth) in &mut self.cloths {
+            // A cloth whose collider left the world keeps its own motion;
+            // the error it reports is not the world's to resolve here.
+            let _ = cloth.simulate(world, delta_seconds);
+        }
     }
 
     fn step_vehicles_3d(&mut self, delta_seconds: f64) {
@@ -544,6 +562,35 @@ impl PhysicsRuntimeWorld {
         for (_, articulation) in &mut self.articulations {
             let _ = articulation.step(world, delta_seconds);
         }
+    }
+
+    /// The cloth the entity owns, if the scene gave it one.
+    pub fn cloth(&self, entity: EntityId) -> Option<&Cloth> {
+        self.cloths
+            .iter()
+            .find(|(existing, _)| *existing == entity)
+            .map(|(_, cloth)| cloth)
+    }
+
+    /// The cloth the entity owns, for the runtime to tune.
+    pub fn cloth_mut(&mut self, entity: EntityId) -> Option<&mut Cloth> {
+        self.cloths
+            .iter_mut()
+            .find(|(existing, _)| *existing == entity)
+            .map(|(_, cloth)| cloth)
+    }
+
+    /// Replaces the cloth the entity owns.
+    pub fn set_cloth(&mut self, entity: EntityId, cloth: Cloth) {
+        self.cloths.retain(|(existing, _)| *existing != entity);
+        self.cloths.push((entity, cloth));
+    }
+
+    /// Drops the cloth the entity owns.
+    pub fn remove_cloth(&mut self, entity: EntityId) -> bool {
+        let before = self.cloths.len();
+        self.cloths.retain(|(existing, _)| *existing != entity);
+        self.cloths.len() != before
     }
 
     pub fn set_vehicle(&mut self, entity: EntityId, vehicle: Vehicle) {

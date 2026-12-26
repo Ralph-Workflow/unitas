@@ -24,6 +24,9 @@ fn sample_quality_level(
         pixel_light_count: 2,
         shadows,
         shadow_resolution,
+        shadow_cascades: 1,
+        shadow_cascade2_split: 1.0 / 3.0,
+        shadow_cascade4_split: [1.0 / 15.0, 0.2, 7.0 / 15.0],
         shadow_distance,
         texture_quality: 0,
         anisotropic_textures: 0,
@@ -409,6 +412,9 @@ fn the_pending_display_quality_reaches_the_runtime() {
             soft: false,
             resolution_index: 0,
             distance: 40.0,
+            cascade_count: 1,
+            cascade2_split: 1.0 / 3.0,
+            cascade4_splits: [1.0 / 15.0, 0.2, 7.0 / 15.0],
         }
     );
 }
@@ -497,6 +503,9 @@ fn quality_settings_loaded_from_marble_rush_scene() -> Result<(), Box<dyn std::e
                 soft: true,
                 resolution_index: 2,
                 distance: 50.0,
+                cascade_count: 1,
+                cascade2_split: 1.0 / 3.0,
+                cascade4_splits: [1.0 / 15.0, 0.2, 7.0 / 15.0],
             }
         );
     }
@@ -515,6 +524,9 @@ fn quality_settings_loaded_from_marble_rush_scene() -> Result<(), Box<dyn std::e
                 soft: false,
                 resolution_index: 1,
                 distance: 70.0,
+                cascade_count: 1,
+                cascade2_split: 1.0 / 3.0,
+                cascade4_splits: [1.0 / 15.0, 0.2, 7.0 / 15.0],
             }
         );
     }
@@ -547,6 +559,9 @@ fn switching_quality_level_dynamically_reapplies_shadow_settings_and_v_sync_coun
         soft,
         resolution_index,
         distance,
+        cascade_count: 1,
+        cascade2_split: 1.0 / 3.0,
+        cascade4_splits: [1.0 / 15.0, 0.2, 7.0 / 15.0],
     };
     assert_eq!(
         presenter.shadow_settings(),

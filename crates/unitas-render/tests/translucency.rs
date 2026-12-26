@@ -163,7 +163,7 @@ fn translucent_quads_are_drawn_back_to_front() -> Result<(), Box<dyn std::error:
     };
     let near_first = [
         GpuMaterialInstance {
-        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
+            shadow_casting_mode: unitas_render::ShadowCastingMode::On,
             mesh: &mesh,
             attributes: None,
             model: translated(0.0, 0.0, -0.5),
@@ -172,7 +172,7 @@ fn translucent_quads_are_drawn_back_to_front() -> Result<(), Box<dyn std::error:
             uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
         GpuMaterialInstance {
-        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
+            shadow_casting_mode: unitas_render::ShadowCastingMode::On,
             mesh: &mesh,
             attributes: None,
             model: translated(0.0, 0.0, 0.5),
@@ -234,7 +234,7 @@ fn translucent_and_opaque_instances<'a>(
 ) -> [GpuMaterialInstance<'a>; 2] {
     [
         GpuMaterialInstance {
-        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
+            shadow_casting_mode: unitas_render::ShadowCastingMode::On,
             mesh,
             attributes: None,
             model: translated(0.0, 0.0, 1.0),
@@ -243,7 +243,7 @@ fn translucent_and_opaque_instances<'a>(
             uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
         GpuMaterialInstance {
-        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
+            shadow_casting_mode: unitas_render::ShadowCastingMode::On,
             mesh,
             attributes: None,
             model: translated(0.0, 0.0, -0.5),

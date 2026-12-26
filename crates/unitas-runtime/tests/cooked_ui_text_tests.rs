@@ -87,6 +87,7 @@ fn cooked_ui_scene() -> CookedScene {
         layout_groups: Vec::new(),
         content_size_fitters: Vec::new(),
         tilemaps: Vec::new(),
+        cloths: Vec::new(),
         project_settings: default_project(),
     }
 }

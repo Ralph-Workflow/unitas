@@ -50,6 +50,7 @@ fn empty_scene(name: &str) -> CookedScene {
         layout_groups: Vec::new(),
         content_size_fitters: Vec::new(),
         tilemaps: Vec::new(),
+        cloths: Vec::new(),
         project_settings: default_project(),
     }
 }
@@ -197,6 +198,7 @@ fn cooked_baked_render_mesh_draws_after_load_cooked_scene_bytes() -> Result<(), 
             diagnostic: None,
         },
         enabled: true,
+        cast_shadows: 1,
     });
     let bytes = encode_scene(scene)?;
 
@@ -345,6 +347,7 @@ fn cooked_material_texture_blobs_bind_after_load_cooked_scene_bytes() -> Result<
         mesh: triangle_render_mesh(),
         material: textured_material(),
         enabled: true,
+        cast_shadows: 1,
     });
     let bytes = encode_scene(scene)?;
 

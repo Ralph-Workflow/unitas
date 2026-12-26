@@ -23,9 +23,9 @@ use self::scene_lights2d::collect_lights_2d;
 use self::scene_navigation::{collect_navigation, is_nav_mesh_surface, NavigationInputs};
 use self::scene_physics::{
     apply_default_material, collect_physics, collect_physics_2d, is_character_controller,
-    resolve_default_material, AssembledScenePhysics,
+    resolve_default_material, AssembledScenePhysics, CLOTH_CLASS,
 };
-pub use self::scene_physics::{ArticulationBodyComponent, WheelColliderComponent};
+pub use self::scene_physics::{ArticulationBodyComponent, ClothComponent, WheelColliderComponent};
 use self::scene_ui::collect_ui;
 
 pub use crate::particle::{PARTICLE_SYSTEM_CLASS, PARTICLE_SYSTEM_RENDERER_CLASS};
@@ -460,6 +460,7 @@ pub struct PhysicsBinding {
     pub character_controller: Option<CharacterControllerComponent>,
     pub wheels: Vec<WheelColliderComponent>,
     pub articulation: Option<ArticulationBodyComponent>,
+    pub cloth: Option<ClothComponent>,
     pub layer: u32,
 }
 
@@ -2156,6 +2157,7 @@ fn handled_component_class(class_id: u32) -> bool {
                 | CAPSULE_COLLIDER_CLASS
                 | MESH_COLLIDER_CLASS
                 | CHARACTER_CONTROLLER_CLASS
+                | CLOTH_CLASS
                 | MONO_BEHAVIOUR_CLASS
                 | AUDIO_SOURCE_CLASS
                 | AUDIO_CLIP_CLASS

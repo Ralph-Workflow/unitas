@@ -38,6 +38,7 @@ enum PhysicsComponent {
     CharacterController(CharacterControllerComponent),
     WheelCollider(WheelColliderComponent),
     ArticulationBody(ArticulationBodyComponent),
+    Cloth(ClothComponent),
 }
 
 pub const WHEEL_COLLIDER_CLASS: u32 = 140;
@@ -59,6 +60,44 @@ pub const DEFAULT_ARTICULATION_STIFFNESS: f64 = 100.0;
 pub const DEFAULT_ARTICULATION_DAMPING: f64 = 20.0;
 pub const ARTICULATION_JOINT_REVOLUTE: u32 = 1;
 pub const ARTICULATION_JOINT_PRISMATIC: u32 = 2;
+pub const CLOTH_CLASS: u32 = 183;
+pub const DEFAULT_CLOTH_WIDTH: f64 = 1.0;
+pub const DEFAULT_CLOTH_HEIGHT: f64 = 1.0;
+pub const DEFAULT_CLOTH_RESOLUTION: u32 = 10;
+pub const DEFAULT_CLOTH_MASS: f64 = 1.0;
+pub const DEFAULT_CLOTH_DAMPING: f64 = 0.98;
+pub const DEFAULT_CLOTH_PARTICLE_RADIUS: f64 = 0.05;
+/// The cloth grid needs two cells per axis before it can simulate.
+const MIN_CLOTH_RESOLUTION: u32 = 2;
+
+/// A Unity `Cloth` component: the grid the cloth simulates on and the
+/// capsule colliders it collides with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClothComponent {
+    pub width: f64,
+    pub height: f64,
+    pub resolution_x: u32,
+    pub resolution_y: u32,
+    pub mass: f64,
+    pub damping: f64,
+    pub particle_radius: f64,
+    /// The Unity file ids the cloth's `m_CapsuleColliders` names, in the
+    /// crate's YAML file-id type (`i64`).
+    pub capsule_collider_file_ids: Vec<i64>,
+    /// The capsule colliders those file ids name, resolved against the
+    /// scene's own capsule colliders.
+    pub capsule_colliders: Vec<ClothColliderComponent>,
+}
+
+/// A capsule collider a cloth collides with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClothColliderComponent {
+    /// The entity of the game object that owns the capsule collider.
+    pub entity: EntityId,
+    pub radius: f64,
+    pub height: f64,
+    pub direction: u8,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct WheelFrictionComponent {
@@ -109,6 +148,9 @@ pub(super) fn collect_physics(
 ) -> Result<Vec<PhysicsBinding>, SceneError> {
     let mut bindings: Vec<PhysicsBinding> = Vec::new();
     let mut positions: HashMap<EntityId, usize> = HashMap::new();
+    // The capsule colliders a cloth may collide with, keyed by the Unity
+    // file id the cloth names them by.
+    let mut capsule_colliders: HashMap<i64, ClothColliderComponent> = HashMap::new();
     for document in &stream.documents {
         if document.stripped {
             continue;
@@ -151,6 +193,10 @@ pub(super) fn collect_physics(
                 Some(body) => body,
                 None => continue,
             },
+            CLOTH_CLASS => match document.root.get("Cloth") {
+                Some(body) => body,
+                None => continue,
+            },
             MONO_BEHAVIOUR_CLASS => match document.root.get("MonoBehaviour") {
                 Some(body) if is_character_controller(body) => body,
                 _ => continue,
@@ -188,9 +234,19 @@ pub(super) fn collect_physics(
                 &record.name,
                 index,
             )),
-            CAPSULE_COLLIDER_CLASS => PhysicsComponent::CapsuleCollider(
-                capsule_collider_component(body, &record.name, index),
-            ),
+            CAPSULE_COLLIDER_CLASS => {
+                let component = capsule_collider_component(body, &record.name, index);
+                capsule_colliders.insert(
+                    document.file_id,
+                    ClothColliderComponent {
+                        entity: record.entity,
+                        radius: component.radius,
+                        height: component.height,
+                        direction: component.direction as u8,
+                    },
+                );
+                PhysicsComponent::CapsuleCollider(component)
+            }
             MESH_COLLIDER_CLASS => PhysicsComponent::MeshCollider(mesh_collider_component(
                 body,
                 &record.name,
@@ -204,6 +260,7 @@ pub(super) fn collect_physics(
             ARTICULATION_BODY_CLASS => {
                 PhysicsComponent::ArticulationBody(articulation_body_component(body))
             }
+            CLOTH_CLASS => PhysicsComponent::Cloth(cloth_component(body)),
             _ => continue,
         };
         let entity = record.entity;
@@ -218,6 +275,7 @@ pub(super) fn collect_physics(
                     character_controller: None,
                     wheels: Vec::new(),
                     articulation: None,
+                    cloth: None,
                     layer,
                 });
                 let position = bindings.len() - 1;
@@ -249,7 +307,20 @@ pub(super) fn collect_physics(
             PhysicsComponent::ArticulationBody(value) => {
                 binding.articulation = Some(value);
             }
+            PhysicsComponent::Cloth(value) => binding.cloth = Some(value),
         }
+    }
+    // A cloth names its capsule colliders by file id, so the colliders
+    // resolve once every document of the scene has been read.
+    for binding in &mut bindings {
+        let Some(cloth) = &mut binding.cloth else {
+            continue;
+        };
+        cloth.capsule_colliders = cloth
+            .capsule_collider_file_ids
+            .iter()
+            .filter_map(|file_id| capsule_colliders.get(file_id).cloned())
+            .collect();
     }
     Ok(bindings)
 }
@@ -594,6 +665,48 @@ fn wheel_collider_component(body: &Node) -> WheelColliderComponent {
         forward_friction: wheel_friction_component(body.get("m_ForwardFriction")),
         sideways_friction: wheel_friction_component(body.get("m_SidewaysFriction")),
     }
+}
+
+fn cloth_component(body: &Node) -> ClothComponent {
+    let resolution = body.get("m_Resolution");
+    ClothComponent {
+        width: yaml_f64(body.get("m_Width"), DEFAULT_CLOTH_WIDTH, |value| {
+            value > 0.0
+        }),
+        height: yaml_f64(body.get("m_Height"), DEFAULT_CLOTH_HEIGHT, |value| {
+            value > 0.0
+        }),
+        resolution_x: cloth_resolution(resolution.and_then(|node| node.get("x"))),
+        resolution_y: cloth_resolution(resolution.and_then(|node| node.get("y"))),
+        mass: yaml_f64(body.get("m_Mass"), DEFAULT_CLOTH_MASS, |value| value > 0.0),
+        damping: yaml_f64(body.get("m_Damping"), DEFAULT_CLOTH_DAMPING, |value| {
+            (0.0..=1.0).contains(&value)
+        }),
+        particle_radius: yaml_f64(
+            body.get("m_ParticleRadius"),
+            DEFAULT_CLOTH_PARTICLE_RADIUS,
+            |value| value >= 0.0,
+        ),
+        capsule_collider_file_ids: cloth_capsule_collider_file_ids(body),
+        capsule_colliders: Vec::new(),
+    }
+}
+
+/// The cloth grid needs two cells per axis before it can simulate.
+fn cloth_resolution(node: Option<&Node>) -> u32 {
+    yaml_u32(node, DEFAULT_CLOTH_RESOLUTION).max(MIN_CLOTH_RESOLUTION)
+}
+
+fn cloth_capsule_collider_file_ids(body: &Node) -> Vec<i64> {
+    body.get("m_CapsuleColliders")
+        .and_then(Node::as_sequence)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.get("fileID").and_then(Node::as_i64))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn articulation_body_component(body: &Node) -> ArticulationBodyComponent {

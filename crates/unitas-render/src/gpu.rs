@@ -20,7 +20,7 @@ use crate::model::{
     effective_alpha,
 };
 use crate::render_graph::{PostChain, RenderGraph, RenderPassKind};
-use crate::shadow::{ShadowSettings, shadow_map_size};
+use crate::shadow::{ShadowCastingMode, ShadowSettings, shadow_map_size};
 use crate::skybox::{
     AmbientSettings, EnvironmentSettings, FogSettings, SkyboxCubemap, SkyboxSettings,
     create_default_skybox_cubemap_bind_group, create_skybox_cubemap_bind_group,
@@ -75,8 +75,8 @@ use gpu_surface::{resolve_ui_clip_rect, ui_rect_bounds};
 const VERTEX_FLOATS: usize = 15;
 const VERTEX_STRIDE: u64 = 60;
 const UNIFORM_SLOT: u64 = 256;
-const GLOBAL_SLOT: u64 = 1024;
-const GLOBAL_FLOATS: usize = 236;
+const GLOBAL_SLOT: u64 = 1536;
+const GLOBAL_FLOATS: usize = 324;
 const INSTANCE_FLOATS: usize = 28;
 const _: () = assert!(SLOT_FLOATS * 4 == UNIFORM_SLOT as usize);
 const COPY_ROW_ALIGNMENT: u64 = 256;
@@ -135,6 +135,8 @@ pub struct GpuInstance<'a> {
     pub model: Mat4,
     pub color: [f32; 3],
     pub lit: bool,
+    /// The casting intent of the renderer this instance came from.
+    pub shadow_casting_mode: ShadowCastingMode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -147,6 +149,8 @@ pub struct GpuMaterialInstance<'a> {
     pub material: &'a Material,
     /// The sub-rectangle of the material albedo this instance draws.
     pub uv_rect: [f32; 4],
+    /// The casting intent of the renderer this instance came from.
+    pub shadow_casting_mode: ShadowCastingMode,
 }
 
 /// The uv rectangle that draws the whole albedo of a material.
@@ -168,6 +172,7 @@ impl<'a> From<MaterialInstance<'a>> for GpuMaterialInstance<'a> {
             color: [instance.color[0], instance.color[1], instance.color[2], 1.0],
             material: instance.material,
             uv_rect: FULL_UV_RECT,
+            shadow_casting_mode: instance.shadow_casting_mode,
         }
     }
 }
@@ -184,6 +189,7 @@ where
             color: [instance.color[0], instance.color[1], instance.color[2], 1.0],
             material: instance.material,
             uv_rect: FULL_UV_RECT,
+            shadow_casting_mode: instance.shadow_casting_mode,
         }
     }
 }
@@ -336,6 +342,7 @@ where
             model: instance.model,
             color: instance.color,
             lit: true,
+            shadow_casting_mode: instance.shadow_casting_mode,
         }
     }
 }
@@ -660,7 +667,7 @@ impl Renderer {
             independent_blend,
         );
         let shadow_pipeline =
-            build_instanced_shadow_pipeline(device, &shadow_pipeline_layout, &shader);
+            build_instanced_shadow_pipeline(device, &shadow_pipeline_layout, &shader, None);
         let shadow_sampler = create_shadow_sampler(device);
         SceneResources {
             shader,
@@ -2704,6 +2711,7 @@ fn material_draw_items<'a>(instances: &[GpuMaterialInstance<'a>]) -> Vec<DrawIte
                 model: instance.model,
                 color: [instance.color[0], instance.color[1], instance.color[2]],
                 lit: true,
+                shadow_casting_mode: instance.shadow_casting_mode,
             },
             attributes: instance.attributes,
             material: Some(instance.material),
@@ -2725,6 +2733,7 @@ fn capture_draw_items<'a>(instances: &[CaptureInstance<'a>]) -> Vec<DrawItem<'a>
                 model: instance.model,
                 color: instance.color,
                 lit: instance.lit,
+                shadow_casting_mode: ShadowCastingMode::On,
             },
             attributes: None,
             material: None,
@@ -2749,6 +2758,7 @@ fn retained_draw_items<'a>(draws: &[RetainedDraw<'a>]) -> Vec<DrawItem<'a>> {
                     draw.instance.color[2],
                 ],
                 lit: true,
+                shadow_casting_mode: draw.instance.shadow_casting_mode,
             },
             attributes: draw.instance.attributes,
             material: Some(draw.instance.material),

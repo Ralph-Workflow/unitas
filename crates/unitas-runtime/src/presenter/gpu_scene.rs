@@ -5,7 +5,8 @@ use unitas_core::{EntityId, Transform, rotate_vector};
 use unitas_physics::terrain::{InstancedDetailBatch, InstancedTreeBatch, TerrainInstancedDrawData};
 use unitas_render::{
     BlendMode, DEFAULT_MATERIAL, FULL_UV_RECT, GpuMaterialInstance, Image, Mat4, Material, Mesh,
-    MeshAttributes, PARTICLE_MATERIAL, Vec3, cull::Aabb, cull::Frustum, particle_quad,
+    MeshAttributes, PARTICLE_MATERIAL, ShadowCastingMode, Vec3, cull::Aabb, cull::Frustum,
+    particle_quad,
 };
 
 use crate::Runtime;
@@ -160,6 +161,7 @@ pub(super) fn instances_for_bindings<'b>(
                     color: [entry.color[0], entry.color[1], entry.color[2], 1.0],
                     material: entry.material.as_ref().unwrap_or(&DEFAULT_MATERIAL),
                     uv_rect: FULL_UV_RECT,
+                    shadow_casting_mode: ShadowCastingMode::On,
                 });
             }
             continue;
@@ -178,6 +180,7 @@ pub(super) fn instances_for_bindings<'b>(
             color: [entry.color[0], entry.color[1], entry.color[2], 1.0],
             material: entry.material.as_ref().unwrap_or(&DEFAULT_MATERIAL),
             uv_rect: FULL_UV_RECT,
+            shadow_casting_mode: ShadowCastingMode::On,
         });
     }
     instances
@@ -198,6 +201,7 @@ fn particle_and_trail_instances(runtime: &Runtime) -> Vec<GpuMaterialInstance<'_
             color: item.color,
             material: particle_material_for(runtime, item),
             uv_rect: item.uv_rect,
+            shadow_casting_mode: ShadowCastingMode::Off,
         });
     }
     for item in runtime.trail_draw_list() {
@@ -208,6 +212,7 @@ fn particle_and_trail_instances(runtime: &Runtime) -> Vec<GpuMaterialInstance<'_
             color: [item.color[0], item.color[1], item.color[2], 1.0],
             material: &DEFAULT_MATERIAL,
             uv_rect: FULL_UV_RECT,
+            shadow_casting_mode: ShadowCastingMode::Off,
         });
     }
     instances

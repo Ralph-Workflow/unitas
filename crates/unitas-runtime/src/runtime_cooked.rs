@@ -501,6 +501,7 @@ pub(crate) fn physics_from_cooked(
                     use_gravity: joint.use_gravity,
                     immovable: joint.immovable,
                 }),
+            cloth: None,
             layer: body.layer,
         })
         .collect()
@@ -969,6 +970,7 @@ fn renderer_component(renderer: &CookedMeshRenderer) -> MeshRendererComponent {
         smoothness: renderer.material.smoothness,
         emission_color: renderer.material.emission_color,
         enabled: renderer.enabled,
+        cast_shadows: 1,
         baked_mesh: None,
         baked_material: Some(BakedMaterialTextures {
             albedo: renderer.material.albedo.clone(),
@@ -1634,6 +1636,7 @@ mod baked_side_map_tests {
             layout_groups: Vec::new(),
             content_size_fitters: Vec::new(),
             tilemaps: Vec::new(),
+            cloths: Vec::new(),
             project_settings: default_project(),
         }
     }
@@ -1666,6 +1669,7 @@ mod baked_side_map_tests {
                     diagnostic: None,
                 },
                 enabled: true,
+                cast_shadows: 1,
             }],
             Vec::new(),
         );

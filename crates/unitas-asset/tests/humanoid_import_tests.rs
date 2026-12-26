@@ -148,6 +148,7 @@ fn scene_with(controller: CookedController) -> CookedScene {
         tilemaps: Vec::new(),
         volumes: Vec::new(),
         volume_profiles: Vec::new(),
+        cloths: Vec::new(),
         project_settings: default_project(),
     }
 }

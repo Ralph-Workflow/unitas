@@ -11,6 +11,8 @@ use crate::curve::{
 use crate::error::AnimationError;
 
 pub const WIRE_MAGIC: [u8; 4] = *b"UANC";
+/// The magic header a standalone animation clip payload carries.
+pub const CLIP_WIRE_MAGIC: [u8; 4] = *b"UACL";
 pub const WIRE_VERSION: u32 = 3;
 const EXTENSION_MAGIC: u32 = 0x5744_0001;
 const EXTENSION_LAYERS_MAGIC: u32 = 0x5744_0002;
@@ -498,6 +500,30 @@ fn read_layers_extension(
         });
     }
     Ok(layers)
+}
+
+/// Encodes one animation clip as a standalone payload: the clip magic, the
+/// wire version, then the clip body the controller payload embeds.
+pub fn encode_clip_binary(clip: &AnimationClip) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&CLIP_WIRE_MAGIC);
+    write_u32(&mut out, WIRE_VERSION);
+    write_clip(&mut out, clip);
+    out
+}
+
+/// Decodes a clip payload written by `encode_clip_binary`.
+pub fn decode_clip_binary(bytes: &[u8]) -> Result<AnimationClip, AnimationError> {
+    let mut cursor = Cursor::new(bytes);
+    let magic = cursor.read_exact(4)?;
+    if magic != CLIP_WIRE_MAGIC {
+        return Err(AnimationError::InvalidMagic);
+    }
+    let version = cursor.read_u32()?;
+    if version != WIRE_VERSION {
+        return Err(AnimationError::UnsupportedVersion(version));
+    }
+    read_clip(&mut cursor)
 }
 
 fn write_clip(out: &mut Vec<u8>, clip: &AnimationClip) {

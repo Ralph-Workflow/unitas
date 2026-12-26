@@ -730,7 +730,7 @@ fn blended_center_pixel(renderer: &Renderer) -> Result<[u8; 3], Box<dyn std::err
     };
     let instances = [
         GpuMaterialInstance {
-        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
             mesh: &quad,
             attributes: None,
             model: model(Vec3::new(0.0, 0.0, -1.0), 1.0),
@@ -739,7 +739,7 @@ fn blended_center_pixel(renderer: &Renderer) -> Result<[u8; 3], Box<dyn std::err
             uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
         GpuMaterialInstance {
-        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
             mesh: &quad,
             attributes: None,
             model: model(Vec3::ZERO, 1.0),
@@ -811,6 +811,9 @@ pub(super) fn render_with_shadows(
         soft: true,
         resolution_index: 2,
         distance: 20.0,
+        cascade_count: 1,
+        cascade2_split: 1.0 / 3.0,
+        cascade4_splits: [1.0 / 15.0, 0.2, 7.0 / 15.0],
     });
     renderer.render_offscreen(
         instances,
@@ -833,13 +836,13 @@ fn directional_shadow_darkens_occluded_surface_and_tracks_map_size()
     let mesh = cube(1.0);
     let instances = [
         MeshInstance {
-        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
             mesh: &mesh,
             model: model(Vec3::new(0.0, 0.0, 0.0), 4.0),
             color: [1.0, 1.0, 1.0],
         },
         MeshInstance {
-        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
             mesh: &mesh,
             model: model(Vec3::new(0.0, 3.0, 0.0), 1.5),
             color: [1.0, 1.0, 1.0],
@@ -933,6 +936,9 @@ fn renderer_tracks_shadow_settings_and_v_sync_count() {
         soft: false,
         resolution_index: 1,
         distance: 70.0,
+        cascade_count: 1,
+        cascade2_split: 1.0 / 3.0,
+        cascade4_splits: [1.0 / 15.0, 0.2, 7.0 / 15.0],
     };
     renderer.set_shadow_settings(updated);
     assert_eq!(renderer.shadow_settings(), updated);
@@ -1275,14 +1281,14 @@ fn project_to_screen(world: Vec3, size: u32) -> (u32, u32) {
 fn same_key_cubes(mesh: &Mesh) -> [GpuInstance<'_>; 2] {
     [
         GpuInstance {
-        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
             mesh,
             model: model(Vec3::new(-1.2, 0.0, 0.0), 1.0),
             color: [1.0, 0.0, 0.0],
             lit: true,
         },
         GpuInstance {
-        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
             mesh,
             model: model(Vec3::new(1.2, 0.0, 0.0), 1.0),
             color: [0.0, 1.0, 0.0],
@@ -1441,14 +1447,14 @@ fn opaque_batches_split_on_lit_state_and_material_binding() -> Result<(), Box<dy
         };
         let instances = [
             GpuInstance {
-            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+                shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
                 mesh: &mesh,
                 model: model(Vec3::new(-1.2, 0.0, 0.0), 1.0),
                 color: [1.0, 0.0, 0.0],
                 lit: true,
             },
             GpuInstance {
-            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+                shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
                 mesh: &mesh,
                 model: model(Vec3::new(1.2, 0.0, 0.0), 1.0),
                 color: [0.0, 1.0, 0.0],
@@ -1485,7 +1491,7 @@ fn opaque_batches_split_on_lit_state_and_material_binding() -> Result<(), Box<dy
         };
         let instances = [
             GpuMaterialInstance {
-            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+                shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
                 mesh: &mesh,
                 attributes: None,
                 model: model(Vec3::new(-1.2, 0.0, 0.0), 1.0),
@@ -1494,7 +1500,7 @@ fn opaque_batches_split_on_lit_state_and_material_binding() -> Result<(), Box<dy
                 uv_rect: [0.0, 0.0, 1.0, 1.0],
             },
             GpuMaterialInstance {
-            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+                shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
                 mesh: &mesh,
                 attributes: None,
                 model: model(Vec3::new(1.2, 0.0, 0.0), 1.0),
@@ -1529,7 +1535,7 @@ fn opaque_batches_split_on_lit_state_and_material_binding() -> Result<(), Box<dy
         let matte = Material::plain();
         let instances = [
             GpuMaterialInstance {
-            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+                shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
                 mesh: &mesh,
                 attributes: None,
                 model: model(Vec3::new(-1.2, 0.0, 0.0), 1.0),
@@ -1538,7 +1544,7 @@ fn opaque_batches_split_on_lit_state_and_material_binding() -> Result<(), Box<dy
                 uv_rect: [0.0, 0.0, 1.0, 1.0],
             },
             GpuMaterialInstance {
-            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+                shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
                 mesh: &mesh,
                 attributes: None,
                 model: model(Vec3::new(1.2, 0.0, 0.0), 1.0),
@@ -1584,7 +1590,7 @@ fn blended_and_shadow_casting_objects_keep_their_render_paths()
     };
     let instances = [
         GpuMaterialInstance {
-        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
             mesh: &mesh,
             attributes: None,
             model: model(Vec3::new(-1.2, 0.0, 0.0), 1.0),
@@ -1593,7 +1599,7 @@ fn blended_and_shadow_casting_objects_keep_their_render_paths()
             uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
         GpuMaterialInstance {
-        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
             mesh: &mesh,
             attributes: None,
             model: model(Vec3::new(1.2, 0.0, 0.0), 1.0),
@@ -1602,7 +1608,7 @@ fn blended_and_shadow_casting_objects_keep_their_render_paths()
             uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
         GpuMaterialInstance {
-        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
             mesh: &mesh,
             attributes: None,
             model: model(Vec3::new(-1.2, 0.0, -1.0), 1.0),
@@ -1645,14 +1651,14 @@ fn blended_and_shadow_casting_objects_keep_their_render_paths()
 
     let shadow_instances = [
         GpuInstance {
-        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
             mesh: &mesh,
             model: model(Vec3::new(0.0, 0.0, 0.0), 4.0),
             color: [1.0, 1.0, 1.0],
             lit: true,
         },
         GpuInstance {
-        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
             mesh: &mesh,
             model: model(Vec3::new(0.0, 3.0, 0.0), 1.5),
             color: [1.0, 1.0, 1.0],
@@ -1673,6 +1679,9 @@ fn blended_and_shadow_casting_objects_keep_their_render_paths()
         soft: true,
         resolution_index: 2,
         distance: 20.0,
+        cascade_count: 1,
+        cascade2_split: 1.0 / 3.0,
+        cascade4_splits: [1.0 / 15.0, 0.2, 7.0 / 15.0],
     });
     let with_shadows = renderer.render_offscreen_with(
         &shadow_instances,
@@ -2423,7 +2432,7 @@ fn particle_billboard_additive_batch_is_brighter_than_the_alpha_batch()
 
     let instances = [
         GpuMaterialInstance {
-        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
             mesh,
             attributes: Some(attributes),
             model,
@@ -2432,7 +2441,7 @@ fn particle_billboard_additive_batch_is_brighter_than_the_alpha_batch()
             uv_rect: FULL_UV_RECT,
         },
         GpuMaterialInstance {
-        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
             mesh,
             attributes: Some(attributes),
             model,

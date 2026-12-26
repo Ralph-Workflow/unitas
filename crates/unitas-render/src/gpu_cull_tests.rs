@@ -22,14 +22,14 @@ fn prepare_draw_items_culls_offscreen_instances() -> Result<(), RenderError> {
     let mesh = cube(0.5);
     let instances = [
         GpuInstance {
-        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
             mesh: &mesh,
             model: Mat4::identity(),
             color: [1.0, 1.0, 1.0],
             lit: false,
         },
         GpuInstance {
-        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
             mesh: &mesh,
             model: Mat4::from_cols_array([
                 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0e6, 1.0,

@@ -349,6 +349,7 @@ fn baked_record_count(scene: &CookedScene) -> usize {
         + scene.tilemaps.len()
         + scene.volumes.len()
         + scene.volume_profiles.len()
+        + scene.cloths.len()
         + 1
 }
 
@@ -395,6 +396,7 @@ mod tests {
             tilemaps: Vec::new(),
             volumes: Vec::new(),
             volume_profiles: Vec::new(),
+            cloths: Vec::new(),
             project_settings: default_project(),
         }
     }

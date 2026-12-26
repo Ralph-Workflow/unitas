@@ -90,13 +90,13 @@ fn shadow_light() -> DirectionalLight {
 fn shadow_instances<'a>(floor: &'a Mesh, caster: &'a Mesh) -> [MeshInstance<'a>; 2] {
     [
         MeshInstance {
-        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
+            shadow_casting_mode: unitas_render::ShadowCastingMode::On,
             mesh: floor,
             model: Mat4::identity(),
             color: [0.9, 0.9, 0.9],
         },
         MeshInstance {
-        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
+            shadow_casting_mode: unitas_render::ShadowCastingMode::On,
             mesh: caster,
             model: translated_scaled(2.0, Vec3::new(0.0, 2.5, 0.0)),
             color: [0.8, 0.3, 0.2],
@@ -110,6 +110,9 @@ fn enabled_shadow_settings(resolution_index: u32, distance: f32, soft: bool) -> 
         soft,
         resolution_index,
         distance,
+        cascade_count: 1,
+        cascade2_split: 1.0 / 3.0,
+        cascade4_splits: [1.0 / 15.0, 0.2, 7.0 / 15.0],
     }
 }
 

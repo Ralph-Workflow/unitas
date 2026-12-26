@@ -99,6 +99,23 @@ pub(crate) fn pack_globals_uniform(params: &PackGlobalsUniformParams<'_>) -> [f3
     pack_environment_uniforms(&mut globals, environment);
     let inverse = view_proj.inverse().unwrap_or_default();
     globals[220..236].copy_from_slice(inverse.as_array());
+    // The shadow atlas carries one cascade today: every cascade slot holds the
+    // single light projection and the whole atlas, so the shader's cascade
+    // selection resolves to the same shadow map the single-cascade path uses.
+    for cascade in 0..4 {
+        let matrix = 236 + cascade * 16;
+        globals[matrix..matrix + 16].copy_from_slice(light_vp.as_array());
+        let rect = 300 + cascade * 4;
+        globals[rect..rect + 4].copy_from_slice(&[0.0, 0.0, 1.0, 1.0]);
+    }
+    let splits = shadow_settings.distance;
+    globals[316..320].copy_from_slice(&[splits, splits, splits, splits]);
+    // The shadow camera looks along the light direction, and one cascade is
+    // rendered into the atlas.
+    globals[320] = -direction.x;
+    globals[321] = -direction.y;
+    globals[322] = -direction.z;
+    globals[323] = 1.0;
     globals
 }
 

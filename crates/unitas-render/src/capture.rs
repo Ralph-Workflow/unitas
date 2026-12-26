@@ -218,13 +218,13 @@ mod tests {
     ) -> Vec<crate::model::MeshInstance<'a>> {
         vec![
             crate::model::MeshInstance {
-            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+                shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
                 mesh: left,
                 model: identity(),
                 color: [0.2, 0.4, 0.8],
             },
             crate::model::MeshInstance {
-            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+                shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
                 mesh: right,
                 model: identity(),
                 color: [0.6, 0.2, 0.8],

@@ -11,10 +11,10 @@ pub mod model;
 pub mod particles;
 #[cfg(test)]
 mod post_effects_tests;
-#[cfg(test)]
-mod render_targets_tests;
 pub mod render_graph;
 pub mod render_targets;
+#[cfg(test)]
+mod render_targets_tests;
 pub mod shadow;
 pub mod skybox;
 pub mod sprite;
@@ -46,7 +46,10 @@ pub use render_graph::{
     PostChain, PostPassKind, RenderGraph, RenderGraphPass, RenderPassKind, RenderTargetKind,
 };
 pub use render_targets::RenderTargetHandle;
-pub use shadow::{ShadowSettings, light_view_projection, next_power_of_two, shadow_map_size};
+pub use shadow::{
+    CascadeData, ShadowCastingMode, ShadowSettings, light_view_projection, next_power_of_two,
+    shadow_map_size,
+};
 pub use skybox::{
     AmbientSettings, EnvironmentSettings, FogKind, FogSettings, SkyboxCubemap, SkyboxSettings,
 };

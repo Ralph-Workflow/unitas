@@ -71,6 +71,7 @@ fn cooked_zone_scene() -> CookedScene {
         grid_layout_groups: Vec::new(),
         aspect_ratio_fitters: Vec::new(),
         tilemaps: Vec::new(),
+        cloths: Vec::new(),
         project_settings: default_project(),
     }
 }

@@ -643,6 +643,7 @@ fn empty_cooked_scene(name: &str) -> CookedScene {
         layout_groups: Vec::new(),
         content_size_fitters: Vec::new(),
         tilemaps: Vec::new(),
+        cloths: Vec::new(),
         project_settings: default_project(),
     }
 }

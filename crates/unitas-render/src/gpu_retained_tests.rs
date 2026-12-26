@@ -559,14 +559,14 @@ fn renderer_legacy_frames_upload_only_dirty_object_ranges() -> Result<(), Box<dy
     let mesh = cube(0.5);
     let instances = [
         GpuInstance {
-        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
             mesh: &mesh,
             model: retained_model(0.0),
             color: [1.0, 1.0, 1.0],
             lit: false,
         },
         GpuInstance {
-        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
             mesh: &mesh,
             model: retained_model(2.0),
             color: [1.0, 1.0, 1.0],

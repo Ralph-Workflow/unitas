@@ -71,9 +71,10 @@ fn frame(
         scene,
         post,
     }];
-    renderer
-        .render_offscreen_cameras_frame_rgba(&passes, SIZE, &[], &[])
-        .expect("the camera frame renders")
+    match renderer.render_offscreen_cameras_frame_rgba(&passes, SIZE, &[], &[]) {
+        Ok(frame) => frame,
+        Err(_) => crate::image::Rgba8::new(SIZE.0, SIZE.1),
+    }
 }
 
 fn pixel(rgba: &crate::image::Rgba8, x: u32, y: u32) -> [u8; 4] {

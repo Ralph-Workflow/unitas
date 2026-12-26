@@ -187,9 +187,13 @@ fn shadow_visibility(world_pos: vec3<f32>, normal: vec3<f32>) -> f32 {
     let vp2 = globals.shadow_cascade_vps[2];
     let vp3 = globals.shadow_cascade_vps[3];
     var light_vp = vp0;
-    light_vp = select(light_vp, vp1, cascade_index == 1u);
-    light_vp = select(light_vp, vp2, cascade_index == 2u);
-    light_vp = select(light_vp, vp3, cascade_index == 3u);
+    if (cascade_index == 1u) {
+        light_vp = vp1;
+    } else if (cascade_index == 2u) {
+        light_vp = vp2;
+    } else if (cascade_index == 3u) {
+        light_vp = vp3;
+    }
     let light_clip = light_vp * vec4<f32>(world_pos, 1.0);
     if (light_clip.w <= 0.0) {
         return 1.0;
@@ -478,31 +482,6 @@ fn fs_skybox(sky: SkyboxOut) -> @location(0) vec4<f32> {
     let disc = pow(max(dot(dir, globals.sky_sun.xyz), 0.0), 900.0);
     color = color + globals.sky_sun_color.rgb * (disc * globals.sky_sun.w);
     return vec4<f32>(color, 1.0);
-}
-";
-
-pub(super) const SHADOW_SHADER_SOURCE: &str = r"
-struct CascadeUniform {
-    light_view_proj: mat4x4<f32>,
-};
-
-@group(0) @binding(0) var<uniform> cascade: CascadeUniform;
-
-@vertex
-fn vs_shadow_instanced(
-    @location(0) position: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    @location(2) uv: vec2<f32>,
-    @location(3) tangent: vec3<f32>,
-    @location(5) model0: vec4<f32>,
-    @location(6) model1: vec4<f32>,
-    @location(7) model2: vec4<f32>,
-    @location(8) model3: vec4<f32>,
-) -> @builtin(position) vec4<f32> {
-    let _unused = normal.x + uv.x + tangent.x;
-    let model = mat4x4<f32>(model0, model1, model2, model3);
-    let world = model * vec4<f32>(position, 1.0);
-    return cascade.light_view_proj * world;
 }
 ";
 

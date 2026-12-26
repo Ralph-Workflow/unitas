@@ -540,7 +540,7 @@ fn material_instances<'a>(
 ) -> [GpuMaterialInstance<'a>; 3] {
     [
         GpuMaterialInstance {
-        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
+            shadow_casting_mode: unitas_render::ShadowCastingMode::On,
             mesh,
             attributes: Some(attributes),
             model: scaled_translated_model(1.0, Vec3::new(-2.0, 0.0, 0.0)),
@@ -549,7 +549,7 @@ fn material_instances<'a>(
             uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
         GpuMaterialInstance {
-        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
+            shadow_casting_mode: unitas_render::ShadowCastingMode::On,
             mesh,
             attributes: Some(attributes),
             model: scaled_translated_model(1.0, Vec3::new(0.0, 0.0, 0.0)),
@@ -558,7 +558,7 @@ fn material_instances<'a>(
             uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
         GpuMaterialInstance {
-        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
+            shadow_casting_mode: unitas_render::ShadowCastingMode::On,
             mesh,
             attributes: Some(attributes),
             model: scaled_translated_model(1.0, Vec3::new(2.0, 0.0, 0.0)),

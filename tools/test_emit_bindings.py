@@ -129,6 +129,7 @@ NEW_WRAPPER = """        public static ulong unitas_runtime_new()
         {
             ulong handle = unitas_runtime_new_native();
             TimeScaleHostImpl.Attach(handle);
+            QualityHostInstance.Attach(handle);
             UnityEngine.Time.PushTimeScaleToHost();
             return handle;
         }"""
