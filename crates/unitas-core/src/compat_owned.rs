@@ -729,10 +729,14 @@ pub const OWNED_FEATURE_CAPABILITIES: &[OwnedFeatureCapability] = &[
             },
             OwnedCapabilityPart {
                 behavior: "an articulation body is reachable from the managed C# surface",
-                location: "bridge/UnityEngine/Component.cs",
-                evidence: &[],
+                location: "bridge/UnityEngine/ArticulationBody.cs",
+                evidence: &[
+                    "bridge/Unitas.Bridge.Tests/ArticulationBodyTests.cs::TestArticulationDrivesTheNativeArticulation",
+                    "bridge/Unitas.Bridge.Tests/ArticulationBodyTests.cs::TestNativeArticulationCreatesStepsAndDestroys",
+                    "crates/unitas-runtime/tests/articulation_abi.rs::revolute_articulation_moves_toward_the_configured_target",
+                ],
                 missing: Some(
-                    "the managed C# surface has no ArticulationBody class: the bridge declares no such type, so a Unity script cannot create or drive an articulation body",
+                    "the landed managed slice covers a single revolute or prismatic joint per articulation, not a joint chain: spherical joints, the per-axis motion locks, the drive forceLimit and targetVelocity members, the immovable flag, writable reduced coordinates, and the joint force and torque APIs of Unity 2022.3 LTS are still missing",
                 ),
             },
             OwnedCapabilityPart {

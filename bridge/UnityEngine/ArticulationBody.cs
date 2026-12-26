@@ -81,14 +81,17 @@ namespace UnityEngine
         private ulong _nativeEntity;
         private bool _hasNativeArticulation;
 
-        /// <summary>The kind of joint the articulation drives.</summary>
+        /// <summary>
+        /// The kind of joint the articulation drives. A fixed joint destroys the native
+        /// articulation, because the native solver refuses it.
+        /// </summary>
         public ArticulationJointType jointType
         {
             get => _jointType;
             set
             {
                 _jointType = value;
-                CreateNativeArticulation();
+                ApplyStructuralChange();
             }
         }
 
@@ -99,7 +102,7 @@ namespace UnityEngine
             set
             {
                 _parentEntity = value;
-                CreateNativeArticulation();
+                ApplyStructuralChange();
             }
         }
 
@@ -110,7 +113,7 @@ namespace UnityEngine
             set
             {
                 _anchorPosition = value;
-                CreateNativeArticulation();
+                ApplyStructuralChange();
             }
         }
 
@@ -121,18 +124,26 @@ namespace UnityEngine
             set
             {
                 _anchorAxis = value;
-                CreateNativeArticulation();
+                ApplyStructuralChange();
             }
         }
 
-        /// <summary>The limits and the drive of the joint.</summary>
+        /// <summary>
+        /// The limits and the drive of the joint. It tunes the native articulation
+        /// instead of recreating it, and keeps the previous drive when the native
+        /// solver refuses the new one.
+        /// </summary>
         public ArticulationDrive xDrive
         {
             get => _xDrive;
             set
             {
+                ArticulationDrive previous = _xDrive;
                 _xDrive = value;
-                CreateNativeArticulation();
+                if (_hasNativeArticulation && !Configure())
+                {
+                    _xDrive = previous;
+                }
             }
         }
 
@@ -202,6 +213,7 @@ namespace UnityEngine
             }
 
             _hasNativeArticulation = false;
+            _nativeEntity = 0;
             return true;
         }
 
@@ -240,24 +252,34 @@ namespace UnityEngine
             owner.AttachComponent(body, typeof(ArticulationBody));
         }
 
-        /// <summary>Binds the component to the native articulation of an entity.</summary>
         internal void BindNativeEntity(ulong entity)
         {
             _nativeEntity = entity;
             _hasNativeArticulation = true;
         }
 
-        /// <summary>Gets the native entity of the owner of the component.</summary>
         private bool TryGetOwnerEntity(out ulong entity)
         {
+            if (IsDestroyed)
+            {
+                entity = 0;
+                return false;
+            }
+
+            GameObject? owner = OwnerOrNull;
+            if (owner != null && owner.IsDestroyed)
+            {
+                entity = 0;
+                return false;
+            }
+
             if (_nativeEntity != 0)
             {
                 entity = _nativeEntity;
                 return true;
             }
 
-            GameObject? owner = OwnerOrNull;
-            if (owner == null || owner.IsDestroyed)
+            if (owner == null)
             {
                 entity = 0;
                 return false;
@@ -294,6 +316,31 @@ namespace UnityEngine
             _nativeEntity = entity;
             _hasNativeArticulation = true;
             return true;
+        }
+
+        private void ApplyStructuralChange()
+        {
+            if (!_hasNativeArticulation)
+            {
+                return;
+            }
+
+            if (_jointType == ArticulationJointType.FixedJoint)
+            {
+                DestroyArticulation();
+                return;
+            }
+
+            if (CreateNativeArticulation())
+            {
+                return;
+            }
+
+            // The joint the native world still runs no longer matches the
+            // description, so the component stops claiming it.
+            DestroyArticulation();
+            _hasNativeArticulation = false;
+            _nativeEntity = 0;
         }
 
         private bool TryGetNativeState(out ArticulationReducedSpace state)

@@ -90,6 +90,10 @@ pub extern "C" fn unitas_runtime_articulation_configure(
             state.set_error("the articulation has no joint");
             return -4;
         };
+        if !values.iter().all(|value| value.is_finite()) || values[3] > values[4] {
+            state.set_error("the articulation configuration is invalid");
+            return -4;
+        }
         joints.drive.target = values[0];
         joints.drive.stiffness = values[1];
         joints.drive.damping = values[2];

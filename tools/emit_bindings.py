@@ -39,6 +39,7 @@ VIDEO_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_video.rs"
 NAVIGATION_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_navigation.rs"
 WHEEL_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_wheel.rs"
 IMGUI_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_imgui.rs"
+ARTICULATION_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_articulation.rs"
 
 BEGIN_MARKER = "        // BEGIN GENERATED: tools/emit_bindings.py"
 END_MARKER = "        // END GENERATED: tools/emit_bindings.py"
@@ -664,6 +665,14 @@ IMGUI_PAIR = TargetPair(
     prefix="unitas_runtime_imgui_",
 )
 
+ARTICULATION_PAIR = TargetPair(
+    source=ARTICULATION_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Articulation.cs",
+    label="articulation",
+    line_limit=DECLARATION_LINE_LIMIT,
+    prefix="unitas_runtime_articulation_",
+)
+
 RENDER_MESH_PAIR = TargetPair(
     source=RENDER_SOURCE,
     target=BRIDGE / "RuntimeInterop.RenderMesh.cs",
@@ -698,6 +707,7 @@ EXTENDED_PAIRS = (
     NAVIGATION_PAIR,
     IMGUI_PAIR,
     RENDER_MESH_PAIR,
+    ARTICULATION_PAIR,
 )
 
 PAIRS = (
