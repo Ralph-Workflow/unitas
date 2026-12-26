@@ -398,7 +398,10 @@ def read_report_text(text: str) -> dict[str, object] | None:
 
 
 def read_report(report_path: Path) -> dict[str, object] | None:
-    report_text = report_path.read_text(encoding="utf-8")
+    try:
+        report_text = report_path.read_text(encoding="utf-8")
+    except OSError:
+        return None
     return read_report_text(report_text)
 
 

@@ -483,3 +483,16 @@ def test_a_passed_frame_rate_sweep_is_accepted() -> None:
 def test_a_sweep_verdict_is_optional_without_frame_rates() -> None:
     payload: dict[str, object] = {"report": {"status": "passed"}}
     assert _drive_packaged(payload) == {"status": "passed"}
+
+
+def test_a_missing_scenario_report_reads_as_no_report(tmp_path: Path) -> None:
+    missing = tmp_path / "missing_report.json"
+    assert verify_samples.read_report(missing) is None
+
+
+def test_a_scenario_report_that_exists_still_reads_its_verdict(tmp_path: Path) -> None:
+    report_path = tmp_path / "scenario_report.json"
+    report_path.write_text('{"status": "passed"}', encoding="utf-8")
+    report = verify_samples.read_report(report_path)
+    assert report is not None
+    assert report.get("status") == "passed"

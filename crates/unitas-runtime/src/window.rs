@@ -741,7 +741,11 @@ impl ApplicationHandler for WindowApp<'_, '_> {
                     self.presenter
                         .apply_focus(self.runtime.input_mut(), focused);
                 }
-                route_focus_to_script_host(self.script_host.as_deref_mut(), focused);
+                route_focus_to_script_host(
+                    self.script_host.as_deref_mut(),
+                    focused,
+                    self.pause_audio_on_focus_loss,
+                );
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if self.config.exit_on_escape

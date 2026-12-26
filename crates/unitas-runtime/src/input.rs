@@ -855,13 +855,20 @@ pub trait ScriptHostWindowState {
 /// Tells the script host that the player window gained or lost the focus.
 /// A player without a script host ignores the change. The engine pauses the
 /// game when the window loses the focus, so the scripts are told that too.
+/// An automated run that disables the focus pause still reports the focus
+/// change, but it never reports a pause: the script host's pause mutes the
+/// whole mix through the application pause, and that would silence an
+/// automated run's audio capture from its first frame.
 pub fn route_focus_to_script_host<T: ScriptHostWindowState + ?Sized>(
     script_host: Option<&mut T>,
     focused: bool,
+    pause_on_focus_loss: bool,
 ) {
     if let Some(script_host) = script_host {
         script_host.set_focus(focused);
-        script_host.set_paused(!focused);
+        if pause_on_focus_loss {
+            script_host.set_paused(!focused);
+        }
     }
 }
 
@@ -1321,16 +1328,27 @@ mod tests {
     #[test]
     fn focus_loss_reaches_the_script_host_once() {
         let mut host = RecordingScriptHost::default();
-        route_focus_to_script_host(Some(&mut host), false);
+        route_focus_to_script_host(Some(&mut host), false, true);
         assert_eq!(host.focus, vec![false]);
         assert_eq!(host.paused, vec![true]);
     }
 
     #[test]
+    fn an_automated_run_without_the_focus_pause_never_pauses_the_script_host() {
+        let mut host = RecordingScriptHost::default();
+        route_focus_to_script_host(Some(&mut host), false, false);
+        assert_eq!(host.focus, vec![false]);
+        assert!(
+            host.paused.is_empty(),
+            "the script host's pause mutes the whole mix and would silence the run"
+        );
+    }
+
+    #[test]
     fn a_focus_change_before_the_script_host_boots_is_ignored() {
         let mut host = RecordingScriptHost::default();
-        route_focus_to_script_host(None::<&mut RecordingScriptHost>, false);
-        route_focus_to_script_host(Some(&mut host), true);
+        route_focus_to_script_host(None::<&mut RecordingScriptHost>, false, true);
+        route_focus_to_script_host(Some(&mut host), true, true);
         assert_eq!(host.focus, vec![true]);
         assert_eq!(host.paused, vec![false]);
     }
