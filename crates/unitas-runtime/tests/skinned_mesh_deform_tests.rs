@@ -112,6 +112,33 @@ fn cooked_skinned_mesh() -> CookedSkinnedMesh {
     }
 }
 
+/// The triangle with a blend shape that lifts every vertex by one unit.
+fn cooked_blend_shape_mesh() -> CookedSkinnedMesh {
+    let mut mesh = cooked_skinned_mesh();
+    mesh.blend_shape_names = vec!["Lift".to_string()];
+    mesh.blend_shape_deltas = vec![vec![[0.0, 0.0, 1.0]; 3]];
+    mesh
+}
+
+/// The triangle whose third vertex no bone moves.
+fn cooked_unboned_mesh() -> CookedSkinnedMesh {
+    let mut mesh = cooked_skinned_mesh();
+    mesh.influences[2] = VertexSkinInfluences {
+        bone_indices: [0; 4],
+        weights: [0.0; 4],
+    };
+    mesh
+}
+
+/// The triangle with a blend shape and no bone at all.
+fn cooked_boneless_mesh() -> CookedSkinnedMesh {
+    let mut mesh = cooked_blend_shape_mesh();
+    mesh.bone_paths.clear();
+    mesh.inverse_bind_matrices.clear();
+    mesh.influences.clear();
+    mesh
+}
+
 fn load_rigged_runtime() -> Result<(Runtime, EntityId, EntityId, EntityId), Box<dyn Error>> {
     let mut runtime = Runtime::new()?;
     runtime.load_scene_bytes_with_hook(SCENE.as_bytes(), LoadSceneMode::Single, |_, f| f())?;
@@ -139,6 +166,23 @@ fn rendered_positions(runtime: &Runtime, character: EntityId) -> Vec<[f32; 3]> {
                 .positions
                 .iter()
                 .map(|position| [position.x, position.y, position.z])
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The normals the render mesh of the character holds.
+fn rendered_normals(runtime: &Runtime, character: EntityId) -> Vec<[f32; 3]> {
+    runtime
+        .scene_renderables()
+        .into_iter()
+        .find(|renderable| renderable.entity == character)
+        .map(|renderable| {
+            renderable
+                .mesh
+                .normals
+                .iter()
+                .map(|normal| [normal.x, normal.y, normal.z])
                 .collect()
         })
         .unwrap_or_default()
@@ -240,6 +284,87 @@ fn a_skinned_mesh_is_deformed_only_when_its_bones_move() -> TestResult {
         runtime.skinned_mesh_update_count(),
         updates + 1,
         "a moved bone deforms the mesh again"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_blend_shape_weight_moves_a_vertex_by_its_share_of_the_delta() -> TestResult {
+    let (mut runtime, character, _bone_a, _bone_b) = load_rigged_runtime()?;
+    runtime.create_skinned_mesh(character, cooked_blend_shape_mesh());
+    runtime.set_skinned_mesh_blend_shape_weight(character, 0, 75.5);
+
+    runtime.tick(0.016)?;
+    let posed = rendered_positions(&runtime, character);
+    assert_eq!(posed.len(), 3);
+    // The weight is a percentage, so the vertex moves by 75.5 of a hundred
+    // of the delta, not by 75.5 times the delta.
+    assert_position(
+        &posed[0],
+        [1.0, 0.0, 0.755],
+        "the vertex under the blend shape",
+    );
+    assert_position(&posed[1], [0.0, 1.0, 0.755], "the second vertex");
+    assert_position(&posed[2], [0.0, 0.0, 1.755], "the third vertex");
+    Ok(())
+}
+
+#[test]
+fn a_vertex_no_bone_moves_keeps_its_position_and_its_normal() -> TestResult {
+    let (mut runtime, character, _bone_a, _bone_b) = load_rigged_runtime()?;
+    runtime.create_skinned_mesh(character, cooked_unboned_mesh());
+
+    runtime.tick(0.016)?;
+    let posed = rendered_positions(&runtime, character);
+    assert_eq!(posed.len(), 3);
+    assert_position(&posed[2], [0.0, 0.0, 1.0], "the vertex no bone moves");
+    let normals = rendered_normals(&runtime, character);
+    assert_eq!(normals.len(), 3);
+    assert_position(&normals[2], [0.0, 0.0, 1.0], "the normal of that vertex");
+    Ok(())
+}
+
+#[test]
+fn a_skinned_mesh_without_bones_keeps_its_positions() -> TestResult {
+    let (mut runtime, character, _bone_a, _bone_b) = load_rigged_runtime()?;
+    runtime.create_skinned_mesh(character, cooked_boneless_mesh());
+    runtime.set_skinned_mesh_blend_shape_weight(character, 0, 0.0);
+
+    runtime.tick(0.016)?;
+    let posed = rendered_positions(&runtime, character);
+    assert_eq!(posed.len(), 3);
+    assert_position(&posed[0], [1.0, 0.0, 0.0], "the first vertex");
+    assert_position(&posed[1], [0.0, 1.0, 0.0], "the second vertex");
+    assert_position(&posed[2], [0.0, 0.0, 1.0], "the third vertex");
+    Ok(())
+}
+
+#[test]
+fn destroying_a_skinned_mesh_frees_its_render_resources() -> TestResult {
+    let (mut runtime, character, _bone_a, _bone_b) = load_rigged_runtime()?;
+    let mesh_handle = runtime.create_skinned_mesh(character, cooked_skinned_mesh());
+
+    runtime.tick(0.016)?;
+    assert_eq!(rendered_positions(&runtime, character).len(), 3);
+    let renderers = runtime.renderer_record_count();
+    assert!(renderers > 0, "the skinned mesh draws through a renderer");
+
+    assert!(
+        runtime.destroy_skinned_mesh(character),
+        "the mesh is destroyed"
+    );
+    assert_eq!(
+        runtime.renderer_record_count(),
+        renderers - 1,
+        "the renderer of the skinned mesh is freed"
+    );
+    assert!(
+        rendered_positions(&runtime, character).is_empty(),
+        "the render mesh of the skinned mesh is freed"
+    );
+    assert!(
+        !runtime.remove_render_mesh(mesh_handle),
+        "the render mesh handle of the skinned mesh resolves to nothing"
     );
     Ok(())
 }

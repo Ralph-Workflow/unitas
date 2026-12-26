@@ -1,27 +1,26 @@
 using System;
-using System.Collections.Generic;
 
 namespace UnityEngine
 {
     /// <summary>Renders a deformable mesh driven by bones and blend shapes.</summary>
     public sealed class SkinnedMeshRenderer : Behaviour
     {
-        private Mesh? _sharedMesh;
-        private Transform? _rootBone;
-        private Transform[] _bones = Array.Empty<Transform>();
-        private bool _updateWhenOffscreen;
-        private readonly Dictionary<int, float> _blendShapeWeights = new Dictionary<int, float>();
-
         /// <summary>Host-supplied provider for native skinned mesh renderer operations.</summary>
         public static ISkinnedMeshRendererProvider? Provider { get; set; }
 
         /// <summary>The mesh used for skinning.</summary>
         public Mesh? sharedMesh
         {
-            get => _sharedMesh;
+            get
+            {
+                ThrowIfDestroyed();
+                ISkinnedMeshRendererProvider? provider = Provider;
+                return provider != null ? provider.GetSharedMesh(this) : null;
+            }
+
             set
             {
-                _sharedMesh = value;
+                ThrowIfDestroyed();
                 Provider?.SetSharedMesh(this, value);
             }
         }
@@ -29,10 +28,16 @@ namespace UnityEngine
         /// <summary>The root bone transform of the skeleton.</summary>
         public Transform? rootBone
         {
-            get => _rootBone;
+            get
+            {
+                ThrowIfDestroyed();
+                ISkinnedMeshRendererProvider? provider = Provider;
+                return provider != null ? provider.GetRootBone(this) : null;
+            }
+
             set
             {
-                _rootBone = value;
+                ThrowIfDestroyed();
                 Provider?.SetRootBone(this, value);
             }
         }
@@ -40,11 +45,17 @@ namespace UnityEngine
         /// <summary>The bone transforms used to deform the mesh.</summary>
         public Transform[] bones
         {
-            get => _bones;
+            get
+            {
+                ThrowIfDestroyed();
+                ISkinnedMeshRendererProvider? provider = Provider;
+                return provider != null ? provider.GetBones(this) : Array.Empty<Transform>();
+            }
+
             set
             {
-                _bones = value ?? Array.Empty<Transform>();
-                Provider?.SetBones(this, _bones);
+                ThrowIfDestroyed();
+                Provider?.SetBones(this, value ?? Array.Empty<Transform>());
             }
         }
 
@@ -53,13 +64,14 @@ namespace UnityEngine
         {
             get
             {
+                ThrowIfDestroyed();
                 ISkinnedMeshRendererProvider? provider = Provider;
-                return provider != null ? provider.GetUpdateWhenOffscreen(this) : _updateWhenOffscreen;
+                return provider != null ? provider.GetUpdateWhenOffscreen(this) : false;
             }
 
             set
             {
-                _updateWhenOffscreen = value;
+                ThrowIfDestroyed();
                 Provider?.SetUpdateWhenOffscreen(this, value);
             }
         }
@@ -67,29 +79,31 @@ namespace UnityEngine
         /// <summary>Returns the weight of the blend shape at <paramref name="index"/>.</summary>
         public float GetBlendShapeWeight(int index)
         {
+            ThrowIfDestroyed();
             if (index < 0)
             {
                 throw new ArgumentOutOfRangeException(nameof(index), index, "Blend shape index cannot be negative.");
             }
 
-            if (Provider != null)
-            {
-                return Provider.GetBlendShapeWeight(this, index);
-            }
-
-            return _blendShapeWeights.TryGetValue(index, out float weight) ? weight : 0f;
+            ISkinnedMeshRendererProvider? provider = Provider;
+            return provider != null ? provider.GetBlendShapeWeight(this, index) : 0f;
         }
 
         /// <summary>Sets the weight of the blend shape at <paramref name="index"/>.</summary>
         public void SetBlendShapeWeight(int index, float value)
         {
+            ThrowIfDestroyed();
             if (index < 0)
             {
                 throw new ArgumentOutOfRangeException(nameof(index), index, "Blend shape index cannot be negative.");
             }
 
-            _blendShapeWeights[index] = value;
             Provider?.SetBlendShapeWeight(this, index, value);
+        }
+
+        internal void OnComponentDestroyed()
+        {
+            Provider?.Destroy(this);
         }
     }
 }

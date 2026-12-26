@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use unitas_asset::cooked_scene::{CookedScene, cook_scene_payload};
 use unitas_render::{BlendMode, Material, cube};
 use unitas_runtime::{
     EffectiveRenderPipeline, FrameInfo, GpuFramePresenter, PipelineSource, Runtime,
@@ -489,6 +490,54 @@ fn urp_project_reports_unsupported_features_per_camera_and_quality_level()
     assert!(asset.require_depth_texture);
 
     let _ = std::fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
+fn a_cooked_urp_payload_keeps_its_pipeline_assets_without_the_source_project()
+-> Result<(), Box<dyn Error>> {
+    let root = temp_project("bytes")?;
+    let scene = write_scene(&root, "UrpScene.unity", URP_SCENE_YAML)?;
+
+    // The project cooks to a payload that carries the URP assets.
+    let bytes = cook_scene_payload(&scene)?;
+    let cooked = CookedScene::decode(&bytes)?;
+    assert_eq!(
+        cooked.project_settings.pipeline_assets.len(),
+        4,
+        "the cooked payload carries the URP assets and both renderer data assets"
+    );
+
+    // The source project goes away: the payload has to stand alone.
+    std::fs::remove_dir_all(&root)?;
+    assert!(!root.exists(), "the source project is gone from disk");
+
+    let mut runtime = Runtime::new()?;
+    runtime.load_cooked_scene_bytes(&bytes)?;
+
+    let assets = runtime.render_pipeline_assets();
+    assert_eq!(
+        assets.len(),
+        4,
+        "the cooked URP assets survive the loss of the source project"
+    );
+    let mut guids: Vec<&str> = assets.iter().map(|asset| asset.guid.as_str()).collect();
+    guids.sort_unstable();
+    assert_eq!(
+        guids,
+        vec![
+            URP_ASSET_GUID,
+            RENDERER_DATA_GUID,
+            FORWARD_ASSET_GUID,
+            FORWARD_RENDERER_GUID,
+        ],
+        "the cooked payload carries every URP asset of the project"
+    );
+    let resolved = effective_render_pipeline(&runtime, 0);
+    assert!(
+        matches!(resolved, EffectiveRenderPipeline::Urp { .. }),
+        "the cooked graphics settings still resolve the URP pipeline"
+    );
     Ok(())
 }
 

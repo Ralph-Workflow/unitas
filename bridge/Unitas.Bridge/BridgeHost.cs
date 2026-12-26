@@ -598,6 +598,8 @@ namespace Unitas.Bridge
                 _entityScripts.Clear();
                 _entityScriptHandles.Clear();
                 _entityGameObjects.Clear();
+                ClearDirectorState();
+                ClearSkinnedMeshState();
                 _runtimeBodySnapshots.Clear();
                 _runtimeCreatedEntities.Clear();
                 _lastCreatedScript = null;

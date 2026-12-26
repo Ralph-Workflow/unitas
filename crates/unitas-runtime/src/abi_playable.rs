@@ -352,10 +352,15 @@ pub extern "C" fn unitas_runtime_director_stop(handle: u64, director_id: u64) ->
 }
 ffi_export! {
 pub extern "C" fn unitas_runtime_director_evaluate(handle: u64, director_id: u64) -> i32 {
-    with_director_mut(handle, director_id, |player| {
-        player.evaluate();
+    with_runtime_state(handle, |state| {
+        if !state.runtime.evaluate_director(director_id) {
+            state.set_error("director not found");
+            return -4;
+        }
+        state.clear_error();
         0
     })
+    .unwrap_or(-1)
 }
 }
 ffi_export! {
@@ -378,13 +383,20 @@ pub extern "C" fn unitas_runtime_director_set_time(
     director_id: u64,
     time: f64,
 ) -> i32 {
-    if !time.is_finite() {
-        return -2;
-    }
-    with_director_mut(handle, director_id, |player| {
+    with_runtime_state(handle, |state| {
+        if !time.is_finite() {
+            state.set_error("director time must be finite");
+            return -2;
+        }
+        let Some(player) = state.runtime.timeline_mut().player_mut(director_id) else {
+            state.set_error("director not found");
+            return -4;
+        };
         player.seek(time);
+        state.clear_error();
         0
     })
+    .unwrap_or(-1)
 }
 }
 ffi_export! {
@@ -424,12 +436,19 @@ pub extern "C" fn unitas_runtime_director_set_wrap_mode(
     director_id: u64,
     wrap_mode: i32,
 ) -> i32 {
-    let Some(mode) = i32_to_wrap_mode(wrap_mode) else {
-        return -2;
-    };
-    with_director_mut(handle, director_id, |player| {
+    with_runtime_state(handle, |state| {
+        let Some(mode) = i32_to_wrap_mode(wrap_mode) else {
+            state.set_error("invalid director wrap mode");
+            return -2;
+        };
+        let Some(player) = state.runtime.timeline_mut().player_mut(director_id) else {
+            state.set_error("director not found");
+            return -4;
+        };
         player.set_wrap_mode(mode);
+        state.clear_error();
         0
     })
+    .unwrap_or(-1)
 }
 }

@@ -53,6 +53,8 @@ const HEADER_SIZE: usize = 4 + 4 + 8 + 32;
 const MAX_PAYLOAD_BYTES: usize = 512 * 1024 * 1024;
 const MAX_RECORDS: usize = 1_000_000;
 const MAX_BLOB_BYTES: usize = 256 * 1024 * 1024;
+/// Unity names 32 layers, so a layer index names one of 32 layers.
+const MAX_ENTITY_LAYERS: u32 = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CookedSceneError {
@@ -1229,6 +1231,7 @@ impl CookedScene {
                 }
             }
         }
+        self.validate_entity_layers(&ids)?;
         record_count("scripts", self.scripts.len())?;
         for body in &self.bodies {
             if !ids.contains(&body.entity) {
@@ -1338,6 +1341,29 @@ impl CookedScene {
             }
         }
         self.validate_terrains()?;
+        Ok(())
+    }
+
+    /// The authored layer of every entity names an entity that exists and one
+    /// of Unity's layers.
+    fn validate_entity_layers(&self, ids: &BTreeSet<u64>) -> Result<(), CookedSceneError> {
+        record_count("entity_layers", self.entity_layers.len())?;
+        for (entity, layer) in &self.entity_layers {
+            if !ids.contains(entity) {
+                return Err(CookedSceneError::Payload {
+                    section: "entity_layers",
+                    reason: format!("layer names missing entity {entity}"),
+                });
+            }
+            if *layer >= MAX_ENTITY_LAYERS {
+                return Err(CookedSceneError::Payload {
+                    section: "entity_layers",
+                    reason: format!(
+                        "entity {entity} names layer {layer} beyond the {MAX_ENTITY_LAYERS} layers"
+                    ),
+                });
+            }
+        }
         Ok(())
     }
 

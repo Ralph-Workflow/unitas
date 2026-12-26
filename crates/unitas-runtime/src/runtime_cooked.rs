@@ -428,10 +428,17 @@ fn bounce_combine_from_code(code: u8) -> BounceCombine {
 pub(crate) fn entity_layers_from_cooked(
     layers: &BTreeMap<u64, u32>,
     entity_base: u64,
-) -> Vec<(EntityId, u32)> {
+) -> Result<Vec<(EntityId, u32)>, RuntimeError> {
     layers
         .iter()
-        .map(|(entity, layer)| (EntityId::new(entity_base + entity), *layer))
+        .map(|(entity, layer)| {
+            let shifted = entity_base.checked_add(*entity).ok_or_else(|| {
+                RuntimeError::CookedScene(format!(
+                    "entity {entity} does not fit the runtime entity id space"
+                ))
+            })?;
+            Ok((EntityId::new(shifted), *layer))
+        })
         .collect()
 }
 
@@ -1950,8 +1957,10 @@ MonoBehaviour: {m_GameObject: {fileID: 35}, m_Enabled: 1, m_Script: {fileID: 115
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use unitas_asset::cooked_project::default_project;
-    use unitas_asset::cooked_scene::{CookedNode, CookedScene};
+    use unitas_asset::cooked_scene::{CookedNode, CookedScene, CookedScript};
     use unitas_core::EntityId;
 
     use crate::{LoadSceneMode, Runtime};
@@ -1959,7 +1968,25 @@ mod tests {
     /// The cooked entity whose authored layer the payload carries.
     const COOKED_ENTITY: u64 = 1;
 
-    fn layered_scene() -> CookedScene {
+    /// A payload with one node, optionally carrying an authored layer.
+    fn layered_scene(name: &str, layer: Option<u32>) -> CookedScene {
+        let mut cooked = CookedScene::new(name);
+        cooked.nodes.push(CookedNode {
+            id: 0,
+            name: String::from("Root"),
+            translation: [0.0; 3],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0; 3],
+            parent: None,
+        });
+        if let Some(layer) = layer {
+            cooked.entity_layers.insert(0, layer);
+        }
+        cooked
+    }
+
+    /// A payload whose cooked entity carries an authored layer.
+    fn scene_with_authored_layer() -> CookedScene {
         CookedScene {
             dropdowns: Vec::new(),
             grid_layout_groups: Vec::new(),
@@ -2004,7 +2031,7 @@ mod tests {
             content_size_fitters: Vec::new(),
             tilemaps: Vec::new(),
             cloths: Vec::new(),
-            entity_layers: std::collections::BTreeMap::from([(COOKED_ENTITY, 8)]),
+            entity_layers: BTreeMap::from([(COOKED_ENTITY, 8)]),
             project_settings: default_project(),
         }
     }
@@ -2012,7 +2039,7 @@ mod tests {
     #[test]
     fn cooked_scene_bytes_preserve_entity_layers_without_source_file()
     -> Result<(), Box<dyn std::error::Error>> {
-        let bytes = layered_scene().encode()?;
+        let bytes = scene_with_authored_layer().encode()?;
 
         let mut runtime = Runtime::new()?;
         // The first load takes entity base 1, so the cooked entity 1 becomes
@@ -2045,6 +2072,54 @@ mod tests {
             Some(&8)
         );
         assert_eq!(runtime.navigation.entity_layers().len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_single_reload_does_not_inherit_the_layers_of_the_scene_it_replaces()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let bytes = layered_scene("layers", Some(8)).encode()?;
+        let bare = layered_scene("bare", None).encode()?;
+
+        let mut runtime = Runtime::new()?;
+        runtime.load_cooked_scene_bytes_with_hook(&bytes, LoadSceneMode::Single, |_, f| f())?;
+        assert_eq!(
+            runtime.navigation.entity_layers().get(&EntityId::new(1)),
+            Some(&8),
+            "the loaded scene records its authored layer"
+        );
+
+        runtime.load_cooked_scene_bytes_with_hook(&bare, LoadSceneMode::Single, |_, f| f())?;
+        assert!(
+            runtime.navigation.entity_layers().is_empty(),
+            "a single reload does not inherit the layers of the scene it replaces: {:?}",
+            runtime.navigation.entity_layers()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_single_reload_keeps_the_layers_of_the_persistent_entities()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut cooked = layered_scene("layers", Some(8));
+        cooked.scripts.push(CookedScript {
+            entity: 0,
+            guid: String::from("0123456789abcdef0123456789abcdef"),
+            fields: BTreeMap::new(),
+        });
+        let bytes = cooked.encode()?;
+        let bare = layered_scene("bare", None).encode()?;
+
+        let mut runtime = Runtime::new()?;
+        runtime.load_cooked_scene_bytes_with_hook(&bytes, LoadSceneMode::Single, |_, f| f())?;
+        runtime.dont_destroy_on_load(EntityId::new(1))?;
+
+        runtime.load_cooked_scene_bytes_with_hook(&bare, LoadSceneMode::Single, |_, f| f())?;
+        assert_eq!(
+            runtime.navigation.entity_layers().get(&EntityId::new(1)),
+            Some(&8),
+            "the layer of a persistent entity survives the reload"
+        );
         Ok(())
     }
 }

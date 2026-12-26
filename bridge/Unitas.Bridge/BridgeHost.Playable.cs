@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using UnityEngine;
@@ -34,7 +35,7 @@ namespace Unitas.Bridge
         /// pose, so the host reads it back instead of writing over it.</summary>
         private readonly HashSet<ulong> _playableBoundEntities = new HashSet<ulong>();
 
-        private readonly Dictionary<PlayableDirector, ulong> _directorHandles = new Dictionary<PlayableDirector, ulong>();
+        private readonly Dictionary<PlayableDirector, ulong> _directorHandles = new Dictionary<PlayableDirector, ulong>(DirectorReferenceComparer.Instance);
 
         /// <inheritdoc />
         public ulong CreatePlayableGraph(string name)
@@ -291,6 +292,19 @@ namespace Unitas.Bridge
             return handle;
         }
 
+        /// <summary>Looks up the native director of a component without creating
+        /// one. A read of the native state never brings a director to life. The
+        /// lookup finds a destroyed director too, so the host can release it.</summary>
+        private ulong LookupDirectorHandle(PlayableDirector director)
+        {
+            if (_isDisposed || _runtimeHandle == 0UL || ReferenceEquals(director, null))
+            {
+                return 0UL;
+            }
+
+            return _directorHandles.TryGetValue(director, out ulong handle) ? handle : 0UL;
+        }
+
         /// <summary>Maps a native playback state onto Unity's PlayState. Unity has
         /// no stopped state, so a stopped or a finished timeline reads as paused.</summary>
         private static PlayState ToPlayState(int nativeState)
@@ -369,7 +383,7 @@ namespace Unitas.Bridge
         /// <inheritdoc />
         public double GetTime(PlayableDirector director)
         {
-            ulong handle = EnsureDirectorHandle(director);
+            ulong handle = LookupDirectorHandle(director);
             return handle != 0UL ? RuntimeInterop.unitas_runtime_director_get_time(_runtimeHandle, handle) : 0.0;
         }
 
@@ -386,14 +400,14 @@ namespace Unitas.Bridge
         /// <inheritdoc />
         public double GetDuration(PlayableDirector director)
         {
-            ulong handle = EnsureDirectorHandle(director);
+            ulong handle = LookupDirectorHandle(director);
             return handle != 0UL ? RuntimeInterop.unitas_runtime_director_get_duration(_runtimeHandle, handle) : 0.0;
         }
 
         /// <inheritdoc />
         public PlayState GetState(PlayableDirector director)
         {
-            ulong handle = EnsureDirectorHandle(director);
+            ulong handle = LookupDirectorHandle(director);
             if (handle == 0UL)
             {
                 return PlayState.Paused;
@@ -406,7 +420,7 @@ namespace Unitas.Bridge
         /// <inheritdoc />
         public DirectorWrapMode GetWrapMode(PlayableDirector director)
         {
-            ulong handle = EnsureDirectorHandle(director);
+            ulong handle = LookupDirectorHandle(director);
             if (handle == 0UL)
             {
                 return DirectorWrapMode.Hold;
@@ -423,6 +437,49 @@ namespace Unitas.Bridge
             if (handle != 0UL)
             {
                 RuntimeInterop.unitas_runtime_director_set_wrap_mode(_runtimeHandle, handle, ToNativeWrapMode(wrapMode));
+            }
+        }
+
+        /// <inheritdoc />
+        public void Destroy(PlayableDirector director)
+        {
+            if (ReferenceEquals(director, null) || !_directorHandles.TryGetValue(director, out ulong handle))
+            {
+                return;
+            }
+
+            _directorHandles.Remove(director);
+            if (handle != 0UL && !_isDisposed && _runtimeHandle != 0UL)
+            {
+                RuntimeInterop.unitas_runtime_director_destroy(_runtimeHandle, handle);
+            }
+        }
+
+        /// <summary>Releases the director state the host holds. The runtime is
+        /// destroyed as a whole, so the native directors need no teardown.</summary>
+        internal void ClearDirectorState()
+        {
+            _directorHandles.Clear();
+            _playableBoundEntities.Clear();
+        }
+
+        /// <summary>
+        /// Compares directors by reference. Unity's object hash code changes
+        /// when an object is destroyed, so a destroyed director would no longer
+        /// be found in a dictionary that uses it.
+        /// </summary>
+        private sealed class DirectorReferenceComparer : IEqualityComparer<PlayableDirector>
+        {
+            internal static readonly DirectorReferenceComparer Instance = new DirectorReferenceComparer();
+
+            public bool Equals(PlayableDirector? x, PlayableDirector? y)
+            {
+                return ReferenceEquals(x, y);
+            }
+
+            public int GetHashCode(PlayableDirector obj)
+            {
+                return obj is null ? 0 : RuntimeHelpers.GetHashCode(obj);
             }
         }
     }

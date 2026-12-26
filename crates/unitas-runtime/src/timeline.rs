@@ -692,6 +692,7 @@ fn held_clip_index(track: &TimelineTrack, duration: f64) -> Option<usize> {
 pub struct TimelineWorld {
     sequences: BTreeMap<u64, TimelineSequence>,
     players: BTreeMap<u64, TimelinePlayer>,
+    owned_sequences: BTreeMap<u64, u64>,
     entities: BTreeSet<EntityId>,
     clips: BTreeMap<String, AnimationClip>,
     diagnostics: Vec<TimelineDiagnostic>,
@@ -713,6 +714,10 @@ impl TimelineWorld {
 
     pub fn sequence(&self, handle: u64) -> Option<&TimelineSequence> {
         self.sequences.get(&handle)
+    }
+
+    pub fn sequence_count(&self) -> usize {
+        self.sequences.len()
     }
 
     pub fn register_clip(&mut self, name: impl Into<String>, clip: AnimationClip) {
@@ -738,6 +743,17 @@ impl TimelineWorld {
         Ok(handle)
     }
 
+    /// Creates a player that owns its registered sequence: destroying the player frees the sequence.
+    pub fn create_owned_player(
+        &mut self,
+        sequence: u64,
+        wrap_mode: TimelineWrapMode,
+    ) -> Result<u64, TimelineError> {
+        let player = self.create_player(sequence, wrap_mode)?;
+        self.owned_sequences.insert(player, sequence);
+        Ok(player)
+    }
+
     pub fn player(&self, handle: u64) -> Option<&TimelinePlayer> {
         self.players.get(&handle)
     }
@@ -747,7 +763,13 @@ impl TimelineWorld {
     }
 
     pub fn destroy_player(&mut self, handle: u64) -> bool {
-        self.players.remove(&handle).is_some()
+        if self.players.remove(&handle).is_none() {
+            return false;
+        }
+        if let Some(sequence) = self.owned_sequences.remove(&handle) {
+            self.sequences.remove(&sequence);
+        }
+        true
     }
 
     pub fn register_entity(&mut self, entity: EntityId) {
@@ -918,12 +940,24 @@ impl Runtime {
             .timeline
             .register_sequence(TimelineSequence::new("director"));
         self.timeline
-            .create_player(sequence, TimelineWrapMode::None)
+            .create_owned_player(sequence, TimelineWrapMode::None)
             .unwrap_or(0)
     }
 
     pub fn destroy_director(&mut self, director_id: u64) -> bool {
         self.timeline.destroy_player(director_id)
+    }
+
+    /// Evaluates a director at its current time: the signals fire and the animation
+    /// tracks pose their entities, without moving the playhead.
+    pub fn evaluate_director(&mut self, director_id: u64) -> bool {
+        let Some(player) = self.timeline.player_mut(director_id) else {
+            return false;
+        };
+        player.evaluate();
+        self.pose_director_animation(director_id);
+        self.flush_timeline_transform_writes();
+        true
     }
 
     pub(crate) fn step_timeline_directors(&mut self, scaled_delta: f64) {
@@ -932,22 +966,33 @@ impl Runtime {
 
     pub(crate) fn apply_timeline_animation(&mut self) {
         for player in self.timeline.player_handles() {
-            let states = match self.timeline.player(player) {
-                Some(timeline) => timeline.active_animation_clips(),
-                None => continue,
-            };
-            for state in states {
-                if self.timeline.clip(&state.clip).is_none() {
-                    continue;
-                }
-                let entity = state.entity.as_u64();
-                if entity == 0 {
-                    continue;
-                }
-                self.ensure_animator(entity);
+            let stopped = self
+                .timeline
+                .player(player)
+                .is_some_and(|timeline| timeline.state() == PlaybackState::Stopped);
+            if stopped {
+                continue;
             }
-            let _ = self.timeline.sample_animation(player, &mut self.animation);
+            self.pose_director_animation(player);
         }
         self.flush_timeline_transform_writes();
+    }
+
+    fn pose_director_animation(&mut self, player: u64) {
+        let states = match self.timeline.player(player) {
+            Some(timeline) => timeline.active_animation_clips(),
+            None => return,
+        };
+        for state in states {
+            if self.timeline.clip(&state.clip).is_none() {
+                continue;
+            }
+            let entity = state.entity.as_u64();
+            if entity == 0 {
+                continue;
+            }
+            self.ensure_animator(entity);
+        }
+        let _ = self.timeline.sample_animation(player, &mut self.animation);
     }
 }

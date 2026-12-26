@@ -10,7 +10,7 @@ use unitas_asset::cooked_scene::{
     CookedAudio, CookedAudioClip, CookedCanvas, CookedCollider2D, CookedColliderShape2D,
     CookedContentSizeFitter, CookedController, CookedEffector2D, CookedEffectorKind2D,
     CookedLayoutGroup, CookedNavAgent, CookedNavLink, CookedNavObstacle, CookedNavSurface,
-    CookedPadding, CookedParticle, CookedRectTransform, CookedScene, CookedSceneError,
+    CookedNode, CookedPadding, CookedParticle, CookedRectTransform, CookedScene, CookedSceneError,
     CookedSprite, CookedTerrain, CookedTextureBlob, CookedTileAsset, CookedTileCell, CookedTilemap,
     CookedTrail, CookedUiElement, COOKED_SCENE_MAGIC, COOKED_SCENE_VERSION,
 };
@@ -1553,5 +1553,139 @@ fn the_cooked_mesh_renderer_carries_the_cast_shadows_flag() -> Result<(), Box<dy
         vec![0, 2, 3],
         "the cooked payload keeps the shadow casting mode of every renderer"
     );
+    Ok(())
+}
+
+/// A scene with one node and the authored layers the test names.
+fn layered_scene(layers: &[(u64, u32)]) -> CookedScene {
+    let mut scene = CookedScene::new("Layers");
+    scene.nodes.push(CookedNode {
+        id: 0,
+        name: String::from("Root"),
+        translation: [0.0; 3],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: [1.0; 3],
+        parent: None,
+    });
+    scene.entity_layers = layers.iter().copied().collect();
+    scene
+}
+
+/// The payload bytes of a scene written without the validation the encoder
+/// applies, so a malformed section can reach the decoder.
+fn unchecked_payload(scene: &CookedScene) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let payload = serde_json::to_vec(scene)?;
+    let mut out = Vec::with_capacity(48 + payload.len());
+    out.extend_from_slice(&COOKED_SCENE_MAGIC);
+    out.extend_from_slice(&COOKED_SCENE_VERSION.to_le_bytes());
+    out.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    let mut digest = [0u8; 32];
+    digest[..8].copy_from_slice(&checksum_of(&payload).to_le_bytes());
+    out.extend_from_slice(&digest);
+    out.extend_from_slice(&payload);
+    Ok(out)
+}
+
+#[test]
+fn a_layer_that_names_an_unknown_entity_fails_the_validation_and_the_decode(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let scene = layered_scene(&[(7, 3)]);
+    let Err(CookedSceneError::Payload { section, reason }) = scene.validate() else {
+        return Err("a layer on an unknown entity must fail the validation".into());
+    };
+    assert_eq!(section, "entity_layers");
+    assert!(
+        reason.contains('7'),
+        "the reason names the entity the layer names: {reason}"
+    );
+
+    let Err(error) = scene.encode() else {
+        return Err("a layer on an unknown entity must not encode".into());
+    };
+    assert!(
+        matches!(error, CookedSceneError::Payload { .. }),
+        "the encoder refuses the malformed layer: {error:?}"
+    );
+
+    let bytes = unchecked_payload(&scene)?;
+    let Err(CookedSceneError::Payload { section, .. }) = CookedScene::decode(&bytes) else {
+        return Err("a payload with a layer on an unknown entity must not decode".into());
+    };
+    assert_eq!(section, "entity_layers");
+    Ok(())
+}
+
+#[test]
+fn a_layer_beyond_the_thirty_two_unity_layers_fails_the_validation(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let scene = layered_scene(&[(0, 32)]);
+    let Err(CookedSceneError::Payload { section, reason }) = scene.validate() else {
+        return Err("a layer beyond the 32 Unity layers must fail the validation".into());
+    };
+    assert_eq!(section, "entity_layers");
+    assert!(
+        reason.contains("32"),
+        "the reason names the offending layer: {reason}"
+    );
+
+    let Err(error) = scene.encode() else {
+        return Err("a layer beyond the 32 Unity layers must not encode".into());
+    };
+    assert!(
+        matches!(error, CookedSceneError::Payload { .. }),
+        "the encoder refuses the malformed layer: {error:?}"
+    );
+
+    let bytes = unchecked_payload(&scene)?;
+    let Err(CookedSceneError::Payload { section, .. }) = CookedScene::decode(&bytes) else {
+        return Err("a payload with a layer beyond the 32 Unity layers must not decode".into());
+    };
+    assert_eq!(section, "entity_layers");
+    Ok(())
+}
+
+#[test]
+fn an_oversized_layer_table_fails_the_validation() -> Result<(), Box<dyn std::error::Error>> {
+    let mut scene = layered_scene(&[]);
+    scene.entity_layers = (0..1_000_001u64).map(|entity| (entity, 0u32)).collect();
+    let Err(CookedSceneError::RecordCount { section, count }) = scene.validate() else {
+        return Err("a layer table beyond the record limit must fail the validation".into());
+    };
+    assert_eq!(section, "entity_layers");
+    assert_eq!(count, 1_000_001);
+    Ok(())
+}
+
+#[test]
+fn the_authored_layers_flow_into_the_digest_and_an_empty_map_keeps_the_v5_layout(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let scene = layered_scene(&[(0, 3)]);
+    let mut empty = scene.clone();
+    empty.entity_layers.clear();
+    assert_ne!(
+        scene_digest(&scene),
+        scene_digest(&empty),
+        "the authored layers are part of the payload identity"
+    );
+    let mut other = scene.clone();
+    other.entity_layers.insert(0, 4);
+    assert_ne!(
+        scene_digest(&scene),
+        scene_digest(&other),
+        "a different layer is a different payload"
+    );
+
+    // An empty layer table is not serialized at all, so the payload keeps
+    // the pre-change v5 layout byte for byte; the frozen pre-change bytes
+    // live in cooked_scene_legacy_payload_tests.rs.
+    let body = serde_json::to_string(&empty)?;
+    assert!(
+        !body.contains("entity_layers"),
+        "an empty layer table leaves the v5 body untouched: {body}"
+    );
+    let encoded = empty.encode()?;
+    let decoded = CookedScene::decode(&encoded)?;
+    assert!(decoded.entity_layers.is_empty());
+    assert_eq!(decoded.encode()?, encoded);
     Ok(())
 }

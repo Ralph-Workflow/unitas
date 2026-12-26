@@ -1,8 +1,10 @@
-use crate::abi::{with_runtime_state, with_runtime_state_mut};
+use crate::abi::{read_runtime_bytes, with_runtime_state, with_runtime_state_mut};
 use unitas_core::EntityId;
 
 /// The status an export that applied a change returns: zero when the change
 /// reached the runtime, minus four when the entity carries no skinned mesh.
+/// An export that refuses an argument answers minus two, and the export that
+/// refuses a blend shape index answers minus three.
 fn applied(changed: bool) -> i32 {
     if !changed {
         return -4;
@@ -136,14 +138,20 @@ pub extern "C" fn unitas_runtime_skinned_mesh_set_bones(
     if len > 0 && bones_address == 0 {
         return -2;
     }
-    let mut bones: Vec<Option<EntityId>> = Vec::with_capacity(len);
-    if len > 0 {
-        // SAFETY: the caller passed a buffer address that holds one u64 bone
-        // handle per counted bone.
-        let raw = unsafe { std::slice::from_raw_parts(bones_address as *const u64, len) };
-        bones.extend(raw.iter().map(|id| (*id != 0).then(|| EntityId::new(*id))));
-    }
     with_runtime_state_mut(handle, |state| {
+        let mut bones: Vec<Option<EntityId>> = Vec::new();
+        if len > 0 {
+            let Some(byte_len) = len.checked_mul(8) else {
+                return -2;
+            };
+            let Some(bytes) = read_runtime_bytes(state, bones_address, byte_len) else {
+                return -2;
+            };
+            for chunk in bytes.chunks_exact(8) {
+                let id = u64::from_le_bytes(chunk.try_into().unwrap_or_default());
+                bones.push((id != 0).then(|| EntityId::new(id)));
+            }
+        }
         applied(
             state
                 .runtime
@@ -215,12 +223,25 @@ pub extern "C" fn unitas_runtime_skinned_mesh_set_blend_shape_weight(
     let Ok(idx) = usize::try_from(index) else {
         return -2;
     };
+    if !weight.is_finite() {
+        return -2;
+    }
     with_runtime_state_mut(handle, |state| {
-        applied(state.runtime.set_skinned_mesh_blend_shape_weight(
-            EntityId::new(entity),
-            idx,
-            weight,
-        ))
+        if state
+            .runtime
+            .skinned_mesh_for_entity(EntityId::new(entity))
+            .is_none()
+        {
+            return -4;
+        }
+        if state
+            .runtime
+            .set_skinned_mesh_blend_shape_weight(EntityId::new(entity), idx, weight)
+        {
+            0
+        } else {
+            -3
+        }
     })
     .unwrap_or(-1)
 }

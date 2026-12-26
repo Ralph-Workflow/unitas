@@ -16,6 +16,9 @@ namespace Unitas.Bridge.Tests
         public static void Run()
         {
             ManagedDirectorDrivesTheNativeTimeline();
+            ReadOnlyGettersDoNotCreateNativeState();
+            DestroyingTheDirectorReleasesTheNativeHandle();
+            CallsAgainstADisposedHostAreSafe();
             NativeDeclarationsKeepThePinnedWidths();
         }
 
@@ -72,6 +75,106 @@ namespace Unitas.Bridge.Tests
             {
                 throw new InvalidOperationException("BridgeHost.Dispose did not clear PlayableDirector.Provider.");
             }
+        }
+
+        private static void ReadOnlyGettersDoNotCreateNativeState()
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                GameObject owner = new GameObject("ReadOnlyDirectorOwner");
+                try
+                {
+                    PlayableDirector director = owner.AddComponent<PlayableDirector>();
+
+                    // A read of the native state never brings a director to life, so the
+                    // getters answer the inert defaults until a mutator asks for one.
+                    Check.Equal("A fresh director has no duration", 0.0, director.duration);
+                    Check.Equal("A fresh director has no time", 0.0, director.time);
+                    Check.Equal("A fresh director is paused", (int)PlayState.Paused, (int)director.state);
+                    Check.Equal("A fresh director holds the last frame", (int)DirectorWrapMode.Hold, (int)director.wrapMode);
+
+                    // The mutator still brings the native director to life.
+                    director.Play();
+                    Check.Equal("The native plays the director", (int)PlayState.Playing, (int)director.state);
+                    director.Stop();
+                    Check.Equal("The native stops the director", (int)PlayState.Paused, (int)director.state);
+                }
+                finally
+                {
+                    UnityEngine.Object.Destroy(owner);
+                }
+            }
+        }
+
+        private static void DestroyingTheDirectorReleasesTheNativeHandle()
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                IPlayableDirectorProvider? provider = PlayableDirector.Provider;
+                if (provider == null)
+                {
+                    throw new InvalidOperationException("The playable director provider is missing.");
+                }
+
+                GameObject owner = new GameObject("DestroyedDirectorOwner");
+                try
+                {
+                    PlayableDirector director = owner.AddComponent<PlayableDirector>();
+                    director.Play();
+                    Check.Equal("The native plays the director", (int)PlayState.Playing, (int)director.state);
+
+                    UnityEngine.Object.Destroy(director);
+                    UnityEngine.Object.DestroyPendingDestroys();
+
+                    Check.Equal("The destroyed director holds no native state", (int)PlayState.Paused, (int)provider.GetState(director));
+                    Check.Equal("The destroyed director holds no native time", 0.0, provider.GetTime(director));
+
+                    bool threw = false;
+                    try
+                    {
+                        _ = director.time;
+                    }
+                    catch (MissingReferenceException)
+                    {
+                        threw = true;
+                    }
+
+                    Check.That("The destroyed director throws on access", threw);
+
+                    // Releasing a director twice must not throw.
+                    provider.Destroy(director);
+                }
+                finally
+                {
+                    UnityEngine.Object.Destroy(owner);
+                }
+            }
+        }
+
+        private static void CallsAgainstADisposedHostAreSafe()
+        {
+            BridgeHost host = new BridgeHost();
+            IPlayableDirectorProvider? provider = PlayableDirector.Provider;
+            if (provider == null)
+            {
+                throw new InvalidOperationException("The playable director provider is missing.");
+            }
+
+            GameObject owner = new GameObject("DisposedDirectorOwner");
+            PlayableDirector director = owner.AddComponent<PlayableDirector>();
+            director.Play();
+
+            host.Dispose();
+
+            Check.Equal("A disposed host answers the time", 0.0, provider.GetTime(director));
+            Check.Equal("A disposed host answers the duration", 0.0, provider.GetDuration(director));
+            Check.Equal("A disposed host answers the state", (int)PlayState.Paused, (int)provider.GetState(director));
+            Check.Equal("A disposed host answers the wrap mode", (int)DirectorWrapMode.Hold, (int)provider.GetWrapMode(director));
+
+            // The teardown of a component whose host is gone must not throw.
+            provider.Destroy(director);
+
+            UnityEngine.Object.Destroy(owner);
         }
 
         private static void NativeDeclarationsKeepThePinnedWidths()

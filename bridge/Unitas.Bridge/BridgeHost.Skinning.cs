@@ -12,6 +12,11 @@ namespace Unitas.Bridge
     {
         private readonly HashSet<ulong> _skinnedMeshEntities = new HashSet<ulong>();
 
+        /// <summary>The managed mesh of every native mesh handle a skinned mesh
+        /// draws. The runtime holds the handle alone, so the managed side keeps
+        /// the mesh it belongs to.</summary>
+        private readonly Dictionary<ulong, Mesh> _sharedMeshes = new Dictionary<ulong, Mesh>();
+
         private ulong EnsureSkinnedMeshEntity(SkinnedMeshRenderer renderer)
         {
             if (_isDisposed || _runtimeHandle == 0UL || renderer == null || renderer.gameObject == null)
@@ -38,16 +43,29 @@ namespace Unitas.Bridge
             return entity;
         }
 
-        /// <summary>The entity of a renderer, without creating a native skinned
-        /// mesh for it. A read of the native state never brings a mesh to life.</summary>
-        private static ulong GetSkinnedMeshEntity(SkinnedMeshRenderer renderer)
+        /// <summary>The entity of a renderer that already holds a native skinned
+        /// mesh, without creating one. A read of the native state never brings
+        /// a mesh to life.</summary>
+        private ulong GetSkinnedMeshEntity(SkinnedMeshRenderer renderer)
         {
-            if (renderer == null || renderer.gameObject == null)
+            if (_isDisposed || _runtimeHandle == 0UL || renderer == null || renderer.IsDestroyed)
             {
                 return 0UL;
             }
 
-            return renderer.gameObject.NativeEntityId;
+            GameObject? owner = renderer.OwnerOrNull;
+            if (owner == null || owner.IsDestroyed)
+            {
+                return 0UL;
+            }
+
+            ulong entity = owner.NativeEntityId;
+            if (entity == 0UL || !_skinnedMeshEntities.Contains(entity))
+            {
+                return 0UL;
+            }
+
+            return entity;
         }
 
         /// <inheritdoc />
@@ -59,8 +77,47 @@ namespace Unitas.Bridge
                 return;
             }
 
-            ulong meshHandle = mesh != null ? mesh.NativeMeshHandle : 0UL;
+            if (mesh == null)
+            {
+                RuntimeInterop.unitas_runtime_skinned_mesh_set_shared_mesh(_runtimeHandle, entity, 0UL);
+                return;
+            }
+
+            ulong meshHandle = mesh.NativeMeshHandle;
             RuntimeInterop.unitas_runtime_skinned_mesh_set_shared_mesh(_runtimeHandle, entity, meshHandle);
+            if (meshHandle != 0UL)
+            {
+                _sharedMeshes[meshHandle] = mesh;
+            }
+        }
+
+        /// <inheritdoc />
+        public ulong GetSharedMeshHandle(SkinnedMeshRenderer renderer)
+        {
+            ulong entity = GetSkinnedMeshEntity(renderer);
+            if (entity == 0UL)
+            {
+                return 0UL;
+            }
+
+            return RuntimeInterop.unitas_runtime_skinned_mesh_get_shared_mesh(_runtimeHandle, entity);
+        }
+
+        /// <inheritdoc />
+        public Mesh? GetSharedMesh(SkinnedMeshRenderer renderer)
+        {
+            ulong meshHandle = GetSharedMeshHandle(renderer);
+            if (meshHandle == 0UL)
+            {
+                return null;
+            }
+
+            if (!_sharedMeshes.TryGetValue(meshHandle, out Mesh? mesh))
+            {
+                return null;
+            }
+
+            return mesh;
         }
 
         /// <inheritdoc />
@@ -130,7 +187,7 @@ namespace Unitas.Bridge
         /// <inheritdoc />
         public float GetBlendShapeWeight(SkinnedMeshRenderer renderer, int index)
         {
-            ulong entity = EnsureSkinnedMeshEntity(renderer);
+            ulong entity = GetSkinnedMeshEntity(renderer);
             if (entity == 0UL)
             {
                 return 0f;
@@ -152,18 +209,6 @@ namespace Unitas.Bridge
         }
 
         /// <inheritdoc />
-        public ulong GetSharedMeshHandle(SkinnedMeshRenderer renderer)
-        {
-            ulong entity = GetSkinnedMeshEntity(renderer);
-            if (entity == 0UL)
-            {
-                return 0UL;
-            }
-
-            return RuntimeInterop.unitas_runtime_skinned_mesh_get_shared_mesh(_runtimeHandle, entity);
-        }
-
-        /// <inheritdoc />
         public ulong GetRootBoneEntity(SkinnedMeshRenderer renderer)
         {
             ulong entity = GetSkinnedMeshEntity(renderer);
@@ -173,6 +218,18 @@ namespace Unitas.Bridge
             }
 
             return RuntimeInterop.unitas_runtime_skinned_mesh_get_root_bone(_runtimeHandle, entity);
+        }
+
+        /// <inheritdoc />
+        public Transform? GetRootBone(SkinnedMeshRenderer renderer)
+        {
+            ulong rootEntity = GetRootBoneEntity(renderer);
+            if (rootEntity == 0UL)
+            {
+                return null;
+            }
+
+            return ResolveTransform(rootEntity);
         }
 
         /// <inheritdoc />
@@ -200,6 +257,24 @@ namespace Unitas.Bridge
         }
 
         /// <inheritdoc />
+        public Transform[] GetBones(SkinnedMeshRenderer renderer)
+        {
+            int count = GetBoneCount(renderer);
+            if (count <= 0)
+            {
+                return Array.Empty<Transform>();
+            }
+
+            Transform[] bones = new Transform[count];
+            for (int i = 0; i < count; i++)
+            {
+                bones[i] = ResolveTransform(GetBoneEntity(renderer, i))!;
+            }
+
+            return bones;
+        }
+
+        /// <inheritdoc />
         public bool GetUpdateWhenOffscreen(SkinnedMeshRenderer renderer)
         {
             ulong entity = GetSkinnedMeshEntity(renderer);
@@ -209,6 +284,58 @@ namespace Unitas.Bridge
             }
 
             return RuntimeInterop.unitas_runtime_skinned_mesh_get_update_when_offscreen(_runtimeHandle, entity) != 0;
+        }
+
+        /// <inheritdoc />
+        public void Destroy(SkinnedMeshRenderer renderer)
+        {
+            if (ReferenceEquals(renderer, null))
+            {
+                return;
+            }
+
+            GameObject? owner = renderer.OwnerOrNull;
+            if (owner == null)
+            {
+                return;
+            }
+
+            ReleaseSkinnedMesh(owner.NativeEntityId);
+        }
+
+        /// <summary>Releases the native skinned mesh of an entity. A destroyed
+        /// component or an unloaded scene takes the mesh with it.</summary>
+        internal void ReleaseSkinnedMesh(ulong entity)
+        {
+            if (entity == 0UL || !_skinnedMeshEntities.Remove(entity))
+            {
+                return;
+            }
+
+            if (!_isDisposed && _runtimeHandle != 0UL)
+            {
+                RuntimeInterop.unitas_runtime_skinned_mesh_destroy(_runtimeHandle, entity);
+            }
+        }
+
+        /// <summary>The managed transform of an entity, or null when the entity
+        /// has no managed object.</summary>
+        private Transform? ResolveTransform(ulong entity)
+        {
+            if (entity == 0UL || !_entityGameObjects.TryGetValue(entity, out GameObject? owner) || owner == null || owner.IsDestroyed)
+            {
+                return null;
+            }
+
+            return owner.transform;
+        }
+
+        /// <summary>Releases the skinned mesh state the host holds. The runtime
+        /// is destroyed as a whole, so the native meshes need no teardown.</summary>
+        internal void ClearSkinnedMeshState()
+        {
+            _skinnedMeshEntities.Clear();
+            _sharedMeshes.Clear();
         }
     }
 }

@@ -775,7 +775,7 @@ impl Runtime {
         let scripts = shift_scene_scripts(scripts, entity_base);
         let (bodies, body_offsets, body_colliders) = shift_scene_bodies(&descs, entity_base);
         let entity_layers =
-            crate::runtime_cooked::entity_layers_from_cooked(&cooked.entity_layers, entity_base);
+            crate::runtime_cooked::entity_layers_from_cooked(&cooked.entity_layers, entity_base)?;
         let character_controllers =
             self.register_scene_character_controllers(&physics, entity_base);
         let render = crate::runtime_cooked::render_from_cooked(cooked);
@@ -1509,6 +1509,21 @@ impl Runtime {
     {
         let mut scenes = std::mem::take(&mut self.scenes);
         self.active_scene = None;
+        // The navigation world belongs to the scene set that goes away: a
+        // reload must not inherit a stale layer, a stale agent, or a stale
+        // navmesh from the scene it replaces. The layers of the entities that
+        // survive the load stay.
+        let persistent_layers: Vec<(EntityId, u32)> = self
+            .navigation
+            .entity_layers()
+            .iter()
+            .filter(|(entity, _)| self.persistent_entities.contains(*entity))
+            .map(|(entity, layer)| (*entity, *layer))
+            .collect();
+        self.navigation.clear();
+        for (entity, layer) in persistent_layers {
+            let _ = self.navigation.set_entity_layer(entity, layer);
+        }
         for scene in &mut scenes {
             scene.change_readers.release(&mut scene.graph);
         }

@@ -29,5 +29,8 @@ namespace UnityEngine.Playables
         PlayState GetState(PlayableDirector director);
         DirectorWrapMode GetWrapMode(PlayableDirector director);
         void SetWrapMode(PlayableDirector director, DirectorWrapMode wrapMode);
+
+        /// <summary>Releases the native director the provider holds.</summary>
+        void Destroy(PlayableDirector director);
     }
 }

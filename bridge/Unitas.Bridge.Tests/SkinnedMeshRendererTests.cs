@@ -15,6 +15,9 @@ namespace Unitas.Bridge.Tests
         public static void Run()
         {
             ManagedRendererDrivesTheNativeSkinning();
+            ReadOnlyGettersDoNotCreateNativeState();
+            DestroyingTheRendererReleasesTheNativeHandle();
+            CallsAgainstADisposedHostAreSafe();
             NativeDeclarationsKeepThePinnedWidths();
         }
 
@@ -92,6 +95,139 @@ namespace Unitas.Bridge.Tests
             {
                 throw new InvalidOperationException("BridgeHost.Dispose did not clear SkinnedMeshRenderer.Provider.");
             }
+        }
+
+        private static void ReadOnlyGettersDoNotCreateNativeState()
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                ISkinnedMeshRendererProvider? provider = SkinnedMeshRenderer.Provider;
+                if (provider == null)
+                {
+                    throw new InvalidOperationException("The skinned mesh renderer provider is missing.");
+                }
+
+                GameObject root = new GameObject("ReadOnlySkinRoot");
+                try
+                {
+                    SkinnedMeshRenderer renderer = root.AddComponent<SkinnedMeshRenderer>();
+
+                    Check.Equal("A fresh renderer has no blend shape weight", 0f, renderer.GetBlendShapeWeight(0));
+                    Check.That("A fresh renderer draws no mesh", provider.GetSharedMeshHandle(renderer) == 0UL);
+                    Check.Equal("A fresh renderer has no bones", 0, provider.GetBoneCount(renderer));
+                    Check.That("A fresh renderer has no root bone", provider.GetRootBoneEntity(renderer) == 0UL);
+                    Check.That("A fresh renderer has no managed root bone", provider.GetRootBone(renderer) == null);
+                    Check.Equal("A fresh renderer has no managed bones", 0, provider.GetBones(renderer).Length);
+                    Check.That("A fresh renderer has no managed mesh", provider.GetSharedMesh(renderer) == null);
+
+                    // The mutator still brings the native skinned mesh to life.
+                    renderer.SetBlendShapeWeight(0, 42.5f);
+                    Check.Equal("The native keeps the blend shape weight", 42.5f, renderer.GetBlendShapeWeight(0));
+                }
+                finally
+                {
+                    UnityEngine.Object.Destroy(root);
+                }
+            }
+        }
+
+        private static void DestroyingTheRendererReleasesTheNativeHandle()
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                ISkinnedMeshRendererProvider? provider = SkinnedMeshRenderer.Provider;
+                if (provider == null)
+                {
+                    throw new InvalidOperationException("The skinned mesh renderer provider is missing.");
+                }
+
+                GameObject root = new GameObject("DestroyedSkinRoot");
+                GameObject bone = new GameObject("DestroyedSkinBone");
+                try
+                {
+                    SkinnedMeshRenderer renderer = root.AddComponent<SkinnedMeshRenderer>();
+                    SkinnedMeshRenderer sibling = root.AddComponent<SkinnedMeshRenderer>();
+
+                    Mesh mesh = new Mesh();
+                    mesh.vertices = new[]
+                    {
+                        new Vector3(0f, 0f, 0f),
+                        new Vector3(1f, 0f, 0f),
+                        new Vector3(0f, 1f, 0f),
+                    };
+                    mesh.triangles = new[] { 0, 1, 2 };
+
+                    renderer.sharedMesh = mesh;
+                    renderer.rootBone = bone.transform;
+                    renderer.bones = new[] { bone.transform };
+
+                    Check.That("The native keeps the shared mesh", provider.GetSharedMeshHandle(renderer) == mesh.NativeMeshHandle);
+                    Check.That(
+                        "The managed getter answers the shared mesh",
+                        mesh.NativeMeshHandle == 0UL || ReferenceEquals(provider.GetSharedMesh(renderer), mesh));
+                    Check.That("The managed getter answers the root bone", ReferenceEquals(provider.GetRootBone(renderer), bone.transform));
+                    Check.Equal("The managed getter answers the bone count", 1, provider.GetBones(renderer).Length);
+                    Check.That("The managed getter answers the first bone", ReferenceEquals(provider.GetBones(renderer)[0], bone.transform));
+
+                    // The sibling renderer shares the native skinned mesh of the entity, so
+                    // it shows whether the native mesh is still alive.
+                    Check.That("The sibling renderer shares the native mesh", provider.GetSharedMeshHandle(sibling) == mesh.NativeMeshHandle);
+
+                    UnityEngine.Object.Destroy(renderer);
+                    UnityEngine.Object.DestroyPendingDestroys();
+
+                    Check.That("The destroyed renderer releases the native mesh", provider.GetSharedMeshHandle(sibling) == 0UL);
+
+                    bool threw = false;
+                    try
+                    {
+                        _ = renderer.sharedMesh;
+                    }
+                    catch (MissingReferenceException)
+                    {
+                        threw = true;
+                    }
+
+                    Check.That("The destroyed renderer throws on access", threw);
+
+                    // Releasing a renderer twice must not throw.
+                    provider.Destroy(renderer);
+                }
+                finally
+                {
+                    UnityEngine.Object.Destroy(root);
+                    UnityEngine.Object.Destroy(bone);
+                }
+            }
+        }
+
+        private static void CallsAgainstADisposedHostAreSafe()
+        {
+            BridgeHost host = new BridgeHost();
+            ISkinnedMeshRendererProvider? provider = SkinnedMeshRenderer.Provider;
+            if (provider == null)
+            {
+                throw new InvalidOperationException("The skinned mesh renderer provider is missing.");
+            }
+
+            GameObject root = new GameObject("DisposedSkinRoot");
+            SkinnedMeshRenderer renderer = root.AddComponent<SkinnedMeshRenderer>();
+            renderer.sharedMesh = new Mesh();
+
+            host.Dispose();
+
+            Check.Equal("A disposed host answers the blend shape weight", 0f, provider.GetBlendShapeWeight(renderer, 0));
+            Check.That("A disposed host draws no mesh", provider.GetSharedMeshHandle(renderer) == 0UL);
+            Check.Equal("A disposed host has no bones", 0, provider.GetBoneCount(renderer));
+            Check.That("A disposed host has no root bone", provider.GetRootBoneEntity(renderer) == 0UL);
+            Check.That("A disposed host has no managed root bone", provider.GetRootBone(renderer) == null);
+            Check.Equal("A disposed host has no managed bones", 0, provider.GetBones(renderer).Length);
+            Check.That("A disposed host holds no managed mesh", provider.GetSharedMesh(renderer) == null);
+
+            // The teardown of a component whose host is gone must not throw.
+            provider.Destroy(renderer);
+
+            UnityEngine.Object.Destroy(root);
         }
 
         private static void NativeDeclarationsKeepThePinnedWidths()

@@ -5,6 +5,11 @@ use unitas_render::{Mat4, Vec3};
 use super::Runtime;
 use crate::presenter::transform_to_mat4;
 
+/// The number of blend shapes a mesh that declares none still takes a weight
+/// for: the runtime keeps a weight for every index the caller names, so the
+/// count stays bounded.
+const UNDECLARED_BLEND_SHAPE_LIMIT: usize = 256;
+
 /// A skinned mesh the runtime deforms from the world transforms of its bones.
 #[derive(Debug)]
 pub struct SkinnedMeshInstance {
@@ -44,8 +49,9 @@ impl Runtime {
             cooked.indices.clone(),
             cooked.uvs.clone(),
         );
-        let material = self.create_render_material();
-        let renderer = self.create_render_renderer(Some(entity), Some(render_mesh), Some(material));
+        // The renderer draws the plain material of the runtime, so the mesh
+        // needs no material of its own to be freed with it.
+        let renderer = self.create_render_renderer(Some(entity), Some(render_mesh), None);
         let blend_shape_weights = vec![0.0; cooked.blend_shape_names.len()];
         self.render.skinned_meshes.insert(
             render_mesh,
@@ -87,12 +93,18 @@ impl Runtime {
         self.create_skinned_mesh(entity, cooked)
     }
 
-    /// Removes the skinned mesh instance associated with `entity`, if any.
+    /// Removes the skinned mesh instance associated with `entity`, if any,
+    /// together with the renderer and the render mesh it drew through.
     pub fn destroy_skinned_mesh(&mut self, entity: EntityId) -> bool {
         let Some(handle) = self.skinned_mesh_handle_for_entity(entity) else {
             return false;
         };
-        self.render.skinned_meshes.remove(&handle).is_some()
+        let Some(instance) = self.render.skinned_meshes.remove(&handle) else {
+            return false;
+        };
+        let _ = self.destroy_render_renderer(instance.renderer);
+        let _ = self.destroy_render_mesh(handle);
+        true
     }
 
     /// Finds the skinned mesh handle for `entity`.
@@ -118,12 +130,26 @@ impl Runtime {
         self.render.skinned_meshes.get_mut(&handle)
     }
 
-    /// Sets the shared mesh handle for `entity`'s skinned mesh instance.
+    /// Sets the shared mesh handle for `entity`'s skinned mesh instance and
+    /// points the renderer of the instance at the mesh the caller named.
     pub fn set_skinned_mesh_shared_mesh(&mut self, entity: EntityId, mesh_handle: u64) -> bool {
-        let Some(inst) = self.skinned_mesh_for_entity_mut(entity) else {
+        let Some(handle) = self.skinned_mesh_handle_for_entity(entity) else {
             return false;
         };
-        inst.shared_mesh_handle = mesh_handle;
+        let Some(previous_renderer) = self
+            .render
+            .skinned_meshes
+            .get(&handle)
+            .map(|instance| instance.renderer)
+        else {
+            return false;
+        };
+        let renderer = self.create_render_renderer(Some(entity), Some(mesh_handle), None);
+        let _ = self.destroy_render_renderer(previous_renderer);
+        if let Some(instance) = self.render.skinned_meshes.get_mut(&handle) {
+            instance.renderer = renderer;
+            instance.shared_mesh_handle = mesh_handle;
+        }
         true
     }
 
@@ -167,7 +193,9 @@ impl Runtime {
         true
     }
 
-    /// Sets the blend shape weight at `index` for `entity`'s skinned mesh instance.
+    /// Sets the blend shape weight at `index` for `entity`'s skinned mesh
+    /// instance. A weight that is not a number and an index beyond the blend
+    /// shapes of the mesh are refused.
     pub fn set_skinned_mesh_blend_shape_weight(
         &mut self,
         entity: EntityId,
@@ -177,6 +205,18 @@ impl Runtime {
         let Some(inst) = self.skinned_mesh_for_entity_mut(entity) else {
             return false;
         };
+        if !weight.is_finite() {
+            return false;
+        }
+        let declared = inst.mesh.blend_shape_names.len();
+        let limit = if declared == 0 {
+            UNDECLARED_BLEND_SHAPE_LIMIT
+        } else {
+            declared
+        };
+        if index >= limit {
+            return false;
+        }
         if index >= inst.blend_shape_weights.len() {
             inst.blend_shape_weights.resize(index + 1, 0.0);
         }
@@ -322,12 +362,15 @@ fn skin_mesh(
                 .get(shape_idx)
                 .and_then(|deltas| deltas.get(index))
             {
-                point = point + to_vec3(delta).scale(weight);
+                // The weight is a percentage, so the delta moves the vertex by
+                // that share of it.
+                point = point + to_vec3(delta).scale(weight / 100.0);
             }
         }
         let normal = cooked.normals.get(index).map_or(Vec3::ZERO, to_vec3);
         let mut skinned_point = Vec3::ZERO;
         let mut skinned_normal = Vec3::ZERO;
+        let mut bone_weight = 0.0;
         if let Some(influence) = cooked.influences.get(index) {
             for slot in 0..4 {
                 let weight = influence.weights[slot];
@@ -339,7 +382,13 @@ fn skin_mesh(
                 };
                 skinned_point = skinned_point + matrix.project_point(point).scale(weight);
                 skinned_normal = skinned_normal + rotate_vector(matrix, normal).scale(weight);
+                bone_weight += weight;
             }
+        }
+        if bone_weight <= 0.0 {
+            // A vertex no bone moves keeps the position and the normal it has.
+            skinned_point = point;
+            skinned_normal = normal;
         }
         positions.push(skinned_point);
         normals.push(skinned_normal.normalize());

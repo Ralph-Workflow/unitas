@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using UnityEngine.Playables;
 using UnityEngine.SceneManagement;
 
 namespace UnityEngine
@@ -669,6 +670,17 @@ namespace UnityEngine
             {
                 audioSource.OnComponentDestroyed();
             }
+
+            if (component is SkinnedMeshRenderer skinnedMeshRenderer)
+            {
+                skinnedMeshRenderer.OnComponentDestroyed();
+            }
+
+            if (component is PlayableDirector playableDirector)
+            {
+                playableDirector.OnComponentDestroyed();
+            }
+
             if (!(component is MonoBehaviour behaviour))
             {
                 return;

@@ -281,7 +281,7 @@ namespace Unitas.Bridge
             SceneManager.RaiseSceneUnloaded(scene);
         }
 
-        private static void DeregisterUnloadedSceneObjects(Scene unloadedScene)
+        private void DeregisterUnloadedSceneObjects(Scene unloadedScene)
         {
             if (unloadedScene.handle == 0)
             {
@@ -301,6 +301,7 @@ namespace Unitas.Bridge
                 {
                     if (!go.IsPersistent)
                     {
+                        ReleaseSkinnedMesh(go.NativeEntityId);
                         UnityEngine.Object.DeregisterLiveObject(go);
                         IReadOnlyList<Component> comps = go.Components;
                         for (int j = 0; j < comps.Count; j++)
@@ -324,7 +325,7 @@ namespace Unitas.Bridge
             }
         }
 
-        private static void DeregisterReplacedSceneObjects(Scene loadedScene, LoadSceneMode mode)
+        private void DeregisterReplacedSceneObjects(Scene loadedScene, LoadSceneMode mode)
         {
             if (mode != LoadSceneMode.Single || loadedScene.handle == 0)
             {
@@ -344,6 +345,7 @@ namespace Unitas.Bridge
                 {
                     if (!go.IsPersistent)
                     {
+                        ReleaseSkinnedMesh(go.NativeEntityId);
                         UnityEngine.Object.DeregisterLiveObject(go);
                         IReadOnlyList<Component> comps = go.Components;
                         for (int j = 0; j < comps.Count; j++)
