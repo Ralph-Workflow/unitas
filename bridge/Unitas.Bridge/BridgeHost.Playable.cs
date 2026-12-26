@@ -384,7 +384,15 @@ namespace Unitas.Bridge
         public double GetTime(PlayableDirector director)
         {
             ulong handle = LookupDirectorHandle(director);
-            return handle != 0UL ? RuntimeInterop.unitas_runtime_director_get_time(_runtimeHandle, handle) : 0.0;
+            if (handle == 0UL)
+            {
+                return 0.0;
+            }
+
+            // The runtime answers a negative time when the director is gone, and
+            // a script never sees that sentinel.
+            double time = RuntimeInterop.unitas_runtime_director_get_time(_runtimeHandle, handle);
+            return time < 0.0 ? 0.0 : time;
         }
 
         /// <inheritdoc />
@@ -401,7 +409,15 @@ namespace Unitas.Bridge
         public double GetDuration(PlayableDirector director)
         {
             ulong handle = LookupDirectorHandle(director);
-            return handle != 0UL ? RuntimeInterop.unitas_runtime_director_get_duration(_runtimeHandle, handle) : 0.0;
+            if (handle == 0UL)
+            {
+                return 0.0;
+            }
+
+            // The runtime answers a negative duration when the director is gone,
+            // and a script never sees that sentinel.
+            double duration = RuntimeInterop.unitas_runtime_director_get_duration(_runtimeHandle, handle);
+            return duration < 0.0 ? 0.0 : duration;
         }
 
         /// <inheritdoc />

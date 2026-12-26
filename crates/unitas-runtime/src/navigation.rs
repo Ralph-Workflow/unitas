@@ -404,6 +404,10 @@ impl NavigationRuntimeWorld {
         changed
     }
 
+    pub fn remove_entity_layer(&mut self, entity: EntityId) -> bool {
+        self.entity_layers.remove(&entity).is_some()
+    }
+
     pub fn entity_layers(&self) -> &BTreeMap<EntityId, u32> {
         &self.entity_layers
     }

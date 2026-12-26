@@ -1142,6 +1142,11 @@ impl Runtime {
                 self.animation.remove_animator(*entity);
             }
         }
+        for entity in scene.graph.iter_breadth_first() {
+            if !self.persistent_entities.contains(&entity) {
+                let _ = self.navigation.remove_entity_layer(entity);
+            }
+        }
         match self.active_scene {
             Some(active) if active == index => {
                 self.active_scene = if self.scenes.is_empty() {

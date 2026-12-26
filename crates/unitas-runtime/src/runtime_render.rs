@@ -168,6 +168,16 @@ pub struct RenderMesh {
     pub bounds: Option<Aabb>,
 }
 
+/// The geometry a render mesh holds: the positions, normals, indices and uvs
+/// it draws.
+#[derive(Clone, Debug)]
+pub(crate) struct RenderMeshGeometry {
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub indices: Vec<u32>,
+    pub uvs: Vec<[f32; 2]>,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct SceneCamera {
     pub entity: Option<EntityId>,
@@ -722,6 +732,51 @@ impl Runtime {
         true
     }
 
+    /// Copies the geometry of the mesh at `from` into the mesh at `to` and
+    /// returns it, so a caller that adopts a mesh as its own draws the
+    /// geometry it adopted while the mesh it adopted stays untouched.
+    pub(crate) fn copy_render_mesh_geometry(
+        &mut self,
+        from: u64,
+        to: u64,
+    ) -> Option<RenderMeshGeometry> {
+        let source = self.render.meshes.get(&from)?;
+        let geometry = RenderMeshGeometry {
+            positions: source
+                .mesh
+                .positions
+                .iter()
+                .map(|position| [position.x, position.y, position.z])
+                .collect(),
+            normals: source
+                .mesh
+                .normals
+                .iter()
+                .map(|normal| [normal.x, normal.y, normal.z])
+                .collect(),
+            indices: source.mesh.indices.clone(),
+            uvs: source.attributes.uvs.clone(),
+        };
+        let target = self.render.meshes.get_mut(&to)?;
+        target.mesh.positions = geometry
+            .positions
+            .iter()
+            .map(|position| Vec3::new(position[0], position[1], position[2]))
+            .collect();
+        target.mesh.normals = geometry
+            .normals
+            .iter()
+            .map(|normal| Vec3::new(normal[0], normal[1], normal[2]))
+            .collect();
+        target.mesh.indices = geometry.indices.clone();
+        // The attributes carry the uvs and the tangents the renderer uploads,
+        // so they follow the geometry that was copied.
+        target.attributes = MeshAttributes::compute(&target.mesh, geometry.uvs.clone());
+        target.bounds = Aabb::from_positions(&target.mesh.positions);
+        self.render.bump_renderer_set_generation();
+        Some(geometry)
+    }
+
     pub(crate) fn destroy_render_mesh(&mut self, handle: u64) -> bool {
         let removed = self.render.meshes.remove(&handle).is_some();
         if removed {
@@ -854,6 +909,15 @@ impl Runtime {
         renderer
             .mesh
             .is_some_and(|mesh| self.render.meshes.contains_key(&mesh))
+    }
+
+    /// The mesh a renderer draws, so a caller can tell a renderer that draws
+    /// no mesh from one that draws a mesh the render store holds.
+    pub(crate) fn render_renderer_mesh(&self, handle: u64) -> Option<u64> {
+        self.render
+            .renderers
+            .get(&handle)
+            .and_then(|renderer| renderer.mesh)
     }
 
     /// The renderer records the render store holds, live and dead alike.

@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Unitas.Bridge.Scripting;
 using UnityEngine;
+using UnityEngine.Playables;
 using UnityEngine.SceneManagement;
 
 namespace Unitas.Bridge
@@ -302,6 +303,7 @@ namespace Unitas.Bridge
                     if (!go.IsPersistent)
                     {
                         ReleaseSkinnedMesh(go.NativeEntityId);
+                        ReleaseSceneDirectors(go);
                         UnityEngine.Object.DeregisterLiveObject(go);
                         IReadOnlyList<Component> comps = go.Components;
                         for (int j = 0; j < comps.Count; j++)
@@ -346,6 +348,7 @@ namespace Unitas.Bridge
                     if (!go.IsPersistent)
                     {
                         ReleaseSkinnedMesh(go.NativeEntityId);
+                        ReleaseSceneDirectors(go);
                         UnityEngine.Object.DeregisterLiveObject(go);
                         IReadOnlyList<Component> comps = go.Components;
                         for (int j = 0; j < comps.Count; j++)
@@ -388,7 +391,26 @@ namespace Unitas.Bridge
 
                 if (candidate is GameObject gameObject && BelongsToLoadedScene(gameObject))
                 {
+                    ReleaseSceneDirectors(gameObject);
                     UnityEngine.Object.DestroySceneObject(gameObject);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Releases the native director of every playable director on a game object, so
+        /// the native director and the timeline it owns are gone with the scene. The
+        /// managed component stays readable for the code that still holds it, the way
+        /// every other component of an unloaded scene stays.
+        /// </summary>
+        private void ReleaseSceneDirectors(GameObject owner)
+        {
+            IReadOnlyList<Component> components = owner.Components;
+            for (int index = 0; index < components.Count; index++)
+            {
+                if (components[index] is PlayableDirector director)
+                {
+                    ((IPlayableDirectorProvider)this).Destroy(director);
                 }
             }
         }

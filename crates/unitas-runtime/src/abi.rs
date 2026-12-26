@@ -1517,6 +1517,20 @@ pub fn test_is_persistent_entity(handle: u64, entity: u64) -> Result<bool, Runti
     }
 }
 
+pub fn test_skinned_mesh_renderer_mesh(
+    handle: u64,
+    entity: u64,
+) -> Result<Option<u64>, RuntimeError> {
+    match with_runtime_state_err(handle, |state| {
+        Ok(state
+            .runtime
+            .skinned_mesh_renderer_mesh(EntityId::new(entity)))
+    }) {
+        Ok(res) => res,
+        Err(err) => Err(err),
+    }
+}
+
 pub fn test_read_animator_goal_position(
     handle: u64,
     entity: u64,
@@ -1773,16 +1787,6 @@ fn read_path_buffer(
             Err(-3)
         }
     }
-}
-
-/// The mutable-state accessor the skinned-mesh bindings use; `with_runtime_state`
-/// already hands out `&mut RuntimeState`, so this is the same accessor under the
-/// name the mutating ABI modules call it by.
-pub(crate) fn with_runtime_state_mut<T>(
-    handle: u64,
-    action: impl FnOnce(&mut RuntimeState) -> T,
-) -> Result<T, i32> {
-    with_runtime_state(handle, action)
 }
 
 pub(crate) fn with_runtime_state<T>(

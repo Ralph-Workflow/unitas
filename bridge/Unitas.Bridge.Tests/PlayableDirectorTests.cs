@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using Unitas.Bridge;
 using UnityEngine;
 using UnityEngine.Playables;
+using UnityEngine.SceneManagement;
 
 namespace Unitas.Bridge.Tests
 {
@@ -20,6 +21,10 @@ namespace Unitas.Bridge.Tests
             DestroyingTheDirectorReleasesTheNativeHandle();
             CallsAgainstADisposedHostAreSafe();
             NativeDeclarationsKeepThePinnedWidths();
+            DirectorsAreIsolatedFromEachOther();
+            ANullProviderAnswersTheDefaults();
+            ASceneReloadReleasesTheNativeDirector();
+            ASceneUnloadReleasesTheNativeDirector();
         }
 
         private static void ManagedDirectorDrivesTheNativeTimeline()
@@ -175,6 +180,141 @@ namespace Unitas.Bridge.Tests
             provider.Destroy(director);
 
             UnityEngine.Object.Destroy(owner);
+        }
+
+        private static void DirectorsAreIsolatedFromEachOther()
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                GameObject firstOwner = new GameObject("FirstDirectorOwner");
+                GameObject secondOwner = new GameObject("SecondDirectorOwner");
+                try
+                {
+                    PlayableDirector first = firstOwner.AddComponent<PlayableDirector>();
+                    PlayableDirector second = secondOwner.AddComponent<PlayableDirector>();
+
+                    first.wrapMode = DirectorWrapMode.Loop;
+                    second.wrapMode = DirectorWrapMode.None;
+                    first.Play();
+
+                    Check.Equal("The first director keeps its own wrap mode", (int)DirectorWrapMode.Loop, (int)first.wrapMode);
+                    Check.Equal("The second director keeps its own wrap mode", (int)DirectorWrapMode.None, (int)second.wrapMode);
+                    Check.Equal("The first director plays", (int)PlayState.Playing, (int)first.state);
+                    Check.Equal("The second director stays paused", (int)PlayState.Paused, (int)second.state);
+
+                    second.Play();
+                    first.Stop();
+
+                    Check.Equal("The stopped director is paused", (int)PlayState.Paused, (int)first.state);
+                    Check.Equal("The other director keeps playing", (int)PlayState.Playing, (int)second.state);
+                    Check.Equal("The first director keeps its own wrap mode", (int)DirectorWrapMode.Loop, (int)first.wrapMode);
+                    Check.Equal("The second director keeps its own wrap mode", (int)DirectorWrapMode.None, (int)second.wrapMode);
+                }
+                finally
+                {
+                    UnityEngine.Object.Destroy(firstOwner);
+                    UnityEngine.Object.Destroy(secondOwner);
+                }
+            }
+        }
+
+        private static void ANullProviderAnswersTheDefaults()
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                IPlayableDirectorProvider? provider = PlayableDirector.Provider;
+                if (provider == null)
+                {
+                    throw new InvalidOperationException("The playable director provider is missing.");
+                }
+
+                GameObject owner = new GameObject("NullProviderDirectorOwner");
+                try
+                {
+                    PlayableDirector director = owner.AddComponent<PlayableDirector>();
+
+                    PlayableDirector.Provider = null;
+                    try
+                    {
+                        Check.Equal("A director without a provider has no time", 0.0, director.time);
+                        Check.Equal("A director without a provider has no duration", 0.0, director.duration);
+                        Check.Equal("A director without a provider is paused", (int)PlayState.Paused, (int)director.state);
+                        Check.Equal("A director without a provider holds the last frame", (int)DirectorWrapMode.Hold, (int)director.wrapMode);
+                    }
+                    finally
+                    {
+                        PlayableDirector.Provider = provider;
+                    }
+                }
+                finally
+                {
+                    UnityEngine.Object.Destroy(owner);
+                }
+            }
+        }
+
+        private static void ASceneReloadReleasesTheNativeDirector()
+        {
+            FakeSceneProvider scenes = new FakeSceneProvider("assets/Level1.unity", "assets/Level2.unity");
+            FakeSceneBackend backend = new FakeSceneBackend();
+            using (BridgeHost host = new BridgeHost())
+            {
+                host.Provider = scenes;
+                host.Backend = backend;
+
+                IPlayableDirectorProvider? provider = PlayableDirector.Provider;
+                if (provider == null)
+                {
+                    throw new InvalidOperationException("The playable director provider is missing.");
+                }
+
+                SceneManager.LoadScene("Level1", LoadSceneMode.Single);
+
+                GameObject owner = new GameObject("ReloadedDirectorOwner");
+                PlayableDirector director = owner.AddComponent<PlayableDirector>();
+                director.Play();
+                Check.Equal("The native plays the director", (int)PlayState.Playing, (int)provider.GetState(director));
+
+                // A single-mode load destroys the objects of the replaced scene, and the
+                // teardown has to take the native director with it.
+                SceneManager.LoadScene("Level2", LoadSceneMode.Single);
+
+                Check.Equal("The scene teardown releases the native director", (int)PlayState.Paused, (int)provider.GetState(director));
+                Check.Equal("The scene teardown releases the native time", 0.0, provider.GetTime(director));
+                Check.Equal("The scene teardown releases the native wrap mode", (int)DirectorWrapMode.Hold, (int)provider.GetWrapMode(director));
+            }
+        }
+
+        private static void ASceneUnloadReleasesTheNativeDirector()
+        {
+            FakeSceneProvider scenes = new FakeSceneProvider("assets/Level1.unity", "assets/Level2.unity");
+            FakeSceneBackend backend = new FakeSceneBackend();
+            using (BridgeHost host = new BridgeHost())
+            {
+                host.Provider = scenes;
+                host.Backend = backend;
+
+                IPlayableDirectorProvider? provider = PlayableDirector.Provider;
+                if (provider == null)
+                {
+                    throw new InvalidOperationException("The playable director provider is missing.");
+                }
+
+                SceneManager.LoadScene("Level1", LoadSceneMode.Single);
+
+                GameObject owner = new GameObject("UnloadedDirectorOwner");
+                PlayableDirector director = owner.AddComponent<PlayableDirector>();
+                director.Play();
+                Check.Equal("The native plays the unloaded director", (int)PlayState.Playing, (int)provider.GetState(director));
+
+                // An unload takes the objects of the scene with it, and the teardown
+                // has to take the native director with them.
+                SceneManager.UnloadScene("Level1");
+
+                Check.Equal("The scene unload releases the native director", (int)PlayState.Paused, (int)provider.GetState(director));
+                Check.Equal("The scene unload releases the native time", 0.0, provider.GetTime(director));
+                Check.Equal("The scene unload releases the native wrap mode", (int)DirectorWrapMode.Hold, (int)provider.GetWrapMode(director));
+            }
         }
 
         private static void NativeDeclarationsKeepThePinnedWidths()

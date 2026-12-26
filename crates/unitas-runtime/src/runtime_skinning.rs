@@ -25,7 +25,9 @@ pub struct SkinnedMeshInstance {
     pub update_when_offscreen: bool,
     pub shared_mesh_handle: u64,
     pub blend_shape_weights: Vec<f32>,
-    pub blend_weights_dirty: bool,
+    /// Whether the mesh needs a new skin, because its bones or the geometry it
+    /// draws changed since the last update.
+    pub deform_dirty: bool,
 }
 
 impl Runtime {
@@ -66,7 +68,7 @@ impl Runtime {
                 update_when_offscreen: false,
                 shared_mesh_handle: render_mesh,
                 blend_shape_weights,
-                blend_weights_dirty: false,
+                deform_dirty: false,
             },
         );
         render_mesh
@@ -121,6 +123,13 @@ impl Runtime {
         self.render.skinned_meshes.get(&handle)
     }
 
+    /// The mesh the renderer of `entity`'s skinned mesh draws, so a caller can
+    /// tell a renderer that draws no mesh from one that draws a mesh.
+    pub fn skinned_mesh_renderer_mesh(&self, entity: EntityId) -> Option<u64> {
+        let instance = self.skinned_mesh_for_entity(entity)?;
+        self.render_renderer_mesh(instance.renderer)
+    }
+
     /// Returns a mutable reference to the skinned mesh instance for `entity`.
     pub fn skinned_mesh_for_entity_mut(
         &mut self,
@@ -130,8 +139,10 @@ impl Runtime {
         self.render.skinned_meshes.get_mut(&handle)
     }
 
-    /// Sets the shared mesh handle for `entity`'s skinned mesh instance and
-    /// points the renderer of the instance at the mesh the caller named.
+    /// Sets the shared mesh handle for `entity`'s skinned mesh instance. The
+    /// renderer of the instance keeps drawing the mesh of the instance itself,
+    /// so a mesh the caller names is copied into it and the shared mesh stays
+    /// untouched; a cleared mesh leaves the renderer drawing nothing.
     pub fn set_skinned_mesh_shared_mesh(&mut self, entity: EntityId, mesh_handle: u64) -> bool {
         let Some(handle) = self.skinned_mesh_handle_for_entity(entity) else {
             return false;
@@ -144,11 +155,33 @@ impl Runtime {
         else {
             return false;
         };
-        let renderer = self.create_render_renderer(Some(entity), Some(mesh_handle), None);
-        let _ = self.destroy_render_renderer(previous_renderer);
+        if mesh_handle != 0
+            && mesh_handle != handle
+            && let Some(geometry) = self.copy_render_mesh_geometry(mesh_handle, handle)
+            && let Some(instance) = self.render.skinned_meshes.get_mut(&handle)
+        {
+            instance.mesh.positions = geometry.positions;
+            instance.mesh.normals = geometry.normals;
+            instance.mesh.uvs = geometry.uvs;
+            instance.mesh.indices = geometry.indices;
+        }
+        // The renderer draws the mesh of the instance itself, so the skinning
+        // always reaches the mesh that is drawn, and a cleared mesh leaves the
+        // renderer with no mesh at all.
+        let drawn_mesh = (mesh_handle != 0).then_some(handle);
+        let renderer = if self.render_renderer_mesh(previous_renderer) == drawn_mesh {
+            previous_renderer
+        } else {
+            let renderer = self.create_render_renderer(Some(entity), drawn_mesh, None);
+            let _ = self.destroy_render_renderer(previous_renderer);
+            renderer
+        };
         if let Some(instance) = self.render.skinned_meshes.get_mut(&handle) {
             instance.renderer = renderer;
             instance.shared_mesh_handle = mesh_handle;
+            // The mesh keeps the pose it had, so the next update skins it
+            // again with the bones and the geometry that are set now.
+            instance.deform_dirty = true;
         }
         true
     }
@@ -177,6 +210,9 @@ impl Runtime {
         };
         inst.bone_versions = vec![u64::MAX; bones.len()];
         inst.bones = bones;
+        // The mesh keeps the pose of the bones it had, so a change of the
+        // bones skins the mesh again on the next update.
+        inst.deform_dirty = true;
         true
     }
 
@@ -221,7 +257,7 @@ impl Runtime {
             inst.blend_shape_weights.resize(index + 1, 0.0);
         }
         inst.blend_shape_weights[index] = weight;
-        inst.blend_weights_dirty = true;
+        inst.deform_dirty = true;
         true
     }
 
@@ -273,6 +309,11 @@ impl Runtime {
             let Some(instance) = self.render.skinned_meshes.get(&handle) else {
                 continue;
             };
+            // A cleared shared mesh leaves the renderer drawing nothing, so
+            // there is no geometry to upload.
+            if instance.shared_mesh_handle == 0 {
+                continue;
+            }
             let mut matrices = Vec::with_capacity(instance.bones.len());
             let mut versions = Vec::with_capacity(instance.bones.len());
             let mut changed = false;
@@ -288,7 +329,7 @@ impl Runtime {
                 versions.push(version);
                 matrices.push(matrix);
             }
-            if !changed && !instance.blend_weights_dirty {
+            if !changed && !instance.deform_dirty {
                 continue;
             }
             let mesh_matrix = self
@@ -303,7 +344,7 @@ impl Runtime {
             self.update_render_mesh_positions_normals(handle, positions, normals);
             if let Some(instance) = self.render.skinned_meshes.get_mut(&handle) {
                 instance.bone_versions = versions;
-                instance.blend_weights_dirty = false;
+                instance.deform_dirty = false;
                 instance.updates += 1;
             }
         }

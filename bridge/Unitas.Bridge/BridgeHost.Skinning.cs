@@ -10,8 +10,6 @@ namespace Unitas.Bridge
     /// </summary>
     public sealed partial class BridgeHost : ISkinnedMeshRendererProvider
     {
-        private readonly HashSet<ulong> _skinnedMeshEntities = new HashSet<ulong>();
-
         /// <summary>The managed mesh of every native mesh handle a skinned mesh
         /// draws. The runtime holds the handle alone, so the managed side keeps
         /// the mesh it belongs to.</summary>
@@ -30,22 +28,19 @@ namespace Unitas.Bridge
                 return 0UL;
             }
 
-            if (!_skinnedMeshEntities.Contains(entity))
+            // The runtime owns the skinned mesh state and its create is idempotent,
+            // so the managed side keeps no shadow of it.
+            if (RuntimeInterop.unitas_runtime_skinned_mesh_create(_runtimeHandle, entity) == 0UL)
             {
-                if (RuntimeInterop.unitas_runtime_skinned_mesh_create(_runtimeHandle, entity) == 0UL)
-                {
-                    return 0UL;
-                }
-
-                _skinnedMeshEntities.Add(entity);
+                return 0UL;
             }
 
             return entity;
         }
 
-        /// <summary>The entity of a renderer that already holds a native skinned
-        /// mesh, without creating one. A read of the native state never brings
-        /// a mesh to life.</summary>
+        /// <summary>The entity of a renderer. A read of the native state never
+        /// brings a mesh to life: the native getters answer zero when the entity
+        /// carries no skinned mesh.</summary>
         private ulong GetSkinnedMeshEntity(SkinnedMeshRenderer renderer)
         {
             if (_isDisposed || _runtimeHandle == 0UL || renderer == null || renderer.IsDestroyed)
@@ -60,7 +55,7 @@ namespace Unitas.Bridge
             }
 
             ulong entity = owner.NativeEntityId;
-            if (entity == 0UL || !_skinnedMeshEntities.Contains(entity))
+            if (entity == 0UL)
             {
                 return 0UL;
             }
@@ -307,15 +302,12 @@ namespace Unitas.Bridge
         /// component or an unloaded scene takes the mesh with it.</summary>
         internal void ReleaseSkinnedMesh(ulong entity)
         {
-            if (entity == 0UL || !_skinnedMeshEntities.Remove(entity))
+            if (entity == 0UL || _isDisposed || _runtimeHandle == 0UL)
             {
                 return;
             }
 
-            if (!_isDisposed && _runtimeHandle != 0UL)
-            {
-                RuntimeInterop.unitas_runtime_skinned_mesh_destroy(_runtimeHandle, entity);
-            }
+            RuntimeInterop.unitas_runtime_skinned_mesh_destroy(_runtimeHandle, entity);
         }
 
         /// <summary>The managed transform of an entity, or null when the entity
@@ -334,7 +326,6 @@ namespace Unitas.Bridge
         /// is destroyed as a whole, so the native meshes need no teardown.</summary>
         internal void ClearSkinnedMeshState()
         {
-            _skinnedMeshEntities.Clear();
             _sharedMeshes.Clear();
         }
     }

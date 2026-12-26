@@ -2,6 +2,7 @@ use std::error::Error;
 
 use unitas_asset::cooked_skinned::{CookedSkinnedMesh, VertexSkinInfluences};
 use unitas_core::EntityId;
+use unitas_render::Vec3;
 use unitas_runtime::{LoadSceneMode, Runtime};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -137,6 +138,20 @@ fn cooked_boneless_mesh() -> CookedSkinnedMesh {
     mesh.inverse_bind_matrices.clear();
     mesh.influences.clear();
     mesh
+}
+
+/// The triangle the caller names as the shared mesh of a skinned mesh: twice
+/// the size of the one the skinned mesh carries.
+fn shared_mesh_geometry() -> (Vec<Vec3>, Vec<Vec3>, Vec<u32>) {
+    (
+        vec![
+            Vec3::new(2.0, 0.0, 0.0),
+            Vec3::new(0.0, 2.0, 0.0),
+            Vec3::new(0.0, 0.0, 2.0),
+        ],
+        vec![Vec3::new(0.0, 0.0, 1.0); 3],
+        vec![0, 1, 2],
+    )
 }
 
 fn load_rigged_runtime() -> Result<(Runtime, EntityId, EntityId, EntityId), Box<dyn Error>> {
@@ -336,6 +351,104 @@ fn a_skinned_mesh_without_bones_keeps_its_positions() -> TestResult {
     assert_position(&posed[0], [1.0, 0.0, 0.0], "the first vertex");
     assert_position(&posed[1], [0.0, 1.0, 0.0], "the second vertex");
     assert_position(&posed[2], [0.0, 0.0, 1.0], "the third vertex");
+    Ok(())
+}
+
+#[test]
+fn clearing_the_bones_restores_the_bind_pose() -> TestResult {
+    let (mut runtime, character, bone_a, _bone_b) = load_rigged_runtime()?;
+    runtime.create_skinned_mesh(character, cooked_skinned_mesh());
+
+    runtime.tick(0.016)?;
+    move_bone(&mut runtime, bone_a, [5.0, 2.0, 0.0])?;
+    runtime.tick(0.016)?;
+    let posed = rendered_positions(&runtime, character);
+    assert_position(
+        &posed[0],
+        [6.0, 2.0, 0.0],
+        "the vertex bound to the moved bone",
+    );
+
+    runtime.set_skinned_mesh_bones(character, Vec::new());
+    runtime.tick(0.016)?;
+    let restored = rendered_positions(&runtime, character);
+    assert_eq!(restored.len(), 3);
+    assert_position(
+        &restored[0],
+        [1.0, 0.0, 0.0],
+        "the vertex back in the bind pose",
+    );
+    assert_position(
+        &restored[1],
+        [0.0, 1.0, 0.0],
+        "the second vertex back in the bind pose",
+    );
+    assert_position(
+        &restored[2],
+        [0.0, 0.0, 1.0],
+        "the third vertex back in the bind pose",
+    );
+    Ok(())
+}
+
+#[test]
+fn a_swapped_shared_mesh_keeps_the_drawn_mesh_deformed() -> TestResult {
+    let (mut runtime, character, bone_a, bone_b) = load_rigged_runtime()?;
+    runtime.create_skinned_mesh(character, cooked_skinned_mesh());
+
+    let (positions, normals, indices) = shared_mesh_geometry();
+    let shared = runtime.register_render_mesh(positions, normals, indices);
+    // A renderer that draws the shared mesh, so the test sees whether the
+    // skinning writes into the mesh the caller named.
+    runtime.register_render_renderer(Some(bone_b), Some(shared), None);
+
+    assert!(
+        runtime.set_skinned_mesh_shared_mesh(character, shared),
+        "the shared mesh is adopted"
+    );
+
+    move_bone(&mut runtime, bone_a, [5.0, 2.0, 0.0])?;
+    runtime.tick(0.016)?;
+
+    // The drawn mesh is the mesh the skinned mesh owns, so it follows the
+    // bones even though the caller named another mesh.
+    let drawn = rendered_positions(&runtime, character);
+    assert_eq!(drawn.len(), 3);
+    assert_position(
+        &drawn[0],
+        [7.0, 2.0, 0.0],
+        "the vertex bound to the moved bone",
+    );
+    assert_position(
+        &drawn[1],
+        [0.0, 2.0, 0.0],
+        "the vertex bound to the bone that stood still",
+    );
+    assert_position(
+        &drawn[2],
+        [2.5, 1.0, 2.0],
+        "the vertex between the two bones",
+    );
+
+    // The mesh the caller named is a shared asset, so the skinning leaves it
+    // alone.
+    let shared_positions = rendered_positions(&runtime, bone_b);
+    assert_eq!(shared_positions.len(), 3);
+    assert_position(
+        &shared_positions[0],
+        [2.0, 0.0, 0.0],
+        "the shared mesh keeps its own vertices",
+    );
+    assert_position(
+        &shared_positions[1],
+        [0.0, 2.0, 0.0],
+        "the shared mesh keeps its own vertices",
+    );
+    assert_position(
+        &shared_positions[2],
+        [0.0, 0.0, 2.0],
+        "the shared mesh keeps its own vertices",
+    );
     Ok(())
 }
 

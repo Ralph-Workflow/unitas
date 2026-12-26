@@ -2122,4 +2122,65 @@ mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn an_additive_scene_unload_removes_the_layers_of_the_unloaded_scene()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let first = layered_scene("first", Some(8)).encode()?;
+        let second = layered_scene("second", Some(3)).encode()?;
+
+        let mut runtime = Runtime::new()?;
+        runtime.load_cooked_scene_bytes_with_hook(&first, LoadSceneMode::Single, |_, f| f())?;
+        let first_entity = EntityId::new(1);
+        let additive_base = runtime.next_entity_base();
+        runtime.load_cooked_scene_bytes_with_hook(&second, LoadSceneMode::Additive, |_, f| f())?;
+        let second_entity = EntityId::new(additive_base);
+        assert_eq!(
+            runtime.navigation.entity_layers().get(&second_entity),
+            Some(&3),
+            "the additive scene records its authored layer"
+        );
+
+        runtime.unload_scene("second")?;
+        assert_eq!(
+            runtime.navigation.entity_layers().get(&second_entity),
+            None,
+            "the layers of the unloaded scene are gone: {:?}",
+            runtime.navigation.entity_layers()
+        );
+        assert_eq!(
+            runtime.navigation.entity_layers().get(&first_entity),
+            Some(&8),
+            "the layers of the still loaded scene remain"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_additive_scene_unload_keeps_the_layers_of_the_persistent_entities()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let first = layered_scene("first", Some(8)).encode()?;
+        let mut cooked = layered_scene("second", Some(3));
+        cooked.scripts.push(CookedScript {
+            entity: 0,
+            guid: String::from("0123456789abcdef0123456789abcdef"),
+            fields: BTreeMap::new(),
+        });
+        let second = cooked.encode()?;
+
+        let mut runtime = Runtime::new()?;
+        runtime.load_cooked_scene_bytes_with_hook(&first, LoadSceneMode::Single, |_, f| f())?;
+        let additive_base = runtime.next_entity_base();
+        runtime.load_cooked_scene_bytes_with_hook(&second, LoadSceneMode::Additive, |_, f| f())?;
+        let second_entity = EntityId::new(additive_base);
+        runtime.dont_destroy_on_load(second_entity)?;
+
+        runtime.unload_scene("second")?;
+        assert_eq!(
+            runtime.navigation.entity_layers().get(&second_entity),
+            Some(&3),
+            "the layer of a persistent entity survives the unload"
+        );
+        Ok(())
+    }
 }

@@ -19,6 +19,11 @@ namespace Unitas.Bridge.Tests
             DestroyingTheRendererReleasesTheNativeHandle();
             CallsAgainstADisposedHostAreSafe();
             NativeDeclarationsKeepThePinnedWidths();
+            PublicGettersAnswerTheLiveRenderer();
+            NegativeBlendShapeIndexThrows();
+            ClearingTheSkinningStateEmptiesTheGetters();
+            ANullProviderAnswersTheDefaults();
+            ANativelyCreatedMeshIsReadable();
         }
 
         private static void ManagedRendererDrivesTheNativeSkinning()
@@ -228,6 +233,220 @@ namespace Unitas.Bridge.Tests
             provider.Destroy(renderer);
 
             UnityEngine.Object.Destroy(root);
+        }
+
+        private static void PublicGettersAnswerTheLiveRenderer()
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                GameObject root = new GameObject("PublicGetterSkinRoot");
+                GameObject boneA = new GameObject("PublicGetterBoneA");
+                GameObject boneB = new GameObject("PublicGetterBoneB");
+                try
+                {
+                    SkinnedMeshRenderer renderer = root.AddComponent<SkinnedMeshRenderer>();
+
+                    Check.That("The skinned mesh renderer is a behaviour", renderer is Behaviour);
+
+                    Mesh mesh = new Mesh();
+                    mesh.vertices = new[]
+                    {
+                        new Vector3(0f, 0f, 0f),
+                        new Vector3(1f, 0f, 0f),
+                        new Vector3(0f, 1f, 0f),
+                    };
+                    mesh.normals = new[]
+                    {
+                        new Vector3(0f, 0f, 1f),
+                        new Vector3(0f, 0f, 1f),
+                        new Vector3(0f, 0f, 1f),
+                    };
+                    mesh.triangles = new[] { 0, 1, 2 };
+
+                    renderer.sharedMesh = mesh;
+                    renderer.rootBone = boneA.transform;
+                    renderer.bones = new[] { boneA.transform, boneB.transform };
+                    renderer.updateWhenOffscreen = true;
+                    renderer.SetBlendShapeWeight(0, 42.5f);
+
+                    Check.That("The public getter answers the shared mesh", ReferenceEquals(renderer.sharedMesh, mesh));
+                    Check.That("The public getter answers the root bone", ReferenceEquals(renderer.rootBone, boneA.transform));
+                    Check.Equal("The public getter answers the bone count", 2, renderer.bones.Length);
+                    Check.That("The public getter answers the first bone", ReferenceEquals(renderer.bones[0], boneA.transform));
+                    Check.That("The public getter answers the second bone", ReferenceEquals(renderer.bones[1], boneB.transform));
+                    Check.Equal("The public getter answers the offscreen flag", true, renderer.updateWhenOffscreen);
+                    Check.Equal("The public getter answers the blend shape weight", 42.5f, renderer.GetBlendShapeWeight(0));
+                }
+                finally
+                {
+                    UnityEngine.Object.Destroy(root);
+                    UnityEngine.Object.Destroy(boneA);
+                    UnityEngine.Object.Destroy(boneB);
+                }
+            }
+        }
+
+        private static void NegativeBlendShapeIndexThrows()
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                GameObject root = new GameObject("NegativeIndexSkinRoot");
+                try
+                {
+                    SkinnedMeshRenderer renderer = root.AddComponent<SkinnedMeshRenderer>();
+
+                    bool readThrew = false;
+                    try
+                    {
+                        renderer.GetBlendShapeWeight(-1);
+                    }
+                    catch (ArgumentOutOfRangeException)
+                    {
+                        readThrew = true;
+                    }
+
+                    Check.That("A negative blend shape index throws on read", readThrew);
+
+                    bool writeThrew = false;
+                    try
+                    {
+                        renderer.SetBlendShapeWeight(-1, 1f);
+                    }
+                    catch (ArgumentOutOfRangeException)
+                    {
+                        writeThrew = true;
+                    }
+
+                    Check.That("A negative blend shape index throws on write", writeThrew);
+                }
+                finally
+                {
+                    UnityEngine.Object.Destroy(root);
+                }
+            }
+        }
+
+        private static void ClearingTheSkinningStateEmptiesTheGetters()
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                GameObject root = new GameObject("ClearedSkinRoot");
+                GameObject bone = new GameObject("ClearedSkinBone");
+                try
+                {
+                    SkinnedMeshRenderer renderer = root.AddComponent<SkinnedMeshRenderer>();
+
+                    Mesh mesh = new Mesh();
+                    mesh.vertices = new[]
+                    {
+                        new Vector3(0f, 0f, 0f),
+                        new Vector3(1f, 0f, 0f),
+                        new Vector3(0f, 1f, 0f),
+                    };
+                    mesh.normals = new[]
+                    {
+                        new Vector3(0f, 0f, 1f),
+                        new Vector3(0f, 0f, 1f),
+                        new Vector3(0f, 0f, 1f),
+                    };
+                    mesh.triangles = new[] { 0, 1, 2 };
+
+                    renderer.sharedMesh = mesh;
+                    renderer.rootBone = bone.transform;
+                    renderer.bones = new[] { bone.transform };
+
+                    renderer.sharedMesh = null;
+                    renderer.rootBone = null;
+                    renderer.bones = null!;
+
+                    Check.That("The cleared renderer draws no mesh", renderer.sharedMesh == null);
+                    Check.That("The cleared renderer has no root bone", renderer.rootBone == null);
+                    Check.Equal("The cleared renderer has no bones", 0, renderer.bones.Length);
+                }
+                finally
+                {
+                    UnityEngine.Object.Destroy(root);
+                    UnityEngine.Object.Destroy(bone);
+                }
+            }
+        }
+
+        private static void ANullProviderAnswersTheDefaults()
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                ISkinnedMeshRendererProvider? provider = SkinnedMeshRenderer.Provider;
+                if (provider == null)
+                {
+                    throw new InvalidOperationException("The skinned mesh renderer provider is missing.");
+                }
+
+                GameObject root = new GameObject("NullProviderSkinRoot");
+                try
+                {
+                    SkinnedMeshRenderer renderer = root.AddComponent<SkinnedMeshRenderer>();
+
+                    SkinnedMeshRenderer.Provider = null;
+                    try
+                    {
+                        Check.That("A renderer without a provider draws no mesh", renderer.sharedMesh == null);
+                        Check.That("A renderer without a provider has no root bone", renderer.rootBone == null);
+                        Check.Equal("A renderer without a provider has no bones", 0, renderer.bones.Length);
+                        Check.Equal("A renderer without a provider is not updated offscreen", false, renderer.updateWhenOffscreen);
+                        Check.Equal("A renderer without a provider has no blend shape weight", 0f, renderer.GetBlendShapeWeight(0));
+                    }
+                    finally
+                    {
+                        SkinnedMeshRenderer.Provider = provider;
+                    }
+                }
+                finally
+                {
+                    UnityEngine.Object.Destroy(root);
+                }
+            }
+        }
+
+        private static void ANativelyCreatedMeshIsReadable()
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                GameObject root = new GameObject("NativeSkinRoot");
+                GameObject bone = new GameObject("NativeSkinBone");
+                try
+                {
+                    SkinnedMeshRenderer renderer = root.AddComponent<SkinnedMeshRenderer>();
+
+                    ulong runtime = host.Handle;
+                    ulong entity = root.NativeEntityId;
+
+                    // The runtime holds the skinned mesh before any managed setter runs.
+                    Check.That(
+                        "The runtime creates the skinned mesh",
+                        RuntimeInterop.unitas_runtime_skinned_mesh_create(runtime, entity) != 0UL);
+                    Check.Equal(
+                        "The runtime keeps the blend shape weight",
+                        0,
+                        RuntimeInterop.unitas_runtime_skinned_mesh_set_blend_shape_weight(runtime, entity, 0, 42.5f));
+                    Check.Equal(
+                        "The runtime keeps the offscreen flag",
+                        0,
+                        RuntimeInterop.unitas_runtime_skinned_mesh_set_update_when_offscreen(runtime, entity, 1));
+                    Check.Equal(
+                        "The runtime keeps the root bone",
+                        0,
+                        RuntimeInterop.unitas_runtime_skinned_mesh_set_root_bone(runtime, entity, bone.NativeEntityId));
+
+                    Check.Equal("The public getter reads the native blend shape weight", 42.5f, renderer.GetBlendShapeWeight(0));
+                    Check.Equal("The public getter reads the native offscreen flag", true, renderer.updateWhenOffscreen);
+                    Check.That("The public getter reads the native root bone", ReferenceEquals(renderer.rootBone, bone.transform));
+                }
+                finally
+                {
+                    UnityEngine.Object.Destroy(root);
+                    UnityEngine.Object.Destroy(bone);
+                }
+            }
         }
 
         private static void NativeDeclarationsKeepThePinnedWidths()
