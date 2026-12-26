@@ -7,6 +7,9 @@ namespace UnityEngine
     {
         /// <summary>Pauses or resumes the gameplay mix.</summary>
         void SetGameplayPaused(bool paused);
+
+        /// <summary>Scales the whole output by the listener volume.</summary>
+        void SetMasterVolume(float volume);
     }
 
     public sealed class AudioListener : Behaviour
@@ -14,8 +17,18 @@ namespace UnityEngine
         private static IAudioListenerProvider? s_provider;
         private static Func<IAudioListenerProvider?>? s_defaultProviderFactory;
         private static bool s_pause;
+        private static float s_volume = 1.0f;
 
-        public static float volume { get; set; } = 1.0f;
+        /// <summary>Scales the whole output. The bridge applies it to the runtime.</summary>
+        public static float volume
+        {
+            get => s_volume;
+            set
+            {
+                s_volume = value;
+                Provider?.SetMasterVolume(value);
+            }
+        }
 
         /// <summary>Pauses the audio mix. The bridge applies it to the runtime.</summary>
         public static bool pause

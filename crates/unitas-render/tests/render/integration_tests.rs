@@ -9,7 +9,7 @@ use unitas_render::{
     Camera, DirectionalLight, Image, Mat4, MeshInstance, RenderScene, Vec3, cube, look_at,
 };
 
-use super::render_tests::shared_renderer;
+use super::render_tests::{pbr_center_bytes, shared_renderer};
 
 fn decode_bmp_pixel(bmp: &[u8], width: u32, height: u32, x: u32, y: u32) -> [u8; 3] {
     let row_bytes = (width as usize) * 3;
@@ -100,7 +100,7 @@ fn assert_bmp_round_trip(
     assert_eq!(bmp_bytes, img1.to_bmp_bytes());
     assert_eq!(bmp_bytes, img2.to_bmp_bytes());
     let bmp_center = decode_bmp_pixel(&bmp_bytes, width, height, width / 2, height / 2);
-    assert_eq!(bmp_center, [255, 128, 64]);
+    assert_eq!(bmp_center, [247, 125, 64]);
     Ok(())
 }
 
@@ -140,7 +140,9 @@ fn material_to_pixel_end_to_end_pipeline() -> Result<(), Box<dyn std::error::Err
     let silhouette_2 = img2.pixels.iter().filter(|&&px| px != [0, 0, 0]).count();
     assert!(silhouette_1 > 0);
     assert_eq!(silhouette_1, silhouette_2);
-    assert_eq!(img1.get_pixel(32, 32), [255, 128, 64]);
+    let expected_center = pbr_center_bytes([1.0, 0.5, 0.25], [1.0, 1.0, 1.0], 1.0, 1.0);
+    assert_eq!(expected_center, [247, 125, 64]);
+    assert_eq!(img1.get_pixel(32, 32), expected_center);
 
     assert_bmp_round_trip(&img1, &img2, 64, 64)?;
 

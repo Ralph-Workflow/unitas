@@ -481,6 +481,22 @@ pub extern "C" fn unitas_runtime_audio_set_volume(handle: u64, entity: u64, volu
 }
 
 ffi_export! {
+pub extern "C" fn unitas_runtime_audio_set_master_volume(handle: u64, volume: f32) -> i32 {
+    if !volume.is_finite() {
+        return -2;
+    }
+    match with_runtime_state(handle, |state| {
+        state.runtime.audio_mut().set_master_volume(volume);
+        state.clear_error();
+        0
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
 pub extern "C" fn unitas_runtime_audio_set_pitch(handle: u64, entity: u64, pitch: f32) -> i32 {
     if entity == 0 || !pitch.is_finite() {
         return -2;
@@ -2389,6 +2405,29 @@ mod tests {
             0
         );
         assert_eq!(unitas_runtime_destroy(handle), 0);
+    }
+
+    #[test]
+    fn the_master_volume_scales_the_mixed_output() -> Result<(), Box<dyn std::error::Error>> {
+        let handle = unitas_runtime_new();
+        assert_ne!(handle, 0);
+        let entity = unitas_runtime_audio_create(handle, 1);
+        assert_ne!(entity, 0);
+        let clip = unitas_runtime_audio_register_clip_samples(handle, 1, 44100, 1024, 0);
+        assert_ne!(clip, 0);
+        assert_eq!(unitas_runtime_audio_set_clip(handle, entity, clip), 0);
+        assert_eq!(unitas_runtime_audio_play(handle, entity, 0), 0);
+        assert_eq!(unitas_runtime_audio_set_master_volume(handle, f32::NAN), -2);
+        assert_eq!(unitas_runtime_audio_set_master_volume(handle, 0.0), 0);
+        assert_eq!(mix_peak(handle)?, 0.0);
+        assert_eq!(unitas_runtime_audio_set_master_volume(handle, 1.0), 0);
+        let audible = mix_peak(handle)?;
+        assert!(
+            audible > 0.0,
+            "the mix must carry the source with the master volume open"
+        );
+        assert_eq!(unitas_runtime_destroy(handle), 0);
+        Ok(())
     }
 
     fn runtime_error(code: i32) -> Box<dyn std::error::Error> {

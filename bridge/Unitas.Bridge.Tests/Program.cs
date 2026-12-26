@@ -100,6 +100,7 @@ namespace Unitas.Bridge.Tests
                 ("UiClickPumpTests.Run", () => UiClickPumpTests.Run()),
                 ("LocalizationTests.Run", () => LocalizationTests.Run()),
                 ("AudioAnalysisTests.Run", () => AudioAnalysisTests.Run()),
+                ("AudioSettingsWindowTests.Run", () => AudioSettingsWindowTests.Run()),
                 ("UiPointerEventsTests.Run", () => UiPointerEventsTests.Run()),
                 ("UiWidgetTests.Run", () => UiWidgetTests.Run()),
                 ("DropdownPushTests.Run", () => DropdownPushTests.Run()),

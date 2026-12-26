@@ -272,6 +272,53 @@ fn apply_fog(color: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
     return mix(globals.fog_color.rgb, color, factor);
 }
 
+const PI: f32 = 3.141592653589793;
+
+fn distribution_ggx(n_dot_h: f32, alpha: f32) -> f32 {
+    let a_squared = alpha * alpha;
+    let denom = n_dot_h * n_dot_h * (a_squared - 1.0) + 1.0;
+    return a_squared / max(PI * denom * denom, 1e-8);
+}
+
+fn geometry_smith(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
+    let k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
+    let g_v = n_dot_v / max(n_dot_v * (1.0 - k) + k, 1e-8);
+    let g_l = n_dot_l / max(n_dot_l * (1.0 - k) + k, 1e-8);
+    return g_v * g_l;
+}
+
+fn fresnel_schlick(h_dot_v: f32, f0: vec3<f32>) -> vec3<f32> {
+    let factor = pow(clamp(1.0 - h_dot_v, 0.0, 1.0), 5.0);
+    return f0 + (vec3<f32>(1.0) - f0) * factor;
+}
+
+fn direct_radiance(
+    n: vec3<f32>,
+    view_dir: vec3<f32>,
+    light_dir: vec3<f32>,
+    light_color: vec3<f32>,
+    intensity: f32,
+    albedo: vec3<f32>,
+    metallic: f32,
+    roughness: f32,
+) -> vec3<f32> {
+    let half_sum = light_dir + view_dir;
+    let half_len = length(half_sum);
+    let half_dir = select(view_dir, half_sum / half_len, half_len > 1e-8);
+    let n_dot_l = max(dot(n, light_dir), 0.0);
+    let n_dot_v = max(dot(n, view_dir), 0.0);
+    let n_dot_h = max(dot(n, half_dir), 0.0);
+    let h_dot_v = max(dot(half_dir, view_dir), 0.0);
+    let alpha = roughness * roughness;
+    let f0 = mix(vec3<f32>(0.04), albedo, metallic);
+    let distribution = distribution_ggx(n_dot_h, alpha);
+    let geometry = geometry_smith(n_dot_v, n_dot_l, roughness);
+    let fresnel = fresnel_schlick(h_dot_v, f0);
+    let specular = (distribution * geometry * fresnel) / max(4.0 * n_dot_v * n_dot_l, 1e-5);
+    let k_d = (vec3<f32>(1.0) - fresnel) * (1.0 - metallic);
+    return (k_d * albedo + PI * specular) * light_color * intensity * n_dot_l;
+}
+
 fn surface_color(vs_out: VertexOut) -> vec3<f32> {
     let n_len = length(vs_out.normal);
     var n = select(vec3<f32>(0.0, 0.0, 0.0), vs_out.normal / n_len, n_len > 1e-8);
@@ -287,15 +334,20 @@ fn surface_color(vs_out: VertexOut) -> vec3<f32> {
     let emissive = textureSample(emissive_tex, material_sampler, vs_out.uv).rgb;
     let metallic = material.params.x;
     let smoothness = material.params.y;
-    let lambert = max(dot(n, globals.light_dir.xyz), 0.0);
+    let roughness = clamp(1.0 - smoothness, 0.045, 1.0);
     let view_dir = normalize(globals.camera_pos.xyz - vs_out.world_pos);
-    let half_dir = normalize(globals.light_dir.xyz + view_dir);
-    let shininess = 8.0 + smoothness * 248.0;
-    let specular = pow(max(dot(n, half_dir), 0.0), shininess) * metallic * smoothness;
-    let diffuse = albedo * (1.0 - metallic);
     let shadow = shadow_visibility(vs_out.world_pos, n);
     var shade = (globals.light_color.w + ambient_color(n)) * albedo
-        + globals.light_color.rgb * (lambert * diffuse + specular) * globals.light_dir.w * shadow;
+        + direct_radiance(
+            n,
+            view_dir,
+            globals.light_dir.xyz,
+            globals.light_color.rgb,
+            globals.light_dir.w,
+            albedo,
+            metallic,
+            roughness,
+        ) * shadow;
     let light_count = u32(round(globals.ambient.w));
     for (var i: u32 = 0u; i < 8u; i = i + 1u) {
         if (i >= light_count) {
@@ -326,10 +378,16 @@ fn surface_color(vs_out: VertexOut) -> vec3<f32> {
             }
         }
         if (atten > 0.0 && gl.color_intensity.w > 0.0) {
-            let l_lambert = max(dot(n, l_dir), 0.0);
-            let l_half = normalize(l_dir + view_dir);
-            let l_spec = pow(max(dot(n, l_half), 0.0), shininess) * metallic * smoothness;
-            shade = shade + gl.color_intensity.rgb * (l_lambert * diffuse + l_spec) * gl.color_intensity.w * atten;
+            shade = shade + direct_radiance(
+                n,
+                view_dir,
+                l_dir,
+                gl.color_intensity.rgb,
+                gl.color_intensity.w,
+                albedo,
+                metallic,
+                roughness,
+            ) * atten;
         }
     }
     return apply_fog(shade + emissive, vs_out.world_pos);

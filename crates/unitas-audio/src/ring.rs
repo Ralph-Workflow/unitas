@@ -1,4 +1,5 @@
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant};
 
 use crate::OUTPUT_CHANNELS;
@@ -8,7 +9,9 @@ use crate::OUTPUT_CHANNELS;
 // seriously descheduled; it must outlive scheduler delays on shared CI hosts
 // (observed >50 ms at load 35+) or the ring drops frames a live consumer would
 // have taken.
+#[cfg(not(target_arch = "wasm32"))]
 const PUSH_WAIT_DEADLINE: Duration = Duration::from_millis(250);
+#[cfg(not(target_arch = "wasm32"))]
 const PUSH_YIELD_INTERVAL: u32 = 64;
 /// Frames the declick ramp spans: the starved output fades toward silence
 /// over this many delivered frames and the resumed output ramps back up over
@@ -289,6 +292,7 @@ impl SampleRing {
         self.underflow_frames.load(Ordering::Relaxed)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn wait_for_space(&self) -> bool {
         let deadline = Instant::now() + PUSH_WAIT_DEADLINE;
         let mut rounds = 0u32;
@@ -306,6 +310,12 @@ impl SampleRing {
         false
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn wait_for_space(&self) -> bool {
+        false
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn space_available(&self) -> bool {
         let write = self.write_frame.load(Ordering::Relaxed);
         let read = self.read_frame.load(Ordering::Acquire);
@@ -339,6 +349,7 @@ fn blend_frame(out: &mut [f32], frame: usize, seam_left: f32, seam_right: f32, g
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn push_and_fill_move_every_frame_in_order() {

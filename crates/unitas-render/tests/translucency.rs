@@ -101,7 +101,7 @@ fn opaque_cube_renders_shaded_center_and_background_deterministically()
         (64, 64),
     )?;
     assert_eq!(first.pixels, second.pixels);
-    assert_eq!(first.get_pixel(32, 32), [194, 92, 43]);
+    assert_eq!(first.get_pixel(32, 32), [191, 91, 44]);
     assert_eq!(first.get_pixel(0, 0), [51, 102, 153]);
     Ok(())
 }

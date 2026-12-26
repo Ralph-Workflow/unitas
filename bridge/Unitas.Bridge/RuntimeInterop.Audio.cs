@@ -26,6 +26,9 @@ namespace Unitas.Bridge
         internal static extern int unitas_runtime_audio_set_volume(ulong handle, ulong entity, float volume);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int unitas_runtime_audio_set_master_volume(ulong handle, float volume);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int unitas_runtime_audio_set_pitch(ulong handle, ulong entity, float pitch);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
@@ -136,28 +139,29 @@ namespace Unitas.Bridge
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int unitas_runtime_audio_clear_filters(ulong handle, ulong entity);
 
-        private static readonly RuntimeAudioListenerHost AudioListenerHostInstance = CreateAudioListenerHost();
+        private static readonly RuntimeAudioHost AudioHostInstance = CreateAudioHost();
 
-        private static RuntimeAudioListenerHost CreateAudioListenerHost()
+        private static RuntimeAudioHost CreateAudioHost()
         {
-            RuntimeAudioListenerHost host = new RuntimeAudioListenerHost();
+            RuntimeAudioHost host = new RuntimeAudioHost();
             UnityEngine.AudioListener.RegisterDefaultProviderFactory(() => host.HasActiveRuntime ? host : null);
+            UnityEngine.AudioSettings.RegisterDefaultDeviceProviderFactory(() => host.HasActiveRuntime ? host : null);
             return host;
         }
 
         public static void AttachAudioListenerHost(ulong runtime)
         {
-            AudioListenerHostInstance.Attach(runtime);
+            AudioHostInstance.Attach(runtime);
         }
 
         public static void DetachAudioListenerHost(ulong runtime)
         {
-            AudioListenerHostInstance.Detach(runtime);
+            AudioHostInstance.Detach(runtime);
         }
 
-        public static ulong ActiveAudioListenerRuntime => AudioListenerHostInstance.CurrentRuntime;
+        public static ulong ActiveAudioListenerRuntime => AudioHostInstance.CurrentRuntime;
 
-        private sealed class RuntimeAudioListenerHost : UnityEngine.IAudioListenerProvider
+        private sealed class RuntimeAudioHost : UnityEngine.IAudioListenerProvider, UnityEngine.IAudioDeviceProvider
         {
             private ulong _liveRuntime;
 
@@ -189,6 +193,40 @@ namespace Unitas.Bridge
                 }
 
                 unitas_runtime_audio_set_gameplay_paused(runtime, paused ? 1U : 0U);
+            }
+
+            public void SetMasterVolume(float volume)
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL)
+                {
+                    return;
+                }
+
+                unitas_runtime_audio_set_master_volume(runtime, volume);
+            }
+
+            public double GetDspTime()
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL)
+                {
+                    return 0.0;
+                }
+
+                double time = unitas_runtime_audio_dsp_time(runtime);
+                return double.IsNaN(time) || time < 0.0 ? 0.0 : time;
+            }
+
+            public uint GetOutputSampleRate()
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL)
+                {
+                    return 0U;
+                }
+
+                return unitas_runtime_audio_get_device_sample_rate(runtime);
             }
         }
     }

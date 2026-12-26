@@ -7,6 +7,7 @@ use unitas_render::image::Image;
 use unitas_render::math::{Mat4, Vec3, Vec4};
 use unitas_render::mesh::{Mesh, MeshAttributes, cube, uv_sphere};
 use unitas_render::model::{DirectionalLight, Material, MeshInstance};
+use unitas_render::shadow::ShadowSettings;
 use unitas_render::sprite::{Sprite, SpriteDraw, sort_sprites};
 
 pub(crate) fn shared_renderer() -> Result<MutexGuard<'static, Renderer>, String> {
@@ -28,6 +29,30 @@ pub(crate) fn shared_renderer() -> Result<MutexGuard<'static, Renderer>, String>
 
 fn shaded_byte(value: f32) -> u8 {
     (value.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+fn pbr_specular_at_normal_incidence(roughness: f32) -> f32 {
+    let alpha = roughness * roughness;
+    let a_squared = alpha * alpha;
+    let distribution = a_squared / (std::f32::consts::PI * a_squared * a_squared);
+    std::f32::consts::PI * distribution * 0.04 / 4.0
+}
+
+pub(crate) fn pbr_center_bytes(
+    albedo: [f32; 3],
+    light_color: [f32; 3],
+    intensity: f32,
+    lambert: f32,
+) -> [u8; 3] {
+    let specular = pbr_specular_at_normal_incidence(1.0);
+    let mut bytes = [0u8; 3];
+    for channel in 0..3 {
+        let diffuse = (1.0 - 0.04) * albedo[channel];
+        let direct = (diffuse + specular) * light_color[channel] * intensity * lambert;
+        let ambient = (1.0 - intensity) * albedo[channel];
+        bytes[channel] = shaded_byte(ambient + direct);
+    }
+    bytes
 }
 
 fn scaled_translated_model(scale: f32, translation: Vec3) -> Mat4 {
@@ -260,7 +285,9 @@ fn render_offscreen_centered_cube_fills_center_pixel_and_is_deterministic()
 
     let non_bg_count = img1.pixels.iter().filter(|&&px| px != [0, 0, 0]).count();
     assert!(non_bg_count > 0);
-    assert_eq!(img1.get_pixel(32, 32), [255, 128, 64]);
+    let expected_center = pbr_center_bytes([1.0, 0.5, 0.25], [1.0, 1.0, 1.0], light.intensity, 1.0);
+    assert_eq!(expected_center, [247, 125, 64]);
+    assert_eq!(img1.get_pixel(32, 32), expected_center);
     assert_eq!(img1.to_bmp_bytes(), img2.to_bmp_bytes());
     Ok(())
 }
@@ -348,13 +375,9 @@ fn perspective_camera_renders_cube_center_and_background() -> Result<(), Box<dyn
     let lambert = front_face_normal.dot(light.direction.normalize()).max(0.0);
     assert!((lambert - 1.0).abs() < 1e-6);
 
-    let t = 0.5_f32;
-    let expected_center = [
-        shaded_byte(0.8 * ((1.0 - t) + 0.9 * lambert * t)),
-        shaded_byte(0.4 * ((1.0 - t) + 0.8 * lambert * t)),
-        shaded_byte(0.2 * ((1.0 - t) + 0.7 * lambert * t)),
-    ];
-    assert_eq!(expected_center, [194, 92, 43]);
+    let expected_center =
+        pbr_center_bytes([0.8, 0.4, 0.2], [0.9, 0.8, 0.7], light.intensity, lambert);
+    assert_eq!(expected_center, [191, 91, 44]);
     assert_eq!(image.get_pixel(32, 32), expected_center);
     assert_eq!(image.get_pixel(0, 0), [51, 102, 153]);
     Ok(())
@@ -394,13 +417,9 @@ fn orthographic_camera_renders_cube_center_and_background() -> Result<(), Box<dy
     )?;
 
     let lambert = 1.0_f32;
-    let t = 1.0_f32;
-    let expected_center = [
-        shaded_byte(0.5 * ((1.0 - t) + 1.0 * lambert * t)),
-        shaded_byte(0.5 * ((1.0 - t) + 1.0 * lambert * t)),
-        shaded_byte(0.5 * ((1.0 - t) + 1.0 * lambert * t)),
-    ];
-    assert_eq!(expected_center, [128, 128, 128]);
+    let expected_center =
+        pbr_center_bytes([0.5, 0.5, 0.5], [1.0, 1.0, 1.0], light.intensity, lambert);
+    assert_eq!(expected_center, [125, 125, 125]);
     assert_eq!(image.get_pixel(32, 32), expected_center);
     assert_eq!(image.get_pixel(0, 0), [0, 64, 128]);
     Ok(())
@@ -432,12 +451,7 @@ fn zero_intensity_light_renders_material_color() -> Result<(), Box<dyn std::erro
     let image =
         renderer.render_offscreen(&instances, &camera, view, &light, [0.0, 0.0, 0.0], (64, 64))?;
 
-    let t = 0.0_f32;
-    let expected_center = [
-        shaded_byte(1.0 * ((1.0 - t) + 0.9 * 1.0 * t)),
-        shaded_byte(0.5 * ((1.0 - t) + 0.8 * 1.0 * t)),
-        shaded_byte(0.25 * ((1.0 - t) + 0.7 * 1.0 * t)),
-    ];
+    let expected_center = pbr_center_bytes([1.0, 0.5, 0.25], [0.9, 0.8, 0.7], light.intensity, 1.0);
     assert_eq!(expected_center, [255, 128, 64]);
     assert_eq!(image.get_pixel(32, 32), expected_center);
     Ok(())
@@ -741,5 +755,178 @@ fn overlapping_sprites_render_sorted_and_textured_offscreen()
     );
     assert_eq!(outer_back, [0, 0, 255]);
     assert_eq!(corner_bg, [0, 0, 0]);
+    Ok(())
+}
+
+fn model_orienting_normal(normal: Vec3) -> Mat4 {
+    let target = normal.normalize();
+    let reference = if target.y.abs() > 0.9 {
+        Vec3::new(1.0, 0.0, 0.0)
+    } else {
+        Vec3::new(0.0, 1.0, 0.0)
+    };
+    let column0 = reference.cross(target).normalize();
+    let column2 = target.scale(-1.0);
+    let column1 = column2.cross(column0);
+    Mat4::from_cols_array([
+        column0.x, column0.y, column0.z, 0.0, column1.x, column1.y, column1.z, 0.0, column2.x,
+        column2.y, column2.z, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ])
+}
+
+fn half_angle_normal() -> Vec3 {
+    let diagonal = 0.5_f32.sqrt();
+    Vec3::new(0.0, diagonal, -diagonal)
+}
+
+fn off_axis_normal() -> Vec3 {
+    let diagonal = 0.5_f32.sqrt();
+    let angle = 60.0_f32.to_radians();
+    Vec3::new(-diagonal * angle.sin(), diagonal, -diagonal * angle.cos())
+}
+
+fn overhead_light(intensity: f32) -> DirectionalLight {
+    DirectionalLight {
+        direction: Vec3::new(0.0, 1.0, 0.0),
+        color: [1.0, 1.0, 1.0],
+        intensity,
+    }
+}
+
+fn render_oriented_quad(
+    renderer: &Renderer,
+    mesh: &Mesh,
+    material: &Material,
+    color: [f32; 4],
+    normal: Vec3,
+    light: &DirectionalLight,
+) -> Result<Image, Box<dyn std::error::Error>> {
+    let instances = [GpuMaterialInstance {
+        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
+        mesh,
+        attributes: None,
+        model: model_orienting_normal(normal),
+        color,
+        material,
+        uv_rect: [0.0, 0.0, 1.0, 1.0],
+    }];
+    let camera = Camera::perspective(60.0, 1.0, 0.1, 100.0);
+    let view = look_at(
+        Vec3::new(0.0, 0.0, -5.0),
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+    );
+    let image = renderer.render_offscreen_materials(
+        &instances,
+        &camera,
+        view,
+        light,
+        [0.0, 0.0, 0.0],
+        (256, 256),
+    )?;
+    Ok(image)
+}
+
+#[test]
+fn dielectric_surface_shows_a_specular_highlight_at_the_half_angle()
+-> Result<(), Box<dyn std::error::Error>> {
+    let renderer = shared_renderer()?;
+    renderer.set_shadow_settings(ShadowSettings::disabled());
+    let (mesh, _) = uv_quad(2.0);
+    let dielectric = Material {
+        metallic: 0.0,
+        smoothness: 0.5,
+        ..Material::plain()
+    };
+    let light = overhead_light(1.0);
+    let half_angle = render_oriented_quad(
+        &renderer,
+        &mesh,
+        &dielectric,
+        [1.0, 1.0, 1.0, 1.0],
+        half_angle_normal(),
+        &light,
+    )?;
+    let off_axis = render_oriented_quad(
+        &renderer,
+        &mesh,
+        &dielectric,
+        [1.0, 1.0, 1.0, 1.0],
+        off_axis_normal(),
+        &light,
+    )?;
+    let half_pixel = half_angle.get_pixel(128, 128);
+    let off_pixel = off_axis.get_pixel(128, 128);
+    assert!(
+        half_pixel[0] > off_pixel[0] + 20,
+        "the half-angle pixel {half_pixel:?} must be clearly brighter than the off-axis pixel {off_pixel:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn metallic_surface_drops_the_diffuse_albedo_and_tints_its_highlight()
+-> Result<(), Box<dyn std::error::Error>> {
+    let renderer = shared_renderer()?;
+    renderer.set_shadow_settings(ShadowSettings::disabled());
+    let (mesh, _) = uv_quad(2.0);
+    let dielectric = Material {
+        metallic: 0.0,
+        smoothness: 0.5,
+        ..Material::plain()
+    };
+    let metal = Material {
+        metallic: 1.0,
+        smoothness: 0.5,
+        ..Material::plain()
+    };
+    let light = overhead_light(1.0);
+    let red = [1.0, 0.0, 0.0, 1.0];
+    let metal_off = render_oriented_quad(&renderer, &mesh, &metal, red, off_axis_normal(), &light)?;
+    let dielectric_off = render_oriented_quad(
+        &renderer,
+        &mesh,
+        &dielectric,
+        red,
+        off_axis_normal(),
+        &light,
+    )?;
+    let metal_half =
+        render_oriented_quad(&renderer, &mesh, &metal, red, half_angle_normal(), &light)?;
+    let metal_off_pixel = metal_off.get_pixel(128, 128);
+    let dielectric_off_pixel = dielectric_off.get_pixel(128, 128);
+    let metal_half_pixel = metal_half.get_pixel(128, 128);
+    assert!(
+        metal_off_pixel[0] * 2 < dielectric_off_pixel[0],
+        "the metallic pixel {metal_off_pixel:?} must not carry the diffuse albedo wash of {dielectric_off_pixel:?}"
+    );
+    assert!(
+        metal_half_pixel[0] > 200 && metal_half_pixel[1] < 64 && metal_half_pixel[2] < 64,
+        "the metallic highlight {metal_half_pixel:?} must be an albedo tinted specular lobe"
+    );
+    Ok(())
+}
+
+#[test]
+fn zero_intensity_light_keeps_the_ambient_albedo_of_a_smooth_material()
+-> Result<(), Box<dyn std::error::Error>> {
+    let renderer = shared_renderer()?;
+    renderer.set_shadow_settings(ShadowSettings::disabled());
+    let (mesh, _) = uv_quad(2.0);
+    let material = Material {
+        metallic: 0.0,
+        smoothness: 0.5,
+        ..Material::plain()
+    };
+    let light = overhead_light(0.0);
+    let image = render_oriented_quad(
+        &renderer,
+        &mesh,
+        &material,
+        [0.5, 0.25, 0.125, 1.0],
+        half_angle_normal(),
+        &light,
+    )?;
+    assert_eq!(image.get_pixel(128, 128), [128, 64, 32]);
     Ok(())
 }

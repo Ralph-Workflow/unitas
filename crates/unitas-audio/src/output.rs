@@ -504,11 +504,11 @@ where
         if let Some(slot) = frame.first_mut() {
             *slot = T::from_sample(first);
         }
-        if channels > 1 {
-            let second = if channels == 2 { right } else { 0.0 };
-            if let Some(slot) = frame.get_mut(1) {
-                *slot = T::from_sample(second);
-            }
+        if let Some(slot) = frame.get_mut(1) {
+            *slot = T::from_sample(right);
+        }
+        for slot in frame.iter_mut().skip(2) {
+            *slot = T::from_sample(0.0f32);
         }
     }
 }
@@ -645,6 +645,16 @@ mod tests {
         let mut device_samples = vec![0.0f32; 1];
         write_output(&mut device_samples, &[0.25, -0.75], 1);
         assert_eq!(device_samples, vec![-0.25]);
+    }
+
+    #[test]
+    fn write_output_keeps_the_stereo_pair_and_silences_the_surround_channels() {
+        let mut device_samples = vec![9.0f32; 12];
+        write_output(&mut device_samples, &[0.25, -0.75, 0.5, -1.0], 6);
+        assert_eq!(
+            device_samples,
+            vec![0.25, -0.75, 0.0, 0.0, 0.0, 0.0, 0.5, -1.0, 0.0, 0.0, 0.0, 0.0]
+        );
     }
 
     fn push_pattern(handoff: &FrameHandoff, frames: usize) {

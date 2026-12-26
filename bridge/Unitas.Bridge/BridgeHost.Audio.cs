@@ -993,6 +993,11 @@ namespace Unitas.Bridge
             // own handle keeps the two flags consistent.
             RuntimeInterop.unitas_runtime_audio_set_gameplay_paused(_runtimeHandle, AudioListener.pause ? 1U : 0U);
 
+            // The listener volume scales the whole output. It is pushed every
+            // tick, like the gameplay pause, so a volume that was set before
+            // this runtime existed still reaches the mix.
+            RuntimeInterop.unitas_runtime_audio_set_master_volume(_runtimeHandle, AudioListener.volume);
+
             bool foundListener = false;
             AudioListener[] listeners = UnityEngine.Object.FindObjectsOfType<AudioListener>();
             for (int index = 0; index < listeners.Length; index++)
