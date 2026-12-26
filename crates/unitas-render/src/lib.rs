@@ -47,8 +47,8 @@ pub use render_graph::{
 };
 pub use render_targets::RenderTargetHandle;
 pub use shadow::{
-    CascadeData, ShadowCastingMode, ShadowSettings, light_view_projection, next_power_of_two,
-    shadow_map_size,
+    CascadeData, ShadowCastingMode, ShadowSettings, cascade_count, cascade_uv_rects,
+    light_view_projection, next_power_of_two, shadow_map_size,
 };
 pub use skybox::{
     AmbientSettings, EnvironmentSettings, FogKind, FogSettings, SkyboxCubemap, SkyboxSettings,

@@ -208,9 +208,13 @@ fn shadow_visibility(world_pos: vec3<f32>, normal: vec3<f32>) -> f32 {
     let rect2 = globals.shadow_cascade_uv_rects[2];
     let rect3 = globals.shadow_cascade_uv_rects[3];
     var rect = rect0;
-    rect = select(rect, rect1, cascade_index == 1u);
-    rect = select(rect, rect2, cascade_index == 2u);
-    rect = select(rect, rect3, cascade_index == 3u);
+    if (cascade_index == 1u) {
+        rect = rect1;
+    } else if (cascade_index == 2u) {
+        rect = rect2;
+    } else if (cascade_index == 3u) {
+        rect = rect3;
+    }
     let atlas_uv = rect.xy + uv * rect.zw;
     let cos_theta = clamp(dot(normal, globals.light_dir.xyz), 0.0, 1.0);
     let bias = max(0.005 * (1.0 - cos_theta), globals.shadow_params.w);

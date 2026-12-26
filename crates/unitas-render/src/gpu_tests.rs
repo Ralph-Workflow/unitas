@@ -6,6 +6,7 @@ use crate::mesh::cube;
 use crate::model::{BlendMode, Material};
 use crate::particles::particle_quad;
 use crate::render_graph::RenderTargetKind;
+use crate::shadow::{CascadeData, shadow_map_size};
 
 pub(super) const WIDTH: u32 = 128;
 pub(super) const HEIGHT: u32 = 128;
@@ -962,6 +963,7 @@ fn pack_globals_uniform_fits_slot_budget_and_caps_lights_at_max() {
         ambient: [0.1, 0.2, 0.3],
         shadow_settings: ShadowSettings::disabled(),
         shadow_size: 0,
+        cascades: CascadeData::default(),
         environment: &EnvironmentSettings::default(),
     });
     assert!((packed[48] - 0.1).abs() < 1e-6);

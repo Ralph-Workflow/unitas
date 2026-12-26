@@ -57,7 +57,7 @@ fn frame(
     renderer: &Renderer,
     draws: &[GpuMaterialInstance<'_>],
     post: PostSettings,
-) -> crate::image::Rgba8 {
+) -> Result<crate::image::Rgba8, crate::gpu::RenderError> {
     let light = light();
     let camera = camera();
     let scene = RenderScene {
@@ -71,10 +71,7 @@ fn frame(
         scene,
         post,
     }];
-    match renderer.render_offscreen_cameras_frame_rgba(&passes, SIZE, &[], &[]) {
-        Ok(frame) => frame,
-        Err(_) => crate::image::Rgba8::new(SIZE.0, SIZE.1),
-    }
+    renderer.render_offscreen_cameras_frame_rgba(&passes, SIZE, &[], &[])
 }
 
 fn pixel(rgba: &crate::image::Rgba8, x: u32, y: u32) -> [u8; 4] {
@@ -85,15 +82,16 @@ fn pixel(rgba: &crate::image::Rgba8, x: u32, y: u32) -> [u8; 4] {
 /// viewport never reached the scene, and the approved references of such a
 /// frame hold the half-written image.
 #[test]
-fn a_camera_without_a_post_chain_draws_the_scene_over_the_whole_viewport() {
+fn a_camera_without_a_post_chain_draws_the_scene_over_the_whole_viewport()
+-> Result<(), Box<dyn std::error::Error>> {
     let Some(renderer) = renderer() else {
-        return;
+        return Ok(());
     };
     let mesh = cube(1.0);
     let draws = instances(&mesh);
     let empty: &[GpuMaterialInstance<'_>] = &[];
-    let with_scene = frame(&renderer, &draws, PostSettings::default());
-    let without_scene = frame(&renderer, empty, PostSettings::default());
+    let with_scene = frame(&renderer, &draws, PostSettings::default())?;
+    let without_scene = frame(&renderer, empty, PostSettings::default())?;
     let mut written = 0usize;
     for y in 0..SIZE.1 {
         for x in 0..SIZE.0 {
@@ -112,17 +110,19 @@ fn a_camera_without_a_post_chain_draws_the_scene_over_the_whole_viewport() {
         pixel(&without_scene, 0, 0),
         "the scene did not reach the upper-left corner of the frame"
     );
+    Ok(())
 }
 
 /// The sky of a frame without a post chain keeps the raw background colour of
 /// the camera, a frame a post chain renders tone-maps it.
 #[test]
-fn a_camera_without_a_post_chain_keeps_the_raw_background_colour() {
+fn a_camera_without_a_post_chain_keeps_the_raw_background_colour()
+-> Result<(), Box<dyn std::error::Error>> {
     let Some(renderer) = renderer() else {
-        return;
+        return Ok(());
     };
     let empty: &[GpuMaterialInstance<'_>] = &[];
-    let plain = frame(&renderer, empty, PostSettings::default());
+    let plain = frame(&renderer, empty, PostSettings::default())?;
     let posted = frame(
         &renderer,
         empty,
@@ -130,7 +130,7 @@ fn a_camera_without_a_post_chain_keeps_the_raw_background_colour() {
             enabled: true,
             ..Default::default()
         },
-    );
+    )?;
     assert_eq!(
         pixel(&plain, 0, 0),
         [0, 128, 255, 255],
@@ -141,4 +141,5 @@ fn a_camera_without_a_post_chain_keeps_the_raw_background_colour() {
         pixel(&plain, 0, 0),
         "the post chain did not change the background of the frame"
     );
+    Ok(())
 }

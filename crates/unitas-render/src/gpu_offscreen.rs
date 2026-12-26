@@ -21,7 +21,12 @@ impl Renderer {
         if width == 0 || height == 0 || passes.is_empty() {
             return Ok(Rgba8::new(width, height));
         }
-        let shadows_enabled = self.prepare_shadow_map(width.max(height));
+        let shadows_enabled = self.prepare_shadow_map(
+            width.max(height),
+            &passes[0].scene.camera,
+            passes[0].scene.view,
+            passes[0].scene.light,
+        );
         let sprites = self.sprites();
         let settings = self.effective_post_settings(passes[0].post);
         let target = self.create_offscreen_target(

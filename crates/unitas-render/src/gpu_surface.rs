@@ -733,7 +733,12 @@ impl Renderer {
         } else {
             target.size.0 as f32 / target.size.1 as f32
         };
-        let shadows_enabled = self.prepare_shadow_map(target.size.0.max(target.size.1));
+        let shadows_enabled = self.prepare_shadow_map(
+            target.size.0.max(target.size.1),
+            &camera,
+            scene.view,
+            scene.light,
+        );
         let sprites = self.sprites();
         let (prepared, prepared_sprites) =
             self.prepare_draw_items(items, &sprites, &camera, scene.view, scene.light)?;

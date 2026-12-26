@@ -31,6 +31,7 @@ pub struct GpuMeshBinding {
     pub material_handle: Option<u64>,
     pub lit: bool,
     pub enabled: bool,
+    pub shadow_casting_mode: ShadowCastingMode,
     /// The transforms of an instanced draw: the mesh of the binding draws
     /// once per transform, so one batch carries a whole terrain patch.
     pub instance_transforms: Vec<Mat4>,
@@ -48,6 +49,7 @@ impl GpuMeshBinding {
             material_handle: None,
             lit,
             enabled: true,
+            shadow_casting_mode: ShadowCastingMode::On,
             instance_transforms: Vec::new(),
         }
     }
@@ -63,6 +65,7 @@ impl GpuMeshBinding {
             material_handle: None,
             lit,
             enabled: true,
+            shadow_casting_mode: ShadowCastingMode::On,
             instance_transforms: Vec::new(),
         }
     }
@@ -76,6 +79,7 @@ impl GpuMeshBinding {
         color: [f32; 3],
         material: Material,
         material_handle: Option<u64>,
+        shadow_casting_mode: ShadowCastingMode,
     ) -> Self {
         Self {
             entity: Some(entity),
@@ -87,6 +91,7 @@ impl GpuMeshBinding {
             material_handle,
             lit: true,
             enabled: true,
+            shadow_casting_mode,
             instance_transforms: Vec::new(),
         }
     }
@@ -161,7 +166,7 @@ pub(super) fn instances_for_bindings<'b>(
                     color: [entry.color[0], entry.color[1], entry.color[2], 1.0],
                     material: entry.material.as_ref().unwrap_or(&DEFAULT_MATERIAL),
                     uv_rect: FULL_UV_RECT,
-                    shadow_casting_mode: ShadowCastingMode::On,
+                    shadow_casting_mode: entry.shadow_casting_mode,
                 });
             }
             continue;
@@ -180,7 +185,7 @@ pub(super) fn instances_for_bindings<'b>(
             color: [entry.color[0], entry.color[1], entry.color[2], 1.0],
             material: entry.material.as_ref().unwrap_or(&DEFAULT_MATERIAL),
             uv_rect: FULL_UV_RECT,
-            shadow_casting_mode: ShadowCastingMode::On,
+            shadow_casting_mode: entry.shadow_casting_mode,
         });
     }
     instances
@@ -354,6 +359,7 @@ pub(crate) fn scene_gpu_meshes_for_frustum(
                 renderable.color,
                 gpu_material_for(renderable.material),
                 renderable.material_handle,
+                renderable.shadow_casting_mode,
             )
         })
         .collect();
@@ -455,6 +461,7 @@ fn vegetation_binding(transforms: Vec<Mat4>, color: [f32; 3]) -> GpuMeshBinding 
         material_handle: None,
         lit: true,
         enabled: true,
+        shadow_casting_mode: ShadowCastingMode::On,
         instance_transforms: transforms,
     }
 }
@@ -704,6 +711,7 @@ pub fn video_camera_plane_bindings_for_camera(
             material_handle: None,
             lit: false,
             enabled: true,
+            shadow_casting_mode: ShadowCastingMode::On,
             instance_transforms: Vec::new(),
         });
     }

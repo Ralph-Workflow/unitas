@@ -2,13 +2,15 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use unitas_asset::project_settings::{QualityLevel, QualitySettings};
 use unitas_asset::urp_pipeline::UrpRenderingMode;
-use unitas_render::{CanvasUiItem, Renderer, ShadowSettings};
+use unitas_render::{
+    CanvasUiItem, DEFAULT_MATERIAL, Mat4, Mesh, Renderer, ShadowCastingMode, ShadowSettings,
+};
 
 use super::{
     DESKTOP_QUALITY_TARGET_GROUP, EffectiveRenderPipeline, FrameInfo, GpuFramePresenter,
-    WEB_QUALITY_TARGET_GROUP, apply_pending_display_quality, effective_render_pipeline,
-    msaa_sample_count_for_runtime, shadow_settings_for_quality, shadow_settings_for_runtime,
-    with_display_settings,
+    GpuMeshBinding, WEB_QUALITY_TARGET_GROUP, apply_pending_display_quality,
+    effective_render_pipeline, msaa_sample_count_for_runtime, shadow_settings_for_quality,
+    shadow_settings_for_runtime, with_display_settings,
 };
 use crate::Runtime;
 use crate::canvas_gpu::canvas_ui_items;
@@ -436,6 +438,65 @@ fn quality_shadow_settings_mapping_covers_shadows_resolutions_and_distances() {
                 assert!((mapped.distance - distance as f32).abs() < 1e-5);
             }
         }
+    }
+}
+
+#[test]
+fn quality_shadow_settings_mapping_covers_the_cascade_splits() {
+    let mut level = sample_quality_level("Test", 1, 2, 50.0);
+    level.shadow_cascades = 4;
+    level.shadow_cascade2_split = 0.25;
+    level.shadow_cascade4_split = [0.1, 0.3, 0.6];
+    let mapped = shadow_settings_for_quality(&level);
+    assert_eq!(mapped.cascade_count, 4);
+    assert!((mapped.cascade2_split - 0.25).abs() < 1e-6);
+    assert!((mapped.cascade4_splits[0] - 0.1).abs() < 1e-6);
+    assert!((mapped.cascade4_splits[1] - 0.3).abs() < 1e-6);
+    assert!((mapped.cascade4_splits[2] - 0.6).abs() < 1e-6);
+
+    let mut two = sample_quality_level("Two", 1, 1, 40.0);
+    two.shadow_cascades = 2;
+    two.shadow_cascade2_split = 0.4;
+    let mapped = shadow_settings_for_quality(&two);
+    assert_eq!(mapped.cascade_count, 2);
+    assert!((mapped.cascade2_split - 0.4).abs() < 1e-6);
+}
+
+#[test]
+fn a_binding_carries_its_shadow_casting_mode_into_the_gpu_instances() {
+    use unitas_core::EntityId;
+
+    use super::gpu_scene::collect_gpu_material_instances_from;
+
+    let Ok(runtime) = Runtime::new() else {
+        return;
+    };
+    let mesh = Mesh::from_buffers(
+        &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        &[[0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]],
+        &[0, 1, 2],
+    );
+    let attributes = mesh.attributes_with_uvs(vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
+    for mode in [
+        ShadowCastingMode::Off,
+        ShadowCastingMode::On,
+        ShadowCastingMode::TwoSided,
+        ShadowCastingMode::ShadowsOnly,
+    ] {
+        let binding = GpuMeshBinding::for_scene(
+            EntityId::new(3),
+            mesh.clone(),
+            attributes.clone(),
+            [1.0, 1.0, 1.0],
+            DEFAULT_MATERIAL.clone(),
+            None,
+            mode,
+        );
+        let models = [Some(Mat4::identity())];
+        let bindings = [binding];
+        let instances = collect_gpu_material_instances_from(&bindings, &models, &runtime);
+        assert_eq!(instances.len(), 1);
+        assert_eq!(instances[0].shadow_casting_mode, mode);
     }
 }
 

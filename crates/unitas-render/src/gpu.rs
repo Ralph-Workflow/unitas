@@ -20,7 +20,7 @@ use crate::model::{
     effective_alpha,
 };
 use crate::render_graph::{PostChain, RenderGraph, RenderPassKind};
-use crate::shadow::{ShadowCastingMode, ShadowSettings, shadow_map_size};
+use crate::shadow::{ShadowCastingMode, ShadowSettings};
 use crate::skybox::{
     AmbientSettings, EnvironmentSettings, FogSettings, SkyboxCubemap, SkyboxSettings,
     create_default_skybox_cubemap_bind_group, create_skybox_cubemap_bind_group,
@@ -32,11 +32,12 @@ use post::PostSettings;
 
 use gpu_pipelines::{
     InstancedPipelines, build_instanced_shadow_pipeline, create_capture_pipelines,
-    create_default_material_bind, create_global_layout, create_instance_layout,
-    create_material_layout, create_material_sampler, create_pipelines,
+    create_default_material_bind, create_global_layout,
+    create_instance_layout, create_material_layout, create_material_sampler, create_pipelines,
     create_scene_pipeline_layout, create_scene_shader, create_shadow_layout,
-    create_shadow_pipeline_layout, create_shadow_resources, create_shadow_sampler,
+    create_shadow_pipeline_layout, create_shadow_sampler,
 };
+use gpu_shadow::ShadowState;
 use mesh_instancing::{InstanceArena, MaterialId, OpaqueBatch, plan_batches};
 pub use retained::{RetainedObjectUpdate, RetainedUploadStats};
 use retained::{RetainedSlots, SLOT_FLOATS, SlotRange, object_constants};
@@ -53,6 +54,8 @@ mod gpu_offscreen;
 mod gpu_pipelines;
 #[path = "gpu_shader.rs"]
 mod gpu_shader;
+#[path = "gpu_shadow.rs"]
+mod gpu_shadow;
 #[path = "gpu_skybox.rs"]
 mod gpu_skybox;
 #[path = "gpu_surface.rs"]
@@ -398,14 +401,6 @@ struct ImageTarget {
     size: (u32, u32),
 }
 
-struct ShadowState {
-    settings: ShadowSettings,
-    current_size: u32,
-    texture_size: u32,
-    view: wgpu::TextureView,
-    bind_group: wgpu::BindGroup,
-}
-
 struct SceneLightingState {
     lights: Vec<GpuLight>,
     ambient: [f32; 3],
@@ -435,6 +430,7 @@ pub struct Renderer {
     offscreen_pipelines: Pipelines,
     capture_pipelines: Pipelines,
     shadow_pipeline: wgpu::RenderPipeline,
+    shadow_pipeline_two_sided: wgpu::RenderPipeline,
     shadow_sampler: wgpu::Sampler,
     shadow: Mutex<ShadowState>,
     uniforms: Mutex<UniformState>,
@@ -607,6 +603,7 @@ struct SceneResources {
     offscreen_pipelines: Pipelines,
     capture_pipelines: Pipelines,
     shadow_pipeline: wgpu::RenderPipeline,
+    shadow_pipeline_two_sided: wgpu::RenderPipeline,
     shadow_sampler: wgpu::Sampler,
 }
 
@@ -654,8 +651,7 @@ impl Renderer {
             &material_layout,
             &shadow_layout,
         );
-        let shadow_pipeline_layout =
-            create_shadow_pipeline_layout(device, &global_layout, &instance_layout);
+        let shadow_pipeline_layout = create_shadow_pipeline_layout(device, &global_layout, &instance_layout);
         let offscreen_pipelines =
             create_pipelines(device, &pipeline_layout, &shader, OFFSCREEN_FORMAT);
         let capture_pipelines = create_capture_pipelines(
@@ -666,7 +662,13 @@ impl Renderer {
             ID_FORMAT,
             independent_blend,
         );
-        let shadow_pipeline =
+        let shadow_pipeline = build_instanced_shadow_pipeline(
+            device,
+            &shadow_pipeline_layout,
+            &shader,
+            Some(wgpu::Face::Front),
+        );
+        let shadow_pipeline_two_sided =
             build_instanced_shadow_pipeline(device, &shadow_pipeline_layout, &shader, None);
         let shadow_sampler = create_shadow_sampler(device);
         SceneResources {
@@ -679,27 +681,8 @@ impl Renderer {
             offscreen_pipelines,
             capture_pipelines,
             shadow_pipeline,
+            shadow_pipeline_two_sided,
             shadow_sampler,
-        }
-    }
-
-    fn create_shadow_state(
-        device: &wgpu::Device,
-        shadow_layout: &wgpu::BindGroupLayout,
-        shadow_sampler: &wgpu::Sampler,
-    ) -> ShadowState {
-        let (shadow_view, shadow_bind_group) = create_shadow_resources(
-            device,
-            shadow_layout,
-            shadow_sampler,
-            INITIAL_SHADOW_TEXTURE_SIZE,
-        );
-        ShadowState {
-            settings: ShadowSettings::disabled(),
-            current_size: 0,
-            texture_size: INITIAL_SHADOW_TEXTURE_SIZE,
-            view: shadow_view,
-            bind_group: shadow_bind_group,
         }
     }
 
@@ -734,8 +717,12 @@ impl Renderer {
         queue: wgpu::Queue,
     ) -> Result<Self, RenderError> {
         let scene = Self::create_scene_resources(&device, &adapter);
-        let shadow =
-            Self::create_shadow_state(&device, &scene.shadow_layout, &scene.shadow_sampler);
+        let shadow = gpu_shadow::create_shadow_state(
+            &device,
+            &scene.shadow_layout,
+            &scene.shadow_sampler,
+            &scene.global_layout,
+        );
         let material_sampler = create_material_sampler(&device);
         let material_bind = create_default_material_bind(
             &device,
@@ -775,6 +762,7 @@ impl Renderer {
             offscreen_pipelines: scene.offscreen_pipelines,
             capture_pipelines: scene.capture_pipelines,
             shadow_pipeline: scene.shadow_pipeline,
+            shadow_pipeline_two_sided: scene.shadow_pipeline_two_sided,
             shadow_sampler: scene.shadow_sampler,
             shadow: Mutex::new(shadow),
             uniforms: Mutex::new(uniforms),
@@ -975,33 +963,6 @@ impl Renderer {
 
     pub fn ui_draw_call_count(&self) -> u32 {
         self.ui_draw_calls.load(Ordering::Relaxed)
-    }
-
-    fn prepare_shadow_map(&self, pixel_size: u32) -> bool {
-        let mut shadow = lock(&self.shadow);
-        if !shadow.settings.enabled {
-            shadow.current_size = 0;
-            return false;
-        }
-        let max_texels = if shadow.settings.resolution_index >= 3 {
-            4096
-        } else {
-            2048
-        };
-        let map_size = shadow_map_size(pixel_size, shadow.settings.resolution_index, max_texels);
-        if shadow.texture_size != map_size {
-            let (view, bind_group) = create_shadow_resources(
-                &self.device,
-                &self.shadow_layout,
-                &self.shadow_sampler,
-                map_size,
-            );
-            shadow.view = view;
-            shadow.bind_group = bind_group;
-            shadow.texture_size = map_size;
-        }
-        shadow.current_size = map_size;
-        true
     }
 
     pub fn instance(&self) -> &wgpu::Instance {
@@ -1543,7 +1504,8 @@ impl Renderer {
         if width == 0 || height == 0 {
             return Ok(Rgba8::new(width, height));
         }
-        let shadows_enabled = self.prepare_shadow_map(width.max(height));
+        let shadows_enabled =
+            self.prepare_shadow_map(width.max(height), scene.camera, scene.view, scene.light);
         let post_enabled = self.post_settings().enabled;
         let has_ui = !overlay.is_empty() || !canvas.is_empty();
         let graph = RenderGraph::offscreen(has_ui, shadows_enabled)
@@ -2031,9 +1993,9 @@ impl Renderer {
         view: Mat4,
         light: &DirectionalLight,
     ) -> [f32; GLOBAL_FLOATS] {
-        let (shadow_settings, shadow_size) = {
+        let (shadow_settings, shadow_size, cascades) = {
             let shadow = lock(&self.shadow);
-            (shadow.settings, shadow.current_size)
+            (shadow.settings, shadow.current_size, shadow.cascades)
         };
         let (lights, ambient, environment) = {
             let lighting = lock(&self.lighting);
@@ -2051,6 +2013,7 @@ impl Renderer {
             ambient,
             shadow_settings,
             shadow_size,
+            cascades,
             environment: &environment,
         })
     }
@@ -2215,56 +2178,6 @@ impl Renderer {
         }
         self.flush_retained(&mut state);
         Ok((prepared, prepared_sprites))
-    }
-
-    fn encode_shadow_pass(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        _items: &[DrawItem<'_>],
-        prepared: &[PreparedDraw],
-    ) {
-        // The uniform state is taken before the shadow state so every pass
-        // locks the two in the same order.
-        let state = lock(&self.uniforms);
-        let shadow = lock(&self.shadow);
-        let (plan, instances) = {
-            let instances = lock(&self.instances);
-            (instances.plan.clone(), instances.arena.buffer().clone())
-        };
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("shadow"),
-            color_attachments: &[],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &shadow.view,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
-                    store: wgpu::StoreOp::Store,
-                }),
-                stencil_ops: None,
-            }),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        pass.set_pipeline(&self.shadow_pipeline);
-        pass.set_bind_group(0, &state.global_bind_group, &[]);
-        pass.set_bind_group(1, &state.instance_bind_group, &[0]);
-        for batch in &plan {
-            let Some(member) = batch.members.first() else {
-                continue;
-            };
-            let Some(mesh) = &prepared[*member].mesh else {
-                continue;
-            };
-            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-            pass.set_vertex_buffer(1, instances.slice(..));
-            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(
-                0..mesh.index_count,
-                0,
-                batch.first..batch.first + batch.count,
-            );
-        }
     }
 
     /// Draws the batches of one pass with the instanced pipelines.

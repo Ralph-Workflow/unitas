@@ -179,7 +179,8 @@ impl Renderer {
         height: u32,
         ui: CaptureUiOverlay<'a>,
     ) -> Result<CaptureTargets<'a>, RenderError> {
-        let shadows_enabled = self.prepare_shadow_map(width.max(height));
+        let shadows_enabled =
+            self.prepare_shadow_map(width.max(height), &scene.camera, scene.view, scene.light);
         let sprites = self.sprites();
         let graph = RenderGraph::capture(shadows_enabled)
             .with_sprites(!sprites.is_empty())

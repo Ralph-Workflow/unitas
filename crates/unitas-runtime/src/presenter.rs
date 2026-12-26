@@ -409,9 +409,13 @@ pub fn shadow_settings_for_quality(level: &QualityLevel) -> ShadowSettings {
         soft: level.shadows == 2,
         resolution_index: level.shadow_resolution,
         distance: level.shadow_distance as f32,
-        cascade_count: 1,
-        cascade2_split: 1.0 / 3.0,
-        cascade4_splits: [1.0 / 15.0, 0.2, 7.0 / 15.0],
+        cascade_count: level.shadow_cascades,
+        cascade2_split: level.shadow_cascade2_split as f32,
+        cascade4_splits: [
+            level.shadow_cascade4_split[0] as f32,
+            level.shadow_cascade4_split[1] as f32,
+            level.shadow_cascade4_split[2] as f32,
+        ],
     }
 }
 

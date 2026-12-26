@@ -9,6 +9,7 @@ use unitas_asset::cooked_scene::{
     VolumeOverride,
 };
 use unitas_asset::meta::GuidIndex;
+use unitas_asset::project_settings::QualityLevel;
 use unitas_asset::scene::{
     AmbientMode, CameraClearFlags, CameraComponent, FogKind as SceneFogKind, LightComponent,
     MeshRendererComponent, RenderBinding, SceneEnvironment, SceneLightKind, SpriteDrawMode,
@@ -19,8 +20,8 @@ use unitas_core::{EntityId, IDENTITY_ROTATION, SceneChange, SceneGraph, Transfor
 use unitas_render::image::Image;
 use unitas_render::{
     AmbientSettings, Camera, DirectionalLight, EnvironmentSettings, FogKind, FogSettings, Light2D,
-    Light2DKind, MAX_LIGHTS_2D, Mat4, Mesh, MeshAttributes, Renderer, SkyboxCubemap,
-    SkyboxSettings, Vec3, cube,
+    Light2DKind, MAX_LIGHTS_2D, Mat4, Mesh, MeshAttributes, Renderer, ShadowCastingMode,
+    SkyboxCubemap, SkyboxSettings, Vec3, cube,
     cull::{Aabb, Frustum, visible},
     gpu::{GpuLight, GpuLightKind, MAX_GPU_LIGHTS},
     look_at,
@@ -32,7 +33,8 @@ use crate::animation_math::normalize_vector;
 use crate::error::RenderError;
 use crate::post_volumes::{CameraPostLayer, VolumeContribution, VolumeProfileOverrides};
 use crate::presenter::{
-    GpuCameraBinding, PresentationStats, transform_to_mat4, view_matrix_from_transform,
+    DESKTOP_QUALITY_TARGET_GROUP, GpuCameraBinding, PresentationStats,
+    quality_level_index_for_runtime, transform_to_mat4, view_matrix_from_transform,
 };
 use crate::runtime_cooked::{BakedRenderInputs, BakedRenderMaterial, BakedRenderMesh, BakedSprite};
 use crate::runtime_reports::{
@@ -47,6 +49,16 @@ mod sprites;
 pub const DEFAULT_MATERIAL_COLOR: [f32; 4] = [0.5, 0.5, 0.5, 1.0];
 const SPRITE_PIXELS_PER_UNIT: f32 = 100.0;
 const DEFAULT_FRAME_ASPECT: f32 = 16.0 / 9.0;
+
+pub(crate) fn shadow_casting_mode_from_code(code: u32) -> Option<ShadowCastingMode> {
+    match code {
+        0 => Some(ShadowCastingMode::Off),
+        1 => Some(ShadowCastingMode::On),
+        2 => Some(ShadowCastingMode::TwoSided),
+        3 => Some(ShadowCastingMode::ShadowsOnly),
+        _ => None,
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderCameraParams {
@@ -130,6 +142,7 @@ pub struct RenderRenderer {
     pub mesh: Option<u64>,
     pub material: Option<u64>,
     pub enabled: bool,
+    pub shadow_casting_mode: ShadowCastingMode,
     pub property_block_color: Option<[f32; 4]>,
 }
 
@@ -143,6 +156,7 @@ pub struct SceneRenderable<'a> {
     /// The handle of the material, so a reader can tell that it changed.
     pub material_handle: Option<u64>,
     pub color: [f32; 3],
+    pub shadow_casting_mode: ShadowCastingMode,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -810,6 +824,7 @@ impl Runtime {
                 mesh,
                 material,
                 enabled: true,
+                shadow_casting_mode: ShadowCastingMode::On,
                 property_block_color: None,
             },
         );
@@ -854,6 +869,103 @@ impl Runtime {
                 true
             }
             None => false,
+        }
+    }
+
+    pub(crate) fn set_render_renderer_shadow_casting_mode(
+        &mut self,
+        handle: u64,
+        mode: ShadowCastingMode,
+    ) -> bool {
+        match self.render.renderers.get_mut(&handle) {
+            Some(renderer) => {
+                renderer.shadow_casting_mode = mode;
+                self.render.bump_renderer_set_generation();
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub(crate) fn render_renderer_shadow_casting_mode(
+        &self,
+        handle: u64,
+    ) -> Option<ShadowCastingMode> {
+        self.render
+            .renderers
+            .get(&handle)
+            .map(|renderer| renderer.shadow_casting_mode)
+    }
+
+    pub(crate) fn active_quality_level(&self) -> Option<&QualityLevel> {
+        self.quality_level_for_target(DESKTOP_QUALITY_TARGET_GROUP)
+    }
+
+    fn active_quality_level_mut(&mut self) -> Option<&mut QualityLevel> {
+        let index = quality_level_index_for_runtime(self)?;
+        self.quality_settings.levels.get_mut(index)
+    }
+
+    pub(crate) fn set_quality_shadow_cascades(&mut self, cascades: u32) -> bool {
+        let Some(level) = self.active_quality_level_mut() else {
+            return false;
+        };
+        level.shadow_cascades = cascades;
+        self.refresh_shadow_settings();
+        true
+    }
+
+    pub(crate) fn quality_shadow_cascades(&self) -> u32 {
+        self.active_quality_level()
+            .map_or(0, |level| level.shadow_cascades)
+    }
+
+    pub(crate) fn set_quality_shadow_distance(&mut self, distance: f64) -> bool {
+        let Some(level) = self.active_quality_level_mut() else {
+            return false;
+        };
+        level.shadow_distance = distance;
+        self.refresh_shadow_settings();
+        true
+    }
+
+    pub(crate) fn quality_shadow_distance(&self) -> f64 {
+        self.active_quality_level()
+            .map_or(0.0, |level| level.shadow_distance)
+    }
+
+    pub(crate) fn set_quality_shadow_cascade2_split(&mut self, split: f64) -> bool {
+        let Some(level) = self.active_quality_level_mut() else {
+            return false;
+        };
+        level.shadow_cascade2_split = split;
+        self.refresh_shadow_settings();
+        true
+    }
+
+    pub(crate) fn quality_shadow_cascade2_split(&self) -> f64 {
+        self.active_quality_level()
+            .map_or(0.0, |level| level.shadow_cascade2_split)
+    }
+
+    pub(crate) fn set_quality_shadow_cascade4_split(&mut self, splits: [f64; 3]) -> bool {
+        let Some(level) = self.active_quality_level_mut() else {
+            return false;
+        };
+        level.shadow_cascade4_split = splits;
+        self.refresh_shadow_settings();
+        true
+    }
+
+    pub(crate) fn quality_shadow_cascade4_split(&self) -> [f64; 3] {
+        self.active_quality_level()
+            .map_or([0.0; 3], |level| level.shadow_cascade4_split)
+    }
+
+    fn refresh_shadow_settings(&mut self) {
+        let settings = crate::presenter::shadow_settings_for_runtime(self);
+        if let Some(renderer) = &self.gpu_renderer {
+            renderer.set_shadow_settings(settings);
         }
     }
 
@@ -1322,6 +1434,9 @@ impl Runtime {
             let mesh = self.import_scene_mesh(renderer, baked_mesh);
             let handle = self.create_render_renderer(Some(entity), mesh, Some(material));
             self.set_render_renderer_enabled(handle, renderer.enabled);
+            if let Some(mode) = shadow_casting_mode_from_code(u32::from(renderer.cast_shadows)) {
+                self.set_render_renderer_shadow_casting_mode(handle, mode);
+            }
             if mesh.is_none() {
                 if let Some(diagnostic) = &renderer.mesh_diagnostic {
                     diagnostics.push((entity, diagnostic.clone()));
@@ -1896,6 +2011,7 @@ impl Runtime {
                     material,
                     material_handle,
                     color,
+                    shadow_casting_mode: renderer.shadow_casting_mode,
                 })
             })
             .collect()

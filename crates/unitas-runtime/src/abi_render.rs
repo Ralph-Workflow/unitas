@@ -9,6 +9,7 @@ use super::{
     read_f32_le, read_u32_le, with_runtime_state,
 };
 use crate::runtime::RenderLight;
+use crate::runtime::runtime_render::shadow_casting_mode_from_code;
 
 const SPRITE_STATE_FLOATS: usize = 12;
 const SPRITE_STATE_BYTES: usize = SPRITE_STATE_FLOATS * 4;
@@ -519,6 +520,196 @@ pub extern "C" fn unitas_runtime_render_renderer_set_property_block_color(
             state.set_error("-1 unknown handle: renderer handle is not valid");
             -1
         }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_render_renderer_set_shadow_casting_mode(
+    handle: u64,
+    renderer: u64,
+    mode: u32,
+) -> i32 {
+    match with_runtime_state(handle, |state| {
+        let Some(shadow_mode) = shadow_casting_mode_from_code(mode) else {
+            state.set_error("-2 invalid argument: shadow casting mode is unknown");
+            return -2;
+        };
+        if state
+            .runtime
+            .set_render_renderer_shadow_casting_mode(renderer, shadow_mode)
+        {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("-1 unknown handle: renderer handle is not valid");
+            -1
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_render_renderer_get_shadow_casting_mode(
+    handle: u64,
+    renderer: u64,
+) -> i32 {
+    match with_runtime_state(handle, |state| {
+        let Some(shadow_mode) = state.runtime.render_renderer_shadow_casting_mode(renderer) else {
+            state.set_error("-1 unknown handle: renderer handle is not valid");
+            return -1;
+        };
+        state.clear_error();
+        shadow_mode as i32
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_render_quality_set_shadow_cascades(
+    handle: u64,
+    cascades: u32,
+) -> i32 {
+    match with_runtime_state(handle, |state| {
+        if state.runtime.set_quality_shadow_cascades(cascades) {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("-3 not found: the runtime holds no quality level");
+            -3
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_render_quality_get_shadow_cascades(handle: u64) -> i32 {
+    match with_runtime_state(handle, |state| {
+        state.clear_error();
+        i32::try_from(state.runtime.quality_shadow_cascades()).unwrap_or(i32::MAX)
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_render_quality_set_shadow_distance(
+    handle: u64,
+    distance: f32,
+) -> i32 {
+    match with_runtime_state(handle, |state| {
+        if state.runtime.set_quality_shadow_distance(f64::from(distance)) {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("-3 not found: the runtime holds no quality level");
+            -3
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_render_quality_get_shadow_distance(handle: u64) -> f32 {
+    with_runtime_state(handle, |state| {
+        state.clear_error();
+        state.runtime.quality_shadow_distance() as f32
+    })
+    .unwrap_or(0.0)
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_render_quality_set_shadow_cascade2_split(
+    handle: u64,
+    split: f32,
+) -> i32 {
+    match with_runtime_state(handle, |state| {
+        if state.runtime.set_quality_shadow_cascade2_split(f64::from(split)) {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("-3 not found: the runtime holds no quality level");
+            -3
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_render_quality_get_shadow_cascade2_split(handle: u64) -> f32 {
+    with_runtime_state(handle, |state| {
+        state.clear_error();
+        state.runtime.quality_shadow_cascade2_split() as f32
+    })
+    .unwrap_or(0.0)
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_render_quality_set_shadow_cascade4_split(
+    handle: u64,
+    s0: f32,
+    s1: f32,
+    s2: f32,
+) -> i32 {
+    match with_runtime_state(handle, |state| {
+        let splits = [f64::from(s0), f64::from(s1), f64::from(s2)];
+        if state.runtime.set_quality_shadow_cascade4_split(splits) {
+            state.clear_error();
+            0
+        } else {
+            state.set_error("-3 not found: the runtime holds no quality level");
+            -3
+        }
+    }) {
+        Ok(code) => code,
+        Err(code) => code,
+    }
+}
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_render_quality_get_shadow_cascade4_split(
+    handle: u64,
+    out_splits: *mut f32,
+) -> i32 {
+    match with_runtime_state(handle, |state| {
+        if out_splits.is_null() {
+            state.set_error("-2 invalid argument: output pointer is null");
+            return -2;
+        }
+        let Some(offset) = path_buffer_offset(state, out_splits as usize, 12) else {
+            state.set_error("-2 invalid argument: output buffer is out of range");
+            return -2;
+        };
+        let splits = state.runtime.quality_shadow_cascade4_split();
+        for (index, value) in splits.iter().enumerate() {
+            let start = offset + index * 4;
+            state.path_buffer[start..start + 4].copy_from_slice(&(*value as f32).to_le_bytes());
+        }
+        state.clear_error();
+        0
     }) {
         Ok(code) => code,
         Err(code) => code,

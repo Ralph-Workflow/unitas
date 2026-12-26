@@ -970,7 +970,7 @@ fn renderer_component(renderer: &CookedMeshRenderer) -> MeshRendererComponent {
         smoothness: renderer.material.smoothness,
         emission_color: renderer.material.emission_color,
         enabled: renderer.enabled,
-        cast_shadows: 1,
+        cast_shadows: renderer.cast_shadows,
         baked_mesh: None,
         baked_material: Some(BakedMaterialTextures {
             albedo: renderer.material.albedo.clone(),
