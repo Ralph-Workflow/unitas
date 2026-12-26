@@ -1,4 +1,6 @@
-use super::gpu_shader::{MESH_INSTANCE_LAYOUT, POST_SHADER_SOURCE, SHADER_SOURCE, VERTEX_LAYOUT};
+use super::gpu_shader::{
+    MESH_INSTANCE_LAYOUT, POST_SHADER_SOURCE, SHADER_SOURCE, SHADOW_SHADER_SOURCE, VERTEX_LAYOUT,
+};
 use super::post::POST_PARAMS_SIZE;
 use super::solid_texture;
 use super::{DEPTH_FORMAT, GLOBAL_FLOATS, INSTANCE_FLOATS, Pipelines};
@@ -564,13 +566,35 @@ pub(super) fn create_scene_pipeline_layout(
 
 pub(super) fn create_shadow_pipeline_layout(
     device: &wgpu::Device,
-    global: &wgpu::BindGroupLayout,
-    instance: &wgpu::BindGroupLayout,
+    cascade: &wgpu::BindGroupLayout,
 ) -> wgpu::PipelineLayout {
     device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("shadow"),
-        bind_group_layouts: &[Some(global), Some(instance)],
+        bind_group_layouts: &[Some(cascade)],
         immediate_size: 0,
+    })
+}
+
+pub(super) fn create_cascade_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("shadow-cascade"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: true,
+                min_binding_size: wgpu::BufferSize::new(64),
+            },
+            count: None,
+        }],
+    })
+}
+
+pub(super) fn create_shadow_shader(device: &wgpu::Device) -> wgpu::ShaderModule {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("shadow"),
+        source: wgpu::ShaderSource::Wgsl(SHADOW_SHADER_SOURCE.into()),
     })
 }
 

@@ -59,7 +59,7 @@ fn mesh_buffers(handle: u64, bytes: &[u8]) -> Result<(usize, usize, usize, usize
         return Err("the runtime path buffer was not allocated".into());
     }
     test_write_path_buffer(handle, bytes)?;
-    let position_bytes = (VERTEX_COUNT * 12) as usize;
+    let position_bytes = VERTEX_COUNT * 12;
     let normal_bytes = position_bytes;
     let index_bytes = INDEX_COUNT * 4;
     Ok((

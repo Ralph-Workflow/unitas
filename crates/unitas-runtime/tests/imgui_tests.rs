@@ -31,10 +31,9 @@ fn imgui_window_drag_moves_the_window_and_intercepts_the_pointer() {
         state.drag_window(WINDOW_ID, (190.0, 90.0), false, true),
         "the drag keeps moving the window"
     );
-    let Some(moved) = state.window_rect(WINDOW_ID) else {
-        assert!(false, "the window exists");
-        return;
-    };
+    let moved = state.window_rect(WINDOW_ID);
+    assert!(moved.is_some(), "the window exists");
+    let moved = moved.unwrap_or_default();
     assert_eq!(moved[0], 150.0, "the window moved with the pointer");
     assert_eq!(moved[1], 80.0, "the window moved with the pointer");
 

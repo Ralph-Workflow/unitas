@@ -32,10 +32,10 @@ use post::PostSettings;
 
 use gpu_pipelines::{
     InstancedPipelines, build_instanced_shadow_pipeline, create_capture_pipelines,
-    create_default_material_bind, create_global_layout, create_instance_layout,
-    create_material_layout, create_material_sampler, create_pipelines,
+    create_cascade_layout, create_default_material_bind, create_global_layout,
+    create_instance_layout, create_material_layout, create_material_sampler, create_pipelines,
     create_scene_pipeline_layout, create_scene_shader, create_shadow_layout,
-    create_shadow_pipeline_layout, create_shadow_sampler,
+    create_shadow_pipeline_layout, create_shadow_sampler, create_shadow_shader,
 };
 use gpu_shadow::ShadowState;
 use mesh_instancing::{InstanceArena, MaterialId, OpaqueBatch, plan_batches};
@@ -599,6 +599,7 @@ struct SceneResources {
     instance_layout: wgpu::BindGroupLayout,
     material_layout: wgpu::BindGroupLayout,
     shadow_layout: wgpu::BindGroupLayout,
+    cascade_layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
     offscreen_pipelines: Pipelines,
     capture_pipelines: Pipelines,
@@ -651,8 +652,9 @@ impl Renderer {
             &material_layout,
             &shadow_layout,
         );
-        let shadow_pipeline_layout =
-            create_shadow_pipeline_layout(device, &global_layout, &instance_layout);
+        let cascade_layout = create_cascade_layout(device);
+        let shadow_shader = create_shadow_shader(device);
+        let shadow_pipeline_layout = create_shadow_pipeline_layout(device, &cascade_layout);
         let offscreen_pipelines =
             create_pipelines(device, &pipeline_layout, &shader, OFFSCREEN_FORMAT);
         let capture_pipelines = create_capture_pipelines(
@@ -666,11 +668,11 @@ impl Renderer {
         let shadow_pipeline = build_instanced_shadow_pipeline(
             device,
             &shadow_pipeline_layout,
-            &shader,
+            &shadow_shader,
             Some(wgpu::Face::Front),
         );
         let shadow_pipeline_two_sided =
-            build_instanced_shadow_pipeline(device, &shadow_pipeline_layout, &shader, None);
+            build_instanced_shadow_pipeline(device, &shadow_pipeline_layout, &shadow_shader, None);
         let shadow_sampler = create_shadow_sampler(device);
         SceneResources {
             shader,
@@ -678,6 +680,7 @@ impl Renderer {
             instance_layout,
             material_layout,
             shadow_layout,
+            cascade_layout,
             pipeline_layout,
             offscreen_pipelines,
             capture_pipelines,
@@ -718,8 +721,12 @@ impl Renderer {
         queue: wgpu::Queue,
     ) -> Result<Self, RenderError> {
         let scene = Self::create_scene_resources(&device, &adapter);
-        let shadow =
-            gpu_shadow::create_shadow_state(&device, &scene.shadow_layout, &scene.shadow_sampler);
+        let shadow = gpu_shadow::create_shadow_state(
+            &device,
+            &scene.shadow_layout,
+            &scene.shadow_sampler,
+            &scene.cascade_layout,
+        );
         let material_sampler = create_material_sampler(&device);
         let material_bind = create_default_material_bind(
             &device,
@@ -2180,7 +2187,10 @@ impl Renderer {
     /// Draws the batches of one pass with the instanced pipelines.
     ///
     /// One batch is one instanced draw over the instances of every member, and
-    /// the culled members are skipped without breaking the batch apart.
+    /// the culled members are skipped without breaking the batch apart. A
+    /// ShadowsOnly batch never reaches the colour or the ID pass, because the
+    /// batch key carries the shadow casting mode and every member of a batch
+    /// shares it.
     fn draw_batches(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -2191,6 +2201,9 @@ impl Renderer {
     ) {
         let instances = lock(&self.instances).arena.buffer().clone();
         for batch in plan {
+            if batch.key.shadow_casting_mode == ShadowCastingMode::ShadowsOnly {
+                continue;
+            }
             let Some(member) = batch.members.first() else {
                 continue;
             };

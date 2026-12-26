@@ -43,7 +43,14 @@ namespace Unitas.Bridge.Tests
                 return Check.FailureCount > 0 ? 1 : 0;
             }
 
-            (string Name, Action Run)[] suite = new (string Name, Action Run)[]
+            (string Name, Action Run)[] suite = BuildSuite();
+
+            return RunSuites(args, suite);
+        }
+
+        private static (string Name, Action Run)[] BuildSuite()
+        {
+            return new (string Name, Action Run)[]
             {
                 ("TestVector3", () => TestVector3()),
                 ("TestGameObjectAndTransform", () => TestGameObjectAndTransform()),
@@ -198,8 +205,6 @@ namespace Unitas.Bridge.Tests
                 ("ClothTests", () => ClothTests.Run()),
                 ("ClothTests.Run", () => ClothTests.Run()),
             };
-
-            return RunSuites(args, suite);
         }
 
         private static int RunSuites(string[] args, (string Name, Action Run)[] suite)

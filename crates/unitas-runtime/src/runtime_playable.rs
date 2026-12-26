@@ -171,12 +171,7 @@ impl Runtime {
                         else {
                             continue;
                         };
-                        apply_transform_property(
-                            transform,
-                            property,
-                            channel,
-                            binding.value.clone(),
-                        );
+                        apply_transform_property(transform, property, channel, binding.value);
                     }
                     break;
                 }

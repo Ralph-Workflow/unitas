@@ -880,6 +880,70 @@ fn directional_shadow_darkens_occluded_surface_and_tracks_map_size()
 }
 
 #[test]
+fn a_shadows_only_renderer_never_reaches_the_scene_colour_pass()
+-> Result<(), Box<dyn std::error::Error>> {
+    let renderer = match renderer_or_skip() {
+        Some(renderer) => renderer,
+        None => return Ok(()),
+    };
+    let mesh = cube(1.0);
+    let white = MeshInstance {
+        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+        mesh: &mesh,
+        model: model(Vec3::new(0.0, 0.0, 2.0), 2.0),
+        color: [1.0, 1.0, 1.0],
+    };
+    let red = MeshInstance {
+        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+        mesh: &mesh,
+        model: model(Vec3::new(0.0, 0.0, 0.0), 2.0),
+        color: [1.0, 0.0, 0.0],
+    };
+    let sun = DirectionalLight {
+        direction: Vec3::new(0.0, 0.3, -1.0),
+        color: [1.0, 1.0, 1.0],
+        intensity: 1.0,
+    };
+    let visible = renderer.render_offscreen(
+        &[white, red],
+        &camera(),
+        view(),
+        &sun,
+        [0.0, 0.0, 0.0],
+        (64, 64),
+    )?;
+    let shadows_only = renderer.render_offscreen(
+        &[
+            white,
+            MeshInstance {
+                shadow_casting_mode: crate::shadow::ShadowCastingMode::ShadowsOnly,
+                ..red
+            },
+        ],
+        &camera(),
+        view(),
+        &sun,
+        [0.0, 0.0, 0.0],
+        (64, 64),
+    )?;
+    let painted = visible.get_pixel(32, 32);
+    assert!(
+        painted[0] > painted[2],
+        "expected the red caster at the centre, got {painted:?}"
+    );
+    let hidden = shadows_only.get_pixel(32, 32);
+    assert!(
+        hidden[0] >= hidden[2],
+        "expected the white caster to show through a ShadowsOnly renderer, got {hidden:?}"
+    );
+    assert_ne!(
+        hidden, painted,
+        "a ShadowsOnly renderer must not enter the scene colour pass"
+    );
+    Ok(())
+}
+
+#[test]
 fn present_mode_for_v_sync_count_selects_vsync_or_no_vsync_fallback() {
     let all_modes = [
         wgpu::PresentMode::Fifo,
