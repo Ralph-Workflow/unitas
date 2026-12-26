@@ -25,12 +25,29 @@ namespace Unitas.Bridge
                 return 0UL;
             }
 
-            if (_skinnedMeshEntities.Add(entity))
+            if (!_skinnedMeshEntities.Contains(entity))
             {
-                RuntimeInterop.unitas_runtime_skinned_mesh_create(_runtimeHandle, entity);
+                if (RuntimeInterop.unitas_runtime_skinned_mesh_create(_runtimeHandle, entity) == 0UL)
+                {
+                    return 0UL;
+                }
+
+                _skinnedMeshEntities.Add(entity);
             }
 
             return entity;
+        }
+
+        /// <summary>The entity of a renderer, without creating a native skinned
+        /// mesh for it. A read of the native state never brings a mesh to life.</summary>
+        private static ulong GetSkinnedMeshEntity(SkinnedMeshRenderer renderer)
+        {
+            if (renderer == null || renderer.gameObject == null)
+            {
+                return 0UL;
+            }
+
+            return renderer.gameObject.NativeEntityId;
         }
 
         /// <inheritdoc />
@@ -81,16 +98,18 @@ namespace Unitas.Bridge
                 boneEntities[i] = bone != null && bone.gameObject != null ? bone.gameObject.NativeEntityId : 0UL;
             }
 
-            GCHandle handle = GCHandle.Alloc(boneEntities, GCHandleType.Pinned);
-            try
+            // The runtime reads a bone buffer from its path buffer, so the entity
+            // ids travel through that buffer instead of a pinned managed array.
+            byte[] payload = new byte[boneEntities.Length * sizeof(ulong)];
+            Buffer.BlockCopy(boneEntities, 0, payload, 0, payload.Length);
+            IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(_runtimeHandle, (ulong)payload.Length);
+            if (buffer == IntPtr.Zero)
             {
-                UIntPtr address = checked((UIntPtr)(ulong)handle.AddrOfPinnedObject().ToInt64());
-                RuntimeInterop.unitas_runtime_skinned_mesh_set_bones(_runtimeHandle, entity, address, boneEntities.Length);
+                return;
             }
-            finally
-            {
-                handle.Free();
-            }
+
+            Marshal.Copy(payload, 0, buffer, payload.Length);
+            RuntimeInterop.unitas_runtime_skinned_mesh_set_bones(_runtimeHandle, entity, (UIntPtr)buffer, boneEntities.Length);
         }
 
         /// <inheritdoc />
@@ -130,6 +149,66 @@ namespace Unitas.Bridge
             }
 
             RuntimeInterop.unitas_runtime_skinned_mesh_set_blend_shape_weight(_runtimeHandle, entity, index, value);
+        }
+
+        /// <inheritdoc />
+        public ulong GetSharedMeshHandle(SkinnedMeshRenderer renderer)
+        {
+            ulong entity = GetSkinnedMeshEntity(renderer);
+            if (entity == 0UL)
+            {
+                return 0UL;
+            }
+
+            return RuntimeInterop.unitas_runtime_skinned_mesh_get_shared_mesh(_runtimeHandle, entity);
+        }
+
+        /// <inheritdoc />
+        public ulong GetRootBoneEntity(SkinnedMeshRenderer renderer)
+        {
+            ulong entity = GetSkinnedMeshEntity(renderer);
+            if (entity == 0UL)
+            {
+                return 0UL;
+            }
+
+            return RuntimeInterop.unitas_runtime_skinned_mesh_get_root_bone(_runtimeHandle, entity);
+        }
+
+        /// <inheritdoc />
+        public int GetBoneCount(SkinnedMeshRenderer renderer)
+        {
+            ulong entity = GetSkinnedMeshEntity(renderer);
+            if (entity == 0UL)
+            {
+                return 0;
+            }
+
+            return RuntimeInterop.unitas_runtime_skinned_mesh_get_bone_count(_runtimeHandle, entity);
+        }
+
+        /// <inheritdoc />
+        public ulong GetBoneEntity(SkinnedMeshRenderer renderer, int index)
+        {
+            ulong entity = GetSkinnedMeshEntity(renderer);
+            if (entity == 0UL)
+            {
+                return 0UL;
+            }
+
+            return RuntimeInterop.unitas_runtime_skinned_mesh_get_bone(_runtimeHandle, entity, index);
+        }
+
+        /// <inheritdoc />
+        public bool GetUpdateWhenOffscreen(SkinnedMeshRenderer renderer)
+        {
+            ulong entity = GetSkinnedMeshEntity(renderer);
+            if (entity == 0UL)
+            {
+                return false;
+            }
+
+            return RuntimeInterop.unitas_runtime_skinned_mesh_get_update_when_offscreen(_runtimeHandle, entity) != 0;
         }
     }
 }

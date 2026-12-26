@@ -2964,5 +2964,7 @@ fn sprite_border(path: Option<&Path>) -> [f32; 4] {
     ]
 }
 
+mod new;
+
 #[cfg(test)]
 mod tests;

@@ -47,6 +47,8 @@ mod abi_queries;
 mod abi_render;
 #[path = "abi_simulation.rs"]
 mod abi_simulation;
+#[path = "abi_skinning.rs"]
+mod abi_skinning;
 #[path = "abi_terrain.rs"]
 mod abi_terrain;
 #[path = "abi_trails.rs"]
@@ -75,6 +77,7 @@ pub use abi_player_loop::*;
 pub use abi_queries::*;
 pub use abi_render::*;
 pub use abi_simulation::*;
+pub use abi_skinning::*;
 pub use abi_terrain::*;
 pub use abi_trails::*;
 pub use abi_ui::*;

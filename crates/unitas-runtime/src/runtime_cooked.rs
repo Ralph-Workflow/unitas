@@ -1950,7 +1950,7 @@ MonoBehaviour: {m_GameObject: {fileID: 35}, m_Enabled: 1, m_Script: {fileID: 115
 
 #[cfg(test)]
 mod tests {
-    use unitas_asset::cooked_scene::CookedScene;
+    use unitas_asset::cooked_scene::{CookedNode, CookedScene};
     use unitas_core::EntityId;
 
     use crate::{LoadSceneMode, Runtime};
@@ -1959,10 +1959,19 @@ mod tests {
     fn cooked_scene_bytes_preserve_entity_layers_without_source_file()
     -> Result<(), Box<dyn std::error::Error>> {
         let mut cooked = CookedScene::new("layers");
-        cooked.entity_layers.insert(1, 8);
+        // The payload's one entity, whose layer the runtime records.
+        cooked.nodes.push(CookedNode {
+            id: 0,
+            name: String::from("Root"),
+            translation: [0.0; 3],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0; 3],
+            parent: None,
+        });
+        cooked.entity_layers.insert(0, 8);
         let bytes = cooked.encode()?;
 
-        let mut runtime = Runtime::new();
+        let mut runtime = Runtime::new()?;
         runtime.load_cooked_scene_bytes_with_hook(&bytes, LoadSceneMode::Single, |_, f| f())?;
         assert_eq!(
             runtime.navigation.entity_layers().get(&EntityId::new(1)),

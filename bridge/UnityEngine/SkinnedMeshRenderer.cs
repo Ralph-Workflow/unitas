@@ -51,7 +51,12 @@ namespace UnityEngine
         /// <summary>Whether the skinned mesh is updated even when offscreen.</summary>
         public bool updateWhenOffscreen
         {
-            get => _updateWhenOffscreen;
+            get
+            {
+                ISkinnedMeshRendererProvider? provider = Provider;
+                return provider != null ? provider.GetUpdateWhenOffscreen(this) : _updateWhenOffscreen;
+            }
+
             set
             {
                 _updateWhenOffscreen = value;

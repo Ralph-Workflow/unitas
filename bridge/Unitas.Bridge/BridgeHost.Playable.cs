@@ -19,6 +19,17 @@ namespace Unitas.Bridge
 
         private const int TransformBlobBytes = TransformValueCount * sizeof(double);
 
+        /// <summary>The native playback state of a playing timeline.</summary>
+        private const int NativeStatePlaying = 1;
+
+        /// <summary>The native wrap codes of the runtime timeline. The managed
+        /// enum carries Unity's values, so the codes are translated here.</summary>
+        private const int NativeWrapModeLoop = 1;
+
+        private const int NativeWrapModeHold = 3;
+
+        private const int NativeWrapModeNone = 4;
+
         /// <summary>The entities a playable output drives. The runtime owns their
         /// pose, so the host reads it back instead of writing over it.</summary>
         private readonly HashSet<ulong> _playableBoundEntities = new HashSet<ulong>();
@@ -271,10 +282,48 @@ namespace Unitas.Bridge
             handle = RuntimeInterop.unitas_runtime_director_create(_runtimeHandle);
             if (handle != 0UL)
             {
+                // The runtime creates a director that plays once; Unity's director
+                // holds the last frame, so the native wrap mode starts at Hold.
+                RuntimeInterop.unitas_runtime_director_set_wrap_mode(_runtimeHandle, handle, NativeWrapModeHold);
                 _directorHandles[director] = handle;
             }
 
             return handle;
+        }
+
+        /// <summary>Maps a native playback state onto Unity's PlayState. Unity has
+        /// no stopped state, so a stopped or a finished timeline reads as paused.</summary>
+        private static PlayState ToPlayState(int nativeState)
+        {
+            return nativeState == NativeStatePlaying ? PlayState.Playing : PlayState.Paused;
+        }
+
+        /// <summary>Maps Unity's wrap mode onto the native wrap code.</summary>
+        private static int ToNativeWrapMode(DirectorWrapMode wrapMode)
+        {
+            switch (wrapMode)
+            {
+                case DirectorWrapMode.Loop:
+                    return NativeWrapModeLoop;
+                case DirectorWrapMode.None:
+                    return NativeWrapModeNone;
+                default:
+                    return NativeWrapModeHold;
+            }
+        }
+
+        /// <summary>Maps a native wrap code onto Unity's wrap mode.</summary>
+        private static DirectorWrapMode ToDirectorWrapMode(int nativeMode)
+        {
+            switch (nativeMode)
+            {
+                case NativeWrapModeLoop:
+                    return DirectorWrapMode.Loop;
+                case NativeWrapModeNone:
+                    return DirectorWrapMode.None;
+                default:
+                    return DirectorWrapMode.Hold;
+            }
         }
 
         /// <inheritdoc />
@@ -351,7 +400,7 @@ namespace Unitas.Bridge
             }
 
             int state = RuntimeInterop.unitas_runtime_director_get_state(_runtimeHandle, handle);
-            return state == 1 ? PlayState.Playing : PlayState.Paused;
+            return ToPlayState(state);
         }
 
         /// <inheritdoc />
@@ -364,7 +413,7 @@ namespace Unitas.Bridge
             }
 
             int mode = RuntimeInterop.unitas_runtime_director_get_wrap_mode(_runtimeHandle, handle);
-            return Enum.IsDefined(typeof(DirectorWrapMode), mode) ? (DirectorWrapMode)mode : DirectorWrapMode.Hold;
+            return ToDirectorWrapMode(mode);
         }
 
         /// <inheritdoc />
@@ -373,7 +422,7 @@ namespace Unitas.Bridge
             ulong handle = EnsureDirectorHandle(director);
             if (handle != 0UL)
             {
-                RuntimeInterop.unitas_runtime_director_set_wrap_mode(_runtimeHandle, handle, (int)wrapMode);
+                RuntimeInterop.unitas_runtime_director_set_wrap_mode(_runtimeHandle, handle, ToNativeWrapMode(wrapMode));
             }
         }
     }

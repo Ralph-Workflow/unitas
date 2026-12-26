@@ -95,8 +95,6 @@ fn cooked_skinned_mesh() -> CookedSkinnedMesh {
         inverse_bind_matrices: vec![identity, identity],
         blend_shape_names: Vec::new(),
         blend_shape_deltas: Vec::new(),
-        blend_shape_names: Vec::new(),
-        blend_shape_deltas: Vec::new(),
         influences: vec![
             VertexSkinInfluences {
                 bone_indices: [0, 0, 0, 0],

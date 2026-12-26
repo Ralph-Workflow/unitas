@@ -1,11 +1,10 @@
 use unitas_runtime::{
-    unitas_runtime_create, unitas_runtime_destroy, unitas_runtime_director_create,
-    unitas_runtime_director_destroy, unitas_runtime_director_evaluate,
-    unitas_runtime_director_get_duration, unitas_runtime_director_get_state,
-    unitas_runtime_director_get_time, unitas_runtime_director_get_wrap_mode,
-    unitas_runtime_director_pause, unitas_runtime_director_play,
-    unitas_runtime_director_set_time, unitas_runtime_director_set_wrap_mode,
-    unitas_runtime_director_stop,
+    unitas_runtime_destroy, unitas_runtime_director_create, unitas_runtime_director_destroy,
+    unitas_runtime_director_evaluate, unitas_runtime_director_get_duration,
+    unitas_runtime_director_get_state, unitas_runtime_director_get_time,
+    unitas_runtime_director_get_wrap_mode, unitas_runtime_director_pause,
+    unitas_runtime_director_play, unitas_runtime_director_set_time,
+    unitas_runtime_director_set_wrap_mode, unitas_runtime_director_stop, unitas_runtime_new,
 };
 
 #[test]
@@ -13,7 +12,7 @@ fn director_lifecycle_and_error_paths() {
     assert_eq!(unitas_runtime_director_create(0), 0);
     assert_eq!(unitas_runtime_director_destroy(0, 1), -1);
 
-    let handle = unitas_runtime_create();
+    let handle = unitas_runtime_new();
     assert_ne!(handle, 0);
 
     let director = unitas_runtime_director_create(handle);
@@ -28,7 +27,7 @@ fn director_lifecycle_and_error_paths() {
 
 #[test]
 fn director_playback_state_and_evaluate() {
-    let handle = unitas_runtime_create();
+    let handle = unitas_runtime_new();
     assert_ne!(handle, 0);
 
     let director = unitas_runtime_director_create(handle);
@@ -55,7 +54,7 @@ fn director_playback_state_and_evaluate() {
 
 #[test]
 fn director_time_duration_and_wrap_mode() {
-    let handle = unitas_runtime_create();
+    let handle = unitas_runtime_new();
     assert_ne!(handle, 0);
 
     let director = unitas_runtime_director_create(handle);

@@ -1,13 +1,25 @@
 using System;
+using System.Linq;
+using System.Runtime.InteropServices;
 using Unitas.Bridge;
 using UnityEngine;
 using UnityEngine.Playables;
 
 namespace Unitas.Bridge.Tests
 {
+    /// <summary>
+    /// The playable director surface: the managed wrapper drives the native
+    /// timeline, and the emitted declarations keep the pinned native widths.
+    /// </summary>
     public static class PlayableDirectorTests
     {
         public static void Run()
+        {
+            ManagedDirectorDrivesTheNativeTimeline();
+            NativeDeclarationsKeepThePinnedWidths();
+        }
+
+        private static void ManagedDirectorDrivesTheNativeTimeline()
         {
             using (BridgeHost host = new BridgeHost())
             {
@@ -16,43 +28,43 @@ namespace Unitas.Bridge.Tests
                     throw new InvalidOperationException("BridgeHost did not register as PlayableDirector.Provider.");
                 }
 
-                GameObject go = new GameObject("DirectorOwner");
-                PlayableDirector director = go.AddComponent<PlayableDirector>();
-
-                if (director.state != PlayState.Paused)
+                GameObject owner = new GameObject("DirectorOwner");
+                try
                 {
-                    throw new InvalidOperationException($"Expected initial state Paused, got {director.state}.");
+                    PlayableDirector director = owner.AddComponent<PlayableDirector>();
+
+                    Check.Equal("The director starts paused", (int)PlayState.Paused, (int)director.state);
+                    Check.Equal("The director holds the last frame by default", (int)DirectorWrapMode.Hold, (int)director.wrapMode);
+                    Check.Equal("The empty timeline has no duration", 0.0, director.duration);
+
+                    director.wrapMode = DirectorWrapMode.Loop;
+                    Check.Equal("The native keeps the loop wrap mode", (int)DirectorWrapMode.Loop, (int)director.wrapMode);
+
+                    director.wrapMode = DirectorWrapMode.None;
+                    Check.Equal("The native keeps the none wrap mode", (int)DirectorWrapMode.None, (int)director.wrapMode);
+
+                    director.wrapMode = DirectorWrapMode.Hold;
+                    Check.Equal("The native keeps the hold wrap mode", (int)DirectorWrapMode.Hold, (int)director.wrapMode);
+
+                    // The runtime clamps the time to the duration of the timeline,
+                    // so the value that comes back is the one the runtime holds.
+                    director.time = 1.25;
+                    Check.Equal("The native clamps the time to the empty timeline", 0.0, director.time);
+
+                    director.Play();
+                    Check.Equal("The native plays the director", (int)PlayState.Playing, (int)director.state);
+
+                    director.Pause();
+                    Check.Equal("The native pauses the director", (int)PlayState.Paused, (int)director.state);
+
+                    director.Evaluate();
+                    director.Stop();
+                    Check.Equal("The native stops the director", (int)PlayState.Paused, (int)director.state);
+                    Check.Equal("The native rewinds a stopped director", 0.0, director.time);
                 }
-
-                director.wrapMode = DirectorWrapMode.Loop;
-                if (director.wrapMode != DirectorWrapMode.Loop)
+                finally
                 {
-                    throw new InvalidOperationException($"Expected wrapMode Loop, got {director.wrapMode}.");
-                }
-
-                director.time = 1.25;
-                if (director.duration <= 0.0 && Math.Abs(director.time) > 1e-6)
-                {
-                    throw new InvalidOperationException($"Expected clamped time 0 for empty director, got {director.time}.");
-                }
-
-                director.Play();
-                if (director.state != PlayState.Playing)
-                {
-                    throw new InvalidOperationException($"Expected state Playing, got {director.state}.");
-                }
-
-                director.Pause();
-                if (director.state != PlayState.Paused)
-                {
-                    throw new InvalidOperationException($"Expected state Paused after Pause(), got {director.state}.");
-                }
-
-                director.Evaluate();
-                director.Stop();
-                if (director.state != PlayState.Paused)
-                {
-                    throw new InvalidOperationException($"Expected state Paused after Stop(), got {director.state}.");
+                    UnityEngine.Object.Destroy(owner);
                 }
             }
 
@@ -60,6 +72,50 @@ namespace Unitas.Bridge.Tests
             {
                 throw new InvalidOperationException("BridgeHost.Dispose did not clear PlayableDirector.Provider.");
             }
+        }
+
+        private static void NativeDeclarationsKeepThePinnedWidths()
+        {
+            AssertDeclaration("unitas_runtime_director_create", typeof(ulong), typeof(ulong));
+            AssertDeclaration("unitas_runtime_director_destroy", typeof(int), typeof(ulong), typeof(ulong));
+            AssertDeclaration("unitas_runtime_director_play", typeof(int), typeof(ulong), typeof(ulong));
+            AssertDeclaration("unitas_runtime_director_pause", typeof(int), typeof(ulong), typeof(ulong));
+            AssertDeclaration("unitas_runtime_director_stop", typeof(int), typeof(ulong), typeof(ulong));
+            AssertDeclaration("unitas_runtime_director_evaluate", typeof(int), typeof(ulong), typeof(ulong));
+            AssertDeclaration("unitas_runtime_director_get_time", typeof(double), typeof(ulong), typeof(ulong));
+            AssertDeclaration("unitas_runtime_director_set_time", typeof(int), typeof(ulong), typeof(ulong), typeof(double));
+            AssertDeclaration("unitas_runtime_director_get_duration", typeof(double), typeof(ulong), typeof(ulong));
+            AssertDeclaration("unitas_runtime_director_get_state", typeof(int), typeof(ulong), typeof(ulong));
+            AssertDeclaration("unitas_runtime_director_get_wrap_mode", typeof(int), typeof(ulong), typeof(ulong));
+            AssertDeclaration("unitas_runtime_director_set_wrap_mode", typeof(int), typeof(ulong), typeof(ulong), typeof(int));
+        }
+
+        private static void AssertDeclaration(string name, Type returnType, params Type[] parameterTypes)
+        {
+            var method = typeof(RuntimeInterop).GetMethods().FirstOrDefault(candidate => candidate.Name == name);
+            Check.That(name + " is declared", method != null);
+            if (method == null)
+            {
+                return;
+            }
+
+            Check.That(name + " returns the pinned type", method.ReturnType == returnType);
+            var parameters = method.GetParameters();
+            Check.Equal(name + " takes the pinned parameter count", parameterTypes.Length, parameters.Length);
+            for (int index = 0; index < parameterTypes.Length && index < parameters.Length; index++)
+            {
+                Check.That(name + " parameter " + index + " keeps the pinned width", parameters[index].ParameterType == parameterTypes[index]);
+            }
+
+            var import = (DllImportAttribute?)Attribute.GetCustomAttribute(method, typeof(DllImportAttribute));
+            Check.That(name + " is a native import", import != null);
+            if (import == null)
+            {
+                return;
+            }
+
+            Check.Equal(name + " imports the runtime library", "unitas_runtime", import.Value);
+            Check.That(name + " uses the cdecl calling convention", import.CallingConvention == CallingConvention.Cdecl);
         }
     }
 }
