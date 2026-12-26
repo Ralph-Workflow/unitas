@@ -2106,6 +2106,7 @@ impl AudioWorld {
             gains,
             pitch_base,
         } = render;
+
         let AudioWorld {
             sources,
             filters,
@@ -2211,6 +2212,7 @@ impl AudioWorld {
             gains,
             pitch_base,
         } = render;
+        let device_sample_rate = self.device_sample_rate;
         let AudioWorld {
             clips,
             sources,
@@ -2231,6 +2233,10 @@ impl AudioWorld {
         }
         let clip_duration = clip.duration;
         let clip_channels = clip.channels;
+        let rate_ratio = match device_sample_rate {
+            Some(rate) if rate > 0 => f64::from(clip.sample_rate) / f64::from(rate),
+            _ => 1.0,
+        };
         let Some(source) = sources.get_mut(&entity) else {
             return false;
         };
@@ -2252,7 +2258,8 @@ impl AudioWorld {
                 (pitch_base * mixer.effective_pitch_at(group, sample_index))
                     .clamp(0.0, MAX_EFFECTIVE_PITCH),
             )
-            .max(0.0);
+            .max(0.0)
+                * rate_ratio;
             let Some(frame_idx) = clip_frame_index(source, total_frames, clip_duration) else {
                 return true;
             };
@@ -2270,7 +2277,7 @@ impl AudioWorld {
             if source.sample_cursor >= total_frames as f64 {
                 if source.looping && !source.one_shot_active {
                     source.sample_cursor %= total_frames as f64;
-                } else if frame_out + 1 == n_frames {
+                } else {
                     source.time = clip_duration;
                     source.sample_cursor = total_frames as f64;
                     source.wants_play = false;
