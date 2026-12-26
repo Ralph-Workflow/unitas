@@ -16,6 +16,11 @@ pub struct SkinnedMeshInstance {
     pub bones: Vec<Option<EntityId>>,
     pub bone_versions: Vec<u64>,
     pub updates: u64,
+    pub root_bone: Option<EntityId>,
+    pub update_when_offscreen: bool,
+    pub shared_mesh_handle: u64,
+    pub blend_shape_weights: Vec<f32>,
+    pub blend_weights_dirty: bool,
 }
 
 impl Runtime {
@@ -41,6 +46,7 @@ impl Runtime {
         );
         let material = self.create_render_material();
         let renderer = self.create_render_renderer(Some(entity), Some(render_mesh), Some(material));
+        let blend_shape_weights = vec![0.0; cooked.blend_shape_names.len()];
         self.render.skinned_meshes.insert(
             render_mesh,
             SkinnedMeshInstance {
@@ -50,9 +56,133 @@ impl Runtime {
                 bones,
                 bone_versions,
                 updates: 0,
+                root_bone: None,
+                update_when_offscreen: false,
+                shared_mesh_handle: render_mesh,
+                blend_shape_weights,
+                blend_weights_dirty: false,
             },
         );
         render_mesh
+    }
+
+    /// Creates an empty skinned mesh instance for `entity` if it does not already have one,
+    /// returning the render mesh handle.
+    pub fn create_empty_skinned_mesh(&mut self, entity: EntityId) -> u64 {
+        if let Some(handle) = self.skinned_mesh_handle_for_entity(entity) {
+            return handle;
+        }
+        let cooked = CookedSkinnedMesh {
+            name: String::new(),
+            positions: Vec::new(),
+            normals: Vec::new(),
+            uvs: Vec::new(),
+            indices: Vec::new(),
+            bone_paths: Vec::new(),
+            inverse_bind_matrices: Vec::new(),
+            influences: Vec::new(),
+            blend_shape_names: Vec::new(),
+            blend_shape_deltas: Vec::new(),
+        };
+        self.create_skinned_mesh(entity, cooked)
+    }
+
+    /// Removes the skinned mesh instance associated with `entity`, if any.
+    pub fn destroy_skinned_mesh(&mut self, entity: EntityId) -> bool {
+        let Some(handle) = self.skinned_mesh_handle_for_entity(entity) else {
+            return false;
+        };
+        self.render.skinned_meshes.remove(&handle).is_some()
+    }
+
+    /// Finds the skinned mesh handle for `entity`.
+    pub fn skinned_mesh_handle_for_entity(&self, entity: EntityId) -> Option<u64> {
+        self.render
+            .skinned_meshes
+            .iter()
+            .find_map(|(&handle, inst)| (inst.entity == entity).then_some(handle))
+    }
+
+    /// Returns a reference to the skinned mesh instance for `entity`.
+    pub fn skinned_mesh_for_entity(&self, entity: EntityId) -> Option<&SkinnedMeshInstance> {
+        let handle = self.skinned_mesh_handle_for_entity(entity)?;
+        self.render.skinned_meshes.get(&handle)
+    }
+
+    /// Returns a mutable reference to the skinned mesh instance for `entity`.
+    pub fn skinned_mesh_for_entity_mut(
+        &mut self,
+        entity: EntityId,
+    ) -> Option<&mut SkinnedMeshInstance> {
+        let handle = self.skinned_mesh_handle_for_entity(entity)?;
+        self.render.skinned_meshes.get_mut(&handle)
+    }
+
+    /// Sets the shared mesh handle for `entity`'s skinned mesh instance.
+    pub fn set_skinned_mesh_shared_mesh(&mut self, entity: EntityId, mesh_handle: u64) -> bool {
+        let Some(inst) = self.skinned_mesh_for_entity_mut(entity) else {
+            return false;
+        };
+        inst.shared_mesh_handle = mesh_handle;
+        true
+    }
+
+    /// Sets the root bone for `entity`'s skinned mesh instance.
+    pub fn set_skinned_mesh_root_bone(
+        &mut self,
+        entity: EntityId,
+        root_bone: Option<EntityId>,
+    ) -> bool {
+        let Some(inst) = self.skinned_mesh_for_entity_mut(entity) else {
+            return false;
+        };
+        inst.root_bone = root_bone;
+        true
+    }
+
+    /// Sets the bones list for `entity`'s skinned mesh instance.
+    pub fn set_skinned_mesh_bones(
+        &mut self,
+        entity: EntityId,
+        bones: Vec<Option<EntityId>>,
+    ) -> bool {
+        let Some(inst) = self.skinned_mesh_for_entity_mut(entity) else {
+            return false;
+        };
+        inst.bone_versions = vec![u64::MAX; bones.len()];
+        inst.bones = bones;
+        true
+    }
+
+    /// Sets `update_when_offscreen` for `entity`'s skinned mesh instance.
+    pub fn set_skinned_mesh_update_when_offscreen(
+        &mut self,
+        entity: EntityId,
+        update_when_offscreen: bool,
+    ) -> bool {
+        let Some(inst) = self.skinned_mesh_for_entity_mut(entity) else {
+            return false;
+        };
+        inst.update_when_offscreen = update_when_offscreen;
+        true
+    }
+
+    /// Sets the blend shape weight at `index` for `entity`'s skinned mesh instance.
+    pub fn set_skinned_mesh_blend_shape_weight(
+        &mut self,
+        entity: EntityId,
+        index: usize,
+        weight: f32,
+    ) -> bool {
+        let Some(inst) = self.skinned_mesh_for_entity_mut(entity) else {
+            return false;
+        };
+        if index >= inst.blend_shape_weights.len() {
+            inst.blend_shape_weights.resize(index + 1, 0.0);
+        }
+        inst.blend_shape_weights[index] = weight;
+        inst.blend_weights_dirty = true;
+        true
     }
 
     /// The entity a bone path names, the path being the names of the bone and
@@ -118,16 +248,22 @@ impl Runtime {
                 versions.push(version);
                 matrices.push(matrix);
             }
-            if !changed {
+            if !changed && !instance.blend_weights_dirty {
                 continue;
             }
             let mesh_matrix = self
                 .entity_transform(instance.entity)
                 .map_or_else(Mat4::identity, |transform| transform_to_mat4(&transform));
-            let (positions, normals) = skin_mesh(&instance.mesh, &matrices, &mesh_matrix);
+            let (positions, normals) = skin_mesh(
+                &instance.mesh,
+                &matrices,
+                &mesh_matrix,
+                &instance.blend_shape_weights,
+            );
             self.update_render_mesh_positions_normals(handle, positions, normals);
             if let Some(instance) = self.render.skinned_meshes.get_mut(&handle) {
                 instance.bone_versions = versions;
+                instance.blend_weights_dirty = false;
                 instance.updates += 1;
             }
         }
@@ -150,11 +286,13 @@ impl Runtime {
 }
 
 /// The deformed positions and normals of a skinned mesh: every vertex is
-/// placed by the weighted sum of the skinning matrices of its bones.
+/// placed by the weighted sum of the skinning matrices of its bones, after
+/// applying any active blend shape deltas.
 fn skin_mesh(
     cooked: &CookedSkinnedMesh,
     bone_matrices: &[Mat4],
     mesh_matrix: &Mat4,
+    blend_shape_weights: &[f32],
 ) -> (Vec<Vec3>, Vec<Vec3>) {
     let mesh_inverse = mesh_matrix.inverse().unwrap_or_else(Mat4::identity);
     let skinning: Vec<Mat4> = bone_matrices
@@ -174,7 +312,19 @@ fn skin_mesh(
     let mut positions = Vec::with_capacity(cooked.positions.len());
     let mut normals = Vec::with_capacity(cooked.normals.len());
     for (index, position) in cooked.positions.iter().enumerate() {
-        let point = to_vec3(position);
+        let mut point = to_vec3(position);
+        for (shape_idx, &weight) in blend_shape_weights.iter().enumerate() {
+            if weight.abs() <= 1e-6 {
+                continue;
+            }
+            if let Some(delta) = cooked
+                .blend_shape_deltas
+                .get(shape_idx)
+                .and_then(|deltas| deltas.get(index))
+            {
+                point = point + to_vec3(delta).scale(weight);
+            }
+        }
         let normal = cooked.normals.get(index).map_or(Vec3::ZERO, to_vec3);
         let mut skinned_point = Vec3::ZERO;
         let mut skinned_normal = Vec3::ZERO;

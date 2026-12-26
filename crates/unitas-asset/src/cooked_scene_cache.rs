@@ -397,6 +397,7 @@ mod tests {
             volumes: Vec::new(),
             volume_profiles: Vec::new(),
             cloths: Vec::new(),
+            entity_layers: std::collections::BTreeMap::new(),
             project_settings: default_project(),
         }
     }

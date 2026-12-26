@@ -664,6 +664,7 @@ mod tests {
             volumes: Vec::new(),
             volume_profiles: Vec::new(),
             cloths: Vec::new(),
+            entity_layers: std::collections::BTreeMap::new(),
             project_settings: crate::cooked_project::default_project(),
         };
         scene.digest = scene_digest(&scene);

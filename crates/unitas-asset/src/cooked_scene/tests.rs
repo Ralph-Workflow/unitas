@@ -39,6 +39,7 @@ fn empty_cooked_scene(name: &str) -> CookedScene {
         volumes: Vec::new(),
         volume_profiles: Vec::new(),
         cloths: Vec::new(),
+        entity_layers: BTreeMap::new(),
         project_settings: default_project(),
     }
 }
@@ -590,5 +591,49 @@ fn a_camera_cooked_before_the_contract_existed_still_decodes(
         u32::MAX,
         "a camera without a layer mask decodes with every layer"
     );
+    Ok(())
+}
+
+#[test]
+fn entity_layers_round_trip_preserves_nonzero_layers() -> Result<(), Box<dyn std::error::Error>> {
+    let yaml = "\
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &100
+GameObject:
+  m_ObjectHideFlags: 0
+  m_Name: LayeredObj
+  m_Layer: 8
+  m_IsActive: 1
+--- !u!4 &101
+Transform:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 100}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+";
+    let root = std::env::temp_dir().join(format!("unitas_cooked_layers_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("Assets"))?;
+    let scene_path = root.join("Assets/LayerRoundTrip.unity");
+    std::fs::write(&scene_path, yaml)?;
+    let cooked = cook_scene_file(&scene_path, None)?;
+    let _ = std::fs::remove_dir_all(&root);
+    let node_id = cooked
+        .nodes
+        .iter()
+        .find(|n| n.name == "LayeredObj")
+        .map(|n| n.id)
+        .ok_or("missing LayeredObj node")?;
+    assert_eq!(cooked.entity_layers.get(&node_id), Some(&8));
+
+    let bytes = cooked.encode()?;
+    let decoded = CookedScene::decode(&bytes)?;
+    assert_eq!(decoded.entity_layers, cooked.entity_layers);
+    assert_eq!(decoded.entity_layers.get(&node_id), Some(&8));
+    assert_eq!(decoded.digest, cooked.digest);
     Ok(())
 }

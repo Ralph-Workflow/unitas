@@ -644,6 +644,7 @@ fn empty_cooked_scene(name: &str) -> CookedScene {
         content_size_fitters: Vec::new(),
         tilemaps: Vec::new(),
         cloths: Vec::new(),
+        entity_layers: std::collections::BTreeMap::new(),
         project_settings: default_project(),
     }
 }

@@ -11,7 +11,7 @@ namespace Unitas.Bridge
     /// The playable graph operations of the native runtime. The strings and the
     /// clip bytes travel through the runtime path buffer.
     /// </summary>
-    public sealed partial class BridgeHost : IPlayableProvider
+    public sealed partial class BridgeHost : IPlayableProvider, IPlayableDirectorProvider
     {
         /// <summary>The transform the runtime writes: the position, the rotation
         /// and the scale, every value a double.</summary>
@@ -22,6 +22,8 @@ namespace Unitas.Bridge
         /// <summary>The entities a playable output drives. The runtime owns their
         /// pose, so the host reads it back instead of writing over it.</summary>
         private readonly HashSet<ulong> _playableBoundEntities = new HashSet<ulong>();
+
+        private readonly Dictionary<PlayableDirector, ulong> _directorHandles = new Dictionary<PlayableDirector, ulong>();
 
         /// <inheritdoc />
         public ulong CreatePlayableGraph(string name)
@@ -251,6 +253,127 @@ namespace Unitas.Bridge
                 }
 
                 owner.transform.SeedLocalTransformFromScene(position, rotation, scale);
+            }
+        }
+
+        private ulong EnsureDirectorHandle(PlayableDirector director)
+        {
+            if (_isDisposed || _runtimeHandle == 0UL || director == null)
+            {
+                return 0UL;
+            }
+
+            if (_directorHandles.TryGetValue(director, out ulong handle) && handle != 0UL)
+            {
+                return handle;
+            }
+
+            handle = RuntimeInterop.unitas_runtime_director_create(_runtimeHandle);
+            if (handle != 0UL)
+            {
+                _directorHandles[director] = handle;
+            }
+
+            return handle;
+        }
+
+        /// <inheritdoc />
+        public void Play(PlayableDirector director)
+        {
+            ulong handle = EnsureDirectorHandle(director);
+            if (handle != 0UL)
+            {
+                RuntimeInterop.unitas_runtime_director_play(_runtimeHandle, handle);
+            }
+        }
+
+        /// <inheritdoc />
+        public void Pause(PlayableDirector director)
+        {
+            ulong handle = EnsureDirectorHandle(director);
+            if (handle != 0UL)
+            {
+                RuntimeInterop.unitas_runtime_director_pause(_runtimeHandle, handle);
+            }
+        }
+
+        /// <inheritdoc />
+        public void Stop(PlayableDirector director)
+        {
+            ulong handle = EnsureDirectorHandle(director);
+            if (handle != 0UL)
+            {
+                RuntimeInterop.unitas_runtime_director_stop(_runtimeHandle, handle);
+            }
+        }
+
+        /// <inheritdoc />
+        public void Evaluate(PlayableDirector director)
+        {
+            ulong handle = EnsureDirectorHandle(director);
+            if (handle != 0UL)
+            {
+                RuntimeInterop.unitas_runtime_director_evaluate(_runtimeHandle, handle);
+            }
+        }
+
+        /// <inheritdoc />
+        public double GetTime(PlayableDirector director)
+        {
+            ulong handle = EnsureDirectorHandle(director);
+            return handle != 0UL ? RuntimeInterop.unitas_runtime_director_get_time(_runtimeHandle, handle) : 0.0;
+        }
+
+        /// <inheritdoc />
+        public void SetTime(PlayableDirector director, double time)
+        {
+            ulong handle = EnsureDirectorHandle(director);
+            if (handle != 0UL)
+            {
+                RuntimeInterop.unitas_runtime_director_set_time(_runtimeHandle, handle, time);
+            }
+        }
+
+        /// <inheritdoc />
+        public double GetDuration(PlayableDirector director)
+        {
+            ulong handle = EnsureDirectorHandle(director);
+            return handle != 0UL ? RuntimeInterop.unitas_runtime_director_get_duration(_runtimeHandle, handle) : 0.0;
+        }
+
+        /// <inheritdoc />
+        public PlayState GetState(PlayableDirector director)
+        {
+            ulong handle = EnsureDirectorHandle(director);
+            if (handle == 0UL)
+            {
+                return PlayState.Paused;
+            }
+
+            int state = RuntimeInterop.unitas_runtime_director_get_state(_runtimeHandle, handle);
+            return state == 1 ? PlayState.Playing : PlayState.Paused;
+        }
+
+        /// <inheritdoc />
+        public DirectorWrapMode GetWrapMode(PlayableDirector director)
+        {
+            ulong handle = EnsureDirectorHandle(director);
+            if (handle == 0UL)
+            {
+                return DirectorWrapMode.Hold;
+            }
+
+            int mode = RuntimeInterop.unitas_runtime_director_get_wrap_mode(_runtimeHandle, handle);
+            return Enum.IsDefined(typeof(DirectorWrapMode), mode) ? (DirectorWrapMode)mode : DirectorWrapMode.Hold;
+        }
+
+        /// <inheritdoc />
+        public void SetWrapMode(PlayableDirector director, DirectorWrapMode wrapMode)
+        {
+            ulong handle = EnsureDirectorHandle(director);
+            if (handle != 0UL)
+            {
+                RuntimeInterop.unitas_runtime_director_set_wrap_mode(_runtimeHandle, handle, (int)wrapMode);
             }
         }
     }

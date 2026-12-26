@@ -488,6 +488,8 @@ pub fn import_fbx_skinned(bytes: &[u8]) -> Result<Vec<CookedSkinnedMesh>, FbxImp
             bone_paths,
             inverse_bind_matrices,
             influences: fbx_influences(mesh.positions.len(), &cluster_data),
+            blend_shape_names: Vec::new(),
+            blend_shape_deltas: Vec::new(),
         });
     }
     Ok(skinned)

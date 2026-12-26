@@ -22,7 +22,7 @@ use unitas_asset::scene::{
 };
 use unitas_asset::urp_pipeline::{
     ImportedRenderPipelineAsset, PipelineAssetKind, UrpPipelineAsset, UrpRendererData,
-    UrpRenderingMode, import_render_pipeline_asset,
+    UrpRenderingMode,
 };
 use unitas_audio::mixer::{
     MixEffectChain, MixExposedParamDesc, MixGraphDesc, MixGroupDesc, MixParameter, MixSnapshotDesc,
@@ -423,46 +423,6 @@ fn mark_unimportable_audio_clips(
         unitas_asset::scene::AudioSourceComponent,
     )],
 ) {
-}
-
-/// Import quality-override (and any still-missing) URP assets the cooked
-/// project settings named but did not bake into `pipeline_assets`.
-pub(crate) fn merge_missing_pipeline_assets(
-    pipeline_assets: &mut Vec<ImportedRenderPipelineAsset>,
-    quality: &QualitySettings,
-    graphics: Option<&GraphicsSettings>,
-    scene_path: &Path,
-) {
-    let Some(index) = discover_project_index(scene_path) else {
-        return;
-    };
-    let mut queue: Vec<String> = quality
-        .levels
-        .iter()
-        .filter_map(|level| level.custom_render_pipeline_guid.clone())
-        .collect();
-    if let Some(guid) = graphics.and_then(|settings| settings.custom_render_pipeline_guid()) {
-        queue.push(guid);
-    }
-    while let Some(guid) = queue.pop() {
-        let trimmed = guid.trim().to_string();
-        if trimmed.is_empty() || pipeline_assets.iter().any(|asset| asset.guid == trimmed) {
-            continue;
-        }
-        let Some(asset_path) = index
-            .get(&trimmed)
-            .or_else(|| index.get(&trimmed.to_ascii_lowercase()))
-        else {
-            continue;
-        };
-        let Ok(imported) = import_render_pipeline_asset(&trimmed, asset_path) else {
-            continue;
-        };
-        if let PipelineAssetKind::UrpPipelineAsset(pipeline) = &imported.kind {
-            queue.extend(pipeline.renderer_data_guids.iter().flatten().cloned());
-        }
-        pipeline_assets.push(imported);
-    }
 }
 
 pub(crate) fn mixer_desc_from_asset(asset: &MixerAsset) -> MixGraphDesc {

@@ -1,4 +1,5 @@
 use super::{RuntimeState, read_runtime_bytes, with_runtime_state};
+use crate::timeline::{PlaybackState, TimelinePlayer, TimelineWrapMode};
 use unitas_animation::wire::decode_clip_binary;
 use unitas_core::EntityId;
 
@@ -262,5 +263,173 @@ pub extern "C" fn unitas_runtime_playable_create_animation_output(
         output
     })
     .unwrap_or_default()
+}
+}
+
+fn with_director_mut<F>(handle: u64, director_id: u64, f: F) -> i32
+where
+    F: FnOnce(&mut TimelinePlayer) -> i32,
+{
+    with_runtime_state(handle, |state| {
+        let Some(player) = state.runtime.timeline_mut().player_mut(director_id) else {
+            state.set_error("director not found");
+            return -4;
+        };
+        let result = f(player);
+        state.clear_error();
+        result
+    })
+    .unwrap_or(-1)
+}
+
+fn wrap_mode_to_i32(mode: TimelineWrapMode) -> i32 {
+    match mode {
+        TimelineWrapMode::Once => 0,
+        TimelineWrapMode::Loop => 1,
+        TimelineWrapMode::PingPong => 2,
+        TimelineWrapMode::Hold => 3,
+        TimelineWrapMode::None => 4,
+    }
+}
+
+fn i32_to_wrap_mode(value: i32) -> Option<TimelineWrapMode> {
+    match value {
+        0 => Some(TimelineWrapMode::Once),
+        1 => Some(TimelineWrapMode::Loop),
+        2 => Some(TimelineWrapMode::PingPong),
+        3 => Some(TimelineWrapMode::Hold),
+        4 => Some(TimelineWrapMode::None),
+        _ => None,
+    }
+}
+
+ffi_export! {
+pub extern "C" fn unitas_runtime_director_create(handle: u64) -> u64 {
+    with_runtime_state(handle, |state| {
+        let director_id = state.runtime.create_director();
+        state.clear_error();
+        director_id
+    })
+    .unwrap_or_default()
+}
+}
+ffi_export! {
+pub extern "C" fn unitas_runtime_director_destroy(handle: u64, director_id: u64) -> i32 {
+    with_runtime_state(handle, |state| {
+        if !state.runtime.destroy_director(director_id) {
+            state.set_error("director not found");
+            return -4;
+        }
+        state.clear_error();
+        0
+    })
+    .unwrap_or(-1)
+}
+}
+ffi_export! {
+pub extern "C" fn unitas_runtime_director_play(handle: u64, director_id: u64) -> i32 {
+    with_director_mut(handle, director_id, |player| {
+        player.play();
+        0
+    })
+}
+}
+ffi_export! {
+pub extern "C" fn unitas_runtime_director_pause(handle: u64, director_id: u64) -> i32 {
+    with_director_mut(handle, director_id, |player| {
+        player.pause();
+        0
+    })
+}
+}
+ffi_export! {
+pub extern "C" fn unitas_runtime_director_stop(handle: u64, director_id: u64) -> i32 {
+    with_director_mut(handle, director_id, |player| {
+        player.stop();
+        0
+    })
+}
+}
+ffi_export! {
+pub extern "C" fn unitas_runtime_director_evaluate(handle: u64, director_id: u64) -> i32 {
+    with_director_mut(handle, director_id, |player| {
+        player.evaluate();
+        0
+    })
+}
+}
+ffi_export! {
+pub extern "C" fn unitas_runtime_director_get_time(handle: u64, director_id: u64) -> f64 {
+    with_runtime_state(handle, |state| {
+        let Some(player) = state.runtime.timeline().player(director_id) else {
+            state.set_error("director not found");
+            return -1.0;
+        };
+        let time = player.time();
+        state.clear_error();
+        time
+    })
+    .unwrap_or(-1.0)
+}
+}
+ffi_export! {
+pub extern "C" fn unitas_runtime_director_set_time(
+    handle: u64,
+    director_id: u64,
+    time: f64,
+) -> i32 {
+    if !time.is_finite() {
+        return -2;
+    }
+    with_director_mut(handle, director_id, |player| {
+        player.seek(time);
+        0
+    })
+}
+}
+ffi_export! {
+pub extern "C" fn unitas_runtime_director_get_duration(handle: u64, director_id: u64) -> f64 {
+    with_runtime_state(handle, |state| {
+        let Some(player) = state.runtime.timeline().player(director_id) else {
+            state.set_error("director not found");
+            return -1.0;
+        };
+        let duration = player.duration();
+        state.clear_error();
+        duration
+    })
+    .unwrap_or(-1.0)
+}
+}
+ffi_export! {
+pub extern "C" fn unitas_runtime_director_get_state(handle: u64, director_id: u64) -> i32 {
+    with_director_mut(handle, director_id, |player| match player.state() {
+        PlaybackState::Stopped => 0,
+        PlaybackState::Playing => 1,
+        PlaybackState::Paused => 2,
+        PlaybackState::Complete => 3,
+    })
+}
+}
+ffi_export! {
+pub extern "C" fn unitas_runtime_director_get_wrap_mode(handle: u64, director_id: u64) -> i32 {
+    with_director_mut(handle, director_id, |player| {
+        wrap_mode_to_i32(player.wrap_mode())
+    })
+}
+}
+ffi_export! {
+pub extern "C" fn unitas_runtime_director_set_wrap_mode(
+    handle: u64,
+    director_id: u64,
+    wrap_mode: i32,
+) -> i32 {
+    let Some(mode) = i32_to_wrap_mode(wrap_mode) else {
+        return -2;
+    };
+    with_director_mut(handle, director_id, |player| {
+        player.set_wrap_mode(mode);
+        0
+    })
 }
 }

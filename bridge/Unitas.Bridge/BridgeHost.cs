@@ -262,6 +262,8 @@ namespace Unitas.Bridge
             SpriteRenderer.Provider = _spriteProvider;
             UnityEngine.AI.NavMesh.Provider = _navigationProvider;
             Terrain.Provider = _terrainProvider;
+            UnityEngine.Playables.PlayableDirector.Provider = this;
+            SkinnedMeshRenderer.Provider = this;
             UnityEngine.Rendering.SortingGroup.RegisterDefaultProviderFactory(
                 () => RuntimeInterop.ActiveSortingGroupRuntime != 0UL
                     ? RuntimeInterop.SortingGroupHost
@@ -714,6 +716,16 @@ namespace Unitas.Bridge
                 if (ReferenceEquals(Terrain.Provider, _terrainProvider))
                 {
                     Terrain.Provider = null;
+                }
+
+                if (ReferenceEquals(UnityEngine.Playables.PlayableDirector.Provider, this))
+                {
+                    UnityEngine.Playables.PlayableDirector.Provider = null;
+                }
+
+                if (ReferenceEquals(SkinnedMeshRenderer.Provider, this))
+                {
+                    SkinnedMeshRenderer.Provider = null;
                 }
                 if (result != 0)
                 {

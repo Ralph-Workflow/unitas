@@ -72,6 +72,7 @@ fn cooked_zone_scene() -> CookedScene {
         aspect_ratio_fitters: Vec::new(),
         tilemaps: Vec::new(),
         cloths: Vec::new(),
+        entity_layers: std::collections::BTreeMap::new(),
         project_settings: default_project(),
     }
 }

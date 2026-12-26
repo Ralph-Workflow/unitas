@@ -46,6 +46,12 @@ pub struct CookedSkinnedMesh {
     pub inverse_bind_matrices: Vec<[[f32; 4]; 4]>,
     /// The influences of every vertex, aligned with `positions`.
     pub influences: Vec<VertexSkinInfluences>,
+    /// Optional blend shape names, in blend shape index order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blend_shape_names: Vec<String>,
+    /// Optional per-blend-shape vertex position deltas, aligned with `positions`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blend_shape_deltas: Vec<Vec<[f32; 3]>>,
 }
 
 impl CookedSkinnedMesh {

@@ -206,6 +206,8 @@ namespace Unitas.Bridge.Tests
                 ("ClothTests", () => ClothTests.Run()),
                 ("ClothTests.Run", () => ClothTests.Run()),
                 ("ArticulationBodyTests", () => ArticulationBodyTests.Run()),
+                ("PlayableDirectorTests", () => PlayableDirectorTests.Run()),
+                ("SkinnedMeshRendererTests", () => SkinnedMeshRendererTests.Run()),
             };
         }
 

@@ -423,15 +423,15 @@ fn bounce_combine_from_code(code: u8) -> BounceCombine {
     }
 }
 
-/// The authored layer of every entity the scene assembly recorded, keyed by
+/// The authored layer of every entity the cooked scene recorded, keyed by
 /// the runtime entity the cooked graph owns.
-pub(crate) fn entity_layers_from_assembled(
-    layers: &BTreeMap<EntityId, u32>,
+pub(crate) fn entity_layers_from_cooked(
+    layers: &BTreeMap<u64, u32>,
     entity_base: u64,
 ) -> Vec<(EntityId, u32)> {
     layers
         .iter()
-        .map(|(entity, layer)| (EntityId::new(entity_base + entity.as_u64()), *layer))
+        .map(|(entity, layer)| (EntityId::new(entity_base + entity), *layer))
         .collect()
 }
 
@@ -1645,6 +1645,7 @@ mod baked_side_map_tests {
             content_size_fitters: Vec::new(),
             tilemaps: Vec::new(),
             cloths: Vec::new(),
+            entity_layers: std::collections::BTreeMap::new(),
             project_settings: default_project(),
         }
     }
@@ -1945,4 +1946,37 @@ MonoBehaviour: {m_GameObject: {fileID: 37}, m_Enabled: 1, m_Script: {fileID: 115
 --- !u!114 &40
 MonoBehaviour: {m_GameObject: {fileID: 35}, m_Enabled: 1, m_Script: {fileID: 11500000, guid: 0dc44c1031e13a943bb63640046fad76, type: 3}, m_Alpha: 0.5, m_Interactable: 1, m_BlocksRaycasts: 1, m_IgnoreParentGroups: 0}
 ";
+}
+
+#[cfg(test)]
+mod tests {
+    use unitas_asset::cooked_scene::CookedScene;
+    use unitas_core::EntityId;
+
+    use crate::{LoadSceneMode, Runtime};
+
+    #[test]
+    fn cooked_scene_bytes_preserve_entity_layers_without_source_file()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut cooked = CookedScene::new("layers");
+        cooked.entity_layers.insert(1, 8);
+        let bytes = cooked.encode()?;
+
+        let mut runtime = Runtime::new();
+        runtime.load_cooked_scene_bytes_with_hook(&bytes, LoadSceneMode::Single, |_, f| f())?;
+        assert_eq!(
+            runtime.navigation.entity_layers().get(&EntityId::new(1)),
+            Some(&8)
+        );
+
+        runtime.load_cooked_scene_bytes_with_hook(&bytes, LoadSceneMode::Additive, |_, f| f())?;
+        let shifted: Vec<_> = runtime
+            .navigation
+            .entity_layers()
+            .iter()
+            .filter(|(entity, layer)| entity.as_u64() > 1 && **layer == 8)
+            .collect();
+        assert_eq!(shifted.len(), 1);
+        Ok(())
+    }
 }

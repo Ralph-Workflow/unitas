@@ -323,6 +323,11 @@ impl TimelinePlayer {
         self.time = time.clamp(0.0, self.duration());
     }
 
+    pub fn evaluate(&mut self) {
+        self.fire_arrival(self.time);
+        self.fire_retroactive(self.time);
+    }
+
     pub fn update(&mut self, delta: f64) {
         if self.state != PlaybackState::Playing {
             return;
@@ -741,6 +746,10 @@ impl TimelineWorld {
         self.players.get_mut(&handle)
     }
 
+    pub fn destroy_player(&mut self, handle: u64) -> bool {
+        self.players.remove(&handle).is_some()
+    }
+
     pub fn register_entity(&mut self, entity: EntityId) {
         self.entities.insert(entity);
     }
@@ -902,6 +911,19 @@ impl Runtime {
 
     pub fn timeline_mut(&mut self) -> &mut TimelineWorld {
         &mut self.timeline
+    }
+
+    pub fn create_director(&mut self) -> u64 {
+        let sequence = self
+            .timeline
+            .register_sequence(TimelineSequence::new("director"));
+        self.timeline
+            .create_player(sequence, TimelineWrapMode::None)
+            .unwrap_or(0)
+    }
+
+    pub fn destroy_director(&mut self, director_id: u64) -> bool {
+        self.timeline.destroy_player(director_id)
     }
 
     pub(crate) fn step_timeline_directors(&mut self, scaled_delta: f64) {

@@ -1033,6 +1033,9 @@ pub struct CookedScene {
     /// no section and still decodes, with no cloths.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cloths: Vec<CookedCloth>,
+    /// Optional: per-entity layer index (`m_Layer`), keyed by node id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub entity_layers: BTreeMap<u64, u32>,
     pub project_settings: CookedProjectSettings,
 }
 
@@ -1673,6 +1676,11 @@ fn cook_scene(
         volumes: volumes.components.clone(),
         volume_profiles: volumes.profiles.clone(),
         cloths,
+        entity_layers: assembled
+            .entity_layers
+            .iter()
+            .map(|(id, layer)| (id.as_u64(), *layer))
+            .collect(),
         project_settings,
     };
     scene.digest = scene_digest(&scene);

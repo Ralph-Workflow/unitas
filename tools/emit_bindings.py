@@ -40,6 +40,8 @@ NAVIGATION_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_navigation.rs"
 WHEEL_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_wheel.rs"
 IMGUI_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_imgui.rs"
 ARTICULATION_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_articulation.rs"
+PLAYABLE_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_playable.rs"
+SKINNING_SOURCE = REPO_ROOT / "crates/unitas-runtime/src/abi_skinning.rs"
 
 BEGIN_MARKER = "        // BEGIN GENERATED: tools/emit_bindings.py"
 END_MARKER = "        // END GENERATED: tools/emit_bindings.py"
@@ -673,6 +675,22 @@ ARTICULATION_PAIR = TargetPair(
     prefix="unitas_runtime_articulation_",
 )
 
+DIRECTOR_PAIR = TargetPair(
+    source=PLAYABLE_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Director.cs",
+    label="director",
+    line_limit=DECLARATION_LINE_LIMIT,
+    prefix="unitas_runtime_director_",
+)
+
+SKINNING_PAIR = TargetPair(
+    source=SKINNING_SOURCE,
+    target=BRIDGE / "RuntimeInterop.Skinning.cs",
+    label="skinning",
+    line_limit=DECLARATION_LINE_LIMIT,
+    prefix="unitas_runtime_skinned_mesh_",
+)
+
 RENDER_MESH_PAIR = TargetPair(
     source=RENDER_SOURCE,
     target=BRIDGE / "RuntimeInterop.RenderMesh.cs",
@@ -708,6 +726,8 @@ EXTENDED_PAIRS = (
     IMGUI_PAIR,
     RENDER_MESH_PAIR,
     ARTICULATION_PAIR,
+    DIRECTOR_PAIR,
+    SKINNING_PAIR,
 )
 
 PAIRS = (

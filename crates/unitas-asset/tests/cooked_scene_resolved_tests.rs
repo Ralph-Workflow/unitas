@@ -617,6 +617,7 @@ fn entity_reference_validation_names_the_missing_entity() -> Result<(), Box<dyn 
         volumes: Vec::new(),
         volume_profiles: Vec::new(),
         cloths: Vec::new(),
+        entity_layers: std::collections::BTreeMap::new(),
         project_settings: unitas_asset::cooked_project::default_project(),
     };
     let encoded = scene.encode();

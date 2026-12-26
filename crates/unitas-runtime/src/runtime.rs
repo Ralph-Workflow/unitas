@@ -637,20 +637,15 @@ impl Runtime {
             return self.load_cooked_scene_bytes_with_hook(&file_bytes, mode, hook);
         }
         let cooked = cook_scene_file_for_runtime(path)?;
-        let entity_layers = crate::runtime_scene_layers::authored_entity_layers_for_source(path);
         let bytes = cooked
             .encode()
             .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
-        let loaded =
-            self.load_cooked_scene_bytes_with_hook_and_layers(&bytes, mode, hook, entity_layers)?;
+        let loaded = self.load_cooked_scene_bytes_with_hook(&bytes, mode, hook)?;
         // Object-reference animation curves still name project GUIDs; index the
         // source tree beside the cooked payload so mid-play sprite swaps and
         // unresolved-reference diagnostics keep working for hosts that cook
         // from a live project path.
         self.register_sprite_asset_root(path);
-        // Pipeline assets (quality/graphics) may be absent from a freshly
-        // cooked payload; merge any still missing from the project tree.
-        self.enrich_cooked_load_from_source(path);
         Ok(loaded)
     }
 
@@ -708,11 +703,10 @@ impl Runtime {
         let synthetic = Path::new("memory.unity");
         let cooked = cook_scene_from_stream("memory", &stream, &assembled, synthetic, Some(&index))
             .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
-        let entity_layers = assembled.entity_layers;
         let payload = cooked
             .encode()
             .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
-        self.load_cooked_scene_bytes_with_hook_and_layers(&payload, mode, hook, entity_layers)
+        self.load_cooked_scene_bytes_with_hook(&payload, mode, hook)
     }
 
     /// Load a cooked payload in the given mode: `Single` replaces the
@@ -732,17 +726,28 @@ impl Runtime {
         &mut self,
         bytes: &[u8],
         mode: LoadSceneMode,
-        hook: H,
+        mut hook: H,
     ) -> Result<usize, RuntimeError>
     where
         H: FnMut(&mut Self, &mut dyn FnMut()),
     {
-        self.load_cooked_scene_bytes_with_hook_and_layers(
-            bytes,
-            mode,
-            hook,
-            std::collections::BTreeMap::new(),
-        )
+        let cooked = CookedScene::decode(bytes)
+            .map_err(|error| RuntimeError::CookedScene(error.to_string()))?;
+        let settings = cooked_project_settings(&cooked.project_settings);
+        let records = CookedSceneRecords::from_cooked(&cooked)?;
+        // A load consumes the pending local physics scene, so a load that
+        // fails leaves none behind for the next one.
+        let local_scene = self.physics.take_pending_local_scene();
+        self.prepare_scene_load(mode, &settings, &mut hook);
+        if mode == LoadSceneMode::Single {
+            // A single load replaces the scene set, so the local physics
+            // scenes of the replaced scenes go with it.
+            self.physics.clear_local_scenes_except(local_scene);
+        }
+        let entity_base = self.next_entity_base();
+        let (scene, entity_layers) =
+            self.materialize_cooked_scene(&cooked, records, entity_base, local_scene)?;
+        self.finish_scene_load(scene, entity_layers)
     }
 
     /// Materialize the cooked records into the scene graph and into the
@@ -752,7 +757,6 @@ impl Runtime {
         cooked: &CookedScene,
         records: CookedSceneRecords,
         entity_base: u64,
-        entity_layers: &std::collections::BTreeMap<EntityId, u32>,
         local_scene: Option<u32>,
     ) -> Result<(LoadedScene, Vec<(EntityId, u32)>), RuntimeError> {
         let CookedSceneRecords {
@@ -771,7 +775,7 @@ impl Runtime {
         let scripts = shift_scene_scripts(scripts, entity_base);
         let (bodies, body_offsets, body_colliders) = shift_scene_bodies(&descs, entity_base);
         let entity_layers =
-            crate::runtime_cooked::entity_layers_from_assembled(entity_layers, entity_base);
+            crate::runtime_cooked::entity_layers_from_cooked(&cooked.entity_layers, entity_base);
         let character_controllers =
             self.register_scene_character_controllers(&physics, entity_base);
         let render = crate::runtime_cooked::render_from_cooked(cooked);
@@ -890,17 +894,6 @@ impl Runtime {
                 .insert(*entity, controller_from_component(Some(*entity), config));
         }
         character_controllers
-    }
-
-    /// Merge pipeline assets still missing after cook-from-project materialization.
-    /// Clip GUIDs and material RGBA travel in the cooked payload (v2+).
-    fn enrich_cooked_load_from_source(&mut self, path: &Path) {
-        merge_missing_pipeline_assets(
-            &mut self.pipeline_assets,
-            &self.quality_settings,
-            self.graphics_settings.as_ref(),
-            path,
-        );
     }
 
     /// Hand every baked audio clip to the audio world, so a cooked scene
@@ -2805,9 +2798,8 @@ mod runtime_project;
 pub(crate) use runtime_project::cooked_project_settings;
 
 pub(crate) use runtime_project::{
-    DiscoveredProject, build_script_instances, cook_scene_file_for_runtime,
-    merge_missing_pipeline_assets, mixer_desc_from_asset, particle_seed, shift_scene_scripts,
-    teardown_handles, world_to_local_translation,
+    DiscoveredProject, build_script_instances, cook_scene_file_for_runtime, mixer_desc_from_asset,
+    particle_seed, shift_scene_scripts, teardown_handles, world_to_local_translation,
 };
 #[cfg(test)]
 #[path = "runtime_tests.rs"]
