@@ -459,20 +459,26 @@ def kill_timed_gate_group(
 ) -> None:
     deadline = time.monotonic() + TIMED_TERMINATION_GRACE_SECONDS
     identities = tracker.identities if tracker is not None else {}
-    states = read_process_states() or {}
+    table = read_process_states()
+    states = table or {}
     root = live_gate_pid(process.pid, child_start, states)
     if root is not None:
         record_identities(identities, live_descendant_pids(root, states), states)
     for _sweep in range(TIMED_KILL_SWEEP_LIMIT):
         group_killed = False
         root = live_gate_pid(process.pid, child_start, states)
-        if root is not None and hasattr(os, "killpg") and group_is_ours(root, states):
+        if (
+            root is not None
+            and hasattr(os, "killpg")
+            and (group_is_ours(root, states) or (table is None and process.poll() is None))
+        ):
             try:
                 os.killpg(root, signal.SIGKILL)
                 group_killed = True
             except (ProcessLookupError, PermissionError):
                 pass
-        states = read_process_states() or {}
+        table = read_process_states()
+        states = table or {}
         root = live_gate_pid(process.pid, child_start, states)
         alive = live_descendant_pids(root, states) if root is not None else set()
         alive |= matching_identities(identities, states)

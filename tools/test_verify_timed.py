@@ -814,3 +814,36 @@ def test_timed_gate_reaps_an_escaped_descendant_when_the_step_succeeds(tmp_path:
     go.write_text("go", encoding="utf-8")
     time.sleep(1.0)
     assert not marker.exists()
+
+
+def test_a_timed_gate_kills_its_process_group_when_the_process_table_cannot_be_read(
+    tmp_path: Path,
+) -> None:
+    marker = tmp_path / "grandchild.txt"
+    grandchild = (
+        "import os, pathlib, time\n"
+        "parent = os.getppid()\n"
+        "deadline = time.monotonic() + 20\n"
+        "while time.monotonic() < deadline:\n"
+        "    try:\n"
+        "        os.kill(parent, 0)\n"
+        "    except OSError:\n"
+        "        time.sleep(0.5)\n"
+        f"        pathlib.Path({str(marker)!r}).write_text('alive', encoding='utf-8')\n"
+        "        break\n"
+        "    time.sleep(0.02)\n"
+    )
+    script = (
+        "import subprocess, sys, time\n"
+        f"subprocess.Popen([sys.executable, '-c', {grandchild!r}])\n"
+        "time.sleep(30)\n"
+    )
+    stderr = io.StringIO()
+    with (
+        mock.patch.object(verify_timed, "read_process_states", return_value=None),
+        contextlib.redirect_stderr(stderr),
+    ):
+        returncode = verify_timed.run_once_attempt("probe", 0.5, [sys.executable, "-c", script])
+    assert returncode == verify_timed.DOTNET_SUITE_TIMEOUT_EXIT_CODE
+    time.sleep(1.5)
+    assert not marker.exists()
