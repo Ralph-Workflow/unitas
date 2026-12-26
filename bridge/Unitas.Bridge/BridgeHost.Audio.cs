@@ -975,6 +975,12 @@ namespace Unitas.Bridge
                 return;
             }
 
+            // The output rate is declared before the frame that mixes, not
+            // after it: the runtime renders the first frame's sample budget
+            // inside the tick, so a clip that is still at its own rate is
+            // consumed at the output rate and finishes before it is heard.
+            DeclareAudioOutputSampleRate();
+
             // The listener pause is the gameplay pause: it silences the
             // sources that are not pause-exempt and leaves their reason
             // inspectable. The application pause is the host's own contract

@@ -32,8 +32,8 @@ use post::PostSettings;
 
 use gpu_pipelines::{
     InstancedPipelines, build_instanced_shadow_pipeline, create_capture_pipelines,
-    create_default_material_bind, create_global_layout,
-    create_instance_layout, create_material_layout, create_material_sampler, create_pipelines,
+    create_default_material_bind, create_global_layout, create_instance_layout,
+    create_material_layout, create_material_sampler, create_pipelines,
     create_scene_pipeline_layout, create_scene_shader, create_shadow_layout,
     create_shadow_pipeline_layout, create_shadow_sampler,
 };
@@ -651,7 +651,8 @@ impl Renderer {
             &material_layout,
             &shadow_layout,
         );
-        let shadow_pipeline_layout = create_shadow_pipeline_layout(device, &global_layout, &instance_layout);
+        let shadow_pipeline_layout =
+            create_shadow_pipeline_layout(device, &global_layout, &instance_layout);
         let offscreen_pipelines =
             create_pipelines(device, &pipeline_layout, &shader, OFFSCREEN_FORMAT);
         let capture_pipelines = create_capture_pipelines(
@@ -717,12 +718,8 @@ impl Renderer {
         queue: wgpu::Queue,
     ) -> Result<Self, RenderError> {
         let scene = Self::create_scene_resources(&device, &adapter);
-        let shadow = gpu_shadow::create_shadow_state(
-            &device,
-            &scene.shadow_layout,
-            &scene.shadow_sampler,
-            &scene.global_layout,
-        );
+        let shadow =
+            gpu_shadow::create_shadow_state(&device, &scene.shadow_layout, &scene.shadow_sampler);
         let material_sampler = create_material_sampler(&device);
         let material_bind = create_default_material_bind(
             &device,

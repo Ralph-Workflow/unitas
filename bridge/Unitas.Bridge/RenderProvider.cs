@@ -35,7 +35,14 @@ namespace Unitas.Bridge
             int normalBytes = normals.Length * VectorBytes;
             int indexBytes = triangles.Length * IndexBytes;
             int uvBytes = uvs.Length * UvBytes;
-            IntPtr buffer = AcquirePathBuffer(positionBytes + normalBytes + indexBytes + uvBytes);
+            int totalBytes = positionBytes + normalBytes + indexBytes + uvBytes;
+            if (totalBytes == 0)
+            {
+                // A mesh with no vertices has no geometry, so it has no native mesh and no buffer to allocate.
+                return 0UL;
+            }
+
+            IntPtr buffer = AcquirePathBuffer(totalBytes);
             Marshal.Copy(EncodeVectors(vertices), 0, buffer, positionBytes);
             Marshal.Copy(EncodeVectors(normals), 0, buffer + positionBytes, normalBytes);
             Marshal.Copy(EncodeIndices(triangles), 0, buffer + positionBytes + normalBytes, indexBytes);

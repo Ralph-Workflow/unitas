@@ -48,7 +48,6 @@ fn distance3(a: [f64; 3], b: [f64; 3]) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
-use crate::playable::PlayableWorld;
 use self::runtime_physics::{
     BodySpec, body_descs, collect_character_controllers, collect_material_diagnostics,
     collect_scene_rigidbodies, contact_phase_code, controller_from_component, normalized,
@@ -67,6 +66,7 @@ use crate::physics_settings::{
     apply_physics3d_project_settings, layer_matrix_of, material_of, solver_settings_of,
 };
 use crate::physics2d_colliders::attach_scene_physics_2d;
+use crate::playable::PlayableWorld;
 use crate::player_loop::{
     CustomSystemPosition, PlayerLoop, PlayerLoopCallback, PlayerLoopError, PlayerLoopSystem,
 };

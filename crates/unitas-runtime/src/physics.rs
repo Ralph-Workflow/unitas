@@ -18,8 +18,7 @@ use unitas_physics::two_d::{
 use unitas_physics::wheel::Vehicle;
 use unitas_physics::{
     BodyDesc, BodyRole, CollisionDetectionMode3D, CollisionEvent, ForceMode, Joint3D, JointId3D,
-    Phase, PhysicsError, QueryHit, SolverSettings, TriggerEvent, World,
-    cloth::Cloth,
+    Phase, PhysicsError, QueryHit, SolverSettings, TriggerEvent, World, cloth::Cloth,
 };
 
 pub const FREEZE_ROTATION_CONSTRAINT_2D: u32 = 4;

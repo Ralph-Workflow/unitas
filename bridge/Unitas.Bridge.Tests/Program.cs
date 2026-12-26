@@ -199,6 +199,11 @@ namespace Unitas.Bridge.Tests
                 ("ClothTests.Run", () => ClothTests.Run()),
             };
 
+            return RunSuites(args, suite);
+        }
+
+        private static int RunSuites(string[] args, (string Name, Action Run)[] suite)
+        {
             if (TryRunSingleNamedSuite(args, suite, out int namedExit))
             {
                 return namedExit;

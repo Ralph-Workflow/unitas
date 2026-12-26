@@ -1752,6 +1752,33 @@ fn a_clip_registered_before_the_device_rate_resamples_when_the_device_arrives() 
     );
 }
 
+#[test]
+fn a_clip_keeps_the_rate_of_its_asset_when_the_device_rate_resamples_it() {
+    // The world renders every clip at the output rate, so a clip imported at
+    // another rate is re-rendered once the device declares its rate. The
+    // clip itself still belongs to its asset and reports the imported rate.
+    let mut world = AudioWorld::new();
+    let clip_id = world.register_clip(AudioClip {
+        channels: 1,
+        sample_rate: 8,
+        samples: vec![0.5, 0.25],
+        duration: 0.25,
+    });
+    assert_eq!(world.clip_asset_rate(clip_id), Some(8));
+
+    world.set_device_sample_rate(48);
+    assert_eq!(
+        world.clip(clip_id).map(|clip| clip.sample_rate),
+        Some(48),
+        "the stored clip follows the device rate"
+    );
+    assert_eq!(
+        world.clip_asset_rate(clip_id),
+        Some(8),
+        "the clip keeps the rate of its asset"
+    );
+}
+
 // Single-clock contract (U-1): the rendering path that advances `mixer_sample`
 // is the only transport clock. `dsp_time` follows emitted samples; a source's
 // audible progress must be identical whether the same total output budget

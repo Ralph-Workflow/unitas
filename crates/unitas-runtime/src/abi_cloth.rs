@@ -1,6 +1,6 @@
-use unitas_core::EntityId;
 use super::{RuntimeState, with_runtime_state};
 use crate::runtime::runtime_cloth::CLOTH_PARAM_COUNT;
+use unitas_core::EntityId;
 
 /// The bytes one particle needs in the output buffer.
 const PARTICLE_BYTES: usize = 24;

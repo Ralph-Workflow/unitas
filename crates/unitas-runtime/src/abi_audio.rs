@@ -1329,7 +1329,13 @@ pub extern "C" fn unitas_runtime_audio_clip_info(
             return -4;
         };
         let duration = clip.duration;
-        let sample_rate = clip.sample_rate;
+        // The clip keeps the rate of its asset: the stored samples follow
+        // the output rate, but a clip reports the rate it was imported at.
+        let sample_rate = state
+            .runtime
+            .audio()
+            .clip_asset_rate(clip_id)
+            .unwrap_or(clip.sample_rate);
         let channels = u32::from(clip.channels);
         state.path_buffer[0..8].copy_from_slice(&duration.to_le_bytes());
         state.path_buffer[8..12].copy_from_slice(&sample_rate.to_le_bytes());
@@ -2046,6 +2052,37 @@ mod tests {
         );
         assert_eq!(unitas_runtime_audio_get_device_sample_rate(handle), 44100);
         assert_eq!(unitas_runtime_destroy(handle), 0);
+    }
+
+    #[test]
+    fn clip_info_abi_reports_the_rate_of_the_clips_asset_after_the_device_arrives()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let handle = unitas_runtime_new();
+        assert_ne!(handle, 0);
+        let clip = unitas_runtime_audio_register_clip_samples(handle, 1, 8, 8, 0);
+        assert_ne!(clip, 0);
+        assert_eq!(unitas_runtime_audio_set_device_sample_rate(handle, 48), 0);
+
+        let out = crate::unitas_runtime_path_buffer(handle, 16) as u64;
+        assert_eq!(unitas_runtime_audio_clip_info(handle, clip, out), 0);
+        let (sample_rate, duration) = with_runtime_state(handle, |state| {
+            let mut rate_bytes = [0u8; 4];
+            rate_bytes.copy_from_slice(&state.path_buffer[8..12]);
+            let mut duration_bytes = [0u8; 8];
+            duration_bytes.copy_from_slice(&state.path_buffer[0..8]);
+            (
+                u32::from_le_bytes(rate_bytes),
+                f64::from_le_bytes(duration_bytes),
+            )
+        })
+        .map_err(runtime_error)?;
+        assert_eq!(
+            sample_rate, 8,
+            "the clip reports the rate of its asset, not the output rate"
+        );
+        assert!((duration - 1.0).abs() < 1e-9, "duration {duration}");
+        assert_eq!(unitas_runtime_destroy(handle), 0);
+        Ok(())
     }
 
     #[test]

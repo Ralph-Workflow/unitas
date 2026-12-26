@@ -565,6 +565,10 @@ pub struct ReverbZone {
 
 pub struct AudioWorld {
     clips: BTreeMap<AudioClipId, AudioClip>,
+    /// The sample rate every clip was imported at. The stored clip follows
+    /// the output rate once the device declares it, but a clip keeps the
+    /// rate of its asset, so the imported rate is kept beside it.
+    clip_asset_rates: BTreeMap<AudioClipId, u32>,
     failed_clips: BTreeMap<AudioClipId, String>,
     next_clip_id: AudioClipId,
     sources: BTreeMap<EntityId, AudioSource>,
@@ -609,6 +613,7 @@ impl AudioWorld {
     pub fn new() -> Self {
         Self {
             clips: BTreeMap::new(),
+            clip_asset_rates: BTreeMap::new(),
             failed_clips: BTreeMap::new(),
             next_clip_id: 1,
             sources: BTreeMap::new(),
@@ -671,12 +676,20 @@ impl AudioWorld {
     pub fn register_clip(&mut self, clip: AudioClip) -> AudioClipId {
         let id = self.next_clip_id;
         self.next_clip_id += 1;
+        self.clip_asset_rates.insert(id, clip.sample_rate);
         let clip = match self.device_sample_rate {
             Some(rate) if rate != clip.sample_rate => resample_clip(&clip, rate),
             _ => clip,
         };
         self.clips.insert(id, clip);
         id
+    }
+
+    /// The sample rate the clip was imported at. The stored clip follows the
+    /// output rate once the device declares it, while the clip itself keeps
+    /// the rate of its asset.
+    pub fn clip_asset_rate(&self, clip_id: AudioClipId) -> Option<u32> {
+        self.clip_asset_rates.get(&clip_id).copied()
     }
 
     pub fn register_failed_clip(&mut self, reason: impl Into<String>) -> AudioClipId {

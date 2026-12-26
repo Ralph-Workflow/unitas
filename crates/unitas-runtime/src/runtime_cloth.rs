@@ -1,11 +1,11 @@
 //! The runtime's cloth: the cooked cloths a scene materializes into, and the
 //! controls the C ABI drives on them.
 
+use crate::runtime::Runtime;
 use unitas_asset::cooked_scene::CookedScene;
 use unitas_asset::cooked_scene_components::CookedClothCollider;
 use unitas_core::{EntityId, SceneGraph};
 use unitas_physics::cloth::{Cloth, ClothCollider, ClothDesc};
-use crate::runtime::Runtime;
 
 /// The number of parameters the C ABI passes for one cloth.
 pub(crate) const CLOTH_PARAM_COUNT: usize = 7;
@@ -122,5 +122,6 @@ impl Runtime {
 
 /// The capsule collider a cooked cloth entry names.
 fn capsule_collider(entity: EntityId, collider: &CookedClothCollider) -> ClothCollider {
-    ClothCollider::capsule(entity, collider.radius, collider.height).with_direction(collider.direction)
+    ClothCollider::capsule(entity, collider.radius, collider.height)
+        .with_direction(collider.direction)
 }

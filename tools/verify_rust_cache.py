@@ -20,7 +20,7 @@ RUNTIME_CDYLIB_FILENAMES = (
 
 def ensure_cache_dir(path: Path) -> Path:
     if path.is_symlink() and not path.exists():
-        target = Path(os.readlink(path))
+        target = path.readlink()
         if not target.is_absolute():
             target = path.parent / target
         target.mkdir(parents=True, exist_ok=True)

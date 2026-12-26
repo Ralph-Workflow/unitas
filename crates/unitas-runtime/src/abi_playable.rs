@@ -1,6 +1,6 @@
+use super::{RuntimeState, read_runtime_bytes, with_runtime_state};
 use unitas_animation::wire::decode_clip_binary;
 use unitas_core::EntityId;
-use super::{RuntimeState, read_runtime_bytes, with_runtime_state};
 
 /// Reads a UTF-8 name out of the runtime's path buffer.
 fn read_name(state: &mut RuntimeState, address: usize, length: usize) -> Result<String, i32> {

@@ -123,10 +123,10 @@ namespace Unitas.Bridge.Tests
                 GameObject sheet = new GameObject("ClothSheet");
                 Cloth component = sheet.AddComponent<Cloth>();
                 Check.That("the cloth sheet owns a native entity", sheet.NativeEntityId != 0UL);
-                Check.Equal("a fresh cloth creates no native cloth", 0, cloth.Calls.Count);
+                Check.Equal("a fresh cloth creates no native cloth", 0, cloth.CreateCount);
 
                 component.width = 2f;
-                Check.Equal("setting the width creates the native cloth", 1, cloth.Calls.Count);
+                Check.Equal("setting the width creates the native cloth", 1, cloth.CreateCount);
                 Check.Equal("the created cloth carries the width", 2f, cloth.Width);
                 Check.Equal("the created cloth carries the default height", 1f, cloth.Height);
                 Check.Equal("the created cloth carries the default resolution x", 5, cloth.ResolutionX);
@@ -143,7 +143,7 @@ namespace Unitas.Bridge.Tests
                 component.resolutionY = 6;
                 component.mass = 2.5f;
                 component.particleRadius = 0.1f;
-                Check.Equal("every description change recreates the native cloth", 6, cloth.Calls.Count);
+                Check.Equal("every description change recreates the native cloth", 6, cloth.CreateCount);
                 Check.Equal("the recreated cloth carries the width", 2f, cloth.Width);
                 Check.Equal("the recreated cloth carries the height", 3f, cloth.Height);
                 Check.Equal("the recreated cloth carries the resolution x", 4, cloth.ResolutionX);
@@ -154,7 +154,7 @@ namespace Unitas.Bridge.Tests
                 component.damping = 0.5f;
                 Check.That("setting the damping tunes the native cloth", cloth.DampingCalls == 1);
                 Check.Equal("the tuned cloth carries the damping", 0.5f, cloth.Damping);
-                Check.Equal("tuning the damping does not recreate the native cloth", 6, cloth.Calls.Count);
+                Check.Equal("tuning the damping does not recreate the native cloth", 6, cloth.CreateCount);
 
                 component.capsuleColliders = new ClothCapsuleCollider[]
                 {
@@ -222,7 +222,7 @@ namespace Unitas.Bridge.Tests
                 Cloth? bound = sheet.GetComponent<Cloth>();
                 Check.That("an entity with a native cloth binds a cloth component", bound != null);
                 Check.Equal("the bound cloth reads the native particle count", 25, bound != null ? bound.particleCount : 0);
-                Check.Equal("binding a cloth component creates no native cloth", 0, cloth.Calls.Count);
+                Check.Equal("binding a cloth component creates no native cloth", 0, cloth.CreateCount);
             }
             finally
             {
@@ -234,6 +234,24 @@ namespace Unitas.Bridge.Tests
         private sealed class FakeClothProvider : IClothProvider
         {
             public readonly List<string> Calls = new List<string>();
+
+            /// <summary>The number of native cloths the component created.</summary>
+            public int CreateCount
+            {
+                get
+                {
+                    int count = 0;
+                    foreach (string call in Calls)
+                    {
+                        if (call == "create")
+                        {
+                            count++;
+                        }
+                    }
+
+                    return count;
+                }
+            }
             public ulong Entity;
             public float Width;
             public float Height;

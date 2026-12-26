@@ -1,4 +1,5 @@
 use crate::camera::{Camera, CameraClearFlags};
+use crate::gpu::post::PostSettings;
 use crate::gpu::{GpuMaterialInstance, OffscreenCameraPass, RenderScene, Renderer};
 use crate::math::{Mat4, Vec3};
 use crate::mesh::{Mesh, cube};
@@ -68,7 +69,7 @@ fn pass<'a>(
             light,
             background,
         },
-        post: Default::default(),
+        post: PostSettings::default(),
     }
 }
 
@@ -153,7 +154,7 @@ fn the_experiment_compares_the_driver_with_the_single_scene_path() {
         &[OffscreenCameraPass {
             instances: &[],
             scene,
-            post: Default::default(),
+            post: PostSettings::default(),
         }],
         SIZE,
         &[],
@@ -186,7 +187,7 @@ fn the_experiment_pins_the_clear_colour() {
         &[OffscreenCameraPass {
             instances: &[],
             scene,
-            post: Default::default(),
+            post: PostSettings::default(),
         }],
         SIZE,
         &[],

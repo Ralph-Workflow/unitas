@@ -107,13 +107,8 @@ impl HostedGraph {
         ) else {
             return Err(PlayableError::UnknownPlayable);
         };
-        self.graph.connect(
-            source,
-            source_port,
-            destination,
-            destination_port,
-            weight,
-        )
+        self.graph
+            .connect(source, source_port, destination, destination_port, weight)
     }
 
     pub fn set_input_weight(

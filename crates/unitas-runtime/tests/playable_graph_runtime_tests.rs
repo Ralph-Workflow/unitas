@@ -5,12 +5,11 @@ use unitas_animation::{
     wire::encode_clip_binary,
 };
 use unitas_runtime::{
-    test_read_path_buffer, test_write_path_buffer, unitas_runtime_destroy,
-    unitas_runtime_new, unitas_runtime_object_create, unitas_runtime_object_get_transform,
-    unitas_runtime_path_buffer, unitas_runtime_playable_connect,
-    unitas_runtime_playable_create_animation_output, unitas_runtime_playable_create_clip,
-    unitas_runtime_playable_create_mixer, unitas_runtime_playable_graph_create,
-    unitas_runtime_playable_graph_play, unitas_runtime_tick,
+    test_read_path_buffer, test_write_path_buffer, unitas_runtime_destroy, unitas_runtime_new,
+    unitas_runtime_object_create, unitas_runtime_object_get_transform, unitas_runtime_path_buffer,
+    unitas_runtime_playable_connect, unitas_runtime_playable_create_animation_output,
+    unitas_runtime_playable_create_clip, unitas_runtime_playable_create_mixer,
+    unitas_runtime_playable_graph_create, unitas_runtime_playable_graph_play, unitas_runtime_tick,
 };
 
 const TRANSFORM_BYTES: usize = 80;
@@ -60,8 +59,8 @@ fn read_transform(
 }
 
 #[test]
-fn a_playable_graph_writes_its_sampled_pose_onto_the_bound_scene_entity(
-) -> Result<(), Box<dyn Error>> {
+fn a_playable_graph_writes_its_sampled_pose_onto_the_bound_scene_entity()
+-> Result<(), Box<dyn Error>> {
     let bytes = encode_clip_binary(&moving_clip());
     let handle = unitas_runtime_new();
     assert_ne!(handle, 0, "the runtime was not created");
@@ -104,7 +103,11 @@ fn a_playable_graph_writes_its_sampled_pose_onto_the_bound_scene_entity(
         "the playable graph did not start"
     );
 
-    assert_eq!(unitas_runtime_tick(handle, 0.0), 0, "the first frame failed");
+    assert_eq!(
+        unitas_runtime_tick(handle, 0.0),
+        0,
+        "the first frame failed"
+    );
     assert_eq!(
         unitas_runtime_tick(handle, FRAME_SECONDS),
         0,
@@ -127,6 +130,10 @@ fn a_playable_graph_writes_its_sampled_pose_onto_the_bound_scene_entity(
     assert_eq!(values[8], 1.0, "the pose changed the scale y");
     assert_eq!(values[9], 1.0, "the pose changed the scale z");
 
-    assert_eq!(unitas_runtime_destroy(handle), 0, "the runtime did not shut down");
+    assert_eq!(
+        unitas_runtime_destroy(handle),
+        0,
+        "the runtime did not shut down"
+    );
     Ok(())
 }

@@ -23,7 +23,7 @@ impl Renderer {
         }
         let shadows_enabled = self.prepare_shadow_map(
             width.max(height),
-            &passes[0].scene.camera,
+            passes[0].scene.camera,
             passes[0].scene.view,
             passes[0].scene.light,
         );
