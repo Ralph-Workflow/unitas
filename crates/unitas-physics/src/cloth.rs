@@ -138,6 +138,14 @@ impl Cloth {
         &self.desc
     }
 
+    pub fn set_damping(&mut self, damping: f64) -> Result<(), ClothError> {
+        if !damping.is_finite() || !(0.0..=1.0).contains(&damping) {
+            return Err(ClothError::InvalidDescription);
+        }
+        self.desc.damping = damping;
+        Ok(())
+    }
+
     pub fn particles(&self) -> &[ClothParticle] {
         &self.particles
     }
@@ -169,6 +177,10 @@ impl Cloth {
         }
         self.colliders.push(collider);
         Ok(())
+    }
+
+    pub fn clear_colliders(&mut self) {
+        self.colliders.clear();
     }
 
     pub fn contacts(&self) -> &[ClothContact] {
@@ -350,4 +362,87 @@ fn build_cloth_grid(desc: &ClothDesc) -> (Vec<ClothParticle>, Vec<ClothConstrain
 
 fn scale(vector: [f64; 3], factor: f64) -> [f64; 3] {
     [vector[0] * factor, vector[1] * factor, vector[2] * factor]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DELTA_SECONDS: f64 = 0.1;
+    const GRAVITY_Y: f64 = -9.81;
+
+    fn test_cloth() -> Result<Cloth, ClothError> {
+        Cloth::new(ClothDesc::new([0.0, 0.0, 0.0], 1.0, 1.0, 2, 2))
+    }
+
+    #[test]
+    fn cloth_set_damping_rejects_values_outside_the_unit_interval() -> Result<(), ClothError> {
+        let mut cloth = test_cloth()?;
+        assert_eq!(cloth.set_damping(-0.1), Err(ClothError::InvalidDescription));
+        assert_eq!(cloth.set_damping(1.1), Err(ClothError::InvalidDescription));
+        assert_eq!(
+            cloth.set_damping(f64::NAN),
+            Err(ClothError::InvalidDescription)
+        );
+        assert_eq!(
+            cloth.set_damping(f64::INFINITY),
+            Err(ClothError::InvalidDescription)
+        );
+        assert_eq!(cloth.desc().damping, DEFAULT_DAMPING);
+        Ok(())
+    }
+
+    #[test]
+    fn cloth_set_damping_stores_the_requested_value() -> Result<(), ClothError> {
+        let mut cloth = test_cloth()?;
+        assert_eq!(cloth.set_damping(0.5), Ok(()));
+        assert_eq!(cloth.desc().damping, 0.5);
+        assert_eq!(cloth.set_damping(0.0), Ok(()));
+        assert_eq!(cloth.desc().damping, 0.0);
+        assert_eq!(cloth.set_damping(1.0), Ok(()));
+        assert_eq!(cloth.desc().damping, 1.0);
+        Ok(())
+    }
+
+    #[test]
+    fn cloth_set_damping_changes_the_velocity_the_simulation_keeps() -> Result<(), ClothError> {
+        let world = World::with_gravity([0.0, GRAVITY_Y, 0.0]);
+        let mut free = test_cloth()?;
+        free.set_damping(1.0)?;
+        let mut damped = test_cloth()?;
+        damped.set_damping(0.0)?;
+        for _ in 0..2 {
+            free.simulate(&world, DELTA_SECONDS)?;
+            damped.simulate(&world, DELTA_SECONDS)?;
+        }
+        let squared = DELTA_SECONDS * DELTA_SECONDS;
+        let expected_free = 3.0 * GRAVITY_Y * squared;
+        let expected_damped = 2.0 * GRAVITY_Y * squared;
+        let free_y = free.particles()[0].position[1];
+        let damped_y = damped.particles()[0].position[1];
+        assert!(
+            (free_y - expected_free).abs() < 1e-9,
+            "undamped cloth must keep its velocity: expected {expected_free}, got {free_y}"
+        );
+        assert!(
+            (damped_y - expected_damped).abs() < 1e-9,
+            "damped cloth must lose its velocity: expected {expected_damped}, got {damped_y}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn cloth_clear_colliders_removes_every_collider_and_keeps_the_cloth_usable(
+    ) -> Result<(), ClothError> {
+        let mut cloth = test_cloth()?;
+        cloth.assign_collider(ClothCollider::capsule(EntityId::new(1), 0.5, 1.0))?;
+        cloth.assign_collider(ClothCollider::capsule(EntityId::new(2), 0.25, 0.5))?;
+        assert_eq!(cloth.colliders().len(), 2);
+        cloth.clear_colliders();
+        assert!(cloth.colliders().is_empty());
+        let world = World::new();
+        assert_eq!(cloth.simulate(&world, DELTA_SECONDS), Ok(()));
+        assert_eq!(cloth.particle_count(), 4);
+        Ok(())
+    }
 }
