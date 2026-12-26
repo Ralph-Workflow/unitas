@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use crate::math::Mat4;
 use crate::model::BlendMode;
+use crate::shadow::ShadowCastingMode;
 
 use super::{DrawItem, MaterialKey, PreparedDraw};
 
@@ -30,6 +31,7 @@ pub(crate) struct BatchKey {
     pub material: MaterialId,
     pub lit: bool,
     pub blend: BlendMode,
+    pub shadow_casting_mode: ShadowCastingMode,
 }
 
 /// One opaque batch: its members in opaque order and its instance range.
@@ -81,6 +83,7 @@ pub(crate) fn plan_batches(
             material: prepared[index].material_id,
             lit: item.instance.lit,
             blend: item.blend(),
+            shadow_casting_mode: item.instance.shadow_casting_mode,
         };
         match lookup.get(&key) {
             Some(&batch) => batches[batch].members.push(index),

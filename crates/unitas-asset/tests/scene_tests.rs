@@ -27,6 +27,35 @@ const PHYSICS_LAYER_FIXTURE: &str = "tests/fixtures/physics_layer.unity";
 const RENDER_FIXTURE: &str = "tests/fixtures/render.unity";
 const RENDER_UNSUPPORTED_FIXTURE: &str = "tests/fixtures/render_unsupported.unity";
 const RENDER_MATERIAL_FIXTURE: &str = "tests/fixtures/render_material.unity";
+const CAST_SHADOWS_SCENE: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &3000
+GameObject:
+  m_ObjectHideFlags: 0
+  m_Name: Cube
+--- !u!4 &3001
+Transform:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 3000}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!33 &3002
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 3000}
+  m_Mesh: {fileID: 10202, guid: 0000000000000000e000000000000000, type: 0}
+--- !u!23 &3003
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 3000}
+  m_Enabled: 1
+  m_CastShadows: 0
+  m_Materials:
+  - {fileID: 10303, guid: 0000000000000000f000000000000000, type: 0}
+";
 const RENDER_ENVIRONMENT_FIXTURE: &str = "tests/fixtures/render_environment.unity";
 const RENDER_ENVIRONMENT_BUILTIN_SKYBOX_FIXTURE: &str =
     "tests/fixtures/render_environment_builtin_skybox.unity";
@@ -1633,6 +1662,31 @@ fn render_fixture_parses_mesh_renderer() -> TestResult {
     assert!((renderer.material_color[1] as f64 - 0.5).abs() < 1e-6);
     assert!((renderer.material_color[2] as f64 - 0.5).abs() < 1e-6);
     assert!((renderer.material_color[3] as f64 - 1.0).abs() < 1e-6);
+    Ok(())
+}
+
+#[test]
+fn a_renderer_parses_its_cast_shadows_flag() -> TestResult {
+    let stream = unity_yaml::parse(CAST_SHADOWS_SCENE)?;
+    let assembled = assemble_scene_bundle(&stream)?;
+    let renderer = assembled
+        .render
+        .renderers
+        .first()
+        .ok_or("missing renderer component")?;
+    assert_eq!(renderer.cast_shadows, 0);
+    Ok(())
+}
+
+#[test]
+fn a_renderer_without_a_cast_shadows_key_casts_shadows() -> TestResult {
+    let assembled = assemble_scene_file_bundle(Path::new(RENDER_FIXTURE))?;
+    let renderer = assembled
+        .render
+        .renderers
+        .first()
+        .ok_or("missing renderer component")?;
+    assert_eq!(renderer.cast_shadows, 1);
     Ok(())
 }
 

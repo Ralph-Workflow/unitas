@@ -84,6 +84,7 @@ namespace Unitas.Bridge.Tests
                 ("GameObjectDiscoveryTests.Run", () => GameObjectDiscoveryTests.Run()),
                 ("LoggingTests.Run", () => LoggingTests.Run()),
                 ("RenderTests.Run", () => RenderTests.Run()),
+                ("RenderTests.RunManaged", () => RenderTests.RunManaged()),
                 ("MeshTests.Run", () => MeshTests.Run()),
                 ("PlaytestTests.Run", () => PlaytestTests.Run()),
                 ("SceneCameraTests.Run", () => SceneCameraTests.Run()),
@@ -254,31 +255,46 @@ namespace Unitas.Bridge.Tests
             out int exitCode)
         {
             exitCode = 0;
-            if (args.Length != 1
-                || string.Equals(args[0], "--perf", StringComparison.Ordinal)
-                || args[0].StartsWith('-'))
+            if (args.Length == 0
+                || string.Equals(args[0], "--perf", StringComparison.Ordinal))
             {
                 return false;
             }
 
-            for (int i = 0; i < suite.Length; i++)
+            // A named suite runs on its own, also beside the shard flags, so a
+            // managed-only suite can run without the native runtime.
+            for (int a = 0; a < args.Length; a++)
             {
-                if (!string.Equals(suite[i].Name, args[0], StringComparison.Ordinal))
+                string candidate = args[a];
+                if (candidate.StartsWith('-'))
                 {
                     continue;
                 }
 
-                RunNamedSuite(suite[i].Name, suite[i].Run);
-                if (Check.FailureCount > 0)
+                for (int i = 0; i < suite.Length; i++)
                 {
-                    Console.WriteLine("Total failures: " + Check.FailureCount);
-                    exitCode = ExitHost(1);
+                    if (!string.Equals(suite[i].Name, candidate, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    RunNamedSuite(suite[i].Name, suite[i].Run);
+                    if (Check.FailureCount > 0)
+                    {
+                        Console.WriteLine("Total failures: " + Check.FailureCount);
+                        exitCode = ExitHost(1);
+                        return true;
+                    }
+
+                    Console.WriteLine((object)"All checks passed.");
+                    exitCode = ExitHost(0);
                     return true;
                 }
+            }
 
-                Console.WriteLine((object)"All checks passed.");
-                exitCode = ExitHost(0);
-                return true;
+            if (args.Length != 1)
+            {
+                return false;
             }
 
             Console.WriteLine("unknown suite: " + args[0]);

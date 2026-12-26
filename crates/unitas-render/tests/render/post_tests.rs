@@ -32,6 +32,7 @@ fn white_cube(renderer: &Renderer) -> Option<Image> {
     let mesh = cube(1.0);
     let camera = Camera::perspective(60.0, 1.0, 0.1, 100.0);
     let instances = vec![GpuInstance {
+        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
         mesh: &mesh,
         model: Mat4::from_cols_array([
             1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,

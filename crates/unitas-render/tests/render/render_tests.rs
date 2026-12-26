@@ -243,6 +243,7 @@ fn render_offscreen_centered_cube_fills_center_pixel_and_is_deterministic()
         Vec3::new(0.0, 1.0, 0.0),
     );
     let instances = [MeshInstance {
+        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
         mesh: &mesh,
         model: Mat4::identity(),
         color,
@@ -326,6 +327,7 @@ fn perspective_camera_renders_cube_center_and_background() -> Result<(), Box<dyn
     );
     let model = scaled_translated_model(2.0, Vec3::new(0.0, 0.0, -1.0));
     let instances = [MeshInstance {
+        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
         mesh: &mesh,
         model,
         color: [0.8, 0.4, 0.2],
@@ -371,6 +373,7 @@ fn orthographic_camera_renders_cube_center_and_background() -> Result<(), Box<dy
     );
     let model = scaled_translated_model(2.0, Vec3::new(0.0, 0.0, -1.0));
     let instances = [MeshInstance {
+        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
         mesh: &mesh,
         model,
         color: [0.5, 0.5, 0.5],
@@ -415,6 +418,7 @@ fn zero_intensity_light_renders_material_color() -> Result<(), Box<dyn std::erro
     );
     let model = scaled_translated_model(2.0, Vec3::new(0.0, 0.0, -1.0));
     let instances = [MeshInstance {
+        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
         mesh: &mesh,
         model,
         color: [1.0, 0.5, 0.25],
@@ -450,6 +454,7 @@ fn zero_sized_image_is_empty() -> Result<(), Box<dyn std::error::Error>> {
         Vec3::new(0.0, 1.0, 0.0),
     );
     let instances = [MeshInstance {
+        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
         mesh: &mesh,
         model: Mat4::identity(),
         color: [1.0, 1.0, 1.0],
@@ -493,11 +498,13 @@ fn nearer_instance_occludes_farther_instance() -> Result<(), Box<dyn std::error:
     let far_model = scaled_translated_model(2.0, Vec3::new(0.0, 0.0, 0.0));
     let near_model = scaled_translated_model(2.0, Vec3::new(0.0, 0.0, -1.0));
     let far_instance = MeshInstance {
+        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
         mesh: &mesh,
         model: far_model,
         color: [0.0, 0.0, 1.0],
     };
     let near_instance = MeshInstance {
+        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
         mesh: &mesh,
         model: near_model,
         color: [1.0, 0.0, 0.0],
@@ -533,6 +540,7 @@ fn material_instances<'a>(
 ) -> [GpuMaterialInstance<'a>; 3] {
     [
         GpuMaterialInstance {
+        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
             mesh,
             attributes: Some(attributes),
             model: scaled_translated_model(1.0, Vec3::new(-2.0, 0.0, 0.0)),
@@ -541,6 +549,7 @@ fn material_instances<'a>(
             uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
         GpuMaterialInstance {
+        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
             mesh,
             attributes: Some(attributes),
             model: scaled_translated_model(1.0, Vec3::new(0.0, 0.0, 0.0)),
@@ -549,6 +558,7 @@ fn material_instances<'a>(
             uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
         GpuMaterialInstance {
+        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
             mesh,
             attributes: Some(attributes),
             model: scaled_translated_model(1.0, Vec3::new(2.0, 0.0, 0.0)),

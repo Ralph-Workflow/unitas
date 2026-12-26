@@ -1,12 +1,14 @@
 use crate::image::Image;
 use crate::math::{Mat4, Vec3};
 use crate::mesh::{Mesh, MeshAttributes};
+use crate::shadow::ShadowCastingMode;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MeshInstance<'a> {
     pub mesh: &'a Mesh,
     pub model: Mat4,
     pub color: [f32; 3],
+    pub shadow_casting_mode: ShadowCastingMode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -16,6 +18,7 @@ pub struct MaterialInstance<'a> {
     pub model: Mat4,
     pub color: [f32; 3],
     pub material: &'a Material,
+    pub shadow_casting_mode: ShadowCastingMode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -132,6 +132,7 @@ const DEFAULT_CAMERA_DEPTH: f32 = 0.0;
 const DEFAULT_CAMERA_VIEWPORT_RECT: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 const DEFAULT_CAMERA_CULLING_MASK: u32 = u32::MAX;
 const DEFAULT_RENDERER_ENABLED: bool = true;
+pub const DEFAULT_CAST_SHADOWS: u8 = 1;
 const DEFAULT_MATERIAL_COLOR: [f32; 4] = [0.5, 0.5, 0.5, 1.0];
 const DEFAULT_LIGHT_INTENSITY: f32 = 1.0;
 const DEFAULT_LIGHT_COLOR: [f32; 3] = [1.0, 1.0, 1.0];
@@ -567,6 +568,7 @@ pub struct MeshRendererComponent {
     pub smoothness: Option<f32>,
     pub emission_color: Option<[f32; 4]>,
     pub enabled: bool,
+    pub cast_shadows: u8,
     /// The geometry a cooked payload baked for this renderer: the runtime
     /// consumes it directly because a cooked scene names no source file.
     pub baked_mesh: Option<BakedMeshGeometry>,
@@ -2359,6 +2361,7 @@ fn mesh_renderer_component(
         smoothness: properties.smoothness,
         emission_color: properties.emission_color,
         enabled: yaml_bool(body.get("m_Enabled"), DEFAULT_RENDERER_ENABLED),
+        cast_shadows: yaml_u8(body.get("m_CastShadows"), DEFAULT_CAST_SHADOWS),
         baked_mesh: None,
         baked_material: None,
     }

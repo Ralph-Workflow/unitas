@@ -1008,6 +1008,53 @@ QualitySettings:
   m_PerPlatformCustomRenderPipeline: {}
 ";
 
+const QUALITY_SHADOW_CASCADE_YAML: &str = r"%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!47 &1
+QualitySettings:
+  m_ObjectHideFlags: 0
+  serializedVersion: 5
+  m_CurrentQuality: 0
+  m_QualitySettings:
+  - serializedVersion: 2
+    name: Custom
+    pixelLightCount: 1
+    shadows: 2
+    shadowResolution: 2
+    shadowCascades: 4
+    shadowDistance: 50
+    shadowCascade2Split: 0.25
+    shadowCascade4Split: {x: 0.1, y: 0.3, z: 0.6}
+    textureQuality: 0
+    anisotropicTextures: 1
+    antiAliasing: 0
+    vSyncCount: 0
+    lodBias: 1
+  m_PerPlatformDefaultQuality: {}
+";
+
+const QUALITY_WITHOUT_SHADOW_CASCADE_YAML: &str = r"%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!47 &1
+QualitySettings:
+  m_ObjectHideFlags: 0
+  serializedVersion: 5
+  m_CurrentQuality: 0
+  m_QualitySettings:
+  - serializedVersion: 2
+    name: Custom
+    pixelLightCount: 1
+    shadows: 2
+    shadowResolution: 2
+    shadowDistance: 50
+    textureQuality: 0
+    anisotropicTextures: 1
+    antiAliasing: 0
+    vSyncCount: 0
+    lodBias: 1
+  m_PerPlatformDefaultQuality: {}
+";
+
 fn expected_quality_settings() -> QualitySettings {
     QualitySettings {
         current_quality: 1,
@@ -1017,6 +1064,9 @@ fn expected_quality_settings() -> QualitySettings {
                 pixel_light_count: 1,
                 shadows: 0,
                 shadow_resolution: 0,
+                shadow_cascades: 1,
+                shadow_cascade2_split: 0.33333334,
+                shadow_cascade4_split: [0.06666667, 0.2, 0.46666667],
                 shadow_distance: 40.0,
                 texture_quality: 0,
                 anisotropic_textures: 0,
@@ -1030,6 +1080,9 @@ fn expected_quality_settings() -> QualitySettings {
                 pixel_light_count: 4,
                 shadows: 2,
                 shadow_resolution: 2,
+                shadow_cascades: 4,
+                shadow_cascade2_split: 0.33333334,
+                shadow_cascade4_split: [0.06666667, 0.2, 0.46666667],
                 shadow_distance: 50.0,
                 texture_quality: 0,
                 anisotropic_textures: 1,
@@ -1095,6 +1148,42 @@ fn parses_quality_settings_asset_and_reports_per_target_effective_value() -> Tes
         "PRJ-007 Outcome 10: the project quality is reported as the default source"
     );
     assert_eq!(ios.boundary, SettingBoundary::NextPlaySession);
+
+    fs::remove_dir_all(&root)?;
+    Ok(())
+}
+
+#[test]
+fn parses_the_shadow_cascade_settings_of_a_quality_level() -> TestResult {
+    let root = temp_settings_dir("quality_shadow_cascades")?;
+    let path = root.join("QualitySettings.asset");
+    fs::write(&path, QUALITY_SHADOW_CASCADE_YAML)?;
+
+    let parsed = parse_quality_settings(&path)?.ok_or("missing quality settings")?;
+    let level = parsed.levels.first().ok_or("missing quality level")?;
+    assert_eq!(level.shadow_cascades, 4);
+    assert!((level.shadow_cascade2_split - 0.25).abs() < 1e-9);
+    assert!((level.shadow_cascade4_split[0] - 0.1).abs() < 1e-9);
+    assert!((level.shadow_cascade4_split[1] - 0.3).abs() < 1e-9);
+    assert!((level.shadow_cascade4_split[2] - 0.6).abs() < 1e-9);
+
+    fs::remove_dir_all(&root)?;
+    Ok(())
+}
+
+#[test]
+fn a_quality_level_without_shadow_cascade_keys_uses_the_unity_defaults() -> TestResult {
+    let root = temp_settings_dir("quality_shadow_cascade_defaults")?;
+    let path = root.join("QualitySettings.asset");
+    fs::write(&path, QUALITY_WITHOUT_SHADOW_CASCADE_YAML)?;
+
+    let parsed = parse_quality_settings(&path)?.ok_or("missing quality settings")?;
+    let level = parsed.levels.first().ok_or("missing quality level")?;
+    assert_eq!(level.shadow_cascades, 1);
+    assert!((level.shadow_cascade2_split - 0.33333334).abs() < 1e-9);
+    assert!((level.shadow_cascade4_split[0] - 0.06666667).abs() < 1e-9);
+    assert!((level.shadow_cascade4_split[1] - 0.2).abs() < 1e-9);
+    assert!((level.shadow_cascade4_split[2] - 0.46666667).abs() < 1e-9);
 
     fs::remove_dir_all(&root)?;
     Ok(())

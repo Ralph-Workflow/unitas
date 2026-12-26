@@ -3,24 +3,56 @@
 //! payloads, the no-runtime-source-path guarantee, and the canonical
 //! whole-payload digest identity.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use unitas_asset::cooked_scene::{
-    checksum_of, cook_scene_file, scene_digest, CookedAnimator, CookedAudio, CookedAudioClip,
-    CookedCanvas, CookedCollider2D, CookedColliderShape2D, CookedContentSizeFitter,
-    CookedController, CookedEffector2D, CookedEffectorKind2D, CookedLayoutGroup, CookedNavAgent,
-    CookedNavLink, CookedNavObstacle, CookedNavSurface, CookedPadding, CookedParticle,
-    CookedRectTransform, CookedScene, CookedSceneError, CookedSprite, CookedTerrain,
-    CookedTextureBlob, CookedTileAsset, CookedTileCell, CookedTilemap, CookedTrail,
-    CookedUiElement, COOKED_SCENE_MAGIC, COOKED_SCENE_VERSION,
+    checksum_of, cook_scene_file, cook_scene_from_stream, scene_digest, CookedAnimator,
+    CookedAudio, CookedAudioClip, CookedCanvas, CookedCollider2D, CookedColliderShape2D,
+    CookedContentSizeFitter, CookedController, CookedEffector2D, CookedEffectorKind2D,
+    CookedLayoutGroup, CookedNavAgent, CookedNavLink, CookedNavObstacle, CookedNavSurface,
+    CookedPadding, CookedParticle, CookedRectTransform, CookedScene, CookedSceneError,
+    CookedSprite, CookedTerrain, CookedTextureBlob, CookedTileAsset, CookedTileCell, CookedTilemap,
+    CookedTrail, CookedUiElement, COOKED_SCENE_MAGIC, COOKED_SCENE_VERSION,
 };
 use unitas_asset::meta::GuidIndex;
-use unitas_asset::scene::{assemble_scene_file_bundle, AmbientMode, FogKind, SceneLightKind};
+use unitas_asset::scene::{
+    assemble_scene_bundle, assemble_scene_file_bundle, AmbientMode, FogKind, SceneLightKind,
+};
+use unitas_asset::unity_yaml;
 
 const FIXTURE_SCENE: &str = "tests/fixtures/marble_rush_project/Assets/Scenes/Main.unity";
 const FIXTURE_ROOT: &str = "tests/fixtures/marble_rush_project";
 const FIXTURE_ENVIRONMENT_SCENE: &str = "tests/fixtures/render_environment.unity";
 const FIXTURE_ENVIRONMENT_MINIMAL_SCENE: &str = "tests/fixtures/render_environment_minimal.unity";
+const CAST_SHADOWS_SCENE: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &3000
+GameObject:
+  m_ObjectHideFlags: 0
+  m_Name: Cube
+--- !u!4 &3001
+Transform:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 3000}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!33 &3002
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 3000}
+  m_Mesh: {fileID: 10202, guid: 0000000000000000e000000000000000, type: 0}
+--- !u!23 &3003
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 3000}
+  m_Enabled: 1
+  m_CastShadows: 0
+  m_Materials:
+  - {fileID: 10303, guid: 0000000000000000f000000000000000, type: 0}
+";
 
 fn environment_scene_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(FIXTURE_ENVIRONMENT_SCENE)
@@ -1424,5 +1456,29 @@ fn a_malformed_script_guid_fails_the_cook_and_names_the_asset_and_the_guid(
         reason.contains("d4f60718293a4b5c6d7e8f9a0b1c2d3"),
         "the diagnostic must name the malformed guid: {reason}"
     );
+    Ok(())
+}
+
+#[test]
+fn the_cooked_mesh_renderer_carries_the_cast_shadows_flag() -> Result<(), Box<dyn std::error::Error>>
+{
+    let stream = unity_yaml::parse(CAST_SHADOWS_SCENE)?;
+    let assembled = assemble_scene_bundle(&stream)?;
+    let cooked = cook_scene_from_stream(
+        "CastShadows",
+        &stream,
+        &assembled,
+        Path::new("CastShadows.unity"),
+        None,
+    )?;
+    let renderer = cooked
+        .mesh_renderers
+        .first()
+        .ok_or("the cooked scene has no renderer")?;
+    assert_eq!(renderer.cast_shadows, 0);
+
+    let encoded = cooked.encode()?;
+    let decoded = CookedScene::decode(&encoded)?;
+    assert_eq!(decoded.mesh_renderers[0].cast_shadows, 0);
     Ok(())
 }

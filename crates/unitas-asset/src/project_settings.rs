@@ -28,6 +28,9 @@ pub const DEFAULT_GRAVITY: [f64; 3] = [0.0, -9.81, 0.0];
 pub const DEFAULT_GRAVITY_2D: [f64; 2] = [0.0, -9.81];
 pub const DEFAULT_PHYSICS2D_VELOCITY_ITERATIONS: u32 = 8;
 pub const DEFAULT_PHYSICS2D_POSITION_ITERATIONS: u32 = 3;
+pub const DEFAULT_SHADOW_CASCADES: u32 = 1;
+pub const DEFAULT_SHADOW_CASCADE2_SPLIT: f64 = 0.33333334;
+pub const DEFAULT_SHADOW_CASCADE4_SPLIT: [f64; 3] = [0.06666667, 0.2, 0.46666667];
 
 const DEFAULT_SOLVER_ITERATIONS: u32 = 6;
 const DEFAULT_SOLVER_VELOCITY_ITERATIONS: u32 = 2;
@@ -445,6 +448,9 @@ pub struct QualityLevel {
     pub pixel_light_count: u32,
     pub shadows: u32,
     pub shadow_resolution: u32,
+    pub shadow_cascades: u32,
+    pub shadow_cascade2_split: f64,
+    pub shadow_cascade4_split: [f64; 3],
     pub shadow_distance: f64,
     pub texture_quality: u32,
     pub anisotropic_textures: u32,

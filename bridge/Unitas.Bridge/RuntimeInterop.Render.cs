@@ -29,6 +29,36 @@ namespace Unitas.Bridge
         [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_renderer_set_enabled", CallingConvention = CallingConvention.Cdecl)]
         internal static extern int unitas_runtime_renderer_set_enabled(ulong handle, ulong renderer, byte enabled);
 
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_renderer_set_shadow_casting_mode", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_render_renderer_set_shadow_casting_mode(ulong handle, ulong renderer, uint mode);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_renderer_get_shadow_casting_mode", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_render_renderer_get_shadow_casting_mode(ulong handle, ulong renderer);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_quality_set_shadow_cascades", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_render_quality_set_shadow_cascades(ulong handle, uint cascades);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_quality_get_shadow_cascades", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_render_quality_get_shadow_cascades(ulong handle);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_quality_set_shadow_distance", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_render_quality_set_shadow_distance(ulong handle, float distance);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_quality_get_shadow_distance", CallingConvention = CallingConvention.Cdecl)]
+        public static extern float unitas_runtime_render_quality_get_shadow_distance(ulong handle);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_quality_set_shadow_cascade2_split", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_render_quality_set_shadow_cascade2_split(ulong handle, float split);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_quality_get_shadow_cascade2_split", CallingConvention = CallingConvention.Cdecl)]
+        public static extern float unitas_runtime_render_quality_get_shadow_cascade2_split(ulong handle);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_quality_set_shadow_cascade4_split", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_render_quality_set_shadow_cascade4_split(ulong handle, float s0, float s1, float s2);
+
+        [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_quality_get_shadow_cascade4_split", CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_render_quality_get_shadow_cascade4_split(ulong handle, IntPtr outSplits);
+
         [DllImport(LibraryName, EntryPoint = "unitas_runtime_render_light_create", CallingConvention = CallingConvention.Cdecl)]
         internal static extern ulong unitas_runtime_light_create(ulong handle, ulong entity);
 
@@ -193,6 +223,139 @@ namespace Unitas.Bridge
                     Marshal.ReadInt32(buffer, 4),
                     Marshal.ReadInt32(buffer, 8) != 0);
                 return true;
+            }
+        }
+
+        private static readonly RuntimeQualityHost QualityHostInstance = CreateQualityHost();
+
+        /// <summary>The quality host the managed quality settings resolve, null before the bridge initialized it.</summary>
+        internal static UnityEngine.IQualityShadowProvider? QualityHost => QualityHostInstance;
+
+        private static RuntimeQualityHost CreateQualityHost()
+        {
+            RuntimeQualityHost host = new RuntimeQualityHost();
+            UnityEngine.QualitySettings.RegisterDefaultProviderFactory(() => host);
+            return host;
+        }
+
+        public static void AttachQualityHost(ulong runtime)
+        {
+            QualityHostInstance.Attach(runtime);
+        }
+
+        public static void DetachQualityHost(ulong runtime)
+        {
+            QualityHostInstance.Detach(runtime);
+        }
+
+        public static ulong ActiveQualityRuntime => QualityHostInstance.CurrentRuntime;
+
+        private sealed class RuntimeQualityHost : UnityEngine.IQualityShadowProvider
+        {
+            private ulong _liveRuntime;
+
+            private ulong EffectiveRuntime => _liveRuntime != 0UL ? _liveRuntime : PlayerLoopRuntime;
+
+            internal ulong CurrentRuntime => EffectiveRuntime;
+
+            internal bool HasActiveRuntime => EffectiveRuntime != 0UL;
+
+            public void Attach(ulong runtime)
+            {
+                _liveRuntime = runtime;
+                SetShadowCascades(UnityEngine.QualitySettings.shadowCascades);
+                SetShadowDistance(UnityEngine.QualitySettings.shadowDistance);
+                SetShadowCascade2Split(UnityEngine.QualitySettings.shadowCascade2Split);
+                SetShadowCascade4Split(UnityEngine.QualitySettings.shadowCascade4Split);
+            }
+
+            public void Detach(ulong runtime)
+            {
+                if (_liveRuntime == runtime)
+                {
+                    _liveRuntime = 0UL;
+                }
+            }
+
+            public void SetShadowCascades(int cascades)
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL)
+                {
+                    return;
+                }
+
+                try
+                {
+                    unitas_runtime_render_quality_set_shadow_cascades(runtime, (uint)cascades);
+                }
+                catch (EntryPointNotFoundException)
+                {
+                    // A native runtime without the shadow export keeps the old cascade count.
+                }
+                catch (DllNotFoundException)
+                {
+                }
+            }
+
+            public void SetShadowDistance(float distance)
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL)
+                {
+                    return;
+                }
+
+                try
+                {
+                    unitas_runtime_render_quality_set_shadow_distance(runtime, distance);
+                }
+                catch (EntryPointNotFoundException)
+                {
+                }
+                catch (DllNotFoundException)
+                {
+                }
+            }
+
+            public void SetShadowCascade2Split(float split)
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL)
+                {
+                    return;
+                }
+
+                try
+                {
+                    unitas_runtime_render_quality_set_shadow_cascade2_split(runtime, split);
+                }
+                catch (EntryPointNotFoundException)
+                {
+                }
+                catch (DllNotFoundException)
+                {
+                }
+            }
+
+            public void SetShadowCascade4Split(UnityEngine.Vector3 split)
+            {
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL)
+                {
+                    return;
+                }
+
+                try
+                {
+                    unitas_runtime_render_quality_set_shadow_cascade4_split(runtime, split.x, split.y, split.z);
+                }
+                catch (EntryPointNotFoundException)
+                {
+                }
+                catch (DllNotFoundException)
+                {
+                }
             }
         }
 

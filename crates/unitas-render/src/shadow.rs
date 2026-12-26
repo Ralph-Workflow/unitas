@@ -1,12 +1,24 @@
 use crate::camera::{Camera, look_at};
 use crate::math::{Mat4, Vec3};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ShadowCastingMode {
+    Off = 0,
+    #[default]
+    On = 1,
+    TwoSided = 2,
+    ShadowsOnly = 3,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShadowSettings {
     pub enabled: bool,
     pub soft: bool,
     pub resolution_index: u32,
     pub distance: f32,
+    pub cascade_count: u32,
+    pub cascade2_split: f32,
+    pub cascade4_splits: [f32; 3],
 }
 
 impl ShadowSettings {
@@ -17,6 +29,9 @@ impl ShadowSettings {
             soft: false,
             resolution_index: 0,
             distance: 0.0,
+            cascade_count: 1,
+            cascade2_split: 1.0 / 3.0,
+            cascade4_splits: [1.0 / 15.0, 0.2, 7.0 / 15.0],
         }
     }
 }
@@ -25,6 +40,14 @@ impl Default for ShadowSettings {
     fn default() -> Self {
         Self::disabled()
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CascadeData {
+    pub view_projs: [Mat4; 4],
+    pub split_depths: [f32; 4],
+    pub uv_rects: [[f32; 4]; 4],
+    pub camera_forward: Vec3,
 }
 
 #[must_use]
@@ -82,10 +105,245 @@ pub fn light_view_projection(light_dir: Vec3, camera_position: Vec3, distance: f
     proj * view
 }
 
+#[must_use]
+pub fn camera_world_position(view: Mat4) -> Vec3 {
+    let m = view.as_array();
+    Vec3::new(
+        -(m[0] * m[12] + m[1] * m[13] + m[2] * m[14]),
+        -(m[4] * m[12] + m[5] * m[13] + m[6] * m[14]),
+        -(m[8] * m[12] + m[9] * m[13] + m[10] * m[14]),
+    )
+}
+
+#[must_use]
+pub fn camera_forward(view: Mat4) -> Vec3 {
+    let m = view.as_array();
+    Vec3::new(-m[2], -m[6], -m[10]).normalize()
+}
+
+#[must_use]
+pub fn cascade_count(settings: &ShadowSettings) -> u32 {
+    match settings.cascade_count {
+        2 => 2,
+        4 => 4,
+        _ => 1,
+    }
+}
+
+#[must_use]
+pub fn cascade_uv_rects(count: u32) -> [[f32; 4]; 4] {
+    match count {
+        2 => [
+            [0.0, 0.0, 0.5, 1.0],
+            [0.5, 0.0, 0.5, 1.0],
+            [0.0; 4],
+            [0.0; 4],
+        ],
+        4 => [
+            [0.0, 0.0, 0.5, 0.5],
+            [0.5, 0.0, 0.5, 0.5],
+            [0.0, 0.5, 0.5, 0.5],
+            [0.5, 0.5, 0.5, 0.5],
+        ],
+        _ => [
+            [0.0, 0.0, 1.0, 1.0],
+            [0.0; 4],
+            [0.0; 4],
+            [0.0; 4],
+        ],
+    }
+}
+
+#[must_use]
+pub fn cascade_split_depths(camera: &Camera, settings: &ShadowSettings) -> [f32; 4] {
+    let near = camera.near.max(0.0);
+    let far = settings.distance.max(near + 1e-3);
+    let range = far - near;
+    let mut splits = [far; 4];
+    match cascade_count(settings) {
+        2 => {
+            splits[0] = near + range * settings.cascade2_split.clamp(0.0, 1.0);
+            splits[1] = far;
+        }
+        4 => {
+            for (index, split) in settings.cascade4_splits.iter().enumerate() {
+                splits[index] = near + range * split.clamp(0.0, 1.0);
+            }
+            splits[3] = far;
+        }
+        _ => {}
+    }
+    splits
+}
+
+const CASCADE_TILE_TEXELS: f32 = 1024.0;
+
+fn normalized_light_dir(light_dir: Vec3) -> Vec3 {
+    let normalized = light_dir.normalize();
+    if normalized.length_squared() > 1e-8 {
+        normalized
+    } else {
+        Vec3::new(0.0, 1.0, 0.0)
+    }
+}
+
+fn slice_corners(camera: &Camera, near: f32, far: f32) -> [Vec3; 8] {
+    let (half_height, half_width, perspective) = match camera.orthographic_size {
+        Some(size) => (size.max(1e-3), size.max(1e-3) * camera.aspect, false),
+        None => {
+            let tangent = (camera.fov_y_degrees.to_radians() * 0.5).tan();
+            (tangent, tangent * camera.aspect, true)
+        }
+    };
+    let signs = [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+    let mut corners = [Vec3::ZERO; 8];
+    for (plane, depth) in [near, far].iter().enumerate() {
+        let depth = depth.max(0.0);
+        let (width, height) = if perspective {
+            (half_width * depth, half_height * depth)
+        } else {
+            (half_width, half_height)
+        };
+        for (corner, (x_sign, y_sign)) in signs.iter().enumerate() {
+            corners[plane * 4 + corner] = Vec3::new(x_sign * width, y_sign * height, -depth);
+        }
+    }
+    corners
+}
+
+fn world_corners(inverse: &Mat4, corners: &[Vec3; 8]) -> [Vec3; 8] {
+    let mut world = [Vec3::ZERO; 8];
+    for (index, corner) in corners.iter().enumerate() {
+        let point = inverse.transform_point(*corner);
+        world[index] = Vec3::new(point.x, point.y, point.z);
+    }
+    world
+}
+
+fn ortho_matrix(
+    left: f32,
+    right: f32,
+    bottom: f32,
+    top: f32,
+    near: f32,
+    far: f32,
+) -> Mat4 {
+    let mut m = [0.0f32; 16];
+    m[0] = 2.0 / (right - left);
+    m[5] = 2.0 / (top - bottom);
+    m[10] = 1.0 / (near - far);
+    m[12] = -(right + left) / (right - left);
+    m[13] = -(top + bottom) / (top - bottom);
+    m[14] = near / (near - far);
+    m[15] = 1.0;
+    Mat4::from_cols_array(m)
+}
+
+fn fit_cascade(corners: &[Vec3; 8], light_dir: Vec3) -> Mat4 {
+    let mut center = Vec3::ZERO;
+    for corner in corners {
+        center = center + *corner;
+    }
+    center = center.scale(1.0 / 8.0);
+    let mut radius: f32 = 0.0;
+    for corner in corners {
+        radius = radius.max((*corner - center).length());
+    }
+    let radius = radius.max(1e-3);
+    let up = if light_dir.y.abs() < 0.99 {
+        Vec3::new(0.0, 1.0, 0.0)
+    } else {
+        Vec3::new(0.0, 0.0, 1.0)
+    };
+    let view = look_at(center + light_dir.scale(radius * 2.0), center, up);
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for corner in corners {
+        let point = view.transform_point(*corner);
+        let values = [point.x, point.y, point.z];
+        for axis in 0..3 {
+            min[axis] = min[axis].min(values[axis]);
+            max[axis] = max[axis].max(values[axis]);
+        }
+    }
+    let extent = (max[0] - min[0]).max(max[1] - min[1]).max(1e-3);
+    let texel = extent / CASCADE_TILE_TEXELS;
+    let left = (min[0] / texel).floor() * texel;
+    let right = (max[0] / texel).ceil() * texel;
+    let bottom = (min[1] / texel).floor() * texel;
+    let top = (max[1] / texel).ceil() * texel;
+    let near = (-max[2]).max(0.0);
+    let far = (-min[2]).max(near + 1e-3);
+    ortho_matrix(left, right, bottom, top, near, far) * view
+}
+
+#[must_use]
+pub fn compute_cascades(
+    camera: &Camera,
+    view: Mat4,
+    light_dir: Vec3,
+    settings: &ShadowSettings,
+) -> CascadeData {
+    let count = cascade_count(settings);
+    let dir = normalized_light_dir(light_dir);
+    let mut data = CascadeData {
+        view_projs: [Mat4::identity(); 4],
+        split_depths: cascade_split_depths(camera, settings),
+        uv_rects: cascade_uv_rects(count),
+        camera_forward: camera_forward(view),
+    };
+    if count <= 1 {
+        data.view_projs[0] = light_view_projection(dir, camera_world_position(view), settings.distance);
+        return data;
+    }
+    let inverse = match view.inverse() {
+        Some(matrix) => matrix,
+        None => Mat4::identity(),
+    };
+    let mut near = camera.near.max(0.0);
+    for index in 0..count as usize {
+        let far = data.split_depths[index];
+        let corners = slice_corners(camera, near, far);
+        let world = world_corners(&inverse, &corners);
+        data.view_projs[index] = fit_cascade(&world, dir);
+        near = far;
+    }
+    data
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{ShadowSettings, light_view_projection, next_power_of_two, shadow_map_size};
-    use crate::math::Vec3;
+    use super::{
+        CascadeData, ShadowCastingMode, ShadowSettings, camera_forward, camera_world_position,
+        cascade_count, cascade_split_depths, cascade_uv_rects, compute_cascades,
+        light_view_projection, next_power_of_two, shadow_map_size,
+    };
+    use crate::camera::{Camera, look_at};
+    use crate::math::{Mat4, Vec3};
+
+    fn settings(cascades: u32, distance: f32) -> ShadowSettings {
+        ShadowSettings {
+            enabled: true,
+            soft: false,
+            resolution_index: 1,
+            distance,
+            cascade_count: cascades,
+            cascade2_split: 1.0 / 3.0,
+            cascade4_splits: [1.0 / 15.0, 0.2, 7.0 / 15.0],
+        }
+    }
+
+    fn camera() -> Camera {
+        Camera::perspective(60.0, 16.0 / 9.0, 1.0, 100.0)
+    }
+
+    fn view() -> Mat4 {
+        look_at(
+            Vec3::new(0.0, 0.0, -5.0),
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        )
+    }
 
     #[test]
     fn shadow_settings_disabled_is_off() {
@@ -94,7 +352,21 @@ mod tests {
         assert!(!disabled.soft);
         assert_eq!(disabled.resolution_index, 0);
         assert!((disabled.distance - 0.0).abs() < 1e-6);
+        assert_eq!(disabled.cascade_count, 1);
+        assert!((disabled.cascade2_split - 1.0 / 3.0).abs() < 1e-6);
+        assert!((disabled.cascade4_splits[0] - 1.0 / 15.0).abs() < 1e-6);
+        assert!((disabled.cascade4_splits[1] - 0.2).abs() < 1e-6);
+        assert!((disabled.cascade4_splits[2] - 7.0 / 15.0).abs() < 1e-6);
         assert_eq!(ShadowSettings::default(), disabled);
+    }
+
+    #[test]
+    fn shadow_casting_mode_codes_match_unity() {
+        assert_eq!(ShadowCastingMode::Off as u32, 0);
+        assert_eq!(ShadowCastingMode::On as u32, 1);
+        assert_eq!(ShadowCastingMode::TwoSided as u32, 2);
+        assert_eq!(ShadowCastingMode::ShadowsOnly as u32, 3);
+        assert_eq!(ShadowCastingMode::default(), ShadowCastingMode::On);
     }
 
     #[test]
@@ -146,5 +418,93 @@ mod tests {
 
         let outside_far = vp.project_point(camera_pos - light_dir.scale(25.0));
         assert!(outside_far.z > 1.0);
+    }
+
+    #[test]
+    fn cascade_split_depths_split_the_shadow_range() {
+        let cam = camera();
+        let two = cascade_split_depths(&cam, &settings(2, 50.0));
+        assert!((two[0] - (1.0 + 49.0 / 3.0)).abs() < 1e-4);
+        assert!((two[1] - 50.0).abs() < 1e-4);
+
+        let four = cascade_split_depths(&cam, &settings(4, 50.0));
+        assert!((four[0] - (1.0 + 49.0 / 15.0)).abs() < 1e-4);
+        assert!((four[1] - (1.0 + 49.0 * 0.2)).abs() < 1e-4);
+        assert!((four[2] - (1.0 + 49.0 * 7.0 / 15.0)).abs() < 1e-4);
+        assert!((four[3] - 50.0).abs() < 1e-4);
+
+        let one = cascade_split_depths(&cam, &settings(1, 50.0));
+        assert!((one[0] - 50.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn cascade_uv_rects_follow_the_atlas_layout() {
+        assert_eq!(cascade_uv_rects(1)[0], [0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(cascade_uv_rects(2)[0], [0.0, 0.0, 0.5, 1.0]);
+        assert_eq!(cascade_uv_rects(2)[1], [0.5, 0.0, 0.5, 1.0]);
+        assert_eq!(cascade_uv_rects(4)[0], [0.0, 0.0, 0.5, 0.5]);
+        assert_eq!(cascade_uv_rects(4)[1], [0.5, 0.0, 0.5, 0.5]);
+        assert_eq!(cascade_uv_rects(4)[2], [0.0, 0.5, 0.5, 0.5]);
+        assert_eq!(cascade_uv_rects(4)[3], [0.5, 0.5, 0.5, 0.5]);
+    }
+
+    #[test]
+    fn cascade_count_accepts_one_two_and_four() {
+        assert_eq!(cascade_count(&settings(1, 10.0)), 1);
+        assert_eq!(cascade_count(&settings(2, 10.0)), 2);
+        assert_eq!(cascade_count(&settings(4, 10.0)), 4);
+        assert_eq!(cascade_count(&settings(3, 10.0)), 1);
+    }
+
+    #[test]
+    fn single_cascade_reproduces_the_light_view_projection() {
+        let cam = camera();
+        let cam_view = view();
+        let light_dir = Vec3::new(0.4, 0.8, 0.2);
+        let cascades = compute_cascades(&cam, cam_view, light_dir, &settings(1, 20.0));
+        let expected = light_view_projection(
+            light_dir.normalize(),
+            camera_world_position(cam_view),
+            20.0,
+        );
+        assert_eq!(cascades.view_projs[0].as_array(), expected.as_array());
+        assert_eq!(cascades.uv_rects[0], [0.0, 0.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn cascade_camera_forward_points_along_the_view_direction() {
+        let cam_view = view();
+        let forward = camera_forward(cam_view);
+        assert!((forward.z - 1.0).abs() < 1e-5);
+        let cascades = compute_cascades(&camera(), cam_view, Vec3::new(0.0, 1.0, 0.0), &settings(2, 30.0));
+        assert!((cascades.camera_forward.z - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn multi_cascade_projections_cover_their_slice() {
+        let cam = camera();
+        let cam_view = view();
+        let cascades = compute_cascades(&cam, cam_view, Vec3::new(0.3, 0.9, 0.2), &settings(4, 60.0));
+        let position = camera_world_position(cam_view);
+        let forward = camera_forward(cam_view);
+        for index in 0..4 {
+            let near = if index == 0 {
+                cam.near
+            } else {
+                cascades.split_depths[index - 1]
+            };
+            let far = cascades.split_depths[index];
+            let middle = position + forward.scale((near + far) * 0.5);
+            let ndc = cascades.view_projs[index].project_point(middle);
+            assert!(
+                ndc.x.abs() <= 1.001 && ndc.y.abs() <= 1.001,
+                "cascade {index} misses its slice in x and y: {ndc:?}"
+            );
+            assert!(
+                (0.0..=1.0).contains(&ndc.z),
+                "cascade {index} misses its slice in depth: {ndc:?}"
+            );
+        }
+        assert_ne!(cascades.view_projs[0].as_array(), cascades.view_projs[3].as_array());
     }
 }

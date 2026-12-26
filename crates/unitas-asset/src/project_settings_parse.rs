@@ -9,6 +9,7 @@ use crate::project_settings::{
     Physics2DProjectSettings, PhysicsMaterialReference, PhysicsProjectSettings, PhysicsSettingGap,
     PhysicsSolverType, PresetManagerSettings, ProjectIdentity, ProjectSettingsError, QualityLevel,
     QualitySettings, SortingLayerEntry, TagManagerSettings, TimeSettings, VersionControlSettings,
+    DEFAULT_SHADOW_CASCADE2_SPLIT, DEFAULT_SHADOW_CASCADE4_SPLIT, DEFAULT_SHADOW_CASCADES,
 };
 use crate::unity_yaml;
 use crate::unity_yaml::{Node, Stream};
@@ -576,6 +577,19 @@ pub fn parse_quality_settings_stream(
             pixel_light_count: parse_optional_u32(entry, "pixelLightCount", 1, "QualitySettings")?,
             shadows: parse_optional_u32(entry, "shadows", 1, "QualitySettings")?,
             shadow_resolution: parse_optional_u32(entry, "shadowResolution", 2, "QualitySettings")?,
+            shadow_cascades: parse_optional_u32(
+                entry,
+                "shadowCascades",
+                DEFAULT_SHADOW_CASCADES,
+                "QualitySettings",
+            )?,
+            shadow_cascade2_split: parse_optional_f64(
+                entry,
+                "shadowCascade2Split",
+                DEFAULT_SHADOW_CASCADE2_SPLIT,
+                "QualitySettings",
+            )?,
+            shadow_cascade4_split: parse_shadow_cascade4_split(entry)?,
             shadow_distance: parse_optional_f64(entry, "shadowDistance", 50.0, "QualitySettings")?,
             texture_quality: parse_optional_u32(entry, "textureQuality", 0, "QualitySettings")?,
             anisotropic_textures: parse_optional_u32(
@@ -1087,6 +1101,32 @@ fn parse_optional_f64(
             .ok_or(ProjectSettingsError::MissingDocument(document)),
         None => Ok(default),
     }
+}
+
+fn parse_shadow_cascade4_split(node: &Node) -> Result<[f64; 3], ProjectSettingsError> {
+    let Some(split) = node.get("shadowCascade4Split") else {
+        return Ok(DEFAULT_SHADOW_CASCADE4_SPLIT);
+    };
+    Ok([
+        parse_optional_f64(
+            split,
+            "x",
+            DEFAULT_SHADOW_CASCADE4_SPLIT[0],
+            "QualitySettings",
+        )?,
+        parse_optional_f64(
+            split,
+            "y",
+            DEFAULT_SHADOW_CASCADE4_SPLIT[1],
+            "QualitySettings",
+        )?,
+        parse_optional_f64(
+            split,
+            "z",
+            DEFAULT_SHADOW_CASCADE4_SPLIT[2],
+            "QualitySettings",
+        )?,
+    ])
 }
 
 fn parse_optional_i64(

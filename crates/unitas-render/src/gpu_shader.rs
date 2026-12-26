@@ -28,6 +28,10 @@ struct Globals {
     sky_sun: vec4<f32>,
     sky_sun_color: vec4<f32>,
     inv_view_proj: mat4x4<f32>,
+    shadow_cascade_vps: array<mat4x4<f32>, 4>,
+    shadow_cascade_uv_rects: array<vec4<f32>, 4>,
+    shadow_cascade_splits: vec4<f32>,
+    shadow_camera_forward: vec4<f32>,
 };
 
 struct InstanceData {
@@ -164,7 +168,29 @@ fn shadow_visibility(world_pos: vec3<f32>, normal: vec3<f32>) -> f32 {
     if (globals.shadow_params.x < 0.5) {
         return 1.0;
     }
-    let light_clip = globals.light_view_proj * vec4<f32>(world_pos, 1.0);
+    let cascade_count = u32(round(globals.shadow_camera_forward.w));
+    if (cascade_count < 1u) {
+        return 1.0;
+    }
+    let splits = globals.shadow_cascade_splits;
+    let view_depth = dot(world_pos - globals.camera_pos.xyz, globals.shadow_camera_forward.xyz);
+    var cascade_index = cascade_count - 1u;
+    if (view_depth <= splits.x) {
+        cascade_index = 0u;
+    } else if (view_depth <= splits.y && cascade_count > 1u) {
+        cascade_index = 1u;
+    } else if (view_depth <= splits.z && cascade_count > 2u) {
+        cascade_index = 2u;
+    }
+    let vp0 = globals.shadow_cascade_vps[0];
+    let vp1 = globals.shadow_cascade_vps[1];
+    let vp2 = globals.shadow_cascade_vps[2];
+    let vp3 = globals.shadow_cascade_vps[3];
+    var light_vp = vp0;
+    light_vp = select(light_vp, vp1, cascade_index == 1u);
+    light_vp = select(light_vp, vp2, cascade_index == 2u);
+    light_vp = select(light_vp, vp3, cascade_index == 3u);
+    let light_clip = light_vp * vec4<f32>(world_pos, 1.0);
     if (light_clip.w <= 0.0) {
         return 1.0;
     }
@@ -173,18 +199,30 @@ fn shadow_visibility(world_pos: vec3<f32>, normal: vec3<f32>) -> f32 {
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0) {
         return 1.0;
     }
+    let rect0 = globals.shadow_cascade_uv_rects[0];
+    let rect1 = globals.shadow_cascade_uv_rects[1];
+    let rect2 = globals.shadow_cascade_uv_rects[2];
+    let rect3 = globals.shadow_cascade_uv_rects[3];
+    var rect = rect0;
+    rect = select(rect, rect1, cascade_index == 1u);
+    rect = select(rect, rect2, cascade_index == 2u);
+    rect = select(rect, rect3, cascade_index == 3u);
+    let atlas_uv = rect.xy + uv * rect.zw;
     let cos_theta = clamp(dot(normal, globals.light_dir.xyz), 0.0, 1.0);
     let bias = max(0.005 * (1.0 - cos_theta), globals.shadow_params.w);
     let depth = ndc.z - bias;
     let texel = globals.shadow_params.z;
+    let min_uv = rect.xy + vec2<f32>(0.5 * texel);
+    let max_uv = rect.xy + rect.zw - vec2<f32>(0.5 * texel);
     var sum = 0.0;
     for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
         for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
             let offset = vec2<f32>(f32(dx), f32(dy)) * texel;
-            sum = sum + textureSampleCompareLevel(shadow_tex, shadow_sampler, uv + offset, depth);
+            let tap = clamp(atlas_uv + offset, min_uv, max_uv);
+            sum = sum + textureSampleCompareLevel(shadow_tex, shadow_sampler, tap, depth);
         }
     }
-    let center = textureSampleCompareLevel(shadow_tex, shadow_sampler, uv, depth);
+    let center = textureSampleCompareLevel(shadow_tex, shadow_sampler, clamp(atlas_uv, min_uv, max_uv), depth);
     return select(center, sum / 9.0, globals.shadow_params.y >= 0.5);
 }
 
@@ -440,6 +478,31 @@ fn fs_skybox(sky: SkyboxOut) -> @location(0) vec4<f32> {
     let disc = pow(max(dot(dir, globals.sky_sun.xyz), 0.0), 900.0);
     color = color + globals.sky_sun_color.rgb * (disc * globals.sky_sun.w);
     return vec4<f32>(color, 1.0);
+}
+";
+
+pub(super) const SHADOW_SHADER_SOURCE: &str = r"
+struct CascadeUniform {
+    light_view_proj: mat4x4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> cascade: CascadeUniform;
+
+@vertex
+fn vs_shadow_instanced(
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) tangent: vec3<f32>,
+    @location(5) model0: vec4<f32>,
+    @location(6) model1: vec4<f32>,
+    @location(7) model2: vec4<f32>,
+    @location(8) model3: vec4<f32>,
+) -> @builtin(position) vec4<f32> {
+    let _unused = normal.x + uv.x + tangent.x;
+    let model = mat4x4<f32>(model0, model1, model2, model3);
+    let world = model * vec4<f32>(position, 1.0);
+    return cascade.light_view_proj * world;
 }
 ";
 

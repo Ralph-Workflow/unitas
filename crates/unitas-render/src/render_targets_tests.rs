@@ -40,6 +40,7 @@ fn camera(viewport: [f32; 4]) -> Camera {
 
 fn instances(mesh: &Mesh) -> Vec<GpuMaterialInstance<'_>> {
     vec![GpuMaterialInstance {
+        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
         mesh,
         attributes: None,
         model: Mat4::from_cols_array([

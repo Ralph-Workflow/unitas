@@ -13,6 +13,7 @@ use crate::project_settings::{
     parse_physics_manager, parse_player_settings, parse_quality_settings, parse_time_manager,
     GraphicsSettings, Physics2DProjectSettings, PhysicsMaterialReference, PhysicsProjectSettings,
     PhysicsSettingGap, ProjectIdentity, QualityLevel, QualitySettings,
+    DEFAULT_SHADOW_CASCADE2_SPLIT, DEFAULT_SHADOW_CASCADE4_SPLIT, DEFAULT_SHADOW_CASCADES,
 };
 use crate::scene::scene_physics::resolve_default_material;
 use crate::scene::MaterialValues;
@@ -138,6 +139,18 @@ const fn unity_default_max_depenetration_velocity() -> f64 {
     10.0
 }
 
+const fn unity_default_shadow_cascades() -> u32 {
+    DEFAULT_SHADOW_CASCADES
+}
+
+const fn unity_default_shadow_cascade2_split() -> f64 {
+    DEFAULT_SHADOW_CASCADE2_SPLIT
+}
+
+const fn unity_default_shadow_cascade4_split() -> [f64; 3] {
+    DEFAULT_SHADOW_CASCADE4_SPLIT
+}
+
 #[derive(Serialize, Deserialize)]
 struct PhysicsSettingGapWire {
     key: String,
@@ -196,6 +209,12 @@ pub struct CookedQualityLevel {
     pub pixel_light_count: u32,
     pub shadows: u32,
     pub shadow_resolution: u32,
+    #[serde(default = "unity_default_shadow_cascades")]
+    pub shadow_cascades: u32,
+    #[serde(default = "unity_default_shadow_cascade2_split")]
+    pub shadow_cascade2_split: f64,
+    #[serde(default = "unity_default_shadow_cascade4_split")]
+    pub shadow_cascade4_split: [f64; 3],
     pub shadow_distance: f64,
     pub texture_quality: u32,
     pub anisotropic_textures: u32,
@@ -571,6 +590,9 @@ fn cook_quality(settings: QualitySettings) -> CookedQualitySettings {
                 pixel_light_count: level.pixel_light_count,
                 shadows: level.shadows,
                 shadow_resolution: level.shadow_resolution,
+                shadow_cascades: level.shadow_cascades,
+                shadow_cascade2_split: level.shadow_cascade2_split,
+                shadow_cascade4_split: level.shadow_cascade4_split,
                 shadow_distance: level.shadow_distance,
                 texture_quality: level.texture_quality,
                 anisotropic_textures: level.anisotropic_textures,
@@ -743,6 +765,44 @@ mod tests {
         assert_eq!(decoded.default_material, None);
         assert!(decoded.gaps.is_empty());
         assert!(decoded.unknown_keys.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_payload_cooked_before_the_shadow_cascade_settings_still_decodes(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let legacy = r#"{"name":"Low","pixel_light_count":1,"shadows":1,"shadow_resolution":2,"shadow_distance":50.0,"texture_quality":0,"anisotropic_textures":1,"anti_aliasing":0,"v_sync_count":0,"lod_bias":1.0,"custom_render_pipeline_guid":null}"#;
+        let decoded: CookedQualityLevel = serde_json::from_str(legacy)?;
+        assert_eq!(decoded.shadow_cascades, 1);
+        assert!((decoded.shadow_cascade2_split - 0.33333334).abs() < 1e-9);
+        assert!((decoded.shadow_cascade4_split[0] - 0.06666667).abs() < 1e-9);
+        assert!((decoded.shadow_cascade4_split[1] - 0.2).abs() < 1e-9);
+        assert!((decoded.shadow_cascade4_split[2] - 0.46666667).abs() < 1e-9);
+        Ok(())
+    }
+
+    #[test]
+    fn the_cooked_quality_level_survives_the_json_round_trip(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let cooked = CookedQualityLevel {
+            name: String::from("High"),
+            pixel_light_count: 4,
+            shadows: 2,
+            shadow_resolution: 2,
+            shadow_cascades: 4,
+            shadow_cascade2_split: 0.25,
+            shadow_cascade4_split: [0.1, 0.3, 0.6],
+            shadow_distance: 50.0,
+            texture_quality: 0,
+            anisotropic_textures: 1,
+            anti_aliasing: 2,
+            v_sync_count: 1,
+            lod_bias: 1.0,
+            custom_render_pipeline_guid: None,
+        };
+        let json = serde_json::to_string(&cooked)?;
+        let decoded: CookedQualityLevel = serde_json::from_str(&json)?;
+        assert_eq!(decoded, cooked);
         Ok(())
     }
 }

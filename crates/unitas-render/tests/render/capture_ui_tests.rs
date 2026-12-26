@@ -37,6 +37,7 @@ fn scene<'a>(
     values[14] = -3.0;
     values[15] = 1.0;
     let instances = vec![GpuMaterialInstance {
+        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
         mesh,
         attributes: None,
         model: Mat4::from_cols_array(values),

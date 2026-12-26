@@ -16,11 +16,13 @@ fn trilight_ambient_lights_a_shadowed_surface() -> Result<(), Box<dyn std::error
     let mesh = cube(1.0);
     let instances = [
         MeshInstance {
+        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
             mesh: &mesh,
             model: model(Vec3::new(0.0, 0.0, 0.0), 4.0),
             color: [1.0, 1.0, 1.0],
         },
         MeshInstance {
+        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
             mesh: &mesh,
             model: model(Vec3::new(0.0, 3.0, 0.0), 1.5),
             color: [1.0, 1.0, 1.0],
@@ -57,11 +59,13 @@ fn fog_tints_far_surfaces_more_and_exp2_is_denser_than_exp()
     };
     let mesh = cube(2.0);
     let near = MeshInstance {
+        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
         mesh: &mesh,
         model: model(Vec3::new(0.0, 0.0, -3.0), 1.0),
         color: [1.0, 1.0, 1.0],
     };
     let far = MeshInstance {
+        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
         mesh: &mesh,
         model: model(Vec3::new(0.0, 0.0, 3.0), 1.0),
         color: [1.0, 1.0, 1.0],
@@ -167,6 +171,7 @@ fn particle_billboard_honours_its_uv_rect_and_its_alpha() -> Result<(), Box<dyn 
     ]);
     let render = |alpha: f32, uv_rect: [f32; 4]| {
         let instances = [GpuMaterialInstance {
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
             mesh,
             attributes: Some(attributes),
             model,

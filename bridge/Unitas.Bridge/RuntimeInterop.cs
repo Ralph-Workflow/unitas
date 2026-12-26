@@ -235,6 +235,7 @@ namespace Unitas.Bridge
         {
             ulong handle = unitas_runtime_new_native();
             TimeScaleHostImpl.Attach(handle);
+            QualityHostInstance.Attach(handle);
             UnityEngine.Time.PushTimeScaleToHost();
             return handle;
         }
@@ -372,6 +373,7 @@ namespace Unitas.Bridge
         {
             int result = unitas_runtime_destroy_native(runtime);
             TimeScaleHostImpl.Detach(runtime);
+            QualityHostInstance.Detach(runtime);
             return result;
         }
 

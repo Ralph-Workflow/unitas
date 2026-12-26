@@ -98,6 +98,7 @@ fn a_multisampled_offscreen_target_resolves_the_scene_it_draws() -> Result<(), R
     };
     let mesh = cube(1.5);
     let instances = [GpuInstance {
+        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
         mesh: &mesh,
         model: Mat4::identity(),
         color: [1.0, 1.0, 1.0],
@@ -158,6 +159,7 @@ fn a_multisampled_live_surface_resolves_the_scene_it_draws() -> Result<(), Rende
     let mesh = cube(1.5);
     let material = Material::plain();
     let instances = [GpuMaterialInstance {
+        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
         mesh: &mesh,
         attributes: None,
         model: Mat4::identity(),
@@ -257,6 +259,7 @@ fn msaa_textures_are_reused_at_same_size_and_recreated_on_resize_or_sample_chang
     let mesh = cube(1.5);
     let material = Material::plain();
     let instances = [GpuMaterialInstance {
+        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
         mesh: &mesh,
         attributes: None,
         model: Mat4::identity(),

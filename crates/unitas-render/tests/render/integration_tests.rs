@@ -60,6 +60,7 @@ fn render_material_cube(
         Vec3::new(0.0, 1.0, 0.0),
     );
     let instances = [MeshInstance {
+        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
         mesh: &mesh,
         model: Mat4::identity(),
         color: rgb,

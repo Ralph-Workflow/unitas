@@ -12,8 +12,8 @@
 //! other than 5 is still refused with the "recook the scene" error.
 
 use unitas_asset::cooked_scene::{
-    checksum_of, CookedScene, CookedSceneError, CookedUiElement, COOKED_SCENE_MAGIC,
-    COOKED_SCENE_VERSION,
+    checksum_of, CookedMeshRenderer, CookedScene, CookedSceneError, CookedUiElement,
+    COOKED_SCENE_MAGIC, COOKED_SCENE_VERSION,
 };
 
 /// The 48-byte envelope the pre-change v5 encoder wrote for the legacy scene:
@@ -254,6 +254,19 @@ fn a_corrupted_legacy_payload_is_rejected_by_the_checksum() -> Result<(), Box<dy
     assert!(
         matches!(error, CookedSceneError::ChecksumMismatch { .. }),
         "expected the checksum error, got {error:?}"
+    );
+    Ok(())
+}
+
+const LEGACY_RENDERER_RECORD: &str = r#"{"entity":7,"mesh":{"Failed":{"diagnostic":"no mesh"}},"material":{"color":[1.0,1.0,1.0,1.0],"metallic":null,"smoothness":null,"emission_color":null,"albedo":null,"normal":null,"emission":null,"diagnostic":null},"enabled":true}"#;
+
+#[test]
+fn a_renderer_cooked_before_the_cast_shadows_flag_still_decodes(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let renderer: CookedMeshRenderer = serde_json::from_str(LEGACY_RENDERER_RECORD)?;
+    assert_eq!(
+        renderer.cast_shadows, 1,
+        "a renderer without a cast shadows flag decodes with shadows cast"
     );
     Ok(())
 }

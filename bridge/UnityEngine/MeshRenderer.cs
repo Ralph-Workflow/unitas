@@ -6,6 +6,7 @@ namespace UnityEngine
     {
         private Material? _sharedMaterial;
         private ulong _nativeRendererHandle;
+        private Rendering.ShadowCastingMode _shadowCastingMode = Rendering.ShadowCastingMode.On;
         private readonly MaterialPropertyBlock _appliedBlock = new MaterialPropertyBlock();
 
         public static IRenderProvider? Provider { get; set; }
@@ -21,6 +22,17 @@ namespace UnityEngine
         }
 
         internal ulong NativeRendererHandle => EnsureNativeRenderer();
+
+        /// <summary>How this renderer contributes to the shadow map.</summary>
+        public Rendering.ShadowCastingMode shadowCastingMode
+        {
+            get => _shadowCastingMode;
+            set
+            {
+                _shadowCastingMode = value;
+                TryBind();
+            }
+        }
 
         public void SetPropertyBlock(MaterialPropertyBlock? properties)
         {
@@ -59,6 +71,7 @@ namespace UnityEngine
             }
 
             provider.SetRendererEnabled(rendererHandle, enabled);
+            provider.SetRendererShadowCastingMode(rendererHandle, _shadowCastingMode);
             if (_appliedBlock.TryGetColor(out _))
             {
                 PushPropertyBlock(rendererHandle, provider);

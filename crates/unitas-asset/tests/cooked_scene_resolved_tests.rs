@@ -548,6 +548,7 @@ fn encode_and_decode_fail_closed_on_out_of_bounds_references(
                 diagnostic: None,
             },
             enabled: true,
+            cast_shadows: 1,
         });
     // Fail closed before any consumer: encode refuses to emit a payload
     // that indexes geometry out of bounds, naming the section and index.

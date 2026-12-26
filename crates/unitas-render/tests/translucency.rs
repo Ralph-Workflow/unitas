@@ -71,6 +71,7 @@ fn opaque_cube_renders_shaded_center_and_background_deterministically()
     let renderer = shared_renderer()?;
     let mesh = cube(1.0);
     let instances = [MeshInstance {
+        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
         mesh: &mesh,
         model: translated(0.0, 0.0, -1.0)
             * Mat4::from_cols_array([
@@ -117,6 +118,7 @@ fn translucent_quad_blends_over_opaque_background() -> Result<(), Box<dyn std::e
     };
     let instances = [
         GpuMaterialInstance::from(MaterialInstance {
+            shadow_casting_mode: unitas_render::ShadowCastingMode::On,
             mesh: &mesh,
             attributes: None,
             model: translated(0.0, 0.0, 1.0),
@@ -124,6 +126,7 @@ fn translucent_quad_blends_over_opaque_background() -> Result<(), Box<dyn std::e
             material: &opaque,
         }),
         GpuMaterialInstance::from(MaterialInstance {
+            shadow_casting_mode: unitas_render::ShadowCastingMode::On,
             mesh: &mesh,
             attributes: None,
             model: translated(0.0, 0.0, -0.5),
@@ -160,6 +163,7 @@ fn translucent_quads_are_drawn_back_to_front() -> Result<(), Box<dyn std::error:
     };
     let near_first = [
         GpuMaterialInstance {
+        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
             mesh: &mesh,
             attributes: None,
             model: translated(0.0, 0.0, -0.5),
@@ -168,6 +172,7 @@ fn translucent_quads_are_drawn_back_to_front() -> Result<(), Box<dyn std::error:
             uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
         GpuMaterialInstance {
+        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
             mesh: &mesh,
             attributes: None,
             model: translated(0.0, 0.0, 0.5),
@@ -229,6 +234,7 @@ fn translucent_and_opaque_instances<'a>(
 ) -> [GpuMaterialInstance<'a>; 2] {
     [
         GpuMaterialInstance {
+        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
             mesh,
             attributes: None,
             model: translated(0.0, 0.0, 1.0),
@@ -237,6 +243,7 @@ fn translucent_and_opaque_instances<'a>(
             uv_rect: [0.0, 0.0, 1.0, 1.0],
         },
         GpuMaterialInstance {
+        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
             mesh,
             attributes: None,
             model: translated(0.0, 0.0, -0.5),
@@ -270,6 +277,7 @@ fn nearer_opaque_occludes_farther_translucent_and_alpha_boundaries_hold()
     assert_eq!(occluded.get_pixel(16, 16), [0, 0, 255]);
 
     let zero_alpha_instances = [GpuMaterialInstance {
+        shadow_casting_mode: unitas_render::ShadowCastingMode::On,
         mesh: &mesh,
         attributes: None,
         model: translated(0.0, 0.0, -0.5),

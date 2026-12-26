@@ -423,12 +423,18 @@ fn default_camera_culling_mask() -> u32 {
     u32::MAX
 }
 
+fn unity_default_cast_shadows() -> u8 {
+    crate::scene::DEFAULT_CAST_SHADOWS
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CookedMeshRenderer {
     pub entity: u64,
     pub mesh: CookedRenderMesh,
     pub material: CookedMaterial,
     pub enabled: bool,
+    #[serde(default = "unity_default_cast_shadows")]
+    pub cast_shadows: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2125,6 +2131,7 @@ fn cook_mesh_renderers(
                 diagnostic: renderer.material_diagnostic.clone(),
             },
             enabled: renderer.enabled,
+            cast_shadows: renderer.cast_shadows,
         });
     }
     Ok(cooked)

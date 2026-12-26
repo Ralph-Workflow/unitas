@@ -191,6 +191,34 @@ namespace Unitas.Bridge
             ThrowIfFailed(result, "Failed to set renderer property block colour");
         }
 
+        public void SetRendererShadowCastingMode(ulong rendererHandle, UnityEngine.Rendering.ShadowCastingMode mode)
+        {
+            if (_runtimeHandle == 0UL || rendererHandle == 0UL)
+            {
+                return;
+            }
+
+            int result;
+            try
+            {
+                result = RuntimeInterop.unitas_runtime_render_renderer_set_shadow_casting_mode(
+                    _runtimeHandle,
+                    rendererHandle,
+                    (uint)mode);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                // A native runtime without the shadow export keeps the old casting mode.
+                return;
+            }
+            catch (DllNotFoundException)
+            {
+                return;
+            }
+
+            ThrowIfFailed(result, "Failed to set renderer shadow casting mode");
+        }
+
         [DllImport(RuntimeInterop.LibraryName, EntryPoint = "unitas_runtime_render_renderer_set_property_block_color", CallingConvention = CallingConvention.Cdecl)]
         private static extern int NativeSetRendererPropertyBlockColor(
             ulong handle,

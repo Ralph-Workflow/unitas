@@ -37,6 +37,7 @@ fn camera() -> Camera {
 /// A cube large enough to cover the whole frame of the camera.
 fn instances(mesh: &Mesh) -> Vec<GpuMaterialInstance<'_>> {
     vec![GpuMaterialInstance {
+        shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
         mesh,
         attributes: None,
         model: Mat4::from_cols_array([
