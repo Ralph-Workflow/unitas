@@ -34,7 +34,7 @@ EDITOR_CLI = (
     REPO_ROOT / "editor" / "Unitas.Editor" / "bin" / "Release" / "net8.0" / "Unitas.Editor.dll"
 )
 RUNTIME_LIBRARY_SOURCE = REPO_ROOT / "target" / "debug" / "libunitas_runtime.dylib"
-PLAYER_BINARY = REPO_ROOT / "target" / "debug" / "unitas-player"
+PLAYER_BINARY = REPO_ROOT / "target" / "release" / "unitas-player"
 REPORT_DIR = REPO_ROOT / "target" / "samples-lane"
 NATIVE_DIR = REPORT_DIR / "native"
 RUNTIME_LIBRARY = NATIVE_DIR / RUNTIME_LIBRARY_SOURCE.name
@@ -1789,7 +1789,7 @@ def lane_build_steps() -> list[tuple[str, list[str], float, Path | None, Path]]:
         ),
         (
             "player-build",
-            ["cargo", "build", "-p", "unitas-build", "--bin", "unitas-player"],
+            ["cargo", "build", "--release", "-p", "unitas-build", "--bin", "unitas-player"],
             BUILD_BUDGET_SECONDS,
             None,
             REPO_ROOT,
