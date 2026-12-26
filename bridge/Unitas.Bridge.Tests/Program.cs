@@ -193,6 +193,10 @@ namespace Unitas.Bridge.Tests
                 ("CookedRigidbody2DTests", () => CookedRigidbody2DTests.Run()),
                 ("NetworkTests.Run", () => NetworkTests.Run()),
                 ("CookedCollider2DTests", () => CookedCollider2DTests.Run()),
+                ("PlayableGraphTests", () => PlayableGraphTests.Run()),
+                ("PlayableGraphTests.Run", () => PlayableGraphTests.Run()),
+                ("ClothTests", () => ClothTests.Run()),
+                ("ClothTests.Run", () => ClothTests.Run()),
             };
 
             if (TryRunSingleNamedSuite(args, suite, out int namedExit))

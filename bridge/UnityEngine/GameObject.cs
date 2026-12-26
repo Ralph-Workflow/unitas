@@ -152,6 +152,7 @@ namespace UnityEngine
             TrailRenderer.BindNativeTrail(this);
             Animator.BindNativeAnimator(this);
             Terrain.BindNativeTerrain(this);
+            Cloth.BindNativeCloth(this);
         }
 
         public GameObject() : this("New Game Object")

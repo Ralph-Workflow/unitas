@@ -285,10 +285,7 @@ pub fn compute_cascades(
             light_view_projection(dir, camera_world_position(view), settings.distance);
         return data;
     }
-    let inverse = match view.inverse() {
-        Some(matrix) => matrix,
-        None => Mat4::identity(),
-    };
+    let inverse = view.inverse().unwrap_or_default();
     let mut near = camera.near.max(0.0);
     for index in 0..count as usize {
         let far = data.split_depths[index];

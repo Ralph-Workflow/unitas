@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Reflection;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using Unitas.Bridge;
@@ -27,7 +27,7 @@ namespace Unitas.Bridge.Tests
         private static void ManagedGraphDrivesTheProvider()
         {
             FakePlayableProvider provider = new FakePlayableProvider();
-            PlayableGraph graph = PlayableGraph.Create("Timeline", provider);
+            using PlayableGraph graph = PlayableGraph.Create("Timeline", provider);
             Check.Equal("The graph keeps the name it was created with", "Timeline", graph.name);
             Check.That("The created graph is valid", graph.IsValid());
 
@@ -52,11 +52,12 @@ namespace Unitas.Bridge.Tests
             Check.That("The graph reports the playing state", graph.IsPlaying());
             graph.Evaluate(0.25f);
             graph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
-            Check.Equal("The graph keeps the update mode it was given", DirectorUpdateMode.Manual, graph.GetTimeUpdateMode());
+            Check.Equal("The graph keeps the update mode it was given", (int)DirectorUpdateMode.Manual, (int)graph.GetTimeUpdateMode());
             graph.Stop();
             Check.That("The graph reports the stopped state", !graph.IsPlaying());
             graph.Destroy();
             Check.That("The destroyed graph is not valid", !graph.IsValid());
+            graph.Dispose();
 
             Check.Equal(
                 "The provider records the graph calls in order",
@@ -67,7 +68,7 @@ namespace Unitas.Bridge.Tests
         private static void ClipPlayableKeepsTheUaclWireFormat()
         {
             FakePlayableProvider provider = new FakePlayableProvider();
-            PlayableGraph graph = PlayableGraph.Create("Graph", provider);
+            using PlayableGraph graph = PlayableGraph.Create("Graph", provider);
 
             AnimationClip clip = new AnimationClip("Idle");
             clip.duration = 1.5f;
@@ -81,7 +82,7 @@ namespace Unitas.Bridge.Tests
             clip.AddEvent(0.25f, "Footstep", 1.5f, 2, "left");
             AnimationClipPlayable.Create(graph, clip);
 
-            byte[] bytes = provider.LastClipBytes;
+            byte[]? bytes = provider.LastClipBytes;
             Check.That("The provider receives the encoded clip", bytes != null);
             if (bytes == null)
             {
@@ -133,6 +134,7 @@ namespace Unitas.Bridge.Tests
             offset += 4;
             Check.Equal("The event string parameter survives the wire format", animationEvent.stringParameter, ReadString(bytes, ref offset));
             Check.Equal("The clip bytes carry no trailing data", bytes.Length, offset);
+            graph.Dispose();
         }
 
         private static void NativeDeclarationsKeepThePinnedWidths()
@@ -203,7 +205,7 @@ namespace Unitas.Bridge.Tests
 
         private static void AssertDeclaration(string name, Type returnType, params Type[] parameterTypes)
         {
-            MethodInfo? method = typeof(RuntimeInterop).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static);
+            var method = typeof(RuntimeInterop).GetMethods().FirstOrDefault(candidate => candidate.Name == name);
             Check.That(name + " is declared", method != null);
             if (method == null)
             {
@@ -211,21 +213,21 @@ namespace Unitas.Bridge.Tests
             }
 
             Check.That(name + " returns the pinned type", method.ReturnType == returnType);
-            ParameterInfo[] parameters = method.GetParameters();
+            var parameters = method.GetParameters();
             Check.Equal(name + " takes the pinned parameter count", parameterTypes.Length, parameters.Length);
             for (int index = 0; index < parameterTypes.Length && index < parameters.Length; index++)
             {
                 Check.That(name + " parameter " + index + " keeps the pinned width", parameters[index].ParameterType == parameterTypes[index]);
             }
 
-            DllImportAttribute? import = method.GetCustomAttribute<DllImportAttribute>();
+            var import = (DllImportAttribute?)Attribute.GetCustomAttribute(method, typeof(DllImportAttribute));
             Check.That(name + " is a native import", import != null);
             if (import == null)
             {
                 return;
             }
 
-            Check.Equal(name + " imports the runtime library", "unitas_runtime", import.LibraryName);
+            Check.Equal(name + " imports the runtime library", "unitas_runtime", import.Value);
             Check.That(name + " uses the cdecl calling convention", import.CallingConvention == CallingConvention.Cdecl);
         }
 

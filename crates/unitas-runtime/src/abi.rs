@@ -954,12 +954,12 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_object_get_transform(
     handle: u64,
     entity: u64,
-    out_buffer: u64,
+    out_buffer: usize,
 ) -> i32 {
     if entity == 0 {
         return -2;
     }
-    let out = out_buffer as usize;
+    let out = out_buffer;
     if out == 0 {
         return -2;
     }

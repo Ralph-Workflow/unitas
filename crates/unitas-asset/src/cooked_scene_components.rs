@@ -1,5 +1,7 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
-use unitas_core::EntityId;
+use unitas_core::{EntityId, SceneGraph};
 
 use crate::unity_yaml::{Node, Stream};
 
@@ -168,6 +170,65 @@ pub fn cook_reverb_zones(
             enabled: zone.enabled,
         })
         .collect()
+}
+
+/// The index of every entity in the cooked node list, so a reference the
+/// scene made by Unity file id resolves to the node that carries it.
+fn node_indices(graph: &SceneGraph) -> HashMap<EntityId, usize> {
+    let mut indices = HashMap::new();
+    let mut index = 0usize;
+    for id in graph.breadth_first_order() {
+        if graph.entity(id).is_none() {
+            continue;
+        }
+        indices.insert(id, index);
+        index += 1;
+    }
+    indices
+}
+
+/// The cloths the scene simulates: the grid each cloth runs on and the
+/// capsule colliders it collides with, every entity resolved to the node
+/// that carries it.
+pub fn cook_cloths(
+    bindings: &[crate::scene::PhysicsBinding],
+    graph: &SceneGraph,
+) -> Vec<CookedCloth> {
+    let indices = node_indices(graph);
+    let mut cloths = Vec::new();
+    for binding in bindings {
+        let Some(cloth) = &binding.cloth else {
+            continue;
+        };
+        let Some(entity) = indices.get(&binding.entity).copied() else {
+            continue;
+        };
+        let colliders = cloth
+            .capsule_colliders
+            .iter()
+            .filter_map(|collider| {
+                let entity = indices.get(&collider.entity).copied()?;
+                Some(CookedClothCollider {
+                    entity,
+                    radius: collider.radius,
+                    height: collider.height,
+                    direction: collider.direction,
+                })
+            })
+            .collect();
+        cloths.push(CookedCloth {
+            entity,
+            width: cloth.width,
+            height: cloth.height,
+            resolution_x: cloth.resolution_x,
+            resolution_y: cloth.resolution_y,
+            mass: cloth.mass,
+            damping: cloth.damping,
+            particle_radius: cloth.particle_radius,
+            colliders,
+        });
+    }
+    cloths
 }
 
 const REVERB_ZONE_BODY: &str = "AudioReverbZone";

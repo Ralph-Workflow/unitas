@@ -230,6 +230,7 @@ ABI_OBJECTS_PAIR = TargetPair(
         "unitas_runtime_object_create",
         "unitas_runtime_object_attach_script",
         "unitas_runtime_object_set_transform",
+        "unitas_runtime_object_get_transform",
         "unitas_runtime_object_set_parent",
         "unitas_runtime_object_parent",
         "unitas_runtime_object_create_body",

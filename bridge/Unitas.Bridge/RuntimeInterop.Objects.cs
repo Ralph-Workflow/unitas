@@ -1,3 +1,4 @@
+using System;
 using System.Runtime.InteropServices;
 
 namespace Unitas.Bridge
@@ -25,6 +26,9 @@ namespace Unitas.Bridge
             double scaleX,
             double scaleY,
             double scaleZ);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int unitas_runtime_object_get_transform(ulong handle, ulong entity, UIntPtr outBuffer);
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         public static extern int unitas_runtime_object_set_parent(ulong handle, ulong child, ulong parent);

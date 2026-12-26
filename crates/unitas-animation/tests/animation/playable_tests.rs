@@ -1,6 +1,5 @@
-use std::cell::RefCell;
 use std::error::Error;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use unitas_animation::avatar_mask::AvatarMask;
 use unitas_animation::playable::{
@@ -16,16 +15,18 @@ use unitas_animation::{
 
 #[derive(Clone, Default)]
 struct CallLog {
-    calls: Rc<RefCell<Vec<String>>>,
+    calls: Arc<Mutex<Vec<String>>>,
 }
 
 impl CallLog {
     fn record(&self, call: &str) {
-        self.calls.borrow_mut().push(call.to_string());
+        if let Ok(mut calls) = self.calls.lock() {
+            calls.push(call.to_string());
+        }
     }
 
     fn entries(&self) -> Vec<String> {
-        self.calls.borrow().clone()
+        self.calls.lock().map(|calls| calls.clone()).unwrap_or_default()
     }
 }
 

@@ -7,7 +7,7 @@
 //! before any allocation, names the offending artifact on failure, and
 //! requires no source filesystem paths at runtime.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -17,10 +17,10 @@ use crate::collision::cook_collision_mesh;
 use crate::cooked_project::CookedProjectSettings;
 use crate::cooked_scene_components::{
     collider_geometry_diagnostic, collider_is_trigger, collider_material,
-    collider_material_diagnostic, cook_aspect_ratio_fitters, cook_dropdowns,
+    collider_material_diagnostic, cook_aspect_ratio_fitters, cook_cloths, cook_dropdowns,
     cook_grid_layout_groups, cook_lights_2d, cook_reverb_zones, cook_wheel_friction,
-    CookedAspectRatioFitter, CookedAudioReverbZone, CookedCloth, CookedClothCollider,
-    CookedDropdown, CookedGridLayoutGroup, CookedLight2D,
+    CookedAspectRatioFitter, CookedAudioReverbZone, CookedCloth, CookedDropdown,
+    CookedGridLayoutGroup, CookedLight2D,
 };
 use crate::cooked_scene_physics_2d::cook_physics_2d;
 use crate::cooked_skinned::CookedSkinnedMesh;
@@ -33,7 +33,7 @@ use crate::scene_terrain::TerrainBinding;
 use crate::texture::artifact::{load_or_cook_texture, CookedTexture};
 use crate::volume_import::VolumeImport;
 use unitas_animation::{AnimationClip, AnimatorController, PropertyCurve, StateMotion};
-use unitas_core::{EntityId, SceneGraph};
+use unitas_core::SceneGraph;
 
 pub use crate::cooked_scene_humanoid::{
     extract_humanoid_clip, humanoid_avatar_for_entity, CookedHumanoid, CookedHumanoidAvatar,
@@ -1830,62 +1830,6 @@ fn cook_bodies(
         });
     }
     Ok(bodies)
-}
-
-/// The index of every entity in the cooked node list, so a reference the
-/// scene made by Unity file id resolves to the node that carries it.
-fn node_indices(graph: &SceneGraph) -> HashMap<EntityId, usize> {
-    let mut indices = HashMap::new();
-    let mut index = 0usize;
-    for id in graph.breadth_first_order() {
-        if graph.entity(id).is_none() {
-            continue;
-        }
-        indices.insert(id, index);
-        index += 1;
-    }
-    indices
-}
-
-/// The cloths the scene simulates: the grid each cloth runs on and the
-/// capsule colliders it collides with, every entity resolved to the node
-/// that carries it.
-fn cook_cloths(bindings: &[crate::scene::PhysicsBinding], graph: &SceneGraph) -> Vec<CookedCloth> {
-    let indices = node_indices(graph);
-    let mut cloths = Vec::new();
-    for binding in bindings {
-        let Some(cloth) = &binding.cloth else {
-            continue;
-        };
-        let Some(entity) = indices.get(&binding.entity).copied() else {
-            continue;
-        };
-        let colliders = cloth
-            .capsule_colliders
-            .iter()
-            .filter_map(|collider| {
-                let entity = indices.get(&collider.entity).copied()?;
-                Some(CookedClothCollider {
-                    entity,
-                    radius: collider.radius,
-                    height: collider.height,
-                    direction: collider.direction,
-                })
-            })
-            .collect();
-        cloths.push(CookedCloth {
-            entity,
-            width: cloth.width,
-            height: cloth.height,
-            resolution_x: cloth.resolution_x,
-            resolution_y: cloth.resolution_y,
-            mass: cloth.mass,
-            damping: cloth.damping,
-            particle_radius: cloth.particle_radius,
-            colliders,
-        });
-    }
-    cloths
 }
 
 fn cook_collider(

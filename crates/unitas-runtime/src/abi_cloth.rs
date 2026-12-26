@@ -29,20 +29,17 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_cloth_create(
     handle: u64,
     entity: u64,
-    params_address: u64,
+    params_address: usize,
     params_length: u64,
 ) -> i32 {
     if entity == 0 {
         return -2;
     }
-    let Ok(address) = usize::try_from(params_address) else {
-        return -2;
-    };
     let Ok(length) = usize::try_from(params_length) else {
         return -2;
     };
     with_runtime_state(handle, |state| {
-        let Some(params) = read_params(state, address, length) else {
+        let Some(params) = read_params(state, params_address, length) else {
             state.set_error("buffer address mismatch");
             return -2;
         };
@@ -165,10 +162,7 @@ pub extern "C" fn unitas_runtime_cloth_particle_count(handle: u64, entity: u64) 
             return -4;
         };
         state.clear_error();
-        match i32::try_from(particle_count) {
-            Ok(count) => count,
-            Err(_) => -2,
-        }
+        i32::try_from(particle_count).unwrap_or(-2)
     })
     .unwrap_or(-1)
 }
@@ -177,7 +171,7 @@ ffi_export! {
 pub extern "C" fn unitas_runtime_cloth_get_particles(
     handle: u64,
     entity: u64,
-    out_buffer: u64,
+    out_buffer: usize,
     max_particles: u32,
 ) -> i32 {
     if entity == 0 {
@@ -185,7 +179,7 @@ pub extern "C" fn unitas_runtime_cloth_get_particles(
     }
     with_runtime_state(handle, |state| {
         state.clear_error();
-        let out = out_buffer as usize;
+        let out = out_buffer;
         if out == 0 || out != state.path_buffer.as_ptr() as usize {
             state.set_error("the output buffer does not match the runtime buffer");
             return -2;
@@ -219,10 +213,7 @@ pub extern "C" fn unitas_runtime_cloth_get_particles(
                 state.path_buffer[start..start + 8].copy_from_slice(&value.to_le_bytes());
             }
         }
-        match i32::try_from(count) {
-            Ok(count) => count,
-            Err(_) => -2,
-        }
+        i32::try_from(count).unwrap_or(-2)
     })
     .unwrap_or(-1)
 }
@@ -243,10 +234,7 @@ pub extern "C" fn unitas_runtime_cloth_contact_count(handle: u64, entity: u64) -
             return -4;
         };
         state.clear_error();
-        match i32::try_from(contact_count) {
-            Ok(count) => count,
-            Err(_) => -2,
-        }
+        i32::try_from(contact_count).unwrap_or(-2)
     })
     .unwrap_or(-1)
 }

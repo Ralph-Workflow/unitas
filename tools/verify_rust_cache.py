@@ -19,12 +19,6 @@ RUNTIME_CDYLIB_FILENAMES = (
 
 
 def ensure_cache_dir(path: Path) -> Path:
-    """Create the cache directory, repairing a symlink whose target no longer exists.
-
-    The gate cache root can be a symlink into a volume that was remounted or
-    pruned; `Path.mkdir(exist_ok=True)` fails on such a broken link because the
-    link itself exists while the directory behind it does not.
-    """
     if path.is_symlink() and not path.exists():
         target = Path(os.readlink(path))
         if not target.is_absolute():

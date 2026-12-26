@@ -242,6 +242,7 @@ namespace Unitas.Bridge
             }
             AudioSource.Provider = this;
             RuntimeObjectProvider.Current = this;
+            ClothProvider.Provider = this;
             RuntimeObjectProvider.ScriptFactoryRegistrar = ScriptGlueRegistry.RegisterTypeFactory;
             RuntimeObjectProvider.RuntimeObjectRegistrationHandler = RegisterRuntimeGameObject;
             ScriptableObject.Provider = _scriptableObjectProvider;
@@ -664,6 +665,10 @@ namespace Unitas.Bridge
                 {
                     RuntimeObjectProvider.Current = null;
                     RuntimeObjectProvider.RuntimeObjectRegistrationHandler = null;
+                }
+                if (ReferenceEquals(ClothProvider.Provider, this))
+                {
+                    ClothProvider.Provider = null;
                 }
                 if (ReferenceEquals(ScriptableObject.Provider, _scriptableObjectProvider))
                 {
@@ -1464,6 +1469,7 @@ namespace Unitas.Bridge
                 }
             }
             SyncNavigationAgentTransforms();
+            SyncPlayableTransforms();
         }
 
         private void SyncSimulatedTransform(GameObject owner)
@@ -2263,8 +2269,13 @@ namespace Unitas.Bridge
                     continue;
                 }
 
-                Transform t = go.transform;
-                SetRuntimeTransform(entity, t.position, t.rotation, t.lossyScale);
+                // A playable output drives the pose of its entity, so the managed
+                // transform must not overwrite the pose the runtime wrote.
+                if (!_playableBoundEntities.Contains(entity))
+                {
+                    Transform t = go.transform;
+                    SetRuntimeTransform(entity, t.position, t.rotation, t.lossyScale);
+                }
 
                 SphereCollider? sphere = go.GetComponent<SphereCollider>();
                 if (sphere != null)

@@ -27,7 +27,7 @@ pub struct PlayableFrameData {
     pub evaluation_time: f64,
 }
 
-pub trait PlayableBehaviour {
+pub trait PlayableBehaviour: Send {
     fn on_graph_start(&mut self) {}
     fn on_behaviour_play(&mut self) {}
     fn on_behaviour_pause(&mut self) {}
