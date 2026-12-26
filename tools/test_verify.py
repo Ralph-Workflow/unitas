@@ -376,9 +376,10 @@ def test_rust_test_child_env_strips_make_jobserver_keys() -> None:
     assert env["HOME"] == "/var/empty"
 
 
-def test_rust_test_compile_env_strips_symbols_from_test_binaries() -> None:
+def test_rust_test_compile_env_strips_symbols_and_debug_info_from_test_binaries() -> None:
     env = verify.rust_test_compile_env({"PATH": "/usr/bin", "RUSTFLAGS": ""})
-    assert verify.RUST_TEST_STRIP_FLAGS == "-C strip=symbols"
+    assert verify.RUST_TEST_STRIP_FLAGS == "-C debuginfo=0 -C strip=symbols"
+    assert "-C debuginfo=0" in env["RUSTFLAGS"]
     assert "-C strip=symbols" in env["RUSTFLAGS"]
 
 

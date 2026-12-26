@@ -486,7 +486,7 @@ CARGO_TEST_TARGETS = ("--workspace", "--lib", "--tests", "--bins")
 RUST_TEST_CONCURRENCY = max(32, 2 * (os.cpu_count() or 4))
 RUST_TEST_PACKAGE_CONCURRENCY = 16
 RUST_TEST_GLOBAL_CONCURRENCY = 40
-RUST_TEST_STRIP_FLAGS = "-C strip=symbols"
+RUST_TEST_STRIP_FLAGS = "-C debuginfo=0 -C strip=symbols"
 RustTestTask = tuple[
     str, str, str, threading.Semaphore, threading.Semaphore | None, threading.Semaphore
 ]
