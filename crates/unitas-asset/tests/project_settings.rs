@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use unitas_asset::cooked_project::{discover_project, CookedProjectSettings};
 use unitas_asset::project_settings::{
     parse_audio_manager, parse_color_space, parse_editor_build_settings, parse_editor_settings,
     parse_graphics_settings, parse_mono_manager, parse_nav_mesh_areas,
@@ -1190,6 +1191,106 @@ fn a_quality_level_without_shadow_cascade_keys_uses_the_unity_defaults() -> Test
 }
 
 #[test]
+fn a_quality_level_rejects_a_shadow_setting_whose_value_has_the_wrong_shape() -> TestResult {
+    for fields in [
+        "    shadowCascade4Split: 0.5\n",
+        "    shadowCascade4Split: [0.1, 0.3, 0.6]\n",
+        "    shadowCascades: {x: 1}\n",
+        "    shadowCascade2Split: {x: 0.25}\n",
+    ] {
+        let yaml = format!(
+            "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!47 &1\nQualitySettings:\n  m_CurrentQuality: 0\n  m_QualitySettings:\n  - name: Custom\n{fields}"
+        );
+        let stream = unity_yaml::parse(&yaml)?;
+        assert_eq!(
+            parse_quality_settings_stream(&stream),
+            Err(ProjectSettingsError::MissingDocument("QualitySettings")),
+            "a shadow setting whose value has the wrong shape is rejected"
+        );
+    }
+    Ok(())
+}
+
+fn cooked_project_of(root: &Path, yaml: &str) -> Result<CookedProjectSettings, Box<dyn Error>> {
+    let settings_dir = root.join("ProjectSettings");
+    fs::create_dir_all(&settings_dir)?;
+    fs::write(settings_dir.join("QualitySettings.asset"), yaml)?;
+    let scene_path = root.join("Assets").join("Scenes").join("Main.unity");
+    fs::create_dir_all(scene_path.parent().ok_or("missing scene directory")?)?;
+    fs::write(&scene_path, "")?;
+    Ok(discover_project(&scene_path))
+}
+
+#[test]
+fn the_cooked_quality_level_carries_the_shadow_cascade_settings() -> TestResult {
+    let root = temp_settings_dir("quality_cook")?;
+    let cooked = cooked_project_of(&root.join("cascades"), QUALITY_SHADOW_CASCADE_YAML)?;
+    let level = cooked
+        .quality
+        .levels
+        .first()
+        .ok_or("missing quality level")?;
+    assert_eq!(level.shadow_cascades, 4);
+    assert_eq!(level.shadow_cascade2_split, 0.25);
+    assert_eq!(level.shadow_cascade4_split, [0.1, 0.3, 0.6]);
+
+    let decoded: CookedProjectSettings = serde_json::from_slice(&serde_json::to_vec(&cooked)?)?;
+    let level = decoded
+        .quality
+        .levels
+        .first()
+        .ok_or("missing quality level")?;
+    assert_eq!(
+        level.shadow_cascades, 4,
+        "the cooked project settings keep the shadow cascade count"
+    );
+    assert_eq!(
+        level.shadow_cascade2_split, 0.25,
+        "the cooked project settings keep the two cascade split"
+    );
+    assert_eq!(
+        level.shadow_cascade4_split,
+        [0.1, 0.3, 0.6],
+        "the cooked project settings keep the four cascade splits"
+    );
+
+    let defaulted =
+        cooked_project_of(&root.join("defaulted"), QUALITY_WITHOUT_SHADOW_CASCADE_YAML)?;
+    let level = defaulted
+        .quality
+        .levels
+        .first()
+        .ok_or("missing quality level")?;
+    assert_eq!(level.shadow_cascades, 1);
+    assert_eq!(level.shadow_cascade2_split, 0.33333334);
+    assert_eq!(level.shadow_cascade4_split, [0.06666667, 0.2, 0.46666667]);
+
+    fs::remove_dir_all(&root)?;
+    Ok(())
+}
+
+#[test]
+fn a_quality_level_parses_its_shadow_cascade_count() -> TestResult {
+    let yaml = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!47 &1
+QualitySettings:
+  m_CurrentQuality: 0
+  m_QualitySettings:
+  - name: Custom
+    shadowCascades: 2
+";
+    let stream = unity_yaml::parse(yaml)?;
+    let parsed = parse_quality_settings_stream(&stream)?;
+    let level = parsed.levels.first().ok_or("missing quality level")?;
+    assert_eq!(
+        level.shadow_cascades, 2,
+        "a quality level parses the shadow cascade count it names"
+    );
+    Ok(())
+}
+
+#[test]
 fn prj007_quality_settings_round_trips_byte_exactly_and_preserves_unknown_keys() -> TestResult {
     let root = temp_settings_dir("quality_round_trip")?;
     let path = root.join("QualitySettings.asset");
@@ -1267,7 +1368,7 @@ fn prj007_quality_settings_round_trips_byte_exactly_and_preserves_unknown_keys()
             .and_then(|node| node.get("z"))
             .and_then(Node::as_str),
         Some("0.46666667"),
-        "PRJ-007 Outcome 22: a quality setting the model does not represent keeps its on-disk form"
+        "PRJ-007 Outcome 22: a shadow cascade split the model represents keeps its on-disk form"
     );
 
     fs::remove_dir_all(&root)?;

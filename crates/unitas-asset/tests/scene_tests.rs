@@ -12,7 +12,8 @@ use unitas_asset::scene::{
     CameraComponent, CapsuleColliderComponent, CharacterControllerComponent, ColliderComponent,
     FrictionCombine, LightComponent, MaterialValues, MeshRendererComponent, PhysicsBinding,
     RenderBinding, SceneError, SceneLightKind, SphereColliderComponent, AUDIO_CLIP_CLASS,
-    AUDIO_SOURCE_CLASS, CAMERA_CLASS, LIGHT_CLASS, MESH_FILTER_CLASS, MESH_RENDERER_CLASS,
+    AUDIO_SOURCE_CLASS, CAMERA_CLASS, DEFAULT_CAST_SHADOWS, LIGHT_CLASS, MESH_FILTER_CLASS,
+    MESH_RENDERER_CLASS,
 };
 use unitas_asset::unity_yaml;
 use unitas_core::{EntityId, SceneGraph};
@@ -55,6 +56,21 @@ MeshRenderer:
   m_CastShadows: 0
   m_Materials:
   - {fileID: 10303, guid: 0000000000000000f000000000000000, type: 0}
+";
+const SHADOW_CASTING_MODES_SCENE: &str = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &3000
+GameObject: {m_Name: TwoSided}
+--- !u!1 &3010
+GameObject: {m_Name: ShadowsOnly}
+--- !u!1 &3020
+GameObject: {m_Name: Default}
+--- !u!23 &3003
+MeshRenderer: {m_GameObject: {fileID: 3000}, m_CastShadows: 2}
+--- !u!23 &3013
+MeshRenderer: {m_GameObject: {fileID: 3010}, m_CastShadows: 3}
+--- !u!23 &3023
+MeshRenderer: {m_GameObject: {fileID: 3020}}
 ";
 const RENDER_ENVIRONMENT_FIXTURE: &str = "tests/fixtures/render_environment.unity";
 const RENDER_ENVIRONMENT_BUILTIN_SKYBOX_FIXTURE: &str =
@@ -1687,6 +1703,24 @@ fn a_renderer_without_a_cast_shadows_key_casts_shadows() -> TestResult {
         .first()
         .ok_or("missing renderer component")?;
     assert_eq!(renderer.cast_shadows, 1);
+    Ok(())
+}
+
+#[test]
+fn a_renderer_parses_its_shadow_casting_mode() -> TestResult {
+    let stream = unity_yaml::parse(SHADOW_CASTING_MODES_SCENE)?;
+    let assembled = assemble_scene_bundle(&stream)?;
+    let modes: Vec<u8> = assembled
+        .render
+        .renderers
+        .iter()
+        .map(|renderer| renderer.cast_shadows)
+        .collect();
+    assert_eq!(
+        modes,
+        vec![2, 3, DEFAULT_CAST_SHADOWS],
+        "a renderer parses the shadow casting mode it names and casts shadows by default"
+    );
     Ok(())
 }
 

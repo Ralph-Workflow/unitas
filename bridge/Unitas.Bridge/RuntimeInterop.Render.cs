@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Runtime.InteropServices;
 
 namespace Unitas.Bridge
@@ -228,45 +229,30 @@ namespace Unitas.Bridge
 
         private static readonly RuntimeQualityHost QualityHostInstance = CreateQualityHost();
 
-        /// <summary>The quality host the managed quality settings resolve, null before the bridge initialized it.</summary>
-        internal static UnityEngine.IQualityShadowProvider? QualityHost => QualityHostInstance;
-
         private static RuntimeQualityHost CreateQualityHost()
         {
             RuntimeQualityHost host = new RuntimeQualityHost();
-            UnityEngine.QualitySettings.RegisterDefaultProviderFactory(() => host);
+            UnityEngine.QualitySettings.RegisterDefaultProviderFactory(() => host.HasActiveRuntime ? host : null);
             return host;
         }
 
-        public static void AttachQualityHost(ulong runtime)
-        {
-            QualityHostInstance.Attach(runtime);
-        }
-
-        public static void DetachQualityHost(ulong runtime)
-        {
-            QualityHostInstance.Detach(runtime);
-        }
-
-        public static ulong ActiveQualityRuntime => QualityHostInstance.CurrentRuntime;
-
         private sealed class RuntimeQualityHost : UnityEngine.IQualityShadowProvider
         {
+            // The native runtime answers -3 when it holds no quality level: the managed
+            // defaults stand and the call is not a failure.
+            private const int NoQualityLevelResult = -3;
+
+            private const int Cascade4SplitFloats = 3;
+
             private ulong _liveRuntime;
 
             private ulong EffectiveRuntime => _liveRuntime != 0UL ? _liveRuntime : PlayerLoopRuntime;
-
-            internal ulong CurrentRuntime => EffectiveRuntime;
 
             internal bool HasActiveRuntime => EffectiveRuntime != 0UL;
 
             public void Attach(ulong runtime)
             {
                 _liveRuntime = runtime;
-                SetShadowCascades(UnityEngine.QualitySettings.shadowCascades);
-                SetShadowDistance(UnityEngine.QualitySettings.shadowDistance);
-                SetShadowCascade2Split(UnityEngine.QualitySettings.shadowCascade2Split);
-                SetShadowCascade4Split(UnityEngine.QualitySettings.shadowCascade4Split);
             }
 
             public void Detach(ulong runtime)
@@ -279,23 +265,19 @@ namespace Unitas.Bridge
 
             public void SetShadowCascades(int cascades)
             {
+                if (cascades < 0)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(cascades), cascades, "The shadow cascade count must not be negative.");
+                }
+
                 ulong runtime = EffectiveRuntime;
                 if (runtime == 0UL)
                 {
                     return;
                 }
 
-                try
-                {
-                    unitas_runtime_render_quality_set_shadow_cascades(runtime, (uint)cascades);
-                }
-                catch (EntryPointNotFoundException)
-                {
-                    // A native runtime without the shadow export keeps the old cascade count.
-                }
-                catch (DllNotFoundException)
-                {
-                }
+                int result = unitas_runtime_render_quality_set_shadow_cascades(runtime, (uint)cascades);
+                ThrowIfQualityFailed(runtime, result, "Failed to set the native shadow cascade count");
             }
 
             public void SetShadowDistance(float distance)
@@ -306,16 +288,8 @@ namespace Unitas.Bridge
                     return;
                 }
 
-                try
-                {
-                    unitas_runtime_render_quality_set_shadow_distance(runtime, distance);
-                }
-                catch (EntryPointNotFoundException)
-                {
-                }
-                catch (DllNotFoundException)
-                {
-                }
+                int result = unitas_runtime_render_quality_set_shadow_distance(runtime, distance);
+                ThrowIfQualityFailed(runtime, result, "Failed to set the native shadow distance");
             }
 
             public void SetShadowCascade2Split(float split)
@@ -326,16 +300,8 @@ namespace Unitas.Bridge
                     return;
                 }
 
-                try
-                {
-                    unitas_runtime_render_quality_set_shadow_cascade2_split(runtime, split);
-                }
-                catch (EntryPointNotFoundException)
-                {
-                }
-                catch (DllNotFoundException)
-                {
-                }
+                int result = unitas_runtime_render_quality_set_shadow_cascade2_split(runtime, split);
+                ThrowIfQualityFailed(runtime, result, "Failed to set the native two cascade split");
             }
 
             public void SetShadowCascade4Split(UnityEngine.Vector3 split)
@@ -346,16 +312,104 @@ namespace Unitas.Bridge
                     return;
                 }
 
-                try
+                int result = unitas_runtime_render_quality_set_shadow_cascade4_split(runtime, split.x, split.y, split.z);
+                ThrowIfQualityFailed(runtime, result, "Failed to set the native four cascade splits");
+            }
+
+            public bool TryGetShadowCascades(out int cascades)
+            {
+                cascades = 0;
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL)
                 {
-                    unitas_runtime_render_quality_set_shadow_cascade4_split(runtime, split.x, split.y, split.z);
+                    return false;
                 }
-                catch (EntryPointNotFoundException)
+
+                int value = unitas_runtime_render_quality_get_shadow_cascades(runtime);
+                if (value <= 0)
                 {
+                    // The native runtime holds no quality level, so the managed defaults stand.
+                    return false;
                 }
-                catch (DllNotFoundException)
+
+                cascades = value;
+                return true;
+            }
+
+            public bool TryGetShadowDistance(out float distance)
+            {
+                distance = 0f;
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL || !HasNativeQualityLevel(runtime))
                 {
+                    return false;
                 }
+
+                distance = unitas_runtime_render_quality_get_shadow_distance(runtime);
+                return true;
+            }
+
+            public bool TryGetShadowCascade2Split(out float split)
+            {
+                split = 0f;
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL || !HasNativeQualityLevel(runtime))
+                {
+                    return false;
+                }
+
+                split = unitas_runtime_render_quality_get_shadow_cascade2_split(runtime);
+                return true;
+            }
+
+            public bool TryGetShadowCascade4Split(out UnityEngine.Vector3 split)
+            {
+                split = UnityEngine.Vector3.zero;
+                ulong runtime = EffectiveRuntime;
+                if (runtime == 0UL || !HasNativeQualityLevel(runtime))
+                {
+                    return false;
+                }
+
+                IntPtr buffer = RuntimeInterop.unitas_runtime_path_buffer(runtime, Cascade4SplitFloats * sizeof(float));
+                if (buffer == IntPtr.Zero)
+                {
+                    return false;
+                }
+
+                if (unitas_runtime_render_quality_get_shadow_cascade4_split(runtime, buffer) != 0)
+                {
+                    return false;
+                }
+
+                float[] values = new float[Cascade4SplitFloats];
+                Marshal.Copy(buffer, values, 0, Cascade4SplitFloats);
+                split = new UnityEngine.Vector3(values[0], values[1], values[2]);
+                return true;
+            }
+
+            // A native runtime holds no quality level until a project loads one, and the
+            // cascade count answers zero until then, so the managed defaults stand.
+            private static bool HasNativeQualityLevel(ulong runtime)
+            {
+                return unitas_runtime_render_quality_get_shadow_cascades(runtime) > 0;
+            }
+
+            private static void ThrowIfQualityFailed(ulong runtime, int result, string message)
+            {
+                if (result == 0 || result == NoQualityLevelResult)
+                {
+                    return;
+                }
+
+                string code = result.ToString(CultureInfo.InvariantCulture);
+                string? error = Marshal.PtrToStringUTF8(RuntimeInterop.unitas_runtime_error_message(runtime));
+                if (string.IsNullOrEmpty(error))
+                {
+                    throw new InvalidOperationException(message + " (error code " + code + ").");
+                }
+
+                throw new InvalidOperationException(message + " (error code " + code + "): " + error);
             }
         }
 

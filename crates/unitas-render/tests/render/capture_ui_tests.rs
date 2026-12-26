@@ -227,6 +227,7 @@ fn capture_instances<'a>(
                 model: instance.model,
                 color: [instance.color[0], instance.color[1], instance.color[2]],
                 lit: true,
+                shadow_casting_mode: instance.shadow_casting_mode,
             },
         )
         .collect()

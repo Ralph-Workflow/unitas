@@ -1494,6 +1494,7 @@ fn instanced_objects_capture_distinct_object_ids() -> Result<(), Box<dyn std::er
             model: model(Vec3::new(-1.2, 0.0, 0.0), 1.0),
             color: [1.0, 0.0, 0.0],
             lit: true,
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
         },
         CaptureInstance {
             name: "right",
@@ -1501,6 +1502,7 @@ fn instanced_objects_capture_distinct_object_ids() -> Result<(), Box<dyn std::er
             model: model(Vec3::new(1.2, 0.0, 0.0), 1.0),
             color: [0.0, 1.0, 0.0],
             lit: true,
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
         },
     ];
     let frame = renderer.render_offscreen_with_ids(

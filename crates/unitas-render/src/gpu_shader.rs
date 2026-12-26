@@ -166,6 +166,22 @@ fn shadow_visibility(world_pos: vec3<f32>, normal: vec3<f32>) -> f32 {
     }
     let splits = globals.shadow_cascade_splits;
     let view_depth = dot(world_pos - globals.camera_pos.xyz, globals.shadow_camera_forward.xyz);
+    if (view_depth < 0.0) {
+        return 1.0;
+    }
+    var max_split = splits.x;
+    if (cascade_count > 1u) {
+        max_split = splits.y;
+    }
+    if (cascade_count > 2u) {
+        max_split = splits.z;
+    }
+    if (cascade_count > 3u) {
+        max_split = splits.w;
+    }
+    if (view_depth > max_split) {
+        return 1.0;
+    }
     var cascade_index = cascade_count - 1u;
     if (view_depth <= splits.x) {
         cascade_index = 0u;

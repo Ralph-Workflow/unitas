@@ -93,6 +93,8 @@ MonoBehaviour:
             TestMaterialPropertyBlockSharedMaterialDivergence();
             TestLightTypeRangeAndSpotAngle();
             TestEndToEndRender();
+            TestNativeShadowCastingModeRoundTrip();
+            TestNativeQualityShadowSettings();
         }
 
         /// <summary>The shadow surface without a native runtime: a providerless pass and a recording provider.</summary>
@@ -100,7 +102,11 @@ MonoBehaviour:
         {
             TestShadowCastingModeWithoutProvider();
             TestShadowCastingModeReachesTheProvider();
+            TestShadowCastingModeReadsTheProvider();
+            TestShadowCastingModeRejectsAnUnknownMode();
             TestQualitySettingsShadowProperties();
+            TestQualitySettingsWithoutProvider();
+            TestQualitySettingsFallsBackWithoutNativeAuthority();
         }
 
         private static void TestShadowCastingModeWithoutProvider()
@@ -173,12 +179,78 @@ MonoBehaviour:
             }
         }
 
+        private static void TestShadowCastingModeReadsTheProvider()
+        {
+            IRenderProvider? savedMesh = Mesh.Provider;
+            IRenderProvider? savedFilter = MeshFilter.Provider;
+            IRenderProvider? savedRenderer = MeshRenderer.Provider;
+            IRenderProvider? savedMaterial = Material.Provider;
+            RecordingRenderProvider provider = new RecordingRenderProvider();
+            Mesh.Provider = provider;
+            MeshFilter.Provider = provider;
+            MeshRenderer.Provider = provider;
+            Material.Provider = provider;
+            try
+            {
+                GameObject owner = new GameObject("ShadowReadQuad");
+                MeshRenderer renderer = owner.AddComponent<MeshRenderer>();
+                Mesh mesh = new Mesh();
+                mesh.SetVertices(new Vector3[] { Vector3.zero, Vector3.up });
+                mesh.SetNormals(new Vector3[] { Vector3.up, Vector3.up });
+                mesh.SetTriangles(new int[] { 0, 1, 0 });
+                Material material = new Material();
+
+                MeshFilter filter = owner.AddComponent<MeshFilter>();
+                filter.sharedMesh = mesh;
+                renderer.sharedMaterial = material;
+
+                renderer.shadowCastingMode = ShadowCastingMode.Off;
+                Check.Equal("The managed shadow mode is the off mode", (int)ShadowCastingMode.Off, (int)renderer.shadowCastingMode);
+
+                // The native side changes the mode behind the managed surface.
+                provider.SetRendererShadowCastingMode(renderer.NativeRendererHandle, ShadowCastingMode.TwoSided);
+                Check.Equal("The mesh renderer reads the native shadow mode", (int)ShadowCastingMode.TwoSided, (int)renderer.shadowCastingMode);
+            }
+            finally
+            {
+                Mesh.Provider = savedMesh;
+                MeshFilter.Provider = savedFilter;
+                MeshRenderer.Provider = savedRenderer;
+                Material.Provider = savedMaterial;
+            }
+        }
+
+        private static void TestShadowCastingModeRejectsAnUnknownMode()
+        {
+            IRenderProvider? savedRenderer = MeshRenderer.Provider;
+            MeshRenderer.Provider = null;
+            try
+            {
+                GameObject owner = new GameObject("UnknownShadowMode");
+                MeshRenderer renderer = owner.AddComponent<MeshRenderer>();
+                bool refused = false;
+                try
+                {
+                    renderer.shadowCastingMode = (ShadowCastingMode)7;
+                }
+                catch (ArgumentOutOfRangeException)
+                {
+                    refused = true;
+                }
+
+                Check.That("An unknown shadow casting mode is refused", refused);
+                Check.That("A refused shadow casting mode leaves the renderer on its mode", renderer.shadowCastingMode == ShadowCastingMode.On);
+            }
+            finally
+            {
+                MeshRenderer.Provider = savedRenderer;
+            }
+        }
+
         private static void TestQualitySettingsShadowProperties()
         {
-            IQualityShadowProvider? savedProvider = QualitySettings.Provider;
             RecordingQualityProvider provider = new RecordingQualityProvider();
-            QualitySettings.Provider = provider;
-            try
+            WithQualityProvider(provider, () =>
             {
                 Check.Equal("Quality settings start with one shadow cascade", 1, QualitySettings.shadowCascades);
                 Check.Equal("Quality settings start with a fifty unit shadow distance", 50f, QualitySettings.shadowDistance);
@@ -210,10 +282,64 @@ MonoBehaviour:
                 Check.Equal("The reset restores the third four cascade split", 0.46666667f, QualitySettings.shadowCascade4Split.z);
                 Check.Equal("The reset pushes the cascade count to the provider", 1, provider.ShadowCascades);
                 Check.Equal("The reset pushes the shadow distance to the provider", 50f, provider.ShadowDistance);
+            });
+        }
+
+        private static void TestQualitySettingsWithoutProvider()
+        {
+            WithQualityProvider(null, () =>
+            {
+                QualitySettings.shadowCascades = 2;
+                QualitySettings.shadowDistance = 75f;
+                Check.Equal("Quality settings keep the cascade count without a provider", 2, QualitySettings.shadowCascades);
+                Check.Equal("Quality settings keep the shadow distance without a provider", 75f, QualitySettings.shadowDistance);
+
+                QualitySettings.ResetToDefaults();
+                Check.Equal("Quality settings restore the cascade count without a provider", 1, QualitySettings.shadowCascades);
+                Check.Equal("Quality settings restore the shadow distance without a provider", 50f, QualitySettings.shadowDistance);
+            });
+        }
+
+        private static void TestQualitySettingsFallsBackWithoutNativeAuthority()
+        {
+            RecordingQualityProvider provider = new RecordingQualityProvider();
+            provider.AnswersReads = false;
+            WithQualityProvider(provider, () =>
+            {
+                QualitySettings.shadowCascades = 4;
+                QualitySettings.shadowDistance = 120f;
+                QualitySettings.shadowCascade2Split = 0.25f;
+                QualitySettings.shadowCascade4Split = new Vector3(0.1f, 0.3f, 0.6f);
+
+                Check.Equal("The cascade count reaches the provider", 4, provider.ShadowCascades);
+                Check.Equal("The cascade count stays managed without native authority", 4, QualitySettings.shadowCascades);
+                Check.Equal("The shadow distance stays managed without native authority", 120f, QualitySettings.shadowDistance);
+                Check.Equal("The two cascade split stays managed without native authority", 0.25f, QualitySettings.shadowCascade2Split);
+                Check.Equal("The four cascade split stays managed without native authority", 0.1f, QualitySettings.shadowCascade4Split.x);
+
+                QualitySettings.ResetToDefaults();
+            });
+        }
+
+        /// <summary>
+        /// Runs a quality check with the given provider assigned. The provider factory is
+        /// suppressed while the check runs, so the test restores the provider the caller
+        /// assigned instead of pinning the provider the factory resolves.
+        /// </summary>
+        private static void WithQualityProvider(IQualityShadowProvider? provider, Action check)
+        {
+            Func<IQualityShadowProvider?>? savedFactory = QualitySettings.DefaultProviderFactory;
+            QualitySettings.RegisterDefaultProviderFactory(null);
+            IQualityShadowProvider? savedProvider = QualitySettings.Provider;
+            QualitySettings.Provider = provider;
+            try
+            {
+                check();
             }
             finally
             {
                 QualitySettings.Provider = savedProvider;
+                QualitySettings.RegisterDefaultProviderFactory(savedFactory);
             }
         }
 
@@ -508,6 +634,70 @@ MonoBehaviour:
             finally
             {
                 Light.Provider = savedLight;
+            }
+        }
+
+        /// <summary>The shadow mode round trip through the native runtime: the managed
+        /// setter reaches the native renderer and the native getter reads it back.</summary>
+        private static void TestNativeShadowCastingModeRoundTrip()
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                IRenderProvider? provider = MeshRenderer.Provider;
+                Check.That("The native render provider is attached", provider != null);
+                if (provider == null)
+                {
+                    return;
+                }
+
+                GameObject owner = new GameObject("NativeShadowQuad");
+                MeshRenderer renderer = owner.AddComponent<MeshRenderer>();
+                Mesh mesh = new Mesh();
+                mesh.SetVertices(new Vector3[] { Vector3.zero, Vector3.up });
+                mesh.SetNormals(new Vector3[] { Vector3.up, Vector3.up });
+                mesh.SetTriangles(new int[] { 0, 1, 0 });
+                MeshFilter filter = owner.AddComponent<MeshFilter>();
+                filter.sharedMesh = mesh;
+                renderer.sharedMaterial = new Material();
+
+                renderer.shadowCastingMode = ShadowCastingMode.TwoSided;
+                Check.Equal("The managed shadow mode is the two sided mode", (int)ShadowCastingMode.TwoSided, (int)renderer.shadowCastingMode);
+
+                ulong handle = renderer.NativeRendererHandle;
+                if (handle != 0UL)
+                {
+                    Check.That("The native runtime reports the shadow mode", provider.TryGetRendererShadowCastingMode(handle, out ShadowCastingMode nativeMode));
+                    Check.Equal("The native runtime reports the two sided shadow mode", (int)ShadowCastingMode.TwoSided, (int)nativeMode);
+                }
+            }
+        }
+
+        /// <summary>The quality shadow settings round trip through the native runtime:
+        /// the managed setters reach the native quality host and the getters read it back.</summary>
+        private static void TestNativeQualityShadowSettings()
+        {
+            using (BridgeHost host = new BridgeHost())
+            {
+                IQualityShadowProvider? provider = QualitySettings.Provider;
+                Check.That("The native quality host is attached", provider != null);
+
+                QualitySettings.ResetToDefaults();
+                Check.Equal("The default cascade count is one", 1, QualitySettings.shadowCascades);
+                Check.Equal("The default cascade distance is fifty", 50f, QualitySettings.shadowDistance);
+                Check.Equal("The default two cascade split is a third", 0.33333334f, QualitySettings.shadowCascade2Split);
+
+                QualitySettings.shadowCascades = 2;
+                Check.Equal("The cascade count reads the two cascades back", 2, QualitySettings.shadowCascades);
+                QualitySettings.shadowDistance = 120f;
+                Check.Equal("The cascade distance reads the distance back", 120f, QualitySettings.shadowDistance);
+                QualitySettings.shadowCascade2Split = 0.25f;
+                Check.Equal("The two cascade split reads the split back", 0.25f, QualitySettings.shadowCascade2Split);
+                QualitySettings.shadowCascade4Split = new Vector3(0.1f, 0.25f, 0.5f);
+                Vector3 split = QualitySettings.shadowCascade4Split;
+                Check.That("The four cascade split reads the split back", Math.Abs(split.x - 0.1f) < 0.001f && Math.Abs(split.y - 0.25f) < 0.001f && Math.Abs(split.z - 0.5f) < 0.001f);
+
+                QualitySettings.ResetToDefaults();
+                Check.Equal("The reset restores the single cascade", 1, QualitySettings.shadowCascades);
             }
         }
 
@@ -817,6 +1007,23 @@ MonoBehaviour:
                 ShadowCastingModes.Add((int)mode);
             }
 
+            public bool TryGetRendererShadowCastingMode(ulong rendererHandle, out ShadowCastingMode mode)
+            {
+                // The renderer holds the mode it was last given, the way the native
+                // renderer holds its own shadow casting mode.
+                for (int index = ShadowCastingRendererHandles.Count - 1; index >= 0; index--)
+                {
+                    if (ShadowCastingRendererHandles[index] == rendererHandle)
+                    {
+                        mode = (ShadowCastingMode)ShadowCastingModes[index];
+                        return true;
+                    }
+                }
+
+                mode = ShadowCastingMode.On;
+                return false;
+            }
+
             public ulong CreateLight(ulong entityId)
             {
                 return 19UL;
@@ -851,6 +1058,11 @@ MonoBehaviour:
 
             public Vector3 ShadowCascade4Split { get; private set; } = Vector3.zero;
 
+            /// <summary>Whether the provider answers reads, the way a native runtime with a quality level does.</summary>
+            public bool AnswersReads { get; set; } = true;
+
+            private bool _hasShadowCascade4Split;
+
             public void SetShadowCascades(int cascades)
             {
                 ShadowCascades = cascades;
@@ -869,6 +1081,31 @@ MonoBehaviour:
             public void SetShadowCascade4Split(Vector3 split)
             {
                 ShadowCascade4Split = split;
+                _hasShadowCascade4Split = true;
+            }
+
+            public bool TryGetShadowCascades(out int cascades)
+            {
+                cascades = ShadowCascades;
+                return AnswersReads && ShadowCascades >= 0;
+            }
+
+            public bool TryGetShadowDistance(out float distance)
+            {
+                distance = ShadowDistance;
+                return AnswersReads && ShadowDistance >= 0f;
+            }
+
+            public bool TryGetShadowCascade2Split(out float split)
+            {
+                split = ShadowCascade2Split;
+                return AnswersReads && ShadowCascade2Split >= 0f;
+            }
+
+            public bool TryGetShadowCascade4Split(out Vector3 split)
+            {
+                split = ShadowCascade4Split;
+                return AnswersReads && _hasShadowCascade4Split;
             }
         }
     }

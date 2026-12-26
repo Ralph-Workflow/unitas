@@ -464,6 +464,7 @@ pub struct Runtime {
     pub(crate) physics_2d_settings: Option<Physics2DProjectSettings>,
     pub(crate) physics_setting_diagnostics: Vec<ImportDiagnostic>,
     pub(crate) quality_settings: QualitySettings,
+    pub(crate) quality_shadow_generation: u64,
     pub(crate) graphics_settings: Option<GraphicsSettings>,
     pub(crate) pipeline_assets: Vec<ImportedRenderPipelineAsset>,
     pub(crate) collision_payloads: HashMap<(u64, u64), CollisionPayload>,
@@ -545,6 +546,7 @@ impl Runtime {
             physics_2d_settings: None,
             physics_setting_diagnostics: Vec::new(),
             quality_settings: QualitySettings::default(),
+            quality_shadow_generation: 0,
             graphics_settings: None,
             pipeline_assets: Vec::new(),
             collision_payloads: HashMap::new(),
@@ -1269,6 +1271,8 @@ impl Runtime {
         self.physics_settings = settings.physics.clone();
         self.physics_2d_settings = settings.physics_2d.clone();
         self.quality_settings = settings.quality.clone();
+        self.bump_quality_shadow_generation();
+        self.refresh_shadow_settings();
         self.graphics_settings = settings.graphics.clone();
         self.pipeline_assets = settings.pipeline_assets.clone();
         let mut diagnostics = Vec::new();
@@ -1330,6 +1334,14 @@ impl Runtime {
 
     pub fn quality_settings(&self) -> &QualitySettings {
         &self.quality_settings
+    }
+
+    pub(crate) fn quality_shadow_generation(&self) -> u64 {
+        self.quality_shadow_generation
+    }
+
+    pub(crate) fn bump_quality_shadow_generation(&mut self) {
+        self.quality_shadow_generation = self.quality_shadow_generation.wrapping_add(1);
     }
 
     pub fn quality_level_for_target(&self, target_group_id: &str) -> Option<&QualityLevel> {

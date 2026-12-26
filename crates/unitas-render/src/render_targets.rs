@@ -1,6 +1,10 @@
+#[cfg(target_arch = "wasm32")]
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use crate::gpu::Renderer;
 use crate::image::Rgba8;
@@ -49,18 +53,41 @@ pub struct RenderTargetAttachment {
     pub depth_view: wgpu::TextureView,
 }
 
-static TARGETS: OnceLock<Mutex<HashMap<u64, RenderTarget>>> = OnceLock::new();
 static NEXT_HANDLE: AtomicU64 = AtomicU64::new(1);
 
+#[cfg(not(target_arch = "wasm32"))]
+static TARGETS: OnceLock<Mutex<HashMap<u64, RenderTarget>>> = OnceLock::new();
+
+#[cfg(not(target_arch = "wasm32"))]
 fn target_map() -> &'static Mutex<HashMap<u64, RenderTarget>> {
     TARGETS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn locked_targets() -> MutexGuard<'static, HashMap<u64, RenderTarget>> {
     match target_map().lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static TARGETS: RefCell<HashMap<u64, RenderTarget>> = RefCell::new(HashMap::new());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn with_targets<R>(f: impl FnOnce(&mut HashMap<u64, RenderTarget>) -> R) -> R {
+    let mut targets = locked_targets();
+    f(&mut targets)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn with_targets<R>(f: impl FnOnce(&mut HashMap<u64, RenderTarget>) -> R) -> R {
+    TARGETS.with(|cell| {
+        let mut targets = cell.borrow_mut();
+        f(&mut targets)
+    })
 }
 
 impl Renderer {
@@ -105,31 +132,34 @@ impl Renderer {
         let color_view = color.create_view(&wgpu::TextureViewDescriptor::default());
         let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
         let handle = RenderTargetHandle(NEXT_HANDLE.fetch_add(1, Ordering::Relaxed));
-        let mut targets = locked_targets();
-        targets.insert(
-            handle.0,
-            RenderTarget {
-                width,
-                height,
-                clear,
-                color,
-                color_view,
-                depth_view,
-                frame: None,
-            },
-        );
+        with_targets(|targets| {
+            targets.insert(
+                handle.0,
+                RenderTarget {
+                    width,
+                    height,
+                    clear,
+                    color,
+                    color_view,
+                    depth_view,
+                    frame: None,
+                },
+            );
+        });
         handle
     }
 
     /// Releases the target and the frame it holds.
     pub fn destroy_render_target(&self, handle: RenderTargetHandle) {
-        locked_targets().remove(&handle.0);
+        with_targets(|targets| {
+            targets.remove(&handle.0);
+        });
     }
 
     /// The target the camera pass renders into, when the target is live.
     pub fn camera_pass_target(&self, params: &RenderCameraParams) -> Option<RenderTargetHandle> {
         let handle = params.target?;
-        locked_targets().contains_key(&handle.0).then_some(handle)
+        with_targets(|targets| targets.contains_key(&handle.0).then_some(handle))
     }
 
     /// The latest frame of the target.
@@ -139,32 +169,39 @@ impl Renderer {
 }
 
 pub fn render_target_attachment(handle: RenderTargetHandle) -> Option<RenderTargetAttachment> {
-    let targets = locked_targets();
-    let target = targets.get(&handle.0)?;
-    Some(RenderTargetAttachment {
-        width: target.width,
-        height: target.height,
-        clear: target.clear,
-        color: target.color.clone(),
-        color_view: target.color_view.clone(),
-        depth_view: target.depth_view.clone(),
+    with_targets(|targets| {
+        let target = targets.get(&handle.0)?;
+        Some(RenderTargetAttachment {
+            width: target.width,
+            height: target.height,
+            clear: target.clear,
+            color: target.color.clone(),
+            color_view: target.color_view.clone(),
+            depth_view: target.depth_view.clone(),
+        })
     })
 }
 
 pub fn publish_render_target_frame(handle: RenderTargetHandle, frame: Rgba8) {
-    if let Some(target) = locked_targets().get_mut(&handle.0) {
-        target.frame = Some(Arc::new(frame));
-    }
+    with_targets(|targets| {
+        if let Some(target) = targets.get_mut(&handle.0) {
+            target.frame = Some(Arc::new(frame));
+        }
+    });
 }
 
 pub fn render_target_frame(handle: RenderTargetHandle) -> Option<Arc<Rgba8>> {
-    locked_targets()
-        .get(&handle.0)
-        .and_then(|target| target.frame.clone())
+    with_targets(|targets| {
+        targets
+            .get(&handle.0)
+            .and_then(|target| target.frame.clone())
+    })
 }
 
 pub fn render_target_size(handle: RenderTargetHandle) -> Option<(u32, u32)> {
-    locked_targets()
-        .get(&handle.0)
-        .map(|target| (target.width, target.height))
+    with_targets(|targets| {
+        targets
+            .get(&handle.0)
+            .map(|target| (target.width, target.height))
+    })
 }

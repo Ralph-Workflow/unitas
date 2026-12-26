@@ -52,6 +52,58 @@ MeshRenderer:
   m_CastShadows: 0
   m_Materials:
   - {fileID: 10303, guid: 0000000000000000f000000000000000, type: 0}
+--- !u!1 &3010
+GameObject:
+  m_ObjectHideFlags: 0
+  m_Name: TwoSided
+--- !u!4 &3011
+Transform:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 3010}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!33 &3012
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 3010}
+  m_Mesh: {fileID: 10202, guid: 0000000000000000e000000000000000, type: 0}
+--- !u!23 &3013
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 3010}
+  m_Enabled: 1
+  m_CastShadows: 2
+  m_Materials:
+  - {fileID: 10303, guid: 0000000000000000f000000000000000, type: 0}
+--- !u!1 &3020
+GameObject:
+  m_ObjectHideFlags: 0
+  m_Name: ShadowsOnly
+--- !u!4 &3021
+Transform:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 3020}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_Children: []
+  m_Father: {fileID: 0}
+--- !u!33 &3022
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 3020}
+  m_Mesh: {fileID: 10202, guid: 0000000000000000e000000000000000, type: 0}
+--- !u!23 &3023
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_GameObject: {fileID: 3020}
+  m_Enabled: 1
+  m_CastShadows: 3
+  m_Materials:
+  - {fileID: 10303, guid: 0000000000000000f000000000000000, type: 0}
 ";
 
 fn environment_scene_path() -> PathBuf {
@@ -1477,8 +1529,29 @@ fn the_cooked_mesh_renderer_carries_the_cast_shadows_flag() -> Result<(), Box<dy
         .ok_or("the cooked scene has no renderer")?;
     assert_eq!(renderer.cast_shadows, 0);
 
+    let modes: Vec<u8> = cooked
+        .mesh_renderers
+        .iter()
+        .map(|renderer| renderer.cast_shadows)
+        .collect();
+    assert_eq!(
+        modes,
+        vec![0, 2, 3],
+        "the cooked scene keeps the shadow casting mode of every renderer"
+    );
+
     let encoded = cooked.encode()?;
     let decoded = CookedScene::decode(&encoded)?;
     assert_eq!(decoded.mesh_renderers[0].cast_shadows, 0);
+    let modes: Vec<u8> = decoded
+        .mesh_renderers
+        .iter()
+        .map(|renderer| renderer.cast_shadows)
+        .collect();
+    assert_eq!(
+        modes,
+        vec![0, 2, 3],
+        "the cooked payload keeps the shadow casting mode of every renderer"
+    );
     Ok(())
 }

@@ -1107,6 +1107,9 @@ fn parse_shadow_cascade4_split(node: &Node) -> Result<[f64; 3], ProjectSettingsE
     let Some(split) = node.get("shadowCascade4Split") else {
         return Ok(DEFAULT_SHADOW_CASCADE4_SPLIT);
     };
+    if split.as_mapping().is_none() {
+        return Err(ProjectSettingsError::MissingDocument("QualitySettings"));
+    }
     Ok([
         parse_optional_f64(
             split,

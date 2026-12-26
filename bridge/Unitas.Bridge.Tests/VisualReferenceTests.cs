@@ -355,6 +355,12 @@ namespace Unitas.Bridge.Tests
             {
             }
 
+            public bool TryGetRendererShadowCastingMode(ulong rendererHandle, out UnityEngine.Rendering.ShadowCastingMode mode)
+            {
+                mode = UnityEngine.Rendering.ShadowCastingMode.On;
+                return false;
+            }
+
             public ulong CreateLight(ulong entityId)
             {
                 return 19UL;

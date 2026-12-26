@@ -205,25 +205,29 @@ namespace Unitas.Bridge
                 return;
             }
 
-            int result;
-            try
+            int result = RuntimeInterop.unitas_runtime_render_renderer_set_shadow_casting_mode(
+                _runtimeHandle,
+                rendererHandle,
+                (uint)mode);
+            ThrowIfFailed(result, "Failed to set renderer shadow casting mode");
+        }
+
+        public bool TryGetRendererShadowCastingMode(ulong rendererHandle, out UnityEngine.Rendering.ShadowCastingMode mode)
+        {
+            mode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            if (_runtimeHandle == 0UL || rendererHandle == 0UL)
             {
-                result = RuntimeInterop.unitas_runtime_render_renderer_set_shadow_casting_mode(
-                    _runtimeHandle,
-                    rendererHandle,
-                    (uint)mode);
-            }
-            catch (EntryPointNotFoundException)
-            {
-                // A native runtime without the shadow export keeps the old casting mode.
-                return;
-            }
-            catch (DllNotFoundException)
-            {
-                return;
+                return false;
             }
 
-            ThrowIfFailed(result, "Failed to set renderer shadow casting mode");
+            int result = RuntimeInterop.unitas_runtime_render_renderer_get_shadow_casting_mode(_runtimeHandle, rendererHandle);
+            if (result < 0 || result > (int)UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly)
+            {
+                return false;
+            }
+
+            mode = (UnityEngine.Rendering.ShadowCastingMode)result;
+            return true;
         }
 
         [DllImport(RuntimeInterop.LibraryName, EntryPoint = "unitas_runtime_render_renderer_set_property_block_color", CallingConvention = CallingConvention.Cdecl)]

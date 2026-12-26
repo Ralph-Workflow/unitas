@@ -2,7 +2,7 @@ use unitas_render::RenderError;
 use unitas_render::RenderScene;
 use unitas_render::capture::{CaptureFrame, CaptureInstance};
 use unitas_render::gpu::CaptureUiOverlay;
-use unitas_render::particle_quad;
+use unitas_render::{ShadowCastingMode, particle_quad};
 
 use crate::canvas_gpu::canvas_ui_items;
 use crate::presenter::gpu_scene::{billboard_mat4, particle_camera_basis};
@@ -94,6 +94,7 @@ fn capture_instances<'a>(
             model,
             color: entry.color,
             lit: entry.lit,
+            shadow_casting_mode: entry.shadow_casting_mode,
         });
     }
     let effect_mesh = runtime.effect_mesh();
@@ -107,6 +108,7 @@ fn capture_instances<'a>(
             model: billboard_mat4(item.position, item.size, particle_basis),
             color: [item.color[0], item.color[1], item.color[2]],
             lit: true,
+            shadow_casting_mode: ShadowCastingMode::Off,
         });
     }
     for item in runtime.trail_draw_list() {
@@ -117,6 +119,7 @@ fn capture_instances<'a>(
             model: effect_model_mat4(item.position, item.width),
             color: [item.color[0], item.color[1], item.color[2]],
             lit: true,
+            shadow_casting_mode: ShadowCastingMode::Off,
         });
     }
     instances

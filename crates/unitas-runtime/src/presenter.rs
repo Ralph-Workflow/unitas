@@ -665,6 +665,7 @@ pub fn set_runtime_quality_level(runtime: &mut Runtime, index: usize) -> Option<
         return None;
     }
     runtime.quality_settings.current_quality = index;
+    runtime.bump_quality_shadow_generation();
     let mut updated = false;
     for (platform, level_index) in &mut runtime.quality_settings.per_platform_default_quality {
         if platform == DESKTOP_QUALITY_TARGET_GROUP {
@@ -962,6 +963,7 @@ pub struct GpuFramePresenter<'a> {
     frames_presented: u64,
     surface_render: Option<SurfaceRender>,
     scene_generation: Option<u64>,
+    last_quality_shadow_generation: Option<u64>,
     staged_camera: Option<u64>,
     staged_viewport: Option<(u32, u32)>,
     material_refreshes: u64,
@@ -1010,6 +1012,7 @@ impl<'a> GpuFramePresenter<'a> {
             frames_presented: 0,
             surface_render: None,
             scene_generation: None,
+            last_quality_shadow_generation: None,
             staged_camera: None,
             staged_viewport: None,
             material_refreshes: 0,
@@ -1488,6 +1491,15 @@ impl<'a> GpuFramePresenter<'a> {
         self.renderer.set_shadow_settings(settings);
     }
 
+    pub(crate) fn sync_quality_shadow_settings(&mut self, runtime: &Runtime) {
+        let generation = runtime.quality_shadow_generation();
+        if self.last_quality_shadow_generation == Some(generation) {
+            return;
+        }
+        self.set_shadow_settings(shadow_settings_for_runtime(runtime));
+        self.last_quality_shadow_generation = Some(generation);
+    }
+
     pub fn set_post_settings(&mut self, settings: PostSettings) {
         self.renderer.set_post_settings(settings);
     }
@@ -1869,10 +1881,10 @@ impl<'a> GpuFramePresenter<'a> {
         height: u32,
     ) -> Result<Image, WindowError> {
         self.set_staged_viewport(width, height);
+        self.sync_quality_shadow_settings(runtime);
         self.refresh_scene(runtime);
         self.renderer
             .set_sample_count(msaa_sample_count_for_runtime(runtime));
-        self.refresh_scene(runtime);
         let ambient = if self.ambient == [0.0, 0.0, 0.0] {
             runtime.ambient()
         } else {
@@ -2032,6 +2044,7 @@ impl<'a> GpuFramePresenter<'a> {
         if let Some(callback) = &mut self.update_callback {
             callback(runtime, frame)?;
         }
+        self.sync_quality_shadow_settings(runtime);
         self.apply_pending_display_settings(runtime);
         feed_canvas_presentation(runtime, frame);
         self.mix_and_push_audio(runtime, frame.delta_seconds);
@@ -2044,6 +2057,7 @@ impl<'a> GpuFramePresenter<'a> {
     pub fn present_window_frame(&mut self, runtime: &Runtime, frame: &FrameInfo) {
         let width = frame.width.max(1);
         let height = frame.height.max(1);
+        self.sync_quality_shadow_settings(runtime);
         // The window draws at the size of the surface, so the staged meshes
         // are culled against the camera and the aspect of that surface.
         self.set_staged_viewport(width, height);

@@ -26,9 +26,16 @@ namespace UnityEngine
         /// <summary>How this renderer contributes to the shadow map.</summary>
         public Rendering.ShadowCastingMode shadowCastingMode
         {
-            get => _shadowCastingMode;
+            get => ReadShadowCastingMode();
             set
             {
+                // The mode is checked before the managed field changes, so an unknown
+                // mode leaves the renderer on the mode it already casts shadows with.
+                if (value < Rendering.ShadowCastingMode.Off || value > Rendering.ShadowCastingMode.ShadowsOnly)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(value), value, "Unknown shadow casting mode.");
+                }
+
                 _shadowCastingMode = value;
                 TryBind();
             }
@@ -93,6 +100,19 @@ namespace UnityEngine
             }
 
             provider.SetRendererEnabled(rendererHandle, isEnabled);
+        }
+
+        private Rendering.ShadowCastingMode ReadShadowCastingMode()
+        {
+            IRenderProvider? provider = Provider;
+            if (provider != null
+                && _nativeRendererHandle != 0UL
+                && provider.TryGetRendererShadowCastingMode(_nativeRendererHandle, out Rendering.ShadowCastingMode mode))
+            {
+                return mode;
+            }
+
+            return _shadowCastingMode;
         }
 
         private void PushPropertyBlock()

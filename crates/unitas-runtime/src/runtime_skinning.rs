@@ -10,6 +10,9 @@ use crate::presenter::transform_to_mat4;
 pub struct SkinnedMeshInstance {
     pub mesh: CookedSkinnedMesh,
     pub entity: EntityId,
+    /// The renderer that draws the skinned mesh, so a caller that owns the
+    /// mesh reaches the renderer that belongs to it.
+    pub renderer: u64,
     pub bones: Vec<Option<EntityId>>,
     pub bone_versions: Vec<u64>,
     pub updates: u64,
@@ -37,12 +40,13 @@ impl Runtime {
             cooked.uvs.clone(),
         );
         let material = self.create_render_material();
-        self.create_render_renderer(Some(entity), Some(render_mesh), Some(material));
+        let renderer = self.create_render_renderer(Some(entity), Some(render_mesh), Some(material));
         self.render.skinned_meshes.insert(
             render_mesh,
             SkinnedMeshInstance {
                 mesh: cooked,
                 entity,
+                renderer,
                 bones,
                 bone_versions,
                 updates: 0,

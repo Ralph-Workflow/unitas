@@ -1472,6 +1472,7 @@ mod sky_tests {
             model: Mat4::identity(),
             color: [1.0, 1.0, 1.0],
             lit: true,
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
         }];
         let frame = renderer.render_offscreen_with_ids(
             &instances,

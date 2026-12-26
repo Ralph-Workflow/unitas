@@ -4,6 +4,7 @@ use crate::image::Rgba8;
 use crate::math::Mat4;
 use crate::mesh::Mesh;
 use crate::model::DirectionalLight;
+use crate::shadow::ShadowCastingMode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ScreenBounds {
@@ -34,6 +35,7 @@ pub struct CaptureInstance<'a> {
     pub model: Mat4,
     pub color: [f32; 3],
     pub lit: bool,
+    pub shadow_casting_mode: ShadowCastingMode,
 }
 
 pub fn render_offscreen_with_ids(
@@ -117,6 +119,7 @@ mod tests {
                 model: identity(),
                 color: [0.2, 0.4, 0.8],
                 lit: true,
+                shadow_casting_mode: ShadowCastingMode::On,
             },
             CaptureInstance {
                 name: "right",
@@ -124,6 +127,7 @@ mod tests {
                 model: identity(),
                 color: [0.6, 0.2, 0.8],
                 lit: true,
+                shadow_casting_mode: ShadowCastingMode::On,
             },
         ]
     }
@@ -182,6 +186,7 @@ mod tests {
                 model: identity(),
                 color: [0.2, 0.4, 0.8],
                 lit: true,
+                shadow_casting_mode: ShadowCastingMode::On,
             },
             CaptureInstance {
                 name: "right",
@@ -189,6 +194,7 @@ mod tests {
                 model: identity(),
                 color: [0.6, 0.2, 0.8],
                 lit: true,
+                shadow_casting_mode: ShadowCastingMode::On,
             },
         ];
         let frame = renderer.render_offscreen_with_ids(

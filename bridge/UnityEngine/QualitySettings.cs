@@ -12,6 +12,14 @@ namespace UnityEngine
         void SetShadowCascade2Split(float split);
 
         void SetShadowCascade4Split(Vector3 split);
+
+        bool TryGetShadowCascades(out int cascades);
+
+        bool TryGetShadowDistance(out float distance);
+
+        bool TryGetShadowCascade2Split(out float split);
+
+        bool TryGetShadowCascade4Split(out Vector3 split);
     }
 
     public static class QualitySettings
@@ -58,47 +66,83 @@ namespace UnityEngine
             s_defaultProviderFactory = factory;
         }
 
+        /// <summary>The factory that resolves the provider when no provider is assigned.</summary>
+        public static Func<IQualityShadowProvider?>? DefaultProviderFactory => s_defaultProviderFactory;
+
         /// <summary>The number of shadow cascades the renderer draws: one, two or four.</summary>
         public static int shadowCascades
         {
-            get => _shadowCascades;
+            get
+            {
+                IQualityShadowProvider? provider = Provider;
+                return provider != null && provider.TryGetShadowCascades(out int cascades)
+                    ? cascades
+                    : _shadowCascades;
+            }
             set
             {
+                if (value < 0)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(value), value, "The shadow cascade count must not be negative.");
+                }
+
                 _shadowCascades = value;
-                Provider?.SetShadowCascades(value);
+                IQualityShadowProvider? provider = Provider;
+                provider?.SetShadowCascades(value);
             }
         }
 
         /// <summary>The distance in world units the shadows reach.</summary>
         public static float shadowDistance
         {
-            get => _shadowDistance;
+            get
+            {
+                IQualityShadowProvider? provider = Provider;
+                return provider != null && provider.TryGetShadowDistance(out float distance)
+                    ? distance
+                    : _shadowDistance;
+            }
             set
             {
                 _shadowDistance = value;
-                Provider?.SetShadowDistance(value);
+                IQualityShadowProvider? provider = Provider;
+                provider?.SetShadowDistance(value);
             }
         }
 
         /// <summary>The distance split between the two cascades of a two cascade setup.</summary>
         public static float shadowCascade2Split
         {
-            get => _shadowCascade2Split;
+            get
+            {
+                IQualityShadowProvider? provider = Provider;
+                return provider != null && provider.TryGetShadowCascade2Split(out float split)
+                    ? split
+                    : _shadowCascade2Split;
+            }
             set
             {
                 _shadowCascade2Split = value;
-                Provider?.SetShadowCascade2Split(value);
+                IQualityShadowProvider? provider = Provider;
+                provider?.SetShadowCascade2Split(value);
             }
         }
 
         /// <summary>The distance splits between the four cascades of a four cascade setup.</summary>
         public static Vector3 shadowCascade4Split
         {
-            get => _shadowCascade4Split;
+            get
+            {
+                IQualityShadowProvider? provider = Provider;
+                return provider != null && provider.TryGetShadowCascade4Split(out Vector3 split)
+                    ? split
+                    : _shadowCascade4Split;
+            }
             set
             {
                 _shadowCascade4Split = value;
-                Provider?.SetShadowCascade4Split(value);
+                IQualityShadowProvider? provider = Provider;
+                provider?.SetShadowCascade4Split(value);
             }
         }
 

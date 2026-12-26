@@ -2656,7 +2656,7 @@ fn capture_draw_items<'a>(instances: &[CaptureInstance<'a>]) -> Vec<DrawItem<'a>
                 model: instance.model,
                 color: instance.color,
                 lit: instance.lit,
-                shadow_casting_mode: ShadowCastingMode::On,
+                shadow_casting_mode: instance.shadow_casting_mode,
             },
             attributes: None,
             material: None,

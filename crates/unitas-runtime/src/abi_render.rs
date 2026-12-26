@@ -580,6 +580,10 @@ pub extern "C" fn unitas_runtime_render_quality_set_shadow_cascades(
     cascades: u32,
 ) -> i32 {
     match with_runtime_state(handle, |state| {
+        if !matches!(cascades, 1 | 2 | 4) {
+            state.set_error("-2 invalid argument: shadow cascade count must be 1, 2 or 4");
+            return -2;
+        }
         if state.runtime.set_quality_shadow_cascades(cascades) {
             state.clear_error();
             0
@@ -612,6 +616,10 @@ pub extern "C" fn unitas_runtime_render_quality_set_shadow_distance(
     distance: f32,
 ) -> i32 {
     match with_runtime_state(handle, |state| {
+        if !distance.is_finite() || distance < 0.0 {
+            state.set_error("-2 invalid argument: shadow distance must be finite and not negative");
+            return -2;
+        }
         if state.runtime.set_quality_shadow_distance(f64::from(distance)) {
             state.clear_error();
             0
@@ -642,6 +650,10 @@ pub extern "C" fn unitas_runtime_render_quality_set_shadow_cascade2_split(
     split: f32,
 ) -> i32 {
     match with_runtime_state(handle, |state| {
+        if !split.is_finite() || !(0.0..=1.0).contains(&split) {
+            state.set_error("-2 invalid argument: shadow cascade 2 split must be within 0 and 1");
+            return -2;
+        }
         if state.runtime.set_quality_shadow_cascade2_split(f64::from(split)) {
             state.clear_error();
             0
@@ -674,8 +686,21 @@ pub extern "C" fn unitas_runtime_render_quality_set_shadow_cascade4_split(
     s2: f32,
 ) -> i32 {
     match with_runtime_state(handle, |state| {
-        let splits = [f64::from(s0), f64::from(s1), f64::from(s2)];
-        if state.runtime.set_quality_shadow_cascade4_split(splits) {
+        let splits = [s0, s1, s2];
+        if splits
+            .iter()
+            .any(|split| !split.is_finite() || !(0.0..=1.0).contains(split))
+            || !(s0 <= s1 && s1 <= s2)
+        {
+            state.set_error(
+                "-2 invalid argument: shadow cascade 4 splits must be within 0 and 1 and in ascending order",
+            );
+            return -2;
+        }
+        if state
+            .runtime
+            .set_quality_shadow_cascade4_split(splits.map(f64::from))
+        {
             state.clear_error();
             0
         } else {
@@ -1921,6 +1946,266 @@ mod light_update_tests {
             -1
         );
         assert_eq!(unitas_runtime_destroy(handle), 0);
+    }
+}
+
+#[cfg(test)]
+mod shadow_casting_abi_tests {
+    use super::*;
+    use crate::runtime::runtime_render::shadow_casting_mode_from_code;
+    use unitas_asset::project_settings::{QualityLevel, QualitySettings};
+    use unitas_render::ShadowCastingMode;
+
+    /// The quality level the shadow ABI round trips against.
+    fn quality_level() -> QualityLevel {
+        QualityLevel {
+            name: String::from("Test"),
+            pixel_light_count: 2,
+            shadows: 1,
+            shadow_resolution: 1,
+            shadow_cascades: 1,
+            shadow_cascade2_split: 1.0 / 3.0,
+            shadow_cascade4_split: [1.0 / 15.0, 0.2, 7.0 / 15.0],
+            shadow_distance: 50.0,
+            texture_quality: 0,
+            anisotropic_textures: 0,
+            anti_aliasing: 0,
+            v_sync_count: 1,
+            lod_bias: 1.0,
+            custom_render_pipeline_guid: None,
+        }
+    }
+
+    /// The runtime of the handle holds one quality level, so the shadow
+    /// setters have a level to write into.
+    fn runtime_with_quality(handle: u64) {
+        let _ = with_runtime_state(handle, |state| {
+            state.runtime.quality_settings = QualitySettings {
+                current_quality: 0,
+                levels: vec![quality_level()],
+                per_platform_default_quality: Vec::new(),
+            };
+        });
+    }
+
+    fn renderer_for(handle: u64) -> u64 {
+        with_runtime_state(handle, |state| {
+            state
+                .runtime
+                .create_render_renderer(Some(EntityId::new(7)), Some(1), Some(2))
+        })
+        .unwrap_or_default()
+    }
+
+    #[test]
+    fn the_renderer_shadow_casting_mode_abi_round_trips() {
+        let handle = crate::unitas_runtime_new();
+        assert_ne!(handle, 0);
+        let renderer = renderer_for(handle);
+        assert_ne!(renderer, 0);
+
+        for (code, expected) in [
+            (0, ShadowCastingMode::Off),
+            (1, ShadowCastingMode::On),
+            (2, ShadowCastingMode::TwoSided),
+            (3, ShadowCastingMode::ShadowsOnly),
+        ] {
+            assert_eq!(
+                unitas_runtime_render_renderer_set_shadow_casting_mode(handle, renderer, code),
+                0
+            );
+            assert_eq!(
+                unitas_runtime_render_renderer_get_shadow_casting_mode(handle, renderer),
+                expected as i32
+            );
+            assert_eq!(
+                shadow_casting_mode_from_code(code),
+                Some(expected),
+                "the mode code names the casting mode"
+            );
+        }
+
+        assert_eq!(
+            unitas_runtime_render_renderer_set_shadow_casting_mode(handle, renderer, 4),
+            -2
+        );
+        assert_eq!(
+            unitas_runtime_render_renderer_set_shadow_casting_mode(handle, 9999, 1),
+            -1
+        );
+        assert_eq!(
+            unitas_runtime_render_renderer_get_shadow_casting_mode(handle, 9999),
+            -1
+        );
+        assert_eq!(
+            unitas_runtime_render_renderer_set_shadow_casting_mode(0, renderer, 1),
+            -1
+        );
+        assert_eq!(
+            unitas_runtime_render_renderer_get_shadow_casting_mode(0, renderer),
+            -1
+        );
+        assert_eq!(crate::unitas_runtime_destroy(handle), 0);
+    }
+
+    #[test]
+    fn the_quality_shadow_abi_round_trips_through_the_quality_level() {
+        let handle = crate::unitas_runtime_new();
+        assert_ne!(handle, 0);
+        runtime_with_quality(handle);
+
+        assert_eq!(
+            unitas_runtime_render_quality_set_shadow_cascades(handle, 4),
+            0
+        );
+        assert_eq!(unitas_runtime_render_quality_get_shadow_cascades(handle), 4);
+        assert_eq!(
+            unitas_runtime_render_quality_set_shadow_distance(handle, 42.0),
+            0
+        );
+        assert_eq!(
+            unitas_runtime_render_quality_get_shadow_distance(handle),
+            42.0
+        );
+        assert_eq!(
+            unitas_runtime_render_quality_set_shadow_cascade2_split(handle, 0.25),
+            0
+        );
+        assert_eq!(
+            unitas_runtime_render_quality_get_shadow_cascade2_split(handle),
+            0.25
+        );
+        assert_eq!(
+            unitas_runtime_render_quality_set_shadow_cascade4_split(handle, 0.1, 0.2, 0.3),
+            0
+        );
+
+        let address = crate::abi::unitas_runtime_path_buffer(handle, 12);
+        assert_ne!(address, 0);
+        assert_eq!(
+            unitas_runtime_render_quality_get_shadow_cascade4_split(handle, address as *mut f32),
+            0
+        );
+        let splits = with_runtime_state(handle, |state| {
+            (0..3)
+                .map(|index| read_f32_le(&state.path_buffer, index * 4))
+                .collect::<Vec<f32>>()
+        })
+        .unwrap_or_default();
+        assert_eq!(splits, vec![0.1, 0.2, 0.3]);
+        assert_eq!(crate::unitas_runtime_destroy(handle), 0);
+    }
+
+    #[test]
+    fn the_quality_shadow_abi_rejects_invalid_arguments() {
+        let handle = crate::unitas_runtime_new();
+        assert_ne!(handle, 0);
+        runtime_with_quality(handle);
+
+        for cascades in [0, 3, 5, 16] {
+            assert_eq!(
+                unitas_runtime_render_quality_set_shadow_cascades(handle, cascades),
+                -2
+            );
+        }
+        for distance in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0] {
+            assert_eq!(
+                unitas_runtime_render_quality_set_shadow_distance(handle, distance),
+                -2
+            );
+        }
+        for split in [f32::NAN, f32::INFINITY, -0.1, 1.1] {
+            assert_eq!(
+                unitas_runtime_render_quality_set_shadow_cascade2_split(handle, split),
+                -2
+            );
+        }
+        for splits in [
+            [f32::NAN, 0.2, 0.3],
+            [0.1, f32::INFINITY, 0.3],
+            [-0.1, 0.2, 0.3],
+            [0.1, 0.2, 1.1],
+            [0.5, 0.2, 0.3],
+            [0.1, 0.3, 0.2],
+        ] {
+            assert_eq!(
+                unitas_runtime_render_quality_set_shadow_cascade4_split(
+                    handle, splits[0], splits[1], splits[2],
+                ),
+                -2
+            );
+        }
+
+        assert_eq!(unitas_runtime_render_quality_set_shadow_cascades(0, 2), -1);
+        assert_eq!(unitas_runtime_render_quality_get_shadow_cascades(0), -1);
+        assert_eq!(
+            unitas_runtime_render_quality_set_shadow_distance(0, 10.0),
+            -1
+        );
+        assert_eq!(unitas_runtime_render_quality_get_shadow_distance(0), 0.0);
+        assert_eq!(
+            unitas_runtime_render_quality_set_shadow_cascade2_split(0, 0.5),
+            -1
+        );
+        assert_eq!(
+            unitas_runtime_render_quality_get_shadow_cascade2_split(0),
+            0.0
+        );
+        assert_eq!(
+            unitas_runtime_render_quality_set_shadow_cascade4_split(0, 0.1, 0.2, 0.3),
+            -1
+        );
+        assert_eq!(crate::unitas_runtime_destroy(handle), 0);
+    }
+
+    #[test]
+    fn the_quality_shadow_abi_reports_a_runtime_without_a_quality_level() {
+        let handle = crate::unitas_runtime_new();
+        assert_ne!(handle, 0);
+
+        assert_eq!(
+            unitas_runtime_render_quality_set_shadow_cascades(handle, 2),
+            -3
+        );
+        assert_eq!(
+            unitas_runtime_render_quality_set_shadow_distance(handle, 40.0),
+            -3
+        );
+        assert_eq!(
+            unitas_runtime_render_quality_set_shadow_cascade2_split(handle, 0.25),
+            -3
+        );
+        assert_eq!(
+            unitas_runtime_render_quality_set_shadow_cascade4_split(handle, 0.1, 0.2, 0.3),
+            -3
+        );
+        assert_eq!(crate::unitas_runtime_destroy(handle), 0);
+    }
+
+    #[test]
+    fn the_quality_shadow_split_getter_stays_inside_the_path_buffer() {
+        let handle = crate::unitas_runtime_new();
+        assert_ne!(handle, 0);
+        runtime_with_quality(handle);
+        let address = crate::abi::unitas_runtime_path_buffer(handle, 12);
+        assert_ne!(address, 0);
+
+        assert_eq!(
+            unitas_runtime_render_quality_get_shadow_cascade4_split(handle, std::ptr::null_mut()),
+            -2
+        );
+        assert_eq!(
+            unitas_runtime_render_quality_get_shadow_cascade4_split(
+                handle,
+                (address + 4) as *mut f32
+            ),
+            -2
+        );
+        assert_eq!(
+            unitas_runtime_render_quality_get_shadow_cascade4_split(handle, 0x1000 as *mut f32),
+            -2
+        );
+        assert_eq!(crate::unitas_runtime_destroy(handle), 0);
     }
 }
 

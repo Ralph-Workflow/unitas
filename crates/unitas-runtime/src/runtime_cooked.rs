@@ -15,7 +15,6 @@ use unitas_asset::cooked_scene::{
     CookedSceneEnvironment, CookedScript, CookedTextureBlob, CookedTrail, CookedUiElement,
     CookedWheelFriction,
 };
-use unitas_asset::cooked_skinned::CookedSkinnedMesh;
 use unitas_asset::particle::{ParticleBurstBinding, ParticleSystemBinding};
 use unitas_asset::scene::scene_physics::{
     AreaEffector2DDesc, ArticulationBodyComponent, AssembledScenePhysics, BuoyancyEffector2DDesc,
@@ -50,6 +49,7 @@ use unitas_render::image::{Image, Rgba8};
 
 use crate::error::RuntimeError;
 use crate::runtime::Runtime;
+use crate::runtime::runtime_render::shadow_casting_mode_from_code;
 
 /// A sprite the payload baked: its pixels and its nine-slice border.
 pub struct BakedSprite {
@@ -63,9 +63,6 @@ pub struct BakedRenderMesh {
     pub normals: Vec<[f32; 3]>,
     pub uvs: Vec<[f32; 2]>,
     pub indices: Vec<u32>,
-    /// The skinned record, when the renderer draws a skinned mesh: the bind
-    /// pose above and the bones the runtime deforms it with.
-    pub skinned: Option<CookedSkinnedMesh>,
 }
 
 /// Material texture images the payload baked for one MeshRenderer entity.
@@ -218,14 +215,12 @@ pub fn baked_render_meshes_from_cooked(scene: &CookedScene) -> BTreeMap<u64, Bak
                 normals: normals.clone(),
                 uvs: uvs.clone(),
                 indices: indices.clone(),
-                skinned: None,
             },
             CookedRenderMesh::Skinned { mesh } => BakedRenderMesh {
                 positions: mesh.positions.clone(),
                 normals: mesh.normals.clone(),
                 uvs: mesh.uvs.clone(),
                 indices: mesh.indices.clone(),
-                skinned: Some(mesh.clone()),
             },
             _ => continue,
         };
@@ -245,11 +240,24 @@ impl Runtime {
         let Some(entity_base) = self.scenes.last().map(|loaded| loaded.entity_base) else {
             return;
         };
-        for (entity, baked) in baked_render_meshes_from_cooked(scene) {
-            let Some(skinned) = &baked.skinned else {
+        for renderer in &scene.mesh_renderers {
+            let CookedRenderMesh::Skinned { mesh } = &renderer.mesh else {
                 continue;
             };
-            self.create_skinned_mesh(EntityId::new(entity_base + entity), skinned.clone());
+            let Some(mode) = shadow_casting_mode_from_code(u32::from(renderer.cast_shadows)) else {
+                continue;
+            };
+            let mesh = self
+                .create_skinned_mesh(EntityId::new(entity_base + renderer.entity), mesh.clone());
+            let Some(renderer_handle) = self
+                .render
+                .skinned_meshes
+                .get(&mesh)
+                .map(|instance| instance.renderer)
+            else {
+                continue;
+            };
+            self.set_render_renderer_shadow_casting_mode(renderer_handle, mode);
         }
     }
 }

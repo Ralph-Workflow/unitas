@@ -911,6 +911,7 @@ impl Runtime {
             return false;
         };
         level.shadow_cascades = cascades;
+        self.bump_quality_shadow_generation();
         self.refresh_shadow_settings();
         true
     }
@@ -925,6 +926,7 @@ impl Runtime {
             return false;
         };
         level.shadow_distance = distance;
+        self.bump_quality_shadow_generation();
         self.refresh_shadow_settings();
         true
     }
@@ -939,6 +941,7 @@ impl Runtime {
             return false;
         };
         level.shadow_cascade2_split = split;
+        self.bump_quality_shadow_generation();
         self.refresh_shadow_settings();
         true
     }
@@ -953,6 +956,7 @@ impl Runtime {
             return false;
         };
         level.shadow_cascade4_split = splits;
+        self.bump_quality_shadow_generation();
         self.refresh_shadow_settings();
         true
     }
@@ -962,7 +966,7 @@ impl Runtime {
             .map_or([0.0; 3], |level| level.shadow_cascade4_split)
     }
 
-    fn refresh_shadow_settings(&mut self) {
+    pub(crate) fn refresh_shadow_settings(&mut self) {
         let settings = crate::presenter::shadow_settings_for_runtime(self);
         if let Some(renderer) = &self.gpu_renderer {
             renderer.set_shadow_settings(settings);
@@ -2351,7 +2355,7 @@ impl Runtime {
                 background: state.params.background_color,
             });
             presenter.set_light(self.directional_light());
-            presenter.set_shadow_settings(crate::presenter::shadow_settings_for_runtime(self));
+            presenter.sync_quality_shadow_settings(self);
             crate::capture::capture_offscreen(&mut presenter, self, width, height)
         };
         self.render.frame = None;
@@ -2388,6 +2392,7 @@ impl Runtime {
         });
         let frame = {
             let mut presenter = crate::presenter::GpuFramePresenter::new(renderer);
+            presenter.sync_quality_shadow_settings(self);
             presenter.bind_scene(self);
             presenter.stage_meshes_for_camera(self, camera, width, height);
             crate::capture::capture_offscreen(&mut presenter, self, width, height)

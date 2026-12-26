@@ -1,6 +1,10 @@
 use crate::camera::{Camera, look_at};
 use crate::math::{Mat4, Vec3};
 
+const DEFAULT_CASCADE2_SPLIT: f32 = 1.0 / 3.0;
+
+const DEFAULT_CASCADE4_SPLITS: [f32; 3] = [1.0 / 15.0, 0.2, 7.0 / 15.0];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ShadowCastingMode {
     Off = 0,
@@ -30,8 +34,8 @@ impl ShadowSettings {
             resolution_index: 0,
             distance: 0.0,
             cascade_count: 1,
-            cascade2_split: 1.0 / 3.0,
-            cascade4_splits: [1.0 / 15.0, 0.2, 7.0 / 15.0],
+            cascade2_split: DEFAULT_CASCADE2_SPLIT,
+            cascade4_splits: DEFAULT_CASCADE4_SPLITS,
         }
     }
 }
@@ -149,6 +153,10 @@ pub fn cascade_uv_rects(count: u32) -> [[f32; 4]; 4] {
     }
 }
 
+fn finite_split(value: f32, fallback: f32) -> f32 {
+    if value.is_finite() { value } else { fallback }
+}
+
 #[must_use]
 pub fn cascade_split_depths(camera: &Camera, settings: &ShadowSettings) -> [f32; 4] {
     let near = camera.near.max(0.0);
@@ -157,12 +165,18 @@ pub fn cascade_split_depths(camera: &Camera, settings: &ShadowSettings) -> [f32;
     let mut splits = [far; 4];
     match cascade_count(settings) {
         2 => {
-            splits[0] = near + range * settings.cascade2_split.clamp(0.0, 1.0);
+            let split =
+                finite_split(settings.cascade2_split, DEFAULT_CASCADE2_SPLIT).clamp(0.0, 1.0);
+            splits[0] = near + range * split;
             splits[1] = far;
         }
         4 => {
+            let mut previous = 0.0;
             for (index, split) in settings.cascade4_splits.iter().enumerate() {
-                splits[index] = near + range * split.clamp(0.0, 1.0);
+                let clamped = finite_split(*split, DEFAULT_CASCADE4_SPLITS[index]).clamp(0.0, 1.0);
+                let monotonic = clamped.max(previous);
+                previous = monotonic;
+                splits[index] = near + range * monotonic;
             }
             splits[3] = far;
         }
@@ -171,7 +185,20 @@ pub fn cascade_split_depths(camera: &Camera, settings: &ShadowSettings) -> [f32;
     splits
 }
 
-const CASCADE_TILE_TEXELS: f32 = 1024.0;
+fn cascade_tile_divisors(count: u32) -> [f32; 2] {
+    match count {
+        2 => [2.0, 1.0],
+        4 => [2.0, 2.0],
+        _ => [1.0, 1.0],
+    }
+}
+
+#[must_use]
+pub fn cascade_tile_texels(shadow_map_size: u32, count: u32) -> [f32; 2] {
+    let divisors = cascade_tile_divisors(count);
+    let size = shadow_map_size.max(64) as f32;
+    [size / divisors[0], size / divisors[1]]
+}
 
 fn normalized_light_dir(light_dir: Vec3) -> Vec3 {
     let normalized = light_dir.normalize();
@@ -227,7 +254,7 @@ fn ortho_matrix(left: f32, right: f32, bottom: f32, top: f32, near: f32, far: f3
     Mat4::from_cols_array(m)
 }
 
-fn fit_cascade(corners: &[Vec3; 8], light_dir: Vec3) -> Mat4 {
+fn fit_cascade(corners: &[Vec3; 8], light_dir: Vec3, tile_texels: [f32; 2]) -> Mat4 {
     let mut center = Vec3::ZERO;
     for corner in corners {
         center = center + *corner;
@@ -254,13 +281,15 @@ fn fit_cascade(corners: &[Vec3; 8], light_dir: Vec3) -> Mat4 {
             max[axis] = max[axis].max(values[axis]);
         }
     }
-    let extent = (max[0] - min[0]).max(max[1] - min[1]).max(1e-3);
-    let texel = extent / CASCADE_TILE_TEXELS;
-    let left = (min[0] / texel).floor() * texel;
-    let right = (max[0] / texel).ceil() * texel;
-    let bottom = (min[1] / texel).floor() * texel;
-    let top = (max[1] / texel).ceil() * texel;
-    let near = (-max[2]).max(0.0);
+    let extent_x = (max[0] - min[0]).max(1e-3);
+    let extent_y = (max[1] - min[1]).max(1e-3);
+    let texel_x = extent_x / tile_texels[0];
+    let texel_y = extent_y / tile_texels[1];
+    let left = (min[0] / texel_x).floor() * texel_x;
+    let right = (max[0] / texel_x).ceil() * texel_x;
+    let bottom = (min[1] / texel_y).floor() * texel_y;
+    let top = (max[1] / texel_y).ceil() * texel_y;
+    let near = 0.0;
     let far = (-min[2]).max(near + 1e-3);
     ortho_matrix(left, right, bottom, top, near, far) * view
 }
@@ -271,6 +300,7 @@ pub fn compute_cascades(
     view: Mat4,
     light_dir: Vec3,
     settings: &ShadowSettings,
+    shadow_map_size: u32,
 ) -> CascadeData {
     let count = cascade_count(settings);
     let dir = normalized_light_dir(light_dir);
@@ -285,13 +315,14 @@ pub fn compute_cascades(
             light_view_projection(dir, camera_world_position(view), settings.distance);
         return data;
     }
+    let tile_texels = cascade_tile_texels(shadow_map_size, count);
     let inverse = view.inverse().unwrap_or_default();
     let mut near = camera.near.max(0.0);
     for index in 0..count as usize {
         let far = data.split_depths[index];
         let corners = slice_corners(camera, near, far);
         let world = world_corners(&inverse, &corners);
-        data.view_projs[index] = fit_cascade(&world, dir);
+        data.view_projs[index] = fit_cascade(&world, dir, tile_texels);
         near = far;
     }
     data
@@ -301,8 +332,8 @@ pub fn compute_cascades(
 mod tests {
     use super::{
         ShadowCastingMode, ShadowSettings, camera_forward, camera_world_position, cascade_count,
-        cascade_split_depths, cascade_uv_rects, compute_cascades, light_view_projection,
-        next_power_of_two, shadow_map_size,
+        cascade_split_depths, cascade_tile_texels, cascade_uv_rects, compute_cascades,
+        light_view_projection, next_power_of_two, shadow_map_size, slice_corners, world_corners,
     };
     use crate::camera::{Camera, look_at};
     use crate::math::{Mat4, Vec3};
@@ -424,6 +455,93 @@ mod tests {
     }
 
     #[test]
+    fn cascade_split_depths_stay_monotonic_finite_and_inside_the_shadow_range() {
+        let cam = camera();
+        let mut four = settings(4, 50.0);
+        four.cascade4_splits = [0.5, 0.2, f32::NAN];
+        let splits = cascade_split_depths(&cam, &four);
+        assert!(
+            splits.iter().all(|split| split.is_finite()),
+            "split depths must stay finite: {splits:?}"
+        );
+        assert!(
+            splits[0] <= splits[1] && splits[1] <= splits[2] && splits[2] <= splits[3],
+            "split depths must stay monotonic: {splits:?}"
+        );
+        assert!(
+            splits[0] >= cam.near && splits[3] <= 50.0,
+            "split depths must stay inside the shadow range: {splits:?}"
+        );
+
+        let mut two = settings(2, 50.0);
+        two.cascade2_split = f32::NAN;
+        let splits = cascade_split_depths(&cam, &two);
+        assert!(splits.iter().all(|split| split.is_finite()));
+        assert!(
+            (splits[0] - (1.0 + 49.0 / 3.0)).abs() < 1e-4,
+            "a broken split falls back to the default: {splits:?}"
+        );
+
+        let mut clamped = settings(2, 50.0);
+        clamped.cascade2_split = 4.0;
+        let splits = cascade_split_depths(&cam, &clamped);
+        assert!(
+            (splits[0] - 50.0).abs() < 1e-4,
+            "a split above one clamps to the shadow distance: {splits:?}"
+        );
+    }
+
+    #[test]
+    fn cascade_tiles_use_the_atlas_tile_resolution() {
+        assert_eq!(cascade_tile_texels(2048, 1), [2048.0, 2048.0]);
+        assert_eq!(cascade_tile_texels(2048, 2), [1024.0, 2048.0]);
+        assert_eq!(cascade_tile_texels(2048, 4), [1024.0, 1024.0]);
+        assert_eq!(cascade_tile_texels(512, 2), [256.0, 512.0]);
+        assert_eq!(cascade_tile_texels(512, 4), [256.0, 256.0]);
+    }
+
+    #[test]
+    fn cascade_fit_snaps_to_the_texel_grid_of_the_shadow_map() {
+        let cam = camera();
+        let cam_view = view();
+        let light_dir = Vec3::new(0.3, 0.9, 0.2);
+        let small = compute_cascades(&cam, cam_view, light_dir, &settings(4, 60.0), 512);
+        let large = compute_cascades(&cam, cam_view, light_dir, &settings(4, 60.0), 2048);
+        assert_ne!(
+            small.view_projs[0].as_array(),
+            large.view_projs[0].as_array(),
+            "the cascade fit follows the texel grid of the shadow map"
+        );
+    }
+
+    #[test]
+    fn fit_cascade_keeps_upstream_casters_inside_the_depth_range() {
+        let cam = camera();
+        let cam_view = view();
+        let light_dir = Vec3::new(0.0, 1.0, 0.0);
+        let cascades = compute_cascades(&cam, cam_view, light_dir, &settings(2, 50.0), 1024);
+        let inverse = cam_view.inverse().unwrap_or_default();
+        let corners = slice_corners(&cam, cam.near, cascades.split_depths[0]);
+        let world = world_corners(&inverse, &corners);
+        let mut highest = world[0];
+        for corner in &world {
+            if corner.y > highest.y {
+                highest = *corner;
+            }
+        }
+        let upstream = highest + Vec3::new(0.0, 5.0, 0.0);
+        let ndc = cascades.view_projs[0].project_point(upstream);
+        assert!(
+            (0.0..=1.0).contains(&ndc.z),
+            "an upstream caster is clipped by the near plane: {ndc:?}"
+        );
+        assert!(
+            ndc.x.abs() <= 1.001 && ndc.y.abs() <= 1.001,
+            "an upstream caster falls outside the cascade box: {ndc:?}"
+        );
+    }
+
+    #[test]
     fn cascade_uv_rects_follow_the_atlas_layout() {
         assert_eq!(cascade_uv_rects(1)[0], [0.0, 0.0, 1.0, 1.0]);
         assert_eq!(cascade_uv_rects(2)[0], [0.0, 0.0, 0.5, 1.0]);
@@ -447,7 +565,7 @@ mod tests {
         let cam = camera();
         let cam_view = view();
         let light_dir = Vec3::new(0.4, 0.8, 0.2);
-        let cascades = compute_cascades(&cam, cam_view, light_dir, &settings(1, 20.0));
+        let cascades = compute_cascades(&cam, cam_view, light_dir, &settings(1, 20.0), 1024);
         let expected =
             light_view_projection(light_dir.normalize(), camera_world_position(cam_view), 20.0);
         assert_eq!(cascades.view_projs[0].as_array(), expected.as_array());
@@ -464,6 +582,7 @@ mod tests {
             cam_view,
             Vec3::new(0.0, 1.0, 0.0),
             &settings(2, 30.0),
+            1024,
         );
         assert!((cascades.camera_forward.z - 1.0).abs() < 1e-5);
     }
@@ -472,8 +591,13 @@ mod tests {
     fn multi_cascade_projections_cover_their_slice() {
         let cam = camera();
         let cam_view = view();
-        let cascades =
-            compute_cascades(&cam, cam_view, Vec3::new(0.3, 0.9, 0.2), &settings(4, 60.0));
+        let cascades = compute_cascades(
+            &cam,
+            cam_view,
+            Vec3::new(0.3, 0.9, 0.2),
+            &settings(4, 60.0),
+            1024,
+        );
         let position = camera_world_position(cam_view);
         let forward = camera_forward(cam_view);
         for index in 0..4 {

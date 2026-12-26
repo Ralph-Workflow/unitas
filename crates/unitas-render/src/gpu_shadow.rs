@@ -92,11 +92,6 @@ impl Renderer {
         light: &DirectionalLight,
     ) -> bool {
         let mut shadow = lock(&self.shadow);
-        shadow.cascades = compute_cascades(camera, view, light.direction, &shadow.settings);
-        if !shadow.settings.enabled {
-            shadow.current_size = 0;
-            return false;
-        }
         let max_texels = if shadow.settings.resolution_index >= 3 {
             4096
         } else {
@@ -107,6 +102,12 @@ impl Renderer {
             shadow.settings.resolution_index,
             max_texels,
         );
+        shadow.cascades =
+            compute_cascades(camera, view, light.direction, &shadow.settings, map_size);
+        if !shadow.settings.enabled {
+            shadow.current_size = 0;
+            return false;
+        }
         if shadow.texture_size != map_size {
             let (view, bind_group) = create_shadow_resources(
                 &self.device,

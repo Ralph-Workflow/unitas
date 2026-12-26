@@ -41,6 +41,8 @@ namespace UnityEngine
 
         void SetRendererShadowCastingMode(ulong rendererHandle, UnityEngine.Rendering.ShadowCastingMode mode);
 
+        bool TryGetRendererShadowCastingMode(ulong rendererHandle, out UnityEngine.Rendering.ShadowCastingMode mode);
+
         ulong CreateLight(ulong entityId);
 
         void UpdateLight(ulong lightHandle, LightType kind, Vector3 direction, Color color, float intensity, float range, float spotAngle, float innerSpotAngle);

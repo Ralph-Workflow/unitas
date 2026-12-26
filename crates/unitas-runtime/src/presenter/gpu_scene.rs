@@ -711,7 +711,7 @@ pub fn video_camera_plane_bindings_for_camera(
             material_handle: None,
             lit: false,
             enabled: true,
-            shadow_casting_mode: ShadowCastingMode::On,
+            shadow_casting_mode: ShadowCastingMode::Off,
             instance_transforms: Vec::new(),
         });
     }
