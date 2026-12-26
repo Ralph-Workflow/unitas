@@ -106,18 +106,6 @@ struct VertexOut {
 };
 
 @vertex
-fn vs_shadow(
-    @location(0) position: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    @location(2) uv: vec2<f32>,
-    @location(3) tangent: vec3<f32>,
-) -> @builtin(position) vec4<f32> {
-    let _unused = normal.x + uv.x + tangent.x;
-    let world = inst.model * vec4<f32>(position, 1.0);
-    return globals.light_view_proj * world;
-}
-
-@vertex
 fn vs_main(
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,

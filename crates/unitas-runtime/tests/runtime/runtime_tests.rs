@@ -1503,7 +1503,9 @@ fn runtime_audio_scene_play_on_awake_ticks_to_completed_and_teardown_stops_sourc
         unitas_audio::AudioSourceState::Stopped
     );
 
-    runtime.tick(0.02)?;
+    // The first tick renders no samples for a zero delta, so the source
+    // keeps its Playing state until a frame emits the sample budget.
+    runtime.tick(0.0)?;
     assert_eq!(
         runtime.audio().source_state(speaker),
         unitas_audio::AudioSourceState::Playing
@@ -1579,32 +1581,33 @@ fn runtime_audio_time_scale_and_application_pause_control_audio_advancement()
     );
 
     assert_eq!(unitas_runtime::unitas_runtime_tick(handle, 0.02), 0);
-    // The first tick initializes scripts and runs no player-loop phases, so
-    // the cursor has not moved yet.
-    assert!((unitas_runtime::unitas_runtime_audio_time(handle, entity) - 0.0).abs() < 1e-9);
+    // The first tick initializes scripts and runs no player-loop phases,
+    // but the transport is not a script phase: the frame renders its
+    // sample budget, so the cursor follows the simulated clock.
+    assert!((unitas_runtime::unitas_runtime_audio_time(handle, entity) - 0.02).abs() < 1e-9);
 
     // timeScale 0 pauses gameplay: the sample clock holds through the tick.
     assert_eq!(unitas_runtime_set_time_scale(handle, 0.0), 0);
     assert_eq!(unitas_runtime::unitas_runtime_tick(handle, 0.5), 0);
-    assert!((unitas_runtime::unitas_runtime_audio_time(handle, entity) - 0.0).abs() < 1e-9);
+    assert!((unitas_runtime::unitas_runtime_audio_time(handle, entity) - 0.02).abs() < 1e-9);
 
     assert_eq!(unitas_runtime_set_time_scale(handle, 1.0), 0);
     assert_eq!(unitas_runtime::unitas_runtime_tick(handle, 0.5), 0);
-    assert!((unitas_runtime::unitas_runtime_audio_time(handle, entity) - 0.5).abs() < 1e-9);
+    assert!((unitas_runtime::unitas_runtime_audio_time(handle, entity) - 0.52).abs() < 1e-9);
 
     assert_eq!(
         unitas_runtime::unitas_runtime_audio_set_paused(handle, 1),
         0
     );
     assert_eq!(unitas_runtime::unitas_runtime_tick(handle, 0.5), 0);
-    assert!((unitas_runtime::unitas_runtime_audio_time(handle, entity) - 0.5).abs() < 1e-9);
+    assert!((unitas_runtime::unitas_runtime_audio_time(handle, entity) - 0.52).abs() < 1e-9);
 
     assert_eq!(
         unitas_runtime::unitas_runtime_audio_set_paused(handle, 0),
         0
     );
     assert_eq!(unitas_runtime::unitas_runtime_tick(handle, 0.25), 0);
-    assert!((unitas_runtime::unitas_runtime_audio_time(handle, entity) - 0.75).abs() < 1e-9);
+    assert!((unitas_runtime::unitas_runtime_audio_time(handle, entity) - 0.77).abs() < 1e-9);
 
     assert_eq!(unitas_runtime_destroy(handle), 0);
     Ok(())

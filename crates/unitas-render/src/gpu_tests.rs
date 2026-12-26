@@ -880,6 +880,66 @@ fn directional_shadow_darkens_occluded_surface_and_tracks_map_size()
 }
 
 #[test]
+fn a_multi_cascade_shadow_darkens_the_ground_under_the_caster()
+-> Result<(), Box<dyn std::error::Error>> {
+    let renderer = match renderer_or_skip() {
+        Some(renderer) => renderer,
+        None => return Ok(()),
+    };
+    let mesh = cube(1.0);
+    let instances = [
+        MeshInstance {
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+            mesh: &mesh,
+            model: model(Vec3::new(0.0, 0.0, 0.0), 4.0),
+            color: [1.0, 1.0, 1.0],
+        },
+        MeshInstance {
+            shadow_casting_mode: crate::shadow::ShadowCastingMode::On,
+            mesh: &mesh,
+            model: model(Vec3::new(0.0, 3.0, 0.0), 1.5),
+            color: [1.0, 1.0, 1.0],
+        },
+    ];
+    let shadow_view = shadow_camera_view();
+    let sun = shadow_sun();
+    let without_shadows = renderer.render_offscreen(
+        &instances,
+        &camera(),
+        shadow_view,
+        &sun,
+        [0.0, 0.0, 0.0],
+        (64, 64),
+    )?;
+    let unshadowed_ground = without_shadows.get_pixel(32, 32);
+    for cascades in [2, 4] {
+        renderer.set_shadow_settings(ShadowSettings {
+            enabled: true,
+            soft: true,
+            resolution_index: 2,
+            distance: 20.0,
+            cascade_count: cascades,
+            cascade2_split: 1.0 / 3.0,
+            cascade4_splits: [1.0 / 15.0, 0.2, 7.0 / 15.0],
+        });
+        let with_cascades = renderer.render_offscreen(
+            &instances,
+            &camera(),
+            shadow_view,
+            &sun,
+            [0.0, 0.0, 0.0],
+            (64, 64),
+        )?;
+        let shadowed_ground = with_cascades.get_pixel(32, 32);
+        assert!(
+            shadowed_ground[0] < unshadowed_ground[0],
+            "expected the {cascades} cascade shadow to darken the ground, got {shadowed_ground:?} against {unshadowed_ground:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_shadows_only_renderer_never_reaches_the_scene_colour_pass()
 -> Result<(), Box<dyn std::error::Error>> {
     let renderer = match renderer_or_skip() {

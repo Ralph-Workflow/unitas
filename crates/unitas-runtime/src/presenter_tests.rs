@@ -564,7 +564,7 @@ fn quality_settings_loaded_from_marble_rush_scene() -> Result<(), Box<dyn std::e
                 soft: true,
                 resolution_index: 2,
                 distance: 50.0,
-                cascade_count: 1,
+                cascade_count: 4,
                 cascade2_split: 1.0 / 3.0,
                 cascade4_splits: [1.0 / 15.0, 0.2, 7.0 / 15.0],
             }
@@ -585,7 +585,7 @@ fn quality_settings_loaded_from_marble_rush_scene() -> Result<(), Box<dyn std::e
                 soft: false,
                 resolution_index: 1,
                 distance: 70.0,
-                cascade_count: 1,
+                cascade_count: 2,
                 cascade2_split: 1.0 / 3.0,
                 cascade4_splits: [1.0 / 15.0, 0.2, 7.0 / 15.0],
             }
